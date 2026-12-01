@@ -126,7 +126,7 @@ func runProcessScope(out io.Writer, phaseArg, configPath string) error {
 // shouldn't break the bare-layer-name output.
 func loadConfigIfPresent(configPath string) *projectconfig.Config {
 	path, _ := projectconfig.ResolvePath(configPath)
-	cfg, err := configcheck.LoadFromPath(path)
+	cfg, err := configcheck.LoadFromPathAnySchemaVersion(path)
 	if err != nil {
 		return nil
 	}

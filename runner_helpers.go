@@ -90,7 +90,7 @@ func loadProjectConfigForRunner() (*projectconfig.Config, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve absolute path for %s: %w", path, err)
 	}
-	cfg, err := configcheck.LoadFromPath(abs)
+	cfg, err := configcheck.LoadFromPathAnySchemaVersion(abs)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, "", projectconfig.MissingFileError(abs)

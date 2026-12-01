@@ -286,8 +286,8 @@ func TestConfigMigrate_BackfillsKindSystem(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read back: %v", err)
 	}
-	if !strings.HasPrefix(string(body), "kind: "+projectconfig.KindSystem) {
-		t.Fatalf("kind: should be the first line, got:\n%s", body)
+	if !strings.HasPrefix(string(body), "schema-version: 1\nkind: "+projectconfig.KindSystem) {
+		t.Fatalf("kind: should directly follow schema-version:, got:\n%s", body)
 	}
 	cfg, err := projectconfig.LoadFromPath(yamlPath)
 	if err != nil {

@@ -722,12 +722,11 @@ func TestRunConfigMigrate_AddsMarkdownProviderForNonGitHubURL(t *testing.T) {
 	}
 }
 
-// kindSystemPrefix is prepended to the seed body of every migrate test that
-// asserts changed=false. `kind:` is itself a back-fill target now, so a
-// fixture that omits it is legitimately not yet migrated — and each test below
-// is scoped to ONE back-fill (repos:, db-migration-path, provider), so every
-// other target must already be satisfied for the assertion to mean what it
-// says.
+// kindSystemPrefix is prepended to the seed body of the migrate tests that
+// are scoped to ONE back-fill (repos:, db-migration-path, provider), so the
+// kind: back-fill does not add noise to what they assert. The seeds carry no
+// schema-version (v0), so migrate still runs the v0→v1 step and stamps the
+// version; each test asserts on its own field.
 const kindSystemPrefix = "kind: system\n"
 
 // TestRunConfigMigrate_IsIdempotent — running migrate a second time on
@@ -739,6 +738,9 @@ func TestRunConfigMigrate_IsIdempotent(t *testing.T) {
 	body := kindSystemPrefix + "project:\n  provider: github\n  url: https://github.com/orgs/acme/projects/1\n"
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
+	}
+	if changed, err := runConfigMigrate(path); err != nil || !changed {
+		t.Fatalf("first migrate: want changed=true on an unversioned file, got changed=%v err=%v", changed, err)
 	}
 	before, _ := os.ReadFile(path)
 	changed, err := runConfigMigrate(path)
@@ -953,8 +955,7 @@ func TestRunConfigMigrate_BackfillsReposForMultiRepoMultitier(t *testing.T) {
 
 // TestRunConfigMigrate_SkipsReposForMonoRepo pins that mono-repo
 // configs are left untouched on the repos: front — they already work
-// via the single-repo cascade row. The function still reports
-// changed=false (no other field needed back-filling either).
+// via the single-repo cascade row (repos: stays absent after migrate).
 //
 // Body extends monoRepoMonolithBody with a fully-populated paths:
 // block so the unrelated paths back-fill (Family B Item 3) doesn't
@@ -982,17 +983,15 @@ func TestRunConfigMigrate_SkipsReposForMonoRepo(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	before, _ := os.ReadFile(path)
-	changed, err := runConfigMigrate(path)
-	if err != nil {
+	if _, err := runConfigMigrate(path); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if changed {
-		t.Error("migrate: want changed=false on mono-repo config (repos: not needed)")
+	cfg, err := projectconfig.LoadFromPath(path)
+	if err != nil {
+		t.Fatalf("load after migrate: %v", err)
 	}
-	after, _ := os.ReadFile(path)
-	if string(before) != string(after) {
-		t.Errorf("file mutated despite no-op migrate")
+	if len(cfg.LocalRepos) != 0 {
+		t.Errorf("repos: want absent on mono-repo config (not needed), got %+v", cfg.LocalRepos)
 	}
 }
 
@@ -1072,12 +1071,8 @@ repos:
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	changed, err := runConfigMigrate(path)
-	if err != nil {
+	if _, err := runConfigMigrate(path); err != nil {
 		t.Fatalf("migrate: %v", err)
-	}
-	if changed {
-		t.Error("migrate: want changed=false when repos: already present")
 	}
 	cfg, err := projectconfig.LoadFromPath(path)
 	if err != nil {
@@ -1185,12 +1180,8 @@ func TestRunConfigMigrate_DbMigrationPathBackfillIsIdempotent(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	changed, err := runConfigMigrate(path)
-	if err != nil {
+	if _, err := runConfigMigrate(path); err != nil {
 		t.Fatalf("migrate: %v", err)
-	}
-	if changed {
-		t.Error("migrate: want changed=false when db-migration-path is already set (non-default value must be preserved)")
 	}
 	cfg, err := projectconfig.LoadFromPath(path)
 	if err != nil {
@@ -1216,12 +1207,15 @@ func TestRunConfigMigrate_DbMigrationPathBackfillSkippedWhenArchitectureUnset(t 
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	changed, err := runConfigMigrate(path)
-	if err != nil {
+	if _, err := runConfigMigrate(path); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if changed {
-		t.Error("migrate: want changed=false on partial config (no architecture, no db-migration-path back-fill)")
+	cfg, err := projectconfig.LoadFromPath(path)
+	if err != nil {
+		t.Fatalf("load after migrate: %v", err)
+	}
+	if cfg.System.DbMigrationPath != "" {
+		t.Errorf("db-migration-path: got %q, want absent on a partial config (no architecture)", cfg.System.DbMigrationPath)
 	}
 }
 

@@ -10,16 +10,23 @@
 // projectconfig keeps the *value* path-validation of task-prompts (its own
 // shape concern); only the engine-derived known-name check moved here.
 //
+// It also owns the ATDD-only schema-version rule (CheckSchemaVersion): the
+// ATDD runtime refuses a gh-optivem.yaml whose schema-version is not
+// projectconfig.CurrentSchemaVersion, while scaffolding, build and
+// `config migrate` stay lenient.
+//
 // Because there is no single config-load chokepoint, the package also exposes
-// load-wrappers (Load / LoadFromPath) = the projectconfig load + the
-// known-name check. Runtime entry points that must enforce the rule call
-// configcheck.Load/LoadFromPath; sites that only generate config (scaffolding)
-// keep calling projectconfig directly, so the enforce/skip decision is
-// explicit in who imports what.
+// load-wrappers. Load / LoadFromPath = the projectconfig load + the
+// known-name check + the schema-version check, for ATDD runtime entry points.
+// LoadFromPathAnySchemaVersion = the projectconfig load + the known-name
+// check, for the other CLI entry points. Sites that only generate config
+// (scaffolding) keep calling projectconfig directly, so the enforce/skip
+// decision is explicit in who imports what.
 package configcheck
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -30,9 +37,27 @@ import (
 
 // LoadFromPath reads and parses the config at path (via
 // projectconfig.LoadFromPath), then enforces the task-prompts known-name
-// rule. Use this at runtime entry points that consume task-prompts; a typo'd
-// key fails the load with the same error it always did.
+// rule and the schema-version rule (CheckSchemaVersion). Use this at ATDD
+// runtime entry points: the runtime refuses a config whose schema is not the
+// current one rather than guessing at an outdated shape.
 func LoadFromPath(path string) (*projectconfig.Config, error) {
+	cfg, err := LoadFromPathAnySchemaVersion(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckSchemaVersion(cfg, path); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// LoadFromPathAnySchemaVersion is LoadFromPath without the schema-version
+// rule: projectconfig.LoadFromPath + the task-prompts known-name rule. Use it
+// at the non-ATDD entry points (init, the system / system-test / compile
+// runners, kickoff, `config validate`) that must keep working on an outdated
+// file, so an operator can still build or scaffold before running
+// `gh optivem config migrate`.
+func LoadFromPathAnySchemaVersion(path string) (*projectconfig.Config, error) {
 	cfg, err := projectconfig.LoadFromPath(path)
 	if err != nil {
 		return nil, err
@@ -44,9 +69,10 @@ func LoadFromPath(path string) (*projectconfig.Config, error) {
 }
 
 // Load reads <repoPath>/gh-optivem.yaml (via projectconfig.Load), then
-// enforces the task-prompts known-name rule. A missing file returns
-// (nil, nil) exactly as projectconfig.Load does — ValidateTaskPrompts is a
-// no-op on a nil config.
+// enforces the task-prompts known-name rule and the schema-version rule. A
+// missing file returns (nil, nil) exactly as projectconfig.Load does — both
+// checks are no-ops on a nil config, because there is no file whose version
+// could be outdated.
 func Load(repoPath string) (*projectconfig.Config, error) {
 	cfg, err := projectconfig.Load(repoPath)
 	if err != nil {
@@ -55,7 +81,32 @@ func Load(repoPath string) (*projectconfig.Config, error) {
 	if err := ValidateTaskPrompts(cfg); err != nil {
 		return nil, err
 	}
+	if err := CheckSchemaVersion(cfg, filepath.Join(repoPath, projectconfig.Path)); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+// CheckSchemaVersion refuses a config whose schema-version is not
+// projectconfig.CurrentSchemaVersion. A missing (0) or older version names
+// `gh optivem config migrate` as the fix; a newer version means this binary
+// is older than the file and names upgrading gh-optivem as the fix. There is
+// no fallback: the ATDD runtime never guesses at a shape it was not built
+// for. source names the file in the error. A nil config is accepted.
+func CheckSchemaVersion(cfg *projectconfig.Config, source string) error {
+	if cfg == nil {
+		return nil
+	}
+	found := cfg.SchemaVersion
+	current := projectconfig.CurrentSchemaVersion
+	switch {
+	case found == current:
+		return nil
+	case found > current:
+		return fmt.Errorf("config: %s has schema-version %d, newer than the %d this gh-optivem supports; upgrade gh-optivem (`gh extension upgrade optivem`)", source, found, current)
+	default:
+		return fmt.Errorf("config: %s has schema-version %d (absent means 0), older than the %d the ATDD runtime requires; run `gh optivem config migrate` to upgrade it", source, found, current)
+	}
 }
 
 // ValidateTaskPrompts rejects task-prompts: keys that are not known embedded

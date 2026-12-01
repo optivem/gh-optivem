@@ -103,7 +103,20 @@ const (
 	ProviderMarkdown = "markdown"
 )
 
+// CurrentSchemaVersion is the gh-optivem.yaml schema version this binary
+// writes and the ATDD runtime requires. A file without `schema-version:`
+// is version 0 (it predates the field). Bump it together with a new step in
+// `gh optivem config migrate` whenever the config shape changes in a way an
+// existing file must be upgraded for.
+//
+// Parsing and Validate accept any non-negative version so scaffolding,
+// build and `config migrate` itself keep working on an outdated file; the
+// ATDD runtime refuses anything but the current version (see
+// internal/atdd/process/configcheck).
+const CurrentSchemaVersion = 1
+
 // Config mirrors the YAML schema. Top-level keys:
+//   - schema-version:   integer schema version (see CurrentSchemaVersion).
 //   - project:          GitHub identity (currently just board URL).
 //   - repo-strategy:    mono-repo | multi-repo (top-level scalar, not a
 //     property of the project board).
@@ -113,6 +126,11 @@ const (
 //   - system-name:      human-readable system label for templating.
 //   - license:          license key for the scaffolded LICENSE file.
 type Config struct {
+	// SchemaVersion is the schema version the file was written for. Absent
+	// means 0 (unversioned). Kept as the first field so it marshals as the
+	// first key of the document.
+	SchemaVersion int `yaml:"schema-version,omitempty"`
+
 	// Kind discriminates a whole-system project from a component-only
 	// one. Empty means KindSystem (see the Kind* constants); read it
 	// through KindOrDefault, never by comparing against "".
@@ -662,12 +680,12 @@ func (c *Config) Repos() []string {
 //
 // All keys are kebab — the project-wide YAML/identifier convention.
 var reservedPlaceholderKeys = map[string]struct{}{
-	"language":                 {},
-	"architecture":             {},
-	"system-path":              {},
+	"language":         {},
+	"architecture":     {},
+	"system-path":      {},
 	DbMigrationPathKey: {},
-	"system-test-path":         {},
-	"sut-namespace":            {},
+	"system-test-path": {},
+	"sut-namespace":    {},
 }
 
 // SutNamespace returns the substitution value for ${sut-namespace}.
@@ -812,6 +830,7 @@ func (c *Config) Validate() error {
 	// than separately suppressed.
 
 	steps := []func() error{
+		c.validateSchemaVersion,
 		c.validateKindShape,
 		c.validateFieldShapes,
 		c.validateArchitectureExclusivity,
@@ -834,6 +853,17 @@ func (c *Config) Validate() error {
 		if err := step(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateSchemaVersion rejects a negative schema-version. Old, missing and
+// newer versions are accepted here on purpose — only the ATDD runtime
+// enforces the current version, so scaffolding and `config migrate` can
+// still read an outdated file.
+func (c *Config) validateSchemaVersion() error {
+	if c.SchemaVersion < 0 {
+		return fmt.Errorf("config: schema-version %d is invalid: it must be a non-negative integer (current is %d)", c.SchemaVersion, CurrentSchemaVersion)
 	}
 	return nil
 }

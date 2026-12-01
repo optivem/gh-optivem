@@ -1,6 +1,8 @@
 package optivemyaml
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/config"
@@ -390,5 +392,34 @@ func TestBuildOptivemYAML_EmptyArchProducesPartialConfig(t *testing.T) {
 	}
 	if err := got.Validate(); err != nil {
 		t.Errorf("partial config should still validate, got: %v", err)
+	}
+}
+
+// TestBuildOptivemYAML_EmitsCurrentSchemaVersion pins that `init` stamps
+// the current schema-version — on both the full and the partial (no
+// architecture) shape — and that it marshals as the first key of the file.
+func TestBuildOptivemYAML_EmitsCurrentSchemaVersion(t *testing.T) {
+	t.Parallel()
+	sys, sysTest := monolithFlatPaths()
+	for name, cfg := range map[string]*config.Config{
+		"full": {
+			Arch: "monolith", RepoStrategy: "monorepo", Owner: "x", Repo: "shop", FullRepo: "x/shop",
+			Lang: "java", TestLang: "java", ProjectURL: "https://github.com/orgs/x/projects/1",
+			SystemPath: sys, SystemTestPath: sysTest,
+		},
+		"partial": {ProjectURL: "https://github.com/orgs/x/projects/1", RepoStrategy: "monorepo"},
+	} {
+		got := BuildOptivemYAML(cfg)
+		if got.SchemaVersion != projectconfig.CurrentSchemaVersion {
+			t.Errorf("%s: SchemaVersion: got %d, want %d", name, got.SchemaVersion, projectconfig.CurrentSchemaVersion)
+		}
+		data, err := projectconfig.Marshal(got)
+		if err != nil {
+			t.Fatalf("%s: marshal: %v", name, err)
+		}
+		want := fmt.Sprintf("schema-version: %d\n", projectconfig.CurrentSchemaVersion)
+		if !strings.HasPrefix(string(data), want) {
+			t.Errorf("%s: schema-version should be the first key, got:\n%s", name, data)
+		}
 	}
 }

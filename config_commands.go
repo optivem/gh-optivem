@@ -6,7 +6,7 @@
 //	gh optivem config init      — write a fresh gh-optivem.yaml from CLI flags
 //	gh optivem config validate  — parse <CWD>/gh-optivem.yaml and validate it
 //	gh optivem config preflight — validate + check on-disk layout exists
-//	gh optivem config migrate   — back-fill required fields onto a pre-schema-bump config
+//	gh optivem config migrate   — upgrade an outdated config to the current schema-version
 //
 // `config init` reuses the same render path as `gh optivem init`
 // (steps.WriteOptivemYAMLToPath / config.ValidateAndDeriveForYAML) so a new
@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/mattn/go-isatty"
@@ -280,7 +281,7 @@ func runConfigValidate(yamlPath string) (string, error) {
 	if err := configinit.EnsureExists(yamlPath); err != nil {
 		return "", err
 	}
-	if _, err := configcheck.LoadFromPath(yamlPath); err != nil {
+	if _, err := configcheck.LoadFromPathAnySchemaVersion(yamlPath); err != nil {
 		return "", err
 	}
 	return yamlPath, nil
@@ -328,20 +329,12 @@ multi-line error block listing every failure otherwise.`,
 	return cmd
 }
 
-// newConfigMigrateCmd implements `gh optivem config migrate`. Idempotently
-// back-fills required fields onto a pre-schema-bump gh-optivem.yaml:
-//
-//   - kind:, written as the explicit `system` every pre-this-field config
-//     already means implicitly, so the default stops being implicit.
-//   - project.provider, inferred from the existing project.url shape
-//     (https://github.com/... → github; everything else → markdown).
-//   - repos:, the project-internal repo path list consumed by the
-//     workspace scope cascade. Inferred from the tier repo slugs for
-//     multi-repo projects; mono-repo projects are left untouched
-//     (single-repo behavior already covers them).
-//
-// When no back-fill applies the file is left untouched and the command
-// reports a no-op. Designed to be safe to run repeatedly.
+// newConfigMigrateCmd implements `gh optivem config migrate`. It upgrades
+// gh-optivem.yaml from the schema-version it carries (absent = 0) to
+// projectconfig.CurrentSchemaVersion by running the ordered per-version
+// steps in configMigrationSteps, then stamps the new schema-version as the
+// first key of the file. A file already at the current version is a no-op;
+// a file newer than this binary is refused.
 //
 // Comment preservation: the file is rewritten via yaml.v3's Node API so
 // existing comments and key ordering survive — operators who hand-edited
@@ -349,24 +342,30 @@ multi-line error block listing every failure otherwise.`,
 func newConfigMigrateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "migrate",
-		Short: "Back-fill required fields onto an existing gh-optivem.yaml",
-		Long: `Migrate gh-optivem.yaml to the current schema. Today:
+		Short: "Upgrade gh-optivem.yaml to the current schema-version",
+		Long: `Upgrade gh-optivem.yaml to the current schema-version (` + fmt.Sprint(projectconfig.CurrentSchemaVersion) + `).
 
-  • Adds kind: system, the explicit form of the top-level discriminator
-    every config written before the field existed already means. Absent
-    still reads as system, so this is a legibility change, not a
-    behaviour change.
-  • Adds project.provider (` + "`github`" + ` or ` + "`markdown`" + `), inferred from the existing
-    project.url shape — https://github.com/... → github; everything else
-    → markdown.
-  • Adds repos:, the project-internal repo path list consumed by the
-    workspace scope cascade. Inferred from the tier repo slugs for
-    multi-repo projects (one ../<repo-name> entry per distinct tier
-    slug). Mono-repo projects keep their existing single-repo behavior
-    and the field is left absent.
+The file's schema-version: (absent means 0) says which schema it was
+written for. The ATDD runtime (gh optivem implement) refuses any other
+version and points here. migrate runs one step per version, in order, and
+then writes the new schema-version: as the first key of the file.
 
-The command is idempotent: when no back-fill applies the file is left
-untouched and the command reports "no migration needed".
+v0 → v1 fills the defaults that can be derived from the file itself:
+
+  • kind: system, the explicit form of the top-level discriminator every
+    config written before the field existed already means.
+  • project.provider (` + "`github`" + ` or ` + "`markdown`" + `), inferred from project.url —
+    https://github.com/... → github; everything else → markdown.
+  • repos:, inferred from the tier repo slugs for multi-repo projects (one
+    ../<repo-name> entry per distinct tier slug). Mono-repo projects keep
+    the field absent.
+  • system.db-migration-path, when the default system/db/migrations
+    directory exists next to the config.
+  • schema-version: 1.
+
+The command is idempotent: a file already at the current version is left
+untouched and reported as up to date. A file whose schema-version is newer
+than this gh-optivem is refused — upgrade gh-optivem instead.
 
 Existing comments and key ordering are preserved so hand-edited files
 keep their context.`,
@@ -377,7 +376,7 @@ keep their context.`,
 			changed, err := runConfigMigrate(path)
 			exitOnError(err)
 			if changed {
-				fmt.Printf("%s migrated\n", path)
+				fmt.Printf("%s migrated to schema-version %d\n", path, projectconfig.CurrentSchemaVersion)
 			} else {
 				fmt.Printf("%s already up to date\n", path)
 			}
@@ -386,16 +385,31 @@ keep their context.`,
 	return cmd
 }
 
+// configMigrationStep upgrades the document from schema-version `from` to
+// `from+1`. doc is the top-level mapping; configDir is the directory holding
+// the config (for steps that derive values from the files next to it). The
+// step mutates doc in place; runConfigMigrate stamps the version afterwards.
+// A future step that needs operator input gets its own prompt here — no step
+// may guess a value it cannot derive deterministically.
+type configMigrationStep struct {
+	from  int
+	apply func(path string, doc *yaml.Node, configDir string) error
+}
+
+// configMigrationSteps lists the upgrade steps in version order. Entry i
+// upgrades version i to i+1, so len(configMigrationSteps) must equal
+// projectconfig.CurrentSchemaVersion (guarded by a test).
+var configMigrationSteps = []configMigrationStep{
+	{from: 0, apply: migrateV0ToV1},
+}
+
 // runConfigMigrate is the testable core of `gh optivem config migrate`. It
-// reads <path> via yaml.v3 Node round-trip (so comments survive),
-// back-fills the supported migration targets (kind:, project.provider,
-// repos:),
-// and writes the file back when anything changed. Returns (changed,
-// err): changed=false means "no-op, file untouched."
-//
-// Each back-fill step is independent — provider and repos may be added
-// in the same run (a config older than both bumps) or in separate runs
-// (a config that already has provider but predates repos:).
+// reads <path> via yaml.v3 Node round-trip (so comments survive), reads its
+// schema-version (absent = 0), runs every configMigrationSteps entry from
+// that version up to projectconfig.CurrentSchemaVersion, stamps the new
+// schema-version as the first key, and writes the file back. Returns
+// (changed, err): changed=false means the file was already current and was
+// left untouched.
 func runConfigMigrate(path string) (bool, error) {
 	if path == "" {
 		return false, fmt.Errorf("config migrate: path is required")
@@ -404,43 +418,114 @@ func runConfigMigrate(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	projectNode := mappingValue(doc, "project")
-	if projectNode == nil || projectNode.Kind != yaml.MappingNode {
-		return false, fmt.Errorf("config migrate: %s: missing project block (run `gh optivem config init` to seed it)", path)
-	}
-
-	changed := false
-	if backfillKind(doc) {
-		changed = true
-	}
-	if backfillProjectProvider(projectNode) {
-		changed = true
-	}
-	if backfillRepos(doc) {
-		changed = true
-	}
-	backfilled, err := backfillDbMigrationPath(doc, filepath.Dir(path))
+	version, err := readSchemaVersion(doc)
 	if err != nil {
 		return false, fmt.Errorf("config migrate: %s: %w", path, err)
 	}
-	if backfilled {
-		changed = true
+	current := projectconfig.CurrentSchemaVersion
+	if version > current {
+		return false, fmt.Errorf("config migrate: %s has schema-version %d, newer than the %d this gh-optivem supports; upgrade gh-optivem (`gh extension upgrade optivem`) instead of migrating", path, version, current)
 	}
-
-	// Per doctrine, migrate does NOT back-fill missing canonical Family B
-	// keys with DefaultPaths values — `paths:` is explicit-only, the
-	// operator owns every value. A config that's missing canonical keys
-	// surfaces at the next `gh optivem` invocation through
-	// projectconfig.Validate Rule 22a, which names the gap and points at
-	// internal/projectconfig/path-keys.md for the supported set.
-
-	if !changed {
+	if version == current {
 		return false, nil
 	}
+	if len(configMigrationSteps) != current {
+		return false, fmt.Errorf("config migrate: internal error: %d migration steps registered for schema-version %d", len(configMigrationSteps), current)
+	}
+	// Detach the comment block above the first key (typically the file's
+	// header comment) before any step prepends a key, so it can be put back
+	// above schema-version and stay at the top of the file.
+	header := ""
+	if len(doc.Content) > 0 {
+		header = doc.Content[0].HeadComment
+		doc.Content[0].HeadComment = ""
+	}
+	configDir := filepath.Dir(path)
+	for _, step := range configMigrationSteps[version:] {
+		if err := step.apply(path, doc, configDir); err != nil {
+			return false, err
+		}
+	}
+	stampSchemaVersion(doc, current, header)
 	if err := writeConfigMigrateDoc(path, root); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// migrateV0ToV1 back-fills the fields an unversioned (v0) config may lack
+// and that can be derived from the file itself: kind:, project.provider,
+// repos: (multi-repo only) and system.db-migration-path (only when the
+// default directory exists). Each back-fill is a no-op when its field is
+// already present.
+//
+// Per doctrine, migrate does NOT back-fill missing canonical Family B keys
+// with DefaultPaths values — `paths:` is explicit-only, the operator owns
+// every value. A config that's missing canonical keys surfaces at the next
+// `gh optivem` invocation through projectconfig.Validate Rule 22a, which
+// names the gap and points at internal/projectconfig/path-keys.md for the
+// supported set.
+func migrateV0ToV1(path string, doc *yaml.Node, configDir string) error {
+	projectNode := mappingValue(doc, "project")
+	if projectNode == nil || projectNode.Kind != yaml.MappingNode {
+		return fmt.Errorf("config migrate: %s: missing project block (run `gh optivem config init` to seed it)", path)
+	}
+	backfillKind(doc)
+	backfillProjectProvider(projectNode)
+	backfillRepos(doc)
+	if _, err := backfillDbMigrationPath(doc, configDir); err != nil {
+		return fmt.Errorf("config migrate: %s: %w", path, err)
+	}
+	return nil
+}
+
+// readSchemaVersion returns the document's schema-version. Absent means 0
+// (the file predates the field). Anything other than a non-negative integer
+// scalar is an error naming the bad value — never coerced to a default.
+func readSchemaVersion(doc *yaml.Node) (int, error) {
+	n := mappingValue(doc, "schema-version")
+	if n == nil {
+		return 0, nil
+	}
+	if n.Kind != yaml.ScalarNode {
+		return 0, fmt.Errorf("schema-version must be a non-negative integer, got a %s", yamlKindName(n.Kind))
+	}
+	v, err := strconv.Atoi(n.Value)
+	if err != nil || v < 0 || (n.Tag != "" && n.Tag != "!!int") {
+		return 0, fmt.Errorf("schema-version must be a non-negative integer, got %q", n.Value)
+	}
+	return v, nil
+}
+
+// yamlKindName names a yaml.Node kind for error messages.
+func yamlKindName(k yaml.Kind) string {
+	switch k {
+	case yaml.MappingNode:
+		return "mapping"
+	case yaml.SequenceNode:
+		return "sequence"
+	case yaml.AliasNode:
+		return "alias"
+	default:
+		return "non-scalar node"
+	}
+}
+
+// stampSchemaVersion sets schema-version to v as the first key of the
+// document: an existing entry is removed and re-inserted at the top, so the
+// version is always the first thing a reader sees. headComment (the file's
+// header comment, detached by the caller) is placed above it.
+func stampSchemaVersion(doc *yaml.Node, v int, headComment string) {
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value == "schema-version" {
+			doc.Content = append(doc.Content[:i], doc.Content[i+2:]...)
+			break
+		}
+	}
+	keyNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "schema-version"}
+	valNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(v)}
+	keyNode.HeadComment = headComment
+	doc.Content = append([]*yaml.Node{keyNode, valNode}, doc.Content...)
 }
 
 // readConfigMigrateDoc reads path and parses it via yaml.v3's Node API,

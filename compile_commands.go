@@ -146,7 +146,7 @@ func compileComponentTests(cfg *projectconfig.Config, sum *compileSummary, compo
 func loadProjectConfigOrExit() *projectconfig.Config {
 	path, _ := projectconfig.ResolvePath(projectConfigPath)
 	exitOnError(configinit.EnsureExists(path))
-	cfg, err := configcheck.LoadFromPath(path)
+	cfg, err := configcheck.LoadFromPathAnySchemaVersion(path)
 	exitOnError(err)
 	return cfg
 }

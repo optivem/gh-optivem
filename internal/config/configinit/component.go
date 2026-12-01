@@ -51,7 +51,8 @@ type ComponentFlags struct {
 // to run the same function.
 func BuildComponent(f ComponentFlags) (*projectconfig.Config, error) {
 	pc := &projectconfig.Config{
-		Kind: projectconfig.KindComponent,
+		SchemaVersion: projectconfig.CurrentSchemaVersion,
+		Kind:          projectconfig.KindComponent,
 		Project: projectconfig.Project{
 			Provider: f.Provider,
 			URL:      f.ProjectURL,

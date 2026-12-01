@@ -310,7 +310,7 @@ func loadExplicitProjectConfig(abs string, f *config.RawFlags) (*projectconfig.C
 	} else if err := configinit.EnsureExists(abs); err != nil {
 		return nil, "", err
 	}
-	pc, err := configcheck.LoadFromPath(abs)
+	pc, err := configcheck.LoadFromPathAnySchemaVersion(abs)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, "", projectconfig.MissingFileError(abs)
@@ -328,7 +328,7 @@ func loadExplicitProjectConfig(abs string, f *config.RawFlags) (*projectconfig.C
 // guards on SourceConfigPath == "" short-circuit correctly.
 func loadDefaultProjectConfig(abs string, f *config.RawFlags) (*projectconfig.Config, string, error) {
 	if _, statErr := os.Stat(abs); statErr == nil {
-		pc, err := configcheck.LoadFromPath(abs)
+		pc, err := configcheck.LoadFromPathAnySchemaVersion(abs)
 		if err != nil {
 			return nil, "", err
 		}

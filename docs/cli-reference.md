@@ -210,8 +210,16 @@ Stories are created in the `system-test` repo (the repo `implement` works in) an
 gh optivem config init       # write a fresh gh-optivem.yaml from CLI flags (or interactive prompt on a TTY)
 gh optivem config validate   # parse the YAML and validate it against the schema
 gh optivem config preflight  # validate + check every declared repo and tier path exists on disk
-gh optivem config migrate    # idempotently back-fill fields (kind:, project.provider, repos:, and system.db-migration-path when system/db/migrations exists) on a pre-schema-bump file
+gh optivem config migrate    # upgrade the file to the current schema-version (idempotent)
 ```
+
+### Schema version (`schema-version:`)
+
+`gh-optivem.yaml` starts with `schema-version: 1`, the schema the file was written for. `init` and `config init` write the current version. A file without the key is version 0.
+
+`gh optivem implement` (the ATDD runtime) runs only on the current version. A missing or older version stops it with an error that tells you to run `gh optivem config migrate`. A newer version stops it with an error that tells you to upgrade gh-optivem. The other commands (`init`, `compile`, the `system` and `system-test` verbs, `config validate`) still accept an older file.
+
+`config migrate` runs one step per version, in order. The v0 → v1 step fills the values it can work out from the file itself: `kind: system`, `project.provider` (from `project.url`), `repos:` (multi-repo only), and `system.db-migration-path` (only when `system/db/migrations` exists). It then writes `schema-version: 1` as the first key. Running it on a current file changes nothing. It refuses a file whose version is newer than the binary.
 
 `config init` accepts the same YAML-affecting flags as `gh optivem init` (`--owner`, `--repo`, `--system-name`, `--arch`, `--repo-strategy`, `--monolith-lang` / `--backend-lang` / `--frontend-lang`, `--test-lang`, `--project-url`, `--license`, plus the `--system-path` / `--system-test-path` / `--backend-path` / `--frontend-path` tier-path overrides). On a TTY with no required flags set, it drops into the same interactive prompt the `init` command uses. Extra flags: `--force` (overwrite an existing file) and `--dir <dir>` (target directory; ignored when `--config` is set).
 
@@ -253,6 +261,7 @@ Both directions are enforced by `projectconfig.Validate` (Rule 0a), so `gh optiv
 A system project (the default, and what every pre-`kind:` config already means) — abridged to the blocks `kind:` selects on; a complete multitier config also carries `channels:`, `sonar:`, `system.db-migration-path`, and the canonical `system-test.paths.*` keys:
 
 ```yaml
+schema-version: 1
 kind: system
 project:
   provider: github
@@ -277,6 +286,7 @@ system-test:
 A component project — four fields and the tracker identity, nothing else:
 
 ```yaml
+schema-version: 1
 kind: component
 project:
   provider: github
@@ -331,7 +341,7 @@ On a TTY with none of the four component flags set, `config init --kind componen
 gh optivem config migrate
 ```
 
-`migrate` now writes an explicit `kind: system` into a config that has none, prepended as the file's first key. Absent already read as `system`, so this is a legibility change rather than a behaviour change — the default stops being implicit, and a reader can see what kind of project the file describes without knowing that absence was a choice. The step is idempotent: a config that already carries `kind:` (either value) is left untouched, and a run with nothing to back-fill reports `already up to date`. Existing comments and key ordering survive the rewrite.
+`migrate` (as part of its v0 → v1 step) writes an explicit `kind: system` into a config that has none, directly below `schema-version:`. Absent already read as `system`, so this is a legibility change rather than a behaviour change — the default stops being implicit, and a reader can see what kind of project the file describes without knowing that absence was a choice. A config that already carries `kind:` (either value) keeps it, and a file already at the current schema-version is reported as `already up to date`. Existing comments and key ordering survive the rewrite.
 
 ### Checking a project's kind
 

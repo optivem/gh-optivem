@@ -1,3 +1,4 @@
+schema-version: 1
 project:
     provider: github
     url: https://github.com/orgs/optivem/projects/20
