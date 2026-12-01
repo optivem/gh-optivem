@@ -102,7 +102,7 @@ Use the level nouns to narrow to one level:
 			// 2. Start the system (unless the caller already owns the lifecycle).
 			if !assumeRunning {
 				next("Start system")
-				exitOnError(runner.Up(sys, cwdForPath(resolvedSystem), runner.SystemOptions{}))
+				exitOnSystemError(runner.Up(sys, cwdForPath(resolvedSystem), runner.SystemOptions{}))
 			}
 
 			// 3. System-test level — all suites against the running system.

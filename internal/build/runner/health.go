@@ -64,6 +64,17 @@ func WaitForURL(url string, opts HealthOptions) error {
 	return fmt.Errorf("service at %s not ready after %d attempts", url, opts.attempts())
 }
 
+// UnhealthyError is WaitForSystem's failure: the component (or external
+// system) whose probe never answered 200, and the last probe error.
+type UnhealthyError struct {
+	Component Component
+	Err       error
+}
+
+func (e *UnhealthyError) Error() string { return fmt.Sprintf("%s: %v", e.Component.Name, e.Err) }
+
+func (e *UnhealthyError) Unwrap() error { return e.Err }
+
 // WaitForSystem polls every component+externalSystem URL in sys until each
 // returns 200 OK. Components without a URL are skipped. Returns the first
 // failure (with the failed URL) or nil on success.
@@ -73,7 +84,7 @@ func WaitForSystem(sys SystemEntry, opts HealthOptions) error {
 	for _, ext := range sys.ExternalSystems {
 		sp.Update(fmt.Sprintf("checking %s", ext.Name))
 		if err := WaitForURL(ext.probeURL(), opts); err != nil {
-			return fmt.Errorf("%s: %w", ext.Name, err)
+			return &UnhealthyError{Component: ext, Err: err}
 		}
 	}
 	for _, comp := range sys.Components {
@@ -82,7 +93,7 @@ func WaitForSystem(sys SystemEntry, opts HealthOptions) error {
 		}
 		sp.Update(fmt.Sprintf("checking %s", comp.Name))
 		if err := WaitForURL(comp.probeURL(), opts); err != nil {
-			return fmt.Errorf("%s: %w", comp.Name, err)
+			return &UnhealthyError{Component: comp, Err: err}
 		}
 	}
 	return nil

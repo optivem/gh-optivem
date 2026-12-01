@@ -17,8 +17,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
+	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -33,6 +35,32 @@ func exitOnError(err error) {
 	}
 	fmt.Fprintf(os.Stderr, errorFormat, err)
 	os.Exit(1)
+}
+
+// exitOnSystemError is exitOnError for the compose lifecycle commands: a
+// failed `docker compose` step additionally gets a one-line `::error::`
+// annotation naming the compose file, the service (when known) and compose's
+// own error text, so CI surfaces it and scripts see the cause at a glance.
+func exitOnSystemError(err error) {
+	if err == nil {
+		return
+	}
+	if line := systemErrorAnnotation(err); line != "" {
+		fmt.Fprintln(os.Stderr, line)
+	}
+	exitOnError(err)
+}
+
+// systemErrorAnnotation returns the `::error::` line for a compose failure, or
+// "" when err is not one. The message is escaped per the workflow-command
+// rules (%, CR, LF).
+func systemErrorAnnotation(err error) string {
+	var ce *runner.ComposeError
+	if !errors.As(err, &ce) {
+		return ""
+	}
+	msg := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(ce.Summary())
+	return "::error::" + msg
 }
 
 // cwdForPath returns the directory to run docker / setup / suite commands in

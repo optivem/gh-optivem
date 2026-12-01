@@ -143,8 +143,8 @@ func Build(sys *SystemConfig, cwd string, opts BuildOptions) error {
 		if opts.Rebuild {
 			args = append(args, "--no-cache")
 		}
-		if err := runCompose(cwd, args...); err != nil {
-			return fmt.Errorf("build %s: %w", s.Label, err)
+		if err := composeRun(cwd, args...); err != nil {
+			return newComposeError("build", s, nil, err)
 		}
 	}
 	return nil
@@ -194,18 +194,27 @@ func Up(sys *SystemConfig, cwd string, opts SystemOptions) error {
 // field on SystemEntry, defaulting to {"postgres"}.
 var persistentServices = map[string]bool{"postgres": true}
 
+// Seams over the docker / HTTP side effects of upOne, so its failure paths are
+// unit-testable without a daemon.
+var (
+	composeRun    = runCompose
+	composeRunCtx = runComposeCtx
+	waitForSystem = WaitForSystem
+	upRetryDelay  = 10 * time.Second
+)
+
 func upOne(s SystemEntry, cwd string, opts SystemOptions, healthy bool) error {
 	upArgs, err := upComposeArgs(s, cwd, opts, healthy)
 	if err != nil {
-		return fmt.Errorf("up %s: %w", s.Label, err)
+		return newComposeError("up", s, nil, err)
 	}
 
 	const maxAttempts = 3
-	const retryDelay = 10 * time.Second
+	retryDelay := upRetryDelay
 	timeout := opts.upTimeout()
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		err := runComposeCtx(cwd, timeout, upArgs...)
+		err := composeRunCtx(cwd, timeout, upArgs...)
 		if err == nil {
 			lastErr = nil
 			break
@@ -225,18 +234,137 @@ func upOne(s SystemEntry, cwd string, opts SystemOptions, healthy bool) error {
 		break
 	}
 	if lastErr != nil {
-		return fmt.Errorf("up %s: %w", s.Label, lastErr)
+		return newComposeError("up", s, servicesFromUpArgs(upArgs), lastErr)
 	}
 
-	if err := WaitForSystem(s, opts.Health); err != nil {
-		// Dump compose logs for the failed container so the user sees what
-		// happened, then return the error.
-		_ = runCompose(cwd, "-f", s.ComposeFile, "logs", "--tail", fmt.Sprintf("%d", opts.logLines()))
-		return fmt.Errorf("system %s health check: %w", s.Label, err)
+	if err := waitForSystem(s, opts.Health); err != nil {
+		return healthError(s, cwd, opts, err)
 	}
 
 	printEndpointsForEntry(os.Stdout, s)
 	return nil
+}
+
+// healthError builds the health-wait failure: it dumps the compose logs (of
+// the unhealthy service when known, else the whole stack) and folds their tail
+// into the returned error. A failing `logs` call is reported in the error too,
+// never dropped.
+func healthError(s SystemEntry, cwd string, opts SystemOptions, err error) error {
+	var services []string
+	var unhealthy *UnhealthyError
+	if errors.As(err, &unhealthy) && unhealthy.Component.Name != "" {
+		services = []string{unhealthy.Component.Name}
+	}
+	logArgs := []string{"-f", s.ComposeFile, "logs", "--tail", fmt.Sprintf("%d", opts.logLines())}
+	ce := newComposeError("health check", s, services, err)
+	if logErr := composeRun(cwd, logArgs...); logErr != nil {
+		ce.Detail = fmt.Sprintf("(could not read compose logs: %v)", logErr)
+	}
+	return ce
+}
+
+// ComposeError is a failed `docker compose` step of a system lifecycle command
+// (build, up, health check). It names the compose file, the service when known
+// and compose's own error text, so the failure is diagnosable from the error
+// alone.
+type ComposeError struct {
+	Step        string
+	System      string
+	ComposeFile string
+	// Services names the failed service(s) when known: the container compose
+	// reported as failing, else the services the step targeted.
+	Services []string
+	// Detail is an extra note appended to Error() (e.g. a failed log dump).
+	Detail string
+	Err    error
+}
+
+// newComposeError wraps err for step on system s. fallbackServices are used
+// when compose's own output does not name the failing container.
+func newComposeError(step string, s SystemEntry, fallbackServices []string, err error) *ComposeError {
+	ce := &ComposeError{Step: step, System: s.Label, ComposeFile: s.ComposeFile, Services: fallbackServices, Err: err}
+	var ee *composeExecError
+	if errors.As(err, &ee) {
+		if c := failedContainerRE.FindStringSubmatch(ee.Tail); c != nil {
+			ce.Services = []string{"container " + c[1]}
+		}
+	}
+	return ce
+}
+
+// Error is the Summary line followed by the full underlying error (which, for
+// a failed compose invocation, carries compose's stderr tail).
+func (e *ComposeError) Error() string {
+	msg := e.Summary() + "\n" + e.Err.Error()
+	if d := strings.TrimSpace(e.Detail); d != "" {
+		msg += "\n" + d
+	}
+	return msg
+}
+
+func (e *ComposeError) Unwrap() error { return e.Err }
+
+// Summary is the one-line form: step, system, compose file, service (when
+// known) and compose's own error line (else the underlying error).
+func (e *ComposeError) Summary() string {
+	where := "compose file " + e.ComposeFile
+	if len(e.Services) > 0 {
+		where += ", service " + strings.Join(e.Services, ", ")
+	}
+	cause := firstLine(e.Err.Error())
+	var ee *composeExecError
+	if errors.As(e.Err, &ee) {
+		if l := composeErrorLine(ee.Tail); l != "" {
+			cause = l
+		}
+		if errors.Is(ee.Err, context.DeadlineExceeded) {
+			cause = "timed out (context deadline exceeded); last output: " + cause
+		}
+	}
+	return fmt.Sprintf("system %s: docker compose %s failed (%s): %s", e.System, e.Step, where, cause)
+}
+
+// failedContainerRE pulls the container name out of compose / daemon failure
+// lines, e.g. "driver failed programming external connectivity on endpoint
+// shop-backend-1 (...)" or " Container shop-backend-1  Error".
+var failedContainerRE = regexp.MustCompile(`(?:on endpoint|Container) ([A-Za-z0-9][A-Za-z0-9_.-]*)(?: \(|\s+Error)`)
+
+// composeErrorLine returns compose's own error line from its output tail: the
+// last line mentioning an error or failure, else the last non-empty line.
+func composeErrorLine(tail string) string {
+	lines := strings.Split(strings.TrimSpace(tail), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		low := strings.ToLower(l)
+		if strings.Contains(low, "error") || strings.Contains(low, "failed") {
+			return l
+		}
+	}
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// servicesFromUpArgs returns the explicit service names of an `up` argument
+// list (the positional args after the flags), or nil for a whole-stack up.
+func servicesFromUpArgs(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-f":
+			i++
+		case a == "up" || strings.HasPrefix(a, "-"):
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // upComposeArgs decides how upOne brings one stack up and performs any required
@@ -478,11 +606,25 @@ func runCompose(cwd string, args ...string) error {
 	cmd.Stdout = io.MultiWriter(os.Stdout, tail)
 	cmd.Stderr = io.MultiWriter(os.Stderr, tail)
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("docker compose %s: %w\nstderr tail:\n%s",
-			strings.Join(args, " "), err, tail.String())
+		return &composeExecError{Args: args, Err: err, Tail: tail.String()}
 	}
 	return nil
 }
+
+// composeExecError is a failed `docker compose` invocation: its arguments, the
+// process error and the last 16 KB of its combined output (compose's own
+// error text). ComposeError reads Tail to name the cause.
+type composeExecError struct {
+	Args []string
+	Err  error
+	Tail string
+}
+
+func (e *composeExecError) Error() string {
+	return fmt.Sprintf("docker compose %s: %v\nstderr tail:\n%s", strings.Join(e.Args, " "), e.Err, e.Tail)
+}
+
+func (e *composeExecError) Unwrap() error { return e.Err }
 
 // runComposeCtx is runCompose with a hard deadline. If the deadline elapses,
 // the process is killed and the returned error wraps context.DeadlineExceeded
@@ -502,11 +644,10 @@ func runComposeCtx(cwd string, timeout time.Duration, args ...string) error {
 	cmd.Stderr = io.MultiWriter(os.Stderr, tail)
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return fmt.Errorf("docker compose %s: %w", strings.Join(args, " "), context.DeadlineExceeded)
+		return &composeExecError{Args: args, Err: context.DeadlineExceeded, Tail: tail.String()}
 	}
 	if err != nil {
-		return fmt.Errorf("docker compose %s: %w\nstderr tail:\n%s",
-			strings.Join(args, " "), err, tail.String())
+		return &composeExecError{Args: args, Err: err, Tail: tail.String()}
 	}
 	return nil
 }

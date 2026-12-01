@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -83,5 +86,34 @@ func TestStandInPathsFromConfig(t *testing.T) {
 	}
 	if got := standInPathsFromConfig(&projectconfig.Config{}); len(got) != 0 {
 		t.Errorf("empty registry: got %v, want none", got)
+	}
+}
+
+// TestSystemErrorAnnotation_ComposeFailure: a compose failure from
+// `system start` / `system build` gets a single-line ::error:: annotation
+// carrying the compose file, the service and the cause; other errors get none.
+func TestSystemErrorAnnotation_ComposeFailure(t *testing.T) {
+	t.Parallel()
+	ce := &runner.ComposeError{
+		Step:        "health check",
+		System:      "shop",
+		ComposeFile: "docker-compose.local.yml",
+		Services:    []string{"backend"},
+		Err:         errors.New("backend: 50% of probes failed\nsecond line"),
+	}
+	got := systemErrorAnnotation(fmt.Errorf("wrapped: %w", ce))
+	if !strings.HasPrefix(got, "::error::") {
+		t.Fatalf("want ::error:: prefix, got %q", got)
+	}
+	for _, want := range []string{"docker-compose.local.yml", "service backend", "50%25 of probes failed"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("annotation missing %q: %q", want, got)
+		}
+	}
+	if strings.ContainsAny(got, "\r\n") {
+		t.Errorf("annotation must be a single line: %q", got)
+	}
+	if got := systemErrorAnnotation(errors.New("config: system.config not set")); got != "" {
+		t.Errorf("non-compose error: want no annotation, got %q", got)
 	}
 }

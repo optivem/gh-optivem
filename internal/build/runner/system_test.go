@@ -1,9 +1,12 @@
 package runner
 
 import (
+	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestRunComposeError_SurfacesStderr is the canary regression: runCompose
@@ -168,5 +171,152 @@ func TestPlainStartArgs(t *testing.T) {
 				t.Errorf("down = %v, want %v", down, c.wantDown)
 			}
 		})
+	}
+}
+
+// stubComposeSeams replaces upOne's docker/HTTP seams for one test.
+func stubComposeSeams(t *testing.T, run func(cwd string, args ...string) error, runCtx func(cwd string, timeout time.Duration, args ...string) error, wait func(SystemEntry, HealthOptions) error) {
+	t.Helper()
+	origRun, origRunCtx, origWait, origDelay := composeRun, composeRunCtx, waitForSystem, upRetryDelay
+	t.Cleanup(func() {
+		composeRun, composeRunCtx, waitForSystem, upRetryDelay = origRun, origRunCtx, origWait, origDelay
+	})
+	composeRun, composeRunCtx, waitForSystem, upRetryDelay = run, runCtx, wait, 0
+}
+
+var failTestSystem = SystemEntry{Label: "shop", ComposeFile: "docker-compose.local.yml"}
+
+const portConflictTail = ` Container shop-backend-1  Starting
+Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint shop-backend-1 (e3ea984a): Bind for 0.0.0.0:8192 failed: port is already allocated`
+
+// TestUpOne_ComposeUpFailure_ReturnsComposeError pins the port-conflict case:
+// a failing `docker compose up` must come back as an error (never success)
+// naming the compose file, the failing container and compose's own error
+// line, without running the health wait.
+func TestUpOne_ComposeUpFailure_ReturnsComposeError(t *testing.T) {
+	waited := false
+	stubComposeSeams(t,
+		func(string, ...string) error { t.Fatal("unexpected compose call"); return nil },
+		func(_ string, _ time.Duration, args ...string) error {
+			return &composeExecError{Args: args, Err: errors.New("exit status 1"), Tail: portConflictTail}
+		},
+		func(SystemEntry, HealthOptions) error { waited = true; return nil },
+	)
+
+	err := upOne(failTestSystem, ".", SystemOptions{}, true)
+	if err == nil {
+		t.Fatal("upOne returned nil for a failed compose up")
+	}
+	if waited {
+		t.Error("health wait ran after compose up failed")
+	}
+	var ce *ComposeError
+	if !errors.As(err, &ce) {
+		t.Fatalf("want *ComposeError, got %T: %v", err, err)
+	}
+	sum := ce.Summary()
+	for _, want := range []string{"docker compose up failed", "docker-compose.local.yml", "container shop-backend-1", "port is already allocated"} {
+		if !strings.Contains(sum, want) {
+			t.Errorf("Summary() missing %q: %s", want, sum)
+		}
+	}
+	if !strings.Contains(err.Error(), "stderr tail:") {
+		t.Errorf("Error() should carry compose's stderr tail: %s", err)
+	}
+}
+
+// TestUpOne_TimeoutExhaustsRetries_ReturnsError: every attempt timing out
+// must surface as a timeout error after the retries, not as success.
+func TestUpOne_TimeoutExhaustsRetries_ReturnsError(t *testing.T) {
+	attempts := 0
+	stubComposeSeams(t,
+		func(string, ...string) error { return nil },
+		func(_ string, _ time.Duration, args ...string) error {
+			attempts++
+			return &composeExecError{Args: args, Err: context.DeadlineExceeded}
+		},
+		func(SystemEntry, HealthOptions) error { t.Fatal("health wait ran after timeouts"); return nil },
+	)
+
+	err := upOne(failTestSystem, ".", SystemOptions{}, true)
+	if err == nil {
+		t.Fatal("upOne returned nil after every attempt timed out")
+	}
+	if attempts != 3 {
+		t.Errorf("attempts = %d, want 3", attempts)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("want error wrapping context.DeadlineExceeded, got %v", err)
+	}
+	var ce *ComposeError
+	if !errors.As(err, &ce) || !strings.Contains(ce.Summary(), "timed out") {
+		t.Errorf("want a ComposeError summary naming the timeout, got %v", err)
+	}
+}
+
+// TestUpOne_HealthWaitFailure_NamesServiceAndLogsFailure: a health-wait
+// failure names the unhealthy service, and a failed log dump is reported in
+// the error rather than dropped.
+func TestUpOne_HealthWaitFailure_NamesServiceAndLogsFailure(t *testing.T) {
+	var logArgs []string
+	stubComposeSeams(t,
+		func(_ string, args ...string) error {
+			logArgs = args
+			return errors.New("daemon unreachable")
+		},
+		func(string, time.Duration, ...string) error { return nil },
+		func(SystemEntry, HealthOptions) error {
+			return &UnhealthyError{Component: Component{Name: "backend"}, Err: errors.New("service at http://localhost:8192 not ready after 30 attempts")}
+		},
+	)
+
+	err := upOne(failTestSystem, ".", SystemOptions{LogLines: 7}, true)
+	if err == nil {
+		t.Fatal("upOne returned nil for a failed health wait")
+	}
+	if want := []string{"-f", "docker-compose.local.yml", "logs", "--tail", "7"}; strings.Join(logArgs, " ") != strings.Join(want, " ") {
+		t.Errorf("logs args = %v, want %v", logArgs, want)
+	}
+	var ce *ComposeError
+	if !errors.As(err, &ce) {
+		t.Fatalf("want *ComposeError, got %T: %v", err, err)
+	}
+	sum := ce.Summary()
+	for _, want := range []string{"health check failed", "docker-compose.local.yml", "service backend", "not ready"} {
+		if !strings.Contains(sum, want) {
+			t.Errorf("Summary() missing %q: %s", want, sum)
+		}
+	}
+	if !strings.Contains(err.Error(), "could not read compose logs: daemon unreachable") {
+		t.Errorf("Error() should report the failed log dump: %s", err)
+	}
+}
+
+// TestBuild_ComposeFailure_ReturnsComposeError: `system build` surfaces a
+// failed compose build with the compose file and compose's error line.
+func TestBuild_ComposeFailure_ReturnsComposeError(t *testing.T) {
+	stubComposeSeams(t,
+		func(_ string, args ...string) error {
+			return &composeExecError{Args: args, Err: errors.New("exit status 1"), Tail: "#5 ERROR: failed to solve: process \"/bin/sh -c mvn package\" did not complete successfully"}
+		},
+		nil, nil,
+	)
+	err := Build(&SystemConfig{Systems: []SystemEntry{failTestSystem}}, ".", BuildOptions{})
+	var ce *ComposeError
+	if !errors.As(err, &ce) {
+		t.Fatalf("want *ComposeError, got %T: %v", err, err)
+	}
+	if sum := ce.Summary(); !strings.Contains(sum, "docker-compose.local.yml") || !strings.Contains(sum, "failed to solve") {
+		t.Errorf("Summary() should name the compose file and compose's error: %s", sum)
+	}
+}
+
+func TestServicesFromUpArgs(t *testing.T) {
+	got := servicesFromUpArgs([]string{"-f", "c.yml", "up", "-d", "--build", "--force-recreate", "--no-deps", "backend", "frontend"})
+	if strings.Join(got, ",") != "backend,frontend" {
+		t.Errorf("got %v, want [backend frontend]", got)
+	}
+	if got := servicesFromUpArgs([]string{"-f", "c.yml", "up", "-d", "--build"}); len(got) != 0 {
+		t.Errorf("whole-stack up: got %v, want none", got)
 	}
 }

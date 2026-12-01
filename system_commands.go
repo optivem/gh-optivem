@@ -59,7 +59,7 @@ func newSystemBuildCmd() *cobra.Command {
 			exitOnError(err)
 			sys, err := runner.LoadSystem(resolved)
 			exitOnError(err)
-			exitOnError(runner.Build(sys, cwdForPath(resolved), runner.BuildOptions{Rebuild: rebuild}))
+			exitOnSystemError(runner.Build(sys, cwdForPath(resolved), runner.BuildOptions{Rebuild: rebuild}))
 		},
 	}
 	cmd.Flags().BoolVar(&rebuild, "rebuild", false, "Force a full rebuild from scratch (no layer cache reuse)")
@@ -115,7 +115,7 @@ recreated (--no-deps). It is an error if no service matches.`,
 			exitOnError(err)
 			sys, err := runner.LoadSystem(resolved)
 			exitOnError(err)
-			exitOnError(runner.Up(sys, cwdForPath(resolved), opts))
+			exitOnSystemError(runner.Up(sys, cwdForPath(resolved), opts))
 		},
 	}
 	cmd.Flags().BoolVar(&restart, "restart", false, "Also force-recreate every non-persistent service (reloads stub mappings, re-runs migrations) even when no image changed; keeps the database running")
