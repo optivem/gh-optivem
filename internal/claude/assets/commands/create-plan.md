@@ -1,23 +1,27 @@
-Turn a rough idea into a new plan file, then discuss it with the user and refine the plan in place. Creates the file from the idea, leads with the outcomes (goals + what you get), fills in steps below, and only commits when the user confirms. No code changes — this builds the *plan*, not the codebase.
+Turn one **big** GitHub issue into a working plan file, then discuss it with the user and refine the plan in place. Work is tracked in issues; a plan exists only as the temporary working document for a big issue that is being actively worked on (multi-session, multi-repo, or decisions to record as you go), and is deleted when the work is done. Creates the file from the issue, leads with the outcomes (goals + what you get), fills in steps below, and only commits when the user confirms. No code changes — this builds the *plan*, not the codebase.
 
 ## When to use which plan command
 
-- `/create-plan` (this one) — you have an **idea but no plan file yet**. Creates the file from scratch, then iterates with you. Outputs a new `plans/*.md` in the **current repo** (the repo of the working directory this chat is in).
+- `/create-issue` — you have an **idea, a bug or a hand-off**: it becomes an issue, not a plan. Start there.
+- `/solve-issues` — implement **small** issues directly from the issue, with no plan file.
+- `/create-plan` (this one) — a **big issue** is about to be worked on and needs a working plan. Creates the file, then iterates with you. Outputs a new `plans/*.md` in the **issue's repo**.
 - `/refine-plan` — a plan file **already exists**; walk it item by item and rewrite based on discussion.
 - `/review-plan` — check an existing plan against the **current code state** and prune done/obsolete items.
 - `/execute-plan` — **implement** an existing plan (code changes + commits).
 - `/update-plan` — batch sync an existing plan with decisions already made earlier in this conversation.
 - `/explain-plan` — fast, high-level read of an existing plan's *why* and *end result*.
 
-If the user invoked `/create-plan` but a plan file for this idea already exists, point that out and offer `/refine-plan` instead.
+If the user invoked `/create-plan` but a plan file for this issue already exists, point that out and offer `/refine-plan` instead. If the issue is small (one session, one repo, no decisions to record), recommend `/solve-issues` instead of a plan.
 
 ## Input
 
-The idea is provided as `$ARGUMENTS` (free-form: a sentence, a paragraph, a brain-dump). If no argument is given, ask the user for the idea in one line, then proceed.
+`$ARGUMENTS` is an issue ref (`#12`, `shop#12`, `optivem/shop#12`, or a URL), optionally followed by notes. Read it with `gh issue view <N> -R <owner/repo> --json title,body,comments`; its Why / Done when become the plan's TL;DR and Outcomes.
+
+If `$ARGUMENTS` is an idea with no issue, don't write a plan for it: run `/create-issue` first (recommend this), then come back with the issue ref. If no argument is given, ask for the issue in one line.
 
 ## Where the plan is saved
 
-Plans live in the **current repo's own `plans/` directory** — the repo of the working directory this chat is in, *not* a hardcoded central repo. A plan about a repo's code belongs with that code, so it travels with the repo and is found by anyone working there. Named `YYYYMMDD-HHMM-<slug>.md` (match the repo's existing plan-naming convention if its `plans/` already uses a different shape).
+Plans live in the **issue's repo's own `plans/` directory** (normally the repo of the working directory this chat is in), *not* a hardcoded central repo. A plan about a repo's code belongs with that code, so it travels with the repo and is found by anyone working there. Named `YYYYMMDD-HHMM-<slug>.md` (match the repo's existing plan-naming convention if its `plans/` already uses a different shape).
 
 Resolve the path and timestamp dynamically (never hardcode):
 ```bash
@@ -35,6 +39,8 @@ The file leads with outcomes and puts steps below. Use this skeleton:
 
 ```markdown
 # <YYYY-MM-DD HH:MM:SS UTC> — <Human-readable title>
+
+**Issue:** <owner/repo>#<N>
 
 ## TL;DR
 
@@ -64,6 +70,7 @@ What we get out of this — the goals and deliverables:
 - <anything unresolved that the discussion still needs to settle>
 ```
 
+- **`**Issue:**`** is mandatory: the plan is the working document for that issue, and the issue stays the source of truth.
 - **`## TL;DR`** is mandatory and goes first — `/explain-plan` and `/execute-plan` key off this exact block, so populating it here means a later `/explain-plan` is a pure read.
 - **`## Outcomes`** is the user's headline ask: goals and what you walk away with, stated as results ("dark mode persists across reloads"), not tasks ("add a toggle"). This is what the user reviews first.
 - **`## ▶ Next executable step (resume here)`** is the **resume contract**: it lets the user re-enter the plan any time with just `/clear` + `/execute-plan <this file>` — no custom prompt. It always names the *single* next concrete unit, fully grounded. `/execute-plan` keeps it current (replaces it as each unit completes). Mandatory on every plan; for a trivial linear plan it can simply mirror the first open Step.
@@ -81,7 +88,7 @@ What we get out of this — the goals and deliverables:
 
 ## Phase 1 — Draft from the idea
 
-1. Read `$ARGUMENTS`. Do **not** scan the codebase or run tools unless the idea is too vague to draft outcomes from — creating the skeleton should be cheap. If the idea is genuinely ambiguous, ask **one** clarifying question (via `AskUserQuestion`), then draft.
+1. Read the issue (and the notes in `$ARGUMENTS`). Do **not** scan the codebase or run other tools unless the issue is too vague to draft outcomes from — creating the skeleton should be cheap. If the idea is genuinely ambiguous, ask **one** clarifying question (via `AskUserQuestion`), then draft.
 2. Write the skeleton above to `$PLANS_DIR/$TS-<slug>.md` in **one `Write`**. Fill in TL;DR, Outcomes, and a first coarse pass at Steps. Mark anything you inferred (rather than the user stated) in `## Open questions` so it surfaces for discussion.
 3. Show the user the **Outcomes** and **Open questions** in chat (not the whole file) and invite discussion: *"Drafted `<filename>`. Here's what I think you get out of it — what's off?"*
 
@@ -122,4 +129,4 @@ When the user signals the plan is ready, **do not commit automatically.** Ask:
 - **Don't commit without confirmation.** Phase 3 is an explicit gate. Scope the commit to the current repo only (the one the plan file lives in).
 - **Current repo, not a central one.** Save the plan in the current repo's `plans/` dir (`$(git rev-parse --show-toplevel)/plans`), never a hardcoded `courses/plans`. The plan lives with the code it concerns.
 - **Dynamic paths only.** Resolve the repo root and timestamp at runtime; never hardcode a local path or date.
-- **One plan per invocation.** If the user has several ideas, run the command once per idea.
+- **One plan per issue, and only for a big issue.** Ideas and small work go into issues (`/create-issue`, `/solve-issues`), never into a plan.

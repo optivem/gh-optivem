@@ -26,10 +26,12 @@
 
 ## Work Tracking: GitHub Issues, Not Plan Files
 
-- New ideas, features, backlog items and bug fixes go into a GitHub issue in the repo that will do the work (e.g. shop, gh-optivem, event-hub), not into a new `plans/` file. Propose the issue (title, repo, one-line summary) and create it only after the user approves.
+- Every piece of work (new ideas, features, backlog items, bug fixes, hand-offs to another session or computer) starts as a GitHub issue: the single source of truth. Propose it (title, repo, one-line summary) and create it only after the user approves (`/create-issue`); the one exception is `/fix-bug`, which files its bug issue directly.
+- File each issue in the repo that does the work (e.g. shop, gh-optivem, event-hub). Strategy, product, positioning, naming, roadmap and client items go in the private `optivem/hq` repo, never in a public repo.
 - Issue body shape: **Why**, **Done when**, optional **Steps** checklist, and a source link if it came from somewhere else.
-- Existing dated plans may run to completion as plans; when one is abandoned or deferred, move what is left into an issue and delete the plan file.
-- Short session hand-offs (a few steps for the next session or another computer) may still be plan files.
+- Small issues are executed straight from the issue (`/solve-issues`), with no plan file.
+- A plan file exists only for one big issue that is actively being worked on (multi-session, multi-repo, or decisions to record as you go). It links to its issue, holds only the how and the current state, and is deleted when the work is done; then propose closing the issue. If nobody is working on it this week, it belongs in an issue, not a plan.
+- Parked issues: triage regularly (`/issue-triager`); close ones with no real trigger as "not planned" rather than letting them pile up.
 
 ## CLI Preferences
 

@@ -99,10 +99,10 @@ When the repo has multiple SonarCloud project keys, do **not** fix all issues in
    - The project key and the path to its issues JSON.
    - The repo-relative source root (e.g. `system/monolith/java`, `system-test/typescript`).
    - The skip list (e.g. rules already deemed intentional like `typescript:S7739` for the BDD `.then` DSL — pass these in explicitly so the subagent doesn't re-investigate).
-   - The deferred-plan path (see **Deferred-plan file naming** below) — one file per subagent, suffixed with the project/group so concurrent subagents don't race on the same file. Pass the exact path in; do not let the subagent invent its own name.
+   - The deferred-notes path `<repo>/.tmp/sonar/deferred-<group>.md` (see **Deferred items become one issue** below): one file per subagent, suffixed with the project/group so concurrent subagents don't race on the same file. Pass the exact path in; do not let the subagent invent its own name.
    - Instructions to fix, run the local build/typecheck for that project once, and **commit** for that project (using the per-project commit pattern in Phase 5). Subagents commit on their own — do not collect changes back to main.
 3. Each subagent returns a short structured summary (fixed count, deferred count, commit SHA) — the main thread aggregates these into the final report.
-4. **If two or more subagents deferred issues, write a parent umbrella plan** linking those child plans (see **Parent / child deferred plans** below) so the deferred work has a single `/execute-plan` entry point and lands as one combined commit.
+4. **If any subagent deferred issues**, the main thread merges all deferred-notes files into one proposed GitHub issue (see **Deferred items become one issue** below).
 
 Subagent prompts should be self-contained: include the rule's expected fix where it's a known mechanical pattern (e.g. "`new Error(...)` → `new TypeError(...)` for S7786", "return type `: ClassName` → `: this` for S6565 on fluent builder methods that `return this`"), so the subagent doesn't need to re-fetch rule descriptions.
 
@@ -123,38 +123,30 @@ For each issue:
    Cache rule descriptions in-memory across the run — don't re-fetch for repeated rules.
 3. **Apply the fix** with Edit (or Write for new files, e.g. missing `equals`/`hashCode` helper).
 4. **Verify locally.** If the repo has a build target that compiles the changed language, run it once per batch (group fixes per-file, then run build after the batch on that file). Do not run a full build after every single issue.
-5. **Defer blockers — do not stop the whole run.** If a fix is ambiguous, affects public API, or the build fails after your change, do **not** halt the run waiting for input. Instead, append the issue to the deferred-plan file (see **Deferred-plan file naming** below) and continue with the remaining issues. Mention the deferred file at the end in the final report.
+5. **Defer blockers — do not stop the whole run.** If a fix is ambiguous, affects public API, or the build fails after your change, do **not** halt the run waiting for input. Instead, append the issue to the deferred-notes file (see **Deferred items become one issue** below) and continue with the remaining issues.
 
-   Inside the file, lead with the `# <YYYY-MM-DD HH:MM:SS UTC> — …` title and a `**Run started:** YYYY-MM-DD HH:MM UTC` line (per the plan template). Each issue gets its own section with: rule, file:line, message, what was tried, the open question / decision needed.
+   Each deferred finding gets its own section with: SonarCloud project key, rule, file:line, message, what was tried, the open question / decision needed.
 6. **Do not mark the issue as resolved via the API.** SonarCloud will auto-resolve issues on the next analysis run after the commit stage executes.
 
-### Deferred-plan file naming
+### Deferred items become one issue
 
-Deferred-plan files are plan files — name them with the repo's standard plan-naming convention, **not** an ad-hoc shape. The canonical convention is defined in `/create-plan` ("Where the plan is saved"): `plans/YYYYMMDD-HHMM-<slug>.md`, with an in-file header `# <YYYY-MM-DD HH:MM:SS UTC> — <Human-readable title>`. Match the repo's existing `plans/` shape if it differs (e.g. some plans use `YYYYMMDD-HHMMSS-`).
-
-For this command the slug is `sonar-deferred` plus a group suffix when multiple subagents run concurrently (one file each, to avoid write races):
+Deferred findings are tracked as **one GitHub issue per run**, not as plan files. Scratch notes during the run go to the git-ignored `.tmp/` folder:
 
 ```bash
-TS="$(date -u +%Y%m%d-%H%M)"                       # e.g. 20260618-0733
-# single inline run:        plans/$TS-sonar-deferred.md
-# per-subagent (Phase 4):   plans/$TS-sonar-deferred-<group>.md   e.g. -java-tests, -dotnet-tests, -typescript
+TS="$(date -u +%Y%m%d-%H%M)"                    # resolve once at the start of the run
+# single inline run:   .tmp/sonar/deferred.md
+# per subagent:        .tmp/sonar/deferred-<group>.md   e.g. -java-tests, -dotnet-tests, -typescript
 ```
 
-Resolve `$TS` once at the start of the run with `date -u +%Y%m%d-%H%M` so every file from the same run shares one timestamp prefix and sorts together. Each `/fix-sonar-warnings` run gets its own timestamped file(s) — never overwrite a prior run's deferred file.
+After the commit (Phase 5), if anything was deferred, the main thread merges the notes into one issue draft for the repo:
 
-### Parent / child deferred plans
+- **Title**: `SonarCloud: <N> deferred findings from the <TS> fix run`
+- **Body** (the `/create-issue` shape): **Why** (these findings need a decision or an API change, so they were not auto-fixed), **Done when** (each finding is fixed or marked won't-fix with a reason), **Steps** (one checkbox per finding, grouped per SonarCloud project key, each with rule, file:line, message, what was tried and the decision needed, with a recommendation).
+- **Label**: `sonar` if the repo has it, otherwise none.
 
-When a run defers issues across **two or more** project keys, after writing the per-project child plans the main thread also writes a **parent umbrella plan**:
+Check first for an open issue from an earlier run (`gh issue list -R <owner/repo> --search "SonarCloud deferred findings in:title" --state open`). If one exists, propose adding the new findings to it as a comment instead.
 
-```bash
-# parent (only when ≥2 children deferred):  plans/$TS-sonar-deferred-execute-all.md
-```
-
-Contract:
-- **Child plans** own per-project detail, rationale, and resolved decisions (the *why*).
-- **Parent plan** owns the cross-project *execution*: it links every child, then consolidates their executable steps in order and ends with ONE combined verification (`compile-all.sh` + `--sample` tests) and ONE combined commit — matching the Phase 5 one-commit-per-repo rule. The parent is the `/execute-plan` entry point; since `/execute-plan` runs a single file's items and does not recurse into linked children, the parent must **inline** the steps, not just link them.
-- At fix-time the children still hold open questions, so the parent starts as a thin stub (links + the one-commit contract) and becomes fully executable once each child is run through `/refine-plan`.
-- Emit a parent only for **≥2** deferring children; a single child is already its own plan.
+Creating the issue is the one step that waits for the user (Phase 6). Delete the `.tmp/sonar/deferred*.md` notes once the issue exists.
 
 ### Phase 5: Commit
 
@@ -184,7 +176,7 @@ When all fixes for the repo are staged and verified:
      ```
    - **Do not use ad-hoc `git add` / `git commit`** (per CLAUDE.md, `gh optivem commit` is mandatory for all commit/push operations).
    - List every file the run touched in a single `--paths` value. Do NOT split one SonarCloud run into multiple `gh optivem commit --paths` calls — the user prefers one commit for the whole run.
-2. **Auto-commit — do not block on the user.** Per the global `feedback_auto_commit` rule, run `gh optivem commit` without asking. The only things that wait for the user are items written to the deferred-plan file(s) (see Phase 4 step 5 and **Deferred-plan file naming**).
+2. **Auto-commit — do not block on the user.** Per the global `feedback_auto_commit` rule, run `gh optivem commit` without asking. The only thing that waits for the user is filing the deferred-findings issue (see **Deferred items become one issue**).
 3. Commit via `gh optivem commit` (per CLAUDE.md — never ad-hoc), scoped to the repo and to the files the run touched (`--yes` is required because the agent shell has no TTY):
    ```bash
    gh optivem commit --repo <repo-name> --yes --paths "<space-separated files the run changed>" "<summary>"
@@ -200,10 +192,10 @@ SonarCloud fix run — <repo>
   Skipped:  K issues (list with reason: needs API change / human judgment / blocked on decision)
   Unclear:  J issues (list with question)
   Commits:  <sha1>, <sha2>
-  Deferred: <child plan paths>  (+ parent: plans/$TS-sonar-deferred-execute-all.md when ≥2 children)
+  Deferred: D findings (proposed issue below)
 ```
 
-When a parent umbrella plan was written, point the user at it as the single next step: `/refine-plan` each child, then `/execute-plan plans/$TS-sonar-deferred-execute-all.md`.
+If anything was deferred, show the proposed issue (title, repo, one line per finding with its recommended decision) and ask once: *"File this issue? (yes / not yet)"*. On yes, create it and give the next step: `/solve-issues <owner/repo>#<N>`.
 
 ## Rules
 

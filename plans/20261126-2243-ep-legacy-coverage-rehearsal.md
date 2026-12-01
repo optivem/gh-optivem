@@ -1,6 +1,6 @@
 # 2026-11-26 21:43 UTC — Legacy coverage on EP: first real `characterize` run, use cases first
 
-> Follows the Substack series *acceptance-testing-legacy-code-ai* (`substack/articles/published/2026-11-11-*-pipeline-use-case-diagram.md`, `...-use-case-narrative-business-rules.md`, draft `2026-11-26-*-acceptance-criteria.md`). Is the "characterize proven end-to-end" proof that issues #79 (HTML visualizations), #80 (greenfield modelling) and #81 (client adoption, Phase 1 item 3) are all sequenced behind.
+> Follows the Substack series *acceptance-testing-legacy-code-ai* (`substack/articles/published/2026-11-11-*-pipeline-use-case-diagram.md`, `...-use-case-narrative-business-rules.md`, draft `2026-11-26-*-acceptance-criteria.md`). Is the "characterize proven end-to-end" proof that issues optivem/hq#3 (HTML visualizations), optivem/hq#4 (greenfield modelling) and optivem/hq#5 (client adoption, Phase 1 item 3) are all sequenced behind.
 
 ## TL;DR
 

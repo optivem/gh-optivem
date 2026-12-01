@@ -1,6 +1,6 @@
 # 2026-12-01 10:48 CET — ATDD as a standalone product: runs on any project, releases on its own track
 
-> Unblocks Step 0 of `../20261126-2243-ep-legacy-coverage-rehearsal.md` (EP config blocker): that step should wait on Step 1 here rather than get its own one-off plan. Related: #81 (client projects are never scaffolded by us).
+> Unblocks Step 0 of `../20261126-2243-ep-legacy-coverage-rehearsal.md` (EP config blocker): that step should wait on Step 1 here rather than get its own one-off plan. Related: optivem/hq#5 (client projects are never scaffolded by us).
 
 ## TL;DR
 
@@ -31,7 +31,7 @@ In the ATDD product. The split is not "once vs repeated". It is "creates a proje
 |---|---|---|
 | New project from our template | scaffolder `init` (separate product) | `implement` per ticket |
 | Existing legacy system | `characterize` (baseline use cases + acceptance tests, no system code changed) | `implement` per ticket |
-| New product idea | planned `envision` (#80) | `implement` per ticket |
+| New product idea | planned `envision` (optivem/hq#4) | `implement` per ticket |
 
 `characterize` runs roughly once per system, like the scaffolder. It still belongs to ATDD because:
 - it uses the same agents, DSL, drivers and config

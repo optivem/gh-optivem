@@ -61,7 +61,7 @@ Next session:
 
 If the plan declares its own chunk ordering, name the next chunk explicitly: *"Next session is the `<name>` chunk; type `/clear` then `/execute-plan plans/foo.md` and I'll resume there."* Always include the literal slash-commands the user needs to type — don't make them remember.
 
-If only deferred items remain, say so plainly and skip the hand-off block: deferred items are a backlog signal, not a next-session signal.
+If only deferred items remain, don't keep them in the plan: propose moving them into the plan's issue (a comment listing what remains) or into new issues via `/create-issue`, then delete the plan file. A plan only lives while its issue is actively worked on.
 
 The hand-off block goes at the very end of the final response, after the per-repo commit summary.
 
@@ -112,6 +112,7 @@ When all items in scope are done (or only blocked/deferred ones remain):
 1. Summarize per repo: items completed, files changed, test/build results, commits made, decisions you made on the user's behalf, and anything blocked or deferred (with output for failures). Don't claim "all done" without evidence.
 2. **If human verification is needed** (UI behaviour, manual testing, a judgment call on the result, reviewing risky diffs), ask the user to test/review and say exactly what to check. Otherwise just report completion.
 3. Include the hand-off block (see above) if items remain.
+4. **When the plan is finished** (file deleted), and it names an `**Issue:**`, propose closing that issue: *"Close <owner/repo>#N? (yes / not yet)"*. On yes: `gh issue close <N> -R <owner/repo> --comment "Done in <sha(s)>."`. Never close without approval.
 
 ---
 
@@ -254,7 +255,7 @@ After each item is resolved (by any outcome), update the plan file to record wha
 | Modified & committed | **Delete the item** |
 | Skipped | **Delete the item** |
 | Rejected | **Delete the item** — but if the rejection creates new work (e.g. "do the opposite"), add a new item for that work |
-| Deferred | `- [ ] Item N: ... — ⏳ Deferred: <reason>` |
+| Deferred | `- [ ] Item N: ... — ⏳ Deferred: <reason>`; at the end of the run, move deferred items into the plan's issue or a new issue (see the hand-off section) |
 
 **Resolved items are deleted** — the plan file should only show what's left to do. The git history is the record of what was done. Only deferred items remain visible.
 
@@ -270,4 +271,5 @@ Deletions happen **as soon as each item's work is done**, in both modes — Step
 - Never bypass a gate a user would reasonably want: explicit "stop and ask user" markers in the plan, destructive operations (release deletion, force-push, dropping data), or actions visible to third parties (published releases, GitHub comments).
 - If a item affects multiple repos, handle each repo with its own commit.
 - If execution fails and cannot be fixed within the scope of the item, stop and explain the error. Do not auto-fix; propose a solution and wait for approval.
-- After the last item, summarize what was completed and what was skipped.
+- After the last item, summarize what was completed and what was skipped, and propose closing the plan's issue (never close without approval).
+- Reference the plan's issue in commit messages (`(<owner/repo>#N)`), without `Fixes`/`Closes` keywords.
