@@ -329,10 +329,15 @@ type System struct {
 	// The field is **gh-optivem-owned in name** (Family A canonical key
 	// `system-db-migration-path`) and **operator-owned in value** (paths can
 	// point at a legacy SQL tree outside the gh-optivem-aware layout).
-	// `gh optivem init` writes the default `system/db/migrations` matching
-	// the shop template; `Validate` (Rule 22b) requires it when
-	// architecture is set; `gh optivem config migrate` back-fills the
-	// default exactly once for pre-this-plan configs.
+	//
+	// Optional. Projects scaffolded by `gh optivem init` always have it
+	// (init writes the default `system/db/migrations`, matching the shop
+	// template); a project not scaffolded by gh-optivem may have no
+	// migrations at all. Empty means "this project has no migration set":
+	// the `system-db-migration-path` scope layer is then not applicable
+	// and is skipped, never resolved to a made-up path. `gh optivem config
+	// migrate` back-fills the default only when that directory exists
+	// next to the config (scaffolded shape).
 	//
 	// The scope-eligibility side of this lives in
 	// `internal/atdd/phase_scopes.go` (`FamilyAPathKeysInScope`) — without
@@ -493,6 +498,16 @@ func IsExternalRegistryPathKey(key string) bool {
 	return key == ExternalSimulatorPathKey || key == ExternalStubPathKey
 }
 
+// DbMigrationPathKey is the Family A scope key for system.db-migration-path.
+const DbMigrationPathKey = "system-db-migration-path"
+
+// IsOptionalSystemPathKey reports whether key names an optional system path:
+// one a project may leave empty because it has no such layer (a project with
+// no migration set has no system.db-migration-path).
+func IsOptionalSystemPathKey(key string) bool {
+	return key == DbMigrationPathKey
+}
+
 // ExternalRegistryPaths returns the distinct, sorted, non-empty paths the
 // external-systems: registry declares for the given registry-projected scope
 // key: the simulator dirs of every real-kind: simulator system
@@ -650,7 +665,7 @@ var reservedPlaceholderKeys = map[string]struct{}{
 	"language":                 {},
 	"architecture":             {},
 	"system-path":              {},
-	"system-db-migration-path": {},
+	DbMigrationPathKey: {},
 	"system-test-path":         {},
 	"sut-namespace":            {},
 }
@@ -708,7 +723,7 @@ func (c *Config) PlaceholderMap() map[string]string {
 	out[UseCasesPathKey] = c.UseCasesPath()
 	out["architecture"] = c.System.Architecture
 	out["system-path"] = c.System.Path
-	out["system-db-migration-path"] = c.System.DbMigrationPath
+	out[DbMigrationPathKey] = c.System.DbMigrationPath
 	out["system-test-path"] = c.SystemTest.Path
 	out["sut-namespace"] = c.SutNamespace()
 	out["language"] = c.SystemTest.Lang
@@ -792,7 +807,7 @@ func (c *Config) Validate() error {
 	// system-test:, channels:, or external-systems:, and a system config
 	// may not carry component:. Because a component config therefore has
 	// an empty system: block, every architecture-keyed rule below (Rules
-	// 7, 17/18, 22a, 22b, and the channel-adapter join) is a no-op for
+	// 7, 17/18, 22a, and the channel-adapter join) is a no-op for
 	// kind: component by construction — the cascade is unreachable rather
 	// than separately suppressed.
 
@@ -1181,19 +1196,6 @@ func (c *Config) validateFamilyBPresence() error {
 			return fmt.Errorf("config: system.architecture is set; %s required (canonical Family B keys must be explicitly configured — see internal/projectconfig/path-keys.md for the supported set)",
 				strings.Join(missing, ", "))
 		}
-	}
-
-	// Rule 22b: when system.architecture is set, system.db-migration-path
-	// must be set. The migration set is shared infrastructure consumed by
-	// every SUT (3 langs × 2 archs); the gh-optivem-owned name +
-	// operator-owned value contract treats it as Family A path-shaped key
-	// system-db-migration-path. `gh optivem init` writes the
-	// shop-template default (`system/db/migrations`); `gh optivem config
-	// migrate` back-fills the same default exactly once for pre-this-plan
-	// configs. After that, operators own the value.
-	if c.System.Architecture != "" && c.System.DbMigrationPath == "" {
-		return fmt.Errorf("config: system.architecture is set; system.db-migration-path is required (run `gh optivem config migrate` to back-fill the default %q for a pre-this-plan config)",
-			DefaultDbMigrationPath)
 	}
 	return nil
 }

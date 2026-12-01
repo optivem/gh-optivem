@@ -210,7 +210,7 @@ Stories are created in the `system-test` repo (the repo `implement` works in) an
 gh optivem config init       # write a fresh gh-optivem.yaml from CLI flags (or interactive prompt on a TTY)
 gh optivem config validate   # parse the YAML and validate it against the schema
 gh optivem config preflight  # validate + check every declared repo and tier path exists on disk
-gh optivem config migrate    # idempotently back-fill required fields (kind:, project.provider, repos:, system.db-migration-path) on a pre-schema-bump file
+gh optivem config migrate    # idempotently back-fill fields (kind:, project.provider, repos:, and system.db-migration-path when system/db/migrations exists) on a pre-schema-bump file
 ```
 
 `config init` accepts the same YAML-affecting flags as `gh optivem init` (`--owner`, `--repo`, `--system-name`, `--arch`, `--repo-strategy`, `--monolith-lang` / `--backend-lang` / `--frontend-lang`, `--test-lang`, `--project-url`, `--license`, plus the `--system-path` / `--system-test-path` / `--backend-path` / `--frontend-path` tier-path overrides). On a TTY with no required flags set, it drops into the same interactive prompt the `init` command uses. Extra flags: `--force` (overwrite an existing file) and `--dir <dir>` (target directory; ignored when `--config` is set).

@@ -191,7 +191,10 @@ func checkUpstreamDone(target Target, channel string, cfg *projectconfig.Config,
 			fmt.Sprintf("run `gh optivem implement --target driver-adapter --channel %s` and commit it first", channel)); err != nil {
 			return err
 		}
-		if first := cfg.ExecutionChannels()[0]; channel != first {
+		// The common layer's footprint is the migration set; a project with
+		// no migration set (empty system.db-migration-path) has no common
+		// footprint to detect, so the precondition does not apply.
+		if first := cfg.ExecutionChannels()[0]; channel != first && cfg.System.DbMigrationPath != "" {
 			if err := requireDone(repoPath, fmt.Sprintf("the common layer (built on the first channel %q)", first),
 				commonFootprint(cfg),
 				fmt.Sprintf("run `gh optivem implement --target system --channel %s` first so the common layer lands", first)); err != nil {
@@ -250,6 +253,7 @@ func driverAdapterFootprint(cfg *projectconfig.Config, channel string) []string 
 // commonFootprint is the channel-agnostic common layer's irreducible artifact:
 // the shared DB migrations (system-db-migration-path), written only when the
 // first channel's --target system runs with common:true (D-common option b).
+// Only consulted when system.db-migration-path is set (it is optional).
 func commonFootprint(cfg *projectconfig.Config) []string {
 	return nonEmptyPaths(layerPath(cfg, "system-db-migration-path"))
 }

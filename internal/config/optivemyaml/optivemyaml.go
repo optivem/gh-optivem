@@ -148,8 +148,10 @@ func mapRepoStrategy(s string) string {
 // `system/db/migrations` whenever architecture is set — the migration
 // set is architecture- and language-agnostic, one shared directory tree
 // consumed by every SUT (3 langs × 2 archs) via a Flyway sidecar.
-// Validate Rule 22b requires this field once architecture is set; the
-// scaffolder owns the initial value, then the operator owns it.
+// The field is optional in gh-optivem.yaml (a project not scaffolded by
+// gh-optivem may have no migrations), but a scaffolded project always has
+// the migration tree, so the scaffolder writes the initial value; then the
+// operator owns it.
 func buildSystem(cfg *config.Config, derived projectconfig.DerivedSonar) projectconfig.System {
 	s := projectconfig.System{Architecture: cfg.Arch}
 	switch cfg.Arch {

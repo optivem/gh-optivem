@@ -222,6 +222,10 @@ func resolveLayer(layer string, cfg *projectconfig.Config) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		if v == "" {
+			// Optional key with no configured value: not applicable.
+			return nil, nil
+		}
 		return []string{v}, nil
 	}
 	v, ok := cfg.SystemTest.Paths[layer]
@@ -232,6 +236,10 @@ func resolveLayer(layer string, cfg *projectconfig.Config) ([]string, error) {
 }
 
 // resolveFamilyAPath maps a Family A path-shaped key to its Config accessor.
+// An empty system-path is an error (monolith-only skip is handled by the
+// caller); an empty system.db-migration-path returns "" with no error — the
+// field is optional and empty means the project has no migration set, so the
+// layer is not applicable.
 func resolveFamilyAPath(layer string, cfg *projectconfig.Config) (string, error) {
 	switch layer {
 	case "system-path":
@@ -240,9 +248,6 @@ func resolveFamilyAPath(layer string, cfg *projectconfig.Config) (string, error)
 		}
 		return cfg.System.Path, nil
 	case "system-db-migration-path":
-		if cfg.System.DbMigrationPath == "" {
-			return "", fmt.Errorf("layer %q resolves to empty system.db-migration-path in gh-optivem.yaml", layer)
-		}
 		return cfg.System.DbMigrationPath, nil
 	default:
 		return "", fmt.Errorf("layer %q is in FamilyAPathKeysInScope but has no Config accessor", layer)

@@ -1095,10 +1095,9 @@ repos:
 // ---------------------------------------------------------------------------
 
 // TestRunConfigMigrate_BackfillsDbMigrationPathWhenAbsent pins the
-// one-shot back-fill: a pre-this-plan config (no system.db-migration-path)
-// gets the doctrinal default inserted into the system: block. Mirrors
-// the sut-namespace SSoT-join precedent — operators who set a
-// non-default value are unaffected by re-running migrate (idempotent).
+// back-fill for a scaffolded-shape project: no system.db-migration-path in
+// the config, but the default system/db/migrations directory exists next to
+// it, so the doctrinal default is inserted into the system: block.
 // dbMigrationPathTestBody extends monoRepoMonolithBody with a fully-
 // populated paths: block so the LoadFromPath call after migrate doesn't
 // fail on the unrelated Rule 22a (paths: required). Tests append/replace
@@ -1128,6 +1127,9 @@ func TestRunConfigMigrate_BackfillsDbMigrationPathWhenAbsent(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
+	if err := os.MkdirAll(filepath.Join(dir, "system", "db", "migrations"), 0o755); err != nil {
+		t.Fatalf("seed migrations dir: %v", err)
+	}
 	changed, err := runConfigMigrate(path)
 	if err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -1142,6 +1144,30 @@ func TestRunConfigMigrate_BackfillsDbMigrationPathWhenAbsent(t *testing.T) {
 	if cfg.System.DbMigrationPath != projectconfig.DefaultDbMigrationPath {
 		t.Errorf("db-migration-path: got %q, want %q",
 			cfg.System.DbMigrationPath, projectconfig.DefaultDbMigrationPath)
+	}
+}
+
+// TestRunConfigMigrate_DbMigrationPathNotBackfilledWithoutMigrationsDir pins
+// that the optional field stays absent for a project with no migration set:
+// migrate never writes a path that does not exist on disk.
+func TestRunConfigMigrate_DbMigrationPathNotBackfilledWithoutMigrationsDir(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, projectconfig.Path)
+	body := kindSystemPrefix + strings.Replace(dbMigrationPathTestBody,
+		"  db-migration-path: system/db/migrations\n", "", 1)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := runConfigMigrate(path); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	cfg, err := projectconfig.LoadFromPath(path)
+	if err != nil {
+		t.Fatalf("load after migrate: %v", err)
+	}
+	if cfg.System.DbMigrationPath != "" {
+		t.Errorf("db-migration-path: got %q, want empty (no migrations dir on disk)", cfg.System.DbMigrationPath)
 	}
 }
 
@@ -1178,8 +1204,7 @@ func TestRunConfigMigrate_DbMigrationPathBackfillIsIdempotent(t *testing.T) {
 
 // TestRunConfigMigrate_DbMigrationPathBackfillSkippedWhenArchitectureUnset
 // pins the gating: partial configs (no architecture chosen yet) carry no
-// system block worth back-filling. Validate Rule 22b also gates on
-// architecture, so a partial config without db-migration-path stays valid.
+// system block worth back-filling.
 func TestRunConfigMigrate_DbMigrationPathBackfillSkippedWhenArchitectureUnset(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

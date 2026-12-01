@@ -11,9 +11,9 @@ import (
 //
 // Used by `gh optivem init` (BuildOptivemYAML writes this verbatim into the
 // scaffolded gh-optivem.yaml when architecture is set) and by `gh optivem
-// config migrate` (back-fills this exactly once for pre-this-plan configs).
-// The Validate Rule 22b error message also names it, so missing-key errors
-// quote the literal value an operator would `migrate` to add.
+// config migrate` (back-fills it only when this directory exists next to the
+// config). The field itself is optional: empty means the project has no
+// migration set.
 const DefaultDbMigrationPath = "system/db/migrations"
 
 // DefaultPaths returns the canonical Family B `paths:` entries for the

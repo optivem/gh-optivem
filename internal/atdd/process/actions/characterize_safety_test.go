@@ -192,6 +192,21 @@ func TestRecordStartCommits_MultitierRecordsBothTiers(t *testing.T) {
 	}
 }
 
+// TestSystemRepoPaths_OmitsEmptyDbMigrationPath pins that a project with no
+// migration set (system.db-migration-path empty) records only the surface
+// paths — no error, no empty pathspec.
+func TestSystemRepoPaths_OmitsEmptyDbMigrationPath(t *testing.T) {
+	cfg := characterizeConfig()
+	cfg.System.DbMigrationPath = ""
+	repos, err := systemRepoPaths(cfg)
+	if err != nil {
+		t.Fatalf("systemRepoPaths: %v", err)
+	}
+	if len(repos) != 1 || strings.Join(repos[0].Paths, ",") != "system/monolith" {
+		t.Fatalf("repos = %+v", repos)
+	}
+}
+
 func TestCheckSystemUnchanged(t *testing.T) {
 	cases := []struct {
 		name    string

@@ -463,6 +463,24 @@ func TestResolveLayerPaths_EmptySystemPathStillErrorsOnMonolith(t *testing.T) {
 	}
 }
 
+// TestResolveLayerPaths_EmptyDbMigrationPathSkipped covers the optional
+// system.db-migration-path: a project with no migration set leaves it empty,
+// so the layer is not applicable and is skipped (no error, no "" path) while
+// the other layers still resolve.
+func TestResolveLayerPaths_EmptyDbMigrationPathSkipped(t *testing.T) {
+	cfg := &projectconfig.Config{}
+	cfg.System.Architecture = projectconfig.ArchMonolith
+	cfg.System.Path = "system/monolith"
+	got, err := ResolveLayerPaths([]string{"system-path", "system-db-migration-path"}, cfg)
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	want := []string{"system/monolith"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 // TestNarrowAdapterScopeByChannel covers the per-channel write-scope
 // narrowing the shared implement-system-driver-adapters node relies on:
 // (a) a channel param replaces the whole-layer system-driver-adapter

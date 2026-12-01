@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/mattn/go-isatty"
@@ -418,7 +419,11 @@ func runConfigMigrate(path string) (bool, error) {
 	if backfillRepos(doc) {
 		changed = true
 	}
-	if backfillDbMigrationPath(doc) {
+	backfilled, err := backfillDbMigrationPath(doc, filepath.Dir(path))
+	if err != nil {
+		return false, fmt.Errorf("config migrate: %s: %w", path, err)
+	}
+	if backfilled {
 		changed = true
 	}
 
@@ -520,27 +525,38 @@ func backfillRepos(doc *yaml.Node) bool {
 }
 
 // backfillDbMigrationPath adds system.db-migration-path when absent on a
-// config whose architecture is set. The migration set is shared
-// infrastructure (one Flyway-ordered tree consumed by every SUT, 3 langs
-// × 2 archs) and the gh-optivem-owned default `system/db/migrations`
-// matches the shop template's existing layout. Operators who set a
-// non-default value are unaffected — back-fill applies only when the
-// field is absent. This is the one-shot SSoT-join precedent (matching the
-// pre-this-plan handling of sut-namespace): once the field exists,
-// migrate never rewrites it. Reports whether it made a change.
-func backfillDbMigrationPath(doc *yaml.Node) bool {
+// config whose architecture is set AND whose project is scaffolded shape —
+// the default `system/db/migrations` directory exists next to the config.
+// The field is optional: a project not scaffolded by gh-optivem may have no
+// migration set, and absent means exactly that, so migrate never writes a
+// path that does not exist on disk. Operators who set a value (default or
+// not) are unaffected — back-fill applies only when the field is absent.
+// Reports whether it made a change; a stat failure other than "does not
+// exist" is returned, not folded into "absent".
+func backfillDbMigrationPath(doc *yaml.Node, configDir string) (bool, error) {
 	systemNode := mappingValue(doc, "system")
 	if systemNode == nil || systemNode.Kind != yaml.MappingNode {
-		return false
+		return false, nil
 	}
 	if scalarValue(mappingValue(systemNode, "architecture")) == "" {
-		return false
+		return false, nil
 	}
 	if mappingValue(systemNode, "db-migration-path") != nil {
-		return false
+		return false, nil
+	}
+	dir := filepath.Join(configDir, filepath.FromSlash(projectconfig.DefaultDbMigrationPath))
+	info, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("stat %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return false, nil
 	}
 	appendMappingEntry(systemNode, "db-migration-path", projectconfig.DefaultDbMigrationPath)
-	return true
+	return true, nil
 }
 
 // inferRepos reads the document mapping and returns the project-internal

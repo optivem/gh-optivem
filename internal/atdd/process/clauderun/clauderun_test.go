@@ -2753,7 +2753,7 @@ func TestRenderGateMarkerExample(t *testing.T) {
 			},
 		},
 		{
-			lang: "csharp",
+			lang: "dotnet",
 			wantSubstrs: []string{
 				`[SkippableTheory]`,
 				`[ChannelData(ChannelType.UI, ChannelType.API)]`,
@@ -2794,11 +2794,12 @@ func checkGateMarkerLang(t *testing.T, lang string, wantSubstrs []string) {
 }
 
 // TestRenderGateMarkerExample_FailFast pins the empty-string contract:
-// an empty or unrecognised language produces "" so the dispatcher's
+// an empty or unrecognised language (including "csharp", which is an
+// asset suffix, not a config value) produces "" so the dispatcher's
 // findUnfilledPlaceholders surfaces the gap rather than silently
 // substituting an empty placeholder.
 func TestRenderGateMarkerExample_FailFast(t *testing.T) {
-	for _, lang := range []string{"", "rust"} {
+	for _, lang := range []string{"", "rust", "csharp"} {
 		t.Run("lang="+lang, func(t *testing.T) {
 			if got := renderGateMarkerExample(lang); got != "" {
 				t.Errorf("renderGateMarkerExample(%q): want empty, got %q", lang, got)
@@ -2827,7 +2828,7 @@ func TestRenderIsolatedMarkerExample(t *testing.T) {
 			},
 		},
 		{
-			lang: "csharp",
+			lang: "dotnet",
 			wantSubstrs: []string{
 				`[Collection("Isolated")]`,
 				`[Isolated(`,
@@ -2862,7 +2863,7 @@ func TestRenderIsolatedMarkerExample(t *testing.T) {
 // dispatcher's findUnfilledPlaceholders surfaces the gap rather than
 // silently substituting an empty placeholder.
 func TestRenderIsolatedMarkerExample_FailFast(t *testing.T) {
-	for _, lang := range []string{"", "rust"} {
+	for _, lang := range []string{"", "rust", "csharp"} {
 		t.Run("lang="+lang, func(t *testing.T) {
 			if got := renderIsolatedMarkerExample(lang); got != "" {
 				t.Errorf("renderIsolatedMarkerExample(%q): want empty, got %q", lang, got)

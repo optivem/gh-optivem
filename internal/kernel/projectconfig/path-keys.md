@@ -32,7 +32,7 @@ fixed; the value is the corresponding config field.
 | `language` | `system-test.lang` (the system language is informational for ATDD and never seeds a placeholder) |
 | `architecture` | `system.architecture` |
 | `system-path` | `system.path` (the verbatim system code root; no sut-namespace segment baked in) |
-| `system-db-migration-path` | `system.db-migration-path` (default `system/db/migrations`; shared across every SUT) |
+| `system-db-migration-path` | `system.db-migration-path` (optional; `gh optivem init` writes `system/db/migrations`; shared across every SUT; empty = no migration set) |
 | `system-test-path` | `system-test.path` |
 
 **Path-shaped Family A keys eligible for per-phase scope:**
@@ -46,7 +46,11 @@ and admitting it would let any phase escape the layer partition (see
 consumed by every SUT (3 languages × 2 architectures) via a Flyway
 sidecar. It sits as a sibling of `system/monolith/` and
 `system/multitier/`, not as a child of either — schema migrations are
-architecture- and language-agnostic. Writing-agent MIDs that legitimately
+architecture- and language-agnostic. The key is optional: projects
+scaffolded by `gh optivem init` always have it, while a project not
+scaffolded by gh-optivem may have no migrations at all — leave it empty
+and the layer is skipped as not applicable (never resolved to a made-up
+path). Writing-agent MIDs that legitimately
 need to add a migration (e.g. `implement-system` when the AT asserts
 persisted state) carry it in their `write:` set; refactor-class phases
 read it but cannot write to it (column renames are a schema change, which
@@ -358,7 +362,8 @@ reference layer **names** only — no `${...}` syntax — and `paths:`
 values are fully resolved at scaffold time. `system.path`, however, is
 the verbatim system code root: no sut-namespace segment is baked into
 it. `gh optivem config migrate` does **not** reintroduce one — it only
-back-fills `system.db-migration-path` when absent (see
+back-fills `system.db-migration-path` when absent and the default
+`system/db/migrations` directory exists next to the config (see
 `config_commands.go`); it never joins `sut-namespace` into `system.path`
 or any `paths:` value.
 

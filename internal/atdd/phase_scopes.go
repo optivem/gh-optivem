@@ -26,7 +26,9 @@ var NonWritingAgents = map[string]bool{
 // (Flyway-ordered SQL files under `system/db/migrations` by default)
 // consumed by every SUT (3 languages × 2 architectures). It is a sibling
 // of `system/monolith/` and `system/multitier/`, not a child of either —
-// schema migrations are architecture- and language-agnostic.
+// schema migrations are architecture- and language-agnostic. It is
+// optional: a project with no migration set leaves it empty, and
+// ResolveLayerPaths then skips the layer as not applicable.
 var FamilyAPathKeysInScope = map[string]bool{
 	"system-path":              true,
 	"system-db-migration-path": true,
@@ -42,7 +44,8 @@ var FamilyAPathKeysInScope = map[string]bool{
 // monolith-only by construction, so on a multitier config the layer is
 // not applicable: ResolveLayerPaths skips it rather than reporting the
 // empty backing field as drift. `system-db-migration-path` is NOT here —
-// the migration set is architecture-agnostic and populated for both.
+// the migration set is architecture-agnostic; its emptiness means "no
+// migrations", not an architecture shape.
 // Every entry must also appear in FamilyAPathKeysInScope.
 var MonolithOnlyPathKeys = map[string]bool{
 	"system-path": true,

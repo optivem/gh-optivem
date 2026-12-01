@@ -1276,12 +1276,12 @@ func renderScopeBlock(read, write []string, paths map[string]string, rationale s
 	return b.String(), nil
 }
 
-// filterApplicableScopeKeys drops registry/inner-loop scope keys that have no
-// configured path in paths.
+// filterApplicableScopeKeys drops registry/inner-loop/optional-system scope
+// keys that have no configured path in paths.
 func filterApplicableScopeKeys(keys []string, paths map[string]string) []string {
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		if projectconfig.IsExternalRegistryPathKey(k) || projectconfig.IsTierInnerLoopPathKey(k) {
+		if projectconfig.IsExternalRegistryPathKey(k) || projectconfig.IsTierInnerLoopPathKey(k) || projectconfig.IsOptionalSystemPathKey(k) {
 			if v, ok := paths[k]; !ok || v == "" {
 				continue
 			}
@@ -1384,28 +1384,19 @@ func RenderScopeBlock(read, write []string, paths map[string]string, rationale s
 // IDE runs leave it unset, so the AT is skipped until remove-wip-gate
 // strips the gate at Green.
 //
-// Returns "" when `lang` is empty, unrecognised, or its asset is
-// missing; the caller registers the placeholder only when non-empty so
+// Returns "" when `lang` is empty or unrecognised (see
+// readMarkerSnippet); the caller registers the placeholder only when non-empty so
 // an absent value surfaces via findUnfilledPlaceholders rather than
 // silently substituting "". The snippet body lives in
-// runtime/shared/wip-gate-<lang>.md (embedded via assets.FS) so it is
+// runtime/shared/wip-gate-<suffix>.md (embedded via assets.FS) so it is
 // visible/editable as prose rather than a buried Go literal, and is
 // shaped as an *additive* gate layered onto the scaffold's
 // channel-parameterized declaration — never a standalone test method
 // (the standalone shape regressed rehearsal-71 by dropping
 // @TestTemplate/@Channel). Adding a new language requires creating its
-// wip-gate-<lang>.md asset AND adding the case to the switch below.
+// wip-gate-<suffix>.md asset AND adding it to markerSnippetAssetSuffix.
 func renderGateMarkerExample(lang string) string {
-	switch lang {
-	case "java", "csharp", "typescript":
-	default:
-		return ""
-	}
-	data, err := assets.FS.ReadFile("runtime/shared/wip-gate-" + lang + ".md")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimRight(string(data), "\n")
+	return readMarkerSnippet("wip-gate-", lang)
 }
 
 // renderIsolatedMarkerExample inlines the per-language isolation snippet
@@ -1421,23 +1412,45 @@ func renderGateMarkerExample(lang string) string {
 // per-method: an isolated scenario yields a dedicated isolated test
 // class/describe block.
 //
-// Returns "" when `lang` is empty, unrecognised, or its asset is
-// missing; the caller registers the placeholder only when non-empty so
+// Returns "" when `lang` is empty or unrecognised (see
+// readMarkerSnippet); the caller registers the placeholder only when non-empty so
 // an absent value surfaces via findUnfilledPlaceholders rather than
 // silently substituting "". The snippet body lives in
-// runtime/shared/isolated-marker-<lang>.md (embedded via assets.FS) so
+// runtime/shared/isolated-marker-<suffix>.md (embedded via assets.FS) so
 // it is visible/editable as prose. Adding a new language requires
-// creating its isolated-marker-<lang>.md asset AND adding the case to
-// the switch below.
+// creating its isolated-marker-<suffix>.md asset AND adding it to
+// markerSnippetAssetSuffix.
 func renderIsolatedMarkerExample(lang string) string {
-	switch lang {
-	case "java", "csharp", "typescript":
-	default:
+	return readMarkerSnippet("isolated-marker-", lang)
+}
+
+// markerSnippetAssetSuffix maps the system-test language config value
+// (projectconfig.Lang*) to the file-name suffix of its marker snippet
+// assets under runtime/shared/. The .NET assets carry the "csharp"
+// suffix (the snippet's source language) while the config value is
+// "dotnet", so the lookup must go through this table rather than
+// concatenating the config value directly.
+var markerSnippetAssetSuffix = map[string]string{
+	projectconfig.LangJava:       "java",
+	projectconfig.LangDotnet:     "csharp",
+	projectconfig.LangTypescript: "typescript",
+}
+
+// readMarkerSnippet loads runtime/shared/<prefix><suffix>.md for the
+// given config language. Returns "" for an empty or unrecognised
+// language; the caller leaves the placeholder unregistered so
+// findUnfilledPlaceholders fails the dispatch when the prompt references
+// it. A recognised language whose asset is missing is a packaging bug,
+// so it panics instead of degrading to the same "unfilled" error.
+func readMarkerSnippet(prefix, lang string) string {
+	suffix, ok := markerSnippetAssetSuffix[lang]
+	if !ok {
 		return ""
 	}
-	data, err := assets.FS.ReadFile("runtime/shared/isolated-marker-" + lang + ".md")
+	name := "runtime/shared/" + prefix + suffix + ".md"
+	data, err := assets.FS.ReadFile(name)
 	if err != nil {
-		return ""
+		panic(fmt.Sprintf("clauderun: embedded marker snippet %s missing for language %q: %v", name, lang, err))
 	}
 	return strings.TrimRight(string(data), "\n")
 }

@@ -1072,33 +1072,19 @@ func TestValidate_AcceptsAbsentPathsWhenArchitectureUnset(t *testing.T) {
 	assertPartialConfigValidates(t)
 }
 
-// Rule 22b: system.db-migration-path is required once architecture is
-// set. The Family A path-shaped key names the shared canonical Flyway
-// migration set consumed by every SUT; an absent value would have the
-// system-implementer / system-updater agent's write set resolve a
-// scope-eligible layer to "" and fail at dispatch time.
-
-func TestValidate_RejectsMissingDbMigrationPathWhenArchitectureSet(t *testing.T) {
+// system.db-migration-path is optional: a project not scaffolded by
+// gh-optivem may have no migration set, so an architecture-set config
+// without it validates. Empty means "no migrations".
+func TestValidate_AcceptsMissingDbMigrationPathWhenArchitectureSet(t *testing.T) {
 	t.Parallel()
 	cfg := validMonolithBase()
 	cfg.System.DbMigrationPath = ""
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("expected error for missing db-migration-path, got nil")
-	}
-	if !strings.Contains(err.Error(), "system.db-migration-path") {
-		t.Errorf("error should name system.db-migration-path, got: %v", err)
-	}
-	// Error must name the back-fill path so an operator with a pre-this-
-	// plan config has a one-shot fix path.
-	if !strings.Contains(err.Error(), "config migrate") {
-		t.Errorf("error should hint at `config migrate`, got: %v", err)
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("expected nil for absent db-migration-path with architecture set, got: %v", err)
 	}
 }
 
 func TestValidate_AcceptsAbsentDbMigrationPathWhenArchitectureUnset(t *testing.T) {
-	// Rule 22b gates db-migration-path on architecture: absent it validates
-	// when no architecture is set. Same shape as the general absent-paths case.
 	assertPartialConfigValidates(t)
 }
 

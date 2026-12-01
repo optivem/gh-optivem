@@ -693,21 +693,17 @@ func TestRun_AllRemoteChecksPass(t *testing.T) {
 	}
 }
 
-// TestRun_ScopeSweepCatchesBlankDbMigrationPath proves the layer-resolver
-// sweep surfaces a missing system.db-migration-path at preflight time
-// — the same condition that, pre-this-plan, only blew up 4+ minutes
-// into a ticket run inside validate-outputs-and-scopes. Every other check
-// passes; the Engine being wired and DbMigrationPath being blank is the
-// only contributor to the failure.
-func TestRun_ScopeSweepCatchesBlankDbMigrationPath(t *testing.T) {
+// TestRun_ScopeSweepToleratesBlankDbMigrationPath pins that the layer
+// resolver treats a blank system.db-migration-path as "no migration set"
+// (layer not applicable), not as misconfiguration: no preflight failure line
+// names the empty field. (monolithCfg carries no system-test.paths, so Run
+// still fails on unrelated Family B keys — this test only asserts the
+// db-migration-path field is not among the reasons.)
+func TestRun_ScopeSweepToleratesBlankDbMigrationPath(t *testing.T) {
 	t.Parallel()
 	ws := t.TempDir()
 	cwd := seedMonolithFS(t, ws)
 	cfg := monolithCfg()
-	// Architecture is set but DbMigrationPath is intentionally blank.
-	// (Validate Rule 22b would normally reject this on full schema
-	// validation, but preflight is structurally independent — and the
-	// resolver sweep is the layer this test exercises.)
 	cfg.System.DbMigrationPath = ""
 
 	eng, err := process.Load()
@@ -733,21 +729,18 @@ func TestRun_ScopeSweepCatchesBlankDbMigrationPath(t *testing.T) {
 		},
 	}
 	err = Run(context.Background(), cfg, opts)
-	if err == nil {
-		t.Fatal("expected scope-sweep failure for blank system.db-migration-path, got nil")
+	if err != nil && strings.Contains(err.Error(), "system.db-migration-path") {
+		t.Errorf("blank system.db-migration-path must not be a preflight failure (optional field), got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "system.db-migration-path") {
-		t.Errorf("error should name system.db-migration-path, got: %v", err)
-	}
-	if !strings.Contains(err.Error(), "implement-system") {
-		t.Errorf("error should name the implement-system MID (process-flow.yaml's implement-system write list references system-db-migration-path), got: %v", err)
+	if err != nil && strings.Contains(err.Error(), projectconfig.DbMigrationPathKey) {
+		t.Errorf("blank system.db-migration-path must drop its scope key, not fail the scope render, got: %v", err)
 	}
 }
 
 // TestRun_ScopeSweepSkippedWhenEngineNil pins the function-level nil-Engine
 // contract: with no Engine wired, the engine-derived sweeps are silent and
 // Run returns nil even on a cfg that would otherwise fail the scope sweep
-// (blank DbMigrationPath). Production callers (`implement`, `config
+// (monolithCfg carries no system-test.paths). Production callers (`implement`, `config
 // preflight`) now both wire the engine via defaultPreflightOptions, so this
 // guards the API contract that other callers can opt out, not a specific
 // command's behaviour.
@@ -756,7 +749,6 @@ func TestRun_ScopeSweepSkippedWhenEngineNil(t *testing.T) {
 	ws := t.TempDir()
 	cwd := seedMonolithFS(t, ws)
 	cfg := monolithCfg()
-	cfg.System.DbMigrationPath = ""
 
 	opts := Options{
 		Workspace: ws,
@@ -966,7 +958,7 @@ func fullMultitierCfg() *projectconfig.Config {
 // system-path surface silently collapses — is flagged statically, while a
 // well-formed multitier config passes. A synthetic single-layer write:
 // [system-path] is used because the real implement-system pairs system-path
-// with the always-present system-db-migration-path, so its list never fully
+// with system-db-migration-path (set in fullMultitierCfg), so its list never fully
 // collapses; the gate's value is catching a layer that DOES collapse to
 // nothing.
 func TestRun_ScopeSweepCatchesCollapsedMultitierSurface(t *testing.T) {

@@ -1,6 +1,8 @@
 # 2026-12-01 10:48 CET — ATDD as a standalone product: runs on any project, releases on its own track
 
-> Unblocks Step 0 of `../20261126-2243-ep-legacy-coverage-rehearsal.md` (EP config blocker): that step should wait on Step 1 here rather than get its own one-off plan. Related: `20261125-1636-client-adoption-two-phase.md` (client projects are never scaffolded by us).
+> 🤖 **Picked up by agent** — `ValentinaLaptop` at `2026-12-01T11:43:32Z`
+
+> Unblocks Step 0 of `../20261126-2243-ep-legacy-coverage-rehearsal.md` (EP config blocker): that step should wait on Step 1 here rather than get its own one-off plan. Related: #81 (client projects are never scaffolded by us).
 
 ## TL;DR
 
@@ -21,7 +23,7 @@ Every release waits on the multi-hour cross-language acceptance run, even when o
 
 ## ▶ Next executable step (resume here)
 
-Step 2: add `testdata/` fixture A (shop config + skeleton, monolith and multitier) and fixture B (EP shape: monolith, `lang: php`), and a deterministic check run (config validate, placeholder/path resolution, preflight, prompt render dry-run for every agent) wired into the commit stage. Gate: `go test ./...` green with both fixtures exercised. Step 1 (system lang informational) is done. Unblocks Step 3.
+Step 2 (remaining): add `testdata/` fixture A (shop config + skeleton, monolith and multitier) and fixture B (EP shape: monolith, `lang: php`, no `db-migration-path`), and a deterministic check run (config validate, placeholder/path resolution, preflight, prompt render dry-run for every agent) wired into the commit stage. Gate: `go test ./...` green with both fixtures exercised. Already done: Step 1; `db-migration-path` is optional (empty = no migration set); dotnet marker-example fix. Unblocks Step 3.
 
 ## Where legacy coverage (`characterize`) belongs
 
@@ -31,7 +33,7 @@ In the ATDD product. The split is not "once vs repeated". It is "creates a proje
 |---|---|---|
 | New project from our template | scaffolder `init` (separate product) | `implement` per ticket |
 | Existing legacy system | `characterize` (baseline use cases + acceptance tests, no system code changed) | `implement` per ticket |
-| New product idea | planned `envision` (`20261117-1547-greenfield-use-case-modelling.md`) | `implement` per ticket |
+| New product idea | planned `envision` (#80) | `implement` per ticket |
 
 `characterize` runs roughly once per system, like the scaffolder. It still belongs to ATDD because:
 - it uses the same agents, DSL, drivers and config
@@ -62,8 +64,6 @@ So the ATDD product has three activities over one model:
   - Fixture A: a copy of shop's config + skeleton (monolith and multitier).
   - Fixture B: the EP shape — monolith with an unrecognized system language (`lang: php`), no DB migrations.
   - Fixtures live in `testdata/`, no separate repo.
-  - Decide for fixture B: `system.db-migration-path` is still required (Rule 22b) because ATDD uses it (`actions/scope.go` `resolveFamilyAPath`, `characterize_safety.go` `systemRepoPaths`, `system-implementer.md` / `system-updater.md`). Either EP points it at a real dir, or those three tolerate an empty value.
-  - Known bug the prompt dry-run will hit: `clauderun` `renderGateMarkerExample` / `renderIsolatedMarkerExample` switch on `csharp` but the config value is `dotnet`, so `${gate-marker-example}` / `${isolated-marker-example}` stay unfilled for a dotnet system-test (`acceptance-test-writer.md`). Fix as part of this step.
   - End-to-end ATDD (real Claude runs) stays operator rehearsals run locally: shop issue rehearsals and EP. A nightly Claude-in-CI run is possible later (API key + `claude` on the runner) but is too slow, costly and non-deterministic to be a release gate.
 - [ ] Step 3: **Two release tracks in one repo.**
   - A new first job in the acceptance pipeline ("pick gate") diffs the last release tag against HEAD and classifies changed paths:

@@ -253,6 +253,28 @@ func TestResolveScopedEntry_System_LaterChannel_RequiresCommon(t *testing.T) {
 	})
 }
 
+// TestResolveScopedEntry_System_LaterChannel_NoMigrationSet covers a project
+// with no migration set (system.db-migration-path empty): there is no common
+// footprint to detect, so a later channel only needs the shared contract and
+// its own adapter.
+func TestResolveScopedEntry_System_LaterChannel_NoMigrationSet(t *testing.T) {
+	cfg := testCfg()
+	cfg.System.DbMigrationPath = ""
+	done := map[string]bool{
+		"system-test/at":                true,
+		"system-test/driver/adapter/ui": true,
+	}
+	withFakeGit(t, done, nil, func() {
+		sCtx := statemachine.NewContext()
+		if _, err := resolveScopedEntry(TargetSystem, "ui", cfg, "/repo", sCtx); err != nil {
+			t.Fatalf("resolveScopedEntry(system,ui): %v", err)
+		}
+		if sCtx.Params["common"] != "false" {
+			t.Errorf("common = %q, want false (later channel)", sCtx.Params["common"])
+		}
+	})
+}
+
 // TestResolveScopedEntry_NilConfig guards that a scoped run without a
 // gh-optivem.yaml fails with a clear message rather than a nil-map panic.
 func TestResolveScopedEntry_NilConfig(t *testing.T) {

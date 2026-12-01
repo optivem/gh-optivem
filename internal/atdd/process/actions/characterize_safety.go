@@ -329,9 +329,10 @@ func matchesAny(patterns []*regexp.Regexp, s string) bool {
 }
 
 // systemRepoPaths resolves the system paths — cfg.SystemSurfacePaths("") plus
-// system.db-migration-path — grouped by the repo that holds them, in config
-// order. The db migrations are attributed to the first surface tier's repo
-// (the monolith repo, or the backend repo on multitier). Microservices and an
+// system.db-migration-path when set — grouped by the repo that holds them, in
+// config order. The db migrations are attributed to the first surface tier's
+// repo (the monolith repo, or the backend repo on multitier); an empty
+// db-migration-path (project with no migration set) is simply omitted. Microservices and an
 // unset architecture are not supported: an error, never an empty list.
 func systemRepoPaths(cfg *projectconfig.Config) ([]systemRepoBaseline, error) {
 	surface, ok := cfg.SystemSurfacePaths("")
@@ -348,11 +349,12 @@ func systemRepoPaths(cfg *projectconfig.Config) ([]systemRepoBaseline, error) {
 	if len(tierRepos) != len(surface) {
 		return nil, fmt.Errorf("system surface has %d paths but %d tier repos (resolver drift)", len(surface), len(tierRepos))
 	}
-	if cfg.System.DbMigrationPath == "" {
-		return nil, fmt.Errorf("system.db-migration-path is empty in gh-optivem.yaml")
+	paths := slices.Clone(surface)
+	repos := slices.Clone(tierRepos)
+	if cfg.System.DbMigrationPath != "" {
+		paths = append(paths, cfg.System.DbMigrationPath)
+		repos = append(repos, tierRepos[0])
 	}
-	paths := append(slices.Clone(surface), cfg.System.DbMigrationPath)
-	repos := append(tierRepos, tierRepos[0])
 
 	var out []systemRepoBaseline
 	for i, p := range paths {
