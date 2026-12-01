@@ -24,6 +24,13 @@
 
 - When implementing a GitHub issue, after the work is done, tell the user it's complete and propose closing the ticket. Only close after the user approves.
 
+## Work Tracking: GitHub Issues, Not Plan Files
+
+- New ideas, features, backlog items and bug fixes go into a GitHub issue in the repo that will do the work (e.g. shop, gh-optivem, event-hub), not into a new `plans/` file. Propose the issue (title, repo, one-line summary) and create it only after the user approves.
+- Issue body shape: **Why**, **Done when**, optional **Steps** checklist, and a source link if it came from somewhere else.
+- Existing dated plans may run to completion as plans; when one is abandoned or deferred, move what is left into an issue and delete the plan file.
+- Short session hand-offs (a few steps for the next session or another computer) may still be plan files.
+
 ## CLI Preferences
 
 - Always use `gh` CLI instead of `git` for GitHub/remote operations (pushing, pulling, cloning, creating repos, etc.).
