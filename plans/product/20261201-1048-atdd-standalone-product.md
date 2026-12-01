@@ -1,7 +1,5 @@
 # 2026-12-01 10:48 CET — ATDD as a standalone product: runs on any project, releases on its own track
 
-> 🤖 **Picked up by agent** — `ValentinaLaptop` at `2026-12-01T11:43:32Z`
-
 > Unblocks Step 0 of `../20261126-2243-ep-legacy-coverage-rehearsal.md` (EP config blocker): that step should wait on Step 1 here rather than get its own one-off plan. Related: #81 (client projects are never scaffolded by us).
 
 ## TL;DR
@@ -23,7 +21,7 @@ Every release waits on the multi-hour cross-language acceptance run, even when o
 
 ## ▶ Next executable step (resume here)
 
-Step 2 (remaining): add `testdata/` fixture A (shop config + skeleton, monolith and multitier) and fixture B (EP shape: monolith, `lang: php`, no `db-migration-path`), and a deterministic check run (config validate, placeholder/path resolution, preflight, prompt render dry-run for every agent) wired into the commit stage. Gate: `go test ./...` green with both fixtures exercised. Already done: Step 1; `db-migration-path` is optional (empty = no migration set); dotnet marker-example fix. Unblocks Step 3.
+Step 3: two release tracks. Add a first "pick gate" job to the acceptance pipeline (`_gh-acceptance-pipeline.yml` / `gh-acceptance-stage.yml`) that diffs the last release tag against HEAD and classifies changed paths (ATDD-only → fast track via the existing `acceptance-mode: none` path; scaffolding / shared core / unlisted → full matrix; manual input forces full). Fast track keeps the previous shop pin (`ShopTag`/`ShopRef`, `internal/kernel/version/version.go`). Then the nightly `schedule:` batch. Fast-track checks already exist: Step 2's `testdata/` fixtures run in the commit stage (`internal/atdd/fixtures/`, `internal/atdd/runtime/driver/fixtures_render_test.go`). Step 2b (fixer render bugs) is independent and can go first if preferred.
 
 ## Where legacy coverage (`characterize`) belongs
 
@@ -58,13 +56,10 @@ So the ATDD product has three activities over one model:
 
 ## Steps
 
-- [ ] Step 2: **ATDD release gate = deterministic checks only, against fixture configs in `testdata/`.**
-  - CI cannot run ATDD end to end: runners have no `claude`, and `_gh-acceptance-pipeline.yml` never reaches `implement` (scaffolding is all it exercises). So today the multi-hour matrix does not test ATDD at all; ATDD releases wait hours on tests that don't cover them.
-  - The gate is the commit stage (Go tests) plus non-LLM checks run against fixture `gh-optivem.yaml` files + minimal directory trees: config load/validate, path/placeholder resolution, preflight, prompt render dry-run for every agent.
-  - Fixture A: a copy of shop's config + skeleton (monolith and multitier).
-  - Fixture B: the EP shape — monolith with an unrecognized system language (`lang: php`), no DB migrations.
-  - Fixtures live in `testdata/`, no separate repo.
-  - End-to-end ATDD (real Claude runs) stays operator rehearsals run locally: shop issue rehearsals and EP. A nightly Claude-in-CI run is possible later (API key + `claude` on the runner) but is too slow, costly and non-deterministic to be a release gate.
+- [ ] Step 2b: **Fix the two fixer render bugs the dry-run found** (pinned in `knownFixerRenderBug`, `internal/atdd/runtime/driver/fixtures_render_test.go`; each pin must keep reproducing, so a fix turns the test red until its pin is removed).
+  - Bug A: `fixScopeAugmentation` hands the scope-diff fixer the literal scope key `internal/atdd/process/process-flow.yaml`; `renderScopeBlock` cannot resolve it, so every scope-diff fix dispatch fails to render. That path also does not exist in consumer projects (the flow is embedded).
+  - Bug B: a fixer dispatched for a task with no scope (`scope: none` writers such as `write-legacy-use-case-*`, `refine-acceptance-criteria`, or command MIDs commit / start-system / build-system outside a scoped writer) gets no `${scope-block}`, but every fixer prompt references it, so the render fails.
+  - Design question for both: what scope should a fixer get when its caller has none / when the target is the embedded flow? Independent of Step 3.
 - [ ] Step 3: **Two release tracks in one repo.**
   - A new first job in the acceptance pipeline ("pick gate") diffs the last release tag against HEAD and classifies changed paths:
     - ATDD-only (`internal/atdd/**`, runtime prompts, `internal/claude/**`, docs, plans) → fast track: skip the matrix (the existing `acceptance-mode: none` path), straight to RC → release.

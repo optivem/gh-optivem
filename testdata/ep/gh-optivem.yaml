@@ -1,0 +1,39 @@
+project:
+    provider: github
+    url: https://github.com/orgs/acme/projects/1
+repo-strategy: mono-repo
+channels: [api, ui]
+sonar:
+    organization: acme
+system:
+    # Black-box legacy system: the language is informational for ATDD (no
+    # scaffolder template exists for it) and there is no migration set.
+    architecture: monolith
+    config: site/systems.yaml
+    path: site
+    repo: acme/legacy-site
+    lang: php
+    sonar-project: acme_legacy-site-system
+system-test:
+    path: system-test
+    config: system-test/tests.yaml
+    repo: acme/legacy-site
+    lang: typescript
+    sonar-project: acme_legacy-site-system-test
+    paths:
+        system-driver-port: system-test/src/testkit/driver/port
+        system-driver-adapter: system-test/src/testkit/driver/adapter
+        system-driver-adapter-shared: system-test/src/testkit/driver/adapter/shared
+        common: system-test/src/testkit/common
+        common-domain: system-test/src/testkit/common/domain
+        external-system-driver-port: system-test/src/testkit/driver/port/external
+        external-system-driver-adapter: system-test/src/testkit/driver/adapter/external
+        at-test: system-test/tests/latest/acceptance
+        dsl-port: system-test/src/testkit/dsl/port
+        dsl-core: system-test/src/testkit/dsl/core
+        ct-test: system-test/tests/latest/contract
+    system-driver-adapter-channels:
+        api: system-test/src/testkit/driver/adapter/api
+        ui: system-test/src/testkit/driver/adapter/ui
+system-name: Legacy Site
+license: mit

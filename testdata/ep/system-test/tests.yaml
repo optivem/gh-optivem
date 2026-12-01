@@ -1,0 +1,20 @@
+suiteGroups:
+  acceptance: [acceptance-parallel-api, acceptance-isolated-api, acceptance-parallel-ui, acceptance-isolated-ui]
+  acceptance-api: [acceptance-parallel-api, acceptance-isolated-api]
+  acceptance-ui: [acceptance-parallel-ui, acceptance-isolated-ui]
+suites:
+  - id: smoke
+    name: latest - Smoke
+    command: npx playwright test tests/latest/smoke
+  - id: acceptance-parallel-api
+    name: latest - Acceptance Parallel - API
+    command: npx playwright test --grep-invert '@isolated' tests/latest/acceptance
+  - id: acceptance-isolated-api
+    name: latest - Acceptance Isolated - API
+    command: npx playwright test --workers=1 --grep '@isolated' tests/latest/acceptance
+  - id: acceptance-parallel-ui
+    name: latest - Acceptance Parallel - UI
+    command: npx playwright test --grep-invert '@isolated' tests/latest/acceptance
+  - id: acceptance-isolated-ui
+    name: latest - Acceptance Isolated - UI
+    command: npx playwright test --workers=1 --grep '@isolated' tests/latest/acceptance

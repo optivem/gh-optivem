@@ -1,0 +1,69 @@
+project:
+    provider: github
+    url: https://github.com/orgs/optivem/projects/20
+repo-strategy: mono-repo
+channels: [api, ui]
+sonar:
+    organization: optivem
+system:
+    architecture: monolith
+    config: docker/java/monolith/systems.yaml
+    path: system/monolith/java
+    repo: optivem/shop
+    lang: java
+    sonar-project: optivem_shop-monolith-java
+    db-migration-path: system/db/migrations
+system-test:
+    path: system-test/java
+    config: system-test/java/tests.yaml
+    repo: optivem/shop
+    lang: java
+    sonar-project: optivem_shop-tests-java
+    paths:
+        system-driver-port: system-test/java/src/main/java/com/mycompany/myshop/testkit/driver/port
+        system-driver-adapter: system-test/java/src/main/java/com/mycompany/myshop/testkit/driver/adapter
+        system-driver-adapter-shared: system-test/java/src/main/java/com/mycompany/myshop/testkit/driver/adapter/shared
+        common: system-test/java/src/main/java/com/mycompany/myshop/testkit/common
+        common-domain: system-test/java/src/main/java/com/mycompany/myshop/testkit/common/domain
+        external-system-driver-port: system-test/java/src/main/java/com/mycompany/myshop/testkit/driver/port/external
+        external-system-driver-adapter: system-test/java/src/main/java/com/mycompany/myshop/testkit/driver/adapter/external
+        at-test: system-test/java/src/test/java/com/mycompany/myshop/systemtest/latest/acceptance
+        dsl-port: system-test/java/src/main/java/com/mycompany/myshop/testkit/dsl/port
+        dsl-core: system-test/java/src/main/java/com/mycompany/myshop/testkit/dsl/core
+        ct-test: system-test/java/src/test/java/com/mycompany/myshop/systemtest/latest/contract
+    system-driver-adapter-channels:
+        api: system-test/java/src/main/java/com/mycompany/myshop/testkit/driver/adapter/api
+        ui: system-test/java/src/main/java/com/mycompany/myshop/testkit/driver/adapter/ui
+external-systems:
+    clock:
+        real-kind: simulator
+        stub:
+            path: external-systems/stubs
+            repo: optivem/shop
+        simulator:
+            path: external-systems/simulators
+            repo: optivem/shop
+    # Customer directory (CRM): read-only, backed by the public JSONPlaceholder
+    # test instance (https://jsonplaceholder.typicode.com/users). No simulator:
+    # its absence is the test-instance marker. Not called by the system yet.
+    crm:
+        real-kind: test-instance
+        stub:
+            path: external-systems/stubs
+            repo: optivem/shop
+    erp:
+        real-kind: simulator
+        stub:
+            path: external-systems/stubs
+            repo: optivem/shop
+        simulator:
+            path: external-systems/simulators
+            repo: optivem/shop
+    tax:
+        real-kind: simulator
+        stub:
+            path: external-systems/stubs
+            repo: optivem/shop
+        simulator:
+            path: external-systems/simulators
+            repo: optivem/shop

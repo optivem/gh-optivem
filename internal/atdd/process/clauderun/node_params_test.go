@@ -49,102 +49,21 @@ type agentDispatchSite struct {
 
 var placeholderRE = regexp.MustCompile(`\$\{([a-z0-9-]+)\}`)
 
-// expandParamsOnly substitutes ${k} from params only (the static walk has no
-// State); unresolved placeholders are left in place.
-func expandParamsOnly(s string, params map[string]string) string {
-	return placeholderRE.ReplaceAllStringFunc(s, func(m string) string {
-		if v, ok := params[m[2:len(m)-1]]; ok {
-			return v
-		}
-		return m
-	})
-}
-
-// collectAgentDispatches walks every call path of eng from each root.
+// collectAgentDispatches walks every call path of eng from each root
+// (process.AgentDispatchSites). Agents templated from State
+// (fix: ${failure-kind}-fixer) are skipped.
 func collectAgentDispatches(t *testing.T, eng *statemachine.Engine) ([]agentDispatchSite, []string) {
 	t.Helper()
-	// A root is a process no call-activity names, statically or as a param
-	// value feeding a templated `process: ${...}` (layer-process, action,
-	// reviewer, dsl-reviewer).
-	referenced := map[string]bool{}
-	for _, p := range eng.Processes {
-		for _, n := range p.Nodes {
-			if n.Kind != statemachine.CallActivity {
-				continue
-			}
-			referenced[n.Raw.Process] = true
-			for _, v := range n.Raw.Params {
-				referenced[v] = true
-			}
-		}
+	all, roots, err := process.AgentDispatchSites(eng)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var roots []string
-	for name := range eng.Processes {
-		if !referenced[name] {
-			roots = append(roots, name)
-		}
-	}
-	sort.Strings(roots)
-
 	var sites []agentDispatchSite
-	paths := 0
-	var walk func(proc string, params map[string]string, path []string, stack []string)
-	walk = func(proc string, params map[string]string, path []string, stack []string) {
-		p, ok := eng.Processes[proc]
-		if !ok {
-			t.Errorf("call path %v: unknown process %q", path, proc)
-			return
+	for _, s := range all {
+		if strings.Contains(s.Agent, "${") {
+			continue
 		}
-		// Each process at most twice on the stack: execute-agent re-enters
-		// itself for the reviewer (RUN_REVIEWER -> review-* -> execute-agent);
-		// deeper is the execute-agent -> fix -> execute-agent recursion.
-		if n := len(slices.DeleteFunc(slices.Clone(stack), func(s string) bool { return s != proc })); n >= 2 {
-			return
-		}
-		paths++
-		if paths > 200000 {
-			t.Fatalf("call-path walk exceeded 200000 paths")
-		}
-		stack = append(stack, proc)
-		ids := make([]string, 0, len(p.Nodes))
-		for id := range p.Nodes {
-			ids = append(ids, id)
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			n := p.Nodes[id]
-			here := append(slices.Clone(path), proc+"@"+id)
-			switch n.Kind {
-			case statemachine.UserTask:
-				agent := expandParamsOnly(n.Raw.Agent, params)
-				if agent == "human" || strings.Contains(agent, "${") {
-					continue // the human, or a State-templated fixer (fix: ${failure-kind}-fixer)
-				}
-				sites = append(sites, agentDispatchSite{agent: agent, params: params, path: here})
-			case statemachine.CallActivity:
-				callee := expandParamsOnly(n.Raw.Process, params)
-				if callee == "" || (proc == "execute-agent" && callee == "${reviewer}") {
-					// No reviewer param (or reviewer: ""): GATE_REVIEWER_CONFIGURED
-					// never takes RUN_REVIEWER.
-					continue
-				}
-				if strings.Contains(callee, "${") {
-					t.Errorf("call path %v: process %q unresolved from params", here, n.Raw.Process)
-					continue
-				}
-				merged := make(map[string]string, len(params)+len(n.Raw.Params))
-				for k, v := range params {
-					merged[k] = v
-				}
-				for k, v := range n.Raw.Params {
-					merged[k] = expandParamsOnly(v, params)
-				}
-				walk(callee, merged, here, stack)
-			}
-		}
-	}
-	for _, r := range roots {
-		walk(r, map[string]string{}, nil, nil)
+		sites = append(sites, agentDispatchSite{agent: s.Agent, params: s.Params, path: s.Path})
 	}
 	return sites, roots
 }
