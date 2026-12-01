@@ -1,5 +1,7 @@
 # 2026-12-01 10:48 CET — ATDD as a standalone product: runs on any project, releases on its own track
 
+> 🤖 **Picked up by agent** — `ValentinaLaptop` at `2026-12-01T12:52:33Z`
+
 > Unblocks Step 0 of `../20261126-2243-ep-legacy-coverage-rehearsal.md` (EP config blocker): that step should wait on Step 1 here rather than get its own one-off plan. Related: optivem/hq#5 (client projects are never scaffolded by us).
 
 ## TL;DR
@@ -21,7 +23,7 @@ Every release waits on the multi-hour cross-language acceptance run, even when o
 
 ## ▶ Next executable step (resume here)
 
-Step 3: two release tracks. Add a first "pick gate" job to the acceptance pipeline (`_gh-acceptance-pipeline.yml` / `gh-acceptance-stage.yml`) that diffs the last release tag against HEAD and classifies changed paths (ATDD-only → fast track via the existing `acceptance-mode: none` path; scaffolding / shared core / unlisted → full matrix; manual input forces full). Fast track keeps the previous shop pin (`ShopTag`/`ShopRef`, `internal/kernel/version/version.go`). Then the nightly `schedule:` batch. Fast-track checks already exist: Step 2's `testdata/` fixtures run in the commit stage (`internal/atdd/fixtures/`, `internal/atdd/runtime/driver/fixtures_render_test.go`). Step 2b (fixer render bugs) is independent and can go first if preferred.
+Step 3: two release tracks. Add a first "pick gate" job to the acceptance pipeline (`_gh-acceptance-pipeline.yml` / `gh-acceptance-stage.yml`) that diffs the last release tag against HEAD and classifies changed paths (ATDD-only → fast track via the existing `acceptance-mode: none` path; scaffolding / shared core / unlisted → full matrix; manual input forces full). Fast track keeps the previous shop pin (`ShopTag`/`ShopRef`, `internal/kernel/version/version.go`). Then the nightly `schedule:` batch. Fast-track checks already exist: Step 2's `testdata/` fixtures run in the commit stage (`internal/atdd/fixtures/`, `internal/atdd/runtime/driver/fixtures_render_test.go`).
 
 ## Where legacy coverage (`characterize`) belongs
 
@@ -56,10 +58,6 @@ So the ATDD product has three activities over one model:
 
 ## Steps
 
-- [ ] Step 2b: **Fix the two fixer render bugs the dry-run found** (pinned in `knownFixerRenderBug`, `internal/atdd/runtime/driver/fixtures_render_test.go`; each pin must keep reproducing, so a fix turns the test red until its pin is removed).
-  - Bug A: `fixScopeAugmentation` hands the scope-diff fixer the literal scope key `internal/atdd/process/process-flow.yaml`; `renderScopeBlock` cannot resolve it, so every scope-diff fix dispatch fails to render. That path also does not exist in consumer projects (the flow is embedded).
-  - Bug B: a fixer dispatched for a task with no scope (`scope: none` writers such as `write-legacy-use-case-*`, `refine-acceptance-criteria`, or command MIDs commit / start-system / build-system outside a scoped writer) gets no `${scope-block}`, but every fixer prompt references it, so the render fails.
-  - Design question for both: what scope should a fixer get when its caller has none / when the target is the embedded flow? Independent of Step 3.
 - [ ] Step 3: **Two release tracks in one repo.**
   - A new first job in the acceptance pipeline ("pick gate") diffs the last release tag against HEAD and classifies changed paths:
     - ATDD-only (`internal/atdd/**`, runtime prompts, `internal/claude/**`, docs, plans) → fast track: skip the matrix (the existing `acceptance-mode: none` path), straight to RC → release.

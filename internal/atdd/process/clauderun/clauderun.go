@@ -118,10 +118,21 @@ type Options struct {
 	// Load-bearing: when either list is non-empty the renderer registers
 	// ${scope-block} (a read-only reviewer has an empty write list); when
 	// both are empty (e.g. `scope: none` phases or command-only
-	// MIDs) the placeholder is left unfilled and findUnfilledPlaceholders
-	// fails the dispatch fast if the prompt body references it.
+	// MIDs) the placeholder is left unfilled — unless NoDeclaredScope is set
+	// (a fix-* dispatch) — and findUnfilledPlaceholders fails the dispatch
+	// fast if the prompt body references it.
 	ScopeRead  []string
 	ScopeWrite []string
+
+	// NoDeclaredScope marks a fix-* recovery dispatch whose originating task
+	// declares no scope (a `scope: none` writer, or a command MID outside a
+	// scoped writer). With both scope lists empty, the renderer then fills
+	// ${scope-block} with the explicit "no declared scope" contract (read
+	// anywhere, write only the paths in ${changed-files}, anything else via
+	// the scope-exception envelope) instead of leaving it unfilled. Ignored
+	// when either scope list is non-empty. Non-fixer scope-less dispatches
+	// leave it false and keep the unfilled-placeholder behaviour.
+	NoDeclaredScope bool
 
 	// SystemSurfacePaths is the multitier production-code surface the
 	// dispatch's `system-path` scope key resolves to — the raw tier path(s)
@@ -913,9 +924,11 @@ func renderPrompt(opts Options) (string, error) {
 	// produced by cfg.PlaceholderMap() in production). Registered when
 	// either list is non-empty — a read-only reviewer (plan 20261109-1257)
 	// declares an empty write list. `scope: none` phases and command-only
-	// MIDs declare neither and leave ${scope-block} unfilled, which
-	// findUnfilledPlaceholders converts to a hard error if the prompt
-	// body references the placeholder. Mirrors the Language /
+	// MIDs declare neither and leave ${scope-block} unfilled (except a
+	// fix-* dispatch flagged NoDeclaredScope, which gets the explicit
+	// "no declared scope" block), which findUnfilledPlaceholders converts
+	// to a hard error if the prompt body references the placeholder.
+	// Mirrors the Language /
 	// AcceptanceCriteria load-bearing pattern.
 	if len(opts.ScopeRead) > 0 || len(opts.ScopeWrite) > 0 {
 		scopeBlock, err := renderScopeBlock(opts.ScopeRead, opts.ScopeWrite, opts.Placeholders, opts.ScopeRationale, opts.SystemSurfacePaths)
@@ -923,6 +936,11 @@ func renderPrompt(opts Options) (string, error) {
 			return "", fmt.Errorf("render scope block: %w", err)
 		}
 		params["scope-block"] = scopeBlock
+	} else if opts.NoDeclaredScope {
+		// A fix-* dispatch for a scope-less originating task: render the
+		// explicit "no declared scope" contract so the fixer prompt's
+		// ${scope-block} is always fillable.
+		params["scope-block"] = renderNoDeclaredScopeBlock()
 	}
 	// Loop-attempt block (plan 20260616-0649). Pre-rendered loop-level
 	// caller context for looped nodes (fixers and any future max-visits
@@ -1192,7 +1210,7 @@ func renderExpectedOutputs(specs []statemachine.OutputSpec) string {
 // the agent's own single pass; see fixer-preamble.md.
 func renderAttemptBlock(number, maxAttempts int) string {
 	if number >= maxAttempts {
-		return fmt.Sprintf("Attempt #%d of %d — this is the final pass; the orchestrator's fix loop is exhausted after it and a human is asked to widen scope.", number, maxAttempts)
+		return fmt.Sprintf("Attempt #%d of %d — this is the final pass; the orchestrator's fix loop is exhausted after it and the run halts for a human to adjudicate.", number, maxAttempts)
 	}
 	return fmt.Sprintf("Attempt #%d of %d — the orchestrator re-validates after you exit and may dispatch one more pass before the loop is exhausted.", number, maxAttempts)
 }
@@ -1274,6 +1292,17 @@ func renderScopeBlock(read, write []string, paths map[string]string, rationale s
 
 	b.WriteString("\nReading or writing outside this set requires a `scope_exception` block.")
 	return b.String(), nil
+}
+
+// renderNoDeclaredScopeBlock produces the ${scope-block} body for a fix-*
+// dispatch whose originating task declares no scope: read anywhere in the
+// project, modify only the paths listed in ${changed-files}, and route any
+// other write through the scope-exception envelope.
+func renderNoDeclaredScopeBlock() string {
+	return "The failing task declares no scope, so there is no read/write path list for this dispatch.\n\n" +
+		"You may **read** files anywhere in the project.\n\n" +
+		"You may **modify** only the files listed in the `changed_files` input (the paths the failing task already touched).\n\n" +
+		"Modifying any other file requires a `scope_exception` block."
 }
 
 // filterApplicableScopeKeys drops registry/inner-loop/optional-system scope

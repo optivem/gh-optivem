@@ -37,10 +37,6 @@ import (
 // external-system-name. A run never does: validate-external-systems-registered
 // runs first and errors on any touched system the registry lacks. Those
 // dispatches are skipped (underExternalSystemAnchor).
-//
-// Two known fixer render bugs are pinned rather than skipped
-// (knownFixerRenderBug): each must still reproduce, so fixing one turns this
-// test red until its pin is removed.
 func TestFixtures_PromptRenderDryRun(t *testing.T) {
 	all, err := fixtures.All()
 	if err != nil {
@@ -69,7 +65,6 @@ func TestFixtures_PromptRenderDryRun(t *testing.T) {
 			}
 			seen := map[string]bool{}
 			rendered := map[string]bool{}
-			pinHits := map[string]int{}
 			for _, site := range sites {
 				if len(cfg.ExternalSystems) == 0 && underExternalSystemAnchor(site.Path) {
 					continue
@@ -83,10 +78,6 @@ func TestFixtures_PromptRenderDryRun(t *testing.T) {
 					seen[key] = true
 					prompt, err := clauderun.RenderPrompt(opts)
 					if err != nil {
-						if pin := knownFixerRenderBug(opts, err); pin != "" {
-							pinHits[pin]++
-							continue
-						}
 						t.Errorf("agent %s: render: %v\n  call path: %s", d.agent, err, strings.Join(site.Path, " > "))
 						continue
 					}
@@ -95,11 +86,6 @@ func TestFixtures_PromptRenderDryRun(t *testing.T) {
 						continue
 					}
 					rendered[d.agent] = true
-				}
-			}
-			for _, pin := range []string{pinScopeDiffAugmentation, pinScopelessFixerOrigin} {
-				if pinHits[pin] == 0 {
-					t.Errorf("known fixer render bug %q no longer reproduces: remove its pin from knownFixerRenderBug", pin)
 				}
 			}
 			t.Logf("%d distinct dispatches, %d agents rendered", len(seen), len(rendered))
@@ -195,8 +181,9 @@ func dryRunDispatchOptions(eng *statemachine.Engine, cfg *projectconfig.Config, 
 	}
 	channel := nodeParams["channel"]
 	scopeKey := dispatchScopeKey(ctx, d.agent)
-	read, write, rationale := lookupDispatchScope(eng, ctx, scopeKey)
-	_, expected, _ := wireOutputChannel(eng, ctx, scopeKey, "")
+	read, write, rationale := lookupDispatchScope(eng, scopeKey)
+	noDeclaredScope := scopelessFixerDispatch(ctx, read, write)
+	_, expected, _ := wireOutputChannel(eng, ctx, scopeKey, "", noDeclaredScope)
 	attemptMax := innermostMaxVisits(eng, site.Path)
 	attemptNumber := 0
 	if attemptMax > 0 {
@@ -215,6 +202,7 @@ func dryRunDispatchOptions(eng *statemachine.Engine, cfg *projectconfig.Config, 
 		ScopeRead:           read,
 		ScopeWrite:          write,
 		ScopeRationale:      rationale,
+		NoDeclaredScope:     noDeclaredScope,
 		SystemSurfacePaths:  dispatchSystemSurfacePaths(cfg, channel),
 		Checklist:           "- [ ] stand-in checklist item",
 		AcceptanceCriteria:  "Scenario: stand-in\n  Given x\n  When y\n  Then z",
@@ -281,34 +269,4 @@ func underExternalSystemAnchor(path []string) bool {
 		}
 	}
 	return false
-}
-
-// Known fixer render bugs, pinned until fixed (both fail every dispatch they
-// match, on every config, so a live run halts with a render error instead of
-// running the fixer):
-//
-//   - pinScopeDiffAugmentation: fixScopeAugmentation adds the literal path
-//     internal/atdd/process/process-flow.yaml to the scope-diff-fixer's scope
-//     keys; renderScopeBlock resolves keys through the placeholder map only,
-//     so the key never resolves. (In a consumer project that path does not
-//     exist either: the flow is embedded.)
-//   - pinScopelessFixerOrigin: a fixer dispatched for an originating task that
-//     declares no scope (a scope: none writer, or a command MID outside any
-//     scoped writer) gets no ${scope-block}, but every fixer prompt
-//     references it.
-const (
-	pinScopeDiffAugmentation = "scope-diff-fixer scope augmentation key does not resolve"
-	pinScopelessFixerOrigin  = "fixer for a scope-less originating task has no ${scope-block}"
-)
-
-func knownFixerRenderBug(o clauderun.Options, err error) string {
-	msg := err.Error()
-	switch {
-	case o.Agent == "scope-diff-fixer" && strings.Contains(msg, "resolve to no path: internal/atdd/process/process-flow.yaml"):
-		return pinScopeDiffAugmentation
-	case strings.HasSuffix(o.Agent, "-fixer") && len(o.ScopeRead) == 0 && len(o.ScopeWrite) == 0 &&
-		strings.Contains(msg, "unresolved placeholder ${scope-block}"):
-		return pinScopelessFixerOrigin
-	}
-	return ""
 }

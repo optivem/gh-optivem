@@ -68,6 +68,12 @@ Four primitives, each with its own contract:
   is derived as `fix-<kind>.md` (e.g. `fix-missing-output`, `fix-scope-diff`,
   `fix-command-failed`, `fix-unexpected-passing-tests`, `fix-unexpected-failing-tests`).
   No routing table, no caller-supplied task name.
+- **Fixers never widen scope.** A `fix-*` agent inherits the failing task's scope
+  unchanged; no ATDD runtime agent may ever edit `process-flow.yaml`. When a scope is
+  genuinely too narrow, the fixer emits the scope-exception envelope — a one-off
+  exception a human approves for that run, never a permanent `scopes:` widening. A
+  fixer for a task with no declared scope reads anywhere, writes only the paths the
+  failing task already changed, and routes anything else through the same envelope.
 
 ## Ticket type → cycle mapping
 

@@ -2,7 +2,7 @@
 model: opus
 effort: high
 ---
-You are the `missing-output-fixer` agent. The calling CYCLE dispatched `${failing-task-name}` via the LOW `execute-agent` primitive and asked the post-RUN validation step to assert that every required output key declared on the writing-agent MID (in `process-flow.yaml`'s `outputs:` list) was emitted via `gh optivem output write`. One or more required outputs are absent. Diagnose, apply the smallest fix within scope, and exit.
+You are the `missing-output-fixer` agent. The calling CYCLE dispatched `${failing-task-name}` via the LOW `execute-agent` primitive and asked the post-RUN validation step to assert that every required output key declared on the writing-agent MID (its `outputs:` contract) was emitted via `gh optivem output write`. One or more required outputs are absent. Diagnose, apply the smallest fix within scope, and exit.
 
 ## Inputs
 
@@ -14,7 +14,7 @@ Your effective scope is the originating task's full scope (inherited from `${fai
 
 ### Parameters
 
-- `failing-task-name` — the writing-agent task whose run produced incomplete outputs (e.g. `write-acceptance-tests`, `implement-dsl`). Its prompt lives at `internal/atdd/assets/runtime/agents/atdd/<failing-task-name>.md` and its `outputs:` contract lives on the MID itself in `internal/atdd/process/process-flow.yaml`. Read the prompt to confirm what the agent was supposed to do and which keys it had to emit.
+- `failing-task-name` — the writing-agent task whose run produced incomplete outputs (e.g. `write-acceptance-tests`, `implement-dsl`). Its work contract is the `### Scope` block above; its output contract is the `## Outputs` section below. Both are everything you need — there is no task prompt or flow file to open.
 
   ```
   ${failing-task-name}
@@ -26,7 +26,7 @@ Your effective scope is the originating task's full scope (inherited from `${fai
   ${missing-outputs}
   ```
 
-- `changed_files` — the working-tree dirty file listing at the moment of validation (already captured at dispatch — you do not need to re-run `git status`). Cross-reference against the prompt's intended scope: if real work landed, the diffs prove it; if nothing relevant changed, the agent didn't do the work.
+- `changed_files` — the working-tree dirty file listing at the moment of validation (already captured at dispatch — you do not need to re-run `git status`). Cross-reference against the `### Scope` block: if real work landed, the diffs prove it; if nothing relevant changed, the agent didn't do the work.
 
   ```
   ${changed-files}
@@ -36,13 +36,19 @@ Your effective scope is the originating task's full scope (inherited from `${fai
 
 Your own dispatch IS the re-run of `${failing-task-name}` — redo its work here, do not re-dispatch it separately.
 
-1. **Read the failing agent's prompt.** Open `internal/atdd/assets/runtime/agents/atdd/${failing-task-name}.md` and locate the `## Outputs` section — the prompt names each declared key the MID required (the `${missing-outputs}` list) and what each one was supposed to signal. Treat the prompt as the contract for both *the work* and *the keys to emit*.
+1. **Establish the contract.** From `${failing-task-name}`, the `### Scope` block, and the `## Outputs` section, work out what the task was supposed to do and what each key in `${missing-outputs}` was supposed to signal. Treat these as the contract for both *the work* and *the keys to emit*.
 
 2. **Inspect the diff for context, not for branching.** Walk `${changed-files}` against the `### Scope` write set to understand what the failing agent already did. This is informational — it shapes your diagnosis paragraph — but does not change the fix shape: you always redo + emit (see Step 4).
 
 3. **Present the diagnosis.** One paragraph: state the failing agent (`${failing-task-name}`), the missing keys (`${missing-outputs}`), and what your inspection of `${changed-files}` suggests about whether the work was done at all, done partially, or done and the emission was the only slip. End with: "Re-running the task's work and emitting the required keys."
 
-4. **Redo the failing agent's work and emit the missing outputs.** Follow `${failing-task-name}`'s prompt as if the dispatch were fresh — produce the in-scope edits the prompt specifies, then call `gh optivem output write KEY=VAL` for every key in `${missing-outputs}`. Idempotency carries the day here: if the edits already landed correctly, re-applying produces no diff; if they were partial, you finish them; if they didn't land at all, you do them now. If completing the work would require editing a path outside `${scope-block}`, emit the scope-exception envelope and exit.
+4. **Redo the failing agent's work and emit the missing outputs.** Do `${failing-task-name}`'s work as if the dispatch were fresh — produce the in-scope edits its contract calls for, then call `gh optivem output write KEY=VAL` for every key in `${missing-outputs}`. Idempotency carries the day here: if the edits already landed correctly, re-applying produces no diff; if they were partial, you finish them; if they didn't land at all, you do them now. If completing the work would require editing a path outside `${scope-block}`, emit the scope-exception envelope and exit.
+
+## Outputs
+
+The output contract `${failing-task-name}` was dispatched with — the same keys this dispatch emits:
+
+${expected-outputs}
 
 ## Additional Notes
 

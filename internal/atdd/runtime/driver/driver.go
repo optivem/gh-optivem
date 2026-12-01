@@ -1439,17 +1439,15 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 		// fixer with no scope. It threads the writer's name through
 		// `scope-task-name`, which wins over both.
 		scopeKey := dispatchScopeKey(ctx, agentName)
-		scopeRead, scopeWrite, scopeRationale := lookupDispatchScope(eng, ctx, scopeKey)
-
-		// Scope augmentation for fix-* recovery dispatches. Some
-		// failure-kinds require the fixer to edit paths the originating
-		// task's scope never lists (e.g. scope-diff-fixer may need to
-		// widen `scopes:` in process-flow.yaml when the violation is
-		// "scopes too narrow"). fixScopeAugmentation pins the rule; the
-		// `fix-*` agent inventory comment at the top of process-flow.yaml
-		// documents it so a YAML reader sees the augmentation next to
-		// the dispatch site. failure-kind is absent on every non-fix
-		// dispatch, so the lookup is a no-op outside the recovery path.
+		//
+		// fix-* recovery dispatches inherit the originating task's scope
+		// unchanged — no failure-kind ever widens it, and no fixer is ever
+		// handed process-flow.yaml. A fixer whose originating task declares
+		// no scope (scope: none writers, command MIDs outside a scoped
+		// writer) renders the explicit "no declared scope" block instead
+		// (scopelessFixerDispatch).
+		scopeRead, scopeWrite, scopeRationale := lookupDispatchScope(eng, scopeKey)
+		noDeclaredScope := scopelessFixerDispatch(ctx, scopeRead, scopeWrite)
 
 		// Compute the paired per-dispatch artefact paths in one seq bump
 		// (prompt log + outputs JSONL + events JSONL). When rs is nil —
@@ -1490,7 +1488,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 		// facts (statemachine.EnvelopeOutputSpecs), so the absent declared
 		// list does not lose type fidelity. scope: none dispatches
 		// (refine-acceptance-criteria) stay exempt.
-		outputKeysSpec, expectedOutputs, outputFilePath := wireOutputChannel(eng, ctx, scopeKey, outputFilePath)
+		outputKeysSpec, expectedOutputs, outputFilePath := wireOutputChannel(eng, ctx, scopeKey, outputFilePath, noDeclaredScope)
 
 		nodeDescription, err := statemachine.ExpandParams(raw.Name, ctx.Params, ctx.State)
 		if err != nil {
@@ -1521,6 +1519,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			ScopeRead:           scopeRead,
 			ScopeWrite:          scopeWrite,
 			ScopeRationale:      scopeRationale,
+			NoDeclaredScope:     noDeclaredScope,
 			SystemSurfacePaths:  systemSurfacePaths,
 			Checklist:           ctx.GetString("checklist"),
 			AcceptanceCriteria:  ctx.GetString("acceptance-criteria"),
@@ -1673,38 +1672,47 @@ func dispatchScopeKey(ctx *statemachine.Context, agentName string) string {
 }
 
 // lookupDispatchScope resolves the read/write scope and rationale for
-// scopeKey from the engine, then widens the scope for fix-* recovery
-// dispatches via fixScopeAugmentation. failure-kind is absent on every
-// non-fix dispatch, so the augmentation is a no-op outside the recovery path.
-func lookupDispatchScope(eng *statemachine.Engine, ctx *statemachine.Context, scopeKey string) (read, write []string, rationale string) {
+// scopeKey from the engine. fix-* recovery dispatches look up the originating
+// task's scope and inherit it unchanged: no failure-kind widens it.
+func lookupDispatchScope(eng *statemachine.Engine, scopeKey string) (read, write []string, rationale string) {
 	if eng != nil {
 		read, write, _ = eng.Scope(scopeKey)
 		rationale, _ = eng.ScopeRationale(scopeKey)
 	}
-	if extra := fixScopeAugmentation[ctx.GetString("failure-kind")]; len(extra) > 0 {
-		read = append(read, extra...)
-		write = append(write, extra...)
-	}
 	return read, write, rationale
+}
+
+// scopelessFixerDispatch reports whether this is a fix-* recovery dispatch
+// (failure-kind set in State) whose originating task declares no scope — a
+// scope: none writer, or a command MID outside any scoped writer. Such a
+// fixer renders the explicit "no declared scope" ${scope-block} (read
+// anywhere, write only the paths in ${changed-files}, anything else via the
+// scope-exception envelope) instead of leaving the placeholder unfilled.
+// failure-kind is absent on every non-fix dispatch, so non-fixer scope-none
+// dispatches are unaffected.
+func scopelessFixerDispatch(ctx *statemachine.Context, read, write []string) bool {
+	return ctx.GetString("failure-kind") != "" && len(read) == 0 && len(write) == 0
 }
 
 // wireOutputChannel decides whether the per-dispatch output channel is wired.
 // It returns the GH_OPTIVEM_OUTPUT_KEYS spec, the declared outputs, and the
 // output file path to use (cleared when the channel is unwired).
 //
-// With declared outputs OR a non-`none` scope, the channel is wired and the
-// scope-exception envelope keys are merged in (deduped). Otherwise (scope:
-// none, no engine, or a no-MID test fixture) the path is cleared both locally
-// and on ctx, so clauderun does not export GH_OPTIVEM_OUTPUT_FILE in
-// isolation and the next validateOutputsAndScopes does not re-read the prior
-// agent's JSONL with this dispatch's empty declared list.
-func wireOutputChannel(eng *statemachine.Engine, ctx *statemachine.Context, scopeKey, outputFilePath string) (keysSpec string, expected []statemachine.OutputSpec, path string) {
+// With declared outputs OR a non-`none` scope OR a scope-less fix-* dispatch
+// (whose "no declared scope" block directs out-of-contract writes to the
+// envelope), the channel is wired and the scope-exception envelope keys are
+// merged in (deduped). Otherwise (scope: none, no engine, or a no-MID test
+// fixture) the path is cleared both locally and on ctx, so clauderun does not
+// export GH_OPTIVEM_OUTPUT_FILE in isolation and the next
+// validateOutputsAndScopes does not re-read the prior agent's JSONL with this
+// dispatch's empty declared list.
+func wireOutputChannel(eng *statemachine.Engine, ctx *statemachine.Context, scopeKey, outputFilePath string, noDeclaredScope bool) (keysSpec string, expected []statemachine.OutputSpec, path string) {
 	if eng == nil {
 		ctx.Set(ctxKeyOutputFile, "")
 		return "", nil, ""
 	}
 	outs, _ := eng.Outputs(scopeKey)
-	if outputFilePath != "" && (len(outs) > 0 || !eng.IsScopeNone(scopeKey)) {
+	if outputFilePath != "" && (len(outs) > 0 || !eng.IsScopeNone(scopeKey) || noDeclaredScope) {
 		ctx.Set(ctxKeyOutputFile, outputFilePath)
 		return encodeOutputKeysSpec(withEnvelopeSpecs(outs)), outs, outputFilePath
 	}
@@ -1778,19 +1786,6 @@ func encodeOutputKeysSpec(outs []statemachine.OutputSpec) string {
 		parts = append(parts, o.Key+":"+o.Type)
 	}
 	return strings.Join(parts, ",")
-}
-
-// fixScopeAugmentation maps a fix-* failure-kind to the extra paths
-// the fixer is allowed to read and write beyond the originating task's
-// scope. scope-diff is the only entry today: scope-diff-fixer may need
-// to widen the call-site's `scopes:` list in process-flow.yaml when
-// the violation is "scopes too narrow." Every other failure-kind
-// inherits the originating task's scope unchanged. The matching
-// inventory comment at the top of process-flow.yaml documents the
-// rule so a YAML reader sees the augmentation next to the dispatch
-// site.
-var fixScopeAugmentation = map[string][]string{
-	"scope-diff": {"internal/atdd/process/process-flow.yaml"},
 }
 
 // resolveDispatchModel returns the model a dispatch should run on: the agent's

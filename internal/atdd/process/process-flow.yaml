@@ -115,12 +115,16 @@
 #     The last two predate the β-convention — their MID-name carries the
 #     kind directly; the Q-late-5 dispatch path is not exercised for them.
 #
-#     Scope augmentation for `scope-diff`: the dispatcher (driver.go)
-#     appends `internal/atdd/process/process-flow.yaml` to
-#     the scope_block when `failure-kind == scope-diff`, because the
-#     `scope-diff-fixer` may need to widen a call-site's `scopes:` list
-#     (the "scopes too narrow" mode). Every other failure-kind inherits
-#     the originating task's scope unchanged.
+#     Fixer scope: every fixer inherits the originating task's scope
+#     unchanged — no failure-kind widens it, and no fixer is ever handed
+#     this file (no ATDD runtime agent may edit process-flow.yaml). The
+#     `scope-diff-fixer`'s "scope too narrow" mode keeps the diff and emits
+#     the scope-exception envelope: a one-off exception a human approves
+#     for that run, never a permanent `read:`/`write:` widening. A fixer
+#     whose originating task declares no scope (`scope: none`, or a
+#     command MID outside a scoped writer) gets an explicit "no declared
+#     scope" block: read anywhere, write only the paths in the dispatch's
+#     changed-files list, anything else via the scope-exception envelope.
 #
 # Document shape (unchanged from prior YAML; see internal/atdd/runtime/
 # statemachine/load.go for the parser):
