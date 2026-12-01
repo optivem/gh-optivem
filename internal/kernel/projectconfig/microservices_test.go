@@ -279,15 +279,33 @@ func TestValidate_MicroservicesAcceptsMultiRepoSharedPath(t *testing.T) {
 	}
 }
 
-func TestValidate_MicroservicesRejectsServiceMissingLang(t *testing.T) {
+// TestValidate_MicroservicesAcceptsServiceWithAnyOrNoLang pins that a
+// backend service's lang is informational for ATDD: missing or an
+// unrecognized value both validate. Only the init path enforces the enum.
+func TestValidate_MicroservicesAcceptsServiceWithAnyOrNoLang(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"", "php"} {
+		cfg := validMicroservicesConfig()
+		cfg.System.BackendServices["orders"] = TierSpec{
+			Path: "system/microservices/orders-java", Repo: "optivem/shop", Lang: lang,
+			SonarProject: "optivem_shop-orders",
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("service lang %q should validate, got: %v", lang, err)
+		}
+	}
+}
+
+func TestValidate_MicroservicesRejectsServiceMissingRepo(t *testing.T) {
 	t.Parallel()
 	cfg := validMicroservicesConfig()
 	cfg.System.BackendServices["orders"] = TierSpec{
-		Path: "system/microservices/orders-java", Repo: "optivem/shop",
-		SonarProject: "optivem_shop-orders", // lang missing
+		Path: "system/microservices/orders-java", Lang: LangJava,
+		SonarProject: "optivem_shop-orders", // repo missing
 	}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected error for service missing lang, got nil")
+	err := cfg.Validate()
+	if err == nil || !strings.Contains(err.Error(), "system.backend-services.orders requires path and repo") {
+		t.Fatalf("expected path/repo completeness error for service missing repo, got: %v", err)
 	}
 }
 

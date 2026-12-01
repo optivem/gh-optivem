@@ -160,3 +160,16 @@ func TestCheckTierLayout_RejectsMissingSentinel(t *testing.T) {
 		})
 	}
 }
+
+func TestHasRecipe(t *testing.T) {
+	for _, lang := range []string{"java", "dotnet", "typescript"} {
+		if !HasRecipe(lang) {
+			t.Errorf("HasRecipe(%q) = false, want true", lang)
+		}
+	}
+	for _, lang := range []string{"php", ""} {
+		if HasRecipe(lang) {
+			t.Errorf("HasRecipe(%q) = true, want false", lang)
+		}
+	}
+}

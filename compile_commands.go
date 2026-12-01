@@ -169,16 +169,9 @@ func compileSystem(cfg *projectconfig.Config, sum *compileSummary) error {
 	}
 	switch cfg.System.Architecture {
 	case projectconfig.ArchMonolith:
-		tier := monolithTier(cfg)
-		log.Infof("Compiling system (%s) in %s", tier.Lang, tier.Path)
-		return recordCompile(sum, phase, "system", tier, func() error {
-			return compiler.Compile(tier, ".")
-		})
+		return compileSystemTier(sum, phase, "system", monolithTier(cfg))
 	case projectconfig.ArchMultitier:
-		log.Infof("Compiling backend (%s) in %s", cfg.System.Backend.Lang, cfg.System.Backend.Path)
-		if err := recordCompile(sum, phase, "backend", cfg.System.Backend, func() error {
-			return compiler.Compile(cfg.System.Backend, ".")
-		}); err != nil {
+		if err := compileSystemTier(sum, phase, "backend", cfg.System.Backend); err != nil {
 			return err
 		}
 		// An absent frontend is a legitimate multitier shape (a backend-only
@@ -190,15 +183,30 @@ func compileSystem(cfg *projectconfig.Config, sum *compileSummary) error {
 		if cfg.System.Frontend.IsEmpty() {
 			return nil
 		}
-		log.Infof("Compiling frontend (%s) in %s", cfg.System.Frontend.Lang, cfg.System.Frontend.Path)
-		return recordCompile(sum, phase, "frontend", cfg.System.Frontend, func() error {
-			return compiler.Compile(cfg.System.Frontend, ".")
-		})
+		return compileSystemTier(sum, phase, "frontend", cfg.System.Frontend)
 	case "":
 		return fmt.Errorf("compile system: %s has no system.architecture set", projectconfig.Path)
 	default:
 		return fmt.Errorf("compile system: unknown system.architecture %q", cfg.System.Architecture)
 	}
+}
+
+// compileSystemTier compiles one system tier (monolith system, backend or
+// frontend). system.lang is informational and may name a language gh optivem
+// has no compile recipe for (e.g. php) or be empty; that tier is skipped with
+// a warning naming the language, since the project builds it with its own
+// tooling. Test and component tiers do not go through here: their languages
+// are validated and always have a recipe.
+func compileSystemTier(sum *compileSummary, phase, label string, tier projectconfig.TierSpec) error {
+	if !compiler.HasRecipe(tier.Lang) {
+		log.Warnf("Skipping %s compile in %s: no gh optivem compile recipe for lang %q (recipes exist for %s, %s, %s); build it with the project's own tooling",
+			label, tier.Path, tier.Lang, projectconfig.LangJava, projectconfig.LangDotnet, projectconfig.LangTypescript)
+		return nil
+	}
+	log.Infof("Compiling %s (%s) in %s", label, tier.Lang, tier.Path)
+	return recordCompile(sum, phase, label, tier, func() error {
+		return compiler.Compile(tier, ".")
+	})
 }
 
 // componentTier projects a kind: component Component onto a TierSpec so

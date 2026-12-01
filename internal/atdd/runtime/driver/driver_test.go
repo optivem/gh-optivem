@@ -2219,3 +2219,67 @@ func TestResolveSystemSurface(t *testing.T) {
 		})
 	}
 }
+
+// TestPrimaryLanguage_FromSystemTestLang pins that ${language} is seeded
+// from system-test.lang for every architecture: the system language is
+// informational for ATDD, so an unrecognized value there (e.g. "php")
+// never reaches a per-language lookup.
+func TestPrimaryLanguage_FromSystemTestLang(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		cfg  *projectconfig.Config
+		want string
+	}{
+		{"nil config", nil, ""},
+		{"monolith php system", &projectconfig.Config{
+			System:     projectconfig.System{Architecture: projectconfig.ArchMonolith, Path: "src", Repo: "acme/legacy", Lang: "php"},
+			SystemTest: projectconfig.TierSpec{Path: "system-test", Repo: "acme/legacy", Lang: projectconfig.LangTypescript},
+		}, projectconfig.LangTypescript},
+		{"monolith empty system lang", &projectconfig.Config{
+			System:     projectconfig.System{Architecture: projectconfig.ArchMonolith, Path: "src", Repo: "acme/legacy"},
+			SystemTest: projectconfig.TierSpec{Path: "system-test", Repo: "acme/legacy", Lang: projectconfig.LangJava},
+		}, projectconfig.LangJava},
+		{"multitier php backend", &projectconfig.Config{
+			System: projectconfig.System{
+				Architecture: projectconfig.ArchMultitier,
+				Backend:      projectconfig.TierSpec{Path: "be", Repo: "acme/x", Lang: "php"},
+				Frontend:     projectconfig.TierSpec{Path: "fe", Repo: "acme/x", Lang: projectconfig.LangTypescript},
+			},
+			SystemTest: projectconfig.TierSpec{Path: "st", Repo: "acme/x", Lang: projectconfig.LangDotnet},
+		}, projectconfig.LangDotnet},
+		{"microservices", &projectconfig.Config{
+			System:     projectconfig.System{Architecture: projectconfig.ArchMicroservices},
+			SystemTest: projectconfig.TierSpec{Path: "st", Repo: "acme/x", Lang: projectconfig.LangJava},
+		}, projectconfig.LangJava},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := primaryLanguage(tc.cfg); got != tc.want {
+				t.Errorf("primaryLanguage = %q, want %q", got, tc.want)
+			}
+			if tc.cfg == nil {
+				return
+			}
+			sCtx := statemachine.NewContext()
+			seedScopeState(sCtx, tc.cfg)
+			if got := sCtx.GetString("language"); got != tc.want {
+				t.Errorf("seeded ${language} = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPrintSystemLayout_EmptyLangShowsPlaceholder pins that the config
+// banner renders an unset system lang as "-" rather than an empty slot.
+func TestPrintSystemLayout_EmptyLangShowsPlaceholder(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	printSystemLayout(&buf, &projectconfig.Config{
+		System: projectconfig.System{Architecture: projectconfig.ArchMonolith, Path: "src", Repo: "acme/legacy"},
+	})
+	if want := "src (lang: -, repo: acme/legacy)"; !strings.Contains(buf.String(), want) {
+		t.Errorf("banner = %q, want it to contain %q", buf.String(), want)
+	}
+}

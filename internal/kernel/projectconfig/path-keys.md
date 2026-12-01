@@ -29,7 +29,7 @@ fixed; the value is the corresponding config field.
 
 | Key | Source |
 |---|---|
-| `language` | `system.lang` (or `system-test.lang` when `system.lang` is empty — multitier) |
+| `language` | `system-test.lang` (the system language is informational for ATDD and never seeds a placeholder) |
 | `architecture` | `system.architecture` |
 | `system-path` | `system.path` (the verbatim system code root; no sut-namespace segment baked in) |
 | `system-db-migration-path` | `system.db-migration-path` (default `system/db/migrations`; shared across every SUT) |
@@ -302,7 +302,7 @@ doctrine literal — always present, not project-customizable.
 
 - **Family B keys that shadow Family A names are rejected.** A typo'd
   `system-test.paths.language: typescript` would otherwise quietly
-  override the canonical `system.lang` value. Rejected names today:
+  override the canonical `system-test.lang` value. Rejected names today:
   `language`, `architecture`, `system-path`, `system-db-migration-path`,
   `system-test-path`, `sut-namespace`.
 - **Non-canonical `system-test.paths.<name>` keys are rejected** (per

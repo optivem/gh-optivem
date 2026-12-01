@@ -34,7 +34,7 @@ func TestValidate_ExactMessages(t *testing.T) {
 		}, `config: system.architecture=microservices requires at least one system.backend-services entry`},
 		{"monolith needs fields", func(c *Config) {
 			c.System.Architecture = ArchMonolith
-		}, `config: system.architecture=monolith requires system.{path,repo,lang} all set`},
+		}, `config: system.architecture=monolith requires system.{path,repo} both set`},
 		{"system-test inner-loop", func(c *Config) {
 			c.SystemTest = TierSpec{Path: "st", Repo: "r", Lang: "java", InnerLoop: InnerLoop{Mode: "x"}}
 		}, `config: system-test.inner-loop is not a supported field (inner-loop belongs on a system backend/frontend tier, service, monolith system, or component)`},

@@ -841,12 +841,12 @@ func printSystemLayout(w io.Writer, cfg *projectconfig.Config) {
 	switch cfg.System.Architecture {
 	case projectconfig.ArchMonolith:
 		fmt.Fprintf(w, "  system:        %s (lang: %s, repo: %s)\n",
-			cfg.System.Path, cfg.System.Lang, cfg.System.Repo)
+			cfg.System.Path, orPlaceholder(cfg.System.Lang, "-"), cfg.System.Repo)
 	case projectconfig.ArchMultitier:
 		fmt.Fprintf(w, "  backend:       %s (lang: %s, repo: %s)\n",
-			cfg.System.Backend.Path, cfg.System.Backend.Lang, cfg.System.Backend.Repo)
+			cfg.System.Backend.Path, orPlaceholder(cfg.System.Backend.Lang, "-"), cfg.System.Backend.Repo)
 		fmt.Fprintf(w, "  frontend:      %s (lang: %s, repo: %s)\n",
-			cfg.System.Frontend.Path, cfg.System.Frontend.Lang, cfg.System.Frontend.Repo)
+			cfg.System.Frontend.Path, orPlaceholder(cfg.System.Frontend.Lang, "-"), cfg.System.Frontend.Repo)
 	case projectconfig.ArchMicroservices:
 		// One backend route per declared service, keyed by service name, in
 		// BackendServiceNames() (sorted) order so the banner is deterministic.
@@ -854,10 +854,10 @@ func printSystemLayout(w io.Writer, cfg *projectconfig.Config) {
 		for _, name := range cfg.BackendServiceNames() {
 			route := cfg.System.BackendServices[name]
 			fmt.Fprintf(w, "  backend %s: %s (lang: %s, repo: %s)\n",
-				name, route.Path, route.Lang, route.Repo)
+				name, route.Path, orPlaceholder(route.Lang, "-"), route.Repo)
 		}
 		fmt.Fprintf(w, "  frontend:      %s (lang: %s, repo: %s)\n",
-			cfg.System.Frontend.Path, cfg.System.Frontend.Lang, cfg.System.Frontend.Repo)
+			cfg.System.Frontend.Path, orPlaceholder(cfg.System.Frontend.Lang, "-"), cfg.System.Frontend.Repo)
 	}
 }
 
@@ -943,32 +943,22 @@ func seedScopeState(sCtx *statemachine.Context, cfg *projectconfig.Config) {
 }
 
 // primaryLanguage picks the language seeded into ctx.State["language"] for
-// every dispatch in this run. Prompts that vary their guidance per language
-// (via the ${language} placeholder) resolve to the right slice on this value.
+// every dispatch in this run: cfg.SystemTest.Lang. ATDD writes system-test
+// code (tests, DSL, drivers), so the per-language prompt guidance keyed on
+// ${language} (e.g. the WIP-gate and isolation marker snippets) addresses
+// the system-test language. The system language (system.lang /
+// system.backend.lang / system.frontend.lang / per-service lang) is
+// informational for ATDD and never consulted here, so an unrecognized
+// value there (e.g. "php") cannot reach a per-language lookup.
 //
-//   - Monolith → cfg.System.Lang.
-//   - Multitier → cfg.System.Backend.Lang. The current ATDD prompts that
-//     reference ${language} (test, dsl, driver, task) are backend-aligned;
-//     the merged implement-system agent does not reference ${language} in
-//     its stripped body, so a single seed suffices. If frontend-specific
-//     language refs are introduced later, the dispatcher can override
-//     per-agent without changing the schema.
-//
-// Returns "" when cfg has no architecture or the relevant Lang is unset;
+// Returns "" when cfg is nil or system-test.lang is unset;
 // findUnfilledPlaceholders will then report ${language} as a leftover for
 // any prompt that references it (the load-bearing semantics in D10).
 func primaryLanguage(cfg *projectconfig.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	switch cfg.System.Architecture {
-	case projectconfig.ArchMonolith:
-		return cfg.System.Lang
-	case projectconfig.ArchMultitier:
-		return cfg.System.Backend.Lang
-	default:
-		return ""
-	}
+	return cfg.SystemTest.Lang
 }
 
 // backendServiceRoutes resolves the per-service routing handles the

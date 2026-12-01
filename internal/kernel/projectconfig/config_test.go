@@ -747,30 +747,76 @@ func TestValidate_UnknownArchitectureErrors(t *testing.T) {
 	}
 }
 
-func TestValidate_UnknownLangErrors(t *testing.T) {
+func TestValidate_UnknownSystemTestLangErrors(t *testing.T) {
 	t.Parallel()
-	cfg := &Config{System: System{Lang: "rust"}}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected error for unknown lang, got nil")
+	cfg := validMonolithBase()
+	cfg.SystemTest.Lang = "rust"
+	err := cfg.Validate()
+	if err == nil || !strings.Contains(err.Error(), `system-test.lang "rust" must be one of`) {
+		t.Fatalf("expected system-test.lang enum error, got: %v", err)
 	}
 }
 
-func TestValidate_RejectsReactAsLang(t *testing.T) {
+// TestValidate_SystemLangIsInformational pins that the system tiers' lang
+// is not enum-checked nor required by Validate: ATDD never consults it,
+// so an unrecognized value (e.g. "php") or an empty value both validate.
+// The scaffolder enforces its own enum on the init path.
+func TestValidate_SystemLangIsInformational(t *testing.T) {
 	t.Parallel()
-	cfg := &Config{
-		System: System{
-			Architecture: ArchMultitier,
-			Backend:      TierSpec{Path: "be", Repo: "x/y", Lang: LangJava},
-			Frontend:     TierSpec{Path: "fe", Repo: "x/y", Lang: "react"},
-		},
-		SystemTest: TierSpec{Path: "t", Repo: "x/y", Lang: LangJava},
+	for _, lang := range []string{"php", ""} {
+		mono := validMonolithBase()
+		mono.System.Lang = lang
+		if err := mono.Validate(); err != nil {
+			t.Errorf("monolith system.lang %q should validate, got: %v", lang, err)
+		}
+
+		multi := validMultitierBase()
+		multi.System.Backend.Lang = lang
+		if err := multi.Validate(); err != nil {
+			t.Errorf("multitier system.backend.lang %q should validate, got: %v", lang, err)
+		}
+
+		multi = validMultitierBase()
+		multi.System.Frontend.Lang = lang
+		if err := multi.Validate(); err != nil {
+			t.Errorf("multitier system.frontend.lang %q should validate, got: %v", lang, err)
+		}
 	}
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("expected error for lang=react, got nil")
+}
+
+// TestValidate_SystemTierStillRequiresPathAndRepo pins that relaxing lang
+// on the system tiers keeps path + repo mandatory — that is how ATDD
+// locates the source code.
+func TestValidate_SystemTierStillRequiresPathAndRepo(t *testing.T) {
+	t.Parallel()
+	mono := validMonolithBase()
+	mono.System.Path = ""
+	if err := mono.Validate(); err == nil || !strings.Contains(err.Error(), "requires system.{path,repo} both set") {
+		t.Errorf("monolith without system.path: want path/repo error, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "react") {
-		t.Fatalf("error should mention 'react', got: %v", err)
+
+	multi := validMultitierBase()
+	multi.System.Backend.Repo = ""
+	if err := multi.Validate(); err == nil || !strings.Contains(err.Error(), "system.backend requires path and repo both set") {
+		t.Errorf("multitier backend without repo: want path/repo error, got: %v", err)
+	}
+}
+
+// TestPlaceholderMap_LanguageFromSystemTest pins that ${language} resolves
+// from system-test.lang, never from the (informational) system language.
+func TestPlaceholderMap_LanguageFromSystemTest(t *testing.T) {
+	t.Parallel()
+	cfg := validMonolithBase()
+	cfg.System.Lang = "php"
+	cfg.SystemTest.Lang = LangTypescript
+	if got := cfg.PlaceholderMap()["language"]; got != LangTypescript {
+		t.Errorf("monolith: language = %q, want %q (system-test.lang)", got, LangTypescript)
+	}
+
+	multi := validMultitierBase()
+	multi.System.Backend.Lang = LangDotnet
+	if got := multi.PlaceholderMap()["language"]; got != LangJava {
+		t.Errorf("multitier: language = %q, want %q (system-test.lang)", got, LangJava)
 	}
 }
 

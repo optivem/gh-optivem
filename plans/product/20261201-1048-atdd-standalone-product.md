@@ -11,10 +11,17 @@
 Every release waits on the multi-hour cross-language acceptance run, even when only ATDD changed. The config also mixes the two concerns: EP's Step 0 is blocked because `system.lang` must be a scaffolder language (no `php`), `architecture` requires `lang`, and `db-migration-path` is mandatory.
 
 **End result:**
-- ATDD's only input is a project described by `gh-optivem.yaml`. The system under test is a black box; only the system-test code has a language.
-- ATDD releases in minutes, gated on deterministic checks against fixture configs. Scaffolding is not in that loop; real Claude runs stay local rehearsals.
-- The full cross-language matrix gates scaffolder releases only.
-- When ATDD changes, the student migrates only `gh-optivem.yaml` (one command). Their folder layout never has to move, because the config describes it.
+- **Any project, no special cases.** ATDD's only input is a project described by `gh-optivem.yaml`. `system.lang` is informational for ATDD: optional, any value accepted (`php`, ...); only `init` restricts it to its template languages. `architecture` + paths stay required (that is how ATDD locates source code). EP (PHP) declares `architecture: monolith`, its path and `lang: php`, and runs `characterize` and `implement` with no `php` special case.
+- **Releases pick their own gate.** A first "pick gate" job diffs the last release tag against HEAD:
+  - ATDD-only changes take the fast track, which runs in minutes: the commit stage, plus deterministic checks (config validate, path resolution, preflight, prompt render dry-run for every agent) against `testdata/` fixture A (the shop shape, monolith and multitier) and fixture B (the black-box EP shape). The matrix is skipped and the previous shop pin is kept, so what `init` produces does not change.
+  - Scaffolding, shared core, unlisted paths, or a manual override run the full cross-language matrix.
+- **Shop changes ship in a nightly batch.** The scheduled acceptance stage exits early when nothing is new. Otherwise one full-matrix run moves the shop pin and refreshes fixture A. A failed nightly leaves the shop version where it was.
+- **Config is versioned.** `gh-optivem.yaml` carries a schema version. On an outdated schema, ATDD fails loudly with an error that names `gh optivem config migrate`. That command rewrites the file, fills deterministic defaults, and asks the operator only for what it cannot know. The student's folder layout never moves, because the config describes it.
+- **Unchanged:** one repo, one binary, one version. The `gh optivem` commands, the `gh-optivem.yaml` name and `init` behaviour stay the same. Real Claude runs stay local operator rehearsals (shop, EP). No new repos. Code that ATDD wrote earlier is not migrated. Splitting out `gh-optivem-init` stays deferred (Step 5).
+
+## ▶ Next executable step (resume here)
+
+Step 2: add `testdata/` fixture A (shop config + skeleton, monolith and multitier) and fixture B (EP shape: monolith, `lang: php`), and a deterministic check run (config validate, placeholder/path resolution, preflight, prompt render dry-run for every agent) wired into the commit stage. Gate: `go test ./...` green with both fixtures exercised. Step 1 (system lang informational) is done. Unblocks Step 3.
 
 ## Where legacy coverage (`characterize`) belongs
 
@@ -49,17 +56,14 @@ So the ATDD product has three activities over one model:
 
 ## Steps
 
-- [ ] Step 1: **Split the config into ATDD-required vs scaffolder-only.**
-  - ATDD needs: how to start the system, where system tests live, the system-test language, external systems, the paths ATDD writes to.
-  - Scaffolder-only (optional for ATDD): `system.lang`, `system.architecture`, templates, `db-migration-path`.
-  - ATDD and `characterize` must run with the scaffolder-only fields unset (black-box system). The architecture-keyed resolvers (monolith vs multitier) need a defined behaviour for "no architecture" (treat as black box: no system-code paths in scope).
-  - This is the general fix for EP Step 0 (not a `php` special case).
 - [ ] Step 2: **ATDD release gate = deterministic checks only, against fixture configs in `testdata/`.**
   - CI cannot run ATDD end to end: runners have no `claude`, and `_gh-acceptance-pipeline.yml` never reaches `implement` (scaffolding is all it exercises). So today the multi-hour matrix does not test ATDD at all; ATDD releases wait hours on tests that don't cover them.
   - The gate is the commit stage (Go tests) plus non-LLM checks run against fixture `gh-optivem.yaml` files + minimal directory trees: config load/validate, path/placeholder resolution, preflight, prompt render dry-run for every agent.
   - Fixture A: a copy of shop's config + skeleton (monolith and multitier).
-  - Fixture B: a black-box config (no `system.lang` / `architecture`, unsupported system language), the EP shape.
+  - Fixture B: the EP shape — monolith with an unrecognized system language (`lang: php`), no DB migrations.
   - Fixtures live in `testdata/`, no separate repo.
+  - Decide for fixture B: `system.db-migration-path` is still required (Rule 22b) because ATDD uses it (`actions/scope.go` `resolveFamilyAPath`, `characterize_safety.go` `systemRepoPaths`, `system-implementer.md` / `system-updater.md`). Either EP points it at a real dir, or those three tolerate an empty value.
+  - Known bug the prompt dry-run will hit: `clauderun` `renderGateMarkerExample` / `renderIsolatedMarkerExample` switch on `csharp` but the config value is `dotnet`, so `${gate-marker-example}` / `${isolated-marker-example}` stay unfilled for a dotnet system-test (`acceptance-test-writer.md`). Fix as part of this step.
   - End-to-end ATDD (real Claude runs) stays operator rehearsals run locally: shop issue rehearsals and EP. A nightly Claude-in-CI run is possible later (API key + `claude` on the runner) but is too slow, costly and non-deterministic to be a release gate.
 - [ ] Step 3: **Two release tracks in one repo.**
   - A new first job in the acceptance pipeline ("pick gate") diffs the last release tag against HEAD and classifies changed paths:

@@ -122,6 +122,15 @@ func runCommands(lang, cwd string, sh Runner) error {
 	return nil
 }
 
+// HasRecipe reports whether Compile knows a compile sequence for lang.
+// System tiers may declare any language (system.lang is informational), so
+// callers compiling a system tier check this first and skip with a message
+// rather than fail on a language gh optivem has no recipe for.
+func HasRecipe(lang string) bool {
+	_, err := commandsFor(lang)
+	return err == nil
+}
+
 // commandsFor returns the command sequence for the given language. Returned
 // command lines are bash-style; shell.RunPassthrough splits them on
 // whitespace and normalizes the executable path cross-platform via

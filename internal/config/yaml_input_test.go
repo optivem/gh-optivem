@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -301,5 +302,57 @@ func TestFillRawFlagsFromYAML_RejectsMultirepoSlugMissingSuffix(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "-backend") {
 		t.Errorf("error should mention the expected suffix, got: %v", err)
+	}
+}
+
+// TestInitPath_RejectsUnrecognizedSystemLang pins that the scaffolder still
+// enforces the java/dotnet/typescript enum on the system language even
+// though projectconfig.Validate treats it as informational for ATDD: init
+// picks templates by it. FillRawFlagsFromYAML carries the value through and
+// resolveLangs (the init-time validator) fails loud on it.
+func TestInitPath_RejectsUnrecognizedSystemLang(t *testing.T) {
+	if os.Getenv("OPTIVEM_FATAL_HELPER") == "1" {
+		pc := validMonolithYAML()
+		pc.System.Lang = "php"
+		var f RawFlags
+		if err := FillRawFlagsFromYAML(&f, pc); err != nil {
+			t.Fatalf("FillRawFlagsFromYAML: %v", err)
+		}
+		resolveLangs(&f)
+		return
+	}
+	out, failed := runFatalHelper(t, "TestInitPath_RejectsUnrecognizedSystemLang")
+	if !failed || !strings.Contains(out, "--monolith-lang must be java, dotnet, or typescript") {
+		t.Fatalf("expected init to reject system.lang php, failed=%v out=%s", failed, out)
+	}
+}
+
+func TestInitPath_RejectsUnrecognizedBackendLang(t *testing.T) {
+	if os.Getenv("OPTIVEM_FATAL_HELPER") == "1" {
+		pc := validMultitierMultirepoYAML()
+		pc.System.Backend.Lang = "php"
+		var f RawFlags
+		if err := FillRawFlagsFromYAML(&f, pc); err != nil {
+			t.Fatalf("FillRawFlagsFromYAML: %v", err)
+		}
+		resolveLangs(&f)
+		return
+	}
+	out, failed := runFatalHelper(t, "TestInitPath_RejectsUnrecognizedBackendLang")
+	if !failed || !strings.Contains(out, "--backend-lang must be java, dotnet, or typescript") {
+		t.Fatalf("expected init to reject system.backend.lang php, failed=%v out=%s", failed, out)
+	}
+}
+
+// TestFillRawFlagsFromYAML_RequiresMonolithLang pins that init still needs
+// system.lang even though Validate no longer requires it.
+func TestFillRawFlagsFromYAML_RequiresMonolithLang(t *testing.T) {
+	t.Parallel()
+	pc := validMonolithYAML()
+	pc.System.Lang = ""
+	var f RawFlags
+	err := FillRawFlagsFromYAML(&f, pc)
+	if err == nil || !strings.Contains(err.Error(), "system.{path,repo,lang}") {
+		t.Fatalf("expected missing system.lang error for init, got: %v", err)
 	}
 }

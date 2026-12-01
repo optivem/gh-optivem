@@ -348,9 +348,9 @@ type System struct {
 	// service, keyed by the service's name (e.g. "orders"). It mirrors the
 	// external-systems: map shape exactly: the key is the service identity
 	// and the driver-routing handle, and each value reuses TierSpec verbatim
-	// so requireFullTier already enforces per-service path/repo/lang
+	// so requireSystemTier already enforces per-service path/repo
 	// completeness and each service carries its own lang (heterogeneous
-	// stacks) and repo (mono-repo ⇒ shared repo + distinct paths;
+	// stacks, informational for ATDD) and repo (mono-repo ⇒ shared repo + distinct paths;
 	// multi-repo ⇒ one repo per service). Empty/absent for monolith and
 	// multitier; required (>=1 entry) for microservices. The single frontend
 	// stays on Frontend — microservices multiplicity is backend-only.
@@ -359,8 +359,11 @@ type System struct {
 
 // TierSpec describes one body of code: where it lives, in which repo,
 // and what language it is written in. Used for backend, frontend, and
-// system-test. Path/Repo/Lang are mandatory whenever the tier is set;
-// no defaults, no inference. Config is only meaningful on system-test
+// system-test. Path/Repo are mandatory whenever the tier is set; Lang is
+// mandatory (and enum-checked) on system-test only — on the system tiers it
+// is informational for ATDD, so any value (or none) is accepted there and
+// only the scaffolder's init path enforces the enum. No defaults, no
+// inference. Config is only meaningful on system-test
 // (the tests.yaml path) — Validate rejects it on backend/frontend.
 // SonarProject carries the SonarCloud project key for the tier, required
 // when system.architecture is set (system-test, backend, frontend); see
@@ -640,7 +643,7 @@ func (c *Config) Repos() []string {
 // reservedPlaceholderKeys lists the Family A placeholder names that
 // Paths entries (Family B) must not shadow. Names that come from existing
 // top-level config fields belong here so a typo'd `paths.language: x`
-// can't quietly override the canonical system.lang value.
+// can't quietly override the canonical system-test.lang value.
 //
 // All keys are kebab — the project-wide YAML/identifier convention.
 var reservedPlaceholderKeys = map[string]struct{}{
@@ -672,10 +675,9 @@ func (c *Config) SutNamespace() string {
 // collision at parse time, so the in-memory precedence is defensive cover
 // for callers that mutate a Config without re-validating.
 //
-// `language` prefers System.Lang (monolith); when empty (multitier or a
-// partial config without a system tier), falls back to SystemTest.Lang
-// so a system-test-side doc reference resolves to the test suite's
-// language even when there's no single SUT lang to name.
+// `language` is SystemTest.Lang: ATDD writes system-test code (tests, DSL,
+// drivers), so that is the language its prompts address. The system
+// language is informational and never seeds a placeholder.
 func (c *Config) PlaceholderMap() map[string]string {
 	if c == nil {
 		return map[string]string{}
@@ -709,11 +711,7 @@ func (c *Config) PlaceholderMap() map[string]string {
 	out["system-db-migration-path"] = c.System.DbMigrationPath
 	out["system-test-path"] = c.SystemTest.Path
 	out["sut-namespace"] = c.SutNamespace()
-	if c.System.Lang != "" {
-		out["language"] = c.System.Lang
-	} else {
-		out["language"] = c.SystemTest.Lang
-	}
+	out["language"] = c.SystemTest.Lang
 	return out
 }
 
@@ -853,19 +851,14 @@ func (c *Config) validateFieldShapes() error {
 			c.System.Architecture, ArchMonolith, ArchMultitier, ArchMicroservices)
 	}
 
-	// Rule 3: lang enum on every tier where it is set.
-	for _, tl := range []struct {
-		field string
-		val   string
-	}{
-		{"system.lang", c.System.Lang},
-		{"system.backend.lang", c.System.Backend.Lang},
-		{"system.frontend.lang", c.System.Frontend.Lang},
-		{"system-test.lang", c.SystemTest.Lang},
-	} {
-		if err := validateLang(tl.field, tl.val); err != nil {
-			return err
-		}
+	// Rule 3: lang enum on system-test only. ATDD writes system-test code,
+	// so its language must be one it knows. The system tiers' lang
+	// (system.lang, system.backend.lang, system.frontend.lang,
+	// system.backend-services.*.lang) is informational for ATDD: any value,
+	// or none, is valid here. The scaffolder enforces its own enum on the
+	// `gh optivem init` path, where it picks templates by that value.
+	if err := validateLang("system-test.lang", c.SystemTest.Lang); err != nil {
+		return err
 	}
 
 	// Rule 4: path validity on every tier where it is set.
@@ -901,8 +894,8 @@ func (c *Config) validateArchitectureExclusivity() error {
 }
 
 func (c *Config) validateMonolithExclusivity() error {
-	if c.System.Path == "" || c.System.Repo == "" || c.System.Lang == "" {
-		return fmt.Errorf("config: system.architecture=%s requires system.{path,repo,lang} all set",
+	if c.System.Path == "" || c.System.Repo == "" {
+		return fmt.Errorf("config: system.architecture=%s requires system.{path,repo} both set",
 			ArchMonolith)
 	}
 	if !c.System.Backend.IsEmpty() {
@@ -961,17 +954,18 @@ func (c *Config) validateMicroservicesExclusivity() error {
 }
 
 func (c *Config) validateTiers() error {
-	// Rule 6: tier completeness — within any non-empty TierSpec, all three
-	// fields must be set. (Architecture exclusivity above already enforces
-	// this for the system-tier shape; this rule covers system-test, backend,
-	// frontend, plus external-systems specs.)
+	// Rule 6: tier completeness — within any non-empty TierSpec, path and
+	// repo must be set; system-test also needs lang (the system tiers' lang
+	// is informational, see Rule 3). (Architecture exclusivity above already
+	// enforces this for the monolith shape; this rule covers system-test,
+	// backend, frontend, plus external-systems specs.)
 	if err := requireFullTier("system-test", c.SystemTest); err != nil {
 		return err
 	}
-	if err := requireFullTier("system.backend", c.System.Backend); err != nil {
+	if err := requireSystemTier("system.backend", c.System.Backend); err != nil {
 		return err
 	}
-	if err := requireFullTier("system.frontend", c.System.Frontend); err != nil {
+	if err := requireSystemTier("system.frontend", c.System.Frontend); err != nil {
 		return err
 	}
 	if err := c.validateExternalSystems(); err != nil {
@@ -1210,7 +1204,7 @@ func (c *Config) validateSystemTestPaths() error {
 	// (CanonicalPathKeys — nine names today), and (c) carry fully-
 	// resolved values with no `${...}` substitution markers. (a) is the
 	// historical wires-crossed guard (a typo'd `paths.language:
-	// typescript` would otherwise quietly override system.lang). (b) is
+	// typescript` would otherwise quietly override system-test.lang). (b) is
 	// the SSoT typo / stale-key catch (plan 20260518-1530 item 5) — see
 	// internal/projectconfig/path-keys.md for the
 	// canonical-key vocabulary. (c) is the SSoT no-substitution rule —
@@ -1575,13 +1569,28 @@ func (e ExternalSpec) IsEmpty() bool {
 }
 
 // requireFullTier enforces that any TierSpec with at least one field set
-// has all three fields set.
+// has all three fields set. Used for system-test, whose lang ATDD needs.
 func requireFullTier(field string, t TierSpec) error {
 	if t.IsEmpty() {
 		return nil
 	}
 	if t.Path == "" || t.Repo == "" || t.Lang == "" {
 		return fmt.Errorf("config: %s requires path, repo, and lang all set when any is set",
+			field)
+	}
+	return nil
+}
+
+// requireSystemTier enforces that any system TierSpec (backend, frontend,
+// backend service) with at least one field set has path and repo set —
+// that is how ATDD locates the source code. Lang is informational for
+// ATDD on system tiers, so it is neither required nor enum-checked here.
+func requireSystemTier(field string, t TierSpec) error {
+	if t.IsEmpty() {
+		return nil
+	}
+	if t.Path == "" || t.Repo == "" {
+		return fmt.Errorf("config: %s requires path and repo both set when any is set",
 			field)
 	}
 	return nil
@@ -1653,9 +1662,10 @@ func (c *Config) validateExternalSystems() error {
 // backend-services map (the microservices backend). Mirrors
 // validateExternalSystems:
 //
-//   - each service is a complete TierSpec (path/repo/lang all set) —
-//     requireFullTier, the same primitive the multitier backend/frontend use;
-//   - lang is one of the enum members and path is repo-relative;
+//   - each service is a complete TierSpec (path/repo both set) —
+//     requireSystemTier, the same primitive the multitier backend/frontend
+//     use; lang is informational (any value or none);
+//   - path is repo-relative;
 //   - config / paths / system-driver-adapter-channels are system-test-only,
 //     rejected here exactly as Rules 0b/22c/22d reject them on the singular
 //     backend/frontend tiers, so a misplaced block can't parse as a no-op;
@@ -1673,10 +1683,7 @@ func (c *Config) validateBackendServices() error {
 		svc := c.System.BackendServices[name]
 		prefix := "system.backend-services." + name
 
-		if err := requireFullTier(prefix, svc); err != nil {
-			return err
-		}
-		if err := validateLang(prefix+".lang", svc.Lang); err != nil {
+		if err := requireSystemTier(prefix, svc); err != nil {
 			return err
 		}
 		if err := validatePath(prefix+".path", svc.Path); err != nil {
@@ -1692,7 +1699,7 @@ func (c *Config) validateBackendServices() error {
 			return fmt.Errorf("config: %s.system-driver-adapter-channels is not a supported field (system-test-only; use system-test.system-driver-adapter-channels)", prefix)
 		}
 
-		// requireFullTier above guarantees repo and path are non-empty here.
+		// requireSystemTier above guarantees repo and path are non-empty here.
 		key := svc.Repo + "\x00" + filepath.ToSlash(filepath.Clean(svc.Path))
 		if _, dup := seen[key]; dup {
 			return fmt.Errorf("config: %s occupies the same location (repo %q, path %q) as another backend service; each service needs its own location",
@@ -1718,7 +1725,8 @@ func requireFullExternal(field string, e ExternalSpec) error {
 
 // validateLang accepts empty strings and the three enum members. Any other
 // value (e.g. "react" — a framework, not a language; "rust" — unsupported)
-// is rejected.
+// is rejected. Applied to system-test.lang and component.lang only — the
+// languages of code gh-optivem writes or runs itself.
 func validateLang(field, value string) error {
 	switch value {
 	case "", LangJava, LangDotnet, LangTypescript:
