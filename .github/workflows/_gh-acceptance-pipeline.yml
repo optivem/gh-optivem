@@ -63,11 +63,236 @@ on:
         required: false
         type: boolean
         default: false
+      pick-gate:
+        description: 'Let the pick gate choose the release track from the diff since the last release (fast = skip smoke + acceptance matrix and keep the previous shop pin; full = run the matrices as requested). false = always full (dry-runs).'
+        required: false
+        type: boolean
+        default: false
+      force-full:
+        description: 'Pick gate: force the full track (run the matrices) whatever the diff says.'
+        required: false
+        type: boolean
+        default: false
+      nightly:
+        description: 'Pick gate: nightly batch mode. Exit early unless a new optivem/shop meta-v* release exists since the pinned one or a scaffolding/shared-core change landed since the last release; otherwise run the full track.'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
+  # Pick gate: decides the release track before anything else runs.
+  #   full — run smoke + acceptance matrices as requested (today's behaviour).
+  #   fast — ATDD-only diff since the last release: skip both matrices (the
+  #          acceptance-mode=none path) and release with the previous release's
+  #          shop pin, so `init` output never changes on the fast track. The
+  #          commit stage (incl. the testdata/ fixture checks) still runs.
+  #   none — nothing to do: no releasable change (manual) or, nightly, no new
+  #          shop release and no scaffolding/shared change. Every later job skips.
+  # Path rules live in internal/releasetrack (unit-tested in the commit stage).
+  pick-gate:
+    name: Pick Gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      track: ${{ steps.decide.outputs.track }}
+      pinned-shop-sha: ${{ steps.decide.outputs.pinned-shop-sha }}
+      pinned-shop-tag: ${{ steps.decide.outputs.pinned-shop-tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Overrides first (no diff needed), then the diff since the last final
+      # release tag reachable from HEAD. A missing release tag picks full with
+      # a warning (full is the safe gate); a failing git command fails the job.
+      - name: Classify changes since last release
+        id: classify
+        shell: bash
+        env:
+          PICK_GATE: ${{ inputs.pick-gate }}
+          FORCE_FULL: ${{ inputs.force-full }}
+          NIGHTLY: ${{ inputs.nightly }}
+          SHOP_HEAD: ${{ inputs.debug-shop-head }}
+          SHOP_TAG: ${{ inputs.shop-tag }}
+          SKIP_TESTS: ${{ inputs.debug-skip-tests }}
+        run: |
+          set -euo pipefail
+          override=""
+          if [ "$PICK_GATE" != "true" ]; then
+            override="pick gate disabled by the caller"
+          elif [ "$FORCE_FULL" = "true" ]; then
+            override="force-full=true"
+          elif [ "$SHOP_HEAD" = "true" ]; then
+            override="debug-shop-head=true"
+          elif [ -n "$SHOP_TAG" ]; then
+            override="explicit shop-tag ($SHOP_TAG) moves the shop pin"
+          elif [ "$SKIP_TESTS" = "true" ]; then
+            override="debug-skip-tests=true"
+          fi
+          if [ -n "$override" ] && [ "$NIGHTLY" = "true" ]; then
+            echo "::error::nightly=true cannot be combined with an override ($override). The nightly batch takes no other inputs."
+            exit 1
+          fi
+          release_tag=""
+          if ! release_tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' HEAD 2>/dev/null); then
+            release_tag=""
+          fi
+
+          if [ -n "$override" ]; then
+            # Release tag still reported so the fixture A refresh flag can
+            # tell whether a full run moves the shop pin.
+            {
+              echo "track=full"
+              echo "core-changed=true"
+              echo "reason=$override"
+              echo "release-tag=$release_tag"
+              if [ -n "$release_tag" ]; then
+                echo "release-sha=$(git rev-list -n 1 "$release_tag")"
+              fi
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$release_tag" ]; then
+            echo "::warning::No final release tag (vX.Y.Z) is reachable from HEAD — cannot diff, so the full track is picked. The fast track needs a previous release whose shop pin it can reuse."
+            {
+              echo "track=full"
+              echo "core-changed=true"
+              echo "reason=no previous release tag reachable from HEAD"
+              echo "release-tag="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git diff --name-only --no-renames "$release_tag" HEAD > "$RUNNER_TEMP/changed-paths.txt"
+          {
+            echo "### Pick gate: changes since \`$release_tag\`"
+            echo ""
+            go run ./internal/releasetrack/cmd/pickgate -output "$GITHUB_OUTPUT" < "$RUNNER_TEMP/changed-paths.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "reason=diff since $release_tag"
+            echo "release-tag=$release_tag"
+            echo "release-sha=$(git rev-list -n 1 "$release_tag")"
+          } >> "$GITHUB_OUTPUT"
+
+      # The shop pin of the last release: the acceptance-stage / shop-tag
+      # commit statuses create-prerelease recorded on the released commit
+      # (the same ones gh-release-stage bakes into the binary).
+      - name: Read last release shop SHA
+        id: pinned-sha
+        if: steps.classify.outputs.release-tag != ''
+        uses: optivem/actions/get-commit-status@v1
+        with:
+          commit-sha: ${{ steps.classify.outputs.release-sha }}
+          context: acceptance-stage
+
+      - name: Read last release shop tag
+        id: pinned-tag
+        if: steps.classify.outputs.release-tag != ''
+        uses: optivem/actions/get-commit-status@v1
+        with:
+          commit-sha: ${{ steps.classify.outputs.release-sha }}
+          context: shop-tag
+
+      - name: Resolve latest meta-v* shop tag
+        id: latest-shop-tag
+        if: inputs.nightly
+        uses: optivem/actions/resolve-latest-prerelease-tag@v1
+        with:
+          repository: optivem/shop
+          tag-prefix: meta-v
+
+      - name: Resolve latest shop SHA
+        id: latest-shop-sha
+        if: inputs.nightly
+        uses: optivem/actions/resolve-commit@v1
+        with:
+          repository: optivem/shop
+          ref: ${{ steps.latest-shop-tag.outputs.tag }}
+
+      - name: Decide track
+        id: decide
+        shell: bash
+        env:
+          NIGHTLY: ${{ inputs.nightly }}
+          TRACK: ${{ steps.classify.outputs.track }}
+          CORE_CHANGED: ${{ steps.classify.outputs.core-changed }}
+          REASON: ${{ steps.classify.outputs.reason }}
+          RELEASE_TAG: ${{ steps.classify.outputs.release-tag }}
+          RELEASE_SHA: ${{ steps.classify.outputs.release-sha }}
+          PINNED_SHA: ${{ steps.pinned-sha.outputs.description }}
+          PINNED_TAG: ${{ steps.pinned-tag.outputs.description }}
+          LATEST_TAG: ${{ steps.latest-shop-tag.outputs.tag }}
+          LATEST_SHA: ${{ steps.latest-shop-sha.outputs.sha }}
+        run: |
+          set -euo pipefail
+          needs_pin=false
+          if [ "$TRACK" = "fast" ] || [ "$NIGHTLY" = "true" ]; then
+            needs_pin=true
+          fi
+          # (fast always has a release tag: no tag picks full in classify.)
+          if [ "$NIGHTLY" = "true" ] && [ -z "$RELEASE_TAG" ]; then
+            echo "::error::Nightly batch: no final release tag reachable from HEAD, so the pinned shop version is unknown. Run gh-acceptance-stage manually (full track) to cut a first release."
+            exit 1
+          fi
+          if [ "$needs_pin" = "true" ] && [ -n "$RELEASE_TAG" ] && [ -z "$PINNED_SHA" ]; then
+            echo "::error::Release $RELEASE_TAG ($RELEASE_SHA) has no success 'acceptance-stage' commit status, so its shop pin is unknown. Re-run gh-acceptance-stage with force-full=true to release with a freshly verified shop version."
+            exit 1
+          fi
+
+          if [ "$NIGHTLY" = "true" ]; then
+            if [ -z "$LATEST_SHA" ]; then
+              echo "::error::Nightly batch: could not resolve the latest optivem/shop meta-v* release ('$LATEST_TAG') to a commit."
+              exit 1
+            fi
+            if [ "$LATEST_SHA" != "$PINNED_SHA" ]; then
+              TRACK=full
+              REASON="new shop release $LATEST_TAG ($LATEST_SHA) since pinned ${PINNED_TAG:-$PINNED_SHA}"
+            elif [ "$CORE_CHANGED" = "true" ]; then
+              TRACK=full
+              REASON="scaffolding/shared change since $RELEASE_TAG"
+            else
+              TRACK=none
+              REASON="nightly: no new shop release since ${PINNED_TAG:-$PINNED_SHA} and no scaffolding/shared change since $RELEASE_TAG"
+            fi
+          elif [ "$TRACK" = "none" ]; then
+            REASON="no releasable change since $RELEASE_TAG (only VERSION). Re-run with force-full=true to release against the latest shop version."
+          fi
+
+          {
+            echo "track=$TRACK"
+            echo "pinned-shop-sha=$PINNED_SHA"
+            echo "pinned-shop-tag=$PINNED_TAG"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release track: \`$TRACK\`"
+            echo ""
+            echo "- Reason: $REASON"
+            if [ -n "$RELEASE_TAG" ]; then
+              echo "- Last release: \`$RELEASE_TAG\` (shop pin: \`${PINNED_TAG:-n/a}\` \`${PINNED_SHA:-n/a}\`)"
+            fi
+            if [ "$TRACK" = "fast" ]; then
+              echo "- Fast track: smoke + acceptance matrices skipped; the release keeps the shop pin above."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$TRACK" = "none" ]; then
+            echo "::notice::Pick gate: nothing to do — $REASON"
+          fi
+
   preflight:
     name: Preflight
-    if: ${{ !inputs.debug-shop-head }}
+    needs: pick-gate
+    if: ${{ !inputs.debug-shop-head && needs.pick-gate.outputs.track != 'none' }}
     runs-on: ubuntu-latest
     outputs:
       shop-release-exists: ${{ steps.check-shop.outputs.exists }}
@@ -85,6 +310,8 @@ jobs:
   # at the build step.
   commit-stage:
     name: Commit Stage
+    needs: pick-gate
+    if: needs.pick-gate.outputs.track != 'none'
     uses: ./.github/workflows/gh-commit-stage.yml
     permissions:
       contents: read
@@ -92,9 +319,11 @@ jobs:
 
   check:
     name: Check
-    needs: preflight
+    needs: [pick-gate, preflight]
     if: >-
       ${{ !failure() && !cancelled() &&
+      needs.pick-gate.result == 'success' &&
+      needs.pick-gate.outputs.track != 'none' &&
       (inputs.debug-shop-head || needs.preflight.outputs.shop-release-exists == 'true') }}
     runs-on: ubuntu-latest
     permissions:
@@ -328,28 +557,58 @@ jobs:
 
       - name: Resolve latest meta-v* shop tag
         id: shop-tag-latest
-        if: inputs.shop-tag == '' && steps.mode.outputs.head-mode != 'true'
+        if: inputs.shop-tag == '' && steps.mode.outputs.head-mode != 'true' && needs.pick-gate.outputs.track != 'fast'
         uses: optivem/actions/resolve-latest-prerelease-tag@v1
         with:
           repository: optivem/shop
           tag-prefix: meta-v
 
+      # Fast track keeps the previous release's shop pin (read by the pick
+      # gate from that release's commit statuses) instead of moving to the
+      # latest meta-v* release, so a fast release never changes what `init`
+      # scaffolds. The pinned tag may be empty; the SHA is what gets baked in.
       - id: shop-tag
         if: steps.mode.outputs.head-mode != 'true'
         shell: bash
         env:
+          FAST: ${{ needs.pick-gate.outputs.track == 'fast' }}
+          PINNED: ${{ needs.pick-gate.outputs.pinned-shop-tag }}
           EXPLICIT: ${{ inputs.shop-tag }}
           LATEST: ${{ steps.shop-tag-latest.outputs.tag }}
         run: |
-          TAG="${EXPLICIT:-$LATEST}"
+          if [ "$FAST" = "true" ]; then
+            TAG="$PINNED"
+          else
+            TAG="${EXPLICIT:-$LATEST}"
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - id: shop-sha
-        if: steps.mode.outputs.head-mode != 'true'
+      - id: shop-sha-resolved
+        if: steps.mode.outputs.head-mode != 'true' && needs.pick-gate.outputs.track != 'fast'
         uses: optivem/actions/resolve-commit@v1
         with:
           repository: optivem/shop
           ref: ${{ steps.shop-tag.outputs.tag }}
+
+      - id: shop-sha
+        if: steps.mode.outputs.head-mode != 'true'
+        shell: bash
+        env:
+          FAST: ${{ needs.pick-gate.outputs.track == 'fast' }}
+          PINNED: ${{ needs.pick-gate.outputs.pinned-shop-sha }}
+          RESOLVED: ${{ steps.shop-sha-resolved.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$FAST" = "true" ]; then
+            SHA="$PINNED"
+          else
+            SHA="$RESOLVED"
+          fi
+          if [ -z "$SHA" ]; then
+            echo "::error::Shop SHA is empty (fast track: $FAST). The pick gate or resolve-commit should have produced one."
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
       - id: prior-status
         if: steps.mode.outputs.head-mode != 'true'
@@ -372,10 +631,11 @@ jobs:
       #   exercised continuously against real shop code in optivem/shop's own
       #   {monolith,multitier}-{ts,dotnet,java}-acceptance-stage workflows.
       # full = all 36 combos (2 arch × 2 repo-strategy × 3 lang × 3 test-lang).
+      # Fast track (pick gate) forces both matrix modes to none.
       - id: matrix
         shell: bash
         env:
-          MODE: ${{ inputs.acceptance-mode }}
+          MODE: ${{ needs.pick-gate.outputs.track == 'fast' && 'none' || inputs.acceptance-mode }}
         run: |
           if [ "$MODE" = "none" ]; then
             MATRIX='{"include":[]}'
@@ -442,7 +702,7 @@ jobs:
       - id: smoke-matrix
         shell: bash
         env:
-          MODE: ${{ inputs.smoke-mode }}
+          MODE: ${{ needs.pick-gate.outputs.track == 'fast' && 'none' || inputs.smoke-mode }}
         run: |
           case "$MODE" in
             none)
@@ -576,13 +836,16 @@ jobs:
 
   create-prerelease:
     name: Create Prerelease
-    needs: [check, run]
+    needs: [pick-gate, commit-stage, check, run]
     # !failure() && !cancelled() (not success()) so run can be skipped (acceptance-mode=none)
     # when the shop-tag has already been verified manually or when recovering from a
     # stuck release. needs.check.outputs.release-mode is the single "should publish"
     # signal: false in HEAD mode, at non-release verify-levels, or when skip-prerelease=true.
+    # commit-stage must have passed: on the fast track it (with the testdata/
+    # fixture checks) is the only gate.
     if: >-
       ${{ !failure() && !cancelled() &&
+      needs.commit-stage.result == 'success' &&
       needs.check.outputs.release-mode == 'true' &&
       needs.check.outputs.already-released != 'true' }}
     runs-on: ubuntu-latest
@@ -630,6 +893,28 @@ jobs:
         with:
           context: shop-tag
           description: ${{ steps.shop-tag.outputs.tag }}
+
+      # TODO(fixture-A-refresh): when the full track moves the shop pin,
+      # testdata/shop/ (fixture A) must be re-copied from the new shop version
+      # (gh-optivem-*.yaml configs + system-test/<lang>/tests.yaml, see
+      # testdata/README.md). There is no automated refresh yet, so this step
+      # only flags it; automate it (e.g. a PR from this job) and drop the TODO.
+      - name: Flag fixture A refresh (TODO)
+        if: needs.pick-gate.outputs.track == 'full' && needs.pick-gate.outputs.pinned-shop-sha != needs.check.outputs.shop-sha
+        shell: bash
+        env:
+          OLD_SHA: ${{ needs.pick-gate.outputs.pinned-shop-sha }}
+          OLD_TAG: ${{ needs.pick-gate.outputs.pinned-shop-tag }}
+          NEW_SHA: ${{ needs.check.outputs.shop-sha }}
+          NEW_TAG: ${{ steps.shop-tag.outputs.tag }}
+        run: |
+          msg="Shop pin moves from ${OLD_TAG:-${OLD_SHA:-unknown}} to ${NEW_TAG:-$NEW_SHA}: refresh fixture A (testdata/shop/) from the new shop version — see testdata/README.md."
+          echo "::warning::$msg"
+          {
+            echo "### TODO: refresh fixture A"
+            echo ""
+            echo "$msg"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish RC Tag
         uses: optivem/actions/publish-tag@v1

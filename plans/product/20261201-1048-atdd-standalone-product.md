@@ -23,7 +23,7 @@ Every release waits on the multi-hour cross-language acceptance run, even when o
 
 ## ▶ Next executable step (resume here)
 
-Step 3: two release tracks. Add a first "pick gate" job to the acceptance pipeline (`_gh-acceptance-pipeline.yml` / `gh-acceptance-stage.yml`) that diffs the last release tag against HEAD and classifies changed paths (ATDD-only → fast track via the existing `acceptance-mode: none` path; scaffolding / shared core / unlisted → full matrix; manual input forces full). Fast track keeps the previous shop pin (`ShopTag`/`ShopRef`, `internal/kernel/version/version.go`). Then the nightly `schedule:` batch. Fast-track checks already exist: Step 2's `testdata/` fixtures run in the commit stage (`internal/atdd/fixtures/`, `internal/atdd/runtime/driver/fixtures_render_test.go`).
+Step 4: versioned ATDD config. Add a schema version to `gh-optivem.yaml` (loader in `internal/config/`, see `internal/config/optivemyaml/optivemyaml.go`, which already hosts `config migrate` back-fill logic), make ATDD refuse an outdated schema with a loud error naming `gh optivem config migrate`, and extend `config migrate` to bump the version, fill deterministic defaults, and prompt only for what it cannot know. Gate: `go test ./internal/config/... ./internal/atdd/...`. Step 3 follow-ups (shop dispatch removal, fixture A refresh, first CI-run checks) are independent.
 
 ## Where legacy coverage (`characterize`) belongs
 
@@ -58,16 +58,10 @@ So the ATDD product has three activities over one model:
 
 ## Steps
 
-- [ ] Step 3: **Two release tracks in one repo.**
-  - A new first job in the acceptance pipeline ("pick gate") diffs the last release tag against HEAD and classifies changed paths:
-    - ATDD-only (`internal/atdd/**`, runtime prompts, `internal/claude/**`, docs, plans) → fast track: skip the matrix (the existing `acceptance-mode: none` path), straight to RC → release.
-    - Scaffolding (`internal/scaffolding/**`, templates) → full cross-language matrix.
-    - Shared core (`config`, `kernel`, `spec`, `engine`, `build`, `go.mod`) → full matrix.
-    - Any path not in a list → full matrix (fail safe). A manual input still forces the full matrix.
-  - **Shop pin:** each release bakes a shop version into the binary (`ShopTag`/`ShopRef`, `internal/kernel/version/version.go`), and `init` scaffolds from it. The fast track reuses the previous release's shop version, so a fast release never changes what `init` produces. Moving to a newer shop release requires the full track.
-  - **Nightly batch:** enable the (currently commented-out) `schedule:` on `gh-acceptance-stage.yml`. Each night it exits early unless there is a new shop `meta-v*` release or a scaffolding/shared change since the last release; otherwise one full-matrix run covers all of the day's shop changes and releases. A shop change never triggers the slow track by itself. A failed nightly leaves the shop version where it was.
-  - Fixture A (Step 2) is refreshed from shop whenever the full track moves the shop version.
-  - Branch rule: scaffolding work merges to main only after its matrix is green on the branch, so main rarely holds untested scaffolding that would block a fast ATDD release.
+- [ ] Step 3 follow-ups (Step 3 itself landed: pick-gate job, `internal/releasetrack/`, nightly `schedule:`):
+  - **Shop repo:** `shop/.github/workflows/meta-release-stage.yml` (`trigger-gh-acceptance`) still dispatches `gh-acceptance-stage` with `-f shop-tag=…` on every shop release; an explicit `shop-tag` forces the full track, so every shop release still starts a full run. Remove that dispatch so shop releases ride the nightly batch (needs a shop commit).
+  - **Fixture A refresh:** no mechanism exists (`testdata/README.md` describes a manual copy); the full track only emits a `TODO(fixture-A-refresh)` warning when the shop pin moves. Automate the copy or keep it manual and document it.
+  - **First real CI runs to watch:** `statuses: read` sufficiency for the pinned-shop lookup in the reusable workflow; scheduled run with empty inputs; fast track end to end (old pin baked by `gh-release-stage`); `create-prerelease` gating on commit-stage; track `none` leaves the summary green.
 - [ ] Step 4: **Versioned ATDD config + `config migrate`.**
   - `gh-optivem.yaml` carries a schema version.
   - `gh optivem config migrate` rewrites the file: fills defaults where deterministically derivable, asks the operator only where it cannot know (e.g. "where should value types live?").

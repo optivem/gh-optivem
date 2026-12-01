@@ -1,13 +1,22 @@
 name: gh-acceptance-stage
 
 run-name: >-
-  gh Acceptance Stage${{ inputs.debug-shop-head && ' [debug-shop-head]' || '' }}${{ inputs.debug-skip-tests && ' [debug-skip-tests]' || '' }}
+  gh Acceptance Stage${{ github.event_name == 'schedule' && ' [nightly]' || '' }}${{ inputs.force-full && ' [force-full]' || '' }}${{ inputs.debug-shop-head && ' [debug-shop-head]' || '' }}${{ inputs.debug-skip-tests && ' [debug-skip-tests]' || '' }}
 
 on:
-  # schedule:
-  #   - cron: '0 */6 * * *'  # Every 6 hours
+  # Nightly batch: ships the day's shop changes in one full-matrix run. The
+  # pick gate exits early unless there is a new optivem/shop meta-v* release
+  # since the pinned one or a scaffolding/shared-core change since the last
+  # release. A failed nightly creates no RC, so the shop pin stays where it was.
+  schedule:
+    - cron: '0 2 * * *'  # 02:00 UTC daily
   workflow_dispatch:
     inputs:
+      force-full:
+        description: 'Run the full track (smoke + acceptance matrices, latest shop) even when the diff since the last release is ATDD-only. Without it, an ATDD-only diff takes the fast track (no matrices, previous shop pin).'
+        required: false
+        type: boolean
+        default: false
       smoke-mode:
         description: 'Smoke matrix size'
         required: false
@@ -49,10 +58,15 @@ jobs:
     with:
       verify-level: release
       smoke-verify-level: release
-      smoke-mode: ${{ inputs.smoke-mode }}
-      acceptance-mode: ${{ inputs.acceptance-mode }}
-      shop-tag: ${{ inputs.shop-tag }}
-      debug-shop-head: ${{ inputs.debug-shop-head }}
+      # Scheduled runs have no inputs: fall back to the dispatch defaults.
+      smoke-mode: ${{ inputs.smoke-mode || 'full' }}
+      acceptance-mode: ${{ inputs.acceptance-mode || 'condensed' }}
+      shop-tag: ${{ inputs.shop-tag || '' }}
+      debug-shop-head: ${{ inputs.debug-shop-head == true }}
       retain-repos: false
-      skip-prerelease: ${{ inputs.debug-shop-head }}
-      debug-skip-tests: ${{ inputs.debug-skip-tests == null && false || inputs.debug-skip-tests }}
+      skip-prerelease: ${{ inputs.debug-shop-head == true }}
+      debug-skip-tests: ${{ inputs.debug-skip-tests == true }}
+      # Two release tracks: the pick gate picks fast (ATDD-only diff) or full.
+      pick-gate: true
+      force-full: ${{ inputs.force-full == true }}
+      nightly: ${{ github.event_name == 'schedule' }}

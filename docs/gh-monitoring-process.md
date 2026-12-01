@@ -1,6 +1,16 @@
 # Acceptance Stage Monitoring Process
 
-The acceptance stage workflow is `gh-acceptance-stage.yml`. It supports a `verify-level` input (defaults to `release`); scheduled runs always use `release`.
+The acceptance stage workflow is `gh-acceptance-stage.yml`. It always runs at `verify-level: release`.
+
+## Release tracks
+
+The first job, **Pick Gate**, diffs the last `vX.Y.Z` release tag against HEAD and picks a track (path rules: `internal/releasetrack`):
+
+- **Fast:** only ATDD paths changed (`internal/atdd/`, `internal/claude/`, the `implement` / `characterize` commands, `testdata/`, `docs/`, `plans/`, `reports/`, `.claude/`, root `*.md`). Smoke and acceptance matrices are skipped. The RC is cut after the commit stage, which includes the `testdata/` fixture checks. The RC keeps the previous release's shop pin, so `init` output does not change.
+- **Full:** a scaffolding path, a shared-core path (`config`, `kernel`, `spec`, `engine`, `build`, `.github/`, `go.mod`, `main.go`, ...) or any path no rule names changed. It also runs when there is no previous release tag, `force-full`, an explicit `shop-tag`, `debug-shop-head` or `debug-skip-tests` is set. The matrices run against the latest (or given) shop release, which moves the shop pin.
+- **None:** nothing but `VERSION` changed since the last release. All later jobs skip. Use `force-full` to release anyway.
+
+**Nightly batch** (`schedule:`, 02:00 UTC): runs the full track only if there is a new optivem/shop `meta-v*` release since the pinned one or a scaffolding/shared change since the last release. Otherwise it exits as `none`. A failed nightly creates no RC, so the shop pin stays where it was. When the full track moves the shop pin, refresh fixture A (`testdata/shop/`, see `testdata/README.md`). This is still manual: the run prints a warning.
 
 ## Process
 
