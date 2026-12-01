@@ -804,6 +804,199 @@ func TestCommitMessage_TrailersShareOneBlockWithCoAuthor(t *testing.T) {
 	}
 }
 
+func TestCommitMessage_BodyCoAuthor_NoToolTrailer(t *testing.T) {
+	msg := "feat: x\n\nbody text\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://example.test/s"
+	if got := commitMessage(msg, nil); got != msg {
+		t.Fatalf("message with its own Co-Authored-By must be kept verbatim\ngot  %q\nwant %q", got, msg)
+	}
+	// Key match is case-insensitive.
+	lower := "feat: x\n\nco-authored-by: Someone <s@example.test>"
+	if got := commitMessage(lower, nil); strings.Contains(got, commitCoAuthor) {
+		t.Errorf("lower-case co-authored-by must suppress the tool trailer, got %q", got)
+	}
+}
+
+func TestCommitMessage_TrailerFlagCoAuthor_NoToolTrailer(t *testing.T) {
+	co := "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+	got := commitMessage("fix: y", []string{"Atdd-Unit: p@N", co})
+	want := "fix: y\n\nAtdd-Unit: p@N\n" + co
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestCommitMessage_TrailerFlagsJoinBodyTrailerBlock(t *testing.T) {
+	msg := "fix: y\n\nbody\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
+	got := commitMessage(msg, []string{"Atdd-Unit: p@N"})
+	want := "fix: y\n\nbody\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAtdd-Unit: p@N"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// A body ending in a prose paragraph still gets a blank line before the block.
+	got = commitMessage("fix: y\n\nsome prose here", []string{"Atdd-Unit: p@N"})
+	want = "fix: y\n\nsome prose here\n\nAtdd-Unit: p@N\n" + commitCoAuthor
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// A subject that happens to look like "Key: value" is not a trailer block.
+	got = commitMessage("fix: y", nil)
+	if got != "fix: y\n\n"+commitCoAuthor {
+		t.Fatalf("subject must not be treated as a trailer block, got %q", got)
+	}
+}
+
+func TestCommitMessage_GitParsesOneTrailerBlock(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "trailers")
+	initTestRepo(t, repo)
+	if err := os.WriteFile(filepath.Join(repo, "seed.txt"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatalf("write seed: %v", err)
+	}
+	mustGit(t, repo, "add", ".")
+	msg := "fix: y\n\nbody\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+	if err := runGitCommit(repo, msg, []string{"Atdd-Unit: p@N"}); err != nil {
+		t.Fatalf("runGitCommit: %v", err)
+	}
+	got := captureGitOut(t, repo, "log", "-1", "--format=%(trailers:only,unfold)")
+	for _, want := range []string{"Co-Authored-By: Claude Opus 5.5", "Atdd-Unit: p@N"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("git does not see %q as a trailer; trailers:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, commitCoAuthor) {
+		t.Errorf("tool co-author must be skipped; trailers:\n%s", got)
+	}
+}
+
+// cloneOf clones origin into a fresh temp dir with a local committer identity.
+func cloneOf(t *testing.T, origin, name string) string {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, name)
+	mustGit(t, root, "clone", "-q", origin, dir)
+	mustGit(t, dir, "config", "user.email", "test@example.com")
+	mustGit(t, dir, "config", "user.name", "Test")
+	return dir
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// pathsCommitOpts is a --paths commit of one file under --yes.
+func pathsCommitOpts(repo, paths string) commitOptions {
+	return commitOptions{Repo: filepath.Base(repo), Paths: paths, Yes: true}
+}
+
+func TestCommitAndSyncRepo_PathsDirtyTree_NothingToPull_PushesWithoutPull(t *testing.T) {
+	origin, a := initBareAndClone(t)
+	writeFile(t, filepath.Join(a, "seed.txt"), "foreign edit\n") // another session's WIP
+	writeFile(t, filepath.Join(a, "mine.txt"), "mine\n")
+
+	var c commitCounts
+	if err := commitAndSyncRepo(a, "feat: mine", pathsCommitOpts(a, "mine.txt"), &c); err != nil {
+		t.Fatalf("commitAndSyncRepo: %v", err)
+	}
+	if c.pushed != 1 || c.committedNotPushed != 0 {
+		t.Fatalf("want pushed=1 committedNotPushed=0, got %+v", c)
+	}
+	b := cloneOf(t, origin, "b")
+	if out := captureGitOut(t, b, "log", "--pretty=%s", "HEAD"); !strings.Contains(out, "feat: mine") {
+		t.Errorf("commit not on origin, log:\n%s", out)
+	}
+	if st := captureGitOut(t, a, "status", "--short"); !strings.Contains(st, "seed.txt") {
+		t.Errorf("foreign change must stay dirty in the working tree, status:\n%s", st)
+	}
+	if stash := strings.TrimSpace(captureGitOut(t, a, "stash", "list")); stash != "" {
+		t.Errorf("no stash expected, got:\n%s", stash)
+	}
+}
+
+func TestCommitAndSyncRepo_PathsDirtyTree_UpstreamAhead_AutostashPullThenPush(t *testing.T) {
+	origin, a := initBareAndClone(t)
+	b := cloneOf(t, origin, "b")
+	writeFile(t, filepath.Join(b, "from-b.txt"), "b\n")
+	mustGit(t, b, "add", ".")
+	mustGit(t, b, "commit", "-q", "-m", "from b")
+	mustGit(t, b, "push", "-q", "origin", "main")
+
+	writeFile(t, filepath.Join(a, "seed.txt"), "foreign edit\n")
+	writeFile(t, filepath.Join(a, "mine.txt"), "mine\n")
+
+	var c commitCounts
+	if err := commitAndSyncRepo(a, "feat: mine", pathsCommitOpts(a, "mine.txt"), &c); err != nil {
+		t.Fatalf("commitAndSyncRepo: %v", err)
+	}
+	if c.pushed != 1 || c.committedNotPushed != 0 {
+		t.Fatalf("want pushed=1 committedNotPushed=0, got %+v", c)
+	}
+	mustGit(t, b, "pull", "-q", "--rebase", "origin", "main")
+	if out := captureGitOut(t, b, "log", "--pretty=%s", "HEAD"); !strings.Contains(out, "feat: mine") || !strings.Contains(out, "from b") {
+		t.Errorf("origin must hold both commits, log:\n%s", out)
+	}
+	got, err := os.ReadFile(filepath.Join(a, "seed.txt"))
+	if err != nil {
+		t.Fatalf("read seed: %v", err)
+	}
+	if strings.TrimSpace(string(got)) != "foreign edit" {
+		t.Errorf("foreign change must be back in the working tree, got %q", got)
+	}
+	if stash := strings.TrimSpace(captureGitOut(t, a, "stash", "list")); stash != "" {
+		t.Errorf("autostash must be popped, stash list:\n%s", stash)
+	}
+}
+
+func TestCommitAndSyncRepo_PathsDirtyTree_AutostashConflict_CommittedNotPushed(t *testing.T) {
+	origin, a := initBareAndClone(t)
+	b := cloneOf(t, origin, "b")
+	writeFile(t, filepath.Join(b, "seed.txt"), "upstream edit\n")
+	mustGit(t, b, "commit", "-q", "-am", "from b")
+	mustGit(t, b, "push", "-q", "origin", "main")
+
+	writeFile(t, filepath.Join(a, "seed.txt"), "foreign edit\n") // conflicts with b's edit
+	writeFile(t, filepath.Join(a, "mine.txt"), "mine\n")
+
+	var c commitCounts
+	if err := commitAndSyncRepo(a, "feat: mine", pathsCommitOpts(a, "mine.txt"), &c); err != nil {
+		t.Fatalf("commitAndSyncRepo: %v", err)
+	}
+	if c.committedNotPushed != 1 || c.pushed != 0 {
+		t.Fatalf("want committedNotPushed=1 pushed=0, got %+v", c)
+	}
+	if stash := captureGitOut(t, a, "stash", "list"); !strings.Contains(stash, "autostash") {
+		t.Errorf("conflicting pop must keep the autostash entry, stash list:\n%s", stash)
+	}
+	if out := captureGitOut(t, cloneOf(t, origin, "check"), "log", "--pretty=%s", "HEAD"); strings.Contains(out, "feat: mine") {
+		t.Errorf("commit must not be pushed after a conflicting autostash pop, origin log:\n%s", out)
+	}
+}
+
+func TestAutostashConflictError_NamesStashAndOtherSession(t *testing.T) {
+	msg := (&autostashConflictError{repo: "r", stashSHA: "abc123"}).Error()
+	for _, want := range []string{"stash@{0}", "abc123", "the other session's changes are in the stash"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q missing %q", msg, want)
+		}
+	}
+}
+
+func TestCommitAndSyncRepo_PathsCleanTree_PushesAsBefore(t *testing.T) {
+	origin, a := initBareAndClone(t)
+	writeFile(t, filepath.Join(a, "mine.txt"), "mine\n")
+	var c commitCounts
+	if err := commitAndSyncRepo(a, "feat: mine", pathsCommitOpts(a, "mine.txt"), &c); err != nil {
+		t.Fatalf("commitAndSyncRepo: %v", err)
+	}
+	if c.pushed != 1 {
+		t.Fatalf("want pushed=1, got %+v", c)
+	}
+	if out := captureGitOut(t, cloneOf(t, origin, "check"), "log", "--pretty=%s", "HEAD"); !strings.Contains(out, "feat: mine") {
+		t.Errorf("commit not on origin, log:\n%s", out)
+	}
+}
+
 func TestValidateTrailers(t *testing.T) {
 	if err := validateTrailers([]string{"Atdd-Unit: p@N", `Atdd-State: {"a": "b"}`}); err != nil {
 		t.Errorf("valid trailers rejected: %v", err)

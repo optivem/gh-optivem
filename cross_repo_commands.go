@@ -40,9 +40,9 @@ import (
 // passed to workspace.Resolve as the highest-priority cascade input.
 var workspaceFlagValue string
 
-// commitCoAuthor is the trailer appended to every commit message. Flagged
-// for review in a follow-up because gh-optivem itself is not a Claude
-// session.
+// commitCoAuthor is the trailer appended to a commit message that carries no
+// Co-Authored-By line of its own (see commitMessage). Flagged for review in a
+// follow-up because gh-optivem itself is not a Claude session.
 const commitCoAuthor = "Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>"
 
 // Shared git argument tokens, deduplicated across the cross-repo verbs.
@@ -106,13 +106,23 @@ func newCommitCmd() *cobra.Command {
 		Long: `Iterate every repo in scope (workspace folders, or the cwd repo when no
 *.code-workspace is reachable — see "Mode: …" banner). For each dirty repo,
 stage changes, prompt for confirmation (y/N), and commit with the supplied
-message. When the branch has an upstream, pull --rebase before staging and
-push after. When the branch has no upstream (e.g. local-only rehearsal
+message. When the branch has an upstream, pull --rebase after the commit and
+then push. When the branch has no upstream (e.g. local-only rehearsal
 branches), commit locally and skip the pull/push — the operator is told
 "(local only — no upstream branch)". Clean repos with no upstream are
 counted as idle since neither commit nor sync can occur.
 
 A commit message is required when any iterated repo has dirty changes.
+` + "`--trailer`" + ` lines join the message's trailer block (no blank line inside
+it). A "Co-Authored-By: Claude …" trailer is added only when neither the
+message nor a ` + "`--trailer`" + ` already has a Co-Authored-By line.
+
+With ` + "`--paths`" + `, changes outside the paths (e.g. another session's work in
+the same clone) stay uncommitted and do not block the push: the upstream is
+fetched and, when it has nothing new, the commit is pushed with no pull;
+otherwise ` + "`git pull --rebase --autostash <remote> <branch>`" + ` runs first. If
+re-applying the autostash conflicts, git keeps the stash; the stash ref is
+reported and the repo counts as committed but NOT pushed.
 
 ` + "`--yes`" + ` skips the per-repo confirmation; required when stdin is not a TTY.
 
@@ -148,7 +158,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 	cmd.Flags().BoolVar(&opts.IncludeUntracked, "include-untracked", false,
 		"With --yes, also stage untracked (??) files. No effect interactively.")
 	cmd.Flags().StringArrayVar(&opts.Trailers, "trailer", nil,
-		`Git trailer ("Key: value") appended to the commit message; repeatable. The orchestrator uses it to mark which ATDD unit a commit completes.`)
+		`Git trailer ("Key: value") appended to the commit message's trailer block; repeatable. A Co-Authored-By trailer here replaces the default co-author. The orchestrator uses it to mark which ATDD unit a commit completes.`)
 	return cmd
 }
 
@@ -219,9 +229,22 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 	// in one repo is independent of the others. runCommit returns a
 	// non-zero error at the end when any repo was stranded, so the
 	// overall exit code still fails loud.
+	//
+	// The one exception to "the tree is clean after our commit" is a
+	// --paths commit in a clone another session is also editing: the
+	// changes outside --paths are not ours to commit, so the sync runs in
+	// autostash mode (see pullAndPushRepo) instead of stranding the commit.
+	autostash := false
+	if didCommit && opts.Paths != "" && !workingClean {
+		clean, err := workingTreeClean(repo)
+		if err != nil {
+			return fmt.Errorf("git status in %s: %w", repo, err)
+		}
+		autostash = !clean
+	}
 	didPush := false
 	if hasUp && (didCommit || workingClean) {
-		if !pullAndPushRepo(repo, didCommit, c) {
+		if !pullAndPushRepo(repo, didCommit, autostash, c) {
 			return nil
 		}
 		didPush = true
@@ -250,12 +273,37 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 
 // pullAndPushRepo pulls (rebase) then pushes repo. On failure it records the
 // stranded/sync-failed outcome in c, prints the warning, and returns false.
-func pullAndPushRepo(repo string, didCommit bool, c *commitCounts) bool {
-	if err := pullRebaseUpstream(repo); err != nil {
-		reportSyncFailure(repo, "pull/rebase", didCommit, err, c)
+//
+// autostash is set only for a --paths commit whose tree is still dirty
+// outside --paths (another session's uncommitted work). Then the upstream is
+// fetched first: when HEAD already contains it, the push needs no pull and
+// the foreign changes are never touched; otherwise the pull (and any push
+// retry pull) runs with --autostash so the foreign changes ride through it.
+func pullAndPushRepo(repo string, didCommit, autostash bool, c *commitCounts) bool {
+	pull := pullRebaseUpstream
+	pullStep := "pull/rebase"
+	if autostash {
+		pull = pullRebaseUpstreamAutostash
+		pullStep = "pull/rebase --autostash"
+		upToDate, err := headContainsUpstream(repo)
+		if err != nil {
+			reportSyncFailure(repo, "fetch", didCommit, err, c)
+			return false
+		}
+		if upToDate {
+			fmt.Println("  (upstream has nothing new — pushing without a pull; uncommitted changes outside --paths left as they are)")
+		} else {
+			fmt.Println("  (uncommitted changes outside --paths — pulling with --autostash)")
+			if err := pull(repo); err != nil {
+				reportSyncFailure(repo, pullStep, didCommit, err, c)
+				return false
+			}
+		}
+	} else if err := pull(repo); err != nil {
+		reportSyncFailure(repo, pullStep, didCommit, err, c)
 		return false
 	}
-	if err := pushWithRebaseRetry(repo); err != nil {
+	if err := pushWithPullRetry(repo, pull); err != nil {
 		reportSyncFailure(repo, "push", didCommit, err, c)
 		return false
 	}
@@ -496,14 +544,73 @@ func runGitCommit(repo, msg string, trailers []string) error {
 }
 
 // commitMessage renders the full commit message: the supplied message, then
-// one trailer block holding the caller's trailers followed by the co-author
-// trailer, so git parses them all as trailers of the same message.
+// the caller's --trailer lines, then commitCoAuthor — the latter only when
+// neither the message nor a --trailer already carries a Co-Authored-By line,
+// so the tool never adds a second co-author next to the caller's. Everything
+// lands in ONE trailer block: when the message already ends in a trailer
+// paragraph the new lines join it with no blank line in between, otherwise a
+// single blank line starts the block.
 func commitMessage(msg string, trailers []string) string {
-	block := append(append([]string{}, trailers...), commitCoAuthor)
-	return msg + "\n\n" + strings.Join(block, "\n")
+	block := append([]string{}, trailers...)
+	if !hasCoAuthor(msg, trailers) {
+		block = append(block, commitCoAuthor)
+	}
+	body := strings.TrimRight(msg, " \t\r\n")
+	if len(block) == 0 {
+		return body
+	}
+	sep := "\n\n"
+	if endsInTrailerBlock(body) {
+		sep = "\n"
+	}
+	return body + sep + strings.Join(block, "\n")
 }
 
-var trailerRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*: \S.*$`)
+// hasCoAuthor reports whether the message body or any --trailer already holds
+// a Co-Authored-By line (key matched case-insensitively).
+func hasCoAuthor(msg string, trailers []string) bool {
+	for _, t := range trailers {
+		if coAuthorRE.MatchString(t) {
+			return true
+		}
+	}
+	for line := range strings.SplitSeq(msg, "\n") {
+		if coAuthorRE.MatchString(strings.TrimRight(line, "\r")) {
+			return true
+		}
+	}
+	return false
+}
+
+// endsInTrailerBlock reports whether body's last paragraph is a trailer block
+// (every line "Key: value", or a whitespace-indented continuation). The first
+// paragraph is the subject and never counts, the same as git's own rule.
+func endsInTrailerBlock(body string) bool {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	i := strings.LastIndex(body, "\n\n")
+	if i < 0 {
+		return false
+	}
+	last := strings.Trim(body[i+2:], "\n")
+	if last == "" {
+		return false
+	}
+	for _, line := range strings.Split(last, "\n") {
+		if line != "" && (line[0] == ' ' || line[0] == '\t') {
+			continue
+		}
+		if !trailerLineRE.MatchString(line) {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	trailerRE     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*: \S.*$`)
+	trailerLineRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*:\s*\S`)
+	coAuthorRE    = regexp.MustCompile(`(?i)^co-authored-by:`)
+)
 
 // validateTrailers rejects a malformed --trailer value up front rather than
 // letting it corrupt the commit message.
@@ -1116,6 +1223,13 @@ func runGitTeeStderr(repo string, args ...string) (string, error) {
 // Non-rejection errors (auth, network, etc.) are not retried — another pull
 // won't fix them.
 func pushWithRebaseRetry(repo string) error {
+	return pushWithPullRetry(repo, pullRebaseUpstream)
+}
+
+// pushWithPullRetry is pushWithRebaseRetry with the retry pull supplied by
+// the caller: pullRebaseUpstream for a clean tree, pullRebaseUpstreamAutostash
+// for a --paths commit whose tree is still dirty outside --paths.
+func pushWithPullRetry(repo string, pull func(string) error) error {
 	if err := mainForcePushGuard(repo); err != nil {
 		return err
 	}
@@ -1129,16 +1243,94 @@ func pushWithRebaseRetry(repo string) error {
 			return fmt.Errorf("git push in %s: %w", repo, err)
 		}
 		fmt.Printf("  ↻ racing origin/main, retrying (%d/%d)…\n", attempt, maxPushAttempts-1)
-		// Tree is clean at this point — we only enter the push retry
-		// loop after a successful commit (or on a cleanSynced repo), so
-		// the pull works without any stash detour. Explicit single-target
-		// (pullRebaseUpstream) rather than a bare `git pull --rebase` so a
-		// multi-worktree checkout can't resolve multiple rebase heads.
-		if err := pullRebaseUpstream(repo); err != nil {
+		// Tree is clean at this point unless the caller passed the
+		// autostash pull (a --paths commit next to another session's
+		// uncommitted work). Explicit single-target (pullRebaseUpstream*)
+		// rather than a bare `git pull --rebase` so a multi-worktree
+		// checkout can't resolve multiple rebase heads.
+		if err := pull(repo); err != nil {
 			return fmt.Errorf("git pull --rebase in %s during push retry: %w", repo, err)
 		}
 	}
 	return nil
+}
+
+// autostashConflictError reports a `git pull --rebase --autostash` whose
+// rebase succeeded but whose autostash pop conflicted: git keeps the stash
+// entry and leaves the conflicted re-apply in the working tree. The commit is
+// deliberately not pushed so the operator sees the conflict first.
+type autostashConflictError struct {
+	repo     string
+	stashSHA string
+}
+
+func (e *autostashConflictError) Error() string {
+	ref := "stash@{0}"
+	if e.stashSHA != "" {
+		ref += " (" + e.stashSHA + ")"
+	}
+	return fmt.Sprintf("applying the autostash resulted in conflicts in %s — the other session's changes are in the stash at %s, "+
+		"and the working tree holds the conflicted re-apply. Resolve it (or restore the files and `git -C %s stash pop`), then push",
+		e.repo, ref, e.repo)
+}
+
+// pullRebaseUpstreamAutostash is pullRebaseUpstream with --autostash, for a
+// tree that still holds another session's uncommitted changes. A conflicting
+// autostash pop exits 0 in git, so it is detected by the stash ref moving (or
+// git's own message) and returned as *autostashConflictError.
+func pullRebaseUpstreamAutostash(repo string) error {
+	remote, branch, err := upstreamRemoteBranch(repo)
+	if err != nil {
+		return err
+	}
+	before, err := stashTip(repo)
+	if err != nil {
+		return err
+	}
+	stderr, err := runGitTeeStderr(repo, "pull", gitFlagRebase, "--autostash", remote, branch)
+	if err != nil {
+		return fmt.Errorf("git pull --rebase --autostash %s %s in %s: %w", remote, branch, repo, err)
+	}
+	after, err := stashTip(repo)
+	if err != nil {
+		return err
+	}
+	if (after != "" && after != before) || strings.Contains(stderr, "Applying autostash resulted in conflicts") {
+		return &autostashConflictError{repo: repo, stashSHA: after}
+	}
+	return nil
+}
+
+// stashTip returns the object name refs/stash points at, or "" when the repo
+// has no stash.
+func stashTip(repo string) (string, error) {
+	out, err := captureGit(repo, "for-each-ref", "--format=%(objectname)", "refs/stash")
+	if err != nil {
+		return "", fmt.Errorf("git for-each-ref refs/stash in %s: %w", repo, err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// headContainsUpstream fetches the current branch's upstream (explicit
+// remote + branch, as in pullRebaseUpstream) and reports whether HEAD already
+// contains it — i.e. a push needs no pull first.
+func headContainsUpstream(repo string) (bool, error) {
+	remote, branch, err := upstreamRemoteBranch(repo)
+	if err != nil {
+		return false, err
+	}
+	if err := runGit(repo, "fetch", gitFlagQuiet, remote, branch); err != nil {
+		return false, fmt.Errorf("git fetch %s %s in %s: %w", remote, branch, repo, err)
+	}
+	err = exec.Command("git", "-C", repo, "merge-base", "--is-ancestor", "@{u}", "HEAD").Run()
+	if err == nil {
+		return true, nil
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("git merge-base --is-ancestor @{u} HEAD in %s: %w", repo, err)
 }
 
 // pullRebaseUpstream runs `git pull --rebase <remote> <branch>` with the
