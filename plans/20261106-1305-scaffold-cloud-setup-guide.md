@@ -75,7 +75,7 @@ About $0 a month in normal use: Cloud Run scales to zero with max 1-2 instances,
 
 ## Steps
 
-Steps 1–4b done 2026-11-06: guide `docs/cloud-setup.md`; `init` always copies `setup-gcp.sh`, `teardown-gcp.sh`, `terraform/` (and `setup-custom-domains.sh`, per-language, for multitier); multitier-only SYSTEM_NAME warning (>8 typescript, >12 dotnet); environment names verified with a drift check. Shop half (Step 4 + 4b callers) moved to `plans/move-to-shop/20261106-2048-setup-gcp-flavor-aware-and-domain-callers.md`.
+Steps 1–4b done 2026-11-06: guide `docs/cloud-setup.md`; `init` always copies `setup-gcp.sh`, `teardown-gcp.sh`, `terraform/` (and `setup-custom-domains.sh`, per-language, for multitier); multitier-only SYSTEM_NAME warning (>8 typescript, >12 dotnet); environment names verified with a drift check. Shop half (Step 4 + 4b callers) moved to optivem/shop#175.
 
 Follow-ups (gh-optivem):
 - [ ] Guide unverified bits (marked in `docs/cloud-setup.md`): GHCR fix-link `/orgs/` vs `/users/` for personal accounts; whether packages of public repos are public automatically; where multirepo scaffolds keep the scripts. Settle during Step 5.

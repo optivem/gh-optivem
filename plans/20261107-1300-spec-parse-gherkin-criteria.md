@@ -41,4 +41,4 @@ Tests already report criteria in the shape `internal/spec/junit.go` reads: per-t
 
 ## Hand-off back to shop
 
-Once released, run Track D of `plans/20261106-1533-use-cases-match-substack-articles.md` in shop. Then delete this file from shop's `plans/move-to-gh-optivem/`.
+Once released, run Track D of `plans/20261106-1533-use-cases-match-substack-articles.md` in shop.

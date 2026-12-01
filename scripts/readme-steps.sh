@@ -565,7 +565,7 @@ setup_local_environment_setup() {
     # as outstanding on a fresh guest (they stay manual), so a non-zero exit
     # is expected; the ensure_* calls below then probe first and only act
     # where the command did not. Once a guest run proves the command, they
-    # go (plan 20260812-1705 Step 8).
+    # go (issue #77).
     gh optivem environment setup --lang java,dotnet,typescript || true
 
     ensure_bash_installed
