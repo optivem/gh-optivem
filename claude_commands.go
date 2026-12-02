@@ -1,7 +1,7 @@
 // claude_commands.go implements `gh optivem claude` subcommands for managing
 // Claude Code commands and configuration globally.
 //
-// install   — writes embedded command files to ~/.claude/commands/
+// install   — writes embedded command files to ~/.claude/commands/ (generic skills come from the plugin: claude plugin install optivem@claude-skills)
 // configure — merges embedded settings.json and CLAUDE.md into ~/.claude/ non-destructively
 // setup     — runs install then configure
 // check     — reports drift between embedded assets and ~/.claude/ (read-only)
@@ -26,6 +26,48 @@ import (
 // claudeDirName is the global Claude Code config directory under the user's home.
 const claudeDirName = ".claude"
 
+// claudePluginInstallCmd installs the optivem Claude Code plugin, which ships
+// the generic skills (/optivem:commit, /optivem:create-issue, ...).
+const claudePluginInstallCmd = "claude plugin install optivem@claude-skills"
+
+// pluginReplacedCommands are the command files (in ~/.claude/commands/) that
+// older gh-optivem versions installed and the optivem plugin now replaces.
+// `claude check` reports any that are still present; nothing ever deletes them.
+var pluginReplacedCommands = []string{
+	"check-actions.md",
+	"commit.md",
+	"coordinate-plans.md",
+	"create-issue.md",
+	"create-plan.md",
+	"execute-plan.md",
+	"explain-plan.md",
+	"fix-bug.md",
+	"fix-sonar-warnings.md",
+	"issue-triager.md",
+	"refine-plan.md",
+	"review-plan.md",
+	"solve-issues.md",
+	"sync.md",
+}
+
+// leftoverPluginCommands returns the plugin-replaced command files that exist
+// in commandsDir (read-only).
+func leftoverPluginCommands(commandsDir string) ([]string, error) {
+	var found []string
+	for _, name := range pluginReplacedCommands {
+		path := filepath.Join(commandsDir, name)
+		_, err := os.Stat(path)
+		switch {
+		case err == nil:
+			found = append(found, name)
+		case errors.Is(err, os.ErrNotExist):
+		default:
+			return nil, fmt.Errorf("stat %s: %w", path, err)
+		}
+	}
+	return found, nil
+}
+
 func newClaudeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "claude",
@@ -46,8 +88,14 @@ func newClaudeInstallCmd() *cobra.Command {
 		Short: "Install Optivem Claude commands to ~/.claude/commands/",
 		Long: `Copy the embedded Optivem Claude slash commands into ~/.claude/commands/.
 
+The generic skills (commit, create-issue, fix-bug, solve-issues, ...) are
+shipped by the optivem Claude Code plugin, not by this command. Install it with:
+
+  ` + claudePluginInstallCmd + `
+
 Files already up to date are skipped. Changed files are overwritten.
-New files are added. Prints a summary of what changed.`,
+New files are added. Prints a summary of what changed. Never deletes files:
+old copies of plugin-replaced commands are reported by 'claude check'.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runClaudeInstall()
@@ -78,7 +126,12 @@ func newClaudeSetupCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "setup",
 		Short: "Install commands and merge configuration (runs install then configure)",
-		Args:  cobra.NoArgs,
+		Long: `Run 'claude install' then 'claude configure'.
+
+The generic skills come from the optivem Claude Code plugin; install it with:
+
+  ` + claudePluginInstallCmd,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := runClaudeInstall(); err != nil {
 				return err
@@ -99,6 +152,12 @@ For each embedded slash command, reports whether it is missing from
 ~/.claude/commands/, differs in content, or is in sync. Then reports whether
 settings.json is missing any Optivem permissions/hooks and whether CLAUDE.md
 is missing any Optivem rule sections.
+
+Also lists any leftover copies in ~/.claude/commands/ of the commands the
+optivem plugin replaces ("replaced by the optivem plugin: remove"); delete
+them by hand, since they duplicate the plugin skills. Install the plugin with:
+
+  ` + claudePluginInstallCmd + `
 
 Exits non-zero when any drift is found, so it can gate CI. Run
 'gh optivem claude setup' to bring ~/.claude/ back in sync.`,
@@ -246,6 +305,19 @@ func runClaudeCheck() error {
 		}
 	}
 	fmt.Printf("Commands: %d missing, %d differ, %d in sync\n", missing, differs, inSync)
+
+	// Leftover copies of commands the optivem plugin replaces
+	leftovers, err := leftoverPluginCommands(commandsDir)
+	if err != nil {
+		return err
+	}
+	for _, name := range leftovers {
+		fmt.Printf("  %s: replaced by the optivem plugin: remove\n", name)
+	}
+	if len(leftovers) > 0 {
+		fmt.Printf("Leftover commands: %d (install the plugin with `%s`, then delete these from %s)\n", len(leftovers), claudePluginInstallCmd, commandsDir)
+		drift = true
+	}
 
 	// settings.json
 	settingsDrift, err := claudeSettingsDrift(claudeDir)

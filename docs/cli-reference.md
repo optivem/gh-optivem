@@ -59,10 +59,10 @@ actionlint -version
 
 ## Claude Code setup
 
-`gh optivem` ships the Optivem Claude slash commands and global configuration rules embedded in the binary. `gh optivem claude setup` does the whole job; the pieces are also available individually.
+`gh optivem` ships global Claude configuration rules (and the `update-plan` slash command) embedded in the binary. The generic skills (`/optivem:commit`, `/optivem:create-issue`, `/optivem:fix-bug`, `/optivem:solve-issues`, `/optivem:issue-triager`, ...) ship as the `optivem` Claude Code plugin: install it with `claude plugin install optivem@claude-skills`. `gh optivem claude setup` does the whole job; the pieces are also available individually.
 
 ```bash
-gh optivem claude install     # copy the embedded slash commands to ~/.claude/commands/
+gh optivem claude install     # copy the embedded slash commands (just update-plan) to ~/.claude/commands/
 gh optivem claude configure   # merge Optivem settings.json permissions + CLAUDE.md rules into ~/.claude/
 gh optivem claude setup       # both of the above
 gh optivem claude check       # report drift without writing anything
@@ -70,7 +70,9 @@ gh optivem claude check       # report drift without writing anything
 
 `install` skips files already up to date, overwrites changed ones, and prints a summary. `configure` is non-destructive — it never removes entries you added yourself. Re-run `setup` any time after upgrading the extension to pick up new or updated commands and configuration rules.
 
-`check` reports, for each embedded slash command, whether it is missing from `~/.claude/commands/`, differs in content, or is in sync; then whether `settings.json` is missing any Optivem permissions or hooks and whether `CLAUDE.md` is missing any Optivem rule section. It exits non-zero when any drift is found, so it can gate CI.
+`configure` only adds missing `CLAUDE.md` sections and never edits existing ones, so if your `~/.claude/CLAUDE.md` already has sections that mention `/commit`, `/create-issue`, `/fix-bug`, `/solve-issues` or `/issue-triager`, rename them to the `/optivem:` form by hand.
+
+`check` reports, for each embedded slash command, whether it is missing from `~/.claude/commands/`, differs in content, or is in sync; it also lists leftover copies in `~/.claude/commands/` of the commands the plugin replaced (`commit`, `create-issue`, `fix-bug`, `solve-issues`, `issue-triager`, `check-actions`, `coordinate-plans`, `create-plan`, `execute-plan`, `explain-plan`, `fix-sonar-warnings`, `refine-plan`, `review-plan`, `sync`) as "replaced by the optivem plugin: remove" and counts them as drift (`install` and `setup` never delete files; remove them yourself). Then it reports whether `settings.json` is missing any Optivem permissions or hooks and whether `CLAUDE.md` is missing any Optivem rule section. It exits non-zero when any drift is found, so it can gate CI.
 
 ## Environment variables
 

@@ -26,19 +26,19 @@
 
 ## Work Tracking: GitHub Issues, Not Plan Files
 
-- Every piece of work (new ideas, features, backlog items, bug fixes, hand-offs to another session or computer) starts as a GitHub issue: the single source of truth. Propose it (title, repo, one-line summary) and create it only after the user approves (`/create-issue`); the one exception is `/fix-bug`, which files its bug issue directly.
+- Every piece of work (new ideas, features, backlog items, bug fixes, hand-offs to another session or computer) starts as a GitHub issue: the single source of truth. Propose it (title, repo, one-line summary) and create it only after the user approves (`/optivem:create-issue`); the one exception is `/optivem:fix-bug`, which files its bug issue directly.
 - File each issue in the repo that does the work (e.g. shop, gh-optivem, event-hub). Strategy, product, positioning, naming, roadmap and client items go in the private `optivem/hq` repo, never in a public repo.
 - Issue body shape: **Why**, **Done when**, optional **Steps** checklist, and a source link if it came from somewhere else.
-- Small issues are executed straight from the issue (`/solve-issues`), with no plan file.
+- Small issues are executed straight from the issue (`/optivem:solve-issues`), with no plan file.
 - A plan file exists only for one big issue that is actively being worked on (multi-session, multi-repo, or decisions to record as you go). It links to its issue, holds only the how and the current state, and is deleted when the work is done; then propose closing the issue. If nobody is working on it this week, it belongs in an issue, not a plan.
-- Parked issues: triage regularly (`/issue-triager`); close ones with no real trigger as "not planned" rather than letting them pile up.
+- Parked issues: triage regularly (`/optivem:issue-triager`); close ones with no real trigger as "not planned" rather than letting them pile up.
 
 ## CLI Preferences
 
 - Always use `gh` CLI instead of `git` for GitHub/remote operations (pushing, pulling, cloning, creating repos, etc.).
 - For local-only operations with no `gh` equivalent (e.g. finding the repo root with `git rev-parse --show-toplevel`), `git` is acceptable.
 - Always use plain `git pull` (merge), never `git pull --rebase`. Rebase can silently drop commits on conflict — merge is safer.
-- Never commit, push, or sync repos with ad-hoc commands. Always use the `/commit` skill exclusively for these operations.
+- Never commit, push, or sync repos with ad-hoc commands. Always use the `/optivem:commit` skill exclusively for these operations.
 - Be conservative with `gh` API calls to avoid rate limiting. When monitoring CI runs, sleep at least 2 minutes between status checks. Prefer single batch queries over multiple parallel `gh` calls.
 - Never use `gh api` to read file contents from external repositories (e.g. fetching individual files via the GitHub API). Instead, ask the user for permission to clone the repo locally into a temp directory, read files locally, then delete the clone when done. This is faster, avoids rate limiting, and allows using normal file tools.
 

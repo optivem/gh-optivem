@@ -99,3 +99,43 @@ func TestMergeEnv_AddsMissingKeepsUserValue(t *testing.T) {
 		t.Fatal("second merge should be a no-op")
 	}
 }
+
+func TestLeftoverPluginCommands(t *testing.T) {
+	dir := t.TempDir()
+	got, err := leftoverPluginCommands(dir)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("empty dir: got %v, err %v", got, err)
+	}
+	for _, name := range []string{"commit.md", "sync.md", "update-plan.md", "mine.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err = leftoverPluginCommands(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "commit.md" || got[1] != "sync.md" {
+		t.Errorf("want [commit.md sync.md], got %v", got)
+	}
+	for _, name := range got {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s must not be deleted: %v", name, err)
+		}
+	}
+}
+
+func TestEmbeddedCommands_OnlyUpdatePlan(t *testing.T) {
+	entries, err := claudeassets.FS.ReadDir("commands")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "update-plan.md" {
+		t.Errorf("embedded commands should be only update-plan.md, got %v", entries)
+	}
+	for _, name := range pluginReplacedCommands {
+		if _, err := claudeassets.FS.ReadFile("commands/" + name); err == nil {
+			t.Errorf("%s is replaced by the plugin and must not be embedded", name)
+		}
+	}
+}
