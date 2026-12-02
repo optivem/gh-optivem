@@ -37,7 +37,7 @@
 
 - Always use `gh` CLI instead of `git` for GitHub/remote operations (pushing, pulling, cloning, creating repos, etc.).
 - For local-only operations with no `gh` equivalent (e.g. finding the repo root with `git rev-parse --show-toplevel`), `git` is acceptable.
-- Always use plain `git pull` (merge), never `git pull --rebase`. Rebase can silently drop commits on conflict — merge is safer.
+- Pull with `git pull --rebase` (trunk-based development: keeps trunk history linear, no merge commits). On any conflict, run `git rebase --abort` and report it; never resolve conflicts on your own and never force-push.
 - Never commit, push, or sync repos with ad-hoc commands. Always use the `/optivem:commit` skill exclusively for these operations.
 - Be conservative with `gh` API calls to avoid rate limiting. When monitoring CI runs, sleep at least 2 minutes between status checks. Prefer single batch queries over multiple parallel `gh` calls.
 - Never use `gh api` to read file contents from external repositories (e.g. fetching individual files via the GitHub API). Instead, ask the user for permission to clone the repo locally into a temp directory, read files locally, then delete the clone when done. This is faster, avoids rate limiting, and allows using normal file tools.
