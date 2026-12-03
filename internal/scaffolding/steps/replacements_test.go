@@ -914,6 +914,32 @@ func TestMultitierDockerComposeReplacementsIncludesFlywayPath(t *testing.T) {
 	}
 }
 
+// TestDockerComposeReplacementsRewriteExternalSystemsContext asserts that both
+// compose replacement sets rewrite the simulators' bare build context
+// (context: ../../../external-systems, no trailing slash) as well as the
+// slash-suffixed volume mounts. Left unrewritten, the context resolves above
+// the scaffolded repo and buildx bake refuses the build with
+// `additional privileges requested: pass "--allow=fs.read=/tmp"`.
+func TestDockerComposeReplacementsRewriteExternalSystemsContext(t *testing.T) {
+	in := "      context: ../../../external-systems\n" +
+		"      - ../../../external-systems/stubs:/home/wiremock\n"
+	expected := "      context: ../external-systems\n" +
+		"      - ../external-systems/stubs:/home/wiremock\n"
+	sets := map[string][][2]string{
+		"monolith":  monolithDockerComposeReplacements("java", "java"),
+		"multitier": multitierDockerComposeReplacements("java", "react", "java"),
+	}
+	for arch, pairs := range sets {
+		got := in
+		for _, p := range pairs {
+			got = strings.ReplaceAll(got, p[0], p[1])
+		}
+		if got != expected {
+			t.Errorf("%s: got  %q\nwant %q", arch, got, expected)
+		}
+	}
+}
+
 // TestFlywayPathReplacementsRewritesAndIsIdempotent asserts that the Java
 // test-config Flyway location rewrites from the shop's two-levels-up form to
 // the scaffold's one-level-up form, and that a second pass over the already-

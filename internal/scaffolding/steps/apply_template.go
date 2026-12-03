@@ -36,7 +36,7 @@ const (
 	dirStubs                  = "stubs"
 	dirErpImages              = "erp-images"
 	shopSystemPrefix          = "../../../system/"
-	shopExternalSystemsPrefix = "../../../external-systems/"
+	shopExternalSystemsPrefix = "../../../external-systems"
 	systemMonolithDir         = "system/monolith/"
 	systemMultitierDir        = "system/multitier/"
 	systemMultitierBackend    = systemMultitierDir + "backend-"
@@ -975,7 +975,9 @@ func monolithDockerComposeReplacements(lang, testLang string) [][2]string {
 		// External-system volume mounts + build contexts: shop's compose lives at
 		// docker/<lang>/<arch>/, so it reaches external-systems/ via ../../../external-systems/.
 		// Scaffold flattens that to docker/, so it reaches external-systems/ via ../external-systems/.
-		{shopExternalSystemsPrefix, "../external-systems/"},
+		// No trailing slash: the simulators' build context is the bare directory
+		// (context: ../../../external-systems), which a slash-suffixed match would skip.
+		{shopExternalSystemsPrefix, "../external-systems"},
 		// Flyway db-migrate sidecar volume mount: shop's compose at docker/<lang>/<arch>/
 		// reaches system/db/migrations/ via ../../../system/db/migrations. Scaffold
 		// flattens compose to docker/ and lifts migrations to <repo>/db/migrations,
@@ -1082,7 +1084,9 @@ func multitierDockerComposeReplacements(backendLang, frontendLang, testLang stri
 		// External-system volume mounts + build contexts: shop's compose lives at
 		// docker/<lang>/<arch>/, so it reaches external-systems/ via ../../../external-systems/.
 		// Scaffold flattens that to docker/, so it reaches external-systems/ via ../external-systems/.
-		{shopExternalSystemsPrefix, "../external-systems/"},
+		// No trailing slash: the simulators' build context is the bare directory
+		// (context: ../../../external-systems), which a slash-suffixed match would skip.
+		{shopExternalSystemsPrefix, "../external-systems"},
 		// Flyway db-migrate sidecar volume mount; same shape as monolith: shop's
 		// compose at docker/<lang>/<arch>/ reaches system/db/migrations/ via
 		// ../../../system/db/migrations, scaffold flattens to docker/ and the
