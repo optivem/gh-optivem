@@ -71,7 +71,6 @@ var Names = struct {
 	ShopDocsArchDir             string
 	ShopDocsSharedDir           string
 	ShopSpecFile                string
-	ShopUseCasesDir             string
 	ShopVersionFile             string
 	ShopSimulatorsDir           string
 	ShopStubsDir                string
@@ -126,7 +125,6 @@ var Names = struct {
 	ShopDocsArchDir:             "docs/design/${arch}",
 	ShopDocsSharedDir:           "docs/design/shared",
 	ShopSpecFile:                "spec.yaml",
-	ShopUseCasesDir:             "docs/use-cases",
 	ShopVersionFile:             "system/${arch}/${lang}/VERSION",
 	ShopSimulatorsDir:           "external-systems/simulators",
 	ShopStubsDir:                "external-systems/stubs",

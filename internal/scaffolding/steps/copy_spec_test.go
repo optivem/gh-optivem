@@ -77,6 +77,9 @@ func TestCopySpec_ResultsPerTestLang(t *testing.T) {
 				t.Parallel()
 				shop, repo := t.TempDir(), t.TempDir()
 				writeFile(t, filepath.Join(shop, "spec.yaml"), body)
+				if err := os.MkdirAll(filepath.Join(shop, "docs", "use-cases"), 0o755); err != nil {
+					t.Fatal(err)
+				}
 				copySpec(shop, repo, lang)
 				cfg, err := spec.LoadConfig(filepath.Join(repo, "spec.yaml"))
 				if err != nil {
@@ -97,6 +100,57 @@ func TestCopySpec_ResultsPerTestLang(t *testing.T) {
 	}
 }
 
+// Shop's current layout: spec.yaml holds only the shared settings, each test
+// language has its own spec-<lang>.yaml with that language's results (what the
+// acceptance stage's spec-gate step reads), and the use cases live wherever
+// spec.yaml's specDir says. The scaffold ships the test language's file with
+// its results flattened and copies the use cases from specDir.
+func TestCopySpec_PerLanguageConfigAndSpecDir(t *testing.T) {
+	t.Parallel()
+	const specDir = "docs/shared/specs/use-cases"
+	langResults := map[string][2]string{
+		"java":       {"system-test/java/build/test-results/**/*.xml", "system-test/build/test-results/**/*.xml"},
+		"dotnet":     {"system-test/dotnet/SystemTests/TestResults/junit/*.xml", "system-test/SystemTests/TestResults/junit/*.xml"},
+		"typescript": {"system-test/typescript/junit-results/*.xml", "system-test/junit-results/*.xml"},
+	}
+	for lang, results := range langResults {
+		t.Run(lang, func(t *testing.T) {
+			t.Parallel()
+			shop, repo := t.TempDir(), t.TempDir()
+			writeFile(t, filepath.Join(shop, "spec.yaml"), "specDir: "+specDir+"\nexclude:\n  - \"**/legacy/**\"\nthreshold: 90\n")
+			for other, r := range langResults {
+				writeFile(t, filepath.Join(shop, "spec-"+other+".yaml"), "specDir: "+specDir+"\nresults: \""+r[0]+"\"\nthreshold: 90\n")
+			}
+			ucDir := filepath.Join(shop, filepath.FromSlash(specDir), "UC-001-place-order")
+			if err := os.MkdirAll(ucDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(ucDir, "acceptance-criteria.md"), "x\n")
+
+			copySpec(shop, repo, lang)
+
+			cfg, err := spec.LoadConfig(filepath.Join(repo, "spec-"+lang+".yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Results) != 1 || cfg.Results[0] != results[1] {
+				t.Errorf("results = %v, want [%s]", cfg.Results, results[1])
+			}
+			for other := range langResults {
+				if other == lang {
+					continue
+				}
+				if _, err := os.Stat(filepath.Join(repo, "spec-"+other+".yaml")); !os.IsNotExist(err) {
+					t.Errorf("spec-%s.yaml shipped for test language %s", other, lang)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(specDir), "UC-001-place-order", "acceptance-criteria.md")); err != nil {
+				t.Errorf("use cases not copied from specDir: %v", err)
+			}
+		})
+	}
+}
+
 // A shop ref without spec.yaml / docs/use-cases is skipped, not fatal.
 func TestCopySpec_AbsentInShop(t *testing.T) {
 	t.Parallel()
@@ -110,15 +164,20 @@ func TestCopySpec_AbsentInShop(t *testing.T) {
 	}
 }
 
-// checkScaffoldedSpec asserts the scaffolded repo carries a spec.yaml whose
+// checkScaffoldedSpec asserts the scaffolded repo carries a spec gate config whose
 // results point into the flat system-test/ dir and whose specDir resolves to
 // valid use cases, and that the lenient gate passes once every criterion has
 // a passing tagged test (what the java acceptance suites produce).
 func checkScaffoldedSpec(t *testing.T, repoDir, testLang string) {
 	t.Helper()
-	cfg, err := spec.LoadConfig(filepath.Join(repoDir, "spec.yaml"))
+	// The gate reads the test language's own config when shop ships one.
+	cfgFile := specLangFile(testLang)
+	if _, err := os.Stat(filepath.Join(repoDir, cfgFile)); os.IsNotExist(err) {
+		cfgFile = "spec.yaml"
+	}
+	cfg, err := spec.LoadConfig(filepath.Join(repoDir, cfgFile))
 	if err != nil {
-		t.Fatalf("spec.yaml: %v", err)
+		t.Fatalf("%s: %v", cfgFile, err)
 	}
 	if err := cfg.RequireResults(); err != nil {
 		t.Fatal(err)

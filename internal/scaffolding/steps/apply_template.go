@@ -12,6 +12,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/scaffolding/files"
 	"github.com/optivem/gh-optivem/internal/scaffolding/templates"
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 const (
@@ -157,9 +158,9 @@ func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string,
 
 	templates.CopyVersion(shop, repoDir, arch, systemLang)
 
-	// Spec-coverage gate inputs (spec.yaml + use-case markdown) land beside
-	// system-test/: the acceptance gate's spec-gate step and ATDD's
-	// `gh optivem spec generate` both read ./spec.yaml at the repo root.
+	// Spec-coverage gate inputs (spec.yaml, spec-<testLang>.yaml and the use-case
+	// markdown) land at the repo root: the acceptance gate's spec-gate step reads
+	// ./spec-<test-language>.yaml and ATDD's `gh optivem spec generate` ./spec.yaml.
 	copySpec(shop, repoDir, testLang)
 
 	// Regenerate ChannelType from the declared channel set (the SSoT), replacing
@@ -226,32 +227,77 @@ func setSpecResults(content, glob string) string {
 	return strings.Join(out, "\n")
 }
 
-// copySpec copies shop's spec-coverage gate config (spec.yaml) and use-case
-// markdown (docs/use-cases/) into repoDir, rewriting spec.yaml's results globs
-// to the flat system-test/ layout and, for a non-Java test language, to that
-// language's result output (specResultsGlobs). Each copy is skipped when the
-// shop ref predates it. System-name placeholders are rewritten later by
-// ReplaceSystemName, like every other scaffolded text file. Legacy results are
-// already kept out by spec.yaml's exclude (**/legacy/**), so --no-legacy needs
-// no special handling here.
+// copySpec copies shop's spec-coverage gate config and use-case markdown into
+// repoDir:
+//   - spec.yaml, the shared settings (`spec validate`, ATDD's `spec generate`).
+//     Its results globs, when shop still has them, are flattened to the
+//     system-test/ layout and, for a non-Java test language, replaced with that
+//     language's result output (specResultsGlobs).
+//   - spec-<testLang>.yaml, the per-language gate config the acceptance stage's
+//     spec-gate step reads (`spec check --config spec-<test-language>.yaml`).
+//     Shop's file already names that language's results, so only the
+//     system-test/<lang>/ paths are flattened.
+//   - the use cases, from the specDir shop's spec.yaml names, so a shop move of
+//     that folder is followed rather than silently dropped.
+//
+// Each copy is skipped when the shop ref predates it, but a specDir that shop
+// names and does not have is fatal: the gate would ship with no use cases.
+// System-name placeholders are rewritten later by ReplaceSystemName, like every
+// other scaffolded text file. Legacy results are already kept out by the
+// configs' exclude (**/legacy/**), so --no-legacy needs no special handling.
 func copySpec(shop, repoDir, testLang string) {
 	src := filepath.Join(shop, Names.ShopSpecFile)
-	if data, err := os.ReadFile(src); err == nil {
-		content := string(data)
-		for _, r := range specResultsReplacements() {
-			content = strings.ReplaceAll(content, r[0], r[1])
-		}
-		if glob, ok := specResultsGlobs[testLang]; ok {
-			content = setSpecResults(content, glob)
-		}
-		if err := os.WriteFile(filepath.Join(repoDir, Names.ShopSpecFile), []byte(content), 0o644); err != nil {
-			log.Fatalf("Write %s: %v", Names.ShopSpecFile, err)
-		}
-	} else if !os.IsNotExist(err) {
+	data, err := os.ReadFile(src)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
 		log.Fatalf("Read %s: %v", src, err)
 	}
-	if ucSrc := filepath.Join(shop, Names.ShopUseCasesDir); dirExists(ucSrc) {
-		files.CopyDir(ucSrc, filepath.Join(repoDir, Names.ShopUseCasesDir))
+	content := flattenSpecResults(string(data))
+	if glob, ok := specResultsGlobs[testLang]; ok {
+		content = setSpecResults(content, glob)
+	}
+	writeSpecFile(repoDir, Names.ShopSpecFile, content)
+
+	langFile := specLangFile(testLang)
+	if langData, err := os.ReadFile(filepath.Join(shop, langFile)); err == nil {
+		writeSpecFile(repoDir, langFile, flattenSpecResults(string(langData)))
+	} else if !os.IsNotExist(err) {
+		log.Fatalf("Read %s: %v", filepath.Join(shop, langFile), err)
+	}
+
+	cfg, err := spec.ParseConfig(data)
+	if err != nil {
+		log.Fatalf("Parse %s: %v", src, err)
+	}
+	if cfg.SpecDir == "" {
+		return
+	}
+	ucSrc := filepath.Join(shop, filepath.FromSlash(cfg.SpecDir))
+	if !dirExists(ucSrc) {
+		log.Fatalf("%s names specDir %s, which is not in shop -- the scaffold would ship the spec gate without use cases", src, cfg.SpecDir)
+	}
+	files.CopyDir(ucSrc, filepath.Join(repoDir, filepath.FromSlash(cfg.SpecDir)))
+}
+
+// specLangFile is shop's per-language spec gate config for testLang.
+func specLangFile(testLang string) string {
+	return "spec-" + testLang + ".yaml"
+}
+
+// flattenSpecResults rewrites shop's system-test/<lang>/ paths to the flat
+// system-test/ layout.
+func flattenSpecResults(content string) string {
+	for _, r := range specResultsReplacements() {
+		content = strings.ReplaceAll(content, r[0], r[1])
+	}
+	return content
+}
+
+func writeSpecFile(repoDir, name, content string) {
+	if err := os.WriteFile(filepath.Join(repoDir, name), []byte(content), 0o644); err != nil {
+		log.Fatalf("Write %s: %v", name, err)
 	}
 }
 
