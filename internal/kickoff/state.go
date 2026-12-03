@@ -136,16 +136,16 @@ func generated(l Layout, ph Phase) (bool, error) {
 	return false, fmt.Errorf("phase %s has no generated output", ph)
 }
 
-// narrativeFiles lists the user's use case narratives: every docs/use-cases
-// markdown file except the shop sample's.
+// narrativeFiles lists the user's use case narratives: every markdown file in
+// the use cases folder except the shop sample's.
 func narrativeFiles(l Layout) ([]string, error) {
-	all, err := filepath.Glob(filepath.Join(l.Abs(UseCasesDir), "*.md"))
+	all, err := filepath.Glob(filepath.Join(l.Abs(l.UseCasesRel()), "*.md"))
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, f := range all {
-		if filepath.Clean(f) == filepath.Clean(l.Abs(sampleUseCaseFile)) {
+		if filepath.Clean(f) == filepath.Clean(l.Abs(l.sampleUseCaseFile())) {
 			continue
 		}
 		out = append(out, f)

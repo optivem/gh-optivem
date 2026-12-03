@@ -1,12 +1,14 @@
 package steps
 
 import (
+	"os"
 	"path/filepath"
 
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/config/optivemyaml"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // Auto-populated path defaults written into the scaffolded gh-optivem.yaml's
@@ -61,6 +63,11 @@ func WriteOptivemYAML(cfg *config.Config) {
 	pcLegacy.System.Config = scaffoldedSystemConfigPath
 	pcLegacy.SystemTest.Config = scaffoldedTestConfigPathLegacy
 
+	if dir := scaffoldedUseCasesPath(cfg.ShopPath); dir != "" {
+		setUseCasesPath(pc, dir)
+		setUseCasesPath(pcLegacy, dir)
+	}
+
 	writePair := func(dir string) {
 		writeOptivemYAMLToDirIfNotSource(cfg, dir, pc)
 		if !cfg.NoLegacy {
@@ -80,6 +87,41 @@ func WriteOptivemYAML(cfg *config.Config) {
 	}
 
 	log.Successf("Wrote %s", label)
+}
+
+// scaffoldedUseCasesPath returns the use cases folder the scaffold copied
+// (copySpec copies the specDir named by shop's spec.yaml), so kickoff,
+// characterize and the ATDD use case steps look where the spec gate does.
+// It returns "" when shop has no spec.yaml or its specDir is the default
+// folder: the key is then omitted and projectconfig.DefaultUseCasesPath
+// applies.
+func scaffoldedUseCasesPath(shop string) string {
+	if shop == "" {
+		return ""
+	}
+	src := filepath.Join(shop, Names.ShopSpecFile)
+	data, err := os.ReadFile(src)
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		log.Fatalf("Read %s: %v", src, err)
+	}
+	sc, err := spec.ParseConfig(data)
+	if err != nil {
+		log.Fatalf("Parse %s: %v", src, err)
+	}
+	if sc.SpecDir == projectconfig.DefaultUseCasesPath {
+		return ""
+	}
+	return sc.SpecDir
+}
+
+func setUseCasesPath(pc *projectconfig.Config, dir string) {
+	if pc.SystemTest.Paths == nil {
+		pc.SystemTest.Paths = map[string]string{}
+	}
+	pc.SystemTest.Paths[projectconfig.UseCasesPathKey] = dir
 }
 
 // writeLegacyOptivemYAMLToDir writes <dir>/gh-optivem.legacy.yaml. The

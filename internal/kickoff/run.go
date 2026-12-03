@@ -222,7 +222,7 @@ func agentFor(ph Phase) string {
 	return AgentUseCaseWriter
 }
 
-func agentVars(feedback string) map[string]string {
+func agentVars(l Layout, feedback string) map[string]string {
 	if strings.TrimSpace(feedback) == "" {
 		feedback = "(none)"
 	}
@@ -230,20 +230,20 @@ func agentVars(feedback string) map[string]string {
 		"description-path": ProductFile,
 		"prototype-dir":    PrototypeDir,
 		"diagram-path":     DiagramFile,
-		"use-cases-dir":    UseCasesDir,
+		"use-cases-dir":    l.UseCasesRel(),
 		"stories-dir":      StoriesDraft,
 		"feedback":         feedback,
 	}
 }
 
-func reviewHint(ph Phase) string {
+func reviewHint(l Layout, ph Phase) string {
 	switch ph {
 	case PhasePrototype:
 		return "Open " + PrototypeDir + "/index.html in a browser and click through it."
 	case PhaseDiagram:
 		return "Review " + DiagramFile + ": the screen-to-use-case table, the use case diagram and the external systems."
 	}
-	return "Review the narratives in " + UseCasesDir + "/ and their UC-NNN.M criteria."
+	return "Review the narratives in " + l.UseCasesRel() + "/ and their UC-NNN.M criteria."
 }
 
 // runApprovalPhase generates the phase output when needed, then reaches the
@@ -256,7 +256,7 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 	}
 
 	for {
-		fmt.Fprintf(o.Stdout, "\n%s\n", reviewHint(ph))
+		fmt.Fprintf(o.Stdout, "\n%s\n", reviewHint(o.Layout, ph))
 		switch {
 		case *approveBudget:
 			*approveBudget = false
@@ -310,7 +310,7 @@ func generatePhase(ctx context.Context, o Options, ph Phase, status PhaseStatus,
 // runPhaseAgent runs the phase's agent with feedback and, for use cases,
 // validates the narratives it wrote.
 func runPhaseAgent(ctx context.Context, o Options, ph Phase, feedback string) error {
-	if err := o.Agents.Run(ctx, agentFor(ph), agentVars(feedback)); err != nil {
+	if err := o.Agents.Run(ctx, agentFor(ph), agentVars(o.Layout, feedback)); err != nil {
 		return err
 	}
 	if ph == PhaseUseCases {
@@ -354,7 +354,7 @@ func runStories(ctx context.Context, o Options) error {
 			return err
 		}
 		fmt.Fprintf(o.Stdout, "Running the %s agent ...\n", AgentStoryWriter)
-		if err := o.Agents.Run(ctx, AgentStoryWriter, agentVars("")); err != nil {
+		if err := o.Agents.Run(ctx, AgentStoryWriter, agentVars(o.Layout, "")); err != nil {
 			return err
 		}
 		drafts, err = LoadStoryDrafts(o.Layout)
@@ -425,7 +425,7 @@ func RunPhase(ctx context.Context, o Options, ph Phase) error {
 				return err
 			}
 		}
-		if err := o.Agents.Run(ctx, agentFor(ph), agentVars(o.Feedback)); err != nil {
+		if err := o.Agents.Run(ctx, agentFor(ph), agentVars(o.Layout, o.Feedback)); err != nil {
 			return err
 		}
 		if ph == PhaseUseCases {

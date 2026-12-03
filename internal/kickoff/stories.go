@@ -168,7 +168,7 @@ func criterionIDs(l Layout) (map[string]bool, error) {
 		return nil, err
 	}
 	if len(files) == 0 {
-		return nil, fmt.Errorf("no use case narratives in %s", UseCasesDir)
+		return nil, fmt.Errorf("no use case narratives in %s", l.UseCasesRel())
 	}
 	ids := map[string]bool{}
 	for _, f := range files {
@@ -181,7 +181,7 @@ func criterionIDs(l Layout) (map[string]bool, error) {
 		}
 	}
 	if len(ids) == 0 {
-		return nil, fmt.Errorf("no UC-NNN.M criteria found in %s", UseCasesDir)
+		return nil, fmt.Errorf("no UC-NNN.M criteria found in %s", l.UseCasesRel())
 	}
 	return ids, nil
 }

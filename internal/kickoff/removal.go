@@ -14,9 +14,9 @@ import (
 // (UC-001) would collide with the user's first use case, so this runs before
 // the narratives are written, not with the rest of the shop removal.
 func removeSampleUseCases(l Layout) error {
-	err := os.Remove(l.Abs(sampleUseCaseFile))
+	err := os.Remove(l.Abs(l.sampleUseCaseFile()))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("remove sample use case %s: %w", sampleUseCaseFile, err)
+		return fmt.Errorf("remove sample use case %s: %w", l.sampleUseCaseFile(), err)
 	}
 	return nil
 }

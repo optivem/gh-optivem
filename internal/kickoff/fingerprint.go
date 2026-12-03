@@ -31,7 +31,7 @@ func Fingerprint(l Layout, ph Phase) (string, error) {
 			files = []string{l.Abs(DiagramFile)}
 		}
 	case PhaseUseCases:
-		entries, err := filepath.Glob(filepath.Join(l.Abs(UseCasesDir), "*.md"))
+		entries, err := filepath.Glob(filepath.Join(l.Abs(l.UseCasesRel()), "*.md"))
 		if err != nil {
 			return "", err
 		}

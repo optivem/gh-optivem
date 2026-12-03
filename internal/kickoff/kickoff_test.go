@@ -144,7 +144,7 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 	write(t, root, "docs/prototype/index.html", "v1")
 	write(t, root, DiagramFile, "diagram v1")
 	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
-	write(t, root, sampleUseCaseFile, "sample")
+	write(t, root, Layout{}.sampleUseCaseFile(), "sample")
 
 	prog := approved(t, l, PhasePrototype, PhaseDiagram, PhaseUseCases)
 	st, _ = Detect(l, prog, Probes{})
@@ -168,7 +168,7 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 func TestSampleUseCaseIsNotACountedNarrative(t *testing.T) {
 	root := t.TempDir()
 	l := Layout{Root: root}
-	write(t, root, sampleUseCaseFile, "sample")
+	write(t, root, Layout{}.sampleUseCaseFile(), "sample")
 	files, _ := narrativeFiles(l)
 	if len(files) != 0 {
 		t.Fatalf("sample counted as narrative: %v", files)
@@ -204,7 +204,7 @@ func TestProgressSaveLoadAndInvalidate(t *testing.T) {
 
 func TestRenderAgentFillsEveryPlaceholder(t *testing.T) {
 	for _, name := range AgentNames {
-		prompt, tuning, err := RenderAgent(name, agentVars("make it blue"))
+		prompt, tuning, err := RenderAgent(name, agentVars(Layout{}, "make it blue"))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -221,7 +221,7 @@ func TestRenderAgentFillsEveryPlaceholder(t *testing.T) {
 			t.Errorf("%s: feedback missing", name)
 		}
 	}
-	prompt, _, _ := RenderAgent(AgentStoryWriter, agentVars(""))
+	prompt, _, _ := RenderAgent(AgentStoryWriter, agentVars(Layout{}, ""))
 	if !strings.Contains(prompt, "Scenario") {
 		t.Error("story-writer must embed the acceptance criteria format")
 	}
@@ -273,7 +273,7 @@ func TestAgentRunnerEnforcesScope(t *testing.T) {
 			}
 			return c, nil
 		}}
-	err := r.Run(context.Background(), AgentPrototyper, agentVars(""))
+	err := r.Run(context.Background(), AgentPrototyper, agentVars(Layout{}, ""))
 	if err == nil || !strings.Contains(err.Error(), "README.md") {
 		t.Fatalf("want out-of-scope error naming README.md, got %v", err)
 	}
@@ -378,7 +378,7 @@ func TestRunFullFlowThroughStoriesAndAutopilot(t *testing.T) {
 	root := t.TempDir()
 	var out bytes.Buffer
 	o, fa, fp := newFlowOptions(t, root, &out)
-	write(t, root, sampleUseCaseFile, "sample")
+	write(t, root, Layout{}.sampleUseCaseFile(), "sample")
 	o.Description = DescriptionInput{Text: goodDescription}
 	var implemented []string
 	o.Implement = func(_ context.Context, s Created) error {
@@ -395,7 +395,7 @@ func TestRunFullFlowThroughStoriesAndAutopilot(t *testing.T) {
 	if len(fp.created) != 2 {
 		t.Fatalf("stories created = %v\nran %v\n%s", fp.created, fa.ran, out.String())
 	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(sampleUseCaseFile))); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(Layout{}.sampleUseCaseFile()))); !os.IsNotExist(err) {
 		t.Fatal("sample use case must be deleted before the narratives are written")
 	}
 	o.Approve = false
@@ -592,5 +592,45 @@ func TestGeneratedStoriesPassStoryMergeNoOpCheck(t *testing.T) {
 		if !merged || len(ids) == 0 {
 			t.Fatalf("story would need a merge approval: merged=%v ids=%v", merged, ids)
 		}
+	}
+}
+
+func TestConfiguredUseCasesFolder(t *testing.T) {
+	root := t.TempDir()
+	const dir = "docs/shared/specs/use-cases"
+	l := Layout{Root: root, UseCases: dir}
+	if got := l.UseCasesRel(); got != dir {
+		t.Fatalf("UseCasesRel = %q, want %q", got, dir)
+	}
+	if got := (Layout{}).UseCasesRel(); got != UseCasesDir {
+		t.Fatalf("default UseCasesRel = %q, want %q", got, UseCasesDir)
+	}
+
+	write(t, root, dir+"/UC-001-place-order.md", "sample")
+	write(t, root, dir+"/UC-002-book.md", "narrative")
+	write(t, root, UseCasesDir+"/UC-003-ignored.md", "narrative")
+	files, err := narrativeFiles(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || filepath.Base(files[0]) != "UC-002-book.md" {
+		t.Fatalf("narratives = %v, want only %s/UC-002-book.md", files, dir)
+	}
+
+	if err := removeSampleUseCases(l); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(l.Abs(dir + "/UC-001-place-order.md")); !os.IsNotExist(err) {
+		t.Fatal("the sample use case in the configured folder must be removed")
+	}
+
+	if got := agentVars(l, "")["use-cases-dir"]; got != dir {
+		t.Fatalf("use-cases-dir var = %q, want %q", got, dir)
+	}
+	if got := agentWriteScope(l)[AgentUseCaseWriter]; len(got) != 1 || got[0] != dir+"/" {
+		t.Fatalf("use case writer scope = %v, want [%s/]", got, dir)
+	}
+	if !strings.Contains(reviewHint(l, PhaseUseCases), dir+"/") {
+		t.Fatalf("review hint does not name %s: %q", dir, reviewHint(l, PhaseUseCases))
 	}
 }

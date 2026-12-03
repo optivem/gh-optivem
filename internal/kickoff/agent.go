@@ -38,11 +38,13 @@ var AgentNames = []string{AgentPrototyper, AgentDiagramWriter, AgentUseCaseWrite
 // agentWriteScope is where each agent may write, as repo-relative slash-form
 // path prefixes. A run that changes anything else fails: the prompt states the
 // scope, and this check enforces it.
-var agentWriteScope = map[string][]string{
-	AgentPrototyper:    {PrototypeDir + "/"},
-	AgentDiagramWriter: {DiagramFile},
-	AgentUseCaseWriter: {UseCasesDir + "/"},
-	AgentStoryWriter:   {StoriesDraft + "/"},
+func agentWriteScope(l Layout) map[string][]string {
+	return map[string][]string{
+		AgentPrototyper:    {PrototypeDir + "/"},
+		AgentDiagramWriter: {DiagramFile},
+		AgentUseCaseWriter: {l.UseCasesRel() + "/"},
+		AgentStoryWriter:   {StoriesDraft + "/"},
+	}
 }
 
 // RenderAgent returns the prompt for the named agent with vars substituted,
@@ -143,8 +145,9 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil {
 		return fmt.Errorf("snapshot after %s: %w", name, err)
 	}
-	if out := outOfScope(before, after, agentWriteScope[name]); len(out) > 0 {
-		return fmt.Errorf("agent %s changed files outside its scope (%s): %s", name, strings.Join(agentWriteScope[name], ", "), strings.Join(out, ", "))
+	scope := agentWriteScope(r.Layout)[name]
+	if out := outOfScope(before, after, scope); len(out) > 0 {
+		return fmt.Errorf("agent %s changed files outside its scope (%s): %s", name, strings.Join(scope, ", "), strings.Join(out, ", "))
 	}
 	return nil
 }
