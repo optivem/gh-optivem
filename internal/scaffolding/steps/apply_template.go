@@ -82,7 +82,7 @@ func copyExternals(shop, repoDir string) {
 	for _, dir := range externalDirs {
 		src := filepath.Join(shop, "external-systems", dir)
 		if _, err := os.Stat(src); err == nil {
-			files.CopyDir(src, filepath.Join(repoDir, "external-systems", dir))
+			copyDir(src, filepath.Join(repoDir, "external-systems", dir))
 		}
 	}
 }
@@ -96,7 +96,7 @@ func copyExternals(shop, repoDir string) {
 func copyDbMigrations(shop, dst string) {
 	src := filepath.Join(shop, "system", "db", "migrations")
 	if _, err := os.Stat(src); err == nil {
-		files.CopyDir(src, filepath.Join(dst, "db", "migrations"))
+		copyDir(src, filepath.Join(dst, "db", "migrations"))
 	}
 }
 
@@ -109,7 +109,7 @@ func copyDbMigrations(shop, dst string) {
 func copyContracts(shop, dst string) {
 	src := filepath.Join(shop, "contracts")
 	if _, err := os.Stat(src); err == nil {
-		files.CopyDir(src, filepath.Join(dst, "contracts"))
+		copyDir(src, filepath.Join(dst, "contracts"))
 	}
 }
 
@@ -119,7 +119,7 @@ func copyContracts(shop, dst string) {
 func copyIssueTemplates(shop, repoDir string) {
 	src := filepath.Join(shop, ".github", "ISSUE_TEMPLATE")
 	if _, err := os.Stat(src); err == nil {
-		files.CopyDir(src, filepath.Join(repoDir, ".github", "ISSUE_TEMPLATE"))
+		copyDir(src, filepath.Join(repoDir, ".github", "ISSUE_TEMPLATE"))
 	}
 }
 
@@ -139,13 +139,13 @@ func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string,
 	vars := map[string]string{"testLang": testLang, "arch": arch}
 
 	testDst := filepath.Join(repoDir, Names.TargetSystemTestDir)
-	files.CopyDir(filepath.Join(shop, Expand(Names.ShopSystemTestDir, vars)), testDst)
+	copyDir(filepath.Join(shop, Expand(Names.ShopSystemTestDir, vars)), testDst)
 	if noLegacy {
 		removeLegacyTests(testDst, testLang)
 	}
 
 	dockerDst := filepath.Join(repoDir, Names.TargetDockerDir)
-	files.CopyDir(filepath.Join(shop, Expand(Names.ShopDockerDir, vars)), dockerDst)
+	copyDir(filepath.Join(shop, Expand(Names.ShopDockerDir, vars)), dockerDst)
 
 	// Shared Keycloak realm import: lives beside the per-lang/arch dirs in shop
 	// (docker/keycloak/), so the dir copy above does not carry it. Land it at
@@ -153,7 +153,7 @@ func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string,
 	// The os.Stat guard skips shop refs that predate Keycloak; VerifyKeycloakRealmMounts
 	// still fails hard if a compose file references a realm that was not copied.
 	if src := filepath.Join(shop, Names.ShopKeycloakDir); dirExists(src) {
-		files.CopyDir(src, filepath.Join(dockerDst, "keycloak"))
+		copyDir(src, filepath.Join(dockerDst, "keycloak"))
 	}
 
 	templates.CopyVersion(shop, repoDir, arch, systemLang)
@@ -278,7 +278,7 @@ func copySpec(shop, repoDir, testLang string) {
 	if !dirExists(ucSrc) {
 		log.Fatalf("%s names specDir %s, which is not in shop -- the scaffold would ship the spec gate without use cases", src, cfg.SpecDir)
 	}
-	files.CopyDir(ucSrc, filepath.Join(repoDir, filepath.FromSlash(cfg.SpecDir)))
+	copyDir(ucSrc, filepath.Join(repoDir, filepath.FromSlash(cfg.SpecDir)))
 }
 
 // specLangFile is shop's per-language spec gate config for testLang.
@@ -419,7 +419,7 @@ func applyMonolithMonorepo(cfg *config.Config) {
 
 	// System code: system/monolith/{lang}/ -> system/
 	log.Info("Copying system code...")
-	files.CopyDir(
+	copyDir(
 		filepath.Join(shop, Expand(Names.ShopSystemMonolithDir, vars)),
 		filepath.Join(repoDir, Names.TargetSystemDir),
 	)
@@ -541,7 +541,7 @@ func applyMonolithMultirepo(cfg *config.Config) {
 
 	log.Info("Copying system code to system repo...")
 	systemSrc := filepath.Join(shop, Expand(Names.ShopSystemMonolithDir, vars))
-	files.CopyDir(systemSrc, filepath.Join(sysDir, Names.TargetSystemDir))
+	copyDir(systemSrc, filepath.Join(sysDir, Names.TargetSystemDir))
 	// Same stray-VERSION cleanup as applyMonolithMonorepo: the system repo
 	// collapses to one root VERSION (CopyVersion below), so the per-flavor
 	// VERSION dragged in by CopyDir has no reference and would go stale.
@@ -616,13 +616,13 @@ func applyMultitierMonorepo(cfg *config.Config) {
 	// Backend code: system/multitier/backend-{lang}/ -> backend/
 	log.Info("Copying backend code...")
 	backendSrc := filepath.Join(shop, Expand(Names.ShopSystemMultitierBackend, vars))
-	files.CopyDir(backendSrc, filepath.Join(repoDir, Names.TargetBackendDir))
+	copyDir(backendSrc, filepath.Join(repoDir, Names.TargetBackendDir))
 	log.Success("Applied backend template")
 
 	// Frontend code: system/multitier/frontend-{lang}/ -> frontend/
 	log.Info("Copying frontend code...")
 	frontendSrc := filepath.Join(shop, Expand(Names.ShopSystemMultitierFrontend, vars))
-	files.CopyDir(frontendSrc, filepath.Join(repoDir, Names.TargetFrontendDir))
+	copyDir(frontendSrc, filepath.Join(repoDir, Names.TargetFrontendDir))
 	log.Success("Applied frontend template")
 
 	log.Info(infoCopyingExternals)
@@ -769,7 +769,7 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	EnsureWorkflowDir(bDir)
 	log.Info("Copying backend code to backend repo...")
 	backendSrc := filepath.Join(shop, Expand(Names.ShopSystemMultitierBackend, vars))
-	files.CopyDir(backendSrc, filepath.Join(bDir, Names.TargetBackendDir))
+	copyDir(backendSrc, filepath.Join(bDir, Names.TargetBackendDir))
 
 	// External-system simulators also land in the backend repo so the Java
 	// externalSimulatorImage docker build has a context to build from. Reusing
@@ -830,7 +830,7 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	EnsureWorkflowDir(fDir)
 	log.Info("Copying frontend code to frontend repo...")
 	frontendSrc := filepath.Join(shop, Expand(Names.ShopSystemMultitierFrontend, vars))
-	files.CopyDir(frontendSrc, filepath.Join(fDir, Names.TargetFrontendDir))
+	copyDir(frontendSrc, filepath.Join(fDir, Names.TargetFrontendDir))
 
 	// Pact contract lands in the frontend repo so the consumer test regenerates
 	// it in place (../contracts) rather than writing outside the repo.
@@ -1273,8 +1273,8 @@ func systemTestSonarKeyReplacements() [][2]string {
 // copyDocs copies arch-specific and shared docs templates into {repoDir}/docs/.
 func copyDocs(shop, repoDir, arch string) {
 	dst := filepath.Join(repoDir, Names.TargetDocsDir)
-	files.CopyDir(filepath.Join(shop, Expand(Names.ShopDocsArchDir, map[string]string{"arch": arch})), dst)
-	files.CopyDir(filepath.Join(shop, Names.ShopDocsSharedDir), dst)
+	copyDir(filepath.Join(shop, Expand(Names.ShopDocsArchDir, map[string]string{"arch": arch})), dst)
+	copyDir(filepath.Join(shop, Names.ShopDocsSharedDir), dst)
 }
 
 // ── Post-condition validation ──────────────────────────────────────────────
@@ -1413,6 +1413,14 @@ func uniq(ss ...string) []string {
 		}
 	}
 	return out
+}
+
+// copyDir copies a shop folder into the scaffold and stops the scaffold when
+// the copy fails, so a half-copied tree never ships.
+func copyDir(src, dst string) {
+	if err := files.CopyDir(src, dst); err != nil {
+		log.Fatalf("Copy %s -> %s: %v", src, dst, err)
+	}
 }
 
 func dirExists(p string) bool {

@@ -2,8 +2,10 @@
 package files
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -191,34 +193,49 @@ func renameDirs(root, old, replacement string, subtreeMarker *string) (int, erro
 	return count, nil
 }
 
-// CopyDir recursively copies a directory tree.
-// skipDirs are directories that should never be copied (build artifacts, caches).
+// alwaysSkipDirs are never copied: repository metadata and dependency caches.
 //
 // Note: `.claude/` is NOT skipped — `gh optivem init` writes managed
 // agents/commands directly into the consumer's `.claude/`, and any
 // student-authored `.claude/` content the source happens to include is
 // preserved by passing through verbatim.
-var skipDirs = map[string]bool{
+var alwaysSkipDirs = map[string]bool{
 	"node_modules": true,
 	".git":         true,
-	"dist":         true,
-	"build":        true,
-	"target":       true,
-	"bin":          true,
-	"obj":          true,
 }
 
+// buildOutputDirs are folder names that usually hold build output. Inside a
+// git work tree such a folder is skipped only when git ignores it, so a
+// tracked folder of the same name (e.g. vendored assets under
+// wwwroot/lib/bootstrap/dist/) is copied. Outside git they are copied: a
+// source that is not a checkout (e.g. a downloaded archive) holds no build
+// output.
+var buildOutputDirs = map[string]bool{
+	"dist":   true,
+	"build":  true,
+	"target": true,
+	"bin":    true,
+	"obj":    true,
+}
+
+// CopyDir recursively copies a directory tree, skipping alwaysSkipDirs and
+// git-ignored buildOutputDirs.
 func CopyDir(src, dst string) error {
+	ignored, err := gitIgnoredDirs(src)
+	if err != nil {
+		return err
+	}
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
 
-		if info.IsDir() && skipDirs[info.Name()] {
+		rel, _ := filepath.Rel(src, path)
+		if info.IsDir() && (alwaysSkipDirs[info.Name()] ||
+			(buildOutputDirs[info.Name()] && ignored[filepath.ToSlash(rel)])) {
 			return filepath.SkipDir
 		}
 
-		rel, _ := filepath.Rel(src, path)
 		target := filepath.Join(dst, rel)
 
 		if info.IsDir() {
@@ -231,6 +248,35 @@ func CopyDir(src, dst string) error {
 		}
 		return os.WriteFile(target, data, info.Mode())
 	})
+}
+
+// gitIgnoredDirs returns the git-ignored directories under src, as
+// slash-separated paths relative to src. It returns an empty set when src is
+// not inside a git work tree, and an error when git itself fails.
+func gitIgnoredDirs(src string) (map[string]bool, error) {
+	ignored := map[string]bool{}
+	inside, err := exec.Command("git", "-C", src, "rev-parse", "--is-inside-work-tree").Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return ignored, nil // not a git work tree
+		}
+		return nil, fmt.Errorf("git rev-parse in %s: %w", src, err)
+	}
+	if strings.TrimSpace(string(inside)) != "true" {
+		return ignored, nil // e.g. inside a .git directory
+	}
+	out, err := exec.Command("git", "-C", src, "ls-files",
+		"--others", "--ignored", "--exclude-standard", "--directory").Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files (ignored) in %s: %w", src, err)
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if dir, ok := strings.CutSuffix(strings.TrimSpace(line), "/"); ok {
+			ignored[dir] = true
+		}
+	}
+	return ignored, nil
 }
 
 // CopyFile copies a single file.
