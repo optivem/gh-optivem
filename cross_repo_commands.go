@@ -40,11 +40,6 @@ import (
 // passed to workspace.Resolve as the highest-priority cascade input.
 var workspaceFlagValue string
 
-// commitCoAuthor is the trailer appended to a commit message that carries no
-// Co-Authored-By line of its own (see commitMessage). Flagged for review in a
-// follow-up because gh-optivem itself is not a Claude session.
-const commitCoAuthor = "Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>"
-
 // Shared git argument tokens, deduplicated across the cross-repo verbs.
 const (
 	gitFlagRebase    = "--rebase"
@@ -544,17 +539,13 @@ func runGitCommit(repo, msg string, trailers []string) error {
 }
 
 // commitMessage renders the full commit message: the supplied message, then
-// the caller's --trailer lines, then commitCoAuthor — the latter only when
-// neither the message nor a --trailer already carries a Co-Authored-By line,
-// so the tool never adds a second co-author next to the caller's. Everything
-// lands in ONE trailer block: when the message already ends in a trailer
-// paragraph the new lines join it with no blank line in between, otherwise a
+// the caller's --trailer lines. The tool adds no Co-Authored-By of its own: it
+// cannot know who wrote the change, so attribution is the caller's. The
+// trailers land in ONE trailer block: when the message already ends in a
+// trailer paragraph they join it with no blank line in between, otherwise a
 // single blank line starts the block.
 func commitMessage(msg string, trailers []string) string {
-	block := append([]string{}, trailers...)
-	if !hasCoAuthor(msg, trailers) {
-		block = append(block, commitCoAuthor)
-	}
+	block := trailers
 	body := strings.TrimRight(msg, " \t\r\n")
 	if len(block) == 0 {
 		return body
@@ -564,22 +555,6 @@ func commitMessage(msg string, trailers []string) string {
 		sep = "\n"
 	}
 	return body + sep + strings.Join(block, "\n")
-}
-
-// hasCoAuthor reports whether the message body or any --trailer already holds
-// a Co-Authored-By line (key matched case-insensitively).
-func hasCoAuthor(msg string, trailers []string) bool {
-	for _, t := range trailers {
-		if coAuthorRE.MatchString(t) {
-			return true
-		}
-	}
-	for line := range strings.SplitSeq(msg, "\n") {
-		if coAuthorRE.MatchString(strings.TrimRight(line, "\r")) {
-			return true
-		}
-	}
-	return false
 }
 
 // endsInTrailerBlock reports whether body's last paragraph is a trailer block
@@ -609,7 +584,6 @@ func endsInTrailerBlock(body string) bool {
 var (
 	trailerRE     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*: \S.*$`)
 	trailerLineRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*:\s*\S`)
-	coAuthorRE    = regexp.MustCompile(`(?i)^co-authored-by:`)
 )
 
 // validateTrailers rejects a malformed --trailer value up front rather than

@@ -68,8 +68,8 @@ func TestCommitOneRepo_DirtyWithYes_LandsCommitAndCoAuthorTrailer(t *testing.T) 
 	if !strings.Contains(log, "test commit message") {
 		t.Errorf("commit message missing from log; got:\n%s", log)
 	}
-	if !strings.Contains(log, commitCoAuthor) {
-		t.Errorf("co-author trailer missing from log; got:\n%s", log)
+	if strings.Contains(strings.ToLower(log), "co-authored-by") {
+		t.Errorf("the tool must not add a co-author trailer; got:\n%s", log)
 	}
 }
 
@@ -793,26 +793,24 @@ func TestRepoBaseName(t *testing.T) {
 	}
 }
 
-func TestCommitMessage_TrailersShareOneBlockWithCoAuthor(t *testing.T) {
+func TestCommitMessage_TrailersShareOneBlock(t *testing.T) {
 	got := commitMessage("#1 Subject", []string{"Atdd-Unit: p@N", `Atdd-State: {"k":"v"}`})
-	want := "#1 Subject\n\nAtdd-Unit: p@N\nAtdd-State: {\"k\":\"v\"}\n" + commitCoAuthor
+	want := "#1 Subject\n\nAtdd-Unit: p@N\nAtdd-State: {\"k\":\"v\"}"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	if commitMessage("m", nil) != "m\n\n"+commitCoAuthor {
-		t.Error("no trailers must keep the original message shape")
+}
+
+func TestCommitMessage_NoTrailers_NoToolCoAuthor(t *testing.T) {
+	if got := commitMessage("m\n", nil); got != "m" {
+		t.Fatalf("a message without trailers must get no tool trailer, got %q", got)
 	}
 }
 
-func TestCommitMessage_BodyCoAuthor_NoToolTrailer(t *testing.T) {
+func TestCommitMessage_BodyCoAuthor_KeptVerbatim(t *testing.T) {
 	msg := "feat: x\n\nbody text\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://example.test/s"
 	if got := commitMessage(msg, nil); got != msg {
 		t.Fatalf("message with its own Co-Authored-By must be kept verbatim\ngot  %q\nwant %q", got, msg)
-	}
-	// Key match is case-insensitive.
-	lower := "feat: x\n\nco-authored-by: Someone <s@example.test>"
-	if got := commitMessage(lower, nil); strings.Contains(got, commitCoAuthor) {
-		t.Errorf("lower-case co-authored-by must suppress the tool trailer, got %q", got)
 	}
 }
 
@@ -834,13 +832,13 @@ func TestCommitMessage_TrailerFlagsJoinBodyTrailerBlock(t *testing.T) {
 	}
 	// A body ending in a prose paragraph still gets a blank line before the block.
 	got = commitMessage("fix: y\n\nsome prose here", []string{"Atdd-Unit: p@N"})
-	want = "fix: y\n\nsome prose here\n\nAtdd-Unit: p@N\n" + commitCoAuthor
+	want = "fix: y\n\nsome prose here\n\nAtdd-Unit: p@N"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 	// A subject that happens to look like "Key: value" is not a trailer block.
-	got = commitMessage("fix: y", nil)
-	if got != "fix: y\n\n"+commitCoAuthor {
+	got = commitMessage("fix: y", []string{"Atdd-Unit: p@N"})
+	if got != "fix: y\n\nAtdd-Unit: p@N" {
 		t.Fatalf("subject must not be treated as a trailer block, got %q", got)
 	}
 }
@@ -862,8 +860,8 @@ func TestCommitMessage_GitParsesOneTrailerBlock(t *testing.T) {
 			t.Errorf("git does not see %q as a trailer; trailers:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, commitCoAuthor) {
-		t.Errorf("tool co-author must be skipped; trailers:\n%s", got)
+	if n := strings.Count(strings.ToLower(got), "co-authored-by"); n != 1 {
+		t.Errorf("want only the caller's co-author, got %d; trailers:\n%s", n, got)
 	}
 }
 
