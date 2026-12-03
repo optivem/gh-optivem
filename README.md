@@ -1,4 +1,4 @@
-[![gh Commit Stage](https://github.com/optivem/gh-optivem/actions/workflows/gh-commit-stage.yml/badge.svg?event=push)](https://github.com/optivem/gh-optivem/actions/workflows/gh-commit-stage.yml)
+[![gh Commit Stage](https://github.com/optivem/gh-optivem/actions/workflows/gh-commit-stage.yml/badge.svg)](https://github.com/optivem/gh-optivem/actions/workflows/gh-commit-stage.yml)
 
 # gh-optivem
 

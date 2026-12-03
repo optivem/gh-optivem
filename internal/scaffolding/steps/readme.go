@@ -16,11 +16,9 @@ const (
 	workflowPath          = "/actions/workflows"
 	githubBaseURL         = "https://github.com/"
 	testLangFmt           = "- **Test language:** %s\n"
-	badgeFmt              = "[![%s](%s/badge.svg%s)](%s)\n"
+	badgeFmt              = "[![%s](%s/badge.svg)](%s)\n"
 	acceptanceStage       = stageAcceptanceDockerCompose
 	acceptanceStageLegacy = stageAcceptanceDockerCompose + "-legacy"
-	eventPush             = "push"
-	eventSchedule         = "schedule"
 	commitStage           = "commit-stage"
 )
 
@@ -75,30 +73,25 @@ func docsSection() string {
 		"- [Project Registration](docs/project-registration.md)\n\n"
 }
 
-// pipelineBadges returns badge [url, label, event] triples for the shared pipeline stages.
-// Only stages with a recurring trigger get a badge: dispatch-only stages (cloud
-// acceptance, QA, prod) never produce a default-event run and would read "no
-// status" forever. The legacy Docker Compose gate badge tracks addLegacyWorkflow:
+// pipelineBadges returns badge [url, label] pairs for the shared pipeline stages.
+// Only stages with a recurring trigger get a badge; dispatch-only stages (cloud
+// acceptance, QA, prod) are left out. The legacy Docker Compose gate badge tracks addLegacyWorkflow:
 // never under --no-legacy (the workflow is not scaffolded then).
-func pipelineBadges(base string, cfg *config.Config) [][3]string {
-	badges := [][3]string{
-		{base + "/" + acceptanceStage + ".yml", acceptanceStage, eventSchedule},
+func pipelineBadges(base string, cfg *config.Config) [][2]string {
+	badges := [][2]string{
+		{base + "/" + acceptanceStage + ".yml", acceptanceStage},
 	}
 	if !cfg.NoLegacy {
-		badges = append(badges, [3]string{base + "/" + acceptanceStageLegacy + ".yml", acceptanceStageLegacy, eventSchedule})
+		badges = append(badges, [2]string{base + "/" + acceptanceStageLegacy + ".yml", acceptanceStageLegacy})
 	}
 	return badges
 }
 
-// writeBadges emits one badge per [url, label, event] item. An empty event
-// yields an unfiltered badge URL.
-func writeBadges(b *strings.Builder, items [][3]string) {
+// writeBadges emits one unfiltered badge per [url, label] item, so it shows the
+// latest default-branch run whatever triggered it.
+func writeBadges(b *strings.Builder, items [][2]string) {
 	for _, item := range items {
-		query := ""
-		if item[2] != "" {
-			query = "?event=" + item[2]
-		}
-		fmt.Fprintf(b, badgeFmt, item[1], item[0], query, item[0])
+		fmt.Fprintf(b, badgeFmt, item[1], item[0], item[0])
 	}
 }
 
@@ -149,8 +142,8 @@ func writeMonolithMultirepoReadme(cfg *config.Config) {
 	systemBase := actionsBase(cfg.SystemFullRepo)
 
 	var badges strings.Builder
-	writeBadges(&badges, [][3]string{
-		{systemBase + "/commit-stage.yml", commitStage, eventPush},
+	writeBadges(&badges, [][2]string{
+		{systemBase + "/commit-stage.yml", commitStage},
 	})
 	writeBadges(&badges, pipelineBadges(base, cfg))
 
@@ -184,9 +177,9 @@ func writeMultitierMultirepoReadme(cfg *config.Config) {
 	frontendBase := actionsBase(cfg.FrontendFullRepo)
 
 	var badges strings.Builder
-	writeBadges(&badges, [][3]string{
-		{backendBase + "/backend-commit-stage.yml", "backend-commit-stage", eventPush},
-		{frontendBase + "/frontend-commit-stage.yml", "frontend-commit-stage", eventPush},
+	writeBadges(&badges, [][2]string{
+		{backendBase + "/backend-commit-stage.yml", "backend-commit-stage"},
+		{frontendBase + "/frontend-commit-stage.yml", "frontend-commit-stage"},
 	})
 	writeBadges(&badges, pipelineBadges(base, cfg))
 
@@ -227,8 +220,8 @@ func writeComponentReadme(repoDir, systemName, componentLabel, fullRepo, _, lice
 	base := actionsBase(fullRepo)
 
 	var badges strings.Builder
-	writeBadges(&badges, [][3]string{
-		{base + "/" + wfName, commitStage, eventPush},
+	writeBadges(&badges, [][2]string{
+		{base + "/" + wfName, commitStage},
 	})
 
 	content := fmt.Sprintf("# %s — %s\n\n%s\n%s",
@@ -239,15 +232,15 @@ func writeComponentReadme(repoDir, systemName, componentLabel, fullRepo, _, lice
 func generateBadges(cfg *config.Config) string {
 	base := actionsBase(cfg.FullRepo)
 
-	var commitStages [][3]string
+	var commitStages [][2]string
 	if cfg.Arch == "monolith" {
-		commitStages = [][3]string{
-			{base + "/commit-stage.yml", commitStage, eventPush},
+		commitStages = [][2]string{
+			{base + "/commit-stage.yml", commitStage},
 		}
 	} else {
-		commitStages = [][3]string{
-			{base + "/backend-commit-stage.yml", "backend-commit-stage", eventPush},
-			{base + "/frontend-commit-stage.yml", "frontend-commit-stage", eventPush},
+		commitStages = [][2]string{
+			{base + "/backend-commit-stage.yml", "backend-commit-stage"},
+			{base + "/frontend-commit-stage.yml", "frontend-commit-stage"},
 		}
 	}
 
