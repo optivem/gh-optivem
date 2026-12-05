@@ -314,3 +314,48 @@ func TestLoadSpecUseCasesReadsSpecDir(t *testing.T) {
 		t.Fatalf("got %+v, %v", ucs, err)
 	}
 }
+
+// TestNewTestRunCmdMembershipProbeFlagIsHidden: the membership probe is opt-in
+// through a hidden flag the ATDD verify runs pass, so a manual --suite never
+// runs suites outside the selection.
+func TestNewTestRunCmdMembershipProbeFlagIsHidden(t *testing.T) {
+	f := newTestRunCmd().Flags().Lookup("membership-probe")
+	if f == nil || !f.Hidden || f.DefValue != "false" {
+		t.Fatalf("want a hidden bool --membership-probe defaulting to false, got %+v", f)
+	}
+}
+
+// TestSpecResultFilesListsSpecResults: the merge lister follows spec.yaml's
+// results/exclude globs, and is nil without a spec.yaml.
+func TestSpecResultFilesListsSpecResults(t *testing.T) {
+	dir := t.TempDir()
+	if specResultFiles(dir) != nil {
+		t.Fatal("no spec.yaml must disable the merge")
+	}
+	for p, body := range map[string]string{
+		"spec.yaml":           "results: \"results/*.xml\"\nexclude: \"results/skip.xml\"\n",
+		"results/a.xml":       "<testsuite/>",
+		"results/skip.xml":    "<testsuite/>",
+		"results/sub/b.xml":   "<testsuite/>",
+		"elsewhere/other.xml": "<testsuite/>",
+	} {
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := specResultFiles(dir)
+	if list == nil {
+		t.Fatal("want a lister")
+	}
+	got, err := list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(dir, "results", "a.xml")}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}

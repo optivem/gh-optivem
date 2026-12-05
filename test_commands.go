@@ -70,6 +70,7 @@ func newTestRunCmd() *cobra.Command {
 		useCases []string
 		sample   bool
 		list     bool
+		probe    bool
 	)
 	cmd := &cobra.Command{
 		Use:   "run",
@@ -86,7 +87,21 @@ report the suite wrote this run (testCountPath: TRX, JUnit XML or Playwright
 JSON; a Playwright flaky test counts as passed and is shown as "(flaky F)").
 A suite without a fresh report prints "counts unavailable (<reason>)". The
 closing Suite Results table has Passed / Failed / Skipped columns and a Total
-row.`,
+row.
+
+What a --test token matches depends on the language:
+  Java        the test method (gradle --tests '*.<test>'); Class.method also works
+  .NET        a substring of the fully qualified test name (DisplayName~<test>),
+              so Class.Method works; case-insensitive
+  TypeScript  a Playwright --grep regular expression on the test title
+"|" is alternation in every language: --test "A|B" runs A and B, and each must
+execute somewhere, or the run fails with "requested test(s) never executed".
+--suite restricts the run to the selected suites.
+
+A filtered run (--test, --sample, --use-case) merges its results into the
+earlier ones that spec status reads (the JUnit XML files spec.yaml names under
+results): per test case, the newer result wins, and result files the run
+deleted or did not touch keep their earlier test cases.`,
 		Example: `  gh optivem system-test run
   gh optivem system-test run --suite smoke
   gh optivem system-test run --suite acceptance-api --suite acceptance-ui
@@ -126,28 +141,50 @@ row.`,
 			sys, err := runner.LoadSystem(resolvedSystem)
 			exitOnError(err)
 			opts := runner.TestOptions{
-				Suite:   suites,
-				Test:    test,
-				Sample:  sample,
-				UseCase: useCaseSel,
+				Suite:       suites,
+				Test:        test,
+				Sample:      sample,
+				UseCase:     useCaseSel,
+				ResultFiles: specResultFiles("."),
+			}
+			if probe {
 				// Membership safety net (plan 20260619-1139 Step 2): the universe of
 				// acceptance suites the runner may probe to tell a benign cross-channel
 				// skip (a named test registered for another channel) from a typo that
-				// exists nowhere. nil channels mirrors the suite expansion above — the
-				// CLI sees only tests.yaml, so the project's own `suiteGroups: acceptance:`
-				// (or the {api,ui} fallback) defines the set; the runner restricts it to
+				// exists nowhere. Only the ATDD verify runs pass --membership-probe;
+				// a manual --suite never runs suites outside the selection. nil
+				// channels mirrors the suite expansion above — the CLI sees only
+				// tests.yaml, so the project's own `suiteGroups: acceptance:` (or the
+				// {api,ui} fallback) defines the set; the runner restricts it to
 				// declared suites before probing.
-				MembershipProbeSuites: testselect.ExpandSuiteGroups([]string{"acceptance"}, tests.SuiteGroups, nil),
+				opts.MembershipProbeSuites = testselect.ExpandSuiteGroups([]string{"acceptance"}, tests.SuiteGroups, nil)
 			}
 			exitOnError(runner.RunTests(sys, tests, cwdForPath(resolvedSystem), cwdForPath(resolvedTests), opts))
 		},
 	}
 	cmd.Flags().StringSliceVar(&suites, "suite", nil, "Run only the suite(s) with these id(s); repeatable, also accepts comma-separated values, and the group alias `acceptance` (expands to all acceptance-* suites)")
-	cmd.Flags().StringSliceVar(&test, "test", nil, "Narrow execution to the given test name(s); repeatable, also accepts comma-separated values (substituted into the suite's testFilter)")
+	cmd.Flags().StringSliceVar(&test, "test", nil, "Narrow execution to the given test name(s); repeatable, also accepts comma-separated values and | alternation (substituted into the suite's testFilter; Java: method, .NET: substring of the qualified name, TypeScript: --grep regex)")
 	cmd.Flags().StringSliceVar(&useCases, "use-case", nil, "Narrow execution to the tests tagged with these use case(s), e.g. UC-001 or criterion UC-003.2 (reduced to its use case); repeatable, also accepts comma-separated values. Each ID must be in the project spec (spec.yaml); the filter is built per system-test.lang. Cannot be combined with --test/--sample; fails if the selection executes zero tests")
 	cmd.Flags().BoolVar(&sample, "sample", false, "Use each suite's sampleTest field as the test name")
 	cmd.Flags().BoolVar(&list, "list", false, "Print suite ids from tests.yaml (one per line) and exit without running")
+	cmd.Flags().BoolVar(&probe, "membership-probe", false, "When a requested --test ran in none of the selected acceptance suites, run the other acceptance suites to tell a cross-channel skip from a typo (used by the ATDD verify runs)")
+	_ = cmd.Flags().MarkHidden("membership-probe")
 	return cmd
+}
+
+// specResultFiles returns a lister for the JUnit XML result files spec.yaml
+// (in root) names under `results`, minus `exclude` — the files `spec status`
+// reads. It returns nil when there is no spec.yaml or it names no results, so
+// a filtered run has nothing to merge.
+func specResultFiles(root string) func() ([]string, error) {
+	cfgPath := filepath.Join(root, defaultSpecConfig)
+	cfg, err := spec.LoadConfig(cfgPath)
+	if err != nil || len(cfg.Results) == 0 {
+		return nil
+	}
+	return func() ([]string, error) {
+		return expandResultGlobs(filepath.Dir(cfgPath), cfg.Results, cfg.Exclude)
+	}
 }
 
 // newTestSetupCmd implements `gh optivem system-test setup`. Runs the

@@ -592,6 +592,18 @@ Suite Results:
 
 A suite whose command invokes `playwright` needs the project-local binary (`node_modules/.bin/playwright`, `.cmd` on Windows) in the tests directory. When it is missing the suite fails with "local Playwright not installed in <dir>; run `gh optivem system-test setup`" and its command is not run, so `npx` never downloads a different Playwright version. The scaffold verify step makes the same check before it runs the suites.
 
+What a `--test` token matches depends on the language:
+
+| Language | `--test` token matches | Example |
+|---|---|---|
+| Java | the test method (`--tests '*.<test>'`); `Class.method` also works | `shouldPlaceOrder`, `PlaceOrderTest.shouldPlaceOrder` |
+| .NET | a case-insensitive substring of the fully qualified test name (`DisplayName~<test>`), so `Class.Method` works | `ShouldPlaceOrder`, `PlaceOrderTest.ShouldPlaceOrder` |
+| TypeScript | a Playwright `--grep` regular expression on the test title | `shouldPlaceOrder` |
+
+`|` is alternation in every language: `--test "A|B"` is the same as `--test A,B`, and each name must execute in some selected suite, otherwise the run fails with `requested test(s) never executed`. Java and .NET names also count as executed when the token matches the class-qualified name in the report. `--suite` restricts the run to the selected suites; no other suite runs.
+
+A filtered run (`--test`, `--sample`, `--use-case`) merges its results into the earlier ones instead of replacing them: before the run the JUnit XML files `spec.yaml` names under `results` are read, and afterwards every earlier test case the run did not produce is put back (per test case, matched by class name and test name, the newer result wins). A result file the run deleted is restored, and files of suites that did not run are left alone, so `spec status` after a full run and a `--test` rerun still shows every suite. An unfiltered run replaces results as before.
+
 `--test` cannot be combined with multiple `--suite` values — a test name is substituted into one suite's `testFilter`, so applying it across suites is ambiguous. Narrow to a single `--suite`, or run the command once per suite.
 
 `--use-case` narrows every selected suite to the tests tagged with the given use cases. A criterion ID (`UC-003.2`) is reduced to its use case, so all `UC-003.*` tests run; each use case must be declared in the project spec (`spec.yaml`), and an empty value runs the whole suite. The filter is built per `system-test.lang`: .NET injects `&(tag~UC-001.|...)` into the suite's `--filter '...'`; Java expands each use case to its criterion IDs (from the spec and the `@Tag("UC-NNN.M")` literals in the tests) and ANDs them into `-DincludeTags`; TypeScript greps Playwright native tags (`@UC-001.`), ANDed with an existing `--grep`. It cannot be combined with `--test` or `--sample`, needs at least one selected suite with a `testCountPath`, and fails if the selection executes zero tests.

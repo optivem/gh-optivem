@@ -1132,7 +1132,7 @@ func TestRunCommand_SuiteAndTestFlagsAppendedOnlyWhenSet(t *testing.T) {
 	}{
 		{
 			name:     "both unset",
-			wantMiss: []string{"--suite=", "--test=", "--use-case="},
+			wantMiss: []string{"--suite=", "--test=", "--use-case=", "--membership-probe"},
 		},
 		{
 			name:     "test-use-cases set narrows to those use cases",
@@ -1149,12 +1149,12 @@ func TestRunCommand_SuiteAndTestFlagsAppendedOnlyWhenSet(t *testing.T) {
 			name:     "suite only",
 			suite:    "acceptance",
 			wantHas:  []string{"--suite=acceptance"},
-			wantMiss: []string{"--test="},
+			wantMiss: []string{"--test=", "--membership-probe"},
 		},
 		{
 			name:      "test-names only",
 			testNames: "foo,bar",
-			wantHas:   []string{"--test=foo,bar"},
+			wantHas:   []string{"--test=foo,bar --membership-probe"},
 			wantMiss:  []string{"--suite="},
 		},
 		{

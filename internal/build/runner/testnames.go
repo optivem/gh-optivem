@@ -250,3 +250,123 @@ func namesPlaywrightJSON(path string) (map[string]bool, error) {
 	}
 	return out, nil
 }
+
+// executedTestNamesQualified is executedTestNames plus the class-qualified
+// name of every executed test case, where the report carries one: JUnit
+// `classname + "." + method`, and the TRX fully qualified test name (its
+// testName without arguments, and className + "." + method from the test
+// definitions). The presence check matches a --test token as a substring of
+// any entry, so a class-qualified token (".NET `PlaceOrderTest.ShouldX`, Java
+// `PlaceOrderTest.shouldX`) counts as executed. NamesInReport keeps reading
+// bare names only.
+func executedTestNamesQualified(path string) (map[string]bool, error) {
+	out, err := executedTestNames(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return out, nil // no report: nothing to qualify
+	}
+	var files []string
+	if info.IsDir() {
+		files, err = filepath.Glob(filepath.Join(path, "*.xml"))
+		if err != nil {
+			return nil, fmt.Errorf("glob JUnit reports in %s: %w", path, err)
+		}
+	} else {
+		files = []string{path}
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return nil, fmt.Errorf("read test report %s: %w", f, err)
+		}
+		switch strings.ToLower(filepath.Ext(f)) {
+		case ".xml":
+			addQualifiedJUnit(data, out)
+		case ".trx":
+			addQualifiedTRX(data, out)
+		}
+	}
+	return out, nil
+}
+
+type junitQualifiedCase struct {
+	Name      string    `xml:"name,attr"`
+	ClassName string    `xml:"classname,attr"`
+	Skipped   *struct{} `xml:"skipped"`
+}
+
+func addQualifiedJUnit(data []byte, out map[string]bool) {
+	var multi struct {
+		Suites []struct {
+			Cases []junitQualifiedCase `xml:"testcase"`
+		} `xml:"testsuite"`
+	}
+	var cases []junitQualifiedCase
+	if err := xml.Unmarshal(data, &multi); err == nil && len(multi.Suites) > 0 {
+		for _, s := range multi.Suites {
+			cases = append(cases, s.Cases...)
+		}
+	} else {
+		var single struct {
+			Cases []junitQualifiedCase `xml:"testcase"`
+		}
+		if err := xml.Unmarshal(data, &single); err != nil {
+			return
+		}
+		cases = single.Cases
+	}
+	for _, c := range cases {
+		if c.Skipped != nil || c.ClassName == "" {
+			continue
+		}
+		out[c.ClassName+"."+bareMethod(c.Name)] = true
+	}
+}
+
+func addQualifiedTRX(data []byte, out map[string]bool) {
+	var r struct {
+		Results struct {
+			UnitTests []struct {
+				TestName string `xml:"testName,attr"`
+				TestID   string `xml:"testId,attr"`
+				Outcome  string `xml:"outcome,attr"`
+			} `xml:"UnitTestResult"`
+		} `xml:"Results"`
+		Definitions struct {
+			UnitTests []struct {
+				ID     string `xml:"id,attr"`
+				Method struct {
+					ClassName string `xml:"className,attr"`
+					Name      string `xml:"name,attr"`
+				} `xml:"TestMethod"`
+			} `xml:"UnitTest"`
+		} `xml:"TestDefinitions"`
+	}
+	if err := xml.Unmarshal(data, &r); err != nil {
+		return
+	}
+	classOf := map[string]string{}
+	for _, d := range r.Definitions.UnitTests {
+		if d.Method.ClassName != "" && d.Method.Name != "" {
+			classOf[d.ID] = d.Method.ClassName + "." + d.Method.Name
+		}
+	}
+	for _, ut := range r.Results.UnitTests {
+		if ut.Outcome == "NotExecuted" {
+			continue
+		}
+		full := ut.TestName
+		if i := strings.IndexByte(full, '('); i >= 0 {
+			full = full[:i]
+		}
+		if full = strings.TrimSpace(full); strings.Contains(full, ".") {
+			out[full] = true
+		}
+		if q := classOf[ut.TestID]; q != "" {
+			out[q] = true
+		}
+	}
+}

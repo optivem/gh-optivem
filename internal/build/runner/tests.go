@@ -46,7 +46,15 @@ type TestOptions struct {
 	// populates it with the project's acceptance suite set; empty disables the
 	// net (back-compat: a missing name fails loud as before). Only consulted on
 	// a named run whose selection overlaps this set — see classifyMissingNames.
+	// The CLI sets it only for the hidden --membership-probe flag (passed by
+	// the ATDD verify runs), so a manual --suite never runs other suites.
 	MembershipProbeSuites []string
+	// ResultFiles, when set, lists the JUnit XML result files other tools read
+	// (spec.yaml `results`). A filtered run (--test / --sample / --use-case)
+	// snapshots them first and merges the earlier results back afterwards
+	// (by test case, the newer result wins) instead of letting the narrower
+	// run replace them. Nil disables the merge.
+	ResultFiles func() ([]string, error)
 	// Health overrides default HTTP-probe parameters used by the pre-run
 	// probe (every entry in systems.yaml must be responding before any suite
 	// runs).
@@ -98,6 +106,9 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 	if err != nil {
 		return err
 	}
+	// `|` is alternation in a --test value: "A|B" asks for A and B, so the
+	// filter and the "never executed" check both see them as two names.
+	opts.Test = splitAlternation(opts.Test)
 	if opts.UseCase.Active() {
 		if suites, err = applyUseCaseToSuites(suites, opts); err != nil {
 			return err
@@ -108,6 +119,23 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 	defer func() {
 		printSummary(results)
 	}()
+
+	if filteredRun(opts) && opts.ResultFiles != nil {
+		files, err := opts.ResultFiles()
+		if err != nil {
+			return fmt.Errorf("list result files to merge: %w", err)
+		}
+		snap := snapshotResults(files)
+		defer func() {
+			n, err := snap.mergeInto()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "warning: merging earlier results back: %v\n", err)
+			}
+			if n > 0 {
+				fmt.Fprintf(os.Stdout, "Filtered run: merged earlier results into %d result file(s) (newer results win).\n", n)
+			}
+		}()
+	}
 
 	// Track executed-test counts across the suites that opted into the count
 	// guard (TestCountPath set). A selection that runs every suite to a clean
@@ -269,6 +297,33 @@ func requireSystemsUp(sys *SystemConfig, opts TestOptions) error {
 	return nil
 }
 
+// filteredRun reports whether the run narrows suites to some of their tests
+// (by name, sample or use case), i.e. whether it writes partial results.
+func filteredRun(opts TestOptions) bool {
+	return len(opts.Test) > 0 || opts.Sample || opts.UseCase.Active()
+}
+
+// splitAlternation splits every value on `|` (alternation) into separate,
+// trimmed, non-empty names, keeping order and dropping duplicates.
+func splitAlternation(values []string) []string {
+	if len(values) == 0 {
+		return values
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, v := range values {
+		for _, alt := range strings.Split(v, "|") {
+			alt = strings.TrimSpace(alt)
+			if alt == "" || seen[alt] {
+				continue
+			}
+			seen[alt] = true
+			out = append(out, alt)
+		}
+	}
+	return out
+}
+
 // missingNames returns the requested names that did not execute.
 func missingNames(wanted []string, executed map[string]bool) []string {
 	var missing []string
@@ -393,6 +448,7 @@ func classifyMissingNames(tests *TestsConfig, testsCwd string, missing, selected
 	if len(probeUniverse) > 0 && anyIn(selected, probeUniverse) {
 		probeIDs := declaredSuites(tests, complementSuites(probeUniverse, selected))
 		if len(probeIDs) > 0 {
+			fmt.Fprintf(os.Stdout, "Membership probe: running %s filtered to %s to check whether the test(s) not found in the selected suite(s) exist in another channel/suite.\n", strings.Join(probeIDs, ", "), strings.Join(missing, ", "))
 			elsewhere, err = NamesExecutedIn(tests, testsCwd, probeIDs, missing)
 			if err != nil {
 				return nil, nil, fmt.Errorf("membership probe for %s: %w", strings.Join(missing, ", "), err)
@@ -456,7 +512,8 @@ func anyIn(values, universe []string) bool {
 
 // nameExecuted reports whether a requested --test token ran. It is satisfied
 // by an exact method-name match or by the token appearing as a substring of an
-// executed name, mirroring the runners' own filter semantics (gradle matches
+// executed name (which includes class-qualified names, so a token such as
+// "PlaceOrderTest.shouldPlaceOrder" matches), mirroring the runners' own filter semantics (gradle matches
 // the bare method; dotnet `~` and playwright `--grep` are substring). The
 // tolerance keeps a manual partial filter (e.g. `--test=Cancel`) from
 // false-failing while still catching a token that matched nothing at all.
@@ -585,7 +642,7 @@ func runOneSuite(suite Suite, testFilter, testFilterJoin, cwd string, opts TestO
 		// would parse every report for nothing.
 		var nm map[string]bool
 		if len(opts.Test) > 0 {
-			nm, err = executedTestNames(countPath)
+			nm, err = executedTestNamesQualified(countPath)
 			if err != nil {
 				return 0, false, nil, fmt.Errorf("reading executed test names: %w", err)
 			}

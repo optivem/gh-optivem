@@ -164,7 +164,9 @@ func (a actions) appendCommandFlags(ctx *statemachine.Context, cmd string, isTes
 			cmd += " --suite=" + shellEscape(suite)
 		}
 		if testNames := strings.TrimSpace(ctx.Params["test-names"]); testNames != "" {
-			cmd += " --test=" + shellEscape(testNames)
+			// The membership probe tells a test registered for another channel
+			// (a clean skip) from a typo; only these verify runs opt into it.
+			cmd += " --test=" + shellEscape(testNames) + " --membership-probe"
 		}
 		if useCases := strings.TrimSpace(ctx.Params[ParamTestUseCases]); useCases != "" {
 			cmd += " --use-case=" + shellEscape(useCases)
