@@ -12,21 +12,24 @@ import (
 // creates, naming the compose project the container belongs to.
 const composeProjectLabel = "com.docker.compose.project"
 
-// PortHolder is a running container that publishes a host port.
+// PortHolder is a running container and the host ports it publishes.
 type PortHolder struct {
 	Container string
 	Project   string // compose project, empty for a container not made by compose
+	HostPorts []int
 }
 
 // Seam over the `docker ps` query of checkHostPorts (the compose config comes
 // from the composeConfigJSON seam), so it is unit-testable without a daemon.
 var (
-	// containersPublishing lists the running containers that publish the given
-	// host port: `docker ps --filter publish=<port>`, reading each container's
-	// compose project from its com.docker.compose.project label.
-	containersPublishing = func(cwd string, port int) ([]PortHolder, error) {
-		out, err := dockerCaptureChecked(cwd, "ps", "--filter", "publish="+strconv.Itoa(port),
-			"--format", `{{.Names}}\t{{.Label "`+composeProjectLabel+`"}}`)
+	// runningContainers lists every running container once with its published
+	// host ports (the host side of each `ip:HOST->CPORT/proto` entry of
+	// docker ps's Ports column) and its com.docker.compose.project label.
+	// `docker ps --filter publish=` is not used: it matches the container-side
+	// port, not the host port.
+	runningContainers = func(cwd string) ([]PortHolder, error) {
+		out, err := dockerCaptureChecked(cwd, "ps", "--format",
+			`{{.ID}}\t{{.Names}}\t{{.Ports}}\t{{.Label "`+composeProjectLabel+`"}}`)
 		if err != nil {
 			return nil, err
 		}
@@ -34,17 +37,68 @@ var (
 	}
 )
 
+// parsePortHolders parses `docker ps --format '{{.ID}}\t{{.Names}}\t{{.Ports}}\t{{.Label ...}}'`.
 func parsePortHolders(out string) []PortHolder {
 	var holders []PortHolder
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		name, project, _ := strings.Cut(line, "\t")
-		holders = append(holders, PortHolder{Container: strings.TrimSpace(name), Project: strings.TrimSpace(project)})
+		fields := strings.Split(strings.TrimRight(line, "\r"), "\t")
+		for len(fields) < 4 {
+			fields = append(fields, "")
+		}
+		holders = append(holders, PortHolder{
+			Container: strings.TrimSpace(fields[1]),
+			Project:   strings.TrimSpace(fields[3]),
+			HostPorts: parseHostPorts(fields[2]),
+		})
 	}
 	return holders
+}
+
+// parseHostPorts returns the host ports of a docker ps Ports column, e.g.
+// "0.0.0.0:8192->8080/tcp, [::]:8192->8080/tcp, :::9000-9001->9000-9001/tcp,
+// 5432/tcp" gives 8192, 9000, 9001 (an entry without "->" is not published).
+func parseHostPorts(col string) []int {
+	seen := map[int]bool{}
+	var ports []int
+	for _, entry := range strings.Split(col, ",") {
+		host, _, published := strings.Cut(strings.TrimSpace(entry), "->")
+		if !published {
+			continue
+		}
+		if i := strings.LastIndexByte(host, ':'); i >= 0 {
+			host = host[i+1:]
+		}
+		for _, p := range expandPortRange(host) {
+			if !seen[p] {
+				seen[p] = true
+				ports = append(ports, p)
+			}
+		}
+	}
+	return ports
+}
+
+// expandPortRange parses "8192" or "9000-9002"; invalid or huge ranges give nil.
+func expandPortRange(raw string) []int {
+	lo, hi, isRange := strings.Cut(strings.TrimSpace(raw), "-")
+	from, err := strconv.Atoi(lo)
+	if err != nil {
+		return nil
+	}
+	to := from
+	if isRange {
+		if to, err = strconv.Atoi(hi); err != nil || to < from || to-from > 1000 {
+			return nil
+		}
+	}
+	out := make([]int, 0, to-from+1)
+	for p := from; p <= to; p++ {
+		out = append(out, p)
+	}
+	return out
 }
 
 // composeConfig is the slice of `docker compose config --format json` the port
@@ -73,18 +127,7 @@ func publishedPorts(configJSON []byte) (string, []int, error) {
 			if raw == "" || raw == "null" {
 				continue
 			}
-			lo, hi, isRange := strings.Cut(raw, "-")
-			from, err := strconv.Atoi(lo)
-			if err != nil {
-				continue
-			}
-			to := from
-			if isRange {
-				if to, err = strconv.Atoi(hi); err != nil || to < from || to-from > 1000 {
-					continue
-				}
-			}
-			for port := from; port <= to; port++ {
+			for _, port := range expandPortRange(raw) {
 				seen[port] = true
 			}
 		}
@@ -113,21 +156,30 @@ func checkHostPorts(s SystemEntry, cwd string) error {
 	if err != nil {
 		return nil
 	}
+	if len(ports) == 0 {
+		return nil
+	}
+	holders, err := runningContainers(cwd)
+	if err != nil {
+		return nil
+	}
+	wanted := make(map[int]bool, len(ports))
+	for _, p := range ports {
+		wanted[p] = true
+	}
 	var conflicts []string
-	for _, port := range ports {
-		holders, err := containersPublishing(cwd, port)
-		if err != nil {
-			return nil
+	for _, h := range holders {
+		if project != "" && h.Project == project {
+			continue
 		}
-		for _, h := range holders {
-			if project != "" && h.Project == project {
-				continue
+		owner := "not a compose container"
+		if h.Project != "" {
+			owner = "compose project " + h.Project
+		}
+		for _, port := range h.HostPorts {
+			if wanted[port] {
+				conflicts = append(conflicts, fmt.Sprintf("host port %d is held by container %s (%s)", port, h.Container, owner))
 			}
-			owner := "not a compose container"
-			if h.Project != "" {
-				owner = "compose project " + h.Project
-			}
-			conflicts = append(conflicts, fmt.Sprintf("host port %d is held by container %s (%s)", port, h.Container, owner))
 		}
 	}
 	if len(conflicts) == 0 {
