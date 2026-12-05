@@ -14,7 +14,7 @@ func TestDiscoverComponents_Monolith(t *testing.T) {
 		Path:         "system/monolith/java",
 		Lang:         "java",
 	}}
-	got := discoverComponents(cfg)
+	got, _ := discoverComponents(cfg)
 	want := []componenttest.Component{{Name: "monolith", Path: "system/monolith/java", Lang: "java"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("monolith discovery = %+v, want %+v", got, want)
@@ -27,7 +27,7 @@ func TestDiscoverComponents_Multitier(t *testing.T) {
 		Backend:      projectconfig.TierSpec{Path: "system/multitier/backend-java", Lang: "java"},
 		Frontend:     projectconfig.TierSpec{Path: "system/multitier/frontend-react", Lang: "typescript"},
 	}}
-	got := discoverComponents(cfg)
+	got, _ := discoverComponents(cfg)
 	want := []componenttest.Component{
 		{Name: "backend", Path: "system/multitier/backend-java", Lang: "java"},
 		{Name: "frontend", Path: "system/multitier/frontend-react", Lang: "typescript"},
@@ -46,7 +46,7 @@ func TestDiscoverComponents_Microservices(t *testing.T) {
 			"billing": {Path: "svc/billing", Lang: "dotnet"},
 		},
 	}}
-	got := discoverComponents(cfg)
+	got, _ := discoverComponents(cfg)
 	// Backend services are emitted in sorted name order, then the frontend.
 	want := []componenttest.Component{
 		{Name: "billing", Path: "svc/billing", Lang: "dotnet"},

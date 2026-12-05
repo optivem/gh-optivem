@@ -131,7 +131,7 @@ func TestDiscoverComponents_Component(t *testing.T) {
 			Lang: "java",
 		},
 	}
-	got := discoverComponents(cfg)
+	got, _ := discoverComponents(cfg)
 	want := []componenttest.Component{
 		{Name: "backend-clean-java", Path: "system/multitier/backend-clean-java", Lang: "java"},
 	}
@@ -226,7 +226,7 @@ func TestConfigInitComponent_WritesLoadableConfig(t *testing.T) {
 	if !cfg.IsComponent() {
 		t.Fatal("the written config should be kind: component")
 	}
-	if got := discoverComponents(cfg); len(got) != 1 || got[0].Name != "backend-clean-java" {
+	if got, _ := discoverComponents(cfg); len(got) != 1 || got[0].Name != "backend-clean-java" {
 		t.Fatalf("runner should discover the declared component, got %+v", got)
 	}
 }

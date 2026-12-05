@@ -130,7 +130,11 @@ Use the noun-scoped forms to narrow to one tier:
 // the field is additive, so the aggregate never regresses a project that has
 // not declared a component-test compile.
 func compileComponentTests(cfg *projectconfig.Config, sum *compileSummary, components []string) error {
-	results, err := componenttest.Compile(discoverComponents(cfg), components)
+	comps, err := discoverComponents(cfg)
+	if err != nil {
+		return err
+	}
+	results, err := componenttest.Compile(comps, components)
 	for _, r := range results {
 		sum.Record(labelCompileComponentTests, r.Component, r.Lang, r.Path, r.Duration, r.Err)
 	}

@@ -39,16 +39,24 @@ const SystemTestComponentName = "system-test"
 // component named SystemTestComponentName, when
 // <systemTestPath>/component-tests.yaml exists. An empty path or a missing
 // file leaves components unchanged: a test kit without component suites is
-// simply not a component.
-func WithSystemTest(components []Component, systemTestPath, lang string) []Component {
+// simply not a component. A declared component already named
+// SystemTestComponentName (a kind: component name or a backend service key)
+// is an error, since --component could not tell the two apart.
+func WithSystemTest(components []Component, systemTestPath, lang string) ([]Component, error) {
 	if systemTestPath == "" {
-		return components
+		return components, nil
 	}
 	info, err := os.Stat(filepath.Join(systemTestPath, ConfigFileName))
 	if err != nil || info.IsDir() {
-		return components
+		return components, nil
 	}
-	return append(components, Component{Name: SystemTestComponentName, Path: systemTestPath, Lang: lang})
+	for _, c := range components {
+		if c.Name == SystemTestComponentName {
+			return nil, fmt.Errorf("component name %q is reserved for the test kit at system-test.path (%s has a %s), but a declared component (%s) uses it too: rename that component",
+				SystemTestComponentName, systemTestPath, ConfigFileName, c.Path)
+		}
+	}
+	return append(components, Component{Name: SystemTestComponentName, Path: systemTestPath, Lang: lang}), nil
 }
 
 // DefaultGroup is the suiteGroups key a bare `run` resolves when the config

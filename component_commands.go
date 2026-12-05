@@ -194,7 +194,9 @@ receives the classes to mutate in the PIT_TARGET_CLASSES environment variable.`,
 			if !cmd.Flags().Changed("threshold") {
 				threshold = cfg.InnerLoopForComponent(components[0]).MutationThreshold
 			}
-			exitOnError(componenttest.Mutation(discoverComponents(cfg), componenttest.MutationOptions{
+			comps, err := discoverComponents(cfg)
+			exitOnError(err)
+			exitOnError(componenttest.Mutation(comps, componenttest.MutationOptions{
 				Components: components,
 				Threshold:  threshold,
 				All:        all,
@@ -218,7 +220,7 @@ func discoverComponentsOrExit() ([]componenttest.Component, error) {
 	if err != nil {
 		return nil, err
 	}
-	return discoverComponents(cfg), nil
+	return discoverComponents(cfg)
 }
 
 // discoverComponents maps a project config to its components — by kind first,
@@ -235,7 +237,7 @@ func discoverComponentsOrExit() ([]componenttest.Component, error) {
 //
 // Every kind then adds the test kit at system-test.path as the `system-test`
 // component when it carries its own component-tests.yaml.
-func discoverComponents(cfg *projectconfig.Config) []componenttest.Component {
+func discoverComponents(cfg *projectconfig.Config) ([]componenttest.Component, error) {
 	return componenttest.WithSystemTest(discoverSystemComponents(cfg), cfg.SystemTest.Path, cfg.SystemTest.Lang)
 }
 

@@ -246,7 +246,10 @@ func TestWithSystemTest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(kit, ConfigFileName), []byte("suites:\n  - id: unit\n    name: Unit\n    command: echo unit\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := WithSystemTest(append([]Component(nil), system...), kit, "java")
+	got, err := WithSystemTest(append([]Component(nil), system...), kit, "java")
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := append(append([]Component(nil), system...), Component{Name: "system-test", Path: kit, Lang: "java"})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("with component-tests.yaml: got %+v, want %+v", got, want)
@@ -270,10 +273,27 @@ func TestWithSystemTest(t *testing.T) {
 		t.Fatalf("selectSuites(unit) = %+v, %v", suites, err)
 	}
 
-	if got := WithSystemTest(system, t.TempDir(), "java"); !reflect.DeepEqual(got, system) {
+	if got, err := WithSystemTest(system, t.TempDir(), "java"); err != nil || !reflect.DeepEqual(got, system) {
 		t.Errorf("missing component-tests.yaml: got %+v, want %+v", got, system)
 	}
-	if got := WithSystemTest(system, "", "java"); !reflect.DeepEqual(got, system) {
+	if got, err := WithSystemTest(system, "", "java"); err != nil || !reflect.DeepEqual(got, system) {
 		t.Errorf("empty system-test.path: got %+v, want %+v", got, system)
+	}
+}
+
+// A declared component already named system-test clashes with the test kit.
+func TestWithSystemTest_NameClash(t *testing.T) {
+	kit := t.TempDir()
+	if err := os.WriteFile(filepath.Join(kit, ConfigFileName), []byte("suites: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	declared := []Component{{Name: "system-test", Path: "svc/system-test", Lang: "java"}}
+	_, err := WithSystemTest(declared, kit, "java")
+	if err == nil || !strings.Contains(err.Error(), `"system-test" is reserved`) || !strings.Contains(err.Error(), "svc/system-test") {
+		t.Fatalf("want a name clash error, got %v", err)
+	}
+	// Without the test kit's file there is no clash.
+	if got, err := WithSystemTest(declared, t.TempDir(), "java"); err != nil || len(got) != 1 {
+		t.Fatalf("no kit file: %+v, %v", got, err)
 	}
 }
