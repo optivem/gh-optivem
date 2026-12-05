@@ -1622,14 +1622,21 @@ func TestParseClaudeStreamJSON_RecordsAPIKeySourceFromInit(t *testing.T) {
 
 func TestExitBanner_ShowsAuthSource(t *testing.T) {
 	for _, tc := range []struct{ source, want string }{
-		{"none", "auth: none (subscription login)"},
-		{"ANTHROPIC_API_KEY", "auth: ANTHROPIC_API_KEY"},
+		{"none", "auth: none)"},
+		{"apiKeyHelper", "auth: apiKeyHelper)"},
+		{"ANTHROPIC_API_KEY", "auth: ANTHROPIC_API_KEY (bills the API)"},
 	} {
 		var buf bytes.Buffer
 		opts := newOpts()
 		opts.Stdout = &buf
 		writeExitBanner(opts, 1, 5*time.Second, &TokenUsage{InputTokens: 1, OutputTokens: 1, APIKeySource: tc.source}, nil)
 		mustContain(t, buf.String(), tc.want)
+		if tc.source != "ANTHROPIC_API_KEY" && strings.Contains(buf.String(), "bills the API") {
+			t.Errorf("%s must be shown raw, got %s", tc.source, buf.String())
+		}
+		if strings.Contains(buf.String(), "subscription") {
+			t.Errorf("banner must not claim a subscription: %s", buf.String())
+		}
 	}
 
 	// No init event (APIKeySource empty) → no auth suffix.

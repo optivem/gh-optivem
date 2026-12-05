@@ -2283,24 +2283,6 @@ func (rs *runState) printAgentSummary(w io.Writer) {
 	renderAgentSummary(w, rs.snapshotRecords())
 }
 
-// renderAgentSummary writes a per-agent table + totals row to w. One row
-// per dispatch, in dispatch order. Columns:
-//
-//	#  agent  model  effort  elapsed  fresh  cached  out  cost
-//
-// `fresh` is input billed at ≥ full rate this turn (input + cache-creation),
-// `cached` is the cheap cache-read reuse — split via clauderun.SplitInputTokens,
-// the same helper the per-dispatch banner uses via formatUsageSuffix so the two
-// views can't drift. `out` is output tokens; `cost` is the runner-reported
-// total_cost_usd. Rows whose dispatch ran without a parsed envelope (interactive
-// mode, or a headless run that crashed mid-stream) render fresh/cached/out/cost
-// as "—".
-// Failed dispatches get a "✗" prefix on the agent column so the operator
-// can spot which row burned tokens without producing work.
-//
-// Single source of truth for the table shape — both the live banner
-// (printAgentSummary method) and the historical replay (PrintSummaryFile)
-// route through here so the two views stay byte-identical.
 // summaryAgentLabel is the agent column's value for one row: the agent
 // name, suffixed ` (attempt N/M)` when the dispatch was one pass of a
 // max-visits loop (attemptMax > 0). Single-pass dispatches (attemptMax ==
@@ -2378,6 +2360,24 @@ func newSummaryUsageCells(u *clauderun.TokenUsage) (cells summaryUsageCells, ok 
 // not what a Claude subscription pays.
 const summaryCostNote = "(api-cost is the notional Anthropic API price from total_cost_usd; a Claude subscription does not pay it per step)"
 
+// renderAgentSummary writes a per-agent table + totals row to w. One row
+// per dispatch, in dispatch order. Columns:
+//
+//	#  agent  channel  model  effort  elapsed  input  cache-rd  cache-wr  out  api-cost
+//
+// The token columns are the stream-json envelope's usage buckets, shown
+// separately: `input` (input_tokens), `cache-rd` (cache_read_input_tokens),
+// `cache-wr` (cache_creation_input_tokens) and `out` (output_tokens).
+// `api-cost` is the runner-reported total_cost_usd, labelled by the footnote
+// as the notional Anthropic API price, not what a subscription pays. Rows
+// whose dispatch ran without a parsed envelope (interactive mode, or a
+// headless run that crashed mid-stream) render those columns as "—".
+// Failed dispatches get a "✗" prefix on the agent column so the operator
+// can spot which row burned tokens without producing work.
+//
+// Single source of truth for the table shape — both the live banner
+// (printAgentSummary method) and the historical replay (PrintSummaryFile)
+// route through here so the two views stay byte-identical.
 func renderAgentSummary(w io.Writer, records []dispatchRecord) {
 	if w == nil {
 		return

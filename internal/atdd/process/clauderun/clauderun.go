@@ -615,11 +615,9 @@ type TokenUsage struct {
 	CacheCreationInputTokens int     `json:"cache_creation_input_tokens"`
 	CacheReadInputTokens     int     `json:"cache_read_input_tokens"`
 	TotalCostUSD             float64 `json:"-"`
-	// APIKeySource is the `apiKeySource` field of the stream-json
-	// `system/init` event: how `claude` authenticated this step. "none"
-	// means the developer's login (their Claude subscription);
-	// "ANTHROPIC_API_KEY" or "apiKeyHelper" mean the step bills the API.
-	// Empty when the stream had no init event.
+	// APIKeySource is the raw `apiKeySource` value from Claude Code's
+	// stream-json `system/init` event, recorded as-is (its value set is
+	// Claude Code's, not ours). Empty when the stream had no init event.
 	APIKeySource string `json:"-"`
 }
 
@@ -2023,16 +2021,18 @@ func writeExitBanner(opts Options, changedFiles int, elapsed time.Duration, usag
 		changedFiles, elapsed.Round(elapsedRound), suffix))
 }
 
-// formatAuthSuffix renders ", auth: <apiKeySource>" for the exit banner so the
-// developer sees which credential each headless step billed. "none" is the
-// developer's own login, i.e. their subscription, and is labelled so. Returns
-// "" when the source is unknown (interactive mode, no init event).
+// formatAuthSuffix renders ", auth: <apiKeySource>" for the exit banner: the
+// raw value from the init event, so the developer sees how each headless step
+// authenticated. Only ANTHROPIC_API_KEY (the env var gh-optivem warns about
+// in preflight) is annotated " (bills the API)"; other values are shown
+// unlabelled. Returns "" when the source is unknown (interactive mode, no
+// init event).
 func formatAuthSuffix(usage *TokenUsage) string {
 	if usage == nil || usage.APIKeySource == "" {
 		return ""
 	}
-	if usage.APIKeySource == "none" {
-		return ", auth: none (subscription login)"
+	if usage.APIKeySource == "ANTHROPIC_API_KEY" {
+		return ", auth: ANTHROPIC_API_KEY (bills the API)"
 	}
 	return ", auth: " + usage.APIKeySource
 }
