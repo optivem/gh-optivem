@@ -242,9 +242,12 @@ Scaffolded docs structure (all combinations):
 ```
 {repo}/
   docs/
-    use-cases.md              # from: docs/design/shared/use-cases.md
     use-case-narrative.md     # from: docs/design/shared/use-case-narrative.md
     project-registration.md   # from: docs/design/shared/project-registration.md
     architecture.md           # from: docs/design/{arch}/architecture.md
+  <use-cases-path>/           # shop's spec.yaml specDir (default docs/use-cases)
+    use-cases.md              # from: docs/design/shared/use-cases.md, moved out of docs/
 ```
+
+The use case diagram lives next to the use cases it describes: after the docs copy, `docs/use-cases.md` is moved to `<use-cases-path>/use-cases.md` (dropped when the use cases folder already has one).
 

@@ -1270,11 +1270,45 @@ func systemTestSonarKeyReplacements() [][2]string {
 	}
 }
 
-// copyDocs copies arch-specific and shared docs templates into {repoDir}/docs/.
+// copyDocs copies arch-specific and shared docs templates into {repoDir}/docs/,
+// then moves the use case diagram the shared docs carry (docs/use-cases.md)
+// into the use cases folder, where it lives (<use-cases-path>/use-cases.md).
 func copyDocs(shop, repoDir, arch string) {
 	dst := filepath.Join(repoDir, Names.TargetDocsDir)
 	copyDir(filepath.Join(shop, Expand(Names.ShopDocsArchDir, map[string]string{"arch": arch})), dst)
 	copyDir(filepath.Join(shop, Names.ShopDocsSharedDir), dst)
+	moveUseCaseDiagram(shop, repoDir)
+}
+
+// moveUseCaseDiagram moves {repoDir}/docs/use-cases.md to the scaffolded use
+// cases folder. When that folder already holds a diagram (shop ships one in
+// its specDir), the docs copy is dropped instead. No docs/use-cases.md: nothing
+// to do (kickoff or characterize writes the diagram later).
+func moveUseCaseDiagram(shop, repoDir string) {
+	useCases := scaffoldedUseCasesPath(shop)
+	if useCases == "" {
+		useCases = projectconfig.DefaultUseCasesPath
+	}
+	src := filepath.Join(repoDir, Names.TargetDocsDir, spec.UseCaseDiagramFile)
+	dst := filepath.Join(repoDir, filepath.FromSlash(useCases), spec.UseCaseDiagramFile)
+	if filepath.Clean(src) == filepath.Clean(dst) {
+		return
+	}
+	if _, err := os.Stat(src); err != nil {
+		return
+	}
+	if _, err := os.Stat(dst); err == nil {
+		if err := os.Remove(src); err != nil {
+			log.Fatalf("Remove %s: %v", src, err)
+		}
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		log.Fatalf("Create %s: %v", filepath.Dir(dst), err)
+	}
+	if err := os.Rename(src, dst); err != nil {
+		log.Fatalf("Move %s -> %s: %v", src, dst, err)
+	}
 }
 
 // ── Post-condition validation ──────────────────────────────────────────────

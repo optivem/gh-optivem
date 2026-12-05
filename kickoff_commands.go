@@ -128,6 +128,9 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 	}
 	root := filepath.Dir(cfgPath)
 	layout := kickoff.Layout{Root: root, UseCases: cfg.UseCasesPath()}
+	if err := kickoff.MigrateLegacyDiagram(layout, cmd.OutOrStdout()); err != nil {
+		return kickoff.Options{}, err
+	}
 
 	pub, err := kickoffPublisher(cfg, root)
 	if err != nil {

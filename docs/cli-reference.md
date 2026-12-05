@@ -183,6 +183,8 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 | `remove-sample` | Deterministic code deletes the shop examples and keeps the test architecture. Not implemented yet: this phase fails loud (`shop removal is not implemented yet`) because it waits on an empty variant of the shop template, so kickoff does not currently run end to end. | none |
 | `stories` | One ticket per use case slice (main scenario, each extension), in ATDD intake format, referencing the `UC-NNN.M` ids it covers; drafts are validated with the intake parser and every criterion must be covered. | tracker issues labelled `kickoff` (GitHub: type Story, added to the board) |
 
+A diagram an earlier version left at `docs/use-cases.md` is moved to `use-cases.md` in `use-cases-path` on the next `kickoff` run (with `git mv` when tracked); its approval is kept.
+
 ```bash
 gh optivem kickoff --description "A booking site for small yoga studios: studios publish classes, members book and cancel."
 gh optivem kickoff                      # resume at the next phase

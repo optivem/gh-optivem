@@ -47,12 +47,22 @@ func Fingerprint(l Layout, ph Phase) (string, error) {
 	if len(files) == 0 {
 		return "", fmt.Errorf("nothing to fingerprint for phase %s", ph)
 	}
+	fp, err := hashFiles(l, files)
+	if err != nil {
+		return "", fmt.Errorf("fingerprint %s: %w", ph, err)
+	}
+	return fp, nil
+}
+
+// hashFiles hashes the repo-relative names and the contents (line endings
+// normalised) of the given absolute paths.
+func hashFiles(l Layout, files []string) (string, error) {
 	sort.Strings(files)
 	h := sha256.New()
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
-			return "", fmt.Errorf("fingerprint %s: %w", ph, err)
+			return "", err
 		}
 		rel, err := filepath.Rel(l.Root, f)
 		if err != nil {
