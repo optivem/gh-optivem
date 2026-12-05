@@ -238,3 +238,42 @@ func suiteIDsOf(suites []Suite) []string {
 	}
 	return ids
 }
+
+func TestWithSystemTest(t *testing.T) {
+	system := []Component{{Name: "monolith", Path: "system/monolith/java", Lang: "java"}}
+
+	kit := t.TempDir()
+	if err := os.WriteFile(filepath.Join(kit, ConfigFileName), []byte("suites:\n  - id: unit\n    name: Unit\n    command: echo unit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := WithSystemTest(append([]Component(nil), system...), kit, "java")
+	want := append(append([]Component(nil), system...), Component{Name: "system-test", Path: kit, Lang: "java"})
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("with component-tests.yaml: got %+v, want %+v", got, want)
+	}
+
+	// --component system-test selects it; a bare run (no --component)
+	// resolves --suite unit against it alongside the system's components.
+	picked, err := selectComponents(got, []string{"system-test"})
+	if err != nil || len(picked) != 1 || picked[0].Path != kit {
+		t.Fatalf("selectComponents(system-test) = %+v, %v", picked, err)
+	}
+	all, err := selectComponents(got, nil)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("selectComponents(bare) = %+v, %v", all, err)
+	}
+	cfg, err := Load(filepath.Join(all[1].Path, ConfigFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if suites, err := cfg.selectSuites([]string{"unit"}); err != nil || len(suites) != 1 {
+		t.Fatalf("selectSuites(unit) = %+v, %v", suites, err)
+	}
+
+	if got := WithSystemTest(system, t.TempDir(), "java"); !reflect.DeepEqual(got, system) {
+		t.Errorf("missing component-tests.yaml: got %+v, want %+v", got, system)
+	}
+	if got := WithSystemTest(system, "", "java"); !reflect.DeepEqual(got, system) {
+		t.Errorf("empty system-test.path: got %+v, want %+v", got, system)
+	}
+}

@@ -7,7 +7,8 @@
 // One config lives per component, co-located with the code it tests (e.g.
 // system/multitier/backend-java/component-tests.yaml). The CLI discovers them
 // from the component paths in gh-optivem.yaml (monolith system.path; multitier
-// system.backend/frontend.path) — there is no central registry. The schema
+// system.backend/frontend.path), plus the test kit at system-test.path when it
+// carries one (see WithSystemTest) — there is no central registry. The schema
 // mirrors runner.TestsConfig (setupCommands / testFilter / suiteGroups / suites)
 // so the vocabulary is uniform across both test tiers, and adds the two fields
 // component tests need that system tests don't: per-suite `pending` and
@@ -17,6 +18,7 @@ package componenttest
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -27,6 +29,27 @@ import (
 // gh-optivem.yaml field because TierSpec.Config is validate-restricted to the
 // system-test tier.
 const ConfigFileName = "component-tests.yaml"
+
+// SystemTestComponentName is the component name of the test kit at
+// system-test.path when it declares its own component-tests.yaml (its unit and
+// architecture tests need no running system, so they are component tests).
+const SystemTestComponentName = "system-test"
+
+// WithSystemTest appends the test kit at systemTestPath to components, as a
+// component named SystemTestComponentName, when
+// <systemTestPath>/component-tests.yaml exists. An empty path or a missing
+// file leaves components unchanged: a test kit without component suites is
+// simply not a component.
+func WithSystemTest(components []Component, systemTestPath, lang string) []Component {
+	if systemTestPath == "" {
+		return components
+	}
+	info, err := os.Stat(filepath.Join(systemTestPath, ConfigFileName))
+	if err != nil || info.IsDir() {
+		return components
+	}
+	return append(components, Component{Name: SystemTestComponentName, Path: systemTestPath, Lang: lang})
+}
 
 // DefaultGroup is the suiteGroups key a bare `run` resolves when the config
 // declares it.

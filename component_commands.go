@@ -11,7 +11,8 @@
 // Working-dir contract: every verb runs against the user's cwd and discovers
 // the components from the active gh-optivem.yaml — the single component.path
 // on a kind: component project, or monolith system.path / multitier
-// system.backend.path + system.frontend.path on a kind: system one. Each component carries
+// system.backend.path + system.frontend.path on a kind: system one, plus the
+// test kit at system-test.path when it has a component-tests.yaml. Each component carries
 // its own component-tests.yaml (by convention, in the component directory),
 // holding its setup / compile / suite commands. An alternate gh-optivem.yaml is
 // selected via --config / -c.
@@ -74,10 +75,15 @@ func newComponentTestRunCmd() *cobra.Command {
 With no --suite, each component runs its suiteGroups.all group when the config
 declares one (suites left out of it stay opt-in via an explicit --suite), and
 every declared suite when it does not. --suite all is equivalent to a bare run
-for configs that declare the group.`,
+for configs that declare the group.
+
+The test kit at system-test.path is a component named system-test when it has
+its own component-tests.yaml (for example for its unit or architecture tests);
+without that file it is skipped.`,
 		Example: `  gh optivem component-test run
   gh optivem component-test run --suite unit
   gh optivem component-test run --suite component --component backend
+  gh optivem component-test run --component system-test
   gh optivem component-test run --suite unit --sample
   gh optivem component-test run --list`,
 		Run: func(cmd *cobra.Command, args []string) {
@@ -226,7 +232,16 @@ func discoverComponentsOrExit() ([]componenttest.Component, error) {
 // <service> / monolith) are stable across languages, so `--component backend`
 // reads the same on every stack. Backend services are emitted in sorted name
 // order for deterministic output.
+//
+// Every kind then adds the test kit at system-test.path as the `system-test`
+// component when it carries its own component-tests.yaml.
 func discoverComponents(cfg *projectconfig.Config) []componenttest.Component {
+	return componenttest.WithSystemTest(discoverSystemComponents(cfg), cfg.SystemTest.Path, cfg.SystemTest.Lang)
+}
+
+// discoverSystemComponents returns the components declared by the component:
+// or system: blocks of cfg.
+func discoverSystemComponents(cfg *projectconfig.Config) []componenttest.Component {
 	if cfg.IsComponent() {
 		// One config, one component (a kind: component project declares
 		// exactly one — Validate requires all four fields and rejects the

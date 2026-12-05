@@ -541,7 +541,7 @@ The lock serialises commands; it does not decide who owns a running stack betwee
 
 Tests are organised as two **levels**, each with its own noun and the same `run` / `setup` / `compile` verb set:
 
-- **`component-test`** — the commit-stage suites declared in each component's `component-tests.yaml`. No compose, no system lifecycle, no health probe: each suite's command runs in the component directory.
+- **`component-test`** — the commit-stage suites declared in each component's `component-tests.yaml`. No compose, no system lifecycle, no health probe: each suite's command runs in the component directory. A test kit at `system-test.path` that has its own `component-tests.yaml` (for its unit or architecture tests) is a component too, named `system-test`; without that file it is skipped.
 - **`system-test`** — the suites declared in `tests.yaml`, run against an already-running system.
 
 The bare verb **`gh optivem test`** is the for-all aggregate: it walks every level cheapest-first, halting on the first failure.
@@ -563,6 +563,7 @@ gh optivem test --assume-running          # CI: skip the start/stop, the caller 
 gh optivem component-test run                                  # every suite × every component
 gh optivem component-test run --suite unit                     # narrow to one suite id (repeatable, comma-separated, or a suiteGroups alias)
 gh optivem component-test run --suite component --component backend   # narrow to one component (repeatable, comma-separated)
+gh optivem component-test run --component system-test          # only the test kit's own suites (<system-test.path>/component-tests.yaml)
 gh optivem component-test run --test T1,T2                     # narrow to given test names
 gh optivem component-test run --sample                         # use each suite's sampleTest field as the test name
 gh optivem component-test run --list                           # print each component's suite ids and exit
