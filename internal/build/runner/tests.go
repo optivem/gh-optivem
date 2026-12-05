@@ -873,7 +873,8 @@ func printSuiteCounts(suite Suite, testsCwd string, start time.Time) (TestCounts
 
 // printSummary prints the closing Suite Results table: one row per suite with
 // its status, Passed / Failed / Skipped counts ("-" when unavailable) and
-// duration, then a Total row summing the available counts and durations.
+// duration, then a Total row summing the available counts and durations
+// ("-" when no suite has counts, "Total (partial)" when only some have).
 func printSummary(results []SuiteResult) {
 	if len(results) == 0 {
 		return
@@ -888,11 +889,13 @@ func printSummary(results []SuiteResult) {
 	var total TestCounts
 	var totalDur time.Duration
 	totalStatus := "PASSED"
+	withCounts := 0
 	for _, r := range results {
 		p, f, sk := "-", "-", "-"
 		if r.CountsOK {
 			p, f, sk = fmt.Sprint(r.Counts.Passed), fmt.Sprint(r.Counts.Failed), fmt.Sprint(r.Counts.Skipped)
 			total = total.Add(r.Counts)
+			withCounts++
 		}
 		if r.Status != "PASSED" {
 			totalStatus = "FAILED"
@@ -901,7 +904,16 @@ func printSummary(results []SuiteResult) {
 		fmt.Fprintf(os.Stdout, rowFmt, r.Name, r.Status, p, f, sk, formatDur(r.Duration))
 	}
 	fmt.Fprintln(os.Stdout, strings.Repeat("-", width))
-	fmt.Fprintf(os.Stdout, rowFmt, "Total", totalStatus, fmt.Sprint(total.Passed), fmt.Sprint(total.Failed), fmt.Sprint(total.Skipped), formatDur(totalDur))
+	// The Total sums the suites that have counts: "-" when none has, and
+	// marked "(partial)" when only some have.
+	tp, tf, tsk, label := "-", "-", "-", "Total"
+	if withCounts > 0 {
+		tp, tf, tsk = fmt.Sprint(total.Passed), fmt.Sprint(total.Failed), fmt.Sprint(total.Skipped)
+	}
+	if withCounts > 0 && withCounts < len(results) {
+		label = "Total (partial)"
+	}
+	fmt.Fprintf(os.Stdout, rowFmt, label, totalStatus, tp, tf, tsk, formatDur(totalDur))
 	fmt.Fprintln(os.Stdout, strings.Repeat("-", width))
 }
 

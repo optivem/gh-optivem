@@ -89,7 +89,7 @@ report the suite wrote this run (testCountPath: TRX, JUnit XML or Playwright
 JSON; a Playwright flaky test counts as passed and is shown as "(flaky F)").
 A suite without a fresh report prints "counts unavailable (<reason>)". The
 closing Suite Results table has Passed / Failed / Skipped columns and a Total
-row.
+row ("Total (partial)" when some suites have no counts, "-" when none has).
 
 What a --test token matches depends on the language:
   Java        the test method (gradle --tests '*.<test>'); Class.method also works

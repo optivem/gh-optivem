@@ -167,10 +167,38 @@ func TestRunTestsPrintsPerSuiteCountsAndTotals(t *testing.T) {
 			totalRow = f
 		}
 	}
-	if len(totalRow) != 6 || totalRow[1] != "FAILED" || totalRow[2] != "4" || totalRow[3] != "2" || totalRow[4] != "1" {
-		t.Errorf("Total row = %v, want Total FAILED 4 2 1 <dur>", totalRow)
+	if len(totalRow) != 7 || totalRow[1] != "(partial)" || totalRow[2] != "FAILED" || totalRow[3] != "4" || totalRow[4] != "2" || totalRow[5] != "1" {
+		t.Errorf("Total row = %v, want Total (partial) FAILED 4 2 1 <dur>", totalRow)
 	}
 	if !strings.Contains(table, "stale-suite") || !strings.Contains(table, " -  ") {
 		t.Errorf("unavailable counts must show '-' in the table\n%s", table)
+	}
+}
+
+func totalRowOf(t *testing.T, results []SuiteResult) []string {
+	t.Helper()
+	out := captureStdout(t, func() { printSummary(results) })
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) > 0 && f[0] == "Total" {
+			return f
+		}
+	}
+	t.Fatalf("no Total row in\n%s", out)
+	return nil
+}
+
+// TestPrintSummaryTotalRow: "-" when no suite has counts, a plain Total when
+// every suite has them.
+func TestPrintSummaryTotalRow(t *testing.T) {
+	none := totalRowOf(t, []SuiteResult{{Name: "a", Status: "PASSED"}, {Name: "b", Status: "PASSED"}})
+	if strings.Join(none[:5], " ") != "Total PASSED - - -" {
+		t.Errorf("no counts: %v", none)
+	}
+	all := totalRowOf(t, []SuiteResult{
+		{Name: "a", Status: "PASSED", CountsOK: true, Counts: TestCounts{Passed: 2}},
+		{Name: "b", Status: "PASSED", CountsOK: true, Counts: TestCounts{Passed: 1, Skipped: 1}},
+	})
+	if strings.Join(all[:5], " ") != "Total PASSED 3 0 1" {
+		t.Errorf("all counts: %v", all)
 	}
 }

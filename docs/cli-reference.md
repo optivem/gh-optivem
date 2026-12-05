@@ -596,7 +596,7 @@ gh optivem system-test run --sample              # use each suite's sampleTest f
 gh optivem system-test run --suite acceptance --use-case UC-001,UC-003.2   # only tests tagged with these use cases
 ```
 
-Each suite ends with one line `<suite>: passed N, failed M, skipped K`, also when it failed. The counts come only from the report the suite wrote during this run (its `testCountPath`): TRX failed = failed + error + timeout + aborted and skipped = notExecuted; JUnit XML failed = failures + errors and skipped = skipped; Playwright JSON failed = unexpected, skipped = skipped, and a flaky test counts as passed and is shown as `(flaky F)`. A suite with no `testCountPath` or no report written this run prints `<suite>: counts unavailable (<reason>)`, never an earlier run's numbers. The closing table looks like this (`-` marks unavailable counts; the Total row sums the available ones):
+Each suite ends with one line `<suite>: passed N, failed M, skipped K`, also when it failed. The counts come only from the report the suite wrote during this run (its `testCountPath`): TRX failed = failed + error + timeout + aborted and skipped = notExecuted; JUnit XML failed = failures + errors and skipped = skipped; Playwright JSON failed = unexpected, skipped = skipped, and a flaky test counts as passed and is shown as `(flaky F)`. A suite with no `testCountPath` or no report written this run prints `<suite>: counts unavailable (<reason>)`, never an earlier run's numbers. The closing table looks like this (`-` marks unavailable counts; the Total row sums the available ones, reads `Total (partial)` when some suites have no counts, and shows `-` when none has):
 
 ```
 Suite Results:
