@@ -149,7 +149,14 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 		t.Errorf("setup-custom-domains.sh scaffolded for monolith")
 	}
 
-	refs := forbiddenTemplateRefs(cfg)
+	// forbiddenTemplateRefs names literal shop paths (docker/java/, ...). Shop's
+	// shared workflows also build them from expressions, e.g. _deploy-stage.yml's
+	// post-deploy smoke job writes docker/${TEST_LANGUAGE}/${ARCHITECTURE}/systems.yaml
+	// and sets GH_OPTIVEM_CONFIG to gh-optivem-${{ inputs.architecture }}-....yaml.
+	// The scaffold flattens docker/ and system-test/ and has one gh-optivem.yaml,
+	// so an expression-built per-language path left in .github/ points nowhere.
+	refs := append(forbiddenTemplateRefs(cfg),
+		"docker/${{", "docker/${TEST_LANGUAGE}", "system-test/${{", "system-test/${TEST_LANGUAGE}", "gh-optivem-${{")
 	for _, dir := range scaffoldRepoDirs(cfg) {
 		// Only .github/: the leftover guard also flags shop-path comments in
 		// source and test READMEs (pre-existing, not part of the pipeline).
