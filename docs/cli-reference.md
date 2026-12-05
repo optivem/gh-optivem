@@ -767,6 +767,18 @@ gh optivem stale-branches --age 24h            # list local branches older than 
 
 `doctor --orphans` runs the orphan-recovery sweep *instead of* the git-config check (invoke the command twice to run both). It lists the `claude` subprocesses tracked by per-dispatch PID markers under the user-level state dir and classifies each as stale (child already dead — silently cleaned), live (parent still running — left alone), or orphan (child alive, parent dead — prompts y/n to kill). Orphans are what a force-cancelled `implement` run leaves behind: Ctrl+C in the parent terminal, terminal closed, kernel kill, or a panic in a child.
 
+## Version bumps (`version`)
+
+Patch versions are bumped by the release workflow. To start a new minor or major version line, rewrite the `VERSION` file at the root of the current git repository:
+
+```bash
+gh optivem version bump --minor   # X.Y.Z -> X.Y+1.0, e.g. 1.6.110 -> 1.7.0
+gh optivem version bump --major   # X.Y.Z -> X+1.0.0, e.g. 1.6.110 -> 2.0.0
+gh optivem version set 1.7.0      # write the given X.Y.Z version
+```
+
+Exactly one of `--minor` or `--major` is required. A version that is not plain `X.Y.Z` (digits only, no `v` prefix, no suffix) is rejected and `VERSION` is left unchanged. The command only edits `VERSION`; commit and push it yourself (e.g. `gh optivem commit`). `gh optivem --version` still prints the version of gh-optivem itself.
+
 ## Spec-coverage gate (`spec`)
 
 `gh optivem spec` derives the lifecycle state of each acceptance criterion (Planned, In progress, Verified, Failing, Waived) from use-case markdown plus JUnit XML, and gates on it. Concepts, ID format, tag syntax per stack, waivers, flags and `spec.yaml` are defined in [spec-gate/convention.md](spec-gate/convention.md).

@@ -211,6 +211,7 @@ func newRootCmd() *cobra.Command {
 		withGroup(newBranchCmd(), groupOther),
 		withGroup(newPrCmd(), groupOther),
 		withGroup(newHooksCmd(), groupOther),
+		withGroup(newVersionCmd(), groupOther),
 		withGroup(newCleanupCmd(), groupOther),
 		withGroup(newClaudeCmd(), groupOther),
 		// `output` is the machine-facing ATDD agent output channel.
