@@ -79,7 +79,8 @@ func newTestRunCmd() *cobra.Command {
 		Long: `Run suites from tests.yaml against an already-running system.
 
 A suite whose command invokes playwright needs the project-local binary
-(node_modules/.bin/playwright, .cmd on Windows) installed by
+(node_modules/.bin/playwright, .cmd on Windows, in the suite dir or a parent
+up to the repo root; checked after the suite's testInstallCommands) installed by
 ` + "`gh optivem system-test setup`" + `; when it is missing the suite fails without
 running, so npx never downloads a different Playwright version.
 

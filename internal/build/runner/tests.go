@@ -648,15 +648,15 @@ func runOneSuite(suite Suite, testFilter, testFilterJoin, cwd string, opts TestO
 		suiteDir = filepath.Join(cwd, suite.Path)
 	}
 
-	if err := requireLocalPlaywright(suite, suiteDir, cwd); err != nil {
-		return 0, false, nil, err
-	}
-
 	for _, ic := range suite.TestInstallCommands {
 		fmt.Fprintf(os.Stdout, "Installing test dependencies: %s\n", ic)
 		if err := runShell(ic, suiteDir, nil); err != nil {
 			return 0, false, nil, fmt.Errorf("install %q: %w", ic, err)
 		}
+	}
+
+	if err := requireLocalPlaywright(suite, suiteDir, cwd); err != nil {
+		return 0, false, nil, err
 	}
 
 	cmd := applyTestFilter(suite.Command, testFilter, testFilterJoin, pickFilterValue(suite, opts))

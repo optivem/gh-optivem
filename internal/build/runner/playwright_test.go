@@ -47,6 +47,9 @@ func playwrightSuite() Suite {
 // never run (npx would otherwise download whatever version is latest).
 func TestRunTestsMissingLocalPlaywrightFailsLoudWithoutRunning(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil { // stop the search here
+		t.Fatal(err)
+	}
 	tests := &TestsConfig{Suites: []Suite{playwrightSuite()}}
 	err := RunTests(nil, tests, dir, dir, TestOptions{})
 	if err == nil {
@@ -84,5 +87,73 @@ func TestRunTestsLocalPlaywrightPresentRunsSuite(t *testing.T) {
 	}
 	if err := RequireLocalPlaywright(tests, dir); err != nil {
 		t.Fatalf("RequireLocalPlaywright: %v", err)
+	}
+}
+
+func makeBin(t *testing.T, dir string) {
+	t.Helper()
+	bin := localPlaywrightBin(dir, runtime.GOOS)
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRequireLocalPlaywrightFindsHoistedBinary: npm workspaces hoist
+// node_modules to the repo root; the binary there counts, and the search
+// stops at the repo root (.git).
+func TestRequireLocalPlaywrightFindsHoistedBinary(t *testing.T) {
+	outer := t.TempDir()
+	makeBin(t, outer) // above the repo root: must not count
+	repo := filepath.Join(outer, "repo")
+	testsCwd := filepath.Join(repo, "system-test", "typescript")
+	suiteDir := filepath.Join(testsCwd, "suite")
+	if err := os.MkdirAll(suiteDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	suite := playwrightSuite()
+	if err := requireLocalPlaywright(suite, suiteDir, testsCwd); err == nil {
+		t.Fatal("a binary above the repo root must not count")
+	}
+	makeBin(t, repo)
+	if err := requireLocalPlaywright(suite, suiteDir, testsCwd); err != nil {
+		t.Fatalf("hoisted binary at the repo root must count, got: %v", err)
+	}
+}
+
+// TestRunTestsPlaywrightCheckRunsAfterInstallCommands: a suite whose own
+// testInstallCommands install Playwright is not blocked.
+func TestRunTestsPlaywrightCheckRunsAfterInstallCommands(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	installer := filepath.Join(dir, "install.go")
+	bin := filepath.ToSlash(localPlaywrightBin(".", runtime.GOOS))
+	if err := os.WriteFile(installer, []byte(`package main
+import ("os"; "path/filepath")
+func main() {
+	os.MkdirAll(filepath.Dir("`+bin+`"), 0o755)
+	os.WriteFile("`+bin+`", nil, 0o755)
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	suite := playwrightSuite()
+	suite.TestInstallCommands = []string{"go run install.go"}
+	tests := &TestsConfig{Suites: []Suite{suite}}
+	if err := RunTests(nil, tests, dir, dir, TestOptions{}); err != nil {
+		t.Fatalf("suite that installs Playwright itself must run, got: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+		t.Fatal("suite command did not run")
+	}
+	if err := RequireLocalPlaywright(&TestsConfig{Suites: []Suite{suite}}, t.TempDir()); err != nil {
+		t.Fatalf("verify pre-check must leave suites with install commands to the runner, got: %v", err)
 	}
 }

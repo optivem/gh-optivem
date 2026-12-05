@@ -610,7 +610,7 @@ Suite Results:
 -----------------------------------------------------------------------------------------------
 ```
 
-A suite whose command invokes `playwright` needs the project-local binary (`node_modules/.bin/playwright`, `.cmd` on Windows) in the tests directory. When it is missing the suite fails with "local Playwright not installed in <dir>; run `gh optivem system-test setup`" and its command is not run, so `npx` never downloads a different Playwright version. The scaffold verify step makes the same check before it runs the suites.
+A suite whose command invokes `playwright` needs the project-local binary (`node_modules/.bin/playwright`, `.cmd` on Windows) in the suite directory or a parent up to the repo root (npm workspaces hoist `node_modules`). The check runs after the suite's own `testInstallCommands`. When it is missing the suite fails with "local Playwright not installed in <dir>; run `gh optivem system-test setup`" and its command is not run, so `npx` never downloads a different Playwright version. The scaffold verify step makes the same check before it runs the suites.
 
 What a `--test` token matches depends on the language:
 
