@@ -615,6 +615,7 @@ func RunSetup(tests *TestsConfig, testsCwd string) error {
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: setup lock disabled: %v\n", err)
+		err = nil // no state dir: run setup unlocked, as before the lock existed
 	} else if lockDir != "" {
 		release, err = stacklock.Acquire(lockDir, []string{setupLockKey(testsCwd)}, stacklock.Holder{
 			Pid:     os.Getpid(),

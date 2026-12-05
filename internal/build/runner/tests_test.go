@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -825,5 +826,17 @@ func TestRunSetupWaitsForSetupLock(t *testing.T) {
 	}
 	if setupLockKey(dir) == setupLockKey(t.TempDir()) {
 		t.Fatal("different tests dirs need different setup locks")
+	}
+}
+
+// TestRunSetupRunsUnlockedWhenStateDirUnavailable: a state dir that can't be
+// found disables the setup lock with a warning; setup itself still runs.
+func TestRunSetupRunsUnlockedWhenStateDirUnavailable(t *testing.T) {
+	orig := SetupLockDir
+	t.Cleanup(func() { SetupLockDir = orig })
+	SetupLockDir = func() (string, error) { return "", errors.New("no home dir") }
+	tests := &TestsConfig{SetupCommands: []SetupCommand{{Name: "first", Command: "go version"}}}
+	if err := RunSetup(tests, "."); err != nil {
+		t.Fatalf("RunSetup with no state dir: want setup to run unlocked, got %v", err)
 	}
 }
