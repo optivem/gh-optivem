@@ -576,6 +576,8 @@ gh optivem system-test run --sample              # use each suite's sampleTest f
 gh optivem system-test run --suite acceptance --use-case UC-001,UC-003.2   # only tests tagged with these use cases
 ```
 
+A suite whose command invokes `playwright` needs the project-local binary (`node_modules/.bin/playwright`, `.cmd` on Windows) in the tests directory. When it is missing the suite fails with "local Playwright not installed in <dir>; run `gh optivem system-test setup`" and its command is not run, so `npx` never downloads a different Playwright version. The scaffold verify step makes the same check before it runs the suites.
+
 `--test` cannot be combined with multiple `--suite` values — a test name is substituted into one suite's `testFilter`, so applying it across suites is ambiguous. Narrow to a single `--suite`, or run the command once per suite.
 
 `--use-case` narrows every selected suite to the tests tagged with the given use cases. A criterion ID (`UC-003.2`) is reduced to its use case, so all `UC-003.*` tests run; each use case must be declared in the project spec (`spec.yaml`), and an empty value runs the whole suite. The filter is built per `system-test.lang`: .NET injects `&(tag~UC-001.|...)` into the suite's `--filter '...'`; Java expands each use case to its criterion IDs (from the spec and the `@Tag("UC-NNN.M")` literals in the tests) and ANDs them into `-DincludeTags`; TypeScript greps Playwright native tags (`@UC-001.`), ANDed with an existing `--grep`. It cannot be combined with `--test` or `--sample`, needs at least one selected suite with a `testCountPath`, and fails if the selection executes zero tests.

@@ -760,6 +760,10 @@ func VerifyRunTests(cfg *config.Config, testsFile string) {
 	log.Infof("%s...", label)
 	sys := loadSys(cfg)
 	tests := loadTests(cfg, testsFile)
+	if err := runner.RequireLocalPlaywright(tests, systemTestDir(cfg)); err != nil {
+		log.Errorf("%s: %v", label, err)
+		log.Fatalf(msgStageFailed, label)
+	}
 	if err := runner.RunTests(sys, tests, dockerDir(cfg), systemTestDir(cfg), runner.TestOptions{}); err != nil {
 		log.Errorf("%s: %v", label, err)
 		log.Fatalf(msgStageFailed, label)

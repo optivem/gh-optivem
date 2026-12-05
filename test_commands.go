@@ -74,6 +74,12 @@ func newTestRunCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Run suites from tests.yaml against an already-running system",
+		Long: `Run suites from tests.yaml against an already-running system.
+
+A suite whose command invokes playwright needs the project-local binary
+(node_modules/.bin/playwright, .cmd on Windows) installed by
+` + "`gh optivem system-test setup`" + `; when it is missing the suite fails without
+running, so npx never downloads a different Playwright version.`,
 		Example: `  gh optivem system-test run
   gh optivem system-test run --suite smoke
   gh optivem system-test run --suite acceptance-api --suite acceptance-ui
