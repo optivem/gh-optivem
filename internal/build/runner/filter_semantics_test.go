@@ -21,6 +21,29 @@ func TestSplitAlternation(t *testing.T) {
 	}
 }
 
+func TestSplitAlternationKeepsRegexGroups(t *testing.T) {
+	got := splitAlternation([]string{"place(Order|Cart)|cancel[A|B]", `x\|y`})
+	want := []string{"place(Order|Cart)", "cancel[A|B]", `x\|y`}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// TestRunTestsRegexGroupAlternationPasses: a Playwright grep regex with a
+// grouped alternation is one token, matched as a regex by the presence check.
+func TestRunTestsRegexGroupAlternationPasses(t *testing.T) {
+	dir := t.TempDir()
+	tests := &TestsConfig{Suites: []Suite{
+		stageSuite(t, dir, "acc", `<testsuite tests="2"><testcase name="placeOrder"/><testcase name="placeCart"/></testsuite>`),
+	}}
+	if err := RunTests(nil, tests, dir, dir, TestOptions{Test: []string{"place(Order|Cart)"}}); err != nil {
+		t.Fatalf("place(Order|Cart) must count as executed, got: %v", err)
+	}
+	if err := RunTests(nil, tests, dir, dir, TestOptions{Test: []string{"place(Ghost|Phantom)"}}); err == nil {
+		t.Fatal("a regex that matched nothing must still fail")
+	}
+}
+
 // TestRunTestsAlternationPasses: a passing `--test "A|B"` run is not reported
 // as "never executed" — each alternative is checked on its own.
 func TestRunTestsAlternationPasses(t *testing.T) {

@@ -97,7 +97,8 @@ What a --test token matches depends on the language:
   TypeScript  a Playwright --grep regular expression on the test title
 "|" is alternation in every language: --test "A|B" runs A and B, and each must
 execute somewhere, or the run fails with "requested test(s) never executed".
---suite restricts the run to the selected suites.
+A "|" inside (), [] or {} stays part of a regex (place(Order|Cart) is one
+token, matched as a regex). --suite restricts the run to the selected suites.
 
 A filtered run (--test, --sample, --use-case) merges its results into the
 earlier ones that spec status reads (the JUnit XML files spec.yaml names under

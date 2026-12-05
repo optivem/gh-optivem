@@ -304,8 +304,10 @@ func filteredRun(opts TestOptions) bool {
 	return len(opts.Test) > 0 || opts.Sample || opts.UseCase.Active()
 }
 
-// splitAlternation splits every value on `|` (alternation) into separate,
-// trimmed, non-empty names, keeping order and dropping duplicates.
+// splitAlternation splits every value on a top-level `|` (alternation) into
+// separate, trimmed, non-empty names, keeping order and dropping duplicates. A
+// `|` inside (), [] or {} belongs to a regex group (Playwright --grep
+// `place(Order|Cart)`) and is not split.
 func splitAlternation(values []string) []string {
 	if len(values) == 0 {
 		return values
@@ -313,7 +315,7 @@ func splitAlternation(values []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, v := range values {
-		for _, alt := range strings.Split(v, "|") {
+		for _, alt := range splitTopLevelPipe(v) {
 			alt = strings.TrimSpace(alt)
 			if alt == "" || seen[alt] {
 				continue
@@ -323,6 +325,31 @@ func splitAlternation(values []string) []string {
 		}
 	}
 	return out
+}
+
+// splitTopLevelPipe splits s on `|` characters outside (), [] and {} (a
+// backslash escapes the next character).
+func splitTopLevelPipe(s string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case '|':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, s[start:])
 }
 
 // missingNames returns the requested names that did not execute.
@@ -529,6 +556,18 @@ func nameExecuted(requested string, executed map[string]bool) bool {
 	for e := range executed {
 		if strings.Contains(strings.ToLower(e), want) {
 			return true
+		}
+	}
+	// A token with regex syntax (a Playwright --grep such as
+	// `place(Order|Cart)`) is matched the way the runner did: as a
+	// case-insensitive regular expression.
+	if strings.ContainsAny(requested, `()[]{}*+?^$\`) {
+		if re, err := regexp.Compile("(?i)" + requested); err == nil {
+			for e := range executed {
+				if re.MatchString(e) {
+					return true
+				}
+			}
 		}
 	}
 	return false
