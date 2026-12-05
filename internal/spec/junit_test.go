@@ -84,11 +84,14 @@ func TestNormalizeTestName(t *testing.T) {
 	cases := map[string]string{
 		"method [Channel: UI]":     "method",
 		"method":                   "method",
-		"method [Channel: UI] [x]": "method [Channel: UI]",
+		"method [Channel: UI] [x]": "method",
 		"method(String) [1]":       "method",
 		"method()":                 "method",
-		"method() [Skipped: UI channel was not specified]": "method",
-		"  spaced name  [Channel: A]":                      "spaced name",
+		"method() [Skipped: UI channel was not specified]":                                     "method",
+		"  spaced name  [Channel: A]":                                                          "spaced name",
+		"m() [Channel: UI, address: Address[firstName=Ann, lastName=Lee], items: [A[x=1], B]]": "m",
+		"m() [a]]": "m() [a]]",
+		"m]":       "m]",
 	}
 	for in, want := range cases {
 		if got := NormalizeTestName(in); got != want {
@@ -155,5 +158,40 @@ func TestParseJUnitNotApplicablePlaceholder(t *testing.T) {
 	}
 	if got := tests[0].Status(); got != StatusPassed {
 		t.Errorf("Status() = %q, want passed (placeholder must not count as skipped)", got)
+	}
+}
+
+func TestParseJUnitNestedBracketNamesVerify(t *testing.T) {
+	const tag = `<properties><property name="tag" value="UC-009.2"/></properties>`
+	xml := `<testsuite>
+  <testcase name="m() [Channel: UI, address: Address[firstName=A], n: 1]" classname="C">` + tag + `</testcase>
+  <testcase name="m() [Channel: UI, address: Address[firstName=B], n: 2]" classname="C">` + tag + `</testcase>
+  <testcase name="m() [Channel: UI, address: Address[firstName=C], n: 3]" classname="C">` + tag + `</testcase>
+  <testcase name="m() [Skipped: API channel was not specified]" classname="C">` + tag + `<skipped/></testcase>
+</testsuite>`
+	tests, err := ParseJUnit(strings.NewReader(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tests) != 1 || tests[0].Method != "m" || len(tests[0].Results) != 3 {
+		t.Fatalf("want one test m with 3 results, got %+v", tests)
+	}
+	uc := UseCase{ID: "UC-009", Criteria: []Criterion{{ID: "UC-009.2"}}}
+	rep := BuildReport([]UseCase{uc}, tests, Config{}, Options{Now: testNow})
+	if got := states(rep)["UC-009.2"]; got != StateVerified {
+		t.Errorf("UC-009.2 state = %q, want Verified", got)
+	}
+}
+
+func TestParseJUnitDropsNotApplicableOnly(t *testing.T) {
+	xml := `<testsuite>
+  <testcase name="m() [Skipped: UI channel was not specified]" classname="C"><properties><property name="tag" value="UC-009.2"/></properties><skipped/></testcase>
+</testsuite>`
+	tests, err := ParseJUnit(strings.NewReader(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tests) != 0 {
+		t.Fatalf("want no tests, got %+v", tests)
 	}
 }

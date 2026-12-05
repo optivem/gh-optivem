@@ -102,7 +102,7 @@ Verified on a real run of shop's Place Order tests: Gradle's JUnit XML writer dr
 
 ### Result names the gate normalises
 
-A templated test appears as `method [Channel: API]`; a plain test as `method()`; both collapse to `method`. A placeholder result named like `method() [Skipped: UI channel was not specified]` means the test does not apply to that channel; the gate ignores it rather than counting a skipped result.
+A templated test appears as `method [Channel: API]`; a plain test as `method()`; both collapse to `method`, also when the bracket group nests brackets (`method() [Channel: UI, address: Address[firstName=Ann]]`). A placeholder result named like `method() [Skipped: UI channel was not specified]` means the test does not apply to that channel; the gate ignores it rather than counting a skipped result, and a test with only such placeholders is left out.
 
 Recognised IDs are property values matching `^UC-\d+\.\d+$`. The value `wip` marks in progress. Other values are ignored.
 

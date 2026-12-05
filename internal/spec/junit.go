@@ -57,9 +57,8 @@ func (t Test) Status() Status {
 }
 
 var (
-	tagIDPattern     = regexp.MustCompile(`^UC-\d+\.\d+$`)
-	templateSuffixRe = regexp.MustCompile(`\s*\[[^\]]*\]\s*$`)
-	paramSuffixRe    = regexp.MustCompile(`\([^)]*\)$`)
+	tagIDPattern  = regexp.MustCompile(`^UC-\d+\.\d+$`)
+	paramSuffixRe = regexp.MustCompile(`\([^)]*\)$`)
 )
 
 // notApplicableMarker is the bracket text a templated test carries when the
@@ -87,12 +86,40 @@ type xmlProperty struct {
 	Value string `xml:"value,attr"`
 }
 
-// NormalizeTestName strips a trailing " [...]" suffix, as produced by
-// templated or parameterised tests (for example "method [Channel: UI]"), and
-// then a trailing parameter list such as "()" (for example "method()").
+// NormalizeTestName strips trailing " [...]" suffixes, as produced by
+// templated or parameterised tests (for example "method [Channel: UI]" or
+// "m() [Channel: UI, address: Address[firstName=A]]"; nested brackets are
+// matched by depth), and then a trailing parameter list such as "()" (for
+// example "method()"). A trailing group whose brackets don't balance is left
+// as it is.
 func NormalizeTestName(name string) string {
-	name = strings.TrimSpace(templateSuffixRe.ReplaceAllString(name, ""))
+	name = strings.TrimSpace(name)
+	for strings.HasSuffix(name, "]") {
+		start := openingBracket(name)
+		if start < 0 {
+			break
+		}
+		name = strings.TrimSpace(name[:start])
+	}
 	return paramSuffixRe.ReplaceAllString(name, "")
+}
+
+// openingBracket returns the index of the "[" that balances the "]" ending
+// name, or -1 if there is none.
+func openingBracket(name string) int {
+	depth := 0
+	for i := len(name) - 1; i >= 0; i-- {
+		switch name[i] {
+		case ']':
+			depth++
+		case '[':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // ParseJUnit parses one JUnit XML document (Gradle or Surefire; a single
@@ -180,10 +207,16 @@ func (a *aggregator) addCase(c xmlCase) {
 	}
 }
 
+// tests returns the aggregated tests, dropping any test whose only results
+// were not-applicable placeholders: it did not run, so it neither verifies
+// nor reads as skipped.
 func (a *aggregator) tests() []Test {
 	out := make([]Test, 0, len(a.order))
 	for _, k := range a.order {
 		t := *a.byKey[k]
+		if len(t.Results) == 0 {
+			continue
+		}
 		sort.Strings(t.IDs)
 		out = append(out, t)
 	}
