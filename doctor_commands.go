@@ -7,6 +7,9 @@
 //     implement` runs, surfaced via --orphans and recovered from the
 //     per-dispatch PID markers internal/userstate owns. See
 //     doctor_orphans.go for the recovery logic.
+//   - the repo contract (docs/repo-contract.md): the config files, use cases
+//     and board the ATDD and runner commands read, each missing item
+//     reported as "missing X, add it like this: Y". See doctor_contract.go.
 //
 // It also reports the active project's kind: — the top-level discriminator
 // that decides which verbs apply — because "why did `gh optivem system start`
@@ -51,16 +54,24 @@ func newDoctorCmd() *cobra.Command {
 	opts := doctorOptions{}
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Verify local state invariants (git config; --orphans for crashed-run cleanup)",
+		Short: "Verify local state invariants (git config, repo contract; --orphans for crashed-run cleanup)",
 		Long: `Verify local state invariants gh-optivem itself depends on:
 
   - the three global git config keys docs/tbd.md requires for trunk-
     based development (pull.rebase, rebase.autoStash, rerere.enabled).
+  - the repo contract (docs/repo-contract.md), when a gh-optivem.yaml is
+    in scope: gh-optivem.yaml (schema-version, project.provider), the
+    systems.yaml and compose file system.config names, the tests.yaml
+    system-test.config names, spec.yaml and the use cases (optional),
+    and the board (project.url, its Status options, the subtype:*
+    labels). Each missing item is reported as "missing X, add it like
+    this: Y"; a missing required item fails doctor.
   - orphan claude subprocesses left behind by crashed 'implement' runs
     (Ctrl+C in the parent terminal, terminal closed, kernel kill, panic).
     Run with --orphans to scan, classify, and interactively kill them.
 
-Without flags, runs the read-only git-config check. With --fix, sets any
+Without flags, runs the read-only git-config and repo-contract checks.
+--fix only sets git config keys; it never changes the repo. With --fix, sets any
 missing or wrong git config keys at the global level. With --orphans,
 runs the orphan-recovery sweep INSTEAD of the git-config check: lists
 orphan claude subprocesses tracked by per-dispatch PID markers under the
@@ -116,6 +127,8 @@ func runDoctor(opts doctorOptions) error {
 		failed++
 	}
 
+	contractMissing := runRepoContract(doctorContractRemote)
+
 	fmt.Println()
 	fmt.Println(separator)
 	if failed > 0 {
@@ -127,10 +140,19 @@ func runDoctor(opts doctorOptions) error {
 		fmt.Println(separator)
 		return fmt.Errorf("doctor: %d required git config setting(s) wrong", failed)
 	}
+	if contractMissing > 0 {
+		fmt.Printf("  %d required repo-contract item(s) missing; see docs/repo-contract.md.\n", contractMissing)
+		fmt.Println(separator)
+		return fmt.Errorf("doctor: %d required repo-contract item(s) missing", contractMissing)
+	}
 	fmt.Println("  All required git config keys are set.")
 	fmt.Println(separator)
 	return nil
 }
+
+// doctorContractRemote is the GitHub reader the repo-contract check uses.
+// Tests swap it for a fake.
+var doctorContractRemote = defaultContractRemote
 
 // readGlobalGitConfig returns the trimmed value of a global git config key,
 // or "" when unset. An error from `git config --get` (typically exit 1 for

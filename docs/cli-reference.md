@@ -753,7 +753,7 @@ Without a `gh-optivem.yaml` in scope, layer names print bare; with one, they res
 `gh optivem doctor`, `branch`, `pr`, and `hooks` encapsulate the trunk-based development rituals from [tbd.md](tbd.md) so the operator runs one command instead of three.
 
 ```bash
-gh optivem doctor                              # verify the three global git config keys tbd.md mandates
+gh optivem doctor                              # verify the three global git config keys tbd.md mandates, then the repo contract
 gh optivem doctor --fix                        # set any missing or wrong keys to the required values
 gh optivem doctor --orphans                    # sweep for orphan claude subprocesses from crashed `implement` runs
 gh optivem branch start feature/payments       # checkout main, pull --rebase, checkout -b <name> off latest origin/main
@@ -767,6 +767,8 @@ gh optivem stale-branches --age 24h            # list local branches older than 
 ```
 
 `pr merge` defaults to `--squash`; `--rebase` is opt-in and the two are mutually exclusive. The `--merge` mode is intentionally not exposed because merge commits on `main` break the linear-trunk invariant. Pass any other `gh pr merge` flags directly to the underlying CLI.
+
+When a `gh-optivem.yaml` is in scope, `doctor` also checks the [repo contract](repo-contract.md): the config files, use cases and board the ATDD and runner commands read. Each missing item is printed as `missing X, add it like this: Y`; a missing required item makes `doctor` exit non-zero, a missing optional one (`spec.yaml`, the use cases, the `In QA` Status option, the `subtype:*` labels) is only reported. The board Status options and labels are read with `gh`; when that fails the item is shown as `not checked`. `--fix` only sets git config keys and never changes the repo.
 
 `doctor --orphans` runs the orphan-recovery sweep *instead of* the git-config check (invoke the command twice to run both). It lists the `claude` subprocesses tracked by per-dispatch PID markers under the user-level state dir and classifies each as stale (child already dead — silently cleaned), live (parent still running — left alone), or orphan (child alive, parent dead — prompts y/n to kill). Orphans are what a force-cancelled `implement` run leaves behind: Ctrl+C in the parent terminal, terminal closed, kernel kill, or a panic in a child.
 

@@ -1,0 +1,246 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// writeContractFile writes content to dir/rel, creating parent dirs.
+func writeContractFile(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const contractCfg = `schema-version: 1
+project:
+  provider: github
+  url: https://github.com/users/acme/projects/3
+system:
+  config: systems.yaml
+system-test:
+  config: tests.yaml
+`
+
+// fullContractRepo writes a repo that meets the whole contract.
+func fullContractRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeContractFile(t, dir, "gh-optivem.yaml", contractCfg)
+	writeContractFile(t, dir, "systems.yaml", "systems:\n  - label: real\n    composeFile: docker-compose.yml\n")
+	writeContractFile(t, dir, "docker-compose.yml", "services: {}\n")
+	writeContractFile(t, dir, "tests.yaml", "suites:\n  - id: acceptance-api\n    name: Acceptance\n    command: npm test\n")
+	writeContractFile(t, dir, "spec.yaml", "specDir: docs/use-cases\nresults: \"**/*.xml\"\n")
+	writeContractFile(t, dir, "docs/use-cases/uc-001.md", "---\nid: UC-001\n---\n# Place order\n\n- UC-001.1: an order is placed\n")
+	return dir
+}
+
+func okRemote() contractRemote {
+	return contractRemote{
+		StatusOptions: func(string) ([]string, error) {
+			return []string{"Backlog", "Ready", "In progress", "In acceptance", "In QA", "Done"}, nil
+		},
+		Labels: func(string) ([]string, error) { return taskSubtypeLabels, nil },
+	}
+}
+
+// requiredMissing returns the rendered lines of the required items that are missing.
+func requiredMissing(items []contractItem) []string {
+	var out []string
+	for _, it := range items {
+		if it.Required && !it.OK && !it.Unchecked {
+			out = append(out, formatContractItem(it))
+		}
+	}
+	return out
+}
+
+func TestCheckRepoContract_NoConfig_NotFound(t *testing.T) {
+	_, found := checkRepoContract(filepath.Join(t.TempDir(), "gh-optivem.yaml"), okRemote())
+	if found {
+		t.Fatal("found = true for a missing gh-optivem.yaml")
+	}
+}
+
+func TestCheckRepoContract_FullRepo_AllOK(t *testing.T) {
+	dir := fullContractRepo(t)
+	items, found := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), okRemote())
+	if !found {
+		t.Fatal("found = false")
+	}
+	for _, it := range items {
+		if !it.OK {
+			t.Errorf("item not OK: %s", formatContractItem(it))
+		}
+	}
+}
+
+func TestCheckRepoContract_MissingFiles_ReportMissingXAddItLikeThis(t *testing.T) {
+	dir := fullContractRepo(t)
+	for _, f := range []string{"systems.yaml", "tests.yaml"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), okRemote())
+	got := requiredMissing(items)
+	if len(got) != 2 {
+		t.Fatalf("want 2 required missing, got %d: %v", len(got), got)
+	}
+	for i, want := range []string{"missing systems.yaml", "missing tests.yaml"} {
+		if !strings.Contains(got[i], want) || !strings.Contains(got[i], ", add it like this: ") {
+			t.Errorf("line %d = %q, want it to contain %q and the fix", i, got[i], want)
+		}
+	}
+}
+
+func TestCheckRepoContract_MissingConfigKeysAndComposeFile(t *testing.T) {
+	dir := fullContractRepo(t)
+	writeContractFile(t, dir, "gh-optivem.yaml", "schema-version: 1\nproject:\n  provider: github\n")
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), okRemote())
+	got := strings.Join(requiredMissing(items), "\n")
+	for _, want := range []string{"missing system.config", "missing system-test.config", "missing project.url"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+	}
+
+	dir = fullContractRepo(t)
+	if err := os.Remove(filepath.Join(dir, "docker-compose.yml")); err != nil {
+		t.Fatal(err)
+	}
+	items, _ = checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), okRemote())
+	if got := strings.Join(requiredMissing(items), "\n"); !strings.Contains(got, "missing compose file docker-compose.yml") {
+		t.Errorf("compose file not reported:\n%s", got)
+	}
+}
+
+func TestCheckRepoContract_OldSchemaVersion_NamesMigrate(t *testing.T) {
+	dir := fullContractRepo(t)
+	writeContractFile(t, dir, "gh-optivem.yaml", strings.Replace(contractCfg, "schema-version: 1\n", "", 1))
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), okRemote())
+	got := strings.Join(requiredMissing(items), "\n")
+	if !strings.Contains(got, "missing schema-version: 1") || !strings.Contains(got, "gh optivem config migrate") {
+		t.Errorf("schema-version not reported with migrate fix:\n%s", got)
+	}
+}
+
+func TestCheckRepoContract_SpecOptional(t *testing.T) {
+	dir := fullContractRepo(t)
+	if err := os.Remove(filepath.Join(dir, "spec.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), okRemote())
+	if got := requiredMissing(items); len(got) != 0 {
+		t.Errorf("spec items must be optional, got required missing: %v", got)
+	}
+	var lines []string
+	for _, it := range items {
+		lines = append(lines, formatContractItem(it))
+	}
+	out := strings.Join(lines, "\n")
+	for _, want := range []string{"- optional: missing spec.yaml", "- optional: missing use-case folder docs/use-cases"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCheckRepoContract_BoardStatusesAndLabels(t *testing.T) {
+	dir := fullContractRepo(t)
+	remote := contractRemote{
+		StatusOptions: func(string) ([]string, error) { return []string{"Todo", "Ready", "Done"}, nil },
+		Labels:        func(string) ([]string, error) { return []string{"bug"}, nil },
+	}
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), remote)
+	got := strings.Join(requiredMissing(items), "\n")
+	for _, want := range []string{`missing board Status option "In Progress"`, `missing board Status option "In Acceptance"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("required output lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "In QA") || strings.Contains(got, "subtype:") {
+		t.Errorf("In QA and subtype labels must be optional:\n%s", got)
+	}
+	var all []string
+	for _, it := range items {
+		all = append(all, formatContractItem(it))
+	}
+	out := strings.Join(all, "\n")
+	if !strings.Contains(out, "gh label create subtype:system-interface-redesign") {
+		t.Errorf("labels fix not shown:\n%s", out)
+	}
+}
+
+func TestCheckRepoContract_RemoteError_Unchecked(t *testing.T) {
+	dir := fullContractRepo(t)
+	remote := contractRemote{
+		StatusOptions: func(string) ([]string, error) { return nil, errors.New("gh: not logged in") },
+	}
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), remote)
+	if got := requiredMissing(items); len(got) != 0 {
+		t.Errorf("an unreachable board must not fail doctor: %v", got)
+	}
+	found := false
+	for _, it := range items {
+		if it.Unchecked && strings.Contains(formatContractItem(it), "not checked: gh: not logged in") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("unchecked board line missing")
+	}
+}
+
+func TestCheckRepoContract_MarkdownBoard(t *testing.T) {
+	dir := fullContractRepo(t)
+	writeContractFile(t, dir, "gh-optivem.yaml", strings.Replace(contractCfg,
+		"  provider: github\n  url: https://github.com/users/acme/projects/3\n", "  provider: markdown\n  url: board\n", 1))
+	writeContractFile(t, dir, "board/ready/.keep", "")
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), contractRemote{})
+	got := strings.Join(requiredMissing(items), "\n")
+	if !strings.Contains(got, "missing in-progress/, in-acceptance/, done/ in markdown board board") {
+		t.Errorf("markdown board dirs not reported:\n%s", got)
+	}
+}
+
+func TestRunDoctor_ContractMissing_Fails(t *testing.T) {
+	withIsolatedGlobalConfig(t)
+	if err := runDoctor(doctorOptions{Fix: true}); err != nil {
+		t.Fatalf("baseline doctor --fix: %v", err)
+	}
+	dir := fullContractRepo(t)
+	if err := os.Remove(filepath.Join(dir, "tests.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_OPTIVEM_CONFIG", filepath.Join(dir, "gh-optivem.yaml"))
+	orig := doctorContractRemote
+	doctorContractRemote = okRemote()
+	t.Cleanup(func() { doctorContractRemote = orig })
+
+	err := runDoctor(doctorOptions{})
+	if err == nil || !strings.Contains(err.Error(), "1 required repo-contract item(s) missing") {
+		t.Fatalf("err = %v, want 1 missing repo-contract item", err)
+	}
+}
+
+func TestParseBoardURL(t *testing.T) {
+	owner, n, err := parseBoardURL("https://github.com/orgs/acme/projects/12")
+	if err != nil || owner != "acme" || n != 12 {
+		t.Fatalf("got %q %d %v", owner, n, err)
+	}
+	if _, _, err := parseBoardURL("https://example.com/x"); err == nil {
+		t.Error("want error for a non-GitHub URL")
+	}
+}

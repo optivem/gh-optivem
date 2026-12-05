@@ -184,6 +184,8 @@ The above is the short BPMN. The full BPMN is here: [docs/process-diagram.md](ht
 
 First, create a ticket and add it to the project board `init` created: **[docs/create-ticket.md](docs/create-ticket.md)**.
 
+The ATDD and runner commands work on any repo that meets a small contract (`gh-optivem.yaml`, `systems.yaml` and its compose file, `tests.yaml`, optionally `spec.yaml` and use cases, and a board). It is listed in **[docs/repo-contract.md](docs/repo-contract.md)**; `gh optivem doctor` reports what your repo is missing.
+
 Then, from your project's repo root — `56` is an example, use your actual issue number:
 
 ```bash
