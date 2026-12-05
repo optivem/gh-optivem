@@ -89,9 +89,27 @@ func readVersionFile(path string) (semver, error) {
 	return v, nil
 }
 
-// writeVersionFile writes v to path with a trailing newline.
+// writeVersionFile writes v to path with a trailing newline, atomically: it
+// writes a temp file in the same directory and renames it over path, so an
+// interrupted write never leaves a truncated VERSION.
 func writeVersionFile(path string, v semver) error {
-	return os.WriteFile(path, []byte(v.String()+"\n"), 0o644)
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+versionFileName+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op once renamed
+	if _, err := tmp.WriteString(v.String() + "\n"); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // bumpVersionFile bumps the version in the VERSION file at path and returns

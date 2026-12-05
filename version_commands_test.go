@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -125,5 +126,27 @@ func TestVersionCmd(t *testing.T) {
 	}
 	if got := readVersion(t, path); got != "2.1.0\n" {
 		t.Errorf("failed commands must leave VERSION unchanged, got %q", got)
+	}
+}
+
+// The write goes through a temp file renamed over VERSION: no temp file is
+// left behind and the mode is 0644.
+func TestWriteVersionFileAtomic(t *testing.T) {
+	path := writeVersion(t, "1.0.0\n")
+	if err := writeVersionFile(path, semver{1, 1, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readVersion(t, path); got != "1.1.0\n" {
+		t.Errorf("VERSION = %q", got)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != versionFileName {
+		t.Errorf("dir holds %v, want only VERSION", entries)
+	}
+	if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o644) {
+		t.Errorf("mode = %v, %v", info.Mode(), err)
 	}
 }
