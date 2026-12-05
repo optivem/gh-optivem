@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -324,12 +325,17 @@ func TestCommitSummaryLine(t *testing.T) {
 		{
 			name: "stranded: committed-but-not-pushed appends the warning line",
 			in:   commitCounts{committed: 1, committedNotPushed: 1},
-			want: "  Done. 1 committed (0 pushed, 0 local only), 0 declined, 0 clean (0 pulled+pushed, 0 idle).\n  ⚠ 1 committed but NOT pushed, 0 sync failure(s) — see the per-repo warnings above.",
+			want: "  Done. 1 committed (0 pushed, 0 local only), 0 declined, 0 clean (0 pulled+pushed, 0 idle).\n  ⚠ 1 committed but NOT pushed — see the per-repo warnings above.",
 		},
 		{
 			name: "sync failure appends the warning line",
 			in:   commitCounts{cleanSynced: 1, syncFailed: 2},
-			want: "  Done. 0 committed (0 pushed, 0 local only), 0 declined, 1 clean (1 pulled+pushed, 0 idle).\n  ⚠ 0 committed but NOT pushed, 2 sync failure(s) — see the per-repo warnings above.",
+			want: "  Done. 0 committed (0 pushed, 0 local only), 0 declined, 1 clean (1 pulled+pushed, 0 idle).\n  ⚠ 2 sync failure(s) — see the per-repo warnings above.",
+		},
+		{
+			name: "both failure kinds are named",
+			in:   commitCounts{committed: 1, committedNotPushed: 1, syncFailed: 1},
+			want: "  Done. 1 committed (0 pushed, 0 local only), 0 declined, 0 clean (0 pulled+pushed, 0 idle).\n  ⚠ 1 committed but NOT pushed, 1 sync failure(s) — see the per-repo warnings above.",
 		},
 	}
 	for _, c := range cases {
@@ -568,12 +574,89 @@ func TestPullRebaseUpstream_WithManyWorktrees_Succeeds(t *testing.T) {
 	}
 }
 
+// TestPullRebaseUpstream_DoesNotUseFetchHead plants a FETCH_HEAD with two
+// mergeable entries — what a concurrent fetch (an IDE auto-fetch) can leave,
+// and what made `git pull --rebase` abort with "Cannot rebase onto multiple
+// branches" — and confirms the pull neither reads nor rewrites it.
+func TestPullRebaseUpstream_DoesNotUseFetchHead(t *testing.T) {
+	origin, a := initBareAndClone(t)
+	b := cloneOf(t, origin, "b")
+	writeFile(t, filepath.Join(b, "from-b.txt"), "b\n")
+	mustGit(t, b, "add", ".")
+	mustGit(t, b, "commit", "-q", "-m", "from b")
+	mustGit(t, b, "push", "-q", "origin", "main")
+
+	head := strings.TrimSpace(captureGitOut(t, a, "rev-parse", "HEAD"))
+	gitDir := strings.TrimSpace(captureGitOut(t, a, "rev-parse", "--absolute-git-dir"))
+	planted := head + "\t\tbranch 'main' of x\n" + head + "\t\tbranch 'other' of y\n"
+	writeFile(t, filepath.Join(gitDir, "FETCH_HEAD"), planted)
+
+	if err := pullRebaseUpstream(a); err != nil {
+		t.Fatalf("pullRebaseUpstream with a multi-entry FETCH_HEAD: %v", err)
+	}
+	if out := captureGitOut(t, a, "log", "--pretty=%s", "HEAD"); !strings.Contains(out, "from b") {
+		t.Errorf("behind repo must be updated, log:\n%s", out)
+	}
+	got, err := os.ReadFile(filepath.Join(gitDir, "FETCH_HEAD"))
+	if err != nil || string(got) != planted {
+		t.Errorf("FETCH_HEAD must be left alone, got %q (err %v)", got, err)
+	}
+}
+
+// TestPullRebaseUpstream_Conflict_FailsLoud: a genuine conflict must return
+// an error, not be swallowed or auto-resolved.
+func TestPullRebaseUpstream_Conflict_FailsLoud(t *testing.T) {
+	origin, a := initBareAndClone(t)
+	b := cloneOf(t, origin, "b")
+	writeFile(t, filepath.Join(b, "seed.txt"), "from b\n")
+	mustGit(t, b, "commit", "-q", "-am", "from b")
+	mustGit(t, b, "push", "-q", "origin", "main")
+	writeFile(t, filepath.Join(a, "seed.txt"), "from a\n")
+	mustGit(t, a, "commit", "-q", "-am", "from a")
+
+	err := pullRebaseUpstream(a)
+	if err == nil {
+		t.Fatalf("want an error for a conflicting rebase")
+	}
+	if !strings.Contains(err.Error(), "git rebase refs/remotes/origin/main") {
+		t.Errorf("error should name the rebase onto the remote-tracking ref, got: %v", err)
+	}
+}
+
+// TestReportSyncFailure_ChecksRemoteRef: a failed step after a commit that is
+// already on the remote counts as pushed; one that is not stays stranded.
+func TestReportSyncFailure_ChecksRemoteRef(t *testing.T) {
+	_, a := initBareAndClone(t)
+	writeFile(t, filepath.Join(a, "mine.txt"), "mine\n")
+	mustGit(t, a, "add", ".")
+	mustGit(t, a, "commit", "-q", "-m", "mine")
+
+	var c commitCounts
+	reportSyncFailure(a, "pull/rebase", true, errors.New("boom"), &c)
+	if c.committedNotPushed != 1 || c.pushed != 0 {
+		t.Fatalf("unpushed commit: want committedNotPushed=1 pushed=0, got %+v", c)
+	}
+
+	mustGit(t, a, "push", "-q", "origin", "main")
+	c = commitCounts{}
+	reportSyncFailure(a, "pull/rebase", true, errors.New("boom"), &c)
+	if c.pushed != 1 || c.committed != 1 || c.committedNotPushed != 0 {
+		t.Fatalf("commit already on the remote: want pushed=1 committedNotPushed=0, got %+v", c)
+	}
+
+	c = commitCounts{}
+	reportSyncFailure(a, "pull/rebase", false, errors.New("boom"), &c)
+	if c.syncFailed != 1 {
+		t.Fatalf("clean repo pull failure must stay a sync failure, got %+v", c)
+	}
+}
+
 func TestTbdModeBanner_OnMain_ReportsPlain(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "main-branch")
 	initTestRepo(t, repo)
 
 	got := tbdModeBanner(repo)
-	want := "plain TBD (on `main`)"
+	want := "trunk-based (on `main`)"
 	if got != want {
 		t.Errorf("banner on main = %q, want %q", got, want)
 	}

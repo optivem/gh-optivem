@@ -42,7 +42,6 @@ var workspaceFlagValue string
 
 // Shared git argument tokens, deduplicated across the cross-repo verbs.
 const (
-	gitFlagRebase    = "--rebase"
 	gitFlagQuiet     = "--quiet"
 	gitFlagAbbrevRef = "--abbrev-ref"
 	gitSubRevParse   = "rev-parse"
@@ -102,8 +101,11 @@ func newCommitCmd() *cobra.Command {
 *.code-workspace is reachable — see "Mode: …" banner). For each dirty repo,
 stage changes, prompt for confirmation (y/N), and commit with the supplied
 message. When the branch has an upstream, pull --rebase after the commit and
-then push. When the branch has no upstream (e.g. local-only rehearsal
-branches), commit locally and skip the pull/push — the operator is told
+then push. The pull is ` + "`git fetch <remote> <branch>`" + ` then
+` + "`git rebase <remote>/<branch>`" + `, so it never reads FETCH_HEAD (which a
+concurrent fetch, e.g. an IDE auto-fetch, can rewrite). When a pull or push
+fails, the remote ref is checked: a commit already on it counts as pushed.
+When the branch has no upstream (e.g. local-only rehearsal branches), commit locally and skip the pull/push — the operator is told
 "(local only — no upstream branch)". Clean repos with no upstream are
 counted as idle since neither commit nor sync can occur.
 
@@ -119,7 +121,7 @@ staged (` + "`git mv`" + `, ` + "`git rm`" + `) is accepted and committed as sta
 With ` + "`--paths`" + `, changes outside the paths (e.g. another session's work in
 the same clone) stay uncommitted and do not block the push: the upstream is
 fetched and, when it has nothing new, the commit is pushed with no pull;
-otherwise ` + "`git pull --rebase --autostash <remote> <branch>`" + ` runs first. If
+otherwise ` + "`git rebase --autostash <remote>/<branch>`" + ` runs first. If
 re-applying the autostash conflicts, git keeps the stash; the stash ref is
 reported and the repo counts as committed but NOT pushed.
 
@@ -310,6 +312,17 @@ func pullAndPushRepo(repo string, didCommit, autostash bool, c *commitCounts) bo
 }
 
 func reportSyncFailure(repo, step string, didCommit bool, err error, c *commitCounts) {
+	// Check the remote ref rather than assuming a failed step means nothing
+	// shipped: the commit may already be on the remote (e.g. pushed by an
+	// earlier run) even though this pull or push failed.
+	on, known := headOnRemote(repo)
+	if didCommit && known && on {
+		c.committed++
+		c.pushed++
+		fmt.Printf("  ⚠ %s failed: %v\n", step, err)
+		fmt.Println("  ✓ The commit is already on the remote branch — nothing left to push")
+		return
+	}
 	if didCommit {
 		c.committed++
 		c.committedNotPushed++
@@ -319,6 +332,9 @@ func reportSyncFailure(repo, step string, didCommit bool, err error, c *commitCo
 	}
 	c.syncFailed++
 	fmt.Printf("  ⚠ Not synced — %s failed (nothing committed locally): %v\n", step, err)
+	if known && on {
+		fmt.Println("     Local commits are already on the remote branch — nothing is waiting to be pushed.")
+	}
 }
 
 func runCommit(msg string, opts commitOptions) error {
@@ -376,9 +392,17 @@ func commitSummaryLine(c commitCounts) string {
 		c.committed, c.pushed, c.localOnly, c.declined, c.cleanSynced+c.idle, c.cleanSynced, c.idle)
 	// Only append the warning when something went wrong, so the ordinary
 	// happy-path summary (and its pinned tests) stay unchanged.
-	if c.committedNotPushed > 0 || c.syncFailed > 0 {
-		line += fmt.Sprintf("\n  ⚠ %d committed but NOT pushed, %d sync failure(s) — see the per-repo warnings above.",
-			c.committedNotPushed, c.syncFailed)
+	// Name only the failures that happened, so a pull failure on a clean
+	// repo does not read as "0 committed but NOT pushed".
+	var problems []string
+	if c.committedNotPushed > 0 {
+		problems = append(problems, fmt.Sprintf("%d committed but NOT pushed", c.committedNotPushed))
+	}
+	if c.syncFailed > 0 {
+		problems = append(problems, fmt.Sprintf("%d sync failure(s)", c.syncFailed))
+	}
+	if len(problems) > 0 {
+		line += "\n  ⚠ " + strings.Join(problems, ", ") + " — see the per-repo warnings above."
 	}
 	return line
 }
@@ -1277,9 +1301,13 @@ func pullRebaseUpstreamAutostash(repo string) error {
 	if err != nil {
 		return err
 	}
-	stderr, err := runGitTeeStderr(repo, "pull", gitFlagRebase, "--autostash", remote, branch)
+	target, err := fetchUpstreamRef(repo, remote, branch)
 	if err != nil {
-		return fmt.Errorf("git pull --rebase --autostash %s %s in %s: %w", remote, branch, repo, err)
+		return err
+	}
+	stderr, err := runGitTeeStderr(repo, "rebase", "--autostash", target)
+	if err != nil {
+		return fmt.Errorf("git rebase --autostash %s in %s: %w", target, repo, err)
 	}
 	after, err := stashTip(repo)
 	if err != nil {
@@ -1301,18 +1329,19 @@ func stashTip(repo string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// headContainsUpstream fetches the current branch's upstream (explicit
-// remote + branch, as in pullRebaseUpstream) and reports whether HEAD already
+// headContainsUpstream fetches the current branch's upstream into its
+// remote-tracking ref (fetchUpstreamRef, as in pullRebaseUpstream) and reports whether HEAD already
 // contains it — i.e. a push needs no pull first.
 func headContainsUpstream(repo string) (bool, error) {
 	remote, branch, err := upstreamRemoteBranch(repo)
 	if err != nil {
 		return false, err
 	}
-	if err := runGit(repo, "fetch", gitFlagQuiet, remote, branch); err != nil {
-		return false, fmt.Errorf("git fetch %s %s in %s: %w", remote, branch, repo, err)
+	target, err := fetchUpstreamRef(repo, remote, branch)
+	if err != nil {
+		return false, err
 	}
-	err = exec.Command("git", "-C", repo, "merge-base", "--is-ancestor", "@{u}", "HEAD").Run()
+	err = exec.Command("git", "-C", repo, "merge-base", "--is-ancestor", target, "HEAD").Run()
 	if err == nil {
 		return true, nil
 	}
@@ -1320,25 +1349,87 @@ func headContainsUpstream(repo string) (bool, error) {
 	if errors.As(err, &ee) && ee.ExitCode() == 1 {
 		return false, nil
 	}
-	return false, fmt.Errorf("git merge-base --is-ancestor @{u} HEAD in %s: %w", repo, err)
+	return false, fmt.Errorf("git merge-base --is-ancestor %s HEAD in %s: %w", target, repo, err)
 }
 
-// pullRebaseUpstream runs `git pull --rebase <remote> <branch>` with the
-// remote and remote-side branch resolved explicitly from the current branch's
-// tracking config, instead of a bare `git pull --rebase`. The bare form lets
-// git infer the rebase target from FETCH_HEAD; in a checkout with many
-// worktrees that inference can resolve to more than one merge head and abort
-// with "fatal: Cannot rebase onto multiple branches" (observed 2026-07-08 in a
-// 15-worktree repo, where the bare command was not deterministically
-// reproducible). Naming a single remote branch guarantees exactly one rebase
-// target regardless of FETCH_HEAD state. Callers must have already confirmed
-// hasUpstream(repo).
+// pullRebaseUpstream is the pull --rebase of the current branch, split into
+// `git fetch <remote> <branch>` then `git rebase <remote>/<branch>`, with the
+// remote and remote-side branch resolved from the current branch's tracking
+// config. `git pull --rebase` hands the fetched commit to the rebase through
+// FETCH_HEAD, a shared unlocked file: another process fetching the same repo
+// in between (an IDE auto-fetch) can leave several mergeable entries in it,
+// and the pull aborts with "fatal: Cannot rebase onto multiple branches"
+// (optivem/gh-optivem#56). Rebasing onto the remote-tracking ref takes
+// FETCH_HEAD out of the picture. A conflict still fails the rebase non-zero.
+// Callers must have already confirmed hasUpstream(repo).
 func pullRebaseUpstream(repo string) error {
 	remote, branch, err := upstreamRemoteBranch(repo)
 	if err != nil {
 		return err
 	}
-	return runGit(repo, "pull", gitFlagRebase, remote, branch)
+	target, err := fetchUpstreamRef(repo, remote, branch)
+	if err != nil {
+		return err
+	}
+	if err := runGit(repo, "rebase", target); err != nil {
+		return fmt.Errorf("git rebase %s in %s: %w", target, repo, err)
+	}
+	return nil
+}
+
+// fetchUpstreamRef fetches branch from remote straight into its
+// remote-tracking ref (refs/remotes/<remote>/<branch>) and returns that ref
+// as the rebase target, so no caller reads FETCH_HEAD. A branch that tracks
+// a local branch (remote ".") needs no fetch: its target is the local branch.
+func fetchUpstreamRef(repo, remote, branch string) (string, error) {
+	if remote == "." {
+		return "refs/heads/" + branch, nil
+	}
+	target := "refs/remotes/" + remote + "/" + branch
+	refspec := "+refs/heads/" + branch + ":" + target
+	if err := runGit(repo, "fetch", gitFlagQuiet, "--no-write-fetch-head", remote, refspec); err != nil {
+		return "", fmt.Errorf("git fetch %s %s in %s: %w", remote, branch, repo, err)
+	}
+	return target, nil
+}
+
+// headOnRemote reports whether the current branch's commit is already on its
+// upstream branch as the remote sees it (`git ls-remote`), so a failed pull
+// or push is not reported as "NOT pushed" when the work in fact shipped.
+// ok is false when that cannot be told (detached HEAD — e.g. a rebase
+// stopped on a conflict —, no tracking config, unreachable remote, or a
+// remote tip whose object is not local).
+func headOnRemote(repo string) (on, ok bool) {
+	remote, branch, err := upstreamRemoteBranch(repo)
+	if err != nil || remote == "." {
+		return false, false
+	}
+	out, err := captureGit(repo, "ls-remote", remote, "refs/heads/"+branch)
+	if err != nil {
+		return false, false
+	}
+	fields := strings.Fields(out)
+	if len(fields) == 0 {
+		return false, true // branch absent on the remote: not pushed
+	}
+	remoteTip := fields[0]
+	head, err := captureGit(repo, gitSubRevParse, "refs/heads/"+branch)
+	if err != nil {
+		return false, false
+	}
+	local := strings.TrimSpace(head)
+	if local == remoteTip {
+		return true, true
+	}
+	err = exec.Command("git", "-C", repo, "merge-base", "--is-ancestor", local, remoteTip).Run()
+	if err == nil {
+		return true, true
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 {
+		return false, true
+	}
+	return false, false
 }
 
 // upstreamRemoteBranch resolves the current branch's tracking remote and the
@@ -1382,7 +1473,7 @@ func upstreamRef(repo string) string {
 	return strings.TrimSpace(out)
 }
 
-// tbdModeBanner returns the one-line "plain TBD" / "Scaled TBD" banner
+// tbdModeBanner returns the one-line "trunk-based" / "Scaled TBD" banner
 // printed at the top of each repo's commit/sync iteration. Names the
 // docs/tbd.md framing where the operator is actually doing work so the
 // model is visible, not just documented.
@@ -1392,7 +1483,7 @@ func tbdModeBanner(repo string) string {
 		return "TBD mode: unknown (detached HEAD)"
 	}
 	if branch == "main" {
-		return "plain TBD (on `main`)"
+		return "trunk-based (on `main`)"
 	}
 	up := upstreamRef(repo)
 	if up == "" {

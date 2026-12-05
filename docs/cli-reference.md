@@ -631,6 +631,8 @@ The per-command `--yes` flag on `commit` skips the per-repo confirmation directl
 
 `rate-limit` is a single API call with no scope.
 
+`commit` and `sync` pull each repo with `git fetch <remote> <branch>` then `git rebase <remote>/<branch>` (`--autostash` for a `--paths` commit next to other uncommitted changes), never through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-fetch) cannot make the pull fail with "Cannot rebase onto multiple branches". A conflict still fails the repo and the run. When a pull or push fails, `commit` checks the remote ref: a commit that is already on the remote branch counts as pushed, not as "NOT pushed". On `main` each repo's status line reads ``trunk-based (on `main`)``.
+
 ```bash
 gh optivem commit "Update settings"                                     # stage, commit, pull, push every dirty repo in scope
 gh optivem commit --repo myrepo "Fix bug"                               # only operate on the named repo (workspace mode)
