@@ -6,10 +6,17 @@
 //
 // The check only runs when a gh-optivem.yaml is in scope. Doctor stays usable
 // outside a consumer repo (its git-config check is machine-level), so an
-// absent gh-optivem.yaml is reported as a hint, not a failure.
+// absent gh-optivem.yaml is reported as a hint. Findings are reported only:
+// they never change doctor's exit code, so existing users of doctor do not
+// start failing.
+//
+// Relative paths (system.config, system-test.config, spec.yaml, the markdown
+// board, component.path) resolve against the working directory, as the
+// runner commands and `implement` resolve them.
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +27,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
 	"github.com/optivem/gh-optivem/internal/build/runner"
@@ -31,7 +39,9 @@ import (
 type contractItem struct {
 	// Name is what was checked, e.g. "systems.yaml (system.config)".
 	Name string
-	// Required items fail doctor when missing; optional ones only report.
+	// Required items are ones a command cannot run without (shown with ✗);
+	// optional ones are tolerated when absent by at least `implement`.
+	// Neither changes doctor's exit code.
 	Required bool
 	// OK is true when the item is present and valid.
 	OK bool
@@ -48,13 +58,13 @@ type contractItem struct {
 type contractRemote struct {
 	// StatusOptions returns the option names of the board's Status field.
 	StatusOptions func(projectURL string) ([]string, error)
-	// Labels returns the label names of the repo in dir.
-	Labels func(dir string) ([]string, error)
+	// Labels returns the label names of the GitHub repo owner/name.
+	Labels func(repo string) ([]string, error)
 }
 
 // requiredBoardStatuses are the Status options the ATDD runtime reads and
 // writes (internal/atdd/runtime/tracker). optionalBoardStatuses are expected by
-// the board workflow (the QA hand-off) but not read by the runtime today.
+// the board workflow (the QA hand-off) but never read by the runtime.
 var (
 	requiredBoardStatuses = []string{"Ready", "In Progress", "In Acceptance"}
 	optionalBoardStatuses = []string{"In QA"}
@@ -68,9 +78,14 @@ var taskSubtypeLabels = []string{
 	"subtype:system-implementation-refactoring",
 }
 
-// markdownBoardDirs are the status directories a markdown board must have
-// (internal/atdd/runtime/tracker/markdown).
+// markdownBoardDirs are the canonical status directories of a markdown board
+// (internal/atdd/runtime/tracker/markdown). Optional: SetStatus creates a
+// missing one on first use.
 var markdownBoardDirs = []string{"ready", "in-progress", "in-acceptance", "done"}
+
+// ghTimeout bounds each gh call the contract check makes, so an unreachable
+// GitHub cannot hang doctor.
+const ghTimeout = 15 * time.Second
 
 // defaultContractRemote shells out to the gh CLI.
 var defaultContractRemote = contractRemote{
@@ -79,10 +94,15 @@ var defaultContractRemote = contractRemote{
 }
 
 // runRepoContract prints the repo-contract section and returns the number of
-// missing required items.
+// missing required items, for the summary line only: the caller does not
+// turn it into a non-zero exit.
 func runRepoContract(remote contractRemote) int {
 	cfgPath, _ := projectconfig.ResolvePath(projectConfigPath)
-	items, found := checkRepoContract(cfgPath, remote)
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = "."
+	}
+	items, found := checkRepoContract(cfgPath, cwd, remote)
 	fmt.Println()
 	fmt.Println("  Repo contract (docs/repo-contract.md)")
 	fmt.Println()
@@ -119,9 +139,10 @@ func formatContractItem(it contractItem) string {
 	return line
 }
 
-// checkRepoContract checks the contract for the gh-optivem.yaml at cfgPath.
-// found is false when there is no file there.
-func checkRepoContract(cfgPath string, remote contractRemote) (items []contractItem, found bool) {
+// checkRepoContract checks the contract for the gh-optivem.yaml at cfgPath,
+// resolving relative paths against base (the working directory, as the
+// commands that read them do). found is false when there is no file there.
+func checkRepoContract(cfgPath, base string, remote contractRemote) (items []contractItem, found bool) {
 	abs, err := filepath.Abs(cfgPath)
 	if err != nil {
 		abs = cfgPath
@@ -129,7 +150,6 @@ func checkRepoContract(cfgPath string, remote contractRemote) (items []contractI
 	if _, err := os.Stat(abs); errors.Is(err, fs.ErrNotExist) {
 		return nil, false
 	}
-	base := filepath.Dir(abs)
 
 	cfg, err := configcheck.LoadFromPathAnySchemaVersion(abs)
 	if err != nil {
@@ -177,25 +197,27 @@ func resolveUnderBase(base, p string) string {
 }
 
 // checkSystems checks system.config, the systems file it names and the
-// compose file(s) that file names.
+// compose file(s) that file names. Optional: `implement` skips the system
+// block when system.config is empty; `system start/stop/clean/status` and
+// `system-test run` need it.
 func checkSystems(cfg *projectconfig.Config, base string) []contractItem {
 	const fix = "`system:\\n  config: systems.yaml` in gh-optivem.yaml, and a systems.yaml with `systems: [{label: real, composeFile: docker-compose.yml}]`"
 	if cfg.System.Config == "" {
-		return []contractItem{{Name: "system.config", Required: true, Problem: "missing system.config in gh-optivem.yaml (path to your systems.yaml)", Fix: fix}}
+		return []contractItem{{Name: "system.config", Problem: "missing system.config in gh-optivem.yaml (path to your systems.yaml; needed by `system start` and `system-test run`)", Fix: fix}}
 	}
 	path := resolveUnderBase(base, cfg.System.Config)
 	sys, err := runner.LoadSystem(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return []contractItem{{Name: "systems.yaml", Required: true, Problem: "missing " + cfg.System.Config + " (named by system.config)", Fix: "`systems: [{label: real, composeFile: docker-compose.yml}]`"}}
+			return []contractItem{{Name: "systems.yaml", Problem: "missing " + cfg.System.Config + " (named by system.config)", Fix: "`systems: [{label: real, composeFile: docker-compose.yml}]`"}}
 		}
-		return []contractItem{{Name: "systems.yaml", Required: true, Problem: fmt.Sprintf("%s is invalid (%v)", cfg.System.Config, err), Fix: "each systems[] entry needs label + composeFile; each externalSystems[] entry needs name + url"}}
+		return []contractItem{{Name: "systems.yaml", Problem: fmt.Sprintf("%s is invalid (%v)", cfg.System.Config, err), Fix: "each systems[] entry needs label + composeFile; each externalSystems[] entry needs name + url"}}
 	}
-	items := []contractItem{{Name: cfg.System.Config + " (system.config)", Required: true, OK: true}}
+	items := []contractItem{{Name: cfg.System.Config + " (system.config)", OK: true}}
 	dir := filepath.Dir(path)
 	for _, s := range sys.Systems {
 		compose := resolveUnderBase(dir, s.ComposeFile)
-		it := contractItem{Name: "compose file " + s.ComposeFile + " (systems[" + s.Label + "])", Required: true}
+		it := contractItem{Name: "compose file " + s.ComposeFile + " (systems[" + s.Label + "])"}
 		if _, err := os.Stat(compose); err == nil {
 			it.OK = true
 		} else {
@@ -208,11 +230,13 @@ func checkSystems(cfg *projectconfig.Config, base string) []contractItem {
 }
 
 // checkTests checks system-test.config and the tests file it names.
+// Optional: `implement` skips the tests config when system-test.config is
+// empty; `system-test run` needs it.
 func checkTests(cfg *projectconfig.Config, base string) contractItem {
-	it := contractItem{Name: "tests.yaml (system-test.config)", Required: true}
+	it := contractItem{Name: "tests.yaml (system-test.config)"}
 	const suiteFix = "`suites: [{id: acceptance-api, name: Acceptance (API), command: npm test, path: ., testReportPath: test-results}]`"
 	if cfg.SystemTest.Config == "" {
-		it.Problem = "missing system-test.config in gh-optivem.yaml (path to your tests.yaml)"
+		it.Problem = "missing system-test.config in gh-optivem.yaml (path to your tests.yaml; needed by `system-test run`)"
 		it.Fix = "`system-test:\\n  config: tests.yaml` in gh-optivem.yaml, and a tests.yaml with " + suiteFix
 		return it
 	}
@@ -274,11 +298,11 @@ func checkUseCases(base, specDir string) contractItem {
 // directory with its status folders.
 func checkBoard(cfg *projectconfig.Config, base string, remote contractRemote) []contractItem {
 	if cfg.Project.Provider == projectconfig.ProviderMarkdown {
-		return []contractItem{checkMarkdownBoard(cfg, base)}
+		return checkMarkdownBoard(cfg, base)
 	}
 	if cfg.Project.URL == "" {
 		return []contractItem{{Name: "project.url", Required: true,
-			Problem: "missing project.url in gh-optivem.yaml (the GitHub Project board `implement` works from)",
+			Problem: "missing project.url in gh-optivem.yaml (the GitHub Project board `implement` works from, unless you pass --project-url)",
 			Fix:     "`project:\\n  provider: github\\n  url: https://github.com/users/<owner>/projects/<n>`"}}
 	}
 	items := []contractItem{{Name: "project.url " + cfg.Project.URL, Required: true, OK: true}}
@@ -286,19 +310,75 @@ func checkBoard(cfg *projectconfig.Config, base string, remote contractRemote) [
 		items = append(items, checkBoardStatuses(cfg.Project.URL, remote.StatusOptions)...)
 	}
 	if remote.Labels != nil {
-		items = append(items, checkSubtypeLabels(base, remote.Labels))
+		repos := cfg.Repos()
+		if len(repos) == 0 {
+			if r := gitOriginRepo(base); r != "" {
+				repos = []string{r}
+			}
+		}
+		if len(repos) == 0 {
+			items = append(items, contractItem{Name: "subtype:* labels", Unchecked: true,
+				Problem: "no repo named in gh-optivem.yaml and no GitHub origin remote"})
+		}
+		for _, r := range repos {
+			items = append(items, checkSubtypeLabels(r, remote.Labels))
+		}
 	}
 	return items
 }
 
-func checkMarkdownBoard(cfg *projectconfig.Config, base string) contractItem {
+// gitOriginRepo returns owner/name of dir's GitHub origin remote, or "".
+func gitOriginRepo(dir string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "remote", "get-url", "origin")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return parseGitHubRemote(strings.TrimSpace(string(out)))
+}
+
+// parseGitHubRemote extracts owner/name from a GitHub remote URL
+// (https://github.com/o/r(.git) or git@github.com:o/r(.git)); "" otherwise.
+func parseGitHubRemote(remote string) string {
+	var path string
+	switch {
+	case strings.HasPrefix(remote, "git@github.com:"):
+		path = strings.TrimPrefix(remote, "git@github.com:")
+	case strings.HasPrefix(remote, "https://github.com/"):
+		path = strings.TrimPrefix(remote, "https://github.com/")
+	case strings.HasPrefix(remote, "ssh://git@github.com/"):
+		path = strings.TrimPrefix(remote, "ssh://git@github.com/")
+	default:
+		return ""
+	}
+	path = strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git")
+	if parts := strings.Split(path, "/"); len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+		return path
+	}
+	return ""
+}
+
+// checkMarkdownBoard checks the markdown board directory (required: the
+// tracker refuses a board root that does not exist) and its status folders
+// (optional: created on first use).
+func checkMarkdownBoard(cfg *projectconfig.Config, base string) []contractItem {
 	it := contractItem{Name: "markdown board " + cfg.Project.URL, Required: true}
 	if cfg.Project.URL == "" {
 		it.Problem = "missing project.url in gh-optivem.yaml (the markdown board directory)"
 		it.Fix = "`project:\\n  provider: markdown\\n  url: board`"
-		return it
+		return []contractItem{it}
 	}
 	dir := resolveUnderBase(base, cfg.Project.URL)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		it.Problem = "missing markdown board directory " + cfg.Project.URL
+		it.Fix = fmt.Sprintf("`mkdir -p %s/{%s}`", cfg.Project.URL, strings.Join(markdownBoardDirs, ","))
+		return []contractItem{it}
+	}
+	it.OK = true
+	folders := contractItem{Name: "markdown board folders"}
 	var missing []string
 	for _, d := range markdownBoardDirs {
 		if info, err := os.Stat(filepath.Join(dir, d)); err != nil || !info.IsDir() {
@@ -306,12 +386,12 @@ func checkMarkdownBoard(cfg *projectconfig.Config, base string) contractItem {
 		}
 	}
 	if len(missing) == 0 {
-		it.OK = true
-		return it
+		folders.OK = true
+		return []contractItem{it, folders}
 	}
-	it.Problem = fmt.Sprintf("missing %s in markdown board %s", strings.Join(missing, ", "), cfg.Project.URL)
-	it.Fix = fmt.Sprintf("`mkdir -p %s/{%s}`", cfg.Project.URL, strings.Join(markdownBoardDirs, ","))
-	return it
+	folders.Problem = fmt.Sprintf("missing %s in markdown board %s (created on first use)", strings.Join(missing, ", "), cfg.Project.URL)
+	folders.Fix = fmt.Sprintf("`mkdir -p %s/{%s}`", cfg.Project.URL, strings.Join(markdownBoardDirs, ","))
+	return []contractItem{it, folders}
 }
 
 func checkBoardStatuses(projectURL string, list func(string) ([]string, error)) []contractItem {
@@ -335,9 +415,9 @@ func checkBoardStatuses(projectURL string, list func(string) ([]string, error)) 
 	return items
 }
 
-func checkSubtypeLabels(dir string, list func(string) ([]string, error)) contractItem {
-	it := contractItem{Name: "subtype:* labels"}
-	have, err := list(dir)
+func checkSubtypeLabels(repo string, list func(string) ([]string, error)) contractItem {
+	it := contractItem{Name: "subtype:* labels in " + repo}
+	have, err := list(repo)
 	if err != nil {
 		it.Unchecked = true
 		it.Problem = err.Error()
@@ -348,10 +428,10 @@ func checkSubtypeLabels(dir string, list func(string) ([]string, error)) contrac
 		it.OK = true
 		return it
 	}
-	it.Problem = "missing labels " + strings.Join(missing, ", ") + " (needed to implement Task tickets)"
+	it.Problem = "missing labels " + strings.Join(missing, ", ") + " in " + repo + " (needed to implement Task tickets)"
 	cmds := make([]string, len(missing))
 	for i, m := range missing {
-		cmds[i] = "`gh label create " + m + "`"
+		cmds[i] = "`gh label create " + m + " -R " + repo + "`"
 	}
 	it.Fix = strings.Join(cmds, "; ")
 	return it
@@ -396,7 +476,9 @@ func ghBoardStatusOptions(projectURL string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := exec.Command("gh", "project", "field-list", strconv.Itoa(number), "--owner", owner, "--format", "json", "--limit", "200").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "gh", "project", "field-list", strconv.Itoa(number), "--owner", owner, "--format", "json", "--limit", "200").Output()
 	if err != nil {
 		return nil, fmt.Errorf("gh project field-list: %w", err)
 	}
@@ -423,10 +505,10 @@ func ghBoardStatusOptions(projectURL string) ([]string, error) {
 	return nil, nil
 }
 
-func ghRepoLabels(dir string) ([]string, error) {
-	cmd := exec.Command("gh", "label", "list", "--json", "name", "--limit", "500")
-	cmd.Dir = dir
-	out, err := cmd.Output()
+func ghRepoLabels(repo string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "gh", "label", "list", "-R", repo, "--json", "name", "--limit", "500").Output()
 	if err != nil {
 		return nil, fmt.Errorf("gh label list: %w", err)
 	}
