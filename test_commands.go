@@ -79,7 +79,14 @@ func newTestRunCmd() *cobra.Command {
 A suite whose command invokes playwright needs the project-local binary
 (node_modules/.bin/playwright, .cmd on Windows) installed by
 ` + "`gh optivem system-test setup`" + `; when it is missing the suite fails without
-running, so npx never downloads a different Playwright version.`,
+running, so npx never downloads a different Playwright version.
+
+Each suite ends with "<suite>: passed N, failed M, skipped K", read from the
+report the suite wrote this run (testCountPath: TRX, JUnit XML or Playwright
+JSON; a Playwright flaky test counts as passed and is shown as "(flaky F)").
+A suite without a fresh report prints "counts unavailable (<reason>)". The
+closing Suite Results table has Passed / Failed / Skipped columns and a Total
+row.`,
 		Example: `  gh optivem system-test run
   gh optivem system-test run --suite smoke
   gh optivem system-test run --suite acceptance-api --suite acceptance-ui

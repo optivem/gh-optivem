@@ -59,6 +59,10 @@ type SuiteResult struct {
 	Name     string
 	Status   string // "PASSED" | "FAILED"
 	Duration time.Duration
+	// Counts is the passed/failed/skipped tally read from the suite's fresh
+	// report; CountsOK is false when no fresh report was available.
+	Counts   TestCounts
+	CountsOK bool
 }
 
 // RunTests iterates suites in tests:
@@ -138,10 +142,13 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 		if err != nil {
 			status = "FAILED"
 		}
+		counts, countsOK := printSuiteCounts(suite, testsCwd, start)
 		results = append(results, SuiteResult{
 			Name:     suite.Name,
 			Status:   status,
 			Duration: dur,
+			Counts:   counts,
+			CountsOK: countsOK,
 		})
 		tally.record(suite, executed, counted, names, err, wantNames)
 	}
@@ -715,17 +722,70 @@ func mergeEnv(base []string, overlay map[string]string) []string {
 	return out
 }
 
+// suiteCounts reads the suite's passed/failed/skipped tally from its
+// TestCountPath report, counting only a report written since the suite started
+// (passed or failed alike), so an earlier run's numbers never show. When no
+// count is available, ok is false and reason says why.
+func suiteCounts(suite Suite, testsCwd string, start time.Time) (counts TestCounts, ok bool, reason string) {
+	if suite.TestCountPath == "" {
+		return TestCounts{}, false, "no testCountPath in tests.yaml"
+	}
+	suiteDir := testsCwd
+	if suite.Path != "" && suite.Path != "." {
+		suiteDir = filepath.Join(testsCwd, suite.Path)
+	}
+	counts, ok, reason, err := readTestCounts(filepath.Join(suiteDir, suite.TestCountPath), start.Add(-reportFreshnessSlack))
+	if err != nil {
+		return TestCounts{}, false, err.Error()
+	}
+	return counts, ok, reason
+}
+
+// printSuiteCounts prints the one-line per-suite tally
+// "<suite>: passed N, failed M, skipped K" (or "counts unavailable (...)") and
+// returns the counts for the summary table.
+func printSuiteCounts(suite Suite, testsCwd string, start time.Time) (TestCounts, bool) {
+	counts, ok, reason := suiteCounts(suite, testsCwd, start)
+	if ok {
+		fmt.Fprintf(os.Stdout, "%s: %s\n", suite.Name, counts)
+	} else {
+		fmt.Fprintf(os.Stdout, "%s: counts unavailable (%s)\n", suite.Name, reason)
+	}
+	return counts, ok
+}
+
+// printSummary prints the closing Suite Results table: one row per suite with
+// its status, Passed / Failed / Skipped counts ("-" when unavailable) and
+// duration, then a Total row summing the available counts and durations.
 func printSummary(results []SuiteResult) {
 	if len(results) == 0 {
 		return
 	}
+	const rowFmt = "  %-45s %-8s %7s %7s %8s  %s\n"
+	width := 95
 	fmt.Fprintln(os.Stdout)
 	fmt.Fprintln(os.Stdout, "Suite Results:")
-	fmt.Fprintln(os.Stdout, strings.Repeat("-", 70))
+	fmt.Fprintln(os.Stdout, strings.Repeat("-", width))
+	fmt.Fprintf(os.Stdout, rowFmt, "Suite", "Status", "Passed", "Failed", "Skipped", "Duration")
+	fmt.Fprintln(os.Stdout, strings.Repeat("-", width))
+	var total TestCounts
+	var totalDur time.Duration
+	totalStatus := "PASSED"
 	for _, r := range results {
-		fmt.Fprintf(os.Stdout, "  %-45s %-8s %s\n", r.Name, r.Status, formatDur(r.Duration))
+		p, f, sk := "-", "-", "-"
+		if r.CountsOK {
+			p, f, sk = fmt.Sprint(r.Counts.Passed), fmt.Sprint(r.Counts.Failed), fmt.Sprint(r.Counts.Skipped)
+			total = total.Add(r.Counts)
+		}
+		if r.Status != "PASSED" {
+			totalStatus = "FAILED"
+		}
+		totalDur += r.Duration
+		fmt.Fprintf(os.Stdout, rowFmt, r.Name, r.Status, p, f, sk, formatDur(r.Duration))
 	}
-	fmt.Fprintln(os.Stdout, strings.Repeat("-", 70))
+	fmt.Fprintln(os.Stdout, strings.Repeat("-", width))
+	fmt.Fprintf(os.Stdout, rowFmt, "Total", totalStatus, fmt.Sprint(total.Passed), fmt.Sprint(total.Failed), fmt.Sprint(total.Skipped), formatDur(totalDur))
+	fmt.Fprintln(os.Stdout, strings.Repeat("-", width))
 }
 
 func formatDur(d time.Duration) string {
