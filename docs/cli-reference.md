@@ -403,7 +403,7 @@ gh optivem implement 42 --target system --channel api          # API team: its s
 |---|---|
 | `--target <slice>` | Scope the run to one pipeline slice: `test`, `driver-adapter`, or `system`. Default: walk the whole pipeline. |
 | `--channel <ch>` | Channel for a channel-split `--target`. Required for `driver-adapter` / `system`, rejected for `test`. |
-| `--headless` | Run the claude subprocess headless (`claude -p ... --output-format stream-json --verbose --allowedTools <list>`); a structured JSON envelope is captured for the exit banner. The child gets a least-privilege permission allowlist (`Read, Glob, Grep, Edit, Write, Bash(gh optivem *)` by default; an agent's `tools:` frontmatter replaces it). Path scope is still enforced afterwards by `validate-outputs-and-scopes`. |
+| `--headless` | Run the claude subprocess headless (`claude -p ... --output-format stream-json --verbose --allowedTools <list>`); a structured JSON envelope is captured for the exit banner, which also shows the step's auth source (`auth: none (subscription login)`, or `auth: ANTHROPIC_API_KEY` when the step bills the API). The child gets a least-privilege permission allowlist (`Read, Glob, Grep, Edit, Write, Bash(gh optivem *)` by default; an agent's `tools:` frontmatter replaces it). Path scope is still enforced afterwards by `validate-outputs-and-scopes`. |
 | `--manual-agents` | v1 fallback: pause at each user-task node and let the operator launch the agent manually. |
 | `--show-prompt` | Dump each agent's full rendered prompt before dispatch. Default: summary banner only. |
 | `--verbose` / `-v` | Stream the full firehose to the terminal (subprocess output, agent body, prompt-prep banners). |
@@ -726,7 +726,7 @@ gh optivem run summary 20260528-150000     # a specific run-timestamp directory
 gh optivem run summary --markdown          # the human run digest (summary.md) instead of the table
 ```
 
-Columns: agent, model, effort, elapsed, in / out tokens, `$` cost. A step-execution table follows when `steps.jsonl` is present.
+Columns: agent, channel, model, effort, elapsed, then the tokens per step from the stream-json envelope (`input`, `cache-rd` = cache read, `cache-wr` = cache write, `out`) and `api-cost`, with a totals row. `api-cost` is `total_cost_usd`: the notional Anthropic API price of the step, not what a Claude subscription pays. Token columns are headless-only. A step-execution table follows when `steps.jsonl` is present.
 
 ## Diagrams
 
@@ -767,6 +767,8 @@ gh optivem stale-branches --age 24h            # list local branches older than 
 ```
 
 `pr merge` defaults to `--squash`; `--rebase` is opt-in and the two are mutually exclusive. The `--merge` mode is intentionally not exposed because merge commits on `main` break the linear-trunk invariant. Pass any other `gh pr merge` flags directly to the underlying CLI.
+
+When `ANTHROPIC_API_KEY` is set, `doctor` and `implement` (before the first agent dispatch) warn: "steps will bill the Anthropic API, not your subscription; unset it to use your plan".
 
 When a `gh-optivem.yaml` is in scope, `doctor` also checks the [repo contract](repo-contract.md): the config files, use cases and board the ATDD and runner commands read. Each missing item is printed as `missing X, add it like this: Y`; a missing required item makes `doctor` exit non-zero, a missing optional one (`spec.yaml`, the use cases, the `In QA` Status option, the `subtype:*` labels) is only reported. The board Status options and labels are read with `gh`; when that fails the item is shown as `not checked`. `--fix` only sets git config keys and never changes the repo.
 

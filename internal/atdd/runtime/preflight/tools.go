@@ -36,3 +36,19 @@ func VerifyClaude(ctx context.Context) error {
 	}
 	return nil
 }
+
+// APIKeyEnvVar is the environment variable that makes `claude` bill the
+// Anthropic API instead of the developer's Claude subscription login.
+const APIKeyEnvVar = "ANTHROPIC_API_KEY"
+
+// APIKeyBillingWarning returns the warning to show before the first agent
+// dispatch when ANTHROPIC_API_KEY is set (each step's `claude` would then
+// bill the API, silently), or "" when it is unset. getenv is os.Getenv in
+// production; tests pass a fake. A warning, not a failure: billing the API
+// can be deliberate.
+func APIKeyBillingWarning(getenv func(string) string) string {
+	if strings.TrimSpace(getenv(APIKeyEnvVar)) == "" {
+		return ""
+	}
+	return APIKeyEnvVar + " is set: steps will bill the Anthropic API, not your subscription; unset it to use your plan"
+}

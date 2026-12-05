@@ -1612,12 +1612,10 @@ func TestPrintAgentSummary_EmptyRecordsIsNoOp(t *testing.T) {
 }
 
 // TestPrintAgentSummary_WithUsage_RendersTotals seeds two synthetic
-// records with populated *TokenUsage and asserts the totals row sums
-// fresh/cached/out tokens + cost across rows. Row 1 is a high-cache
-// dispatch (most input served from cache_read); row 2 is a zero-cache
-// dispatch (cached renders "0"). Validates the headless-mode path where
-// every row carries a parsed envelope and exercises the fresh/cached
-// split via clauderun.SplitInputTokens.
+// records with populated *TokenUsage and asserts each row shows input,
+// cache-read, cache-write and output tokens separately, the totals row sums
+// them and the cost, and the cost column is labelled as the notional API
+// price (optivem/gh-optivem#125).
 func TestPrintAgentSummary_WithUsage_RendersTotals(t *testing.T) {
 	rs := &runState{}
 	rs.appendRecord(dispatchRecord{
@@ -1626,7 +1624,7 @@ func TestPrintAgentSummary_WithUsage_RendersTotals(t *testing.T) {
 		effort:  "medium",
 		elapsed: 12 * time.Second,
 		usage: &clauderun.TokenUsage{
-			// fresh = 2000 + 500 = 2500 → 2.5k; cached = 100000 → 100.0k.
+			// input 2.0k, cache-rd 100.0k, cache-wr 500, out 300.
 			InputTokens: 2000, CacheCreationInputTokens: 500,
 			CacheReadInputTokens: 100000, OutputTokens: 300, TotalCostUSD: 0.04,
 		},
@@ -1637,7 +1635,7 @@ func TestPrintAgentSummary_WithUsage_RendersTotals(t *testing.T) {
 		effort:  "high",
 		elapsed: 2*time.Minute + 31*time.Second,
 		usage: &clauderun.TokenUsage{
-			// fresh = 28000 → 28.0k; cached = 0 (renders "0").
+			// input 28.0k, no cache (renders "0").
 			InputTokens: 28000, OutputTokens: 4100, TotalCostUSD: 0.71,
 		},
 	})
@@ -1656,17 +1654,13 @@ func TestPrintAgentSummary_WithUsage_RendersTotals(t *testing.T) {
 		"high",
 		"12s",
 		"2m31s",
-		// per-row split: row 1 fresh 2.5k / cached 100.0k; row 2 fresh 28.0k.
-		"2.5k",
-		"100.0k",
-		"28.0k",
-		// totals: 12s + 2m31s = 2m43s; fresh 2.5k+28.0k = 30.5k;
-		// cached 100.0k+0 = 100.0k; out 0.3k+4.1k = 4.4k; cost 0.04+0.71 = $0.75.
-		"totals",
-		"2m43s",
-		"30.5k",
-		"4.4k",
-		"$0.75",
+		// per-row buckets.
+		"12s      2.0k    100.0k       500       300     $0.04",
+		"2m31s     28.0k         0         0      4.1k     $0.71",
+		// totals: 12s + 2m31s = 2m43s; input 30.0k; cache-rd 100.0k;
+		// cache-wr 500; out 4.4k; cost 0.04+0.71 = $0.75.
+		"totals     2m43s     30.0k    100.0k       500      4.4k     $0.75",
+		"notional Anthropic API price",
 	}
 	for _, want := range wantSubstrings {
 		if !strings.Contains(got, want) {
@@ -1675,7 +1669,7 @@ func TestPrintAgentSummary_WithUsage_RendersTotals(t *testing.T) {
 	}
 	// Header columns must be present so the operator can tell what each
 	// number means.
-	for _, want := range []string{"agent", "model", "effort", "elapsed", "fresh", "cached", "out", "cost"} {
+	for _, want := range []string{"agent", "model", "effort", "elapsed", "input", "cache-rd", "cache-wr", "out", "api-cost"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("summary missing header %q; got:\n%s", want, got)
 		}

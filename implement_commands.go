@@ -362,7 +362,20 @@ func runImplementPreflight(configPath string, workspace string, manualAgents boo
 	if err := preflight.Run(context.Background(), cfg, opts); err != nil {
 		return nil, err
 	}
+	if !manualAgents {
+		warnAPIKeyBilling(os.Stderr, os.Getenv)
+	}
 	return cfg, nil
+}
+
+// warnAPIKeyBilling prints the ANTHROPIC_API_KEY billing warning to w when the
+// key is set, so the developer learns before the first dispatch that every
+// step's `claude` bills the Anthropic API rather than their subscription.
+// Shared by `implement` (after preflight) and `doctor`.
+func warnAPIKeyBilling(w io.Writer, getenv func(string) string) {
+	if msg := preflight.APIKeyBillingWarning(getenv); msg != "" {
+		fmt.Fprintf(w, "WARNING: %s\n", msg)
+	}
 }
 
 // overrideHooksFromConfig builds the per-node override hooks the driver

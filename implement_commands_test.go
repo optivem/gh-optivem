@@ -512,3 +512,21 @@ func commandUses(cs []*cobra.Command) []string {
 	}
 	return out
 }
+
+func TestWarnAPIKeyBilling(t *testing.T) {
+	var buf bytes.Buffer
+	warnAPIKeyBilling(&buf, func(k string) string {
+		if k == "ANTHROPIC_API_KEY" {
+			return "sk-ant-test"
+		}
+		return ""
+	})
+	if got := buf.String(); !strings.Contains(got, "WARNING: ANTHROPIC_API_KEY is set: steps will bill the Anthropic API, not your subscription; unset it to use your plan") {
+		t.Errorf("warning = %q", got)
+	}
+	buf.Reset()
+	warnAPIKeyBilling(&buf, func(string) string { return "" })
+	if buf.Len() != 0 {
+		t.Errorf("no key set must print nothing, got %q", buf.String())
+	}
+}

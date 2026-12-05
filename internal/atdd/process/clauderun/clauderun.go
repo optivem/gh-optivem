@@ -615,6 +615,12 @@ type TokenUsage struct {
 	CacheCreationInputTokens int     `json:"cache_creation_input_tokens"`
 	CacheReadInputTokens     int     `json:"cache_read_input_tokens"`
 	TotalCostUSD             float64 `json:"-"`
+	// APIKeySource is the `apiKeySource` field of the stream-json
+	// `system/init` event: how `claude` authenticated this step. "none"
+	// means the developer's login (their Claude subscription);
+	// "ANTHROPIC_API_KEY" or "apiKeyHelper" mean the step bills the API.
+	// Empty when the stream had no init event.
+	APIKeySource string `json:"-"`
 }
 
 // GitRunner runs the `git` CLI in a given directory. Mirrors the GhRunner
@@ -2000,20 +2006,35 @@ func writeEnterBanner(opts Options) {
 func writeExitBanner(opts Options, changedFiles int, elapsed time.Duration, usage *TokenUsage, runErr error) {
 	opts = opts.withDefaults()
 	w := opts.Out.Phase
+	suffix := formatUsageSuffix(usage) + formatAuthSuffix(usage)
 	if runErr != nil {
 		red := color.New(color.FgRed, color.Bold)
-		fmt.Fprintln(w, red.Sprintf("[agent]  FAIL   %s  (%s%s)", opts.Agent, elapsed.Round(elapsedRound), formatUsageSuffix(usage)))
+		fmt.Fprintln(w, red.Sprintf("[agent]  FAIL   %s  (%s%s)", opts.Agent, elapsed.Round(elapsedRound), suffix))
 		fmt.Fprintln(w, red.Sprintf("         %s", runErr))
 		return
 	}
 	green := color.New(color.FgGreen, color.Bold)
 	if changedFiles == 0 {
 		fmt.Fprintln(w, green.Sprintf("[agent]  exit   no changes  (%s%s)",
-			elapsed.Round(elapsedRound), formatUsageSuffix(usage)))
+			elapsed.Round(elapsedRound), suffix))
 		return
 	}
 	fmt.Fprintln(w, green.Sprintf("[agent]  exit   %d files  (%s%s)",
-		changedFiles, elapsed.Round(elapsedRound), formatUsageSuffix(usage)))
+		changedFiles, elapsed.Round(elapsedRound), suffix))
+}
+
+// formatAuthSuffix renders ", auth: <apiKeySource>" for the exit banner so the
+// developer sees which credential each headless step billed. "none" is the
+// developer's own login, i.e. their subscription, and is labelled so. Returns
+// "" when the source is unknown (interactive mode, no init event).
+func formatAuthSuffix(usage *TokenUsage) string {
+	if usage == nil || usage.APIKeySource == "" {
+		return ""
+	}
+	if usage.APIKeySource == "none" {
+		return ", auth: none (subscription login)"
+	}
+	return ", auth: " + usage.APIKeySource
 }
 
 // SplitInputTokens buckets a usage's input into fresh (paid-for this turn)
@@ -2745,9 +2766,9 @@ func oneLine(s string, maxLen int) string {
 // --verbose` NDJSON stream: one JSON object per line, terminating in a
 // `type:"result"` event that carries the same `result` + `usage` +
 // `total_cost_usd` fields the single-envelope `--output-format json` mode
-// used to. Only the terminal result event is decoded — earlier events
-// (assistant / user / system / etc.) are inspected only for their `type`
-// to find the result line.
+// used to. Only the terminal result event and the `system/init` event
+// (for its `apiKeySource`, recorded on the returned usage) are decoded —
+// other events are inspected only for their `type`.
 //
 // Returns (nil, "") on:
 //   - Empty input (CLI died before emitting result — the surrounding
@@ -2766,15 +2787,22 @@ func parseClaudeStreamJSON(b []byte) (*TokenUsage, string) {
 	// long file read). Default Scanner cap is 64 KiB; lift to 1 MiB per
 	// line so a chatty turn doesn't truncate the result event.
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	apiKeySource := ""
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
 			continue
 		}
 		var head struct {
-			Type string `json:"type"`
+			Type         string `json:"type"`
+			Subtype      string `json:"subtype"`
+			APIKeySource string `json:"apiKeySource"`
 		}
 		if err := json.Unmarshal(line, &head); err != nil {
+			continue
+		}
+		if head.Type == "system" && head.Subtype == "init" {
+			apiKeySource = head.APIKeySource
 			continue
 		}
 		if head.Type != "result" {
@@ -2790,6 +2818,7 @@ func parseClaudeStreamJSON(b []byte) (*TokenUsage, string) {
 		}
 		usage := env.Usage
 		usage.TotalCostUSD = env.TotalCostUSD
+		usage.APIKeySource = apiKeySource
 		return &usage, env.Result
 	}
 	return nil, ""

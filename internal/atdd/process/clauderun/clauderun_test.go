@@ -1609,6 +1609,39 @@ func TestExitBanner_IncludesUsageWhenPresent(t *testing.T) {
 	mustContain(t, got, "$0.18")
 }
 
+func TestParseClaudeStreamJSON_RecordsAPIKeySourceFromInit(t *testing.T) {
+	stream := strings.Join([]string{
+		`{"type":"system","subtype":"init","session_id":"abc","apiKeySource":"ANTHROPIC_API_KEY"}`,
+		`{"type":"result","subtype":"success","result":"done","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":2}}`,
+	}, "\n") + "\n"
+	usage, _ := parseClaudeStreamJSON([]byte(stream))
+	if usage == nil || usage.APIKeySource != "ANTHROPIC_API_KEY" {
+		t.Fatalf("APIKeySource not recorded: %+v", usage)
+	}
+}
+
+func TestExitBanner_ShowsAuthSource(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{"none", "auth: none (subscription login)"},
+		{"ANTHROPIC_API_KEY", "auth: ANTHROPIC_API_KEY"},
+	} {
+		var buf bytes.Buffer
+		opts := newOpts()
+		opts.Stdout = &buf
+		writeExitBanner(opts, 1, 5*time.Second, &TokenUsage{InputTokens: 1, OutputTokens: 1, APIKeySource: tc.source}, nil)
+		mustContain(t, buf.String(), tc.want)
+	}
+
+	// No init event (APIKeySource empty) → no auth suffix.
+	var buf bytes.Buffer
+	opts := newOpts()
+	opts.Stdout = &buf
+	writeExitBanner(opts, 1, 5*time.Second, &TokenUsage{InputTokens: 1}, nil)
+	if strings.Contains(buf.String(), "auth:") {
+		t.Errorf("unexpected auth suffix without a source: %s", buf.String())
+	}
+}
+
 func TestExitBanner_OmitsUsageSuffixWhenNil(t *testing.T) {
 	// Interactive mode has no JSON envelope — usage is nil and the banner
 	// must degrade to elapsed-time-only without the trailing token line.

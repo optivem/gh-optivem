@@ -2330,37 +2330,53 @@ func summaryColumnWidths(records []dispatchRecord) (agentW, channelW, modelW, ef
 	return agentW, channelW, modelW, effortW
 }
 
-// summaryUsageCells holds one row's rendered token/cost cells alongside the
-// raw numbers that feed the totals row.
+// summaryUsageCells holds one row's token counts and cost. The table shows
+// each envelope bucket separately (input, cache read, cache write, output)
+// so the developer sees where a step's tokens went.
 type summaryUsageCells struct {
-	fresh, cached, out, cost string
-	freshN, cachedN, outN    int
-	costN                    float64
+	input, cacheRead, cacheWrite, out int
+	cost                              float64
 }
 
-// newSummaryUsageCells renders a row's usage cells. ok is false when the
-// dispatch has no parsed usage or every figure is zero, in which case the
-// row shows "—" and contributes nothing to the totals.
+// add sums o into c (the totals row).
+func (c *summaryUsageCells) add(o summaryUsageCells) {
+	c.input += o.input
+	c.cacheRead += o.cacheRead
+	c.cacheWrite += o.cacheWrite
+	c.out += o.out
+	c.cost += o.cost
+}
+
+// strings renders the five cells.
+func (c summaryUsageCells) strings() (input, cacheRead, cacheWrite, out, cost string) {
+	return formatSummaryTokens(c.input), formatSummaryTokens(c.cacheRead),
+		formatSummaryTokens(c.cacheWrite), formatSummaryTokens(c.out), fmt.Sprintf("$%.2f", c.cost)
+}
+
+// newSummaryUsageCells reads a row's usage. ok is false when the dispatch
+// has no parsed usage or every figure is zero, in which case the row shows
+// "—" and contributes nothing to the totals.
 func newSummaryUsageCells(u *clauderun.TokenUsage) (cells summaryUsageCells, ok bool) {
 	if u == nil {
 		return cells, false
 	}
-	freshTokens, cachedTokens := clauderun.SplitInputTokens(u)
-	outTokens := u.OutputTokens
-	if freshTokens <= 0 && cachedTokens <= 0 && outTokens <= 0 && u.TotalCostUSD <= 0 {
-		return cells, false
+	cells = summaryUsageCells{
+		input:      u.InputTokens,
+		cacheRead:  u.CacheReadInputTokens,
+		cacheWrite: u.CacheCreationInputTokens,
+		out:        u.OutputTokens,
+		cost:       u.TotalCostUSD,
 	}
-	return summaryUsageCells{
-		fresh:   formatSummaryTokens(freshTokens),
-		cached:  formatSummaryTokens(cachedTokens),
-		out:     formatSummaryTokens(outTokens),
-		cost:    fmt.Sprintf("$%.2f", u.TotalCostUSD),
-		freshN:  freshTokens,
-		cachedN: cachedTokens,
-		outN:    outTokens,
-		costN:   u.TotalCostUSD,
-	}, true
+	if cells.input <= 0 && cells.cacheRead <= 0 && cells.cacheWrite <= 0 && cells.out <= 0 && cells.cost <= 0 {
+		return summaryUsageCells{}, false
+	}
+	return cells, true
 }
+
+// summaryCostNote labels the cost column: `total_cost_usd` from the
+// stream-json envelope is what the step would cost at Anthropic API prices,
+// not what a Claude subscription pays.
+const summaryCostNote = "(api-cost is the notional Anthropic API price from total_cost_usd; a Claude subscription does not pay it per step)"
 
 func renderAgentSummary(w io.Writer, records []dispatchRecord) {
 	if w == nil {
@@ -2374,21 +2390,19 @@ func renderAgentSummary(w io.Writer, records []dispatchRecord) {
 
 	var (
 		totalElapsed time.Duration
-		totalFresh   int
-		totalCached  int
-		totalOut     int
-		totalCost    float64
+		total        summaryUsageCells
 		anyUsage     bool
 	)
 
+	const row = "%3s  %-*s  %-*s  %-*s  %-*s  %8s  %8s  %8s  %8s  %8s  %8s\n"
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "=== Agent summary ===")
-	fmt.Fprintf(w, "  #  %-*s  %-*s  %-*s  %-*s  %8s  %8s  %8s  %8s  %8s\n",
+	fmt.Fprintf(w, row, "#",
 		agentW, "agent",
 		channelW, "channel",
 		modelW, "model",
 		effortW, "effort",
-		"elapsed", "fresh", "cached", "out", "cost")
+		"elapsed", "input", "cache-rd", "cache-wr", "out", "api-cost")
 
 	for i, r := range records {
 		name := summaryAgentLabel(r)
@@ -2396,41 +2410,37 @@ func renderAgentSummary(w io.Writer, records []dispatchRecord) {
 			name = "✗ " + name
 		}
 		elapsed := r.elapsed.Round(time.Second).String()
-		fresh, cached, out, cost := "—", "—", "—", "—"
+		input, cacheRead, cacheWrite, out, cost := "—", "—", "—", "—", "—"
 		if cells, ok := newSummaryUsageCells(r.usage); ok {
-			fresh, cached, out, cost = cells.fresh, cells.cached, cells.out, cells.cost
-			totalFresh += cells.freshN
-			totalCached += cells.cachedN
-			totalOut += cells.outN
-			totalCost += cells.costN
+			input, cacheRead, cacheWrite, out, cost = cells.strings()
+			total.add(cells)
 			anyUsage = true
 		}
 		totalElapsed += r.elapsed
-		fmt.Fprintf(w, "%3d  %-*s  %-*s  %-*s  %-*s  %8s  %8s  %8s  %8s  %8s\n",
-			i+1,
+		fmt.Fprintf(w, row,
+			strconv.Itoa(i+1),
 			agentW, name,
 			channelW, r.channel,
 			modelW, r.model,
 			effortW, r.effort,
-			elapsed, fresh, cached, out, cost)
+			elapsed, input, cacheRead, cacheWrite, out, cost)
 	}
 
 	// Totals row.
-	totalFreshStr, totalCachedStr, totalOutStr, totalCostStr := "—", "—", "—", "—"
+	input, cacheRead, cacheWrite, out, cost := "—", "—", "—", "—", "—"
 	if anyUsage {
-		totalFreshStr = formatSummaryTokens(totalFresh)
-		totalCachedStr = formatSummaryTokens(totalCached)
-		totalOutStr = formatSummaryTokens(totalOut)
-		totalCostStr = fmt.Sprintf("$%.2f", totalCost)
+		input, cacheRead, cacheWrite, out, cost = total.strings()
 	}
-	fmt.Fprintf(w, "%3s  %-*s  %-*s  %-*s  %-*s  %8s  %8s  %8s  %8s  %8s\n",
+	fmt.Fprintf(w, row,
 		"", agentW, "", channelW, "", modelW, "", effortW, "totals",
 		totalElapsed.Round(time.Second).String(),
-		totalFreshStr, totalCachedStr, totalOutStr, totalCostStr)
+		input, cacheRead, cacheWrite, out, cost)
 
 	if !anyUsage {
 		fmt.Fprintln(w, "(token + cost capture is headless-only; interactive runs show — for those columns)")
+		return
 	}
+	fmt.Fprintln(w, summaryCostNote)
 }
 
 // formatSummaryTokens renders a token count compactly for the agent

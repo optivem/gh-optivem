@@ -66,6 +66,8 @@ func newDoctorCmd() *cobra.Command {
     and the board (project.url, its Status options, the subtype:*
     labels). Each missing item is reported as "missing X, add it like
     this: Y"; a missing required item fails doctor.
+  - ANTHROPIC_API_KEY: when it is set, warns that 'implement' steps will
+    bill the Anthropic API instead of your Claude subscription.
   - orphan claude subprocesses left behind by crashed 'implement' runs
     (Ctrl+C in the parent terminal, terminal closed, kernel kill, panic).
     Run with --orphans to scan, classify, and interactively kill them.
@@ -128,6 +130,7 @@ func runDoctor(opts doctorOptions) error {
 	}
 
 	contractMissing := runRepoContract(doctorContractRemote)
+	warnAPIKeyBilling(os.Stdout, os.Getenv)
 
 	fmt.Println()
 	fmt.Println(separator)

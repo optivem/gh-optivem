@@ -55,3 +55,15 @@ func TestRun_ClaudeCheckSuccessNoFailure(t *testing.T) {
 		t.Errorf("happy ClaudeCheck + nil cfg should pass, got: %v", err)
 	}
 }
+
+func TestAPIKeyBillingWarning(t *testing.T) {
+	set := func(string) string { return "sk-ant-test" }
+	got := APIKeyBillingWarning(set)
+	want := "steps will bill the Anthropic API, not your subscription; unset it to use your plan"
+	if !strings.Contains(got, want) || !strings.Contains(got, "ANTHROPIC_API_KEY") {
+		t.Errorf("warning = %q, want it to name ANTHROPIC_API_KEY and contain %q", got, want)
+	}
+	if got := APIKeyBillingWarning(func(string) string { return "" }); got != "" {
+		t.Errorf("unset key must give no warning, got %q", got)
+	}
+}
