@@ -53,7 +53,10 @@ func TestUp_PortHeldByOtherProject_FailsFastNamingHolder(t *testing.T) {
 	})
 	stubComposeSeams(t,
 		func(string, ...string) error { return nil },
-		func(string, time.Duration, ...string) error { t.Fatal("compose up ran despite the port conflict"); return nil },
+		func(string, time.Duration, ...string) error {
+			t.Fatal("compose up ran despite the port conflict")
+			return nil
+		},
 		func(SystemEntry, HealthOptions) error { return nil },
 	)
 	sys := &SystemConfig{Systems: []SystemEntry{{Label: "local", ComposeFile: "docker-compose.yml"}}}
