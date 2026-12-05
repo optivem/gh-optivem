@@ -56,6 +56,32 @@ jobs:
       - name: Lint workflows
         run: actionlint
 
+      # TestScaffoldAgainstShopCheckout scaffolds every flavor from a real shop
+      # checkout (no GitHub, no Docker) and checks the workflow set, leftover
+      # shop paths in .github/ and actionlint. It skips without
+      # GH_OPTIVEM_SHOP_PATH, so give it the shop version the nightly
+      # acceptance stage would pin (latest meta-v* prerelease): scaffold
+      # breakage then shows up here in minutes, not in the 75-minute nightly.
+      - name: Resolve latest meta-v* shop tag
+        id: shop-tag
+        uses: optivem/actions/resolve-latest-prerelease-tag@v1
+        with:
+          repository: optivem/shop
+          tag-prefix: meta-v
+
+      - name: Checkout shop
+        uses: actions/checkout@v6
+        with:
+          repository: optivem/shop
+          ref: ${{ steps.shop-tag.outputs.tag }}
+          path: _shop
+
+      # Out of the workspace, so `go test ./...` and the Sonar scan of `.` don't see it.
+      - name: Move shop checkout out of the workspace
+        run: |
+          mv _shop "$RUNNER_TEMP/shop"
+          echo "GH_OPTIVEM_SHOP_PATH=$RUNNER_TEMP/shop" >> "$GITHUB_ENV"
+
       - name: Unit tests
         run: go test ./... -v
 
