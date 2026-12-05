@@ -85,7 +85,7 @@ func scopeBannerLine(scope workspace.Scope) string {
 // follow-up plan (see 20260528-0930-approval-tier-ladder.md §D5).
 type commitOptions struct {
 	Repo             string
-	Paths            string
+	Paths            []string // --paths values; each may hold several whitespace-separated paths (see splitPaths)
 	Yes              bool
 	All              bool
 	IncludeUntracked bool
@@ -137,7 +137,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 			if len(args) > 0 {
 				msg = args[0]
 			}
-			if opts.Paths != "" && opts.Repo == "" {
+			if opts.hasPaths() && opts.Repo == "" {
 				exitOnError(errors.New("--paths requires --repo (path semantics are repo-scoped)"))
 			}
 			exitOnError(validateTrailers(opts.Trailers))
@@ -146,7 +146,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 		},
 	}
 	cmd.Flags().StringVar(&opts.Repo, "repo", "", "Only operate on the named repo")
-	cmd.Flags().StringVar(&opts.Paths, "paths", "", `Stage only these space-separated paths (requires --repo)`)
+	cmd.Flags().StringSliceVar(&opts.Paths, "paths", nil, `Stage only these paths (requires --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent`)
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
 	cmd.Flags().BoolVar(&opts.All, "all", false,
 		"With --yes, stage all tracked changes (git add -A scope). Required when --paths is not given — a blanket stage is opt-in for scripted callers, the same foot-gun guard as --include-untracked. No effect interactively or with --paths.")
@@ -162,8 +162,8 @@ func printCommitBanner(scope workspace.Scope, msg string, opts commitOptions) {
 	fmt.Printf("  %s\n", scopeBannerLine(scope))
 	if opts.Repo != "" {
 		fmt.Printf("  Commit Repo: %s\n", opts.Repo)
-		if opts.Paths != "" {
-			fmt.Printf("  Paths: %s\n", opts.Paths)
+		if opts.hasPaths() {
+			fmt.Printf("  Paths: %s\n", opts.pathsLabel())
 		}
 	} else if len(scope.Folders) == 1 {
 		fmt.Printf("  Commit Repo: %s\n", repoBaseName(scope.Folders[0]))
@@ -230,7 +230,7 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 	// changes outside --paths are not ours to commit, so the sync runs in
 	// autostash mode (see pullAndPushRepo) instead of stranding the commit.
 	autostash := false
-	if didCommit && opts.Paths != "" && !workingClean {
+	if didCommit && opts.hasPaths() && !workingClean {
 		clean, err := workingTreeClean(repo)
 		if err != nil {
 			return fmt.Errorf("git status in %s: %w", repo, err)
@@ -393,7 +393,7 @@ func workingTreeClean(repo string) (bool, error) {
 // (true, nil) when a commit landed, (false, nil) when the repo was clean or
 // the user declined.
 func commitOneRepo(repo, msg string, opts commitOptions) (bool, error) {
-	if opts.Paths != "" {
+	if opts.hasPaths() {
 		return commitPathsInRepo(repo, msg, opts)
 	}
 	return commitAllInRepo(repo, msg, opts)
@@ -402,12 +402,12 @@ func commitOneRepo(repo, msg string, opts commitOptions) (bool, error) {
 // commitPathsInRepo is the --paths branch of commitOneRepo: stage only the
 // given paths, confirm, and commit.
 func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
-	pathArgs := splitPaths(opts.Paths)
+	pathArgs := splitPaths(opts.Paths...)
 	if err := runGit(repo, append([]string{"add", "--"}, pathArgs...)...); err != nil {
 		return false, fmt.Errorf("git add in %s: %w", repo, err)
 	}
 	if cleanCached, _ := gitCachedClean(repo); cleanCached {
-		fmt.Printf("  (no staged changes under: %s)\n", opts.Paths)
+		fmt.Printf("  (no staged changes under: %s)\n", opts.pathsLabel())
 		return false, nil
 	}
 	if msg == "" {
@@ -1471,17 +1471,27 @@ func untrackedLines(status string) []string {
 	return out
 }
 
-// splitPaths splits a whitespace-separated path list as the bash word-split
-// would. Empty entries are dropped.
-func splitPaths(s string) []string {
-	fields := strings.Fields(s)
-	out := make([]string, 0, len(fields))
-	for _, f := range fields {
-		if f != "" {
-			out = append(out, f)
-		}
+// splitPaths flattens the --paths values into one path list. Commas and
+// repeated flags are already split by the StringSlice flag; each value is
+// further split on whitespace as the bash word-split would, so
+// `--paths "a b"`, `--paths a,b` and `--paths a --paths b` all yield [a b].
+// Empty entries are dropped.
+func splitPaths(values ...string) []string {
+	var out []string
+	for _, v := range values {
+		out = append(out, strings.Fields(v)...)
 	}
 	return out
+}
+
+// hasPaths reports whether --paths named at least one path.
+func (o commitOptions) hasPaths() bool {
+	return len(splitPaths(o.Paths...)) > 0
+}
+
+// pathsLabel renders the --paths list space-separated for status lines.
+func (o commitOptions) pathsLabel() string {
+	return strings.Join(splitPaths(o.Paths...), " ")
 }
 
 // repoBaseName returns the last path segment of repo for --repo matching.

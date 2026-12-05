@@ -182,12 +182,63 @@ func TestCommitOneRepo_YesWithPathsBypassesAllGate(t *testing.T) {
 		t.Fatalf("write seed: %v", err)
 	}
 
-	committed, err := commitOneRepo(repo, "surgical commit", commitOptions{Yes: true, Paths: "seed.txt"})
+	committed, err := commitOneRepo(repo, "surgical commit", commitOptions{Yes: true, Paths: []string{"seed.txt"}})
 	if err != nil {
 		t.Fatalf("commitOneRepo with --paths should not require --all: %v", err)
 	}
 	if !committed {
 		t.Fatalf("expected committed=true with --paths")
+	}
+}
+
+// TestCommitPaths_AcceptedForms parses each accepted --paths form through the
+// real commit flag set and confirms both files are staged and committed.
+func TestCommitPaths_AcceptedForms(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "space-separated", args: []string{"--paths", "a.txt b.txt"}},
+		{name: "comma-separated", args: []string{"--paths", "a.txt,b.txt"}},
+		{name: "repeated flag", args: []string{"--paths", "a.txt", "--paths", "b.txt"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newCommitCmd()
+			if err := cmd.ParseFlags(tc.args); err != nil {
+				t.Fatalf("parse %v: %v", tc.args, err)
+			}
+			paths, err := cmd.Flags().GetStringSlice("paths")
+			if err != nil {
+				t.Fatalf("get --paths: %v", err)
+			}
+			if got := splitPaths(paths...); strings.Join(got, "|") != "a.txt|b.txt" {
+				t.Fatalf("splitPaths(%q) = %q, want [a.txt b.txt]", paths, got)
+			}
+
+			repo := filepath.Join(t.TempDir(), "forms")
+			initTestRepo(t, repo)
+			writeFile(t, filepath.Join(repo, "a.txt"), "a\n")
+			writeFile(t, filepath.Join(repo, "b.txt"), "b\n")
+			writeFile(t, filepath.Join(repo, "c.txt"), "c\n") // not named: must stay out
+			committed, err := commitOneRepo(repo, "two files", commitOptions{Yes: true, Paths: paths})
+			if err != nil || !committed {
+				t.Fatalf("commitOneRepo: committed=%v err=%v", committed, err)
+			}
+			files := captureGitOut(t, repo, "show", "--name-only", "--pretty=", "HEAD")
+			if got := strings.Join(strings.Fields(files), "|"); got != "a.txt|b.txt" {
+				t.Errorf("want a.txt and b.txt committed (not c.txt), got:\n%s", files)
+			}
+		})
+	}
+}
+
+func TestSplitPaths_EmptyValuesDropped(t *testing.T) {
+	if got := splitPaths("", "  ", "a  b", ""); strings.Join(got, "|") != "a|b" {
+		t.Errorf("splitPaths = %q, want [a b]", got)
+	}
+	if (commitOptions{Paths: []string{" "}}).hasPaths() {
+		t.Errorf("blank --paths must count as no paths")
 	}
 }
 
@@ -885,7 +936,7 @@ func writeFile(t *testing.T, path, content string) {
 
 // pathsCommitOpts is a --paths commit of one file under --yes.
 func pathsCommitOpts(repo, paths string) commitOptions {
-	return commitOptions{Repo: filepath.Base(repo), Paths: paths, Yes: true}
+	return commitOptions{Repo: filepath.Base(repo), Paths: []string{paths}, Yes: true}
 }
 
 func TestCommitAndSyncRepo_PathsDirtyTree_NothingToPull_PushesWithoutPull(t *testing.T) {
