@@ -5,8 +5,9 @@
 //
 // The tree is organized by type:
 //
-//   - commands/ — Claude slash command definitions (.md), written to
-//     ~/.claude/commands/ by `gh optivem claude install`.
+//   - commands/ — only the course slash commands not shipped in the `optivem`
+//     plugin (today `update-plan.md`), written to ~/.claude/commands/ by
+//     `gh optivem claude install`.
 //   - config/   — settings.json and CLAUDE.md, merged into ~/.claude/
 //     non-destructively by `gh optivem claude configure`.
 //
