@@ -53,6 +53,16 @@ runs:
         JITTER_MAX: ${{ inputs.jitter-max-seconds }}
       run: sleep $((RANDOM % (JITTER_MAX + 1)))
 
+    # The scaffold's local docker compose build/up pulls Docker Hub images
+    # (postgres, flyway, wiremock, base images) from this runner, unauthenticated.
+    # Parallel matrix jobs exhaust Docker Hub's pull limit (429 Too Many
+    # Requests), so route pulls through Google's mirror; the daemon falls back to
+    # Docker Hub on a mirror miss. Same fix as optivem/shop#206. Linux only:
+    # the action reconfigures the daemon via systemd.
+    - name: Use Docker Hub mirror
+      if: runner.os == 'Linux'
+      uses: optivem/actions/docker-registry-mirror@v1
+
     - name: Setup Go
       uses: actions/setup-go@v6
       with:
