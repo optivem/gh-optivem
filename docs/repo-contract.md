@@ -35,7 +35,7 @@ Relative paths resolve against the working directory you run the commands from (
 | GitHub board Status option `In QA` | Optional, because the ATDD runtime never reads or writes it; only the QA hand-off lane of the board workflow uses it | the board workflow | yes, as optional |
 | labels `subtype:system-interface-redesign`, `subtype:external-system-interface-redesign`, `subtype:system-implementation-refactoring` | Optional; required before you implement a Task ticket (a Task needs exactly one) | `implement` (`internal/atdd/process/gates`) | yes, through `gh label list -R <repo>` for each repo named in `gh-optivem.yaml` (or the `origin` remote when none is), as optional |
 | markdown board directory (`project.url` with `provider: markdown`) | Required for `implement` with `provider: markdown` | `implement` (`internal/atdd/runtime/tracker/markdown`) | yes |
-| markdown board folders `ready/`, `in-progress/`, `in-acceptance/`, `done/` | Optional; created on first use | `implement` (`internal/atdd/runtime/tracker/markdown`) | yes, as optional |
+| markdown board folders `ready/`, `in-progress/`, `in-acceptance/`, `done/` | Required: `implement`'s preflight (the tracker's `Verify`) refuses the board if any is missing | `implement` (`internal/atdd/runtime/tracker/markdown`) | yes |
 
 When `gh` cannot read the board or the labels within 15 seconds (not logged in, offline), `doctor` prints the item as `not checked`.
 

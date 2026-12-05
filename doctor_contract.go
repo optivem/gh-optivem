@@ -363,7 +363,8 @@ func parseGitHubRemote(remote string) string {
 
 // checkMarkdownBoard checks the markdown board directory (required: the
 // tracker refuses a board root that does not exist) and its status folders
-// (optional: created on first use).
+// (required too: implement's preflight runs the tracker's Verify, which refuses
+// a board missing any of them).
 func checkMarkdownBoard(cfg *projectconfig.Config, base string) []contractItem {
 	it := contractItem{Name: "markdown board " + cfg.Project.URL, Required: true}
 	if cfg.Project.URL == "" {
@@ -378,7 +379,7 @@ func checkMarkdownBoard(cfg *projectconfig.Config, base string) []contractItem {
 		return []contractItem{it}
 	}
 	it.OK = true
-	folders := contractItem{Name: "markdown board folders"}
+	folders := contractItem{Name: "markdown board folders", Required: true}
 	var missing []string
 	for _, d := range markdownBoardDirs {
 		if info, err := os.Stat(filepath.Join(dir, d)); err != nil || !info.IsDir() {
@@ -389,7 +390,7 @@ func checkMarkdownBoard(cfg *projectconfig.Config, base string) []contractItem {
 		folders.OK = true
 		return []contractItem{it, folders}
 	}
-	folders.Problem = fmt.Sprintf("missing %s in markdown board %s (created on first use)", strings.Join(missing, ", "), cfg.Project.URL)
+	folders.Problem = fmt.Sprintf("missing %s in markdown board %s (implement's preflight refuses the board without them)", strings.Join(missing, ", "), cfg.Project.URL)
 	folders.Fix = fmt.Sprintf("`mkdir -p %s/{%s}`", cfg.Project.URL, strings.Join(markdownBoardDirs, ","))
 	return []contractItem{it, folders}
 }
