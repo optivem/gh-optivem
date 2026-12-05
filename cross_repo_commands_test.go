@@ -233,6 +233,49 @@ func TestCommitPaths_AcceptedForms(t *testing.T) {
 	}
 }
 
+// TestCommitPaths_AfterGitMv_RecordsRename: the old path of a staged rename
+// is gone from the working tree, yet --paths must still accept it.
+func TestCommitPaths_AfterGitMv_RecordsRename(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "mv")
+	initTestRepo(t, repo)
+	mustGit(t, repo, "mv", "seed.txt", "renamed.txt")
+
+	committed, err := commitOneRepo(repo, "rename", commitOptions{Yes: true, Paths: []string{"seed.txt renamed.txt"}})
+	if err != nil || !committed {
+		t.Fatalf("commitOneRepo after git mv: committed=%v err=%v", committed, err)
+	}
+	status := captureGitOut(t, repo, "show", "-M", "--name-status", "--pretty=", "HEAD")
+	if !strings.HasPrefix(status, "R") || !strings.Contains(status, "seed.txt") || !strings.Contains(status, "renamed.txt") {
+		t.Errorf("want the commit to record seed.txt -> renamed.txt, got:\n%s", status)
+	}
+}
+
+// TestCommitPaths_AfterGitRm_RecordsDelete: a path removed with git rm exists
+// only in HEAD, yet --paths must still accept it and commit the deletion.
+func TestCommitPaths_AfterGitRm_RecordsDelete(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "rm")
+	initTestRepo(t, repo)
+	mustGit(t, repo, "rm", "-q", "seed.txt")
+
+	committed, err := commitOneRepo(repo, "delete", commitOptions{Yes: true, Paths: []string{"seed.txt"}})
+	if err != nil || !committed {
+		t.Fatalf("commitOneRepo after git rm: committed=%v err=%v", committed, err)
+	}
+	if status := strings.TrimSpace(captureGitOut(t, repo, "show", "--name-status", "--pretty=", "HEAD")); status != "D\tseed.txt" {
+		t.Errorf("want the commit to delete seed.txt, got:\n%s", status)
+	}
+}
+
+// TestCommitPaths_UnknownPath_StillFails: only paths with an already staged
+// deletion are exempt from git add's pathspec check; a typo still fails.
+func TestCommitPaths_UnknownPath_StillFails(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "typo")
+	initTestRepo(t, repo)
+	if _, err := commitOneRepo(repo, "typo", commitOptions{Yes: true, Paths: []string{"nope.txt"}}); err == nil {
+		t.Fatalf("want an error for a path that matches nothing")
+	}
+}
+
 func TestSplitPaths_EmptyValuesDropped(t *testing.T) {
 	if got := splitPaths("", "  ", "a  b", ""); strings.Join(got, "|") != "a|b" {
 		t.Errorf("splitPaths = %q, want [a b]", got)

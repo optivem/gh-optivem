@@ -112,6 +112,10 @@ A commit message is required when any iterated repo has dirty changes.
 it). A "Co-Authored-By: Claude …" trailer is added only when neither the
 message nor a ` + "`--trailer`" + ` already has a Co-Authored-By line.
 
+` + "`--paths`" + ` stages adds, edits and deletions under the named paths
+(` + "`git add -A -- <paths>`" + `); a path whose rename or delete is already
+staged (` + "`git mv`" + `, ` + "`git rm`" + `) is accepted and committed as staged.
+
 With ` + "`--paths`" + `, changes outside the paths (e.g. another session's work in
 the same clone) stay uncommitted and do not block the push: the upstream is
 fetched and, when it has nothing new, the commit is pushed with no pull;
@@ -403,8 +407,20 @@ func commitOneRepo(repo, msg string, opts commitOptions) (bool, error) {
 // given paths, confirm, and commit.
 func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 	pathArgs := splitPaths(opts.Paths...)
-	if err := runGit(repo, append([]string{"add", "--"}, pathArgs...)...); err != nil {
-		return false, fmt.Errorf("git add in %s: %w", repo, err)
+	// -A (pathspec-scoped) also stages deletions under the paths. A path
+	// whose rename or delete is already staged (git mv / git rm) matches
+	// nothing in the index or working tree, and git add rejects such a
+	// pathspec even with -A ("did not match any files"), so it is left out
+	// of the add: its change is staged already. A path that matches nothing
+	// at all (a typo) still reaches git add and fails loudly.
+	addArgs, err := pathsToAdd(repo, pathArgs)
+	if err != nil {
+		return false, err
+	}
+	if len(addArgs) > 0 {
+		if err := runGit(repo, append([]string{"add", "-A", "--"}, addArgs...)...); err != nil {
+			return false, fmt.Errorf("git add in %s: %w", repo, err)
+		}
 	}
 	if cleanCached, _ := gitCachedClean(repo); cleanCached {
 		fmt.Printf("  (no staged changes under: %s)\n", opts.pathsLabel())
@@ -1482,6 +1498,31 @@ func splitPaths(values ...string) []string {
 		out = append(out, strings.Fields(v)...)
 	}
 	return out
+}
+
+// pathsToAdd drops from paths each one that matches nothing in the index or
+// working tree but has a staged deletion under it — the old side of a staged
+// `git mv`, or a `git rm` — since git add would reject it and its change is
+// already in the index. Every other path is kept.
+func pathsToAdd(repo string, paths []string) ([]string, error) {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		present, err := captureGit(repo, "ls-files", "--cached", "--others", "--", p)
+		if err != nil {
+			return nil, fmt.Errorf("git ls-files %s in %s: %w", p, repo, err)
+		}
+		if strings.TrimSpace(present) == "" {
+			deleted, err := captureGit(repo, "diff", "--cached", "--name-only", "--diff-filter=D", "--", p)
+			if err != nil {
+				return nil, fmt.Errorf("git diff --cached %s in %s: %w", p, repo, err)
+			}
+			if strings.TrimSpace(deleted) != "" {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 // hasPaths reports whether --paths named at least one path.

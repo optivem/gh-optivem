@@ -636,6 +636,7 @@ gh optivem commit "Update settings"                                     # stage,
 gh optivem commit --repo myrepo "Fix bug"                               # only operate on the named repo (workspace mode)
 gh optivem commit --repo myrepo --paths "system/monolith/java" "fix"    # stage only the listed paths (requires --repo) — surgical, no sweep
 gh optivem commit --repo myrepo --paths "a b" "fix"                     # same as --paths a,b and --paths a --paths b: spaces, commas and repeats all add paths
+gh optivem commit --repo myrepo --paths "old new" "rename"              # --paths stages adds, edits and deletes under the paths (git add -A); an already staged git mv / git rm is accepted
 gh optivem commit --yes --all "Sync .claude"                            # skip the y/N confirmation; --all opts in to the blanket git add -A sweep
 gh optivem commit --yes "Sync .claude"                                  # ERROR: --yes refuses a blanket stage without --all (use --paths or --all)
 gh optivem sync                                                         # pull + push every repo in scope (no commit)
