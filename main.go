@@ -13,6 +13,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
@@ -259,10 +261,17 @@ be main. --yes skips the confirmation prompt only (the preview is still
 printed, and --overwrite is still required). --dry-run (requires
 --overwrite and that every target repo exists) prints the preview and exits
 without writing anything; add --verbose for full per-file diffs. Without
---yes, a non-interactive run cannot confirm and fails.`,
+--yes, a non-interactive run cannot confirm and fails.
+
+--json prints the final summary as one JSON object on stdout (system,
+repository, actions, backend_repo, frontend_repo, system_repo, errors,
+duration_seconds, debug_branch_url) instead of the summary table; the banner,
+step output and success message then go to stderr, so the output can be piped
+straight into jq.`,
 		Example: `  gh optivem init
   gh optivem init --overwrite --dry-run
-  gh optivem init --overwrite`,
+  gh optivem init --overwrite
+  gh optivem init --json | jq -r .repository`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			// `init` scaffolds a whole SUT from the shop template — repos,
@@ -360,6 +369,15 @@ func hasYAMLAffectingFlags(f *config.RawFlags) bool {
 }
 
 func runInit(cmd *cobra.Command, f *config.RawFlags) {
+	// In JSON mode stdout carries only the summary object: everything else
+	// (prompts, banner, step output, subprocess output, log lines) is routed
+	// to stderr, and the summary is written to the real stdout at the end.
+	summaryOut := io.Writer(nil)
+	if f.JSON {
+		summaryOut = os.Stdout
+		os.Stdout = os.Stderr
+		color.Output = color.Error
+	}
 	pc, sourcePath, err := loadProjectConfigForInit(projectConfigPath, f)
 	if err != nil {
 		log.FatalExit(err.Error())
@@ -391,7 +409,7 @@ func runInit(cmd *cobra.Command, f *config.RawFlags) {
 	allSteps := buildSteps(cfg, pc, gh, sc, &failureNote)
 	errors, totalDuration := executeSteps(allSteps, &failureNote)
 
-	printSummary(cfg, errors, totalDuration)
+	printSummary(cfg, errors, totalDuration, summaryOut)
 
 	// Keep the local scaffold dir on failure so it can be inspected.
 	if errors > 0 {
@@ -826,7 +844,52 @@ func runStep(s stepDef, pos, total int, failureNote *string) (ok bool) {
 	return
 }
 
-func printSummary(cfg *config.Config, errors int, totalDuration time.Duration) {
+// initSummary is the machine-readable summary `init --json` prints. Its JSON
+// keys are a contract: change them only additively.
+type initSummary struct {
+	System          string `json:"system"`
+	Repository      string `json:"repository"`
+	Actions         string `json:"actions"`
+	BackendRepo     string `json:"backend_repo"`
+	FrontendRepo    string `json:"frontend_repo"`
+	SystemRepo      string `json:"system_repo"`
+	Errors          int    `json:"errors"`
+	DurationSeconds int    `json:"duration_seconds"`
+	// DebugBranchURL is reserved by the published shape; init creates no
+	// debug branch today, so it is always empty.
+	DebugBranchURL string `json:"debug_branch_url"`
+}
+
+// buildInitSummary collects the summary values printSummary shows. The
+// per-tier repo URLs are set only for the multirepo layouts that have them.
+func buildInitSummary(cfg *config.Config, errors int, totalDuration time.Duration) initSummary {
+	s := initSummary{
+		System:          cfg.SystemName,
+		Repository:      "https://github.com/" + cfg.FullRepo,
+		Actions:         "https://github.com/" + cfg.FullRepo + "/actions",
+		Errors:          errors,
+		DurationSeconds: int(totalDuration.Round(time.Second) / time.Second),
+	}
+	if cfg.RepoStrategy == "multirepo" {
+		if cfg.Arch == "multitier" {
+			s.BackendRepo = "https://github.com/" + cfg.BackendFullRepo
+			s.FrontendRepo = "https://github.com/" + cfg.FrontendFullRepo
+		} else {
+			s.SystemRepo = "https://github.com/" + cfg.SystemFullRepo
+		}
+	}
+	return s
+}
+
+// writeInitSummaryJSON writes s to w as one JSON object followed by a newline.
+func writeInitSummaryJSON(w io.Writer, s initSummary) error {
+	return json.NewEncoder(w).Encode(s)
+}
+
+// printSummary prints the end-of-run result line and summary table. With a
+// non-nil jsonOut (init --json) the table is replaced by one JSON object
+// written to jsonOut; the result line still goes to the (redirected) log.
+func printSummary(cfg *config.Config, errors int, totalDuration time.Duration, jsonOut io.Writer) {
 	fmt.Println()
 	fmt.Println(separator)
 	if errors > 0 {
@@ -842,6 +905,12 @@ func printSummary(cfg *config.Config, errors int, totalDuration time.Duration) {
 		}
 	} else {
 		log.Successf("All steps passed! Completed in %s", formatDuration(totalDuration))
+	}
+	if jsonOut != nil {
+		if err := writeInitSummaryJSON(jsonOut, buildInitSummary(cfg, errors, totalDuration)); err != nil {
+			log.Errorf("Write JSON summary: %v", err)
+		}
+		return
 	}
 	fmt.Println()
 	fmt.Printf("  System:     %s\n", cfg.SystemName)

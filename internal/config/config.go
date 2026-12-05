@@ -120,6 +120,7 @@ type Config struct {
 	BugReport    bool   // opt in to auto-creating a GitHub issue on failure (default: off)
 	Verbose      bool   // enable debug output
 	Quiet        bool   // suppress info-level output
+	JSON         bool   // print the final summary as one JSON object on stdout; all other output goes to stderr
 	LogFile      string // optional path to mirror plain-text log output
 	AssumeYes    bool   // skip all interactive confirmations (--report-bug, project-board status-ensure)
 	Overwrite    bool   // opt in to scaffolding into repositories that already exist on GitHub
@@ -565,6 +566,7 @@ type RawFlags struct {
 	BugReport    bool
 	Verbose      bool
 	Quiet        bool
+	JSON         bool
 	AssumeYes    bool
 	Overwrite    bool
 	DryRun       bool
@@ -633,6 +635,7 @@ func BindInitFlags(cmd *cobra.Command, f *RawFlags) {
 	fs.StringVar(&f.ShopRef, "shop-ref", "", "Pin optivem/shop to this ref (tag, SHA, or branch — e.g. meta-v1.2.3, main, a1b2c3d). Overrides build-time pin. Default: latest meta-v* release.")
 	fs.BoolVarP(&f.Verbose, "verbose", "v", false, "Enable debug output (retry/wait chatter, diagnostics)")
 	fs.BoolVarP(&f.Quiet, "quiet", "q", false, "Suppress info-level output (warnings and errors still shown)")
+	fs.BoolVar(&f.JSON, "json", false, "Print the final summary as one JSON object on stdout (keys: system, repository, actions, backend_repo, frontend_repo, system_repo, errors, duration_seconds, debug_branch_url); the banner, step output and success message go to stderr")
 	fs.StringVar(&f.LogFile, "log-file", "", "Override path for the plain-text log mirror (default: $TEMP/gh-optivem-<timestamp>.log; always written so failures can be attached to bug reports)")
 	fs.BoolVarP(&f.AssumeYes, "yes", "y", false, "Skip interactive confirmations (--report-bug confirmation, project-board status-ensure on supplied --project-url, and the --overwrite preview prompt). Does not imply --overwrite and still prints the preview. Expected pattern for CI/unattended runs.")
 	fs.BoolVar(&f.Overwrite, "overwrite", false, "Opt in to scaffolding into repositories that already exist on GitHub: existing repos are reused (not recreated), new files are added, and files that clash with the scaffold are replaced. Without this flag, init fails if any target repository already exists.")
@@ -1352,6 +1355,7 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 		BugReport:       f.BugReport,
 		Verbose:         f.Verbose,
 		Quiet:           f.Quiet,
+		JSON:            f.JSON,
 		LogFile:         logFilePath,
 		AssumeYes:       f.AssumeYes,
 		Overwrite:       f.Overwrite,

@@ -162,6 +162,7 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 - `--log-file` — override path for the plain-text log mirror (default: `$TEMP/gh-optivem-<timestamp>.log`; always written).
 - `--verbose` / `-v` — enable debug output (retry/wait chatter, diagnostics).
 - `--quiet` / `-q` — suppress info-level output (warnings and errors still shown).
+- `--json` — print the final summary as one JSON object on stdout instead of the summary table, and send everything else (banner, step output, success message) to stderr, so `gh optivem init ... --json | jq` works without `2>/dev/null`. Keys: `system`, `repository`, `actions`, `backend_repo`, `frontend_repo`, `system_repo` (the per-tier repo URLs, empty when the layout has none), `errors`, `duration_seconds`, `debug_branch_url` (reserved, always empty today). Nothing is printed on stdout if `init` stops before the summary (for example `--dry-run` or a fatal error). The keys are a contract and only change additively.
 
 ### Where `gh-optivem.yaml` lands
 
