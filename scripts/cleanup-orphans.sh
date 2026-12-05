@@ -175,6 +175,13 @@ else
           "${SONAR_API_URL}/projects/delete" \
           -d "project=${project_key}") || {
             rc=$?
+            # A project can vanish between the search and the delete (e.g. the
+            # acceptance stage's own teardown deletes it): 404 "not found" means
+            # the goal is already met, so carry on. curl exit 22 is an HTTP error.
+            if [[ "$rc" == "22" && "$sonar_delete_response" == *"not found"* ]]; then
+              echo "  Already deleted: $project_key"
+              continue
+            fi
             echo "ERROR: SonarCloud delete failed for ${project_key} (curl exit $rc)" >&2
             echo "Response body: $sonar_delete_response" >&2
             exit "$rc"
