@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -27,6 +28,17 @@ var stackLockDir = func() (string, error) {
 	return filepath.Join(dir, "stacks"), nil
 }
 
+// The setup lock (runner.RunSetup) lives beside the stack locks, under setup/.
+func init() {
+	runner.SetupLockDir = func() (string, error) {
+		dir, err := userstate.Dir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, "setup"), nil
+	}
+}
+
 // stackProjectNames returns the compose project name of every system in sys.
 var stackProjectNames = func(sys *runner.SystemConfig, cwd string) []string {
 	var names []string
@@ -42,20 +54,56 @@ var (
 	signalOnce  sync.Once
 )
 
-// onExit registers fn to run before exitOnError exits and on Ctrl+C / SIGTERM.
+// onExit registers fn to run before exitOnError exits, and installs the
+// SIGINT / SIGTERM handler (see handleSignal).
 func onExit(fn func()) {
 	exitHooksMu.Lock()
 	exitHooks = append(exitHooks, fn)
 	exitHooksMu.Unlock()
 	signalOnce.Do(func() {
-		ch := make(chan os.Signal, 1)
+		ch := make(chan os.Signal, 2)
 		signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
 		go func() {
-			<-ch
-			runExitHooks()
-			os.Exit(130)
+			for sig := range ch {
+				if handleSignal(sig, os.Stderr) {
+					os.Exit(interruptExitCode(sig))
+				}
+			}
 		}()
 	})
+}
+
+// handleSignal handles SIGINT / SIGTERM while a command holds the stack lock.
+// The first signal does not exit: it is forwarded to the running child
+// processes (runner.Interrupt) and the command stops starting new work, so
+// it returns through its normal path (summaries, result merge) and releases
+// the lock only after the children ended. A second signal reports true: exit
+// now, leaving the lock to the stale-lock reclaim.
+func handleSignal(sig os.Signal, out io.Writer) (exitNow bool) {
+	if runner.Interrupted() != nil {
+		return true
+	}
+	fmt.Fprintf(out, "\nInterrupted (%v): stopping child processes; the stack lock is released when they have ended. Send the signal again to exit now.\n", sig)
+	runner.Interrupt(sig)
+	return false
+}
+
+// interruptExitCode is the conventional exit status for a signal: 128 + its
+// number (130 for SIGINT, 143 for SIGTERM).
+func interruptExitCode(sig os.Signal) int {
+	if s, ok := sig.(syscall.Signal); ok {
+		return 128 + int(s)
+	}
+	return 1
+}
+
+// exitCodeFor is the exit status of a failing command: the interrupt's when it
+// was interrupted, else 1.
+func exitCodeFor() int {
+	if sig := runner.Interrupted(); sig != nil {
+		return interruptExitCode(sig)
+	}
+	return 1
 }
 
 // runExitHooks runs (once) every hook registered with onExit.
@@ -93,7 +141,14 @@ func lockStack(sys *runner.SystemConfig, systemCwd string, wait bool) (func(), e
 		return nil, err
 	}
 	var once sync.Once
-	rel := func() { once.Do(release) }
+	rel := func() {
+		once.Do(release)
+		// An interrupted command that still got here normally exits with the
+		// signal's status once its lock is released.
+		if sig := runner.Interrupted(); sig != nil {
+			os.Exit(interruptExitCode(sig))
+		}
+	}
 	onExit(rel)
 	return rel, nil
 }
@@ -102,7 +157,9 @@ func lockStack(sys *runner.SystemConfig, systemCwd string, wait bool) (func(), e
 const stackLockHelp = `One command at a time per stack: system-test run and system start / stop /
 clean take a lock per compose project (in the user-level gh-optivem state
 dir, shared by every checkout of the same stack) holding the pid, start time
-and command. A second call while it is held fails naming the holder; --wait
+and command (released after the child processes ended, also on Ctrl+C,
+which exits 130; SIGTERM exits 143). A second call while it is held fails
+naming the holder; --wait
 queues behind it instead (first come, first served). A lock whose process is
 gone is replaced with a one-line notice.`
 

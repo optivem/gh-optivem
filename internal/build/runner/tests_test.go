@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/optivem/gh-optivem/internal/build/stacklock"
 )
 
 func TestAppendTestFilterFullFlagAppendsAsArg(t *testing.T) {
@@ -775,15 +777,30 @@ func TestFormatDur(t *testing.T) {
 	}
 }
 
+// TestMain keeps the setup locks of every RunSetup test out of the user state
+// dir.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "runner-setup-locks")
+	if err != nil {
+		panic(err)
+	}
+	SetupLockDir = func() (string, error) { return dir, nil }
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 // TestRunSetupWaitsForSetupLock: a second setup in the same tests dir waits
-// for the setup lock and fails loud naming the holder after the timeout; a
-// dead holder's lock is reclaimed.
+// for the setup lock (kept in the state dir, not the tests tree) and fails
+// loud naming the holder after the timeout; a dead holder's lock is reclaimed.
 func TestRunSetupWaitsForSetupLock(t *testing.T) {
 	dir := t.TempDir()
-	orig := setupLockTimeout
-	t.Cleanup(func() { setupLockTimeout = orig })
+	lockDir := t.TempDir()
+	origDir, orig := SetupLockDir, setupLockTimeout
+	t.Cleanup(func() { SetupLockDir, setupLockTimeout = origDir, orig })
+	SetupLockDir = func() (string, error) { return lockDir, nil }
 	setupLockTimeout = 50 * time.Millisecond
-	lock := filepath.Join(dir, ".gh-optivem-setup.lock")
+	lock := stacklock.Path(lockDir, setupLockKey(dir))
 	// Our own pid is alive: the lock is held.
 	if err := os.WriteFile(lock, []byte(`{"pid":`+strconv.Itoa(os.Getpid())+`,"command":"gh optivem system-test setup"}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -802,5 +819,11 @@ func TestRunSetupWaitsForSetupLock(t *testing.T) {
 	}
 	if _, err := os.Stat(lock); !os.IsNotExist(err) {
 		t.Fatal("setup lock must be removed after setup")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("setup must not write into the tests dir, found %v", entries)
+	}
+	if setupLockKey(dir) == setupLockKey(t.TempDir()) {
+		t.Fatal("different tests dirs need different setup locks")
 	}
 }

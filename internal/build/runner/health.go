@@ -52,6 +52,9 @@ func WaitForURL(url string, opts HealthOptions) error {
 	}
 	client := &http.Client{Timeout: opts.timeout()}
 	for i := 0; i < opts.attempts(); i++ {
+		if Interrupted() != nil {
+			return errInterrupted()
+		}
 		resp, err := client.Get(url)
 		if err == nil {
 			resp.Body.Close()

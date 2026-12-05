@@ -197,3 +197,56 @@ func TestWaitTimeoutFailsNamingHolder(t *testing.T) {
 		t.Fatal("the empty queue dir must be removed")
 	}
 }
+
+// TestStaleReclaimRaceKeepsWinnersLock simulates the interleaving: A and B both
+// read the same dead holder; A reclaims it and takes the lock; B's reclaim,
+// based on the old content, must not remove A's live lock.
+func TestStaleReclaimRaceKeepsWinnersLock(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "shop", holder(100, "dead"))
+	path := Path(dir, "shop")
+	opts := Options{Alive: alive(200, 300)}
+	hA, rawA, liveA := readHolder(path, opts)
+	hB, rawB, liveB := readHolder(path, opts)
+	if liveA || liveB {
+		t.Fatal("pid 100 is dead")
+	}
+	var out bytes.Buffer
+	if !reclaimStale(path, "shop", rawA, hA, &out) {
+		t.Fatal("A must reclaim the stale lock")
+	}
+	if ok, err := tryCreate(path, holder(200, "A")); !ok || err != nil {
+		t.Fatalf("A must take the lock: %v %v", ok, err)
+	}
+	if reclaimStale(path, "shop", rawB, hB, &out) {
+		t.Fatal("B must not remove A's live lock")
+	}
+	if got, _ := Read(dir, "shop"); got.Pid != 200 {
+		t.Fatalf("lock held by %d, want A (200)", got.Pid)
+	}
+	// B's full acquire now reports A as the holder.
+	if _, err := Acquire(dir, []string{"shop"}, holder(300, "B"), opts); err == nil || !strings.Contains(err.Error(), "pid 200") {
+		t.Fatalf("want B refused naming A, got %v", err)
+	}
+	if strings.Count(out.String(), "Removed stale lock") != 1 {
+		t.Fatalf("exactly one reclaim notice, got %q", out.String())
+	}
+}
+
+// TestReclaimWaitsForGuard: while another caller holds the reclaim guard, a
+// reclaim does nothing.
+func TestReclaimWaitsForGuard(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "shop", holder(100, "dead"))
+	path := Path(dir, "shop")
+	if err := os.WriteFile(path+".reclaim", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h, raw, _ := readHolder(path, Options{Alive: alive()})
+	if reclaimStale(path, "shop", raw, h, &bytes.Buffer{}) {
+		t.Fatal("reclaim must not proceed while the guard is held")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("lock must still exist")
+	}
+}

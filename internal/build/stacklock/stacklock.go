@@ -12,6 +12,7 @@
 package stacklock
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,14 +115,16 @@ func Acquire(dir string, keys []string, self Holder, opts Options) (func(), erro
 func acquireOne(dir, key string, self Holder, opts Options) (string, error) {
 	path := Path(dir, key)
 	if !opts.Wait {
-		for attempt := 0; attempt < 3; attempt++ {
+		for attempt := 0; attempt < 50; attempt++ {
 			ok, err := tryCreate(path, self)
 			if err != nil || ok {
 				return path, err
 			}
-			holder, live := readHolder(path, opts)
+			holder, raw, live := readHolder(path, opts)
 			if !live {
-				reclaimStale(path, key, holder, opts.Out)
+				if !reclaimStale(path, key, raw, holder, opts.Out) {
+					time.Sleep(20 * time.Millisecond) // another caller is reclaiming
+				}
 				continue
 			}
 			return "", &HeldError{Stack: key, Path: path, Holder: holder}
@@ -148,7 +151,7 @@ func acquireOne(dir, key string, self Holder, opts Options) (string, error) {
 	}
 	for {
 		if !deadline.IsZero() && time.Now().After(deadline) {
-			holder, _ := readHolder(path, opts)
+			holder, _, _ := readHolder(path, opts)
 			return "", fmt.Errorf("timed out after %s waiting for %s: %w", opts.Timeout, key, &HeldError{Stack: key, Path: path, Holder: holder})
 		}
 		if firstInQueue(queue, filepath.Base(ticket), opts) {
@@ -159,9 +162,9 @@ func acquireOne(dir, key string, self Holder, opts Options) (string, error) {
 			if ok {
 				return path, nil
 			}
-			holder, live := readHolder(path, opts)
+			holder, raw, live := readHolder(path, opts)
 			if !live {
-				reclaimStale(path, key, holder, opts.Out)
+				reclaimStale(path, key, raw, holder, opts.Out)
 				continue
 			}
 			if !announced {
@@ -229,8 +232,9 @@ func tryCreate(path string, self Holder) (bool, error) {
 // create and write) is treated as held before it counts as stale.
 const unreadableGrace = 30 * time.Second
 
-// readHolder reads the lock's holder and whether it is live.
-func readHolder(path string, opts Options) (Holder, bool) {
+// readHolder reads the lock's holder, its raw content (what a stale
+// reclaim must still find before it removes the file) and whether it is live.
+func readHolder(path string, opts Options) (Holder, []byte, bool) {
 	var h Holder
 	data, err := os.ReadFile(path)
 	if err == nil {
@@ -238,20 +242,47 @@ func readHolder(path string, opts Options) (Holder, bool) {
 	}
 	if err != nil || h.Pid <= 0 {
 		if info, statErr := os.Stat(path); statErr == nil && time.Since(info.ModTime()) < unreadableGrace {
-			return Holder{Command: "unknown (lock file being written)", Started: info.ModTime()}, true
+			return Holder{Command: "unknown (lock file being written)", Started: info.ModTime()}, data, true
 		}
-		return h, false
+		return h, data, false
 	}
-	return h, opts.Alive(h.Pid)
+	return h, data, opts.Alive(h.Pid)
 }
 
-func reclaimStale(path, key string, h Holder, out io.Writer) {
-	_ = os.Remove(path)
+// reclaimGuardStale is the age after which a reclaim guard left by a crashed
+// process is ignored (a reclaim takes milliseconds).
+const reclaimGuardStale = 10 * time.Second
+
+// reclaimStale removes a lock judged stale, but only while it still holds the
+// content that was judged (judged). Two callers can read the same dead holder;
+// the first removes it and takes the lock, and the second must not remove that
+// new, live lock. Removal therefore happens under an exclusive reclaim guard
+// (<lock>.reclaim, created with O_EXCL) after re-reading the lock. Reports
+// whether it removed the lock; a caller that lost the race simply retries.
+func reclaimStale(path, key string, judged []byte, h Holder, out io.Writer) bool {
+	guard := path + ".reclaim"
+	g, err := os.OpenFile(guard, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		if info, statErr := os.Stat(guard); statErr == nil && time.Since(info.ModTime()) > reclaimGuardStale {
+			_ = os.Remove(guard)
+		}
+		return false
+	}
+	_ = g.Close()
+	defer os.Remove(guard)
+	current, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(current, judged) {
+		return false
+	}
+	if err := os.Remove(path); err != nil {
+		return false
+	}
 	if h.Pid > 0 {
 		fmt.Fprintf(out, "Removed stale lock for stack %s: %s is no longer running.\n", key, h.describe())
 	} else {
 		fmt.Fprintf(out, "Removed unreadable stale lock for stack %s (%s).\n", key, path)
 	}
+	return true
 }
 
 // removeIfOwned removes the lock only while it still names pid, so a release

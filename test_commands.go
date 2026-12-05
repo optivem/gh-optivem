@@ -208,7 +208,8 @@ func newTestSetupCmd() *cobra.Command {
 		Long: `Run setupCommands from tests.yaml (prepare the test harness).
 
 Two setups at once in one tests directory corrupt its build output, so setup
-takes .gh-optivem-setup.lock there (pid and start time): a second setup waits
+takes a lock for that directory (in the user-level gh-optivem state dir, under
+setup/, holding pid and start time): a second setup waits
 for the first and fails after 15 minutes naming the holder; a lock whose
 process is gone is replaced with a one-line notice.`,
 		Example: `  gh optivem system-test setup`,

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/build/runner"
@@ -63,5 +64,51 @@ func TestLockingCommandsHaveWaitFlagAndHelp(t *testing.T) {
 		if !strings.Contains(c.long, "--wait") || !strings.Contains(c.long, "lock") {
 			t.Errorf("%s: --help must describe the stack lock", c.name)
 		}
+	}
+}
+
+// TestHandleSignal_FirstForwardsSecondExits: the first signal does not exit
+// (the lock is released only after the children ended, on the normal return
+// path); a second one exits at once.
+func TestHandleSignal_FirstForwardsSecondExits(t *testing.T) {
+	t.Cleanup(runner.ResetInterrupt)
+	var out strings.Builder
+	if handleSignal(syscall.SIGTERM, &out) {
+		t.Fatal("first signal must not exit")
+	}
+	if runner.Interrupted() != syscall.SIGTERM || !strings.Contains(out.String(), "lock is released when they have ended") {
+		t.Fatalf("first signal must interrupt the runner: %v %q", runner.Interrupted(), out.String())
+	}
+	if exitCodeFor() != 143 {
+		t.Fatalf("exit code after SIGTERM = %d, want 143", exitCodeFor())
+	}
+	if !handleSignal(syscall.SIGINT, &out) {
+		t.Fatal("second signal must exit")
+	}
+}
+
+func TestInterruptExitCode(t *testing.T) {
+	if got := interruptExitCode(syscall.SIGINT); got != 130 {
+		t.Errorf("SIGINT: %d", got)
+	}
+	if got := interruptExitCode(syscall.SIGTERM); got != 143 {
+		t.Errorf("SIGTERM: %d", got)
+	}
+	if got := exitCodeFor(); got != 1 {
+		t.Errorf("no interrupt: %d", got)
+	}
+}
+
+// TestSetupLockDirIsInStateDir: the CLI keeps setup locks in the user state
+// dir, not in the tests working tree.
+func TestSetupLockDirIsInStateDir(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", os.Getenv("XDG_STATE_HOME"))
+	if runner.SetupLockDir == nil {
+		t.Fatal("SetupLockDir must be wired")
+	}
+	dir, err := runner.SetupLockDir()
+	if err != nil || !strings.HasPrefix(dir, os.Getenv("XDG_STATE_HOME")) || !strings.HasSuffix(dir, "setup") {
+		t.Fatalf("got %q, %v", dir, err)
 	}
 }

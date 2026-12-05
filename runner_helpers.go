@@ -35,7 +35,7 @@ func exitOnError(err error) {
 	}
 	fmt.Fprintf(os.Stderr, errorFormat, err)
 	runExitHooks()
-	os.Exit(1)
+	os.Exit(exitCodeFor())
 }
 
 // exitOnSystemError is exitOnError for the compose lifecycle commands: a

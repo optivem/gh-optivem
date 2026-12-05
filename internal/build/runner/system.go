@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -174,6 +173,9 @@ func Up(sys *SystemConfig, cwd string, opts SystemOptions) error {
 		return err
 	}
 	for _, s := range sys.Systems {
+		if Interrupted() != nil {
+			return errInterrupted()
+		}
 		fmt.Fprintf(os.Stdout, "\n=== System: %s ===\n", s.Label)
 		healthy := !opts.Restart && IsAnyURLUp(s, opts.Health)
 		if healthy {
@@ -223,6 +225,9 @@ func upOne(s SystemEntry, cwd string, opts SystemOptions, healthy bool) error {
 			break
 		}
 		lastErr = err
+		if Interrupted() != nil {
+			break
+		}
 		retriable := errors.Is(err, context.DeadlineExceeded) || transientNetRE.MatchString(err.Error())
 		if attempt < maxAttempts && retriable {
 			reason := "transient network error"
@@ -540,6 +545,9 @@ func printEndpointsForEntry(w io.Writer, s SystemEntry) {
 func Down(sys *SystemConfig, cwd string) error {
 	var firstErr error
 	for _, s := range sys.Systems {
+		if Interrupted() != nil {
+			return errInterrupted()
+		}
 		fmt.Fprintf(os.Stdout, "\n=== Stop %s ===\n", s.Label)
 		if err := downOne(s, cwd); err != nil {
 			fmt.Fprintf(os.Stderr, "warn: down %s: %v\n", s.Label, err)
@@ -560,6 +568,9 @@ func Down(sys *SystemConfig, cwd string) error {
 func Clean(sys *SystemConfig, cwd string) error {
 	var firstErr error
 	for _, s := range sys.Systems {
+		if Interrupted() != nil {
+			return errInterrupted()
+		}
 		fmt.Fprintf(os.Stdout, "\n=== Clean %s ===\n", s.Label)
 		if err := runCompose(cwd, "-f", s.ComposeFile, "down", "-v", "--rmi", "local"); err != nil {
 			fmt.Fprintf(os.Stderr, "warn: clean %s: %v\n", s.Label, err)
@@ -603,7 +614,7 @@ func downOne(s SystemEntry, cwd string) error {
 // been redirected to a log file the user does not look at.
 func runCompose(cwd string, args ...string) error {
 	full := append([]string{"compose"}, args...)
-	cmd := exec.Command("docker", full...)
+	cmd := newChildCmd(nil, "docker", full...)
 	cmd.Dir = cwd
 	tail := &tailWriter{cap: 16 * 1024}
 	cmd.Stdout = io.MultiWriter(os.Stdout, tail)
@@ -637,10 +648,10 @@ func (e *composeExecError) Unwrap() error { return e.Err }
 // stdio, not to its exit code. To make those visible to the caller's retry
 // regex, the last 16KB of stdio are mirrored into the returned error message.
 func runComposeCtx(cwd string, timeout time.Duration, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := withInterrupt(timeout)
 	defer cancel()
 	full := append([]string{"compose"}, args...)
-	cmd := exec.CommandContext(ctx, "docker", full...)
+	cmd := newChildCmd(ctx, "docker", full...)
 	cmd.Dir = cwd
 	tail := &tailWriter{cap: 16 * 1024}
 	cmd.Stdout = io.MultiWriter(os.Stdout, tail)
@@ -658,7 +669,7 @@ func runComposeCtx(cwd string, timeout time.Duration, args ...string) error {
 // runDocker executes `docker <args...>` with output streamed to the user
 // and the last 16 KB mirrored into the returned error.
 func runDocker(cwd string, args ...string) error {
-	cmd := exec.Command("docker", args...)
+	cmd := newChildCmd(nil, "docker", args...)
 	cmd.Dir = cwd
 	tail := &tailWriter{cap: 16 * 1024}
 	cmd.Stdout = io.MultiWriter(os.Stdout, tail)
@@ -673,7 +684,7 @@ func runDocker(cwd string, args ...string) error {
 // dockerCapture runs `docker <args...>` and returns its stdout. Used for
 // machine-readable docker queries (e.g. `docker ps -aq`).
 func dockerCapture(cwd string, args ...string) (string, error) {
-	cmd := exec.Command("docker", args...)
+	cmd := newChildCmd(nil, "docker", args...)
 	cmd.Dir = cwd
 	out, err := cmd.Output()
 	return string(out), err
@@ -684,7 +695,7 @@ func dockerCapture(cwd string, args ...string) (string, error) {
 // returned error so the cause (bad compose file, daemon down) is self-contained
 // rather than a bare "exit status N".
 func dockerCaptureChecked(cwd string, args ...string) (string, error) {
-	cmd := exec.Command("docker", args...)
+	cmd := newChildCmd(nil, "docker", args...)
 	cmd.Dir = cwd
 	var stderr strings.Builder
 	cmd.Stderr = &stderr

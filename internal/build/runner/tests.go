@@ -1,12 +1,13 @@
 package runner
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -164,6 +165,12 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 	// abort leaves the isolated partitions' reports absent (plan 20260629-1726).
 
 	for _, suite := range suites {
+		if Interrupted() != nil {
+			if tally.firstErr == nil {
+				tally.firstErr = errInterrupted()
+			}
+			break
+		}
 		start := time.Now()
 		executed, counted, names, err := runOneSuite(suite, tests.TestFilter, tests.TestFilterJoin, testsCwd, opts)
 		dur := time.Since(start)
@@ -573,9 +580,22 @@ func nameExecuted(requested string, executed map[string]bool) bool {
 	return false
 }
 
-// setupLockKey names the setup lock file in the tests dir
-// (<testsCwd>/.gh-optivem-setup.lock).
-const setupLockKey = ".gh-optivem-setup"
+// SetupLockDir returns where the setup locks live. The CLI points it at the
+// user-level gh-optivem state dir (beside the stack locks), so nothing is
+// written into the tests working tree; internal/build may not import
+// userstate, hence the injection. Nil runs setup without a lock.
+var SetupLockDir func() (string, error)
+
+// setupLockKey keys the setup lock by the tests dir's absolute path: its base
+// name for readability plus a hash of the full path.
+func setupLockKey(testsCwd string) string {
+	abs, err := filepath.Abs(testsCwd)
+	if err != nil {
+		abs = testsCwd
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(abs)))
+	return "setup-" + filepath.Base(abs) + "-" + hex.EncodeToString(sum[:6])
+}
 
 // setupLockTimeout bounds how long RunSetup waits for another setup in the
 // same tests dir before failing.
@@ -587,12 +607,22 @@ var setupLockTimeout = 15 * time.Minute
 func RunSetup(tests *TestsConfig, testsCwd string) error {
 	// Two setups at once in one tests dir corrupt its build output, so a
 	// second one waits for the first (and fails after setupLockTimeout).
-	release, err := stacklock.Acquire(testsCwd, []string{setupLockKey}, stacklock.Holder{
-		Pid:     os.Getpid(),
-		Started: time.Now(),
-		Command: "gh optivem system-test setup",
-		Cwd:     testsCwd,
-	}, stacklock.Options{Wait: true, Timeout: setupLockTimeout})
+	release := func() {}
+	var lockDir string
+	var err error
+	if SetupLockDir != nil {
+		lockDir, err = SetupLockDir()
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: setup lock disabled: %v\n", err)
+	} else if lockDir != "" {
+		release, err = stacklock.Acquire(lockDir, []string{setupLockKey(testsCwd)}, stacklock.Holder{
+			Pid:     os.Getpid(),
+			Started: time.Now(),
+			Command: "gh optivem system-test setup",
+			Cwd:     testsCwd,
+		}, stacklock.Options{Wait: true, Timeout: setupLockTimeout})
+	}
 	if err != nil {
 		return fmt.Errorf("system-test setup: %w", err)
 	}
@@ -800,7 +830,7 @@ func runShell(command, cwd string, env map[string]string) error {
 	if len(parts) == 0 {
 		return errors.New("empty command")
 	}
-	cmd := exec.Command(pathx.NormalizeExe(parts[0]), parts[1:]...)
+	cmd := newChildCmd(nil, pathx.NormalizeExe(parts[0]), parts[1:]...)
 	cmd.Dir = cwd
 	tail := &tailWriter{cap: 16 * 1024}
 	cmd.Stdout = io.MultiWriter(os.Stdout, tail)
