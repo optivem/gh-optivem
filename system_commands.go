@@ -98,7 +98,13 @@ running. It is the prerequisite for --external-only.
 stand-ins only: the compose services whose build context or bind-mount source
 lies under an external-systems: registry stub.path / simulator.path in
 gh-optivem.yaml. The system under test and the database are not rebuilt or
-recreated (--no-deps). It is an error if no service matches.`,
+recreated (--no-deps). It is an error if no service matches.
+
+Before compose up, every host port the stack publishes is checked with
+docker ps: a port held by a container of another compose project (e.g. a
+second stack on the same docker host) fails the start right away, naming the
+container and its compose project. Ports that are free or held by the stack's
+own project pass.`,
 		Example: `  gh optivem system start --restart
   gh optivem system start --restart --external-only`,
 		Run: func(cmd *cobra.Command, args []string) {

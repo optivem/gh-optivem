@@ -179,6 +179,9 @@ func Up(sys *SystemConfig, cwd string, opts SystemOptions) error {
 		if healthy {
 			fmt.Fprintln(os.Stdout, "System is already running, rebuilding changed services in place")
 		}
+		if err := checkHostPorts(s, cwd); err != nil {
+			return err
+		}
 		if err := upOne(s, cwd, opts, healthy); err != nil {
 			return err
 		}

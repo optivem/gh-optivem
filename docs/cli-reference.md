@@ -497,6 +497,8 @@ gh optivem system start --up-timeout 10m  # per-attempt timeout for `docker comp
 
 `--external-only` (requires `--restart`) narrows the recreate to the external-system stand-ins: the compose services whose build context or bind-mount source lies under a `stub.path` / `simulator.path` of the `external-systems:` registry in `gh-optivem.yaml`. The system under test and the database are not rebuilt or recreated (`--no-deps`). It is an error when `--restart` is missing, when the registry declares no stand-in paths, or when no compose service matches them. `characterize` uses it after a stub or simulator changes.
 
+Before `docker compose up`, `system start` checks every host port the stack publishes (`docker compose config`) with `docker ps --filter publish=<port>`. A port held by a container of another compose project (read from its `com.docker.compose.project` label), for example a second agent's stack on the same docker host, fails the start right away: `host port 8192 is held by container shop-b-backend-1 (compose project shop-b)`. Free ports and ports held by the stack's own project pass, and when docker cannot be queried the check is skipped (compose then reports the conflict itself).
+
 ### Probe system status
 
 Snapshot probe of every component + external-system URL in `systems.yaml`. Prints `OK` or `DOWN` per entry and exits non-zero if any are DOWN, so it can be used in shell pipelines.
