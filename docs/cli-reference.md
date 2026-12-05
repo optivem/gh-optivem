@@ -177,7 +177,7 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 |---|---|---|
 | `description` | You write a few informal sentences (`--description`, `--description-file`, a terminal prompt, or edit the file). | `docs/product.md` |
 | `prototype` | An agent builds linked static HTML screens, covering normal and edge/empty states. You give feedback in plain language until you approve. The prototype is a throwaway spec; the real UI is built later by the ATDD agents in the scaffolded frontend tech. | `docs/prototype/` |
-| `use-case-diagram` | From the approved prototype: a screen to use case table and the use case diagram, with the external systems as secondary actors. | `docs/use-cases.md` |
+| `use-case-diagram` | From the approved prototype: a screen to use case table and the use case diagram, with the external systems as secondary actors. | `use-cases.md` in `use-cases-path` (default `docs/use-cases/use-cases.md`) |
 | `use-cases` | From the approved diagram: one narrative per use case with `UC-NNN.M` criteria, validated with `gh optivem spec validate`. The sample `UC-001-place-order.md` is deleted first. | `docs/use-cases/UC-NNN-<slug>.md` |
 | `remove-sample` | Deterministic code deletes the shop examples and keeps the test architecture. Not implemented yet: this phase fails loud (`shop removal is not implemented yet`) because it waits on an empty variant of the shop template, so kickoff does not currently run end to end. | none |
 | `stories` | One ticket per use case slice (main scenario, each extension), in ATDD intake format, referencing the `UC-NNN.M` ids it covers; drafts are validated with the intake parser and every criterion must be covered. | tracker issues labelled `kickoff` (GitHub: type Story, added to the board) |
@@ -445,7 +445,7 @@ gh optivem -c ./myrepo-multitier.yaml characterize
 
 The system starts once and stops at the end. The run then goes:
 
-1. **Diagrams**: an agent writes the use case diagram and the use case dependency diagram (`dependencies.md` under `use-cases-path`, default `docs/use-cases`) and proposes the most important use case. You approve, or answer "no" and say what should change.
+1. **Diagrams**: an agent writes the use case diagram and the use case dependency diagram (`use-cases.md` and `dependencies.md` under `use-cases-path`, default `docs/use-cases`) and proposes the most important use case. You approve, or answer "no" and say what should change.
 2. **Pilot**: the proposed use case and the use cases it depends on, in dependency order. Per use case: narrative, acceptance criteria, then the tests (external systems, acceptance tests, DSL, drivers) until they pass against the running system. You approve after each of the three steps; a "no" asks "What should change?" and redoes the step with your answer.
 3. **Scaling**: every other use case, the same steps, unattended. A use case that turns out to need one not done yet is deferred behind it.
 

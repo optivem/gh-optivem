@@ -229,7 +229,7 @@ func agentVars(l Layout, feedback string) map[string]string {
 	return map[string]string{
 		"description-path": ProductFile,
 		"prototype-dir":    PrototypeDir,
-		"diagram-path":     DiagramFile,
+		"diagram-path":     l.DiagramFile(),
 		"use-cases-dir":    l.UseCasesRel(),
 		"stories-dir":      StoriesDraft,
 		"feedback":         feedback,
@@ -241,7 +241,7 @@ func reviewHint(l Layout, ph Phase) string {
 	case PhasePrototype:
 		return "Open " + PrototypeDir + "/index.html in a browser and click through it."
 	case PhaseDiagram:
-		return "Review " + DiagramFile + ": the screen-to-use-case table, the use case diagram and the external systems."
+		return "Review " + l.DiagramFile() + ": the screen-to-use-case table, the use case diagram and the external systems."
 	}
 	return "Review the narratives in " + l.UseCasesRel() + "/ and their UC-NNN.M criteria."
 }

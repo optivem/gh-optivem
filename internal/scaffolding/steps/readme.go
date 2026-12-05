@@ -3,11 +3,14 @@ package steps
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 const (
@@ -65,10 +68,16 @@ func pipelineSection(cfg *config.Config) string {
 
 // docsSection returns the Documentation section for scaffolded repos that
 // receive the /docs folder (monolith/multitier monorepos and multirepo roots).
-func docsSection() string {
+// The Use Cases link points at the use case diagram inside the scaffolded use
+// cases folder (use-cases-path).
+func docsSection(cfg *config.Config) string {
+	useCases := scaffoldedUseCasesPath(cfg.ShopPath)
+	if useCases == "" {
+		useCases = projectconfig.DefaultUseCasesPath
+	}
 	return "## Documentation\n\n" +
 		"- [Architecture](docs/architecture.md)\n" +
-		"- [Use Cases](docs/use-cases.md)\n" +
+		"- [Use Cases](" + path.Join(useCases, spec.UseCaseDiagramFile) + ")\n" +
 		"- [Use Case Narrative](docs/use-case-narrative.md)\n" +
 		"- [Project Registration](docs/project-registration.md)\n\n"
 }
@@ -133,7 +142,7 @@ func writeReadme(repoDir, title, badges string, cfg *config.Config) {
 	fmt.Fprintf(&info, "\n")
 
 	content := fmt.Sprintf("# %s\n\n%s\n%s%s%s%s",
-		title, badges, info.String(), pipelineSection(cfg), docsSection(), readmeFooter(cfg.LicenseName(), cfg.Owner))
+		title, badges, info.String(), pipelineSection(cfg), docsSection(cfg), readmeFooter(cfg.LicenseName(), cfg.Owner))
 	writeReadmeFile(repoDir, content)
 }
 
@@ -161,7 +170,7 @@ func writeMonolithMultirepoReadme(cfg *config.Config) {
 	fmt.Fprintf(&info, "\n")
 
 	content := fmt.Sprintf("# %s\n\n%s\n%s%s%s%s\n%s",
-		cfg.SystemName, badges.String(), reposSection, info.String(), pipelineSection(cfg), docsSection(), readmeFooter(cfg.LicenseName(), cfg.Owner))
+		cfg.SystemName, badges.String(), reposSection, info.String(), pipelineSection(cfg), docsSection(cfg), readmeFooter(cfg.LicenseName(), cfg.Owner))
 	writeReadmeFile(cfg.RepoDir, content)
 
 	writeComponentReadme(
@@ -199,7 +208,7 @@ func writeMultitierMultirepoReadme(cfg *config.Config) {
 	fmt.Fprintf(&info, "\n")
 
 	content := fmt.Sprintf("# %s\n\n%s\n%s%s%s%s\n%s",
-		cfg.SystemName, badges.String(), reposSection, info.String(), pipelineSection(cfg), docsSection(), readmeFooter(cfg.LicenseName(), cfg.Owner))
+		cfg.SystemName, badges.String(), reposSection, info.String(), pipelineSection(cfg), docsSection(cfg), readmeFooter(cfg.LicenseName(), cfg.Owner))
 	writeReadmeFile(cfg.RepoDir, content)
 
 	writeComponentReadme(

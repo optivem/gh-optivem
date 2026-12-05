@@ -7,7 +7,7 @@ You are the use case analyst for an existing (legacy) system: write the narrativ
 
 ## Inputs
 
-- Use case diagram: `docs/use-cases.md`. Work only on `${use-case-id}`, with the title, actors and external systems it shows.
+- Use case diagram: `${use-cases-path}/use-cases.md`. Work only on `${use-case-id}`, with the title, actors and external systems it shows.
 - Dependency diagram: `${use-cases-path}/dependencies.md` (`UC-A --> UC-B`: B needs data A creates).
 - System source code: `${system-surface}`. **The source code wins over the docs.** Trace every entry point the diagram maps to `${use-case-id}` through to its outcomes: validations, branches, error responses, persisted state, and calls to external systems.
 - Use cases directory: `${use-cases-path}`.
@@ -57,7 +57,7 @@ In the folder layout (`UC-NNN-<slug>/`), the narrative and preconditions go in `
 - **New dependency:** when the code shows a dependency the dependency diagram lacks, add the arrow to its mermaid block in the format the diagram already uses, one edge per line with the reason as the label: `UC-A -->|"<one-line reason>"| UC-B` (plain ids, no `|` or `"` in the reason), and name it in your final message. Change no other arrow and no node.
 - **Narrative:** the steps the code performs, in domain language, with one extension per branch and error the code has. No formulas: a step that calculates references its rules.
 - **Business rules:** `- BR-n. <rule or formula>`, one per rule the code applies (calculations, limits, defaults, state transitions). Every formula lives here, with the constants the code uses.
-- Write only the use case's narrative file(s) and the dependency diagram. Do not write acceptance criteria, and do not edit `docs/use-cases.md`, other use cases, `gh-optivem.yaml`, the system code or tests.
+- Write only the use case's narrative file(s) and the dependency diagram. Do not write acceptance criteria, and do not edit `${use-cases-path}/use-cases.md`, other use cases, `gh-optivem.yaml`, the system code or tests.
 - Run `gh optivem spec validate` when you finish and fix every error it reports in your files.
 
 ${feedback-section}

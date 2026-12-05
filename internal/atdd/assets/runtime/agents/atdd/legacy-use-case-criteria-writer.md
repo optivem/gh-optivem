@@ -8,7 +8,7 @@ You are the use case analyst for an existing (legacy) system: write the acceptan
 ## Inputs
 
 - The use case's narrative, preconditions and business rules, already written, in the use cases directory `${use-cases-path}`.
-- Use case diagram: `docs/use-cases.md`, for the external systems the use case touches.
+- Use case diagram: `${use-cases-path}/use-cases.md`, for the external systems the use case touches.
 - System source code: `${system-surface}`. **The source code wins over the docs.** Confirm every path the narrative describes, and the real values the code uses (constants, defaults, formats, messages).
 - External driver port files the DSL layer changed for this use case (empty on the first pass):
 
@@ -53,7 +53,7 @@ In the folder layout (`UC-NNN-<slug>/`), both sections go in `acceptance-criteri
 
 - **Acceptance criteria:** ids `UC-NNN.M`, numbered from 1, never reused. One criterion per distinct path the code takes (the main path, each extension, each error). Each scenario carries exactly one `@UC-NNN.M` tag and a `@narrative-<step or extension>` tag naming a step or extension the narrative has. Use real values the code accepts and returns, not placeholders. Keep Given/When/Then at use-case level, observable from outside the system (responses, visible state, calls to external systems), never internals; leave out channels, selectors and test data mechanics. Set up each precondition's data in the `Given`.
 - **External System Contract Criteria:** one `External System:` block for **every** external system the use case's code calls, in the format at the end of this prompt. Name each system exactly as registered under `external-systems:` in `gh-optivem.yaml`; a system the code calls that is not registered keeps the name the code uses (the run then halts for a human to register it). The `Given`/`Then` lines pin the data the use case reads from or sends to that system, as the code uses it. Omit the section only when the use case calls no external system.
-- Write only these two sections of the use case. Do not change its narrative, and do not edit `docs/use-cases.md`, other use cases, `gh-optivem.yaml`, the system code or tests. A narrative step the code contradicts goes in your final message.
+- Write only these two sections of the use case. Do not change its narrative, and do not edit `${use-cases-path}/use-cases.md`, other use cases, `gh-optivem.yaml`, the system code or tests. A narrative step the code contradicts goes in your final message.
 - Run `gh optivem spec validate` when you finish and fix every error it reports in your files.
 
 ${feedback-section}

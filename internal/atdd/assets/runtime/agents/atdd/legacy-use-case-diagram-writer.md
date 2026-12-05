@@ -8,9 +8,9 @@ You are the use case analyst for an existing (legacy) system: derive its use cas
 ## Inputs
 
 - System source code: `${system-surface}`. **The source code wins over the docs**: read the docs (README, `docs/`) for vocabulary only, and where they disagree with the code, follow the code and note the disagreement in your final message.
-- Output files: `docs/use-cases.md` and `${use-cases-path}/dependencies.md`. Create them, or, if they already exist (a re-run after the reviewer rejected your previous draft), keep the reviewer's edits and change only what they asked for.
+- Output files: `${use-cases-path}/use-cases.md` and `${use-cases-path}/dependencies.md`. Create them, or, if they already exist (a re-run after the reviewer rejected your previous draft), keep the reviewer's edits and change only what they asked for.
 
-## Produce `docs/use-cases.md` containing
+## Produce `${use-cases-path}/use-cases.md` containing
 
 1. An **entry point to use case table**: one row per externally reachable entry point (API endpoint, UI page or route, scheduled job, consumed message), listing the use case(s) it serves. Every entry point is covered; every use case has at least one entry point.
 2. A **use case diagram** as a fenced `mermaid` block: the actors, the system boundary with the use cases (`UC-001 <Title>`, numbered `UC-NNN`), and the **external systems as secondary actors**: every system the code calls or is called by that it does not own (as a Clock or an ERP would appear). Name each one exactly as it is registered under `external-systems:` in `gh-optivem.yaml` when it is registered there.
@@ -35,7 +35,7 @@ The **dependency diagram**, separate from the use case diagram: which use case n
 - One use case per user goal, not per endpoint: entry points that serve one goal (e.g. a form page and its submit endpoint) share a use case.
 - Do not invent behaviour the code does not have. Dead code (unreachable from any entry point) is not a use case; list it in your final message instead.
 - Use the same `UC-NNN` ids and titles in both diagrams.
-- Write only `docs/use-cases.md` and `${use-cases-path}/dependencies.md`. Do not edit `gh-optivem.yaml`, the system code, tests or any other file.
+- Write only `${use-cases-path}/use-cases.md` and `${use-cases-path}/dependencies.md`. Do not edit `gh-optivem.yaml`, the system code, tests or any other file.
 
 ${feedback-section}
 

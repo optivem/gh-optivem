@@ -142,7 +142,7 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 
 	write(t, root, ProductFile, goodDescription)
 	write(t, root, "docs/prototype/index.html", "v1")
-	write(t, root, DiagramFile, "diagram v1")
+	write(t, root, Layout{}.DiagramFile(), "diagram v1")
 	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 	write(t, root, Layout{}.sampleUseCaseFile(), "sample")
 
@@ -179,7 +179,7 @@ func TestProgressSaveLoadAndInvalidate(t *testing.T) {
 	root := t.TempDir()
 	l := Layout{Root: root}
 	write(t, root, "docs/prototype/index.html", "v1")
-	write(t, root, DiagramFile, "d")
+	write(t, root, Layout{}.DiagramFile(), "d")
 	prog := approved(t, l, PhasePrototype, PhaseDiagram)
 	if err := prog.Save(l); err != nil {
 		t.Fatal(err)
@@ -282,6 +282,27 @@ func TestAgentRunnerEnforcesScope(t *testing.T) {
 	}
 }
 
+func TestAgentRunnerKeepsUseCaseWriterOffTheDiagram(t *testing.T) {
+	l := Layout{Root: t.TempDir(), UseCases: "docs/shared/specs/use-cases"}
+	snap := map[string]string{}
+	fc := &fakeClaude{edit: func() {
+		snap[l.UseCasesRel()+"/UC-002-book.md"] = "new"
+		snap[l.DiagramFile()] = "changed"
+	}}
+	r := AgentRunner{Layout: l, Claude: fc, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{},
+		Snapshot: func(string) (map[string]string, error) {
+			c := map[string]string{}
+			for k, v := range snap {
+				c[k] = v
+			}
+			return c, nil
+		}}
+	err := r.Run(context.Background(), AgentUseCaseWriter, agentVars(l, ""))
+	if err == nil || !strings.Contains(err.Error(), l.DiagramFile()) || strings.Contains(err.Error(), "UC-002-book.md") {
+		t.Fatalf("want out-of-scope error naming only %s, got %v", l.DiagramFile(), err)
+	}
+}
+
 type fakeAgents struct {
 	root string
 	ran  []string
@@ -305,7 +326,7 @@ func newFlowOptions(t *testing.T, root string, out *bytes.Buffer) (Options, *fak
 		case AgentPrototyper:
 			write(t, root, "docs/prototype/index.html", "proto")
 		case AgentDiagramWriter:
-			write(t, root, DiagramFile, "diagram")
+			write(t, root, Layout{}.DiagramFile(), "diagram")
 		case AgentUseCaseWriter:
 			write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 		case AgentStoryWriter:
@@ -440,7 +461,7 @@ func TestRunRedoDropsLaterApprovalsAndRegenerates(t *testing.T) {
 	l := o.Layout
 	write(t, root, ProductFile, goodDescription)
 	write(t, root, "docs/prototype/index.html", "proto")
-	write(t, root, DiagramFile, "diagram")
+	write(t, root, Layout{}.DiagramFile(), "diagram")
 	prog := approved(t, l, PhasePrototype, PhaseDiagram)
 	prog.Save(l)
 
@@ -465,7 +486,7 @@ func TestRunRemovalUndecidedFailsLoud(t *testing.T) {
 	write(t, root, ProductFile, goodDescription)
 	for _, a := range []struct {
 		rel, c string
-	}{{"docs/prototype/index.html", "p"}, {DiagramFile, "d"}, {"docs/use-cases/UC-001-book.md", narrative}} {
+	}{{"docs/prototype/index.html", "p"}, {Layout{}.DiagramFile(), "d"}, {"docs/use-cases/UC-001-book.md", narrative}} {
 		write(t, root, a.rel, a.c)
 	}
 	approved(t, o.Layout, PhasePrototype, PhaseDiagram, PhaseUseCases).Save(o.Layout)
@@ -609,6 +630,33 @@ func TestConfiguredUseCasesFolder(t *testing.T) {
 	write(t, root, dir+"/UC-001-place-order.md", "sample")
 	write(t, root, dir+"/UC-002-book.md", "narrative")
 	write(t, root, UseCasesDir+"/UC-003-ignored.md", "narrative")
+	if got, want := l.DiagramFile(), dir+"/use-cases.md"; got != want {
+		t.Fatalf("DiagramFile = %q, want %q", got, want)
+	}
+	if got, want := (Layout{}).DiagramFile(), UseCasesDir+"/use-cases.md"; got != want {
+		t.Fatalf("default DiagramFile = %q, want %q", got, want)
+	}
+	write(t, root, l.DiagramFile(), "diagram")
+	if ok, err := generated(l, PhaseDiagram); err != nil || !ok {
+		t.Fatalf("diagram in %s not detected: %v %v", dir, ok, err)
+	}
+	if got := agentVars(l, "")["diagram-path"]; got != l.DiagramFile() {
+		t.Fatalf("diagram-path var = %q, want %q", got, l.DiagramFile())
+	}
+	if got := agentWriteScope(l)[AgentDiagramWriter]; len(got) != 1 || got[0] != l.DiagramFile() {
+		t.Fatalf("diagram writer scope = %v, want [%s]", got, l.DiagramFile())
+	}
+	if !strings.Contains(reviewHint(l, PhaseDiagram), l.DiagramFile()) {
+		t.Fatalf("review hint does not name %s: %q", l.DiagramFile(), reviewHint(l, PhaseDiagram))
+	}
+	fpBefore, err := Fingerprint(l, PhaseUseCases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, l.DiagramFile(), "diagram v2")
+	if fpAfter, err := Fingerprint(l, PhaseUseCases); err != nil || fpAfter != fpBefore {
+		t.Fatalf("editing the diagram changed the use cases fingerprint (%v)", err)
+	}
 	files, err := narrativeFiles(l)
 	if err != nil {
 		t.Fatal(err)

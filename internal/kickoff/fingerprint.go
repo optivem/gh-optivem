@@ -27,15 +27,20 @@ func Fingerprint(l Layout, ph Phase) (string, error) {
 		}
 		files = walked
 	case PhaseDiagram:
-		if _, err := os.Stat(l.Abs(DiagramFile)); err == nil {
-			files = []string{l.Abs(DiagramFile)}
+		if _, err := os.Stat(l.Abs(l.DiagramFile())); err == nil {
+			files = []string{l.Abs(l.DiagramFile())}
 		}
 	case PhaseUseCases:
 		entries, err := filepath.Glob(filepath.Join(l.Abs(l.UseCasesRel()), "*.md"))
 		if err != nil {
 			return "", err
 		}
-		files = entries
+		// The diagram has its own approval; editing it must not reset this one.
+		for _, f := range entries {
+			if filepath.Clean(f) != filepath.Clean(l.Abs(l.DiagramFile())) {
+				files = append(files, f)
+			}
+		}
 	default:
 		return "", fmt.Errorf("phase %s has no approval fingerprint", ph)
 	}

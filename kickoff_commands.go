@@ -45,7 +45,7 @@ next phase. Each phase ends at a checkpoint where you review and approve.
 
   1. description       docs/product.md: a few informal sentences about your product
   2. prototype         a clickable HTML prototype in docs/prototype/; give feedback until you approve it
-  3. use-case-diagram  docs/use-cases.md: screen to use case table, use case diagram, external systems
+  3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): screen to use case table, use case diagram, external systems
   4. use-cases         docs/use-cases/UC-NNN-<slug>.md with UC-NNN.M acceptance criteria
   5. remove-sample     deletes the shop examples, keeping the test architecture
   6. stories           one ticket per use case slice, ready for 'gh optivem implement'

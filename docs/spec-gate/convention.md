@@ -20,7 +20,7 @@ This document defines how acceptance criteria are written, how tests link to the
 
 Default spec directory: `docs/use-cases/` (configurable, see section 8). Two layouts, which can be mixed:
 
-- **Flat:** one `.md` file per use case directly in the spec directory. `README.md` is skipped (use it as an index).
+- **Flat:** one `.md` file per use case directly in the spec directory. `README.md` is skipped (use it as an index), and so are the use case diagram `use-cases.md` and the dependency diagram `dependencies.md`.
 - **Folder per use case:** `<specDir>/UC-NNN-<name>/acceptance-criteria.md` is the spec file. Other files in the folder (for example `use-case-narrative.md`, `business-rules.md`) are for people and are not parsed. A `UC-NNN-*` folder whose front-matter `id` differs gets a warning.
 
 Criteria are written as bullets or as tagged Gherkin scenarios.

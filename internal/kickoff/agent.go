@@ -41,7 +41,7 @@ var AgentNames = []string{AgentPrototyper, AgentDiagramWriter, AgentUseCaseWrite
 func agentWriteScope(l Layout) map[string][]string {
 	return map[string][]string{
 		AgentPrototyper:    {PrototypeDir + "/"},
-		AgentDiagramWriter: {DiagramFile},
+		AgentDiagramWriter: {l.DiagramFile()},
 		AgentUseCaseWriter: {l.UseCasesRel() + "/"},
 		AgentStoryWriter:   {StoriesDraft + "/"},
 	}
@@ -146,7 +146,13 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		return fmt.Errorf("snapshot after %s: %w", name, err)
 	}
 	scope := agentWriteScope(r.Layout)[name]
-	if out := outOfScope(before, after, scope); len(out) > 0 {
+	out := outOfScope(before, after, scope)
+	// The use case diagram sits inside the use cases folder, but it is the
+	// diagram writer's output: the use case writer must not change it.
+	if diagram := r.Layout.DiagramFile(); name == AgentUseCaseWriter && before[diagram] != after[diagram] {
+		out = append(out, diagram)
+	}
+	if len(out) > 0 {
 		return fmt.Errorf("agent %s changed files outside its scope (%s): %s", name, strings.Join(scope, ", "), strings.Join(out, ", "))
 	}
 	return nil

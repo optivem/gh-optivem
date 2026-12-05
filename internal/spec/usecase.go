@@ -183,11 +183,17 @@ const criteriaFileName = "acceptance-criteria.md"
 // dir (plan 20261110-1130). It is not a use case, so LoadDir skips it.
 const DependencyDiagramFile = "dependencies.md"
 
+// UseCaseDiagramFile is the use case diagram (screen to use case table, use
+// case diagram, external systems) that kickoff and the characterize flow keep
+// in the use cases dir, next to the use cases it describes. It is not a use
+// case, so LoadDir skips it.
+const UseCaseDiagramFile = "use-cases.md"
+
 var useCaseFolderPattern = regexp.MustCompile(`^(UC-\d+)-`)
 
 // LoadDir parses the use cases under dir, in two layouts that can be mixed:
-//   - flat: every .md file directly inside dir except README.md and
-//     DependencyDiagramFile;
+//   - flat: every .md file directly inside dir except README.md,
+//     DependencyDiagramFile and UseCaseDiagramFile;
 //   - folder per use case: <dir>/<folder>/acceptance-criteria.md, one level deep.
 //
 // Results are sorted by file path (folder name for the folder layout).
@@ -207,7 +213,7 @@ func LoadDir(dir string) ([]UseCase, error) {
 				return nil, fmt.Errorf("stat %s: %w", p, err)
 			}
 		case strings.EqualFold(filepath.Ext(e.Name()), ".md") && !strings.EqualFold(e.Name(), "README.md") &&
-			!strings.EqualFold(e.Name(), DependencyDiagramFile):
+			!strings.EqualFold(e.Name(), DependencyDiagramFile) && !strings.EqualFold(e.Name(), UseCaseDiagramFile):
 			names = append(names, e.Name())
 		}
 	}

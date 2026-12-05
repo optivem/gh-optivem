@@ -3,13 +3,14 @@ package kickoff
 import (
 	"path"
 	"path/filepath"
+
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // Repo-relative locations the kickoff flow reads and writes, in slash form.
 const (
 	ProductFile  = "docs/product.md"
 	PrototypeDir = "docs/prototype"
-	DiagramFile  = "docs/use-cases.md"
 	// UseCasesDir is the default use cases folder, used when the project
 	// config does not set use-cases-path (see Layout.UseCases).
 	UseCasesDir  = "docs/use-cases"
@@ -43,6 +44,11 @@ func (l Layout) UseCasesRel() string {
 	}
 	return UseCasesDir
 }
+
+// DiagramFile returns the repo-relative, slash-form path of the use case
+// diagram: spec.UseCaseDiagramFile inside the use cases folder, so it moves
+// with use-cases-path.
+func (l Layout) DiagramFile() string { return path.Join(l.UseCasesRel(), spec.UseCaseDiagramFile) }
 
 // sampleUseCaseFile returns the repo-relative path of the shop sample's use
 // case narrative.

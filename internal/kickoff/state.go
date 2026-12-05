@@ -128,7 +128,7 @@ func generated(l Layout, ph Phase) (bool, error) {
 	case PhasePrototype:
 		return fileExists(l.Abs(PrototypeDir + "/index.html"))
 	case PhaseDiagram:
-		return fileExists(l.Abs(DiagramFile))
+		return fileExists(l.Abs(l.DiagramFile()))
 	case PhaseUseCases:
 		files, err := narrativeFiles(l)
 		return len(files) > 0, err
@@ -137,7 +137,7 @@ func generated(l Layout, ph Phase) (bool, error) {
 }
 
 // narrativeFiles lists the user's use case narratives: every markdown file in
-// the use cases folder except the shop sample's.
+// the use cases folder except the shop sample's and the use case diagram.
 func narrativeFiles(l Layout) ([]string, error) {
 	all, err := filepath.Glob(filepath.Join(l.Abs(l.UseCasesRel()), "*.md"))
 	if err != nil {
@@ -145,7 +145,8 @@ func narrativeFiles(l Layout) ([]string, error) {
 	}
 	var out []string
 	for _, f := range all {
-		if filepath.Clean(f) == filepath.Clean(l.Abs(l.sampleUseCaseFile())) {
+		switch filepath.Clean(f) {
+		case filepath.Clean(l.Abs(l.sampleUseCaseFile())), filepath.Clean(l.Abs(l.DiagramFile())):
 			continue
 		}
 		out = append(out, f)
