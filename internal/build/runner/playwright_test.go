@@ -10,13 +10,14 @@ import (
 
 func TestInvokesPlaywright(t *testing.T) {
 	cases := map[string]bool{
-		"npx playwright test tests/latest/smoke":     true,
-		"node_modules/.bin/playwright test":          true,
-		`node_modules\.bin\playwright.cmd test`:      true,
-		"npx Playwright test":                        true,
-		"npm run test:playwright":                    false,
-		"dotnet test --filter 'Category=Smoke'":      false,
-		"./gradlew test --tests '*playwrightSmoke*'": false,
+		"npx playwright test tests/latest/smoke":        true,
+		"node_modules/.bin/playwright test":             true,
+		`node_modules\.bin\playwright.cmd test`:         true,
+		"npx Playwright test":                           true,
+		"pwsh bin/Debug/net11.0/playwright.ps1 install": false,
+		"npm run test:playwright":                       false,
+		"dotnet test --filter 'Category=Smoke'":         false,
+		"./gradlew test --tests '*playwrightSmoke*'":    false,
 	}
 	for cmd, want := range cases {
 		if got := invokesPlaywright(cmd); got != want {

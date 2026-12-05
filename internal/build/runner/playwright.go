@@ -9,9 +9,10 @@ import (
 	"strings"
 )
 
-// invokesPlaywright reports whether a suite command runs the Playwright CLI:
-// any token whose base name is `playwright` (`npx playwright test`,
-// `node_modules/.bin/playwright test`, `playwright.cmd test`).
+// invokesPlaywright reports whether a suite command runs the npm Playwright
+// CLI: any token whose base name is `playwright` or `playwright.cmd` (`npx
+// playwright test`, `node_modules/.bin/playwright test`). The .NET
+// `playwright.ps1` script under bin/ is not the npm CLI and does not count.
 func invokesPlaywright(command string) bool {
 	parts, err := splitCommand(command)
 	if err != nil {
@@ -19,7 +20,7 @@ func invokesPlaywright(command string) bool {
 	}
 	for _, p := range parts {
 		base := strings.ToLower(path.Base(strings.ReplaceAll(p, `\`, "/")))
-		base = strings.TrimSuffix(strings.TrimSuffix(base, ".cmd"), ".ps1")
+		base = strings.TrimSuffix(base, ".cmd")
 		if base == "playwright" {
 			return true
 		}
