@@ -195,3 +195,23 @@ func TestParseJUnitDropsNotApplicableOnly(t *testing.T) {
 		t.Fatalf("want no tests, got %+v", tests)
 	}
 }
+
+// A wip test whose channels are all not-applicable still marks its criterion
+// In progress.
+func TestParseJUnitNotApplicableOnlyWipKeepsCriterionInProgress(t *testing.T) {
+	xml := `<testsuite>
+  <testcase name="m() [Skipped: UI channel was not specified]" classname="C"><properties><property name="tag" value="UC-009.2"/><property name="tag" value="@wip"/></properties><skipped/></testcase>
+</testsuite>`
+	tests, err := ParseJUnit(strings.NewReader(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tests) != 1 || !tests[0].WIP || len(tests[0].Results) != 0 {
+		t.Fatalf("want the wip test kept without results, got %+v", tests)
+	}
+	uc := UseCase{ID: "UC-009", Criteria: []Criterion{{ID: "UC-009.2"}}}
+	rep := BuildReport([]UseCase{uc}, tests, Config{}, Options{Now: testNow})
+	if got := states(rep)["UC-009.2"]; got != StateInProgress {
+		t.Errorf("UC-009.2 state = %q, want In progress", got)
+	}
+}

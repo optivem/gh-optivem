@@ -209,12 +209,13 @@ func (a *aggregator) addCase(c xmlCase) {
 
 // tests returns the aggregated tests, dropping any test whose only results
 // were not-applicable placeholders: it did not run, so it neither verifies
-// nor reads as skipped.
+// nor reads as skipped. A wip test tagged with criterion IDs is kept, so its
+// criteria still read In progress (wip outranks the missing results).
 func (a *aggregator) tests() []Test {
 	out := make([]Test, 0, len(a.order))
 	for _, k := range a.order {
 		t := *a.byKey[k]
-		if len(t.Results) == 0 {
+		if len(t.Results) == 0 && (!t.WIP || len(t.IDs) == 0) {
 			continue
 		}
 		sort.Strings(t.IDs)
