@@ -1,0 +1,199 @@
+package stacklock
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func holder(pid int, cmd string) Holder {
+	return Holder{Pid: pid, Started: time.Date(2026, 12, 5, 10, 0, 0, 0, time.Local), Command: cmd}
+}
+
+// alive treats the given pids as running.
+func alive(pids ...int) func(int) bool {
+	set := map[int]bool{}
+	for _, p := range pids {
+		set[p] = true
+	}
+	return func(pid int) bool { return set[pid] }
+}
+
+func writeLock(t *testing.T, dir, key string, h Holder) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(h)
+	if err := os.WriteFile(Path(dir, key), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAcquireWritesHolderAndReleaseRemoves(t *testing.T) {
+	dir := t.TempDir()
+	me := holder(100, "gh optivem system-test run")
+	release, err := Acquire(dir, []string{"shop"}, me, Options{Alive: alive(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := Read(dir, "shop")
+	if !ok || got.Pid != 100 || got.Command != me.Command || !got.Started.Equal(me.Started) {
+		t.Fatalf("lock content %+v", got)
+	}
+	release()
+	if _, err := os.Stat(Path(dir, "shop")); !os.IsNotExist(err) {
+		t.Fatal("release must remove the lock")
+	}
+}
+
+// TestSecondCallerFailsNamingHolder: a second invocation while the lock is
+// held fails, naming the holder's pid, command and start time.
+func TestSecondCallerFailsNamingHolder(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "shop", holder(100, "gh optivem system-test run --suite smoke"))
+	_, err := Acquire(dir, []string{"shop"}, holder(200, "gh optivem system clean"), Options{Alive: alive(100, 200)})
+	var held *HeldError
+	if !errors.As(err, &held) {
+		t.Fatalf("want *HeldError, got %v", err)
+	}
+	for _, want := range []string{"stack shop is in use by pid 100", "gh optivem system-test run --suite smoke", "since 2026-12-05 10:00:00", "--wait"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q: %v", want, err)
+		}
+	}
+	if got, _ := Read(dir, "shop"); got.Pid != 100 {
+		t.Fatal("a refused caller must not touch the holder's lock")
+	}
+}
+
+// TestStaleLockReplacedWithNotice: a lock whose pid is gone is replaced, with
+// a one-line notice.
+func TestStaleLockReplacedWithNotice(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "shop", holder(100, "gh optivem system start"))
+	var out bytes.Buffer
+	release, err := Acquire(dir, []string{"shop"}, holder(200, "gh optivem system stop"), Options{Alive: alive(200), Out: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if got, _ := Read(dir, "shop"); got.Pid != 200 {
+		t.Fatalf("lock now held by %d, want 200", got.Pid)
+	}
+	notice := out.String()
+	if strings.Count(notice, "\n") != 1 || !strings.Contains(notice, "Removed stale lock for stack shop: pid 100 (gh optivem system start)") {
+		t.Fatalf("notice = %q", notice)
+	}
+}
+
+// TestMultiKeyAllOrNothing: when one of several stacks is held, none stays
+// locked by the refused caller.
+func TestMultiKeyAllOrNothing(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "shop-stub", holder(100, "x"))
+	_, err := Acquire(dir, []string{"shop-real", "shop-stub"}, holder(200, "y"), Options{Alive: alive(100, 200)})
+	if err == nil {
+		t.Fatal("want held error")
+	}
+	if _, err := os.Stat(Path(dir, "shop-real")); !os.IsNotExist(err) {
+		t.Fatal("shop-real must be released after the refusal")
+	}
+}
+
+func TestReleaseKeepsLockTakenOverByAnother(t *testing.T) {
+	dir := t.TempDir()
+	release, err := Acquire(dir, []string{"shop"}, holder(100, "x"), Options{Alive: alive(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLock(t, dir, "shop", holder(300, "other"))
+	release()
+	if got, _ := Read(dir, "shop"); got.Pid != 300 {
+		t.Fatal("release must not remove a lock another process now holds")
+	}
+}
+
+// TestWaitQueuesBehindHolderFIFO: with Wait, callers queue behind the holder
+// and get the lock in arrival order once it is released.
+func TestWaitQueuesBehindHolderFIFO(t *testing.T) {
+	dir := t.TempDir()
+	isAlive := alive(100, 201, 202)
+	first, err := Acquire(dir, []string{"shop"}, holder(100, "holder"), Options{Alive: isAlive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var order []int
+	var out bytes.Buffer
+	var outMu sync.Mutex
+	done := make(chan struct{}, 2)
+	waiter := func(pid int) {
+		var buf bytes.Buffer
+		rel, err := Acquire(dir, []string{"shop"}, holder(pid, "waiter"), Options{Wait: true, Poll: 5 * time.Millisecond, Alive: isAlive, Out: &buf})
+		if err != nil {
+			t.Error(err)
+			done <- struct{}{}
+			return
+		}
+		mu.Lock()
+		order = append(order, pid)
+		mu.Unlock()
+		outMu.Lock()
+		out.Write(buf.Bytes())
+		outMu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		rel()
+		done <- struct{}{}
+	}
+	go waiter(201)
+	// Let 201 queue first.
+	for i := 0; i < 200; i++ {
+		entries, _ := os.ReadDir(Path(dir, "shop") + ".queue")
+		if len(entries) == 1 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	go waiter(202)
+	time.Sleep(30 * time.Millisecond)
+	if got, _ := Read(dir, "shop"); got.Pid != 100 {
+		t.Fatalf("a waiter took a held lock: %+v", got)
+	}
+	first()
+	<-done
+	<-done
+	if len(order) != 2 || order[0] != 201 || order[1] != 202 {
+		t.Fatalf("order = %v, want [201 202]", order)
+	}
+	if !strings.Contains(out.String(), "Waiting for stack shop") {
+		t.Fatalf("want a waiting notice, got %q", out.String())
+	}
+}
+
+func TestProcessAliveSelf(t *testing.T) {
+	if !processAlive(os.Getpid()) {
+		t.Fatal("own pid must be alive")
+	}
+	if processAlive(0) || processAlive(-1) {
+		t.Fatal("non-positive pids are never alive")
+	}
+}
+
+func TestWaitTimeoutFailsNamingHolder(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "setup", holder(100, "gh optivem system-test setup"))
+	_, err := Acquire(dir, []string{"setup"}, holder(200, "y"), Options{Wait: true, Timeout: 20 * time.Millisecond, Poll: 5 * time.Millisecond, Alive: alive(100, 200), Out: &bytes.Buffer{}})
+	var held *HeldError
+	if !errors.As(err, &held) || !strings.Contains(err.Error(), "timed out after 20ms") || held.Holder.Pid != 100 {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := os.Stat(Path(dir, "setup") + ".queue"); !os.IsNotExist(err) {
+		t.Fatal("the empty queue dir must be removed")
+	}
+}

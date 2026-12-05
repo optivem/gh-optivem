@@ -212,6 +212,8 @@ gh optivem --auto --confirm=command implement 56 --headless         # narrowest:
 
 Default when `--auto` is set and `--confirm` is omitted: `human`. See [Auto-approve](docs/cli-reference.md#auto-approve) for env-var overrides and more detail.
 
+Several sessions or agents on one machine share one local Docker stack. `gh optivem system-test run` and `gh optivem system start` / `stop` / `clean` therefore take a lock per stack (per compose project), so a second one fails at once naming the command that holds it; add `--wait` to queue behind it instead. No wrapper script with its own lock file is needed. See [Stack lock](docs/cli-reference.md#stack-lock).
+
 ## Stories, use cases and the merge step
 
 Two artifacts, two roles. The **use cases** (`docs/use-cases/`) hold a narrative, the business rules and the `UC-NNN.M` acceptance criteria of behaviour not built yet. A **story** is an increment: a change request with Gherkin scenarios, living on the ticket.

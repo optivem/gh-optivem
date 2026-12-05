@@ -1,0 +1,289 @@
+// Package stacklock serialises the commands that drive one local docker stack
+// (`system-test run`, `system start` / `stop` / `clean`). Several sessions or
+// agents on one machine share a docker host; two of them driving the same
+// stack at once corrupt each other's state and give false failures.
+//
+// A lock is a small JSON file per stack, keyed by the compose project name, so
+// every checkout that drives the same compose project shares one lock. It
+// records the holder's pid, start time and command. A second caller either
+// fails naming the holder or, with Wait, queues behind it (first come, first
+// served). A lock whose pid is no longer alive is stale and is replaced with a
+// one-line notice.
+package stacklock
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Holder is the content of a lock (and of a queue ticket).
+type Holder struct {
+	Pid     int       `json:"pid"`
+	Started time.Time `json:"started"`
+	Command string    `json:"command"`
+	Cwd     string    `json:"cwd,omitempty"`
+}
+
+func (h Holder) describe() string {
+	return fmt.Sprintf("pid %d (%s) since %s", h.Pid, h.Command, h.Started.Local().Format("2006-01-02 15:04:05"))
+}
+
+// Options tunes Acquire.
+type Options struct {
+	// Wait queues behind the current holder instead of failing.
+	Wait bool
+	// Timeout, with Wait, bounds the wait; zero waits indefinitely.
+	Timeout time.Duration
+	// Poll is the wait-queue polling interval (zero: 500ms).
+	Poll time.Duration
+	// Out receives the stale-lock and waiting notices (nil: os.Stderr).
+	Out io.Writer
+	// Alive reports whether a pid is still running (nil: the OS check).
+	Alive func(pid int) bool
+}
+
+// HeldError is returned when a stack is locked by a live process.
+type HeldError struct {
+	Stack  string
+	Path   string
+	Holder Holder
+}
+
+func (e *HeldError) Error() string {
+	return fmt.Sprintf("stack %s is in use by %s (lock %s); wait for it to finish, or pass --wait to queue behind it", e.Stack, e.Holder.describe(), e.Path)
+}
+
+var unsafeKey = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+
+// Path returns the lock file path for a stack key under dir.
+func Path(dir, key string) string {
+	return filepath.Join(dir, unsafeKey.ReplaceAllString(key, "_")+".lock")
+}
+
+// Acquire takes the lock of every key (sorted, de-duplicated, so callers
+// locking overlapping sets cannot deadlock) for self and returns a release
+// func that removes them. On failure no lock is left held.
+func Acquire(dir string, keys []string, self Holder, opts Options) (func(), error) {
+	if opts.Out == nil {
+		opts.Out = os.Stderr
+	}
+	if opts.Alive == nil {
+		opts.Alive = processAlive
+	}
+	if opts.Poll <= 0 {
+		opts.Poll = 500 * time.Millisecond
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create lock dir %s: %w", dir, err)
+	}
+	uniq := map[string]bool{}
+	var sorted []string
+	for _, k := range keys {
+		if k != "" && !uniq[k] {
+			uniq[k] = true
+			sorted = append(sorted, k)
+		}
+	}
+	sort.Strings(sorted)
+	var held []string
+	release := func() {
+		for _, p := range held {
+			removeIfOwned(p, self.Pid)
+		}
+	}
+	for _, key := range sorted {
+		p, err := acquireOne(dir, key, self, opts)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		held = append(held, p)
+	}
+	return release, nil
+}
+
+func acquireOne(dir, key string, self Holder, opts Options) (string, error) {
+	path := Path(dir, key)
+	if !opts.Wait {
+		for attempt := 0; attempt < 3; attempt++ {
+			ok, err := tryCreate(path, self)
+			if err != nil || ok {
+				return path, err
+			}
+			holder, live := readHolder(path, opts)
+			if !live {
+				reclaimStale(path, key, holder, opts.Out)
+				continue
+			}
+			return "", &HeldError{Stack: key, Path: path, Holder: holder}
+		}
+		return "", fmt.Errorf("could not take lock %s", path)
+	}
+
+	queue := path + ".queue"
+	if err := os.MkdirAll(queue, 0o755); err != nil {
+		return "", fmt.Errorf("create lock queue %s: %w", queue, err)
+	}
+	ticket := filepath.Join(queue, fmt.Sprintf("%020d-%d", time.Now().UnixNano(), self.Pid))
+	if err := writeJSON(ticket, self); err != nil {
+		return "", err
+	}
+	defer func() {
+		_ = os.Remove(ticket)
+		_ = os.Remove(queue) // only succeeds once no other waiter is queued
+	}()
+	announced := false
+	var deadline time.Time
+	if opts.Timeout > 0 {
+		deadline = time.Now().Add(opts.Timeout)
+	}
+	for {
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			holder, _ := readHolder(path, opts)
+			return "", fmt.Errorf("timed out after %s waiting for %s: %w", opts.Timeout, key, &HeldError{Stack: key, Path: path, Holder: holder})
+		}
+		if firstInQueue(queue, filepath.Base(ticket), opts) {
+			ok, err := tryCreate(path, self)
+			if err != nil {
+				return "", err
+			}
+			if ok {
+				return path, nil
+			}
+			holder, live := readHolder(path, opts)
+			if !live {
+				reclaimStale(path, key, holder, opts.Out)
+				continue
+			}
+			if !announced {
+				fmt.Fprintf(opts.Out, "Waiting for stack %s: in use by %s\n", key, holder.describe())
+				announced = true
+			}
+		} else if !announced {
+			fmt.Fprintf(opts.Out, "Waiting for stack %s: queued behind earlier waiters\n", key)
+			announced = true
+		}
+		time.Sleep(opts.Poll)
+	}
+}
+
+// firstInQueue reports whether ticket is the oldest live ticket in queue,
+// removing tickets whose pid is no longer alive.
+func firstInQueue(queue, ticket string, opts Options) bool {
+	entries, err := os.ReadDir(queue)
+	if err != nil {
+		return true
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if n == ticket {
+			return true
+		}
+		pid := 0
+		if i := strings.LastIndexByte(n, '-'); i >= 0 {
+			pid, _ = strconv.Atoi(n[i+1:])
+		}
+		if !opts.Alive(pid) {
+			_ = os.Remove(filepath.Join(queue, n))
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// tryCreate atomically creates the lock file holding self; ok is false when
+// it already exists.
+func tryCreate(path string, self Holder) (bool, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("create lock %s: %w", path, err)
+	}
+	data, _ := json.MarshalIndent(self, "", "  ")
+	_, werr := f.Write(append(data, '\n'))
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(path)
+		return false, fmt.Errorf("write lock %s: %w", path, errors.Join(werr, cerr))
+	}
+	return true, nil
+}
+
+// unreadableGrace is how long an unreadable lock file (e.g. caught between
+// create and write) is treated as held before it counts as stale.
+const unreadableGrace = 30 * time.Second
+
+// readHolder reads the lock's holder and whether it is live.
+func readHolder(path string, opts Options) (Holder, bool) {
+	var h Holder
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &h)
+	}
+	if err != nil || h.Pid <= 0 {
+		if info, statErr := os.Stat(path); statErr == nil && time.Since(info.ModTime()) < unreadableGrace {
+			return Holder{Command: "unknown (lock file being written)", Started: info.ModTime()}, true
+		}
+		return h, false
+	}
+	return h, opts.Alive(h.Pid)
+}
+
+func reclaimStale(path, key string, h Holder, out io.Writer) {
+	_ = os.Remove(path)
+	if h.Pid > 0 {
+		fmt.Fprintf(out, "Removed stale lock for stack %s: %s is no longer running.\n", key, h.describe())
+	} else {
+		fmt.Fprintf(out, "Removed unreadable stale lock for stack %s (%s).\n", key, path)
+	}
+}
+
+// removeIfOwned removes the lock only while it still names pid, so a release
+// never deletes a lock another process took over after a stale reclaim.
+func removeIfOwned(path string, pid int) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var h Holder
+	if json.Unmarshal(data, &h) == nil && h.Pid == pid {
+		_ = os.Remove(path)
+	}
+}
+
+func writeJSON(path string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+// Read returns the current holder of a stack's lock, if any.
+func Read(dir, key string) (Holder, bool) {
+	var h Holder
+	data, err := os.ReadFile(Path(dir, key))
+	if err != nil || json.Unmarshal(data, &h) != nil {
+		return Holder{}, false
+	}
+	return h, true
+}

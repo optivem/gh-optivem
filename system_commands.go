@@ -78,6 +78,7 @@ func newSystemStartCmd() *cobra.Command {
 		externalOnly bool
 		logLines     int
 		upTimeout    time.Duration
+		wait         bool
 	)
 	cmd := &cobra.Command{
 		Use:   "start",
@@ -104,7 +105,9 @@ Before compose up, every host port the stack publishes is checked with
 docker ps: a port held by a container of another compose project (e.g. a
 second stack on the same docker host) fails the start right away, naming the
 container and its compose project. Ports that are free or held by the stack's
-own project pass.`,
+own project pass.
+
+` + stackLockHelp,
 		Example: `  gh optivem system start --restart
   gh optivem system start --restart --external-only`,
 		Run: func(cmd *cobra.Command, args []string) {
@@ -121,6 +124,9 @@ own project pass.`,
 			exitOnError(err)
 			sys, err := runner.LoadSystem(resolved)
 			exitOnError(err)
+			release, err := lockStack(sys, cwdForPath(resolved), wait)
+			exitOnError(err)
+			defer release()
 			exitOnSystemError(runner.Up(sys, cwdForPath(resolved), opts))
 		},
 	}
@@ -128,6 +134,7 @@ own project pass.`,
 	cmd.Flags().BoolVar(&externalOnly, "external-only", false, "With --restart: rebuild and recreate only the external-system stand-ins (simulators/stubs under the external-systems: registry paths); the system under test keeps running")
 	cmd.Flags().IntVar(&logLines, "log-lines", 50, "Lines of compose logs to dump on health-probe failure")
 	cmd.Flags().DurationVar(&upTimeout, "up-timeout", 0, "Per-attempt timeout for `docker compose up -d` (zero = 5m default)")
+	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
 	return cmd
 }
 
@@ -188,9 +195,11 @@ func newSystemStatusCmd() *cobra.Command {
 // newSystemStopCmd implements `gh optivem system stop`.
 // Tears down every entry in systems[] and force-removes stray containers.
 func newSystemStopCmd() *cobra.Command {
-	return &cobra.Command{
+	var wait bool
+	cmd := &cobra.Command{
 		Use:     "stop",
 		Short:   "docker compose down + container cleanup",
+		Long:    "Tear down every entry in systems[] (docker compose down) and remove stray containers.\n\n" + stackLockHelp,
 		Example: `  gh optivem system stop`,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem system stop", "there is no compose stack to tear down")
@@ -198,9 +207,14 @@ func newSystemStopCmd() *cobra.Command {
 			exitOnError(err)
 			sys, err := runner.LoadSystem(resolved)
 			exitOnError(err)
+			release, err := lockStack(sys, cwdForPath(resolved), wait)
+			exitOnError(err)
+			defer release()
 			exitOnError(runner.Down(sys, cwdForPath(resolved)))
 		},
 	}
+	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
+	return cmd
 }
 
 // newSystemCleanCmd implements `gh optivem system clean`.
@@ -209,9 +223,11 @@ func newSystemStopCmd() *cobra.Command {
 // `dotnet clean` and `./gradlew clean` — deletes build outputs without
 // touching dependency caches (registry-pulled images are kept).
 func newSystemCleanCmd() *cobra.Command {
-	return &cobra.Command{
+	var wait bool
+	cmd := &cobra.Command{
 		Use:     "clean",
 		Short:   "docker compose down -v --rmi local (delete volumes + locally-built images)",
+		Long:    "Tear down every entry in systems[] and delete its volumes and locally-built images (docker compose down -v --rmi local).\n\n" + stackLockHelp,
 		Example: `  gh optivem system clean && gh optivem system-test run`,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem system clean", "there are no compose volumes or images to remove")
@@ -219,9 +235,14 @@ func newSystemCleanCmd() *cobra.Command {
 			exitOnError(err)
 			sys, err := runner.LoadSystem(resolved)
 			exitOnError(err)
+			release, err := lockStack(sys, cwdForPath(resolved), wait)
+			exitOnError(err)
+			defer release()
 			exitOnError(runner.Clean(sys, cwdForPath(resolved)))
 		},
 	}
+	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
+	return cmd
 }
 
 // newSystemCompileCmd implements `gh optivem system compile`. Compiles only

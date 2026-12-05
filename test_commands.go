@@ -71,6 +71,7 @@ func newTestRunCmd() *cobra.Command {
 		sample   bool
 		list     bool
 		probe    bool
+		wait     bool
 	)
 	cmd := &cobra.Command{
 		Use:   "run",
@@ -101,7 +102,9 @@ execute somewhere, or the run fails with "requested test(s) never executed".
 A filtered run (--test, --sample, --use-case) merges its results into the
 earlier ones that spec status reads (the JUnit XML files spec.yaml names under
 results): per test case, the newer result wins, and result files the run
-deleted or did not touch keep their earlier test cases.`,
+deleted or did not touch keep their earlier test cases.
+
+` + stackLockHelp,
 		Example: `  gh optivem system-test run
   gh optivem system-test run --suite smoke
   gh optivem system-test run --suite acceptance-api --suite acceptance-ui
@@ -147,6 +150,9 @@ deleted or did not touch keep their earlier test cases.`,
 				UseCase:     useCaseSel,
 				ResultFiles: specResultFiles("."),
 			}
+			release, err := lockStack(sys, cwdForPath(resolvedSystem), wait)
+			exitOnError(err)
+			defer release()
 			if probe {
 				// Membership safety net (plan 20260619-1139 Step 2): the universe of
 				// acceptance suites the runner may probe to tell a benign cross-channel
@@ -169,6 +175,7 @@ deleted or did not touch keep their earlier test cases.`,
 	cmd.Flags().BoolVar(&list, "list", false, "Print suite ids from tests.yaml (one per line) and exit without running")
 	cmd.Flags().BoolVar(&probe, "membership-probe", false, "When a requested --test ran in none of the selected acceptance suites, run the other acceptance suites to tell a cross-channel skip from a typo (used by the ATDD verify runs)")
 	_ = cmd.Flags().MarkHidden("membership-probe")
+	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
 	return cmd
 }
 
@@ -194,8 +201,14 @@ func specResultFiles(root string) func() ([]string, error) {
 // workflows call it once per job, not per suite.
 func newTestSetupCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:     "setup",
-		Short:   "Run setupCommands from tests.yaml (prepare the test harness)",
+		Use:   "setup",
+		Short: "Run setupCommands from tests.yaml (prepare the test harness)",
+		Long: `Run setupCommands from tests.yaml (prepare the test harness).
+
+Two setups at once in one tests directory corrupt its build output, so setup
+takes .gh-optivem-setup.lock there (pid and start time): a second setup waits
+for the first and fails after 15 minutes naming the holder; a lock whose
+process is gone is replaced with a one-line notice.`,
 		Example: `  gh optivem system-test setup`,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem system-test setup", "there is no system-test tier to prepare")

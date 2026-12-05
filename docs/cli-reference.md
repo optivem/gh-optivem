@@ -519,6 +519,24 @@ gh optivem system clean    # docker compose down -v --rmi local
 
 `clean` deletes volumes + locally-built images. Analog of `dotnet clean` / `./gradlew clean`: deletes build outputs without touching the dependency cache (registry-pulled images are kept). Chain it explicitly for a fresh start: `gh optivem system clean && gh optivem system-test run`.
 
+### Stack lock
+
+Several sessions or agents on one machine share one docker host, and two commands driving the same stack at once corrupt each other's state. `system-test run`, `system start`, `system stop` and `system clean` therefore take one lock per stack before they touch it:
+
+- The lock is a file per compose project (`<state dir>/stacks/<project>.lock`, where the state dir is `$XDG_STATE_HOME/gh-optivem` or `~/.local/state/gh-optivem`, and `%LOCALAPPDATA%\gh-optivem` on Windows). Every checkout that drives the same compose project shares it. It records the pid, start time and command, and is removed when the command exits, also on an error or Ctrl+C.
+- A second command while the lock is held exits non-zero naming the holder: `stack shop is in use by pid 4242 (gh optivem system-test run --suite acceptance) since 2026-12-05 10:00:00`.
+- A lock whose process is no longer running is stale: it is replaced and one line says so (`Removed stale lock for stack shop: pid 4242 (...) is no longer running.`).
+- `--wait` queues behind the holder instead of failing; waiters get the lock first come, first served.
+
+```bash
+gh optivem system-test run --wait    # queue behind another session's run instead of failing
+gh optivem system stop --wait
+```
+
+`system-test setup` takes a lock of its own in the tests directory (`.gh-optivem-setup.lock`): a second setup in the same directory waits for the first, fails after 15 minutes naming the holder, and replaces a lock whose process is gone.
+
+The lock serialises commands; it does not decide who owns a running stack between commands. Use one session per docker host and checkout for system tests.
+
 ## Tests
 
 Tests are organised as two **levels**, each with its own noun and the same `run` / `setup` / `compile` verb set:

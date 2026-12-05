@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -771,5 +772,35 @@ func TestFormatDur(t *testing.T) {
 		if got := formatDur(c.in); got != c.want {
 			t.Errorf("formatDur(%v) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// TestRunSetupWaitsForSetupLock: a second setup in the same tests dir waits
+// for the setup lock and fails loud naming the holder after the timeout; a
+// dead holder's lock is reclaimed.
+func TestRunSetupWaitsForSetupLock(t *testing.T) {
+	dir := t.TempDir()
+	orig := setupLockTimeout
+	t.Cleanup(func() { setupLockTimeout = orig })
+	setupLockTimeout = 50 * time.Millisecond
+	lock := filepath.Join(dir, ".gh-optivem-setup.lock")
+	// Our own pid is alive: the lock is held.
+	if err := os.WriteFile(lock, []byte(`{"pid":`+strconv.Itoa(os.Getpid())+`,"command":"gh optivem system-test setup"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tests := &TestsConfig{SetupCommands: []SetupCommand{{Name: "noop", Command: "go version"}}}
+	err := RunSetup(tests, dir)
+	if err == nil || !strings.Contains(err.Error(), "timed out") || !strings.Contains(err.Error(), "gh optivem system-test setup") {
+		t.Fatalf("want a timeout naming the holder, got %v", err)
+	}
+	// A dead pid's lock is reclaimed and setup runs; the lock is gone after.
+	if err := os.WriteFile(lock, []byte(`{"pid":999999999,"command":"gh optivem system-test setup"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunSetup(tests, dir); err != nil {
+		t.Fatalf("stale setup lock must be reclaimed, got %v", err)
+	}
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatal("setup lock must be removed after setup")
 	}
 }

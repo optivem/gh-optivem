@@ -34,6 +34,7 @@ func exitOnError(err error) {
 		return
 	}
 	fmt.Fprintf(os.Stderr, errorFormat, err)
+	runExitHooks()
 	os.Exit(1)
 }
 

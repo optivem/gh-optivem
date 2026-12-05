@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/optivem/gh-optivem/internal/build/stacklock"
 	"github.com/optivem/gh-optivem/internal/kernel/pathx"
 )
 
@@ -533,10 +534,30 @@ func nameExecuted(requested string, executed map[string]bool) bool {
 	return false
 }
 
+// setupLockKey names the setup lock file in the tests dir
+// (<testsCwd>/.gh-optivem-setup.lock).
+const setupLockKey = ".gh-optivem-setup"
+
+// setupLockTimeout bounds how long RunSetup waits for another setup in the
+// same tests dir before failing.
+var setupLockTimeout = 15 * time.Minute
+
 // RunSetup runs every entry in tests.SetupCommands in testsCwd. Used by the
 // `gh optivem system-test setup` verb. Each failure halts the run with a wrapped
 // error naming the failing command.
 func RunSetup(tests *TestsConfig, testsCwd string) error {
+	// Two setups at once in one tests dir corrupt its build output, so a
+	// second one waits for the first (and fails after setupLockTimeout).
+	release, err := stacklock.Acquire(testsCwd, []string{setupLockKey}, stacklock.Holder{
+		Pid:     os.Getpid(),
+		Started: time.Now(),
+		Command: "gh optivem system-test setup",
+		Cwd:     testsCwd,
+	}, stacklock.Options{Wait: true, Timeout: setupLockTimeout})
+	if err != nil {
+		return fmt.Errorf("system-test setup: %w", err)
+	}
+	defer release()
 	for _, sc := range tests.SetupCommands {
 		fmt.Fprintf(os.Stdout, "\n--- Setup: %s ---\n", sc.Name)
 		if err := runShell(sc.Command, testsCwd, sc.Env); err != nil {
