@@ -2,7 +2,7 @@
 // Claude Code commands and configuration globally.
 //
 // install   — writes embedded command files to ~/.claude/commands/ (generic skills come from the plugin: claude plugin install optivem@claude-skills)
-// configure — merges embedded settings.json and CLAUDE.md into ~/.claude/ non-destructively
+// configure — merges embedded settings.json into ~/.claude/ non-destructively
 // setup     — runs install then configure
 // check     — reports drift between embedded assets and ~/.claude/ (read-only)
 package main
@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -111,15 +110,14 @@ old copies of plugin-replaced commands are reported by 'claude check'.`,
 func newClaudeConfigureCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "configure",
-		Short: "Merge Optivem settings and CLAUDE.md rules into ~/.claude/ (non-destructive)",
+		Short: "Merge Optivem settings (permissions, hooks, env) into ~/.claude/settings.json (non-destructive)",
 		Long: `Merge Optivem Claude configuration into your global ~/.claude/ directory.
 
 settings.json: unions the permissions.allow list and adds any hook event
 types and env variables not already present — never removes or overrides
 entries you have set yourself.
 
-CLAUDE.md: appends sections not already present in your ~/.claude/CLAUDE.md —
-never overwrites or removes existing content.`,
+~/.claude/CLAUDE.md is not read or written by gh-optivem.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runClaudeConfigure()
@@ -156,8 +154,7 @@ report differences without writing anything.
 
 For each embedded slash command, reports whether it is missing from
 ~/.claude/commands/, differs in content, or is in sync. Then reports whether
-settings.json is missing any Optivem permissions/hooks and whether CLAUDE.md
-is missing any Optivem rule sections.
+settings.json is missing any Optivem permissions/hooks.
 
 Also lists any leftover copies in ~/.claude/commands/ of the commands the
 optivem plugin replaces ("replaced by the optivem plugin: remove"); delete
@@ -272,10 +269,7 @@ func runClaudeConfigure() error {
 	if err := os.MkdirAll(claudeDir, 0755); err != nil {
 		return fmt.Errorf("create %s: %w", claudeDir, err)
 	}
-	if err := mergeClaudeSettings(claudeDir); err != nil {
-		return err
-	}
-	return mergeClaudeMD(claudeDir)
+	return mergeClaudeSettings(claudeDir)
 }
 
 func runClaudeCheck() error {
@@ -338,21 +332,6 @@ func runClaudeCheck() error {
 		fmt.Println("settings.json: in sync")
 	}
 
-	// CLAUDE.md
-	mdMissing, err := claudeMDMissingHeaders(claudeDir)
-	if err != nil {
-		return err
-	}
-	if len(mdMissing) > 0 {
-		fmt.Printf("CLAUDE.md: missing %d section(s)\n", len(mdMissing))
-		for _, h := range mdMissing {
-			fmt.Printf("  %s\n", h)
-		}
-		drift = true
-	} else {
-		fmt.Println("CLAUDE.md: in sync")
-	}
-
 	if drift {
 		fmt.Println("\nDrift detected. Run `gh optivem claude setup` to sync ~/.claude/.")
 		return errors.New("global ~/.claude differs from embedded Optivem assets")
@@ -389,31 +368,6 @@ func claudeSettingsDrift(claudeDir string) (bool, error) {
 		return false, fmt.Errorf("parse %s: %w", settingsPath, err)
 	}
 	return claudeSettingsMerge(user, embedded), nil
-}
-
-// claudeMDMissingHeaders returns the ## header lines from the embedded
-// CLAUDE.md that are absent from the user's ~/.claude/CLAUDE.md.
-func claudeMDMissingHeaders(claudeDir string) ([]string, error) {
-	embeddedData, err := fs.ReadFile(claudeassets.FS, "config/CLAUDE.md")
-	if err != nil {
-		return nil, fmt.Errorf("read embedded CLAUDE.md: %w", err)
-	}
-	mdPath := filepath.Join(claudeDir, "CLAUDE.md")
-	existingData, readErr := os.ReadFile(mdPath)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return nil, fmt.Errorf("read %s: %w", mdPath, readErr)
-	}
-
-	headers := make([]string, 0)
-	for _, section := range claudeMDMissingSections(string(existingData), string(embeddedData)) {
-		for _, line := range strings.Split(section, "\n") {
-			if strings.HasPrefix(line, "## ") {
-				headers = append(headers, strings.TrimSpace(line))
-				break
-			}
-		}
-	}
-	return headers, nil
 }
 
 func mergeClaudeSettings(claudeDir string) error {
@@ -552,109 +506,4 @@ func mergeHookEvents(dst, src map[string]interface{}) bool {
 		}
 	}
 	return changed
-}
-
-func mergeClaudeMD(claudeDir string) error {
-	embeddedData, err := fs.ReadFile(claudeassets.FS, "config/CLAUDE.md")
-	if err != nil {
-		return fmt.Errorf("read embedded CLAUDE.md: %w", err)
-	}
-
-	mdPath := filepath.Join(claudeDir, "CLAUDE.md")
-	existingData, readErr := os.ReadFile(mdPath)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", mdPath, readErr)
-	}
-
-	userContent := string(existingData) // empty string when file doesn't exist
-	toAppend := claudeMDMissingSections(userContent, string(embeddedData))
-	if len(toAppend) == 0 {
-		fmt.Println("CLAUDE.md: already up to date")
-		return nil
-	}
-
-	var buf strings.Builder
-	buf.WriteString(userContent)
-	if userContent != "" && !strings.HasSuffix(userContent, "\n") {
-		buf.WriteByte('\n')
-	}
-	if userContent != "" {
-		buf.WriteByte('\n')
-	}
-	for i, section := range toAppend {
-		if i > 0 {
-			buf.WriteByte('\n')
-		}
-		buf.WriteString(section)
-		if !strings.HasSuffix(section, "\n") {
-			buf.WriteByte('\n')
-		}
-	}
-
-	if err := os.WriteFile(mdPath, []byte(buf.String()), 0644); err != nil {
-		return fmt.Errorf("write %s: %w", mdPath, err)
-	}
-	if readErr == nil {
-		fmt.Printf("CLAUDE.md: appended %d section(s)\n", len(toAppend))
-	} else {
-		fmt.Printf("CLAUDE.md: created with %d section(s)\n", len(toAppend))
-	}
-	return nil
-}
-
-// mdHeaders returns the set of ## header lines (trimmed) found in text.
-func mdHeaders(text string) map[string]bool {
-	headers := make(map[string]bool)
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "## ") {
-			headers[strings.TrimSpace(line)] = true
-		}
-	}
-	return headers
-}
-
-// mdSection is one ## header and its body (including the header line) as
-// found in a CLAUDE.md-style document.
-type mdSection struct {
-	header string
-	body   string
-}
-
-// splitMDSections splits src into its ## sections, in order.
-func splitMDSections(src string) []mdSection {
-	var sections []mdSection
-	var current strings.Builder
-	var currentHeader string
-
-	for _, line := range strings.Split(src, "\n") {
-		if strings.HasPrefix(line, "## ") {
-			if currentHeader != "" {
-				sections = append(sections, mdSection{header: currentHeader, body: strings.TrimRight(current.String(), "\n")})
-				current.Reset()
-			}
-			currentHeader = strings.TrimSpace(line)
-		}
-		if currentHeader != "" {
-			current.WriteString(line)
-			current.WriteByte('\n')
-		}
-	}
-	if currentHeader != "" && current.Len() > 0 {
-		sections = append(sections, mdSection{header: currentHeader, body: strings.TrimRight(current.String(), "\n")})
-	}
-	return sections
-}
-
-// claudeMDMissingSections returns the ## sections from src that are not
-// already present in dst, matched by the ## header line.
-func claudeMDMissingSections(dst, src string) []string {
-	dstHeaders := mdHeaders(dst)
-
-	var sections []string
-	for _, sec := range splitMDSections(src) {
-		if !dstHeaders[sec.header] {
-			sections = append(sections, sec.body)
-		}
-	}
-	return sections
 }

@@ -62,29 +62,6 @@ func TestClaudeSettingsDrift_EmptyObject_IsDrift(t *testing.T) {
 	}
 }
 
-func TestClaudeMDMissingHeaders_MissingFile_AllSections(t *testing.T) {
-	claudeDir := t.TempDir()
-	headers, err := claudeMDMissingHeaders(claudeDir)
-	if err != nil {
-		t.Fatalf("claudeMDMissingHeaders: %v", err)
-	}
-	if len(headers) == 0 {
-		t.Errorf("missing CLAUDE.md should report every embedded ## section as missing")
-	}
-}
-
-func TestClaudeMDMissingHeaders_EmbeddedCopy_None(t *testing.T) {
-	claudeDir := t.TempDir()
-	writeEmbedded(t, claudeDir, "config/CLAUDE.md", "CLAUDE.md")
-	headers, err := claudeMDMissingHeaders(claudeDir)
-	if err != nil {
-		t.Fatalf("claudeMDMissingHeaders: %v", err)
-	}
-	if len(headers) != 0 {
-		t.Errorf("CLAUDE.md identical to embedded should report no missing sections, got %v", headers)
-	}
-}
-
 func TestMergeEnv_AddsMissingKeepsUserValue(t *testing.T) {
 	dst := map[string]interface{}{"env": map[string]interface{}{"KEEP": "user"}}
 	src := map[string]interface{}{"env": map[string]interface{}{"KEEP": "optivem", "NEW": "sonnet"}}
