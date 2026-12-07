@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/optivem/gh-optivem/internal/devworkflow/workspace"
 )
 
 // initTestRepo creates a fresh git repo in dir with one initial commit so
@@ -1344,5 +1346,32 @@ func TestValidateTrailers(t *testing.T) {
 		if err := validateTrailers([]string{bad}); err == nil {
 			t.Errorf("trailer %q must be rejected", bad)
 		}
+	}
+}
+
+// ── #189: default scope is the current repo ─────────────────────────────
+
+func TestCommitWorkspaceFlag(t *testing.T) {
+	old := workspaceFlagValue
+	defer func() { workspaceFlagValue = old }()
+
+	workspaceFlagValue = ""
+	if got := commitWorkspaceFlag(commitOptions{}); got != "" {
+		t.Errorf("no flag, no --repo: want single-repo default (empty), got %q", got)
+	}
+	if got := commitWorkspaceFlag(commitOptions{Repo: "x"}); got != workspace.FlagAll {
+		t.Errorf("--repo must widen to the workspace, got %q", got)
+	}
+	workspaceFlagValue = "/some/dir"
+	if got := commitWorkspaceFlag(commitOptions{Repo: "x"}); got != "/some/dir" {
+		t.Errorf("--workspace <dir> must be kept, got %q", got)
+	}
+}
+
+func TestWorkspaceFlag_BareFormTakesNoValue(t *testing.T) {
+	root := newRootCmd()
+	flag := root.PersistentFlags().Lookup("workspace")
+	if flag == nil || flag.NoOptDefVal != workspace.FlagAll {
+		t.Fatalf("--workspace must use NoOptDefVal=%q for the bare form", workspace.FlagAll)
 	}
 }

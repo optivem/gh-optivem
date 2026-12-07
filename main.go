@@ -153,7 +153,8 @@ func newRootCmd() *cobra.Command {
 	// the var in cross_repo_commands.go so the verbs read the same value
 	// regardless of where in the command tree they were invoked from.
 	cmd.PersistentFlags().StringVar(&workspaceFlagValue, "workspace", "",
-		"Path to a directory containing a *.code-workspace file (default: $"+workspace.EnvVar+", walk-up from CWD, or single-repo fallback)")
+		"Cross-repo verbs: operate on every repo of the workspace instead of just the current repo. Bare --workspace finds the *.code-workspace file via $"+workspace.EnvVar+" or a walk-up from CWD; --workspace <dir> names the directory holding it")
+	cmd.PersistentFlags().Lookup("workspace").NoOptDefVal = workspace.FlagAll
 	cmd.PersistentFlags().BoolVar(&autoFlag, "auto", false,
 		"Auto-approve approvals below the --confirm threshold tier. Defaults to --confirm=human (truly autonomous). Env: "+approval.EnvAuto+".")
 	cmd.PersistentFlags().StringVar(&confirmFlag, "confirm", "",
@@ -170,7 +171,7 @@ func newRootCmd() *cobra.Command {
 	)
 	cmd.AddGroup(
 		&cobra.Group{ID: groupProjectOps, Title: "Project ops (operate on the scaffolded project rooted at gh-optivem.yaml):"},
-		&cobra.Group{ID: groupCrossRepoOps, Title: "Cross-repo ops (operate on every repo in the resolved scope — see --workspace):"},
+		&cobra.Group{ID: groupCrossRepoOps, Title: "Cross-repo ops (operate on the current repo; --workspace opts into every repo of the workspace):"},
 		&cobra.Group{ID: groupOther, Title: "Other:"},
 	)
 
@@ -198,8 +199,8 @@ func newRootCmd() *cobra.Command {
 		withGroup(newKickoffCmd(), groupProjectOps),
 		withGroup(newCharacterizeCmd(), groupProjectOps),
 
-		// Cross-repo ops — env-derived scope (workspace folders or the
-		// cwd repo). See cross_repo_commands.go for the cascade.
+		// Cross-repo ops — current repo by default, every workspace repo
+		// with --workspace. See cross_repo_commands.go.
 		withGroup(newCommitCmd(), groupCrossRepoOps),
 		withGroup(newSyncCmd(), groupCrossRepoOps),
 		withGroup(newActionsCmd(), groupCrossRepoOps),

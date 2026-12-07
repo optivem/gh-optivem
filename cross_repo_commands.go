@@ -2,10 +2,10 @@
 // of `gh optivem` — commit, sync, actions status, rate-limit, and the
 // hidden TBD-discipline reports (lint-history, stale-branches).
 //
-// The verbs share the same scope-resolution cascade (workspace.Resolve in
-// internal/workspace): when a *.code-workspace file is reachable, every
-// declared folder is iterated; otherwise the scope shrinks to the CWD's
-// git repo. The resolved scope is announced on every invocation via the
+// The verbs share the same scope resolution (workspace.Resolve in
+// internal/devworkflow/workspace): by default only the CWD's git repo is
+// iterated; with --workspace every folder of the reachable *.code-workspace
+// file is. The resolved scope is announced on every invocation via the
 // "Mode: …" banner so the operator always sees what's about to happen.
 //
 // The --workspace flag is registered at root (main.go); its value lands in
@@ -98,8 +98,8 @@ func newCommitCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   `commit [--repo <name>] [--paths "<paths>"] [--yes] [--all] [--include-untracked] ["<message>"]`,
 		Short: "Commit, pull, and push every dirty repo in scope",
-		Long: `Iterate every repo in scope (workspace folders, or the cwd repo when no
-*.code-workspace is reachable — see "Mode: …" banner). For each dirty repo,
+		Long: `Iterate every repo in scope (the current repo by default; every workspace
+folder with --workspace — see "Mode: …" banner). For each dirty repo,
 stage changes, prompt for confirmation (y/N), and commit with the supplied
 message. When the branch has an upstream, pull --rebase after the commit and
 then push. The pull is ` + "`git fetch <remote> <branch>`" + ` then
@@ -152,7 +152,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 			exitOnError(runCommit(msg, opts))
 		},
 	}
-	cmd.Flags().StringVar(&opts.Repo, "repo", "", "Only operate on the named repo")
+	cmd.Flags().StringVar(&opts.Repo, "repo", "", "Only operate on the named repo; it is looked up among the workspace repos (implies --workspace)")
 	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space cannot be passed`)
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
 	cmd.Flags().BoolVar(&opts.All, "all", false,
@@ -347,8 +347,17 @@ func remoteHasHeadHint(known, on bool) string {
 	return ""
 }
 
+// commitWorkspaceFlag is the effective --workspace value for commit: --repo
+// names a repo of the workspace, so it implies the widened lookup.
+func commitWorkspaceFlag(opts commitOptions) string {
+	if workspaceFlagValue == "" && opts.Repo != "" {
+		return workspace.FlagAll
+	}
+	return workspaceFlagValue
+}
+
 func runCommit(msg string, opts commitOptions) error {
-	scope, err := workspace.Resolve(workspaceFlagValue)
+	scope, err := workspace.Resolve(commitWorkspaceFlag(opts))
 	if err != nil {
 		return err
 	}

@@ -705,19 +705,20 @@ The per-command `--yes` flag on `commit` skips the per-repo confirmation directl
 
 ## Cross-repo operations
 
-`gh optivem commit`, `sync`, and `actions status` infer scope from the environment. The cascade resolves to one of three modes:
+`commit`, `sync`, `actions status`, `lint-history` and `stale-branches` act on the **current repo only** by default, even when a `*.code-workspace` file is reachable; the "Mode: single repo" banner says so. Pass `--workspace` to opt into every repo:
 
-- **Workspace** — a `*.code-workspace` file is reachable (via the `--workspace <dir>` flag, the `$GH_OPTIVEM_WORKSPACE` env var, or a walk-up from the current directory); the verb iterates every folder in the workspace file.
-- **Project** — no workspace file is reachable, but CWD walks up to a `gh-optivem.yaml` with a non-empty `repos:` list; the verb iterates every listed local repo (used for multitier projects whose tiers live in sibling clones).
-- **Single repo** — neither of the above; the verb acts on the cwd repo only.
+- `--workspace` (no value) — widen to every folder of the workspace file, found via the `$GH_OPTIVEM_WORKSPACE` env var (which only locates the file; it never widens the scope by itself) or a walk-up from the current directory. With no workspace file, a `gh-optivem.yaml` with a non-empty `repos:` list (a multitier project's sibling clones) is used instead.
+- `--workspace <dir>` — widen to the workspace file in that directory.
+- `--repo <name>` (`commit`) — pick one repo of the workspace; it implies `--workspace`. `--paths` still requires `--repo`.
 
 `rate-limit` is a single API call with no scope.
 
 `commit` and `sync` pull each repo with `git fetch <remote> <branch>` then `git rebase <remote>/<branch>` (`--autostash` for a `--paths` commit next to other uncommitted changes), never through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-fetch) cannot make the pull fail with "Cannot rebase onto multiple branches". A conflict still fails the repo and the run. When a pull or push fails, `commit` checks the remote ref: a commit that is already on the remote branch counts as pushed, not as "NOT pushed"; `sync` prints the same note when its own pull or push fails. On `main` each repo's status line reads ``trunk-based (on `main`)``; on another branch it reads ``trunk-based with short-lived PRs (on `<branch>`)``.
 
 ```bash
-gh optivem commit "Update settings"                                     # stage, commit, pull, push every dirty repo in scope
-gh optivem commit --repo myrepo "Fix bug"                               # only operate on the named repo (workspace mode)
+gh optivem commit "Update settings"                                     # stage, commit, pull, push the current repo
+gh optivem --workspace commit "Update settings"                         # same, for every dirty repo of the workspace
+gh optivem commit --repo myrepo "Fix bug"                               # only operate on the named repo (looked up in the workspace)
 gh optivem commit --repo myrepo --paths "system/monolith/java" "fix"    # stage only the listed paths (requires --repo) — surgical, no sweep
 gh optivem commit --repo myrepo --paths "a b" "fix"                     # same as --paths a,b and --paths a --paths b: spaces, commas and repeats all add paths (a comma inside a file name is written \,)
 gh optivem commit --repo myrepo --paths "old new" "rename"              # --paths stages adds, edits and deletes under the paths (git add -A); an already staged git mv / git rm is accepted

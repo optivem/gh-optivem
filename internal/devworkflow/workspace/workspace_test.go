@@ -719,3 +719,72 @@ func TestResolve_StrayOuterProjectConfigBroken_FallsThroughSilently(t *testing.T
 		t.Errorf("root = %q, want worktree root %q", scope.Root, wantRoot)
 	}
 }
+
+// ── default scope is the current repo (#189) ────────────────────────────
+
+func TestResolveScope_NoFlagInsideWorkspace_IsSingleRepo(t *testing.T) {
+	root, _ := setupWorkspace(t)
+	repoA := filepath.Join(root, "repoA")
+	scope, err := resolveScope("", "", repoA)
+	if err != nil {
+		t.Fatalf("resolveScope: %v", err)
+	}
+	if scope.Mode != ModeSingleRepo || len(scope.Folders) != 1 || !pathsEqual(scope.Folders[0], repoA) {
+		t.Fatalf("want single repo %s, got mode=%v folders=%v", repoA, scope.Mode, scope.Folders)
+	}
+}
+
+func TestResolveScope_NoFlagIgnoresEnvVar(t *testing.T) {
+	root, _ := setupWorkspace(t)
+	repoA := filepath.Join(root, "repoA")
+	scope, err := resolveScope("", root, repoA)
+	if err != nil {
+		t.Fatalf("resolveScope: %v", err)
+	}
+	if scope.Mode != ModeSingleRepo || len(scope.Folders) != 1 {
+		t.Fatalf("env var must not widen the scope; got mode=%v folders=%v", scope.Mode, scope.Folders)
+	}
+}
+
+func TestResolveScope_NoFlagOutsideGitRepo_Errors(t *testing.T) {
+	if _, err := resolveScope("", "", t.TempDir()); err == nil {
+		t.Fatal("expected error outside a git repo")
+	}
+}
+
+func TestResolveScope_BareWorkspaceFlag_AllFolders(t *testing.T) {
+	root, wsPath := setupWorkspace(t)
+	scope, err := resolveScope(FlagAll, "", filepath.Join(root, "repoA"))
+	if err != nil {
+		t.Fatalf("resolveScope: %v", err)
+	}
+	if scope.Mode != ModeWorkspace || len(scope.Folders) != 2 || scope.SourceFile != wsPath {
+		t.Fatalf("want workspace with 2 folders from %s, got mode=%v folders=%v src=%s", wsPath, scope.Mode, scope.Folders, scope.SourceFile)
+	}
+}
+
+func TestResolveScope_BareWorkspaceFlag_UsesEnvVarToLocate(t *testing.T) {
+	root, _ := setupWorkspace(t)
+	other := t.TempDir()
+	makeGitRepo(t, other)
+	scope, err := resolveScope(FlagAll, root, other)
+	if err != nil {
+		t.Fatalf("resolveScope: %v", err)
+	}
+	if scope.Mode != ModeWorkspace || len(scope.Folders) != 2 {
+		t.Fatalf("want workspace from env var, got mode=%v folders=%v", scope.Mode, scope.Folders)
+	}
+}
+
+func TestResolveScope_WorkspaceDir_AllFolders(t *testing.T) {
+	root, _ := setupWorkspace(t)
+	other := t.TempDir()
+	makeGitRepo(t, other)
+	scope, err := resolveScope(root, "", other)
+	if err != nil {
+		t.Fatalf("resolveScope: %v", err)
+	}
+	if scope.Mode != ModeWorkspace || len(scope.Folders) != 2 {
+		t.Fatalf("want workspace from dir, got mode=%v folders=%v", scope.Mode, scope.Folders)
+	}
+}

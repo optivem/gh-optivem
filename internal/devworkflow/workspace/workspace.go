@@ -1,9 +1,10 @@
 // Package workspace resolves the cross-repo scope for a command invocation.
 // It is the source of truth for "which repos should this verb iterate?":
 //
-//   - When a *.code-workspace file is reachable (via flag, env, or walking
-//     up from CWD), the scope is the workspace and the folders enumerated
-//     from its folders[] array.
+//   - By default the scope is the git repo containing CWD only. With
+//     --workspace (opt-in), when a *.code-workspace file is reachable (via
+//     flag dir, env, or walking up from CWD), the scope is the workspace and
+//     the folders enumerated from its folders[] array.
 //   - When no workspace file is reachable but CWD is inside a project
 //     whose gh-optivem.yaml declares a non-empty repos:, the scope is
 //     the project — the listed local repos are iterated.
@@ -31,8 +32,9 @@ import (
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
-// EnvVar names the environment variable that pins the workspace root when
-// the operator does not pass --workspace.
+// EnvVar names the environment variable that locates the workspace file when
+// the operator widens the scope with a bare --workspace. It does not widen the
+// scope by itself.
 const EnvVar = "GH_OPTIVEM_WORKSPACE"
 
 // Mode discriminates the three possible resolved scopes.
@@ -68,11 +70,29 @@ type Scope struct {
 	SourceFile string
 }
 
-// Resolve returns the resolved scope for the current invocation. Cascade:
+// FlagAll is the value the bare `--workspace` flag (no value) carries, set as
+// the flag's NoOptDefVal. It is not a valid path on any platform, so it cannot
+// collide with `--workspace <dir>`.
+const FlagAll = "*"
+
+// Resolve returns the resolved scope for the current invocation. The default
+// is the current repo only: with an empty flagValue the scope is the git repo
+// containing CWD (ModeSingleRepo), even when a *.code-workspace file is
+// reachable. --workspace opts into the wider scope:
 //
-//  1. flagValue (if non-empty) — treated as a directory containing a
+//   - flagValue == FlagAll (bare --workspace): widen using the cascade below,
+//     locating the workspace file via $GH_OPTIVEM_WORKSPACE or a walk-up.
+//   - flagValue == <dir> (--workspace <dir>): widen to the workspace file in
+//     that directory.
+//
+// $GH_OPTIVEM_WORKSPACE only locates the workspace file when widening; it
+// never widens the scope by itself.
+//
+// The widened cascade (resolveFrom):
+//
+//  1. a flag directory (if given) — treated as a directory containing a
 //     *.code-workspace file → ModeWorkspace.
-//  2. $GH_OPTIVEM_WORKSPACE — same semantics as flagValue.
+//  2. $GH_OPTIVEM_WORKSPACE — same semantics as a flag directory.
 //  3. Walk up from CWD for a *.code-workspace file → ModeWorkspace,
 //     BUT only if the CWD's git repo is one of the workspace's
 //     folders[] entries. If the workspace file doesn't claim CWD's repo
@@ -114,7 +134,32 @@ func Resolve(flagValue string) (Scope, error) {
 	if err != nil {
 		return Scope{}, fmt.Errorf("workspace: getwd: %w", err)
 	}
-	return resolveFrom(flagValue, os.Getenv(EnvVar), cwd)
+	return resolveScope(flagValue, os.Getenv(EnvVar), cwd)
+}
+
+// resolveScope is the testable core of Resolve: the default (empty flagValue)
+// is the current repo only; any other value widens through resolveFrom.
+func resolveScope(flagValue, envValue, cwd string) (Scope, error) {
+	if flagValue == "" {
+		return resolveSingleRepo(cwd)
+	}
+	if flagValue == FlagAll {
+		flagValue = ""
+	}
+	return resolveFrom(flagValue, envValue, cwd)
+}
+
+// resolveSingleRepo returns the git repo containing cwd as the whole scope.
+func resolveSingleRepo(cwd string) (Scope, error) {
+	repoRoot, err := walkUpForGitRepo(cwd)
+	if err != nil {
+		return Scope{}, fmt.Errorf("workspace: not inside a git repo (walking up from %s); cd into a git repo, or pass --workspace [<dir>] to operate on a workspace's repos", cwd)
+	}
+	return Scope{
+		Mode:    ModeSingleRepo,
+		Root:    repoRoot,
+		Folders: []string{repoRoot},
+	}, nil
 }
 
 // resolveFrom is the testable core of Resolve. Tests inject cwd and the

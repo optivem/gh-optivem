@@ -75,7 +75,7 @@ gh repo clone valentinajemuovic/book-shop
 cd book-shop
 ```
 
-*With `--repo-strategy multirepo`, `init` creates several repositories — clone them all side by side in the same parent directory, so the cross-repo commands can find them.*
+*With `--repo-strategy multirepo`, `init` creates several repositories — clone them all side by side in the same parent directory, so the cross-repo commands can find them (they act on the current repo by default; pass `--workspace` to operate on every repo of a `*.code-workspace` file).*
 
 # Build your own product (kickoff)
 
