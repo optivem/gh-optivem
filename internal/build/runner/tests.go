@@ -618,11 +618,27 @@ type dotnetTerm struct {
 	value string
 }
 
+// matches reports whether an executed name satisfies the operand. executed
+// holds bare method names and, where the report has class info, qualified
+// `Namespace.Class.Method` / `Class.Method` entries, so a `~` operand naming a
+// class, a qualified method or a bare method is a substring of some entry.
+// With only bare names (no class info) a dotted operand falls back to its last
+// segment against the method name.
 func (t dotnetTerm) matches(name string) bool {
+	lname, lval := strings.ToLower(name), strings.ToLower(t.value)
 	if t.exact {
-		return strings.EqualFold(name, t.value)
+		if lname == lval {
+			return true
+		}
+		return !strings.Contains(lname, ".") && strings.HasSuffix(lval, "."+lname)
 	}
-	return strings.Contains(strings.ToLower(name), strings.ToLower(t.value))
+	if strings.Contains(lname, lval) {
+		return true
+	}
+	if i := strings.LastIndexByte(lval, '.'); i >= 0 && !strings.Contains(lname, ".") {
+		return strings.Contains(lname, lval[i+1:])
+	}
+	return false
 }
 
 var dotnetTermRE = regexp.MustCompile(`(?:FullyQualifiedName|Name|DisplayName)\s*(~|=)\s*([^|&()!]+)`)
@@ -632,12 +648,7 @@ var dotnetTermRE = regexp.MustCompile(`(?:FullyQualifiedName|Name|DisplayName)\s
 func dotnetFilterTerms(token string) []dotnetTerm {
 	var terms []dotnetTerm
 	for _, m := range dotnetTermRE.FindAllStringSubmatch(token, -1) {
-		v := strings.TrimSpace(m[2])
-		// A class-qualified operand matches the bare method name it ends in.
-		if i := strings.LastIndexByte(v, '.'); i >= 0 && m[1] == "=" {
-			v = v[i+1:]
-		}
-		if v != "" {
+		if v := strings.TrimSpace(m[2]); v != "" {
 			terms = append(terms, dotnetTerm{exact: m[1] == "=", value: v})
 		}
 	}

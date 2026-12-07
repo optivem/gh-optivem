@@ -198,6 +198,8 @@ func TestNameExecuted(t *testing.T) {
 		{"(FullyQualifiedName~PlaceOrder|FullyQualifiedName~CancelOrder)", true},
 		{"(FullyQualifiedName~ShipOrder|FullyQualifiedName~RefundOrder)", false},
 		{"FullyQualifiedName=Shop.Tests.PlaceOrder", true},
+		{"FullyQualifiedName~Shop.Tests.PlaceOrder.placeOrder", true}, // qualified ~ operand, bare names only
+		{"FullyQualifiedName~Shop.Tests.PlaceOrder.shipOrder", false},
 		{"placeO*", true},   // Java wildcard is a glob
 		{"*Order", true},    // glob, anchored: placeOrder ends in Order
 		{"lace*", false},    // glob is anchored, unlike a substring token
@@ -206,6 +208,28 @@ func TestNameExecuted(t *testing.T) {
 	for _, tc := range cases {
 		if got := nameExecuted(tc.req, executed); got != tc.want {
 			t.Errorf("nameExecuted(%q) = %v, want %v", tc.req, got, tc.want)
+		}
+	}
+}
+
+// TestNameExecutedDotnetQualifiedAndClassOperands: with class info in the
+// executed set (TRX / JUnit qualified entries), a `~` operand naming a class or
+// a qualified method counts as executed.
+func TestNameExecutedDotnetQualifiedAndClassOperands(t *testing.T) {
+	executed := map[string]bool{
+		"ShouldPlace":                            true,
+		"Shop.Tests.PlaceOrderTests.ShouldPlace": true,
+		"PlaceOrderTests.ShouldPlace":            true,
+	}
+	for tok, want := range map[string]bool{
+		"FullyQualifiedName~PlaceOrderTests":                                  true,
+		"FullyQualifiedName~Shop.Tests.PlaceOrderTests.ShouldPlace":           true,
+		"(FullyQualifiedName~CancelTests|FullyQualifiedName~PlaceOrderTests)": true,
+		"FullyQualifiedName~CancelTests":                                      false,
+		"FullyQualifiedName=Shop.Tests.PlaceOrderTests.ShouldPlace":           true,
+	} {
+		if got := nameExecuted(tok, executed); got != want {
+			t.Errorf("nameExecuted(%q) = %v, want %v", tok, got, want)
 		}
 	}
 }
