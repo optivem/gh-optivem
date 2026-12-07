@@ -16,7 +16,8 @@ const composeProjectLabel = "com.docker.compose.project"
 type PortHolder struct {
 	Container string
 	Project   string // compose project, empty for a container not made by compose
-	HostPorts []int
+	HostPorts []int  // published TCP host ports (an entry without a protocol counts as TCP)
+	UDPPorts  []int  // published UDP host ports
 }
 
 // Seam over the `docker ps` query of checkHostPorts (the compose config comes
@@ -48,10 +49,12 @@ func parsePortHolders(out string) []PortHolder {
 		for len(fields) < 4 {
 			fields = append(fields, "")
 		}
+		tcp, udp := parseHostPorts(fields[2])
 		holders = append(holders, PortHolder{
 			Container: strings.TrimSpace(fields[1]),
 			Project:   strings.TrimSpace(fields[3]),
-			HostPorts: parseHostPorts(fields[2]),
+			HostPorts: tcp,
+			UDPPorts:  udp,
 		})
 	}
 	return holders
@@ -59,14 +62,20 @@ func parsePortHolders(out string) []PortHolder {
 
 // parseHostPorts returns the host ports of a docker ps Ports column, e.g.
 // "0.0.0.0:8192->8080/tcp, [::]:8192->8080/tcp, :::9000-9001->9000-9001/tcp,
-// 5432/tcp" gives 8192, 9000, 9001 (an entry without "->" is not published).
-func parseHostPorts(col string) []int {
-	seen := map[int]bool{}
-	var ports []int
+// 5432/tcp" gives TCP 8192, 9000, 9001 (an entry without "->" is not
+// published). Entries ending in /udp are returned separately as udp; an entry
+// without a protocol counts as TCP.
+func parseHostPorts(col string) (tcp, udp []int) {
+	seenTCP := map[int]bool{}
+	seenUDP := map[int]bool{}
 	for _, entry := range strings.Split(col, ",") {
-		host, _, published := strings.Cut(strings.TrimSpace(entry), "->")
+		host, target, published := strings.Cut(strings.TrimSpace(entry), "->")
 		if !published {
 			continue
+		}
+		seen, ports := seenTCP, &tcp
+		if strings.HasSuffix(strings.ToLower(strings.TrimSpace(target)), "/udp") {
+			seen, ports = seenUDP, &udp
 		}
 		if i := strings.LastIndexByte(host, ':'); i >= 0 {
 			host = host[i+1:]
@@ -74,11 +83,11 @@ func parseHostPorts(col string) []int {
 		for _, p := range expandPortRange(host) {
 			if !seen[p] {
 				seen[p] = true
-				ports = append(ports, p)
+				*ports = append(*ports, p)
 			}
 		}
 	}
-	return ports
+	return tcp, udp
 }
 
 // expandPortRange parses "8192" or "9000-9002"; invalid or huge ranges give nil.
@@ -108,6 +117,7 @@ type composeConfig struct {
 	Services map[string]struct {
 		Ports []struct {
 			Published json.RawMessage `json:"published"`
+			Protocol  string          `json:"protocol"`
 		} `json:"ports"`
 	} `json:"services"`
 }
@@ -116,28 +126,55 @@ type composeConfig struct {
 // sorted, de-duplicated host ports its services publish. A port range
 // ("8000-8010") contributes every port in it; unparsable values are skipped.
 func publishedPorts(configJSON []byte) (string, []int, error) {
-	var cfg composeConfig
-	if err := json.Unmarshal(configJSON, &cfg); err != nil {
-		return "", nil, fmt.Errorf("parse compose config: %w", err)
+	name, tcp, udp, err := publishedPortsByProto(configJSON)
+	if err != nil {
+		return "", nil, err
 	}
 	seen := map[int]bool{}
+	var all []int
+	for _, p := range append(append([]int{}, tcp...), udp...) {
+		if !seen[p] {
+			seen[p] = true
+			all = append(all, p)
+		}
+	}
+	sort.Ints(all)
+	return name, all, nil
+}
+
+// publishedPortsByProto is publishedPorts split by protocol: a port without a
+// protocol in the compose config is TCP.
+func publishedPortsByProto(configJSON []byte) (name string, tcp, udp []int, err error) {
+	var cfg composeConfig
+	if err := json.Unmarshal(configJSON, &cfg); err != nil {
+		return "", nil, nil, fmt.Errorf("parse compose config: %w", err)
+	}
+	seenTCP := map[int]bool{}
+	seenUDP := map[int]bool{}
 	for _, svc := range cfg.Services {
 		for _, p := range svc.Ports {
 			raw := strings.Trim(strings.TrimSpace(string(p.Published)), `"`)
 			if raw == "" || raw == "null" {
 				continue
 			}
+			seen := seenTCP
+			if strings.EqualFold(p.Protocol, "udp") {
+				seen = seenUDP
+			}
 			for _, port := range expandPortRange(raw) {
 				seen[port] = true
 			}
 		}
 	}
-	ports := make([]int, 0, len(seen))
-	for port := range seen {
-		ports = append(ports, port)
+	collect := func(m map[int]bool) []int {
+		out := make([]int, 0, len(m))
+		for port := range m {
+			out = append(out, port)
+		}
+		sort.Ints(out)
+		return out
 	}
-	sort.Ints(ports)
-	return cfg.Name, ports, nil
+	return cfg.Name, collect(seenTCP), collect(seenUDP), nil
 }
 
 // checkHostPorts fails fast, before `docker compose up`, when a host port the
@@ -152,20 +189,24 @@ func checkHostPorts(s SystemEntry, cwd string) error {
 	if err != nil {
 		return nil
 	}
-	project, ports, err := publishedPorts(cfg)
+	project, tcpPorts, udpPorts, err := publishedPortsByProto(cfg)
 	if err != nil {
 		return nil
 	}
-	if len(ports) == 0 {
+	if len(tcpPorts)+len(udpPorts) == 0 {
 		return nil
 	}
 	holders, err := runningContainers(cwd)
 	if err != nil {
 		return nil
 	}
-	wanted := make(map[int]bool, len(ports))
-	for _, p := range ports {
-		wanted[p] = true
+	wantedTCP := make(map[int]bool, len(tcpPorts))
+	for _, p := range tcpPorts {
+		wantedTCP[p] = true
+	}
+	wantedUDP := make(map[int]bool, len(udpPorts))
+	for _, p := range udpPorts {
+		wantedUDP[p] = true
 	}
 	var conflicts []string
 	for _, h := range holders {
@@ -176,9 +217,16 @@ func checkHostPorts(s SystemEntry, cwd string) error {
 		if h.Project != "" {
 			owner = "compose project " + h.Project
 		}
+		// A TCP and a UDP socket may share a port number, so each protocol
+		// is compared only with the same protocol.
 		for _, port := range h.HostPorts {
-			if wanted[port] {
+			if wantedTCP[port] {
 				conflicts = append(conflicts, fmt.Sprintf("host port %d is held by container %s (%s)", port, h.Container, owner))
+			}
+		}
+		for _, port := range h.UDPPorts {
+			if wantedUDP[port] {
+				conflicts = append(conflicts, fmt.Sprintf("host port %d (udp) is held by container %s (%s)", port, h.Container, owner))
 			}
 		}
 	}

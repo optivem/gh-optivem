@@ -565,6 +565,37 @@ func nameExecuted(requested string, executed map[string]bool) bool {
 			return true
 		}
 	}
+	// A .NET filter expression such as
+	// `(FullyQualifiedName~A|FullyQualifiedName~B)` is satisfied when any of
+	// its operands (`~` substring, `=` exact) matches an executed name.
+	if terms := dotnetFilterTerms(requested); len(terms) > 0 {
+		for _, t := range terms {
+			for e := range executed {
+				if t.matches(e) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	// A Java/Gradle wildcard such as `Foo*` is a glob, not a regex: `*` is
+	// any run of characters and everything else is literal.
+	if isGlobToken(requested) {
+		// Executed names are bare methods, so a class-qualified pattern is
+		// matched on the method part after its last dot.
+		pattern := requested
+		if i := strings.LastIndexByte(pattern, '.'); i >= 0 {
+			pattern = pattern[i+1:]
+		}
+		if re, err := regexp.Compile("(?i)^" + globToRegexp(pattern) + "$"); err == nil {
+			for e := range executed {
+				if re.MatchString(e) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	// A token with regex syntax (a Playwright --grep such as
 	// `place(Order|Cart)`) is matched the way the runner did: as a
 	// case-insensitive regular expression.
@@ -578,6 +609,54 @@ func nameExecuted(requested string, executed map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// dotnetTerm is one `Property~value` (substring) or `Property=value` (exact)
+// operand of a dotnet test --filter expression.
+type dotnetTerm struct {
+	exact bool
+	value string
+}
+
+func (t dotnetTerm) matches(name string) bool {
+	if t.exact {
+		return strings.EqualFold(name, t.value)
+	}
+	return strings.Contains(strings.ToLower(name), strings.ToLower(t.value))
+}
+
+var dotnetTermRE = regexp.MustCompile(`(?:FullyQualifiedName|Name|DisplayName)\s*(~|=)\s*([^|&()!]+)`)
+
+// dotnetFilterTerms returns the operands of a dotnet filter expression, or nil
+// when the token is not one (no `Property~`/`Property=` operand).
+func dotnetFilterTerms(token string) []dotnetTerm {
+	var terms []dotnetTerm
+	for _, m := range dotnetTermRE.FindAllStringSubmatch(token, -1) {
+		v := strings.TrimSpace(m[2])
+		// A class-qualified operand matches the bare method name it ends in.
+		if i := strings.LastIndexByte(v, '.'); i >= 0 && m[1] == "=" {
+			v = v[i+1:]
+		}
+		if v != "" {
+			terms = append(terms, dotnetTerm{exact: m[1] == "=", value: v})
+		}
+	}
+	return terms
+}
+
+// isGlobToken reports whether the token is a wildcard (`*`) with no other
+// regex syntax, i.e. a Java/Gradle pattern such as `Foo*` or `*Test.place*`.
+func isGlobToken(token string) bool {
+	return strings.Contains(token, "*") && !strings.ContainsAny(token, `()[]{}+?^$\|`) && !strings.Contains(token, ".*")
+}
+
+// globToRegexp converts a `*` wildcard pattern to a regular expression body.
+func globToRegexp(glob string) string {
+	parts := strings.Split(glob, "*")
+	for i, p := range parts {
+		parts[i] = regexp.QuoteMeta(p)
+	}
+	return strings.Join(parts, ".*")
 }
 
 // SetupLockDir returns where the setup locks live. The CLI points it at the

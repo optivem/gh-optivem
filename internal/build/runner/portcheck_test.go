@@ -52,8 +52,30 @@ func TestParsePortHolders(t *testing.T) {
 }
 
 func TestParseHostPortsIPv6(t *testing.T) {
-	if got := parseHostPorts("[::1]:8443->443/tcp, :::3001->80/tcp"); !reflect.DeepEqual(got, []int{8443, 3001}) {
-		t.Fatalf("got %v", got)
+	if got, udp := parseHostPorts("[::1]:8443->443/tcp, :::3001->80/tcp"); !reflect.DeepEqual(got, []int{8443, 3001}) || len(udp) != 0 {
+		t.Fatalf("got %v udp %v", got, udp)
+	}
+}
+
+func TestParseHostPortsSplitsUDP(t *testing.T) {
+	tcp, udp := parseHostPorts("0.0.0.0:53->53/udp, 0.0.0.0:53->53/tcp, 0.0.0.0:5000->5000/udp")
+	if !reflect.DeepEqual(tcp, []int{53}) || !reflect.DeepEqual(udp, []int{53, 5000}) {
+		t.Fatalf("tcp %v udp %v", tcp, udp)
+	}
+}
+
+// TestCheckHostPorts_ProtocolAware: a UDP-only holder of a port the stack
+// publishes over TCP is not a conflict; a UDP holder of a UDP port is.
+func TestCheckHostPorts_ProtocolAware(t *testing.T) {
+	const cfg = `{"name":"p","services":{"a":{"ports":[{"published":"8192"},{"published":"5353","protocol":"udp"}]}}}`
+	stubPortSeams(t, cfg, parsePortHolders("1\tdns\t0.0.0.0:8192->8192/udp\tother\n"))
+	if err := checkHostPorts(SystemEntry{Label: "local", ComposeFile: "c.yml"}, "."); err != nil {
+		t.Fatalf("udp-only holder of a tcp port must not conflict: %v", err)
+	}
+	stubPortSeams(t, cfg, parsePortHolders("1\tmdns\t0.0.0.0:5353->5353/udp\tother\n"))
+	err := checkHostPorts(SystemEntry{Label: "local", ComposeFile: "c.yml"}, ".")
+	if err == nil || !strings.Contains(err.Error(), "host port 5353 (udp) is held by container mdns") {
+		t.Fatalf("udp holder of a udp port must conflict: %v", err)
 	}
 }
 

@@ -195,6 +195,13 @@ func TestNameExecuted(t *testing.T) {
 		{"placeOrder", true},
 		{"cannotPlaceOrderWithNonExistentCoupon", true}, // camelCase token, .NET method
 		{"shipOrder", false},                            // genuine miss
+		{"(FullyQualifiedName~PlaceOrder|FullyQualifiedName~CancelOrder)", true},
+		{"(FullyQualifiedName~ShipOrder|FullyQualifiedName~RefundOrder)", false},
+		{"FullyQualifiedName=Shop.Tests.PlaceOrder", true},
+		{"placeO*", true},   // Java wildcard is a glob
+		{"*Order", true},    // glob, anchored: placeOrder ends in Order
+		{"lace*", false},    // glob is anchored, unlike a substring token
+		{"Foo.bar*", false}, // class-qualified glob matches the method part
 	}
 	for _, tc := range cases {
 		if got := nameExecuted(tc.req, executed); got != tc.want {
