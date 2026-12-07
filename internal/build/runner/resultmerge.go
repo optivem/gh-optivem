@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -67,11 +68,18 @@ func (s resultSnapshot) mergeInto(sourceRoot string) (int, error) {
 	sort.Strings(paths)
 	changed := 0
 	var errs []error
+	var idx *sourceIndex
+	index := func() *sourceIndex {
+		if idx == nil {
+			idx = indexSources(sourceRoot)
+		}
+		return idx
+	}
 	for _, p := range paths {
 		old := s[p]
 		info, err := os.Stat(p)
 		if os.IsNotExist(err) {
-			if !s.stillProduced(p, sourceRoot) {
+			if sourceRoot != "" && !s.stillProduced(p, index) {
 				fmt.Fprintf(os.Stderr, "Filtered run: not restoring stale result file %s (its test classes no longer exist)\n", p)
 				continue
 			}
@@ -126,37 +134,44 @@ func sourceStem(name string) (string, bool) {
 }
 
 // stillProduced reports whether a deleted result file belongs to tests that
-// still exist. Doubt means restore: only when the tests tree has sources and
-// NONE of the file's classes can be found in them (by file stem or by name in
-// a source file's text) is the file treated as stale.
-func (s resultSnapshot) stillProduced(path, sourceRoot string) bool {
-	if sourceRoot == "" {
-		return true
-	}
+// still exist. Doubt means restore: the file is treated as stale only when the
+// source index is complete and NONE of the file's classes is in it. A class
+// from a dotted/namespace classname is found by a source file stem or a
+// declaration (`class X`); a name derived from a Playwright file path only by
+// a source file stem.
+func (s resultSnapshot) stillProduced(path string, index func() *sourceIndex) bool {
 	cases, err := junitCases(s[path].data)
 	if err != nil {
 		return true
 	}
-	classes := map[string]bool{}
+	type class struct {
+		name        string
+		pathDerived bool
+	}
+	var classes []class
 	for _, c := range cases {
 		if c.classname == "" {
 			return true
 		}
-		stem, ok := classStem(c.classname)
+		stem, pathDerived, ok := classStem(c.classname)
 		if !ok {
 			return true
 		}
-		classes[stem] = true
+		classes = append(classes, class{stem, pathDerived})
 	}
 	if len(classes) == 0 {
 		return true
 	}
-	idx := indexSources(sourceRoot)
+	idx := index()
+	if idx.doubt != "" {
+		fmt.Fprintf(os.Stderr, "Filtered run: restoring %s, cannot tell whether its tests still exist: %s\n", path, idx.doubt)
+		return true
+	}
 	if len(idx.stems) == 0 {
 		return true
 	}
-	for cn := range classes {
-		if idx.stems[cn] || idx.mentions(cn) {
+	for _, c := range classes {
+		if idx.stems[c.name] || (!c.pathDerived && idx.decls[c.name]) {
 			return true
 		}
 	}
@@ -165,72 +180,91 @@ func (s resultSnapshot) stillProduced(path, sourceRoot string) bool {
 
 // classStem reduces a JUnit classname to the name of the class/file defining
 // it: `com.shop.PlaceOrderTest` -> `PlaceOrderTest`, a Playwright file path
-// `tests/place.spec.ts` -> `place`, `Shop.Tests.Orders+Inner` -> `Orders`.
-// ok is false when the classname is a path with an unsupported extension.
-func classStem(classname string) (string, bool) {
+// `tests/place.spec.ts` -> `place` (pathDerived), `Shop.Tests.Orders+Inner` ->
+// `Orders`. ok is false when the classname is a path with an unsupported
+// extension.
+func classStem(classname string) (stem string, pathDerived, ok bool) {
 	cn := strings.ReplaceAll(classname, "\\", "/")
 	if i := strings.LastIndexByte(cn, '/'); i >= 0 {
-		cn = cn[i+1:]
-		stem, ok := sourceStem(cn)
-		return stem, ok
+		stem, ok = sourceStem(cn[i+1:])
+		return stem, true, ok
 	}
-	if stem, ok := sourceStem(cn); ok {
-		return stem, true
+	if stem, ok = sourceStem(cn); ok {
+		return stem, true, true
 	}
 	cn = strings.SplitN(cn, "+", 2)[0]
 	cn = strings.SplitN(cn, "$", 2)[0]
 	if i := strings.LastIndexByte(cn, '.'); i >= 0 {
 		cn = cn[i+1:]
 	}
-	return cn, cn != ""
+	return cn, false, cn != ""
 }
 
+// maxIndexedSources and maxSourceBytes bound the source index; exceeding
+// either is doubt, never a reason to drop a result file.
+const (
+	maxIndexedSources = 20000
+	maxSourceBytes    = 2 << 20
+)
+
+// sourceIndex is what the tests tree declares: source file stems and the names
+// of declared types. doubt, when set, says why the index is incomplete.
 type sourceIndex struct {
 	stems map[string]bool
-	files []string
+	decls map[string]bool
+	doubt string
 }
 
-// mentions reports whether a source file's text contains the class name (a
-// class need not live in a file of the same name, e.g. in Kotlin or C#).
-func (x sourceIndex) mentions(name string) bool {
-	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`)
-	for _, f := range x.files {
-		info, err := os.Stat(f)
-		if err != nil || info.Size() > 2<<20 {
-			continue
-		}
-		if data, err := os.ReadFile(f); err == nil && re.Match(data) {
-			return true
-		}
-	}
-	return false
-}
+var declRE = regexp.MustCompile(`\b(?:class|object|interface|record|struct|enum|trait)\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
 
-// indexSources lists the source files under root. node_modules and .git are
-// skipped anywhere; the usual build-output directories only directly under the
-// root, so a source under a package folder named `out` or `build` still counts.
-func indexSources(root string) sourceIndex {
-	idx := sourceIndex{stems: map[string]bool{}}
+var skipDirs = map[string]bool{"node_modules": true, ".git": true, ".venv": true, "venv": true, "__pycache__": true, "vendor": true, ".gradle": true, ".idea": true}
+
+// indexSources reads every source file under root once. Dependency and tool
+// directories are skipped anywhere; the usual build-output directories only
+// directly under the root, so a source under a package folder named `out` or
+// `build` still counts.
+func indexSources(root string) *sourceIndex {
+	idx := &sourceIndex{stems: map[string]bool{}, decls: map[string]bool{}}
 	topSkip := map[string]bool{"build": true, "bin": true, "obj": true, "target": true, "out": true, "dist": true, "test-results": true, "playwright-report": true}
+	files := 0
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if idx.doubt != "" {
+			return filepath.SkipAll
+		}
 		if err != nil {
-			return nil
+			idx.doubt = fmt.Sprintf("cannot read %s: %v", p, err)
+			return filepath.SkipAll
 		}
 		if d.IsDir() {
 			if p == root {
 				return nil
 			}
-			if d.Name() == "node_modules" || d.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			if topSkip[d.Name()] && filepath.Dir(p) == filepath.Clean(root) {
+			if skipDirs[d.Name()] || (topSkip[d.Name()] && filepath.Dir(p) == filepath.Clean(root)) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if stem, ok := sourceStem(d.Name()); ok {
-			idx.stems[stem] = true
-			idx.files = append(idx.files, p)
+		stem, ok := sourceStem(d.Name())
+		if !ok {
+			return nil
+		}
+		if files++; files > maxIndexedSources {
+			idx.doubt = fmt.Sprintf("more than %d source files under %s", maxIndexedSources, root)
+			return filepath.SkipAll
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() > maxSourceBytes {
+			idx.doubt = fmt.Sprintf("cannot read %s (unreadable or over %d bytes)", p, maxSourceBytes)
+			return filepath.SkipAll
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			idx.doubt = fmt.Sprintf("cannot read %s: %v", p, err)
+			return filepath.SkipAll
+		}
+		idx.stems[stem] = true
+		for _, m := range declRE.FindAllSubmatch(data, -1) {
+			idx.decls[string(m[1])] = true
 		}
 		return nil
 	})
@@ -270,7 +304,13 @@ type junitSuite struct {
 
 type junitDoc struct {
 	suites    []junitSuite
-	rootClose int // start of </testsuites>, -1 when the root is a <testsuite>
+	rootClose int // start of </testsuites>, -1 when the root is a <testsuite> or self-closing
+	// rootOpen is the open tag of a <testsuites> root; rootSelf is true when it
+	// is self-closing (<testsuites/>), so it has no close tag to insert before.
+	rootStart, rootEnd int
+	rootQName          string
+	rootSelf           bool
+	hasRoot            bool
 }
 
 // parseJUnit scans a JUnit XML document and records the byte ranges of every
@@ -283,7 +323,7 @@ func parseJUnit(data []byte) (junitDoc, error) {
 		start := int(dec.InputOffset())
 		tok, err := dec.Token()
 		if err != nil {
-			if err.Error() == "EOF" {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			return doc, err
@@ -292,6 +332,14 @@ func parseJUnit(data []byte) (junitDoc, error) {
 		case xml.StartElement:
 			end := int(dec.InputOffset())
 			switch t.Name.Local {
+			case "testsuites":
+				doc.hasRoot = true
+				doc.rootStart, doc.rootEnd = start, end
+				raw := string(data[start:end])
+				doc.rootSelf = strings.HasSuffix(raw, "/>")
+				if m := regexp.MustCompile(`^<([^\s/>]+)`).FindStringSubmatch(raw); m != nil {
+					doc.rootQName = m[1]
+				}
 			case "testsuite":
 				su := junitSuite{openStart: start, openEnd: end, closeStart: -1}
 				raw := string(data[start:end])
@@ -347,7 +395,9 @@ func parseJUnit(data []byte) (junitDoc, error) {
 					doc.suites[idx].closeStart = start
 				}
 			case "testsuites":
-				doc.rootClose = start
+				if !doc.rootSelf {
+					doc.rootClose = start
+				}
 			}
 		}
 	}
@@ -391,6 +441,17 @@ func bumpCounters(tag string, deltas map[string]int) string {
 	return tag
 }
 
+// setCounters sets the tests/failures/errors/skipped attributes the open tag
+// already carries to the given absolute values.
+func setCounters(tag string, vals map[string]int) string {
+	for _, attr := range []string{"tests", "failures", "errors", "skipped"} {
+		re := regexp.MustCompile(`(\s` + attr + `\s*=\s*["'])\d+(["'])`)
+		v := strconv.Itoa(vals[attr])
+		tag = re.ReplaceAllString(tag, "${1}"+v+"${2}")
+	}
+	return tag
+}
+
 func caseDeltas(cases []rawCase) map[string]int {
 	d := map[string]int{"tests": len(cases)}
 	for _, c := range cases {
@@ -429,7 +490,7 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, fmt.Errorf("parse new results: %w", err)
 	}
-	if len(curDoc.suites) == 0 {
+	if len(curDoc.suites) == 0 && !curDoc.hasRoot {
 		return nil, false, errors.New("no <testsuite> element to merge into")
 	}
 	have := map[string]bool{}
@@ -461,11 +522,12 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 			}
 		}
 		if target < 0 {
-			if curDoc.rootClose >= 0 && osu.qname != "" {
+			if curDoc.hasRoot && osu.qname != "" {
 				var b strings.Builder
 				tag := string(old[osu.openStart:osu.openEnd])
 				tag = strings.TrimSuffix(tag, "/>")
 				tag = strings.TrimSuffix(strings.TrimSuffix(tag, ">"), "/")
+				tag = setCounters(tag, caseDeltas(fresh))
 				b.WriteString(tag + ">\n")
 				for _, c := range fresh {
 					b.WriteString(c.raw + "\n")
@@ -498,7 +560,13 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 		edits = append(edits, mergeEdit{su.closeStart, su.closeStart, b.String()})
 	}
 	if len(newSuites) > 0 {
-		edits = append(edits, mergeEdit{curDoc.rootClose, curDoc.rootClose, strings.Join(newSuites, "")})
+		if curDoc.rootSelf {
+			// Expand <testsuites/> into an open and close tag around the suites.
+			open := strings.TrimSuffix(strings.TrimRight(strings.TrimSuffix(string(cur[curDoc.rootStart:curDoc.rootEnd]), "/>"), " "), "/")
+			edits = append(edits, mergeEdit{curDoc.rootStart, curDoc.rootEnd, open + ">\n" + strings.Join(newSuites, "") + "</" + curDoc.rootQName + ">"})
+		} else {
+			edits = append(edits, mergeEdit{curDoc.rootClose, curDoc.rootClose, strings.Join(newSuites, "")})
+		}
 	}
 	sort.Slice(edits, func(a, b int) bool { return edits[a].pos > edits[b].pos })
 	out := append([]byte{}, cur...)

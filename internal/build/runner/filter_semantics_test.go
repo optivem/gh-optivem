@@ -378,3 +378,43 @@ func TestMergeJUnitAddsSuiteMissingFromCur(t *testing.T) {
 		t.Fatalf("suite a must be untouched:\n%s", merged)
 	}
 }
+
+// TestMergeStalePathDerivedNamesMatchOnlyFileStems: a renamed Playwright spec
+// stays gone even when another source merely contains the word "place".
+func TestMergeStalePathDerivedNamesMatchOnlyFileStems(t *testing.T) {
+	if mergeStaleFixture(t, "tests/place.spec.ts", map[string]string{"tests/order.spec.ts": "// place the order"}) {
+		t.Error("renamed spec must stay deleted")
+	}
+}
+
+// TestMergeStaleIndexDoubtRestores: a source file over the size cap or a
+// directory that cannot be indexed is doubt, so the result file is restored.
+func TestMergeStaleIndexDoubtRestores(t *testing.T) {
+	big := strings.Repeat("x", maxSourceBytes+1)
+	if !mergeStaleFixture(t, "com.shop.GoneTest", map[string]string{"src/Huge.java": big, "src/Live.java": "class Live {}"}) {
+		t.Error("oversized source: must restore")
+	}
+	idx := indexSources(filepath.Join(t.TempDir(), "missing"))
+	if idx.doubt == "" {
+		t.Error("unreadable root must be doubt")
+	}
+}
+
+// TestMergeJUnitIntoEmptyTestsuites: an empty or self-closing <testsuites>
+// takes every earlier suite whole, with counters recounted to the cases added.
+func TestMergeJUnitIntoEmptyTestsuites(t *testing.T) {
+	old := []byte(`<testsuites><testsuite name="a" tests="3" failures="2"><testcase classname="A" name="x"/><testcase classname="A" name="y"/></testsuite></testsuites>`)
+	for _, cur := range []string{`<testsuites></testsuites>`, `<testsuites/>`, `<testsuites name="r" />`} {
+		merged, ok, err := mergeJUnit(old, []byte(cur))
+		if err != nil || !ok {
+			t.Fatalf("%s: ok=%v err=%v", cur, ok, err)
+		}
+		doc, err := parseJUnit(merged)
+		if err != nil || len(doc.suites) != 1 || len(doc.suites[0].cases) != 2 {
+			t.Fatalf("%s: err=%v%s%s", cur, err, "\n", merged)
+		}
+		if !strings.Contains(string(merged), `tests="2" failures="0"`) {
+			t.Fatalf("%s: counters not recounted:%s%s", cur, "\n", merged)
+		}
+	}
+}
