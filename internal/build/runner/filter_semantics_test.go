@@ -153,7 +153,7 @@ func TestMergeJUnitAddsEarlierCasesNewerWins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("merged XML must parse: %v\n%s", err, merged)
 	}
-	if len(cases) != 2 || cases[0].attr("name") != "a" || strings.Contains(cases[0].Inner, "failure") || cases[1].attr("name") != "b & c" {
+	if len(cases) != 2 || cases[0].attr("name") != "a" || strings.Contains(cases[0].raw, "failure") || cases[1].attr("name") != "b & c" {
 		t.Fatalf("got %+v\n%s", cases, merged)
 	}
 	if _, ok, _ := mergeJUnit(cur, cur); ok {
@@ -186,6 +186,12 @@ func TestFilteredRerunKeepsOtherResultsForSpecStatus(t *testing.T) {
 	}
 	for p, body := range full {
 		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The test classes still exist in the tests tree.
+	for _, src := range []string{"Api.java", "Ui.java"} {
+		if err := os.WriteFile(filepath.Join(dir, src), []byte("class X {}"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -233,5 +239,64 @@ func TestUnfilteredRunDoesNotMerge(t *testing.T) {
 		if !filteredRun(o) {
 			t.Fatalf("%+v must be a filtered run", o)
 		}
+	}
+}
+
+// TestMergeDoesNotRestoreStaleFileOfDeletedClass: a result file the filtered
+// run deleted comes back only when its test class still exists in the tests
+// tree; a renamed or deleted class's file stays gone.
+func TestMergeDoesNotRestoreStaleFileOfDeletedClass(t *testing.T) {
+	dir := t.TempDir()
+	live := filepath.Join(dir, "TEST-Live.xml")
+	stale := filepath.Join(dir, "TEST-Gone.xml")
+	for p, class := range map[string]string{live: "com.shop.LiveTest", stale: "com.shop.GoneTest"} {
+		body := `<testsuite name="s"><testcase classname="` + class + `" name="a"/></testsuite>`
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "LiveTest.java"), []byte("class LiveTest {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap := snapshotResults([]string{live, stale})
+	os.Remove(live)
+	os.Remove(stale)
+	n, err := snap.mergeInto(dir)
+	if err != nil || n != 1 {
+		t.Fatalf("restored %d, err %v", n, err)
+	}
+	if _, err := os.Stat(live); err != nil {
+		t.Fatalf("live file must be restored: %v", err)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Fatal("stale file must stay deleted")
+	}
+}
+
+// TestMergeJUnitPutsCasesInOwnSuiteAndFixesCounters: with several suites
+// (Playwright), an earlier case lands in the suite of the same name, not the
+// last one, and the counters match the case list; prefixes survive.
+func TestMergeJUnitPutsCasesInOwnSuiteAndFixesCounters(t *testing.T) {
+	old := []byte(`<testsuites><testsuite name="a" tests="2" failures="1" skipped="0"><testcase classname="A" name="x"/><testcase classname="A" name="y"><failure message="m"/></testcase></testsuite>` +
+		`<testsuite name="b" tests="1" failures="0"><x:testcase xmlns:x="urn:x" classname="B" name="z"/></testsuite></testsuites>`)
+	cur := []byte(`<testsuites><testsuite name="a" tests="1" failures="0" skipped="0"><testcase classname="A" name="x"/></testsuite>` +
+		`<testsuite name="b" tests="0" failures="0"></testsuite></testsuites>`)
+	merged, ok, err := mergeJUnit(old, cur)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	doc, err := parseJUnit(merged)
+	if err != nil {
+		t.Fatalf("merged XML must parse: %v\n%s", err, merged)
+	}
+	if len(doc.suites) != 2 || len(doc.suites[0].cases) != 2 || len(doc.suites[1].cases) != 1 {
+		t.Fatalf("cases in wrong suites: %s", merged)
+	}
+	out := string(merged)
+	if !strings.Contains(out, `name="a" tests="2" failures="1"`) || !strings.Contains(out, `name="b" tests="1"`) {
+		t.Fatalf("counters not updated: %s", out)
+	}
+	if !strings.Contains(out, `<x:testcase xmlns:x="urn:x"`) {
+		t.Fatalf("namespace prefix dropped: %s", out)
 	}
 }

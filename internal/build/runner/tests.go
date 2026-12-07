@@ -129,7 +129,7 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 		}
 		snap := snapshotResults(files)
 		defer func() {
-			n, err := snap.mergeInto()
+			n, err := snap.mergeInto(testsCwd)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "warning: merging earlier results back: %v\n", err)
 			}
