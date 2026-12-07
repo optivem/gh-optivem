@@ -1,6 +1,6 @@
 ---
 name: diagram-tweaker
-description: Applies visual / styling / label tweaks to the architecture diagram — by editing the canonical YAML (`internal/diagrams/architecture/architecture.yaml`) for content-shaped tweaks (labels, section `direction:`) or the Go renderer (`internal/diagrams/architecture/architecture.go`) for emission-shaped tweaks (classDef styles, edge formatting), so the next `gh optivem architecture show` regeneration preserves the change. **By default, every visual rule is baked into the YAML or renderer**, so the rule survives regeneration — that is the contract. The agent never demotes a rule to "one-off" on its own; only the user can signal one-off ("just this specific node", "don't generalise") or opt-out ("don't update the renderer", "just for this run"). When permanence is skipped, the agent MUST surface that fact in its summary. Refuses any change that would alter what is drawn (new/removed components, new/removed edges, renamed components) — those go through `diagram-content-editor`.
+description: Applies visual / styling / label tweaks to the architecture diagram by editing `internal/diagrams/architecture/architecture.yaml` (labels, section `direction:`) or the renderer `architecture.go` (classDef styles, edge formatting), so regeneration preserves the change. Rules are made permanent by default; only the user can mark one-off, and the summary must say so. Refuses changes to what is drawn (use `diagram-content-editor`).
 tools: Read, Edit, Write
 model: opus
 ---

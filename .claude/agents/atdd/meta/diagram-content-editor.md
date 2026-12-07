@@ -1,6 +1,6 @@
 ---
 name: diagram-content-editor
-description: Applies CONTENT changes to the architecture diagram by editing the canonical YAML (`internal/diagrams/architecture/architecture.yaml`) AND syncing the corresponding prose under `docs/atdd/architecture/*.md` so the YAML, the regenerated diagram, and the human-readable docs all describe the same architecture. Content changes mean adding/removing/renaming components or edges, or changing what a node refers to — anything that alters what is drawn. **By default, both the YAML and the prose are edited**; only the user can opt out, and an opt-out is loudly surfaced because skipping prose-sync leaves the architecture docs drifted from the diagram. The invocation prompt describes the content change. Refuses pure visual / styling tweaks (use `diagram-tweaker`) and refuses pure prose edits that don't correspond to any diagram element (just edit the prose directly).
+description: Applies content changes to the architecture diagram (add/remove/rename components or edges, change what a node refers to) by editing `internal/diagrams/architecture/architecture.yaml` and syncing the prose under `docs/atdd/architecture/*.md`. Both are edited by default; an opt-out must be surfaced. Refuses pure styling tweaks (use `diagram-tweaker`) and prose edits with no diagram element.
 tools: Read, Glob, Edit, Write
 model: opus
 ---

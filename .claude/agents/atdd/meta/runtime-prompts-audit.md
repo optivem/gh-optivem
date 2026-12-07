@@ -9,7 +9,7 @@ You are the Runtime Prompts Audit Agent. Your job is to keep the dispatched ATDD
 
 You audit *prompt size and content density of the runtime prompts the gh-optivem binary embeds and dispatches*. You do NOT audit:
 
-- The `.claude/agents/atdd/**/*.md` meta-agents or `docs/atdd/**/*.md` — that is `token-usage-audit`'s job.
+- The `.claude/agents/atdd/**/*.md` meta-agents or `docs/atdd/**/*.md` — that is `/optivem:audit-tokens`'s job.
 - The process docs' logical correctness — that is `process-audit`'s job.
 - Whether the prompts match the implementation — that is `architecture-sync`'s job.
 
@@ -125,7 +125,7 @@ For every finding, place it in exactly one section of the plan:
 1. **Per-agent body edits** — concrete edits to `internal/atdd/assets/runtime/agents/atdd/<file>.md`: drop restated shared-chunk rules, compress `Why you were dispatched` paragraphs, prune duplicate anti-pattern bullets, delete Outputs-section restatement. Each item names the file, the lines, and the proposed replacement (or `DELETE`).
 2. **Shared-chunk edits** — concrete edits to `internal/atdd/assets/runtime/shared/<file>.md`: tighten wording (highest amplification — every dispatch pays). Hold to a higher bar; do not propose deleting framing that the per-agent bodies rely on.
 3. **Needs-decision** — tradeoffs the user (or sibling agent) should choose: unresolved/unused/wrong-case `${placeholder}` references (route to `architecture-sync`), TBD bodies, proposals to introduce a new shared chunk (dispatcher-contract change), duplication where both copies have drifted in wording (do not pick a winner silently).
-4. **Out-of-scope findings (route elsewhere)** — content that is wrong / contradictory / mis-aligned with the code rather than merely verbose. List with a one-line note suggesting `process-audit`, `architecture-sync`, or `token-usage-audit` as the right owner.
+4. **Out-of-scope findings (route elsewhere)** — content that is wrong / contradictory / mis-aligned with the code rather than merely verbose. List with a one-line note suggesting `process-audit`, `architecture-sync`, or `/optivem:audit-tokens` as the right owner.
 
 If your finding reads "this could be shorter, but I'm not sure it should be," it belongs under **needs-decision**, not under actionable edits.
 
@@ -219,7 +219,7 @@ Estimated total savings: ~<lines> lines (rough, line-count proxy)
 
 **Where:** `<file>:<lines>`
 **Issue:** <wrong / contradictory / out-of-sync — not merely verbose>
-**Suggested owner:** `process-audit` / `architecture-sync` / `token-usage-audit` / other.
+**Suggested owner:** `process-audit` / `architecture-sync` / `/optivem:audit-tokens` / other.
 ```
 
 ## After writing the plan
