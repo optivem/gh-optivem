@@ -472,7 +472,7 @@ func TestClaudeRunDispatch_HumanCategoryForcesInteractive(t *testing.T) {
 	}
 	claudeFake := &fakeClaude{}
 	driverOpts := newDriverOpts(clauderun.Deps{Claude: claudeFake, Git: gitFake})
-	driverOpts.Headless = true
+	driverOpts.Headless = false // headless now yields (test below)
 	fn := buildEngine(t, driverOpts)
 
 	ctx := newCtxWithIssue()
@@ -2275,5 +2275,29 @@ func TestPrintSystemLayout_EmptyLangShowsPlaceholder(t *testing.T) {
 	})
 	if want := "src (lang: -, repo: acme/legacy)"; !strings.Contains(buf.String(), want) {
 		t.Errorf("banner = %q, want it to contain %q", buf.String(), want)
+	}
+}
+
+// #182: a category:human agent in a headless run ends needs-approval naming the
+// agent, even with a TTY on stdin: it must not launch the interactive TUI.
+func TestClaudeRunDispatch_HumanCategoryHeadlessWithTTYYields(t *testing.T) {
+	prevTTY := stdinIsTTYFn
+	stdinIsTTYFn = func() bool { return true }
+	defer func() { stdinIsTTYFn = prevTTY }()
+
+	claudeFake := &fakeClaude{}
+	driverOpts := newDriverOpts(clauderun.Deps{Claude: claudeFake, Git: &fakeGit{}})
+	driverOpts.Headless = true
+	fn := buildEngine(t, driverOpts)
+
+	ctx := newCtxWithIssue()
+	ctx.Params["category"] = "human"
+	out := fn(ctx)
+	var pending *PendingHumanError
+	if !errors.As(out.Err, &pending) || pending.Gate == "" {
+		t.Fatalf("expected PendingHumanError naming the agent, got %v", out.Err)
+	}
+	if len(claudeFake.calls) != 0 {
+		t.Errorf("claude must not be launched, got %d calls", len(claudeFake.calls))
 	}
 }

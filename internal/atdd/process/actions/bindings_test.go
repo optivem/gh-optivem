@@ -3228,3 +3228,25 @@ func TestStdinPrompter_EOFWithNoInputIsAnError(t *testing.T) {
 		t.Fatalf("EOF with no input must be an error, got answer %q", ans)
 	}
 }
+
+func TestStdinPrompter_SharedReaderKeepsReadAheadAndAcceptsLastLine(t *testing.T) {
+	orig := os.Stdin
+	defer func() { os.Stdin = orig }()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString("one\ntwo")
+	w.Close()
+	os.Stdin = r
+	p := stdinPrompter{}
+	for _, want := range []string{"one\n", "two"} {
+		got, err := p.Ask("")
+		if err != nil || got != want {
+			t.Fatalf("Ask = %q, %v; want %q", got, err, want)
+		}
+	}
+	if _, err := p.Ask(""); err == nil {
+		t.Fatal("EOF after the last line must be an error")
+	}
+}

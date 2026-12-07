@@ -22,12 +22,10 @@
 package gates
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -1076,16 +1074,4 @@ func (execGit) Run(ctx context.Context, args ...string) ([]byte, error) {
 // stdinPrompter is the default Prompter — writes the prompt to stderr (so
 // it does not contaminate any stdout-captured output downstream of the
 // driver) and reads a single line from stdin.
-type stdinPrompter struct{}
-
-func (stdinPrompter) Ask(prompt string) (string, error) {
-	if _, err := fmt.Fprint(os.Stderr, prompt); err != nil {
-		return "", err
-	}
-	r := bufio.NewReader(os.Stdin)
-	line, err := r.ReadString('\n')
-	if err != nil && err != io.EOF {
-		return "", err
-	}
-	return line, nil
-}
+type stdinPrompter = promptio.StdinPrompter

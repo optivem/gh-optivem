@@ -1420,6 +1420,14 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 		// (scoped.go) re-enters this gate from the clean committed tree with an
 		// operator present. Routed through the shared guard so the approve and
 		// human-STOP gates use the identical TTY check (no path drift).
+		// A headless run has no human at the terminal even with a TTY on stdin:
+		// a human-category agent would launch the interactive TUI, so end the
+		// run needs-approval naming the agent instead (#182).
+		if nodeParams["category"] == approval.CategoryHuman.String() {
+			if out, pend := pendIfHeadlessGateNeedsHuman(opts, approval.CategoryHuman, agentName, ""); pend {
+				return out
+			}
+		}
 		if out, pend := pendIfUnattendedHuman(nodeParams["category"], agentName, opts.Stderr); pend {
 			return out
 		}

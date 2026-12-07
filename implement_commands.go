@@ -228,6 +228,9 @@ func (f *driverRunFlags) register(cmd *cobra.Command) {
 }
 
 func (f *driverRunFlags) validate() error {
+	if f.headless && f.manualAgents {
+		return errors.New("--headless cannot be combined with --manual-agents: manual dispatch waits for an operator on stdin, and a headless run never does")
+	}
 	if err := validateKeepRuns(f.keepRuns); err != nil {
 		return err
 	}
@@ -310,6 +313,7 @@ func recoverHeadlessPanic(stdout, stderr io.Writer, issue int, exit func(int)) {
 	if p == nil {
 		return
 	}
+	runExitHooks()
 	fmt.Fprintf(stderr, "gh optivem: panic: %v\n%s", p, debug.Stack())
 	_ = driver.NewFailedReport(issue, "", fmt.Errorf("panic: %v", p)).Write(stdout)
 	exit(driver.ExitCodeFailed)

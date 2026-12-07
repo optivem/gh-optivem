@@ -625,3 +625,15 @@ func TestRecoverHeadlessPanic_NoPanicIsSilent(t *testing.T) {
 		t.Errorf("no panic: exit=%d stdout=%q", exited, stdout.String())
 	}
 }
+
+func TestDriverRunFlagsValidate_RejectsHeadlessWithManualAgents(t *testing.T) {
+	f := driverRunFlags{headless: true, manualAgents: true, keepRuns: 10, keepRunHistory: 100}
+	err := f.validate()
+	if err == nil || !strings.Contains(err.Error(), "--manual-agents") {
+		t.Fatalf("want a clear refusal, got %v", err)
+	}
+	f.manualAgents = false
+	if err := f.validate(); err != nil {
+		t.Errorf("headless alone: %v", err)
+	}
+}

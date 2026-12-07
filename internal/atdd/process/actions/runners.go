@@ -1,7 +1,6 @@
 package actions
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -10,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/optivem/gh-optivem/internal/kernel/promptio"
 )
 
 // ---------------------------------------------------------------------------
@@ -129,25 +130,4 @@ func (r realShell) Run(ctx context.Context, commandLine string) (ShellResult, er
 	return result, nil
 }
 
-type stdinPrompter struct{}
-
-func (stdinPrompter) Ask(prompt string) (string, error) {
-	if _, err := fmt.Fprint(os.Stderr, prompt); err != nil {
-		return "", err
-	}
-	r := bufio.NewReader(os.Stdin)
-	line, err := r.ReadString('\n')
-	if err != nil {
-		// A last line without a newline is still an answer; an EOF with
-		// nothing read means no input is available and must not read as an
-		// empty answer (HUMAN_REVIEW would silently mean "no issues").
-		if err == io.EOF && line != "" {
-			return line, nil
-		}
-		if err == io.EOF {
-			return "", fmt.Errorf("no input available on stdin to answer %q", strings.TrimSpace(prompt))
-		}
-		return "", err
-	}
-	return line, nil
-}
+type stdinPrompter = promptio.StdinPrompter
