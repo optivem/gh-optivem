@@ -30,6 +30,10 @@ const claudeDirName = ".claude"
 // the generic skills (/optivem:commit, /optivem:create-issue, ...).
 const claudePluginInstallCmd = "claude plugin install optivem@claude-skills"
 
+// claudeMarketplaceAddCmd adds the claude-skills marketplace; it must run
+// before claudePluginInstallCmd on a machine that does not know it yet.
+const claudeMarketplaceAddCmd = "claude plugin marketplace add optivem/claude-skills"
+
 // pluginReplacedCommands are the command files (in ~/.claude/commands/) that
 // older gh-optivem versions installed and the optivem plugin now replaces.
 // `claude check` reports any that are still present; nothing ever deletes them.
@@ -89,8 +93,9 @@ func newClaudeInstallCmd() *cobra.Command {
 		Long: `Copy the embedded Optivem Claude slash commands into ~/.claude/commands/.
 
 The generic skills (commit, create-issue, fix-bug, solve-issues, ...) are
-shipped by the optivem Claude Code plugin, not by this command. Install it with:
+shipped by the optivem Claude Code plugin, not by this command. Add the marketplace, then install it:
 
+  ` + claudeMarketplaceAddCmd + `
   ` + claudePluginInstallCmd + `
 
 Files already up to date are skipped. Changed files are overwritten.
@@ -128,8 +133,9 @@ func newClaudeSetupCmd() *cobra.Command {
 		Short: "Install commands and merge configuration (runs install then configure)",
 		Long: `Run 'claude install' then 'claude configure'.
 
-The generic skills come from the optivem Claude Code plugin; install it with:
+The generic skills come from the optivem Claude Code plugin; add the marketplace, then install it:
 
+  ` + claudeMarketplaceAddCmd + `
   ` + claudePluginInstallCmd,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -157,6 +163,7 @@ Also lists any leftover copies in ~/.claude/commands/ of the commands the
 optivem plugin replaces ("replaced by the optivem plugin: remove"); delete
 them by hand, since they duplicate the plugin skills. Install the plugin with:
 
+  ` + claudeMarketplaceAddCmd + `
   ` + claudePluginInstallCmd + `
 
 Exits non-zero when any drift is found, so it can gate CI. Run

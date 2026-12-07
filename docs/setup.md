@@ -113,10 +113,11 @@ Wire Claude Code up for the ATDD workflow:
 
 ```bash
 gh optivem claude setup
+claude plugin marketplace add optivem/claude-skills
 claude plugin install optivem@claude-skills
 ```
 
-`gh optivem claude setup` no longer installs the generic skills (`/optivem:commit`, `/optivem:fix-bug`, ...); they ship as the `optivem` Claude Code plugin, so the second command is needed too.
+`gh optivem claude setup` no longer installs the generic skills (`/optivem:commit`, `/optivem:fix-bug`, ...); they ship as the `optivem` Claude Code plugin, so the last two commands are needed too (the first adds the `claude-skills` marketplace, the second installs the plugin from it).
 
 Re-run it after each `gh extension upgrade optivem`. `gh optivem claude check` reports drift without writing anything. See [the full reference](cli-reference.md#claude-code-setup) for what `setup` actually does.
 

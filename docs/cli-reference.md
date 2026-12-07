@@ -59,7 +59,7 @@ actionlint -version
 
 ## Claude Code setup
 
-`gh optivem` ships global Claude configuration rules (and the `update-plan` slash command) embedded in the binary. The generic skills (`/optivem:commit`, `/optivem:create-issue`, `/optivem:fix-bug`, `/optivem:solve-issues`, `/optivem:issue-triager`, ...) ship as the `optivem` Claude Code plugin: install it with `claude plugin install optivem@claude-skills`. `gh optivem claude setup` does the whole job; the pieces are also available individually.
+`gh optivem` ships global Claude configuration rules (and the `update-plan` slash command) embedded in the binary. The generic skills (`/optivem:commit`, `/optivem:create-issue`, `/optivem:fix-bug`, `/optivem:solve-issues`, `/optivem:issue-triager`, ...) ship as the `optivem` Claude Code plugin: add the marketplace with `claude plugin marketplace add optivem/claude-skills`, then install it with `claude plugin install optivem@claude-skills`. `gh optivem claude setup` does the whole job; the pieces are also available individually.
 
 ```bash
 gh optivem claude install     # copy the embedded slash commands (just update-plan) to ~/.claude/commands/
