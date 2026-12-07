@@ -365,6 +365,39 @@ func TestCommitPaths_Declined_RestoresUnmergedIndex(t *testing.T) {
 
 // TestSyncOneRepo_FailurePrintsHeadHint drives the sync per-repo step with a
 // failing pull on a repo whose HEAD is already on the remote.
+// TestCommitPaths_FreshRepoWithoutIndex: a repo that never had an add has no
+// index file; --paths must still work, and a decline must leave it untracked.
+func TestCommitPaths_FreshRepoWithoutIndex(t *testing.T) {
+	newFresh := func(name string) string {
+		repo := filepath.Join(t.TempDir(), name)
+		if err := os.MkdirAll(repo, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		mustGit(t, repo, "init", "-q", "-b", "main")
+		mustGit(t, repo, "config", "user.email", "test@example.com")
+		mustGit(t, repo, "config", "user.name", "Test")
+		writeFile(t, filepath.Join(repo, "f.txt"), "f\n")
+		return repo
+	}
+	orig := confirmCommit
+	defer func() { confirmCommit = orig }()
+
+	declined := newFresh("declined")
+	confirmCommit = func(string, commitOptions) (bool, error) { return false, nil }
+	if committed, err := commitOneRepo(declined, "x", commitOptions{Paths: []string{"f.txt"}}); err != nil || committed {
+		t.Fatalf("declined in a fresh repo: committed=%v err=%v", committed, err)
+	}
+	if got := strings.TrimSpace(captureGitOut(t, declined, "status", "--porcelain")); got != "?? f.txt" {
+		t.Errorf("want f.txt untracked again, got %q", got)
+	}
+
+	accepted := newFresh("accepted")
+	confirmCommit = func(string, commitOptions) (bool, error) { return true, nil }
+	if committed, err := commitOneRepo(accepted, "x", commitOptions{Paths: []string{"f.txt"}}); err != nil || !committed {
+		t.Fatalf("accepted in a fresh repo: committed=%v err=%v", committed, err)
+	}
+}
+
 func TestSyncOneRepo_FailurePrintsHeadHint(t *testing.T) {
 	_, a := initBareAndClone(t)
 	r, w, err := os.Pipe()
@@ -373,6 +406,7 @@ func TestSyncOneRepo_FailurePrintsHeadHint(t *testing.T) {
 	}
 	old := os.Stdout
 	os.Stdout = w
+	defer func() { os.Stdout = old }()
 	ok := syncOneRepo(a, func(string) error { return errors.New("boom") }, func(string) error { return nil })
 	os.Stdout = old
 	w.Close()

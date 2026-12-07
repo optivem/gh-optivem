@@ -438,20 +438,57 @@ func commitOneRepo(repo, msg string, opts commitOptions) (bool, error) {
 }
 
 // snapshotIndex returns the path of repo's index file and its current bytes.
-func snapshotIndex(repo string) (string, []byte, error) {
+// existed is false when there is no index yet (a fresh repo before its first add).
+func snapshotIndex(repo string) (path string, data []byte, existed bool, err error) {
 	out, err := captureGit(repo, "rev-parse", "--git-path", "index")
 	if err != nil {
-		return "", nil, fmt.Errorf("git rev-parse --git-path index in %s: %w", repo, err)
+		return "", nil, false, fmt.Errorf("git rev-parse --git-path index in %s: %w", repo, err)
 	}
 	p := strings.TrimSpace(out)
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(repo, p)
 	}
 	b, err := os.ReadFile(p)
-	if err != nil {
-		return "", nil, fmt.Errorf("reading the index of %s: %w", repo, err)
+	if os.IsNotExist(err) {
+		return p, nil, false, nil
 	}
-	return p, b, nil
+	if err != nil {
+		return "", nil, false, fmt.Errorf("reading the index of %s: %w", repo, err)
+	}
+	return p, b, true, nil
+}
+
+// restoreIndex puts the snapshot back using git's lock protocol: create
+// index.lock exclusively, write, rename over the index. A snapshot of "no
+// index" is restored by removing the index. Fails loudly if git holds the lock.
+func restoreIndex(path string, data []byte, existed bool) error {
+	lock := path + ".lock"
+	f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return fmt.Errorf("cannot lock %s (another git process running, or a stale lock?): %w", lock, err)
+	}
+	if !existed {
+		f.Close()
+		defer os.Remove(lock)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(lock)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(lock)
+		return err
+	}
+	if err := os.Rename(lock, path); err != nil {
+		os.Remove(lock)
+		return err
+	}
+	return nil
 }
 
 // commitPathsInRepo is the --paths branch of commitOneRepo: stage only the
@@ -472,7 +509,7 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 	// exactly this state and leaves the user's own git mv / git rm staged.
 	// A copy of the index file (not a tree) also covers an unmerged index
 	// and intent-to-add / skip-worktree bits.
-	indexPath, preIndex, err := snapshotIndex(repo)
+	indexPath, preIndex, indexExisted, err := snapshotIndex(repo)
 	if err != nil {
 		return false, err
 	}
@@ -502,7 +539,7 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 		return false, err
 	}
 	if !ok {
-		if err := os.WriteFile(indexPath, preIndex, 0o644); err != nil {
+		if err := restoreIndex(indexPath, preIndex, indexExisted); err != nil {
 			return false, fmt.Errorf("restoring the index in %s after declining: %w", repo, err)
 		}
 		fmt.Println("  ✗ Skipped (unstaged)")
@@ -1471,9 +1508,16 @@ func headOnRemote(repo string) (on, ok bool) {
 	// Transport helpers (git-remote-https, ssh) can keep the stdout pipe open
 	// after git is killed; WaitDelay makes Output return anyway.
 	lsCmd.WaitDelay = 2 * time.Second
+	lsCmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	lsOut, err := lsCmd.Output()
 	if err != nil {
 		reason := err.Error()
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			if se := strings.TrimSpace(string(ee.Stderr)); se != "" {
+				reason += ": " + se
+			}
+		}
 		if ctx.Err() != nil {
 			reason = fmt.Sprintf("timed out after %s", headOnRemoteTimeout)
 		}
