@@ -65,8 +65,9 @@ func newDoctorCmd() *cobra.Command {
     system-test.config names, spec.yaml and the use cases (optional),
     and the board (project.url, its Status options, the subtype:*
     labels). Each missing item is reported as "missing X, add it like
-    this: Y". These findings are reported only; they do not change
-    doctor's exit code.
+    this: Y". Doctor exits 1 when a required item is missing (✗) or an
+    item could not be checked (e.g. gh unreachable); a missing optional
+    item is a warning and leaves the exit code at 0.
   - ANTHROPIC_API_KEY: when it is set, warns that 'implement' steps will
     bill the Anthropic API instead of your Claude subscription.
   - orphan claude subprocesses left behind by crashed 'implement' runs
@@ -144,10 +145,10 @@ func runDoctor(opts doctorOptions) error {
 		fmt.Println(separator)
 		return fmt.Errorf("doctor: %d required git config setting(s) wrong", failed)
 	}
-	// Repo-contract findings are reported, never turned into a non-zero
-	// exit: doctor's exit code stays the git-config result it always was.
 	if contractMissing > 0 {
-		fmt.Printf("  %d required repo-contract item(s) missing; see docs/repo-contract.md.\n", contractMissing)
+		fmt.Printf("  %d repo-contract item(s) missing or not checked; see docs/repo-contract.md.\n", contractMissing)
+		fmt.Println(separator)
+		return fmt.Errorf("doctor: %d required repo-contract item(s) missing or not checked", contractMissing)
 	}
 	fmt.Println("  All required git config keys are set.")
 	fmt.Println(separator)

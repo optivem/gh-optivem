@@ -530,3 +530,18 @@ func TestWarnAPIKeyBilling(t *testing.T) {
 		t.Errorf("no key set must print nothing, got %q", buf.String())
 	}
 }
+
+func TestRequireSystemArchitecture(t *testing.T) {
+	err := requireSystemArchitecture(&projectconfig.Config{})
+	if err == nil || !strings.Contains(err.Error(), "missing system.architecture, add it like this:") {
+		t.Fatalf("missing architecture must stop implement with the fix, got %v", err)
+	}
+	set := &projectconfig.Config{}
+	set.System.Architecture = projectconfig.ArchMonolith
+	if err := requireSystemArchitecture(set); err != nil {
+		t.Errorf("architecture set: %v", err)
+	}
+	if err := requireSystemArchitecture(&projectconfig.Config{Kind: projectconfig.KindComponent}); err != nil {
+		t.Errorf("a component project has no system.architecture: %v", err)
+	}
+}

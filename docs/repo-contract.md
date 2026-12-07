@@ -2,7 +2,7 @@
 
 gh-optivem's ATDD and runner commands work on any repo that meets this contract, whether it was created from a template, adopted or built by hand. Nothing here depends on the shop sample's folder layout: every path below is whatever your config files say.
 
-`gh optivem doctor` checks the contract when a `gh-optivem.yaml` is in scope and reports each missing item as `missing X, add it like this: Y`: a **required** item with `✗`, an **optional** one with `- optional:`. The findings are reported only; they do not change `doctor`'s exit code.
+`gh optivem doctor` checks the contract when a `gh-optivem.yaml` is in scope and reports each missing item as `missing X, add it like this: Y`: a **required** item with `✗`, an **optional** one with `- optional:`. `doctor` exits 1 when a required item is missing, or when an item prints as `not checked` (an indeterminate check must not pass silently); missing optional items are warnings and leave the exit code at 0.
 
 **Required** means a command cannot run without it. **Optional** means `implement` runs without it, even if another command (named in the table) needs it.
 
@@ -16,7 +16,7 @@ Relative paths resolve against the working directory you run the commands from (
 | `schema-version: 1` in `gh-optivem.yaml` | Required | `implement` (`internal/atdd/process/configcheck`) | yes; fix: `gh optivem config migrate` |
 | `project.provider` (`github` or `markdown`) | Required | every command that loads `gh-optivem.yaml` | yes (the file does not load without it) |
 | `kind` (`system` or `component`) | Optional, absent means `system` | `doctor`, the kind guards (`kind_guards.go`) | reported as the project kind |
-| `system.architecture` and the keys it unlocks: `sonar.organization`, the per-tier `sonar-project` keys, `system-test.{path,repo,lang}` and the `system-test.paths.*` keys | Optional; once `system.architecture` is set they are all required | `implement` (agent scopes), `run-sonar`, `init` | yes (the file does not load when one is missing) |
+| `system.architecture` and the keys it unlocks: `sonar.organization`, the per-tier `sonar-project` keys, `system-test.{path,repo,lang}` and the `system-test.paths.*` keys | Required for `implement` (its preflight stops with `missing system.architecture, add it like this: ...`); once `system.architecture` is set the keys it unlocks are all required | `implement` (agent scopes), `run-sonar`, `init` | yes (`system.architecture` itself; the file does not load when an unlocked key is missing) |
 | `system.config`: path to `systems.yaml` | Optional; required by `system start/stop/clean/status` and `system-test run` | those commands (`runner_helpers.go`); `implement` skips its end-of-run system block when it is empty | yes, as optional |
 | `systems.yaml`: non-empty `systems[]`, each with `label` + `composeFile`; `externalSystems[]` entries with `name` + `url`; `components[]` entries with `name` | Optional; required by the same commands | `internal/build/runner/config.go` | yes, as optional |
 | the compose file each `systems[].composeFile` names (relative to `systems.yaml`) | Optional; required by `system start` | `system start` | yes, as optional |
@@ -37,9 +37,7 @@ Relative paths resolve against the working directory you run the commands from (
 | markdown board directory (`project.url` with `provider: markdown`) | Required for `implement` with `provider: markdown` | `implement` (`internal/atdd/runtime/tracker/markdown`) | yes |
 | markdown board folders `ready/`, `in-progress/`, `in-acceptance/`, `done/` | Required: `implement`'s preflight (the tracker's `Verify`) refuses the board if any is missing | `implement` (`internal/atdd/runtime/tracker/markdown`) | yes |
 
-When `gh` cannot read the board or the labels within 15 seconds (not logged in, offline), `doctor` prints the item as `not checked`.
-
-> TODO: whether `implement` needs `system.architecture` (and so the per-tier keys) for every repo is not settled in the code; `implement`'s preflight resolves the agents' scope paths from those keys. It is listed as optional until that is decided.
+When `gh` cannot read the board or the labels within 15 seconds (not logged in, offline), `doctor` prints the item as `not checked` and exits 1.
 
 ## Minimal example
 
@@ -50,6 +48,7 @@ project:
   provider: github
   url: https://github.com/users/<owner>/projects/<n>
 system:
+  architecture: monolith   # plus the keys it unlocks, see the table
   config: systems.yaml
 system-test:
   config: tests.yaml

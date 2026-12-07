@@ -6,9 +6,9 @@
 //
 // The check only runs when a gh-optivem.yaml is in scope. Doctor stays usable
 // outside a consumer repo (its git-config check is machine-level), so an
-// absent gh-optivem.yaml is reported as a hint. Findings are reported only:
-// they never change doctor's exit code, so existing users of doctor do not
-// start failing.
+// absent gh-optivem.yaml is reported as a hint. A missing required item, or
+// an item that could not be checked (an indeterminate check must not pass
+// silently), makes doctor exit 1; a missing optional item is a warning only.
 //
 // Relative paths (system.config, system-test.config, spec.yaml, the markdown
 // board, component.path) resolve against the working directory, as the
@@ -41,7 +41,7 @@ type contractItem struct {
 	Name string
 	// Required items are ones a command cannot run without (shown with ✗);
 	// optional ones are tolerated when absent by at least `implement`.
-	// Neither changes doctor's exit code.
+	// A missing required item makes doctor exit 1; an optional one does not.
 	Required bool
 	// OK is true when the item is present and valid.
 	OK bool
@@ -94,8 +94,9 @@ var defaultContractRemote = contractRemote{
 }
 
 // runRepoContract prints the repo-contract section and returns the number of
-// missing required items, for the summary line only: the caller does not
-// turn it into a non-zero exit.
+// items that fail it: required items that are missing, plus items that could
+// not be checked (e.g. gh unreachable), since an indeterminate answer must not
+// read as a pass. The caller turns a non-zero count into exit 1.
 func runRepoContract(remote contractRemote) int {
 	cfgPath, _ := projectconfig.ResolvePath(projectConfigPath)
 	cwd, err := os.Getwd()
@@ -113,11 +114,36 @@ func runRepoContract(remote contractRemote) int {
 	failed := 0
 	for _, it := range items {
 		fmt.Println(formatContractItem(it))
-		if it.Required && !it.OK && !it.Unchecked {
+		if contractItemFails(it) {
 			failed++
 		}
 	}
 	return failed
+}
+
+// contractItemFails reports whether it makes doctor exit 1: a missing
+// required item, or any item that could not be checked.
+func contractItemFails(it contractItem) bool {
+	if it.OK {
+		return false
+	}
+	return it.Unchecked || it.Required
+}
+
+// architectureFix is the "add it like this" text for a missing
+// system.architecture, shared by doctor and implement's preflight.
+const architectureFix = "`system:\\n  architecture: monolith` (or multitier, microservices) in gh-optivem.yaml, with the keys it unlocks: system.{path,repo,lang}, system-test.{path,repo,lang}, the sonar keys; `gh optivem config init` writes a full example"
+
+// checkArchitecture checks system.architecture, which `implement` requires:
+// its preflight resolves every agent's scope paths from it and the keys it
+// unlocks.
+func checkArchitecture(cfg *projectconfig.Config) contractItem {
+	if cfg.System.Architecture != "" {
+		return contractItem{Name: "system.architecture: " + cfg.System.Architecture, Required: true, OK: true}
+	}
+	return contractItem{Name: "system.architecture", Required: true,
+		Problem: "missing system.architecture in gh-optivem.yaml (needed by `implement`)",
+		Fix:     architectureFix}
 }
 
 // formatContractItem renders one item as a doctor line.
@@ -166,6 +192,7 @@ func checkRepoContract(cfgPath, base string, remote contractRemote) (items []con
 		items = append(items, checkComponentTests(cfg, base))
 		return items, true
 	}
+	items = append(items, checkArchitecture(cfg))
 	items = append(items, checkSystems(cfg, base)...)
 	items = append(items, checkTests(cfg, base))
 	items = append(items, checkSpec(base)...)

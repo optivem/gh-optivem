@@ -24,13 +24,34 @@ const contractCfg = `schema-version: 1
 project:
   provider: github
   url: https://github.com/users/acme/projects/3
+repo-strategy: mono-repo
+sonar:
+  organization: acme
 system:
+  architecture: monolith
+  path: system
+  repo: acme/shop
+  lang: typescript
+  sonar-project: acme_shop-system
   config: systems.yaml
 system-test:
   config: tests.yaml
   path: system-test
   repo: acme/shop
   lang: typescript
+  sonar-project: acme_shop-system-test
+  paths:
+    system-driver-port: system-test/p1
+    system-driver-adapter: system-test/p2
+    external-system-driver-port: system-test/p3
+    external-system-driver-adapter: system-test/p4
+    at-test: system-test/p5
+    dsl-port: system-test/p6
+    dsl-core: system-test/p7
+    ct-test: system-test/p8
+    system-driver-adapter-shared: system-test/p9
+    common: system-test/p10
+    common-domain: system-test/p11
 `
 
 // fullContractRepo writes a repo that meets the whole contract.
@@ -269,9 +290,8 @@ func TestCheckRepoContract_MarkdownBoard(t *testing.T) {
 	}
 }
 
-// Contract findings are reported only: doctor keeps exiting 0 when its
-// git-config check passes, so existing users don't start failing.
-func TestRunDoctor_ContractMissing_ReportsAndExitsZero(t *testing.T) {
+// A missing required contract item makes doctor exit 1.
+func TestRunDoctor_RequiredContractMissing_ExitsOne(t *testing.T) {
 	withIsolatedGlobalConfig(t)
 	if err := runDoctor(doctorOptions{Fix: true}); err != nil {
 		t.Fatalf("baseline doctor --fix: %v", err)
@@ -281,13 +301,65 @@ func TestRunDoctor_ContractMissing_ReportsAndExitsZero(t *testing.T) {
 	writeContractFile(t, dir, "gh-optivem.yaml", strings.Replace(contractCfg,
 		"  url: https://github.com/users/acme/projects/3\n", "", 1))
 	t.Setenv("GH_OPTIVEM_CONFIG", filepath.Join(dir, "gh-optivem.yaml"))
-	orig := doctorContractRemote
-	doctorContractRemote = okRemote()
-	t.Cleanup(func() { doctorContractRemote = orig })
+	withContractRemote(t, okRemote())
+
+	err := runDoctor(doctorOptions{})
+	if err == nil || !strings.Contains(err.Error(), "repo-contract") {
+		t.Fatalf("doctor must exit 1 on a missing required contract item, got %v", err)
+	}
+}
+
+// A missing optional item stays a warning: exit 0.
+func TestRunDoctor_OptionalContractMissing_ExitsZero(t *testing.T) {
+	withIsolatedGlobalConfig(t)
+	if err := runDoctor(doctorOptions{Fix: true}); err != nil {
+		t.Fatalf("baseline doctor --fix: %v", err)
+	}
+	dir := fullContractRepo(t)
+	if err := os.Remove(filepath.Join(dir, "spec.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_OPTIVEM_CONFIG", filepath.Join(dir, "gh-optivem.yaml"))
+	withContractRemote(t, okRemote())
 
 	if err := runDoctor(doctorOptions{}); err != nil {
-		t.Fatalf("doctor must exit 0 on contract findings, got %v", err)
+		t.Fatalf("doctor must exit 0 on optional findings, got %v", err)
 	}
+}
+
+// An item that could not be checked (gh unreachable) fails: an indeterminate
+// check must not pass silently.
+func TestRunDoctor_ContractNotChecked_ExitsOne(t *testing.T) {
+	withIsolatedGlobalConfig(t)
+	if err := runDoctor(doctorOptions{Fix: true}); err != nil {
+		t.Fatalf("baseline doctor --fix: %v", err)
+	}
+	dir := fullContractRepo(t)
+	t.Setenv("GH_OPTIVEM_CONFIG", filepath.Join(dir, "gh-optivem.yaml"))
+	remote := okRemote()
+	remote.StatusOptions = func(string) ([]string, error) { return nil, errors.New("gh unreachable") }
+	withContractRemote(t, remote)
+
+	if err := runDoctor(doctorOptions{}); err == nil {
+		t.Fatal("doctor must exit 1 when an item is not checked")
+	}
+}
+
+func TestCheckRepoContract_MissingArchitecture_Required(t *testing.T) {
+	dir := fullContractRepo(t)
+	writeContractFile(t, dir, "gh-optivem.yaml", "schema-version: 1\nproject:\n  provider: github\n  url: https://github.com/users/acme/projects/3\n")
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, okRemote())
+	got := strings.Join(requiredMissing(items), "\n")
+	if !strings.Contains(got, "missing system.architecture") || !strings.Contains(got, "add it like this") {
+		t.Errorf("system.architecture must be required with a fix:\n%s", got)
+	}
+}
+
+func withContractRemote(t *testing.T, r contractRemote) {
+	t.Helper()
+	orig := doctorContractRemote
+	doctorContractRemote = r
+	t.Cleanup(func() { doctorContractRemote = orig })
 }
 
 func TestParseGitHubRemote(t *testing.T) {

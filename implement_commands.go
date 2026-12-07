@@ -349,6 +349,9 @@ func runImplementPreflight(configPath string, workspace string, manualAgents boo
 	if err != nil {
 		return nil, err
 	}
+	if err := requireSystemArchitecture(cfg); err != nil {
+		return nil, err
+	}
 	opts, err := defaultPreflightOptions(cfg, workspace, cwd)
 	if err != nil {
 		return nil, err
@@ -366,6 +369,16 @@ func runImplementPreflight(configPath string, workspace string, manualAgents boo
 		warnAPIKeyBilling(os.Stderr, os.Getenv)
 	}
 	return cfg, nil
+}
+
+// requireSystemArchitecture stops `implement` at the start when a system
+// project has no system.architecture: the agents' scope paths resolve from it
+// and the keys it unlocks (docs/repo-contract.md).
+func requireSystemArchitecture(cfg *projectconfig.Config) error {
+	if cfg.IsComponent() || cfg.System.Architecture != "" {
+		return nil
+	}
+	return fmt.Errorf("preflight: missing system.architecture, add it like this: %s", architectureFix)
 }
 
 // warnAPIKeyBilling prints the ANTHROPIC_API_KEY billing warning to w when the
