@@ -92,6 +92,7 @@ func TestRegisterAll_AllBindingsRegistered(t *testing.T) {
 		"characterize",
 		"gated",
 		"stand-ins-changed",
+		"criteria-deleted",
 		"real-kind",
 		"external-system-touched",
 		"stub-fidelity-tests-present",

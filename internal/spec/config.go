@@ -17,6 +17,13 @@ const (
 	DefaultThreshold = 100.0
 )
 
+// criteriaAtGreen values: what happens to a story's criteria once its tests
+// are green.
+const (
+	CriteriaDelete = "delete"
+	CriteriaKeep   = "keep"
+)
+
 const dateLayout = "2006-01-02"
 
 // StringList decodes either a single string or a list of strings.
@@ -71,6 +78,9 @@ type Config struct {
 	Waivers   []Waiver   `yaml:"waivers"`
 	Exclude   StringList `yaml:"exclude"`
 	Flags     StringList `yaml:"flags"`
+	// CriteriaAtGreen is "delete" (default) or "keep": whether the ATDD run
+	// deletes a story's criteria from the use cases once its tests are green.
+	CriteriaAtGreen string `yaml:"criteriaAtGreen"`
 }
 
 // ThresholdValue returns the configured threshold or the default (100).
@@ -92,6 +102,13 @@ func ParseConfig(data []byte) (Config, error) {
 	}
 	if c.SpecDir == "" {
 		c.SpecDir = DefaultSpecDir
+	}
+	switch c.CriteriaAtGreen {
+	case "":
+		c.CriteriaAtGreen = CriteriaDelete
+	case CriteriaDelete, CriteriaKeep:
+	default:
+		return Config{}, fmt.Errorf("spec.yaml: criteriaAtGreen %q must be one of: %s, %s", c.CriteriaAtGreen, CriteriaDelete, CriteriaKeep)
 	}
 	if c.Threshold != nil && (*c.Threshold < 0 || *c.Threshold > 100) {
 		return Config{}, fmt.Errorf("spec.yaml: threshold %v must be between 0 and 100", *c.Threshold)

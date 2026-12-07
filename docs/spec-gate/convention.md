@@ -179,6 +179,7 @@ Located at the repository root.
 | `waivers` | list | `[]` | Waiver entries (section 6) |
 | `exclude` | list of globs | `[]` | Result files to ignore, for example `**/legacy/**` |
 | `flags` | list of strings | `[]` | Flags considered on |
+| `criteriaAtGreen` | `delete` or `keep` | `delete` | What `gh optivem implement` does with a story's criteria once its tests are green (section 13). Any other value is a configuration error |
 
 ## 9. Gating
 
@@ -306,3 +307,5 @@ The criteria are checked while a story is implemented, not by a permanent gate. 
 A mismatch fails the run and names each criterion with its state; there is no loopback. The check is skipped, with a printed notice, when `spec.yaml` is absent or has no `results`. It reads the same inputs as `gh optivem spec check` (the use cases, `spec.yaml` and the JUnit XML).
 
 When the whole-suite check passes, `APPLY_AC_POLICY` deletes the story's criteria from the use cases, and `COMMIT_AC_POLICY` commits that deletion as its own commit (not part of the cycle's other commits). From then on the tagged tests are the spec: `gh optivem spec generate` (section 12) renders them as readable Gherkin, and `spec check` / `spec status` keep reporting a deleted criterion as delivered.
+
+With `criteriaAtGreen: keep` in `spec.yaml`, `APPLY_AC_POLICY` deletes nothing and `COMMIT_AC_POLICY` is skipped: the story's criteria stay in the use case after its tests are green (for example in a teaching repo where students read them next to the tests). The run prints one line saying the criteria were kept because of `criteriaAtGreen: keep`. The story-criteria checks above still run.

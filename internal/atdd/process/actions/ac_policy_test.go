@@ -1,11 +1,13 @@
 package actions
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/outlog"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
@@ -101,5 +103,42 @@ func TestDeleteUseCaseCriteria(t *testing.T) {
 	}
 	if out := a.deleteUseCaseCriteria(statemachine.NewContext()); out.Err == nil || !strings.Contains(out.Err.Error(), CtxKeyUseCaseID) {
 		t.Fatalf("no use case selected: err = %v", out.Err)
+	}
+}
+
+func TestApplyAcPolicy_KeepSkipsDeletionAndSaysSo(t *testing.T) {
+	root := mergeRepo(t, mergeTestUseCase)
+	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("criteriaAtGreen: keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	a := newActions(Deps{RepoPath: root, Out: outlog.Default(&buf)})
+	ctx := acPolicyCtx("UC-001.2")
+	if out := a.applyAcPolicy(ctx); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	if got := readUseCase(t, root); got != mergeTestUseCase {
+		t.Fatalf("use case changed with keep:\n%s", got)
+	}
+	if !strings.Contains(buf.String(), "criteriaAtGreen: keep") {
+		t.Fatalf("no keep notice printed: %q", buf.String())
+	}
+	if v, _ := ctx.State[CtxKeyCriteriaDeleted].(bool); v {
+		t.Fatal("criteria-deleted must be false with keep")
+	}
+}
+
+func TestApplyAcPolicy_DeleteSettingStampsDeleted(t *testing.T) {
+	root := mergeRepo(t, mergeTestUseCase)
+	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("criteriaAtGreen: delete\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := newActions(Deps{RepoPath: root})
+	ctx := acPolicyCtx("UC-001.2")
+	if out := a.applyAcPolicy(ctx); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	if v, _ := ctx.State[CtxKeyCriteriaDeleted].(bool); !v {
+		t.Fatal("criteria-deleted must be true when deleting")
 	}
 }

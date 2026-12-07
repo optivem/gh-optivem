@@ -1431,7 +1431,9 @@ func TestChangeSystemBehavior_StoryDeletesGreenCriteria(t *testing.T) {
 		t.Errorf("CHECK_STORY_CRITERIA_GREEN action = %q, want check-story-criteria-verified-all", got)
 	}
 	wantEdge(t, csb, "GATE_STORY_AC_POLICY", "REFACTOR_OPPORTUNISTICALLY", "")
-	wantEdge(t, csb, "APPLY_AC_POLICY", "COMMIT_AC_POLICY", "")
+	wantEdge(t, csb, "APPLY_AC_POLICY", "GATE_CRITERIA_DELETED", "")
+	wantEdge(t, csb, "GATE_CRITERIA_DELETED", "COMMIT_AC_POLICY", "criteria-deleted == true")
+	wantEdge(t, csb, "GATE_CRITERIA_DELETED", "REFACTOR_OPPORTUNISTICALLY", "criteria-deleted == false")
 	wantEdge(t, csb, "COMMIT_AC_POLICY", "REFACTOR_OPPORTUNISTICALLY", "")
 	if got := csb.Nodes["GATE_STORY_AC_POLICY"].Raw.Binding; got != "ticket-kind" {
 		t.Errorf("GATE_STORY_AC_POLICY binding = %q, want ticket-kind", got)

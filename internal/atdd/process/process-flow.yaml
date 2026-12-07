@@ -627,6 +627,13 @@ processes:
         name: "Delete Green Acceptance Criteria"
         tdd-stage: green
 
+      # criteriaAtGreen: keep in spec.yaml makes APPLY_AC_POLICY delete nothing
+      # (it prints why); there is then no change to commit.
+      - id: GATE_CRITERIA_DELETED
+        type: gateway
+        binding: criteria-deleted
+        name: "Criteria deleted?"
+
       - id: COMMIT_AC_POLICY
         type: call-activity
         process: commit
@@ -657,7 +664,9 @@ processes:
       - {from: GATE_STORY_AC_POLICY,                        to: CHECK_STORY_CRITERIA_GREEN, when: "ticket-kind == story"}
       - {from: CHECK_STORY_CRITERIA_GREEN,                  to: APPLY_AC_POLICY}
       - {from: GATE_STORY_AC_POLICY,                        to: REFACTOR_OPPORTUNISTICALLY}
-      - {from: APPLY_AC_POLICY,                             to: COMMIT_AC_POLICY}
+      - {from: APPLY_AC_POLICY,                             to: GATE_CRITERIA_DELETED}
+      - {from: GATE_CRITERIA_DELETED,                       to: COMMIT_AC_POLICY,           when: "criteria-deleted == true"}
+      - {from: GATE_CRITERIA_DELETED,                       to: REFACTOR_OPPORTUNISTICALLY, when: "criteria-deleted == false"}
       - {from: COMMIT_AC_POLICY,                            to: REFACTOR_OPPORTUNISTICALLY}
       - {from: REFACTOR_OPPORTUNISTICALLY,                  to: CHANGE_SYSTEM_BEHAVIOR_END}
 

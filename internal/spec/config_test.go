@@ -83,3 +83,20 @@ func TestWaiverExpired(t *testing.T) {
 		t.Error("expired the day after")
 	}
 }
+
+func TestParseConfigCriteriaAtGreen(t *testing.T) {
+	for in, want := range map[string]string{
+		"results: a.xml\n":                          CriteriaDelete,
+		"results: a.xml\ncriteriaAtGreen: delete\n": CriteriaDelete,
+		"results: a.xml\ncriteriaAtGreen: keep\n":   CriteriaKeep,
+	} {
+		c, err := ParseConfig([]byte(in))
+		if err != nil || c.CriteriaAtGreen != want {
+			t.Errorf("%q: got %q, %v; want %q", in, c.CriteriaAtGreen, err, want)
+		}
+	}
+	_, err := ParseConfig([]byte("criteriaAtGreen: remove\n"))
+	if err == nil || !strings.Contains(err.Error(), "criteriaAtGreen") || !strings.Contains(err.Error(), "delete") || !strings.Contains(err.Error(), "keep") {
+		t.Errorf("invalid value error = %v", err)
+	}
+}

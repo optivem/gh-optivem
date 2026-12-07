@@ -1,7 +1,9 @@
 package actions
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,8 +25,29 @@ import (
 // story that modifies the behaviour re-adds the criterion under the same id.
 // Deterministic — no agent.
 
+// CtxKeyCriteriaDeleted is the bool apply-ac-policy stamps: true when it
+// deleted the criteria (so COMMIT_AC_POLICY has a change to commit).
+const CtxKeyCriteriaDeleted = "criteria-deleted"
+
 // applyAcPolicy is the APPLY_AC_POLICY service task.
+//
+// spec.yaml `criteriaAtGreen: keep` skips the deletion: the action prints one
+// line saying so and stamps CtxKeyCriteriaDeleted=false, which the gateway
+// after it uses to route past COMMIT_AC_POLICY (nothing to commit).
 func (a actions) applyAcPolicy(ctx *statemachine.Context) statemachine.Outcome {
+	root := a.deps.RepoPath
+	if root == "" {
+		root = "."
+	}
+	cfg, err := spec.LoadConfig(filepath.Join(root, specConfigFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return statemachine.Outcome{Err: fmt.Errorf("apply-ac-policy: %w", err)}
+	}
+	if err == nil && cfg.CriteriaAtGreen == spec.CriteriaKeep {
+		ctx.Set(CtxKeyCriteriaDeleted, false)
+		fmt.Fprintf(a.deps.Out.Phase, "Kept the story's acceptance criteria in the use cases because of `criteriaAtGreen: keep` in %s.\n", specConfigFile)
+		return statemachine.Outcome{}
+	}
 	var ids []string
 	for id := range strings.SplitSeq(ctx.GetString(CtxKeyMergedCriteria), ",") {
 		if id = strings.TrimSpace(id); id != "" && !slices.Contains(ids, id) {
@@ -37,6 +60,7 @@ func (a actions) applyAcPolicy(ctx *statemachine.Context) statemachine.Outcome {
 	if err := a.deleteCriteria(ids, "the story's", "the merge must have added them, so the use cases changed since"); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("apply-ac-policy: %w", err)}
 	}
+	ctx.Set(CtxKeyCriteriaDeleted, true)
 	fmt.Fprintf(a.deps.Out.Phase, "Deleted the story's green acceptance criteria from the use cases (%s); `gh optivem spec generate` renders them from the tests.\n", strings.Join(ids, ", "))
 	return statemachine.Outcome{}
 }

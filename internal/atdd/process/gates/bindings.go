@@ -217,6 +217,11 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("characterize", b.characterize)
 	r.Register("gated", b.gated)
 	r.Register("stand-ins-changed", b.standInsChanged)
+	// criteria-deleted: apply-ac-policy stamps it; false when spec.yaml says
+	// criteriaAtGreen: keep, so there is nothing for COMMIT_AC_POLICY to commit.
+	r.Register("criteria-deleted", func(ctx *statemachine.Context) statemachine.Outcome {
+		return boolStateGate(ctx, "criteria-deleted")
+	})
 	// Cover-path mode-aware acceptance-test verify gate + its case-D
 	// terminal-verify gate (plan 20260606-1518). The shared verify gate
 	// routes on at-verify-expectation so the cover path expects AT green
