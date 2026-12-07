@@ -129,7 +129,15 @@ func acquireOne(dir, key string, self Holder, opts Options) (string, error) {
 			}
 			return "", &HeldError{Stack: key, Path: path, Holder: holder}
 		}
-		return "", fmt.Errorf("could not take lock %s", path)
+		// Reached when every attempt lost to a reclaim guard (a reclaimer is
+		// at work, or crashed and its guard is not yet old enough to ignore).
+		// Say so, and name the lock's holder when it can still be read, rather
+		// than a bare "could not take lock".
+		msg := fmt.Sprintf("could not take lock %s: another caller is reclaiming it (guard %s; a guard left by a crashed process is ignored after %s); retry shortly, or pass --wait", path, path+".reclaim", reclaimGuardStale)
+		if h, ok := Read(dir, key); ok {
+			msg += fmt.Sprintf(" (recorded holder: %s)", h.describe())
+		}
+		return "", errors.New(msg)
 	}
 
 	queue := path + ".queue"
@@ -164,7 +172,12 @@ func acquireOne(dir, key string, self Holder, opts Options) (string, error) {
 			}
 			holder, raw, live := readHolder(path, opts)
 			if !live {
-				reclaimStale(path, key, raw, holder, opts.Out)
+				if !reclaimStale(path, key, raw, holder, opts.Out) {
+					// Lost the race or sits behind another reclaimer's guard:
+					// sleep so a crashed reclaimer's guard (ignored only after
+					// reclaimGuardStale) is not a busy spin.
+					time.Sleep(opts.Poll)
+				}
 				continue
 			}
 			if !announced {
@@ -268,10 +281,23 @@ func reclaimStale(path, key string, judged []byte, h Holder, out io.Writer) bool
 		}
 		return false
 	}
+	token := []byte(fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()))
+	_, _ = g.Write(token)
 	_ = g.Close()
-	defer os.Remove(guard)
+	// Remove the guard only while it is still ours: a reclaimer that stalled
+	// past reclaimGuardStale may have had its guard removed and replaced by a
+	// second reclaimer's, which this one must not delete.
+	defer removeGuardIfOwned(guard, token)
 	current, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(current, judged) {
+		return false
+	}
+	// A stall after the reads above (e.g. laptop suspend) can still outlive
+	// the guard; check that it is still ours before removing. A stall between
+	// this check and the Remove below is a residual window that is accepted:
+	// closing it needs an OS-level lock or rename-based removal, and the
+	// window is a few instructions wide, not the 10s guard lifetime.
+	if !guardOwned(guard, token) {
 		return false
 	}
 	if err := os.Remove(path); err != nil {
@@ -283,6 +309,17 @@ func reclaimStale(path, key string, judged []byte, h Holder, out io.Writer) bool
 		fmt.Fprintf(out, "Removed unreadable stale lock for stack %s (%s).\n", key, path)
 	}
 	return true
+}
+
+func guardOwned(guard string, token []byte) bool {
+	data, err := os.ReadFile(guard)
+	return err == nil && bytes.Equal(data, token)
+}
+
+func removeGuardIfOwned(guard string, token []byte) {
+	if guardOwned(guard, token) {
+		_ = os.Remove(guard)
+	}
 }
 
 // removeIfOwned removes the lock only while it still names pid, so a release

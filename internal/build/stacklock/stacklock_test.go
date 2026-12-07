@@ -250,3 +250,79 @@ func TestReclaimWaitsForGuard(t *testing.T) {
 		t.Fatal("lock must still exist")
 	}
 }
+
+// A reclaimer that stalled past the guard lifetime lost its guard to a second
+// reclaimer; it must neither delete the lock nor the second reclaimer's guard.
+func TestStalledReclaimerKeepsOtherGuardAndLock(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "shop", holder(100, "dead"))
+	path := Path(dir, "shop")
+	h, raw, _ := readHolder(path, Options{Alive: alive()})
+	guard := path + ".reclaim"
+	// Simulate the stall: after this reclaimer created its guard, another
+	// reclaimer replaced it. reclaimStale cannot be paused mid-way, so check
+	// the ownership primitives it relies on.
+	if err := os.WriteFile(guard, []byte("other-reclaimer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if guardOwned(guard, []byte("mine")) {
+		t.Fatal("guard of another reclaimer must not read as ours")
+	}
+	removeGuardIfOwned(guard, []byte("mine"))
+	if _, err := os.Stat(guard); err != nil {
+		t.Fatal("another reclaimer's guard must survive")
+	}
+	if reclaimStale(path, "shop", raw, h, &bytes.Buffer{}) {
+		t.Fatal("reclaim must not proceed behind another reclaimer's guard")
+	}
+	// Our own guard is removed after a successful reclaim.
+	_ = os.Remove(guard)
+	if !reclaimStale(path, "shop", raw, h, &bytes.Buffer{}) {
+		t.Fatal("reclaim should succeed without a guard")
+	}
+	if _, err := os.Stat(guard); err == nil {
+		t.Fatal("own guard must be removed")
+	}
+}
+
+// Without --wait, a caller behind a fresh guard gets a message naming the
+// reclaim and the recorded holder, not a bare "could not take lock".
+func TestNoWaitBehindFreshGuardNamesHolder(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "shop", holder(100, "dead-run"))
+	path := Path(dir, "shop")
+	if err := os.WriteFile(path+".reclaim", []byte("crashed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Acquire(dir, []string{"shop"}, holder(200, "me"), Options{Alive: alive(), Out: &bytes.Buffer{}})
+	if err == nil {
+		t.Fatal("expected an error behind a fresh guard")
+	}
+	for _, want := range []string{"reclaiming", "dead-run", ".reclaim"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err, want)
+		}
+	}
+}
+
+// With --wait, a failed reclaim behind a guard must sleep between attempts
+// rather than spin.
+func TestWaitBehindGuardDoesNotSpin(t *testing.T) {
+	dir := t.TempDir()
+	writeLock(t, dir, "shop", holder(100, "dead"))
+	path := Path(dir, "shop")
+	if err := os.WriteFile(path+".reclaim", []byte("crashed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err := Acquire(dir, []string{"shop"}, holder(200, "me"), Options{
+		Wait: true, Timeout: 300 * time.Millisecond, Poll: 100 * time.Millisecond,
+		Alive: alive(), Out: &bytes.Buffer{},
+	})
+	if err == nil {
+		t.Fatal("expected timeout behind a fresh guard")
+	}
+	if time.Since(start) < 250*time.Millisecond {
+		t.Fatalf("returned after %s, before the timeout", time.Since(start))
+	}
+}

@@ -67,7 +67,17 @@ func currentInterruptCtx() context.Context {
 // Children stay in the CLI's process group, so a terminal Ctrl+C reaches every
 // descendant directly (as before); the forwarded signal covers the direct
 // child for a SIGTERM sent to the CLI's pid alone. A grandchild of such a
-// child only stops when the child passes the signal on.
+// child only stops when the child passes the signal on. This is accepted:
+// signalling a whole process group would also hit processes the child
+// deliberately detached (e.g. containers' log followers) and needs
+// platform-specific group setup; docker compose and the test runners forward
+// SIGTERM to what they started.
+//
+// After Interrupt the interrupt context stays cancelled on purpose: it is
+// what stops runner loops from starting new work. Post-interrupt cleanup
+// (e.g. docker compose down) must therefore pass its own non-nil ctx (such as
+// context.Background()) here; a nil ctx would bind the cleanup command to the
+// cancelled interrupt context and kill it at once.
 //
 // newChildCmd builds an exec.Cmd bound to the interrupt context (and ctx, when
 // non-nil): on Interrupt the child receives the same signal (Kill where the

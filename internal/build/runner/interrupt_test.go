@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -83,5 +84,23 @@ func TestRunTestsStopsAfterInterruptAndStillPrintsSummary(t *testing.T) {
 	}
 	if _, statErr := os.Stat(result); statErr != nil {
 		t.Fatal("the filtered run's result merge must still restore earlier results")
+	}
+}
+
+// After Interrupt the interrupt context stays cancelled (it stops runner
+// loops); cleanup commands that pass their own context still run.
+func TestCleanupCommandRunsAfterInterruptWithOwnContext(t *testing.T) {
+	ResetInterrupt()
+	defer ResetInterrupt()
+	Interrupt(syscall.SIGTERM)
+	name, args := "sh", []string{"-c", "exit 0"}
+	if runtime.GOOS == "windows" {
+		name, args = "cmd", []string{"/c", "exit 0"}
+	}
+	if err := newChildCmd(context.Background(), name, args...).Run(); err != nil {
+		t.Fatalf("cleanup command with its own context should run after an interrupt: %v", err)
+	}
+	if err := newChildCmd(nil, name, args...).Run(); err == nil {
+		t.Fatal("a nil ctx binds to the cancelled interrupt context and should not run")
 	}
 }
