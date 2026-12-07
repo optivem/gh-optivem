@@ -235,30 +235,32 @@ flowchart TD
     REMOVE_WIP_GATE[[Remove WIP Gate From Green Tests]]
     COMMIT_WIP_GATE_REMOVAL["Commit WIP Gate Removal — see § commit<br/>category = test-commit<br/>layer = WIP GATE REMOVAL"]
     GATE_STORY_AC_POLICY{Story?}
-    APPLY_AC_POLICY[[Delete Green Acceptance Criteria]]
+    CHECK_STORY_CRITERIA_GREEN[[Check Story Criteria Verified]]
     REFACTOR_OPPORTUNISTICALLY["Opportunistic Refactor (Loopable) — see § refactor"]
-    COMMIT_AC_POLICY["Commit Acceptance Criteria Deletion — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE CRITERIA DELETION"]
+    APPLY_AC_POLICY[[Delete Green Acceptance Criteria]]
     CHANGE_SYSTEM_BEHAVIOR_END(( ))
+    COMMIT_AC_POLICY["Commit Acceptance Criteria Deletion — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE CRITERIA DELETION"]
 
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS
     WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS --> IMPLEMENT_AND_VERIFY_SYSTEM
     IMPLEMENT_AND_VERIFY_SYSTEM --> REMOVE_WIP_GATE
     REMOVE_WIP_GATE --> COMMIT_WIP_GATE_REMOVAL
     COMMIT_WIP_GATE_REMOVAL --> GATE_STORY_AC_POLICY
-    GATE_STORY_AC_POLICY -- Story --> APPLY_AC_POLICY
+    GATE_STORY_AC_POLICY -- Story --> CHECK_STORY_CRITERIA_GREEN
+    CHECK_STORY_CRITERIA_GREEN --> APPLY_AC_POLICY
     GATE_STORY_AC_POLICY --> REFACTOR_OPPORTUNISTICALLY
     APPLY_AC_POLICY --> COMMIT_AC_POLICY
     COMMIT_AC_POLICY --> REFACTOR_OPPORTUNISTICALLY
     REFACTOR_OPPORTUNISTICALLY --> CHANGE_SYSTEM_BEHAVIOR_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class APPLY_AC_POLICY,REMOVE_WIP_GATE serviceNode
+    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,REMOVE_WIP_GATE serviceNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
     class IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS tddRedNode
 
     classDef tddGreenNode stroke:#28a745,stroke-width:3px
-    class APPLY_AC_POLICY,COMMIT_AC_POLICY,COMMIT_WIP_GATE_REMOVAL,IMPLEMENT_AND_VERIFY_SYSTEM,REMOVE_WIP_GATE tddGreenNode
+    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,COMMIT_AC_POLICY,COMMIT_WIP_GATE_REMOVAL,IMPLEMENT_AND_VERIFY_SYSTEM,REMOVE_WIP_GATE tddGreenNode
 
     classDef tddRefactorNode stroke:#007bff,stroke-width:3px
     class REFACTOR_OPPORTUNISTICALLY tddRefactorNode
@@ -579,10 +581,11 @@ flowchart TD
 flowchart TD
     RUN_TESTS[Run Tests]
     GATE_TESTS_OUTCOME{Test Outcome?}
-    VERIFY_PASS_END(( ))
+    CHECK_STORY_CRITERIA[[Check Story Criteria Verified]]
     CHECK_FIX_PROGRESS[[Check Fix-Loop Progress]]
     TESTS_INFRA_HALT((⚡))
     UNKNOWN_TESTS_OUTCOME((⚡))
+    VERIFY_PASS_END(( ))
     GATE_FIX_PROGRESSING{Fix Loop Progressing?}
     GATE_CHARACTERIZE{Characterizing?}
     FIX_LOOP_NO_PROGRESS_EXHAUSTED((⚡))
@@ -593,7 +596,8 @@ flowchart TD
     FIX_LOOP_EXHAUSTED((⚡))
 
     RUN_TESTS --> GATE_TESTS_OUTCOME
-    GATE_TESTS_OUTCOME -- Pass --> VERIFY_PASS_END
+    GATE_TESTS_OUTCOME -- Pass --> CHECK_STORY_CRITERIA
+    CHECK_STORY_CRITERIA --> VERIFY_PASS_END
     GATE_TESTS_OUTCOME -- Fail --> CHECK_FIX_PROGRESS
     GATE_TESTS_OUTCOME -- Infra --> TESTS_INFRA_HALT
     GATE_TESTS_OUTCOME --> UNKNOWN_TESTS_OUTCOME
@@ -608,7 +612,7 @@ flowchart TD
     GATE_FIX_FLOW_APPROVED --> RUN_TESTS
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class CHECK_FIX_PROGRESS serviceNode
+    class CHECK_FIX_PROGRESS,CHECK_STORY_CRITERIA serviceNode
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
     class FIX_FLOW_NOT_APPROVED,FIX_LOOP_EXHAUSTED,FIX_LOOP_NO_PROGRESS_EXHAUSTED,TESTS_INFRA_HALT,UNKNOWN_TESTS_OUTCOME errorEndNode
@@ -621,18 +625,20 @@ flowchart TD
     RUN_TESTS[Run Tests]
     GATE_TESTS_OUTCOME{Test Outcome?}
     GATE_CHARACTERIZE{Characterizing?}
-    VERIFY_FAIL_END(( ))
+    CHECK_STORY_CRITERIA[[Check Story Criteria Not Passing]]
     TESTS_INFRA_HALT((⚡))
     UNKNOWN_TESTS_OUTCOME((⚡))
     FIX_UNEXPECTED_PASSING_TESTS[Fix Unexpectedly Passing Tests — see § fix-unexpected-passing-tests]
     FIX_CHARACTERIZATION_PASSING_TESTS[Fix Passing Characterization Tests]
+    VERIFY_FAIL_END(( ))
     GATE_FIX_FLOW_APPROVED{Fixer Dispatch Approved?}
     FIX_FLOW_NOT_APPROVED((⚡))
     FIX_LOOP_EXHAUSTED((⚡))
 
     RUN_TESTS --> GATE_TESTS_OUTCOME
     GATE_TESTS_OUTCOME -- Pass --> GATE_CHARACTERIZE
-    GATE_TESTS_OUTCOME -- Fail --> VERIFY_FAIL_END
+    GATE_TESTS_OUTCOME -- Fail --> CHECK_STORY_CRITERIA
+    CHECK_STORY_CRITERIA --> VERIFY_FAIL_END
     GATE_TESTS_OUTCOME -- Infra --> TESTS_INFRA_HALT
     GATE_TESTS_OUTCOME --> UNKNOWN_TESTS_OUTCOME
     GATE_CHARACTERIZE -- No --> FIX_UNEXPECTED_PASSING_TESTS
@@ -641,6 +647,9 @@ flowchart TD
     FIX_CHARACTERIZATION_PASSING_TESTS --> GATE_FIX_FLOW_APPROVED
     GATE_FIX_FLOW_APPROVED -- Rejected --> FIX_FLOW_NOT_APPROVED
     GATE_FIX_FLOW_APPROVED --> RUN_TESTS
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class CHECK_STORY_CRITERIA serviceNode
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
     class FIX_FLOW_NOT_APPROVED,FIX_LOOP_EXHAUSTED,TESTS_INFRA_HALT,UNKNOWN_TESTS_OUTCOME errorEndNode
