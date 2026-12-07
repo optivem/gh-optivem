@@ -137,7 +137,16 @@ func (stdinPrompter) Ask(prompt string) (string, error) {
 	}
 	r := bufio.NewReader(os.Stdin)
 	line, err := r.ReadString('\n')
-	if err != nil && err != io.EOF {
+	if err != nil {
+		// A last line without a newline is still an answer; an EOF with
+		// nothing read means no input is available and must not read as an
+		// empty answer (HUMAN_REVIEW would silently mean "no issues").
+		if err == io.EOF && line != "" {
+			return line, nil
+		}
+		if err == io.EOF {
+			return "", fmt.Errorf("no input available on stdin to answer %q", strings.TrimSpace(prompt))
+		}
 		return "", err
 	}
 	return line, nil

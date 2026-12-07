@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -594,5 +595,33 @@ func TestImplementHelp_DocumentsHeadlessResultAndExitCodes(t *testing.T) {
 		if !strings.Contains(long, want) {
 			t.Errorf("--help lacks %q", want)
 		}
+	}
+}
+
+func TestRecoverHeadlessPanic_WritesFailedResultAndExits1(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	exited := -1
+	func() {
+		defer recoverHeadlessPanic(&stdout, &stderr, 9, func(c int) { exited = c })
+		panic("kaboom")
+	}()
+	if exited != driver.ExitCodeFailed {
+		t.Fatalf("exit = %d, want %d (a panic must not look like needs-approval)", exited, driver.ExitCodeFailed)
+	}
+	var got driver.RunReport
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &got); err != nil {
+		t.Fatalf("stdout is not the JSON result: %q (%v)", stdout.String(), err)
+	}
+	if got.Result != driver.ResultFailed || !strings.Contains(got.Error, "kaboom") || got.Issue != 9 {
+		t.Errorf("report = %+v", got)
+	}
+}
+
+func TestRecoverHeadlessPanic_NoPanicIsSilent(t *testing.T) {
+	var stdout bytes.Buffer
+	exited := -1
+	func() { defer recoverHeadlessPanic(&stdout, io.Discard, 1, func(c int) { exited = c }) }()
+	if exited != -1 || stdout.Len() != 0 {
+		t.Errorf("no panic: exit=%d stdout=%q", exited, stdout.String())
 	}
 }

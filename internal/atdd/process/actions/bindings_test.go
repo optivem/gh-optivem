@@ -3214,3 +3214,17 @@ func TestRunCommand_CommitInsideUnitWithoutEngineFailsLoud(t *testing.T) {
 		t.Fatalf("commit must not run, calls = %v", sh.calls)
 	}
 }
+
+func TestStdinPrompter_EOFWithNoInputIsAnError(t *testing.T) {
+	orig := os.Stdin
+	defer func() { os.Stdin = orig }()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Close() // closed stdin: immediate EOF
+	os.Stdin = r
+	if ans, err := (stdinPrompter{}).Ask(""); err == nil {
+		t.Fatalf("EOF with no input must be an error, got answer %q", ans)
+	}
+}

@@ -13,8 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
 // Run outcomes, the value of RunReport.Result.
@@ -47,6 +49,40 @@ func (e *PendingHumanError) Error() string {
 
 // Is makes errors.Is(err, ErrPendingHuman) true for a PendingHumanError.
 func (e *PendingHumanError) Is(target error) bool { return target == ErrPendingHuman }
+
+// headlessPrompter is the Prompter of a headless run (#182): no human is at
+// the terminal, so a question yields a PendingHumanError (the run ends
+// needs-approval) instead of reading stdin. wrapHeadlessGateNames fills in the
+// gate from the node that asked.
+type headlessPrompter struct{}
+
+func (headlessPrompter) Ask(prompt string) (string, error) {
+	return "", &PendingHumanError{Question: strings.TrimSpace(prompt)}
+}
+
+// wrapHeadlessGateNames names the node a PendingHumanError came from, when the
+// error does not carry a gate yet (a Prompter cannot know its node). Innermost
+// node wins, so the gate is the node that asked.
+func wrapHeadlessGateNames(eng *statemachine.Engine) {
+	for _, process := range eng.Processes {
+		for id, node := range process.Nodes {
+			inner := node.Fn
+			if inner == nil {
+				continue
+			}
+			nodeID := id
+			node.Fn = func(ctx *statemachine.Context) statemachine.Outcome {
+				out := inner(ctx)
+				var pending *PendingHumanError
+				if errors.As(out.Err, &pending) && pending.Gate == "" {
+					pending.Gate = nodeID
+				}
+				return out
+			}
+			process.Nodes[id] = node
+		}
+	}
+}
 
 // RunReport is the headless result printed as one JSON line on stdout.
 type RunReport struct {

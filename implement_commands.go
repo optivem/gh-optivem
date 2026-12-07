@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 
@@ -138,10 +139,18 @@ kill them.`,
 			// replacement for a component team is a contract, not a system
 			// test — designing that as a process flow is its own work.
 			exitIfComponentKind("gh optivem implement", "it drives an ATDD process flow whose outer loop is the system loop, and a component project has no system to write acceptance tests against; its inner loop runs through `gh optivem component-test run`")
+			// A headless run always ends with the JSON result, also when its
+			// arguments are refused before the driver starts.
+			exitArgs := func(err error) {
+				if err != nil && f.headless {
+					_ = driver.NewFailedReport(0, "arguments", err).Write(cmd.OutOrStdout())
+				}
+				exitOnError(err)
+			}
 			issueSource, err := resolveIssueSource(issueArg, args)
-			exitOnError(err)
+			exitArgs(err)
 			issue, err := parseIssueArg(issueSource)
-			exitOnError(err)
+			exitArgs(err)
 			// --target enum validation lives in ParseTarget (the SSoT shared with
 			// the driver); the --channel rule (required/rejected per slice,
 			// membership against channels:) is enforced once in the driver's
@@ -149,11 +158,11 @@ kill them.`,
 			// The one check only the flag layer can make is coherence: a
 			// --channel with no --target would otherwise be silently dropped.
 			target, err := driver.ParseTarget(targetArg)
-			exitOnError(err)
+			exitArgs(err)
 			if target == driver.TargetUnset && strings.TrimSpace(channelArg) != "" {
-				exitOnError(errors.New("--channel requires --target (channel applies to a scoped slice)"))
+				exitArgs(errors.New("--channel requires --target (channel applies to a scoped slice)"))
 			}
-			exitOnError(f.validate())
+			exitArgs(f.validate())
 
 			// --autonomous is a deprecated alias for --auto --headless.
 			// Emit one stderr warning, then turn on headless and (if not
@@ -167,7 +176,7 @@ kill them.`,
 				f.headless = true
 				if existing := cmdctx.Approval(cmd); !existing.Auto {
 					r, err := approval.Resolve(true, true, "", false, os.Getenv)
-					exitOnError(err)
+					exitArgs(err)
 					cmd.SetContext(cmdctx.WithApproval(cmd.Context(), r))
 				}
 			}
@@ -269,6 +278,8 @@ func runDriverCommand(cmd *cobra.Command, f *driverRunFlags, opts driver.Options
 	var report driver.RunReport
 	if f.headless {
 		opts.Report = &report
+		// A panic must not exit 2 (needs-approval) with no result.
+		defer recoverHeadlessPanic(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.IssueNum, os.Exit)
 	}
 	runErr := driver.Run(context.Background(), opts)
 	if runErr == nil && banner != nil {
@@ -284,9 +295,24 @@ func runDriverCommand(cmd *cobra.Command, f *driverRunFlags, opts driver.Options
 	// from done (0) and crashed (1), and resume later with an operator.
 	if errors.Is(runErr, driver.ErrPendingHuman) {
 		fmt.Fprintln(cmd.ErrOrStderr(), runErr)
+		runExitHooks()
 		os.Exit(driver.ExitCodePendingHuman)
 	}
 	exitOnError(runErr)
+}
+
+// recoverHeadlessPanic is deferred by a headless run: a Go panic would exit 2
+// (the needs-approval code) with no result, so it is turned into a failed
+// result (error = the panic value) as the last stdout line and exit 1. It must
+// be the deferred function itself for recover to work.
+func recoverHeadlessPanic(stdout, stderr io.Writer, issue int, exit func(int)) {
+	p := recover()
+	if p == nil {
+		return
+	}
+	fmt.Fprintf(stderr, "gh optivem: panic: %v\n%s", p, debug.Stack())
+	_ = driver.NewFailedReport(issue, "", fmt.Errorf("panic: %v", p)).Write(stdout)
+	exit(driver.ExitCodeFailed)
 }
 
 // finishHeadlessRun prints the headless result, the last line of stdout, and

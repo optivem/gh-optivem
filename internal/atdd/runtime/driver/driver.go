@@ -356,7 +356,11 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	defer logClose()
 
 	gateReg := gates.New()
-	gates.RegisterAll(gateReg, gates.Deps{Approval: opts.Approval})
+	gateDeps := gates.Deps{Approval: opts.Approval}
+	if opts.Headless {
+		gateDeps.Prompter = headlessPrompter{}
+	}
+	gates.RegisterAll(gateReg, gateDeps)
 
 	// Load the project's tests.yaml so the channel-membership actions
 	// (resolve-channel / validate-channels-registered, plan 20260619-1139) can
@@ -367,7 +371,7 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	}
 
 	actionReg := actions.New()
-	actions.RegisterAll(actionReg, actions.Deps{
+	actionDeps := actions.Deps{
 		Out:         opts.Out,
 		Stderr:      opts.Stderr,
 		ProjectURL:  resolvedProjectURL,
@@ -376,7 +380,11 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 		TestsConfig: testsConfig,
 		TestsCwd:    testsCwd,
 		Engine:      eng,
-	})
+	}
+	if opts.Headless {
+		actionDeps.Prompter = headlessPrompter{}
+	}
+	actions.RegisterAll(actionReg, actionDeps)
 
 	agentReg := agents.New()
 	registerAgentDispatchers(agentReg, opts.AgentSet)
@@ -517,6 +525,9 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	// newClaudeRunDispatcher; together they populate runState.steps in
 	// execution order. See step_summary.go.
 	wrapStepRecorders(eng, runState, opts.Stderr)
+	if opts.Headless {
+		wrapHeadlessGateNames(eng)
+	}
 	printConfig(opts.Out.Phase, opts, cfg, repoPath)
 
 	sCtx := statemachine.NewContext()
