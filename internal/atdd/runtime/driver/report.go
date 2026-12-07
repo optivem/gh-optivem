@@ -1,0 +1,212 @@
+// report.go owns the machine-readable result of a headless run: the one JSON
+// object `gh optivem implement --headless` ends with on stdout (#181), so a
+// caller with no human at the terminal (the optivem plugin) can tell done from
+// failed from needs-approval, read the commits made, and compare token cost per
+// step (#183).
+//
+// The shape is additive: new fields may appear, existing ones keep their
+// meaning. Documented in docs/cli-reference.md ("Headless result").
+package driver
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+)
+
+// Run outcomes, the value of RunReport.Result.
+const (
+	ResultDone          = "done"
+	ResultFailed        = "failed"
+	ResultNeedsApproval = "needs-approval"
+)
+
+// Process exit codes of a headless run, one per outcome. needs-approval shares
+// ExitCodePendingHuman, the code a pending-human yield has always had.
+const (
+	ExitCodeDone   = 0
+	ExitCodeFailed = 1
+)
+
+// PendingHumanError is the yield of a gate that needs a human. It is an
+// ErrPendingHuman (errors.Is) that also names the gate, so the headless result
+// can say which approval the run is waiting on.
+type PendingHumanError struct {
+	// Gate is the BPMN node id of the gate (or the agent name of a human agent).
+	Gate string
+	// Question is the gate's expanded question, when it has one.
+	Question string
+}
+
+func (e *PendingHumanError) Error() string {
+	return fmt.Sprintf("%s (gate %s)", ErrPendingHuman.Error(), e.Gate)
+}
+
+// Is makes errors.Is(err, ErrPendingHuman) true for a PendingHumanError.
+func (e *PendingHumanError) Is(target error) bool { return target == ErrPendingHuman }
+
+// RunReport is the headless result printed as one JSON line on stdout.
+type RunReport struct {
+	// Result is "done", "failed" or "needs-approval".
+	Result string `json:"result"`
+	// Issue is the issue number the run was for.
+	Issue int `json:"issue,omitempty"`
+	// FailedStep / FailedChannel name the step that failed (result "failed"),
+	// when a step can be named; Error is always set for a failure.
+	FailedStep    string `json:"failed_step,omitempty"`
+	FailedChannel string `json:"failed_channel,omitempty"`
+	// Gate / Question name the approval the run stopped at (result
+	// "needs-approval").
+	Gate     string `json:"gate,omitempty"`
+	Question string `json:"question,omitempty"`
+	Error    string `json:"error,omitempty"`
+	// Commits are the commits the run made, oldest first.
+	Commits []ReportCommit `json:"commits"`
+	// Steps is the token usage of each agent step, in execution order;
+	// Tokens is their total.
+	Steps  []ReportStep `json:"steps"`
+	Tokens ReportTokens `json:"tokens"`
+}
+
+// ReportCommit is one commit the run made.
+type ReportCommit struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+// ReportTokens are the usage buckets of the exit banner and the agent summary
+// table: input, cache read, cache write (cache creation) and output tokens,
+// plus the notional API cost.
+type ReportTokens struct {
+	InputTokens              int     `json:"input_tokens"`
+	CacheReadInputTokens     int     `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int     `json:"cache_creation_input_tokens"`
+	OutputTokens             int     `json:"output_tokens"`
+	CostUSD                  float64 `json:"cost_usd"`
+}
+
+// ReportStep is one agent step's identity and token usage.
+type ReportStep struct {
+	Step    string `json:"step"`
+	Channel string `json:"channel,omitempty"`
+	// Attempt / AttemptMax are the loop position of a fix-loop step.
+	Attempt    int    `json:"attempt,omitempty"`
+	AttemptMax int    `json:"attempt_max,omitempty"`
+	Model      string `json:"model,omitempty"`
+	// Auth is the step's apiKeySource (#162); empty when not recorded.
+	Auth string `json:"auth,omitempty"`
+	// Failed marks a step that returned an error.
+	Failed bool `json:"failed,omitempty"`
+	ReportTokens
+}
+
+// ExitCode is the process exit code for the report's outcome: 0 done, 1
+// failed, ExitCodePendingHuman (2) needs-approval.
+func (r RunReport) ExitCode() int {
+	switch r.Result {
+	case ResultDone:
+		return ExitCodeDone
+	case ResultNeedsApproval:
+		return ExitCodePendingHuman
+	default:
+		return ExitCodeFailed
+	}
+}
+
+// Write prints the report as one compact JSON line (preceded by nothing,
+// followed by a newline) so a caller can take the last line of stdout.
+func (r RunReport) Write(w io.Writer) error {
+	if r.Commits == nil {
+		r.Commits = []ReportCommit{}
+	}
+	if r.Steps == nil {
+		r.Steps = []ReportStep{}
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("marshal headless result: %w", err)
+	}
+	_, err = fmt.Fprintf(w, "%s\n", data)
+	return err
+}
+
+// NewFailedReport is the result for a failure the driver never reported: one
+// before it started walking (preflight, config), named by step.
+func NewFailedReport(issue int, step string, err error) RunReport {
+	r := RunReport{Result: ResultFailed, Issue: issue, FailedStep: step}
+	if err != nil {
+		r.Error = err.Error()
+	}
+	return r
+}
+
+// buildRunReport assembles the result from the run's end state. commits are
+// in git-log order (newest first) and are reversed here.
+func buildRunReport(issue int, rs *runState, commits []commitInfo, runErr error) RunReport {
+	r := RunReport{Issue: issue}
+	for i := len(commits) - 1; i >= 0; i-- {
+		r.Commits = append(r.Commits, ReportCommit{SHA: commits[i].shortSHA, Subject: commits[i].subject})
+	}
+	for _, rec := range rs.snapshotRecords() {
+		step := ReportStep{
+			Step: rec.agent, Channel: rec.channel,
+			Attempt: rec.attemptNumber, AttemptMax: rec.attemptMax,
+			Model: rec.model, Failed: rec.err != nil,
+		}
+		if rec.usage != nil {
+			step.Auth = rec.usage.APIKeySource
+			step.ReportTokens = tokensOf(rec.usage)
+		}
+		r.Steps = append(r.Steps, step)
+		r.Tokens.add(step.ReportTokens)
+	}
+
+	var pending *PendingHumanError
+	switch {
+	case runErr == nil:
+		r.Result = ResultDone
+	case errors.Is(runErr, ErrPendingHuman):
+		r.Result = ResultNeedsApproval
+		r.Error = runErr.Error()
+		if errors.As(runErr, &pending) {
+			r.Gate, r.Question = pending.Gate, pending.Question
+		}
+	default:
+		r.Result = ResultFailed
+		r.Error = runErr.Error()
+		steps := rs.snapshotSteps()
+		for i := len(steps) - 1; i >= 0; i-- {
+			if steps[i].err == nil {
+				continue
+			}
+			r.FailedStep = steps[i].bpmnStep
+			if r.FailedStep == "" {
+				r.FailedStep = steps[i].name
+			}
+			r.FailedChannel = steps[i].channel
+			break
+		}
+	}
+	return r
+}
+
+func tokensOf(u *clauderun.TokenUsage) ReportTokens {
+	return ReportTokens{
+		InputTokens:              u.InputTokens,
+		CacheReadInputTokens:     u.CacheReadInputTokens,
+		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		OutputTokens:             u.OutputTokens,
+		CostUSD:                  u.TotalCostUSD,
+	}
+}
+
+func (t *ReportTokens) add(o ReportTokens) {
+	t.InputTokens += o.InputTokens
+	t.CacheReadInputTokens += o.CacheReadInputTokens
+	t.CacheCreationInputTokens += o.CacheCreationInputTokens
+	t.OutputTokens += o.OutputTokens
+	t.CostUSD += o.CostUSD
+}

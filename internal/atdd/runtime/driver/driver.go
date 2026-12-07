@@ -150,6 +150,12 @@ type Options struct {
 	// Optional; nil leaves existing behaviour untouched.
 	ResolvedIssue *tracker.Issue
 
+	// Report, when non-nil, receives the run's machine-readable result (done /
+	// failed / needs-approval, commits, token usage) from the run-end tail. The
+	// cobra layer prints it for `implement --headless`. It stays zero (empty
+	// Result) when Run fails before it starts walking the flow.
+	Report *RunReport
+
 	// ProjectURL overrides config-based project resolution. Optional; when
 	// empty, the driver uses cfg.Project.URL from the loaded gh-optivem.yaml
 	// (or the file passed via ConfigPath, if set). Threaded into the tracker
@@ -661,6 +667,9 @@ func finishRunDigest(opts Options, rs *runState, repoPath string, sCtx *statemac
 	rs.setResult(runErr)
 	digestPath := rs.summaryMarkdownPath()
 	commits := commitsSince(repoPath, rs.baseSHA)
+	if opts.Report != nil {
+		*opts.Report = buildRunReport(opts.IssueNum, rs, commits, runErr)
+	}
 	if err := writeRunDigest(digestPath, runDigest{
 		issueNum:           sCtx.GetString(ctxKeyIssueNum),
 		title:              sCtx.GetString(ctxKeyIssueTitle),
@@ -1155,9 +1164,28 @@ func wrapAgentDispatchers(eng *statemachine.Engine, opts Options, cfg *projectco
 func pendIfUnattendedHuman(category, label string, stderr io.Writer) (statemachine.Outcome, bool) {
 	if category == approval.CategoryHuman.String() && !stdinIsTTYFn() {
 		fmt.Fprintf(stderr, "Human gate reached (%s) with no operator TTY — yielding to pending-human; run is resumable from the last committed phase.\n", label)
-		return statemachine.Outcome{Err: ErrPendingHuman}, true
+		return statemachine.Outcome{Err: &PendingHumanError{Gate: label}}, true
 	}
 	return statemachine.Outcome{}, false
+}
+
+// pendIfHeadlessGateNeedsHuman is the headless counterpart of
+// pendIfUnattendedHuman (#182): in a --headless run no human is at the
+// terminal, so a gate whose approval would prompt (it is not auto-approved by
+// the resolved --auto/--confirm policy) ends the run with a PendingHumanError
+// naming the gate and its question, instead of waiting on stdin. The run then
+// exits with the needs-approval result and ExitCodePendingHuman. A gate the
+// policy auto-approves (--auto, tier below the confirm floor) is not stopped.
+// With Headless unset it never yields: the interactive path is unchanged.
+func pendIfHeadlessGateNeedsHuman(opts Options, cat approval.Category, nodeID, question string) (statemachine.Outcome, bool) {
+	if !opts.Headless {
+		return statemachine.Outcome{}, false
+	}
+	if opts.Approval.Auto && cat < opts.Approval.ConfirmFloor {
+		return statemachine.Outcome{}, false
+	}
+	fmt.Fprintf(opts.Stderr, "Approval gate reached (%s) in a headless run — ending with needs-approval; run is resumable from the last committed phase.\n", nodeID)
+	return statemachine.Outcome{Err: &PendingHumanError{Gate: nodeID, Question: question}}, true
 }
 
 // newHumanStopDispatcher returns a NodeFn for `agent: human` STOP
@@ -1192,6 +1220,9 @@ func newHumanStopDispatcher(opts Options, raw statemachine.RawNode, nodeID strin
 		// But with no operator TTY (unattended run) there is no one to
 		// answer y/n — yield to pending-human via the shared guard rather
 		// than blocking forever or reading io.EOF as an abort.
+		if out, pend := pendIfHeadlessGateNeedsHuman(opts, approval.CategoryHuman, nodeID, description); pend {
+			return out
+		}
 		if out, pend := pendIfUnattendedHuman(approval.CategoryHuman.String(), nodeID, opts.Stderr); pend {
 			return out
 		}
@@ -1252,6 +1283,9 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 		// io.EOF and silently record approval-outcome=rejected (the exact
 		// bug this routing fixes). Non-human categories fall through to the
 		// normal confirm path.
+		if out, pend := pendIfHeadlessGateNeedsHuman(opts, cat, nodeID, question); pend {
+			return out
+		}
 		if out, pend := pendIfUnattendedHuman(cat.String(), nodeID, opts.Stderr); pend {
 			return out
 		}

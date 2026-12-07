@@ -86,6 +86,23 @@ project's channels: list. There is no resume status file — a slice reads
 how far the ticket got from the committed tree, so it refuses to start
 until its upstream slice is committed.
 
+Headless result (--headless, for a caller with no human at the terminal, such
+as the optivem plugin): the run ends with one JSON object on the LAST line of
+stdout, and the exit code tells the outcome:
+
+  exit 0  "result":"done"            every step passed
+  exit 1  "result":"failed"          "failed_step" (when a step can be named) and
+                                     "error"; also setup failures (preflight, config)
+  exit 2  "result":"needs-approval"  an approval gate needs a human: "gate" (and its
+                                     "question") name it; the run does not wait on
+                                     stdin, and resumes from the last committed phase
+
+The object also carries "commits" (the commits the run made, oldest first, each
+{"sha","subject"}), "steps" (per agent step: input_tokens, cache_read_input_tokens,
+cache_creation_input_tokens, output_tokens, cost_usd, auth) and "tokens" (their
+total). With --auto, gates below the confirm floor are approved without stopping.
+See docs/cli-reference.md, "Headless result".
+
 Recovery from crashed runs: if a run is force-cancelled mid-dispatch
 (Ctrl+C in the parent terminal, terminal closed, kernel kill, panic in a
 child), orphan headless claude subprocesses may survive the parent's
@@ -109,7 +126,7 @@ kill them.`,
   gh optivem implement 42 --log-file run.log --log-level phase  # quiet log
   gh optivem implement 42 --show-prompt
   gh optivem implement 42 --keep-runs 0   # never prune
-  gh optivem --auto implement 42 --headless   # auto-approve every tier below the confirm floor (default: human); run claude -p`,
+  gh optivem --auto implement 42 --headless   # auto-approve every tier below the confirm floor (default: human); run claude -p; ends with a JSON result on stdout`,
 		Args: cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			// `implement` walks a process flow whose outer loop IS the system
@@ -215,14 +232,23 @@ func (f *driverRunFlags) validate() error {
 func runDriverCommand(cmd *cobra.Command, f *driverRunFlags, opts driver.Options, banner func(io.Writer, *projectconfig.Config)) {
 	resolvedConfigPath, _ := projectconfig.ResolvePath(projectConfigPath)
 	exportConfigForShellOuts(resolvedConfigPath)
+	// A headless run always ends with one JSON result on stdout (#181), even
+	// when it fails before the driver starts walking: exitSetup reports such a
+	// failure as result "failed" with the setup step named, then exits 1.
+	exitSetup := func(step string, err error) {
+		if err != nil && f.headless {
+			_ = driver.NewFailedReport(opts.IssueNum, step, err).Write(cmd.OutOrStdout())
+		}
+		exitOnError(err)
+	}
 	cfg, err := runImplementPreflight(resolvedConfigPath, f.workspace, f.manualAgents)
-	exitOnError(err)
+	exitSetup("preflight", err)
 	hooks, err := overrideHooksFromConfig(cfg)
-	exitOnError(err)
+	exitSetup("config", err)
 	promptOverrides, err := taskPromptOverridesFromConfig(cfg)
-	exitOnError(err)
+	exitSetup("config", err)
 	logFileLevel, err := outlog.ParseLevel(f.logLevel)
-	exitOnError(err)
+	exitSetup("config", err)
 	terminalLevel := outlog.Phase
 	if f.verbose {
 		terminalLevel = outlog.Detail
@@ -240,9 +266,16 @@ func runDriverCommand(cmd *cobra.Command, f *driverRunFlags, opts driver.Options
 	opts.Approval = cmdctx.Approval(cmd)
 	opts.TerminalLevel = terminalLevel
 	opts.LogFileLevel = logFileLevel
+	var report driver.RunReport
+	if f.headless {
+		opts.Report = &report
+	}
 	runErr := driver.Run(context.Background(), opts)
 	if runErr == nil && banner != nil {
 		banner(cmd.ErrOrStderr(), cfg)
+	}
+	if f.headless {
+		finishHeadlessRun(cmd.OutOrStdout(), cmd.ErrOrStderr(), report, opts.IssueNum, runErr)
 	}
 	// Pending-human yield (plan 20260615-1845 Step 1): a category:human
 	// node was reached in an unattended run (no operator TTY). This is a
@@ -254,6 +287,26 @@ func runDriverCommand(cmd *cobra.Command, f *driverRunFlags, opts driver.Options
 		os.Exit(driver.ExitCodePendingHuman)
 	}
 	exitOnError(runErr)
+}
+
+// finishHeadlessRun prints the headless result, the last line of stdout, and
+// returns. Exit codes: 0 done (the caller returns normally), driver.ExitCodePendingHuman
+// for needs-approval, 1 for failed (left to the caller's exitOnError, which
+// prints the error). A run the driver never reported (it failed before walking
+// the flow) is reported as failed with its error.
+func finishHeadlessRun(stdout, stderr io.Writer, report driver.RunReport, issue int, runErr error) {
+	if report.Result == "" {
+		if runErr == nil {
+			report = driver.RunReport{Result: driver.ResultDone, Issue: issue}
+		} else if errors.Is(runErr, driver.ErrPendingHuman) {
+			report = driver.RunReport{Result: driver.ResultNeedsApproval, Issue: issue, Error: runErr.Error()}
+		} else {
+			report = driver.NewFailedReport(issue, "", runErr)
+		}
+	}
+	if err := report.Write(stdout); err != nil {
+		fmt.Fprintf(stderr, "gh optivem: write headless result: %v\n", err)
+	}
 }
 
 // printRunEndBanner prints the post-run exit banner: a "Ticket: <url>" line

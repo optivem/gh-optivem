@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -543,5 +546,53 @@ func TestRequireSystemArchitecture(t *testing.T) {
 	}
 	if err := requireSystemArchitecture(&projectconfig.Config{Kind: projectconfig.KindComponent}); err != nil {
 		t.Errorf("a component project has no system.architecture: %v", err)
+	}
+}
+
+func TestFinishHeadlessRun_JSONIsLastStdoutLine(t *testing.T) {
+	cases := []struct {
+		name   string
+		report driver.RunReport
+		err    error
+		want   string
+		code   int
+	}{
+		{"done", driver.RunReport{Result: driver.ResultDone, Issue: 5}, nil, "done", 0},
+		{"failed", driver.RunReport{Result: driver.ResultFailed, FailedStep: "implement-system", Error: "boom"}, errors.New("boom"), "failed", 1},
+		{"needs-approval", driver.RunReport{Result: driver.ResultNeedsApproval, Gate: "ASK_HUMAN"}, &driver.PendingHumanError{Gate: "ASK_HUMAN"}, "needs-approval", driver.ExitCodePendingHuman},
+		{"driver never reported, ok", driver.RunReport{}, nil, "done", 0},
+		{"driver never reported, error", driver.RunReport{}, errors.New("load yaml"), "failed", 1},
+		{"driver never reported, pending", driver.RunReport{}, &driver.PendingHumanError{Gate: "G"}, "needs-approval", driver.ExitCodePendingHuman},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			stdout.WriteString("[trace] phase output\n")
+			finishHeadlessRun(&stdout, &stderr, tc.report, 5, tc.err)
+			lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
+			last := lines[len(lines)-1]
+			var got driver.RunReport
+			if err := json.Unmarshal([]byte(last), &got); err != nil {
+				t.Fatalf("last stdout line is not the JSON result: %q (%v)", last, err)
+			}
+			if got.Result != tc.want || got.ExitCode() != tc.code {
+				t.Errorf("result = %q exit = %d, want %q / %d", got.Result, got.ExitCode(), tc.want, tc.code)
+			}
+			if tc.name == "failed" && got.FailedStep != "implement-system" {
+				t.Errorf("failed_step = %q", got.FailedStep)
+			}
+			if tc.name == "needs-approval" && got.Gate != "ASK_HUMAN" {
+				t.Errorf("gate = %q", got.Gate)
+			}
+		})
+	}
+}
+
+func TestImplementHelp_DocumentsHeadlessResultAndExitCodes(t *testing.T) {
+	long := newImplementCmd().Long
+	for _, want := range []string{"exit 0", "exit 1", "exit 2", `"result":"done"`, `"result":"failed"`, `"result":"needs-approval"`} {
+		if !strings.Contains(long, want) {
+			t.Errorf("--help lacks %q", want)
+		}
 	}
 }
