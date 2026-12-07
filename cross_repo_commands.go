@@ -153,7 +153,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 		},
 	}
 	cmd.Flags().StringVar(&opts.Repo, "repo", "", "Only operate on the named repo")
-	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. A comma inside a file name is written \, (backslash comma)`)
+	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space cannot be passed`)
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
 	cmd.Flags().BoolVar(&opts.All, "all", false,
 		"With --yes, stage all tracked changes (git add -A scope). Required when --paths is not given — a blanket stage is opt-in for scripted callers, the same foot-gun guard as --include-untracked. No effect interactively or with --paths.")
@@ -437,6 +437,23 @@ func commitOneRepo(repo, msg string, opts commitOptions) (bool, error) {
 	return commitAllInRepo(repo, msg, opts)
 }
 
+// snapshotIndex returns the path of repo's index file and its current bytes.
+func snapshotIndex(repo string) (string, []byte, error) {
+	out, err := captureGit(repo, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return "", nil, fmt.Errorf("git rev-parse --git-path index in %s: %w", repo, err)
+	}
+	p := strings.TrimSpace(out)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(repo, p)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", nil, fmt.Errorf("reading the index of %s: %w", repo, err)
+	}
+	return p, b, nil
+}
+
 // commitPathsInRepo is the --paths branch of commitOneRepo: stage only the
 // given paths, confirm, and commit.
 func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
@@ -453,11 +470,12 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 	}
 	// Snapshot the index before staging so a declined commit restores
 	// exactly this state and leaves the user's own git mv / git rm staged.
-	preTree, err := captureGit(repo, "write-tree")
+	// A copy of the index file (not a tree) also covers an unmerged index
+	// and intent-to-add / skip-worktree bits.
+	indexPath, preIndex, err := snapshotIndex(repo)
 	if err != nil {
-		return false, fmt.Errorf("git write-tree in %s: %w", repo, err)
+		return false, err
 	}
-	preTree = strings.TrimSpace(preTree)
 	if len(addArgs) > 0 {
 		if err := runGit(repo, append([]string{"add", "-A", "--"}, addArgs...)...); err != nil {
 			return false, fmt.Errorf("git add in %s: %w", repo, err)
@@ -484,7 +502,7 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 		return false, err
 	}
 	if !ok {
-		if err := runGit(repo, "read-tree", preTree); err != nil {
+		if err := os.WriteFile(indexPath, preIndex, 0o644); err != nil {
 			return false, fmt.Errorf("restoring the index in %s after declining: %w", repo, err)
 		}
 		fmt.Println("  ✗ Skipped (unstaged)")
@@ -681,6 +699,23 @@ func printSyncHeadHint(repo string) {
 	}
 }
 
+// syncOneRepo pulls then pushes one repo, printing the outcome. On failure it
+// also says whether HEAD is already on the remote. Returns true on success.
+func syncOneRepo(repo string, pull, push func(string) error) bool {
+	if err := pull(repo); err != nil {
+		fmt.Printf("  ⚠ Not synced — pull/rebase failed: %v\n", err)
+		printSyncHeadHint(repo)
+		return false
+	}
+	if err := push(repo); err != nil {
+		fmt.Printf("  ⚠ Not synced — push failed: %v\n", err)
+		printSyncHeadHint(repo)
+		return false
+	}
+	fmt.Println("  ✓ Pulled and pushed")
+	return true
+}
+
 func runSync() error {
 	scope, err := workspace.Resolve(workspaceFlagValue)
 	if err != nil {
@@ -701,18 +736,11 @@ func runSync() error {
 		fmt.Println()
 		fmt.Printf("--- %s ---\n", relOrSelf(repo))
 		fmt.Printf("  %s\n", tbdModeBanner(repo))
-		if err := pullRebaseUpstream(repo); err != nil {
+		if syncOneRepo(repo, pullRebaseUpstream, pushWithRebaseRetry) {
+			synced++
+		} else {
 			failed++
-			fmt.Printf("  ⚠ Not synced — pull/rebase failed: %v\n", err)
-			continue
 		}
-		if err := pushWithRebaseRetry(repo); err != nil {
-			failed++
-			fmt.Printf("  ⚠ Not synced — push failed: %v\n", err)
-			continue
-		}
-		synced++
-		fmt.Println("  ✓ Pulled and pushed")
 	}
 
 	fmt.Println()
@@ -1423,15 +1451,15 @@ func fetchUpstreamRef(repo, remote, branch string) (string, error) {
 	return target, nil
 }
 
+// headOnRemoteTimeout bounds the ls-remote so a hung remote cannot stall a run.
+var headOnRemoteTimeout = 30 * time.Second
+
 // headOnRemote reports whether the current branch's commit is already on its
 // upstream branch as the remote sees it (`git ls-remote`), so a failed pull
 // or push is not reported as "NOT pushed" when the work in fact shipped.
 // ok is false when that cannot be told (detached HEAD — e.g. a rebase
 // stopped on a conflict —, no tracking config, unreachable remote, or a
 // remote tip whose object is not local).
-// headOnRemoteTimeout bounds the ls-remote so a hung remote cannot stall a run.
-var headOnRemoteTimeout = 30 * time.Second
-
 func headOnRemote(repo string) (on, ok bool) {
 	remote, branch, err := upstreamRemoteBranch(repo)
 	if err != nil || remote == "." {
@@ -1439,8 +1467,17 @@ func headOnRemote(repo string) (on, ok bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), headOnRemoteTimeout)
 	defer cancel()
-	lsOut, err := exec.CommandContext(ctx, "git", "-C", repo, "ls-remote", remote, "refs/heads/"+branch).Output()
+	lsCmd := exec.CommandContext(ctx, "git", "-C", repo, "ls-remote", remote, "refs/heads/"+branch)
+	// Transport helpers (git-remote-https, ssh) can keep the stdout pipe open
+	// after git is killed; WaitDelay makes Output return anyway.
+	lsCmd.WaitDelay = 2 * time.Second
+	lsOut, err := lsCmd.Output()
 	if err != nil {
+		reason := err.Error()
+		if ctx.Err() != nil {
+			reason = fmt.Sprintf("timed out after %s", headOnRemoteTimeout)
+		}
+		fmt.Printf("  (could not check whether HEAD is on the remote: %s)\n", reason)
 		return false, false
 	}
 	out := string(lsOut)

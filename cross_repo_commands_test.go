@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -330,6 +331,57 @@ func TestCommitPaths_Declined_KeepsUsersStagedGitMv(t *testing.T) {
 	}
 	if !strings.Contains(status, "?? new.txt") {
 		t.Errorf("new.txt staged by the command must be unstaged again, got:\n%s", status)
+	}
+}
+
+// TestCommitPaths_Declined_RestoresUnmergedIndex: during a conflicted merge
+// the index has unmerged entries; --paths must still work and a decline must
+// put the conflict back exactly as it was.
+func TestCommitPaths_Declined_RestoresUnmergedIndex(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "conflict")
+	initTestRepo(t, repo)
+	mustGit(t, repo, "checkout", "-q", "-b", "side")
+	writeFile(t, filepath.Join(repo, "seed.txt"), "side\n")
+	mustGit(t, repo, "commit", "-q", "-am", "side")
+	mustGit(t, repo, "checkout", "-q", "main")
+	writeFile(t, filepath.Join(repo, "seed.txt"), "main\n")
+	mustGit(t, repo, "commit", "-q", "-am", "main")
+	if err := exec.Command("git", "-C", repo, "merge", "side").Run(); err == nil {
+		t.Fatalf("expected a merge conflict")
+	}
+	writeFile(t, filepath.Join(repo, "seed.txt"), "resolved\n")
+
+	orig := confirmCommit
+	confirmCommit = func(string, commitOptions) (bool, error) { return false, nil }
+	defer func() { confirmCommit = orig }()
+
+	if committed, err := commitOneRepo(repo, "x", commitOptions{Paths: []string{"seed.txt"}}); err != nil || committed {
+		t.Fatalf("declined commit in a conflicted index: committed=%v err=%v", committed, err)
+	}
+	if got := strings.TrimSpace(captureGitOut(t, repo, "ls-files", "-u")); got == "" {
+		t.Errorf("declining must restore the unmerged entries")
+	}
+}
+
+// TestSyncOneRepo_FailurePrintsHeadHint drives the sync per-repo step with a
+// failing pull on a repo whose HEAD is already on the remote.
+func TestSyncOneRepo_FailurePrintsHeadHint(t *testing.T) {
+	_, a := initBareAndClone(t)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	ok := syncOneRepo(a, func(string) error { return errors.New("boom") }, func(string) error { return nil })
+	os.Stdout = old
+	w.Close()
+	buf, _ := io.ReadAll(r)
+	if ok {
+		t.Fatalf("a failing pull must report failure")
+	}
+	if !strings.Contains(string(buf), "already on the remote branch") {
+		t.Errorf("want the head-on-remote hint, got:\n%s", buf)
 	}
 }
 
