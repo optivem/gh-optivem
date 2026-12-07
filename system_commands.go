@@ -79,6 +79,7 @@ func newSystemStartCmd() *cobra.Command {
 		logLines     int
 		upTimeout    time.Duration
 		wait         bool
+		takeOver     bool
 	)
 	cmd := &cobra.Command{
 		Use:   "start",
@@ -107,6 +108,12 @@ second stack on the same docker host) fails the start right away, naming the
 container and its compose project. Ports that are free or held by the stack's
 own project pass.
 
+The stack also has an owner record (the checkout root and systems config that
+started it, kept until system stop / clean). Starting a stack that another
+checkout or config owns and that is still running is refused; pass --take-over
+to replace the owner. A record whose project has no running containers is
+reclaimed silently. system-test run only warns about a different owner.
+
 ` + stackLockHelp,
 		Example: `  gh optivem system start --restart
   gh optivem system start --restart --external-only`,
@@ -127,6 +134,7 @@ own project pass.
 			release, err := lockStack(sys, cwdForPath(resolved), wait)
 			exitOnError(err)
 			defer release()
+			exitOnError(startOwner(sys, resolved, takeOver))
 			exitOnSystemError(runner.Up(sys, cwdForPath(resolved), opts))
 		},
 	}
@@ -135,6 +143,7 @@ own project pass.
 	cmd.Flags().IntVar(&logLines, "log-lines", 50, "Lines of compose logs to dump on health-probe failure")
 	cmd.Flags().DurationVar(&upTimeout, "up-timeout", 0, "Per-attempt timeout for `docker compose up -d` (zero = 5m default)")
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
+	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Start the stack even though another checkout or systems config owns it and it is still running (its owner record is replaced)")
 	return cmd
 }
 
@@ -211,6 +220,7 @@ func newSystemStopCmd() *cobra.Command {
 			exitOnError(err)
 			defer release()
 			exitOnError(runner.Down(sys, cwdForPath(resolved)))
+			exitOnError(stopOwner(sys, resolved))
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
@@ -239,6 +249,7 @@ func newSystemCleanCmd() *cobra.Command {
 			exitOnError(err)
 			defer release()
 			exitOnError(runner.Clean(sys, cwdForPath(resolved)))
+			exitOnError(stopOwner(sys, resolved))
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)

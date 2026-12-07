@@ -188,3 +188,19 @@ func checkHostPorts(s SystemEntry, cwd string) error {
 	return fmt.Errorf("system %s: cannot start compose project %s: %s; stop the other stack (e.g. `docker compose -p <project> down`) or change the published port",
 		s.Label, project, strings.Join(conflicts, "; "))
 }
+
+// ProjectRunning reports whether any container of the compose project is
+// running. A failed docker query is an error, never "not running": callers use
+// this to decide whether a stack's owner record is stale.
+func ProjectRunning(project, cwd string) (bool, error) {
+	holders, err := runningContainers(cwd)
+	if err != nil {
+		return false, fmt.Errorf("query running containers: %w", err)
+	}
+	for _, h := range holders {
+		if h.Project == project {
+			return true, nil
+		}
+	}
+	return false, nil
+}

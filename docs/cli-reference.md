@@ -496,6 +496,7 @@ gh optivem system start --restart         # also force-recreate every non-persis
 gh optivem system start --restart --external-only   # recreate only the external-system stubs/simulators; the system under test keeps running
 gh optivem system start --log-lines 200   # lines of compose logs to dump on health-probe failure (default 50)
 gh optivem system start --up-timeout 10m  # per-attempt timeout for `docker compose up -d` (default 5m)
+gh optivem system start --take-over        # start even though another checkout/systems config owns the running stack (the owner record is kept until system stop / clean; a record with nothing running is reclaimed silently; system-test run only warns)
 ```
 
 `--external-only` (requires `--restart`) narrows the recreate to the external-system stand-ins: the compose services whose build context or bind-mount source lies under a `stub.path` / `simulator.path` of the `external-systems:` registry in `gh-optivem.yaml`. The system under test and the database are not rebuilt or recreated (`--no-deps`). It is an error when `--restart` is missing, when the registry declares no stand-in paths, or when no compose service matches them. `characterize` uses it after a stub or simulator changes.

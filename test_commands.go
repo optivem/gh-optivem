@@ -155,6 +155,7 @@ deleted or did not touch keep their earlier test cases.
 			release, err := lockStack(sys, cwdForPath(resolvedSystem), wait)
 			exitOnError(err)
 			defer release()
+			warnOwner(sys, resolvedSystem)
 			if probe {
 				// Membership safety net (plan 20260619-1139 Step 2): the universe of
 				// acceptance suites the runner may probe to tell a benign cross-channel
