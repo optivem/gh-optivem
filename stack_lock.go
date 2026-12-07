@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/build/stacklock"
@@ -129,14 +128,8 @@ func lockStack(sys *runner.SystemConfig, systemCwd string, wait bool) (func(), e
 		fmt.Fprintf(os.Stderr, "warning: stack lock disabled: %v\n", err)
 		return func() {}, nil
 	}
-	cwd, _ := os.Getwd()
-	self := stacklock.Holder{
-		Pid:     os.Getpid(),
-		Started: time.Now(),
-		Command: strings.TrimSpace("gh optivem " + strings.Join(os.Args[1:], " ")),
-		Cwd:     cwd,
-	}
-	release, err := stacklock.Acquire(dir, stackProjectNames(sys, systemCwd), self, stacklock.Options{Wait: wait})
+	command := strings.TrimSpace("gh optivem " + strings.Join(os.Args[1:], " "))
+	release, err := stacklock.AcquireForCommand(dir, stackProjectNames(sys, systemCwd), command, wait)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +148,7 @@ func lockStack(sys *runner.SystemConfig, systemCwd string, wait bool) (func(), e
 
 // stackLockHelp is the --help paragraph shared by the locking commands.
 const stackLockHelp = `One command at a time per stack: system-test run and system start / stop /
-clean take a lock per compose project (in the user-level gh-optivem state
+clean, and the bare "gh optivem test", take a lock per compose project (in the user-level gh-optivem state
 dir, shared by every checkout of the same stack) holding the pid, start time
 and command (released after the child processes ended, also on Ctrl+C,
 which exits 130; SIGTERM exits 143). A second call while it is held fails

@@ -53,6 +53,7 @@ func TestLockingCommandsHaveWaitFlagAndHelp(t *testing.T) {
 		long string
 		flag bool
 	}{
+		{"test", newTestAggregateCmd().Long, newTestAggregateCmd().Flags().Lookup("wait") != nil},
 		{"system-test run", newTestRunCmd().Long, newTestRunCmd().Flags().Lookup("wait") != nil},
 		{"system start", newSystemStartCmd().Long, newSystemStartCmd().Flags().Lookup("wait") != nil},
 		{"system stop", newSystemStopCmd().Long, newSystemStopCmd().Flags().Lookup("wait") != nil},

@@ -30,6 +30,7 @@ import (
 // help), this bare verb has a Run that walks every test level in pyramid order.
 func newTestAggregateCmd() *cobra.Command {
 	var assumeRunning bool
+	var wait bool
 	cmd := &cobra.Command{
 		Use:   "test",
 		Short: "Run every test level in pyramid order (component-test suites → system tests)",
@@ -42,7 +43,9 @@ On a "kind: component" project the walk is the component-test suites alone —
 there is no system to start and no system-test level to run.
 
 By default the aggregate manages the system lifecycle itself (start before the
-system tests, stop after). Pass --assume-running to skip the start/stop — CI
+system tests, stop after) and holds the per-stack lock while it does (--wait
+queues behind another command driving the same stack instead of failing).
+Pass --assume-running to skip the start/stop — CI
 already starts and stops the system explicitly around its acceptance stage, so
 it opts out to avoid double-managing the system.
 
@@ -99,6 +102,12 @@ Use the level nouns to narrow to one level:
 			tests, err := runner.LoadTests(resolvedTests)
 			exitOnError(err)
 
+			// The system phases drive the compose stack, so take the same
+			// per-stack lock as `system start` / `system-test run` for them.
+			release, err := lockStack(sys, cwdForPath(resolvedSystem), wait)
+			exitOnError(err)
+			defer release()
+
 			// 2. Start the system (unless the caller already owns the lifecycle).
 			if !assumeRunning {
 				next("Start system")
@@ -126,5 +135,6 @@ Use the level nouns to narrow to one level:
 	}
 	cmd.Flags().BoolVar(&assumeRunning, "assume-running", false,
 		"Skip the system start/stop — assume the system is already running (CI starts/stops it explicitly around the acceptance stage)")
+	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
 	return cmd
 }

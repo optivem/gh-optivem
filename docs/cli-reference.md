@@ -558,7 +558,7 @@ gh optivem test                           # component-test suites → system sta
 gh optivem test --assume-running          # CI: skip the start/stop, the caller owns the system lifecycle
 ```
 
-`test` manages the system lifecycle itself by default. CI already starts and stops the system explicitly around its acceptance stage, so it passes `--assume-running` to avoid double-managing it.
+`test` manages the system lifecycle itself by default. CI already starts and stops the system explicitly around its acceptance stage, so it passes `--assume-running` to avoid double-managing it. While it drives the stack it holds the per-stack lock like `system start`; `--wait` queues behind another holder instead of failing.
 
 ### Component tests
 

@@ -17,9 +17,11 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/build/compiler"
 	"github.com/optivem/gh-optivem/internal/build/runner"
+	"github.com/optivem/gh-optivem/internal/build/stacklock"
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
 	"github.com/optivem/gh-optivem/internal/kernel/shell"
+	"github.com/optivem/gh-optivem/internal/userstate"
 	"gopkg.in/yaml.v3"
 )
 
@@ -717,6 +719,55 @@ func loadTests(cfg *config.Config, testsFile string) *runner.TestsConfig {
 	return tests
 }
 
+// verifyStackLock is the per-stack lock the verify lifecycle holds between
+// "Start system" and "Stop system" (the same lock `gh optivem system start`,
+// `system-test run` and `gh optivem test` take), so a verify run cannot collide
+// with another command driving the same compose project.
+var verifyStackLock func()
+
+// verifyStackLockDir is where the stack locks live (the same dir
+// `gh optivem system start` uses). A var so tests can point it at a temp dir.
+var verifyStackLockDir = func() (string, error) {
+	dir, err := userstate.Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "stacks"), nil
+}
+
+// ensureVerifyStackLock takes the stack lock unless this run already holds it.
+// A stack held by another live command fails the verify naming the holder
+// (there is no --wait for a scaffold run); a stale lock is replaced with a
+// notice. A holder that dies without releasing (log.Fatalf exits the process)
+// leaves a lock that the next caller reclaims as stale.
+func ensureVerifyStackLock(cfg *config.Config) error {
+	if verifyStackLock != nil {
+		return nil
+	}
+	dir, err := verifyStackLockDir()
+	if err != nil {
+		return fmt.Errorf("locate stack lock dir: %w", err)
+	}
+	sys, dd := loadSys(cfg), dockerDir(cfg)
+	var keys []string
+	for _, s := range sys.Systems {
+		keys = append(keys, runner.ComposeProjectName(s, dd))
+	}
+	release, err := stacklock.AcquireForCommand(dir, keys, "gh optivem init (verify)", false)
+	if err != nil {
+		return err
+	}
+	verifyStackLock = release
+	return nil
+}
+
+func releaseVerifyStackLock() {
+	if verifyStackLock != nil {
+		verifyStackLock()
+		verifyStackLock = nil
+	}
+}
+
 // VerifyBuildSystem builds the docker images declared in systems.yaml.
 // In multirepo mode it first symlinks the component repos into the root repo
 // so that compose build contexts resolve.
@@ -746,6 +797,9 @@ func VerifySetupTests(cfg *config.Config) {
 // the same system must be recreated to pick up the new images.
 func VerifyStartSystem(cfg *config.Config) {
 	log.Info("Starting system...")
+	if err := ensureVerifyStackLock(cfg); err != nil {
+		log.Fatalf("Start system failed: %v", err)
+	}
 	if err := runner.Up(loadSys(cfg), dockerDir(cfg), runner.SystemOptions{Restart: true}); err != nil {
 		log.Fatalf("Start system failed: %v", err)
 	}
@@ -758,6 +812,10 @@ func VerifyStartSystem(cfg *config.Config) {
 func VerifyRunTests(cfg *config.Config, testsFile string) {
 	label := "Run tests (" + strings.TrimSuffix(testsFile, ".yaml") + ")"
 	log.Infof("%s...", label)
+	if err := ensureVerifyStackLock(cfg); err != nil {
+		log.Errorf("%s: %v", label, err)
+		log.Fatalf(msgStageFailed, label)
+	}
 	sys := loadSys(cfg)
 	tests := loadTests(cfg, testsFile)
 	if err := runner.RequireLocalPlaywright(tests, systemTestDir(cfg)); err != nil {
@@ -774,6 +832,10 @@ func VerifyRunTests(cfg *config.Config, testsFile string) {
 // VerifyStopSystem tears down the docker stacks. Mirrors `gh optivem system stop`.
 func VerifyStopSystem(cfg *config.Config) {
 	log.Info("Stopping system...")
+	if err := ensureVerifyStackLock(cfg); err != nil {
+		log.Fatalf("Stop system failed: %v", err)
+	}
+	defer releaseVerifyStackLock()
 	if err := runner.Down(loadSys(cfg), dockerDir(cfg)); err != nil {
 		log.Fatalf("Stop system failed: %v", err)
 	}
@@ -784,6 +846,10 @@ func VerifyStopSystem(cfg *config.Config) {
 // Mirrors `gh optivem system clean`.
 func VerifyCleanSystem(cfg *config.Config) {
 	log.Info("Cleaning system...")
+	if err := ensureVerifyStackLock(cfg); err != nil {
+		log.Fatalf("Clean system failed: %v", err)
+	}
+	defer releaseVerifyStackLock()
 	if err := runner.Clean(loadSys(cfg), dockerDir(cfg)); err != nil {
 		log.Fatalf("Clean system failed: %v", err)
 	}
