@@ -1222,3 +1222,47 @@ processes:
 		t.Errorf("a concretely-bound suite must not be flagged, got: %v", got)
 	}
 }
+
+// TestRun_MissingPathsNamedAtCommandStart covers optivem/gh-optivem#136:
+// Validate no longer demands the shop-shaped system-test.paths.* block, so the
+// command's own preflight reports each missing key (by its full YAML key) and
+// each declared channel without an adapter member. A repo that supplies its
+// own layout (any non-shop values) passes.
+func TestRun_MissingPathsNamedAtCommandStart(t *testing.T) {
+	t.Parallel()
+	eng := loadDefaultEngine(t)
+
+	t.Run("empty paths block names the missing key", func(t *testing.T) {
+		cfg := fullMultitierCfg()
+		delete(cfg.SystemTest.Paths, "dsl-core")
+		got := strings.Join(runScopeResolutionChecks(cfg, eng), "\n")
+		if !strings.Contains(got, "system-test.paths.dsl-core") {
+			t.Errorf("expected failure naming system-test.paths.dsl-core, got: %s", got)
+		}
+	})
+
+	t.Run("declared channel without adapter member is named", func(t *testing.T) {
+		cfg := fullMultitierCfg()
+		cfg.Channels = []string{"api"}
+		cfg.SystemTest.SystemDriverAdapterChannels = nil
+		got := strings.Join(requiredAdapterMemberFailures(cfg), "\n")
+		if !strings.Contains(got, "system-test.system-driver-adapter-channels.api") {
+			t.Errorf("expected failure naming the channel member, got: %s", got)
+		}
+	})
+
+	t.Run("custom (non-shop) layout passes", func(t *testing.T) {
+		cfg := fullMultitierCfg()
+		for k := range cfg.SystemTest.Paths {
+			cfg.SystemTest.Paths[k] = "my/own/layout/" + k
+		}
+		cfg.Channels = []string{"api"}
+		cfg.SystemTest.SystemDriverAdapterChannels = map[string]string{"api": "my/own/layout/adapter-api"}
+		if got := runScopeResolutionChecks(cfg, eng); len(got) != 0 {
+			t.Errorf("custom layout must pass the scope sweep, got: %v", got)
+		}
+		if got := requiredAdapterMemberFailures(cfg); len(got) != 0 {
+			t.Errorf("custom layout must pass the member check, got: %v", got)
+		}
+	})
+}

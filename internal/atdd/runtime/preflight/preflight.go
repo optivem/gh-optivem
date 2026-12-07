@@ -169,6 +169,11 @@ func Run(ctx context.Context, cfg *projectconfig.Config, opts Options) error {
 	failures = append(failures, runSonarChecks(ctx, cfg, opts)...)
 	failures = append(failures, runBoardURLCheck(ctx, cfg, opts.BoardURLOK)...)
 
+	// Required adapter channel members (Validate does not demand them, so
+	// each command checks what it needs at its own start). The scope sweep
+	// below reports any missing system-test.paths.<key> its MIDs use.
+	failures = append(failures, requiredAdapterMemberFailures(cfg)...)
+
 	// Scope-resolution sweep (optional; only runs when an engine is wired).
 	failures = append(failures, runScopeResolutionChecks(cfg, opts.Engine)...)
 
@@ -915,4 +920,24 @@ func collectSonarProjects(cfg *projectconfig.Config) []sonarProjectCheck {
 		})
 	}
 	return out
+}
+
+// requiredAdapterMemberFailures returns one failure per declared channel that
+// has no system-test.system-driver-adapter-channels member. Validate stays
+// permissive about the test layout (optivem/gh-optivem#136), so this is where
+// a missing member is reported, at the command's start and naming the key.
+// Gated on system.architecture: a partial config has no testkit to check. The
+// system-test.paths.* keys the commands need are reported by the scope sweep
+// (runScopeResolutionChecks), which names each missing key.
+func requiredAdapterMemberFailures(cfg *projectconfig.Config) []string {
+	if cfg == nil || cfg.System.Architecture == "" {
+		return nil
+	}
+	var failures []string
+	for _, ch := range cfg.Channels {
+		if cfg.SystemTest.SystemDriverAdapterChannels[ch] == "" {
+			failures = append(failures, "missing system-test.system-driver-adapter-channels."+ch+" in gh-optivem.yaml (each declared channel needs an explicit adapter path)")
+		}
+	}
+	return failures
 }

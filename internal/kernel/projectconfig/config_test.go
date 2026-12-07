@@ -634,17 +634,16 @@ func TestValidate_SystemDriverAdapterChannels_MemberShape(t *testing.T) {
 }
 
 // TestValidate_SystemDriverAdapterChannels_RequiredWhenArchitectureSet — the
-// 1:1 tie's "every declared channel has a member" half gates on architecture
-// (matching Rule 22a): a declared channel with no member is rejected, and
-// supplying the members makes it valid.
+// "every declared channel has a member" half is NOT a Validate rule
+// (optivem/gh-optivem#136): it is checked by preflight at the command's start.
+// A declared channel with no member validates, and so do supplied members.
 func TestValidate_SystemDriverAdapterChannels_RequiredWhenArchitectureSet(t *testing.T) {
 	t.Parallel()
 
 	missing := validMonolithBase()
 	missing.Channels = []string{"api", "ui"}
-	err := missing.Validate()
-	if err == nil || !strings.Contains(err.Error(), "missing a member") {
-		t.Fatalf("want missing-member error, got: %v", err)
+	if err := missing.Validate(); err != nil {
+		t.Fatalf("Validate must stay permissive about missing members (checked by preflight), got: %v", err)
 	}
 
 	ok := validMonolithBase()
@@ -960,12 +959,11 @@ func TestValidate_RequiresSystemTestWhenArchitectureSet(t *testing.T) {
 	}
 }
 
-// Rule 22a: paths block is required (with every canonical Family B key
-// populated) once system.architecture is set. The doctrine is
-// "explicit only — no defaults anywhere"; missing keys must surface at
-// config load, not deep inside a per-ticket agent dispatch.
+// optivem/gh-optivem#136: Validate is permissive about the Family B paths
+// block (a repo with a different test layout must load). Commands that need a
+// key check it at their own start (preflight names the missing key).
 
-func TestValidate_RejectsMissingPathsBlockWhenArchitectureSet(t *testing.T) {
+func TestValidate_AcceptsMissingPathsBlockWhenArchitectureSet(t *testing.T) {
 	t.Parallel()
 	cfg := &Config{
 		Project:      Project{Provider: ProviderGitHub, URL: "https://github.com/orgs/optivem/projects/20"},
@@ -982,18 +980,12 @@ func TestValidate_RejectsMissingPathsBlockWhenArchitectureSet(t *testing.T) {
 		},
 		// Paths intentionally absent.
 	}
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("expected error for missing paths block, got nil")
-	}
-	for _, want := range []string{"system-test.paths.system-driver-port", "system-test.paths.system-driver-adapter", "system-test.paths.at-test", "system-test.paths.ct-test"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error should name %s, got: %v", want, err)
-		}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("missing paths block must validate, got: %v", err)
 	}
 }
 
-func TestValidate_RejectsMissingCanonicalKey(t *testing.T) {
+func TestValidate_AcceptsMissingCanonicalKey(t *testing.T) {
 	t.Parallel()
 	full := DefaultPaths(LangJava, "system-test", "shop")
 	delete(full, "system-driver-adapter")
@@ -1012,19 +1004,12 @@ func TestValidate_RejectsMissingCanonicalKey(t *testing.T) {
 			Paths:        full,
 		},
 	}
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("expected error for missing system-driver-adapter, got nil")
-	}
-	if !strings.Contains(err.Error(), "system-test.paths.system-driver-adapter") {
-		t.Errorf("error should name the missing key, got: %v", err)
-	}
-	if strings.Contains(err.Error(), "system-test.paths.system-driver-port") {
-		t.Errorf("error should not name keys that ARE present, got: %v", err)
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("a partial canonical key set must validate, got: %v", err)
 	}
 }
 
-func TestValidate_RejectsEmptyCanonicalValue(t *testing.T) {
+func TestValidate_AcceptsEmptyCanonicalValue(t *testing.T) {
 	t.Parallel()
 	full := DefaultPaths(LangJava, "system-test", "shop")
 	full["dsl-core"] = ""
@@ -1043,12 +1028,8 @@ func TestValidate_RejectsEmptyCanonicalValue(t *testing.T) {
 			Paths:        full,
 		},
 	}
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("expected error for empty dsl-core value, got nil")
-	}
-	if !strings.Contains(err.Error(), "system-test.paths.dsl-core") {
-		t.Errorf("error should name the empty-value key, got: %v", err)
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("an empty canonical value must validate, got: %v", err)
 	}
 }
 
