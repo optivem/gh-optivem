@@ -433,7 +433,36 @@ gh optivem --auto --confirm=system-commit implement 42   # ...but still confirm 
 
 The default floor is `human`, so BPMN STOP nodes and fix-agent dispatch always prompt. See [Auto-approve](#auto-approve) for the full tier ladder.
 
-Project-stable overrides (`process_flow:`, `task_prompts:`, `node_extras:`, `node_replacements:`) live in `gh-optivem.yaml` and are read at startup.
+### Plugin and engine: who does what, and the headless result
+
+The ATDD work is shared between the optivem Claude Code plugin and this engine (`gh optivem implement`):
+
+| | Does |
+| --- | --- |
+| **Plugin** | The fuzzy work around the cycle: triage, refining a ticket, splitting it, explaining a failure, and deciding what to do when the engine stops (e.g. parking a ticket with a question). |
+| **Engine** | The fixed ATDD cycle for one Feature or Bug ticket: acceptance test, red, green, refactor, commit. Each step is a fresh `claude -p` with only that task's prompt and file scope; outputs and scope are checked in code, so a step cannot be skipped and the green step cannot edit the acceptance test. |
+
+To hand one ticket to the engine with no human at the terminal:
+
+```bash
+gh optivem --auto implement 42 --headless
+```
+
+`--auto` approves every gate below the `--confirm` floor (default `human`); `--headless` runs each step as `claude -p` and, at a gate that still needs a human, ends the run instead of waiting on stdin. The run ends with **one JSON object on the last line of stdout** (earlier stdout lines are progress output; stderr carries the banner and errors), and the **exit code** tells the outcome:
+
+| Exit code | `result` | Meaning |
+| --- | --- | --- |
+| `0` | `done` | Every step passed. |
+| `1` | `failed` | A step failed, or setup failed (preflight, config). `failed_step` (and `failed_channel`) name the step when one can be named; `error` is always set. |
+| `2` | `needs-approval` | An approval gate needs a human. `gate` names it and `question` is what it asks. The run stopped at a clean point, discarding uncommitted edits, and resumes from the last committed phase when re-run with an operator present. The plugin parks the ticket with that question. |
+
+```json
+{"result":"done","issue":42,"commits":[{"sha":"a1b2c3d","subject":"..."}],"steps":[{"step":"acceptance-test-writer","model":"opus","auth":"none","input_tokens":1200,"cache_read_input_tokens":50000,"cache_creation_input_tokens":3000,"output_tokens":800,"cost_usd":0.41}],"tokens":{"input_tokens":1200,"cache_read_input_tokens":50000,"cache_creation_input_tokens":3000,"output_tokens":800,"cost_usd":0.41}}
+```
+
+Fields: `result`, `issue`, `failed_step`, `failed_channel`, `gate`, `question`, `error` (each only when it applies); `commits` (the commits the run made, oldest first, short SHA and subject); `steps` (one entry per agent step in execution order, with its `channel` and `attempt`/`attempt_max` when it has them, `model`, `auth` = the `apiKeySource`, and the token buckets of the exit banner and `run summary`: `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens`, plus `cost_usd`, the notional API price, not what a subscription pays); `tokens` (the same buckets summed over the run). The shape is additive: new fields may appear, existing ones keep their meaning. The same exit codes are listed in `gh optivem implement --help`.
+
+Project-stable overrides (`process_flow:, `task_prompts:`, `node_extras:`, `node_replacements:`) live in `gh-optivem.yaml` and are read at startup.
 
 ## Legacy baseline (`characterize`)
 
@@ -727,7 +756,7 @@ gh optivem run summary 20260528-150000     # a specific run-timestamp directory
 gh optivem run summary --markdown          # the human run digest (summary.md) instead of the table
 ```
 
-Columns: agent, channel, model, effort, elapsed, then the tokens per step from the stream-json envelope (`input`, `cache-rd` = cache read, `cache-wr` = cache write, `out`) and `api-cost`, with a totals row. `api-cost` is `total_cost_usd`: the notional Anthropic API price of the step, not what a Claude subscription pays. Token columns are headless-only. A step-execution table follows when `steps.jsonl` is present.
+Columns: agent, channel, model, effort, elapsed, then the tokens per step from the stream-json envelope (`input`, `cache-rd` = cache read, `cache-wr` = cache write, `out`) and `api-cost`, then `auth` (the step's recorded `apiKeySource`, `—` when none was recorded), with a totals row. `api-cost` is `total_cost_usd`: the notional Anthropic API price of the step, not what a Claude subscription pays. Token columns are headless-only. A step-execution table follows when `steps.jsonl` is present.
 
 ## Diagrams
 
