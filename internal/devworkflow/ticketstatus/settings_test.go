@@ -48,6 +48,8 @@ func TestLoadStatusesErrors(t *testing.T) {
 		{"malformed", `{not json`, "parse"},
 		{"missing inAcceptance", `{"statuses":{"done":"Done"}}`, "inAcceptance"},
 		{"null inAcceptance", `{"statuses":{"inAcceptance":null}}`, "inAcceptance"},
+		{"whitespace inAcceptance", `{"statuses":{"inAcceptance":"   "}}`, "whitespace"},
+		{"whitespace inQa", `{"statuses":{"inAcceptance":"X","inQa":" "}}`, "whitespace"},
 		{"bad source", `{"statusSource":"jira","statuses":{"inAcceptance":"X"}}`, "statusSource"},
 	}
 	for _, tc := range tests {

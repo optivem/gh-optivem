@@ -1,0 +1,255 @@
+// tickets_commands.go wires `gh optivem tickets acceptance start|pass|fail`:
+// the acceptance pipeline moves the tickets referenced by the run's commits
+// through In Acceptance, In QA and Done (optivem/gh-optivem#194). The logic
+// lives in internal/devworkflow/ticketstatus; this file resolves the current
+// repo, the commit range and the run URL, then applies the action per ticket.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	ghtracker "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
+	"github.com/optivem/gh-optivem/internal/devworkflow/ticketstatus"
+)
+
+// acceptanceOptions are the per-invocation inputs of `tickets acceptance`.
+type acceptanceOptions struct {
+	Action   string // start | pass | fail
+	RunURL   string
+	Since    string
+	Workflow string
+}
+
+// acceptanceDeps are the environment lookups, injected so tests need no git
+// or network.
+type acceptanceDeps struct {
+	gh       ghtracker.GhRunner
+	repo     string // owner/repo of the current repo
+	repoRoot string
+	// commitMessages returns the messages of the commits in <since>..HEAD, or
+	// of HEAD alone when since is empty.
+	commitMessages func(since string) ([]string, error)
+	// previousRunSHA returns the head SHA of the workflow's last successful
+	// run, or "" when there is none.
+	previousRunSHA func(workflow string) (string, error)
+	out            io.Writer
+}
+
+func newTicketsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "tickets",
+		Short: "Move tickets through the acceptance statuses",
+	}
+	cmd.AddCommand(newTicketsAcceptanceCmd())
+	return cmd
+}
+
+func newTicketsAcceptanceCmd() *cobra.Command {
+	opts := &acceptanceOptions{}
+	cmd := &cobra.Command{
+		Use:   "acceptance <start|pass|fail>",
+		Short: "Move the tickets of the run's commits through In Acceptance, In QA and Done",
+		Long: `Move the tickets referenced by the acceptance run's commits.
+
+Ticket refs (owner/repo#N; a bare #N means the current repo) are read from the
+commit messages in --since..HEAD. Without --since the range starts at the head
+of the previous successful run of --workflow (default $GITHUB_WORKFLOW); with
+no such run, or no workflow known, only HEAD is read.
+
+  start  move the tickets to statuses.inAcceptance
+  pass   move them to statuses.inQa when set, else to statuses.done and close
+         the issue; comments "Acceptance passed: <run-url>"
+  fail   move them back to statuses.ready and comment "Acceptance failed: <run-url>"
+
+Status names come from the repo's .claude/optivem.json (statuses, statusSource),
+the same settings the optivem plugin reads. The status is written on the repo's
+board (first open linked project) when it has one, otherwise as a
+"status: <role>" label; statusSource "board" or "labels" forces one.
+
+A ref whose issue does not exist (e.g. a stray #123456 in a commit message) is
+reported as a warning and skipped. Auth failures, 5xx and any other unexpected
+answer fail the run. --run-url defaults to the GitHub Actions run URL from the
+environment.`,
+		Example: `  gh optivem tickets acceptance start
+  gh optivem tickets acceptance pass --run-url https://github.com/o/r/actions/runs/123 --since abc1234
+  gh optivem tickets acceptance fail --run-url https://github.com/o/r/actions/runs/123`,
+		Args: cobra.ExactArgs(1),
+		Run: func(cmd *cobra.Command, args []string) {
+			opts.Action = args[0]
+			exitOnError(runTicketsAcceptance(cmd.Context(), opts))
+		},
+	}
+	cmd.Flags().StringVar(&opts.RunURL, "run-url", "", "URL of the acceptance run, named in the comment (default: from the GitHub Actions environment; required for pass and fail)")
+	cmd.Flags().StringVar(&opts.Since, "since", "", "Read commit messages in <sha>..HEAD (default: since the previous successful run of --workflow, else HEAD only)")
+	cmd.Flags().StringVar(&opts.Workflow, "workflow", "", "Workflow whose previous successful run bounds the range (default $GITHUB_WORKFLOW)")
+	return cmd
+}
+
+func runTicketsAcceptance(ctx context.Context, opts *acceptanceOptions) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	root, err := gitOutput("", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("tickets acceptance: not in a git repo: %w", err)
+	}
+	repo := os.Getenv("GITHUB_REPOSITORY")
+	if repo == "" {
+		out, err := execOutput(root, "gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
+		if err != nil {
+			return fmt.Errorf("tickets acceptance: resolve the current repo: %w", err)
+		}
+		repo = out
+	}
+	gh := ghtracker.DefaultRunner()
+	deps := &acceptanceDeps{
+		gh:       gh,
+		repo:     repo,
+		repoRoot: root,
+		out:      os.Stdout,
+		commitMessages: func(since string) ([]string, error) {
+			args := []string{"log", "--format=%B%x00"}
+			if since == "" {
+				args = append(args, "-1")
+			} else {
+				args = append(args, since+"..HEAD")
+			}
+			out, err := gitOutput(root, args...)
+			if err != nil {
+				return nil, fmt.Errorf("read commit messages (a CI checkout needs enough history, e.g. fetch-depth: 0): %w", err)
+			}
+			return strings.Split(out, "\x00"), nil
+		},
+		previousRunSHA: func(workflow string) (string, error) {
+			out, err := execOutput(root, "gh", "run", "list", "-R", repo, "--workflow", workflow,
+				"--status", "success", "--limit", "1", "--json", "headSha", "--jq", ".[0].headSha // \"\"")
+			if err != nil {
+				return "", fmt.Errorf("find the previous successful run of %q: %w", workflow, err)
+			}
+			return out, nil
+		},
+	}
+	o := *opts
+	if o.RunURL == "" && os.Getenv("GITHUB_RUN_ID") != "" && os.Getenv("GITHUB_SERVER_URL") != "" {
+		o.RunURL = os.Getenv("GITHUB_SERVER_URL") + "/" + repo + "/actions/runs/" + os.Getenv("GITHUB_RUN_ID")
+	}
+	if o.Workflow == "" {
+		o.Workflow = os.Getenv("GITHUB_WORKFLOW")
+	}
+	return acceptanceRun(ctx, deps, o)
+}
+
+func gitOutput(dir string, args ...string) (string, error) {
+	return execOutput(dir, "git", args...)
+}
+
+func execOutput(dir, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+			return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
+		}
+		return "", err
+	}
+	// Commit messages are NUL-separated: keep the output verbatim except for
+	// the trailing newline.
+	return strings.TrimRight(string(out), "\r\n"), nil
+}
+
+// acceptanceRun is the testable core of `tickets acceptance`.
+func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions) error {
+	if opts.Action != "start" && opts.Action != "pass" && opts.Action != "fail" {
+		return fmt.Errorf("tickets acceptance: action must be start, pass or fail, got %q", opts.Action)
+	}
+	if opts.Action != "start" && opts.RunURL == "" {
+		return fmt.Errorf("tickets acceptance %s: --run-url is required (not in a GitHub Actions run?)", opts.Action)
+	}
+	statuses, err := ticketstatus.LoadStatuses(d.repoRoot)
+	if err != nil {
+		return err
+	}
+	since := opts.Since
+	if since == "" {
+		if opts.Workflow == "" {
+			fmt.Fprintln(d.out, "No --since and no workflow known: reading HEAD only.")
+		} else {
+			since, err = d.previousRunSHA(opts.Workflow)
+			if err != nil {
+				return err
+			}
+			if since == "" {
+				fmt.Fprintf(d.out, "No previous successful run of %q: reading HEAD only.\n", opts.Workflow)
+			}
+		}
+	}
+	messages, err := d.commitMessages(since)
+	if err != nil {
+		return err
+	}
+	refs, err := ticketstatus.ParseRefs(messages, d.repo)
+	if err != nil {
+		return err
+	}
+	if len(refs) == 0 {
+		fmt.Fprintln(d.out, "No ticket refs in the commit messages: nothing to do.")
+		return nil
+	}
+	router := ticketstatus.NewRouter(d.gh, statuses)
+	for _, ref := range refs {
+		err := applyAcceptance(ctx, d, router, statuses, ref, opts)
+		if errors.Is(err, ticketstatus.ErrIssueNotFound) {
+			fmt.Fprintf(d.out, "warning: %s does not exist, skipped\n", ref)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyAcceptance(ctx context.Context, d *acceptanceDeps, r *ticketstatus.Router, st ticketstatus.Statuses, ref ticketstatus.Ref, opts acceptanceOptions) error {
+	role := ticketstatus.RoleInAcceptance
+	comment := ""
+	closeIssue := false
+	switch opts.Action {
+	case "pass":
+		comment = "Acceptance passed: " + opts.RunURL
+		if st.InQa != "" {
+			role = ticketstatus.RoleInQa
+		} else {
+			role = ticketstatus.RoleDone
+			closeIssue = true
+		}
+	case "fail":
+		role = ticketstatus.RoleReady
+		comment = "Acceptance failed: " + opts.RunURL
+	}
+	if err := r.Set(ctx, ref, role); err != nil {
+		return err
+	}
+	if comment != "" {
+		if err := ticketstatus.Comment(ctx, d.gh, ref, comment); err != nil {
+			return err
+		}
+	}
+	if closeIssue {
+		if err := ticketstatus.Close(ctx, d.gh, ref); err != nil {
+			return err
+		}
+	}
+	name, _ := st.Name(role)
+	fmt.Fprintf(d.out, "%s -> %s\n", ref, name)
+	return nil
+}

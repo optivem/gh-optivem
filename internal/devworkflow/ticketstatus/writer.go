@@ -3,6 +3,7 @@ package ticketstatus
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -52,6 +53,47 @@ var labelSlug = map[Role]string{
 	RoleInAcceptance: "in-acceptance",
 	RoleInQa:         "in-qa",
 	RoleDone:         "done",
+}
+
+// ErrIssueNotFound is returned (wrapped) when GitHub says the referenced issue
+// does not exist, e.g. a stray `#123456` in a commit message. Callers decide
+// per ref whether to skip it; auth and 5xx failures are never this error.
+var ErrIssueNotFound = errors.New("ticketstatus: issue not found")
+
+func isHTTP404(err error) bool { return strings.Contains(err.Error(), "HTTP 404") }
+
+// notFoundOr maps a 404 (REST) or "Could not resolve to an Issue" (GraphQL)
+// failure to ErrIssueNotFound; any other error is wrapped with format, which
+// must contain one %w.
+func notFoundOr(err error, ref Ref, format string) error {
+	if isHTTP404(err) || strings.Contains(err.Error(), "Could not resolve to an Issue") {
+		return fmt.Errorf("%w: %s", ErrIssueNotFound, ref)
+	}
+	return fmt.Errorf(format, err)
+}
+
+// Comment posts a comment on the issue.
+func Comment(ctx context.Context, gh ghtracker.GhRunner, ref Ref, body string) error {
+	if gh == nil {
+		gh = ghtracker.DefaultRunner()
+	}
+	_, err := gh.Run(ctx, "api", "-X", "POST", "repos/"+ref.Owner+"/"+ref.Repo+"/issues/"+strconv.Itoa(ref.Number)+"/comments", "-f", "body="+body)
+	if err != nil {
+		return notFoundOr(err, ref, fmt.Sprintf("ticketstatus: comment on %s: %%w", ref))
+	}
+	return nil
+}
+
+// Close closes the issue as completed.
+func Close(ctx context.Context, gh ghtracker.GhRunner, ref Ref) error {
+	if gh == nil {
+		gh = ghtracker.DefaultRunner()
+	}
+	_, err := gh.Run(ctx, "api", "-X", "PATCH", "repos/"+ref.Owner+"/"+ref.Repo+"/issues/"+strconv.Itoa(ref.Number), "-f", "state=closed", "-f", "state_reason=completed")
+	if err != nil {
+		return notFoundOr(err, ref, fmt.Sprintf("ticketstatus: close %s: %%w", ref))
+	}
+	return nil
 }
 
 // Writer writes a ticket's status.
@@ -213,7 +255,7 @@ func (w *BoardWriter) Set(ctx context.Context, ref Ref, role Role) error {
 	out, err := w.gh.Run(ctx, "api", "graphql", "-f", "owner="+ref.Owner, "-f", "repo="+ref.Repo,
 		"-F", "number="+strconv.Itoa(ref.Number), "-f", "query="+issueItemsQuery)
 	if err != nil {
-		return fmt.Errorf("ticketstatus: look up board item of %s: %w", ref, err)
+		return notFoundOr(err, ref, fmt.Sprintf("ticketstatus: look up board item of %s: %%w", ref))
 	}
 	var resp struct {
 		gqlErrors
@@ -240,7 +282,7 @@ func (w *BoardWriter) Set(ctx context.Context, ref Ref, role Role) error {
 		return err
 	}
 	if resp.Data.Repository == nil || resp.Data.Repository.Issue == nil {
-		return fmt.Errorf("ticketstatus: issue %s not found", ref)
+		return fmt.Errorf("%w: %s", ErrIssueNotFound, ref)
 	}
 	issue := resp.Data.Repository.Issue
 	itemID := ""
@@ -331,7 +373,7 @@ func (w *LabelWriter) Set(ctx context.Context, ref Ref, role Role) error {
 	}
 	out, err := w.gh.Run(ctx, "api", repoPath+"/issues/"+strconv.Itoa(ref.Number)+"/labels?per_page=100")
 	if err != nil {
-		return fmt.Errorf("ticketstatus: list labels of %s: %w", ref, err)
+		return notFoundOr(err, ref, fmt.Sprintf("ticketstatus: list labels of %s: %%w", ref))
 	}
 	var current []struct {
 		Name string `json:"name"`
@@ -356,7 +398,7 @@ func (w *LabelWriter) Set(ctx context.Context, ref Ref, role Role) error {
 		}
 	}
 	for _, s := range stale {
-		if _, err := w.gh.Run(ctx, "api", "-X", "DELETE", issuePath+"/"+url.PathEscape(s)); err != nil {
+		if _, err := w.gh.Run(ctx, "api", "-X", "DELETE", issuePath+"/"+url.PathEscape(s)); err != nil && !isHTTP404(err) {
 			return fmt.Errorf("ticketstatus: remove label %q from %s: %w", s, ref, err)
 		}
 	}
@@ -370,7 +412,7 @@ func (w *LabelWriter) ensureLabel(ctx context.Context, repoPath, label string) e
 	if err == nil {
 		return nil
 	}
-	if !strings.Contains(err.Error(), "HTTP 404") {
+	if !isHTTP404(err) {
 		return fmt.Errorf("ticketstatus: look up label %q in %s: %w", label, repoPath, err)
 	}
 	if _, err := w.gh.Run(ctx, "api", "-X", "POST", repoPath+"/labels", "-f", "name="+label, "-f", "color="+labelColor); err != nil {

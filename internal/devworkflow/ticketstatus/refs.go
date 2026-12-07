@@ -31,11 +31,11 @@ var refPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.-])(?:([A-Za-z0-9][A-Za-
 
 // ParseRefs collects the issue refs in the commit messages, deduplicated, in
 // order of first appearance. A bare `#N` means defaultRepo ("owner/repo");
-// callers must pass a well-formed defaultRepo, and when it is not (empty or
-// without exactly one "/"), bare refs are not collected, only fully
-// qualified ones. Closing keywords (Fixes, Closes, ...) carry no meaning
-// here: only the refs themselves are collected.
-func ParseRefs(messages []string, defaultRepo string) []Ref {
+// when a bare ref is present and defaultRepo is empty or malformed, ParseRefs
+// returns an error rather than dropping the ref. Repo names "." and ".." are
+// not repos and never match. Closing keywords (Fixes, Closes, ...) carry no
+// meaning here: only the refs themselves are collected.
+func ParseRefs(messages []string, defaultRepo string) ([]Ref, error) {
 	defOwner, defRepo, defOK := splitRepo(defaultRepo)
 	var refs []Ref
 	seen := map[Ref]bool{}
@@ -45,10 +45,13 @@ func ParseRefs(messages []string, defaultRepo string) []Ref {
 			if err != nil || n <= 0 {
 				continue
 			}
+			if m[2] == "." || m[2] == ".." {
+				continue
+			}
 			ref := Ref{Owner: m[1], Repo: m[2], Number: n}
 			if ref.Owner == "" {
 				if !defOK {
-					continue
+					return nil, fmt.Errorf("ticketstatus: bare ref #%d needs a default repo of the form owner/repo, got %q", n, defaultRepo)
 				}
 				ref.Owner, ref.Repo = defOwner, defRepo
 			}
@@ -59,12 +62,12 @@ func ParseRefs(messages []string, defaultRepo string) []Ref {
 			refs = append(refs, ref)
 		}
 	}
-	return refs
+	return refs, nil
 }
 
 func splitRepo(s string) (owner, repo string, ok bool) {
 	parts := strings.Split(s, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" || parts[1] == "." || parts[1] == ".." {
 		return "", "", false
 	}
 	return parts[0], parts[1], true

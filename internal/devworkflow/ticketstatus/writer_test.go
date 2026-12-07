@@ -281,3 +281,71 @@ func TestStatusesName(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestLabelWriterStaleDelete404IsSuccess(t *testing.T) {
+	gh := &fakeGh{t: t}
+	gh.on("api repos/o/r/labels/", "{}", nil)
+	gh.on("per_page=100", `[{"name":"status: ready"}]`, nil)
+	gh.on("-X POST repos/o/r/issues/5/labels", "[]", nil)
+	gh.on("-X DELETE", "", errors.New("gh api: HTTP 404: Label does not exist"))
+	if err := NewLabelWriter(gh, testStatuses).Set(context.Background(), testRef, RoleDone); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIssueNotFoundIsDistinguished(t *testing.T) {
+	t.Run("label writer 404 on issue", func(t *testing.T) {
+		gh := &fakeGh{t: t}
+		gh.on("api repos/o/r/labels/", "{}", nil)
+		gh.on("per_page=100", "", errors.New("gh api: HTTP 404: Not Found"))
+		err := NewLabelWriter(gh, testStatuses).Set(context.Background(), testRef, RoleDone)
+		if !errors.Is(err, ErrIssueNotFound) {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("board writer graphql not found", func(t *testing.T) {
+		gh := &fakeGh{t: t}
+		gh.on("projectItems", "", errors.New("gh api graphql: Could not resolve to an Issue with the number of 5"))
+		w := NewBoardWriter(gh, testStatuses, Board{ID: "PVT_1", URL: "https://github.com/orgs/o/projects/2"})
+		if err := w.Set(context.Background(), testRef, RoleDone); !errors.Is(err, ErrIssueNotFound) {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("board writer null issue", func(t *testing.T) {
+		gh := &fakeGh{t: t}
+		gh.on("projectItems", `{"data":{"repository":{"issue":null}}}`, nil)
+		w := NewBoardWriter(gh, testStatuses, Board{ID: "PVT_1", URL: "https://github.com/orgs/o/projects/2"})
+		if err := w.Set(context.Background(), testRef, RoleDone); !errors.Is(err, ErrIssueNotFound) {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("403 is not not-found", func(t *testing.T) {
+		gh := &fakeGh{t: t}
+		gh.on("api repos/o/r/labels/", "{}", nil)
+		gh.on("per_page=100", "", errors.New("gh api: HTTP 403"))
+		err := NewLabelWriter(gh, testStatuses).Set(context.Background(), testRef, RoleDone)
+		if err == nil || errors.Is(err, ErrIssueNotFound) {
+			t.Fatalf("got %v", err)
+		}
+	})
+}
+
+func TestCommentAndClose(t *testing.T) {
+	gh := &fakeGh{t: t}
+	gh.on("comments", "{}", nil)
+	gh.on("-X PATCH", "{}", nil)
+	if err := Comment(context.Background(), gh, testRef, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Close(context.Background(), gh, testRef); err != nil {
+		t.Fatal(err)
+	}
+	if !gh.called("repos/o/r/issues/5/comments -f body=hi") || !gh.called("repos/o/r/issues/5 -f state=closed -f state_reason=completed") {
+		t.Errorf("calls: %v", gh.calls)
+	}
+	gh = &fakeGh{t: t}
+	gh.on("comments", "", errors.New("HTTP 404"))
+	if err := Comment(context.Background(), gh, testRef, "x"); !errors.Is(err, ErrIssueNotFound) {
+		t.Fatalf("got %v", err)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Status sources, as in the plugin's `statusSource` setting.
@@ -55,6 +56,11 @@ func LoadStatuses(repoRoot string) (Statuses, error) {
 	var f settingsFile
 	if err := json.Unmarshal(data, &f); err != nil {
 		return Statuses{}, fmt.Errorf("ticketstatus: parse %s: %w", path, err)
+	}
+	for name, v := range map[string]string{"ready": f.Statuses.Ready, "inAcceptance": f.Statuses.InAcceptance, "inQa": f.Statuses.InQa, "done": f.Statuses.Done} {
+		if v != "" && strings.TrimSpace(v) == "" {
+			return Statuses{}, fmt.Errorf("ticketstatus: %s: statuses.%s is whitespace-only", path, name)
+		}
 	}
 	s := Statuses{
 		Ready:        f.Statuses.Ready,

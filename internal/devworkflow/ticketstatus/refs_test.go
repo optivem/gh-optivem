@@ -11,20 +11,26 @@ func TestParseRefs(t *testing.T) {
 		msgs []string
 		def  string
 		want []Ref
+		err  bool
 	}{
-		{"qualified", []string{"Add retry (my-org/api#12)"}, "o/r", []Ref{{"my-org", "api", 12}}},
-		{"bare uses default", []string{"Fix thing (#7)"}, "o/r", []Ref{{"o", "r", 7}}},
-		{"keywords only collect refs", []string{"Fixes #3\n\nCloses x/y#4"}, "o/r", []Ref{{"o", "r", 3}, {"x", "y", 4}}},
-		{"dedupe across messages", []string{"a #1", "b o/r#1", "c #2"}, "o/r", []Ref{{"o", "r", 1}, {"o", "r", 2}}},
-		{"word glued is not a ref", []string{"abc#1 and a/b/c#2"}, "o/r", nil},
-		{"bare dropped without default", []string{"x #1 y z/w#2"}, "", []Ref{{"z", "w", 2}}},
-		{"bare dropped with malformed default", []string{"x #1"}, "norepo", nil},
-		{"none", []string{"no refs here"}, "o/r", nil},
-		{"line start", []string{"#5 start"}, "o/r", []Ref{{"o", "r", 5}}},
+		{"qualified", []string{"Add retry (my-org/api#12)"}, "o/r", []Ref{{"my-org", "api", 12}}, false},
+		{"bare uses default", []string{"Fix thing (#7)"}, "o/r", []Ref{{"o", "r", 7}}, false},
+		{"keywords only collect refs", []string{"Fixes #3\n\nCloses x/y#4"}, "o/r", []Ref{{"o", "r", 3}, {"x", "y", 4}}, false},
+		{"dedupe across messages", []string{"a #1", "b o/r#1", "c #2"}, "o/r", []Ref{{"o", "r", 1}, {"o", "r", 2}}, false},
+		{"word glued is not a ref", []string{"abc#1 and a/b/c#2"}, "o/r", nil, false},
+		{"qualified only, no default needed", []string{"z/w#2"}, "", []Ref{{"z", "w", 2}}, false},
+		{"bare with empty default errors", []string{"x #1 y z/w#2"}, "", nil, true},
+		{"bare with malformed default errors", []string{"x #1"}, "norepo", nil, true},
+		{"dot repo ignored", []string{"o/..#3 o/.#4"}, "o/r", nil, false},
+		{"none", []string{"no refs here"}, "o/r", nil, false},
+		{"line start", []string{"#5 start"}, "o/r", []Ref{{"o", "r", 5}}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ParseRefs(tc.msgs, tc.def)
+			got, err := ParseRefs(tc.msgs, tc.def)
+			if (err != nil) != tc.err {
+				t.Fatalf("err = %v, want error: %v", err, tc.err)
+			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
