@@ -148,6 +148,13 @@ type Options struct {
 	// paths for the scope-block render rather than the prose display string.
 	SystemSurfacePaths []string
 
+	// HasExternalSystems is whether the config declares external-systems:
+	// (cfg.HasExternalSystems()). It gates the prompt's
+	// <!-- if:external-systems --> blocks and whether the external-system-only
+	// scope keys (external-system-driver-port / -adapter, ct-test) may be dropped
+	// from the scope block. One source of truth, shared with scope resolution.
+	HasExternalSystems bool
+
 	// ScopeRationale is the optional free-form per-MID *why* sourced from
 	// the workflow node's `scope-rationale:` field (sibling to `read:` /
 	// `write:`). The driver looks it up via engine.ScopeRationale at
@@ -935,7 +942,7 @@ func renderPrompt(opts Options) (string, error) {
 	// Mirrors the Language /
 	// AcceptanceCriteria load-bearing pattern.
 	if len(opts.ScopeRead) > 0 || len(opts.ScopeWrite) > 0 {
-		scopeBlock, err := renderScopeBlock(opts.ScopeRead, opts.ScopeWrite, opts.Placeholders, opts.ScopeRationale, opts.SystemSurfacePaths)
+		scopeBlock, err := renderScopeBlock(opts.ScopeRead, opts.ScopeWrite, opts.Placeholders, opts.ScopeRationale, opts.SystemSurfacePaths, opts.HasExternalSystems)
 		if err != nil {
 			return "", fmt.Errorf("render scope block: %w", err)
 		}
@@ -1056,7 +1063,10 @@ func renderPrompt(opts Options) (string, error) {
 	// "Emit:" line pointing at the CLI. Drift kill: prompt authors never
 	// write this section by hand.
 	params["expected-outputs"] = renderExpectedOutputs(opts.ExpectedOutputs)
-	body = applyExternalSystemSections(body, opts.Placeholders["external-system-driver-port"] != "")
+	body, err = applyExternalSystemSections(body, opts.HasExternalSystems)
+	if err != nil {
+		return "", fmt.Errorf("agent %q prompt: %w", opts.Agent, err)
+	}
 	rendered, err := statemachine.ExpandParams(body, params, nil)
 	if err != nil {
 		return "", err
@@ -1242,7 +1252,7 @@ func renderAttemptBlock(number, maxAttempts int) string {
 // malformed write-contract. This aligns the renderer with the engine's
 // existing strict-placeholder policy (statemachine load/run); the prior
 // `(unresolved)` fallback was the lone outlier (plan 20260619-1953).
-func renderScopeBlock(read, write []string, paths map[string]string, rationale string, systemSurface []string) (string, error) {
+func renderScopeBlock(read, write []string, paths map[string]string, rationale string, systemSurface []string, hasExternalSystems bool) (string, error) {
 	// Drop registry-projected scope keys (external-system simulator / stub)
 	// that are not applicable on this config: the optional external-systems:
 	// registry declares no backing path, so PlaceholderMap omits the key. The
@@ -1250,8 +1260,8 @@ func renderScopeBlock(read, write []string, paths map[string]string, rationale s
 	// registry, so dropping the key here — rather than failing as unresolved —
 	// is correct, mirroring ResolveLayerPaths' not-applicable skip. A registry
 	// key WITH a configured path stays and resolves normally below.
-	read = filterApplicableScopeKeys(read, paths)
-	write = filterApplicableScopeKeys(write, paths)
+	read = filterApplicableScopeKeys(read, paths, hasExternalSystems)
+	write = filterApplicableScopeKeys(write, paths, hasExternalSystems)
 	// Resolve every distinct read/write key up front; a key that names no
 	// real path is a hard error rather than a `(unresolved)` sentinel.
 	resolved := map[string]string{}
@@ -1312,13 +1322,19 @@ func renderNoDeclaredScopeBlock() string {
 
 // filterApplicableScopeKeys drops registry/inner-loop/optional-system scope
 // keys that have no configured path in paths.
-func filterApplicableScopeKeys(keys []string, paths map[string]string) []string {
+func filterApplicableScopeKeys(keys []string, paths map[string]string, hasExternalSystems bool) []string {
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		if projectconfig.IsExternalRegistryPathKey(k) || projectconfig.IsTierInnerLoopPathKey(k) || projectconfig.IsOptionalSystemPathKey(k) || projectconfig.IsExternalSystemOnlyPathKey(k) {
+		if projectconfig.IsExternalRegistryPathKey(k) || projectconfig.IsTierInnerLoopPathKey(k) || projectconfig.IsOptionalSystemPathKey(k) {
 			if v, ok := paths[k]; !ok || v == "" {
 				continue
 			}
+		}
+		// External-system-only keys are not applicable only when the config
+		// declares no external systems; with them declared an empty key stays
+		// and fails loud as unresolved.
+		if projectconfig.IsExternalSystemOnlyPathKey(k) && !hasExternalSystems {
+			continue
 		}
 		out = append(out, k)
 	}
@@ -1394,8 +1410,8 @@ func writeOnlyScopeKeys(read, write []string) []string {
 // is the raw tier path(s) from cfg.SystemSurfacePaths(channel); pass nil on
 // monolith (system-path is already in paths) or the channel-blind both-tier
 // surface on multitier.
-func RenderScopeBlock(read, write []string, paths map[string]string, rationale string, systemSurface []string) (string, error) {
-	return renderScopeBlock(read, write, paths, rationale, systemSurface)
+func RenderScopeBlock(read, write []string, paths map[string]string, rationale string, systemSurface []string, hasExternalSystems bool) (string, error) {
+	return renderScopeBlock(read, write, paths, rationale, systemSurface, hasExternalSystems)
 }
 
 // renderGateMarkerExample inlines the per-language WIP-gate snippet the
@@ -2852,18 +2868,41 @@ func (execGit) Run(ctx context.Context, dir string, args ...string) ([]byte, err
 var externalSystemsSection = regexp.MustCompile(`(?s)(\r?\n[ \t]*)?<!-- if:external-systems -->(.*?)<!-- end-if -->`)
 
 // applyExternalSystemSections keeps the content of every external-systems block
-// when the config declares external systems (their driver port is configured)
-// and drops the whole block otherwise, so a project with no external systems
-// never sees prompt text naming ${external-system-driver-port} /
-// ${external-system-driver-adapter} / ${ct-test}. Only the block is dropped:
-// a placeholder outside a block that is unfilled still fails loud in
+// when the config declares external systems and drops the whole block otherwise,
+// so a project with no external systems never sees prompt text naming
+// ${external-system-driver-port} / ${external-system-driver-adapter} /
+// ${ct-test}. Malformed markers (unterminated, stray end, nested) are an error.
+// A placeholder outside a block that is unfilled still fails loud in
 // findUnfilledPlaceholders.
-func applyExternalSystemSections(body string, hasExternalSystems bool) string {
+func applyExternalSystemSections(body string, hasExternalSystems bool) (string, error) {
+	open := false
+	for _, m := range externalSystemsMarker.FindAllString(body, -1) {
+		switch {
+		case m == externalSystemsOpen && open:
+			return "", fmt.Errorf("nested %s marker", externalSystemsOpen)
+		case m == externalSystemsOpen:
+			open = true
+		case !open:
+			return "", fmt.Errorf("stray %s marker without %s", externalSystemsEnd, externalSystemsOpen)
+		default:
+			open = false
+		}
+	}
+	if open {
+		return "", fmt.Errorf("unterminated %s marker (missing %s)", externalSystemsOpen, externalSystemsEnd)
+	}
 	return externalSystemsSection.ReplaceAllStringFunc(body, func(m string) string {
 		if !hasExternalSystems {
 			return ""
 		}
 		sm := externalSystemsSection.FindStringSubmatch(m)
 		return sm[1] + sm[2]
-	})
+	}), nil
 }
+
+const (
+	externalSystemsOpen = "<!-- if:external-systems -->"
+	externalSystemsEnd  = "<!-- end-if -->"
+)
+
+var externalSystemsMarker = regexp.MustCompile(regexp.QuoteMeta(externalSystemsOpen) + "|" + regexp.QuoteMeta(externalSystemsEnd))

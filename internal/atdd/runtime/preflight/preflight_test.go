@@ -1125,6 +1125,20 @@ func TestRun_ScopeRenderRealEngineMultitierPasses(t *testing.T) {
 	}
 }
 
+// TestRun_ScopeRenderRealEngineNoExternalSystemsPasses runs the render dry-run
+// for a config with no external-systems: and none of the external-system path
+// keys: no MID's scope block may leak an unresolvable key.
+func TestRun_ScopeRenderRealEngineNoExternalSystemsPasses(t *testing.T) {
+	t.Parallel()
+	cfg := fullMultitierCfg()
+	for _, k := range []string{"external-system-driver-port", "external-system-driver-adapter", "ct-test"} {
+		delete(cfg.SystemTest.Paths, k)
+	}
+	if got := runScopeRenderChecks(cfg, loadDefaultEngine(t)); len(got) != 0 {
+		t.Errorf("no-external config must pass the render dry-run, got: %v", got)
+	}
+}
+
 // TestRun_ScopeRenderSkippedWhenEngineNil pins the nil-Engine skip convention.
 func TestRun_ScopeRenderSkippedWhenEngineNil(t *testing.T) {
 	t.Parallel()

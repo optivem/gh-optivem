@@ -410,7 +410,7 @@ func runScopeRenderChecks(cfg *projectconfig.Config, eng *statemachine.Engine) [
 		if len(node.Raw.Read) == 0 || len(node.Raw.Write) == 0 {
 			continue
 		}
-		if _, err := clauderun.RenderScopeBlock(node.Raw.Read, node.Raw.Write, placeholders, "", surface); err != nil {
+		if _, err := clauderun.RenderScopeBlock(node.Raw.Read, node.Raw.Write, placeholders, "", surface, cfg.HasExternalSystems()); err != nil {
 			failures = append(failures, fmt.Sprintf("MID %s %v", processName, err))
 		}
 	}

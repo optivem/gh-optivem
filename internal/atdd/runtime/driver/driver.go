@@ -1574,6 +1574,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			ScopeRationale:      scopeRationale,
 			NoDeclaredScope:     noDeclaredScope,
 			SystemSurfacePaths:  systemSurfacePaths,
+			HasExternalSystems:  cfg.HasExternalSystems(),
 			Checklist:           ctx.GetString("checklist"),
 			AcceptanceCriteria:  ctx.GetString("acceptance-criteria"),
 			ScenarioCriteria:    ctx.GetString("scenario-criteria"),

@@ -97,6 +97,11 @@ func (a actions) validateExternalSystemsRegistered(ctx *statemachine.Context) st
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("validate-external-systems-registered: %w", err)}
 	}
+	if len(roots) == 0 {
+		// Runs only when external systems exist; no driver-port root then means
+		// the config is inconsistent, so fail loud rather than index roots[0].
+		return statemachine.Outcome{Err: fmt.Errorf("validate-external-systems-registered: layer \"external-system-driver-port\" resolves to no path (system-test.paths.external-system-driver-port) - configure it or declare no external-systems:")}
+	}
 	hasESCC, _ := ctx.State[CtxKeyTicketHasESCC].(bool)
 	names := touchedExternalSystemNames(ctx, roots[0])
 
@@ -175,6 +180,9 @@ func (a actions) resolveExternalSystem(ctx *statemachine.Context) statemachine.O
 	roots, err := ResolveLayerPaths([]string{"external-system-driver-port"}, cfg)
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("resolve-external-system: %w", err)}
+	}
+	if len(roots) == 0 {
+		return statemachine.Outcome{Err: fmt.Errorf("resolve-external-system: layer \"external-system-driver-port\" resolves to no path (system-test.paths.external-system-driver-port) - it only runs with external-systems: declared")}
 	}
 	names := touchedExternalSystemNames(ctx, roots[0])
 	_, touched := names[name]

@@ -295,10 +295,11 @@ func renderMatrixOptsExt(arch, surface, channel string, noExternal bool) Options
 			// ${guidelines-path} needs no seed: PlaceholderMap always emits it.
 			"human-review-issues": "OrderController.java: business rule in the controller",
 		},
-		Headless: true,
-		Stdout:   io.Discard,
-		Stderr:   io.Discard,
-		Stdin:    strings.NewReader(""),
+		Headless:           true,
+		HasExternalSystems: !noExternal,
+		Stdout:             io.Discard,
+		Stderr:             io.Discard,
+		Stdin:              strings.NewReader(""),
 	}
 }
 
@@ -334,6 +335,9 @@ func TestRenderMatrix_NoUnfilledPlaceholders(t *testing.T) {
 				if leftovers := findUnfilledPlaceholders(prompt); len(leftovers) > 0 {
 					t.Errorf("agent %q on %s has unfilled placeholders: %s",
 						name, d.name, strings.Join(leftovers, ", "))
+				}
+				if strings.Contains(prompt, "if:external-systems") || strings.Contains(prompt, "end-if") {
+					t.Errorf("agent %q on %s leaked a section marker", name, d.name)
 				}
 			})
 		}
@@ -384,11 +388,63 @@ func TestRenderMatrix_NoExternalSystems(t *testing.T) {
 
 func TestApplyExternalSystemSections(t *testing.T) {
 	body := "a\n<!-- if:external-systems -->  (b) ext\n<!-- end-if -->c <!-- if:external-systems -->x<!-- end-if -->d"
-	if got, want := applyExternalSystemSections(body, true), "a\n  (b) ext\nc xd"; got != want {
-		t.Errorf("kept: got %q want %q", got, want)
+	got, err := applyExternalSystemSections(body, true)
+	if err != nil || got != "a\n  (b) ext\nc xd" {
+		t.Errorf("kept: got %q, %v", got, err)
 	}
-	if got, want := applyExternalSystemSections(body, false), "ac d"; got != want {
-		t.Errorf("dropped: got %q want %q", got, want)
+	got, err = applyExternalSystemSections(body, false)
+	if err != nil || got != "ac d" {
+		t.Errorf("dropped: got %q, %v", got, err)
+	}
+}
+
+func TestApplyExternalSystemSections_CRLF(t *testing.T) {
+	body := "a\r\n<!-- if:external-systems -->  (b) ext\r\n<!-- end-if -->c"
+	if got, err := applyExternalSystemSections(body, false); err != nil || got != "ac" {
+		t.Errorf("dropped: got %q, %v", got, err)
+	}
+	if got, err := applyExternalSystemSections(body, true); err != nil || got != "a\r\n  (b) ext\r\nc" {
+		t.Errorf("kept: got %q, %v", got, err)
+	}
+}
+
+func TestApplyExternalSystemSections_MalformedMarkersError(t *testing.T) {
+	for name, body := range map[string]string{
+		"unterminated": "a <!-- if:external-systems --> b",
+		"stray end":    "a <!-- end-if --> b",
+		"nested":       "<!-- if:external-systems -->x<!-- if:external-systems -->y<!-- end-if --><!-- end-if -->",
+	} {
+		for _, has := range []bool{true, false} {
+			if _, err := applyExternalSystemSections(body, has); err == nil {
+				t.Errorf("%s (has=%v): expected an error", name, has)
+			}
+		}
+	}
+}
+
+// With external systems declared and an external-only scope key blank, the key
+// must not be dropped silently: it fails loud as unresolved.
+func TestRenderScopeBlock_ExternalOnlyKey(t *testing.T) {
+	t.Parallel()
+	read, write := []string{"at-test", "ct-test"}, []string{"at-test"}
+	paths := map[string]string{"at-test": "system-test/acceptance"}
+	if _, err := RenderScopeBlock(read, write, paths, "", nil, true); err == nil || !strings.Contains(err.Error(), "ct-test") {
+		t.Errorf("declared external systems + blank ct-test must error naming ct-test, got: %v", err)
+	}
+	out, err := RenderScopeBlock(read, write, paths, "", nil, false)
+	if err != nil || strings.Contains(out, "ct-test") {
+		t.Errorf("no external systems: ct-test must be dropped, got %q, %v", out, err)
+	}
+}
+
+// With external systems declared, an empty external placeholder in a kept block
+// still fails loud as an unresolved placeholder (nothing is blanked silently).
+func TestRenderPrompt_ExternalDeclaredEmptyPlaceholderFailsLoud(t *testing.T) {
+	opts := renderMatrixOpts(projectconfig.ArchMonolith, "system", "api")
+	opts.Agent = "dsl-implementer"
+	delete(opts.Placeholders, "external-system-driver-port")
+	if _, err := renderPrompt(opts); err == nil || !strings.Contains(err.Error(), "external-system-driver-port") {
+		t.Errorf("expected an unresolved external-system-driver-port error, got: %v", err)
 	}
 }
 
@@ -3134,7 +3190,7 @@ func TestRenderScopeBlock_MultitierSystemPathResolvesSurface(t *testing.T) {
 	out, err := RenderScopeBlock(
 		[]string{"at-test", "system-path"},
 		[]string{"at-test", "system-path"},
-		paths, "", []string{surface},
+		paths, "", []string{surface}, false,
 	)
 	if err != nil {
 		t.Fatalf("render must succeed when the surface resolves system-path: %v", err)
@@ -3166,7 +3222,7 @@ func TestRenderScopeBlock_UnresolvableKeyErrors(t *testing.T) {
 		[]string{"at-test"},
 		[]string{"at-test", "system-driver-port"}, // system-driver-port absent from paths
 		map[string]string{"at-test": "system-test/acceptance"},
-		"", nil,
+		"", nil, false,
 	)
 	if err == nil {
 		t.Fatal("expected an error when a scope key resolves to no path")
@@ -3230,7 +3286,7 @@ func TestRenderScopeBlock_CollapsedSurfaceErrors(t *testing.T) {
 	_, err := RenderScopeBlock(
 		[]string{"system-path"},
 		[]string{"system-path"},
-		map[string]string{}, "", []string{"", ""},
+		map[string]string{}, "", []string{"", ""}, false,
 	)
 	if err == nil {
 		t.Fatal("expected an error when the tier surface is all-blank")
