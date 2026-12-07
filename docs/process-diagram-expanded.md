@@ -2,17 +2,17 @@
 
 > Generated from `internal/atdd/process/process-flow.yaml` by `internal/atdd/runtime/diagram`. Do not edit by hand — edit the YAML and regenerate via `gh optivem process show --expanded > docs/process-diagram-expanded.md`.
 
-Each section shows a top-level process with all call-activity nodes expanded inline as subgraphs. See [process-diagram.md](process-diagram.md) for the one-process-per-section reference view.
+Each section shows a top-level process with every node that calls a sub-flow expanded inline as subgraphs. See [process-diagram.md](process-diagram.md) for the one-process-per-section reference view.
 
 ## Legend
 
-Node **shape** encodes the BPMN type; **fill color** encodes the executor; **border color** (orthogonal) encodes the TDD stage where the author marked one.
+Node **shape** encodes the node type; **fill color** encodes the executor; **border color** (orthogonal) encodes the TDD stage where the author marked one.
 
-- `(( ))` — start / end event (BPMN plain start or end; empty circle, descriptive name lives in the YAML). Start vs end is read from position in the flow — start has no incoming edge, end has no outgoing edge.
-- `((⚡))` — error end event (BPMN exceptional exit; red border). Two flavors: **Unknown** (defensive guard — an unhandled gateway branch fired; should never happen at runtime) and **Rejected** (hard-abort — a runtime condition that intentionally halts the run, e.g. agent output rejected post-approve). The descriptive name is in the YAML source; the diagram keeps the icon small.
-- `{diamond}` — gateway (decision)
+- `(( ))` — start / end (plain start or end; empty circle, descriptive name lives in the YAML). Start vs end is read from position in the flow — start has no incoming edge, end has no outgoing edge.
+- `((⚡))` — halt (exceptional exit; red border). Two flavors: **Unknown** (defensive guard — an unhandled branch fired; should never happen at runtime) and **Rejected** (hard-abort — a runtime condition that intentionally halts the run, e.g. agent output rejected post-approve). The descriptive name is in the YAML source; the diagram keeps the icon small.
+- `{diamond}` — branch (decision)
 - `[[subroutine]]` — service task — mechanical, automated step (white)
-- `[rectangle]` — user task — LLM agent (dark blue) or human (yellow); `call_activity` rectangles are unfilled and link to a sub-process heading
+- `[rectangle]` — user task — LLM agent (dark blue) or human (yellow); rectangles that call a sub-flow are unfilled and link to a sub-process heading
 - `[/skewed/]` — published outputs of a process (dashed border)
 - **TDD-stage border** — red = RED (failing test), green = GREEN (test passes), blue = REFACTOR (improve without changing behaviour). Only applied where the call site explicitly plays that role.
 
@@ -20,11 +20,11 @@ Node **shape** encodes the BPMN type; **fill color** encodes the executor; **bor
 flowchart LR
     EVT(( ))
     ERR((⚡))
-    GW{Gateway}
+    GW{Branch}
     SVC[["Service Task (Automated)"]]
     AGT["User Task (LLM Agent)"]
     HUM["User Task (Human)"]
-    CALL[Call activity — sub-process]
+    CALL[Calls the sub-flow — sub-process]
     TDDR[RED step]
     TDDG[GREEN step]
     TDDF[REFACTOR step]
