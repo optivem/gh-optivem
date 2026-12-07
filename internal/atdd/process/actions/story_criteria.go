@@ -35,16 +35,26 @@ import (
 const acceptanceSuite = "acceptance"
 
 func (a actions) checkStoryCriteriaNotPassing(ctx *statemachine.Context) statemachine.Outcome {
-	return a.checkStoryCriteria(ctx, "check-story-criteria-not-passing", "In progress or Failing (the tests exist and are not passing yet)",
+	return a.checkStoryCriteria(ctx, "check-story-criteria-not-passing", "In progress or Failing (the tests exist and are not passing yet)", false,
 		spec.StateInProgress, spec.StateFailing)
 }
 
 func (a actions) checkStoryCriteriaVerified(ctx *statemachine.Context) statemachine.Outcome {
-	return a.checkStoryCriteria(ctx, "check-story-criteria-verified", "Verified", spec.StateVerified)
+	return a.checkStoryCriteria(ctx, "check-story-criteria-verified", "Verified", false, spec.StateVerified)
 }
 
-func (a actions) checkStoryCriteria(ctx *statemachine.Context, action, want string, allowed ...spec.State) statemachine.Outcome {
-	if strings.TrimSpace(ctx.Params["suite"]) != acceptanceSuite {
+// checkStoryCriteriaVerifiedAll is the GREEN check of a channelled system. Its
+// verify clones run per channel (suite acceptance-<ch>), where the check is
+// skipped (one channel's results cover only that channel), so
+// change-system-behavior runs this once after the last channel is green. It
+// needs no suite param: the results glob reads every channel's report, so the
+// criteria are judged on the whole acceptance suite.
+func (a actions) checkStoryCriteriaVerifiedAll(ctx *statemachine.Context) statemachine.Outcome {
+	return a.checkStoryCriteria(ctx, "check-story-criteria-verified-all", "Verified", true, spec.StateVerified)
+}
+
+func (a actions) checkStoryCriteria(ctx *statemachine.Context, action, want string, wholeSuite bool, allowed ...spec.State) statemachine.Outcome {
+	if !wholeSuite && strings.TrimSpace(ctx.Params["suite"]) != acceptanceSuite {
 		return statemachine.Outcome{}
 	}
 	var ids []string
@@ -56,7 +66,11 @@ func (a actions) checkStoryCriteria(ctx *statemachine.Context, action, want stri
 	if len(ids) == 0 {
 		return statemachine.Outcome{}
 	}
-	rep, err := a.storySpecReport()
+	rep, skip, err := a.storySpecReport()
+	if skip != "" {
+		fmt.Fprintf(a.deps.Out.Phase, "%s: skipped, %s.\n", action, skip)
+		return statemachine.Outcome{}
+	}
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("%s: %w", action, err)}
 	}
@@ -73,7 +87,11 @@ func (a actions) checkStoryCriteria(ctx *statemachine.Context, action, want stri
 			state = spec.StatePlanned
 		}
 		if !slices.Contains(allowed, state) {
-			bad = append(bad, fmt.Sprintf("%s is %s", id, state))
+			msg := fmt.Sprintf("%s is %s", id, state)
+			if state == spec.StatePlanned {
+				msg += " (no passing or failing test found)"
+			}
+			bad = append(bad, msg)
 		}
 	}
 	if len(bad) > 0 {
@@ -85,7 +103,10 @@ func (a actions) checkStoryCriteria(ctx *statemachine.Context, action, want stri
 
 // storySpecReport builds the spec report from spec.yaml, the use cases and
 // the JUnit results it points at, the same inputs as `gh optivem spec check`.
-func (a actions) storySpecReport() (spec.Report, error) {
+// spec.yaml is optional: when it is absent or has no results:, the check cannot
+// run and skip carries the reason for the caller's notice. An unreadable or
+// malformed spec.yaml, or a results glob that matches nothing, is an error.
+func (a actions) storySpecReport() (rep spec.Report, skip string, err error) {
 	root := a.deps.RepoPath
 	if root == "" {
 		root = "."
@@ -94,27 +115,27 @@ func (a actions) storySpecReport() (spec.Report, error) {
 	cfg, err := spec.LoadConfig(cfgFile)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return spec.Report{}, fmt.Errorf("%s not found: the spec gate needs it (with results: pointing at the JUnit XML) to check the story's criteria", cfgFile)
+			return rep, cfgFile + " not found (the spec gate is not configured)", nil
 		}
-		return spec.Report{}, err
+		return rep, "", err
 	}
-	if err := cfg.RequireResults(); err != nil {
-		return spec.Report{}, err
+	if len(cfg.Results) == 0 {
+		return rep, cfgFile + " has no results: (the spec gate is not configured)", nil
 	}
 	ucs, _, err := a.loadUseCases()
 	if err != nil {
-		return spec.Report{}, err
+		return rep, "", err
 	}
 	files, err := spec.ExpandResultGlobs(root, cfg.Results, cfg.Exclude)
 	if err != nil {
-		return spec.Report{}, err
+		return rep, "", err
 	}
 	if len(files) == 0 {
-		return spec.Report{}, fmt.Errorf("no JUnit XML files matched results %v (excluding %v) under %s; the acceptance run writes them", []string(cfg.Results), []string(cfg.Exclude), root)
+		return rep, "", fmt.Errorf("no JUnit XML files matched results %v (excluding %v) under %s; the acceptance run writes them", []string(cfg.Results), []string(cfg.Exclude), root)
 	}
 	tests, err := spec.ReadJUnitFiles(files)
 	if err != nil {
-		return spec.Report{}, err
+		return rep, "", err
 	}
-	return spec.BuildReport(ucs, tests, cfg, spec.Options{Mode: spec.ModeLenient, Now: time.Now()}), nil
+	return spec.BuildReport(ucs, tests, cfg, spec.Options{Mode: spec.ModeLenient, Now: time.Now()}), "", nil
 }

@@ -1,11 +1,13 @@
 package actions
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/outlog"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
@@ -49,8 +51,8 @@ func TestCheckStoryCriteriaNotPassing(t *testing.T) {
 	}{
 		{"failing and in-progress pass", junitCase("t1", "UC-001.1", failedBody) + junitCase("t2", "UC-001.2", failedBody), ""},
 		{"verified fails", junitCase("t1", "UC-001.1", failedBody) + junitCase("t2", "UC-001.2", ""), "UC-001.2 is Verified"},
-		{"no test is planned", junitCase("t1", "UC-001.1", failedBody), "UC-001.2 is Planned"},
-		{"skipped only is planned", junitCase("t1", "UC-001.1", failedBody) + junitCase("t2", "UC-001.2", skippedBody), "UC-001.2 is Planned"},
+		{"no test is planned", junitCase("t1", "UC-001.1", failedBody), "UC-001.2 is Planned (no passing or failing test found)"},
+		{"skipped only is planned", junitCase("t1", "UC-001.1", failedBody) + junitCase("t2", "UC-001.2", skippedBody), "UC-001.2 is Planned (no passing or failing test found)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -69,7 +71,7 @@ func TestCheckStoryCriteriaVerified(t *testing.T) {
 	}{
 		{"all passing", junitCase("t1", "UC-001.1", "") + junitCase("t2", "UC-001.2", ""), ""},
 		{"failing names criterion and state", junitCase("t1", "UC-001.1", "") + junitCase("t2", "UC-001.2", failedBody), "UC-001.2 is Failing"},
-		{"missing test", junitCase("t1", "UC-001.1", ""), "UC-001.2 is Planned"},
+		{"missing test", junitCase("t1", "UC-001.1", ""), "UC-001.2 is Planned (no passing or failing test found)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -112,9 +114,55 @@ func TestCheckStoryCriteria_NoOps(t *testing.T) {
 	assertCriteriaOutcome(t, bare.checkStoryCriteriaVerified(criteriaCtx("acceptance", "")), "")
 }
 
-func TestCheckStoryCriteria_MissingSpecConfigFails(t *testing.T) {
-	a := newActions(Deps{RepoPath: mergeRepo(t, mergeTestUseCase)})
-	assertCriteriaOutcome(t, a.checkStoryCriteriaVerified(criteriaCtx("acceptance", "UC-001.1")), "spec.yaml not found")
+func TestCheckStoryCriteria_UnconfiguredSkipsWithNotice(t *testing.T) {
+	for name, setup := range map[string]func(root string){
+		"no spec.yaml": func(string) {},
+		"no results": func(root string) {
+			if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("threshold: 50\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := mergeRepo(t, mergeTestUseCase)
+			setup(root)
+			var buf bytes.Buffer
+			a := newActions(Deps{RepoPath: root, Out: outlog.Default(&buf)})
+			assertCriteriaOutcome(t, a.checkStoryCriteriaVerified(criteriaCtx("acceptance", "UC-001.1")), "")
+			if !strings.Contains(buf.String(), "skipped") || !strings.Contains(buf.String(), "not configured") {
+				t.Errorf("want a skip notice, got %q", buf.String())
+			}
+		})
+	}
+}
+
+func TestCheckStoryCriteria_RealFailuresAreErrors(t *testing.T) {
+	root := mergeRepo(t, mergeTestUseCase)
+	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("results: [unterminated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := newActions(Deps{RepoPath: root})
+	if out := a.checkStoryCriteriaVerified(criteriaCtx("acceptance", "UC-001.1")); out.Err == nil {
+		t.Error("malformed spec.yaml must error")
+	}
+	root = mergeRepo(t, mergeTestUseCase)
+	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("results:\n  - nothing/*.xml\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a = newActions(Deps{RepoPath: root})
+	assertCriteriaOutcome(t, a.checkStoryCriteriaVerified(criteriaCtx("acceptance", "UC-001.1")), "no JUnit XML files matched")
+}
+
+func TestCheckStoryCriteriaVerifiedAll_IgnoresSuiteParam(t *testing.T) {
+	a := newActions(Deps{RepoPath: criteriaRepo(t, junitCase("t1", "UC-001.1", "")+junitCase("t2", "UC-001.2", failedBody))})
+	// No suite param at all (change-system-behavior): still checked.
+	ctx := statemachine.NewContext()
+	ctx.Set(CtxKeyMergedCriteria, "UC-001.1, UC-001.2")
+	assertCriteriaOutcome(t, a.checkStoryCriteriaVerifiedAll(ctx), "UC-001.2 is Failing")
+	ctx.Set(CtxKeyMergedCriteria, "UC-001.1")
+	assertCriteriaOutcome(t, a.checkStoryCriteriaVerifiedAll(ctx), "")
+	// Empty merged-criteria stays a no-op.
+	assertCriteriaOutcome(t, a.checkStoryCriteriaVerifiedAll(statemachine.NewContext()), "")
 }
 
 func assertCriteriaOutcome(t *testing.T, out statemachine.Outcome, wantErr string) {

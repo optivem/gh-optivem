@@ -201,4 +201,7 @@ func RegisterAll(r *Registry, deps Deps) {
 	// no-op otherwise. See story_criteria.go.
 	r.Register("check-story-criteria-not-passing", a.checkStoryCriteriaNotPassing)
 	r.Register("check-story-criteria-verified", a.checkStoryCriteriaVerified)
+	// The channelled GREEN check, run once after the last channel (the verify
+	// clones skip acceptance-<ch>); see checkStoryCriteriaVerifiedAll.
+	r.Register("check-story-criteria-verified-all", a.checkStoryCriteriaVerifiedAll)
 }

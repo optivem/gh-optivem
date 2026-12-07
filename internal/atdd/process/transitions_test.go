@@ -1425,7 +1425,11 @@ func TestChangeSystemBehavior_StoryDeletesGreenCriteria(t *testing.T) {
 
 	wantEdge(t, csb, "COMMIT_WIP_GATE_REMOVAL", "GATE_STORY_AC_POLICY", "")
 	notEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "REFACTOR_OPPORTUNISTICALLY")
-	wantEdge(t, csb, "GATE_STORY_AC_POLICY", "APPLY_AC_POLICY", "ticket-kind == story")
+	wantEdge(t, csb, "GATE_STORY_AC_POLICY", "CHECK_STORY_CRITERIA_GREEN", "ticket-kind == story")
+	wantEdge(t, csb, "CHECK_STORY_CRITERIA_GREEN", "APPLY_AC_POLICY", "")
+	if got := csb.Nodes["CHECK_STORY_CRITERIA_GREEN"].Raw.Action; got != "check-story-criteria-verified-all" {
+		t.Errorf("CHECK_STORY_CRITERIA_GREEN action = %q, want check-story-criteria-verified-all", got)
+	}
 	wantEdge(t, csb, "GATE_STORY_AC_POLICY", "REFACTOR_OPPORTUNISTICALLY", "")
 	wantEdge(t, csb, "APPLY_AC_POLICY", "COMMIT_AC_POLICY", "")
 	wantEdge(t, csb, "COMMIT_AC_POLICY", "REFACTOR_OPPORTUNISTICALLY", "")
@@ -1440,7 +1444,7 @@ func TestChangeSystemBehavior_StoryDeletesGreenCriteria(t *testing.T) {
 		t.Errorf("COMMIT_AC_POLICY = process %q category %q, want commit / test-commit", commit.Raw.Process, commit.Raw.Params["category"])
 	}
 
-	for kind, want := range map[string]string{"story": "APPLY_AC_POLICY", "bug": "REFACTOR_OPPORTUNISTICALLY"} {
+	for kind, want := range map[string]string{"story": "CHECK_STORY_CRITERIA_GREEN", "bug": "REFACTOR_OPPORTUNISTICALLY"} {
 		ctx := statemachine.NewContext()
 		ctx.Set("ticket-kind", kind)
 		if to, err := eng.NextEdge("change-system-behavior", "GATE_STORY_AC_POLICY", ctx); err != nil || to != want {

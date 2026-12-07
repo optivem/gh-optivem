@@ -610,6 +610,17 @@ processes:
         binding: ticket-kind
         name: "Story?"
 
+      # Spec gate (optivem/gh-optivem#176): the GREEN check of the story's
+      # criteria over the WHOLE acceptance suite. The per-channel verify clones
+      # (suite acceptance-<ch>) skip check-story-criteria-verified, so this is
+      # where a channelled system is checked, once the last channel is green.
+      # No loopback: a mismatch fails the run before the criteria are deleted.
+      - id: CHECK_STORY_CRITERIA_GREEN
+        type: service-task
+        action: check-story-criteria-verified-all
+        name: "Check Story Criteria Verified"
+        tdd-stage: green
+
       - id: APPLY_AC_POLICY
         type: service-task
         action: apply-ac-policy
@@ -643,7 +654,8 @@ processes:
       - {from: IMPLEMENT_AND_VERIFY_SYSTEM,                 to: REMOVE_WIP_GATE}
       - {from: REMOVE_WIP_GATE,                             to: COMMIT_WIP_GATE_REMOVAL}
       - {from: COMMIT_WIP_GATE_REMOVAL,                     to: GATE_STORY_AC_POLICY}
-      - {from: GATE_STORY_AC_POLICY,                        to: APPLY_AC_POLICY, when: "ticket-kind == story"}
+      - {from: GATE_STORY_AC_POLICY,                        to: CHECK_STORY_CRITERIA_GREEN, when: "ticket-kind == story"}
+      - {from: CHECK_STORY_CRITERIA_GREEN,                  to: APPLY_AC_POLICY}
       - {from: GATE_STORY_AC_POLICY,                        to: REFACTOR_OPPORTUNISTICALLY}
       - {from: APPLY_AC_POLICY,                             to: COMMIT_AC_POLICY}
       - {from: COMMIT_AC_POLICY,                            to: REFACTOR_OPPORTUNISTICALLY}
