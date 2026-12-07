@@ -50,13 +50,3 @@ Analysis of the [sandbox project setup page](https://github.com/optivem/academy/
 
 - TODO: `gh optivem spec check` lists every untagged test as an orphan ("no criterion ID"); on a repo where only one use case is tagged this drowns the report. Found in the shop real run (`docs/spec-gate/trial/gh-optivem-run.md`). Consider hiding the untagged list by default and showing only unknown IDs, or put it behind a flag.
 - TODO: match tests to criteria by ID in test names (for example `@DisplayName`) as a fallback when tags cannot reach the XML. Tags remain the primary link (many-to-many, rename-proof).
-
-Later ideas for the spec-coverage gate:
-
-- Needs Clarification lifecycle state.
-- Stale-criterion warning (spec changed after its test) and smell warning (one test tagged with many criteria).
-- `gh optivem spec next --json`: tells an AI agent which criterion is next and what "done" means.
-- Gherkin as a second spec source.
-- MCP wrapper (thin, read-only: `status`, `next`, `explain`, `validate`).
-- Wire the gate into the ATDD verify steps.
-- Extract the ATDD runner (`internal/atdd`) from gh-optivem; remove the `kernel` and `diagrams` back-edges first.
