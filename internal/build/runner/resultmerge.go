@@ -111,11 +111,24 @@ func (s resultSnapshot) mergeInto(sourceRoot string) (int, error) {
 	return changed, errors.Join(errs...)
 }
 
+// sourceExts are the test-source file extensions a class can live in. A
+// `.spec.ts` / `.test.ts` file is matched by its stem without those parts.
+var sourceExts = []string{".spec.ts", ".test.ts", ".spec.js", ".test.js", ".spec.tsx", ".test.tsx", ".spec.jsx", ".test.jsx",
+	".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".java", ".kt", ".kts", ".groovy", ".scala", ".cs", ".fs", ".vb", ".py", ".go"}
+
+func sourceStem(name string) (string, bool) {
+	for _, ext := range sourceExts {
+		if strings.HasSuffix(name, ext) {
+			return strings.TrimSuffix(name, ext), true
+		}
+	}
+	return "", false
+}
+
 // stillProduced reports whether a deleted result file belongs to tests that
-// still exist: some case's class (the last dotted segment of its classname, or
-// the base name of a spec file path) matches a source file stem under
-// sourceRoot. A file whose classes cannot be told (no classname, unparseable,
-// no sourceRoot) counts as still produced, so nothing is dropped on doubt.
+// still exist. Doubt means restore: only when the tests tree has sources and
+// NONE of the file's classes can be found in them (by file stem or by name in
+// a source file's text) is the file treated as stale.
 func (s resultSnapshot) stillProduced(path, sourceRoot string) bool {
 	if sourceRoot == "" {
 		return true
@@ -124,70 +137,104 @@ func (s resultSnapshot) stillProduced(path, sourceRoot string) bool {
 	if err != nil {
 		return true
 	}
-	var classes []string
+	classes := map[string]bool{}
 	for _, c := range cases {
-		if c.classname != "" {
-			classes = append(classes, c.classname)
+		if c.classname == "" {
+			return true
 		}
+		stem, ok := classStem(c.classname)
+		if !ok {
+			return true
+		}
+		classes[stem] = true
 	}
 	if len(classes) == 0 {
 		return true
 	}
-	stems := sourceStems(sourceRoot)
-	for _, cn := range classes {
-		if stems[classStem(cn)] {
+	idx := indexSources(sourceRoot)
+	if len(idx.stems) == 0 {
+		return true
+	}
+	for cn := range classes {
+		if idx.stems[cn] || idx.mentions(cn) {
 			return true
 		}
 	}
 	return false
 }
 
-// classStem reduces a JUnit classname to the stem of the source file defining
-// it: `com.shop.PlaceOrderTest` -> `PlaceOrderTest`, `tests/place.spec.ts` ->
-// `place`, `Shop.Tests.Orders+Inner` -> `Orders`.
-func classStem(classname string) string {
+// classStem reduces a JUnit classname to the name of the class/file defining
+// it: `com.shop.PlaceOrderTest` -> `PlaceOrderTest`, a Playwright file path
+// `tests/place.spec.ts` -> `place`, `Shop.Tests.Orders+Inner` -> `Orders`.
+// ok is false when the classname is a path with an unsupported extension.
+func classStem(classname string) (string, bool) {
 	cn := strings.ReplaceAll(classname, "\\", "/")
 	if i := strings.LastIndexByte(cn, '/'); i >= 0 {
 		cn = cn[i+1:]
+		stem, ok := sourceStem(cn)
+		return stem, ok
+	}
+	if stem, ok := sourceStem(cn); ok {
+		return stem, true
 	}
 	cn = strings.SplitN(cn, "+", 2)[0]
 	cn = strings.SplitN(cn, "$", 2)[0]
-	for _, ext := range []string{".spec.ts", ".test.ts", ".spec.js", ".test.js", ".ts", ".js", ".java", ".cs"} {
-		if strings.HasSuffix(cn, ext) {
-			return strings.TrimSuffix(cn, ext)
-		}
-	}
 	if i := strings.LastIndexByte(cn, '.'); i >= 0 {
 		cn = cn[i+1:]
 	}
-	return cn
+	return cn, cn != ""
 }
 
-// sourceStems lists the stems of the source files under root (skipping
-// dependency and build output), `place.spec.ts` counting as `place`.
-func sourceStems(root string) map[string]bool {
-	stems := map[string]bool{}
-	skip := map[string]bool{"node_modules": true, ".git": true, "build": true, "bin": true, "obj": true, "target": true, "out": true, "dist": true}
+type sourceIndex struct {
+	stems map[string]bool
+	files []string
+}
+
+// mentions reports whether a source file's text contains the class name (a
+// class need not live in a file of the same name, e.g. in Kotlin or C#).
+func (x sourceIndex) mentions(name string) bool {
+	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`)
+	for _, f := range x.files {
+		info, err := os.Stat(f)
+		if err != nil || info.Size() > 2<<20 {
+			continue
+		}
+		if data, err := os.ReadFile(f); err == nil && re.Match(data) {
+			return true
+		}
+	}
+	return false
+}
+
+// indexSources lists the source files under root. node_modules and .git are
+// skipped anywhere; the usual build-output directories only directly under the
+// root, so a source under a package folder named `out` or `build` still counts.
+func indexSources(root string) sourceIndex {
+	idx := sourceIndex{stems: map[string]bool{}}
+	topSkip := map[string]bool{"build": true, "bin": true, "obj": true, "target": true, "out": true, "dist": true, "test-results": true, "playwright-report": true}
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if d.IsDir() {
-			if skip[d.Name()] && p != root {
+			if p == root {
+				return nil
+			}
+			if d.Name() == "node_modules" || d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			if topSkip[d.Name()] && filepath.Dir(p) == filepath.Clean(root) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		name := d.Name()
-		for _, ext := range []string{".spec.ts", ".test.ts", ".spec.js", ".test.js", ".ts", ".js", ".java", ".cs"} {
-			if strings.HasSuffix(name, ext) {
-				stems[strings.TrimSuffix(name, ext)] = true
-				break
-			}
+		if stem, ok := sourceStem(d.Name()); ok {
+			idx.stems[stem] = true
+			idx.files = append(idx.files, p)
 		}
 		return nil
 	})
-	return stems
+	return idx
 }
 
 // rawCase is one <testcase> element kept verbatim (its exact bytes, so
@@ -211,8 +258,6 @@ func (c rawCase) attr(name string) string {
 	return ""
 }
 
-var caseOutcomeRE = regexp.MustCompile(`<(?:[\w.-]+:)?(failure|error|skipped)\b`)
-
 // junitSuite is one <testsuite> element of a result file: where its open tag
 // and close tag sit in the bytes, and the cases directly inside it.
 type junitSuite struct {
@@ -234,7 +279,6 @@ func parseJUnit(data []byte) (junitDoc, error) {
 	doc := junitDoc{rootClose: -1}
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	var stack []int // indexes into doc.suites of the open suites
-	depth := 0
 	for {
 		start := int(dec.InputOffset())
 		tok, err := dec.Token()
@@ -262,8 +306,11 @@ func parseJUnit(data []byte) (junitDoc, error) {
 				doc.suites = append(doc.suites, su)
 				stack = append(stack, len(doc.suites)-1)
 			case "testcase":
+				// Count outcome child elements (not text inside system-out).
 				var skip struct {
-					X string `xml:",innerxml"`
+					Failure []struct{} `xml:"failure"`
+					Error   []struct{} `xml:"error"`
+					Skipped []struct{} `xml:"skipped"`
 				}
 				if err := dec.DecodeElement(&skip, &t); err != nil {
 					return doc, err
@@ -277,24 +324,21 @@ func parseJUnit(data []byte) (junitDoc, error) {
 						c.name = a.Value
 					}
 				}
-				for _, m := range caseOutcomeRE.FindAllStringSubmatch(skip.X, -1) {
-					switch m[1] {
-					case "failure":
-						c.failure++
-					case "error":
-						c.errors++
-					case "skipped":
-						c.skipped++
-					}
+				if len(skip.Failure) > 0 {
+					c.failure = 1
+				}
+				if len(skip.Error) > 0 {
+					c.errors = 1
+				}
+				if len(skip.Skipped) > 0 {
+					c.skipped = 1
 				}
 				if len(stack) > 0 {
 					su := &doc.suites[stack[len(stack)-1]]
 					su.cases = append(su.cases, c)
 				}
 			}
-			depth++
 		case xml.EndElement:
-			depth--
 			switch t.Name.Local {
 			case "testsuite":
 				idx := stack[len(stack)-1]
@@ -303,9 +347,7 @@ func parseJUnit(data []byte) (junitDoc, error) {
 					doc.suites[idx].closeStart = start
 				}
 			case "testsuites":
-				if depth == 0 {
-					doc.rootClose = start
-				}
+				doc.rootClose = start
 			}
 		}
 	}
@@ -337,7 +379,7 @@ func bumpCounters(tag string, deltas map[string]int) string {
 		}
 		re, ok := counterRE[attr]
 		if !ok {
-			re = regexp.MustCompile(`(\s` + attr + `\s*=\s*")(\d+)(")`)
+			re = regexp.MustCompile(`(\s` + attr + `\s*=\s*["'])(\d+)(["'])`)
 			counterRE[attr] = re
 		}
 		tag = re.ReplaceAllStringFunc(tag, func(m string) string {
@@ -379,7 +421,8 @@ type mergeEdit struct {
 func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 	oldDoc, err := parseJUnit(old)
 	if err != nil {
-		// An unparseable earlier file has nothing to contribute.
+		// An unparseable earlier file has nothing to contribute; say so.
+		fmt.Fprintf(os.Stderr, "warning: earlier results not merged back, they do not parse: %v\n", err)
 		return nil, false, nil
 	}
 	curDoc, err := parseJUnit(cur)

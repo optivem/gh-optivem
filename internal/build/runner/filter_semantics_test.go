@@ -300,3 +300,81 @@ func TestMergeJUnitPutsCasesInOwnSuiteAndFixesCounters(t *testing.T) {
 		t.Fatalf("namespace prefix dropped: %s", out)
 	}
 }
+
+func mergeStaleFixture(t *testing.T, classname string, sources map[string]string) (restored bool) {
+	t.Helper()
+	dir := t.TempDir()
+	res := filepath.Join(dir, "TEST-X.xml")
+	body := `<testsuite name="s"><testcase classname="` + classname + `" name="a"/></testsuite>`
+	if err := os.WriteFile(res, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for rel, content := range sources {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := snapshotResults([]string{res})
+	os.Remove(res)
+	if _, err := snap.mergeInto(dir); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(res)
+	return err == nil
+}
+
+// TestMergeStaleDoubtMeansRestore: nothing is dropped unless the tests tree has
+// sources and none of the file's classes is in them.
+func TestMergeStaleDoubtMeansRestore(t *testing.T) {
+	if !mergeStaleFixture(t, "com.shop.FooTest", nil) {
+		t.Error("no sources at all: must restore")
+	}
+	if !mergeStaleFixture(t, "com.shop.FooTest", map[string]string{"src/test/kotlin/FooTest.kt": "class FooTest"}) {
+		t.Error(".kt source: must restore")
+	}
+	if !mergeStaleFixture(t, "com.shop.FooTest", map[string]string{"src/main/out/FooTest.java": "class FooTest {}"}) {
+		t.Error("source under a package folder named out: must restore")
+	}
+	if !mergeStaleFixture(t, "com.shop.FooTest", map[string]string{"src/Other.cs": "class Other {} class FooTest {}"}) {
+		t.Error("class defined in a differently named file: must restore")
+	}
+	if !mergeStaleFixture(t, "tests/odd.spec.xyz", map[string]string{"A.java": "x"}) {
+		t.Error("unsupported path extension: must restore")
+	}
+	if !mergeStaleFixture(t, "tests/place.spec.ts", map[string]string{"tests/place.spec.ts": ""}) {
+		t.Error("playwright path classname: must restore")
+	}
+	if mergeStaleFixture(t, "com.shop.GoneTest", map[string]string{"src/LiveTest.java": "class LiveTest {}"}) {
+		t.Error("class absent from every source: must stay deleted")
+	}
+}
+
+// TestMergeJUnitAddsSuiteMissingFromCur: an earlier suite the new file lacks
+// (another spec file in Playwright JUnit) is added whole under <testsuites>,
+// not folded into the last suite.
+func TestMergeJUnitAddsSuiteMissingFromCur(t *testing.T) {
+	old := []byte(`<testsuites><testsuite name="a.spec.ts" tests="1"><testcase classname="a.spec.ts" name="x"/></testsuite>` +
+		`<testsuite name="b.spec.ts" tests="1" failures="1"><testcase classname="b.spec.ts" name="y"><failure message="m"><![CDATA[<failure>]]></failure></testcase></testsuite></testsuites>`)
+	cur := []byte(`<testsuites><testsuite name="a.spec.ts" tests="1"><testcase classname="a.spec.ts" name="x"/></testsuite></testsuites>`)
+	merged, ok, err := mergeJUnit(old, cur)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	doc, err := parseJUnit(merged)
+	if err != nil || len(doc.suites) != 2 {
+		t.Fatalf("err=%v suites=%d\n%s", err, len(doc.suites), merged)
+	}
+	if len(doc.suites[0].cases) != 1 || doc.suites[1].name != "b.spec.ts" || len(doc.suites[1].cases) != 1 {
+		t.Fatalf("case in the wrong suite:\n%s", merged)
+	}
+	if doc.suites[1].cases[0].failure != 1 {
+		t.Fatalf("failure child must be counted once")
+	}
+	if !strings.Contains(string(merged), `name="a.spec.ts" tests="1"`) {
+		t.Fatalf("suite a must be untouched:\n%s", merged)
+	}
+}
