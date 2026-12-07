@@ -273,3 +273,5 @@ Maintained by Valentina Jemuović at Optivem — [GitHub](https://github.com/val
 [AGPL-3.0](LICENSE) © Optivem
 
 gh-optivem is free to use, including for commercial purposes. If you modify the source and distribute it, or run a modified version as a network service, AGPL-3.0 requires you to release the modified source under the same license. If you want to modify or embed gh-optivem in a proprietary product without that obligation, a commercial license is available — [open an issue](https://github.com/optivem/gh-optivem/issues) or contact Optivem to discuss.
+
+Repos that `gh optivem init` generates are yours, under the license you pick with `--license`; AGPL-3.0 covers gh-optivem itself, not its output.
