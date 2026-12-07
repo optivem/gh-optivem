@@ -1433,3 +1433,35 @@ func TestWorkspaceFlag_ParsedForms(t *testing.T) {
 		t.Errorf("no flag: value=%q", v)
 	}
 }
+
+func TestSelectActionsRepos(t *testing.T) {
+	folders := []string{"/ws/shop", "/ws/other"}
+	nwo := func(f string) string {
+		if f == "/ws/shop" {
+			return "optivem/shop"
+		}
+		return ""
+	}
+	for _, repo := range []string{"shop", "optivem/shop"} {
+		got, err := selectActionsRepos(folders, repo, nwo)
+		if err != nil || len(got) != 1 || got[0] != "/ws/shop" {
+			t.Errorf("repo %q: got %v, %v", repo, got, err)
+		}
+	}
+	if got, err := selectActionsRepos(folders, "", nwo); err != nil || len(got) != 2 {
+		t.Errorf("empty repo should keep all: %v, %v", got, err)
+	}
+	if _, err := selectActionsRepos(folders, "other-org/shop", nwo); err == nil {
+		t.Error("owner mismatch should fail")
+	}
+	_, err := selectActionsRepos(folders, "nope", nwo)
+	if err == nil || !strings.Contains(err.Error(), `"nope"`) {
+		t.Errorf("unknown repo: want error naming it, got %v", err)
+	}
+}
+
+func TestActionsStatusCmd_HasRepoFlag(t *testing.T) {
+	if newActionsStatusCmd().Flags().Lookup("repo") == nil {
+		t.Error("actions status must have --repo")
+	}
+}

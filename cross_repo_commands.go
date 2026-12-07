@@ -815,15 +815,50 @@ func newActionsCmd() *cobra.Command {
 }
 
 func newActionsStatusCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:     "status",
-		Short:   "Report the latest GitHub Actions run for every workflow in every repo in scope",
-		Example: `  gh optivem actions status`,
-		Args:    cobra.NoArgs,
+	var repoFlag string
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Report the latest GitHub Actions run for every workflow in every repo in scope",
+		Example: `  gh optivem actions status
+  gh optivem actions status --repo shop
+  gh optivem actions status --repo optivem/shop`,
+		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			exitOnError(runActionsStatus())
+			exitOnError(runActionsStatus(repoFlag))
 		},
 	}
+	cmd.Flags().StringVar(&repoFlag, "repo", "", "Only report the named repo (<name> or <owner/repo>); it is looked up among the workspace repos (implies --workspace)")
+	return cmd
+}
+
+// selectActionsRepos narrows folders to the repo named by --repo ("" keeps
+// all). A bare <name> matches the folder base name; <owner/repo> also needs
+// the owner to match the folder's remote (nwoOf), and the owner is ignored
+// when the remote cannot be told. An unknown repo is an error.
+func selectActionsRepos(folders []string, repo string, nwoOf func(folder string) string) ([]string, error) {
+	if repo == "" {
+		return folders, nil
+	}
+	owner, name := "", repo
+	if i := strings.Index(repo, "/"); i >= 0 {
+		owner, name = repo[:i], repo[i+1:]
+	}
+	var out []string
+	for _, f := range folders {
+		if repoBaseName(f) != name {
+			continue
+		}
+		if owner != "" {
+			if nwo := nwoOf(f); nwo != "" && !strings.EqualFold(nwo, owner+"/"+name) {
+				continue
+			}
+		}
+		out = append(out, f)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("unknown repo %q: not found among the %d repo(s) of the workspace", repo, len(folders))
+	}
+	return out, nil
 }
 
 // workflowFailure carries the data needed to render the failure-details
@@ -837,10 +872,24 @@ type workflowFailure struct {
 	Errors   string
 }
 
-func runActionsStatus() error {
-	scope, err := workspace.Resolve(workspaceFlagValue)
+func runActionsStatus(repoFilter string) error {
+	wsFlag := workspaceFlagValue
+	if wsFlag == "" && repoFilter != "" {
+		wsFlag = workspace.FlagAll
+	}
+	scope, err := workspace.Resolve(wsFlag)
 	if err != nil {
 		return err
+	}
+	folders, err := selectActionsRepos(scope.Folders, repoFilter, func(f string) string {
+		out, err := shell.RunWithRetry(`gh repo view --json nameWithOwner -q .nameWithOwner`, false, f)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(out)
+	})
+	if err != nil {
+		return fmt.Errorf("%w (workspace: %s)", err, scopeBannerLine(scope))
 	}
 
 	fmt.Println(workspaceSeparator)
@@ -851,7 +900,7 @@ func runActionsStatus() error {
 	totalPassing, totalFailing, noWorkflows := 0, 0, 0
 	var failures []workflowFailure
 
-	for _, repo := range scope.Folders {
+	for _, repo := range folders {
 		shell.CheckRateLimit()
 
 		workflows, err := shell.RunWithRetry(`gh workflow list --all`, true, repo)

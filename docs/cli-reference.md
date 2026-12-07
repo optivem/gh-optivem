@@ -728,6 +728,7 @@ gh optivem commit --yes --all "Sync .claude"                            # skip t
 gh optivem commit --yes "Sync .claude"                                  # ERROR: --yes refuses a blanket stage without --all (use --paths or --all)
 gh optivem sync                                                         # pull + push every repo in scope (no commit)
 gh optivem actions status                                               # latest run of every workflow in every repo in scope
+gh optivem actions status --repo shop                                   # only that repo (<name> or <owner/repo>; implies --workspace)
 gh optivem rate-limit                                                   # current GitHub API rate limits and reset times
 gh optivem tickets acceptance pass --run-url <url> --since <sha>           # move the run's tickets to In QA (or Done and close)
 ```
