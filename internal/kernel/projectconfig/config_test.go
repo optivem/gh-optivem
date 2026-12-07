@@ -986,7 +986,7 @@ func TestValidate_RejectsMissingPathsBlockWhenArchitectureSet(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for missing paths block, got nil")
 	}
-	for _, want := range []string{"system-test.paths.system-driver-port", "system-test.paths.system-driver-adapter", "system-test.paths.at-test", "system-test.paths.ct-test"} {
+	for _, want := range []string{"system-test.paths.system-driver-port", "system-test.paths.system-driver-adapter", "system-test.paths.at-test"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error should name %s, got: %v", want, err)
 		}
@@ -2011,5 +2011,57 @@ func TestWrite_RoundTripsReposField(t *testing.T) {
 		got.LocalRepos[0].Path != "system-frontend" ||
 		got.LocalRepos[1].Path != "system-backend" {
 		t.Errorf("round-trip mismatch: got %+v", got.LocalRepos)
+	}
+}
+
+func externalOptionalConfig(withExternal bool) *Config {
+	full := DefaultPaths(LangJava, "system-test", "shop")
+	for _, k := range []string{"external-system-driver-port", "external-system-driver-adapter", "ct-test"} {
+		delete(full, k)
+	}
+	cfg := &Config{
+		Project:      Project{Provider: ProviderGitHub, URL: "https://github.com/orgs/optivem/projects/20"},
+		RepoStrategy: RepoStrategyMonoRepo,
+		Sonar:        Sonar{Organization: "optivem"},
+		System: System{
+			Architecture: ArchMonolith,
+			Path:         "system", Repo: "optivem/shop", Lang: LangJava,
+			SonarProject: "optivem_shop-system",
+		},
+		SystemTest: TierSpec{
+			Path: "system-test", Repo: "optivem/shop", Lang: LangJava,
+			SonarProject: "optivem_shop-system-test",
+			Paths:        full,
+		},
+	}
+	if withExternal {
+		cfg.ExternalSystems = ExternalSystems{
+			"erp": ExternalSystem{
+				RealKind:  RealKindSimulator,
+				Stub:      ExternalSpec{Path: "external-systems/stubs", Repo: "optivem/shop"},
+				Simulator: ExternalSpec{Path: "external-systems/simulators", Repo: "optivem/shop"},
+			},
+		}
+	}
+	return cfg
+}
+
+func TestValidate_ExternalSystemKeysOptionalWithoutExternalSystems(t *testing.T) {
+	t.Parallel()
+	if err := externalOptionalConfig(false).Validate(); err != nil {
+		t.Fatalf("config without external-systems and without the external-system path keys should validate, got: %v", err)
+	}
+}
+
+func TestValidate_ExternalSystemKeysRequiredWithExternalSystems(t *testing.T) {
+	t.Parallel()
+	err := externalOptionalConfig(true).Validate()
+	if err == nil {
+		t.Fatal("expected error: external-systems declared but external-system path keys missing")
+	}
+	for _, want := range []string{"system-test.paths.external-system-driver-port", "system-test.paths.external-system-driver-adapter", "system-test.paths.ct-test"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error should name %s, got: %v", want, err)
+		}
 	}
 }

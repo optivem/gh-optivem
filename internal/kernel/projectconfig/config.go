@@ -526,6 +526,27 @@ func IsOptionalSystemPathKey(key string) bool {
 	return key == DbMigrationPathKey
 }
 
+// externalSystemOnlyPathKeys are the canonical Family B keys that exist only
+// for external systems: the external-system driver port / adapter and the
+// contract tests (which only check external systems). A config that declares no
+// external-systems: need not configure them.
+var externalSystemOnlyPathKeys = []string{
+	"external-system-driver-port",
+	"external-system-driver-adapter",
+	"ct-test",
+}
+
+// IsExternalSystemOnlyPathKey reports whether key is one of the Family B keys
+// that is optional when the config declares no external-systems:.
+func IsExternalSystemOnlyPathKey(key string) bool {
+	return slices.Contains(externalSystemOnlyPathKeys, key)
+}
+
+// HasExternalSystems reports whether the config declares any external-systems:.
+func (c *Config) HasExternalSystems() bool {
+	return c != nil && len(c.ExternalSystems) > 0
+}
+
 // ExternalRegistryPaths returns the distinct, sorted, non-empty paths the
 // external-systems: registry declares for the given registry-projected scope
 // key: the simulator dirs of every real-kind: simulator system
@@ -1219,6 +1240,9 @@ func (c *Config) validateFamilyBPresence() error {
 		var missing []string
 		for _, k := range CanonicalPathKeys() {
 			if c.SystemTest.Paths[k] == "" {
+				if IsExternalSystemOnlyPathKey(k) && !c.HasExternalSystems() {
+					continue
+				}
 				missing = append(missing, "system-test.paths."+k)
 			}
 		}

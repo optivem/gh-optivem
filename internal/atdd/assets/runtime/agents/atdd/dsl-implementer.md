@@ -10,7 +10,7 @@ Replace every `TODO: DSL` prototype in the DSL Core (`${dsl-core}`) with real lo
 
 This dispatch implements DSL for the **`${test-category}`** test layer.
 
-> **CT-path guard.** If you are implementing CT-side DSL (`test-category=contract`), the System Driver port (`${system-driver-port}`) will **not** legitimately need new methods — do **not** add System Driver prototypes there and do **not** emit `system-driver-port-changed=true`. Contract tests stimulate the External-System Driver only (`${external-system-driver-port}`). On the AT path (`test-category=acceptance`) System Driver prototypes are fine.
+> **CT-path guard.** If you are implementing CT-side DSL (`test-category=contract`), the System Driver port (`${system-driver-port}`) will **not** legitimately need new methods — do **not** add System Driver prototypes there and do **not** emit `system-driver-port-changed=true`.<!-- if:external-systems --> Contract tests stimulate the External-System Driver only (`${external-system-driver-port}`).<!-- end-if --> On the AT path (`test-category=acceptance`) System Driver prototypes are fine.
 
 > **Distinct default identity per instance.** When the DSL auto-assigns a *default* identity to an entity seeded in a `given()` step (the scenario named the entity but not its identifier), each instance of the **same** entity within one scenario must receive a **distinct** default identity — never one shared constant across all instances. The real, id-enforcing external simulator rejects a duplicate id, so two same-entity instances sharing one default identity fail contract-real on the first verify (a stub would silently tolerate the collision, hiding the defect until the real driver runs). This holds for **every** domain entity — products (SKU), orders (order-number), coupons (coupon-code), and any future entity — not just products. State it at the requirement level: stay faithful to the shop reference testkit DSL and mirror the reference's concrete scheme for distinct defaults (e.g. a per-entity counter, or a value derived from the entity's name) — do **not** invent a bespoke scheme.
 
@@ -39,7 +39,7 @@ ${feedback-section}
 1. Implement the DSL Core (`${dsl-core}`) for real — replace each `TODO: DSL` prototype with actual logic.
 2. If you need to add additional driver methods, add the method signature to the port (interface) and a throwing stub body to the corresponding adapter (impl class) so compilation works. Interfaces hold signatures only; the throwing-TODO body lives in the adapter:
    (a) Signature in the System Driver Port (`${system-driver-port}`); throwing `"TODO: System Driver"` stub in the System Driver Adapter (`${system-driver-adapter}`).
-   (b) Signature in the External System Driver Port (`${external-system-driver-port}`); throwing `"TODO: External System Driver"` stub in the External System Driver Adapter (`${external-system-driver-adapter}`).
+<!-- if:external-systems -->   (b) Signature in the External System Driver Port (`${external-system-driver-port}`); throwing `"TODO: External System Driver"` stub in the External System Driver Adapter (`${external-system-driver-adapter}`).<!-- end-if -->
 3. Before emitting outputs, set each `*-port-changed` flag per the rules in the Notes section below.
 4. Emit the phase-output flag(s) listed under `## Outputs` for this invocation. Every flag listed for this invocation **MUST** be emitted before completing — unset is a bug, not a default `false`. The downstream gateway picks the next task from the flag values.
 
@@ -50,10 +50,10 @@ ${expected-outputs}
 Notes:
 
 - Both required keys MUST be emitted — the downstream gateway treats *unset* as an error (no implicit default).
-- Each `*-port-changed` flag is keyed on the port **directory**. List every file you wrote and set the flag `true` if any file sits under the flag's port directory (interface, DTO, enum — anything). `system-driver-port-changed` covers `${system-driver-port}/**`; `external-driver-port-changed` covers `${external-system-driver-port}/**`. The dispatcher's `validate-outputs-and-scopes` re-derives directory keying from `${changed-files}`, so an incorrect value mis-routes the cycle.
+- Each `*-port-changed` flag is keyed on the port **directory**. List every file you wrote and set the flag `true` if any file sits under the flag's port directory (interface, DTO, enum — anything). `system-driver-port-changed` covers `${system-driver-port}/**`<!-- if:external-systems -->; `external-driver-port-changed` covers `${external-system-driver-port}/**`<!-- end-if -->. The dispatcher's `validate-outputs-and-scopes` re-derives directory keying from `${changed-files}`, so an incorrect value mis-routes the cycle.
 - `scope-exception-files` / `scope-exception-reason` are the envelope from the prepended `scope.md`. Emit only when you read or wrote outside scope.
 
 ## Additional Notes
 
 - Import hygiene (see the preamble's compile rule): when a DSL method that would have used an import — e.g. a `Map`-based builder — isn't emitted for this scenario, delete the import it left dangling. An unused import fails the terminal quality gate even though it compiles.
-- ${re-entry-policy} For this agent the "broken/missing piece" is typically a forgotten driver stub in the System Driver port (`${system-driver-port}`) or External System Driver port (`${external-system-driver-port}`). Do not change DSL Core (`${dsl-core}`) semantics in the fix.
+- ${re-entry-policy} For this agent the "broken/missing piece" is typically a forgotten driver stub in the System Driver port (`${system-driver-port}`)<!-- if:external-systems --> or External System Driver port (`${external-system-driver-port}`)<!-- end-if -->. Do not change DSL Core (`${dsl-core}`) semantics in the fix.

@@ -1056,6 +1056,7 @@ func renderPrompt(opts Options) (string, error) {
 	// "Emit:" line pointing at the CLI. Drift kill: prompt authors never
 	// write this section by hand.
 	params["expected-outputs"] = renderExpectedOutputs(opts.ExpectedOutputs)
+	body = applyExternalSystemSections(body, opts.Placeholders["external-system-driver-port"] != "")
 	rendered, err := statemachine.ExpandParams(body, params, nil)
 	if err != nil {
 		return "", err
@@ -1314,7 +1315,7 @@ func renderNoDeclaredScopeBlock() string {
 func filterApplicableScopeKeys(keys []string, paths map[string]string) []string {
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		if projectconfig.IsExternalRegistryPathKey(k) || projectconfig.IsTierInnerLoopPathKey(k) || projectconfig.IsOptionalSystemPathKey(k) {
+		if projectconfig.IsExternalRegistryPathKey(k) || projectconfig.IsTierInnerLoopPathKey(k) || projectconfig.IsOptionalSystemPathKey(k) || projectconfig.IsExternalSystemOnlyPathKey(k) {
 			if v, ok := paths[k]; !ok || v == "" {
 				continue
 			}
@@ -2843,4 +2844,26 @@ func (execGit) Run(ctx context.Context, dir string, args ...string) ([]byte, err
 		return out, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return out, nil
+}
+
+// externalSystemsSection matches an `<!-- if:external-systems -->...<!-- end-if -->`
+// block, plus the newline and indent before the opening marker when the block
+// starts a line (so a dropped line leaves no blank).
+var externalSystemsSection = regexp.MustCompile(`(?s)(\r?\n[ \t]*)?<!-- if:external-systems -->(.*?)<!-- end-if -->`)
+
+// applyExternalSystemSections keeps the content of every external-systems block
+// when the config declares external systems (their driver port is configured)
+// and drops the whole block otherwise, so a project with no external systems
+// never sees prompt text naming ${external-system-driver-port} /
+// ${external-system-driver-adapter} / ${ct-test}. Only the block is dropped:
+// a placeholder outside a block that is unfilled still fails loud in
+// findUnfilledPlaceholders.
+func applyExternalSystemSections(body string, hasExternalSystems bool) string {
+	return externalSystemsSection.ReplaceAllStringFunc(body, func(m string) string {
+		if !hasExternalSystems {
+			return ""
+		}
+		sm := externalSystemsSection.FindStringSubmatch(m)
+		return sm[1] + sm[2]
+	})
 }

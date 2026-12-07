@@ -67,12 +67,12 @@ key from `CanonicalPathKeys()` in
 |---|---|
 | `system-driver-port` | system-test driver port (interface) |
 | `system-driver-adapter` | system-test driver adapter (implementation) |
-| `external-system-driver-port` | external-system driver port (interface) |
-| `external-system-driver-adapter` | external-system driver adapter (implementation) |
+| `external-system-driver-port` | external-system driver port (interface) (optional when no `external-systems:` is declared) |
+| `external-system-driver-adapter` | external-system driver adapter (implementation) (optional when no `external-systems:` is declared) |
 | `at-test` | acceptance test files |
 | `dsl-port` | DSL port (interface) |
 | `dsl-core` | DSL core (implementation) |
-| `ct-test` | contract test files |
+| `ct-test` | contract test files (optional when no `external-systems:` is declared) |
 | `system-driver-adapter-shared` | shared System Driver adapter foundation (`driver/adapter/shared/**`) — the test-transport wrappers (Playwright/HTTP clients, base `Client`, shared DTOs, serialization, config) consumed by every channel adapter, the API driver, and external adapters |
 | `common` | shared testkit common primitives (`testkit/common/**` — `.NET`: `Common/**`) — the cross-cutting functional types (`Result`, `Converter`, `Closer`, `ResultAssert`) consumed across the whole testkit by test writers, the DSL, and every driver adapter; any testkit-writing agent may extend them in place |
 | `common-domain` | the system's **domain value types** (`testkit/common/domain/**` — `.NET`: `Common/Domain/**`) — the business vocabulary the system models and tests assert on (today the `OrderStatus` enum; future `Money` / `Sku` / `Quantity` value objects). Nested **inside** `common` and **travels with it**: universally readable and writable wherever `common` is, so any agent can extend domain vocabulary (e.g. add a new `OrderStatus` value its test references) without a scope halt. The nesting is deliberate — the rest of `common` (`Result`, `Converter`, `Closer`, `ResultAssert`) is domain-agnostic plumbing, so the domain-specific vocabulary is separated into its own subfolder rather than mixed in flat. **Not** the harness/infra enums `ChannelMode` / `ExternalSystemMode` — those answer *how the test is run*, not *what the system models*, and stay in the already-writable `dsl-port`. **Not** the C# CLR "value type" (`struct`) or JVM value-class language features — those are a runtime memory concept, unrelated to this scope layer. |

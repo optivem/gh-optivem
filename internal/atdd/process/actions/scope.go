@@ -229,6 +229,11 @@ func resolveLayer(layer string, cfg *projectconfig.Config) ([]string, error) {
 		return []string{v}, nil
 	}
 	v, ok := cfg.SystemTest.Paths[layer]
+	if (!ok || v == "") && projectconfig.IsExternalSystemOnlyPathKey(layer) && !cfg.HasExternalSystems() {
+		// Contract-test / external-system driver layers do not exist when the
+		// config declares no external-systems: — not applicable, skipped.
+		return nil, nil
+	}
 	if !ok || v == "" {
 		return nil, fmt.Errorf("layer %q not present in gh-optivem.yaml system-test.paths:", layer)
 	}

@@ -196,6 +196,13 @@ func newOpts() Options {
 // Everything else is constant noise to satisfy the per-agent load-bearing
 // fields (scope-block, checklist, command trio, fix-* payloads, …).
 func renderMatrixOpts(arch, surface, channel string) Options {
+	return renderMatrixOptsExt(arch, surface, channel, false)
+}
+
+// renderMatrixOptsExt is renderMatrixOpts with noExternal=true seeding the
+// no-external-systems config: no external-systems: registry and none of the
+// external-system driver / contract-test path keys.
+func renderMatrixOptsExt(arch, surface, channel string, noExternal bool) Options {
 	sys := projectconfig.System{
 		Architecture:    arch,
 		Lang:            projectconfig.LangJava,
@@ -221,6 +228,12 @@ func renderMatrixOpts(arch, surface, channel string) Options {
 		// Registry so PlaceholderMap emits ${external-system-simulator} /
 		// ${external-system-stub} for the simulator/stub implementer prompts.
 		ExternalSystems: shopExternalSystems(),
+	}
+	if noExternal {
+		cfg.ExternalSystems = nil
+		for _, k := range []string{"external-system-driver-port", "external-system-driver-adapter", "ct-test"} {
+			delete(cfg.SystemTest.Paths, k)
+		}
 	}
 	ph := cfg.PlaceholderMap()
 	ph["system-surface"] = surface // driver-resolved per dispatch (see driver.resolveSystemSurface)
@@ -324,6 +337,58 @@ func TestRenderMatrix_NoUnfilledPlaceholders(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// externalOnlyAgents are agents dispatched only on the external-system path
+// (contract-test cycle / driver adapters / simulator and stub stand-ins); they
+// are never rendered for a config with no external systems.
+var externalOnlyAgents = map[string]bool{
+	"contract-test-writer":                       true,
+	"external-system-driver-adapter-implementer": true,
+	"external-system-driver-adapter-updater":     true,
+	"external-system-real-simulator-implementer": true,
+	"external-system-stub-implementer":           true,
+	"stub-fidelity-test-writer":                  true,
+}
+
+// TestRenderMatrix_NoExternalSystems renders every agent that can run without
+// external systems against a config declaring none (no registry, no
+// external-system driver / ct-test path keys): no placeholder may leak, and the
+// external-system sections must be hidden rather than blanked.
+func TestRenderMatrix_NoExternalSystems(t *testing.T) {
+	for _, arch := range []string{projectconfig.ArchMonolith, projectconfig.ArchMultitier} {
+		for _, channel := range []string{"api", ""} {
+			for _, name := range agents.DefaultAgentSet().Names() {
+				if externalOnlyAgents[name] {
+					continue
+				}
+				t.Run(arch+"/"+channel+"/"+name, func(t *testing.T) {
+					opts := renderMatrixOptsExt(arch, "system", channel, true)
+					opts.Agent = name
+					prompt, err := renderPrompt(opts)
+					if err != nil {
+						t.Fatalf("renderPrompt(%s): %v", name, err)
+					}
+					if leftovers := findUnfilledPlaceholders(prompt); len(leftovers) > 0 {
+						t.Errorf("agent %q has unfilled placeholders: %s", name, strings.Join(leftovers, ", "))
+					}
+					if strings.Contains(prompt, "if:external-systems") || strings.Contains(prompt, "end-if") {
+						t.Errorf("agent %q leaked a section marker", name)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestApplyExternalSystemSections(t *testing.T) {
+	body := "a\n<!-- if:external-systems -->  (b) ext\n<!-- end-if -->c <!-- if:external-systems -->x<!-- end-if -->d"
+	if got, want := applyExternalSystemSections(body, true), "a\n  (b) ext\nc xd"; got != want {
+		t.Errorf("kept: got %q want %q", got, want)
+	}
+	if got, want := applyExternalSystemSections(body, false), "ac d"; got != want {
+		t.Errorf("dropped: got %q want %q", got, want)
 	}
 }
 
