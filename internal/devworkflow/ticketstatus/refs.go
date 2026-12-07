@@ -1,0 +1,71 @@
+// Package ticketstatus moves the tickets referenced by a pipeline's commits
+// through the acceptance statuses (In Acceptance, In QA, Done), writing the
+// status where the repo keeps it: the repo board's Status column, otherwise
+// `status: <role>` labels. Status names come from the repo's
+// `.claude/optivem.json` `statuses`, the same settings the optivem plugin
+// reads, so board and pipeline cannot disagree.
+package ticketstatus
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Ref is a reference to one issue: owner/repo#Number.
+type Ref struct {
+	Owner  string
+	Repo   string
+	Number int
+}
+
+// String renders the ref as owner/repo#N.
+func (r Ref) String() string {
+	return fmt.Sprintf("%s/%s#%d", r.Owner, r.Repo, r.Number)
+}
+
+// refPattern matches `owner/repo#N` and bare `#N`. The leading group keeps a
+// bare `#N` from matching inside a word or path (`abc#1`, `a/b/c#1`).
+var refPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.-])(?:([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+))?#(\d+)\b`)
+
+// ParseRefs collects the issue refs in the commit messages, deduplicated, in
+// order of first appearance. A bare `#N` means defaultRepo ("owner/repo");
+// callers must pass a well-formed defaultRepo, and when it is not (empty or
+// without exactly one "/"), bare refs are not collected, only fully
+// qualified ones. Closing keywords (Fixes, Closes, ...) carry no meaning
+// here: only the refs themselves are collected.
+func ParseRefs(messages []string, defaultRepo string) []Ref {
+	defOwner, defRepo, defOK := splitRepo(defaultRepo)
+	var refs []Ref
+	seen := map[Ref]bool{}
+	for _, msg := range messages {
+		for _, m := range refPattern.FindAllStringSubmatch(msg, -1) {
+			n, err := strconv.Atoi(m[3])
+			if err != nil || n <= 0 {
+				continue
+			}
+			ref := Ref{Owner: m[1], Repo: m[2], Number: n}
+			if ref.Owner == "" {
+				if !defOK {
+					continue
+				}
+				ref.Owner, ref.Repo = defOwner, defRepo
+			}
+			if seen[ref] {
+				continue
+			}
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
+func splitRepo(s string) (owner, repo string, ok bool) {
+	parts := strings.Split(s, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
+}
