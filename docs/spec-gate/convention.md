@@ -295,3 +295,14 @@ A criterion and its acceptance test say the same thing, and only the test is gua
 - A later story that modifies a built criterion adds it back to the use case under the same ID, and the acceptance-test writer edits the test that carries the tag. A new criterion takes an ID above every ID of the use case, including the built ones the generator shows, so a deleted ID is never reused.
 - There is no criterion fingerprint or spec state file: with the text deleted, nothing can drift from the test.
 - `spec check` / `spec status` keep gating a deleted criterion as **delivered** (section 7): Verified while its tests pass, Failing (blocking) when one fails.
+
+## 13. The check inside a story
+
+The criteria are checked while a story is implemented, not by a permanent gate. `gh optivem implement` runs `CHECK_STORY_CRITERIA` at the verify-tests steps and compares each criterion the story's merge mapped to with the state its step expects:
+
+- After the acceptance tests are written and must fail: each of the story's criteria is In progress or Failing. Planned (no test yet) or Verified (already passing) fails the step.
+- After the system is implemented and the tests must pass: each is Verified. For a channelled system the per-channel verify runs skip the check (one channel's JUnit results cover only that channel), so it runs once more over the whole acceptance suite after the last channel is green (`CHECK_STORY_CRITERIA_GREEN`).
+
+A mismatch fails the run and names each criterion with its state; there is no loopback. The check is skipped, with a printed notice, when `spec.yaml` is absent or has no `results`. It reads the same inputs as `gh optivem spec check` (the use cases, `spec.yaml` and the JUnit XML).
+
+When the whole-suite check passes, `APPLY_AC_POLICY` deletes the story's criteria from the use cases, and `COMMIT_AC_POLICY` commits that deletion as its own commit (not part of the cycle's other commits). From then on the tagged tests are the spec: `gh optivem spec generate` (section 12) renders them as readable Gherkin, and `spec check` / `spec status` keep reporting a deleted criterion as delivered.
