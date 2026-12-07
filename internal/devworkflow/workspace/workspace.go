@@ -80,8 +80,9 @@ const FlagAll = "*"
 // containing CWD (ModeSingleRepo), even when a *.code-workspace file is
 // reachable. --workspace opts into the wider scope:
 //
-//   - flagValue == FlagAll (bare --workspace): widen using the cascade below,
-//     locating the workspace file via $GH_OPTIVEM_WORKSPACE or a walk-up.
+//   - flagValue == FlagAll (bare --workspace): widen to the workspace file
+//     located via $GH_OPTIVEM_WORKSPACE or a walk-up from CWD; an error when
+//     neither finds one.
 //   - flagValue == <dir> (--workspace <dir>): widen to the workspace file in
 //     that directory.
 //
@@ -144,9 +145,33 @@ func resolveScope(flagValue, envValue, cwd string) (Scope, error) {
 		return resolveSingleRepo(cwd)
 	}
 	if flagValue == FlagAll {
-		flagValue = ""
+		// Bare --workspace: locate the workspace file via the env var or a
+		// walk-up, and fail loudly when there is none (never fall back to
+		// project or single-repo mode: the operator asked for a workspace).
+		dir, err := locateWorkspaceDir(envValue, cwd)
+		if err != nil {
+			return Scope{}, err
+		}
+		flagValue = dir
 	}
 	return resolveFrom(flagValue, envValue, cwd)
+}
+
+// locateWorkspaceDir returns the directory of the workspace file a bare
+// --workspace refers to: $GH_OPTIVEM_WORKSPACE first, then a walk-up from cwd.
+func locateWorkspaceDir(envValue, cwd string) (string, error) {
+	if envValue != "" {
+		wsFile, err := findWorkspaceFile(envValue)
+		if err != nil {
+			return "", fmt.Errorf("workspace: $%s=%s: %w", EnvVar, envValue, err)
+		}
+		return filepath.Dir(wsFile), nil
+	}
+	wsFile, err := walkUpForWorkspace(cwd)
+	if err != nil || wsFile == "" {
+		return "", fmt.Errorf("workspace: --workspace given but no *.code-workspace file found by walking up from %s; set $%s to its directory, pass --workspace <dir>, or drop --workspace to act on the current repo only", cwd, EnvVar)
+	}
+	return filepath.Dir(wsFile), nil
 }
 
 // resolveSingleRepo returns the git repo containing cwd as the whole scope.

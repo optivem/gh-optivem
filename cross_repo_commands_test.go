@@ -1375,3 +1375,61 @@ func TestWorkspaceFlag_BareFormTakesNoValue(t *testing.T) {
 		t.Fatalf("--workspace must use NoOptDefVal=%q for the bare form", workspace.FlagAll)
 	}
 }
+
+func TestRewriteWorkspaceArgs(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{"space form with existing dir", []string{"commit", "--workspace", dir, "msg"}, []string{"commit", "--workspace=" + dir, "msg"}},
+		{"space form path-shaped", []string{"--workspace", "../x/y", "sync"}, []string{"--workspace=../x/y", "sync"}},
+		{"bare then message", []string{"commit", "--workspace", "msg"}, []string{"commit", "--workspace", "msg"}},
+		{"bare then flag", []string{"commit", "--workspace", "--yes"}, []string{"commit", "--workspace", "--yes"}},
+		{"bare last", []string{"sync", "--workspace"}, []string{"sync", "--workspace"}},
+		{"equals form", []string{"sync", "--workspace=" + dir}, []string{"sync", "--workspace=" + dir}},
+		{"after double dash", []string{"commit", "--", "--workspace", dir}, []string{"commit", "--", "--workspace", dir}},
+	}
+	for _, c := range cases {
+		if got := rewriteWorkspaceArgs(c.in); strings.Join(got, "\x00") != strings.Join(c.want, "\x00") {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// parseWorkspaceArgs parses args the way main does and returns the resulting
+// --workspace value and the positional arguments of the matched verb.
+func parseWorkspaceArgs(t *testing.T, args []string) (string, []string) {
+	t.Helper()
+	old := workspaceFlagValue
+	defer func() { workspaceFlagValue = old }()
+	workspaceFlagValue = ""
+	root := newRootCmd()
+	args = rewriteWorkspaceArgs(args)
+	sub, _, err := root.Find(args)
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if err := sub.ParseFlags(args); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return workspaceFlagValue, sub.Flags().Args()
+}
+
+func TestWorkspaceFlag_ParsedForms(t *testing.T) {
+	dir := t.TempDir()
+	if v, pos := parseWorkspaceArgs(t, []string{"commit", "--workspace", dir, "msg"}); v != dir || len(pos) != 2 || pos[len(pos)-1] != "msg" {
+		t.Errorf("space form: value=%q positionals=%q", v, pos)
+	}
+	if v, _ := parseWorkspaceArgs(t, []string{"commit", "--workspace=" + dir, "msg"}); v != dir {
+		t.Errorf("equals form: value=%q", v)
+	}
+	v, pos := parseWorkspaceArgs(t, []string{"commit", "--workspace", "msg"})
+	if v != workspace.FlagAll || pos[len(pos)-1] != "msg" {
+		t.Errorf("bare form: value=%q positionals=%q (msg must stay the commit message)", v, pos)
+	}
+	if v, _ := parseWorkspaceArgs(t, []string{"sync"}); v != "" {
+		t.Errorf("no flag: value=%q", v)
+	}
+}

@@ -112,7 +112,9 @@ func main() {
 	// e.g. `config` lists init → validate → preflight, the sequence a user runs.
 	cobra.EnableCommandSorting = false
 
-	if err := newRootCmd().Execute(); err != nil {
+	root := newRootCmd()
+	root.SetArgs(rewriteWorkspaceArgs(os.Args[1:]))
+	if err := root.Execute(); err != nil {
 		// A flag or argument error on `init --json` happens before init runs;
 		// still give `| jq` an error object instead of empty input.
 		if initJSONRequested(os.Args[1:]) {
@@ -868,6 +870,41 @@ type initSummary struct {
 
 // realStdout is the process stdout before init --json swaps os.Stdout.
 var realStdout = os.Stdout
+
+// rewriteWorkspaceArgs turns `--workspace <dir>` into `--workspace=<dir>`.
+// The root --workspace flag has an optional value (NoOptDefVal), and pflag
+// never lets such a flag consume the next argument, so the space form would
+// otherwise read as a bare --workspace plus a stray positional. The next
+// argument is taken as the directory only when it is an existing directory or
+// path-shaped (a separator, no whitespace); anything else (e.g. a commit
+// message) stays a positional after a bare --workspace. Arguments after `--`
+// are left alone.
+func rewriteWorkspaceArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return append(out, args[i:]...)
+		}
+		if a == "--workspace" && i+1 < len(args) && looksLikeWorkspaceDir(args[i+1]) {
+			out = append(out, "--workspace="+args[i+1])
+			i++
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func looksLikeWorkspaceDir(v string) bool {
+	if v == "" || strings.HasPrefix(v, "-") {
+		return false
+	}
+	if info, err := os.Stat(v); err == nil && info.IsDir() {
+		return true
+	}
+	return strings.ContainsAny(v, `/\`) && !strings.ContainsAny(v, " 	")
+}
 
 // initJSONRequested reports whether args are an `init` invocation with --json:
 // the first non-flag argument is "init" (a value-taking root flag such as

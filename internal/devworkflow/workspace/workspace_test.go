@@ -788,3 +788,23 @@ func TestResolveScope_WorkspaceDir_AllFolders(t *testing.T) {
 		t.Fatalf("want workspace from dir, got mode=%v folders=%v", scope.Mode, scope.Folders)
 	}
 }
+
+func TestResolveScope_BareWorkspaceFlag_NoWorkspaceFile_FailsLoud(t *testing.T) {
+	repo := t.TempDir()
+	makeGitRepo(t, repo)
+	_, err := resolveScope(FlagAll, "", repo)
+	if err == nil {
+		t.Fatal("expected an error when bare --workspace finds no workspace file")
+	}
+	if !strings.Contains(err.Error(), EnvVar) || !strings.Contains(err.Error(), "--workspace <dir>") {
+		t.Errorf("error should say how to fix it, got: %v", err)
+	}
+}
+
+func TestResolveScope_BareWorkspaceFlag_BadEnvVar_Errors(t *testing.T) {
+	repo := t.TempDir()
+	makeGitRepo(t, repo)
+	if _, err := resolveScope(FlagAll, filepath.Join(t.TempDir(), "nope"), repo); err == nil {
+		t.Fatal("expected an error for an env var pointing nowhere")
+	}
+}

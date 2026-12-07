@@ -707,7 +707,7 @@ The per-command `--yes` flag on `commit` skips the per-repo confirmation directl
 
 `commit`, `sync`, `actions status`, `lint-history` and `stale-branches` act on the **current repo only** by default, even when a `*.code-workspace` file is reachable; the "Mode: single repo" banner says so. Pass `--workspace` to opt into every repo:
 
-- `--workspace` (no value) — widen to every folder of the workspace file, found via the `$GH_OPTIVEM_WORKSPACE` env var (which only locates the file; it never widens the scope by itself) or a walk-up from the current directory. With no workspace file, a `gh-optivem.yaml` with a non-empty `repos:` list (a multitier project's sibling clones) is used instead.
+- `--workspace` (no value) — widen to every folder of the workspace file, found via the `$GH_OPTIVEM_WORKSPACE` env var (which only locates the file; it never widens the scope by itself) or a walk-up from the current directory. With no workspace file found, it fails with an error saying how to fix it.
 - `--workspace <dir>` — widen to the workspace file in that directory.
 - `--repo <name>` (`commit`) — pick one repo of the workspace; it implies `--workspace`. `--paths` still requires `--repo`.
 
