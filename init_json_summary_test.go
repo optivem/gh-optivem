@@ -132,7 +132,7 @@ func TestInitJSONRequested(t *testing.T) {
 	if !initJSONRequested([]string{"init", "--json", "--bogus"}) || !initJSONRequested([]string{"-c", "x", "init", "--json=true"}) {
 		t.Error("init --json must be detected")
 	}
-	if initJSONRequested([]string{"init"}) || initJSONRequested([]string{"doctor", "--json"}) {
+	if initJSONRequested([]string{"init"}) || initJSONRequested([]string{"doctor", "--json"}) || initJSONRequested([]string{"config", "init", "--json"}) {
 		t.Error("only init with --json counts")
 	}
 }

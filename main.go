@@ -116,7 +116,7 @@ func main() {
 		// A flag or argument error on `init --json` happens before init runs;
 		// still give `| jq` an error object instead of empty input.
 		if initJSONRequested(os.Args[1:]) {
-			_ = writeInitErrorJSON(os.Stdout, err.Error(), nil)
+			_ = writeInitErrorJSON(realStdout, err.Error(), nil)
 		}
 		os.Exit(1)
 	}
@@ -865,18 +865,27 @@ type initSummary struct {
 	DurationSeconds int    `json:"duration_seconds"`
 }
 
-// initJSONRequested reports whether args are an `init` invocation with --json.
+// realStdout is the process stdout before init --json swaps os.Stdout.
+var realStdout = os.Stdout
+
+// initJSONRequested reports whether args are an `init` invocation with --json:
+// the first non-flag argument is "init" (a value-taking root flag such as
+// `-c path` is skipped with its value) and --json is present.
 func initJSONRequested(args []string) bool {
-	init, json := false, false
-	for _, a := range args {
+	cmd, json := "", false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		switch {
-		case a == "init":
-			init = true
 		case a == "--json" || strings.HasPrefix(a, "--json="):
 			json = true
+		case a == "-c" || a == "--config" || a == "--workspace" || a == "--confirm":
+			i++ // value follows
+		case strings.HasPrefix(a, "-"):
+		case cmd == "":
+			cmd = a
 		}
 	}
-	return init && json
+	return cmd == "init" && json
 }
 
 // armInitJSON switches `init --json` into JSON mode as early as the flag is
