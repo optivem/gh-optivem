@@ -77,6 +77,9 @@ type usageJSON struct {
 	CacheCreationInputTokens int     `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens     int     `json:"cache_read_input_tokens,omitempty"`
 	TotalCostUSD             float64 `json:"total_cost_usd,omitempty"`
+	// APIKeySource is the step's raw apiKeySource (how it authenticated);
+	// omitempty so pre-feature rows and interactive steps stay unchanged.
+	APIKeySource string `json:"api_key_source,omitempty"`
 }
 
 func recordToJSON(r dispatchRecord) dispatchRecordJSON {
@@ -98,6 +101,7 @@ func recordToJSON(r dispatchRecord) dispatchRecordJSON {
 			CacheCreationInputTokens: r.usage.CacheCreationInputTokens,
 			CacheReadInputTokens:     r.usage.CacheReadInputTokens,
 			TotalCostUSD:             r.usage.TotalCostUSD,
+			APIKeySource:             r.usage.APIKeySource,
 		}
 	}
 	if r.err != nil {
@@ -125,6 +129,7 @@ func recordFromJSON(j dispatchRecordJSON) dispatchRecord {
 			CacheCreationInputTokens: j.Usage.CacheCreationInputTokens,
 			CacheReadInputTokens:     j.Usage.CacheReadInputTokens,
 			TotalCostUSD:             j.Usage.TotalCostUSD,
+			APIKeySource:             j.Usage.APIKeySource,
 		}
 	}
 	if j.Error != "" {

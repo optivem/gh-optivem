@@ -592,3 +592,64 @@ func TestWriteRunDigest_EmptyPathIsNoOp(t *testing.T) {
 		t.Errorf("empty path must be a no-op, got %v", err)
 	}
 }
+
+// TestSummarySidecar_APIKeySourceRoundTripsAndShowsInAuthColumn pins #162: a
+// step's apiKeySource is saved in summary.jsonl and the replayed table has an
+// auth column; a step without one shows "—".
+func TestSummarySidecar_APIKeySourceRoundTripsAndShowsInAuthColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "summary.jsonl")
+	in := []dispatchRecord{
+		{agent: "acceptance-test-writer", model: "opus", effort: "high", elapsed: 5 * time.Second,
+			usage: &clauderun.TokenUsage{InputTokens: 1000, OutputTokens: 100, APIKeySource: "ANTHROPIC_API_KEY"}},
+		{agent: "dsl-implementer", model: "opus", effort: "high", elapsed: 5 * time.Second,
+			usage: &clauderun.TokenUsage{InputTokens: 1000, OutputTokens: 100, APIKeySource: "none"}},
+		{agent: "parse-ticket", model: "sonnet", effort: "low", elapsed: 1 * time.Second},
+	}
+	for _, r := range in {
+		if err := appendSummaryLine(path, r); err != nil {
+			t.Fatalf("appendSummaryLine: %v", err)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"api_key_source":"ANTHROPIC_API_KEY"`) {
+		t.Errorf("summary.jsonl lacks api_key_source:\n%s", raw)
+	}
+	got, err := loadSummary(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].usage.APIKeySource != "ANTHROPIC_API_KEY" || got[1].usage.APIKeySource != "none" {
+		t.Errorf("apiKeySource not round-tripped: %+v %+v", got[0].usage, got[1].usage)
+	}
+
+	var buf bytes.Buffer
+	if err := PrintSummaryFile(&buf, path); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(buf.String(), "\n")
+	var header string
+	for _, l := range lines {
+		if strings.Contains(l, "api-cost") && strings.Contains(l, "elapsed") {
+			header = l
+		}
+	}
+	if !strings.HasSuffix(strings.TrimRight(header, " "), "auth") {
+		t.Errorf("table has no auth column:\n%s", buf.String())
+	}
+	for _, want := range []struct{ agent, auth string }{
+		{"acceptance-test-writer", "ANTHROPIC_API_KEY"}, {"dsl-implementer", "none"}, {"parse-ticket", "—"},
+	} {
+		found := false
+		for _, l := range lines {
+			if strings.Contains(l, want.agent) && strings.HasSuffix(strings.TrimRight(l, " "), want.auth) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("row %s lacks auth %q:\n%s", want.agent, want.auth, buf.String())
+		}
+	}
+}

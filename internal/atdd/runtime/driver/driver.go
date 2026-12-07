@@ -2394,7 +2394,7 @@ func renderAgentSummary(w io.Writer, records []dispatchRecord) {
 		anyUsage     bool
 	)
 
-	const row = "%3s  %-*s  %-*s  %-*s  %-*s  %8s  %8s  %8s  %8s  %8s  %8s\n"
+	const row = "%3s  %-*s  %-*s  %-*s  %-*s  %8s  %8s  %8s  %8s  %8s  %8s  %s\n"
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "=== Agent summary ===")
 	fmt.Fprintf(w, row, "#",
@@ -2402,7 +2402,7 @@ func renderAgentSummary(w io.Writer, records []dispatchRecord) {
 		channelW, "channel",
 		modelW, "model",
 		effortW, "effort",
-		"elapsed", "input", "cache-rd", "cache-wr", "out", "api-cost")
+		"elapsed", "input", "cache-rd", "cache-wr", "out", "api-cost", "auth")
 
 	for i, r := range records {
 		name := summaryAgentLabel(r)
@@ -2423,7 +2423,7 @@ func renderAgentSummary(w io.Writer, records []dispatchRecord) {
 			channelW, r.channel,
 			modelW, r.model,
 			effortW, r.effort,
-			elapsed, input, cacheRead, cacheWrite, out, cost)
+			elapsed, input, cacheRead, cacheWrite, out, cost, summaryAuthLabel(r))
 	}
 
 	// Totals row.
@@ -2434,13 +2434,23 @@ func renderAgentSummary(w io.Writer, records []dispatchRecord) {
 	fmt.Fprintf(w, row,
 		"", agentW, "", channelW, "", modelW, "", effortW, "totals",
 		totalElapsed.Round(time.Second).String(),
-		input, cacheRead, cacheWrite, out, cost)
+		input, cacheRead, cacheWrite, out, cost, "")
 
 	if !anyUsage {
 		fmt.Fprintln(w, "(token + cost capture is headless-only; interactive runs show — for those columns)")
 		return
 	}
 	fmt.Fprintln(w, summaryCostNote)
+}
+
+// summaryAuthLabel is the auth column cell: the step's recorded apiKeySource
+// (raw, as Claude Code reported it), or "—" when none was recorded
+// (interactive mode, pre-feature sidecar rows, no init event).
+func summaryAuthLabel(r dispatchRecord) string {
+	if r.usage == nil || r.usage.APIKeySource == "" {
+		return "—"
+	}
+	return r.usage.APIKeySource
 }
 
 // formatSummaryTokens renders a token count compactly for the agent
