@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/fatih/color"
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
@@ -33,7 +34,6 @@ import (
 	"github.com/optivem/gh-optivem/internal/devworkflow/workspace"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
-	"github.com/mattn/go-isatty"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/kernel/shell"
@@ -113,6 +113,11 @@ func main() {
 	cobra.EnableCommandSorting = false
 
 	if err := newRootCmd().Execute(); err != nil {
+		// A flag or argument error on `init --json` happens before init runs;
+		// still give `| jq` an error object instead of empty input.
+		if initJSONRequested(os.Args[1:]) {
+			_ = writeInitErrorJSON(os.Stdout, err.Error(), nil)
+		}
 		os.Exit(1)
 	}
 }
@@ -281,7 +286,11 @@ error) stdout carries {"error": "..."} instead, never empty input.`,
 			// kind: system by definition, permanently; there is no component
 			// shape of this verb to defer. A component config is authored by
 			// `gh optivem config init --kind component` or by hand.
-			exitIfComponentKind("gh optivem init", "it scaffolds a whole system under test from the template, which is a kind: system operation by definition; author a component config with `gh optivem config init --kind component` instead")
+			armInitJSON(f)
+			if err := requireSystemKind("gh optivem init", "it scaffolds a whole system under test from the template, which is a kind: system operation by definition; author a component config with `gh optivem config init --kind component` instead"); err != nil {
+				_ = writeInitErrorJSON(jsonSummaryOut, err.Error(), nil)
+				exitOnError(err)
+			}
 			runInit(cmd, f)
 		},
 	}
@@ -374,17 +383,8 @@ func runInit(cmd *cobra.Command, f *config.RawFlags) {
 	// In JSON mode stdout carries only the summary object: everything else
 	// (prompts, banner, step output, subprocess output, log lines) is routed
 	// to stderr, and the summary is written to the real stdout at the end.
-	summaryOut := io.Writer(nil)
-	if f.JSON {
-		summaryOut = os.Stdout
-		jsonSummaryOut = summaryOut
-		os.Stdout = os.Stderr
-		color.Output = color.Error
-		// The colour library decided NoColor from the real (piped) stdout at
-		// start-up; the logs now go to stderr, so decide from stderr instead.
-		color.NoColor = !stderrColorEnabled(os.Stderr.Fd(), os.Getenv)
-		log.FatalExitHook = func(msg string) { _ = writeInitErrorJSON(summaryOut, msg, nil) }
-	}
+	armInitJSON(f)
+	summaryOut := jsonSummaryOut
 	pc, sourcePath, err := loadProjectConfigForInit(projectConfigPath, f)
 	if err != nil {
 		log.FatalExit(err.Error())
@@ -863,6 +863,38 @@ type initSummary struct {
 	SystemRepo      string `json:"system_repo"`
 	Errors          int    `json:"errors"`
 	DurationSeconds int    `json:"duration_seconds"`
+}
+
+// initJSONRequested reports whether args are an `init` invocation with --json.
+func initJSONRequested(args []string) bool {
+	init, json := false, false
+	for _, a := range args {
+		switch {
+		case a == "init":
+			init = true
+		case a == "--json" || strings.HasPrefix(a, "--json="):
+			json = true
+		}
+	}
+	return init && json
+}
+
+// armInitJSON switches `init --json` into JSON mode as early as the flag is
+// known (before any exit path): the real stdout is kept for the JSON object,
+// everything else goes to stderr, and a fatal exit prints an error object.
+// Idempotent; a no-op without --json.
+func armInitJSON(f *config.RawFlags) {
+	if !f.JSON || jsonSummaryOut != nil {
+		return
+	}
+	out := os.Stdout
+	jsonSummaryOut = out
+	os.Stdout = os.Stderr
+	color.Output = color.Error
+	// The colour library decided NoColor from the real (piped) stdout at
+	// start-up; the logs now go to stderr, so decide from stderr instead.
+	color.NoColor = !stderrColorEnabled(os.Stderr.Fd(), os.Getenv)
+	log.FatalExitHook = func(msg string) { _ = writeInitErrorJSON(out, msg, nil) }
 }
 
 // jsonSummaryOut is the real stdout while `init --json` runs (nil otherwise);

@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/fatih/color"
+	"github.com/optivem/gh-optivem/internal/kernel/log"
+	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -122,5 +125,28 @@ func TestInitJSONFlagBound(t *testing.T) {
 	}
 	if initCmd.Flags().Lookup("json") == nil {
 		t.Fatal("init has no --json flag")
+	}
+}
+
+func TestInitJSONRequested(t *testing.T) {
+	if !initJSONRequested([]string{"init", "--json", "--bogus"}) || !initJSONRequested([]string{"-c", "x", "init", "--json=true"}) {
+		t.Error("init --json must be detected")
+	}
+	if initJSONRequested([]string{"init"}) || initJSONRequested([]string{"doctor", "--json"}) {
+		t.Error("only init with --json counts")
+	}
+}
+
+// armInitJSON must set the fatal hook before any exit path, and tests must
+// restore the globals it touches.
+func TestArmInitJSONSetsHookAndRestores(t *testing.T) {
+	oldOut, oldColor, oldNoColor, oldHook, oldJSON := os.Stdout, color.Output, color.NoColor, log.FatalExitHook, jsonSummaryOut
+	t.Cleanup(func() {
+		os.Stdout, color.Output, color.NoColor, log.FatalExitHook, jsonSummaryOut = oldOut, oldColor, oldNoColor, oldHook, oldJSON
+	})
+	jsonSummaryOut = nil
+	armInitJSON(&config.RawFlags{JSON: true})
+	if log.FatalExitHook == nil || jsonSummaryOut == nil {
+		t.Fatal("armInitJSON must set the hook and the JSON writer")
 	}
 }
