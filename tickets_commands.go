@@ -137,7 +137,7 @@ func runTicketsAcceptance(ctx context.Context, opts *acceptanceOptions) error {
 		},
 		previousRunSHA: func(workflow, branch string) (string, error) {
 			out, err := execOutput(root, "gh", "run", "list", "-R", repo, "--workflow", workflow,
-				"--status", "success", "--limit", "50", "--json", "headSha,headBranch")
+				"--branch", branch, "--status", "success", "--limit", "1", "--json", "headSha,headBranch")
 			if err != nil {
 				return "", fmt.Errorf("find the previous successful run of %q: %w", workflow, err)
 			}
@@ -152,7 +152,11 @@ func runTicketsAcceptance(ctx context.Context, opts *acceptanceOptions) error {
 			return out == "true", err
 		},
 	}
-	deps.branch = os.Getenv("GITHUB_REF_NAME")
+	// On pull_request events GITHUB_REF_NAME is "<N>/merge"; the PR's source branch is GITHUB_HEAD_REF.
+	deps.branch = os.Getenv("GITHUB_HEAD_REF")
+	if deps.branch == "" {
+		deps.branch = os.Getenv("GITHUB_REF_NAME")
+	}
 	if deps.branch == "" {
 		deps.branch, err = gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
 		if err != nil {
@@ -245,7 +249,9 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 			}
 			if since != "" && !d.commitExists(since) {
 				hint := "fetch the missing history"
-				if sh, serr := d.shallow(); serr == nil && sh {
+				if sh, serr := d.shallow(); serr != nil {
+					hint = fmt.Sprintf("fetch the missing history (could not tell whether the checkout is shallow: %v)", serr)
+				} else if sh {
 					hint = "the checkout is shallow: use fetch-depth: 0"
 				}
 				return fmt.Errorf("tickets acceptance: the previous run's commit %s is not in this clone (%s), or pass --since", since, hint)
