@@ -194,11 +194,17 @@ func classStem(classname string) (stem string, pathDerived, ok bool) {
 	}
 	cn = strings.SplitN(cn, "+", 2)[0]
 	cn = strings.SplitN(cn, "$", 2)[0]
+	cn = strings.SplitN(cn, "`", 2)[0] // C# generic arity: Foo`1
 	if i := strings.LastIndexByte(cn, '.'); i >= 0 {
 		cn = cn[i+1:]
 	}
-	return cn, false, cn != ""
+	// Reporters such as jest-junit, Mocha or vitest write a describe title
+	// ("Place order", "v1.2 orders") as the classname. That is no class name and
+	// cannot be looked up: doubt, never a reason to drop the file.
+	return cn, false, identRE.MatchString(cn)
 }
+
+var identRE = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
 // maxIndexedSources and maxSourceBytes bound the source index; exceeding
 // either is doubt, never a reason to drop a result file.
@@ -215,7 +221,11 @@ type sourceIndex struct {
 	doubt string
 }
 
-var declRE = regexp.MustCompile(`\b(?:class|object|interface|record|struct|enum|trait)\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
+// declRE finds declared type names. Case-insensitive (VB writes `Class`), with
+// `module`/`type` for F#, and an optional second keyword so `enum class Foo`,
+// `record struct Foo` and `data class Foo` record Foo, not the keyword. Matching
+// too much only restores more; it never drops a live result file.
+var declRE = regexp.MustCompile(`(?i)\b(?:class|object|interface|record|struct|enum|trait|module|type)\s+(?:(?:class|struct)\s+)?([A-Za-z_$][A-Za-z0-9_$]*)`)
 
 var skipDirs = map[string]bool{"node_modules": true, ".git": true, ".venv": true, "venv": true, "__pycache__": true, "vendor": true, ".gradle": true, ".idea": true}
 

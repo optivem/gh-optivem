@@ -418,3 +418,29 @@ func TestMergeJUnitIntoEmptyTestsuites(t *testing.T) {
 		}
 	}
 }
+
+// Describe-title classnames (jest-junit, Mocha, vitest) are no class names: the
+// lookup cannot decide, so the result file is restored, never dropped.
+func TestClassStemNonIdentifierIsDoubt(t *testing.T) {
+	for _, cn := range []string{"Place order", "v1.2 orders", "orders: place"} {
+		if _, _, ok := classStem(cn); ok {
+			t.Errorf("classStem(%q) ok = true, want false (doubt)", cn)
+		}
+	}
+	if stem, _, ok := classStem("Shop.Tests.Repo`1"); !ok || stem != "Repo" {
+		t.Errorf("classStem(generic) = %q, %v, want Repo, true", stem, ok)
+	}
+}
+
+func TestDeclREFindsModifiedAndOtherLanguageDeclarations(t *testing.T) {
+	src := "enum class Color\nrecord struct Point\npublic sealed class Orders\nPublic Class VbTests\nmodule FsTests =\nexport class PlaceOrder {}"
+	got := map[string]bool{}
+	for _, m := range declRE.FindAllStringSubmatch(src, -1) {
+		got[m[1]] = true
+	}
+	for _, want := range []string{"Color", "Point", "Orders", "VbTests", "FsTests", "PlaceOrder"} {
+		if !got[want] {
+			t.Errorf("declRE missed %q (got %v)", want, got)
+		}
+	}
+}
