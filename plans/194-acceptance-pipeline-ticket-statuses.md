@@ -17,11 +17,10 @@
 
 ## ▶ Next executable step (resume here)
 
-Step 2: add the status writers (board + labels) behind one interface in `internal/devworkflow/ticketstatus`, with a fake gh runner in tests. Done when `bash scripts/test.sh ./internal/devworkflow/ticketstatus/...` passes. Unblocks Step 3 (the cobra command).
+Step 3: add the cobra command `gh optivem tickets acceptance <start|pass|fail>` (use `ticketstatus.LoadStatuses`, `ParseRefs`, and `ticketstatus.NewRouter(nil, statuses).Set(ctx, ref, role)`; close + comment still to do there). Done when `bash scripts/test.sh . ./internal/devworkflow/...` passes. Unblocks Step 4 (shop wiring).
 
 ## Steps
 
-- [ ] Step 2: Status writers behind one interface: board (find the issue's item on the repo's first open linked project, set Status via the existing GitHub tracker's `SetStatus`; add the issue to the board if missing) and labels (`status: <role>` label swap via REST, creating the label if missing). Board vs labels chosen as the plugin does: `statusSource` setting, else the board when one is linked. Fail fast on 401/403/5xx (never coerce to "no board"). Tests with a fake gh runner. Done when the package tests pass.
 - [ ] Step 3: Cobra command `gh optivem tickets acceptance <start|pass|fail>` with `--since <sha>` (default: the previous successful acceptance run's head SHA, else HEAD only), `--run-url`. start → inAcceptance; pass → inQa if set, else done + close with a comment naming the run; fail → ready + comment `Acceptance failed: <run-url>`. Command tests in the root package. Help text + `docs/cli-reference.md` entry. Done when `bash scripts/test.sh . ./internal/devworkflow/...` passes.
 - [ ] Step 4: Wire shop: `_acceptance-stage.yml` calls `gh optivem tickets acceptance start` before the tests and `pass`/`fail` in a final `if: always()` job. This is optivem/shop's work: file an optivem/shop issue blocked by optivem/gh-optivem#194 (or do it in the shop clone with its own commit if its gate is quick). Done when the shop issue exists or the shop commit is pushed.
 

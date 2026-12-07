@@ -805,6 +805,11 @@ func (t *Tracker) lookupStatusOption(ctx context.Context, optionName string) (fi
 // Default runner
 // ---------------------------------------------------------------------------
 
+// DefaultRunner returns the GhRunner that shells out to the real `gh` CLI
+// (with the one-shot 401 retry), for callers outside this package that need
+// the same runner New falls back to.
+func DefaultRunner() GhRunner { return execGh{} }
+
 type execGh struct{}
 
 func (execGh) Run(ctx context.Context, args ...string) ([]byte, error) {
