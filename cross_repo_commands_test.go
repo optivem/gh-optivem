@@ -1436,11 +1436,11 @@ func TestWorkspaceFlag_ParsedForms(t *testing.T) {
 
 func TestSelectActionsRepos(t *testing.T) {
 	folders := []string{"/ws/shop", "/ws/other"}
-	nwo := func(f string) string {
+	nwo := func(f string) (string, error) {
 		if f == "/ws/shop" {
-			return "optivem/shop"
+			return "optivem/shop", nil
 		}
-		return ""
+		return "", fmt.Errorf("no remote")
 	}
 	for _, repo := range []string{"shop", "optivem/shop"} {
 		got, err := selectActionsRepos(folders, repo, nwo)
@@ -1453,6 +1453,12 @@ func TestSelectActionsRepos(t *testing.T) {
 	}
 	if _, err := selectActionsRepos(folders, "other-org/shop", nwo); err == nil {
 		t.Error("owner mismatch should fail")
+	}
+	if _, err := selectActionsRepos(folders, "evil-org/other", nwo); err == nil || !strings.Contains(err.Error(), "evil-org") {
+		t.Errorf("owner given + unreadable remote should fail naming the owner, got %v", err)
+	}
+	if got, err := selectActionsRepos(folders, "other", nwo); err != nil || len(got) != 1 {
+		t.Errorf("bare name needs no remote: %v, %v", got, err)
 	}
 	_, err := selectActionsRepos(folders, "nope", nwo)
 	if err == nil || !strings.Contains(err.Error(), `"nope"`) {

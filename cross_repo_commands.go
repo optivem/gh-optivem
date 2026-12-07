@@ -833,9 +833,9 @@ func newActionsStatusCmd() *cobra.Command {
 
 // selectActionsRepos narrows folders to the repo named by --repo ("" keeps
 // all). A bare <name> matches the folder base name; <owner/repo> also needs
-// the owner to match the folder's remote (nwoOf), and the owner is ignored
-// when the remote cannot be told. An unknown repo is an error.
-func selectActionsRepos(folders []string, repo string, nwoOf func(folder string) string) ([]string, error) {
+// the owner to match the folder's remote (nwoOf), and an unreadable
+// remote is an error when an owner is given. An unknown repo is an error.
+func selectActionsRepos(folders []string, repo string, nwoOf func(folder string) (string, error)) ([]string, error) {
 	if repo == "" {
 		return folders, nil
 	}
@@ -849,7 +849,11 @@ func selectActionsRepos(folders []string, repo string, nwoOf func(folder string)
 			continue
 		}
 		if owner != "" {
-			if nwo := nwoOf(f); nwo != "" && !strings.EqualFold(nwo, owner+"/"+name) {
+			nwo, err := nwoOf(f)
+			if err != nil {
+				return nil, fmt.Errorf("--repo %q names owner %q but the remote of %s cannot be read: %w", repo, owner, f, err)
+			}
+			if !strings.EqualFold(nwo, owner+"/"+name) {
 				continue
 			}
 		}
@@ -881,12 +885,12 @@ func runActionsStatus(repoFilter string) error {
 	if err != nil {
 		return err
 	}
-	folders, err := selectActionsRepos(scope.Folders, repoFilter, func(f string) string {
+	folders, err := selectActionsRepos(scope.Folders, repoFilter, func(f string) (string, error) {
 		out, err := shell.RunWithRetry(`gh repo view --json nameWithOwner -q .nameWithOwner`, false, f)
 		if err != nil {
-			return ""
+			return "", err
 		}
-		return strings.TrimSpace(out)
+		return strings.TrimSpace(out), nil
 	})
 	if err != nil {
 		return fmt.Errorf("%w (workspace: %s)", err, scopeBannerLine(scope))
