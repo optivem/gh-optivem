@@ -21,6 +21,7 @@ func TestParseRefs(t *testing.T) {
 		{"qualified only, no default needed", []string{"z/w#2"}, "", []Ref{{"z", "w", 2}}, false},
 		{"bare with empty default errors", []string{"x #1 y z/w#2"}, "", nil, true},
 		{"bare with malformed default errors", []string{"x #1"}, "norepo", nil, true},
+		{"merge pull request not collected", []string{"Merge pull request #12 from a/b\n\nFix (#7)"}, "o/r", []Ref{{"o", "r", 7}}, false},
 		{"dot repo ignored", []string{"o/..#3 o/.#4"}, "o/r", nil, false},
 		{"none", []string{"no refs here"}, "o/r", nil, false},
 		{"line start", []string{"#5 start"}, "o/r", []Ref{{"o", "r", 5}}, false},

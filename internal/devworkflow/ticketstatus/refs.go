@@ -29,6 +29,10 @@ func (r Ref) String() string {
 // bare `#N` from matching inside a word or path (`abc#1`, `a/b/c#1`).
 var refPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.-])(?:([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+))?#(\d+)\b`)
 
+// mergePRPattern matches the "Merge pull request #N" subject git and GitHub
+// write for merged PRs; N there is a PR number, never a ticket.
+var mergePRPattern = regexp.MustCompile(`Merge pull request #\d+`)
+
 // ParseRefs collects the issue refs in the commit messages, deduplicated, in
 // order of first appearance. A bare `#N` means defaultRepo ("owner/repo");
 // when a bare ref is present and defaultRepo is empty or malformed, ParseRefs
@@ -40,6 +44,7 @@ func ParseRefs(messages []string, defaultRepo string) ([]Ref, error) {
 	var refs []Ref
 	seen := map[Ref]bool{}
 	for _, msg := range messages {
+		msg = mergePRPattern.ReplaceAllString(msg, "")
 		for _, m := range refPattern.FindAllStringSubmatch(msg, -1) {
 			n, err := strconv.Atoi(m[3])
 			if err != nil || n <= 0 {

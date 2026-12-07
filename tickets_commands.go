@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -39,8 +40,14 @@ type acceptanceDeps struct {
 	commitMessages func(since string) ([]string, error)
 	// previousRunSHA returns the head SHA of the workflow's last successful
 	// run, or "" when there is none.
-	previousRunSHA func(workflow string) (string, error)
-	out            io.Writer
+	previousRunSHA func(workflow, branch string) (string, error)
+	// branch is the current branch (the previous-run lookup is scoped to it).
+	branch string
+	// commitExists reports whether the commit is in the local clone;
+	// shallow reports whether the clone is shallow.
+	commitExists func(sha string) bool
+	shallow      func() (bool, error)
+	out          io.Writer
 }
 
 func newTicketsCmd() *cobra.Command {
@@ -128,23 +135,68 @@ func runTicketsAcceptance(ctx context.Context, opts *acceptanceOptions) error {
 			}
 			return strings.Split(out, "\x00"), nil
 		},
-		previousRunSHA: func(workflow string) (string, error) {
+		previousRunSHA: func(workflow, branch string) (string, error) {
 			out, err := execOutput(root, "gh", "run", "list", "-R", repo, "--workflow", workflow,
-				"--status", "success", "--limit", "1", "--json", "headSha", "--jq", ".[0].headSha // \"\"")
+				"--status", "success", "--limit", "50", "--json", "headSha,headBranch")
 			if err != nil {
 				return "", fmt.Errorf("find the previous successful run of %q: %w", workflow, err)
 			}
-			return out, nil
+			return pickPreviousSHA([]byte(out), branch)
 		},
+		commitExists: func(sha string) bool {
+			_, err := gitOutput(root, "cat-file", "-e", sha+"^{commit}")
+			return err == nil
+		},
+		shallow: func() (bool, error) {
+			out, err := gitOutput(root, "rev-parse", "--is-shallow-repository")
+			return out == "true", err
+		},
+	}
+	deps.branch = os.Getenv("GITHUB_REF_NAME")
+	if deps.branch == "" {
+		deps.branch, err = gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+		if err != nil {
+			return fmt.Errorf("tickets acceptance: resolve the current branch: %w", err)
+		}
 	}
 	o := *opts
 	if o.RunURL == "" && os.Getenv("GITHUB_RUN_ID") != "" && os.Getenv("GITHUB_SERVER_URL") != "" {
 		o.RunURL = os.Getenv("GITHUB_SERVER_URL") + "/" + repo + "/actions/runs/" + os.Getenv("GITHUB_RUN_ID")
 	}
 	if o.Workflow == "" {
-		o.Workflow = os.Getenv("GITHUB_WORKFLOW")
+		o.Workflow = defaultWorkflow(os.Getenv("GITHUB_WORKFLOW_REF"), os.Getenv("GITHUB_WORKFLOW"))
 	}
 	return acceptanceRun(ctx, deps, o)
+}
+
+// defaultWorkflow prefers the workflow file named by $GITHUB_WORKFLOW_REF
+// ("owner/repo/.github/workflows/x.yml@refs/heads/main" -> "x.yml"), which is
+// unambiguous, over the display name.
+func defaultWorkflow(workflowRef, name string) string {
+	if i := strings.Index(workflowRef, "@"); i > 0 {
+		if p := workflowRef[:i]; strings.Contains(p, ".github/workflows/") {
+			return p[strings.LastIndex(p, "/")+1:]
+		}
+	}
+	return name
+}
+
+// pickPreviousSHA returns the head SHA of the newest run on the branch from
+// `gh run list --json headSha,headBranch` output (newest first), or "".
+func pickPreviousSHA(data []byte, branch string) (string, error) {
+	var runs []struct {
+		HeadSha    string `json:"headSha"`
+		HeadBranch string `json:"headBranch"`
+	}
+	if err := json.Unmarshal(data, &runs); err != nil {
+		return "", fmt.Errorf("parse run list: %w", err)
+	}
+	for _, r := range runs {
+		if r.HeadBranch == branch {
+			return r.HeadSha, nil
+		}
+	}
+	return "", nil
 }
 
 func gitOutput(dir string, args ...string) (string, error) {
@@ -184,9 +236,19 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 		if opts.Workflow == "" {
 			fmt.Fprintln(d.out, "No --since and no workflow known: reading HEAD only.")
 		} else {
-			since, err = d.previousRunSHA(opts.Workflow)
+			if d.branch == "" || d.branch == "HEAD" {
+				return errors.New("tickets acceptance: no current branch (detached HEAD): pass --since")
+			}
+			since, err = d.previousRunSHA(opts.Workflow, d.branch)
 			if err != nil {
 				return err
+			}
+			if since != "" && !d.commitExists(since) {
+				hint := "fetch the missing history"
+				if sh, serr := d.shallow(); serr == nil && sh {
+					hint = "the checkout is shallow: use fetch-depth: 0"
+				}
+				return fmt.Errorf("tickets acceptance: the previous run's commit %s is not in this clone (%s), or pass --since", since, hint)
 			}
 			if since == "" {
 				fmt.Fprintf(d.out, "No previous successful run of %q: reading HEAD only.\n", opts.Workflow)
@@ -209,6 +271,9 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 	for _, ref := range refs {
 		err := applyAcceptance(ctx, d, router, statuses, ref, opts)
 		if errors.Is(err, ticketstatus.ErrIssueNotFound) {
+			if !strings.EqualFold(ref.Owner+"/"+ref.Repo, d.repo) {
+				return fmt.Errorf("tickets acceptance: %s not found: GitHub answers 404 for a private repo the token cannot see, so this fails the run; give the token access to %s/%s (repo scope, or issues:write)", ref, ref.Owner, ref.Repo)
+			}
 			fmt.Fprintf(d.out, "warning: %s does not exist, skipped\n", ref)
 			continue
 		}
@@ -220,6 +285,14 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 }
 
 func applyAcceptance(ctx context.Context, d *acceptanceDeps, r *ticketstatus.Router, st ticketstatus.Statuses, ref ticketstatus.Ref, opts acceptanceOptions) error {
+	isPR, err := ticketstatus.IsPullRequest(ctx, d.gh, ref)
+	if err != nil {
+		return err
+	}
+	if isPR {
+		fmt.Fprintf(d.out, "warning: %s is a pull request, not an issue, skipped\n", ref)
+		return nil
+	}
 	role := ticketstatus.RoleInAcceptance
 	comment := ""
 	closeIssue := false

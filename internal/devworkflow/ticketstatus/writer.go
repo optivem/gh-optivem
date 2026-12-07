@@ -72,6 +72,26 @@ func notFoundOr(err error, ref Ref, format string) error {
 	return fmt.Errorf(format, err)
 }
 
+// IsPullRequest reports whether the number refers to a pull request rather
+// than an issue (REST /issues/N serves both). A missing issue is
+// ErrIssueNotFound; any other failure is returned as is.
+func IsPullRequest(ctx context.Context, gh ghtracker.GhRunner, ref Ref) (bool, error) {
+	if gh == nil {
+		gh = ghtracker.DefaultRunner()
+	}
+	out, err := gh.Run(ctx, "api", "repos/"+ref.Owner+"/"+ref.Repo+"/issues/"+strconv.Itoa(ref.Number))
+	if err != nil {
+		return false, notFoundOr(err, ref, fmt.Sprintf("ticketstatus: read %s: %%w", ref))
+	}
+	var resp struct {
+		PullRequest json.RawMessage `json:"pull_request"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return false, fmt.Errorf("ticketstatus: parse %s: %w", ref, err)
+	}
+	return len(resp.PullRequest) > 0 && string(resp.PullRequest) != "null", nil
+}
+
 // Comment posts a comment on the issue.
 func Comment(ctx context.Context, gh ghtracker.GhRunner, ref Ref, body string) error {
 	if gh == nil {
@@ -398,6 +418,7 @@ func (w *LabelWriter) Set(ctx context.Context, ref Ref, role Role) error {
 		}
 	}
 	for _, s := range stale {
+		// 404: the label is already gone (removed concurrently), which is the state we want.
 		if _, err := w.gh.Run(ctx, "api", "-X", "DELETE", issuePath+"/"+url.PathEscape(s)); err != nil && !isHTTP404(err) {
 			return fmt.Errorf("ticketstatus: remove label %q from %s: %w", s, ref, err)
 		}

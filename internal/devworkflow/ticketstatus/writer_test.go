@@ -349,3 +349,26 @@ func TestCommentAndClose(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestIsPullRequest(t *testing.T) {
+	gh := &fakeGh{t: t}
+	gh.on("issues/5", `{"number":5,"pull_request":{"url":"x"}}`, nil)
+	if pr, err := IsPullRequest(context.Background(), gh, testRef); err != nil || !pr {
+		t.Fatalf("got %v, %v", pr, err)
+	}
+	gh = &fakeGh{t: t}
+	gh.on("issues/5", `{"number":5}`, nil)
+	if pr, err := IsPullRequest(context.Background(), gh, testRef); err != nil || pr {
+		t.Fatalf("got %v, %v", pr, err)
+	}
+	gh = &fakeGh{t: t}
+	gh.on("issues/5", "", errors.New("HTTP 404"))
+	if _, err := IsPullRequest(context.Background(), gh, testRef); !errors.Is(err, ErrIssueNotFound) {
+		t.Fatalf("got %v", err)
+	}
+	gh = &fakeGh{t: t}
+	gh.on("issues/5", "", errors.New("HTTP 403"))
+	if _, err := IsPullRequest(context.Background(), gh, testRef); err == nil || errors.Is(err, ErrIssueNotFound) {
+		t.Fatalf("got %v", err)
+	}
+}
