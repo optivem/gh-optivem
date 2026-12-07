@@ -253,7 +253,7 @@ func runDriverCommand(cmd *cobra.Command, f *driverRunFlags, opts driver.Options
 		}
 		exitOnError(err)
 	}
-	cfg, err := runImplementPreflight(resolvedConfigPath, f.workspace, f.manualAgents)
+	cfg, err := runImplementPreflight(resolvedConfigPath, f.workspace, f.manualAgents, opts.ProcessName)
 	exitSetup("preflight", err)
 	hooks, err := overrideHooksFromConfig(cfg)
 	exitSetup("config", err)
@@ -420,7 +420,7 @@ func exportConfigForShellOuts(resolvedConfigPath string) {
 // second LoadFromPath. The driver still re-loads internally via
 // loadDriverConfig — the double load is deliberate and a config file is
 // small enough that the second read is free.
-func runImplementPreflight(configPath string, workspace string, manualAgents bool) (*projectconfig.Config, error) {
+func runImplementPreflight(configPath string, workspace string, manualAgents bool, entry string) (*projectconfig.Config, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, fmt.Errorf("preflight: getwd: %w", err)
@@ -439,6 +439,11 @@ func runImplementPreflight(configPath string, workspace string, manualAgents boo
 	if err != nil {
 		return nil, err
 	}
+	// Check only the layer keys the process this command runs can reach.
+	if entry == "" {
+		entry = driver.DefaultProcessName
+	}
+	opts.Entry = entry
 	if !manualAgents {
 		opts.ClaudeCheck = preflight.VerifyClaude
 	}

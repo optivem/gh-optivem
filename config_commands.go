@@ -28,6 +28,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/preflight"
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/config/configinit"
@@ -824,6 +825,12 @@ func runConfigPreflight(yamlPath string, optsFor func(*projectconfig.Config) (pr
 	if err != nil {
 		return "", err
 	}
+	// No specific target: check what `implement` needs for its default entry,
+	// and say so.
+	if opts.Entry == "" {
+		opts.Entry = driver.DefaultProcessName
+	}
+	fmt.Fprintf(os.Stderr, "preflight: layer keys checked for the %q process (what `gh optivem implement` needs)\n", opts.Entry)
 	if err := preflight.Run(context.Background(), cfg, opts); err != nil {
 		return "", err
 	}

@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -95,6 +96,17 @@ type Options struct {
 	// skip both sweeps — the function-level contract tests rely on this, and
 	// any future caller that wants the structural-only checks can pass nil.
 	Engine *statemachine.Engine
+
+	// Entry is the process the command will run (`main` for implement and
+	// `config preflight`, `characterize` for characterize). The engine sweeps
+	// check only the processes reachable from it through call edges, so a repo
+	// only needs the layer keys the command can actually reach (#136). Empty
+	// checks every process of the engine (structural tests).
+	Entry string
+
+	// Out receives notes (a skipped check, the entry that was checked). nil =
+	// os.Stderr.
+	Out io.Writer
 
 	// MissingEnvVars, when non-nil, returns the names of every required
 	// credential environment variable that is currently unset. Each name
@@ -175,12 +187,12 @@ func Run(ctx context.Context, cfg *projectconfig.Config, opts Options) error {
 	failures = append(failures, requiredAdapterMemberFailures(cfg)...)
 
 	// Scope-resolution sweep (optional; only runs when an engine is wired).
-	failures = append(failures, runScopeResolutionChecks(cfg, opts.Engine)...)
+	failures = append(failures, runScopeResolutionChecks(cfg, opts.Engine, opts.Entry)...)
 
 	// Every layer key any MID scope in the engine uses, plus the keys non-scope
 	// code reads (the characterize assertion gate), resolved up front so a
 	// missing system-test.paths.<key> is named here, not after agents ran.
-	failures = append(failures, runRequiredLayerChecks(cfg, opts.Engine)...)
+	failures = append(failures, runRequiredLayerChecks(cfg, opts.Engine, opts.Entry, opts.Out, failures)...)
 
 	// Scope-block render dry-run (optional; only runs when an engine is wired).
 	// Exercises the exact render path a live dispatch takes — for every
@@ -189,7 +201,7 @@ func Run(ctx context.Context, cfg *projectconfig.Config, opts Options) error {
 	// leak an unresolvable scope key into a prompt (the multitier system-path
 	// collapse, a Family B key with a blank cfg path) aborts here, before the
 	// BPMN main process, instead of 20 minutes into a run (plan 20260619-1953).
-	failures = append(failures, runScopeRenderChecks(cfg, opts.Engine)...)
+	failures = append(failures, runScopeRenderChecks(cfg, opts.Engine, opts.Entry)...)
 
 	// Suite-existence sweep (optional; only runs when an engine is wired).
 	// Resolve the project's tests.yaml against the system-test repo's local
@@ -296,12 +308,12 @@ func tierLocalFailure(tier tierCheck, full string) string {
 // (`task-name: "fix-${failure-kind}"`) are skipped because their scope is
 // inherited from `originating-task-name` at runtime and they have no
 // concrete MID identity of their own.
-func runScopeResolutionChecks(cfg *projectconfig.Config, eng *statemachine.Engine) []string {
+func runScopeResolutionChecks(cfg *projectconfig.Config, eng *statemachine.Engine, entry string) []string {
 	if eng == nil || cfg == nil {
 		return nil
 	}
 	var failures []string
-	for processName, proc := range eng.Processes {
+	for processName, proc := range reachableProcesses(eng, entry) {
 		node, ok := firstConcreteMID(proc)
 		if !ok {
 			continue
@@ -397,7 +409,7 @@ func scopeListFailure(processName, listName string, layers []string, cfg *projec
 // non-empty (scope: none / command-only MIDs leave ${scope-block} unfilled),
 // so this mirror skips a MID whose either list is empty. Templated fix-*
 // task-names are skipped — same rationale as runScopeResolutionChecks.
-func runScopeRenderChecks(cfg *projectconfig.Config, eng *statemachine.Engine) []string {
+func runScopeRenderChecks(cfg *projectconfig.Config, eng *statemachine.Engine, entry string) []string {
 	if eng == nil || cfg == nil {
 		return nil
 	}
@@ -409,7 +421,7 @@ func runScopeRenderChecks(cfg *projectconfig.Config, eng *statemachine.Engine) [
 		}
 	}
 	var failures []string
-	for processName, proc := range eng.Processes {
+	for processName, proc := range reachableProcesses(eng, entry) {
 		node, ok := firstConcreteMID(proc)
 		if !ok {
 			continue
@@ -946,24 +958,67 @@ func requiredAdapterMemberFailures(cfg *projectconfig.Config) []string {
 	return failures
 }
 
-// runRequiredLayerChecks resolves every layer key the commands can need and
-// returns one failure per key that does not resolve (the resolver's message
-// names the missing system-test.paths.<key>). The key set is the union of the
-// read:/write: layers of every node in every process of the engine (not only
-// the first MID per process, which runScopeResolutionChecks covers) plus
-// actions.NonScopeLayerKeys (readers outside MID scopes). A nil engine skips the
-// check (the optional-check convention; the commands always wire the engine). Since Validate no longer demands the
-// Family B block (optivem/gh-optivem#136), this is the start-of-command check.
-func runRequiredLayerChecks(cfg *projectconfig.Config, eng *statemachine.Engine) []string {
+// reachableProcesses returns the processes reachable from entry by following
+// call edges (a node's `process:`), entry included. An empty entry (or one the
+// engine does not define) returns every process: the callers then check the
+// whole flow rather than silently checking nothing.
+func reachableProcesses(eng *statemachine.Engine, entry string) map[string]*statemachine.Process {
+	if _, ok := eng.Processes[entry]; entry == "" || !ok {
+		return eng.Processes
+	}
+	out := map[string]*statemachine.Process{}
+	queue := []string{entry}
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		if _, seen := out[name]; seen {
+			continue
+		}
+		proc, ok := eng.Processes[name]
+		if !ok {
+			continue
+		}
+		out[name] = proc
+		for _, node := range proc.Nodes {
+			if node.Raw.Process != "" {
+				queue = append(queue, node.Raw.Process)
+			}
+		}
+	}
+	return out
+}
+
+// assertionGateAction is the service task of characterize's assertion gate,
+// the one reader of layer keys outside MID scopes (actions.NonScopeLayerKeys).
+const assertionGateAction = "check-no-assertion-removed"
+
+// runRequiredLayerChecks resolves every layer key the run can need and returns
+// one failure per key that does not resolve (the resolver's message names the
+// missing system-test.paths.<key>). The key set is the read:/write: layers of
+// every node in the processes reachable from entry, plus
+// actions.NonScopeLayerKeys only when the run can reach the assertion gate. A
+// repo therefore needs only the keys its command reaches (#136). Failures
+// already reported (existing) are not repeated. The check is skipped, with a
+// note on out, for a nil engine, a config without system.architecture or a
+// component config. Keys containing "${" are skipped: a templated key has no
+// static value to resolve.
+func runRequiredLayerChecks(cfg *projectconfig.Config, eng *statemachine.Engine, entry string, out io.Writer, existing []string) []string {
+	if out == nil {
+		out = os.Stderr
+	}
 	if eng == nil || cfg == nil || cfg.System.Architecture == "" {
+		fmt.Fprintln(out, "preflight: required-layer check skipped (no engine or no system.architecture)")
 		return nil
 	}
+	procs := reachableProcesses(eng, entry)
 	keys := map[string]struct{}{}
-	for _, k := range actions.NonScopeLayerKeys() {
-		keys[k] = struct{}{}
-	}
-	for _, proc := range eng.Processes {
+	for _, proc := range procs {
 		for _, node := range proc.Nodes {
+			if node.Raw.Action == assertionGateAction {
+				for _, k := range actions.NonScopeLayerKeys() {
+					keys[k] = struct{}{}
+				}
+			}
 			for _, list := range [][]string{node.Raw.Read, node.Raw.Write} {
 				for _, k := range list {
 					if k != "" && !strings.Contains(k, "${") {
@@ -980,7 +1035,18 @@ func runRequiredLayerChecks(cfg *projectconfig.Config, eng *statemachine.Engine)
 	sort.Strings(sorted)
 	var failures []string
 	for _, k := range sorted {
-		if _, err := actions.ResolveLayerPaths([]string{k}, cfg); err != nil {
+		_, err := actions.ResolveLayerPaths([]string{k}, cfg)
+		if err == nil {
+			continue
+		}
+		dup := false
+		for _, e := range existing {
+			if strings.Contains(e, err.Error()) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
 			failures = append(failures, "required layer: "+err.Error())
 		}
 	}
