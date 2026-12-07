@@ -27,7 +27,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -96,17 +95,6 @@ type Options struct {
 	// skip both sweeps — the function-level contract tests rely on this, and
 	// any future caller that wants the structural-only checks can pass nil.
 	Engine *statemachine.Engine
-
-	// Entry is the process the command will run (`main` for implement and
-	// `config preflight`, `characterize` for characterize). The engine sweeps
-	// check only the processes reachable from it through call edges, so a repo
-	// only needs the layer keys the command can actually reach (#136). Empty
-	// checks every process of the engine (structural tests).
-	Entry string
-
-	// Out receives notes (a skipped check, the entry that was checked). nil =
-	// os.Stderr.
-	Out io.Writer
 
 	// MissingEnvVars, when non-nil, returns the names of every required
 	// credential environment variable that is currently unset. Each name
@@ -181,18 +169,8 @@ func Run(ctx context.Context, cfg *projectconfig.Config, opts Options) error {
 	failures = append(failures, runSonarChecks(ctx, cfg, opts)...)
 	failures = append(failures, runBoardURLCheck(ctx, cfg, opts.BoardURLOK)...)
 
-	// Required adapter channel members (Validate does not demand them, so
-	// each command checks what it needs at its own start). The scope sweep
-	// below reports any missing system-test.paths.<key> its MIDs use.
-	failures = append(failures, requiredAdapterMemberFailures(cfg)...)
-
 	// Scope-resolution sweep (optional; only runs when an engine is wired).
-	failures = append(failures, runScopeResolutionChecks(cfg, opts.Engine, opts.Entry)...)
-
-	// Every layer key any MID scope in the engine uses, plus the keys non-scope
-	// code reads (the characterize assertion gate), resolved up front so a
-	// missing system-test.paths.<key> is named here, not after agents ran.
-	failures = append(failures, runRequiredLayerChecks(cfg, opts.Engine, opts.Entry, opts.Out, failures)...)
+	failures = append(failures, runScopeResolutionChecks(cfg, opts.Engine)...)
 
 	// Scope-block render dry-run (optional; only runs when an engine is wired).
 	// Exercises the exact render path a live dispatch takes — for every
@@ -201,7 +179,7 @@ func Run(ctx context.Context, cfg *projectconfig.Config, opts Options) error {
 	// leak an unresolvable scope key into a prompt (the multitier system-path
 	// collapse, a Family B key with a blank cfg path) aborts here, before the
 	// BPMN main process, instead of 20 minutes into a run (plan 20260619-1953).
-	failures = append(failures, runScopeRenderChecks(cfg, opts.Engine, opts.Entry)...)
+	failures = append(failures, runScopeRenderChecks(cfg, opts.Engine)...)
 
 	// Suite-existence sweep (optional; only runs when an engine is wired).
 	// Resolve the project's tests.yaml against the system-test repo's local
@@ -308,12 +286,12 @@ func tierLocalFailure(tier tierCheck, full string) string {
 // (`task-name: "fix-${failure-kind}"`) are skipped because their scope is
 // inherited from `originating-task-name` at runtime and they have no
 // concrete MID identity of their own.
-func runScopeResolutionChecks(cfg *projectconfig.Config, eng *statemachine.Engine, entry string) []string {
+func runScopeResolutionChecks(cfg *projectconfig.Config, eng *statemachine.Engine) []string {
 	if eng == nil || cfg == nil {
 		return nil
 	}
 	var failures []string
-	for processName, proc := range reachableProcesses(eng, entry) {
+	for processName, proc := range eng.Processes {
 		node, ok := firstConcreteMID(proc)
 		if !ok {
 			continue
@@ -409,7 +387,7 @@ func scopeListFailure(processName, listName string, layers []string, cfg *projec
 // non-empty (scope: none / command-only MIDs leave ${scope-block} unfilled),
 // so this mirror skips a MID whose either list is empty. Templated fix-*
 // task-names are skipped — same rationale as runScopeResolutionChecks.
-func runScopeRenderChecks(cfg *projectconfig.Config, eng *statemachine.Engine, entry string) []string {
+func runScopeRenderChecks(cfg *projectconfig.Config, eng *statemachine.Engine) []string {
 	if eng == nil || cfg == nil {
 		return nil
 	}
@@ -421,7 +399,7 @@ func runScopeRenderChecks(cfg *projectconfig.Config, eng *statemachine.Engine, e
 		}
 	}
 	var failures []string
-	for processName, proc := range reachableProcesses(eng, entry) {
+	for processName, proc := range eng.Processes {
 		node, ok := firstConcreteMID(proc)
 		if !ok {
 			continue
@@ -833,8 +811,9 @@ func systemTestTierChecks(cfg *projectconfig.Config) []tierCheck {
 	// system-test.paths.* — eight repo-relative testkit locations. Iterate
 	// in CanonicalPathKeys order so error output is stable and matches the
 	// vocabulary doc (internal/projectconfig/path-keys.md). Skip absent
-	// keys: a missing entry is reported by runRequiredLayerChecks for the
-	// keys the commands need; the others are optional.
+	// keys: Validate's Rule 22a already requires the full set when
+	// system.architecture is set, so a missing entry here would already
+	// have failed schema validation upstream of preflight.
 	for _, key := range projectconfig.CanonicalPathKeys() {
 		val, ok := cfg.SystemTest.Paths[key]
 		if !ok || val == "" {
@@ -849,7 +828,7 @@ func systemTestTierChecks(cfg *projectconfig.Config) []tierCheck {
 	// system-test.system-driver-adapter-channels.* — the per-channel adapter
 	// members live OUTSIDE the flat Paths map / CanonicalPathKeys, so the
 	// loop above never reaches them; stat each one explicitly. Sorted by
-	// channel for stable error output. requiredAdapterMemberFailures requires a
+	// channel for stable error output. Validate's Rule 24 already requires a
 	// member per declared channel when architecture is set, so a present
 	// member is one the operator is committed to having on disk.
 	channels := make([]string, 0, len(cfg.SystemTest.SystemDriverAdapterChannels))
@@ -936,119 +915,4 @@ func collectSonarProjects(cfg *projectconfig.Config) []sonarProjectCheck {
 		})
 	}
 	return out
-}
-
-// requiredAdapterMemberFailures returns one failure per declared channel that
-// has no system-test.system-driver-adapter-channels member. Validate stays
-// permissive about the test layout (optivem/gh-optivem#136), so this is where
-// a missing member is reported, at the command's start and naming the key.
-// Gated on system.architecture: a partial config has no testkit to check. The
-// system-test.paths.* keys the commands need are reported by the scope sweep
-// (runScopeResolutionChecks), which names each missing key.
-func requiredAdapterMemberFailures(cfg *projectconfig.Config) []string {
-	if cfg == nil || cfg.System.Architecture == "" {
-		return nil
-	}
-	var failures []string
-	for _, ch := range cfg.Channels {
-		if cfg.SystemTest.SystemDriverAdapterChannels[ch] == "" {
-			failures = append(failures, "missing system-test.system-driver-adapter-channels."+ch+" in gh-optivem.yaml (each declared channel needs an explicit adapter path)")
-		}
-	}
-	return failures
-}
-
-// reachableProcesses returns the processes reachable from entry by following
-// call edges (a node's `process:`), entry included. An empty entry (or one the
-// engine does not define) returns every process: the callers then check the
-// whole flow rather than silently checking nothing.
-func reachableProcesses(eng *statemachine.Engine, entry string) map[string]*statemachine.Process {
-	if _, ok := eng.Processes[entry]; entry == "" || !ok {
-		return eng.Processes
-	}
-	out := map[string]*statemachine.Process{}
-	queue := []string{entry}
-	for len(queue) > 0 {
-		name := queue[0]
-		queue = queue[1:]
-		if _, seen := out[name]; seen {
-			continue
-		}
-		proc, ok := eng.Processes[name]
-		if !ok {
-			continue
-		}
-		out[name] = proc
-		for _, node := range proc.Nodes {
-			if node.Raw.Process != "" {
-				queue = append(queue, node.Raw.Process)
-			}
-		}
-	}
-	return out
-}
-
-// assertionGateAction is the service task of characterize's assertion gate,
-// the one reader of layer keys outside MID scopes (actions.NonScopeLayerKeys).
-const assertionGateAction = "check-no-assertion-removed"
-
-// runRequiredLayerChecks resolves every layer key the run can need and returns
-// one failure per key that does not resolve (the resolver's message names the
-// missing system-test.paths.<key>). The key set is the read:/write: layers of
-// every node in the processes reachable from entry, plus
-// actions.NonScopeLayerKeys only when the run can reach the assertion gate. A
-// repo therefore needs only the keys its command reaches (#136). Failures
-// already reported (existing) are not repeated. The check is skipped, with a
-// note on out, for a nil engine, a config without system.architecture or a
-// component config. Keys containing "${" are skipped: a templated key has no
-// static value to resolve.
-func runRequiredLayerChecks(cfg *projectconfig.Config, eng *statemachine.Engine, entry string, out io.Writer, existing []string) []string {
-	if out == nil {
-		out = os.Stderr
-	}
-	if eng == nil || cfg == nil || cfg.System.Architecture == "" {
-		fmt.Fprintln(out, "preflight: required-layer check skipped (no engine or no system.architecture)")
-		return nil
-	}
-	procs := reachableProcesses(eng, entry)
-	keys := map[string]struct{}{}
-	for _, proc := range procs {
-		for _, node := range proc.Nodes {
-			if node.Raw.Action == assertionGateAction {
-				for _, k := range actions.NonScopeLayerKeys() {
-					keys[k] = struct{}{}
-				}
-			}
-			for _, list := range [][]string{node.Raw.Read, node.Raw.Write} {
-				for _, k := range list {
-					if k != "" && !strings.Contains(k, "${") {
-						keys[k] = struct{}{}
-					}
-				}
-			}
-		}
-	}
-	sorted := make([]string, 0, len(keys))
-	for k := range keys {
-		sorted = append(sorted, k)
-	}
-	sort.Strings(sorted)
-	var failures []string
-	for _, k := range sorted {
-		_, err := actions.ResolveLayerPaths([]string{k}, cfg)
-		if err == nil {
-			continue
-		}
-		dup := false
-		for _, e := range existing {
-			if strings.Contains(e, err.Error()) {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			failures = append(failures, "required layer: "+err.Error())
-		}
-	}
-	return failures
 }

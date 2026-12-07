@@ -176,30 +176,18 @@ func checkUpstreamDone(target Target, channel string, cfg *projectconfig.Config,
 		return nil
 
 	case TargetDriverAdapter:
-		shared, err := sharedContractFootprint(cfg)
-		if err != nil {
-			return err
-		}
 		return requireDone(repoPath, "the shared contract (`--target test`)",
-			shared,
+			sharedContractFootprint(cfg),
 			"run `gh optivem implement --target test` and commit it first")
 
 	case TargetSystem:
-		shared, err := sharedContractFootprint(cfg)
-		if err != nil {
-			return err
-		}
-		adapter, err := driverAdapterFootprint(cfg, channel)
-		if err != nil {
-			return err
-		}
 		if err := requireDone(repoPath, "the shared contract (`--target test`)",
-			shared,
+			sharedContractFootprint(cfg),
 			"run `gh optivem implement --target test` and commit it first"); err != nil {
 			return err
 		}
 		if err := requireDone(repoPath, fmt.Sprintf("the %s driver adapter (`--target driver-adapter --channel %s`)", channel, channel),
-			adapter,
+			driverAdapterFootprint(cfg, channel),
 			fmt.Sprintf("run `gh optivem implement --target driver-adapter --channel %s` and commit it first", channel)); err != nil {
 			return err
 		}
@@ -207,12 +195,8 @@ func checkUpstreamDone(target Target, channel string, cfg *projectconfig.Config,
 		// no migration set (empty system.db-migration-path) has no common
 		// footprint to detect, so the precondition does not apply.
 		if first := cfg.ExecutionChannels()[0]; channel != first && cfg.System.DbMigrationPath != "" {
-			common, err := commonFootprint(cfg)
-			if err != nil {
-				return err
-			}
 			if err := requireDone(repoPath, fmt.Sprintf("the common layer (built on the first channel %q)", first),
-				common,
+				commonFootprint(cfg),
 				fmt.Sprintf("run `gh optivem implement --target system --channel %s` first so the common layer lands", first)); err != nil {
 				return err
 			}
@@ -249,12 +233,8 @@ func requireDone(repoPath, label string, paths []string, remedy string) error {
 // DSL / system-driver-port / external writes are conditional on port-change gateways,
 // so they are deliberately NOT in the detection footprint — an unchanged port
 // would read as falsely-ABSENT.)
-func sharedContractFootprint(cfg *projectconfig.Config) ([]string, error) {
-	p, err := layerPath(cfg, "at-test")
-	if err != nil {
-		return nil, err
-	}
-	return []string{p}, nil
+func sharedContractFootprint(cfg *projectconfig.Config) []string {
+	return nonEmptyPaths(layerPath(cfg, "at-test"))
 }
 
 // driverAdapterFootprint resolves one channel's System Driver adapter member —
@@ -264,36 +244,35 @@ func sharedContractFootprint(cfg *projectconfig.Config) ([]string, error) {
 // configured member carries the correctly-cased per-language folder so the
 // resume footprint is distinct from the `shared` stubs the test slice writes,
 // which keeps the two slices' footprints from colliding. A channel with no
-// configured member is an error naming the missing key.
-func driverAdapterFootprint(cfg *projectconfig.Config, channel string) ([]string, error) {
-	p := cfg.SystemTest.SystemDriverAdapterChannels[channel]
-	if p == "" {
-		return nil, fmt.Errorf("scoped run blocked: system-test.system-driver-adapter-channels.%s is not set in gh-optivem.yaml", channel)
-	}
-	return []string{p}, nil
+// configured member yields nil — requireDone reports that as "write-scope path
+// not set in gh-optivem.yaml".
+func driverAdapterFootprint(cfg *projectconfig.Config, channel string) []string {
+	return nonEmptyPaths(cfg.SystemTest.SystemDriverAdapterChannels[channel])
 }
 
 // commonFootprint is the channel-agnostic common layer's irreducible artifact:
 // the shared DB migrations (system-db-migration-path), written only when the
 // first channel's --target system runs with common:true (D-common option b).
 // Only consulted when system.db-migration-path is set (it is optional).
-func commonFootprint(cfg *projectconfig.Config) ([]string, error) {
-	p, err := layerPath(cfg, "system-db-migration-path")
-	if err != nil {
-		return nil, err
-	}
-	return []string{p}, nil
+func commonFootprint(cfg *projectconfig.Config) []string {
+	return nonEmptyPaths(layerPath(cfg, "system-db-migration-path"))
 }
 
 // layerPath resolves a write-scope layer key to its physical repo-relative path
 // via the same flat Family A+B map phase-doc substitution uses — no parallel
 // path table (plan Resume mechanism point 1: reuse the scope SSoT's resolution).
-func layerPath(cfg *projectconfig.Config, key string) (string, error) {
-	p := cfg.PlaceholderMap()[key]
+func layerPath(cfg *projectconfig.Config, key string) string {
+	return cfg.PlaceholderMap()[key]
+}
+
+// nonEmptyPaths wraps a single resolved path in a slice, dropping it when empty
+// so callers get nil (which requireDone reports as "path not set") rather than
+// a [""] that would widen a git pathspec to the whole tree.
+func nonEmptyPaths(p string) []string {
 	if p == "" {
-		return "", fmt.Errorf("scoped run blocked: %s is not set in gh-optivem.yaml (system-test.paths.%s / system.%s)", key, key, key)
+		return nil
 	}
-	return p, nil
+	return []string{p}
 }
 
 // boolStr renders a Go bool as the lowercase string the BPMN param layer carries

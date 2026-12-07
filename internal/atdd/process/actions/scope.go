@@ -230,7 +230,7 @@ func resolveLayer(layer string, cfg *projectconfig.Config) ([]string, error) {
 	}
 	v, ok := cfg.SystemTest.Paths[layer]
 	if !ok || v == "" {
-		return nil, fmt.Errorf("layer %q not present in gh-optivem.yaml: set system-test.paths.%s", layer, layer)
+		return nil, fmt.Errorf("layer %q not present in gh-optivem.yaml system-test.paths:", layer)
 	}
 	return []string{v}, nil
 }

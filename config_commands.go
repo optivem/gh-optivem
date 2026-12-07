@@ -28,7 +28,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
-	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/preflight"
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/config/configinit"
@@ -241,10 +240,6 @@ func newConfigValidateCmd() *cobra.Command {
 		Short: "Validate gh-optivem.yaml in the current repo",
 		Long: `Validate gh-optivem.yaml against the projectconfig schema. Exits 0
 when valid, non-zero with the validation error otherwise.
-
-Validation is schema-only: it does not require the system-test.paths.* keys.
-Each command checks the keys it needs at its own start (and "config preflight"
-checks them too), naming any that is missing.
 
 The target file is resolved via the persistent --config / -c flag
 (or $GH_OPTIVEM_CONFIG, or ./gh-optivem.yaml).
@@ -467,8 +462,9 @@ func runConfigMigrate(path string) (bool, error) {
 // Per doctrine, migrate does NOT back-fill missing canonical Family B keys
 // with DefaultPaths values — `paths:` is explicit-only, the operator owns
 // every value. A config that's missing canonical keys surfaces at the next
-// `gh optivem` invocation that needs the key (preflight names the missing
-// system-test.paths.<key>); Validate itself stays permissive about the layout.
+// `gh optivem` invocation through projectconfig.Validate Rule 22a, which
+// names the gap and points at internal/projectconfig/path-keys.md for the
+// supported set.
 func migrateV0ToV1(path string, doc *yaml.Node, configDir string) error {
 	projectNode := mappingValue(doc, "project")
 	if projectNode == nil || projectNode.Kind != yaml.MappingNode {
@@ -825,12 +821,6 @@ func runConfigPreflight(yamlPath string, optsFor func(*projectconfig.Config) (pr
 	if err != nil {
 		return "", err
 	}
-	// No specific target: check what `implement` needs for its default entry,
-	// and say so.
-	if opts.Entry == "" {
-		opts.Entry = driver.DefaultProcessName
-	}
-	fmt.Fprintf(os.Stderr, "preflight: layer keys checked for the %q process (what `gh optivem implement` needs)\n", opts.Entry)
 	if err := preflight.Run(context.Background(), cfg, opts); err != nil {
 		return "", err
 	}

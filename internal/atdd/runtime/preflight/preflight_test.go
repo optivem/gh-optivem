@@ -3,7 +3,6 @@ package preflight
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1007,7 +1006,7 @@ processes:
 	t.Run("collapsed multitier surface (empty tiers) is flagged", func(t *testing.T) {
 		cfg := &projectconfig.Config{}
 		cfg.System.Architecture = projectconfig.ArchMultitier // backend/frontend paths left empty
-		got := runScopeResolutionChecks(cfg, eng, "")
+		got := runScopeResolutionChecks(cfg, eng)
 		joined := strings.Join(got, "\n")
 		if !strings.Contains(joined, "impl-system") || !strings.Contains(joined, "layer collapsed") {
 			t.Errorf("expected a layer-collapsed failure naming impl-system, got: %v", got)
@@ -1019,7 +1018,7 @@ processes:
 		cfg.System.Architecture = projectconfig.ArchMultitier
 		cfg.System.Backend = projectconfig.TierSpec{Path: "system/multitier/backend-java"}
 		cfg.System.Frontend = projectconfig.TierSpec{Path: "system/multitier/frontend-typescript"}
-		if got := runScopeResolutionChecks(cfg, eng, ""); len(got) != 0 {
+		if got := runScopeResolutionChecks(cfg, eng); len(got) != 0 {
 			t.Errorf("well-formed multitier write: [system-path] must resolve non-empty, got: %v", got)
 		}
 	})
@@ -1031,7 +1030,7 @@ processes:
 // instead of collapsing to nothing.
 func TestRun_ScopeSweepRealEngineMultitierPasses(t *testing.T) {
 	t.Parallel()
-	if got := runScopeResolutionChecks(fullMultitierCfg(), loadDefaultEngine(t), ""); len(got) != 0 {
+	if got := runScopeResolutionChecks(fullMultitierCfg(), loadDefaultEngine(t)); len(got) != 0 {
 		t.Errorf("real engine on a well-formed multitier config must pass the scope sweep, got: %v", got)
 	}
 }
@@ -1089,7 +1088,7 @@ processes:
 	t.Run("collapsed multitier surface leaks unresolved system-path → flagged", func(t *testing.T) {
 		cfg := &projectconfig.Config{}
 		cfg.System.Architecture = projectconfig.ArchMultitier // backend/frontend paths left empty
-		got := runScopeRenderChecks(cfg, eng, "")
+		got := runScopeRenderChecks(cfg, eng)
 		joined := strings.Join(got, "\n")
 		if !strings.Contains(joined, "impl-system") || !strings.Contains(joined, "system-path") {
 			t.Errorf("expected a render failure naming impl-system and system-path, got: %v", got)
@@ -1101,7 +1100,7 @@ processes:
 		cfg.System.Architecture = projectconfig.ArchMultitier
 		cfg.System.Backend = projectconfig.TierSpec{Path: "system/multitier/backend-java"}
 		cfg.System.Frontend = projectconfig.TierSpec{Path: "system/multitier/frontend-react"}
-		if got := runScopeRenderChecks(cfg, eng, ""); len(got) != 0 {
+		if got := runScopeRenderChecks(cfg, eng); len(got) != 0 {
 			t.Errorf("well-formed multitier render must resolve system-path, got: %v", got)
 		}
 	})
@@ -1110,7 +1109,7 @@ processes:
 		cfg := &projectconfig.Config{}
 		cfg.System.Architecture = projectconfig.ArchMonolith
 		cfg.System.Path = "system/monolith/java"
-		if got := runScopeRenderChecks(cfg, eng, ""); len(got) != 0 {
+		if got := runScopeRenderChecks(cfg, eng); len(got) != 0 {
 			t.Errorf("monolith render must resolve system-path from PlaceholderMap, got: %v", got)
 		}
 	})
@@ -1121,7 +1120,7 @@ processes:
 // config — no MID's scope block leaks an unresolvable key.
 func TestRun_ScopeRenderRealEngineMultitierPasses(t *testing.T) {
 	t.Parallel()
-	if got := runScopeRenderChecks(fullMultitierCfg(), loadDefaultEngine(t), ""); len(got) != 0 {
+	if got := runScopeRenderChecks(fullMultitierCfg(), loadDefaultEngine(t)); len(got) != 0 {
 		t.Errorf("real engine on a well-formed multitier config must pass the render dry-run, got: %v", got)
 	}
 }
@@ -1129,7 +1128,7 @@ func TestRun_ScopeRenderRealEngineMultitierPasses(t *testing.T) {
 // TestRun_ScopeRenderSkippedWhenEngineNil pins the nil-Engine skip convention.
 func TestRun_ScopeRenderSkippedWhenEngineNil(t *testing.T) {
 	t.Parallel()
-	if got := runScopeRenderChecks(fullMultitierCfg(), nil, ""); got != nil {
+	if got := runScopeRenderChecks(fullMultitierCfg(), nil); got != nil {
 		t.Errorf("nil engine must skip the render dry-run, got: %v", got)
 	}
 }
@@ -1221,152 +1220,5 @@ processes:
 	}
 	if got := runEffectiveSuiteResolutionChecks(engBound); len(got) != 0 {
 		t.Errorf("a concretely-bound suite must not be flagged, got: %v", got)
-	}
-}
-
-// TestRun_MissingPathsNamedAtCommandStart covers optivem/gh-optivem#136:
-// Validate no longer demands the shop-shaped system-test.paths.* block, so the
-// command's own preflight reports each missing key (by its full YAML key) and
-// each declared channel without an adapter member. A repo that supplies its
-// own layout (any non-shop values) passes.
-func TestRun_MissingPathsNamedAtCommandStart(t *testing.T) {
-	t.Parallel()
-	eng := loadDefaultEngine(t)
-
-	t.Run("empty paths block names the missing key", func(t *testing.T) {
-		cfg := fullMultitierCfg()
-		delete(cfg.SystemTest.Paths, "dsl-core")
-		got := strings.Join(runScopeResolutionChecks(cfg, eng, ""), "\n")
-		if !strings.Contains(got, "system-test.paths.dsl-core") {
-			t.Errorf("expected failure naming system-test.paths.dsl-core, got: %s", got)
-		}
-	})
-
-	t.Run("declared channel without adapter member is named", func(t *testing.T) {
-		cfg := fullMultitierCfg()
-		cfg.Channels = []string{"api"}
-		cfg.SystemTest.SystemDriverAdapterChannels = nil
-		got := strings.Join(requiredAdapterMemberFailures(cfg), "\n")
-		if !strings.Contains(got, "system-test.system-driver-adapter-channels.api") {
-			t.Errorf("expected failure naming the channel member, got: %s", got)
-		}
-	})
-
-	t.Run("custom (non-shop) layout passes", func(t *testing.T) {
-		cfg := fullMultitierCfg()
-		for k := range cfg.SystemTest.Paths {
-			cfg.SystemTest.Paths[k] = "my/own/layout/" + k
-		}
-		cfg.Channels = []string{"api"}
-		cfg.SystemTest.SystemDriverAdapterChannels = map[string]string{"api": "my/own/layout/adapter-api"}
-		if got := runScopeResolutionChecks(cfg, eng, ""); len(got) != 0 {
-			t.Errorf("custom layout must pass the scope sweep, got: %v", got)
-		}
-		if got := requiredAdapterMemberFailures(cfg); len(got) != 0 {
-			t.Errorf("custom layout must pass the member check, got: %v", got)
-		}
-	})
-}
-
-// A key used only by a later MID, or only by non-scope code (the characterize
-// assertion gate), is named at start by runRequiredLayerChecks.
-func TestRunRequiredLayerChecks_NamesNonScopeAndLaterKeys(t *testing.T) {
-	t.Parallel()
-	eng := loadDefaultEngine(t)
-	cfg := fullMultitierCfg()
-	delete(cfg.SystemTest.Paths, "external-system-driver-adapter")
-	got := strings.Join(runRequiredLayerChecks(cfg, eng, "", io.Discard, nil), "\n")
-	if !strings.Contains(got, "external-system-driver-adapter") {
-		t.Errorf("expected the missing key to be named, got: %q", got)
-	}
-	if got := runRequiredLayerChecks(fullMultitierCfg(), eng, "", io.Discard, nil); len(got) != 0 {
-		t.Errorf("full config must pass, got: %v", got)
-	}
-}
-
-// The required keys follow the run's entry: a config without ct-test passes
-// for an entry that does not reach it, and fails naming the key for one that
-// does (optivem/gh-optivem#136).
-func TestRunRequiredLayerChecks_FollowsEntry(t *testing.T) {
-	t.Parallel()
-	const flow = `
-processes:
-  entry-a:
-    name: "A"
-    start: CALL_A
-    nodes:
-      - id: CALL_A
-        type: call-activity
-        process: sub-a
-        name: "Call A"
-      - id: A_END
-        type: end-event
-        name: "End"
-    sequence-flows:
-      - {from: CALL_A, to: A_END}
-  sub-a:
-    name: "Sub A"
-    start: AGENT_A
-    nodes:
-      - id: AGENT_A
-        type: call-activity
-        process: execute-agent
-        name: "Dispatch"
-        params:
-          task-name: write-dsl
-          agent: dsl-implementer
-          category: test-agent
-        write: [dsl-port]
-      - id: SA_END
-        type: end-event
-        name: "End"
-    sequence-flows:
-      - {from: AGENT_A, to: SA_END}
-  entry-b:
-    name: "B"
-    start: AGENT_B
-    nodes:
-      - id: AGENT_B
-        type: call-activity
-        process: execute-agent
-        name: "Dispatch"
-        params:
-          task-name: write-ct
-          agent: ct-writer
-          category: test-agent
-        write: [ct-test]
-      - id: GATE
-        type: service-task
-        action: check-no-assertion-removed
-        name: "Gate"
-      - id: B_END
-        type: end-event
-        name: "End"
-    sequence-flows:
-      - {from: AGENT_B, to: GATE}
-      - {from: GATE, to: B_END}
-`
-	eng, err := statemachine.LoadBytes([]byte(flow))
-	if err != nil {
-		t.Fatalf("load synthetic flow: %v", err)
-	}
-	cfg := fullMultitierCfg()
-	delete(cfg.SystemTest.Paths, "ct-test")
-	delete(cfg.SystemTest.Paths, "dsl-core")
-
-	if got := runRequiredLayerChecks(cfg, eng, "entry-a", io.Discard, nil); len(got) != 0 {
-		t.Errorf("entry-a does not reach ct-test/dsl-core, want pass, got: %v", got)
-	}
-	got := strings.Join(runRequiredLayerChecks(cfg, eng, "entry-b", io.Discard, nil), "\n")
-	if !strings.Contains(got, "system-test.paths.ct-test") {
-		t.Errorf("entry-b reaches ct-test, want it named, got: %q", got)
-	}
-	// entry-b reaches the assertion gate, so the non-scope keys (dsl-core) are required too.
-	if !strings.Contains(got, "system-test.paths.dsl-core") {
-		t.Errorf("entry-b reaches the assertion gate, want dsl-core named, got: %q", got)
-	}
-	// A failure already reported is not repeated.
-	if again := runRequiredLayerChecks(cfg, eng, "entry-b", io.Discard, strings.Split(got, "\n")); len(again) != 0 {
-		t.Errorf("duplicates must be dropped, got: %v", again)
 	}
 }

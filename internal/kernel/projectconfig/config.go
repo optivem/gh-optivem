@@ -825,7 +825,7 @@ func (c *Config) Validate() error {
 	// system-test:, channels:, or external-systems:, and a system config
 	// may not carry component:. Because a component config therefore has
 	// an empty system: block, every architecture-keyed rule below (Rules
-	// 7, 17/18, and the channel-adapter join) is a no-op for
+	// 7, 17/18, 22a, and the channel-adapter join) is a no-op for
 	// kind: component by construction — the cascade is unreachable rather
 	// than separately suppressed.
 
@@ -842,6 +842,7 @@ func (c *Config) Validate() error {
 		c.validateProvider,
 		c.validateProviderURL,
 		c.validateLocalRepos,
+		c.validateFamilyBPresence,
 		c.validateSystemTestPaths,
 		c.validateTierPathRestrictions,
 		c.validateInnerLoops,
@@ -1201,11 +1202,33 @@ func (c *Config) validateLocalRepos() error {
 	return nil
 }
 
-// Family B presence is deliberately NOT validated here (optivem/gh-optivem#136):
-// Validate stays permissive so a repo with a different test layout loads. Each
-// command that needs system-test.paths.* / system-driver-adapter-channels.*
-// checks them at its own start (preflight: scope sweep +
-// runRequiredLayerChecks + requiredAdapterMemberFailures) and names the missing key.
+func (c *Config) validateFamilyBPresence() error {
+	// Rule 22a: when system.architecture is set, every canonical Family B
+	// key must be present in paths: with a non-empty value. The contract
+	// is "explicit only — no defaults anywhere": the scaffolder writes
+	// these at `gh optivem init` and the operator owns subsequent edits;
+	// runtime never falls back to derived values. A missing key here
+	// would otherwise reach the ATDD dispatcher as an unfilled
+	// ${system-driver-adapter} (etc.) placeholder, failing deep inside a
+	// per-ticket agent dispatch instead of at config load.
+	//
+	// Gating on architecture matches the scaffolder/migrate: partial
+	// configs (project URL + repo-strategy only, no system scope yet)
+	// legitimately have no paths: block.
+	if c.System.Architecture != "" {
+		var missing []string
+		for _, k := range CanonicalPathKeys() {
+			if c.SystemTest.Paths[k] == "" {
+				missing = append(missing, "system-test.paths."+k)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("config: system.architecture is set; %s required (canonical Family B keys must be explicitly configured — see internal/projectconfig/path-keys.md for the supported set)",
+				strings.Join(missing, ", "))
+		}
+	}
+	return nil
+}
 
 func (c *Config) validateSystemTestPaths() error {
 	// Rule 22: paths.* keys must (a) not shadow reserved Family A
@@ -1405,9 +1428,10 @@ func (c *Config) validateKindShape() error {
 //     real channel (`Api`) gets a did-you-mean, mirroring validateChannels.
 //   - Every member value is fully resolved (no ${...} marker) and repo-relative,
 //     the same contract Rule 22 enforces on Paths entries.
-//
-// Member coverage (a member per declared channel) is not checked here: the
-// commands that need it check it at their own start (preflight).
+//   - Once system.architecture is set, every declared channel has a member.
+//     Derive is rejected, so an unbacked channel would have no resolvable
+//     adapter path; gating on architecture matches Rule 22a (partial configs
+//     legitimately carry neither channels: nor members).
 //
 // The channels:↔members join is a two-place drift source; this rule is the
 // single point that keeps them consistent.
@@ -1420,7 +1444,7 @@ func (c *Config) validateSystemDriverAdapterChannels() error {
 	if err := validateDeclaredAdapterMembers(members, declared, c.Channels); err != nil {
 		return err
 	}
-	return nil
+	return c.validateAdapterMembersCoverage(members)
 }
 
 // validateDeclaredAdapterMembers checks the first two bullets of Rule 24: every
@@ -1450,6 +1474,25 @@ func undeclaredAdapterChannelError(ch string, channels []string) error {
 		return fmt.Errorf("config: system-test.system-driver-adapter-channels: member %q must be lowercase; did you mean %q?", ch, lower)
 	}
 	return fmt.Errorf("config: system-test.system-driver-adapter-channels: member %q is not a declared channel (channels: %v)", ch, channels)
+}
+
+// validateAdapterMembersCoverage checks the third bullet of Rule 24: once
+// system.architecture is set, every declared channel has a member.
+func (c *Config) validateAdapterMembersCoverage(members map[string]string) error {
+	if c.System.Architecture == "" {
+		return nil
+	}
+	var missing []string
+	for _, ch := range c.Channels {
+		if members[ch] == "" {
+			missing = append(missing, ch)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	sort.Strings(missing)
+	return fmt.Errorf("config: system.architecture is set; system-test.system-driver-adapter-channels is missing a member for declared channel(s) %v (each channel needs an explicit adapter path — derive is rejected)", missing)
 }
 
 // validateSonar enforces Rules 17/18. Split out to keep Validate's body
