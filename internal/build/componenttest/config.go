@@ -100,6 +100,11 @@ type Suite struct {
 	Path           string            `yaml:"path,omitempty"`
 	SampleTest     string            `yaml:"sampleTest,omitempty"`
 	TestReportPath string            `yaml:"testReportPath,omitempty"`
+	// TestCountPath, when set, is the machine-readable report (TRX, JUnit XML
+	// file or directory, Playwright JSON) the per-suite passed/failed/skipped
+	// line is read from. Without it testReportPath is used when it is itself
+	// XML/TRX/JSON; otherwise the line reads "counts unavailable (...)".
+	TestCountPath string `yaml:"testCountPath,omitempty"`
 
 	// Pending marks a level that exists in the taxonomy but has no tests yet.
 	// A pending suite is never executed: `--suite <pending>` prints a "not

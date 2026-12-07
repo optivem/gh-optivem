@@ -575,7 +575,7 @@ gh optivem component-test setup [--component backend]          # run each compon
 gh optivem component-test compile [--component backend]        # compile the component-test tier
 ```
 
-`--suite` / `--component` narrow the run for local feedback only; CI gates on the full run. Pending suites print a notice and pass; suites that need Docker fail fast when no daemon is reachable.
+`--suite` / `--component` narrow the run for local feedback only; CI gates on the full run. Pending suites print a notice and pass; suites that need Docker fail fast when no daemon is reachable. Each suite ends with `<suite>: passed N, failed M, skipped K` (also when it failed), read like `system-test run` from the report the suite wrote during this run: its `testCountPath` in `component-tests.yaml`, or its `testReportPath` when that is itself XML, TRX or JSON; otherwise `<suite>: counts unavailable (<reason>)`.
 
 ### System tests
 

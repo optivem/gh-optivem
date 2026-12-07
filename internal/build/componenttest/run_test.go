@@ -1,6 +1,9 @@
 package componenttest
 
 import (
+	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -177,5 +180,56 @@ func TestRunSuite_RequiresDockerFailsFastWhenAbsent(t *testing.T) {
 	_, err := runSuite(Component{Name: "backend", Path: "."}, s, Options{})
 	if err == nil || !strings.Contains(err.Error(), "requires Docker") {
 		t.Fatalf("expected docker-required error, got: %v", err)
+	}
+}
+
+func captureOut(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	done := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	fn()
+	w.Close()
+	os.Stdout = old
+	return <-done
+}
+
+// TestRunSuite_PrintsCounts: a suite ends with "<suite>: passed N, failed M,
+// skipped K" read from its testCountPath report (or its machine-readable
+// testReportPath), also when the suite fails, and with "counts unavailable
+// (...)" when there is no report to read.
+func TestRunSuite_PrintsCounts(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("count.xml", `<testsuite tests="5" failures="1" skipped="1"/>`)
+	write("report.xml", `<testsuite tests="2"/>`)
+	c := Component{Name: "backend", Path: dir}
+	out := captureOut(t, func() {
+		runSuite(c, Suite{ID: "a", Name: "unit", Command: "go version", TestCountPath: "count.xml"}, Options{})
+		runSuite(c, Suite{ID: "b", Name: "viaReport", Command: "go version", TestReportPath: "report.xml"}, Options{})
+		runSuite(c, Suite{ID: "c", Name: "failing", Command: "go no-such-subcommand", TestCountPath: "count.xml"}, Options{})
+		runSuite(c, Suite{ID: "d", Name: "html", Command: "go version", TestReportPath: "index.html"}, Options{})
+	})
+	for _, want := range []string{
+		"unit: passed 3, failed 1, skipped 1\n",
+		"viaReport: passed 2, failed 0, skipped 0\n",
+		"failing: passed 3, failed 1, skipped 1\n",
+		"html: counts unavailable (no testCountPath in tests.yaml and testReportPath index.html is not a machine-readable report)\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q\n%s", want, out)
+		}
 	}
 }

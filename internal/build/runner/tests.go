@@ -987,6 +987,16 @@ func suiteCounts(suite Suite, testsCwd string, start time.Time) (counts TestCoun
 	return counts, ok, reason
 }
 
+// PrintSuiteCounts prints the per-suite tally line for a suite of another
+// runner (component-test): countPath is its testCountPath and reportPath its
+// testReportPath (the fallback), both relative to suiteDir; start is when the
+// suite started, so only a report written by this run counts. Prints
+// "<name>: passed N, failed M, skipped K" or "<name>: counts unavailable
+// (<reason>)" and returns the counts and whether they were available.
+func PrintSuiteCounts(name, countPath, reportPath, suiteDir string, start time.Time) (TestCounts, bool) {
+	return printSuiteCounts(Suite{Name: name, TestCountPath: countPath, TestReportPath: reportPath}, suiteDir, start)
+}
+
 // printSuiteCounts prints the one-line per-suite tally
 // "<suite>: passed N, failed M, skipped K" (or "counts unavailable (...)") and
 // returns the counts for the summary table.

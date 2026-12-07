@@ -133,6 +133,7 @@ func runSuite(c Component, s Suite, opts Options) (result, error) {
 			fmt.Fprintf(os.Stdout, "Test report: %s\n", report)
 		}
 	}
+	runner.PrintSuiteCounts(s.Name, s.TestCountPath, s.TestReportPath, cwd, start)
 	if runErr != nil {
 		return result{c.Name, s.Name, "FAILED", dur}, runErr
 	}
