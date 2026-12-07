@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/optivem/gh-optivem/internal/build/stacklock"
 	"github.com/optivem/gh-optivem/internal/kernel/promptio"
 	"github.com/optivem/gh-optivem/internal/userstate"
 )
@@ -271,7 +272,7 @@ func loadRunDirMarkers(runsDir, dirName string) []pidMarkerFile {
 // killProcess sends a hard kill to pid. os.Process.Kill maps to
 // TerminateProcess on Windows and SIGKILL on Unix, so this is the same
 // implementation everywhere; the wrap exists only to keep the doctor's
-// loop readable and to pair with the build-tagged processAlive helper.
+// loop readable and to pair with the shared stacklock.ProcessAlive helper.
 func killProcess(pid int) error {
 	proc, err := os.FindProcess(pid)
 	if err != nil {
@@ -279,3 +280,8 @@ func killProcess(pid int) error {
 	}
 	return proc.Kill()
 }
+
+// processAlive reports whether pid is a running process. The single
+// implementation (including the Windows ACCESS_DENIED handling) lives in
+// stacklock so the doctor and the stack lock cannot drift.
+func processAlive(pid int) bool { return stacklock.ProcessAlive(pid) }

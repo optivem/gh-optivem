@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// processAlive reports whether pid is a running process (exit code still
+// ProcessAlive reports whether pid is a running process (exit code still
 // STILL_ACTIVE). ACCESS_DENIED means the process exists but belongs to
 // another user or session, so it counts as alive.
 //
@@ -16,7 +16,7 @@ import (
 // creation time: Holder.Started is when the lock was taken, not when the
 // process started, so a cheap exact comparison is not available; a reused pid
 // therefore reads as alive (the safe side: the lock is kept, not stolen).
-func processAlive(pid int) bool {
+func ProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}

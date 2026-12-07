@@ -177,10 +177,10 @@ func TestWaitQueuesBehindHolderFIFO(t *testing.T) {
 }
 
 func TestProcessAliveSelf(t *testing.T) {
-	if !processAlive(os.Getpid()) {
+	if !ProcessAlive(os.Getpid()) {
 		t.Fatal("own pid must be alive")
 	}
-	if processAlive(0) || processAlive(-1) {
+	if ProcessAlive(0) || ProcessAlive(-1) {
 		t.Fatal("non-positive pids are never alive")
 	}
 }

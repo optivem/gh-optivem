@@ -78,7 +78,7 @@ func Acquire(dir string, keys []string, self Holder, opts Options) (func(), erro
 		opts.Out = os.Stderr
 	}
 	if opts.Alive == nil {
-		opts.Alive = processAlive
+		opts.Alive = ProcessAlive
 	}
 	if opts.Poll <= 0 {
 		opts.Poll = 500 * time.Millisecond
