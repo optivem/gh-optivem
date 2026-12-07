@@ -22,19 +22,19 @@ const CtxKeyTestOutcome = "test-outcome"
 
 // runShell prints the about-to-run command as a "$ <cmd>" banner so the
 // operator can see which gh-optivem invocation the orchestrator is firing,
-// then dispatches it. Used by the BPMN Phase D `run-command` primitive
+// then dispatches it. Used by the workflow Phase D `run-command` primitive
 // below; centralises the banner+run pair so any future shell-out action
 // inherits the same trace shape.
 func (a actions) runShell(cmdLine string) (ShellResult, error) {
 	// "$ <cmdline>" echo pairs with the verbose subprocess output that
-	// follows — both Detail level. The BPMN trace line emitted by
-	// WriteBpmnTaskTiming below is the Phase-level summary.
+	// follows — both Detail level. The workflow trace line emitted by
+	// WriteWorkflowTaskTiming below is the Phase-level summary.
 	fmt.Fprintf(a.deps.Out.Detail, "\n$ %s\n", cmdLine)
 	return a.deps.Shell.Run(context.Background(), cmdLine)
 }
 
 // ---------------------------------------------------------------------------
-// Shell-escape helper (used by the BPMN Phase D `run-command` primitive)
+// Shell-escape helper (used by the workflow Phase D `run-command` primitive)
 // ---------------------------------------------------------------------------
 
 // shellEscape quotes a value for safe insertion into a bash command line.
@@ -51,11 +51,11 @@ func shellEscape(s string) string {
 }
 
 // ---------------------------------------------------------------------------
-// BPMN Phase D — LOW execute-command + execute-agent primitives
+// workflow Phase D — LOW execute-command + execute-agent primitives
 // ---------------------------------------------------------------------------
 
 // runCommand is the body of the LOW `execute-command` primitive (per
-// plans/20260525-2348-bpmn-phase-d-bindings.md Item 1, Q-D5). The
+// the workflow-phase-d-bindings plan Item 1, Q-D5). The
 // caller's `call-activity.params:` block is expanded against the parent
 // scope before dispatch, so by the time the action fires:
 //
@@ -110,7 +110,7 @@ func (a actions) runCommand(ctx *statemachine.Context) statemachine.Outcome {
 	isTestRun := strings.HasPrefix(cmd, "gh optivem system-test run")
 	isCommit := strings.HasPrefix(cmd, "gh optivem commit")
 	// `suite` / `test-names` are only meaningful for `gh optivem system-test run`.
-	// They MUST NOT leak into other commands: BPMN call-activities inherit
+	// They MUST NOT leak into other commands: workflow call-activities inherit
 	// the parent scope's ctx.Params (run.go:168-180), so an outer process
 	// that binds `suite:`/`test-names:` for a downstream `verify-tests-*`
 	// would otherwise have those flags rendered into every intermediate

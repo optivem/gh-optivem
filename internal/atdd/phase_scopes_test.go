@@ -62,7 +62,7 @@ func writingAgentMIDs(eng *statemachine.Engine) map[string]string {
 // external-system-only agents that never write to the repo working tree
 // (see runtime/shared/scope.md).
 //
-// Single SSoT: the BPMN node. The pre-fold `scope: none` frontmatter
+// Single SSoT: the workflow node. The pre-fold `scope: none` frontmatter
 // fallback has been retired (plan 20260526-1448 Item 9).
 func TestPhaseScopes_ReverseFK_WritingAgentsScoped(t *testing.T) {
 	eng := loadEngine(t)
@@ -308,7 +308,7 @@ func TestPromptFrontmatter_NoScopeField(t *testing.T) {
 // key or `system-path`) is also listed in either `read:` or `write:`
 // for that prompt's writing-agent MID — the EXECUTE_AGENT node's
 // per-phase scope (plan 20260526-1448 Item 4 acceptance criterion).
-// Catches drift between in-body inline annotations and the BPMN
+// Catches drift between in-body inline annotations and the workflow
 // scope: e.g. removing `dsl-core` from `implement-dsl`'s write list
 // without also removing the `(\`${dsl-core}\`)` annotations from its
 // prose body.

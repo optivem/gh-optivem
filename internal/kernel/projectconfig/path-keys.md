@@ -342,7 +342,7 @@ on each writing-agent MID's `EXECUTE_AGENT` call-activity node in
 `internal/atdd/process/process-flow.yaml`, which name the
 layers that MID's agent may read and modify. Layer names are joined
 with `gh-optivem.yaml system-test.paths:` values at runtime — by the
-`check_phase_scope` / `validate-outputs-and-scopes` actions (BPMN
+`check_phase_scope` / `validate-outputs-and-scopes` actions (workflow
 runtime) or the `gh optivem process scope` CLI query — to produce the
 per-phase resolved-path set. The accessor is `Engine.Scope(processName)`
 on `internal/engine/statemachine`.

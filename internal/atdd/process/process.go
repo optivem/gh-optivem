@@ -1,4 +1,4 @@
-// Package process holds the concrete ATDD/BPMN process definition that the
+// Package process holds the concrete ATDD/workflow process definition that the
 // generic engine loads via its LoadBytes contract. The engine itself embeds
 // no process; this package binds process-flow.yaml to it.
 package process

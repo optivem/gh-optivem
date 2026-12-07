@@ -38,7 +38,7 @@ When estimating, use line count as a proxy (1 token ≈ 4 characters; line count
 
 - `internal/atdd/assets/runtime/agents/atdd/*.md` — the per-phase prompt bodies the dispatcher substitutes and dispatches.
 - `internal/atdd/assets/runtime/shared/*.md` — the concatenated chunks (`preamble.md`, `scope.md`).
-- For cross-reference only (do **not** propose edits to these): `internal/atdd/process/process-flow.yaml` (the BPMN MID nodes that declare each task's parameters, `scopes:`, and `outputs:`), and `internal/atdd/runtime/driver/driver.go` + `internal/atdd/process/clauderun/clauderun.go` (to confirm the substitution + concatenation contract).
+- For cross-reference only (do **not** propose edits to these): `internal/atdd/process/process-flow.yaml` (the workflow MID nodes that declare each task's parameters, `scopes:`, and `outputs:`), and `internal/atdd/runtime/driver/driver.go` + `internal/atdd/process/clauderun/clauderun.go` (to confirm the substitution + concatenation contract).
 
 You MUST read every prompt body and every shared chunk in full before producing findings. Per the project consistency-check rule, never conclude "no findings" from a quick read — enumerate concretely first.
 
@@ -99,7 +99,7 @@ Propose either deletion or a one-line cross-reference to `${expected-outputs}` (
 
 For every `${...}` reference in a per-agent body:
 
-- **Unresolved placeholders.** Cross-check against the MID node's parameter list in `process-flow.yaml` and the substitution code paths in `internal/atdd/runtime/driver/driver.go` + `internal/atdd/process/clauderun/clauderun.go`. If the placeholder is not substituted by either path, the dispatcher will leave the literal `${name}` in the dispatched prompt. Flag every occurrence as **needs-decision** (route to `architecture-sync`) — do not propose silent renames; the parameter contract is BPMN-owned.
+- **Unresolved placeholders.** Cross-check against the MID node's parameter list in `process-flow.yaml` and the substitution code paths in `internal/atdd/runtime/driver/driver.go` + `internal/atdd/process/clauderun/clauderun.go`. If the placeholder is not substituted by either path, the dispatcher will leave the literal `${name}` in the dispatched prompt. Flag every occurrence as **needs-decision** (route to `architecture-sync`) — do not propose silent renames; the parameter contract is workflow-owned.
 - **Unused placeholders.** If a parameter is declared on the MID but never referenced in the prompt body, the substitution effort is wasted. Flag as **needs-decision** (route to `architecture-sync`) — the unused parameter may be load-bearing for the gate, not the prompt.
 - **Wrong-case placeholders.** The repo recently migrated parameter names from snake_case to kebab-case (see commits `962fa15`, `a4e7cd0`, `4d8c38f`, `145349a`). Any remaining `${snake_case}` reference in a prompt body is a likely stale name. Flag as a concrete edit when the kebab-case equivalent exists in the MID, as **needs-decision** otherwise.
 - **Restating-the-placeholder prose.** A prompt body that says "the `${scope-block}` placeholder below contains the scope" pays per-dispatch tokens to explain what the substituted value already shows. Propose deletion of the explanatory prose; the substituted value is self-evident.

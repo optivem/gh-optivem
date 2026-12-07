@@ -19,7 +19,7 @@ import (
 type Deps struct {
 	Gh       GhRunner
 	Git      GitRunner
-	Shell    ShellRunner // for the BPMN Phase D `run-command` primitive
+	Shell    ShellRunner // for the workflow Phase D `run-command` primitive
 	Prompter Prompter
 	// Stdout is the back-compat single-writer fallback used when Out is
 	// nil (tests that pre-date the level architecture). Production paths
@@ -86,7 +86,7 @@ type GitRunner interface {
 }
 
 // ShellRunner runs an arbitrary command. We use a bash-style CommandLine
-// (no argv split) so the BPMN Phase D `run-command` primitive can pass
+// (no argv split) so the workflow Phase D `run-command` primitive can pass
 // any templated command line verbatim and tests can match against "the
 // exact string you would type at a prompt".
 //

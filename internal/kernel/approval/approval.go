@@ -24,7 +24,7 @@ import (
 // Category names a tier in the approval-policy ladder. Tiers are
 // ordered low-to-high by stakes:
 //
-//	command       — execute-command BPMN nodes (compile / build /
+//	command       — execute-command workflow nodes (compile / build /
 //	                start / test run). Cheap, no AI cost, no global
 //	                state mutation.
 //	system-agent  — execute-agent for production code (implement-*,
@@ -33,14 +33,14 @@ import (
 //	test-agent    — execute-agent for tests (write-*-tests,
 //	                refactor-tests). Tests-as-contract: ranked above
 //	                system-agent because broken tests mask regressions.
-//	system-commit — commit BPMN node after a system-agent phase.
+//	system-commit — commit workflow node after a system-agent phase.
 //	                Persistent git write.
-//	test-commit   — commit BPMN node after a test-agent phase.
+//	test-commit   — commit workflow node after a test-agent phase.
 //	                Persistent git write of the test contract.
 //	human       — always-prompts, operator-uncontrollable. Covers
 //	              fix-* agents (signals of upstream defect),
 //	              refine-acceptance-criteria (always-engage
-//	              contract step), BPMN STOP nodes, release.
+//	              contract step), workflow STOP nodes, release.
 //
 // `--confirm=<tier>` uses threshold semantics: this tier becomes
 // the floor. Tiers at or above the floor still prompt; tiers
@@ -126,7 +126,7 @@ func validList() string {
 // strictly below ConfirmFloor short-circuit to (true, nil); calls at or
 // above the floor prompt. CategoryHuman is the top tier, so any reachable
 // floor (≤ CategoryHuman) always prompts human-tier sites — the load-bearing
-// invariant for BPMN human-STOP nodes.
+// invariant for workflow human-STOP nodes.
 type Resolved struct {
 	Auto          bool
 	ConfirmFloor  Category
@@ -230,7 +230,7 @@ func Confirm(r Resolved, c Category, in io.Reader, out io.Writer, prompt string)
 	return promptio.ConfirmYN(in, out, prompt)
 }
 
-// ConfirmVia is the Asker-routed variant for BPMN bindings and other call
+// ConfirmVia is the Asker-routed variant for workflow bindings and other call
 // sites that hand prompts to a Prompter abstraction instead of raw stdio.
 // Same short-circuit semantics as Confirm.
 func ConfirmVia(r Resolved, c Category, asker promptio.Asker, out io.Writer, prompt string) (bool, error) {

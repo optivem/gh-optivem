@@ -159,8 +159,8 @@ func RegisterAll(r *Registry, deps Deps) {
 	// downstream GATE_EXT_AT / GATE_SYS_AT gates rely on a real yes|no,
 	// not a default no.
 	r.Register("dsl-flags-present", b.dslFlagsPresent)
-	// BPMN Phase D bindings (per
-	// plans/20260525-2348-bpmn-phase-d-bindings.md). Kebab-case matches
+	// workflow Phase D bindings (per
+	// the workflow-phase-d-bindings plan). Kebab-case matches
 	// the YAML `binding:` references; the ctx state/params keys the
 	// bodies read are also kebab (agent-emitted outputs, call-site
 	// params).
@@ -385,7 +385,7 @@ func (b bindings) phaseScopeClean(ctx *statemachine.Context) statemachine.Outcom
 }
 
 // ---------------------------------------------------------------------------
-// BPMN Phase D bindings (plans/20260525-2348-bpmn-phase-d-bindings.md)
+// workflow Phase D bindings (the workflow-phase-d-bindings plan)
 // ---------------------------------------------------------------------------
 //
 // All keys read/written below are kebab-case to match the YAML
@@ -538,7 +538,7 @@ func (b bindings) reviewHasBlockingFindings(ctx *statemachine.Context) statemach
 // implement-and-verify-dsl and the parent re-gates. The agent emits the bare
 // key via `gh optivem output write KEY=VAL`; validate-outputs-and-scopes
 // flattens it directly into ctx.State under the same bare key. Missing/unset
-// is a bug — the writing-agent MID's BPMN `outputs:` list MUST declare the
+// is a bug — the writing-agent MID's workflow `outputs:` list MUST declare the
 // key as required, so unset means the agent skipped the `output write` call —
 // and we halt rather than mis-route (same doctrine as the older dslFlagsPresent
 // gate). AT and CT cascades run sequentially so both read the same bare key

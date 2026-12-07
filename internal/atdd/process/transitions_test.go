@@ -138,7 +138,7 @@ func TestStructuralIntegrity_GatewaysHaveOutgoingEdges(t *testing.T) {
 
 func TestStructuralIntegrity_NonEndNodesHaveSuccessor(t *testing.T) {
 	// A node may legitimately have no outgoing edges in three cases:
-	//   - it is an end-event or error-end-event (BPMN terminal events), or
+	//   - it is an end-event or error-end-event (workflow terminal events), or
 	//   - it is a `agent: human` STOP node intended to halt the run
 	//     awaiting user intervention.
 	// Anything else is a missing-edge bug.
@@ -245,7 +245,7 @@ func TestExecuteAgent_ScopeExceptionRoutesToStopViolation(t *testing.T) {
 // ticket lacks its ## External System Contract Criteria section), the loud
 // CONTRADICTORY_TESTS_HALT (the change would only satisfy a new test by
 // contradicting a pre-existing one), from the generic STOP_SCOPE_VIOLATION
-// (the BPMN scope: is too narrow). This pins the three reroute cases at the
+// (the workflow scope: is too narrow). This pins the three reroute cases at the
 // graph level; the categorizer's enum decision for each case is unit-tested
 // in actions/TestCategorizeScopeException.
 func TestExecuteAgent_GuardB_ScopeExceptionKindReroute(t *testing.T) {

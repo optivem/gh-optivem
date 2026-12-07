@@ -2,7 +2,7 @@
 // of the agent-summary table that spans all three kinds of timed work in a
 // run: agent dispatches, shell commands, AND lifecycle/orchestration
 // service-tasks. The agent summary answers "what did each agent cost?"; the
-// step summary answers "which BPMN steps ran, in what order, and where did the
+// step summary answers "which workflow steps ran, in what order, and where did the
 // wall-clock go?".
 //
 // One stepRecord is appended per executed MID-level atomic step:
@@ -10,13 +10,13 @@
 //   - agent steps   — recorded at dispatch time in newClaudeRunDispatcher
 //     (the LOW execute-agent RUN_AGENT fire), named by the MID task-name.
 //   - command steps — recorded by wrapStepRecorders (driver.go), which wraps
-//     every LOW execute-command run-command service task; the bpmn-step traces
+//     every LOW execute-command run-command service task; the workflow-step traces
 //     to the MID via task-name and the detail carries the resolved command line.
 //   - service steps — also recorded by wrapStepRecorders, for the curated
 //     serviceStepActions (ticket parse, status transitions, external-system
 //     resolution), named by the action.
 //
-// All append in execution order to runState.steps (the engine walks the BPMN
+// All append in execution order to runState.steps (the engine walks the workflow
 // graph single-threaded, so append order IS execution order). A fix loop or a
 // max-visits retry that re-runs a step appends another record, so repeats show
 // as their own rows — matching the "one row per execution" contract.
@@ -39,7 +39,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
-// stepKind classifies one executed BPMN step. Three kinds carry real
+// stepKind classifies one executed workflow step. Three kinds carry real
 // wall-clock cost and are tracked: agent dispatches, shell commands, and a
 // curated set of lifecycle/orchestration service-tasks (ticket parse, status
 // transitions, external-system resolution — see serviceStepActions).
@@ -61,22 +61,22 @@ const (
 // set when the step's NodeFn returned an Outcome with a non-nil Err so the
 // table can mark the row with a "✗" prefix, mirroring renderAgentSummary.
 //
-// bpmnStep is the diagram node that traces 1:1 to process-flow.yaml (the agent
+// workflowStep is the diagram node that traces 1:1 to process-flow.yaml (the agent
 // task-name, the command's MID process name, or the service action). detail
 // carries the concrete command line for command rows (blank otherwise — an
-// agent's name already IS its bpmnStep). channel disambiguates per-channel
+// agent's name already IS its workflowStep). channel disambiguates per-channel
 // unrolled rows (e.g. implement-system × api/ui); blank when the step isn't
 // channel-split. name is retained as the legacy primary identity so old
-// sidecars (which predate bpmnStep) still render — the renderer falls back to
-// it when bpmnStep is empty.
+// sidecars (which predate workflowStep) still render — the renderer falls back to
+// it when workflowStep is empty.
 type stepRecord struct {
-	name     string
-	bpmnStep string
-	detail   string
-	channel  string
-	kind     stepKind
-	elapsed  time.Duration
-	err      error
+	name         string
+	workflowStep string
+	detail       string
+	channel      string
+	kind         stepKind
+	elapsed      time.Duration
+	err          error
 }
 
 // appendStep records one completed step. Safe with nil rs (test fixtures that
@@ -142,12 +142,12 @@ func (rs *runState) printStepSummary(w io.Writer) {
 	renderStepSummary(w, rs.snapshotSteps(), rs.wallClock())
 }
 
-// stepBpmnLabel is the bpmn-step column's value for one row: the diagram node
-// the step traces to. Falls back to the legacy name field for pre-bpmnStep
+// stepWorkflowLabel is the workflow-step column's value for one row: the diagram node
+// the step traces to. Falls back to the legacy name field for pre-workflowStep
 // sidecars so old runs still render a non-empty first column.
-func stepBpmnLabel(s stepRecord) string {
-	if s.bpmnStep != "" {
-		return s.bpmnStep
+func stepWorkflowLabel(s stepRecord) string {
+	if s.workflowStep != "" {
+		return s.workflowStep
 	}
 	return s.name
 }
@@ -155,9 +155,9 @@ func stepBpmnLabel(s stepRecord) string {
 // renderStepSummary writes a per-step table + per-kind breakdown + totals to w.
 // One row per executed step, in execution order. Columns:
 //
-//	#  bpmn-step  detail  kind  channel  elapsed
+//	#  workflow-step  detail  kind  channel  elapsed
 //
-// bpmn-step traces 1:1 to process-flow.yaml; detail carries the concrete
+// workflow-step traces 1:1 to process-flow.yaml; detail carries the concrete
 // command line for command rows; channel disambiguates per-channel unrolled
 // rows. After the rows, one subtotal per kind (agent / command / service) gives
 // its elapsed and integer percentage of the step-sum, then a totals row carries
@@ -179,19 +179,19 @@ func renderStepSummary(w io.Writer, steps []stepRecord, wallClock time.Duration)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "=== Step summary ===")
 	fmt.Fprintf(w, "  #  %-*s  %-*s  %-*s  %-*s  %10s\n",
-		cw.bpmn, "bpmn-step", cw.detail, "detail", cw.kind, "kind", cw.channel, "channel", "elapsed")
+		cw.workflow, "workflow-step", cw.detail, "detail", cw.kind, "kind", cw.channel, "channel", "elapsed")
 
 	sum := time.Duration(0)
 	byKind := map[stepKind]time.Duration{}
 	for i, s := range steps {
-		bpmn := stepBpmnLabel(s)
+		workflow := stepWorkflowLabel(s)
 		if s.err != nil {
-			bpmn = "✗ " + bpmn
+			workflow = "✗ " + workflow
 		}
 		sum += s.elapsed
 		byKind[s.kind] += s.elapsed
 		fmt.Fprintf(w, "%3d  %-*s  %-*s  %-*s  %-*s  %10s\n",
-			i+1, cw.bpmn, bpmn, cw.detail, s.detail, cw.kind, string(s.kind), cw.channel, s.channel,
+			i+1, cw.workflow, workflow, cw.detail, s.detail, cw.kind, string(s.kind), cw.channel, s.channel,
 			s.elapsed.Round(time.Second).String())
 	}
 
@@ -200,21 +200,21 @@ func renderStepSummary(w io.Writer, steps []stepRecord, wallClock time.Duration)
 }
 
 // stepWidths holds the per-column widths the renderer aligns to.
-type stepWidths struct{ bpmn, detail, kind, channel int }
+type stepWidths struct{ workflow, detail, kind, channel int }
 
 // stepColumnWidths sizes each column to its widest value. The kind column also
 // hosts the breakdown/totals labels, so it accounts for those ("commands" is 8
 // chars — wider than any kind value).
 func stepColumnWidths(steps []stepRecord) stepWidths {
-	cw := stepWidths{bpmn: len("bpmn-step"), detail: len("detail"), kind: len("kind"), channel: len("channel")}
+	cw := stepWidths{workflow: len("workflow-step"), detail: len("detail"), kind: len("kind"), channel: len("channel")}
 	for _, lbl := range []string{"agents", "commands", "service", "totals"} {
 		if n := len(lbl); n > cw.kind {
 			cw.kind = n
 		}
 	}
 	for _, s := range steps {
-		if n := len(stepBpmnLabel(s)) + 2; n > cw.bpmn { // +2 for the "✗ " marker on failed rows
-			cw.bpmn = n
+		if n := len(stepWorkflowLabel(s)) + 2; n > cw.workflow { // +2 for the "✗ " marker on failed rows
+			cw.workflow = n
 		}
 		if n := len(s.detail); n > cw.detail {
 			cw.detail = n
@@ -244,23 +244,23 @@ func renderStepBreakdown(w io.Writer, cw stepWidths, byKind map[stepKind]time.Du
 			pct = (int64(d)*100 + int64(sum)/2) / int64(sum)
 		}
 		fmt.Fprintf(w, "%3s  %-*s  %-*s  %-*s  %-*s  %10s   %d%%\n",
-			"", cw.bpmn, "", cw.detail, "", cw.kind, breakdownLabel(k), cw.channel, "",
+			"", cw.workflow, "", cw.detail, "", cw.kind, breakdownLabel(k), cw.channel, "",
 			d.Round(time.Second).String(), pct)
 	}
 	fmt.Fprintf(w, "%3s  %-*s  %-*s  %-*s  %-*s  %10s\n",
-		"", cw.bpmn, "", cw.detail, "", cw.kind, "totals", cw.channel, "", sum.Round(time.Second).String())
+		"", cw.workflow, "", cw.detail, "", cw.kind, "totals", cw.channel, "", sum.Round(time.Second).String())
 }
 
 // renderStepReconciliation writes the "untracked overhead" (= wall-clock −
 // step-sum) and "wall-clock" lines so the headline visibly adds up. No-op when
 // wallClock is zero (the replay path doesn't persist the run start time). The
-// label spans the bpmn-step+detail+kind+channel columns so the elapsed value
+// label spans the workflow-step+detail+kind+channel columns so the elapsed value
 // lands under the elapsed column.
 func renderStepReconciliation(w io.Writer, cw stepWidths, sum, wallClock time.Duration) {
 	if wallClock <= 0 {
 		return
 	}
-	labelSpan := cw.bpmn + 2 + cw.detail + 2 + cw.kind + 2 + cw.channel
+	labelSpan := cw.workflow + 2 + cw.detail + 2 + cw.kind + 2 + cw.channel
 	if overhead := wallClock - sum; overhead > 0 {
 		fmt.Fprintf(w, "%3s  %-*s  %10s\n",
 			"", labelSpan, "untracked overhead", overhead.Round(time.Second).String())
@@ -285,27 +285,27 @@ func breakdownLabel(k stepKind) string {
 // stepRecordJSON is the on-disk shape of one row in steps.jsonl. ElapsedNS is
 // the raw nanoseconds (machine-readable; the renderer rounds at print time);
 // Error is the step's error string when non-empty, absence meaning success.
-// BpmnStep / Detail / Channel are all omitempty so pre-feature sidecars (which
-// lack them) decode cleanly — an absent BpmnStep falls back to Name at render
-// time (see stepBpmnLabel).
+// WorkflowStep / Detail / Channel are all omitempty so pre-feature sidecars (which
+// lack them) decode cleanly — an absent WorkflowStep falls back to Name at render
+// time (see stepWorkflowLabel).
 type stepRecordJSON struct {
-	Name      string `json:"name"`
-	BpmnStep  string `json:"bpmn_step,omitempty"`
-	Detail    string `json:"detail,omitempty"`
-	Channel   string `json:"channel,omitempty"`
-	Kind      string `json:"kind"`
-	ElapsedNS int64  `json:"elapsed_ns"`
-	Error     string `json:"error,omitempty"`
+	Name         string `json:"name"`
+	WorkflowStep string `json:"workflow_step,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+	Channel      string `json:"channel,omitempty"`
+	Kind         string `json:"kind"`
+	ElapsedNS    int64  `json:"elapsed_ns"`
+	Error        string `json:"error,omitempty"`
 }
 
 func stepToJSON(s stepRecord) stepRecordJSON {
 	j := stepRecordJSON{
-		Name:      s.name,
-		BpmnStep:  s.bpmnStep,
-		Detail:    s.detail,
-		Channel:   s.channel,
-		Kind:      string(s.kind),
-		ElapsedNS: s.elapsed.Nanoseconds(),
+		Name:         s.name,
+		WorkflowStep: s.workflowStep,
+		Detail:       s.detail,
+		Channel:      s.channel,
+		Kind:         string(s.kind),
+		ElapsedNS:    s.elapsed.Nanoseconds(),
 	}
 	if s.err != nil {
 		j.Error = s.err.Error()
@@ -315,12 +315,12 @@ func stepToJSON(s stepRecord) stepRecordJSON {
 
 func stepFromJSON(j stepRecordJSON) stepRecord {
 	s := stepRecord{
-		name:     j.Name,
-		bpmnStep: j.BpmnStep,
-		detail:   j.Detail,
-		channel:  j.Channel,
-		kind:     stepKind(j.Kind),
-		elapsed:  time.Duration(j.ElapsedNS),
+		name:         j.Name,
+		workflowStep: j.WorkflowStep,
+		detail:       j.Detail,
+		channel:      j.Channel,
+		kind:         stepKind(j.Kind),
+		elapsed:      time.Duration(j.ElapsedNS),
 	}
 	if j.Error != "" {
 		s.err = errors.New(j.Error)
@@ -422,11 +422,11 @@ func commandStepName(ctx *statemachine.Context) string {
 	return "command"
 }
 
-// commandBpmnStep resolves the bpmn-step (diagram node) for a command step: the
+// commandWorkflowStep resolves the workflow-step (diagram node) for a command step: the
 // MID process node carries a `task-name` param (process-flow.yaml), so prefer
 // it; fall back to the command line for pre-feature replay where no task-name
 // was threaded.
-func commandBpmnStep(ctx *statemachine.Context) string {
+func commandWorkflowStep(ctx *statemachine.Context) string {
 	if t := ctx.Params["task-name"]; t != "" {
 		return t
 	}
@@ -492,20 +492,20 @@ func wrapStepRecorders(eng *statemachine.Engine, rs *runState, stderr io.Writer)
 func newStepRecord(ctx *statemachine.Context, action string, isCommand bool, elapsed time.Duration, err error) stepRecord {
 	if isCommand {
 		return stepRecord{
-			name:     commandStepName(ctx),
-			bpmnStep: commandBpmnStep(ctx),
-			detail:   commandStepName(ctx),
-			channel:  ctx.Params["channel"],
-			kind:     stepKindCommand,
-			elapsed:  elapsed,
-			err:      err,
+			name:         commandStepName(ctx),
+			workflowStep: commandWorkflowStep(ctx),
+			detail:       commandStepName(ctx),
+			channel:      ctx.Params["channel"],
+			kind:         stepKindCommand,
+			elapsed:      elapsed,
+			err:          err,
 		}
 	}
 	return stepRecord{
-		name:     action,
-		bpmnStep: action,
-		kind:     stepKindService,
-		elapsed:  elapsed,
-		err:      err,
+		name:         action,
+		workflowStep: action,
+		kind:         stepKindService,
+		elapsed:      elapsed,
+		err:          err,
 	}
 }

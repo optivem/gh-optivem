@@ -9,7 +9,7 @@ gh optivem init              # scaffold the project: repos, pipelines, SonarClou
 gh optivem implement 42      # walk ticket #42 through the ATDD pipeline, agent by agent
 ```
 
-`init` is a one-time setup per project. `implement` is the day-to-day verb — it walks a BPMN process-flow state machine for one ticket, dispatching a Claude agent at each node (write acceptance tests → implement → refactor → commit) and running the real build, system, and test commands in between. Everything else is a supporting verb.
+`init` is a one-time setup per project. `implement` is the day-to-day verb — it walks a workflow process-flow state machine for one ticket, dispatching a Claude agent at each node (write acceptance tests → implement → refactor → commit) and running the real build, system, and test commands in between. Everything else is a supporting verb.
 
 `gh optivem <command> --help` is always authoritative; this document adds the rationale that doesn't fit in a flag description. For the short version, see the [README](../README.md).
 
@@ -408,7 +408,7 @@ gh optivem implement 42 --target system --channel api          # API team: its s
 | `--show-prompt` | Dump each agent's full rendered prompt before dispatch. Default: summary banner only. |
 | `--verbose` / `-v` | Stream the full firehose to the terminal (subprocess output, agent body, prompt-prep banners). |
 | `--log-file <path>` | Mirror everything stdout/stderr emit during the run to this file. |
-| `--log-level <lvl>` | Narrow the `--log-file` capture to `phase` (BPMN trace + prompts) instead of `detail`. Pairs with `--log-file`. |
+| `--log-level <lvl>` | Narrow the `--log-file` capture to `phase` (workflow trace + prompts) instead of `detail`. Pairs with `--log-file`. |
 | `--keep-runs <n>` | Max prompt-log run dirs to keep under `.gh-optivem/runs/` (`0` = never prune; default `10`). |
 | `--workspace <path>` | Override the default workspace root (parent directory of CWD). Each clone dir must be named after the repo-name component of its slug. |
 | `--autonomous` | **[Deprecated]** alias for `--auto --headless`; will be removed in a future release. |
@@ -417,7 +417,7 @@ gh optivem implement 42 --target system --channel api          # API team: its s
 
 `implement` separates terminal output from `--log-file` content via two levels:
 
-- **Phase** — `[phase] start / end …` boundary banners, BPMN trace lines (`[trace …] > NODE_ID …`), approval / STOP prompts, errors, `[agent] enter / exit / FAIL …` lines. The headline channel the operator needs to follow the run.
+- **Phase** — `[phase] start / end …` boundary banners, workflow trace lines (`[trace …] > NODE_ID …`), approval / STOP prompts, errors, `[agent] enter / exit / FAIL …` lines. The headline channel the operator needs to follow the run.
 - **Detail** — subprocess byte streams (gradle, docker, gh CLI, agent body), `[agent] prep` summary, the `$ <command>` echo, internal banners. The firehose used for forensic dig.
 
 Each sink subscribes to a maximum level. Defaults: terminal = Phase (clean), `--log-file` = Detail (firehose). Independently configurable via `--verbose` (terminal up to Detail) and `--log-level=phase|detail` (log file).
@@ -431,7 +431,7 @@ gh optivem --auto implement 42 --headless                # typical unattended in
 gh optivem --auto --confirm=system-commit implement 42   # ...but still confirm every commit
 ```
 
-The default floor is `human`, so BPMN STOP nodes and fix-agent dispatch always prompt. See [Auto-approve](#auto-approve) for the full tier ladder.
+The default floor is `human`, so workflow STOP nodes and fix-agent dispatch always prompt. See [Auto-approve](#auto-approve) for the full tier ladder.
 
 ### Plugin and engine: who does what, and the headless result
 
@@ -678,12 +678,12 @@ gh optivem --auto --confirm=system-agent implement 42    # narrower still: promp
 
 | Tier | Covers |
 |---|---|
-| `command` | execute-command BPMN nodes (compile / build / start / test run). Cheap, no AI cost, no global state mutation. |
+| `command` | execute-command workflow nodes (compile / build / start / test run). Cheap, no AI cost, no global state mutation. |
 | `system-agent` | execute-agent for production code (`implement-*`, `update-*`, `refactor-system`). AI cost; produces reviewable diffs. |
 | `test-agent` | execute-agent for tests (`write-*-tests`, `refactor-tests`). Tests-as-contract — ranked above `system-agent` because broken tests mask regressions. |
 | `system-commit` | commit node after a production-agent phase. Persistent git write. |
 | `test-commit` | commit node after a test-agent phase. Persistent git write of the test contract. |
-| `human` | fix-`*` agents, `refine-acceptance-criteria`, BPMN STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
+| `human` | fix-`*` agents, `refine-acceptance-criteria`, workflow STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
 
 Default `--confirm` when `--auto` is set and `--confirm` is omitted: `human` — i.e. truly autonomous, everything below the human tier auto-yeses. Pass a lower tier to keep prompting on it and everything above it.
 
@@ -764,7 +764,7 @@ Columns: agent, channel, model, effort, elapsed, then the tokens per step from t
 ```bash
 gh optivem process show                            # print the process-flow Mermaid markdown to stdout
 gh optivem process show > docs/process-diagram.md  # regenerate the committed diagram
-gh optivem process show --expanded > docs/process-diagram-expanded.md  # call-activities inlined as subgraphs
+gh optivem process show --expanded > docs/process-diagram-expanded.md  # sub-flow calls inlined as subgraphs
 
 gh optivem architecture show                                   # print the architecture Mermaid markdown to stdout
 gh optivem architecture show > docs/architecture-diagram.md    # regenerate the committed diagram
@@ -852,7 +852,7 @@ gh optivem spec check --mode strict --threshold 90 --json > spec-report.json
 ## Further reading
 
 - [Process diagram](process-diagram.md) — committed Mermaid diagram of the implementation process flow `implement` walks (regenerate with `gh optivem process show`).
-- [BPMN process design](bpmn-process-design.md) — the *why* behind the five-level process model (TOP / CYCLE / HIGH / MID / LOW): primitives, doctrine decisions, and the ticket-to-cycle mapping.
+- [Workflow design](workflow-design.md) — why ATDD runs on a deterministic workflow, and the *why* behind the five-level process model (TOP / CYCLE / HIGH / MID / LOW): primitives, doctrine decisions, and the ticket-to-cycle mapping.
 - [Architecture diagram](architecture-diagram.md) — committed Mermaid diagram of the ATDD layered architecture (regenerate with `gh optivem architecture show`).
 - [How it works](how-it-works.md) — what `gh optivem init` actually does: startup, the phased scaffolding step list, and how `--verify-level` selects the verification steps.
 - [Trunk Based Development (TBD)](tbd.md) — how to work with `main` in this repo and the repos it scaffolds.

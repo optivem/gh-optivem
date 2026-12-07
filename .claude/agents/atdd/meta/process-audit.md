@@ -7,7 +7,7 @@ model: opus
 
 > ⚠️ **PREREQUISITES — do not run this agent until these are resolved.**
 >
-> This agent's Inputs list (below) and runtime `Glob` pattern were authored against the OLD flat process-docs layout (`docs/atdd/process/*.md`). That layout has been migrated to a hierarchical tree under `internal/assets/global/docs/atdd/process/{analysis,change/behavior,change/structure,shared}/`, and the archived flat copies have been deleted (see commits `be12d7b` + `46ef833`, plan `20260519-0922-bpmn-rewire-process-docs-to-new-hierarchy.md`).
+> This agent's Inputs list (below) and runtime `Glob` pattern were authored against the OLD flat process-docs layout (`docs/atdd/process/*.md`). That layout has been migrated to a hierarchical tree under `internal/assets/global/docs/atdd/process/{analysis,change/behavior,change/structure,shared}/`, and the archived flat copies have been deleted (see commits `be12d7b` + `46ef833`, plan `20260519-0922-workflow-rewire-process-docs-to-new-hierarchy.md`).
 >
 > Until the rewire below is done, running this agent will either fail (`Read` on missing files) or audit nothing useful (the non-recursive `Glob "docs/atdd/process/*.md"` matches zero files in the new tree).
 >

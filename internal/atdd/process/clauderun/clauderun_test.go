@@ -457,7 +457,7 @@ func TestRenderPrompt_TaskAgentArchitectureAndScopeBlock_ExplicitValues(t *testi
 	opts := newOpts()
 	opts.Agent = "system-implementer"
 	opts.Architecture = "monolith"
-	// Per-phase scope from the BPMN node's read:/write: lists (plan
+	// Per-phase scope from the workflow node's read:/write: lists (plan
 	// 20260526-1448 Item 4). Production fills these via engine.Scope at
 	// dispatch time; for the render test we supply them directly.
 	opts.ScopeRead = []string{"system-path"}

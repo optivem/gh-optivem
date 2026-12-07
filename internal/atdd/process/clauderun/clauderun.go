@@ -103,7 +103,7 @@ type Options struct {
 	Subtype string
 
 	// ScopeRead / ScopeWrite are the per-phase scope lists sourced from the
-	// BPMN node's inline `read:` / `write:` (plan 20260526-1448 Item 4 +
+	// workflow node's inline `read:` / `write:` (plan 20260526-1448 Item 4 +
 	// spinoff 1536). The driver looks them up via engine.Scope at dispatch
 	// time, joins each key against ProjectConfig.PlaceholderMap() at render
 	// time, and the result is substituted into the prompt body via the
@@ -149,7 +149,7 @@ type Options struct {
 	SystemSurfacePaths []string
 
 	// ScopeRationale is the optional free-form per-MID *why* sourced from
-	// the BPMN node's `scope-rationale:` field (sibling to `read:` /
+	// the workflow node's `scope-rationale:` field (sibling to `read:` /
 	// `write:`). The driver looks it up via engine.ScopeRationale at
 	// dispatch time. Rendered by renderScopeBlock as a "Why: …" tail
 	// under the auto-derived "Write-only paths" annotation when
@@ -461,7 +461,7 @@ type Options struct {
 	// ExpectedOutputs is the writing-agent MID's declared output contract
 	// rendered for the prompt's ${expected-outputs} placeholder. The
 	// driver populates it from Engine.Outputs(taskName) so prompt authors
-	// never hand-write an "Outputs" section — the BPMN declaration is the
+	// never hand-write an "Outputs" section — the workflow declaration is the
 	// single source of truth. Empty slice (or nil) → ${expected-outputs}
 	// substitutes to empty; agents with no declared outputs simply have
 	// no Required/Optional contract table in their rendered prompt.
@@ -923,7 +923,7 @@ func renderPrompt(opts Options) (string, error) {
 	// with an empty working tree.
 	registerIfNonEmpty(params, "verify-failure-output", opts.VerifyFailureOutput)
 	// Per-phase scope block (plan 20260526-1448 Item 4). Rendered from the
-	// BPMN node's read: / write: lists joined against the same path map
+	// workflow node's read: / write: lists joined against the same path map
 	// the inline ${key} annotations resolve through (opts.Placeholders —
 	// produced by cfg.PlaceholderMap() in production). Registered when
 	// either list is non-empty — a read-only reviewer (plan 20261109-1257)
@@ -1147,9 +1147,9 @@ func RenderPrompt(opts Options) (string, error) {
 // renderExpectedOutputs produces the body of the ${expected-outputs}
 // substitution — a minimal contract table the writing-agent prompts
 // embed so the agent knows which keys to emit via `gh optivem output
-// write`. Per plan 20260526-2118, this is derived from the BPMN
+// write`. Per plan 20260526-2118, this is derived from the workflow
 // declaration (Engine.Outputs(taskName)) so prompt authors never write
-// the table by hand — kills the prompt/BPMN drift permanently.
+// the table by hand — kills the prompt/workflow drift permanently.
 //
 // Layout:
 //
@@ -1386,7 +1386,7 @@ func writeOnlyScopeKeys(read, write []string) []string {
 // RenderScopeBlock is the public counterpart to renderScopeBlock: it renders
 // a writing-MID's read:/write: scope block (or returns the resolution error)
 // without building a full prompt. Preflight calls it to exercise the exact
-// render path a live dispatch takes — for every writing-MID, before the BPMN
+// render path a live dispatch takes — for every writing-MID, before the workflow
 // `main` process — so a config that would leak an unresolvable scope key
 // (the multitier `system-path` collapse, a Family B key with a blank cfg
 // path) aborts at second 0 instead of 20 minutes into a run. systemSurface

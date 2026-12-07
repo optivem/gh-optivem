@@ -262,7 +262,7 @@ func TestRunOutputWriteAppendSemantics(t *testing.T) {
 // TestRunOutputWriteScopeException exercises the scope-exception
 // envelope path: emitting `scope-exception-files` (string-list) and
 // `scope-exception-reason` (string) in one combined call. The keys are
-// first-class declared outputs after this plan's BPMN-SSoT change, so
+// first-class declared outputs after this plan's workflow-SSoT change, so
 // they share the same channel as any other output.
 func TestRunOutputWriteScopeException(t *testing.T) {
 	path := outputFile(t)

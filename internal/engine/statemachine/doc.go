@@ -1,10 +1,10 @@
-// Package statemachine is a generic, BPMN-shaped process engine: a hand-coded
+// Package statemachine is a generic, workflow-shaped process engine: a hand-coded
 // graph traversal that walks a process definition node-by-node, dispatching
 // service tasks, user-task agents, and gateways through pluggable registries.
 // It embeds no concrete process — the ATDD pipeline is one definition built on
 // top of this engine (see internal/atdd/process), not part of it.
 //
-// # Bring your own BPMN (the process swap point)
+// # Bring your own workflow (the process swap point)
 //
 // LoadBytes is the reuse entry point: hand it any YAML process definition and
 // it returns an *Engine with the graph parsed but not yet bound. The flow
@@ -31,7 +31,7 @@
 //
 // # The two swap points
 //
-// This package owns the *process* swap point (bring your own BPMN). The
+// This package owns the *process* swap point (bring your own workflow). The
 // companion *agent-set* swap point — bind an alternate set of agent prompts to
 // an unchanged process — lives in the agents package
 // (internal/atdd/runtime/agents) via AgentSet / NewAgentSetFS. Together they

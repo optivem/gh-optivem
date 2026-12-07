@@ -30,7 +30,7 @@
 # `acceptance-<ch>` that fans out to both, plus the top-level `acceptance`
 # covering every channel's partitions. Per-project entries here override the
 # Go-side default registry (which provides the same groups); omit the block to
-# fall back to the default. The BPMN runtime emits `--suite=acceptance` from
+# fall back to the default. The workflow runtime emits `--suite=acceptance` from
 # the verify-tests-pass / verify-tests-fail call-activities.
 #
 # `setupCommands` runs once when invoked via `gh optivem system-test setup` —

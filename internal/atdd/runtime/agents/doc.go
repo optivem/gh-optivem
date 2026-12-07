@@ -34,7 +34,7 @@
 // # The two swap points
 //
 // This package owns the *agent-set* swap point (bring your own agents). The
-// companion *process* swap point — bring your own BPMN, run it on the generic
+// companion *process* swap point — bring your own workflow, run it on the generic
 // engine — lives in internal/engine/statemachine via LoadBytes.
 //
 // # Registry

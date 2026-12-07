@@ -118,7 +118,7 @@ DEFAULT_TICKETS=(
   71  # Gift-wrap an order                         https://github.com/optivem/shop/issues/71
       #   Write flow adding a new field to the existing DSL. No external system.
   72  # Charge shipping based on product weight from ERP  https://github.com/optivem/shop/issues/72
-      #   THE FULL-BPMN STORY — the only one that trips all three change-detection
+      #   THE FULL-workflow STORY — the only one that trips all three change-detection
       #   gates (at-dsl-port-changed, at-external-driver-port-changed,
       #   at-system-driver-port-changed) and walks the entire flow end-to-end.
       #   ERP is real-kind: simulator, so it also takes the longest external

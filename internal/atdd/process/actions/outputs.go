@@ -23,7 +23,7 @@ const (
 )
 
 // validateOutputsAndScopes is the LOW `execute-agent` primitive's
-// post-RUN_AGENT validation step (BPMN Phase D Item 7, Q-D6).
+// post-RUN_AGENT validation step (workflow Phase D Item 7, Q-D6).
 //
 // The agent emits structured outputs by invoking `gh optivem output
 // write KEY=VAL` from its Bash tool; each call appends one JSON object
@@ -50,7 +50,7 @@ const (
 // Reads:
 //   - ctx.State["output-file-path"]      — absolute path to the per-dispatch
 //     JSONL file. Set by the driver
-//     ONLY when the MID's BPMN
+//     ONLY when the MID's workflow
 //     `outputs:` list is non-empty;
 //     absent → no-op output read.
 //   - ctx.Params["originating-task-name"] (preferred) or
@@ -127,7 +127,7 @@ func (a actions) validateOutputsAndScopes(ctx *statemachine.Context) statemachin
 
 	// 1. Read the per-dispatch JSONL outputs file (when the driver
 	// stashed a path), apply last-write-wins per key, coerce values per
-	// the BPMN-declared types, and flatten into ctx.State. The driver
+	// the workflow-declared types, and flatten into ctx.State. The driver
 	// only stashes output-file-path when the MID declared outputs, so
 	// an absent stash skips this block entirely.
 	taskName := phaseTaskName(ctx)
@@ -324,7 +324,7 @@ func phaseTaskName(ctx *statemachine.Context) string {
 	return ctx.Params["task-name"]
 }
 
-// snapshotWorkingTree is the body of the BPMN Phase D
+// snapshotWorkingTree is the body of the workflow Phase D
 // execute-agent.SNAPSHOT_WORKING_TREE service task. It captures a
 // WorkingTreeFingerprint of every dirty path and stashes it in
 // ctx.State[CtxKeyPreAgentFingerprint] for the post-RUN_AGENT
@@ -346,7 +346,7 @@ func (a actions) snapshotWorkingTree(ctx *statemachine.Context) statemachine.Out
 // readOutputsJSONL reads the per-dispatch JSONL outputs file the agent
 // appended to via `gh optivem output write`, applies last-write-wins per
 // key across lines, and coerces each value to the Go shape declared in
-// the BPMN OutputSpec list (bool → bool, string → string, string-list →
+// the workflow OutputSpec list (bool → bool, string → string, string-list →
 // []string). Returns an empty map when the file is missing — the
 // dispatcher stashed a path but the agent emitted no writes (or the run
 // terminated early). Tolerates blank/whitespace lines but treats any

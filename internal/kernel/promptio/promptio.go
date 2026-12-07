@@ -9,7 +9,7 @@
 //   - Two entry points exist because the codebase has two prompt shapes:
 //     direct io.Reader/io.Writer (release.InteractiveConfirmer, main.go,
 //     config.go, …) and the line-by-line Prompter abstraction used by the
-//     BPMN bindings (gates, actions). Both share the same loop semantics.
+//     workflow bindings (gates, actions). Both share the same loop semantics.
 //   - EOF on stdin terminates the loop and returns false. The loop would
 //     otherwise spin forever on a closed stream; declining on EOF preserves
 //     the "silence = no" guarantee non-interactive callers rely on.
@@ -25,7 +25,7 @@ import (
 	"strings"
 )
 
-// Asker is the line-by-line prompt abstraction used by the BPMN bindings.
+// Asker is the line-by-line prompt abstraction used by the workflow bindings.
 // It is defined structurally so the existing Prompter interfaces in gates,
 // actions, and elsewhere satisfy it without an explicit dependency.
 type Asker interface {
@@ -115,7 +115,7 @@ func SelectOneOfVia(asker Asker, out io.Writer, prompt string, allowed []string,
 }
 
 // ParseYN is the stateless coercion used outside the interactive prompt
-// loops — e.g. by BPMN gates reading a pre-set Context value that was
+// loops — e.g. by workflow gates reading a pre-set Context value that was
 // populated by an upstream service task or an environment-style override.
 // It accepts the broader vocabulary the engine writes: "y"/"yes"/"true"/
 // "1" → (true, true); "n"/"no"/"false"/"0"/"" → (false, true); anything

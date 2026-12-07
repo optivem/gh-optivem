@@ -39,7 +39,7 @@ func (r *Registry) Lookup(name string) statemachine.NodeFn {
 // humanStop is the built-in dispatcher for `agent: human` nodes. Routes
 // the y/n decision through approval.Confirm with CategoryHuman so every
 // human-STOP node shares the same semantics: explicit y/n required, no
-// Enter shortcut, and never short-circuits even under --auto (the BPMN
+// Enter shortcut, and never short-circuits even under --auto (the workflow
 // human-STOP author chose this STOP precisely because no machine decides
 // it; --auto explicitly cannot opt out).
 //

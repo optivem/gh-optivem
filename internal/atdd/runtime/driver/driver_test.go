@@ -806,7 +806,7 @@ func TestInstallLogFileMirror_OpenFailureReturnsError(t *testing.T) {
 // build through the same seedScopeState + newClaudeRunDispatcher path
 // production uses, with a fake runner that captures the prompt argument.
 // Asserts the captured prompt contains the substituted ${architecture}
-// value AND the rendered ${scope-block} from the BPMN node's read:/write:
+// value AND the rendered ${scope-block} from the workflow node's read:/write:
 // lists (plan 20260526-1448 Item 4), and that the per-dispatch prompt log
 // file was written byte-for-byte. A regression that broke either piece
 // (the substitution fix or the engine.Scope lookup) would surface as an
@@ -1034,7 +1034,7 @@ func TestRunState_PromptLogPathNilIsEmpty(t *testing.T) {
 // the path on ctx.State (the action does the parsing).
 
 // ---------------------------------------------------------------------------
-// approve dispatcher (BPMN Phase D Item 6, Q-D2)
+// approve dispatcher (workflow Phase D Item 6, Q-D2)
 // ---------------------------------------------------------------------------
 
 // approveYAML is a stripped-down `approve` process — just the

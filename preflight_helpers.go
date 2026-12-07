@@ -39,7 +39,7 @@ import (
 // already inside cfg.Project, so the captured copy stays authoritative.
 //
 // The embedded state machine is wired here too (opts.Engine), so the
-// scope-resolution and BPMN-suite-existence sweeps run on both surfaces that
+// scope-resolution and workflow-suite-existence sweeps run on both surfaces that
 // build their options through this helper — `gh optivem implement` and
 // `gh optivem config preflight`. That is the whole point of the shared
 // builder: one definition of "ready to implement", validated identically
@@ -81,7 +81,7 @@ func defaultPreflightOptions(cfg *projectconfig.Config, workspace, cwd string) (
 		MissingEnvVars: config.MissingRequiredEnvVars,
 	}
 	// Load the embedded state machine so preflight sweeps every writing-agent
-	// MID's read/write scope and the BPMN-required test suites against cfg
+	// MID's read/write scope and the workflow-required test suites against cfg
 	// before any agent runs. The driver re-loads internally — process-flow.yaml
 	// is small enough that the second read is free.
 	//

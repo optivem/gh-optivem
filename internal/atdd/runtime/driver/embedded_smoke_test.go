@@ -106,7 +106,7 @@ func assertEveryStaticAgentHasPrompt(t *testing.T, eng *statemachine.Engine, set
 }
 
 // TestEmbeddedYAML_BindsAfterPhaseD asserts the embedded process-flow.yaml
-// — which now exclusively references the five-level BPMN kebab-case
+// — which now exclusively references the five-level workflow kebab-case
 // bindings and actions — binds cleanly with the actions/gates registries
 // produced by RegisterAll. This is the unit-level equivalent of the
 // plan's Item 9 smoke run: it locks in that every YAML `binding:` and
@@ -150,7 +150,7 @@ func TestEmbeddedYAML_BindsAfterPhaseD(t *testing.T) {
 // fix-unexpected-{passing,failing}-tests dispatch sites — FIX_COMPILE is its compile-RED twin).
 // Any embedded user-task with a static (non-templated) agent will do.
 func TestEmbeddedDispatch_RunsInConsumerEmptyDir(t *testing.T) {
-	// The five-level BPMN refactor (plans/20260525-1517-bpmn-refactor-yaml-
+	// The five-level workflow refactor (plans/20260525-1517-workflow-refactor-yaml-
 	// and-diagrams.md Item 3) replaced the structural_cycle / red_phase_cycle
 	// / green_phase_cycle shape this smoke test exercises, and the new
 	// runtime gateway/action bindings (refactor-type-choice, ticket-kind,

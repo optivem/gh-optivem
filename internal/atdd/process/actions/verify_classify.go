@@ -170,7 +170,7 @@ var infraPatterns = []infraPattern{
 		// This is an orchestrator-side prerequisite failure, not a red test —
 		// system-updater can never resolve a missing npm package, so routing it
 		// red burns both opus·high fix passes on an unfixable condition. The
-		// structural fix (a setup-tests BPMN step) installs deps up front; this
+		// structural fix (a setup-tests workflow step) installs deps up front; this
 		// row is defense-in-depth that halts loud with the true cause if setup
 		// is ever skipped or fails. Match the loader's fixed wording, not the
 		// echoed package name, per the table's guidance.

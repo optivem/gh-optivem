@@ -13,7 +13,7 @@ func RegisterAll(r *Registry, deps Deps) {
 	// to context. The downstream phase-scope-clean gate consumes the
 	// boolean.
 	r.Register("check-phase-scope", a.checkPhaseScope)
-	// BPMN Phase D — LOW execute-command primitive. Reads ctx.Params["command"]
+	// workflow Phase D — LOW execute-command primitive. Reads ctx.Params["command"]
 	// (the templated bash line, post-ExpandParams), appends --suite= and
 	// --test= flags only when ctx.Params["suite"] / ctx.Params["test-names"]
 	// are non-empty, shells out, and writes ctx.State["command-succeeded"].
@@ -21,7 +21,7 @@ func RegisterAll(r *Registry, deps Deps) {
 	// ctx.State["test-outcome"] (pass|fail) so the verify-tests-pass /
 	// verify-tests-fail gateways can route without a second shell-out.
 	r.Register("run-command", a.runCommand)
-	// BPMN Phase D — LOW execute-agent primitive's post-RUN_AGENT
+	// workflow Phase D — LOW execute-agent primitive's post-RUN_AGENT
 	// validation step. Reads the per-dispatch JSONL outputs file (path
 	// stashed at ctx.State["output-file-path"]; agent appends via `gh
 	// optivem output write KEY=VAL`) and looks up the writing-agent
@@ -30,7 +30,7 @@ func RegisterAll(r *Registry, deps Deps) {
 	// fix dispatches). Writes ctx.State["outputs-and-scopes-valid"] +
 	// ctx.State["failure-kind"] (missing-output|scope-diff).
 	r.Register("validate-outputs-and-scopes", a.validateOutputsAndScopes)
-	// BPMN Phase D — LOW execute-agent primitive's pre-RUN_AGENT
+	// workflow Phase D — LOW execute-agent primitive's pre-RUN_AGENT
 	// baseline-capture step (per plan 20260526-1430). Snapshots the
 	// dirty working tree into ctx.State[CtxKeyPreAgentFingerprint] so
 	// the post-RUN_AGENT validate-outputs-and-scopes can diff against a

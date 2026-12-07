@@ -55,7 +55,7 @@ func newSystemTestCmd() *cobra.Command {
 // for the lifecycle: `gh optivem system-test setup` (once) → `gh optivem system start`
 // (once) → `gh optivem system-test run ...` (one or more times). For operator and CI
 // callers that lifecycle is manual; under the ATDD orchestrator the `setup`
-// phase is run automatically by the `setup-tests` BPMN step at the top of
+// phase is run automatically by the `setup-tests` workflow step at the top of
 // `implement-ticket`, before any path reaches the first `test run` (so deps
 // are installed even on paths that never compile tests — see plan
 // 20260617-1456). The verb

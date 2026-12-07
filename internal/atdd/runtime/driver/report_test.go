@@ -58,8 +58,8 @@ func TestBuildRunReport_Done_CommitsAndTokens(t *testing.T) {
 
 func TestBuildRunReport_Failed_NamesFailedStep(t *testing.T) {
 	rs := reportRunState()
-	rs.appendStep(stepRecord{name: "write-acceptance-tests", bpmnStep: "write-acceptance-tests", kind: stepKindAgent})
-	rs.appendStep(stepRecord{name: "implement-system", bpmnStep: "implement-system", channel: "ui", kind: stepKindAgent, err: errors.New("boom")})
+	rs.appendStep(stepRecord{name: "write-acceptance-tests", workflowStep: "write-acceptance-tests", kind: stepKindAgent})
+	rs.appendStep(stepRecord{name: "implement-system", workflowStep: "implement-system", channel: "ui", kind: stepKindAgent, err: errors.New("boom")})
 	r := buildRunReport(7, rs, nil, errors.New("fix loop exhausted"))
 
 	if r.Result != ResultFailed || r.ExitCode() != 1 {

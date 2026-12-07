@@ -179,7 +179,7 @@ flowchart TD
     class A,B,Z step
 ```
 
-The above is the short BPMN. The full BPMN is here: [docs/process-diagram.md](https://github.com/optivem/gh-optivem/blob/main/docs/process-diagram.md).
+The above is the short workflow. The full workflow is here: [docs/process-diagram.md](https://github.com/optivem/gh-optivem/blob/main/docs/process-diagram.md).
 
 ## Implement a ticket
 
@@ -206,12 +206,12 @@ gh optivem --auto --confirm=command implement 56 --headless         # narrowest:
 
 | Tier | Covers |
 |---|---|
-| `command` | execute-command BPMN nodes (compile / build / start / test run). Cheap, no AI cost, no global state mutation. |
+| `command` | execute-command workflow nodes (compile / build / start / test run). Cheap, no AI cost, no global state mutation. |
 | `system-agent` | execute-agent for production code (`implement-*`, `update-*`, `refactor-system`). AI cost; produces reviewable diffs. |
 | `test-agent` | execute-agent for tests (`write-*-tests`, `refactor-tests`). Tests-as-contract — ranked above `system-agent` because broken tests mask regressions. |
 | `system-commit` | commit node after a production-agent phase. Persistent git write. |
 | `test-commit` | commit node after a test-agent phase. Persistent git write of the test contract. |
-| `human` | fix-`*` agents, `refine-acceptance-criteria`, BPMN STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
+| `human` | fix-`*` agents, `refine-acceptance-criteria`, workflow STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
 
 Default when `--auto` is set and `--confirm` is omitted: `human`. See [Auto-approve](docs/cli-reference.md#auto-approve) for env-var overrides and more detail.
 

@@ -824,7 +824,7 @@ func TestCheckPhaseScope_RenameTracksBothEndpoints(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// run-command (BPMN Phase D Item 1, Q-D5)
+// run-command (workflow Phase D Item 1, Q-D5)
 // ---------------------------------------------------------------------------
 
 func TestRunCommand_HappyPath(t *testing.T) {
@@ -1532,7 +1532,7 @@ func TestRunCommand_Success_ClearsPriorFailureDiagnostics(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// validate-outputs-and-scopes (BPMN Phase D Item 7, Q-D6)
+// validate-outputs-and-scopes (workflow Phase D Item 7, Q-D6)
 // ---------------------------------------------------------------------------
 
 func TestValidateOutputsAndScopes_NoOutputs_NoScopes_IsValid(t *testing.T) {
@@ -1558,7 +1558,7 @@ func TestValidateOutputsAndScopes_MissingOutput_FlagsAndKind(t *testing.T) {
 	var stderr bytes.Buffer
 	a := newActions(Deps{Stderr: &stderr, Engine: loadTestEngine(t)})
 	ctx := statemachine.NewContext()
-	// implement-dsl declares two required keys in BPMN:
+	// implement-dsl declares two required keys in workflow:
 	// system-driver-port-changed + external-driver-port-changed.
 	ctx.Params["task-name"] = "implement-dsl"
 	// Only one of the two required outputs is present in state.
@@ -1609,7 +1609,7 @@ func TestValidateOutputsAndScopes_ScopeDiff_FlagsAndKind(t *testing.T) {
 	// external-system-driver-port — but not "somewhere/else".
 	ctx.Params["task-name"] = "implement-dsl"
 	// Required outputs must be present for the scope check to fire (the
-	// new presence-check from BPMN OutputSpec runs first; missing keys
+	// new presence-check from workflow OutputSpec runs first; missing keys
 	// short-circuit to failure-kind=missing-output, not scope-diff).
 	ctx.Set("system-driver-port-changed", true)
 	ctx.Set("external-driver-port-changed", false)
@@ -2005,7 +2005,7 @@ func TestValidateOutputsAndScopes_MissingOutputWins_OverScopeDiff(t *testing.T) 
 	ctx.Params["task-name"] = "implement-dsl"
 	// No outputs set — system-driver-port-changed +
 	// external-driver-port-changed are both missing per implement-dsl's
-	// BPMN declaration, so missing-output must fire before any scope check.
+	// workflow declaration, so missing-output must fire before any scope check.
 	out := a.validateOutputsAndScopes(ctx)
 	if out.Err != nil {
 		t.Fatalf("unexpected err: %v", out.Err)

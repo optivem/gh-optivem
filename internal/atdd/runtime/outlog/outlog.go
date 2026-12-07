@@ -5,7 +5,7 @@
 // configured at Phase receives only headline output, while a log-file
 // sink at Detail receives the firehose.
 //
-// Mental model: Phase is the operator-facing headline channel (BPMN
+// Mental model: Phase is the operator-facing headline channel (workflow
 // trace, prompts, errors, top-level agent banners); Detail is the
 // firehose (subprocess byte streams, agent body, verbose internal
 // banners). A sink turned to "headlines only" misses the firehose but
@@ -29,7 +29,7 @@ import (
 type Level int
 
 const (
-	// Phase is the operator-facing headline channel: BPMN trace lines,
+	// Phase is the operator-facing headline channel: workflow trace lines,
 	// approval / STOP prompts, errors, top-level agent banners.
 	Phase Level = iota
 	// Detail is the firehose: subprocess byte streams (gradle, docker,

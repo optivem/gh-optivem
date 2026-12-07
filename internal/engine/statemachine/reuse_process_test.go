@@ -1,6 +1,6 @@
 // Process-axis reuse proof (child #8, Step 8). Demonstrates the engine's
 // swap contract from the *outside*: an external package (statemachine_test)
-// brings its own BPMN — a small document-publishing flow that has nothing to
+// brings its own workflow — a small document-publishing flow that has nothing to
 // do with ATDD — loads it via the public LoadBytes entry point, binds plain
 // Go closures for its actions and its one gateway, and drives it to
 // completion with RunProcess.
@@ -9,7 +9,7 @@
 // knowledge of this domain. There is no "publish-doc" anything in the engine
 // — the flow's vocabulary lives entirely in the YAML string below and the
 // closures this test registers. This is the worked example referenced by
-// internal/engine/statemachine/doc.go's "bring your own BPMN" contract.
+// internal/engine/statemachine/doc.go's "bring your own workflow" contract.
 package statemachine_test
 
 import (
@@ -59,7 +59,7 @@ processes:
       - { from: ARCHIVE, to: REJECTED }
 `
 
-func TestReuse_SecondBPMNDrivesOnGenericEngine(t *testing.T) {
+func TestReuse_SecondWorkflowDrivesOnGenericEngine(t *testing.T) {
 	tests := []struct {
 		name        string
 		decision    string   // value the gateway closure returns

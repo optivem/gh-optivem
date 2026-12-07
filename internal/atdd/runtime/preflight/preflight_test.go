@@ -1038,7 +1038,7 @@ func TestRun_ScopeSweepRealEngineMultitierPasses(t *testing.T) {
 // TestRun_ScopeRenderCatchesUnresolvableKey covers the render dry-run (this
 // plan's Item 2a/3a): a writing-agent MID whose rendered scope block would
 // leak `(unresolved)` — the multitier system-path surface collapse the #71
-// postmortem traced — is flagged statically, before the BPMN main process,
+// postmortem traced — is flagged statically, before the workflow main process,
 // while healthy multitier AND monolith configs pass. The synthetic MID
 // declares both read: and write: (the dispatcher only renders a scope block
 // when both are non-empty) including the monolith-only system-path key.

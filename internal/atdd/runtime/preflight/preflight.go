@@ -178,7 +178,7 @@ func Run(ctx context.Context, cfg *projectconfig.Config, opts Options) error {
 	// clauderun.RenderScopeBlock the dispatcher calls — so a config that would
 	// leak an unresolvable scope key into a prompt (the multitier system-path
 	// collapse, a Family B key with a blank cfg path) aborts here, before the
-	// BPMN main process, instead of 20 minutes into a run (plan 20260619-1953).
+	// workflow main process, instead of 20 minutes into a run (plan 20260619-1953).
 	failures = append(failures, runScopeRenderChecks(cfg, opts.Engine)...)
 
 	// Suite-existence sweep (optional; only runs when an engine is wired).
@@ -369,7 +369,7 @@ func scopeListFailure(processName, listName string, layers []string, cfg *projec
 // block through the same clauderun.RenderScopeBlock the live dispatcher calls
 // (driver → renderPrompt → renderScopeBlock), so a scope key that would
 // resolve to no real path — the multitier `system-path` collapse, a Family B
-// key with a blank cfg path — fails here, at preflight, before the BPMN main
+// key with a blank cfg path — fails here, at preflight, before the workflow main
 // process, rather than leaking `(unresolved)` into a live prompt and surfacing
 // 20 minutes later as a build / scope-diff failure.
 //

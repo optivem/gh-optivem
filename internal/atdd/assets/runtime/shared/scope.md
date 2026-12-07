@@ -1,6 +1,6 @@
 # Scope rule
 
-Every ATDD phase declares `read:` and `write:` path sets (on the BPMN
+Every ATDD phase declares `read:` and `write:` path sets (on the workflow
 MID, surfaced in the prompt's `## Scope` block). Only read or modify
 files under those paths.
 

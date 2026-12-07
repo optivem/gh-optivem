@@ -96,7 +96,7 @@ func TestValidateSuiteTestCombo(t *testing.T) {
 		// (the group alias) and must pass validation even with --test.
 		// Expansion to multiple canonical suite ids happens *after* this
 		// check (see newTestRunCmd Run). A future "tighten the validator"
-		// patch that forgets the alias case would break the BPMN literal
+		// patch that forgets the alias case would break the workflow literal
 		// `suite: acceptance` at process-flow.yaml:761,769.
 		{"acceptance alias with --test (single raw value)", []string{"acceptance"}, []string{"T1"}, false},
 	}

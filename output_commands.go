@@ -13,11 +13,11 @@
 //     `write` invocation appends one JSON object as a single line.
 //   - GH_OPTIVEM_OUTPUT_KEYS — comma-separated allow-list with types,
 //     shape `key1:type1,key2:type2,...`. Derived from the call-activity's
-//     BPMN `outputs:` list. Any unknown key or coercion failure exits
+//     workflow `outputs:` list. Any unknown key or coercion failure exits
 //     non-zero so the agent sees the error mid-run.
 //
 // Types: `string`, `bool`, `string-list` (comma-split). Coercion is
-// self-contained in this file — there is no shared Go table; the BPMN
+// self-contained in this file — there is no shared Go table; the workflow
 // declaration is the single source of truth, and the dispatcher hands the
 // per-invocation slice in via the env var.
 package main

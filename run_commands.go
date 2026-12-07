@@ -58,7 +58,7 @@ Columns: agent, model, effort, elapsed, in / out tokens, $ cost. Rows
 whose dispatch ran in interactive mode (no stream-json envelope) show — for
 the token + cost columns.
 
-A step-execution table follows when steps.jsonl is present: every BPMN step
+A step-execution table follows when steps.jsonl is present: every workflow step
 that ran (agent or command), in execution order, with per-step elapsed and a
 total. Runs predating the feature omit it.
 

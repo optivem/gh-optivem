@@ -413,7 +413,7 @@ func indexOutgoing(edges []Edge) map[string][]Edge {
 	return idx
 }
 
-// boolParam renders a Go bool as the lowercase string the BPMN param layer
+// boolParam renders a Go bool as the lowercase string the workflow param layer
 // carries (params are map[string]string).
 func boolParam(b bool) string {
 	if b {

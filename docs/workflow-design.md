@@ -1,4 +1,4 @@
-# BPMN process design
+# Workflow design
 
 Design rationale behind the five-level process model encoded in
 [`internal/atdd/process/process-flow.yaml`](../internal/atdd/process/process-flow.yaml)
@@ -6,10 +6,25 @@ and rendered into [process-diagram.md](process-diagram.md). The YAML is the sing
 source of truth for *what* the process does; this document records the *why* behind
 its shape, so the decisions survive even though the original design plan does not.
 
+## Why a deterministic workflow
+
+ATDD can be controlled in three ways:
+
+1. **A deterministic workflow plus an agent per step** (what the engine does): code decides the next step and checks each gate; a fresh agent does the creative work inside a step (write the acceptance test, DSL, drivers, implementation).
+2. **Agents/skills only**: one agent follows a prompt that describes the cycle.
+3. **A BPMN-style process engine** (Camunda-style): the same as 1, but the control flow runs in a process engine from XML. It still needs agents for the creative steps.
+
+Options 1 and 3 have the same accuracy and token cost; 3 only adds a runtime and XML to maintain. A business-readable diagram and long-running workflows with human tasks do not matter for a developer CLI. So the real choice is deterministic (1) versus agent (2) control:
+
+- **Accuracy: deterministic is better.** Steps can't be skipped: the gates (the test ran and failed for the right reason; the green step didn't touch the acceptance test) are checked in code, not left to the model, and models drift on long tasks (implementation before the test, a weakened test, red claimed without running). Each agent gets one narrow task with a small context, and accuracy drops as context and instructions grow. Agent control's one advantage is that it adapts to surprises (a test failing for an unrelated reason), where the workflow has to halt and ask. That is rare in a fixed cycle like ATDD.
+- **Token cost: deterministic is cheaper.** Orchestration (running tests, parsing results, checking diffs, choosing the next step) costs no tokens. An agent-only run reads every output, reasons about every transition, and sends the whole growing conversation again each turn. The deterministic side's cost is fresh agents re-reading code, and a precise per-step brief (files, test) keeps that small.
+
+**Conclusion:** a deterministic workflow with an agent doing each creative step. The diagrams of the flow are for documentation and teaching only; nothing runs a process-modelling engine. The name is "workflow" rather than "state machine" because the flow nests sub-flows that call and return.
+
 ## Five levels
 
 The process model is structured as five nested levels. Each level is built by
-*calling* (BPMN call-activity semantics) the level below — never by inheritance.
+*calling* the level below (the sub-flow runs and returns) — never by inheritance.
 
 | Level | Holds | Examples |
 |-------|-------|----------|
@@ -19,7 +34,7 @@ The process model is structured as five nested levels. Each level is built by
 | **MID** | Concrete tasks; each calls a LOW primitive. | `write-acceptance-tests`, `implement-dsl`, `run-tests`, `compile`, `commit` |
 | **LOW** | The four reusable primitives. | `execute-agent`, `execute-command`, `approve`, `fix` |
 
-`implement-ticket` is the spine: mark ticket IN PROGRESS → a classification gateway
+`implement-ticket` is the spine: mark ticket IN PROGRESS → a classification branch
 that maps ticket type/subtype 1:1 to a CYCLE → call that CYCLE → mark IN ACCEPTANCE.
 
 ## LOW primitives
@@ -43,7 +58,7 @@ Four primitives, each with its own contract:
 ## Doctrine decisions
 
 - **Full replacement.** The five-level structure fully superseded the previous
-  21-diagram BPMN. Every prior concern was either absorbed into a level or dropped with
+  21-diagram workflow. Every prior concern was either absorbed into a level or dropped with
   a recorded reason — nothing survived by accident.
 - **Legacy cycles collapse.** There is no first-class "legacy" path. Writing tests for
   existing behaviour is `cover-system-behavior`, which pins the expected test result to
@@ -77,7 +92,7 @@ Four primitives, each with its own contract:
 
 ## Ticket type → cycle mapping
 
-The `implement-ticket` gateway is purely mechanical — it reads ticket type plus an
+The `implement-ticket` branch is purely mechanical — it reads ticket type plus an
 optional `task` subtype and looks up one cycle. Unknown subtypes hard-exit (the operator
 must re-classify or refine). Multi-cycle work is split into separate tickets during
 refinement, never dispatched as one.
@@ -96,7 +111,7 @@ refinement, never dispatched as one.
 
 Refactoring is reachable at three ceremony levels, all calling the same refactor CYCLEs:
 
-1. **Ticket-driven** — `task/refactor-system` (etc.) through the `implement-ticket` gateway.
+1. **Ticket-driven** — `task/refactor-system` (etc.) through the `implement-ticket` branch.
 2. **Opportunistic** — the red-green-**refactor** triad: `change-system-behavior` has a
    loopable step 3 that calls the refactor CYCLEs in *opportunistic mode* (no checklist;
    the cycle degrades to "look at the just-landed patch").
@@ -124,7 +139,7 @@ registered external system:
    absent — without it every per-system clone's touched-guard is false and the
    cycle would silently no-op.
 2. **Per-system unroll, reusing the CT cycle's machinery.** The per-system body is
-   a single call-activity anchor that `UnrollExternalSystems` clones once per
+   a single anchor node that calls the sub-flow that `UnrollExternalSystems` clones once per
    registered system at load time — the *second* anchor that transform rewrites,
    alongside the shared-contract contract cycle — baking `external-system-name` +
    `real-kind` into each clone exactly as the contract cycle does. Each clone runs
@@ -219,7 +234,7 @@ exploratory and usability testing) happens outside it, and a human sets DONE.
 
 Deferred during design; not yet settled:
 
-- **`spike` ticket type** — no gateway mapping today; a `spike` would hard-exit. Open
+- **`spike` ticket type** — no branch mapping today; a `spike` would hard-exit. Open
   question whether it maps to a research cycle or sits outside `implement-ticket`.
 - **Cover subtype split** — whether `task/cover-legacy` should split into
   `-acceptance` / `-contract` to make the test-layer explicit, vs. `cover-system-behavior`

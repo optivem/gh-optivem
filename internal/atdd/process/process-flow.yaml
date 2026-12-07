@@ -1,7 +1,7 @@
-# ATDD Pipeline — Five-Level BPMN Orchestration
+# ATDD Pipeline — Five-Level workflow Orchestration
 #
 # Single source of truth for the process flow under the TOP / CYCLE / HIGH /
-# MID / LOW structure introduced by the BPMN refactor. Replaces the
+# MID / LOW structure introduced by the workflow refactor. Replaces the
 # previous AT-cycle / CT-subprocess / structural-cycle / legacy-acceptance-
 # criteria shape wholesale per Q17 = A (full replacement).
 #
@@ -162,7 +162,7 @@ processes:
   # `main` is the runtime entry point invoked by `gh optivem implement`. It
   # treats the operator-supplied ticket as pre-picked and delegates to the
   # TOP `implement-ticket` process. No domain logic lives here — `main` is
-  # the bridge between the CLI invocation surface and the five-level BPMN
+  # the bridge between the CLI invocation surface and the five-level workflow
   # structure.
   main:
     name: "Main"
@@ -2767,7 +2767,7 @@ processes:
       # Contract-real red on a real instance: the vendor/provider has not yet
       # shipped this contract, so it is not fixable in this repo. Halt for a
       # human rather than burning fix-loop passes on code that cannot fix an
-      # upstream sandbox. Name doubles as the diagram BPMN label.
+      # upstream sandbox. Name doubles as the diagram workflow label.
       - id: CONTRACT_REAL_UPSTREAM_GAP_HALT
         type: error-end-event
         name: "Contract-Real Red on a Real Instance — upstream/provider has not yet shipped this contract; not fixable in this repo"
@@ -3259,7 +3259,7 @@ processes:
       # via a failing test run, so the last verify output is fresh in
       # ctx.State (verify_failure_output) and the driver surfaces it with the
       # halt — the human reviews it to adjudicate. Name is the concise
-      # headline (it doubles as the diagram BPMN label).
+      # headline (it doubles as the diagram workflow label).
       - id: FIX_LOOP_EXHAUSTED
         type: error-end-event
         name: "Fix Loop Exhausted — failing tests still red after 2 fix attempts (review the last test output; adjudicate system code vs. test)"
@@ -4538,7 +4538,7 @@ processes:
         name: "Dispatch the Command"
         params:
           command: "gh optivem system start --restart --external-only"
-          # task-name: see compile-tests — traces the bpmn-step column to the diagram.
+          # task-name: see compile-tests — traces the workflow-step column to the diagram.
           task-name: restart-external-systems
           # command tier: cheap, no AI cost, no global state mutation.
           category: command
@@ -4562,7 +4562,7 @@ processes:
         name: "Dispatch the Command"
         params:
           command: "gh optivem system stop"
-          # task-name: see compile-tests — traces the bpmn-step column to the diagram.
+          # task-name: see compile-tests — traces the workflow-step column to the diagram.
           task-name: stop-system
           # command tier: cheap, no AI cost, no global state mutation.
           category: command
@@ -4595,7 +4595,7 @@ processes:
         name: "Dispatch the Command"
         params:
           command: "gh optivem system-test setup"
-          # task-name: see compile-tests — traces the bpmn-step column to the diagram.
+          # task-name: see compile-tests — traces the workflow-step column to the diagram.
           task-name: setup-tests
           # command tier: cheap, no AI cost, no global state mutation.
           category: command
@@ -4617,7 +4617,7 @@ processes:
         name: "Dispatch the Command"
         params:
           command: "gh optivem system-test compile"
-          # task-name: the MID process node, so the step summary's bpmn-step
+          # task-name: the MID process node, so the step summary's workflow-step
           # column traces this command row back to the diagram (like agents do).
           task-name: compile-tests
           # task-name above shadows the surrounding writer MID's identity, so a
@@ -4646,7 +4646,7 @@ processes:
         name: "Dispatch the Command"
         params:
           command: "gh optivem system build"
-          # task-name: see compile-tests — traces the bpmn-step column to the diagram.
+          # task-name: see compile-tests — traces the workflow-step column to the diagram.
           task-name: build-system
           # command tier: cheap, no AI cost, no global state mutation.
           category: command
@@ -4659,7 +4659,7 @@ processes:
       - {from: EXECUTE_COMMAND, to: BUILD_SYS_END}
 
   # `start-system` vs `start-system-restart` is a binary semantic split, not
-  # a parameterised flag — the BPMN engine has no per-param defaulting, so
+  # a parameterised flag — the workflow engine has no per-param defaulting, so
   # the "do I restart?" decision lives in the process name.
   #
   # `start-system` — `runner.Up` short-circuits with the "already running,
@@ -4695,7 +4695,7 @@ processes:
         name: "Dispatch the Command"
         params:
           command: "gh optivem system start"
-          # task-name: see compile-tests — traces the bpmn-step column to the diagram.
+          # task-name: see compile-tests — traces the workflow-step column to the diagram.
           task-name: start-system
           # command tier: cheap, no AI cost, no global state mutation.
           category: command
@@ -4717,7 +4717,7 @@ processes:
         name: "Dispatch the Command"
         params:
           command: "gh optivem system start --restart"
-          # task-name: see compile-tests — traces the bpmn-step column to the diagram.
+          # task-name: see compile-tests — traces the workflow-step column to the diagram.
           task-name: start-system-restart
           # command tier: cheap, no AI cost, no global state mutation.
           category: command
@@ -4737,7 +4737,7 @@ processes:
   # commit listings and PR views.
   #
   # `--yes` is required because the orchestrator drives commit non-
-  # interactively (the BPMN approval gate lives upstream of this dispatch,
+  # interactively (the workflow approval gate lives upstream of this dispatch,
   # not inside `gh optivem commit` itself). It is a deliberate whole-tree
   # commit of the writer agent's working-tree delta, so it opts in on both
   # foot-gun axes: `--all` to stage all tracked changes (a bare `--yes`
@@ -4753,7 +4753,7 @@ processes:
         name: "Dispatch the Command"
         params:
           command: "gh optivem commit --yes --all --include-untracked"
-          # task-name: see compile-tests — traces the bpmn-step column to the diagram.
+          # task-name: see compile-tests — traces the workflow-step column to the diagram.
           task-name: commit
           message: "#${ticket-id} ${issue-title} - ${layer}"
           # Threaded from the commit-process caller (system-commit or
@@ -4793,7 +4793,7 @@ processes:
         name: "Dispatch the Command"
         params:
           command: "gh optivem system-test run"
-          # task-name: see compile-tests — traces the bpmn-step column to the diagram.
+          # task-name: see compile-tests — traces the workflow-step column to the diagram.
           task-name: run-tests
           suite: ${suite}
           test-names: ${test-names}
@@ -5123,7 +5123,7 @@ processes:
 
       # Scope-exception halt (Layer 1). Distinct from OUTPUT_REJECTED above:
       # that terminal means "operator rejected broken output"; this one means
-      # "agent refused to write outside scope — the BPMN was authored with a
+      # "agent refused to write outside scope — the workflow was authored with a
       # too-narrow scope:, a human must widen it." Modelled as an
       # error-end-event (deliberate halt, not a soft skip); the caller phase
       # decides what to do with the verdict. This MID's contract is "I
@@ -5135,7 +5135,7 @@ processes:
       # Guard B's teaching halt (plan 20260620-2348). Reached when a
       # scope-exception names external contract/stub files but the ticket
       # declares no External System Contract Criteria. Distinct from
-      # STOP_SCOPE_VIOLATION (which means "the BPMN scope: is too narrow, widen
+      # STOP_SCOPE_VIOLATION (which means "the workflow scope: is too narrow, widen
       # it") — here the scope is correct and the *ticket* is missing its ESCC
       # section. The actionable, system-named guidance is emitted on stderr by
       # categorize-scope-exception (terminal-event names are not param-expanded);
@@ -5150,7 +5150,7 @@ processes:
       # Reached when a prod-writing agent's scope-exception names
       # acceptance-test files — it refused because writing the change would
       # only satisfy the new behavior by contradicting a pre-existing test.
-      # Distinct from STOP_SCOPE_VIOLATION ("the BPMN scope: is too narrow,
+      # Distinct from STOP_SCOPE_VIOLATION ("the workflow scope: is too narrow,
       # widen it") — widening write scope cannot fix a genuine test
       # contradiction; the fix is reconciling the conflicting test via
       # acceptance-test-writer. The actionable diagnostic (naming the
@@ -5163,7 +5163,7 @@ processes:
 
       # Halt target for the fixer-retry cap (plan 20260530-1604). Reached on
       # the 3rd FIX arrival, before re-dispatch — the agent's output is
-      # still invalid after 2 fix passes, so the BPMN scope is likely too
+      # still invalid after 2 fix passes, so the workflow scope is likely too
       # narrow or the disagreement needs human adjudication. Distinct from
       # STOP_SCOPE_VIOLATION (agent voluntarily refused) and
       # EXECUTE_AGENT_OUTPUT_REJECTED_END (operator rejected output): this
@@ -5212,7 +5212,7 @@ processes:
   # so the caller can route on its own semantics. Only `run-tests` sets it
   # to false — verify-tests-pass / verify-tests-fail own failure routing
   # on `test-outcome` and would otherwise be pre-empted by the inner FIX
-  # branch (the BPMN bug observed when an expected acceptance-test
+  # branch (the workflow bug observed when an expected acceptance-test
   # failure mis-routed to FIX instead of VERIFY_FAIL_END).
   execute-command:
     name: "Execute Command"
@@ -5276,7 +5276,7 @@ processes:
       # the 3rd FIX arrival, before re-dispatch — the command has failed
       # under 2 fix passes, so the fault is almost certainly out of the
       # fixer's scope (the rehearsal-71 Lombok/compile signature). Name is
-      # the concise headline (doubles as the diagram BPMN label).
+      # the concise headline (doubles as the diagram workflow label).
       - id: COMMAND_FIX_EXHAUSTED
         type: error-end-event
         name: "Command Fix Exhausted — ${command} still failing after 2 fix attempts (likely out of fixer scope)"

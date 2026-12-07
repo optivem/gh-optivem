@@ -1,15 +1,15 @@
 // The package doc — including the LoadBytes reuse contract — lives in doc.go.
 package statemachine
 
-// NodeKind enumerates the BPMN-shaped node types supported by the YAML schema.
-// The vocabulary is BPMN's; the runtime is hand-coded and does not embed a
-// BPMN engine.
+// NodeKind enumerates the workflow-shaped node types supported by the YAML schema.
+// The vocabulary is workflow's; the runtime is hand-coded and does not embed a
+// workflow engine.
 type NodeKind int
 
 const (
 	StartEvent NodeKind = iota
 	EndEvent
-	ErrorEndEvent // exceptional exit; terminates the process with an error (BPMN error end event)
+	ErrorEndEvent // exceptional exit; terminates the process with an error (workflow halt)
 	ServiceTask   // mechanical action; auto-executed via the actions registry
 	UserTask      // creative work; dispatches an agent (or blocks on human input)
 	Gateway       // XOR decision; binding evaluated via the gates registry
@@ -57,7 +57,7 @@ type Node struct {
 // When the predicate is empty (no `when:` clause in YAML), the edge is
 // unconditionally true. Run picks the first edge whose predicate matches in
 // declared order, so YAML authors should make `when:` clauses mutually
-// exclusive (the BPMN exclusive-gateway rule).
+// exclusive (the workflow exclusive-gateway rule).
 type Edge struct {
 	From      string
 	To        string
@@ -94,7 +94,7 @@ type Process struct {
 }
 
 // OutputSpec is one entry in a writing-agent MID's `outputs:` contract —
-// the BPMN-level declaration of a structured value the dispatched agent
+// the workflow-level declaration of a structured value the dispatched agent
 // must (or may) emit via `gh optivem output write KEY=VALUE`. The
 // declaration is the single source of truth for three downstream
 // consumers: (1) post-RUN presence-check in validate-outputs-and-scopes,
@@ -113,7 +113,7 @@ type OutputSpec struct {
 }
 
 // Valid output types. Mirrors the allow-list in output_commands.go's
-// coerceOutputValue — kept in lockstep so the BPMN parser rejects a
+// coerceOutputValue — kept in lockstep so the workflow parser rejects a
 // type the CLI cannot coerce.
 const (
 	OutputTypeString     = "string"
@@ -192,7 +192,7 @@ func (e *Engine) Outputs(processName string) ([]OutputSpec, bool) {
 // no EXECUTE_AGENT call-activity node (e.g. command-only MIDs like
 // compile, build-system, run-tests, commit), or when that node carries
 // neither Read nor Write (e.g. refine-acceptance-criteria — declares
-// `scope: none` on the BPMN node; check IsScopeNone separately).
+// `scope: none` on the workflow node; check IsScopeNone separately).
 func (e *Engine) Scope(processName string) (read, write []string, ok bool) {
 	proc, exists := e.Processes[processName]
 	if !exists {
@@ -241,7 +241,7 @@ func (e *Engine) ScopeRationale(processName string) (string, bool) {
 // `scope: none` on its EXECUTE_AGENT call-activity node — the doctrinal
 // artifact-only exemption (agent mutates only an inter-phase artifact or
 // external system, never the repo working tree; see runtime/shared/scope.md).
-// The BPMN node is the SSoT for the exemption (plan 20260526-1448 Item 9
+// The workflow node is the SSoT for the exemption (plan 20260526-1448 Item 9
 // moved it off the prompt frontmatter), and IsScopeNone is the canonical
 // reader.
 func (e *Engine) IsScopeNone(processName string) bool {

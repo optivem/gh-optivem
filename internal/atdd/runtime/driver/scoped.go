@@ -275,7 +275,7 @@ func nonEmptyPaths(p string) []string {
 	return []string{p}
 }
 
-// boolStr renders a Go bool as the lowercase string the BPMN param layer carries
+// boolStr renders a Go bool as the lowercase string the workflow param layer carries
 // (params are map[string]string), matching statemachine's unexported boolParam.
 func boolStr(b bool) string {
 	if b {

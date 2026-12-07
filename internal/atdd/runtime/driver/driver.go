@@ -498,7 +498,7 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 			fmt.Fprintf(opts.Stderr, "driver: warning: prune old runs: %v\n", err)
 		}
 	}
-	// Trace is the canonical Phase-level emitter: BPMN node enter/exit
+	// Trace is the canonical Phase-level emitter: workflow node enter/exit
 	// banners must reach the terminal even when --log-file is also set.
 	// Pass opts.Out.Phase so the trace decorator writes to every sink
 	// whose MaxLevel >= Phase (the terminal by default, plus the log file
@@ -932,7 +932,7 @@ func orPlaceholder(s, placeholder string) string {
 // absent. nil cfg is a no-op.
 //
 // Per-phase scope (read/write path keys) is NOT seeded here — that
-// information lives on the BPMN node, not the project config, and the
+// information lives on the workflow node, not the project config, and the
 // dispatcher reads it via engine.Scope at dispatch time (plan
 // 20260526-1448 Item 4).
 //
@@ -1136,7 +1136,7 @@ func wrapAgentDispatchers(eng *statemachine.Engine, opts Options, cfg *projectco
 			case raw.Agent == "":
 				continue
 			case process.ID == "approve" && raw.Agent == "human":
-				// LOW `approve` primitive (BPMN Phase D Item 6, Q-D2):
+				// LOW `approve` primitive (workflow Phase D Item 6, Q-D2):
 				// the GATE_APPROVED gateway routes on the value the
 				// dispatcher writes to ctx.State["approval-outcome"], so
 				// reject must return gracefully (Outcome{}) instead of
@@ -1225,7 +1225,7 @@ func newHumanStopDispatcher(opts Options, raw statemachine.RawNode, nodeID strin
 		}
 		// CategoryHuman is always in the resolved confirm set, so this
 		// always delegates to the interactive prompt regardless of --auto.
-		// The BPMN human-STOP author chose this STOP precisely because no
+		// The workflow human-STOP author chose this STOP precisely because no
 		// machine decides it; --auto explicitly cannot opt out.
 		//
 		// But with no operator TTY (unattended run) there is no one to
@@ -1249,7 +1249,7 @@ func newHumanStopDispatcher(opts Options, raw statemachine.RawNode, nodeID strin
 }
 
 // newApproveDispatcher returns the NodeFn for the ASK_HUMAN user-task
-// inside the LOW `approve` primitive (BPMN Phase D Item 6, Q-D2).
+// inside the LOW `approve` primitive (workflow Phase D Item 6, Q-D2).
 // Prints the expanded `${question}` from the YAML node description,
 // asks y/n through promptio (same explicit-y/n semantics as every
 // other operator prompt), writes ctx.State["approval-outcome"] =
@@ -1652,7 +1652,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 		// Structured outputs flow through the JSONL channel
 		// (GH_OPTIVEM_OUTPUT_FILE; see plan 20260526-2118). The
 		// downstream validate-outputs-and-scopes action reads the file,
-		// coerces values per the BPMN OutputSpec types, and flattens
+		// coerces values per the workflow OutputSpec types, and flattens
 		// them into ctx.State — replacing the old prose-YAML tail
 		// parser that only worked in autonomous mode.
 		return inner(ctx)
@@ -1787,19 +1787,19 @@ func dispatchInnerLoopMode(cfg *projectconfig.Config, channel string) string {
 // recordDispatch records the dispatch (even on failure, so the end-of-run
 // summary shows what ran before a bust), mirrors it to the run's summary
 // sidecar (best-effort: a write failure warns and never blocks the dispatch),
-// and records the agent step. scopeKey is the BPMN step identity.
+// and records the agent step. scopeKey is the workflow step identity.
 func recordDispatch(opts Options, rs *runState, record dispatchRecord, scopeKey, channel string, elapsed time.Duration, runErr error) {
 	rs.appendRecord(record)
 	if err := appendSummaryLine(rs.summaryPath(), record); err != nil {
 		fmt.Fprintf(opts.Stderr, "driver: warning: append summary sidecar: %v\n", err)
 	}
 	rs.recordStep(stepRecord{
-		name:     scopeKey,
-		bpmnStep: scopeKey,
-		channel:  channel,
-		kind:     stepKindAgent,
-		elapsed:  elapsed,
-		err:      runErr,
+		name:         scopeKey,
+		workflowStep: scopeKey,
+		channel:      channel,
+		kind:         stepKindAgent,
+		elapsed:      elapsed,
+		err:          runErr,
 	}, opts.Stderr)
 }
 
@@ -2005,8 +2005,8 @@ func promptForAgent(opts Options, raw statemachine.RawNode, params map[string]st
 	return nil
 }
 
-// classifyApproveCategory maps an `approve` BPMN node to its approval
-// category. The lookup chain mirrors how BPMN params propagate from the
+// classifyApproveCategory maps an `approve` workflow node to its approval
+// category. The lookup chain mirrors how workflow params propagate from the
 // call site down through the `approve` LOW primitive:
 //
 //  1. ctx.Params["category"] — call-site override; the primary path,

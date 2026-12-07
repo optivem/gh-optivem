@@ -46,7 +46,7 @@ var groupAlias = map[string]string{
 }
 
 // processOrder is the order flows are rendered in the output. Flows not
-// listed here come last in lexical order. The five-level BPMN refactor
+// listed here come last in lexical order. The five-level workflow refactor
 // fixes a reader-facing top-down walk: runtime bootstrap → TOP entry
 // points → per-ticket CYCLEs → composite HIGH orchestrations → atomic
 // MID tasks → LOW primitives. Within a level, related processes cluster
@@ -121,33 +121,33 @@ func Render(eng *statemachine.Engine) string {
 func writeHeader(b *strings.Builder) {
 	b.WriteString("# ATDD Process Flow\n\n")
 	b.WriteString("> Generated from `internal/atdd/process/process-flow.yaml` by `internal/atdd/runtime/diagram`. Do not edit by hand — edit the YAML and regenerate via `gh optivem process show > docs/process-diagram.md`.\n\n")
-	b.WriteString("Each section corresponds to one named process in the YAML. `call-activity` nodes appear as boxes pointing at the linked sub-process's heading.\n\n")
+	b.WriteString("Each section corresponds to one named process in the YAML. nodes that call a sub-flow appear as boxes pointing at the linked sub-process's heading.\n\n")
 	writeLegend(b)
 }
 
 // writeLegend emits a "Legend" section explaining the encoding shared
-// by every process diagram below: shape conveys the BPMN node type,
+// by every process diagram below: shape conveys the workflow node type,
 // fill color conveys *who* executes the task. The Mermaid block reuses
 // the same classDef styles as the real diagrams so the legend renders
 // as a literal sample.
 func writeLegend(b *strings.Builder) {
 	b.WriteString("## Legend\n\n")
-	b.WriteString("Node **shape** encodes the BPMN type; **fill color** encodes the executor; **border color** (orthogonal) encodes the TDD stage where the author marked one.\n\n")
-	b.WriteString("- `(( ))` — start / end event (BPMN plain start or end; empty circle, descriptive name lives in the YAML). Start vs end is read from position in the flow — start has no incoming edge, end has no outgoing edge.\n")
-	b.WriteString("- `((⚡))` — error end event (BPMN exceptional exit; red border). Two flavors: **Unknown** (defensive guard — an unhandled gateway branch fired; should never happen at runtime) and **Rejected** (hard-abort — a runtime condition that intentionally halts the run, e.g. agent output rejected post-approve). The descriptive name is in the YAML source; the diagram keeps the icon small.\n")
-	b.WriteString("- `{diamond}` — gateway (decision)\n")
+	b.WriteString("Node **shape** encodes the node type; **fill color** encodes the executor; **border color** (orthogonal) encodes the TDD stage where the author marked one.\n\n")
+	b.WriteString("- `(( ))` — start / end (plain start or end; empty circle, descriptive name lives in the YAML). Start vs end is read from position in the flow — start has no incoming edge, end has no outgoing edge.\n")
+	b.WriteString("- `((⚡))` — halt (exceptional exit; red border). Two flavors: **Unknown** (defensive guard — an unhandled branch fired; should never happen at runtime) and **Rejected** (hard-abort — a runtime condition that intentionally halts the run, e.g. agent output rejected post-approve). The descriptive name is in the YAML source; the diagram keeps the icon small.\n")
+	b.WriteString("- `{diamond}` — branch (decision)\n")
 	b.WriteString("- `[[subroutine]]` — service task — mechanical, automated step (white)\n")
-	b.WriteString("- `[rectangle]` — user task — LLM agent (dark blue) or human (yellow); `call_activity` rectangles are unfilled and link to a sub-process heading\n")
+	b.WriteString("- `[rectangle]` — user task — LLM agent (dark blue) or human (yellow); rectangles that call a sub-flow are unfilled and link to a sub-process heading\n")
 	b.WriteString("- `[/skewed/]` — published outputs of a process (dashed border)\n")
 	b.WriteString("- **TDD-stage border** — red = RED (failing test), green = GREEN (test passes), blue = REFACTOR (improve without changing behaviour). Only applied where the call site explicitly plays that role.\n\n")
 	b.WriteString("```mermaid\nflowchart LR\n")
 	b.WriteString("    EVT(( ))\n")
 	b.WriteString("    ERR((⚡))\n")
-	b.WriteString("    GW{Gateway}\n")
+	b.WriteString("    GW{Branch}\n")
 	b.WriteString("    SVC[[\"Service Task (Automated)\"]]\n")
 	b.WriteString("    AGT[\"User Task (LLM Agent)\"]\n")
 	b.WriteString("    HUM[\"User Task (Human)\"]\n")
-	b.WriteString("    CALL[Call activity — sub-process]\n")
+	b.WriteString("    CALL[Calls the sub-flow — sub-process]\n")
 	b.WriteString("    TDDR[RED step]\n")
 	b.WriteString("    TDDG[GREEN step]\n")
 	b.WriteString("    TDDF[REFACTOR step]\n")
@@ -286,7 +286,7 @@ func writeProcessSection(b *strings.Builder, eng *statemachine.Engine, process *
 	b.WriteString("```\n\n")
 }
 
-// writeOutputsBlock emits a BPMN-style data-object node listing the
+// writeOutputsBlock emits a workflow-style data-object node listing the
 // process's published outputs and a dashed `produces` edge from every
 // reachable end-event to that node. No-op when the process has no
 // outputs declared.
@@ -416,16 +416,16 @@ func writeGroupSubgraph(b *strings.Builder, eng *statemachine.Engine, process *s
 // heading, unless the node label already equals the target process's
 // `name:` — in which case the suffix would be redundant and is dropped.
 //
-// Shape mapping (BPMN-shaped vocabulary):
+// Shape mapping (workflow-shaped vocabulary):
 //
-//	start-event / end-event → circle              `(( ))` (empty — no inside label; BPMN plain start/end)
+//	start-event / end-event → circle              `(( ))` (empty — no inside label; workflow plain start/end)
 //	error-end-event         → circle              `((⚡))` (icon only — no inside label; red border via classDef; Legend lists the two flavors)
 //	gateway                 → diamond             `{label}` (or `{ }` when silent — Item 13)
 //	service-task            → subroutine          `[[label]]`
 //	user-task               → plain rectangle     `[label]`
 //	call-activity           → plain rectangle     `[label]`  (with "see § <id>" suffix unless redundant)
 //
-// Shape conveys the BPMN node type; executor coloring (applied later
+// Shape conveys the workflow node type; executor coloring (applied later
 // in writeExecutorStyling) conveys *who* runs each task: white =
 // service-task (Go runtime), dark blue = LLM agent, yellow = human.
 // TDD-stage border colours (red / green / blue) overlay the executor
@@ -440,7 +440,7 @@ func writeNode(b *strings.Builder, eng *statemachine.Engine, n statemachine.Node
 	label := n.Raw.Name
 	switch n.Kind {
 	case statemachine.StartEvent, statemachine.EndEvent:
-		// Empty small circle — matches mainstream BPMN where plain
+		// Empty small circle — matches mainstream workflow where plain
 		// start / end events have no inner symbol and the descriptive
 		// name sits outside. Mermaid can't place labels outside shapes,
 		// so we drop the name; the YAML retains it. End-event labels
@@ -455,7 +455,7 @@ func writeNode(b *strings.Builder, eng *statemachine.Engine, n statemachine.Node
 		// in the flow (no incoming edge vs no outgoing edge).
 		fmt.Fprintf(b, "    %s(( ))\n", n.ID)
 	case statemachine.ErrorEndEvent:
-		// Icon-only circle, no inside label — matches mainstream BPMN
+		// Icon-only circle, no inside label — matches mainstream workflow
 		// where event circles stay small and the descriptive name sits
 		// outside. Mermaid can't place labels outside shapes, so we
 		// drop the name from the diagram and let the Legend teach the
@@ -555,7 +555,7 @@ func writeEdge(b *strings.Builder, e statemachine.Edge) {
 //	serviceNode      white fill, black text   — service-task (Automated)
 //	agentNode        dark blue, white text    — user-task with agent: <name>
 //	humanNode        yellow, black text       — user-task with agent: human
-//	errorEndNode     light red fill, red border — error-end-event (BPMN exceptional exit)
+//	errorEndNode     light red fill, red border — error-end-event (workflow exceptional exit)
 //	tddRedNode       red border (stroke only)   — RED step (write failing test)
 //	tddGreenNode     green border (stroke only) — GREEN step (test passes)
 //	tddRefactorNode  blue border (stroke only)  — REFACTOR step (improve without changing behaviour)
@@ -636,7 +636,6 @@ var titleCaseAbbreviations = map[string]string{
 	"dsl":  "DSL",
 	"at":   "AT",
 	"ct":   "CT",
-	"bpmn": "BPMN",
 	"tdd":  "TDD",
 	"atdd": "ATDD",
 	"bdd":  "BDD",
@@ -667,7 +666,7 @@ var titleCaseSmallWords = map[string]bool{
 }
 
 // titleCaseFromKebab converts a kebab- and/or slash-delimited identifier
-// into Title Case using BPMN-style activity-naming conventions: major
+// into Title Case using workflow-style activity-naming conventions: major
 // words capitalised, short articles/prepositions/conjunctions lowercased
 // mid-phrase, abbreviations from titleCaseAbbreviations preserved as
 // uppercase. Slash-bearing inputs (`task/cover-legacy`) render with

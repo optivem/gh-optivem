@@ -28,7 +28,7 @@ import (
 // Call-activities at depth >= maxExpandDepth render as plain reference boxes
 // (with the "see § id" suffix) rather than being expanded inline.
 //
-// The BPMN has 7 levels of nesting. A limit of 2 exposes three tiers
+// The workflow has 7 levels of nesting. A limit of 2 exposes three tiers
 // (TOP→CYCLE→HIGH) and keeps every Mermaid block well within GitHub's
 // rendering limit (~50 k chars). Increasing this constant adds more depth but
 // grows the diagram at least quadratically — bump carefully and re-measure.
@@ -44,7 +44,7 @@ func RenderExpanded(eng *statemachine.Engine) string {
 	var b strings.Builder
 	b.WriteString("# ATDD Process Flow — Expanded\n\n")
 	b.WriteString("> Generated from `internal/atdd/process/process-flow.yaml` by `internal/atdd/runtime/diagram`. Do not edit by hand — edit the YAML and regenerate via `gh optivem process show --expanded > docs/process-diagram-expanded.md`.\n\n")
-	b.WriteString("Each section shows a top-level process with all call-activity nodes expanded inline as subgraphs. See [process-diagram.md](process-diagram.md) for the one-process-per-section reference view.\n\n")
+	b.WriteString("Each section shows a top-level process with every node that calls a sub-flow expanded inline as subgraphs. See [process-diagram.md](process-diagram.md) for the one-process-per-section reference view.\n\n")
 	writeLegend(&b)
 	for _, proc := range sectionRoots(eng) {
 		writeExpandedSection(&b, eng, proc)

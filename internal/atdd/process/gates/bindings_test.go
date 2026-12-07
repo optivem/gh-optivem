@@ -356,10 +356,10 @@ func TestPhaseScopeClean_UnsetErrors(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// BPMN Phase D bindings (plans/20260525-2348-bpmn-phase-d-bindings.md)
+// workflow Phase D bindings (the workflow-phase-d-bindings plan)
 // ---------------------------------------------------------------------------
 
-// fakeTracker is the test-side Tracker implementation for BPMN Phase D
+// fakeTracker is the test-side Tracker implementation for workflow Phase D
 // gates (ticketKind). Only Classify + Subtypes are exercised by the
 // bindings under test; the other methods panic so a future binding
 // that adds a new tracker call fails loud.
@@ -869,7 +869,7 @@ func TestRefactorTypeChoice(t *testing.T) {
 	t.Run("unrecognised_reprompts_until_valid", func(t *testing.T) {
 		// Mirrors promptio.ConfirmYNVia's loop semantics: an unrecognised
 		// reply ("n", "refactor-the-world") prints the reminder and asks
-		// again, instead of halting the entire BPMN cycle.
+		// again, instead of halting the entire workflow cycle.
 		p := &fakePrompter{answers: []string{"n", "refactor-the-world", "none"}}
 		b := newBindings(t, Deps{Prompter: p})
 		out := b.refactorTypeChoice(statemachine.NewContext())

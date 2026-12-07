@@ -131,7 +131,7 @@ cd ../shop
 bash ../gh-optivem/scripts/atdd-rehearsal.sh 72 --config gh-optivem-monolith-java.yaml --auto --headless
 ```
 
-> **#72 is the full-BPMN rehearsal story.** It is the only story in this corpus that trips all three change-detection gates on the `change-system-behavior` path TRUE, so it walks the entire flow end-to-end:
+> **#72 is the full-workflow rehearsal story.** It is the only story in this corpus that trips all three change-detection gates on the `change-system-behavior` path TRUE, so it walks the entire flow end-to-end:
 > - `dsl-port-changed` — new `weighing …` / `shipping fee …` DSL steps + the `hasWeight` contract accessor.
 > - `external-driver-port-changed` — ERP `GetProductResponse` gains `weight` (only `sku`+`price` today), driving the contract-test cascade (external driver port + adapters, real-sim, stub).
 > - `system-driver-port-changed` — `ViewOrderResponse` has no `shippingFee` field, so asserting "shipping fee is 0.60" forces a new system driver-port field, driving the per-channel system driver adapter tail.
@@ -407,7 +407,7 @@ The ATDD driver walks the embedded process-flow YAML against a real GitHub issue
 
 ### View the diagram
 
-The canonical rendered diagram is [docs/process-diagram.md](docs/process-diagram.md). GitHub renders Mermaid natively — just open it on github.com.
+The canonical rendered diagram is [docs/process-diagram.md](docs/process-diagram.md). GitHub renders Mermaid natively — just open it on github.com. For why the ATDD cycle runs on a deterministic workflow (and the design behind the process model), see [docs/workflow-design.md](docs/workflow-design.md).
 
 Standalone SVGs of each Mermaid chart are committed under `docs/images/` for tools that don't render Mermaid (slides, external docs). They're regenerated automatically by the `regenerate-diagram` workflow on push to main, so you normally don't need to render them yourself.
 

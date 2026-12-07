@@ -227,7 +227,7 @@ processes:
 
 // TestCallActivity_ResolvesProcessTemplate locks in dispatch-time process
 // lookup for templated `process: ${name}` fields on call-activity. The
-// five-level BPMN refactor (plans/20260525-1517-bpmn-refactor-yaml-and-diagrams.md
+// five-level workflow refactor (the workflow-refactor-yaml-and-diagrams plan
 // Item 2) needs this so a HIGH orchestration like `implement-and-verify-system`
 // can call a parameterised sub-process (`process: ${action}`) and have
 // it resolve at dispatch time to the concrete cycle the caller picked.

@@ -37,7 +37,7 @@ const (
 // ErrPendingHuman (errors.Is) that also names the gate, so the headless result
 // can say which approval the run is waiting on.
 type PendingHumanError struct {
-	// Gate is the BPMN node id of the gate (or the agent name of a human agent).
+	// Gate is the workflow node id of the gate (or the agent name of a human agent).
 	Gate string
 	// Question is the gate's expanded question, when it has one.
 	Question string
@@ -218,7 +218,7 @@ func buildRunReport(issue int, rs *runState, commits []commitInfo, runErr error)
 			if steps[i].err == nil {
 				continue
 			}
-			r.FailedStep = steps[i].bpmnStep
+			r.FailedStep = steps[i].workflowStep
 			if r.FailedStep == "" {
 				r.FailedStep = steps[i].name
 			}

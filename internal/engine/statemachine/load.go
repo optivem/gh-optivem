@@ -294,7 +294,7 @@ func parseKind(s string) (NodeKind, error) {
 
 // validateNodeName enforces the plan-20260526-1730 Item-4 rule: every
 // non-gateway node must carry an explicit `name:` string. The renderer
-// uses that string as the visible BPMN label; no auto-Title-Case
+// uses that string as the visible workflow label; no auto-Title-Case
 // fallback to the screaming-snake ID, no schema-level inference.
 // Gateways are exempt: an empty `name:` is allowed and the renderer
 // emits a bare `{ }` diamond (Item 13). When a gateway does carry a
@@ -305,7 +305,7 @@ func validateNodeName(processID string, rn RawNode, kind NodeKind) error {
 		return nil
 	}
 	if rn.Name == "" {
-		return fmt.Errorf("process %q node %q: %s requires `name:` (used as the visible BPMN label — no fallback to the node ID)", processID, rn.ID, rn.Type)
+		return fmt.Errorf("process %q node %q: %s requires `name:` (used as the visible workflow label — no fallback to the node ID)", processID, rn.ID, rn.Type)
 	}
 	return nil
 }
@@ -445,7 +445,7 @@ func resolvesToLiteral(proc string, literals map[string][]string, threaded map[s
 	return false
 }
 
-// isPlaceholder reports whether a category value is a BPMN `${name}` param
+// isPlaceholder reports whether a category value is a workflow `${name}` param
 // reference rather than a literal token.
 func isPlaceholder(s string) bool {
 	return strings.HasPrefix(s, "${") && strings.HasSuffix(s, "}")
