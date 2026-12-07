@@ -182,6 +182,10 @@ var postGreenActions = map[string]bool{
 	"remove-wip-gate":          true, // plan 20261109-1300
 	"apply-ac-policy":          true, // plan 20261109-1258
 	"delete-use-case-criteria": true, // plan 20261110-1130 (per use case)
+	// Read-only spec-gate check (optivem/gh-optivem#176): runs after the
+	// WIP-gate removal commit and before apply-ac-policy; it changes nothing,
+	// so the chain through it stays verified (optivem/gh-optivem#205).
+	"check-story-criteria-verified-all": true,
 }
 
 // isVerifiedPostGreenStep accepts a post-green bookkeeping step (a
@@ -225,6 +229,13 @@ func isVerifiedPostGreenPredecessor(proc *Process, n Node, depth int) bool {
 	// layer in it ran its own verify (the tests pass against the system).
 	if isCallTo(n, "characterize-test-layers") {
 		return true
+	}
+	// Another post-green step directly before this one, with no commit
+	// between (e.g. the read-only story-criteria check before
+	// apply-ac-policy): accepted iff it is itself reached only from
+	// verified-green work, so the later commit is still verified.
+	if n.Kind == ServiceTask && postGreenActions[strings.TrimSpace(n.Raw.Action)] {
+		return isVerifiedPostGreenStep(proc, n, depth+1)
 	}
 	if !isCallTo(n, "commit") {
 		return false
