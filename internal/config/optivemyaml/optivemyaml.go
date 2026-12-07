@@ -85,14 +85,14 @@ func BuildOptivemYAML(cfg *config.Config) *projectconfig.Config {
 	// external-systems is intentionally NOT scaffolded (plan 20260606-1356,
 	// option 1B): it is a per-system map keyed by external-system name, and
 	// the flat scaffold flags carry no name to key on. Operators add entries
-	// by hand (the Rule-22a "operator adds the lines" posture); `init` leaves
+	// by hand (the "operator adds the lines" posture); `init` leaves
 	// the block absent.
 	// `init` writes `system-test.paths:` as the authoritative initial value
 	// matching the directory tree this same scaffolder just created — not a
 	// runtime default. The scaffolder owns both sides of the join (YAML +
 	// tree), so the values are correct by construction here. After init the
-	// paths block is operator-owned: Rule 22a in `projectconfig.Validate`
-	// rejects missing/unknown keys, and `gh optivem config migrate` no
+	// paths block is operator-owned: `projectconfig.Validate` rejects
+	// unknown keys (missing ones are named per command by preflight), and `gh optivem config migrate` no
 	// longer back-fills defaults. Do not generalise this `DefaultPaths`
 	// call into a "default at validate-time" or "default at migrate-time"
 	// helper — see `internal/projectconfig/path-keys.md` for the doctrine.

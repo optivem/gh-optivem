@@ -1266,3 +1266,19 @@ func TestRun_MissingPathsNamedAtCommandStart(t *testing.T) {
 		}
 	})
 }
+
+// A key used only by a later MID, or only by non-scope code (the characterize
+// assertion gate), is named at start by runRequiredLayerChecks.
+func TestRunRequiredLayerChecks_NamesNonScopeAndLaterKeys(t *testing.T) {
+	t.Parallel()
+	eng := loadDefaultEngine(t)
+	cfg := fullMultitierCfg()
+	delete(cfg.SystemTest.Paths, "external-system-driver-adapter")
+	got := strings.Join(runRequiredLayerChecks(cfg, eng), "\n")
+	if !strings.Contains(got, "external-system-driver-adapter") {
+		t.Errorf("expected the missing key to be named, got: %q", got)
+	}
+	if got := runRequiredLayerChecks(fullMultitierCfg(), eng); len(got) != 0 {
+		t.Errorf("full config must pass, got: %v", got)
+	}
+}

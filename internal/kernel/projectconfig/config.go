@@ -825,7 +825,7 @@ func (c *Config) Validate() error {
 	// system-test:, channels:, or external-systems:, and a system config
 	// may not carry component:. Because a component config therefore has
 	// an empty system: block, every architecture-keyed rule below (Rules
-	// 7, 17/18, 22a, and the channel-adapter join) is a no-op for
+	// 7, 17/18, and the channel-adapter join) is a no-op for
 	// kind: component by construction — the cascade is unreachable rather
 	// than separately suppressed.
 
@@ -1205,7 +1205,7 @@ func (c *Config) validateLocalRepos() error {
 // Validate stays permissive so a repo with a different test layout loads. Each
 // command that needs system-test.paths.* / system-driver-adapter-channels.*
 // checks them at its own start (preflight: scope sweep +
-// RequiredPathsFailures) and names the missing key.
+// runRequiredLayerChecks + requiredAdapterMemberFailures) and names the missing key.
 
 func (c *Config) validateSystemTestPaths() error {
 	// Rule 22: paths.* keys must (a) not shadow reserved Family A

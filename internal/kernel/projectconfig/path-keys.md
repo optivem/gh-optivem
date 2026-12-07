@@ -174,7 +174,7 @@ reads it, `guidelines-updater` writes it. It is the one exception to the
 explicit-only rule above:
 
 - It is **accepted** under `system-test.paths:` but **not required** (not in
-  `CanonicalPathKeys()`, so Rule 22a does not ask for it and preflight does
+  `CanonicalPathKeys()`, so the start-up key check does not ask for it and preflight does
   not stat it). The folder starts empty and is created by the first guideline
   a review records.
 - When unset it resolves to the deterministic default `docs/guidelines`
@@ -208,8 +208,9 @@ at that moment — they are not "defaults the operator never asked for".
 After `init`, the block is operator-owned at every other layer:
 
 - **Validate-time**: `Validate()` in `internal/projectconfig/config.go`
-  (Rule 22a) rejects a missing or non-canonical `system-test.paths:`
-  block. The binary does not synthesise defaults to keep validation
+  rejects a non-canonical or unresolved `system-test.paths:` entry; a
+  missing key is not a load error: each command checks the keys it needs at
+  its own start (preflight) and names the missing one. The binary does not synthesise defaults to keep validation
   passing.
 - **Migrate-time**: `gh optivem config migrate` does not back-fill the
   `paths:` block. Pre-SSoT configs without a `paths:` block must have
@@ -233,7 +234,7 @@ edits afterwards.
 ### Release ordering: publish the CLI before landing consumer config edits
 
 Renaming a canonical Family B key — or adding a new required one — is a
-**breaking config-schema change**, because Rule 22a hard-errors on a
+**breaking config-schema change**, because the commands' start-up check hard-errors on a
 config that lacks the key the running binary expects. Consumer
 workflows install the **latest published release**: shop's
 `.github/workflows/drift.yml` uses `optivem/actions/install-gh-optivem@v1`

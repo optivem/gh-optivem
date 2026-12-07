@@ -60,6 +60,10 @@ type systemRepoBaseline struct {
 // adapters.
 var assertionTestLayers = []string{"at-test", "ct-test", "dsl-port", "dsl-core", "system-driver-adapter", "external-system-driver-adapter"}
 
+// NonScopeLayerKeys lists the layer keys read by code outside MID read:/write:
+// scopes, which preflight must resolve at the start of the command.
+func NonScopeLayerKeys() []string { return append([]string(nil), assertionTestLayers...) }
+
 // assertionPatterns match an assertion on one source line, per system-test
 // language. The DSL's `.shouldSucceed()` / `.shouldFail()` style is covered
 // by the `.should…(` arm in every language.

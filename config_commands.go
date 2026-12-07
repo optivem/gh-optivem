@@ -241,6 +241,10 @@ func newConfigValidateCmd() *cobra.Command {
 		Long: `Validate gh-optivem.yaml against the projectconfig schema. Exits 0
 when valid, non-zero with the validation error otherwise.
 
+Validation is schema-only: it does not require the system-test.paths.* keys.
+Each command checks the keys it needs at its own start (and "config preflight"
+checks them too), naming any that is missing.
+
 The target file is resolved via the persistent --config / -c flag
 (or $GH_OPTIVEM_CONFIG, or ./gh-optivem.yaml).
 
@@ -462,9 +466,8 @@ func runConfigMigrate(path string) (bool, error) {
 // Per doctrine, migrate does NOT back-fill missing canonical Family B keys
 // with DefaultPaths values — `paths:` is explicit-only, the operator owns
 // every value. A config that's missing canonical keys surfaces at the next
-// `gh optivem` invocation through projectconfig.Validate Rule 22a, which
-// names the gap and points at internal/projectconfig/path-keys.md for the
-// supported set.
+// `gh optivem` invocation that needs the key (preflight names the missing
+// system-test.paths.<key>); Validate itself stays permissive about the layout.
 func migrateV0ToV1(path string, doc *yaml.Node, configDir string) error {
 	projectNode := mappingValue(doc, "project")
 	if projectNode == nil || projectNode.Kind != yaml.MappingNode {

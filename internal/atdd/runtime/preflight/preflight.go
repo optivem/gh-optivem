@@ -177,6 +177,11 @@ func Run(ctx context.Context, cfg *projectconfig.Config, opts Options) error {
 	// Scope-resolution sweep (optional; only runs when an engine is wired).
 	failures = append(failures, runScopeResolutionChecks(cfg, opts.Engine)...)
 
+	// Every layer key any MID scope in the engine uses, plus the keys non-scope
+	// code reads (the characterize assertion gate), resolved up front so a
+	// missing system-test.paths.<key> is named here, not after agents ran.
+	failures = append(failures, runRequiredLayerChecks(cfg, opts.Engine)...)
+
 	// Scope-block render dry-run (optional; only runs when an engine is wired).
 	// Exercises the exact render path a live dispatch takes — for every
 	// writing-MID, render its read:/write: scope block via the same
@@ -816,9 +821,8 @@ func systemTestTierChecks(cfg *projectconfig.Config) []tierCheck {
 	// system-test.paths.* — eight repo-relative testkit locations. Iterate
 	// in CanonicalPathKeys order so error output is stable and matches the
 	// vocabulary doc (internal/projectconfig/path-keys.md). Skip absent
-	// keys: Validate's Rule 22a already requires the full set when
-	// system.architecture is set, so a missing entry here would already
-	// have failed schema validation upstream of preflight.
+	// keys: a missing entry is reported by runRequiredLayerChecks for the
+	// keys the commands need; the others are optional.
 	for _, key := range projectconfig.CanonicalPathKeys() {
 		val, ok := cfg.SystemTest.Paths[key]
 		if !ok || val == "" {
@@ -833,7 +837,7 @@ func systemTestTierChecks(cfg *projectconfig.Config) []tierCheck {
 	// system-test.system-driver-adapter-channels.* — the per-channel adapter
 	// members live OUTSIDE the flat Paths map / CanonicalPathKeys, so the
 	// loop above never reaches them; stat each one explicitly. Sorted by
-	// channel for stable error output. Validate's Rule 24 already requires a
+	// channel for stable error output. requiredAdapterMemberFailures requires a
 	// member per declared channel when architecture is set, so a present
 	// member is one the operator is committed to having on disk.
 	channels := make([]string, 0, len(cfg.SystemTest.SystemDriverAdapterChannels))
@@ -937,6 +941,47 @@ func requiredAdapterMemberFailures(cfg *projectconfig.Config) []string {
 	for _, ch := range cfg.Channels {
 		if cfg.SystemTest.SystemDriverAdapterChannels[ch] == "" {
 			failures = append(failures, "missing system-test.system-driver-adapter-channels."+ch+" in gh-optivem.yaml (each declared channel needs an explicit adapter path)")
+		}
+	}
+	return failures
+}
+
+// runRequiredLayerChecks resolves every layer key the commands can need and
+// returns one failure per key that does not resolve (the resolver's message
+// names the missing system-test.paths.<key>). The key set is the union of the
+// read:/write: layers of every node in every process of the engine (not only
+// the first MID per process, which runScopeResolutionChecks covers) plus
+// actions.NonScopeLayerKeys (readers outside MID scopes). A nil engine skips the
+// check (the optional-check convention; the commands always wire the engine). Since Validate no longer demands the
+// Family B block (optivem/gh-optivem#136), this is the start-of-command check.
+func runRequiredLayerChecks(cfg *projectconfig.Config, eng *statemachine.Engine) []string {
+	if eng == nil || cfg == nil || cfg.System.Architecture == "" {
+		return nil
+	}
+	keys := map[string]struct{}{}
+	for _, k := range actions.NonScopeLayerKeys() {
+		keys[k] = struct{}{}
+	}
+	for _, proc := range eng.Processes {
+		for _, node := range proc.Nodes {
+			for _, list := range [][]string{node.Raw.Read, node.Raw.Write} {
+				for _, k := range list {
+					if k != "" && !strings.Contains(k, "${") {
+						keys[k] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+	sorted := make([]string, 0, len(keys))
+	for k := range keys {
+		sorted = append(sorted, k)
+	}
+	sort.Strings(sorted)
+	var failures []string
+	for _, k := range sorted {
+		if _, err := actions.ResolveLayerPaths([]string{k}, cfg); err != nil {
+			failures = append(failures, "required layer: "+err.Error())
 		}
 	}
 	return failures

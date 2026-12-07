@@ -306,3 +306,14 @@ func TestTarget_ExpectedTestResult(t *testing.T) {
 		}
 	}
 }
+
+// An absent path key is an error naming the key, never an empty footprint.
+func TestFootprintsErrorNamingMissingKey(t *testing.T) {
+	cfg := &projectconfig.Config{}
+	if _, err := sharedContractFootprint(cfg); err == nil || !strings.Contains(err.Error(), "system-test.paths.at-test") {
+		t.Errorf("shared contract: want error naming at-test, got %v", err)
+	}
+	if _, err := driverAdapterFootprint(cfg, "api"); err == nil || !strings.Contains(err.Error(), "system-driver-adapter-channels.api") {
+		t.Errorf("adapter: want error naming the member, got %v", err)
+	}
+}
