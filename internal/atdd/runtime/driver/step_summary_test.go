@@ -8,6 +8,7 @@ package driver
 import (
 	"bytes"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -181,6 +182,23 @@ func TestStepSidecar_BackCompat(t *testing.T) {
 	}
 	if stepWorkflowLabel(got[0]) != "gh optivem system-test compile" {
 		t.Errorf("workflow-step fallback: got %q want the name", stepWorkflowLabel(got[0]))
+	}
+}
+
+// TestStepSidecar_LegacyBpmnStepKey: a sidecar written before the rename carries
+// the step under "bpmn_step"; it must still populate the workflow-step column.
+func TestStepSidecar_LegacyBpmnStepKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "steps.jsonl")
+	line := `{"name":"x","bpmn_step":"implement-system","kind":"agent","elapsed_ns":1000000000}` + "\n"
+	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadSteps(path)
+	if err != nil {
+		t.Fatalf("loadSteps: %v", err)
+	}
+	if len(got) != 1 || got[0].workflowStep != "implement-system" {
+		t.Fatalf("legacy bpmn_step key: got %+v want workflowStep=implement-system", got)
 	}
 }
 

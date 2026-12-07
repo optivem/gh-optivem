@@ -291,11 +291,14 @@ func breakdownLabel(k stepKind) string {
 type stepRecordJSON struct {
 	Name         string `json:"name"`
 	WorkflowStep string `json:"workflow_step,omitempty"`
-	Detail       string `json:"detail,omitempty"`
-	Channel      string `json:"channel,omitempty"`
-	Kind         string `json:"kind"`
-	ElapsedNS    int64  `json:"elapsed_ns"`
-	Error        string `json:"error,omitempty"`
+	// LegacyBpmnStep reads the key sidecars written before the BPMN-to-workflow
+	// rename used for WorkflowStep; it is decode-only (never set when writing).
+	LegacyBpmnStep string `json:"bpmn_step,omitempty"`
+	Detail         string `json:"detail,omitempty"`
+	Channel        string `json:"channel,omitempty"`
+	Kind           string `json:"kind"`
+	ElapsedNS      int64  `json:"elapsed_ns"`
+	Error          string `json:"error,omitempty"`
 }
 
 func stepToJSON(s stepRecord) stepRecordJSON {
@@ -321,6 +324,9 @@ func stepFromJSON(j stepRecordJSON) stepRecord {
 		channel:      j.Channel,
 		kind:         stepKind(j.Kind),
 		elapsed:      time.Duration(j.ElapsedNS),
+	}
+	if s.workflowStep == "" {
+		s.workflowStep = j.LegacyBpmnStep
 	}
 	if j.Error != "" {
 		s.err = errors.New(j.Error)

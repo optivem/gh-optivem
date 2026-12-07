@@ -1,4 +1,4 @@
-# ATDD Pipeline — Five-Level workflow Orchestration
+# ATDD Pipeline — Five-Level Workflow Orchestration
 #
 # Single source of truth for the process flow under the TOP / CYCLE / HIGH /
 # MID / LOW structure introduced by the workflow refactor. Replaces the
