@@ -234,10 +234,18 @@ func Fatalf(format string, args ...any) {
 	Fatal(fmt.Sprintf(format, args...))
 }
 
+// FatalExitHook, when set, is called by FatalExit with the message after it is
+// printed and before the process exits. `init --json` uses it to put a JSON
+// object with an error field on stdout so a pipe into jq never gets empty input.
+var FatalExitHook func(msg string)
+
 // FatalExit prints an error and exits immediately. Use for pre-validation failures only.
 func FatalExit(msg string) {
 	writeFile(plainFatal, msg)
 	fmt.Fprintf(color.Error, prefixedLineFmt, prefixError(plainFatal), msg)
+	if FatalExitHook != nil {
+		FatalExitHook(msg)
+	}
 	Close()
 	os.Exit(1)
 }

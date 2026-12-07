@@ -38,7 +38,7 @@ func TestInitSummaryJSONShape(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	wantKeys := []string{"actions", "backend_repo", "debug_branch_url", "duration_seconds", "errors", "frontend_repo", "repository", "system", "system_repo"}
+	wantKeys := []string{"actions", "backend_repo", "duration_seconds", "errors", "frontend_repo", "repository", "system", "system_repo"}
 	if !reflect.DeepEqual(keys, wantKeys) {
 		t.Errorf("keys = %v, want %v", keys, wantKeys)
 	}
@@ -51,7 +51,6 @@ func TestInitSummaryJSONShape(t *testing.T) {
 		"system_repo":      "",
 		"errors":           float64(0),
 		"duration_seconds": float64(222),
-		"debug_branch_url": "",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("summary = %v, want %v", got, want)
@@ -78,6 +77,40 @@ func TestPrintSummaryJSONModeWritesOnlyJSON(t *testing.T) {
 	var s initSummary
 	if err := json.Unmarshal(out.Bytes(), &s); err != nil || s.System != "S" {
 		t.Fatalf("JSON output = %q, err %v", out.String(), err)
+	}
+}
+
+// Early exits print a JSON object with an error field so `| jq` never gets
+// empty input.
+func TestWriteInitErrorJSON(t *testing.T) {
+	var buf bytes.Buffer
+	cfg := &config.Config{SystemName: "S", FullRepo: "a/r"}
+	if err := writeInitErrorJSON(&buf, "dry-run: nothing was written", cfg); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("not JSON: %q: %v", buf.String(), err)
+	}
+	if got["error"] != "dry-run: nothing was written" || got["system"] != "S" || got["repository"] != "https://github.com/a/r" {
+		t.Errorf("got %v", got)
+	}
+	buf.Reset()
+	if err := writeInitErrorJSON(&buf, "boom", nil); err != nil || strings.TrimSpace(buf.String()) != `{"error":"boom"}` {
+		t.Errorf("nil cfg: %q, %v", buf.String(), err)
+	}
+	if err := writeInitErrorJSON(nil, "x", nil); err != nil {
+		t.Errorf("nil writer must be a no-op, got %v", err)
+	}
+}
+
+func TestStderrColorEnabledHonoursEnv(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if stderrColorEnabled(0, env(map[string]string{"NO_COLOR": "1"})) {
+		t.Error("NO_COLOR must disable colour")
+	}
+	if stderrColorEnabled(0, env(map[string]string{"TERM": "dumb"})) {
+		t.Error("TERM=dumb must disable colour")
 	}
 }
 

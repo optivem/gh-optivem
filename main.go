@@ -33,6 +33,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/devworkflow/workspace"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
+	"github.com/mattn/go-isatty"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/kernel/shell"
@@ -265,9 +266,10 @@ without writing anything; add --verbose for full per-file diffs. Without
 
 --json prints the final summary as one JSON object on stdout (system,
 repository, actions, backend_repo, frontend_repo, system_repo, errors,
-duration_seconds, debug_branch_url) instead of the summary table; the banner,
-step output and success message then go to stderr, so the output can be piped
-straight into jq.`,
+duration_seconds) instead of the summary table; the banner, step output and
+success message then go to stderr, so the output can be piped straight into
+jq. When init stops before the summary (--dry-run, a declined preview, a fatal
+error) stdout carries {"error": "..."} instead, never empty input.`,
 		Example: `  gh optivem init
   gh optivem init --overwrite --dry-run
   gh optivem init --overwrite
@@ -375,8 +377,13 @@ func runInit(cmd *cobra.Command, f *config.RawFlags) {
 	summaryOut := io.Writer(nil)
 	if f.JSON {
 		summaryOut = os.Stdout
+		jsonSummaryOut = summaryOut
 		os.Stdout = os.Stderr
 		color.Output = color.Error
+		// The colour library decided NoColor from the real (piped) stdout at
+		// start-up; the logs now go to stderr, so decide from stderr instead.
+		color.NoColor = !stderrColorEnabled(os.Stderr.Fd(), os.Getenv)
+		log.FatalExitHook = func(msg string) { _ = writeInitErrorJSON(summaryOut, msg, nil) }
 	}
 	pc, sourcePath, err := loadProjectConfigForInit(projectConfigPath, f)
 	if err != nil {
@@ -611,6 +618,7 @@ func previewStep(cfg *config.Config, pc *projectconfig.Config, sc *shell.SonarCl
 			}
 			switch outcome {
 			case steps.PreviewDryRun:
+				_ = writeInitErrorJSON(jsonSummaryOut, "dry-run: nothing was written", cfg)
 				steps.Cleanup(cfg)
 				log.Close()
 				os.Exit(0)
@@ -855,9 +863,46 @@ type initSummary struct {
 	SystemRepo      string `json:"system_repo"`
 	Errors          int    `json:"errors"`
 	DurationSeconds int    `json:"duration_seconds"`
-	// DebugBranchURL is reserved by the published shape; init creates no
-	// debug branch today, so it is always empty.
-	DebugBranchURL string `json:"debug_branch_url"`
+}
+
+// jsonSummaryOut is the real stdout while `init --json` runs (nil otherwise);
+// the early exits (dry-run, preview) write their JSON object to it.
+var jsonSummaryOut io.Writer
+
+// initErrorSummary is what `init --json` prints when init stops before the
+// summary (dry-run, declined preview, fatal error): an object with an error
+// field, plus the system and repository when they are known.
+type initErrorSummary struct {
+	Error      string `json:"error"`
+	System     string `json:"system,omitempty"`
+	Repository string `json:"repository,omitempty"`
+}
+
+// writeInitErrorJSON writes the early-exit JSON object to w (a nil w, i.e. not
+// --json mode, writes nothing). cfg may be nil when the failure came before
+// the config was parsed.
+func writeInitErrorJSON(w io.Writer, msg string, cfg *config.Config) error {
+	if w == nil {
+		return nil
+	}
+	s := initErrorSummary{Error: msg}
+	if cfg != nil {
+		s.System = cfg.SystemName
+		if cfg.FullRepo != "" {
+			s.Repository = "https://github.com/" + cfg.FullRepo
+		}
+	}
+	return json.NewEncoder(w).Encode(s)
+}
+
+// stderrColorEnabled reports whether stderr should carry colour: a terminal,
+// and neither NO_COLOR set nor TERM=dumb (the rules the colour library applies
+// to stdout at start-up).
+func stderrColorEnabled(fd uintptr, getenv func(string) string) bool {
+	if getenv("NO_COLOR") != "" || getenv("TERM") == "dumb" {
+		return false
+	}
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
 }
 
 // buildInitSummary collects the summary values printSummary shows. The
