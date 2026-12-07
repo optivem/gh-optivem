@@ -202,3 +202,19 @@ func TestPrintSummaryTotalRow(t *testing.T) {
 		t.Errorf("all counts: %v", all)
 	}
 }
+
+// TestSuiteCountsFallsBackToMachineReadableReportPath: without testCountPath a
+// suite's testReportPath is used when it is XML/TRX/JSON; an HTML report says
+// why counts are unavailable.
+func TestSuiteCountsFallsBackToMachineReadableReportPath(t *testing.T) {
+	dir := t.TempDir()
+	writeCountsReport(t, filepath.Join(dir, "r.xml"), `<testsuite tests="3" failures="1"/>`)
+	counts, ok, reason := suiteCounts(Suite{TestReportPath: "r.xml"}, dir, time.Now().Add(-time.Minute))
+	if !ok || counts.Passed != 2 || counts.Failed != 1 {
+		t.Fatalf("got %+v ok=%v reason=%q", counts, ok, reason)
+	}
+	_, ok, reason = suiteCounts(Suite{TestReportPath: "index.html"}, dir, time.Now())
+	if ok || !strings.Contains(reason, "not a machine-readable report") {
+		t.Fatalf("ok=%v reason=%q", ok, reason)
+	}
+}

@@ -85,8 +85,8 @@ up to the repo root; checked after the suite's testInstallCommands) installed by
 running, so npx never downloads a different Playwright version.
 
 Each suite ends with "<suite>: passed N, failed M, skipped K", read from the
-report the suite wrote this run (testCountPath: TRX, JUnit XML or Playwright
-JSON; a Playwright flaky test counts as passed and is shown as "(flaky F)").
+report the suite wrote this run (testCountPath, else testReportPath when that
+is itself XML/TRX/JSON; TRX, JUnit XML or Playwright JSON; a Playwright flaky test counts as passed and is shown as "(flaky F)").
 A suite without a fresh report prints "counts unavailable (<reason>)". The
 closing Suite Results table has Passed / Failed / Skipped columns and a Total
 row ("Total (partial)" when some suites have no counts, "-" when none has).
@@ -103,8 +103,9 @@ token, matched as a regex). --suite restricts the run to the selected suites.
 
 A filtered run (--test, --sample, --use-case) merges its results into the
 earlier ones that spec status reads (the JUnit XML files spec.yaml names under
-results): per test case, the newer result wins, and result files the run
-deleted or did not touch keep their earlier test cases.
+results): per test case, the newer result wins, result files the run did not
+touch stay, and a file the run deleted comes back only while its test classes
+still exist in the tests tree (a renamed or deleted class's file stays gone).
 
 ` + stackLockHelp,
 		Example: `  gh optivem system-test run

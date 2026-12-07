@@ -949,19 +949,38 @@ func mergeEnv(base []string, overlay map[string]string) []string {
 	return out
 }
 
+// countReportPath is the report the per-suite counts are read from: the
+// suite's TestCountPath, else its TestReportPath when that is itself a
+// machine-readable report (.xml, .trx, .json). An HTML report cannot be
+// counted, so then the path is empty and reason says what to set.
+func countReportPath(suite Suite) (path, reason string) {
+	if suite.TestCountPath != "" {
+		return suite.TestCountPath, ""
+	}
+	switch strings.ToLower(filepath.Ext(suite.TestReportPath)) {
+	case ".xml", ".trx", ".json":
+		return suite.TestReportPath, ""
+	}
+	if suite.TestReportPath == "" {
+		return "", "no testCountPath in tests.yaml"
+	}
+	return "", "no testCountPath in tests.yaml and testReportPath " + suite.TestReportPath + " is not a machine-readable report"
+}
+
 // suiteCounts reads the suite's passed/failed/skipped tally from its
 // TestCountPath report, counting only a report written since the suite started
 // (passed or failed alike), so an earlier run's numbers never show. When no
 // count is available, ok is false and reason says why.
 func suiteCounts(suite Suite, testsCwd string, start time.Time) (counts TestCounts, ok bool, reason string) {
-	if suite.TestCountPath == "" {
-		return TestCounts{}, false, "no testCountPath in tests.yaml"
+	reportPath, reason := countReportPath(suite)
+	if reportPath == "" {
+		return TestCounts{}, false, reason
 	}
 	suiteDir := testsCwd
 	if suite.Path != "" && suite.Path != "." {
 		suiteDir = filepath.Join(testsCwd, suite.Path)
 	}
-	counts, ok, reason, err := readTestCounts(filepath.Join(suiteDir, suite.TestCountPath), start.Add(-reportFreshnessSlack))
+	counts, ok, reason, err := readTestCounts(filepath.Join(suiteDir, reportPath), start.Add(-reportFreshnessSlack))
 	if err != nil {
 		return TestCounts{}, false, err.Error()
 	}

@@ -60,18 +60,22 @@ suites:
     command: npx playwright test --project=smoke-test tests/latest/smoke
     env:
       EXTERNAL_SYSTEM_MODE: stub
+      PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-report/smoke-stub.json
       PLAYWRIGHT_JUNIT_OUTPUT_NAME: smoke-stub.xml
     path: .
     testReportPath: playwright-report/index.html
+    testCountPath: playwright-report/smoke-stub.json
     sampleTest: shouldBeAbleToGoToMyShop
   - id: smoke-real
     name: latest - Smoke (real)
     command: npx playwright test --project=smoke-test tests/latest/smoke
     env:
       EXTERNAL_SYSTEM_MODE: real
+      PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-report/smoke-real.json
       PLAYWRIGHT_JUNIT_OUTPUT_NAME: smoke-real.xml
     path: .
     testReportPath: playwright-report/index.html
+    testCountPath: playwright-report/smoke-real.json
     sampleTest: shouldBeAbleToGoToMyShop
   - id: acceptance-parallel-api
     name: latest - Acceptance Parallel (stub) - API
@@ -161,9 +165,11 @@ suites:
     command: npx playwright test --project=e2e-test tests/latest/e2e
     env:
       CHANNEL: API
+      PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-report/e2e-api.json
       PLAYWRIGHT_JUNIT_OUTPUT_NAME: e2e-api.xml
     path: .
     testReportPath: playwright-report/index.html
+    testCountPath: playwright-report/e2e-api.json
     sampleTest: shouldPlaceOrder
   - id: e2e-ui
     name: latest - E2E (real) - UI
@@ -171,7 +177,9 @@ suites:
     env:
       CHANNEL: UI
       CHANNEL_MODE: static
+      PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-report/e2e-ui.json
       PLAYWRIGHT_JUNIT_OUTPUT_NAME: e2e-ui.xml
     path: .
     testReportPath: playwright-report/index.html
+    testCountPath: playwright-report/e2e-ui.json
     sampleTest: shouldPlaceOrder
