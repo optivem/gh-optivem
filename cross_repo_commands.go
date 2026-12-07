@@ -15,6 +15,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -152,7 +153,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 		},
 	}
 	cmd.Flags().StringVar(&opts.Repo, "repo", "", "Only operate on the named repo")
-	cmd.Flags().StringSliceVar(&opts.Paths, "paths", nil, `Stage only these paths (requires --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent`)
+	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. A comma inside a file name is written \, (backslash comma)`)
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
 	cmd.Flags().BoolVar(&opts.All, "all", false,
 		"With --yes, stage all tracked changes (git add -A scope). Required when --paths is not given — a blanket stage is opt-in for scripted callers, the same foot-gun guard as --include-untracked. No effect interactively or with --paths.")
@@ -332,9 +333,18 @@ func reportSyncFailure(repo, step string, didCommit bool, err error, c *commitCo
 	}
 	c.syncFailed++
 	fmt.Printf("  ⚠ Not synced — %s failed (nothing committed locally): %v\n", step, err)
-	if known && on {
-		fmt.Println("     Local commits are already on the remote branch — nothing is waiting to be pushed.")
+	if hint := remoteHasHeadHint(known, on); hint != "" {
+		fmt.Println(hint)
 	}
+}
+
+// remoteHasHeadHint is the shared wording for a failed sync whose HEAD is
+// already on the remote branch; "" when it is not, or cannot be told.
+func remoteHasHeadHint(known, on bool) string {
+	if known && on {
+		return "     Local commits are already on the remote branch — nothing is waiting to be pushed."
+	}
+	return ""
 }
 
 func runCommit(msg string, opts commitOptions) error {
@@ -441,6 +451,13 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Snapshot the index before staging so a declined commit restores
+	// exactly this state and leaves the user's own git mv / git rm staged.
+	preTree, err := captureGit(repo, "write-tree")
+	if err != nil {
+		return false, fmt.Errorf("git write-tree in %s: %w", repo, err)
+	}
+	preTree = strings.TrimSpace(preTree)
 	if len(addArgs) > 0 {
 		if err := runGit(repo, append([]string{"add", "-A", "--"}, addArgs...)...); err != nil {
 			return false, fmt.Errorf("git add in %s: %w", repo, err)
@@ -467,8 +484,9 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 		return false, err
 	}
 	if !ok {
-		resetArgs := append([]string{"reset", gitFlagQuiet, "--"}, pathArgs...)
-		_ = runGit(repo, resetArgs...)
+		if err := runGit(repo, "read-tree", preTree); err != nil {
+			return false, fmt.Errorf("restoring the index in %s after declining: %w", repo, err)
+		}
 		fmt.Println("  ✗ Skipped (unstaged)")
 		return false, nil
 	}
@@ -551,7 +569,10 @@ func commitAllInRepo(repo, msg string, opts commitOptions) (bool, error) {
 // ladder the non-implement workspace-commit flow always prompts. Without
 // a TTY and without either flag, returns an error telling the caller to
 // re-run with --yes.
-func confirmCommit(repo string, opts commitOptions) (bool, error) {
+// confirmCommit is a variable so tests can stand in for the interactive prompt.
+var confirmCommit = confirmCommitInteractive
+
+func confirmCommitInteractive(repo string, opts commitOptions) (bool, error) {
 	if opts.Yes {
 		return true, nil
 	}
@@ -648,6 +669,15 @@ func newSyncCmd() *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			exitOnError(runSync())
 		},
+	}
+}
+
+// printSyncHeadHint, after a failed sync step, says so when HEAD is already
+// on the remote branch (the same check and wording as commit).
+func printSyncHeadHint(repo string) {
+	on, known := headOnRemote(repo)
+	if hint := remoteHasHeadHint(known, on); hint != "" {
+		fmt.Println(hint)
 	}
 }
 
@@ -1399,15 +1429,21 @@ func fetchUpstreamRef(repo, remote, branch string) (string, error) {
 // ok is false when that cannot be told (detached HEAD — e.g. a rebase
 // stopped on a conflict —, no tracking config, unreachable remote, or a
 // remote tip whose object is not local).
+// headOnRemoteTimeout bounds the ls-remote so a hung remote cannot stall a run.
+var headOnRemoteTimeout = 30 * time.Second
+
 func headOnRemote(repo string) (on, ok bool) {
 	remote, branch, err := upstreamRemoteBranch(repo)
 	if err != nil || remote == "." {
 		return false, false
 	}
-	out, err := captureGit(repo, "ls-remote", remote, "refs/heads/"+branch)
+	ctx, cancel := context.WithTimeout(context.Background(), headOnRemoteTimeout)
+	defer cancel()
+	lsOut, err := exec.CommandContext(ctx, "git", "-C", repo, "ls-remote", remote, "refs/heads/"+branch).Output()
 	if err != nil {
 		return false, false
 	}
+	out := string(lsOut)
 	fields := strings.Fields(out)
 	if len(fields) == 0 {
 		return false, true // branch absent on the remote: not pushed
@@ -1473,7 +1509,7 @@ func upstreamRef(repo string) string {
 	return strings.TrimSpace(out)
 }
 
-// tbdModeBanner returns the one-line "trunk-based" / "Scaled TBD" banner
+// tbdModeBanner returns the one-line "trunk-based" / "trunk-based with short-lived PRs" banner
 // printed at the top of each repo's commit/sync iteration. Names the
 // docs/tbd.md framing where the operator is actually doing work so the
 // model is visible, not just documented.
@@ -1487,9 +1523,9 @@ func tbdModeBanner(repo string) string {
 	}
 	up := upstreamRef(repo)
 	if up == "" {
-		return fmt.Sprintf("Scaled TBD (on `%s`)", branch)
+		return fmt.Sprintf("trunk-based with short-lived PRs (on `%s`)", branch)
 	}
-	return fmt.Sprintf("Scaled TBD (on `%s`, upstream `%s`)", branch, up)
+	return fmt.Sprintf("trunk-based with short-lived PRs (on `%s`, upstream `%s`)", branch, up)
 }
 
 // mainForcePushGuard refuses to push when the current branch is `main` and
@@ -1578,15 +1614,36 @@ func untrackedLines(status string) []string {
 	return out
 }
 
-// splitPaths flattens the --paths values into one path list. Commas and
-// repeated flags are already split by the StringSlice flag; each value is
-// further split on whitespace as the bash word-split would, so
-// `--paths "a b"`, `--paths a,b` and `--paths a --paths b` all yield [a b].
-// Empty entries are dropped.
+// splitPaths flattens the --paths values into one path list. The flag is a
+// StringArray (no CSV parsing, so a double quote in a file name survives);
+// each value is split on whitespace as the bash word-split would, and on
+// commas, so `--paths "a b"`, `--paths a,b` and `--paths a --paths b` all
+// yield [a b]. A comma written `\,` is part of the file name, not a
+// separator. Empty entries are dropped.
 func splitPaths(values ...string) []string {
 	var out []string
 	for _, v := range values {
-		out = append(out, strings.Fields(v)...)
+		for _, word := range strings.Fields(v) {
+			var cur strings.Builder
+			flush := func() {
+				if cur.Len() > 0 {
+					out = append(out, cur.String())
+					cur.Reset()
+				}
+			}
+			for i := 0; i < len(word); i++ {
+				switch {
+				case word[i] == '\\' && i+1 < len(word) && word[i+1] == ',':
+					cur.WriteByte(',')
+					i++
+				case word[i] == ',':
+					flush()
+				default:
+					cur.WriteByte(word[i])
+				}
+			}
+			flush()
+		}
 	}
 	return out
 }

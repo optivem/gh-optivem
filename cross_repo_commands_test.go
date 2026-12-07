@@ -209,7 +209,7 @@ func TestCommitPaths_AcceptedForms(t *testing.T) {
 			if err := cmd.ParseFlags(tc.args); err != nil {
 				t.Fatalf("parse %v: %v", tc.args, err)
 			}
-			paths, err := cmd.Flags().GetStringSlice("paths")
+			paths, err := cmd.Flags().GetStringArray("paths")
 			if err != nil {
 				t.Fatalf("get --paths: %v", err)
 			}
@@ -274,6 +274,84 @@ func TestCommitPaths_UnknownPath_StillFails(t *testing.T) {
 	initTestRepo(t, repo)
 	if _, err := commitOneRepo(repo, "typo", commitOptions{Yes: true, Paths: []string{"nope.txt"}}); err == nil {
 		t.Fatalf("want an error for a path that matches nothing")
+	}
+}
+
+// TestSplitPaths_CommaAndQuote: the --paths flag does no CSV parsing, so a
+// double quote survives; an escaped comma stays part of the file name.
+func TestSplitPaths_CommaAndQuote(t *testing.T) {
+	cmd := newCommitCmd()
+	if err := cmd.ParseFlags([]string{"--paths", `a"b.txt`, "--paths", `x\,y.txt,z.txt`}); err != nil {
+		t.Fatalf("a double quote in --paths must parse: %v", err)
+	}
+	paths, err := cmd.Flags().GetStringArray("paths")
+	if err != nil {
+		t.Fatalf("get --paths: %v", err)
+	}
+	if got := strings.Join(splitPaths(paths...), "|"); got != `a"b.txt|x,y.txt|z.txt` {
+		t.Errorf("splitPaths = %q", got)
+	}
+}
+
+func TestCommitPaths_CommaInFileName(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "comma")
+	initTestRepo(t, repo)
+	writeFile(t, filepath.Join(repo, "x,y.txt"), "x\n")
+	writeFile(t, filepath.Join(repo, "other.txt"), "o\n")
+	committed, err := commitOneRepo(repo, "comma", commitOptions{Yes: true, Paths: []string{`x\,y.txt`}})
+	if err != nil || !committed {
+		t.Fatalf("commitOneRepo: committed=%v err=%v", committed, err)
+	}
+	if got := strings.TrimSpace(captureGitOut(t, repo, "show", "--name-only", "--pretty=", "HEAD")); got != "x,y.txt" {
+		t.Errorf("want only x,y.txt committed, got %q", got)
+	}
+}
+
+// TestCommitPaths_Declined_KeepsUsersStagedGitMv: declining must restore the
+// index to what it was before the command staged anything, so the user's own
+// git mv stays staged and the command's own staging is undone.
+func TestCommitPaths_Declined_KeepsUsersStagedGitMv(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "decline")
+	initTestRepo(t, repo)
+	mustGit(t, repo, "mv", "seed.txt", "renamed.txt")
+	writeFile(t, filepath.Join(repo, "new.txt"), "n\n")
+
+	orig := confirmCommit
+	confirmCommit = func(string, commitOptions) (bool, error) { return false, nil }
+	defer func() { confirmCommit = orig }()
+
+	committed, err := commitOneRepo(repo, "decline", commitOptions{Paths: []string{"seed.txt renamed.txt new.txt"}})
+	if err != nil || committed {
+		t.Fatalf("declined commit: committed=%v err=%v", committed, err)
+	}
+	status := captureGitOut(t, repo, "status", "--porcelain")
+	if !strings.Contains(status, "R  seed.txt -> renamed.txt") {
+		t.Errorf("the user's git mv must stay staged, got:\n%s", status)
+	}
+	if !strings.Contains(status, "?? new.txt") {
+		t.Errorf("new.txt staged by the command must be unstaged again, got:\n%s", status)
+	}
+}
+
+func TestSyncFailureHint_AndHeadOnRemoteTimeout(t *testing.T) {
+	_, a := initBareAndClone(t)
+	writeFile(t, filepath.Join(a, "mine.txt"), "mine\n")
+	mustGit(t, a, "add", ".")
+	mustGit(t, a, "commit", "-q", "-m", "mine")
+	on, known := headOnRemote(a)
+	if remoteHasHeadHint(known, on) != "" {
+		t.Fatalf("unpushed commit must give no 'already on the remote' hint")
+	}
+	mustGit(t, a, "push", "-q", "origin", "main")
+	on, known = headOnRemote(a)
+	if hint := remoteHasHeadHint(known, on); !strings.Contains(hint, "already on the remote branch") {
+		t.Fatalf("pushed commit: want the shared hint, got %q", hint)
+	}
+	old := headOnRemoteTimeout
+	headOnRemoteTimeout = time.Nanosecond
+	defer func() { headOnRemoteTimeout = old }()
+	if _, known := headOnRemote(a); known {
+		t.Errorf("a timed-out ls-remote must be reported as unknown")
 	}
 }
 
@@ -675,7 +753,7 @@ func TestTbdModeBanner_OnFeatureBranch_ReportsScaledWithUpstream(t *testing.T) {
 	mustGit(t, clone, "push", "-q", "-u", "origin", "feature/x")
 
 	got := tbdModeBanner(clone)
-	want := "Scaled TBD (on `feature/x`, upstream `origin/feature/x`)"
+	want := "trunk-based with short-lived PRs (on `feature/x`, upstream `origin/feature/x`)"
 	if got != want {
 		t.Errorf("banner on feature branch = %q, want %q", got, want)
 	}
@@ -687,7 +765,7 @@ func TestTbdModeBanner_OnFeatureBranchNoUpstream_ReportsScaledNoUpstream(t *test
 	mustGit(t, repo, "checkout", "-q", "-b", "feature/y")
 
 	got := tbdModeBanner(repo)
-	want := "Scaled TBD (on `feature/y`)"
+	want := "trunk-based with short-lived PRs (on `feature/y`)"
 	if got != want {
 		t.Errorf("banner on local-only branch = %q, want %q", got, want)
 	}

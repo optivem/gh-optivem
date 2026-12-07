@@ -683,13 +683,13 @@ The per-command `--yes` flag on `commit` skips the per-repo confirmation directl
 
 `rate-limit` is a single API call with no scope.
 
-`commit` and `sync` pull each repo with `git fetch <remote> <branch>` then `git rebase <remote>/<branch>` (`--autostash` for a `--paths` commit next to other uncommitted changes), never through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-fetch) cannot make the pull fail with "Cannot rebase onto multiple branches". A conflict still fails the repo and the run. When a pull or push fails, `commit` checks the remote ref: a commit that is already on the remote branch counts as pushed, not as "NOT pushed". On `main` each repo's status line reads ``trunk-based (on `main`)``.
+`commit` and `sync` pull each repo with `git fetch <remote> <branch>` then `git rebase <remote>/<branch>` (`--autostash` for a `--paths` commit next to other uncommitted changes), never through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-fetch) cannot make the pull fail with "Cannot rebase onto multiple branches". A conflict still fails the repo and the run. When a pull or push fails, `commit` checks the remote ref: a commit that is already on the remote branch counts as pushed, not as "NOT pushed"; `sync` prints the same note when its own pull or push fails. On `main` each repo's status line reads ``trunk-based (on `main`)``; on another branch it reads ``trunk-based with short-lived PRs (on `<branch>`)``.
 
 ```bash
 gh optivem commit "Update settings"                                     # stage, commit, pull, push every dirty repo in scope
 gh optivem commit --repo myrepo "Fix bug"                               # only operate on the named repo (workspace mode)
 gh optivem commit --repo myrepo --paths "system/monolith/java" "fix"    # stage only the listed paths (requires --repo) — surgical, no sweep
-gh optivem commit --repo myrepo --paths "a b" "fix"                     # same as --paths a,b and --paths a --paths b: spaces, commas and repeats all add paths
+gh optivem commit --repo myrepo --paths "a b" "fix"                     # same as --paths a,b and --paths a --paths b: spaces, commas and repeats all add paths (a comma inside a file name is written \,)
 gh optivem commit --repo myrepo --paths "old new" "rename"              # --paths stages adds, edits and deletes under the paths (git add -A); an already staged git mv / git rm is accepted
 gh optivem commit --yes --all "Sync .claude"                            # skip the y/N confirmation; --all opts in to the blanket git add -A sweep
 gh optivem commit --yes "Sync .claude"                                  # ERROR: --yes refuses a blanket stage without --all (use --paths or --all)

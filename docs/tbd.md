@@ -24,7 +24,7 @@ git config --global rerere.enabled true     # remember conflict resolutions
 
 After this, `git pull` does the right thing for TBD by default.
 
-## TBD — Commit straight to `main` (no PRs)
+## Trunk-based — commit straight to `main` (no PRs)
 
 **When it fits**
 
@@ -52,7 +52,7 @@ If the push is rejected because something landed on `origin/main` in the meantim
 - No CI gate before main; broken commits land directly on the trunk (unless you've added a pre-commit gate via other tooling).
 - No second pair of eyes — unless review is happening another way (pairing, external tool).
 
-## Scaled TBD — Short-lived PRs
+## Trunk-based with short-lived PRs
 
 **When it fits**
 
@@ -125,7 +125,7 @@ You can satisfy (1) by either merging `main` into your branch (adds a merge comm
 
 ## Side-by-side
 
-| Concern | TBD | Scaled TBD |
+| Concern | trunk-based | trunk-based with short-lived PRs |
 |---|---|---|
 | Where you commit | `main` directly | Short-lived branch, then merge to `main` |
 | `pull --rebase` default | Yes, on `main` | Yes, on `main` and your branch |
@@ -140,10 +140,10 @@ You can satisfy (1) by either merging `main` into your branch (adds a merge comm
 It is tempting to say "no-PR TBD is for small teams, PR-based TBD is for big teams." That framing is wrong. The right axis is **whether you have a pre-merge code review gate, and how it's delivered.**
 
 - **No review gate at all** — pure commit-straight-to-trunk with nothing in front of it. This works for solo work, prototypes, and very small trusted teams. It doesn't scale, not because of team size per se, but because at any meaningful size you eventually want *somebody else's eyes* on changes before they land.
-- **Review gate delivered by a PR** — Scaled TBD in this doc. The PR is GitHub's first-class mechanism for pre-merge review and required status checks. This is what most teams on GitHub end up using because GitHub's tooling is shaped that way.
+- **Review gate delivered by a PR** — Trunk-based with short-lived PRs in this doc. The PR is GitHub's first-class mechanism for pre-merge review and required status checks. This is what most teams on GitHub end up using because GitHub's tooling is shaped that way.
 - **Review gate delivered some other way** — pair/mob programming where the pair is the review, or an external review tool like Gerrit or Phabricator's Differential that gates commits without using git branches. Google's Piper + Critique and Facebook/Meta's Phabricator origins are the canonical large-scale examples: thousands of engineers, single trunk, no git branches, but very much a pre-commit review gate. They do TBD without PRs — but **not** without review.
 
-So the real question is not "how big is the team" but "where does my review gate come from?" If the answer is "GitHub PR," use Scaled TBD. If the answer is "the pair, or a non-git review tool," plain TBD works at any size. If the answer is "I don't have one yet," plain TBD is fine for now — just understand that's the constraint, not the team headcount.
+So the real question is not "how big is the team" but "where does my review gate come from?" If the answer is "GitHub PR," use trunk-based with short-lived PRs. If the answer is "the pair, or a non-git review tool," trunk-based (straight to `main`) works at any size. If the answer is "I don't have one yet," trunk-based (straight to `main`) is fine for now — just understand that's the constraint, not the team headcount.
 
 The same logic applies to the pre-merge CI gate. PRs deliver it via required status checks; in a no-PR world you need another mechanism (a pre-receive hook, a merge queue, a commit-time CI bot) to get the equivalent guarantee.
 
@@ -166,14 +166,14 @@ That means **`main` has more than one committer**, even in a solo repo: you and 
 
 The bot makes the multi-committer reality visible in what would otherwise feel like a solo repo. That's useful: it forces you to internalize the TBD `pull --rebase` discipline now, on a low-stakes race, instead of discovering it the hard way when you join a team. The bot's race window is small — only right after a release — but it's real, and the resolution is identical to the teammate case.
 
-**With plain TBD**, you'll occasionally see `git push` rejected because the bot landed a `Bump VERSION ...` commit. Resolution:
+**With trunk-based (straight to `main`)**, you'll occasionally see `git push` rejected because the bot landed a `Bump VERSION ...` commit. Resolution:
 
 ```bash
 git pull        # rebases your local commits on top of the bot's bump
 git push
 ```
 
-**With Scaled TBD**, the bot doesn't affect you while the PR is open (you're on your branch). Before merging, rebase your branch on the latest `main` (which now includes any bot commits), force-push-with-lease, then merge.
+**With trunk-based with short-lived PRs**, the bot doesn't affect you while the PR is open (you're on your branch). Before merging, rebase your branch on the latest `main` (which now includes any bot commits), force-push-with-lease, then merge.
 
 The bot's commits stay in trunk history as their own commits. That's deliberate — releases are real events worth recording.
 
@@ -197,9 +197,9 @@ git rebase --abort
 
 If a rebase leaves you in a weird state, **stop and read `git status`**. Don't run more commands to "fix" it blindly. `git rebase --abort` always gets you back to where you started.
 
-## Beyond Scaled TBD — tooling for very large engineering orgs
+## Beyond trunk-based with short-lived PRs — tooling for very large engineering orgs
 
-Plain TBD and Scaled TBD cover almost every project this repo will produce. Once an organization grows to hundreds or thousands of committers on one trunk, the same philosophy holds but additional tooling is needed on top:
+Trunk-based and trunk-based with short-lived PRs cover almost every project this repo will produce. Once an organization grows to hundreds or thousands of committers on one trunk, the same philosophy holds but additional tooling is needed on top:
 
 - **Merge queues** (GitHub Merge Queue, Bors, Aviator) serialize merges. They solve two problems naive `pull --rebase` + `push` cannot solve at very high contention:
 
@@ -212,7 +212,7 @@ Plain TBD and Scaled TBD cover almost every project this repo will produce. Once
 - **Revert-first culture** — if your commit broke main, someone reverts immediately; you re-land with the fix.
 - **Affected-test / build-graph tooling** (Bazel, Nx, Turborepo) bounds CI cost.
 
-The discipline you build with plain TBD or Scaled TBD (small commits, `pull --rebase`, never force-push trunk, linear history) is the foundation that carries over. Nothing in this list contradicts what's above — it adds layers on top.
+The discipline you build with trunk-based or trunk-based with short-lived PRs (small commits, `pull --rebase`, never force-push trunk, linear history) is the foundation that carries over. Nothing in this list contradicts what's above — it adds layers on top.
 
 ## Merge vs rebase — and why TBD picks rebase
 
