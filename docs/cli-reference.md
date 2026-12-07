@@ -59,7 +59,7 @@ actionlint -version
 
 ## Claude Code setup
 
-`gh optivem` ships global Claude configuration rules (and the `update-plan` slash command) embedded in the binary. The generic skills (`/optivem:commit`, `/optivem:create-issue`, `/optivem:fix-bug`, `/optivem:solve-issues`, `/optivem:issue-triager`, ...) ship as the `optivem` Claude Code plugin: add the marketplace with `claude plugin marketplace add optivem/claude-skills`, then install it with `claude plugin install optivem@claude-skills`. `gh optivem claude setup` does the whole job; the pieces are also available individually.
+`gh optivem` ships Claude Code settings (`settings.json` permissions, hooks and env) and the `update-plan` slash command embedded in the binary; it does not manage `~/.claude/CLAUDE.md`. The generic skills (`/optivem:commit`, `/optivem:create-issue`, `/optivem:fix-bug`, `/optivem:solve-issues`, `/optivem:issue-triager`, ...) ship as the `optivem` Claude Code plugin: add the marketplace with `claude plugin marketplace add optivem/claude-skills`, then install it with `claude plugin install optivem@claude-skills`. `gh optivem claude setup` does the whole job; the pieces are also available individually.
 
 ```bash
 gh optivem claude install     # copy the embedded slash commands (just update-plan) to ~/.claude/commands/
@@ -68,7 +68,7 @@ gh optivem claude setup       # both of the above
 gh optivem claude check       # report drift without writing anything
 ```
 
-`install` skips files already up to date, overwrites changed ones, and prints a summary. `configure` is non-destructive — it never removes entries you added yourself. Re-run `setup` any time after upgrading the extension to pick up new or updated commands and configuration rules.
+`install` skips files already up to date, overwrites changed ones, and prints a summary. `configure` is non-destructive — it never removes entries you added yourself. Re-run `setup` any time after upgrading the extension to pick up new or updated commands and settings.
 
 gh-optivem no longer reads or writes `~/.claude/CLAUDE.md` (it is yours to manage). If your `~/.claude/CLAUDE.md` mentions `/commit`, `/create-issue`, `/fix-bug`, `/solve-issues` or `/issue-triager`, rename them to the `/optivem:` form by hand.
 

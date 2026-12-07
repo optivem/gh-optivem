@@ -1,7 +1,7 @@
 // claude_commands.go implements `gh optivem claude` subcommands for managing
 // Claude Code commands and configuration globally.
 //
-// install   — writes embedded command files to ~/.claude/commands/ (generic skills come from the plugin: claude plugin install optivem@claude-skills)
+// install   — writes embedded command files to ~/.claude/commands/ (generic skills come from the plugin: claude plugin marketplace add optivem/claude-skills, then claude plugin install optivem@claude-skills)
 // configure — merges embedded settings.json into ~/.claude/ non-destructively
 // setup     — runs install then configure
 // check     — reports drift between embedded assets and ~/.claude/ (read-only)
