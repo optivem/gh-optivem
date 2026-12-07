@@ -195,4 +195,10 @@ func RegisterAll(r *Registry, deps Deps) {
 	// fix dispatch's re-snapshot cannot overwrite.
 	r.Register("snapshot-stand-ins", a.snapshotStandIns)
 	r.Register("check-stand-ins-changed", a.checkStandInsChanged)
+	// Spec gate at the verify steps (optivem/gh-optivem#176): on the acceptance
+	// suite with a non-empty merged-criteria, the story's criteria must be In
+	// progress/Failing at verify-tests-fail and Verified at verify-tests-pass; a
+	// no-op otherwise. See story_criteria.go.
+	r.Register("check-story-criteria-not-passing", a.checkStoryCriteriaNotPassing)
+	r.Register("check-story-criteria-verified", a.checkStoryCriteriaVerified)
 }

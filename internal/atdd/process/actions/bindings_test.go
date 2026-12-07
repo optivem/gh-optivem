@@ -154,6 +154,8 @@ func TestRegisterAll_AllActionsRegistered(t *testing.T) {
 		"order-pilot-use-cases",
 		"order-scaling-use-cases",
 		"reorder-use-cases",
+		"check-story-criteria-not-passing",
+		"check-story-criteria-verified",
 	}
 	for _, name := range want {
 		if r.Lookup(name) == nil {

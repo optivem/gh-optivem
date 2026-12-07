@@ -201,7 +201,8 @@ func bindChar(t *testing.T, eng *statemachine.Engine, sc *charScenario, run *cha
 		n := name
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			switch n {
-			case "snapshot-working-tree", "validate-outputs-and-scopes", "summarize-review", "run-command":
+			case "snapshot-working-tree", "validate-outputs-and-scopes", "summarize-review", "run-command",
+				"check-story-criteria-not-passing", "check-story-criteria-verified":
 				// Recorded below (or not at all: plumbing).
 			default:
 				if err := record("action:" + n); err != nil {
@@ -266,6 +267,8 @@ func bindChar(t *testing.T, eng *statemachine.Engine, sc *charScenario, run *cha
 				ctx.Set("channel-touched", true)
 			case "validate-outputs-and-scopes":
 				ctx.Set("outputs-and-scopes-valid", true)
+			case "check-story-criteria-not-passing", "check-story-criteria-verified":
+				// spec gate (#176): a no-op here, the fixture has no spec report
 			case "check-fix-progress":
 				ctx.Set("fix-loop-progressing", true)
 			case "check-stand-ins-changed":

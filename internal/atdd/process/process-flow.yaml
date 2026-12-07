@@ -3229,6 +3229,14 @@ processes:
         binding: fix-loop-progressing
         name: "Fix Loop Progressing?"
 
+      # Spec gate (optivem/gh-optivem#176): on the acceptance suite with the
+      # story's merged-criteria set, every story criterion must now be Verified;
+      # a no-op for every other suite / flow. No loopback: a mismatch fails.
+      - id: CHECK_STORY_CRITERIA
+        type: service-task
+        action: check-story-criteria-verified
+        name: "Check Story Criteria Verified"
+
       - id: VERIFY_PASS_END
         type: end-event
         name: "Tests Pass Verified"
@@ -3292,7 +3300,8 @@ processes:
 
     sequence-flows:
       - {from: RUN_TESTS,          to: GATE_TESTS_OUTCOME}
-      - {from: GATE_TESTS_OUTCOME, to: VERIFY_PASS_END,    when: "test-outcome == pass"}
+      - {from: GATE_TESTS_OUTCOME, to: CHECK_STORY_CRITERIA, when: "test-outcome == pass"}
+      - {from: CHECK_STORY_CRITERIA, to: VERIFY_PASS_END}
       - {from: GATE_TESTS_OUTCOME, to: CHECK_FIX_PROGRESS, when: "test-outcome == fail"}
       - {from: GATE_TESTS_OUTCOME, to: TESTS_INFRA_HALT,   when: "test-outcome == infra"}
       - {from: GATE_TESTS_OUTCOME, to: UNKNOWN_TESTS_OUTCOME}
@@ -3351,6 +3360,15 @@ processes:
         max-visits: 2
         on-max-visits: FIX_LOOP_EXHAUSTED
 
+      # Spec gate (optivem/gh-optivem#176): on the acceptance suite with the
+      # story's merged-criteria set, every story criterion must be In progress
+      # or Failing (a test exists, not passing yet); a no-op for every other
+      # suite / flow. No loopback: a mismatch fails.
+      - id: CHECK_STORY_CRITERIA
+        type: service-task
+        action: check-story-criteria-not-passing
+        name: "Check Story Criteria Not Passing"
+
       - id: VERIFY_FAIL_END
         type: end-event
         name: "Tests Fail Verified"
@@ -3393,7 +3411,8 @@ processes:
     sequence-flows:
       - {from: RUN_TESTS,          to: GATE_TESTS_OUTCOME}
       - {from: GATE_TESTS_OUTCOME, to: GATE_CHARACTERIZE,            when: "test-outcome == pass"}
-      - {from: GATE_TESTS_OUTCOME, to: VERIFY_FAIL_END,              when: "test-outcome == fail"}
+      - {from: GATE_TESTS_OUTCOME, to: CHECK_STORY_CRITERIA,         when: "test-outcome == fail"}
+      - {from: CHECK_STORY_CRITERIA, to: VERIFY_FAIL_END}
       - {from: GATE_TESTS_OUTCOME, to: TESTS_INFRA_HALT,             when: "test-outcome == infra"}
       - {from: GATE_TESTS_OUTCOME, to: UNKNOWN_TESTS_OUTCOME}
       - {from: GATE_CHARACTERIZE, to: FIX_UNEXPECTED_PASSING_TESTS,       when: "characterize == false"}
