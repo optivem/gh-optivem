@@ -52,6 +52,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
+	"github.com/optivem/gh-optivem/internal/kernel/promptio"
 	"github.com/optivem/gh-optivem/internal/kernel/gitignore"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/userstate"
@@ -1018,8 +1019,14 @@ func (o Options) withDefaults() Options {
 	if o.Stderr == nil {
 		o.Stderr = os.Stderr
 	}
+	// One shared buffered reader for every interactive prompt (approve y/n,
+	// feedback, agent pause): the default is the process-wide stdin reader
+	// (also used by promptio.StdinPrompter), so read-ahead is never lost
+	// between prompts. A caller-supplied reader is wrapped once.
 	if o.Stdin == nil {
-		o.Stdin = os.Stdin
+		o.Stdin = promptio.StdinReader()
+	} else if _, ok := o.Stdin.(*bufio.Reader); !ok {
+		o.Stdin = bufio.NewReader(o.Stdin)
 	}
 	if o.Out == nil {
 		o.Out = outlog.Default(o.Stdout)
@@ -1300,10 +1307,12 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 		if out, pend := pendIfUnattendedHuman(cat.String(), nodeID, opts.Stderr); pend {
 			return out
 		}
-		// One buffered reader for the y/n and the feedback line, so the
-		// y/n read cannot swallow the feedback (bufio.NewReader returns
-		// in itself when ConfirmYN wraps it again).
-		in := bufio.NewReader(opts.Stdin)
+		// opts.Stdin is the one shared buffered reader (see withDefaults), so
+		// the y/n read cannot swallow the feedback line or later prompts.
+		in, isBuf := opts.Stdin.(*bufio.Reader)
+		if !isBuf {
+			in = bufio.NewReader(opts.Stdin)
+		}
 		ok, err := approval.Confirm(opts.Approval, cat, in, opts.Out.Phase, approvePrompt)
 		if err != nil {
 			return statemachine.Outcome{Err: fmt.Errorf("read approve confirmation at %s: %w", nodeID, err)}
@@ -1599,7 +1608,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			// always launch interactively so the operator can drive the
 			// conversation — mirrors approval.go's "human tier never bypasses"
 			// rule on the dispatch side.
-			Headless:          opts.Headless && nodeParams["category"] != "human",
+			Headless:          opts.Headless,
 			Approval:          opts.Approval,
 			Model:             resolveDispatchModel(tuning, nodeParams),
 			Effort:            tuning.Effort,

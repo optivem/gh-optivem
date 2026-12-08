@@ -7,6 +7,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
+	"github.com/optivem/gh-optivem/internal/kernel/promptio"
 )
 
 // Registry maps agent names from the YAML to NodeFn dispatchers.
@@ -51,7 +52,7 @@ func (r *Registry) Lookup(name string) statemachine.NodeFn {
 // invariant "CategoryHuman always prompts" holds regardless.
 func humanStop(ctx *statemachine.Context) statemachine.Outcome {
 	fmt.Fprintln(os.Stderr, "STOP — human approval required.")
-	ok, err := approval.Confirm(approval.Resolved{}, approval.CategoryHuman, os.Stdin, os.Stderr, "Approve?")
+	ok, err := approval.Confirm(approval.Resolved{}, approval.CategoryHuman, promptio.StdinReader(), os.Stderr, "Approve?")
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("read STOP confirmation: %w", err)}
 	}

@@ -61,9 +61,10 @@ func ConfirmYN(in io.Reader, out io.Writer, prompt string) (bool, error) {
 // ConfirmYNVia is the Asker-routed variant. Each iteration calls asker.Ask
 // with the prompt + " [y/n]: " suffix; unrecognised replies trigger another
 // Ask. An asker error terminates the loop and is returned to the caller.
-// An empty reply with no error (the Prompter contract for EOF, see the
-// stdinPrompter implementations in gates/actions) returns (false, nil) so
-// non-interactive callers do not spin forever.
+// EOF is an asker error (StdinPrompter returns one for a closed stdin), so it
+// ends the loop with that error; an empty reply with no error (a Prompter
+// that answers a bare Enter that way) returns (false, nil) so such callers do
+// not spin forever.
 func ConfirmYNVia(asker Asker, out io.Writer, prompt string) (bool, error) {
 	for {
 		answer, err := asker.Ask(prompt + " [y/n]: ")
@@ -86,8 +87,8 @@ func ConfirmYNVia(asker Asker, out io.Writer, prompt string) (bool, error) {
 // SelectOneOfVia is the multi-choice analogue of ConfirmYNVia. It asks
 // for one of the values in `allowed`, looping on unrecognised input the
 // same way the y/n helper does. Case-insensitive, trims whitespace. An
-// empty reply (bare Enter, the Asker contract for EOF) returns
-// defaultValue — when defaultValue itself is in `allowed`, the prompt
+// empty reply (a bare Enter; EOF is an asker error, not an empty reply)
+// returns defaultValue — when defaultValue itself is in `allowed`, the prompt
 // should advertise it as `[default]` so the operator sees the convention.
 // An asker error terminates the loop and is returned to the caller.
 //

@@ -313,10 +313,11 @@ func recoverHeadlessPanic(stdout, stderr io.Writer, issue int, exit func(int)) {
 	if p == nil {
 		return
 	}
-	runExitHooks()
 	fmt.Fprintf(stderr, "gh optivem: panic: %v\n%s", p, debug.Stack())
+	// Write the failed result first: a panic in an exit hook must not lose it.
 	_ = driver.NewFailedReport(issue, "", fmt.Errorf("panic: %v", p)).Write(stdout)
-	exit(driver.ExitCodeFailed)
+	defer exit(driver.ExitCodeFailed)
+	runExitHooks()
 }
 
 // finishHeadlessRun prints the headless result, the last line of stdout, and

@@ -25,6 +25,24 @@ var (
 	stdinReader *bufio.Reader
 )
 
+// StdinReader returns the one process-wide bufio.Reader over os.Stdin. Every
+// interactive prompt (StdinPrompter, the driver's approve and feedback reads,
+// approval.Confirm) must read through it, so input one prompt reads ahead is
+// not lost to the next. It is rebuilt when os.Stdin was swapped (tests).
+func StdinReader() *bufio.Reader {
+	stdinMu.Lock()
+	defer stdinMu.Unlock()
+	return stdinReaderLocked()
+}
+
+func stdinReaderLocked() *bufio.Reader {
+	// Rebuild when os.Stdin was swapped (tests).
+	if stdinReader == nil || stdinSrc != os.Stdin {
+		stdinSrc, stdinReader = os.Stdin, bufio.NewReader(os.Stdin)
+	}
+	return stdinReader
+}
+
 // Ask implements the Prompter contract.
 func (StdinPrompter) Ask(prompt string) (string, error) {
 	if _, err := fmt.Fprint(os.Stderr, prompt); err != nil {
@@ -32,11 +50,7 @@ func (StdinPrompter) Ask(prompt string) (string, error) {
 	}
 	stdinMu.Lock()
 	defer stdinMu.Unlock()
-	// Rebuild when os.Stdin was swapped (tests).
-	if stdinReader == nil || stdinSrc != os.Stdin {
-		stdinSrc, stdinReader = os.Stdin, bufio.NewReader(os.Stdin)
-	}
-	line, err := stdinReader.ReadString('\n')
+	line, err := stdinReaderLocked().ReadString('\n')
 	if err != nil {
 		if err == io.EOF && line != "" {
 			return line, nil
