@@ -1471,3 +1471,32 @@ func TestActionsStatusCmd_HasRepoFlag(t *testing.T) {
 		t.Error("actions status must have --repo")
 	}
 }
+
+func TestSelectCommitRepos_NameUnknownAndPath(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "alpha")
+	b := filepath.Join(root, "beta")
+	for _, d := range []string{a, b} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	folders := []string{a, b}
+
+	if got, err := selectCommitRepos(folders, ""); err != nil || len(got) != 2 {
+		t.Fatalf("empty --repo: got %v, %v", got, err)
+	}
+	if got, err := selectCommitRepos(folders, "beta"); err != nil || len(got) != 1 || got[0] != b {
+		t.Fatalf("name: got %v, %v", got, err)
+	}
+	if got, err := selectCommitRepos(folders, a); err != nil || len(got) != 1 || got[0] != a {
+		t.Fatalf("path: got %v, %v", got, err)
+	}
+	_, err := selectCommitRepos(folders, "nope")
+	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "alpha, beta") {
+		t.Fatalf("unknown name: want error naming value and repos, got %v", err)
+	}
+	if _, err := selectCommitRepos(folders, root); err == nil {
+		t.Fatal("a directory that is not a workspace clone must be an error")
+	}
+}

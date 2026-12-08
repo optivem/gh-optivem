@@ -152,7 +152,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 			exitOnError(runCommit(msg, opts))
 		},
 	}
-	cmd.Flags().StringVar(&opts.Repo, "repo", "", "Only operate on the named repo; it is looked up among the workspace repos (implies --workspace)")
+	cmd.Flags().StringVar(&opts.Repo, "repo", "", "Only operate on the named repo; it is looked up among the workspace repos; a path to a workspace clone also works; an unknown value is an error (implies --workspace)")
 	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space cannot be passed`)
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
 	cmd.Flags().BoolVar(&opts.All, "all", false,
@@ -362,13 +362,15 @@ func runCommit(msg string, opts commitOptions) error {
 		return err
 	}
 
+	folders, err := selectCommitRepos(scope.Folders, opts.Repo)
+	if err != nil {
+		return err
+	}
+
 	printCommitBanner(scope, msg, opts)
 
 	var c commitCounts
-	for _, repo := range scope.Folders {
-		if opts.Repo != "" && repoBaseName(repo) != opts.Repo {
-			continue
-		}
+	for _, repo := range folders {
 		if err := commitAndSyncRepo(repo, msg, opts, &c); err != nil {
 			return err
 		}
@@ -384,6 +386,50 @@ func runCommit(msg string, opts commitOptions) error {
 		return fmt.Errorf("%d repo(s) committed but not pushed, %d sync failure(s) — see the per-repo warnings above", c.committedNotPushed, c.syncFailed)
 	}
 	return nil
+}
+
+// selectCommitRepos narrows folders to the repo named by --repo ("" keeps all).
+// repo is a workspace repo name, or the path (absolute or relative) of a
+// workspace clone. A value matching neither is an error naming the value and
+// the workspace repos, so a typo never ends as a silent "0 committed".
+func selectCommitRepos(folders []string, repo string) ([]string, error) {
+	if repo == "" {
+		return folders, nil
+	}
+	var got []string
+	for _, f := range folders {
+		if repoBaseName(f) == repo {
+			got = append(got, f)
+		}
+	}
+	if len(got) > 0 {
+		return got, nil
+	}
+	if st, err := os.Stat(repo); err == nil && st.IsDir() {
+		if want, err := canonicalDir(repo); err == nil {
+			for _, f := range folders {
+				if have, err := canonicalDir(f); err == nil && strings.EqualFold(have, want) {
+					return []string{f}, nil
+				}
+			}
+		}
+	}
+	names := make([]string, 0, len(folders))
+	for _, f := range folders {
+		names = append(names, repoBaseName(f))
+	}
+	return nil, fmt.Errorf("--repo %q matches no repo of the workspace (neither a repo name nor the path of a workspace clone); the workspace repos are: %s", repo, strings.Join(names, ", "))
+}
+
+func canonicalDir(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = r
+	}
+	return filepath.Clean(abs), nil
 }
 
 // commitCounts tracks the per-repo terminal outcomes of one `gh optivem
