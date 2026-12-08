@@ -707,8 +707,8 @@ func TestRefreshExternalProducer_Branches(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
-// 4. The characterize gateway in both verify processes.
-func TestVerifyTests_CharacterizeGatewayPicksFixer(t *testing.T) {
+// 4. The characterize branch in both verify processes.
+func TestVerifyTests_CharacterizeBranchPicksFixer(t *testing.T) {
 	cases := []struct {
 		proc         string
 		firstOutcome string // routes into the fixer

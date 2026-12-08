@@ -453,7 +453,7 @@ type Options struct {
 	// — when the agent makes no writes, the file simply does not exist
 	// after the run (the dispatcher's reader treats a missing file as an
 	// empty result). Empty string skips the export (used when the
-	// call-activity declares no outputs).
+	// sub-flow declares no outputs).
 	OutputFilePath string
 
 	// OutputKeysSpec is the comma-separated allow-list of declared output
@@ -461,7 +461,7 @@ type Options struct {
 	// into the subprocess env as GH_OPTIVEM_OUTPUT_KEYS. The `output
 	// write` CLI parses this to reject unknown keys mid-run, giving the
 	// agent immediate feedback on a typo'd key. Empty string when the
-	// call-activity declares no outputs — `output write` then refuses
+	// sub-flow declares no outputs — `output write` then refuses
 	// with "no outputs declared for this agent".
 	OutputKeysSpec string
 

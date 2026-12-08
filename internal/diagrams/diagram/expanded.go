@@ -1,12 +1,12 @@
 // Package diagram — expanded.go renders a second Mermaid variant where
-// call-activity nodes are replaced by inline subgraph blocks that show the
-// subprocess steps. All call-activities are expanded recursively (with cycle
+// sub-flow nodes are replaced by inline subgraph blocks that show the
+// subprocess steps. All sub-flows are expanded recursively (with cycle
 // detection), so readers can see the full flow in one diagram without
 // navigating between sections.
 //
 // The four TOP-level entry processes (main, refine-ticket, implement-ticket,
-// refactor) are rendered as sections. Subprocess call-activities become
-// `subgraph … end` blocks; their nodes are scoped with the call-activity
+// refactor) are rendered as sections. Subprocess sub-flows become
+// `subgraph … end` blocks; their nodes are scoped with the sub-flow
 // node ID as a prefix (e.g. CALL_ACT__INNER_NODE_ID) to avoid ID collisions
 // when the same subprocess is reached from multiple call sites.
 //
@@ -23,9 +23,9 @@ import (
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
-// maxExpandDepth limits how many levels of call-activity nesting are expanded.
+// maxExpandDepth limits how many levels of sub-flow nesting are expanded.
 // Depth 0 = root; depth N = Nth level of subprocesses shown as subgraphs.
-// Call-activities at depth >= maxExpandDepth render as plain reference boxes
+// Sub-flows at depth >= maxExpandDepth render as plain reference boxes
 // (with the "see § id" suffix) rather than being expanded inline.
 //
 // The workflow has 7 levels of nesting. A limit of 2 exposes three tiers
@@ -35,7 +35,7 @@ import (
 const maxExpandDepth = 2
 
 // RenderExpanded returns a Mermaid markdown body like Render but with
-// call-activity nodes replaced by inline subgraphs showing the subprocess
+// sub-flow nodes replaced by inline subgraphs showing the subprocess
 // steps. Which processes appear as top-level sections is controlled by the
 // `diagram-section-order:` field in process-flow.yaml — processes with a
 // positive value are rendered in ascending order of that value.
@@ -90,18 +90,18 @@ type expandAcc struct {
 // they're emitted as a flat list after all subgraph blocks).
 type subgraphTree struct {
 	nodeLines []string       // Mermaid node declaration lines at this level
-	children  []*subgraphKid // nested subgraphs (one per expanded call-activity)
+	children  []*subgraphKid // nested subgraphs (one per expanded sub-flow)
 }
 
-// subgraphKid is one expanded call-activity rendered as a Mermaid subgraph.
+// subgraphKid is one expanded sub-flow rendered as a Mermaid subgraph.
 type subgraphKid struct {
-	id    string        // Mermaid subgraph ID (= call-activity's scoped node ID)
+	id    string        // Mermaid subgraph ID (= sub-flow's scoped node ID)
 	title string        // display title (= subprocess name)
 	inner *subgraphTree // node declarations and nested children of the subprocess
 }
 
 // writeExpandedSection emits one `## heading` + `flowchart TD` block for proc
-// with all call-activities recursively expanded as subgraphs.
+// with all sub-flows recursively expanded as subgraphs.
 func writeExpandedSection(b *strings.Builder, eng *statemachine.Engine, proc *statemachine.Process) {
 	fmt.Fprintf(b, "## %s\n\n", proc.Name)
 	b.WriteString("```mermaid\nflowchart TD\n")
@@ -154,7 +154,7 @@ func expandProcess(acc *expandAcc, eng *statemachine.Engine, proc *statemachine.
 		n := proc.Nodes[id]
 		scopedID := scopePrefix + id
 
-		if n.Kind != statemachine.CallActivity {
+		if n.Kind != statemachine.SubFlow {
 			tree.nodeLines = append(tree.nodeLines, expandNodeDecl(scopedID, n))
 			expandAccStyle(acc, scopedID, n)
 			continue
@@ -165,7 +165,7 @@ func expandProcess(acc *expandAcc, eng *statemachine.Engine, proc *statemachine.
 		if !ok || visited[targetID] || depth >= maxExpandDepth || targetProc.DiagramNoInlineExpand {
 			// Unknown process (e.g. templated "${action}"), cycle detected,
 			// depth limit reached, or marked diagram-no-inline-expand: fall back
-			// to a plain call-activity node so the diagram stays connected.
+			// to a plain sub-flow node so the diagram stays connected.
 			tree.nodeLines = append(tree.nodeLines, expandNodeDecl(scopedID, n))
 			expandAccStyle(acc, scopedID, n)
 			expansions[id] = entryExit{entry: scopedID, exits: []string{scopedID}}
@@ -193,15 +193,15 @@ func expandProcess(acc *expandAcc, eng *statemachine.Engine, proc *statemachine.
 	return tree, scopePrefix + proc.Start, endEventExitIDs(proc, scopePrefix)
 }
 
-// entryExit caches the rewired (entry, exits) for each call-activity in a
+// entryExit caches the rewired (entry, exits) for each sub-flow in a
 // process so edge rewiring can look them up by original node ID.
 type entryExit struct {
 	entry string
 	exits []string
 }
 
-// rewireEdges replaces call-activity endpoints with their expansion's
-// entry/exit node IDs. For a call-activity with N normal exits and M
+// rewireEdges replaces sub-flow endpoints with their expansion's
+// entry/exit node IDs. For a sub-flow with N normal exits and M
 // outgoing edges in the parent, it emits N×M rewired edges.
 func rewireEdges(acc *expandAcc, proc *statemachine.Process, scopePrefix string, expansions map[string]entryExit) {
 	for _, e := range proc.Edges {
@@ -246,16 +246,16 @@ func expandNodeDecl(scopedID string, n statemachine.Node) string {
 	switch n.Kind {
 	case statemachine.StartEvent, statemachine.EndEvent:
 		return fmt.Sprintf("    %s(( ))", scopedID)
-	case statemachine.ErrorEndEvent:
+	case statemachine.Halt:
 		return fmt.Sprintf("    %s((⚡))", scopedID)
-	case statemachine.Gateway:
+	case statemachine.Branch:
 		if label == "" {
 			return fmt.Sprintf("    %s{ }", scopedID)
 		}
 		return fmt.Sprintf("    %s{%s}", scopedID, mermaidLabel(label))
 	case statemachine.ServiceTask:
 		return fmt.Sprintf("    %s[[%s]]", scopedID, mermaidLabel(label))
-	case statemachine.CallActivity:
+	case statemachine.SubFlow:
 		// Fallback path (cycle or unknown process): show as a plain box.
 		target := n.Raw.Process
 		var full string
@@ -264,7 +264,7 @@ func expandNodeDecl(scopedID string, n statemachine.Node) string {
 		} else {
 			full = fmt.Sprintf("see § %s", target)
 		}
-		if paramLines := callActivityParamLines(n); len(paramLines) > 0 {
+		if paramLines := subFlowParamLines(n); len(paramLines) > 0 {
 			full = full + "<br/>" + strings.Join(paramLines, "<br/>")
 		}
 		return fmt.Sprintf("    %s[%s]", scopedID, mermaidLabel(full))
@@ -288,7 +288,7 @@ func expandAccStyle(acc *expandAcc, scopedID string, n statemachine.Node) {
 		default:
 			acc.agent = append(acc.agent, scopedID)
 		}
-	case statemachine.ErrorEndEvent:
+	case statemachine.Halt:
 		acc.errorEnd = append(acc.errorEnd, scopedID)
 	}
 	switch n.Raw.TDDStage {

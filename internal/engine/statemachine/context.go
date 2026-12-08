@@ -4,15 +4,15 @@ package statemachine
 //
 //   - State: a key/value map read by predicate evaluation. Initial values
 //     (e.g. mode=board, ticket_type=story) are seeded by the caller before
-//     Run; gateway outcomes are recorded under the gateway's binding name as
+//     Run; branch outcomes are recorded under the branch's binding name as
 //     the run progresses, so later predicates can read upstream results.
 //
-//   - Params: parameter substitutions for the current call-activity scope.
+//   - Params: parameter substitutions for the current sub-flow scope.
 //     The structural_cycle flow uses ${change_type}, ${agent} which are
 //     resolved against this map at dispatch time (see ExpandParams).
 //
-// Context is mutable — service tasks and gateways can write to State, and
-// call-activity dispatch swaps Params on entry and restores it on return.
+// Context is mutable — service tasks and branches can write to State, and
+// sub-flow dispatch swaps Params on entry and restores it on return.
 type Context struct {
 	State  map[string]any
 	Params map[string]string
@@ -32,7 +32,7 @@ func NewContext() *Context {
 	}
 }
 
-// Set records a value in the state map under the given key. Used by gateway
+// Set records a value in the state map under the given key. Used by branch
 // node bodies to record their decision so downstream `when:` clauses can read
 // it back.
 func (c *Context) Set(key string, value any) {

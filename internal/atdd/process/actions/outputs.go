@@ -81,7 +81,7 @@ const (
 //     (e.g. "write-acceptance-tests")
 //     captured from ctx.Params
 //     before the inner `fix`
-//     call-activity shadows it.
+//     sub-flow shadows it.
 //     Consumed by the
 //     fix-missing-output /
 //     fix-scope-diff prompts.
@@ -114,7 +114,7 @@ const (
 //     tree at dispatch ≠ no
 //     WRITE-phase changes).
 //
-// Does NOT surface as Outcome.Err — the gateway's false branch
+// Does NOT surface as Outcome.Err — the branch's false branch
 // dispatches `fix-${failure-kind}` per Q-late-5. Hard errors
 // (gh-optivem.yaml missing, git unusable, engine not wired, snapshot
 // key missing) DO surface as Err since they indicate a wiring/infra
@@ -144,7 +144,7 @@ func (a actions) validateOutputsAndScopes(ctx *statemachine.Context) statemachin
 	// violation, not a recoverable agent-output problem (no fix-* pass can
 	// correct "wrong test path"), so it halts with a diagnostic rather than
 	// routing to the soft fix loop. `test-category` reaches here via the
-	// wrapCallActivity param-merge from the IMPLEMENT_AND_VERIFY_DSL call site.
+	// wrapSubFlow param-merge from the IMPLEMENT_AND_VERIFY_DSL call site.
 	if ctx.Params["test-category"] == "contract" {
 		if changed, _ := ctx.State["system-driver-port-changed"].(bool); changed {
 			return statemachine.Outcome{Err: fmt.Errorf(

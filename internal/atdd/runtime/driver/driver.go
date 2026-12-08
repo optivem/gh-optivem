@@ -52,9 +52,9 @@ import (
 	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
-	"github.com/optivem/gh-optivem/internal/kernel/promptio"
 	"github.com/optivem/gh-optivem/internal/kernel/gitignore"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+	"github.com/optivem/gh-optivem/internal/kernel/promptio"
 	"github.com/optivem/gh-optivem/internal/userstate"
 
 	"github.com/mattn/go-isatty"
@@ -398,7 +398,7 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	// project-declared `channels:` (plan 20260530-1702 Item 4). The channel
 	// set is project-dependent, so this in-memory rewrite happens per run
 	// from config rather than in the shared static YAML. Done before Bind so
-	// the synthesized per-channel call-activity nodes get NodeFns resolved.
+	// the synthesized per-channel sub-flow nodes get NodeFns resolved.
 	// Absent/empty channels: skip the unroll and keep the single static node
 	// (today's `suite: acceptance` behaviour) — graceful fallback for older
 	// configs. Channels are already enum-validated by projectconfig.Validate.
@@ -517,7 +517,7 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	})
 	// Phase-boundary banners sit OUTSIDE trace so each `[phase] start …`
 	// / `[phase] end …` bracket wraps the corresponding
-	// `[trace …] > / OK …` pair for the same call-activity. Applied last
+	// `[trace …] > / OK …` pair for the same sub-flow. Applied last
 	// so its wrap is the outermost layer on the targeted nodes.
 	wrapPhaseBoundaries(eng, opts.Out.Phase)
 	// Step-summary command capture: wrap every LOW execute-command
@@ -1144,7 +1144,7 @@ func wrapAgentDispatchers(eng *statemachine.Engine, opts Options, cfg *projectco
 				continue
 			case process.ID == "approve" && raw.Agent == "human":
 				// LOW `approve` primitive (workflow Phase D Item 6, Q-D2):
-				// the GATE_APPROVED gateway routes on the value the
+				// the GATE_APPROVED branch routes on the value the
 				// dispatcher writes to ctx.State["approval-outcome"], so
 				// reject must return gracefully (Outcome{}) instead of
 				// the hard halt newHumanStopDispatcher does for every
@@ -1261,7 +1261,7 @@ func newHumanStopDispatcher(opts Options, raw statemachine.RawNode, nodeID strin
 // asks y/n through promptio (same explicit-y/n semantics as every
 // other operator prompt), writes ctx.State["approval-outcome"] =
 // "approved"|"rejected", and returns Outcome{} either way so the
-// downstream GATE_APPROVED gateway routes on the state value instead
+// downstream GATE_APPROVED branch routes on the state value instead
 // of the engine halting at this node.
 //
 // This is sibling to newHumanStopDispatcher: that one hard-halts on
@@ -1286,7 +1286,7 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 		// own `category:` field (statemachine.RawNode.Category, set
 		// when the author pins it at the node level) or a `category:`
 		// param threaded in from the call site via the approve
-		// primitive's call-activity params. Call-site override wins
+		// primitive's sub-flow params. Call-site override wins
 		// because the same `approve` LOW primitive is shared across
 		// callers with different category needs. The parse-time
 		// validator guarantees every approve site has one resolved
@@ -1399,8 +1399,8 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 		// scope chain `ExpandParams` already uses for service-tasks and
 		// templated YAML fields:
 		//
-		//   1. ctx.Params — the call-activity stack's accumulated params
-		//      (push/pop in wrapCallActivity). Carries values like
+		//   1. ctx.Params — the sub-flow stack's accumulated params
+		//      (push/pop in wrapSubFlow). Carries values like
 		//      ${test-names} declared at an outer call site and inherited
 		//      through the fix-unexpected-failing-tests → execute-agent
 		//      hops. Lowest
@@ -1410,7 +1410,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 		//      the live ctx scope. Wins over inherited values so a
 		//      per-node label can shadow.
 		//
-		// Without step 1, call-activity params would silently disappear at
+		// Without step 1, sub-flow params would silently disappear at
 		// the user-task hop because RUN_AGENT is a generic primitive with
 		// no `params:` block of its own (see clauderun's
 		// "prompt has unfilled placeholders" error).
@@ -1486,7 +1486,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 		// task-name (verb), so the lookup must use the verb, not the
 		// agent noun (plan 20260526-1701 split the two identities).
 		//
-		// Both keys live in ctx.Params (call-activity push at run.go:164),
+		// Both keys live in ctx.Params (sub-flow push at run.go:164),
 		// not ctx.State — mirrors actions.phaseTaskName. Reading from
 		// State here would silently fall through to agentName (the noun)
 		// and Engine.Scope would miss, leaving ${scope_block} unfilled.
@@ -1670,7 +1670,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 }
 
 // buildNodeParams builds the prompt-substitution bag in two layers:
-// ctx.Params (the call-activity stack's accumulated params, lowest
+// ctx.Params (the sub-flow stack's accumulated params, lowest
 // precedence) and raw.Params (the YAML node's own params, expanded against
 // the live ctx scope, which win over inherited values).
 func buildNodeParams(raw statemachine.RawNode, ctx *statemachine.Context) (map[string]string, error) {
@@ -1975,7 +1975,7 @@ func liveGitStatus(repoPath string) string {
 // promptForAgent prints the per-node dispatch banner and blocks on stdin
 // until the operator types Enter (continue) or `abort` (halt). v1 / fallback path.
 //
-// params + state are the live Context fields for the call-activity scope;
+// params + state are the live Context fields for the sub-flow scope;
 // templated fields in raw (e.g. ${agent} / ${change_type} inside the
 // shared structural_cycle, ${failure-kind} from upstream bindings) are
 // expanded against the params-then-state chain so the operator sees the
@@ -2022,7 +2022,7 @@ func promptForAgent(opts Options, raw statemachine.RawNode, params map[string]st
 //  1. ctx.Params["category"] — call-site override; the primary path,
 //     because the `approve` primitive is shared across callers with
 //     different category needs (a caller threads its tier through
-//     `category: ${category}` in its call-activity params).
+//     `category: ${category}` in its sub-flow params).
 //  2. raw.Category — node-level pin on the ASK_HUMAN YAML; used when
 //     the author wants a primitive's approve gate to default to a
 //     specific tier regardless of caller.
@@ -2052,10 +2052,10 @@ func classifyApproveCategory(raw statemachine.RawNode, ctx *statemachine.Context
 }
 
 // topProcesses is the set of TOP-level processes whose direct
-// call-activity children are CYCLE-level "phases" — the boundaries the
+// sub-flow children are CYCLE-level "phases" — the boundaries the
 // operator's mental model treats as phase transitions in `[phase] start
-// …` / `[phase] end …` banners. A call-activity living anywhere outside
-// this set is NOT a phase boundary (e.g. nested HIGH/MID call-activities
+// …` / `[phase] end …` banners. A sub-flow living anywhere outside
+// this set is NOT a phase boundary (e.g. nested HIGH/MID sub-flows
 // inside `change-system-behavior` stay bracketed only by `[trace …]`).
 //
 // The set is closed and small: matches the TOP enumeration documented
@@ -2071,10 +2071,10 @@ var topProcesses = map[string]bool{
 	CharacterizeProcessName: true,
 }
 
-// wrapPhaseBoundaries decorates every call-activity node that lives
+// wrapPhaseBoundaries decorates every sub-flow node that lives
 // inside a TOP process with an `[agent]`-style entry/exit banner pair
-// emitted to w. The wrap fires only for call-activities whose parent
-// process is in topProcesses — nested call-activities further down the
+// emitted to w. The wrap fires only for sub-flows whose parent
+// process is in topProcesses — nested sub-flows further down the
 // tree pass through unchanged. Elapsed is measured locally around the
 // inner NodeFn invocation, mirroring trace.go's wrap pattern.
 func wrapPhaseBoundaries(eng *statemachine.Engine, w io.Writer) {
@@ -2086,7 +2086,7 @@ func wrapPhaseBoundaries(eng *statemachine.Engine, w io.Writer) {
 			continue
 		}
 		for id, node := range process.Nodes {
-			if node.Kind != statemachine.CallActivity {
+			if node.Kind != statemachine.SubFlow {
 				continue
 			}
 			phaseName := node.Raw.Process

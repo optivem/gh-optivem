@@ -10,9 +10,9 @@
 // consecutive runs fail identically, i.e. the last fixer pass changed
 // nothing about the failure.
 //
-// It runs on the gateway's fail branch, BEFORE re-dispatching the fixer,
+// It runs on the branch's fail branch, BEFORE re-dispatching the fixer,
 // and stamps ctx.State["fix-loop-progressing"] for the downstream
-// GATE_FIX_PROGRESSING gateway:
+// GATE_FIX_PROGRESSING branch:
 //
 //   - first fail of the loop (no prior signature) → record + progressing
 //   - signature changed since the previous fail   → record + progressing
@@ -45,7 +45,7 @@ const (
 	CtxKeyFixLoopProgressing      = "fix-loop-progressing"
 	// CtxKeyFixLoopEditedFiles is the newline-joined, de-duplicated set of
 	// files the fixer edited across the passes of the current loop. Purely
-	// diagnostic: no gateway reads it. The trace surfaces it on the
+	// diagnostic: no branch reads it. The trace surfaces it on the
 	// FIX_LOOP_*_EXHAUSTED halts so a human sees at a glance which layers the
 	// fixer touched (e.g. only tests/DTOs, never the system under test).
 	CtxKeyFixLoopEditedFiles = "fix-loop-edited-files"

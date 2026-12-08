@@ -32,7 +32,7 @@ const CtxKeyCriteriaDeleted = "criteria-deleted"
 // applyAcPolicy is the APPLY_AC_POLICY service task.
 //
 // spec.yaml `criteriaAtGreen: keep` skips the deletion: the action prints one
-// line saying so and stamps CtxKeyCriteriaDeleted=false, which the gateway
+// line saying so and stamps CtxKeyCriteriaDeleted=false, which the branch
 // after it uses to route past COMMIT_AC_POLICY (nothing to commit).
 func (a actions) applyAcPolicy(ctx *statemachine.Context) statemachine.Outcome {
 	root := a.deps.RepoPath

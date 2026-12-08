@@ -7,19 +7,19 @@ package clauderun
 // seedPromptParams / renderPrompt): the fixed-schema and computed fields of
 // Options, the project-wide PlaceholderMap, and NodeParams — which the driver
 // builds from ctx.Params at RUN_AGENT, i.e. the params accumulated down the
-// call-activity stack (buildNodeParams). State is NOT a NodeParams source.
+// sub-flow stack (buildNodeParams). State is NOT a NodeParams source.
 //
 // So for each agent: render its prompt with every non-NodeParams source
 // maximally seeded (renderMatrixOpts) and NodeParams empty; whatever is left
 // unfilled must come from node params. Then walk every call path of the
 // loaded, unrolled process-flow from each root process, accumulating the
-// call-activity param keys exactly as mergeCallActivityParams does, and check
+// sub-flow param keys exactly as mergeSubFlowParams does, and check
 // that each agent dispatch (execute-agent's RUN_AGENT, agent: ${agent}) has
 // every key its prompt needs. A key whose value is still `${x}` after the
 // params (a pass-through such as `use-case-id: ${use-case-id}`) is read from
 // State at dispatch, so x must be a key something writes (knownStateKeys).
 //
-// Over-approximation: every node of a process counts as reached (gateway
+// Over-approximation: every node of a process counts as reached (branch
 // branches are not evaluated), except RUN_REVIEWER with no reviewer param.
 // Agents whose name is templated from State (fix: ${failure-kind}-fixer) are
 // skipped.
@@ -69,7 +69,7 @@ func collectAgentDispatches(t *testing.T, eng *statemachine.Engine) ([]agentDisp
 }
 
 // knownStateKeys is every key something writes to State: declared agent
-// outputs, preset-state, gateway bindings (the engine stamps each binding's
+// outputs, preset-state, branch bindings (the engine stamps each binding's
 // value), and the keys the actions and the driver set (scanned from source:
 // ctx.Set / setOrUnset with a literal or a CtxKey constant).
 func knownStateKeys(t *testing.T, eng *statemachine.Engine) map[string]bool {
@@ -83,7 +83,7 @@ func knownStateKeys(t *testing.T, eng *statemachine.Engine) map[string]bool {
 			keys[k] = true
 		}
 		for _, n := range p.Nodes {
-			if n.Kind == statemachine.Gateway {
+			if n.Kind == statemachine.Branch {
 				keys[n.Raw.Binding] = true
 			}
 		}

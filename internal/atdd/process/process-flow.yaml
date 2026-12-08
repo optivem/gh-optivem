@@ -9,14 +9,14 @@
 #
 #   TOP    — operator entry points. `refine-ticket` grooms backlog tickets,
 #            `implement-ticket` runs a READY ticket end-to-end via the
-#            ticket-kind gateway, `refactor` is ad-hoc refactor with no
+#            ticket-kind branch, `refactor` is ad-hoc refactor with no
 #            ticket overhead. The runtime currently still bootstraps into a
 #            thin `main` process that picks a ticket and delegates to
 #            `implement-ticket`; the picker collapses into Go code during
 #            Phase D (downstream-alignment plan).
 #
 #   CYCLE  — per-ticket sub-processes. One per ticket-kind row in the
-#            gateway lookup table. `change-system-behavior`,
+#            branch lookup table. `change-system-behavior`,
 #            `cover-system-behavior`, `redesign-system-structure`,
 #            `refactor-system-structure`, `refactor-test-structure`,
 #            `refine-backlog-item`.
@@ -45,24 +45,24 @@
 #     source of truth — historical brainstorm files that named these
 #     processes have been retired.
 #
-#   - `call-activity.process:` is the only invocation primitive. Templated
+#   - `sub-flow.process:` is the only invocation primitive. Templated
 #     `process: ${action}` resolves at dispatch time against the
 #     caller's params (runtime support added by Item 2 of the execution
 #     plan).
 #
-#   - `call-activity.params:` carries call-site values down into the
+#   - `sub-flow.params:` carries call-site values down into the
 #     called sub-process. ExpandParams substitutes ${name} occurrences in
 #     param values against the parent's params before pushing the new
 #     scope (so `params: {expected-test-result: ${expected-test-result}}`
 #     forwards the parent's value).
 #
-#   - Gateway bindings (Q-new-1: parameterised expectation) read state set
-#     either by an upstream gateway's binding function or by a custom Go
+#   - Branch bindings (Q-new-1: parameterised expectation) read state set
+#     either by an upstream branch's binding function or by a custom Go
 #     gate that promotes a relevant param into state. The Bind-time wiring
 #     for these new bindings is downstream-alignment scope (Phase D).
 #
 #   - LOW primitives are encoded as their own processes; MID tasks call
-#     them via `call-activity`. The double indirection looks heavier than
+#     them via `sub-flow`. The double indirection looks heavier than
 #     the brainstorm's prose but is what makes the diagram show "agent X
 #     runs through LOW execute-agent" instead of inlining the validation /
 #     approval loop into every MID.
@@ -76,7 +76,7 @@
 #     and Q3-C (split into two primitives APPROVE-OR-EXIT / APPROVE-OR-
 #     RETRY) deferred to a future plan.
 #
-#   - `execute-agent` validation gateway (`outputs-and-scopes-valid`),
+#   - `execute-agent` validation branch (`outputs-and-scopes-valid`),
 #     scope-diff plumbing, and `fix-on-failure` flag dispatch: the
 #     YAML edges describe the shape; the gate/action bindings land with
 #     the writing-agent runtime rewire (Phase D).
@@ -139,21 +139,21 @@
 #       nodes:
 #         - id: <node-id>
 #           type: <node-type>         # one of: start-event, end-event,
-#                                     # error-end-event, service-task,
-#                                     # user-task, gateway, call-activity
+#                                     # halt, service-task,
+#                                     # user-task, branch, sub-flow
 #           # body fields per type:
 #           # service-task  → action:
 #           # user-task     → agent:       (`human` for STOPs)
-#           # gateway       → binding:
-#           # call-activity → process: [+ params: <map>]
+#           # branch       → binding:
+#           # sub-flow → process: [+ params: <map>]
 #           # optional node-level fields (parser RawNode):
 #           # tdd-stage: red|green|refactor          # TDD-stage styling
 #           # read: / write: / scope: / scope-rationale:   # writing-agent
-#           #                                        # call-activity scope
+#           #                                        # sub-flow scope
 #           # max-visits: <n> + on-max-visits: <id>  # per-node visit cap
 #       sequence-flows:
 #         - {from: <id>, to: <id>}                      # unconditional
-#         - {from: <id>, to: <id>, when: "<predicate>"} # gateway-guarded
+#         - {from: <id>, to: <id>, when: "<predicate>"} # branch-guarded
 
 processes:
 
@@ -168,7 +168,7 @@ processes:
     name: "Main"
     diagram-section-order: 1
     # Per-ticket flows never characterize (plan 20261110-1130): the
-    # `characterize` gateways in verify-tests-pass / verify-tests-fail and
+    # `characterize` branches in verify-tests-pass / verify-tests-fail and
     # refresh-external-producer keep their existing routes.
     preset-state:
       characterize: false
@@ -179,7 +179,7 @@ processes:
         name: "Ticket Ready"
 
       - id: IMPLEMENT_TICKET
-        type: call-activity
+        type: sub-flow
         process: implement-ticket
         name: "Implement Ticket"
 
@@ -206,7 +206,7 @@ processes:
         name: "Mark IN REFINEMENT"
 
       - id: REFINE_BACKLOG_ITEM
-        type: call-activity
+        type: sub-flow
         process: refine-backlog-item
         name: "Refine Backlog Item"
 
@@ -225,11 +225,11 @@ processes:
       - {from: MARK_READY,         to: REFINE_TICKET_END}
 
   # Per-ticket execution. Marks IN PROGRESS, picks a CYCLE via a
-  # hierarchical two-level gateway (type → subtype), runs the chosen
+  # hierarchical two-level branch (type → subtype), runs the chosen
   # CYCLE, then marks IN ACCEPTANCE. Single-cycle tickets only (Q30.b = A)
   # — multi-cycle work splits during refinement.
   #
-  # Two-level gateway shape (Item 11):
+  # Two-level branch shape (Item 11):
   #
   #   GATE_TICKET_KIND (binding: ticket-kind, values: story | bug | task)
   #     story → merge-story-into-use-cases → change-system-behavior
@@ -245,7 +245,7 @@ processes:
   #
   # Matches how operators conceptually classify: "first, what is this —
   # story, bug, or task? then, if task, what kind?" The slash-delimited
-  # vocabulary used by the older flat gateway (`task/legacy-coverage`)
+  # vocabulary used by the older flat branch (`task/legacy-coverage`)
   # is split into a `ticket-kind` axis and a `task-subtype` axis at the
   # binding layer. Both axes are live: the ticket-kind binding resolves
   # the kind from the tracker (Tracker.Classify) and the task-subtype
@@ -259,7 +259,7 @@ processes:
   # two nodes here: the PARSE_TICKET service-task (action: parse-ticket
   # — Tracker.ReadBody → intake.Parse → ctx.State["ticket_*"]) handles
   # body extraction with the closed-section whitelist + shape validation
-  # (AC XOR Checklist), and the two-stage gateway handles type/subtype
+  # (AC XOR Checklist), and the two-stage branch handles type/subtype
   # discrimination. Per-kind required-section enforcement lives
   # downstream at dispatch time via the load-bearing placeholder check
   # in clauderun.go.
@@ -279,11 +279,11 @@ processes:
       # SETUP_TESTS is the first activity, before MARK_IN_PROGRESS /
       # PARSE_TICKET / GATE_TICKET_KIND. Test setup is ticket-independent (a
       # harness prerequisite, not a ticket-processing step), so it needs
-      # nothing from PARSE_TICKET and sits above the ticket-kind gateway.
+      # nothing from PARSE_TICKET and sits above the ticket-kind branch.
       # Crucially it is OUTSIDE verify-tests-pass, so the FIX_* → RUN_TESTS
       # back-edge never re-triggers a fresh `npm ci`. See plan 20260617-1456.
       - id: SETUP_TESTS
-        type: call-activity
+        type: sub-flow
         process: setup-tests
         name: "Setup Tests"
 
@@ -298,12 +298,12 @@ processes:
         name: "Parse Ticket"
 
       - id: GATE_TICKET_KIND
-        type: gateway
+        type: branch
         binding: ticket-kind
         name: "Ticket Kind?"
 
       - id: GATE_TASK_SUBTYPE
-        type: gateway
+        type: branch
         binding: task-subtype
         name: "Task Subtype?"
 
@@ -316,37 +316,37 @@ processes:
       # change-system-behavior deletes from the use cases (APPLY_AC_POLICY)
       # once the story's acceptance tests are green.
       - id: MERGE_STORY_INTO_USE_CASES
-        type: call-activity
+        type: sub-flow
         process: merge-story-into-use-cases
         name: "Merge Story Into Use Cases"
 
       - id: CHANGE_SYSTEM_BEHAVIOR
-        type: call-activity
+        type: sub-flow
         process: change-system-behavior
         name: "Change System Behavior"
 
       - id: COVER_SYSTEM_BEHAVIOR
-        type: call-activity
+        type: sub-flow
         process: cover-system-behavior
         name: "Cover System Behavior"
 
       - id: REDESIGN_SYSTEM_STRUCTURE
-        type: call-activity
+        type: sub-flow
         process: redesign-system-structure
         name: "Redesign System Structure"
 
       - id: REDESIGN_EXTERNAL_SYSTEM_STRUCTURE
-        type: call-activity
+        type: sub-flow
         process: redesign-external-system-structure
         name: "Redesign External System Structure"
 
       - id: REFACTOR_SYSTEM_STRUCTURE
-        type: call-activity
+        type: sub-flow
         process: refactor-system-structure
         name: "Refactor System Structure"
 
       - id: REFACTOR_TEST_STRUCTURE
-        type: call-activity
+        type: sub-flow
         process: refactor-test-structure
         name: "Refactor Test Structure"
 
@@ -360,11 +360,11 @@ processes:
         name: "Ticket Marked IN ACCEPTANCE"
 
       - id: UNKNOWN_TICKET_KIND
-        type: error-end-event
+        type: halt
         name: "Unknown Ticket Kind"
 
       - id: UNKNOWN_TASK_SUBTYPE
-        type: error-end-event
+        type: halt
         name: "Unknown Task Subtype"
 
     sequence-flows:
@@ -395,11 +395,11 @@ processes:
   # (`review-code-and-architecture`: review-first, the human approves the
   # plan; plan 20261109-1259), or exits. No Mark-Ticket bookends —
   # there is no ticket. Reused by `change-system-behavior` step 3 (via a
-  # single `REFACTOR_OPPORTUNISTICALLY` call-activity) so the
+  # single `REFACTOR_OPPORTUNISTICALLY` sub-flow) so the
   # opportunistic-inside-change surface shares this menu instead of
-  # duplicating the gateway. Three call surfaces, one definition:
+  # duplicating the branch. Three call surfaces, one definition:
   # (1) ticket-driven via `task/system-refactor` → `implement-ticket`
-  # gateway → CYCLE; (2) opportunistic-inside-change via the call into
+  # branch → CYCLE; (2) opportunistic-inside-change via the call into
   # this TOP; (3) ad-hoc operator entry directly into this TOP.
   refactor:
     name: "Refactor"
@@ -407,38 +407,38 @@ processes:
     start: GATE_REFACTOR_TYPE_CHOICE
     nodes:
       # No unknown catch-all edge by design (unlike the parse-derived
-      # ticket-kind / task-subtype gateways, whose catch-alls guard real
+      # ticket-kind / task-subtype branches, whose catch-alls guard real
       # out-of-set ticket labels). `refactor-type-choice` is a re-prompting
       # menu, not a parser: under --auto it defaults to `none`, otherwise it
       # re-prompts on any unrecognised reply — so it only ever emits the 6
       # enumerated values below. A catch-all here would be unreachable.
       - id: GATE_REFACTOR_TYPE_CHOICE
-        type: gateway
+        type: branch
         binding: refactor-type-choice
         name: "Refactor Type?"
 
       - id: REFACTOR_SYSTEM_STRUCTURE
-        type: call-activity
+        type: sub-flow
         process: refactor-system-structure
         name: "Refactor System Structure"
 
       - id: REFACTOR_TEST_STRUCTURE
-        type: call-activity
+        type: sub-flow
         process: refactor-test-structure
         name: "Refactor Test Structure"
 
       - id: REDESIGN_SYSTEM_STRUCTURE
-        type: call-activity
+        type: sub-flow
         process: redesign-system-structure
         name: "Redesign System Structure"
 
       - id: REDESIGN_EXTERNAL_SYSTEM_STRUCTURE
-        type: call-activity
+        type: sub-flow
         process: redesign-external-system-structure
         name: "Redesign External System Structure"
 
       - id: REVIEW_CODE_AND_ARCHITECTURE
-        type: call-activity
+        type: sub-flow
         process: review-code-and-architecture
         name: "Code & Architecture Review"
 
@@ -482,14 +482,14 @@ processes:
     start: REFINE_ACCEPTANCE_CRITERIA
     nodes:
       - id: REFINE_ACCEPTANCE_CRITERIA
-        type: call-activity
+        type: sub-flow
         process: refine-acceptance-criteria
         name: "Refine Acceptance Criteria"
         max-visits: 5
         on-max-visits: REPORT_UNRESOLVED_REFINEMENT
 
       - id: GATE_AC_AGREED
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Three Amigos Agreed?"
 
@@ -510,7 +510,7 @@ processes:
       # Loop-cap halt. The `_EXHAUSTED` suffix marks it for the
       # halt-terminals-are-error-end invariant.
       - id: AC_REFINEMENT_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Acceptance Criteria Refinement Exhausted — no agreement after 5 rounds (resolve the open questions with the PO and re-run)"
 
     sequence-flows:
@@ -521,11 +521,11 @@ processes:
       - {from: REPORT_UNRESOLVED_REFINEMENT, to: AC_REFINEMENT_EXHAUSTED}
 
   # Classic red-green-REFACTOR triad (Q33). Step 3 delegates to the
-  # canonical `refactor` TOP process — same gateway, same three
+  # canonical `refactor` TOP process — same branch, same three
   # refactor-cycle options, same `none` exit. Two surfaces, one
   # definition: the ticket-driven path (`task/system-refactor` →
-  # `implement-ticket` gateway → CYCLE) and the opportunistic-in-place
-  # path (here, via the `refactor` call-activity) both land on the
+  # `implement-ticket` branch → CYCLE) and the opportunistic-in-place
+  # path (here, via the `refactor` sub-flow) both land on the
   # `refactor-*-structure` CYCLEs through one shared menu. Between GREEN and
   # REFACTOR a story deletes its green acceptance criteria from the use cases
   # and commits the deletion (see GATE_STORY_AC_POLICY).
@@ -535,13 +535,13 @@ processes:
     start: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
     nodes:
       - id: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
-        type: call-activity
+        type: sub-flow
         process: implement-external-drivers-if-needed
         name: "Implement External Drivers If Needed"
         tdd-stage: red
 
       - id: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS
-        type: call-activity
+        type: sub-flow
         process: write-acceptance-tests-and-system-adapters
         name: "Write Failing Acceptance Tests"
         params:
@@ -549,7 +549,7 @@ processes:
         tdd-stage: red
 
       - id: IMPLEMENT_AND_VERIFY_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-system
         params:
           task-name: implement-system
@@ -587,7 +587,7 @@ processes:
         tdd-stage: green
 
       - id: COMMIT_WIP_GATE_REMOVAL
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit WIP Gate Removal"
         params:
@@ -606,7 +606,7 @@ processes:
       # already stamped the value into State. Bugs carry no merged-criteria, so
       # they skip straight to the refactor.
       - id: GATE_STORY_AC_POLICY
-        type: gateway
+        type: branch
         binding: ticket-kind
         name: "Story?"
 
@@ -630,12 +630,12 @@ processes:
       # criteriaAtGreen: keep in spec.yaml makes APPLY_AC_POLICY delete nothing
       # (it prints why); there is then no change to commit.
       - id: GATE_CRITERIA_DELETED
-        type: gateway
+        type: branch
         binding: criteria-deleted
         name: "Criteria deleted?"
 
       - id: COMMIT_AC_POLICY
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit Acceptance Criteria Deletion"
         params:
@@ -646,7 +646,7 @@ processes:
         tdd-stage: green
 
       - id: REFACTOR_OPPORTUNISTICALLY
-        type: call-activity
+        type: sub-flow
         process: refactor
         name: "Opportunistic Refactor (Loopable)"
         tdd-stage: refactor
@@ -672,7 +672,7 @@ processes:
 
   # Legacy-coverage cycle. Operator specifies acceptance criteria only;
   # CT is a nested sub-process when the AT layer needs a stub/driver to
-  # pass (Q31.a = Option A nested). Gateway is one row at TOP
+  # pass (Q31.a = Option A nested). Branch is one row at TOP
   # (`task/legacy-coverage` → `cover-system-behavior`) — not split into
   # cover-legacy-acceptance / cover-legacy-contract, because the operator
   # does not think in CT subtypes (CT is an implementation detail of
@@ -683,13 +683,13 @@ processes:
     start: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
     nodes:
       - id: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
-        type: call-activity
+        type: sub-flow
         process: implement-external-drivers-if-needed
         name: "Implement External Drivers If Needed"
         tdd-stage: green
 
       - id: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS
-        type: call-activity
+        type: sub-flow
         process: write-acceptance-tests-and-system-adapters
         name: "Write Passing Acceptance Tests"
         params:
@@ -697,7 +697,7 @@ processes:
           # Cover-path verify mode (plan 20260606-1518). The system already
           # has the behaviour, so each AT layer expects PASS only when no
           # further plumbing change is pending (else FAIL). Inherits down
-          # the whole cover cascade via the wrapCallActivity param-merge;
+          # the whole cover cascade via the wrapSubFlow param-merge;
           # each layer pins its own verify-pending-on below.
           verify-mode: green-when-complete
         tdd-stage: green
@@ -713,7 +713,7 @@ processes:
         tdd-stage: green
 
       - id: COMMIT_WIP_GATE_REMOVAL
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit WIP Gate Removal"
         params:
@@ -750,13 +750,13 @@ processes:
     start: UPDATE_SYSTEM_DRIVER_ADAPTERS
     nodes:
       - id: UPDATE_SYSTEM_DRIVER_ADAPTERS
-        type: call-activity
+        type: sub-flow
         process: update-system-driver-adapters
         name: "Update System Driver Adapters"
         tdd-stage: red
 
       - id: IMPLEMENT_AND_VERIFY_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-system
         params:
           task-name: update-system
@@ -827,18 +827,18 @@ processes:
         name: "Validate External Systems Registered"
 
       # Per-system anchor — UnrollExternalSystems rewrites this single
-      # call-activity into one guarded clone per registered external system at
+      # sub-flow into one guarded clone per registered external system at
       # load time, baking external-system-name + real-kind into each clone's
       # params (the SECOND UnrollExternalSystems anchor; the first is
       # shared-contract's IMPLEMENT_AND_VERIFY_EXTERNAL_DRIVER_ADAPTERS).
       - id: REDESIGN_EXTERNAL_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: redesign-external-system-per-system
         name: "Redesign External System"
         tdd-stage: red
 
       - id: IMPLEMENT_AND_VERIFY_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-system
         params:
           task-name: update-system
@@ -883,7 +883,7 @@ processes:
         name: "Resolve External System"
 
       - id: GATE_EXTERNAL_SYSTEM_TOUCHED
-        type: gateway
+        type: branch
         binding: external-system-touched
         name: "External System Touched?"
 
@@ -895,7 +895,7 @@ processes:
       # external API (the existing consumer-side MID, untouched per the chosen
       # scope).
       - id: UPDATE_EXTERNAL_SYSTEM_DRIVER_ADAPTERS
-        type: call-activity
+        type: sub-flow
         process: update-external-system-driver-adapters
         name: "Update External System Driver Adapters"
         tdd-stage: red
@@ -909,7 +909,7 @@ processes:
       # stub-fidelity leg self-skips: isolated-test-names stays unset, so
       # GATE_STUB_FIDELITY_PRESENT (presence-style) routes past it.
       - id: RECONCILE_EXTERNAL_CONTRACT_PRODUCER
-        type: call-activity
+        type: sub-flow
         process: reconcile-external-contract-producer
         name: "Reconcile External Contract Producer"
         params:
@@ -965,7 +965,7 @@ processes:
         name: "Reset Review State"
 
       - id: RUN_REVIEWER
-        type: call-activity
+        type: sub-flow
         process: review-code-architecture
         name: "Review Code & Architecture"
 
@@ -975,12 +975,12 @@ processes:
         name: "Summarize the Refactoring Plan"
 
       - id: GATE_REFACTORING_NEEDED
-        type: gateway
+        type: branch
         binding: refactoring-needed
         name: "Refactoring Needed?"
 
       - id: APPROVE_PLAN
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Approve the Refactoring Plan"
         params:
@@ -988,17 +988,17 @@ processes:
           category: human
 
       - id: GATE_PLAN_APPROVED
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Plan Approved?"
 
       - id: GATE_SYSTEM_PLAN_PRESENT
-        type: gateway
+        type: branch
         binding: system-refactoring-plan-present
         name: "System Refactoring Planned?"
 
       - id: EXECUTE_SYSTEM_PLAN
-        type: call-activity
+        type: sub-flow
         process: refactor-system-structure
         name: "Execute the System Refactoring Plan"
         params:
@@ -1008,12 +1008,12 @@ processes:
           test-use-cases: ${refactor-use-case-ids}
 
       - id: GATE_TEST_PLAN_PRESENT
-        type: gateway
+        type: branch
         binding: test-refactoring-plan-present
         name: "Test Refactoring Planned?"
 
       - id: EXECUTE_TEST_PLAN
-        type: call-activity
+        type: sub-flow
         process: refactor-test-structure
         name: "Execute the Test Refactoring Plan"
         params:
@@ -1027,12 +1027,12 @@ processes:
         name: "Human Review"
 
       - id: GATE_HUMAN_ISSUES
-        type: gateway
+        type: branch
         binding: human-review-issues-found
         name: "Issues Found?"
 
       - id: UPDATE_GUIDELINES
-        type: call-activity
+        type: sub-flow
         process: update-guidelines
         name: "Fix Issues and Update Guidelines"
         params:
@@ -1041,7 +1041,7 @@ processes:
         on-max-visits: GUIDELINES_LOOP_EXHAUSTED
 
       - id: COMPILE_TESTS
-        type: call-activity
+        type: sub-flow
         process: compile-tests
         name: "Compile Tests"
         params:
@@ -1049,17 +1049,17 @@ processes:
           task-name: update-guidelines
 
       - id: BUILD_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: build-system
         name: "Build the System"
 
       - id: START_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: start-system-restart
         name: "Start the System"
 
       - id: VERIFY_TESTS_PASS
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify Tests Pass"
         # Behaviour-preserving change: no suite / test-name filter, like the
@@ -1072,7 +1072,7 @@ processes:
           test-use-cases: ""
 
       - id: COMMIT_GUIDELINES
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit Fixes and Guidelines"
         params:
@@ -1090,7 +1090,7 @@ processes:
       # Loop-cap halt. The `_EXHAUSTED` suffix marks it for the
       # halt-terminals-are-error-end invariant.
       - id: GUIDELINES_LOOP_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Guidelines Loop Exhausted — the human still found issues after 3 guideline rounds (the rounds so far are committed; re-run the review)"
 
     sequence-flows:
@@ -1138,7 +1138,7 @@ processes:
         name: "Resolve Use Cases to Verify"
 
       - id: IMPLEMENT_AND_VERIFY_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-system
         params:
           task-name: refactor-system
@@ -1175,7 +1175,7 @@ processes:
         name: "Resolve Use Cases to Verify"
 
       - id: REFACTOR_AND_VERIFY_TESTS
-        type: call-activity
+        type: sub-flow
         process: refactor-and-verify-tests
         name: "Refactor and Verify Tests"
         tdd-stage: refactor
@@ -1199,7 +1199,7 @@ processes:
   #
   #   RECORD_START_COMMITS   pins a start commit per system repo and resolves
   #                          the system and stand-in paths; hard error (no
-  #                          gateway) on microservices, unresolved or
+  #                          branch) on microservices, unresolved or
   #                          overlapping paths.
   #   WRITE_USE_CASE_DIAGRAM the agent writes the use case diagram and the
   #                          dependency diagram from the source code and
@@ -1240,17 +1240,17 @@ processes:
       # The only cold start of the run; every inner start-system is a no-op
       # health probe on the running system.
       - id: START_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: start-system
         name: "Start System Once"
 
       - id: WRITE_USE_CASE_DIAGRAM
-        type: call-activity
+        type: sub-flow
         process: write-legacy-use-case-diagram
         name: "Write the Use Case and Dependency Diagrams"
 
       - id: COMMIT_USE_CASE_DIAGRAM
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit the Use Case Diagrams"
         params:
@@ -1258,14 +1258,14 @@ processes:
           layer: "USE CASE DIAGRAM"
 
       - id: SAFETY_GATE_USE_CASE_DIAGRAM
-        type: call-activity
+        type: sub-flow
         process: verify-system-unchanged
         name: "Safety Gate"
 
       # A "no" asks what should change and re-runs the diagram writer with
       # that feedback (capped).
       - id: CONFIRM_USE_CASE_DIAGRAM
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Confirm the Diagrams and the Most Important Use Case"
         params:
@@ -1276,7 +1276,7 @@ processes:
         on-max-visits: USE_CASE_DIAGRAM_CONFIRMATION_EXHAUSTED
 
       - id: GATE_USE_CASE_DIAGRAM_CONFIRMED
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Approved?"
 
@@ -1286,7 +1286,7 @@ processes:
         name: "Order the Pilot Use Cases"
 
       - id: PILOT
-        type: call-activity
+        type: sub-flow
         process: characterize-use-cases
         name: "Pilot: the Use Case and Its Dependencies, Gated"
         params:
@@ -1298,19 +1298,19 @@ processes:
         name: "Order the Remaining Use Cases"
 
       - id: SCALING
-        type: call-activity
+        type: sub-flow
         process: characterize-use-cases
         name: "Scaling: the Remaining Use Cases, Unattended"
         params:
           gated: "false"
 
       - id: FINAL_SAFETY_GATE
-        type: call-activity
+        type: sub-flow
         process: verify-system-unchanged
         name: "Final Safety Gate"
 
       - id: STOP_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: stop-system
         name: "Stop System"
 
@@ -1321,7 +1321,7 @@ processes:
       # Loop-cap halt. The `_EXHAUSTED` suffix marks it for the
       # halt-terminals-are-error-end invariant.
       - id: USE_CASE_DIAGRAM_CONFIRMATION_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Use Case Diagrams Not Confirmed — the diagrams or the proposed use case were declined 3 times (fix them by hand and re-run)"
 
     sequence-flows:
@@ -1358,7 +1358,7 @@ processes:
     start: NEXT_USE_CASE
     nodes:
       - id: NEXT_USE_CASE
-        type: call-activity
+        type: sub-flow
         process: select-next-use-case-in-order
         name: "Select the Next Use Case"
         params:
@@ -1366,12 +1366,12 @@ processes:
           layer-process: characterize-use-case
 
       - id: GATE_USE_CASE_LEFT
-        type: gateway
+        type: branch
         binding: use-case-left
         name: "Use Case Left?"
 
       - id: CHARACTERIZE_USE_CASE
-        type: call-activity
+        type: sub-flow
         process: characterize-use-case
         name: "Characterize This Use Case"
 
@@ -1425,7 +1425,7 @@ processes:
     start: WRITE_NARRATIVE
     nodes:
       - id: WRITE_NARRATIVE
-        type: call-activity
+        type: sub-flow
         process: write-legacy-use-case-narrative
         name: "Write the Use Case Narrative"
         params:
@@ -1433,7 +1433,7 @@ processes:
           discovered-external-port-paths: ""
 
       - id: COMMIT_NARRATIVE
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit the Narrative"
         params:
@@ -1441,17 +1441,17 @@ processes:
           layer: "USE CASE NARRATIVE (${use-case-id})"
 
       - id: SAFETY_GATE_NARRATIVE
-        type: call-activity
+        type: sub-flow
         process: verify-system-unchanged
         name: "Safety Gate"
 
       - id: GATE_GATED_NARRATIVE
-        type: gateway
+        type: branch
         binding: gated
         name: "Gated?"
 
       - id: APPROVE_NARRATIVE
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Approve the Narrative"
         params:
@@ -1462,7 +1462,7 @@ processes:
         on-max-visits: NARRATIVE_APPROVAL_EXHAUSTED
 
       - id: GATE_NARRATIVE_APPROVED
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Approved?"
 
@@ -1472,12 +1472,12 @@ processes:
         name: "Re-order If a Dependency Is Not Done"
 
       - id: GATE_USE_CASE_DEFERRED
-        type: gateway
+        type: branch
         binding: use-case-deferred
         name: "Deferred Behind a Dependency?"
 
       - id: WRITE_CRITERIA
-        type: call-activity
+        type: sub-flow
         process: write-legacy-use-case-criteria
         name: "Write the Use Case Criteria"
         params:
@@ -1485,7 +1485,7 @@ processes:
           discovered-external-port-paths: ""
 
       - id: COMMIT_CRITERIA
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit the Criteria"
         params:
@@ -1493,17 +1493,17 @@ processes:
           layer: "USE CASE CRITERIA (${use-case-id})"
 
       - id: SAFETY_GATE_CRITERIA
-        type: call-activity
+        type: sub-flow
         process: verify-system-unchanged
         name: "Safety Gate"
 
       - id: GATE_GATED_CRITERIA
-        type: gateway
+        type: branch
         binding: gated
         name: "Gated?"
 
       - id: APPROVE_CRITERIA
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Approve the Criteria"
         params:
@@ -1514,12 +1514,12 @@ processes:
         on-max-visits: CRITERIA_APPROVAL_EXHAUSTED
 
       - id: GATE_CRITERIA_APPROVED
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Approved?"
 
       - id: CHARACTERIZE_TEST_LAYERS
-        type: call-activity
+        type: sub-flow
         process: characterize-test-layers
         name: "Characterize the Test Layers"
 
@@ -1529,7 +1529,7 @@ processes:
         name: "Remove WIP Gate From This Use Case's Tests"
 
       - id: COMMIT_WIP_GATE_REMOVAL
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit WIP Gate Removal"
         params:
@@ -1542,7 +1542,7 @@ processes:
         name: "Delete This Use Case's Criteria"
 
       - id: COMMIT_CRITERIA_DELETION
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit Criteria Deletion"
         params:
@@ -1560,11 +1560,11 @@ processes:
       # Loop-cap halts. The `_EXHAUSTED` suffix marks them for the
       # halt-terminals-are-error-end invariant.
       - id: NARRATIVE_APPROVAL_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Narrative Not Approved — the use case narrative was declined 3 times (fix it by hand, commit, and re-run)"
 
       - id: CRITERIA_APPROVAL_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Criteria Not Approved — the use case criteria were declined 3 times (fix them by hand, commit, and re-run)"
 
     sequence-flows:
@@ -1613,7 +1613,7 @@ processes:
         name: "Re-stamp the Use Case"
 
       - id: EXTERNAL_LAYER
-        type: call-activity
+        type: sub-flow
         process: implement-external-drivers-if-needed
         name: "External Layer"
 
@@ -1621,7 +1621,7 @@ processes:
       # stubs and simulator get their own commit (one per layer and use
       # case); a no-op on a clean tree when the use case has no ESCC.
       - id: COMMIT_EXTERNAL_SYSTEMS
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit External Systems"
         params:
@@ -1629,7 +1629,7 @@ processes:
           layer: "EXTERNAL SYSTEMS (${use-case-id})"
 
       - id: SAFETY_GATE_EXTERNAL
-        type: call-activity
+        type: sub-flow
         process: verify-system-unchanged
         name: "Safety Gate"
 
@@ -1639,12 +1639,12 @@ processes:
         name: "Re-stamp the Use Case"
 
       - id: ACCEPTANCE_TEST_LAYER
-        type: call-activity
+        type: sub-flow
         process: characterize-at-layer
         name: "Acceptance Test Layer"
 
       - id: SAFETY_GATE_ACCEPTANCE_TESTS
-        type: call-activity
+        type: sub-flow
         process: verify-system-unchanged
         name: "Safety Gate"
 
@@ -1654,12 +1654,12 @@ processes:
         name: "Re-stamp the Use Case"
 
       - id: DSL_LAYER
-        type: call-activity
+        type: sub-flow
         process: characterize-dsl-layer
         name: "DSL Layer"
 
       - id: SAFETY_GATE_DSL
-        type: call-activity
+        type: sub-flow
         process: verify-system-unchanged
         name: "Safety Gate"
 
@@ -1669,22 +1669,22 @@ processes:
         name: "Re-stamp the Use Case"
 
       - id: SYSTEM_DRIVER_ADAPTER_LAYER
-        type: call-activity
+        type: sub-flow
         process: characterize-adapter-layer
         name: "System Driver Adapter Layer"
 
       - id: SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS
-        type: call-activity
+        type: sub-flow
         process: verify-system-unchanged
         name: "Safety Gate"
 
       - id: GATE_GATED
-        type: gateway
+        type: branch
         binding: gated
         name: "Gated?"
 
       - id: APPROVE_TESTS
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Approve the Tests"
         params:
@@ -1695,7 +1695,7 @@ processes:
         on-max-visits: TESTS_APPROVAL_EXHAUSTED
 
       - id: GATE_TESTS_APPROVED
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Approved?"
 
@@ -1711,7 +1711,7 @@ processes:
       # Loop-cap halt. The `_EXHAUSTED` suffix marks it for the
       # halt-terminals-are-error-end invariant.
       - id: TESTS_APPROVAL_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Tests Not Approved — the use case's tests were declined 3 times (fix them by hand, commit, and re-run)"
 
     sequence-flows:
@@ -1747,7 +1747,7 @@ processes:
     start: WRITE_LEGACY_USE_CASE_NARRATIVE
     nodes:
       - id: WRITE_LEGACY_USE_CASE_NARRATIVE
-        type: call-activity
+        type: sub-flow
         process: write-legacy-use-case-narrative
         name: "Write the Use Case Narrative"
         params:
@@ -1755,7 +1755,7 @@ processes:
           discovered-external-port-paths: ${discovered-external-port-paths}
 
       - id: WRITE_LEGACY_USE_CASE_CRITERIA
-        type: call-activity
+        type: sub-flow
         process: write-legacy-use-case-criteria
         name: "Write the Use Case Criteria"
         params:
@@ -1763,7 +1763,7 @@ processes:
           discovered-external-port-paths: ${discovered-external-port-paths}
 
       - id: COMMIT_USE_CASE
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit the Use Case"
         params:
@@ -1788,7 +1788,7 @@ processes:
     start: WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE
     nodes:
       - id: WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE
-        type: call-activity
+        type: sub-flow
         process: write-and-verify-acceptance-test-code
         name: "Write and Verify Acceptance Test Code"
         params:
@@ -1830,12 +1830,12 @@ processes:
     start: GATE_DSL_PORT_CHANGED
     nodes:
       - id: GATE_DSL_PORT_CHANGED
-        type: gateway
+        type: branch
         binding: dsl-port-changed
         name: "DSL Port Changed?"
 
       - id: IMPLEMENT_AND_VERIFY_DSL
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-dsl
         name: "Implement and Verify DSL"
         params:
@@ -1850,12 +1850,12 @@ processes:
           layer-suffix: " (${use-case-id})"
 
       - id: GATE_EXTERNAL_DRIVER_PORT_CHANGED
-        type: gateway
+        type: branch
         binding: external-driver-port-changed
         name: "DSL Touched External Driver Port Files?"
 
       - id: ADD_ESCC_FOR_DISCOVERED_SYSTEMS
-        type: call-activity
+        type: sub-flow
         process: write-use-case-criteria
         name: "Add ESCC for the Discovered Systems"
         params:
@@ -1867,7 +1867,7 @@ processes:
         name: "Re-stamp the ESCC Keys"
 
       - id: EXTERNAL_LAYER
-        type: call-activity
+        type: sub-flow
         process: implement-external-drivers-if-needed
         name: "External Layer for This Use Case"
 
@@ -1879,7 +1879,7 @@ processes:
         name: "Re-stamp the Use Case Acceptance Tests"
 
       - id: VERIFY_TESTS_PASS_ACCEPTANCE
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify Use Case Acceptance Tests Pass"
         params:
@@ -1913,12 +1913,12 @@ processes:
     start: GATE_SYSTEM_DRIVER_PORTS_CHANGED
     nodes:
       - id: GATE_SYSTEM_DRIVER_PORTS_CHANGED
-        type: gateway
+        type: branch
         binding: system-driver-port-changed
         name: "System Driver Ports Changed?"
 
       - id: IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-system-driver-adapters
         name: "Implement and Verify System Driver Adapters"
         params:
@@ -1953,7 +1953,7 @@ processes:
         name: "Diff the System Code Against the Start Commit"
 
       - id: GATE_SYSTEM_UNCHANGED
-        type: gateway
+        type: branch
         binding: system-unchanged
         name: "System Code Unchanged?"
 
@@ -1963,7 +1963,7 @@ processes:
         name: "Check No Assertion Was Removed"
 
       - id: GATE_NO_ASSERTION_REMOVED
-        type: gateway
+        type: branch
         binding: no-assertion-removed
         name: "No Assertion Removed?"
 
@@ -1972,11 +1972,11 @@ processes:
         name: "System Unchanged Verified"
 
       - id: SYSTEM_CHANGED_HALT
-        type: error-end-event
+        type: halt
         name: "System Code Changed — characterize never changes the system; revert the listed system files and re-run"
 
       - id: ASSERTION_REMOVED_HALT
-        type: error-end-event
+        type: halt
         name: "Assertion Removed — a characterization test must never be weakened; restore the listed assertions and re-run"
 
     sequence-flows:
@@ -1996,22 +1996,22 @@ processes:
     start: GATE_CHARACTERIZE
     nodes:
       - id: GATE_CHARACTERIZE
-        type: gateway
+        type: branch
         binding: characterize
         name: "Characterizing?"
 
       - id: BUILD_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: build-system
         name: "Build System"
 
       - id: START_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: start-system-restart
         name: "Start System"
 
       - id: RESTART_EXTERNAL_SYSTEMS
-        type: call-activity
+        type: sub-flow
         process: restart-external-systems
         name: "Restart External Stand-ins Only"
 
@@ -2035,7 +2035,7 @@ processes:
   #
   # UNROLL ANCHOR (plan 20260615-0755): at load time UnrollExternalSystems
   # replaces IMPLEMENT_AND_VERIFY_EXTERNAL_DRIVER_ADAPTERS with one cloned
-  # call-activity per registered external system. Both seam edges
+  # sub-flow per registered external system. Both seam edges
   # (VALIDATE_EXTERNAL_SYSTEMS_REGISTERED → anchor, anchor →
   # IMPLEMENT_EXTERNAL_DRIVERS_END) are unconditional, so predicate
   # preservation is a no-op here.
@@ -2044,7 +2044,7 @@ processes:
     start: GATE_TICKET_HAS_ESCC
     nodes:
       - id: GATE_TICKET_HAS_ESCC
-        type: gateway
+        type: branch
         binding: ticket-has-escc
         name: "Ticket Declares External System Contract Criteria?"
 
@@ -2062,13 +2062,13 @@ processes:
       # into the contract excursion.
       #
       # UNROLL ANCHOR (plan 20260615-0755): replaced at load time by one
-      # cloned call-activity per registered external system, baking
+      # cloned sub-flow per registered external system, baking
       # external-system-name + real-kind into each clone's params and
       # stitching them linearly (VALIDATE → clone0 → … → cloneN-1 →
       # IMPLEMENT_EXTERNAL_DRIVERS_END). Each clone self-guards inside the
       # cycle (resolve-external-system + GATE_EXTERNAL_SYSTEM_TOUCHED).
       - id: IMPLEMENT_AND_VERIFY_EXTERNAL_DRIVER_ADAPTERS
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-external-system-driver-adapters-contract-tests
         name: "Implement and Verify External System Driver Adapters Contract Tests"
         params:
@@ -2112,14 +2112,14 @@ processes:
     start: WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE
     nodes:
       - id: WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE
-        type: call-activity
+        type: sub-flow
         process: write-and-verify-acceptance-test-code
         name: "Write and Verify Acceptance Test Code"
         params:
           # Declares the originating writing-agent MID for this wrapper so
           # every command-runner child (compile/verify/commit) and
           # any FIX dispatched on command-failure inherits it via the
-          # params-merge in wrapCallActivity. Without it, fix-* recovery
+          # params-merge in wrapSubFlow. Without it, fix-* recovery
           # in execute-command would resolve ${task-name} to the literal
           # "${task-name}" and Engine.Scope would return empty, leaving
           # ${scope_block} unfilled in the fixer prompt.
@@ -2148,12 +2148,12 @@ processes:
         name: "Validate Touched Channels Are Configured"
 
       - id: GATE_DSL_PORT_CHANGED
-        type: gateway
+        type: branch
         binding: dsl-port-changed
         name: "DSL Port Changed?"
 
       - id: IMPLEMENT_AND_VERIFY_DSL
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-dsl
         name: "Implement and Verify DSL"
         params:
@@ -2183,12 +2183,12 @@ processes:
       # `implement-external-drivers-if-needed`, upstream of this process —
       # any external driver port change at this stage is always an error.
       - id: GATE_EXTERNAL_DRIVER_PORT_CHANGED
-        type: gateway
+        type: branch
         binding: external-driver-port-changed
         name: "DSL Touched External Driver Port Files?"
 
       - id: EXTERNAL_DRIVER_PORT_CHANGED_HALT
-        type: error-end-event
+        type: halt
         name: "DSL touched external driver port files — this ticket needs an ## External System Contract Criteria section; add it and re-run from the start"
 
       - id: WRITE_ACCEPTANCE_TESTS_AND_DSL_END
@@ -2226,19 +2226,19 @@ processes:
     start: WRITE_ACCEPTANCE_TESTS_AND_DSL
     nodes:
       - id: WRITE_ACCEPTANCE_TESTS_AND_DSL
-        type: call-activity
+        type: sub-flow
         process: write-acceptance-tests-and-dsl
         name: "Write and Verify Channel-Shared Acceptance Tests"
         params:
           expected-test-result: ${expected-test-result}
 
       - id: GATE_SYSTEM_DRIVER_PORTS_CHANGED
-        type: gateway
+        type: branch
         binding: system-driver-port-changed
         name: "System Driver Ports Changed?"
 
       - id: IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-system-driver-adapters
         name: "Implement and Verify System Driver Adapters"
         params:
@@ -2281,7 +2281,7 @@ processes:
     start: WRITE_ACCEPTANCE_TESTS
     nodes:
       - id: WRITE_ACCEPTANCE_TESTS
-        type: call-activity
+        type: sub-flow
         process: write-acceptance-tests
         name: "Write Acceptance Tests"
         params:
@@ -2289,14 +2289,14 @@ processes:
           expected-test-result: ${expected-test-result}
 
       - id: COMPILE_TESTS
-        type: call-activity
+        type: sub-flow
         process: compile-tests
         name: "Compile Tests"
 
       # RED writes tests, not system source — start-only (no BUILD_SYSTEM).
       # `system start` is idempotent and lazy-builds the image when missing.
       - id: START_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: start-system
         name: "Start System"
 
@@ -2306,12 +2306,12 @@ processes:
       # (verify-mode green-when-complete) it returns success iff no further
       # plumbing is pending (verify-pending-on: dsl here), else failure.
       - id: GATE_EXPECTED_TEST_RESULT
-        type: gateway
+        type: branch
         binding: at-verify-expectation
         name: "Expected Test Result?"
 
       - id: VERIFY_TESTS_PASS_ACCEPTANCE
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify Acceptance Tests Pass"
         params:
@@ -2319,7 +2319,7 @@ processes:
           test-names: ${test-names}
 
       - id: VERIFY_TESTS_FAIL_ACCEPTANCE
-        type: call-activity
+        type: sub-flow
         process: verify-tests-fail
         name: "Verify Acceptance Tests Fail"
         params:
@@ -2327,7 +2327,7 @@ processes:
           test-names: ${test-names}
 
       - id: COMMIT_TEST_CODE
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit Test Code"
         params:
@@ -2342,7 +2342,7 @@ processes:
         name: "Acceptance Test Code Verified"
 
       - id: UNKNOWN_EXPECTED_TEST_RESULT
-        type: error-end-event
+        type: halt
         name: "Unknown Expected Test Result"
 
     sequence-flows:
@@ -2361,7 +2361,7 @@ processes:
     start: IMPLEMENT_TEST_LAYER
     nodes:
       - id: IMPLEMENT_TEST_LAYER
-        type: call-activity
+        type: sub-flow
         process: implement-test-layer
         name: "Implement DSL Layer"
         params:
@@ -2401,7 +2401,7 @@ processes:
         name: "Resolve Channel"
 
       - id: GATE_CHANNEL_TOUCHED
-        type: gateway
+        type: branch
         binding: channel-touched
         name: "Channel Touched?"
 
@@ -2410,7 +2410,7 @@ processes:
         name: "Channel Untouched — System Driver Adapter Cycle Skipped"
 
       - id: IMPLEMENT_TEST_LAYER
-        type: call-activity
+        type: sub-flow
         process: implement-test-layer
         name: "Implement System Driver Adapter Layer"
         params:
@@ -2446,7 +2446,7 @@ processes:
     start: RESOLVE_EXTERNAL_SYSTEM
     nodes:
       # Per-clone entry (plan 20260615-0755). The unrolled clone bakes its own
-      # external-system-name + real-kind into ctx.Params at call-activity entry;
+      # external-system-name + real-kind into ctx.Params at sub-flow entry;
       # resolve-external-system reads them to (a) stamp external-system-touched
       # for the guard below and (b) copy real-kind into gate-readable state for
       # GATE_CONTRACT_REAL_RED_KIND (the param→State shim — baked params land in
@@ -2462,7 +2462,7 @@ processes:
       # system was touched by the port change; otherwise route past everything
       # to the skip end-event so the linear chain advances to the next clone.
       - id: GATE_EXTERNAL_SYSTEM_TOUCHED
-        type: gateway
+        type: branch
         binding: external-system-touched
         name: "External System Touched?"
 
@@ -2471,7 +2471,7 @@ processes:
         name: "External System Untouched — Contract Cycle Skipped"
 
       - id: WRITE_CONTRACT_TESTS
-        type: call-activity
+        type: sub-flow
         process: write-contract-tests
         name: "Write External System Contract Tests"
         params:
@@ -2486,14 +2486,14 @@ processes:
       # declares no `Stub only:` register the writer emits an empty list and the
       # downstream GATE_STUB_FIDELITY_PRESENT routes past the stub-only probe.
       - id: WRITE_STUB_FIDELITY_TESTS
-        type: call-activity
+        type: sub-flow
         process: write-stub-fidelity-tests
         name: "Write External System Stub-Fidelity Tests"
         params:
           expected-test-result: success
 
       - id: GATE_DSL_PORT_CHANGED
-        type: gateway
+        type: branch
         binding: dsl-port-changed
         name: "DSL Port Changed?"
 
@@ -2512,7 +2512,7 @@ processes:
       # over inherited, run.go); it flows down into implement-and-verify-dsl →
       # implement-test-layer's verify gate.
       - id: IMPLEMENT_AND_VERIFY_DSL
-        type: call-activity
+        type: sub-flow
         process: implement-and-verify-dsl
         name: "Implement and Verify DSL"
         params:
@@ -2535,7 +2535,7 @@ processes:
           layer-suffix: " (external: ${external-system-name})"
 
       - id: IMPLEMENT_EXTERNAL_SYSTEM_DRIVER_ADAPTERS
-        type: call-activity
+        type: sub-flow
         process: implement-external-system-driver-adapters
         name: "Implement External System Driver Adapters"
 
@@ -2546,7 +2546,7 @@ processes:
       # can reuse it after its consumer reshape; the CT cycle reaches it here
       # exactly where the leg used to sit, so its behaviour is unchanged.
       - id: RECONCILE_EXTERNAL_CONTRACT_PRODUCER
-        type: call-activity
+        type: sub-flow
         process: reconcile-external-contract-producer
         name: "Reconcile External Contract Producer"
 
@@ -2574,7 +2574,7 @@ processes:
   # the CT-HIGH cycle so both that cycle AND redesign-external-system-structure
   # call it. Everything it reads (real-kind, test-names,
   # isolated-test-names, test-outcome, stub-fidelity-tests-present) is shared
-  # across the call-activity frame (run.go: state is shared, params merge), so
+  # across the sub-flow frame (run.go: state is shared, params merge), so
   # no params are threaded at the call site.
   #
   # Characterize (plan 20261110-1130, 2e): each rebuild + restart is one call
@@ -2600,7 +2600,7 @@ processes:
       # adapter is testkit code); the stand-in restart is kept so the four
       # refresh sites follow one rule.
       - id: REFRESH_AFTER_DRIVER
-        type: call-activity
+        type: sub-flow
         process: refresh-external-producer
         name: "Refresh External Producer"
 
@@ -2619,7 +2619,7 @@ processes:
       #                        the code-fixer (it cannot fix a vendor sandbox).
       # real-kind now decides what to do about a red, not whether to expect one.
       - id: PROBE_CONTRACT_REAL
-        type: call-activity
+        type: sub-flow
         process: run-tests
         name: "Probe External System Contract Tests Against the Real System"
         params:
@@ -2627,28 +2627,28 @@ processes:
           test-names: ${test-names}
 
       - id: GATE_CONTRACT_REAL_OUTCOME
-        type: gateway
+        type: branch
         binding: test-outcome
         name: "Contract-Real Outcome?"
 
       - id: GATE_CONTRACT_REAL_RED_KIND
-        type: gateway
+        type: branch
         binding: real-kind
         name: "Real Kind?"
 
       - id: IMPLEMENT_EXTERNAL_SYSTEM_REAL_SIMULATOR
-        type: call-activity
+        type: sub-flow
         process: implement-external-system-real-simulator
         name: "Implement External System Real Simulator"
 
       # GREEN-shape: impl edited simulator source → rebuild and restart.
       - id: REFRESH_AFTER_SIMULATOR
-        type: call-activity
+        type: sub-flow
         process: refresh-external-producer
         name: "Refresh External Producer"
 
       - id: GATE_CHARACTERIZE
-        type: gateway
+        type: branch
         binding: characterize
         name: "Characterizing?"
 
@@ -2656,7 +2656,7 @@ processes:
       # contract-real test is fixed by the characterization fixer (the
       # verify's fix loop, with its no-progress halt) rather than halted on.
       - id: VERIFY_TESTS_PASS_CONTRACT_REAL_TEST_INSTANCE
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify External System Contract Tests Pass Against the Test Instance"
         params:
@@ -2664,7 +2664,7 @@ processes:
           test-names: ${test-names}
 
       - id: VERIFY_TESTS_PASS_CONTRACT_REAL_AFTER_SIMULATOR
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify External System Contract Tests Pass Against the Real Simulator"
         params:
@@ -2674,7 +2674,7 @@ processes:
       # No preceding impl, but the stub system needs to be up for the
       # probe to actually run. `system start` is idempotent.
       - id: START_SYSTEM_BEFORE_STUB_PROBE
-        type: call-activity
+        type: sub-flow
         process: start-system
         name: "Start System"
 
@@ -2686,7 +2686,7 @@ processes:
       #   GREEN → stub already honors the contract → done.
       #   RED   → implement the stubs → red→green.
       - id: PROBE_CONTRACT_STUB
-        type: call-activity
+        type: sub-flow
         process: run-tests
         name: "Probe External System Contract Tests Against the Stub"
         params:
@@ -2694,24 +2694,24 @@ processes:
           test-names: ${test-names}
 
       - id: GATE_CONTRACT_STUB_OUTCOME
-        type: gateway
+        type: branch
         binding: test-outcome
         name: "Contract-Stub Outcome?"
 
       - id: IMPLEMENT_EXTERNAL_SYSTEM_STUBS
-        type: call-activity
+        type: sub-flow
         process: implement-external-system-stubs
         name: "Implement External System Stubs"
 
       # GREEN-shape: impl edited system source → rebuild and restart
       # before verifying.
       - id: REFRESH_AFTER_STUBS
-        type: call-activity
+        type: sub-flow
         process: refresh-external-producer
         name: "Refresh External Producer"
 
       - id: VERIFY_TESTS_PASS_CONTRACT_STUB
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify External System Contract Tests Pass Against the Stub"
         params:
@@ -2729,7 +2729,7 @@ processes:
       # routes straight to the end, which also avoids handing run-tests an
       # unresolved `${isolated-test-names}` (strict ExpandParams, run.go).
       - id: GATE_STUB_FIDELITY_PRESENT
-        type: gateway
+        type: branch
         binding: stub-fidelity-tests-present
         name: "Stub-Fidelity Tests Authored?"
 
@@ -2738,7 +2738,7 @@ processes:
       #   GREEN → the stub already honors exact-set / empty → done.
       #   RED   → implement the stub mappings → red→green.
       - id: PROBE_CONTRACT_STUB_ISOLATED
-        type: call-activity
+        type: sub-flow
         process: run-tests
         name: "Probe Stub-Fidelity Tests Against the Stub"
         params:
@@ -2746,24 +2746,24 @@ processes:
           test-names: ${isolated-test-names}
 
       - id: GATE_CONTRACT_STUB_ISOLATED_OUTCOME
-        type: gateway
+        type: branch
         binding: test-outcome
         name: "Stub-Fidelity Outcome?"
 
       # A fidelity gap is still a stub-mapping gap — reuse implement-external-
       # system-stubs for the red→green fix (plan 20260620-2348 Q2).
       - id: IMPLEMENT_EXTERNAL_SYSTEM_STUBS_ISOLATED
-        type: call-activity
+        type: sub-flow
         process: implement-external-system-stubs
         name: "Implement External System Stubs"
 
       - id: REFRESH_AFTER_STUBS_ISOLATED
-        type: call-activity
+        type: sub-flow
         process: refresh-external-producer
         name: "Refresh External Producer"
 
       - id: VERIFY_TESTS_PASS_CONTRACT_STUB_ISOLATED
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify Stub-Fidelity Tests Pass Against the Stub"
         params:
@@ -2778,11 +2778,11 @@ processes:
       # verify-tests-pass). A test-runner infra failure or an unrecognised
       # `test-outcome` is never a contract signal — surface it, don't branch.
       - id: TESTS_INFRA_HALT
-        type: error-end-event
+        type: halt
         name: "Test Runner Infra Failure"
 
       - id: UNKNOWN_TESTS_OUTCOME
-        type: error-end-event
+        type: halt
         name: "Unknown Tests Outcome"
 
       # Contract-real red on a real instance: the vendor/provider has not yet
@@ -2790,7 +2790,7 @@ processes:
       # human rather than burning fix-loop passes on code that cannot fix an
       # upstream sandbox. Name doubles as the diagram workflow label.
       - id: CONTRACT_REAL_UPSTREAM_GAP_HALT
-        type: error-end-event
+        type: halt
         name: "Contract-Real Red on a Real Instance — upstream/provider has not yet shipped this contract; not fixable in this repo"
 
     sequence-flows:
@@ -2862,7 +2862,7 @@ processes:
   # and the bounded escalation: only when the agent exits not-green (its
   # budget / no-progress stop rule fired) does VERIFY_TESTS_PASS go red and
   # route — through its human-approval gate — to the unexpected-failing-
-  # tests-fixer. No branch/gateway change here; the agent's inner loop just
+  # tests-fixer. No branch/branch change here; the agent's inner loop just
   # makes a red outer run the rare, genuinely-stuck case.
   implement-and-verify-system:
     name: "Implement and Verify System"
@@ -2897,7 +2897,7 @@ processes:
       # touched by the ticket's acceptance tests; otherwise route past everything
       # to the skip end-event so the linear chain advances to the next channel.
       - id: GATE_CHANNEL_TOUCHED
-        type: gateway
+        type: branch
         binding: channel-touched
         name: "Channel Touched?"
 
@@ -2914,22 +2914,22 @@ processes:
         name: "Resolve Inner Loop"
 
       - id: RUN_ACTION
-        type: call-activity
+        type: sub-flow
         process: ${action}
         name: "Run the Configured Agent"
 
       - id: BUILD_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: build-system
         name: "Build the System"
 
       - id: START_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: start-system-restart
         name: "Start the System"
 
       - id: VERIFY_TESTS_PASS
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify Tests Pass"
         # Scope is caller-bound. Behavioral cycles (`change-system-behavior`)
@@ -2953,21 +2953,21 @@ processes:
       # default none). test-after adds component tests + a mutation gate;
       # tdd is a later slice and halts loudly rather than running without it.
       - id: GATE_INNER_LOOP
-        type: gateway
+        type: branch
         binding: inner-loop-mode
         name: "Inner Loop Mode?"
 
       - id: VERIFY_INNER_LOOP
-        type: call-activity
+        type: sub-flow
         process: verify-inner-loop
         name: "Verify Inner Loop"
 
       - id: INNER_LOOP_TDD_UNSUPPORTED
-        type: error-end-event
+        type: halt
         name: "Inner-loop mode tdd is not implemented yet"
 
       - id: COMMIT_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit System Changes"
         params:
@@ -3006,7 +3006,7 @@ processes:
     start: RUN_COMPONENT_TESTS
     nodes:
       - id: RUN_COMPONENT_TESTS
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Run Component Tests"
         params:
@@ -3016,7 +3016,7 @@ processes:
           category: command
 
       - id: RUN_MUTATION_GATE
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Run Mutation Gate"
         params:
@@ -3038,24 +3038,24 @@ processes:
     start: REFACTOR_TESTS
     nodes:
       - id: REFACTOR_TESTS
-        type: call-activity
+        type: sub-flow
         process: refactor-tests
         name: "Refactor Tests"
 
       - id: COMPILE_TESTS
-        type: call-activity
+        type: sub-flow
         process: compile-tests
         name: "Compile Tests"
 
       # RED writes tests, not system source — start-only (no BUILD_SYSTEM).
       # `system start` is idempotent and lazy-builds the image when missing.
       - id: START_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: start-system
         name: "Start System"
 
       - id: VERIFY_TESTS_PASS
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify Tests Pass"
         # See `implement-and-verify-system` for the rationale — both
@@ -3071,7 +3071,7 @@ processes:
           test-names: ""
 
       - id: COMMIT_TESTS
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit Test Changes"
         params:
@@ -3095,7 +3095,7 @@ processes:
   # `implement-and-verify-*-driver-adapters` and by `implement-and-verify-
   # dsl`. Branches on `expected-test-result` (success → verify-tests-pass;
   # failure → verify-tests-fail). Note that `commit` runs unconditionally —
-  # the gateway is on the verify shape, not on whether to commit. WIP
+  # the branch is on the verify shape, not on whether to commit. WIP
   # acceptance tests carry a permanent env-var gate the orchestrator lifts
   # at verify time, so no enable/disable step is needed between layers.
   implement-test-layer:
@@ -3103,19 +3103,19 @@ processes:
     start: RUN_ACTION
     nodes:
       - id: RUN_ACTION
-        type: call-activity
+        type: sub-flow
         process: ${action}
         name: "Run the Configured Agent"
 
       - id: COMPILE_TESTS
-        type: call-activity
+        type: sub-flow
         process: compile-tests
         name: "Compile Tests"
 
       # RED writes tests, not system source — start-only (no BUILD_SYSTEM).
       # `system start` is idempotent and lazy-builds the image when missing.
       - id: START_SYSTEM
-        type: call-activity
+        type: sub-flow
         process: start-system
         name: "Start System"
 
@@ -3131,12 +3131,12 @@ processes:
       # START_SYSTEM still ran above on the none path — intentional: it is
       # idempotent and warms the system for the downstream adapter-impl + PROBE.
       - id: GATE_EXPECTED_TEST_RESULT
-        type: gateway
+        type: branch
         binding: at-verify-expectation
         name: "Expected Test Result?"
 
       - id: VERIFY_TESTS_PASS_FILTERED
-        type: call-activity
+        type: sub-flow
         process: verify-tests-pass
         name: "Verify Tests Pass"
         params:
@@ -3144,7 +3144,7 @@ processes:
           test-names: ${test-names}
 
       - id: VERIFY_TESTS_FAIL_FILTERED
-        type: call-activity
+        type: sub-flow
         process: verify-tests-fail
         name: "Verify Tests Fail"
         params:
@@ -3152,7 +3152,7 @@ processes:
           test-names: ${test-names}
 
       - id: COMMIT_LAYER
-        type: call-activity
+        type: sub-flow
         process: commit
         name: "Commit Layer Changes"
         params:
@@ -3165,7 +3165,7 @@ processes:
         name: "Test Layer Implemented"
 
       - id: UNKNOWN_EXPECTED_TEST_RESULT
-        type: error-end-event
+        type: halt
         name: "Unknown Expected Test Result"
 
     sequence-flows:
@@ -3197,7 +3197,7 @@ processes:
     start: RUN_TESTS
     nodes:
       - id: RUN_TESTS
-        type: call-activity
+        type: sub-flow
         process: run-tests
         name: "Run Tests"
         params:
@@ -3205,12 +3205,12 @@ processes:
           test-names: ${test-names}
 
       - id: GATE_TESTS_OUTCOME
-        type: gateway
+        type: branch
         binding: test-outcome
         name: "Test Outcome?"
 
       - id: FIX_UNEXPECTED_FAILING_TESTS
-        type: call-activity
+        type: sub-flow
         process: fix-unexpected-failing-tests
         name: "Fix Unexpected Test Failures"
         # Semantic fix-attempt cap (plan 20260530-1339). After 2 fix passes
@@ -3223,13 +3223,13 @@ processes:
         on-max-visits: FIX_LOOP_EXHAUSTED
 
       - id: GATE_CHARACTERIZE
-        type: gateway
+        type: branch
         binding: characterize
         name: "Characterizing?"
 
       # Same cap as FIX_UNEXPECTED_FAILING_TESTS.
       - id: FIX_CHARACTERIZATION_FAILING_TESTS
-        type: call-activity
+        type: sub-flow
         process: fix-characterization-failing-tests
         name: "Fix Failing Characterization Tests"
         max-visits: 2
@@ -3246,7 +3246,7 @@ processes:
         name: "Check Fix-Loop Progress"
 
       - id: GATE_FIX_PROGRESSING
-        type: gateway
+        type: branch
         binding: fix-loop-progressing
         name: "Fix Loop Progressing?"
 
@@ -3263,11 +3263,11 @@ processes:
         name: "Tests Pass Verified"
 
       - id: TESTS_INFRA_HALT
-        type: error-end-event
+        type: halt
         name: "Test Runner Infra Failure"
 
       - id: UNKNOWN_TESTS_OUTCOME
-        type: error-end-event
+        type: halt
         name: "Unknown Tests Outcome"
 
       # Halt target for the no-progress guard (plan 20260615-1845 Step 4).
@@ -3281,7 +3281,7 @@ processes:
       # it marks this as a loop-cap halt for the halt-terminals-are-error-end
       # invariant (internal/engine/statemachine/invariants.go).
       - id: FIX_LOOP_NO_PROGRESS_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Fix Loop Stalled — identical test failure after a fix pass (the fixer is not changing the failure; review the last test output and adjudicate system code vs. test)"
 
       # Halt target for the fixer-retry cap. The FIX path here is reached
@@ -3290,7 +3290,7 @@ processes:
       # halt — the human reviews it to adjudicate. Name is the concise
       # headline (it doubles as the diagram workflow label).
       - id: FIX_LOOP_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Fix Loop Exhausted — failing tests still red after 2 fix attempts (review the last test output; adjudicate system code vs. test)"
 
       # A rejected fixer dispatch is NOT a fix attempt. The fixer call-
@@ -3298,7 +3298,7 @@ processes:
       # future reject-without-run path fires), execute-agent's PRE gate
       # writes approval-outcome=rejected and returns via the soft
       # EXECUTE_AGENT_REJECTED_END — approval-outcome is shared State, so it
-      # is observable here. Without this gateway the rejected (never-run)
+      # is observable here. Without this branch the rejected (never-run)
       # dispatch would loop back to RUN_TESTS, count as a max-visits visit,
       # and after two such laps fire a misleading FIX_LOOP_EXHAUSTED
       # ("2 fix attempts" that never happened). Routing reject to its own
@@ -3306,17 +3306,17 @@ processes:
       # `fix` process's FIX_REJECTED_END: reject must halt, not loop,
       # because the downstream (RUN_TESTS) is a re-run of the failing step.
       - id: GATE_FIX_FLOW_APPROVED
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Fixer Dispatch Approved?"
 
       # Honest terminal for a declined fixer dispatch — distinct from
-      # FIX_LOOP_EXHAUSTED (the genuine count cap). error-end-event so the
+      # FIX_LOOP_EXHAUSTED (the genuine count cap). halt so the
       # decline halts the run instead of looking like a clean finish; the id
       # is deliberately NOT an _EXHAUSTED/STOP_ halt-marker (it is a reject-
       # halt, exactly like the `fix` process's FIX_REJECTED_END).
       - id: FIX_FLOW_NOT_APPROVED
-        type: error-end-event
+        type: halt
         name: "Fixer Dispatch Not Approved — operator declined the fix; run halted (this is not a counted fix attempt)"
 
     sequence-flows:
@@ -3345,7 +3345,7 @@ processes:
     start: RUN_TESTS
     nodes:
       - id: RUN_TESTS
-        type: call-activity
+        type: sub-flow
         process: run-tests
         name: "Run Tests"
         params:
@@ -3353,12 +3353,12 @@ processes:
           test-names: ${test-names}
 
       - id: GATE_TESTS_OUTCOME
-        type: gateway
+        type: branch
         binding: test-outcome
         name: "Test Outcome?"
 
       - id: FIX_UNEXPECTED_PASSING_TESTS
-        type: call-activity
+        type: sub-flow
         process: fix-unexpected-passing-tests
         name: "Fix Unexpectedly Passing Tests"
         # Semantic fix-attempt cap (plan 20260530-1339) — mirror of the
@@ -3369,13 +3369,13 @@ processes:
         on-max-visits: FIX_LOOP_EXHAUSTED
 
       - id: GATE_CHARACTERIZE
-        type: gateway
+        type: branch
         binding: characterize
         name: "Characterizing?"
 
       # Same cap as FIX_UNEXPECTED_PASSING_TESTS.
       - id: FIX_CHARACTERIZATION_PASSING_TESTS
-        type: call-activity
+        type: sub-flow
         process: fix-characterization-passing-tests
         name: "Fix Passing Characterization Tests"
         max-visits: 2
@@ -3395,11 +3395,11 @@ processes:
         name: "Tests Fail Verified"
 
       - id: TESTS_INFRA_HALT
-        type: error-end-event
+        type: halt
         name: "Test Runner Infra Failure"
 
       - id: UNKNOWN_TESTS_OUTCOME
-        type: error-end-event
+        type: halt
         name: "Unknown Tests Outcome"
 
       # Halt target for the fixer-retry cap. ASYMMETRIC with the
@@ -3409,24 +3409,24 @@ processes:
       # is no verify tail to surface — the name is authored self-contained
       # from the attempt count + the must-fail-still-green framing.
       - id: FIX_LOOP_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Fix Loop Exhausted — must-fail tests still green after 2 fix attempts (no failure output exists; adjudicate system behaviour vs. test expectation)"
 
       # Mirror of the verify-tests-pass guard: a rejected fixer dispatch is
       # NOT a fix attempt. The fixer is category:human; a decline writes
       # approval-outcome=rejected (shared State) and returns via the soft
-      # EXECUTE_AGENT_REJECTED_END. Without this gateway the never-run
+      # EXECUTE_AGENT_REJECTED_END. Without this branch the never-run
       # dispatch loops back to RUN_TESTS, counts a max-visits visit, and
       # eventually fires a misleading FIX_LOOP_EXHAUSTED. Route reject to its
       # own honest terminal instead. See the verify-tests-pass twin for the
       # full rationale.
       - id: GATE_FIX_FLOW_APPROVED
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Fixer Dispatch Approved?"
 
       - id: FIX_FLOW_NOT_APPROVED
-        type: error-end-event
+        type: halt
         name: "Fixer Dispatch Not Approved — operator declined the fix; run halted (this is not a counted fix attempt)"
 
     sequence-flows:
@@ -3466,7 +3466,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3509,7 +3509,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3562,7 +3562,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3610,7 +3610,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3660,7 +3660,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3699,7 +3699,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3729,7 +3729,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3792,7 +3792,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3827,7 +3827,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3859,7 +3859,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3886,7 +3886,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3910,7 +3910,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3942,7 +3942,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -3965,7 +3965,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4008,7 +4008,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4040,7 +4040,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4065,7 +4065,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4089,7 +4089,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4120,7 +4120,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4175,7 +4175,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4205,7 +4205,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4241,7 +4241,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4299,12 +4299,12 @@ processes:
         name: "Story Needs Merge?"
 
       - id: GATE_STORY_MERGE_NEEDED
-        type: gateway
+        type: branch
         binding: story-merge-needed
         name: "Merge Needed?"
 
       - id: MERGE_USE_CASES
-        type: call-activity
+        type: sub-flow
         process: merge-use-cases
         name: "Merge Into Use Cases"
 
@@ -4346,7 +4346,7 @@ processes:
         optional: true
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4379,7 +4379,7 @@ processes:
         type: string
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4406,7 +4406,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4432,7 +4432,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4473,7 +4473,7 @@ processes:
         name: "Snapshot the Working Tree for the Stand-in Check"
 
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4489,12 +4489,12 @@ processes:
         name: "Check Whether the Fixer Changed a Stand-in"
 
       - id: GATE_STAND_INS_CHANGED
-        type: gateway
+        type: branch
         binding: stand-ins-changed
         name: "Stand-ins Changed?"
 
       - id: RESTART_EXTERNAL_SYSTEMS
-        type: call-activity
+        type: sub-flow
         process: restart-external-systems
         name: "Restart External Stand-ins Only"
 
@@ -4526,7 +4526,7 @@ processes:
         name: "Snapshot the Working Tree for the Stand-in Check"
 
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -4543,12 +4543,12 @@ processes:
         name: "Check Whether the Fixer Changed a Stand-in"
 
       - id: GATE_STAND_INS_CHANGED
-        type: gateway
+        type: branch
         binding: stand-ins-changed
         name: "Stand-ins Changed?"
 
       - id: RESTART_EXTERNAL_SYSTEMS
-        type: call-activity
+        type: sub-flow
         process: restart-external-systems
         name: "Restart External Stand-ins Only"
 
@@ -4573,7 +4573,7 @@ processes:
     start: EXECUTE_COMMAND
     nodes:
       - id: EXECUTE_COMMAND
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Dispatch the Command"
         params:
@@ -4597,7 +4597,7 @@ processes:
     start: EXECUTE_COMMAND
     nodes:
       - id: EXECUTE_COMMAND
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Dispatch the Command"
         params:
@@ -4620,7 +4620,7 @@ processes:
   # `setupCommands` from tests.yaml (npm ci for TS, gradle clean compile for
   # Java, restore for .NET). It is idempotent — N runs leave the same state
   # as one — so it is dispatched unconditionally at the very top of
-  # `implement-ticket` (before the ticket-kind gateway and OUTSIDE the
+  # `implement-ticket` (before the ticket-kind branch and OUTSIDE the
   # verify-tests-pass fix loop), covering every ticket kind rather than
   # riding on the incidental `npm ci` inside `compile-tests` on the
   # test-authoring paths. See plan 20260617-1456.
@@ -4630,7 +4630,7 @@ processes:
     start: EXECUTE_COMMAND
     nodes:
       - id: EXECUTE_COMMAND
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Dispatch the Command"
         params:
@@ -4652,7 +4652,7 @@ processes:
     start: EXECUTE_COMMAND
     nodes:
       - id: EXECUTE_COMMAND
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Dispatch the Command"
         params:
@@ -4681,7 +4681,7 @@ processes:
     start: EXECUTE_COMMAND
     nodes:
       - id: EXECUTE_COMMAND
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Dispatch the Command"
         params:
@@ -4730,7 +4730,7 @@ processes:
     start: EXECUTE_COMMAND
     nodes:
       - id: EXECUTE_COMMAND
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Dispatch the Command"
         params:
@@ -4752,7 +4752,7 @@ processes:
     start: EXECUTE_COMMAND
     nodes:
       - id: EXECUTE_COMMAND
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Dispatch the Command"
         params:
@@ -4788,7 +4788,7 @@ processes:
     start: EXECUTE_COMMAND
     nodes:
       - id: EXECUTE_COMMAND
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Dispatch the Command"
         params:
@@ -4828,7 +4828,7 @@ processes:
     start: EXECUTE_COMMAND
     nodes:
       - id: EXECUTE_COMMAND
-        type: call-activity
+        type: sub-flow
         process: execute-command
         name: "Dispatch the Command"
         params:
@@ -4861,16 +4861,16 @@ processes:
   # caller to read. Q3 = A (exit-only; caller owns NO branch).
   #
   # Both branches terminate via plain `end-event` rather than
-  # `error-end-event` — the latter would propagate as a Go error all the
+  # `halt` — the latter would propagate as a Go error all the
   # way up through every parent process, which is too coarse for a
   # human-driven NO ("I'd rather not run this fix") that the operator
   # wants to surface as a graceful abort, not a stack-traced failure.
   #
-  # `wrapCallActivity` (statemachine/run.go) push/pops Params but leaves
+  # `wrapSubFlow` (statemachine/run.go) push/pops Params but leaves
   # State shared with the caller, so `approval-outcome` flows back to the
   # caller's scope. Every caller (`fix`, `execute-agent`, `execute-command`)
-  # therefore follows its `APPROVE_PRE` call-activity with a
-  # `GATE_APPROVED_PRE` gateway on `approval-outcome` that routes the
+  # therefore follows its `APPROVE_PRE` sub-flow with a
+  # `GATE_APPROVED_PRE` branch on `approval-outcome` that routes the
   # rejected branch to a dedicated `*_REJECTED_END` end-event. Without
   # that caller-side gate the unconditional out-edge would silently fall
   # through to the next node — the exact bug that motivated this
@@ -4879,7 +4879,7 @@ processes:
   # `execute-agent`'s APPROVE_POST is the one exception to the "rejection
   # is a soft-skip" pattern: it gates on `approval-outcome` like every
   # other approve site but routes the rejected branch to an
-  # `error-end-event` rather than a plain end-event, so the entire run
+  # `halt` rather than a plain end-event, so the entire run
   # halts. Rationale lives at the gate (search for
   # `EXECUTE_AGENT_OUTPUT_REJECTED_END`): POST rejection means "the
   # agent's output is broken, don't accept it," and letting the caller
@@ -4902,7 +4902,7 @@ processes:
         name: "${question}"
 
       - id: GATE_APPROVED
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Approval Outcome?"
 
@@ -4967,7 +4967,7 @@ processes:
     start: APPROVE_PRE
     nodes:
       - id: APPROVE_PRE
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Request Approval"
         params:
@@ -4977,7 +4977,7 @@ processes:
           category: ${category}
 
       - id: GATE_APPROVED_PRE
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Approval Outcome?"
 
@@ -5006,7 +5006,7 @@ processes:
       # correct a too-narrow scope: FIX loops back to RUN_AGENT against the
       # identical scope:, so the only loop-free, honest option is a halt.
       - id: GATE_SCOPE_EXCEPTION_REQUESTED
-        type: gateway
+        type: branch
         binding: scope-exception-requested
         name: "Scope Exception Requested?"
 
@@ -5031,22 +5031,22 @@ processes:
         name: "Categorize Scope Exception"
 
       - id: GATE_SCOPE_EXCEPTION_NEEDS_ESCC
-        type: gateway
+        type: branch
         binding: scope-exception-kind
         name: "Scope Exception Kind?"
 
       - id: GATE_OUTPUTS_AND_SCOPES_VALID
-        type: gateway
+        type: branch
         binding: outputs-and-scopes-valid
         name: "Outputs and Scopes Valid?"
 
       - id: GATE_FIX_ON_FAILURE
-        type: gateway
+        type: branch
         binding: fix-on-failure-enabled
         name: "Fix on Failure Enabled?"
 
       - id: FIX
-        type: call-activity
+        type: sub-flow
         process: fix
         name: "Fix the Failure"
         # Semantic fix-attempt cap (plan 20260530-1604). The FIX -> RUN_AGENT
@@ -5061,19 +5061,19 @@ processes:
 
       # Red reviewer loop (plan 20261109-1257); see the doc-block above.
       - id: GATE_REVIEWER_CONFIGURED
-        type: gateway
+        type: branch
         binding: reviewer-configured
         name: "Reviewer Configured?"
 
       # Calls the reviewer MID named by the `reviewer` param. The MID passes
       # `reviewer: ""` so its own execute-agent does not review again.
       - id: RUN_REVIEWER
-        type: call-activity
+        type: sub-flow
         process: ${reviewer}
         name: "Review the Agent Output"
 
       - id: GATE_REVIEW_FINDINGS
-        type: gateway
+        type: branch
         binding: review-has-blocking-findings
         name: "Blocking Review Findings?"
 
@@ -5097,7 +5097,7 @@ processes:
         name: "Summarize Review Findings"
 
       - id: APPROVE_POST
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Confirm Approval"
         params:
@@ -5113,7 +5113,7 @@ processes:
       # ${review-summary} only exist on the reviewed path, and the question
       # expands strictly.
       - id: APPROVE_POST_REVIEWED
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Confirm Approval (Reviewed)"
         params:
@@ -5121,7 +5121,7 @@ processes:
           category: ${category}
 
       - id: GATE_APPROVED_POST
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Approval Outcome?"
 
@@ -5131,7 +5131,7 @@ processes:
       # Three Amigos agree (plan 20261109-1255). `fix` resets the param so a
       # fixer's rejected output still halts.
       - id: GATE_RETURN_ON_POST_REJECTION
-        type: gateway
+        type: branch
         binding: return-on-post-rejection
         name: "Caller Handles Rejection?"
 
@@ -5147,7 +5147,7 @@ processes:
         type: end-event
         name: "Agent Dispatch Rejected"
 
-      # POST rejection is treated as a hard abort (error-end-event), not the
+      # POST rejection is treated as a hard abort (halt), not the
       # soft-skip used for PRE rejection. Rationale: PRE rejection means "I
       # don't want to run this agent right now" — no output was produced, so
       # letting the caller continue is harmless (the downstream phase will
@@ -5158,18 +5158,18 @@ processes:
       # applies to fix-rejection (a recoverable choice), not to output-
       # rejection (a workflow-halting verdict).
       - id: EXECUTE_AGENT_OUTPUT_REJECTED_END
-        type: error-end-event
+        type: halt
         name: "Agent Output Rejected"
 
       # Scope-exception halt (Layer 1). Distinct from OUTPUT_REJECTED above:
       # that terminal means "operator rejected broken output"; this one means
       # "agent refused to write outside scope — the workflow was authored with a
       # too-narrow scope:, a human must widen it." Modelled as an
-      # error-end-event (deliberate halt, not a soft skip); the caller phase
+      # halt (deliberate halt, not a soft skip); the caller phase
       # decides what to do with the verdict. This MID's contract is "I
       # refused to write outside scope, here's the envelope."
       - id: STOP_SCOPE_VIOLATION
-        type: error-end-event
+        type: halt
         name: "Scope Violation — Agent Refused"
 
       # Guard B's teaching halt (plan 20260620-2348). Reached when a
@@ -5183,7 +5183,7 @@ processes:
       # error-end (its kind is pinned in transitions_test.go, mirroring
       # CONTRACT_REAL_UPSTREAM_GAP_HALT).
       - id: ESCC_UNDECLARED_HALT
-        type: error-end-event
+        type: halt
         name: "External System Contract Criteria Undeclared — add a ## External System Contract Criteria section naming the external system and re-run"
 
       # Guard B's other teaching halt (plan 20260708-1038, rehearsal #72).
@@ -5198,7 +5198,7 @@ processes:
       # (terminal-event names are not param-expanded); this label carries the
       # static instruction.
       - id: CONTRADICTORY_TESTS_HALT
-        type: error-end-event
+        type: halt
         name: "Contradictory Acceptance Test — reconcile the pre-existing test via acceptance-test-writer (do not widen scope) and re-run"
 
       # Halt target for the fixer-retry cap (plan 20260530-1604). Reached on
@@ -5209,7 +5209,7 @@ processes:
       # EXECUTE_AGENT_OUTPUT_REJECTED_END (operator rejected output): this
       # is the automated-recovery-exhausted verdict.
       - id: AGENT_FIX_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Agent Fix Exhausted — ${task-name} output still invalid after 2 fix attempts (widen scope or adjudicate)"
 
     sequence-flows:
@@ -5260,7 +5260,7 @@ processes:
     start: APPROVE_PRE
     nodes:
       - id: APPROVE_PRE
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Request Approval"
         params:
@@ -5271,7 +5271,7 @@ processes:
           category: ${category}
 
       - id: GATE_APPROVED_PRE
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Approval Outcome?"
 
@@ -5281,17 +5281,17 @@ processes:
         name: "Run command ${command}"
 
       - id: GATE_COMMAND_SUCCEEDED
-        type: gateway
+        type: branch
         binding: command-succeeded
         name: "Command Succeeded?"
 
       - id: GATE_FIX_ON_FAILURE
-        type: gateway
+        type: branch
         binding: fix-on-failure-enabled
         name: "Fix on Failure Enabled?"
 
       - id: FIX
-        type: call-activity
+        type: sub-flow
         process: fix
         name: "Fix the Failure"
         # Semantic fix-attempt cap (plan 20260530-1604), mirroring the
@@ -5318,7 +5318,7 @@ processes:
       # fixer's scope (the rehearsal-71 Lombok/compile signature). Name is
       # the concise headline (doubles as the diagram workflow label).
       - id: COMMAND_FIX_EXHAUSTED
-        type: error-end-event
+        type: halt
         name: "Command Fix Exhausted — ${command} still failing after 2 fix attempts (likely out of fixer scope)"
 
     sequence-flows:
@@ -5343,7 +5343,7 @@ processes:
     start: APPROVE_PRE
     nodes:
       - id: APPROVE_PRE
-        type: call-activity
+        type: sub-flow
         process: approve
         name: "Request Approval"
         params:
@@ -5354,12 +5354,12 @@ processes:
           category: human
 
       - id: GATE_APPROVED_PRE
-        type: gateway
+        type: branch
         binding: approval-outcome
         name: "Approval Outcome?"
 
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -5402,7 +5402,7 @@ processes:
           # both cases the writer-wrapper that owns the surrounding
           # subprocess declares `task-name: <writer-MID>` at its
           # call-site (see e.g. write-and-verify-acceptance-tests'
-          # children), and wrapCallActivity merges parent params into
+          # children), and wrapSubFlow merges parent params into
           # children, so the originating-MID identity is in Params when
           # this line evaluates. The expansion happens before task-name
           # is shadowed by the fix-* override on the line above.
@@ -5413,8 +5413,8 @@ processes:
         name: "Fix Complete"
 
       # D2/D3 (plan 20260530-1604): fix-reject is a HARD HALT, not a soft
-      # skip. Modelled as error-end-event so it propagates up through the
-      # FIX call-activity in BOTH execute-command and execute-agent (they
+      # skip. Modelled as halt so it propagates up through the
+      # FIX sub-flow in BOTH execute-command and execute-agent (they
       # share this one `fix` process), giving the operator a clean exit and
       # making `--auto` halt immediately on EOF-auto-reject — zero retry
       # burn. This is the DELIBERATE exception to the documented
@@ -5425,7 +5425,7 @@ processes:
       # failed — so reject must halt, not loop. Routes/halts like
       # STOP_SCOPE_VIOLATION.
       - id: FIX_REJECTED_END
-        type: error-end-event
+        type: halt
         name: "Fix Declined — Run Halted"
 
     sequence-flows:

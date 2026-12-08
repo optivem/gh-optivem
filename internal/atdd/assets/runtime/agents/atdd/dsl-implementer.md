@@ -41,7 +41,7 @@ ${feedback-section}
    (a) Signature in the System Driver Port (`${system-driver-port}`); throwing `"TODO: System Driver"` stub in the System Driver Adapter (`${system-driver-adapter}`).
 <!-- if:external-systems -->   (b) Signature in the External System Driver Port (`${external-system-driver-port}`); throwing `"TODO: External System Driver"` stub in the External System Driver Adapter (`${external-system-driver-adapter}`).<!-- end-if -->
 3. Before emitting outputs, set each `*-port-changed` flag per the rules in the Notes section below.
-4. Emit the phase-output flag(s) listed under `## Outputs` for this invocation. Every flag listed for this invocation **MUST** be emitted before completing — unset is a bug, not a default `false`. The downstream gateway picks the next task from the flag values.
+4. Emit the phase-output flag(s) listed under `## Outputs` for this invocation. Every flag listed for this invocation **MUST** be emitted before completing — unset is a bug, not a default `false`. The downstream branch picks the next task from the flag values.
 
 ## Outputs
 
@@ -49,7 +49,7 @@ ${expected-outputs}
 
 Notes:
 
-- Both required keys MUST be emitted — the downstream gateway treats *unset* as an error (no implicit default).
+- Both required keys MUST be emitted — the downstream branch treats *unset* as an error (no implicit default).
 - Each `*-port-changed` flag is keyed on the port **directory**. List every file you wrote and set the flag `true` if any file sits under the flag's port directory (interface, DTO, enum — anything). `system-driver-port-changed` covers `${system-driver-port}/**`<!-- if:external-systems -->; `external-driver-port-changed` covers `${external-system-driver-port}/**`<!-- end-if -->. The dispatcher's `validate-outputs-and-scopes` re-derives directory keying from `${changed-files}`, so an incorrect value mis-routes the cycle.
 - `scope-exception-files` / `scope-exception-reason` are the envelope from the prepended `scope.md`. Emit only when you read or wrote outside scope.
 

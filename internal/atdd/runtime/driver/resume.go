@@ -26,7 +26,7 @@ var resumableUnits = map[string]bool{
 var resumeExcludeParams = []string{"external-system-name"}
 
 // resumeUnitKeyState scopes characterize's layer units to the current use
-// case: the same call-activity runs once per use case, so its marker must
+// case: the same sub-flow runs once per use case, so its marker must
 // name the use case (ticket flows never set use-case-id; their unit ids are
 // unchanged).
 var resumeUnitKeyState = []string{actions.CtxKeyUseCaseID}

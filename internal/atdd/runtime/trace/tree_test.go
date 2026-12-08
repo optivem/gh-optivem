@@ -17,7 +17,7 @@ func treeDeps(buf *bytes.Buffer) Deps {
 	return Deps{Out: io.Discard, Tree: NewTreeWriter(buf)}.withDefaults()
 }
 
-func TestTree_NestsChildrenUnderCallActivity(t *testing.T) {
+func TestTree_NestsChildrenUnderSubFlow(t *testing.T) {
 	prevNow := nowFn
 	nowFn = fixedClock
 	t.Cleanup(func() { nowFn = prevNow })
@@ -33,7 +33,7 @@ func TestTree_NestsChildrenUnderCallActivity(t *testing.T) {
 	}, deps)
 	parent := wrap(statemachine.Node{
 		ID:   "AT_CYCLE",
-		Kind: statemachine.CallActivity,
+		Kind: statemachine.SubFlow,
 		Raw:  statemachine.RawNode{Process: "acceptance-cycle"},
 		Fn: func(ctx *statemachine.Context) statemachine.Outcome {
 			child(ctx)
@@ -46,7 +46,7 @@ func TestTree_NestsChildrenUnderCallActivity(t *testing.T) {
 	got := buf.String()
 	// Parent header at depth 0 (no indent); child header at depth 1 (2 spaces).
 	wantSubs := []string{
-		"> AT_CYCLE  kind=call-activity process=acceptance-cycle",
+		"> AT_CYCLE  kind=sub-flow process=acceptance-cycle",
 		"  > WRITE_AT  kind=user-task agent=acceptance-test-writer",
 		"  agent: acceptance-test-writer",
 	}
@@ -59,10 +59,10 @@ func TestTree_NestsChildrenUnderCallActivity(t *testing.T) {
 	lines := strings.Split(got, "\n")
 	for _, l := range lines {
 		if strings.Contains(l, "WRITE_AT") && !strings.HasPrefix(l, "  ") {
-			t.Errorf("child line should be indented under the call-activity; got %q", l)
+			t.Errorf("child line should be indented under the sub-flow; got %q", l)
 		}
 		if strings.Contains(l, "> AT_CYCLE") && strings.HasPrefix(l, " ") {
-			t.Errorf("call-activity header should sit at the root; got %q", l)
+			t.Errorf("sub-flow header should sit at the root; got %q", l)
 		}
 	}
 }
@@ -81,10 +81,10 @@ func TestTree_AnnotatesLoopBackRetryWithinScope(t *testing.T) {
 		Raw:  statemachine.RawNode{Action: "run_tests"},
 		Fn:   func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} },
 	}, deps)
-	// One call-activity that dispatches the same node twice — a loop-back.
+	// One sub-flow that dispatches the same node twice — a loop-back.
 	parent := wrap(statemachine.Node{
 		ID:   "CT_CYCLE",
-		Kind: statemachine.CallActivity,
+		Kind: statemachine.SubFlow,
 		Raw:  statemachine.RawNode{Process: "contract-cycle"},
 		Fn: func(ctx *statemachine.Context) statemachine.Outcome {
 			child(ctx)
@@ -121,7 +121,7 @@ func TestTree_SameNodeInDistinctScopesIsNotRetry(t *testing.T) {
 	mkParent := func(id string) statemachine.NodeFn {
 		return wrap(statemachine.Node{
 			ID:   id,
-			Kind: statemachine.CallActivity,
+			Kind: statemachine.SubFlow,
 			Raw:  statemachine.RawNode{Process: "cycle"},
 			Fn: func(ctx *statemachine.Context) statemachine.Outcome {
 				child(ctx)
@@ -135,7 +135,7 @@ func TestTree_SameNodeInDistinctScopesIsNotRetry(t *testing.T) {
 	mkParent("CYCLE_B")(ctx)
 
 	got := buf.String()
-	// COMMIT fires once per distinct call-activity invocation → fresh scope
+	// COMMIT fires once per distinct sub-flow invocation → fresh scope
 	// instance each time → never a retry.
 	if strings.Contains(got, "↻ retry") {
 		t.Errorf("the same node in two distinct sub-process invocations must not read as a retry; got:\n%s", got)
@@ -224,7 +224,7 @@ func TestTree_InfraHaltRendersDiagnosticInline(t *testing.T) {
 	deps := treeDeps(&buf)
 	node := wrap(statemachine.Node{
 		ID:   "TESTS_INFRA_HALT",
-		Kind: statemachine.ErrorEndEvent,
+		Kind: statemachine.Halt,
 		Fn:   func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} },
 	}, deps)
 

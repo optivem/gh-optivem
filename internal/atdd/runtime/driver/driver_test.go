@@ -117,7 +117,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -137,7 +137,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -161,7 +161,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -178,7 +178,7 @@ processes:
 
 // templatedYAML mirrors the structural_cycle's parameterised user-task: the
 // agent / description fields carry ${…} placeholders that only resolve once
-// Context.Params is populated by the calling call-activity. The dispatcher
+// Context.Params is populated by the calling sub-flow. The dispatcher
 // must expand these before printing them or passing them to clauderun.
 const templatedYAML = `
 processes:
@@ -212,7 +212,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -477,8 +477,8 @@ func TestClaudeRunDispatch_HumanCategoryForcesInteractive(t *testing.T) {
 
 	ctx := newCtxWithIssue()
 	// In production, this is propagated from the outer execute-agent
-	// call-activity's `params: { category: human }` via wrapCallActivity.
-	// The test fixture's user-task has no surrounding call-activity layer,
+	// sub-flow's `params: { category: human }` via wrapSubFlow.
+	// The test fixture's user-task has no surrounding sub-flow layer,
 	// so we seed ctx.Params directly to mirror that state at dispatch time.
 	ctx.Params["category"] = "human"
 
@@ -602,7 +602,7 @@ func TestManualAgents_NoHaltsRun(t *testing.T) {
 func TestClaudeRunDispatch_ExpandsTemplatedNodeFields(t *testing.T) {
 	// The structural_cycle reuses one set of YAML nodes across
 	// SYSTEM_INTERFACE_REDESIGN_CYCLE / SYSTEM_IMPLEMENTATION_REFACTORING_CYCLE by injecting
-	// ${agent} / ${change_type} via call-activity params. The dispatcher
+	// ${agent} / ${change_type} via sub-flow params. The dispatcher
 	// must resolve raw.Agent before looking up the embedded prompt —
 	// otherwise it would try to load a prompt named "${agent}", which
 	// doesn't exist.
@@ -1041,9 +1041,9 @@ func TestRunState_PromptLogPathNilIsEmpty(t *testing.T) {
 // ASK_HUMAN user-task + an end event — used to verify
 // wrapAgentDispatchers installs the approve-specific dispatcher (not
 // the hard-halting human-stop one) for the ASK_HUMAN node. We omit
-// the gateway here because Bind() requires a GateFn registry, which
+// the branch here because Bind() requires a GateFn registry, which
 // is out of scope for these tests — the dispatcher writes the state
-// key directly, and the gateway is exercised by the gates package
+// key directly, and the branch is exercised by the gates package
 // tests.
 const approveYAML = `
 processes:
@@ -1089,7 +1089,7 @@ func TestApproveDispatcher_YesWritesApproved(t *testing.T) {
 
 func TestApproveDispatcher_NoWritesRejected_NoErr(t *testing.T) {
 	// CRITICAL: this is the asymmetry from newHumanStopDispatcher.
-	// approve's NO must NOT halt — the gateway routes the reject branch.
+	// approve's NO must NOT halt — the branch routes the reject branch.
 	// Force a TTY so the interactive reject path runs rather than the
 	// no-TTY pending-human yield (covered separately below).
 	prevTTY := stdinIsTTYFn

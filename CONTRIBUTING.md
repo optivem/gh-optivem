@@ -162,7 +162,7 @@ cd ../shop
 bash ../gh-optivem/scripts/atdd-rehearsal.sh 78 --config gh-optivem-monolith-java.yaml --auto --headless
 ```
 
-> **#78 is a structural refactor with no behavior change.** Task-kind ticket (Checklist body, not Gherkin AC) labelled `subtype:system-refactor`, so the `implement-ticket` gateway routes `ticket-kind == task` → `task-subtype == system-refactor` → the `refactor-system-structure` CYCLE. The cart-line discount + shipping-fee math is extracted into an internal `OrderPricing` component; the full regression runs GREEN with no AT-red phase and no DSL/driver/port change.
+> **#78 is a structural refactor with no behavior change.** Task-kind ticket (Checklist body, not Gherkin AC) labelled `subtype:system-refactor`, so the `implement-ticket` branch routes `ticket-kind == task` → `task-subtype == system-refactor` → the `refactor-system-structure` CYCLE. The cart-line discount + shipping-fee math is extracted into an internal `OrderPricing` component; the full regression runs GREEN with no AT-red phase and no DSL/driver/port change.
 
 For structural refactor — test structure
 

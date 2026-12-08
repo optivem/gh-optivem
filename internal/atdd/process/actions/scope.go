@@ -79,7 +79,7 @@ const (
 func (a actions) checkPhaseScope(ctx *statemachine.Context) statemachine.Outcome {
 	phaseID := ctx.Params["phase-id"]
 	if phaseID == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("check_phase_scope: phase-id not set in Params — the call-activity invoking the writing-agent MID must pass phase-id")}
+		return statemachine.Outcome{Err: fmt.Errorf("check_phase_scope: phase-id not set in Params — the sub-flow invoking the writing-agent MID must pass phase-id")}
 	}
 
 	if a.deps.Engine == nil {

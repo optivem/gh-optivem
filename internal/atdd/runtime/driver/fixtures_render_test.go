@@ -33,7 +33,7 @@ import (
 // dispatcher would see it.
 //
 // On a config with no external-systems: registry the external-system anchors
-// are not unrolled, so the walk reaches their static call-activity with no
+// are not unrolled, so the walk reaches their static sub-flow with no
 // external-system-name. A run never does: validate-external-systems-registered
 // runs first and errors on any touched system the registry lacks. Those
 // dispatches are skipped (underExternalSystemAnchor).

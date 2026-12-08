@@ -314,11 +314,11 @@ func runScopeResolutionChecks(cfg *projectconfig.Config, eng *statemachine.Engin
 	return failures
 }
 
-// firstConcreteMID returns the first execute-agent call-activity in proc whose
+// firstConcreteMID returns the first execute-agent sub-flow in proc whose
 // task-name is a concrete value (non-empty, no ${…} placeholder).
 func firstConcreteMID(proc *statemachine.Process) (statemachine.Node, bool) {
 	for _, node := range proc.Nodes {
-		if node.Kind != statemachine.CallActivity || node.Raw.Process != "execute-agent" {
+		if node.Kind != statemachine.SubFlow || node.Raw.Process != "execute-agent" {
 			continue
 		}
 		task := node.Raw.Params["task-name"]
@@ -513,7 +513,7 @@ func collectSuiteLiterals(eng *statemachine.Engine) []string {
 // suite-existence sweep. collectSuiteLiterals validates the concrete `suite:`
 // literals but deliberately skips `${…}` placeholders; this pass closes that
 // gap by walking the engine's call graph from its root processes, threading
-// each call-activity's resolved param environment down into the callee exactly
+// each sub-flow's resolved param environment down into the callee exactly
 // as the runtime's ExpandParams params-chain does, and flagging any node whose
 // `suite` param cannot be resolved to a concrete value from static call-site
 // params — i.e. one that bottoms out in runtime state.
@@ -532,7 +532,7 @@ func runEffectiveSuiteResolutionChecks(eng *statemachine.Engine) []string {
 	if eng == nil {
 		return nil
 	}
-	// Root processes = those never targeted by a call-activity. The walk
+	// Root processes = those never targeted by a sub-flow. The walk
 	// starts there with an empty env; concrete `suite:` values are bound at
 	// intermediate call sites and propagate down through `${suite}` forwarders.
 	w := &suiteWalker{
@@ -552,7 +552,7 @@ func runEffectiveSuiteResolutionChecks(eng *statemachine.Engine) []string {
 	return out
 }
 
-// rootProcessNames returns the processes never targeted by a call-activity,
+// rootProcessNames returns the processes never targeted by a sub-flow,
 // in sorted order for a deterministic walk.
 func rootProcessNames(eng *statemachine.Engine) []string {
 	called := map[string]bool{}

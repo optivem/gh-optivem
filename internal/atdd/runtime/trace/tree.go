@@ -20,7 +20,7 @@ import (
 // leaves the partial tree on disk.
 //
 // Nesting works because sub-processes run synchronously inside their
-// call-activity NodeFn (statemachine.wrapCallActivity calls runProcess
+// sub-flow NodeFn (statemachine.wrapSubFlow calls runProcess
 // inline): wrap() pushes before inner() and pops after, so every child node
 // records depth+1 and indents under its parent. Each push also opens a fresh
 // scope-instance id, so a node id that recurs in two distinct sub-process
@@ -60,7 +60,7 @@ func NewTreeWriter(w io.Writer) *TreeWriter {
 
 // enter records a node fire and returns the depth + 1-based occurrence the
 // Event should carry. Called by wrap() before inner() (and before any
-// call-activity push), so the node is attributed to its own enclosing scope.
+// sub-flow push), so the node is attributed to its own enclosing scope.
 func (t *TreeWriter) enter(nodeID string) (depth, occurrence int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -75,7 +75,7 @@ func (t *TreeWriter) enter(nodeID string) (depth, occurrence int) {
 
 // push opens a new sub-process scope: children fired before the matching pop
 // record one greater depth and key their occurrence counts under a fresh
-// scope-instance id. Called by wrap() for call-activity nodes immediately
+// scope-instance id. Called by wrap() for sub-flow nodes immediately
 // before inner() runs the sub-process inline.
 func (t *TreeWriter) push() {
 	t.mu.Lock()
@@ -86,7 +86,7 @@ func (t *TreeWriter) push() {
 }
 
 // pop closes the most recent scope opened by push. Called by wrap() after the
-// call-activity's inner() returns. Defensive against underflow so a stray pop
+// sub-flow's inner() returns. Defensive against underflow so a stray pop
 // can never panic the run.
 func (t *TreeWriter) pop() {
 	t.mu.Lock()

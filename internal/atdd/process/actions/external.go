@@ -146,7 +146,7 @@ func (a actions) validateRedesignExternalRequiresESCC(ctx *statemachine.Context)
 
 // resolveExternalSystem runs at the START of each unrolled external-system
 // contract-cycle clone (plan 20260615-0755 Items 2 + 4). Each clone bakes its
-// own external-system-name + real-kind into ctx.Params at the call-activity
+// own external-system-name + real-kind into ctx.Params at the sub-flow
 // entry; this action reads those baked params and:
 //
 //  1. Self-guards the clone — stamps ctx.State["external-system-touched"]
@@ -155,7 +155,7 @@ func (a actions) validateRedesignExternalRequiresESCC(ctx *statemachine.Context)
 //     the whole cycle to its skip end-event, so a ticket runs only the cycles
 //     for the external systems it actually touched.
 //  2. Copies the baked real-kind param into gate-readable state — the
-//     param→State shim (plan verify A): baked call-activity params land in
+//     param→State shim (plan verify A): baked sub-flow params land in
 //     ctx.Params, but GATE_CONTRACT_REAL_RED_KIND reads ctx.State["real-kind"],
 //     and the two spaces have no automatic bridge. The gate binding itself is
 //     unchanged.

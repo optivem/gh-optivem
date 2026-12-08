@@ -58,7 +58,7 @@ type sliceSpec struct {
 
 	// expectedTestResult is the per-slice expected-red / expected-green gate
 	// (plan Item 3, D-red-gate), expressed as the `expected-test-result`
-	// call-activity param the slice is entered with. It is NOT a new gate: the
+	// sub-flow param the slice is entered with. It is NOT a new gate: the
 	// slice's existing verify nodes (GATE_EXPECTED_TEST_RESULT → verify-tests-
 	// fail / verify-tests-pass) already enforce it via the `test-outcome`
 	// classification, so seeding the right value here IS the success gate.

@@ -1,5 +1,5 @@
-// Package gates holds the gateway-evaluator registry. Every YAML node of
-// type `gateway` carries a `binding:` string; that string maps to a Go
+// Package gates holds the branch-evaluator registry. Every YAML node of
+// type `branch` carries a `binding:` string; that string maps to a Go
 // function in this registry which the engine calls to decide which outgoing
 // edge to follow.
 //

@@ -122,15 +122,15 @@ func TestStructuralIntegrity_StartNodesExist(t *testing.T) {
 	}
 }
 
-func TestStructuralIntegrity_GatewaysHaveOutgoingEdges(t *testing.T) {
+func TestStructuralIntegrity_BranchesHaveOutgoingEdges(t *testing.T) {
 	eng := loadSnapshot(t)
 	for name, process := range eng.Processes {
 		for id, node := range process.Nodes {
-			if node.Kind != statemachine.Gateway {
+			if node.Kind != statemachine.Branch {
 				continue
 			}
 			if len(process.OutgoingByNode[id]) == 0 {
-				t.Errorf("process %q gateway %q has no outgoing edges", name, id)
+				t.Errorf("process %q branch %q has no outgoing edges", name, id)
 			}
 		}
 	}
@@ -138,14 +138,14 @@ func TestStructuralIntegrity_GatewaysHaveOutgoingEdges(t *testing.T) {
 
 func TestStructuralIntegrity_NonEndNodesHaveSuccessor(t *testing.T) {
 	// A node may legitimately have no outgoing edges in three cases:
-	//   - it is an end-event or error-end-event (workflow terminal events), or
+	//   - it is an end-event or halt (workflow terminal events), or
 	//   - it is a `agent: human` STOP node intended to halt the run
 	//     awaiting user intervention.
 	// Anything else is a missing-edge bug.
 	eng := loadSnapshot(t)
 	for name, process := range eng.Processes {
 		for id, node := range process.Nodes {
-			if node.Kind == statemachine.EndEvent || node.Kind == statemachine.ErrorEndEvent {
+			if node.Kind == statemachine.EndEvent || node.Kind == statemachine.Halt {
 				continue
 			}
 			if len(process.OutgoingByNode[id]) > 0 {
@@ -171,13 +171,13 @@ func TestExecuteCommand_FailureRoutesThroughFixOnFailureGate(t *testing.T) {
 		t.Fatalf("process execute-command missing")
 	}
 
-	// 1. GATE_FIX_ON_FAILURE node exists and is a gateway on the right binding.
+	// 1. GATE_FIX_ON_FAILURE node exists and is a branch on the right binding.
 	gate, ok := proc.Nodes["GATE_FIX_ON_FAILURE"]
 	if !ok {
 		t.Fatalf("execute-command: GATE_FIX_ON_FAILURE node missing")
 	}
-	if gate.Kind != statemachine.Gateway {
-		t.Errorf("execute-command: GATE_FIX_ON_FAILURE kind = %v, want statemachine.Gateway", gate.Kind)
+	if gate.Kind != statemachine.Branch {
+		t.Errorf("execute-command: GATE_FIX_ON_FAILURE kind = %v, want statemachine.Branch", gate.Kind)
 	}
 	if gate.Raw.Binding != "fix-on-failure-enabled" {
 		t.Errorf("execute-command: GATE_FIX_ON_FAILURE binding = %q, want %q", gate.Raw.Binding, "fix-on-failure-enabled")
@@ -211,14 +211,14 @@ func TestExecuteAgent_ScopeExceptionRoutesToStopViolation(t *testing.T) {
 	if !ok {
 		t.Fatalf("execute-agent: GATE_SCOPE_EXCEPTION_REQUESTED node missing")
 	}
-	if gate.Kind != statemachine.Gateway {
-		t.Errorf("execute-agent: GATE_SCOPE_EXCEPTION_REQUESTED kind = %v, want statemachine.Gateway", gate.Kind)
+	if gate.Kind != statemachine.Branch {
+		t.Errorf("execute-agent: GATE_SCOPE_EXCEPTION_REQUESTED kind = %v, want statemachine.Branch", gate.Kind)
 	}
 	if gate.Raw.Binding != "scope-exception-requested" {
 		t.Errorf("execute-agent: GATE_SCOPE_EXCEPTION_REQUESTED binding = %q, want %q", gate.Raw.Binding, "scope-exception-requested")
 	}
 
-	// 2. STOP_SCOPE_VIOLATION's error-end-event kind (deliberate halt, must
+	// 2. STOP_SCOPE_VIOLATION's halt kind (deliberate halt, must
 	//    bubble up — not a soft end-event) is now asserted by the quantified
 	//    halt-terminals-are-error-end rule (`STOP_` marker) in
 	//    invariants_test.go. This test keeps the process-specific routing.
@@ -276,15 +276,15 @@ func TestExecuteAgent_GuardB_ScopeExceptionKindReroute(t *testing.T) {
 		t.Errorf("GATE_SCOPE_EXCEPTION_NEEDS_ESCC binding = %q, want %q", gate.Raw.Binding, "scope-exception-kind")
 	}
 
-	// 3. ESCC_UNDECLARED_HALT and CONTRADICTORY_TESTS_HALT are error-end-events
+	// 3. ESCC_UNDECLARED_HALT and CONTRADICTORY_TESTS_HALT are halts
 	//    so the halt bubbles up (their ids end `_HALT` but not `_INFRA_HALT`,
 	//    so the quantified halt-terminals-are-error-end rule does not cover
 	//    them — pinned here, mirroring CONTRACT_REAL_UPSTREAM_GAP_HALT).
-	if n := proc.Nodes["ESCC_UNDECLARED_HALT"]; n.Kind != statemachine.ErrorEndEvent {
-		t.Errorf("ESCC_UNDECLARED_HALT kind = %v, want statemachine.ErrorEndEvent", n.Kind)
+	if n := proc.Nodes["ESCC_UNDECLARED_HALT"]; n.Kind != statemachine.Halt {
+		t.Errorf("ESCC_UNDECLARED_HALT kind = %v, want statemachine.Halt", n.Kind)
 	}
-	if n := proc.Nodes["CONTRADICTORY_TESTS_HALT"]; n.Kind != statemachine.ErrorEndEvent {
-		t.Errorf("CONTRADICTORY_TESTS_HALT kind = %v, want statemachine.ErrorEndEvent", n.Kind)
+	if n := proc.Nodes["CONTRADICTORY_TESTS_HALT"]; n.Kind != statemachine.Halt {
+		t.Errorf("CONTRADICTORY_TESTS_HALT kind = %v, want statemachine.Halt", n.Kind)
 	}
 
 	// 4. The categorizer feeds the reroute gate; the gate forks the three halts.
@@ -301,7 +301,7 @@ func TestExecuteAgent_GuardB_ScopeExceptionKindReroute(t *testing.T) {
 // pre-classifier behaviour of treating it as test-red silently advanced
 // verify-tests-fail past a runner that never produced a report.
 //
-// That TESTS_INFRA_HALT is an error-end-event (so the failure bubbles up
+// That TESTS_INFRA_HALT is an halt (so the failure bubbles up
 // to driver.Run as a non-zero exit) is now asserted by the quantified
 // halt-terminals-are-error-end rule (`_INFRA_HALT` marker) in
 // invariants_test.go; this test keeps the process-specific routing edge,
@@ -388,8 +388,8 @@ func TestRunTests_DisablesFixOnFailure(t *testing.T) {
 
 // Both fix-dispatch loops must be bounded (plan 20260530-1604). The FIX
 // node in execute-command and execute-agent gets a max-visits cap routing
-// to a process-specific error-end-event, and the shared `fix` process's
-// PRE-reject terminal becomes an error-end-event so rejecting a fix halts
+// to a process-specific halt, and the shared `fix` process's
+// PRE-reject terminal becomes an halt so rejecting a fix halts
 // the run instead of looping back to re-run the failed step. Without the
 // cap, the FIX -> RUN_COMMAND / FIX -> RUN_AGENT back-edge spins until the
 // 10000-dispatch backstop (rehearsal-71's endless re-prompt); without the
@@ -397,7 +397,7 @@ func TestRunTests_DisablesFixOnFailure(t *testing.T) {
 func TestFixDispatch_LoopsAreBounded(t *testing.T) {
 	eng := loadSnapshot(t)
 
-	// 1. The shared `fix` PRE-reject terminal is now an error-end-event.
+	// 1. The shared `fix` PRE-reject terminal is now an halt.
 	t.Run("fix reject is a hard halt", func(t *testing.T) {
 		proc, ok := eng.Processes["fix"]
 		if !ok {
@@ -407,8 +407,8 @@ func TestFixDispatch_LoopsAreBounded(t *testing.T) {
 		if !ok {
 			t.Fatalf("fix: FIX_REJECTED_END node missing")
 		}
-		if node.Kind != statemachine.ErrorEndEvent {
-			t.Errorf("fix: FIX_REJECTED_END kind = %v, want statemachine.ErrorEndEvent (reject must halt, not soft-skip)", node.Kind)
+		if node.Kind != statemachine.Halt {
+			t.Errorf("fix: FIX_REJECTED_END kind = %v, want statemachine.Halt (reject must halt, not soft-skip)", node.Kind)
 		}
 		// The reject edge still targets it.
 		wantEdge(t, proc, "GATE_APPROVED_PRE", "FIX_REJECTED_END", "approval-outcome == rejected")
@@ -437,7 +437,7 @@ func TestFixDispatch_LoopsAreBounded(t *testing.T) {
 			if fix.Raw.OnMaxVisits != c.halt {
 				t.Errorf("%s: FIX on-max-visits = %q, want %q", c.proc, fix.Raw.OnMaxVisits, c.halt)
 			}
-			// The exhausted terminal's error-end-event kind is asserted by
+			// The exhausted terminal's halt kind is asserted by
 			// the quantified halt-terminals-are-error-end rule (`_EXHAUSTED`
 			// marker) in invariants_test.go; here we keep the process-
 			// specific cap wiring (max-visits, on-max-visits target).
@@ -471,7 +471,7 @@ func TestVerifyTestsPass_NoProgressGuardWiring(t *testing.T) {
 	wantEdge(t, p, "GATE_TESTS_OUTCOME", "CHECK_FIX_PROGRESS", "test-outcome == fail")
 	notEdge(t, p, "GATE_TESTS_OUTCOME", "FIX_UNEXPECTED_FAILING_TESTS")
 
-	// 2. The check feeds the progress gateway, which forks dispatch vs. halt.
+	// 2. The check feeds the progress branch, which forks dispatch vs. halt.
 	wantEdge(t, p, "CHECK_FIX_PROGRESS", "GATE_FIX_PROGRESSING", "")
 	wantEdge(t, p, "GATE_FIX_PROGRESSING", "GATE_CHARACTERIZE", "fix-loop-progressing == true")
 	wantEdge(t, p, "GATE_CHARACTERIZE", "FIX_UNEXPECTED_FAILING_TESTS", "characterize == false")
@@ -486,11 +486,11 @@ func TestVerifyTestsPass_NoProgressGuardWiring(t *testing.T) {
 		t.Errorf("GATE_FIX_PROGRESSING binding = %q, want fix-loop-progressing", got)
 	}
 
-	// 4. The no-progress terminal is an error-end-event so the halt bubbles
+	// 4. The no-progress terminal is an halt so the halt bubbles
 	//    up as a non-zero exit (the `_EXHAUSTED` marker also makes the
 	//    halt-terminals-are-error-end invariant enforce this).
-	if k := p.Nodes["FIX_LOOP_NO_PROGRESS_EXHAUSTED"].Kind; k != statemachine.ErrorEndEvent {
-		t.Errorf("FIX_LOOP_NO_PROGRESS_EXHAUSTED kind = %v, want statemachine.ErrorEndEvent", k)
+	if k := p.Nodes["FIX_LOOP_NO_PROGRESS_EXHAUSTED"].Kind; k != statemachine.Halt {
+		t.Errorf("FIX_LOOP_NO_PROGRESS_EXHAUSTED kind = %v, want statemachine.Halt", k)
 	}
 
 	// 5. The fixer loop-back routes through GATE_FIX_FLOW_APPROVED: the
@@ -500,8 +500,8 @@ func TestVerifyTestsPass_NoProgressGuardWiring(t *testing.T) {
 	wantEdge(t, p, "FIX_UNEXPECTED_FAILING_TESTS", "GATE_FIX_FLOW_APPROVED", "")
 	wantEdge(t, p, "GATE_FIX_FLOW_APPROVED", "RUN_TESTS", "")
 	wantEdge(t, p, "GATE_FIX_FLOW_APPROVED", "FIX_FLOW_NOT_APPROVED", "approval-outcome == rejected")
-	if k := p.Nodes["FIX_FLOW_NOT_APPROVED"].Kind; k != statemachine.ErrorEndEvent {
-		t.Errorf("FIX_FLOW_NOT_APPROVED kind = %v, want statemachine.ErrorEndEvent", k)
+	if k := p.Nodes["FIX_FLOW_NOT_APPROVED"].Kind; k != statemachine.Halt {
+		t.Errorf("FIX_FLOW_NOT_APPROVED kind = %v, want statemachine.Halt", k)
 	}
 	if fix := p.Nodes["FIX_UNEXPECTED_FAILING_TESTS"]; fix.Raw.MaxVisits != 2 || fix.Raw.OnMaxVisits != "FIX_LOOP_EXHAUSTED" {
 		t.Errorf("FIX_UNEXPECTED_FAILING_TESTS cap = (%d, %q), want (2, FIX_LOOP_EXHAUSTED)", fix.Raw.MaxVisits, fix.Raw.OnMaxVisits)
@@ -517,10 +517,10 @@ func TestVerifyTestsPass_NoProgressGuardWiring(t *testing.T) {
 //
 //  1. the reject branch lands on FIX_FLOW_NOT_APPROVED (distinct from the
 //     FIX_LOOP_EXHAUSTED count cap);
-//  2. FIX_FLOW_NOT_APPROVED is a terminal error-end-event with NO outgoing
+//  2. FIX_FLOW_NOT_APPROVED is a terminal halt with NO outgoing
 //     edge — so a reject leaves the loop and can never re-arrive at the fixer
 //     node, which is what makes it "not a counted visit";
-//  3. the gateway's predicateless default still continues to RUN_TESTS so the
+//  3. the branch's predicateless default still continues to RUN_TESTS so the
 //     approved-fix re-verification cycle is intact;
 //  4. the reject terminal is NOT the count-cap terminal — they are different
 //     nodes so an honest decline never reads as "2 fix attempts".
@@ -538,7 +538,7 @@ func TestVerifyLoops_RejectedFixDispatchNotCounted(t *testing.T) {
 			if !ok {
 				t.Fatalf("process %q missing", tc.proc)
 			}
-			// Fixer routes through the approval gateway, never straight to RUN_TESTS.
+			// Fixer routes through the approval branch, never straight to RUN_TESTS.
 			wantEdge(t, p, tc.fixer, "GATE_FIX_FLOW_APPROVED", "")
 			notEdge(t, p, tc.fixer, "RUN_TESTS")
 			// Reject diverts to the honest terminal; default continues the loop.
@@ -551,8 +551,8 @@ func TestVerifyLoops_RejectedFixDispatchNotCounted(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: FIX_FLOW_NOT_APPROVED node missing", tc.proc)
 			}
-			if term.Kind != statemachine.ErrorEndEvent {
-				t.Errorf("%s: FIX_FLOW_NOT_APPROVED kind = %v, want statemachine.ErrorEndEvent", tc.proc, term.Kind)
+			if term.Kind != statemachine.Halt {
+				t.Errorf("%s: FIX_FLOW_NOT_APPROVED kind = %v, want statemachine.Halt", tc.proc, term.Kind)
 			}
 			if outs := p.OutgoingByNode["FIX_FLOW_NOT_APPROVED"]; len(outs) != 0 {
 				t.Errorf("%s: FIX_FLOW_NOT_APPROVED must be terminal (no outgoing edges), got %d", tc.proc, len(outs))
@@ -715,8 +715,8 @@ func TestSharedContract_ExternalDriverGate_EntersContractTestHIGH(t *testing.T) 
 
 // TestContractTestHIGH_OutcomeDrivenFork pins the CT-HIGH real-side restructure
 // (plan 20260606-1943, supersedes the polarity-prediction of plan 20260606-1356):
-// the IDENTIFY service-task, the contract-real OUTCOME probe + gateway, and the
-// red-kind sub-gateway — GREEN proceeds to the stub side, RED+simulator takes the
+// the IDENTIFY service-task, the contract-real OUTCOME probe + branch, and the
+// red-kind sub-branch — GREEN proceeds to the stub side, RED+simulator takes the
 // implement→build/start→green branch that mirrors the stub side, and
 // RED+test-instance halts on an upstream contract gap.
 func TestContractTestHIGH_OutcomeDrivenFork(t *testing.T) {
@@ -760,7 +760,7 @@ func TestContractTestHIGH_OutcomeDrivenFork(t *testing.T) {
 	wantEdge(t, recon, "REFRESH_AFTER_DRIVER", "PROBE_CONTRACT_REAL", "")
 
 	// 2. The probe runs the suite via run-tests (no asserted polarity); the
-	//    outcome gateway routes on the stamped test-outcome.
+	//    outcome branch routes on the stamped test-outcome.
 	probe, ok := recon.Nodes["PROBE_CONTRACT_REAL"]
 	if !ok {
 		t.Fatalf("CT-HIGH: PROBE_CONTRACT_REAL node missing")
@@ -784,7 +784,7 @@ func TestContractTestHIGH_OutcomeDrivenFork(t *testing.T) {
 	wantEdge(t, recon, "GATE_CONTRACT_REAL_OUTCOME", "TESTS_INFRA_HALT", "test-outcome == infra")
 	wantEdge(t, recon, "GATE_CONTRACT_REAL_OUTCOME", "UNKNOWN_TESTS_OUTCOME", "")
 
-	// 4. RED: the red-kind sub-gateway routes on the stamped real-kind.
+	// 4. RED: the red-kind sub-branch routes on the stamped real-kind.
 	redKind, ok := recon.Nodes["GATE_CONTRACT_REAL_RED_KIND"]
 	if !ok {
 		t.Fatalf("CT-HIGH: GATE_CONTRACT_REAL_RED_KIND node missing")
@@ -798,12 +798,12 @@ func TestContractTestHIGH_OutcomeDrivenFork(t *testing.T) {
 	wantEdge(t, recon, "REFRESH_AFTER_SIMULATOR", "VERIFY_TESTS_PASS_CONTRACT_REAL_AFTER_SIMULATOR", "")
 	wantEdge(t, recon, "VERIFY_TESTS_PASS_CONTRACT_REAL_AFTER_SIMULATOR", "START_SYSTEM_BEFORE_STUB_PROBE", "")
 	// test-instance: we do NOT own it → upstream contract-gap hard halt (an
-	// error-end-event so it bubbles up, never the code-fixer) on per-ticket
+	// halt so it bubbles up, never the code-fixer) on per-ticket
 	// flows (characterize == false, plan 20261110-1130).
 	wantEdge(t, recon, "GATE_CONTRACT_REAL_RED_KIND", "GATE_CHARACTERIZE", "real-kind == test-instance")
 	wantEdge(t, recon, "GATE_CHARACTERIZE", "CONTRACT_REAL_UPSTREAM_GAP_HALT", "characterize == false")
-	if n := recon.Nodes["CONTRACT_REAL_UPSTREAM_GAP_HALT"]; n.Kind != statemachine.ErrorEndEvent {
-		t.Errorf("CONTRACT_REAL_UPSTREAM_GAP_HALT kind = %v, want statemachine.ErrorEndEvent", n.Kind)
+	if n := recon.Nodes["CONTRACT_REAL_UPSTREAM_GAP_HALT"]; n.Kind != statemachine.Halt {
+		t.Errorf("CONTRACT_REAL_UPSTREAM_GAP_HALT kind = %v, want statemachine.Halt", n.Kind)
 	}
 
 	// The post-sim GREEN verify targets contract-real (verify-tests-pass).
@@ -918,7 +918,7 @@ func TestContractTestHIGH_OutcomeDrivenFork(t *testing.T) {
 // TestRedesignExternalSystemStructure_Wiring pins the redesign-external cycle's
 // reuse of the extracted reconcile leg (plan 20260622-1739 Step 4b/4c): the cycle
 // fronts the per-system unroll anchor with the ESCC-required guard + the
-// registered-systems guard, the anchor is a call-activity into the per-system
+// registered-systems guard, the anchor is a sub-flow into the per-system
 // body, and the body runs the same resolve+touched self-guard as the CT clone,
 // then reshapes the consumer adapter and calls reconcile-external-contract-producer
 // with test-names pinned empty (whole-suite probe; no contract tests are
@@ -949,7 +949,7 @@ func TestRedesignExternalSystemStructure_Wiring(t *testing.T) {
 	wantEdge(t, cyc, "VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC", "VALIDATE_EXTERNAL_SYSTEMS_REGISTERED", "")
 	wantEdge(t, cyc, "VALIDATE_EXTERNAL_SYSTEMS_REGISTERED", "REDESIGN_EXTERNAL_SYSTEM", "")
 
-	// 2. The per-system anchor is a call-activity into the per-system body, and the
+	// 2. The per-system anchor is a sub-flow into the per-system body, and the
 	//    final full-regression re-green runs after it (after the unrolled clones).
 	anchor, ok := cyc.Nodes["REDESIGN_EXTERNAL_SYSTEM"]
 	if !ok {
@@ -1008,7 +1008,7 @@ func checkRedesignPerSystemBody(t *testing.T, eng *statemachine.Engine) {
 
 // TestChannelTouchedGuard_Wiring asserts the in-cycle channel guard wiring
 // (plan 20260619-1139): both per-channel cycles start with a resolve-channel
-// service-task followed by a GATE_CHANNEL_TOUCHED gateway that routes a touched
+// service-task followed by a GATE_CHANNEL_TOUCHED branch that routes a touched
 // channel into the cycle and an untouched one to a CHANNEL_SKIPPED end-event,
 // and write-acceptance-tests-and-dsl runs validate-channels-registered once
 // after the RED acceptance verify. This is the static template the channel
@@ -1051,8 +1051,8 @@ func TestChannelTouchedGuard_Wiring(t *testing.T) {
 	wantEdge(t, sys, "GATE_INNER_LOOP", "VERIFY_INNER_LOOP", "inner-loop-mode == test-after")
 	wantEdge(t, sys, "GATE_INNER_LOOP", "INNER_LOOP_TDD_UNSUPPORTED", "inner-loop-mode == tdd")
 	wantEdge(t, sys, "VERIFY_INNER_LOOP", "COMMIT_SYSTEM", "")
-	if n := sys.Nodes["INNER_LOOP_TDD_UNSUPPORTED"]; n.Kind != statemachine.ErrorEndEvent {
-		t.Errorf("INNER_LOOP_TDD_UNSUPPORTED kind = %v, want statemachine.ErrorEndEvent (a halt)", n.Kind)
+	if n := sys.Nodes["INNER_LOOP_TDD_UNSUPPORTED"]; n.Kind != statemachine.Halt {
+		t.Errorf("INNER_LOOP_TDD_UNSUPPORTED kind = %v, want statemachine.Halt (a halt)", n.Kind)
 	}
 	vil, ok := eng.Processes["verify-inner-loop"]
 	if !ok {
@@ -1111,7 +1111,7 @@ func notEdge(t *testing.T, proc *statemachine.Process, from, to string) {
 
 // TestCoverPath_GreenWhenComplete_Wiring asserts the plan 20260606-1518 wiring:
 // cover-system-behavior pins verify-mode on its WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS
-// call-activity, each AT layer pins its plumbing scope, the CT-HIGH overrides
+// sub-flow, each AT layer pins its plumbing scope, the CT-HIGH overrides
 // back to red so green mode can't leak in, the two verify gates route on the
 // mode-aware at-verify-expectation binding, and external driver adapters are
 // lifted to cycle level (precede acceptance tests; no terminal AT-green tail).
@@ -1127,7 +1127,7 @@ func TestCoverPath_GreenWhenComplete_Wiring(t *testing.T) {
 	}
 
 	// 1. Cover path pins green-when-complete on the WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS
-	//    call-activity inside cover-system-behavior; change path leaves it unset.
+	//    sub-flow inside cover-system-behavior; change path leaves it unset.
 	coverCsb := proc("cover-system-behavior")
 	changeCsb := proc("change-system-behavior")
 	if got := coverCsb.Nodes["WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS"].Raw.Params["verify-mode"]; got != "green-when-complete" {
@@ -1231,7 +1231,7 @@ func TestContractDSL_CompileOnly_VerifyModeNone(t *testing.T) {
 }
 
 // TestImplementTicket_TwoAxisRouting asserts the wired two-axis ticket
-// gateway (plan 20260606-1637): with the bindings emitting bare `task` on the
+// branch (plan 20260606-1637): with the bindings emitting bare `task` on the
 // kind axis and the bare subtype on the subtype axis, a task ticket routes
 // *past* GATE_TICKET_KIND into GATE_TASK_SUBTYPE and on to its cycle — not into
 // the UNKNOWN_TICKET_KIND error end that the old composite `task/<sub>` value
@@ -1254,7 +1254,7 @@ func TestImplementTicket_TwoAxisRouting(t *testing.T) {
 		return to
 	}
 
-	// Kind axis: story/bug → change cycle; task → the subtype gateway, NOT
+	// Kind axis: story/bug → change cycle; task → the subtype branch, NOT
 	// the unknown-kind error end.
 	if got := route(t, "GATE_TICKET_KIND", map[string]string{"ticket-kind": "story"}); got != "MERGE_STORY_INTO_USE_CASES" {
 		t.Errorf("story routes to %q, want MERGE_STORY_INTO_USE_CASES", got)
@@ -1281,17 +1281,17 @@ func TestImplementTicket_TwoAxisRouting(t *testing.T) {
 }
 
 // SETUP_TESTS must be the unconditional first activity of implement-ticket,
-// upstream of the ticket-kind gateway and outside verify-tests-pass's fix
+// upstream of the ticket-kind branch and outside verify-tests-pass's fix
 // loop, so test-harness deps are installed before any path reaches the first
 // run-tests — for every ticket kind, not just the redesign path that crashed
 // with ERR_MODULE_NOT_FOUND (plan 20260617-1456). implement-ticket is the
 // only top-level entry that reaches run-tests, so making setup its start node
 // is complete coverage. Placing it before the FIX_* → RUN_TESTS back-edge
 // also keeps repeated fix iterations from each paying a fresh `npm ci`.
-func TestSetupTests_PrecedesImplementTicketGateway(t *testing.T) {
+func TestSetupTests_PrecedesImplementTicketBranch(t *testing.T) {
 	eng := loadSnapshot(t)
 
-	// 1. setup-tests is the start node of implement-ticket and a call-activity
+	// 1. setup-tests is the start node of implement-ticket and a sub-flow
 	//    into the setup-tests sub-process.
 	it, ok := eng.Processes["implement-ticket"]
 	if !ok {
@@ -1304,14 +1304,14 @@ func TestSetupTests_PrecedesImplementTicketGateway(t *testing.T) {
 	if !ok {
 		t.Fatalf("implement-ticket: SETUP_TESTS node missing")
 	}
-	if setupNode.Kind != statemachine.CallActivity {
-		t.Errorf("SETUP_TESTS kind = %v, want CallActivity", setupNode.Kind)
+	if setupNode.Kind != statemachine.SubFlow {
+		t.Errorf("SETUP_TESTS kind = %v, want SubFlow", setupNode.Kind)
 	}
 	if got := setupNode.Raw.Process; got != "setup-tests" {
 		t.Errorf("SETUP_TESTS process = %q, want setup-tests", got)
 	}
 
-	// 2. Setup precedes the ticket-kind gateway: its only successor is
+	// 2. Setup precedes the ticket-kind branch: its only successor is
 	//    MARK_IN_PROGRESS, which leads into PARSE_TICKET → GATE_TICKET_KIND.
 	//    This puts setup above the kind/subtype routing for every ticket kind.
 	wantEdge(t, it, "SETUP_TESTS", "MARK_IN_PROGRESS", "")

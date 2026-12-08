@@ -43,9 +43,9 @@ func TestGraphInvariants_AcPolicyCommitNeedsVerifiedSystem(t *testing.T) {
 `
 	build := func(head string) string {
 		y := "processes:\n  p:\n    name: \"p\"\n    start: " + head + "\n    nodes:\n" +
-			"      - {id: SYS, type: call-activity, process: implement-and-verify-system, name: SYS}\n" +
+			"      - {id: SYS, type: sub-flow, process: implement-and-verify-system, name: SYS}\n" +
 			"      - {id: REC, type: service-task, action: apply-ac-policy, name: REC}\n" +
-			"      - {id: COMMIT, type: call-activity, process: commit, name: COMMIT, params: {category: test-commit}}\n" +
+			"      - {id: COMMIT, type: sub-flow, process: commit, name: COMMIT, params: {category: test-commit}}\n" +
 			"      - {id: END, type: end-event, name: END}\n" +
 			"    sequence-flows:\n"
 		if head == "SYS" {
@@ -95,11 +95,11 @@ func TestGraphInvariants_AcPolicyCommitThroughStoryCriteriaCheck(t *testing.T) {
 `
 	build := func(head string) string {
 		y := "processes:\n  p:\n    name: \"p\"\n    start: " + head + "\n    nodes:\n" +
-			"      - {id: SYS, type: call-activity, process: implement-and-verify-system, name: SYS}\n" +
+			"      - {id: SYS, type: sub-flow, process: implement-and-verify-system, name: SYS}\n" +
 			"      - {id: BAD, type: service-task, action: link-story-criteria, name: BAD}\n" +
 			"      - {id: CHK, type: service-task, action: check-story-criteria-verified-all, name: CHK}\n" +
 			"      - {id: REC, type: service-task, action: apply-ac-policy, name: REC}\n" +
-			"      - {id: COMMIT, type: call-activity, process: commit, name: COMMIT, params: {category: test-commit}}\n" +
+			"      - {id: COMMIT, type: sub-flow, process: commit, name: COMMIT, params: {category: test-commit}}\n" +
 			"      - {id: END, type: end-event, name: END}\n" +
 			"    sequence-flows:\n"
 		y += "      - {from: " + head + ", to: CHK}\n"

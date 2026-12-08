@@ -1,5 +1,5 @@
 // Drift guards for the per-phase scope inline on every writing-agent
-// MID's EXECUTE_AGENT call-activity node in
+// MID's EXECUTE_AGENT sub-flow node in
 // internal/atdd/process/process-flow.yaml. The previous
 // build-time guards used a sidecar SSoT (phase-scopes.yaml) joined with
 // process-flow.yaml; the fold made that join unnecessary, and these
@@ -27,10 +27,10 @@ func loadEngine(t *testing.T) *statemachine.Engine {
 }
 
 // writingAgentMIDs returns the sorted slice of MID process names that
-// dispatch a writing agent — every process containing a CallActivity
+// dispatch a writing agent — every process containing a SubFlow
 // node whose `process:` is the LOW execute-agent primitive with a
 // concrete (non-templated) task-name. This is the set whose
-// EXECUTE_AGENT call-activity must declare inline scope (read/write
+// EXECUTE_AGENT sub-flow must declare inline scope (read/write
 // lists or `scope: none`).
 //
 // Templated task-names (`task-name: "fix-${failure-kind}"` on the `fix`
@@ -40,7 +40,7 @@ func writingAgentMIDs(eng *statemachine.Engine) map[string]string {
 	out := map[string]string{}
 	for name, proc := range eng.Processes {
 		for _, node := range proc.Nodes {
-			if node.Kind != statemachine.CallActivity || node.Raw.Process != "execute-agent" {
+			if node.Kind != statemachine.SubFlow || node.Raw.Process != "execute-agent" {
 				continue
 			}
 			task := node.Raw.Params["task-name"]
@@ -56,7 +56,7 @@ func writingAgentMIDs(eng *statemachine.Engine) map[string]string {
 
 // TestPhaseScopes_ReverseFK_WritingAgentsScoped asserts every
 // writing-agent MID has scope declared inline on its EXECUTE_AGENT
-// call-activity node — either concrete `read:` / `write:` lists
+// sub-flow node — either concrete `read:` / `write:` lists
 // (Engine.Scope returns ok) or the doctrinal `scope: none` exemption
 // (Engine.IsScopeNone returns true), the latter for artifact-only /
 // external-system-only agents that never write to the repo working tree
@@ -160,10 +160,10 @@ func TestPhaseScopes_NonEmptyLayerLists(t *testing.T) {
 }
 
 // executeAgentParam returns the named param of processName's EXECUTE_AGENT
-// call-activity ("" when absent).
+// sub-flow ("" when absent).
 func executeAgentParam(eng *statemachine.Engine, processName, key string) string {
 	for _, node := range eng.Processes[processName].Nodes {
-		if node.Kind == statemachine.CallActivity && node.Raw.Process == "execute-agent" {
+		if node.Kind == statemachine.SubFlow && node.Raw.Process == "execute-agent" {
 			return node.Raw.Params[key]
 		}
 	}
@@ -182,7 +182,7 @@ func TestPhaseScopes_ReadWriteShape(t *testing.T) {
 	for processName := range writingAgentMIDs(eng) {
 		proc := eng.Processes[processName]
 		for _, node := range proc.Nodes {
-			if node.Kind != statemachine.CallActivity || node.Raw.Process != "execute-agent" {
+			if node.Kind != statemachine.SubFlow || node.Raw.Process != "execute-agent" {
 				continue
 			}
 			readN, writeN := len(node.Raw.Read), len(node.Raw.Write)
@@ -260,7 +260,7 @@ func TestPhaseScopes_NodeScopeFieldShape(t *testing.T) {
 	for processName := range writingAgentMIDs(eng) {
 		proc := eng.Processes[processName]
 		for _, node := range proc.Nodes {
-			if node.Kind != statemachine.CallActivity || node.Raw.Process != "execute-agent" {
+			if node.Kind != statemachine.SubFlow || node.Raw.Process != "execute-agent" {
 				continue
 			}
 			checkNodeScopeShape(t, processName, node.Raw)
@@ -364,7 +364,7 @@ func TestPromptInlineScopeKeys_MatchPhaseScope(t *testing.T) {
 		}
 		var agentName string
 		for _, node := range eng.Processes[processName].Nodes {
-			if node.Kind != statemachine.CallActivity || node.Raw.Process != "execute-agent" {
+			if node.Kind != statemachine.SubFlow || node.Raw.Process != "execute-agent" {
 				continue
 			}
 			agentName = node.Raw.Params["agent"]

@@ -18,7 +18,7 @@ type AgentDispatchSite struct {
 	// contains a ${...} reference when the name is templated from State
 	// (fix: ${failure-kind}-fixer).
 	Agent string
-	// Params are the call-activity params accumulated down the call stack,
+	// Params are the sub-flow params accumulated down the call stack,
 	// each value expanded against the params above it. A value still holding
 	// ${x} is a pass-through read from State at dispatch.
 	Params map[string]string
@@ -51,22 +51,22 @@ func ExpandParamsOnly(s string, params map[string]string) string {
 // makes no LLM call and runs no subprocess: it is the static basis for
 // prompt-render dry-runs and node-param coverage checks.
 //
-// A root is a process no call-activity names, statically or as a param value
+// A root is a process no sub-flow names, statically or as a param value
 // feeding a templated `process: ${...}`. Over-approximation: every node of a
-// process counts as reached (gateway branches are not evaluated), except a
+// process counts as reached (branch branches are not evaluated), except a
 // `${reviewer}` call in execute-agent with no reviewer param, which
 // GATE_REVIEWER_CONFIGURED never takes, and a `fix` call under
 // `fix-on-failure: "false"`, which GATE_FIX_ON_FAILURE never takes. Each process may appear at most twice
 // on the stack (execute-agent re-enters itself for the reviewer and for the
 // fix recursion).
 //
-// A call-activity whose process stays unresolved after param expansion is an
+// A sub-flow whose process stays unresolved after param expansion is an
 // error, as is a walk exceeding maxDispatchWalkPaths.
 func AgentDispatchSites(eng *statemachine.Engine) ([]AgentDispatchSite, []string, error) {
 	referenced := map[string]bool{}
 	for _, p := range eng.Processes {
 		for _, n := range p.Nodes {
-			if n.Kind != statemachine.CallActivity {
+			if n.Kind != statemachine.SubFlow {
 				continue
 			}
 			referenced[n.Raw.Process] = true
@@ -141,7 +141,7 @@ func (w *dispatchWalker) walk(proc string, params map[string]string, path, stack
 				nodeParams[k] = ExpandParamsOnly(v, params)
 			}
 			w.sites = append(w.sites, AgentDispatchSite{Agent: agent, Params: params, NodeParams: nodeParams, Path: here})
-		case statemachine.CallActivity:
+		case statemachine.SubFlow:
 			callee := ExpandParamsOnly(n.Raw.Process, params)
 			if callee == "" || (proc == "execute-agent" && callee == "${reviewer}") {
 				continue

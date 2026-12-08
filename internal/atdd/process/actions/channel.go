@@ -21,7 +21,7 @@ const CtxKeyChannelTouched = "channel-touched"
 // resolveChannel runs at the START of each unrolled per-channel clone (plan
 // 20260619-1139 Steps 3 + 4) — the channel analog of resolveExternalSystem. The
 // channel unrolls (UnrollSystemChannels / UnrollSystemDriverAdapterChannels)
-// bake each clone's `channel` into ctx.Params at call-activity entry; this
+// bake each clone's `channel` into ctx.Params at sub-flow entry; this
 // action reads it and stamps ctx.State["channel-touched"] = (any of the ticket's
 // acceptance tests registered for this channel). The downstream
 // GATE_CHANNEL_TOUCHED routes on the bool: an untouched channel no-ops past the

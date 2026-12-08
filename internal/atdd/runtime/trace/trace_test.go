@@ -96,12 +96,12 @@ func TestWrap_TestsInfraHaltBannerRendersDiagnosticPayload(t *testing.T) {
 	t.Cleanup(func() { nowFn = prevNow })
 
 	var buf bytes.Buffer
-	// The actual TESTS_INFRA_HALT node is an error-end-event whose
+	// The actual TESTS_INFRA_HALT node is an halt whose
 	// NodeFn is the no-op returned by Engine.resolve. Earlier nodes
 	// (runCommand) populate the diagnostic state this banner reads.
 	node := statemachine.Node{
 		ID:   "TESTS_INFRA_HALT",
-		Kind: statemachine.ErrorEndEvent,
+		Kind: statemachine.Halt,
 		Fn:   func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} },
 	}
 	wrapped := wrap(node, Deps{Out: &buf}.withDefaults())
@@ -137,7 +137,7 @@ func TestWrap_FixLoopHaltListsEditedFiles(t *testing.T) {
 	var buf bytes.Buffer
 	node := statemachine.Node{
 		ID:   "FIX_LOOP_EXHAUSTED",
-		Kind: statemachine.ErrorEndEvent,
+		Kind: statemachine.Halt,
 		Fn:   func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} },
 	}
 	wrapped := wrap(node, Deps{Out: &buf}.withDefaults())
@@ -171,7 +171,7 @@ func TestWrap_TestsInfraHaltBannerSurfacesContractDrift(t *testing.T) {
 	var buf bytes.Buffer
 	node := statemachine.Node{
 		ID:   "TESTS_INFRA_HALT",
-		Kind: statemachine.ErrorEndEvent,
+		Kind: statemachine.Halt,
 		Fn:   func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} },
 	}
 	wrapped := wrap(node, Deps{Out: &buf}.withDefaults())
@@ -190,7 +190,7 @@ func TestWrap_TestsInfraHaltBannerSurfacesContractDrift(t *testing.T) {
 	}
 }
 
-func TestWrap_GatewayLogsBindingAndStateDelta(t *testing.T) {
+func TestWrap_BranchLogsBindingAndStateDelta(t *testing.T) {
 	prevNow := nowFn
 	nowFn = fixedClock
 	t.Cleanup(func() { nowFn = prevNow })
@@ -198,7 +198,7 @@ func TestWrap_GatewayLogsBindingAndStateDelta(t *testing.T) {
 	var buf bytes.Buffer
 	node := statemachine.Node{
 		ID:   "GATE_TICKET_TYPE",
-		Kind: statemachine.Gateway,
+		Kind: statemachine.Branch,
 		Raw:  statemachine.RawNode{Binding: "ticket_type"},
 		Fn: func(ctx *statemachine.Context) statemachine.Outcome {
 			ctx.Set("ticket_type", "story")
@@ -211,7 +211,7 @@ func TestWrap_GatewayLogsBindingAndStateDelta(t *testing.T) {
 
 	got := buf.String()
 	wantSubs := []string{
-		"> GATE_TICKET_TYPE  kind=gateway binding=ticket_type", // kept snake — ticket_type is a legacy registered binding pending dead-code audit
+		"> GATE_TICKET_TYPE  kind=branch binding=ticket_type", // kept snake — ticket_type is a legacy registered binding pending dead-code audit
 		"OK GATE_TICKET_TYPE -> value=story",
 		"state: ticket_type=story",
 	}
@@ -222,8 +222,8 @@ func TestWrap_GatewayLogsBindingAndStateDelta(t *testing.T) {
 	}
 }
 
-func TestWrap_GatewayBoolFalseRendersExplicitly(t *testing.T) {
-	// Regression: a gateway that returns Bool:false used to render as
+func TestWrap_BranchBoolFalseRendersExplicitly(t *testing.T) {
+	// Regression: a branch that returns Bool:false used to render as
 	// `OK GATE_X -> (no result)` when the binding had already been set to
 	// false by an upstream service-task (no state delta to hoist). This
 	// contradicted `OK GATE_X -> bool=true` for the symmetric case and
@@ -236,7 +236,7 @@ func TestWrap_GatewayBoolFalseRendersExplicitly(t *testing.T) {
 		var buf bytes.Buffer
 		node := statemachine.Node{
 			ID:   "GATE_X",
-			Kind: statemachine.Gateway,
+			Kind: statemachine.Branch,
 			Raw:  statemachine.RawNode{Binding: "x-enabled"},
 			Fn: func(ctx *statemachine.Context) statemachine.Outcome {
 				// Re-affirm: caller has already written x-enabled=false upstream.
@@ -251,10 +251,10 @@ func TestWrap_GatewayBoolFalseRendersExplicitly(t *testing.T) {
 
 		got := buf.String()
 		if !strings.Contains(got, "OK GATE_X -> bool=false") {
-			t.Errorf("expected explicit bool=false for gateway; got:\n%s", got)
+			t.Errorf("expected explicit bool=false for branch; got:\n%s", got)
 		}
 		if strings.Contains(got, "(no result)") {
-			t.Errorf("gateway with Bool:false must not render as (no result); got:\n%s", got)
+			t.Errorf("branch with Bool:false must not render as (no result); got:\n%s", got)
 		}
 	})
 
@@ -265,7 +265,7 @@ func TestWrap_GatewayBoolFalseRendersExplicitly(t *testing.T) {
 		var buf bytes.Buffer
 		node := statemachine.Node{
 			ID:   "GATE_Y",
-			Kind: statemachine.Gateway,
+			Kind: statemachine.Branch,
 			Raw:  statemachine.RawNode{Binding: "y-enabled"},
 			Fn: func(ctx *statemachine.Context) statemachine.Outcome {
 				ctx.Set("y-enabled", false)
@@ -508,9 +508,9 @@ func TestWrap_HoistsStateDeltaWhenOutcomeIsEmpty(t *testing.T) {
 
 func TestWrap_PopulatedOutcomeDoesNotHoistStateDelta(t *testing.T) {
 	// Inverse of the hoist regression: when the node returns a non-empty
-	// Outcome (e.g. a gateway whose binding evaluated to a string value),
+	// Outcome (e.g. a branch whose binding evaluated to a string value),
 	// the state delta stays on its own follow-on line — the OK line already
-	// carries the outcome and replacing it would lose the gateway's value.
+	// carries the outcome and replacing it would lose the branch's value.
 	prevNow := nowFn
 	nowFn = fixedClock
 	t.Cleanup(func() { nowFn = prevNow })
@@ -518,7 +518,7 @@ func TestWrap_PopulatedOutcomeDoesNotHoistStateDelta(t *testing.T) {
 	var buf bytes.Buffer
 	node := statemachine.Node{
 		ID:   "GATE_TICKET_TYPE",
-		Kind: statemachine.Gateway,
+		Kind: statemachine.Branch,
 		Raw:  statemachine.RawNode{Binding: "ticket_type"},
 		Fn: func(ctx *statemachine.Context) statemachine.Outcome {
 			ctx.Set("ticket_type", "story")
@@ -568,7 +568,7 @@ func TestStateDelta_LongValuesSortLast(t *testing.T) {
 }
 
 func TestWrap_EndEventNameSurfacesAsExitDetail(t *testing.T) {
-	// End-events and error-end-events have no Outcome and no state delta to
+	// End-events and halts have no Outcome and no state delta to
 	// hoist; their YAML `name:` IS the meaningful exit signal. The trace
 	// must surface that name in place of the misleading `(no result)`
 	// placeholder so an operator scanning the exit line sees what reaching
@@ -591,8 +591,8 @@ func TestWrap_EndEventNameSurfacesAsExitDetail(t *testing.T) {
 			want: `OK IMPLEMENT_TICKET_END -> "Ticket Marked IN ACCEPTANCE"`,
 		},
 		{
-			name: "error-end-event with name",
-			kind: statemachine.ErrorEndEvent,
+			name: "halt with name",
+			kind: statemachine.Halt,
 			raw:  statemachine.RawNode{Name: "Unknown Ticket Kind"},
 			want: `OK UNKNOWN_TICKET_KIND -> "Unknown Ticket Kind"`,
 		},
@@ -624,8 +624,8 @@ func TestWrap_EndEventNameSurfacesAsExitDetail(t *testing.T) {
 	}
 }
 
-func TestWrap_CallActivityVerdictChipFromTestState(t *testing.T) {
-	// Call-activity exit lines lead with a derived `verdict=` chip that
+func TestWrap_SubFlowVerdictChipFromTestState(t *testing.T) {
+	// Sub-flow exit lines lead with a derived `verdict=` chip that
 	// reads the sub-process's terminal test state and classifies it
 	// against the call-site's expectation. The chip surfaces the
 	// "did the cycle reach its expected state" signal that command-succeeded
@@ -700,7 +700,7 @@ func TestWrap_CallActivityVerdictChipFromTestState(t *testing.T) {
 			var buf bytes.Buffer
 			node := statemachine.Node{
 				ID:   "IMPLEMENT_TICKET",
-				Kind: statemachine.CallActivity,
+				Kind: statemachine.SubFlow,
 				Raw:  statemachine.RawNode{Process: "implement-ticket"},
 				Fn:   func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} },
 			}
@@ -720,8 +720,8 @@ func TestWrap_CallActivityVerdictChipFromTestState(t *testing.T) {
 	}
 }
 
-func TestWrap_CallActivityVerdictPrependsToStateDelta(t *testing.T) {
-	// When the call-activity exits with a state delta hoisted onto the OK
+func TestWrap_SubFlowVerdictPrependsToStateDelta(t *testing.T) {
+	// When the sub-flow exits with a state delta hoisted onto the OK
 	// line, the verdict chip leads while the delta keys follow — operator
 	// scans the line left-to-right and sees intent (verdict) before
 	// mechanics (state keys).
@@ -732,7 +732,7 @@ func TestWrap_CallActivityVerdictPrependsToStateDelta(t *testing.T) {
 	var buf bytes.Buffer
 	node := statemachine.Node{
 		ID:   "IMPLEMENT_TICKET",
-		Kind: statemachine.CallActivity,
+		Kind: statemachine.SubFlow,
 		Raw:  statemachine.RawNode{Process: "implement-ticket"},
 		Fn: func(ctx *statemachine.Context) statemachine.Outcome {
 			ctx.Set("expected-test-result", "failure")
@@ -754,7 +754,7 @@ func TestWrap_CallActivityVerdictPrependsToStateDelta(t *testing.T) {
 
 func TestWrap_EnterBannerShowsInheritedScopeChips(t *testing.T) {
 	// channel / external-system-name are not node fields — they are
-	// call-activity scope params bound by the channel / external-system
+	// sub-flow scope params bound by the channel / external-system
 	// unrolls and pushed into ctx.Params on sub-process entry, so every node
 	// *inside* the unrolled sub-process inherits them in ev.Params. The live
 	// banner must surface them as inherited-scope chips; before this it showed
@@ -781,11 +781,11 @@ func TestWrap_EnterBannerShowsInheritedScopeChips(t *testing.T) {
 		}
 	})
 
-	t.Run("gateway inherits channel", func(t *testing.T) {
+	t.Run("branch inherits channel", func(t *testing.T) {
 		var buf bytes.Buffer
 		node := statemachine.Node{
 			ID:   "GATE_API",
-			Kind: statemachine.Gateway,
+			Kind: statemachine.Branch,
 			Raw:  statemachine.RawNode{Binding: "some-binding"},
 			Fn:   func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{Value: "yes"} },
 		}
@@ -794,7 +794,7 @@ func TestWrap_EnterBannerShowsInheritedScopeChips(t *testing.T) {
 		ctx.Params["channel"] = "api"
 		wrapped(ctx)
 
-		if got := buf.String(); !strings.Contains(got, "> GATE_API  kind=gateway binding=some-binding channel=api") {
+		if got := buf.String(); !strings.Contains(got, "> GATE_API  kind=branch binding=some-binding channel=api") {
 			t.Errorf("banner should carry inherited channel chip; got:\n%s", got)
 		}
 	})
@@ -815,8 +815,8 @@ func TestWrap_EnterBannerShowsInheritedScopeChips(t *testing.T) {
 		}
 	})
 
-	t.Run("unrolling call-activity shows params= but no duplicate chip", func(t *testing.T) {
-		// The unrolling call-activity pushes channel via Raw.Params — it shows
+	t.Run("unrolling sub-flow shows params= but no duplicate chip", func(t *testing.T) {
+		// The unrolling sub-flow pushes channel via Raw.Params — it shows
 		// `channel=api` inside its `params=` chip. The inherited-scope chip must
 		// not also fire (it would duplicate channel on the same line). Here the
 		// param is in both Raw.Params (→ CallParams) and ctx.Params to prove the
@@ -824,7 +824,7 @@ func TestWrap_EnterBannerShowsInheritedScopeChips(t *testing.T) {
 		var buf bytes.Buffer
 		node := statemachine.Node{
 			ID:   "IMPLEMENT_AND_VERIFY_SYSTEM_API",
-			Kind: statemachine.CallActivity,
+			Kind: statemachine.SubFlow,
 			Raw: statemachine.RawNode{
 				Process: "implement-and-verify-system",
 				Params:  map[string]string{"channel": "api"},
@@ -838,10 +838,10 @@ func TestWrap_EnterBannerShowsInheritedScopeChips(t *testing.T) {
 
 		got := buf.String()
 		if !strings.Contains(got, "params=channel=api") {
-			t.Errorf("call-activity should show channel via params= chip; got:\n%s", got)
+			t.Errorf("sub-flow should show channel via params= chip; got:\n%s", got)
 		}
 		if strings.Contains(got, "params=channel=api channel=api") {
-			t.Errorf("inherited chip must not duplicate the params= channel on a call-activity; got:\n%s", got)
+			t.Errorf("inherited chip must not duplicate the params= channel on a sub-flow; got:\n%s", got)
 		}
 	})
 
@@ -898,7 +898,7 @@ func TestWrapAll_DecoratesEveryNodeInEveryFlow(t *testing.T) {
 			"main": {
 				Nodes: map[string]statemachine.Node{
 					"A": {ID: "A", Kind: statemachine.ServiceTask, Raw: statemachine.RawNode{Action: "a"}, Fn: body},
-					"B": {ID: "B", Kind: statemachine.Gateway, Raw: statemachine.RawNode{Binding: "b"}, Fn: body},
+					"B": {ID: "B", Kind: statemachine.Branch, Raw: statemachine.RawNode{Binding: "b"}, Fn: body},
 				},
 			},
 		},

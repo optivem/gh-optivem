@@ -83,7 +83,7 @@ func assertAllAgentPromptsLoad(t *testing.T, set *agents.AgentSet) {
 // non-human) agent reference in the YAML has a corresponding embedded
 // prompt. Without this, a YAML node could reference a `${name}` that the
 // consumer was expected to supply — exactly the dependency this plan
-// removes. Templated `${agent}` nodes (resolved at runtime via call-activity
+// removes. Templated `${agent}` nodes (resolved at runtime via sub-flow
 // params) are skipped here; their resolved values are covered by the
 // existing TestClaudeRunDispatch_ExpandsTemplatedNodeFields.
 func assertEveryStaticAgentHasPrompt(t *testing.T, eng *statemachine.Engine, set *agents.AgentSet) {
@@ -142,7 +142,7 @@ func TestEmbeddedYAML_BindsAfterPhaseD(t *testing.T) {
 // dependency.
 //
 // AT_RED_TEST was the original target; after the AT/CT creative-vs-
-// mechanical split, every RED-phase node in at_cycle is a call-activity
+// mechanical split, every RED-phase node in at_cycle is a sub-flow
 // into red_phase_cycle, and the AT_GREEN_SYSTEM phase's backend/frontend
 // nodes are now call_activities into green_phase_cycle. The remaining
 // statically-bound user-tasks live inside structural_cycle (and the
@@ -153,7 +153,7 @@ func TestEmbeddedDispatch_RunsInConsumerEmptyDir(t *testing.T) {
 	// The five-level workflow refactor (plans/20260525-1517-workflow-refactor-yaml-
 	// and-diagrams.md Item 3) replaced the structural_cycle / red_phase_cycle
 	// / green_phase_cycle shape this smoke test exercises, and the new
-	// runtime gateway/action bindings (refactor-type-choice, ticket-kind,
+	// runtime branch/action bindings (refactor-type-choice, ticket-kind,
 	// run-command, validate-outputs-and-scopes, …) are not yet registered.
 	// Phase D's downstream-alignment plan re-establishes the embedded-prompt
 	// smoke test against the new structure once the registries land.

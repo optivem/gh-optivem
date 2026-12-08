@@ -12,7 +12,7 @@
 //   - GH_OPTIVEM_OUTPUT_FILE — absolute path to the JSONL file. Each
 //     `write` invocation appends one JSON object as a single line.
 //   - GH_OPTIVEM_OUTPUT_KEYS — comma-separated allow-list with types,
-//     shape `key1:type1,key2:type2,...`. Derived from the call-activity's
+//     shape `key1:type1,key2:type2,...`. Derived from the sub-flow's
 //     workflow `outputs:` list. Any unknown key or coercion failure exits
 //     non-zero so the agent sees the error mid-run.
 //

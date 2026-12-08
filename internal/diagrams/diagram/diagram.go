@@ -17,7 +17,7 @@
 //
 // Names are author-explicit everywhere (per plan 20260526-1730 Item 4):
 // process-level `name:` is the section heading; node-level `name:` is
-// the box label; the call-activity `— see § <id>` suffix appears iff
+// the box label; the sub-flow `— see § <id>` suffix appears iff
 // the node label differs from the target process's name. There is no
 // auto-Title-Case fallback — `titleCaseFromKebab` survives only to
 // translate raw `when:` predicate RHS values for edge labels.
@@ -241,7 +241,7 @@ func writeProcessSection(b *strings.Builder, eng *statemachine.Engine, process *
 	// declared edges), not alphabetical. statemachine.Process.Nodes is a
 	// map and the YAML source order is lost at parse time, but the edge
 	// list preserves declaration order — so a BFS reconstructs a stable,
-	// readable top-down walk where each gateway's branch targets appear in
+	// readable top-down walk where each branch's branch targets appear in
 	// the order the edges were written (positive branch first, catch-all
 	// last; see edgeLabel / the positive-first convention note). This makes
 	// a fork like "Expected Test Result?" list its Pass node before Fail
@@ -302,7 +302,7 @@ func writeOutputsBlock(b *strings.Builder, process *statemachine.Process) {
 	// One output per line (<br/> inside the data-object label) rather than a
 	// single comma-joined run — long output contracts (e.g. the writing-agent
 	// MIDs' four-key lists) are far easier to scan stacked, and it matches the
-	// per-line rendering of call-activity params. The <br/> forces mermaidLabel
+	// per-line rendering of sub-flow params. The <br/> forces mermaidLabel
 	// to quote the label.
 	label := strings.Join(parts, "<br/>")
 	fmt.Fprintf(b, "    %s[/%s/]\n", outputsNodeID, mermaidLabel(label))
@@ -410,8 +410,8 @@ func writeGroupSubgraph(b *strings.Builder, eng *statemachine.Engine, process *s
 
 // writeNode emits one Mermaid node line. Shape depends on the YAML
 // node type; the visible label comes from the node's explicit `name:`
-// field — required on every non-gateway node by the schema (see
-// load.go); there is no fallback to the node ID. call-activity nodes
+// field — required on every non-branch node by the schema (see
+// load.go); there is no fallback to the node ID. sub-flow nodes
 // append a "see § <id>" suffix pointing the reader at the sub-process's
 // heading, unless the node label already equals the target process's
 // `name:` — in which case the suffix would be redundant and is dropped.
@@ -419,11 +419,11 @@ func writeGroupSubgraph(b *strings.Builder, eng *statemachine.Engine, process *s
 // Shape mapping (workflow-shaped vocabulary):
 //
 //	start-event / end-event → circle              `(( ))` (empty — no inside label; workflow plain start/end)
-//	error-end-event         → circle              `((⚡))` (icon only — no inside label; red border via classDef; Legend lists the two flavors)
-//	gateway                 → diamond             `{label}` (or `{ }` when silent — Item 13)
+//	halt         → circle              `((⚡))` (icon only — no inside label; red border via classDef; Legend lists the two flavors)
+//	branch                 → diamond             `{label}` (or `{ }` when silent — Item 13)
 //	service-task            → subroutine          `[[label]]`
 //	user-task               → plain rectangle     `[label]`
-//	call-activity           → plain rectangle     `[label]`  (with "see § <id>" suffix unless redundant)
+//	sub-flow           → plain rectangle     `[label]`  (with "see § <id>" suffix unless redundant)
 //
 // Shape conveys the workflow node type; executor coloring (applied later
 // in writeExecutorStyling) conveys *who* runs each task: white =
@@ -431,10 +431,10 @@ func writeGroupSubgraph(b *strings.Builder, eng *statemachine.Engine, process *s
 // TDD-stage border colours (red / green / blue) overlay the executor
 // fill so the two signals coexist without conflict.
 //
-// Silent gateways (Item 13): a gateway whose `name:` is empty is
+// Silent branches (Item 13): a branch whose `name:` is empty is
 // rendered as a bare diamond `GW{ }`, never with the node ID as a
 // fallback label. The pattern arises when an upstream user_task owns
-// the elicitation so the gateway itself has nothing to say;
+// the elicitation so the branch itself has nothing to say;
 // Hungarian-style `{GATE_…}` in the diagram would just be noise.
 func writeNode(b *strings.Builder, eng *statemachine.Engine, n statemachine.Node) {
 	label := n.Raw.Name
@@ -449,21 +449,21 @@ func writeNode(b *strings.Builder, eng *statemachine.Engine, n statemachine.Node
 		// high redundancy, low signal. The few processes with multiple
 		// end events (approve/reject patterns in `approve`, `fix`,
 		// `execute-agent`, `execute-command`) discriminate via the
-		// upstream gateway's edge label (`approval-outcome ==
+		// upstream branch's edge label (`approval-outcome ==
 		// approved` vs `rejected`), so the empty terminal carries no
 		// information loss. Start and end are distinguished by position
 		// in the flow (no incoming edge vs no outgoing edge).
 		fmt.Fprintf(b, "    %s(( ))\n", n.ID)
-	case statemachine.ErrorEndEvent:
+	case statemachine.Halt:
 		// Icon-only circle, no inside label — matches mainstream workflow
 		// where event circles stay small and the descriptive name sits
 		// outside. Mermaid can't place labels outside shapes, so we
 		// drop the name from the diagram and let the Legend teach the
 		// two flavors instead (Unknown = defensive guard for an
-		// unhandled gateway branch; Rejected = intentional hard-abort).
+		// unhandled branch branch; Rejected = intentional hard-abort).
 		// The authoritative name remains in the YAML.
 		fmt.Fprintf(b, "    %s((⚡))\n", n.ID)
-	case statemachine.Gateway:
+	case statemachine.Branch:
 		if label == "" {
 			fmt.Fprintf(b, "    %s{ }\n", n.ID)
 		} else {
@@ -471,7 +471,7 @@ func writeNode(b *strings.Builder, eng *statemachine.Engine, n statemachine.Node
 		}
 	case statemachine.ServiceTask:
 		fmt.Fprintf(b, "    %s[[%s]]\n", n.ID, mermaidLabel(label))
-	case statemachine.CallActivity:
+	case statemachine.SubFlow:
 		target := n.Raw.Process
 		var targetName string
 		if targetProcess, ok := eng.Processes[target]; ok {
@@ -487,7 +487,7 @@ func writeNode(b *strings.Builder, eng *statemachine.Engine, n statemachine.Node
 		} else {
 			full = fmt.Sprintf("%s — see § %s", label, target)
 		}
-		if lines := callActivityParamLines(n); len(lines) > 0 {
+		if lines := subFlowParamLines(n); len(lines) > 0 {
 			full = full + "<br/>" + strings.Join(lines, "<br/>")
 		}
 		fmt.Fprintf(b, "    %s[%s]\n", n.ID, mermaidLabel(full))
@@ -496,7 +496,7 @@ func writeNode(b *strings.Builder, eng *statemachine.Engine, n statemachine.Node
 	}
 }
 
-// callActivityParamLines renders a call-activity's pinned LITERAL params
+// subFlowParamLines renders a sub-flow's pinned LITERAL params
 // as "key = value" lines for display under the node label. Only literals
 // are shown: `${…}` values are caller-forwarded variables (noise on the
 // diagram and identical across call sites), so they're skipped. This is
@@ -504,9 +504,9 @@ func writeNode(b *strings.Builder, eng *statemachine.Engine, n statemachine.Node
 // change/cover callers of write-acceptance-tests-and-system-adapters differ
 // only by a pinned `expected-test-result`, and surfacing it stops the two diagrams
 // from looking like the same picture. Keys are sorted for deterministic
-// output (Params is a map). Non-call-activity nodes carry no params, so
+// output (Params is a map). Non-sub-flow nodes carry no params, so
 // callers gate on node kind.
-func callActivityParamLines(n statemachine.Node) []string {
+func subFlowParamLines(n statemachine.Node) []string {
 	if len(n.Raw.Params) == 0 {
 		return nil
 	}
@@ -532,10 +532,10 @@ func callActivityParamLines(n statemachine.Node) []string {
 // Edges render in YAML declaration order (Process.Edges preserves it),
 // which both the runtime (first matching predicate wins) and this diagram
 // rely on. The authoring convention is positive branch first: for a
-// boolean gateway declare the `== true` (Yes) edge before `== false` (No),
+// boolean branch declare the `== true` (Yes) edge before `== false` (No),
 // and always leave the unguarded catch-all edge (the ⚡ error / fallback)
 // LAST — the runtime treats it as the always-true default, so reordering it
-// earlier would mis-route. Multi-value gateways follow the same "catch-all
+// earlier would mis-route. Multi-value branches follow the same "catch-all
 // last" rule. This keeps every fork reading Yes→No (and Pass→Fail→⚡) in
 // both the edge list and, via flowOrderedNodeIDs, the node listing. Note:
 // Mermaid's flowchart TD treats declaration order as a layout heuristic, so
@@ -555,13 +555,13 @@ func writeEdge(b *strings.Builder, e statemachine.Edge) {
 //	serviceNode      white fill, black text   — service-task (Automated)
 //	agentNode        dark blue, white text    — user-task with agent: <name>
 //	humanNode        yellow, black text       — user-task with agent: human
-//	errorEndNode     light red fill, red border — error-end-event (workflow exceptional exit)
+//	errorEndNode     light red fill, red border — halt (workflow exceptional exit)
 //	tddRedNode       red border (stroke only)   — RED step (write failing test)
 //	tddGreenNode     green border (stroke only) — GREEN step (test passes)
 //	tddRefactorNode  blue border (stroke only)  — REFACTOR step (improve without changing behaviour)
 //
-// Empty classes are omitted. start-event / end-event / gateway /
-// call-activity are unstyled by executor — they're shape-distinguished
+// Empty classes are omitted. start-event / end-event / branch /
+// sub-flow are unstyled by executor — they're shape-distinguished
 // and not "executed by" anyone in the same sense. TDD-stage classes
 // only set the stroke so they coexist with executor fill on the same
 // node (border + fill convey orthogonal signals).
@@ -582,7 +582,7 @@ func categorizeStyleNodes(process *statemachine.Process) (service, agent, human,
 			} else if n.Raw.Agent != "" {
 				agent = append(agent, id)
 			}
-		case statemachine.ErrorEndEvent:
+		case statemachine.Halt:
 			errorEnd = append(errorEnd, id)
 		}
 		switch n.Raw.TDDStage {
@@ -673,7 +673,7 @@ var titleCaseSmallWords = map[string]bool{
 // spaces around the slash (`Task / Cover Legacy`).
 //
 // Shared by writeProcessSection (Mermaid section headings) and
-// edgeLabel (gateway edge labels). The transformation is render-time
+// edgeLabel (branch edge labels). The transformation is render-time
 // only — YAML identifiers stay kebab.
 func titleCaseFromKebab(s string) string {
 	parts := strings.Split(s, "/")

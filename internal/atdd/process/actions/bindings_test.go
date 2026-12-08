@@ -848,7 +848,7 @@ func TestRunCommand_HappyPath(t *testing.T) {
 	}
 	// The diagnostic payload (failure-kind + command-* keys) is a
 	// failure-only signal — the fix-command-failed dispatch consumes it.
-	// On the happy path it must be absent so a downstream gateway can
+	// On the happy path it must be absent so a downstream branch can
 	// safely treat "failure-kind set" as the routing condition.
 	if _, set := ctx.State["failure-kind"]; set {
 		t.Fatalf("failure-kind should NOT be set on success: got %v", ctx.Get("failure-kind"))
@@ -1215,7 +1215,7 @@ func TestRunCommand_NoFilterFlagsForNonTestCommand(t *testing.T) {
 	//   (b) suite / test-names SET, but command is not `gh optivem system-test run`
 	//       — flags must STILL not appear. Caller-scope inheritance
 	//       (run.go:168-180) propagates outer `suite`/`test-names`
-	//       bindings into every nested call-activity; without this guard
+	//       bindings into every nested sub-flow; without this guard
 	//       `gh optivem system build` and `gh optivem commit` receive
 	//       `--suite=…`/`--test=…` and the CLI rejects them.
 	cases := []struct {
@@ -1499,7 +1499,7 @@ func TestRunCommand_NonTestRunFailure_DoesNotStampVerifyFailureOutput(t *testing
 }
 
 func TestRunCommand_Success_ClearsPriorFailureDiagnostics(t *testing.T) {
-	// Within a single run, ctx.State persists across call-activities (the
+	// Within a single run, ctx.State persists across sub-flows (the
 	// state-fallback path documented at run.go:308). If a prior dispatch
 	// failed and stamped failure-kind / command-* / verify_failure_output,
 	// a later success on the same producer must wipe those keys — otherwise
@@ -1803,7 +1803,7 @@ func TestValidateOutputsAndScopes_ContractTestNames_SeparateIsolatedKey(t *testi
 }
 
 func TestValidateOutputsAndScopes_Success_ClearsPriorFailureDiagnostics(t *testing.T) {
-	// Within a single run, ctx.State persists across call-activities (the
+	// Within a single run, ctx.State persists across sub-flows (the
 	// state-fallback path documented at run.go:308). If a prior dispatch
 	// failed and stamped failure-kind / failing-task-name / missing-outputs /
 	// scope-violating-paths, a later success on this producer must wipe

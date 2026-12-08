@@ -17,7 +17,7 @@ import (
 // State keys of the story-merge step.
 const (
 	// CtxKeyStoryMergeNeeded is the bool check-story-merge-needed stamps; the
-	// GATE_STORY_MERGE_NEEDED gateway routes on it.
+	// GATE_STORY_MERGE_NEEDED branch routes on it.
 	CtxKeyStoryMergeNeeded = "story-merge-needed"
 	// CtxKeyMergedCriteria is the comma-separated list of UC-NNN.M ids the
 	// story's scenarios trace to. Both the no-op path and verify-story-merge

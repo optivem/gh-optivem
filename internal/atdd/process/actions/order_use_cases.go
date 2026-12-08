@@ -65,7 +65,7 @@ const (
 )
 
 // orderUseCases is order-use-cases: the mode comes from the `order-mode` param
-// (a call-activity wrapper's params; service tasks carry none of their own).
+// (a sub-flow wrapper's params; service tasks carry none of their own).
 // The aliases order-pilot-use-cases, order-scaling-use-cases and
 // reorder-use-cases fix the mode for a bare service task.
 func (a actions) orderUseCases(ctx *statemachine.Context) statemachine.Outcome {

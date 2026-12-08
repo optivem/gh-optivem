@@ -84,7 +84,7 @@ func TestFixFailureSignature(t *testing.T) {
 	})
 }
 
-// checkFixProgress drives the no-progress gateway. The first fail records
+// checkFixProgress drives the no-progress branch. The first fail records
 // a baseline and lets the fixer run; a later fail with an identical
 // signature halts; a fail whose signature changed advances the baseline
 // and continues; an empty payload fails safe (never halts).

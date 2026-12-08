@@ -90,7 +90,7 @@ func (a actions) moveToInAcceptance(ctx *statemachine.Context) statemachine.Outc
 // placeholders (${acceptance-criteria}, ${checklist}).
 //
 // Wired in implement-ticket between MARK_IN_PROGRESS and GATE_TICKET_KIND
-// — runs once per ticket, before the gateway routes to the cycle. It reads the
+// — runs once per ticket, before the branch routes to the cycle. It reads the
 // raw body via Tracker.ReadBody and hands it to intake.Parse, which both
 // extracts the sections and enforces the closed-section contract: only the
 // canonical headings, no unknown headings, no stray content, plus the

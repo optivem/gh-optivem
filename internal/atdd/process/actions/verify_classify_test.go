@@ -271,7 +271,7 @@ func TestClassifyShellErr(t *testing.T) {
 	}
 }
 
-// TestFailureClassString locks in the lowercase identifiers the gateway
+// TestFailureClassString locks in the lowercase identifiers the branch
 // binding compares against. The state machine YAML routes on
 // `verify_failure_class == "infra"` etc., so changing these strings
 // is a contract break.

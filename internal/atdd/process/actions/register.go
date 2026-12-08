@@ -19,7 +19,7 @@ func RegisterAll(r *Registry, deps Deps) {
 	// are non-empty, shells out, and writes ctx.State["command-succeeded"].
 	// For the `gh optivem system-test run` family it also stamps
 	// ctx.State["test-outcome"] (pass|fail) so the verify-tests-pass /
-	// verify-tests-fail gateways can route without a second shell-out.
+	// verify-tests-fail branches can route without a second shell-out.
 	r.Register("run-command", a.runCommand)
 	// workflow Phase D — LOW execute-agent primitive's post-RUN_AGENT
 	// validation step. Reads the per-dispatch JSONL outputs file (path
@@ -111,7 +111,7 @@ func RegisterAll(r *Registry, deps Deps) {
 	// Criteria section (plan 20261109-1256).
 	r.Register("link-story-criteria", a.linkStoryCriteria)
 	// verify-tests-pass no-progress guard (plan 20260615-1845 Step 4). Runs
-	// on the gateway's fail branch before re-dispatching the fixer; stamps
+	// on the branch's fail branch before re-dispatching the fixer; stamps
 	// fix-loop-progressing from a per-pass failure fingerprint so
 	// GATE_FIX_PROGRESSING halts a fixer that keeps editing without changing
 	// the failure. See fix_progress.go.
@@ -162,7 +162,7 @@ func RegisterAll(r *Registry, deps Deps) {
 	// on microservices / overlap) and pins a start commit per system repo,
 	// kept across resumes; check-system-unchanged and check-no-assertion-
 	// removed stamp system-unchanged / no-assertion-removed for the error-end
-	// gateways of verify-system-unchanged. See characterize_safety.go.
+	// branches of verify-system-unchanged. See characterize_safety.go.
 	r.Register("record-start-commits", a.recordStartCommits)
 	r.Register("check-system-unchanged", a.checkSystemUnchanged)
 	r.Register("check-no-assertion-removed", a.checkNoAssertionRemoved)

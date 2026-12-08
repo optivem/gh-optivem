@@ -27,14 +27,14 @@ func TestRender_AllProcessesAppearAsHeadings(t *testing.T) {
 	}
 }
 
-func TestRender_CallActivityLinksToTargetProcess(t *testing.T) {
+func TestRender_SubFlowLinksToTargetProcess(t *testing.T) {
 	eng, err := process.Load()
 	if err != nil {
 		t.Fatalf("load default YAML: %v", err)
 	}
 	got := Render(eng)
 
-	// Every MID's EXECUTE_AGENT call-activity targets `execute-agent`
+	// Every MID's EXECUTE_AGENT sub-flow targets `execute-agent`
 	// with documentation "Dispatch the Agent" — distinct from the
 	// target heading "Execute Agent", so the collapse rule keeps the
 	// "see § …" suffix. The assertion locks in that the renderer
@@ -42,7 +42,7 @@ func TestRender_CallActivityLinksToTargetProcess(t *testing.T) {
 	// section navigation works on github.com.
 	want := "see § execute-agent"
 	if !strings.Contains(got, want) {
-		t.Errorf("expected call-activity link suffix %q in output", want)
+		t.Errorf("expected sub-flow link suffix %q in output", want)
 	}
 }
 
@@ -207,7 +207,7 @@ func TestRenderExpanded_OutputIsDeterministic(t *testing.T) {
 	}
 }
 
-func TestRenderExpanded_SubgraphAppearsForCallActivity(t *testing.T) {
+func TestRenderExpanded_SubgraphAppearsForSubFlow(t *testing.T) {
 	// Use process ID "main" with diagram-section-order: 1 so RenderExpanded
 	// renders it as a section.
 	yaml := []byte(`
@@ -221,7 +221,7 @@ processes:
         type: start-event
         name: "Start"
       - id: CALL_SUB
-        type: call-activity
+        type: sub-flow
         name: "Run Sub"
         process: sub
       - id: END

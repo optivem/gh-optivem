@@ -5,15 +5,15 @@ import (
 	"testing"
 )
 
-// TestWrapCallActivity_ExpandsNestedParams locks in the two-hop substitution
-// fix: a parent call-activity declares a literal value, the child call-activity
+// TestWrapSubFlow_ExpandsNestedParams locks in the two-hop substitution
+// fix: a parent sub-flow declares a literal value, the child sub-flow
 // rebinds the same key with ${parent-key}, and the innermost service-task
 // reads ctx.Params and gets the *expanded* string — not the placeholder.
 //
 // Before the fix, merging raw.Params without ExpandParams pushed the literal
 // `${change-type}` into the child scope, overwriting the parent's resolved
 // value (see incident 2026-05-11 in the rehearsal of issue #61).
-func TestWrapCallActivity_ExpandsNestedParams(t *testing.T) {
+func TestWrapSubFlow_ExpandsNestedParams(t *testing.T) {
 	// ── ARRANGE ─────────────────────────────────────────────────────────
 	const yaml = `
 processes:
@@ -22,7 +22,7 @@ processes:
     start: CALL_MIDDLE
     nodes:
       - id: CALL_MIDDLE
-        type: call-activity
+        type: sub-flow
         process: middle
         name: "Synthetic Test Call"
         params:
@@ -38,7 +38,7 @@ processes:
     start: CALL_INNER
     nodes:
       - id: CALL_INNER
-        type: call-activity
+        type: sub-flow
         process: inner
         name: "Synthetic Test Call"
         params:
@@ -95,11 +95,11 @@ processes:
 	}
 }
 
-// TestWrapCallActivity_PassesThroughLiteralValues is the idempotency
+// TestWrapSubFlow_PassesThroughLiteralValues is the idempotency
 // counterpart: values without ${…} placeholders propagate unchanged so the
 // fix doesn't accidentally mangle plain strings (e.g. the literal
 // "AT - GREEN - SYSTEM" used by at-green-system's COMMIT call site).
-func TestWrapCallActivity_PassesThroughLiteralValues(t *testing.T) {
+func TestWrapSubFlow_PassesThroughLiteralValues(t *testing.T) {
 	const yaml = `
 processes:
   outer:
@@ -107,7 +107,7 @@ processes:
     start: CALL_INNER
     nodes:
       - id: CALL_INNER
-        type: call-activity
+        type: sub-flow
         process: inner
         name: "Synthetic Test Call"
         params:
@@ -175,7 +175,7 @@ processes:
     start: CALL_CYCLE
     nodes:
       - id: CALL_CYCLE
-        type: call-activity
+        type: sub-flow
         process: cycle
         name: "Synthetic Test Call"
         params:
@@ -225,8 +225,8 @@ processes:
 	}
 }
 
-// TestCallActivity_ResolvesProcessTemplate locks in dispatch-time process
-// lookup for templated `process: ${name}` fields on call-activity. The
+// TestSubFlow_ResolvesProcessTemplate locks in dispatch-time process
+// lookup for templated `process: ${name}` fields on sub-flow. The
 // five-level workflow refactor (the workflow-refactor-yaml-and-diagrams plan
 // Item 2) needs this so a HIGH orchestration like `implement-and-verify-system`
 // can call a parameterised sub-process (`process: ${action}`) and have
@@ -235,11 +235,11 @@ processes:
 // user-task.
 //
 // The structure mirrors real usage: outer is a CYCLE that calls a HIGH with
-// `params: {action: inner-b}`; the HIGH (`middle`) has a call-activity
+// `params: {action: inner-b}`; the HIGH (`middle`) has a sub-flow
 // whose `process: ${action}` resolves at dispatch time using the param
 // the CYCLE pushed. (Templated `process:` cannot read params declared on the
-// same call-activity — those haven't been pushed yet at resolution time.)
-func TestCallActivity_ResolvesProcessTemplate(t *testing.T) {
+// same sub-flow — those haven't been pushed yet at resolution time.)
+func TestSubFlow_ResolvesProcessTemplate(t *testing.T) {
 	const yaml = `
 processes:
   outer:
@@ -247,7 +247,7 @@ processes:
     start: CALL_MIDDLE
     nodes:
       - id: CALL_MIDDLE
-        type: call-activity
+        type: sub-flow
         process: middle
         name: "Synthetic Test Call"
         params:
@@ -263,7 +263,7 @@ processes:
     start: CALL_CHOSEN
     nodes:
       - id: CALL_CHOSEN
-        type: call-activity
+        type: sub-flow
         process: ${action}
         name: "Synthetic Test Call"
       - id: MIDDLE_END
@@ -323,7 +323,7 @@ processes:
 		t.Fatalf("RunProcess outer: %v", err)
 	}
 	if visited != "mark-b" {
-		t.Errorf("call-activity process template resolved to wrong sub-process; saw %q action fire, want %q (i.e. inner-b)", visited, "mark-b")
+		t.Errorf("sub-flow process template resolved to wrong sub-process; saw %q action fire, want %q (i.e. inner-b)", visited, "mark-b")
 	}
 }
 
@@ -424,13 +424,13 @@ func TestExpandParams_EmptyValueIsValid(t *testing.T) {
 	}
 }
 
-// TestWrapCallActivity_StateValueFlowsIntoChildTemplate is the integration
+// TestWrapSubFlow_StateValueFlowsIntoChildTemplate is the integration
 // check for the failure-kind wiring. A parent service-task writes
-// failure-kind into state; the child call-activity's templated param
+// failure-kind into state; the child sub-flow's templated param
 // `task-name: "fix-${failure-kind}"` resolves via the state-fallback path
 // (no `failure-kind` is declared in params). This is the path the LOW
 // `execute-command` → `fix` → `execute-agent` recovery chain depends on.
-func TestWrapCallActivity_StateValueFlowsIntoChildTemplate(t *testing.T) {
+func TestWrapSubFlow_StateValueFlowsIntoChildTemplate(t *testing.T) {
 	const yaml = `
 processes:
   outer:
@@ -442,7 +442,7 @@ processes:
         action: write-failure-kind
         name: "Write State"
       - id: FIX
-        type: call-activity
+        type: sub-flow
         process: fix
         name: "Synthetic Test Call"
         params:
@@ -503,11 +503,11 @@ processes:
 	}
 }
 
-// TestCallActivity_ProcessTemplate_UnknownTarget locks in the error path:
+// TestSubFlow_ProcessTemplate_UnknownTarget locks in the error path:
 // when a templated `process: ${name}` expands to a sub-process the engine
 // doesn't know about, the dispatch-time error names both the resolved value
 // and the original template so the YAML author can trace it back.
-func TestCallActivity_ProcessTemplate_UnknownTarget(t *testing.T) {
+func TestSubFlow_ProcessTemplate_UnknownTarget(t *testing.T) {
 	const yaml = `
 processes:
   outer:
@@ -515,7 +515,7 @@ processes:
     start: CALL_MIDDLE
     nodes:
       - id: CALL_MIDDLE
-        type: call-activity
+        type: sub-flow
         process: middle
         name: "Synthetic Test Call"
         params:
@@ -531,7 +531,7 @@ processes:
     start: CALL_CHOSEN
     nodes:
       - id: CALL_CHOSEN
-        type: call-activity
+        type: sub-flow
         process: ${action}
         name: "Synthetic Test Call"
       - id: MIDDLE_END
@@ -581,7 +581,7 @@ processes:
     start: MID
     nodes:
       - id: MID
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Synthetic MID"
         params:
@@ -641,7 +641,7 @@ processes:
 // regression for the production trace observed 2026-05-27 ~01:55 CEDT:
 // `implement-and-verify-system` dispatched `verify-tests-pass` without
 // binding `suite`, the literal `${suite}` propagated through the
-// call-activity push chain into runCommand, and the rendered CLI became
+// sub-flow push chain into runCommand, and the rendered CLI became
 // `gh optivem test run --suite='${suite}'` — which the CLI rejected.
 //
 // The fix is twofold: (a) callers MUST bind `suite: ""` explicitly to
@@ -659,7 +659,7 @@ processes:
     start: VERIFY
     nodes:
       - id: VERIFY
-        type: call-activity
+        type: sub-flow
         process: verify
         name: "Synthetic Verify"
         params:
@@ -675,7 +675,7 @@ processes:
     start: RUN
     nodes:
       - id: RUN
-        type: call-activity
+        type: sub-flow
         process: run-cmd
         name: "Synthetic Run"
         params:
@@ -735,7 +735,7 @@ processes:
 // TestStrictExpand_MissingSuiteBindingFailsFast is the negative
 // counterpart: when the parent omits `suite:` entirely and no state
 // fallback exists, strict-mode `ExpandParams` MUST error at the
-// call-activity param push — not let the literal `${suite}` propagate
+// sub-flow param push — not let the literal `${suite}` propagate
 // into the inner scope. The error message must name the placeholder so
 // the operator can find the unbound site in process-flow.yaml.
 func TestStrictExpand_MissingSuiteBindingFailsFast(t *testing.T) {
@@ -746,7 +746,7 @@ processes:
     start: VERIFY
     nodes:
       - id: VERIFY
-        type: call-activity
+        type: sub-flow
         process: verify
         name: "Synthetic Verify"
       - id: PARENT_END
@@ -760,7 +760,7 @@ processes:
     start: RUN
     nodes:
       - id: RUN
-        type: call-activity
+        type: sub-flow
         process: run-cmd
         name: "Synthetic Run"
         params:
@@ -814,7 +814,7 @@ processes:
 // splice of the literal `${message}` into `gh optivem commit '${message}'`
 // (which would silently miscommit). The YAML shape mirrors the
 // suite-strict-mode test exactly: the unresolved placeholder lives on
-// the inner call-activity's `params:` push, since that is the layer
+// the inner sub-flow's `params:` push, since that is the layer
 // strict-mode `ExpandParams` runs at.
 func TestStrictExpand_MissingMessageBindingFailsFast(t *testing.T) {
 	const yaml = `
@@ -824,7 +824,7 @@ processes:
     start: COMMIT
     nodes:
       - id: COMMIT
-        type: call-activity
+        type: sub-flow
         process: commit-sub
         name: "Synthetic Commit"
       - id: PARENT_END
@@ -838,7 +838,7 @@ processes:
     start: EXEC
     nodes:
       - id: EXEC
-        type: call-activity
+        type: sub-flow
         process: inner
         name: "Synthetic Execute"
         params:
@@ -898,7 +898,7 @@ processes:
     start: COMMIT
     nodes:
       - id: COMMIT
-        type: call-activity
+        type: sub-flow
         process: commit-sub
         name: "Synthetic Commit"
       - id: PARENT_END
@@ -912,7 +912,7 @@ processes:
     start: EXEC
     nodes:
       - id: EXEC
-        type: call-activity
+        type: sub-flow
         process: inner
         name: "Synthetic Execute"
         params:
@@ -962,7 +962,7 @@ processes:
 // maxDispatchesPerProcess fires ~10000 dispatches later. With
 // `max-visits: 2` + `on-max-visits: GAVE_UP`, the engine dispatches WORK
 // exactly twice (attempt 1, attempt 2) and on the third arrival routes to
-// GAVE_UP (an error-end-event) WITHOUT executing the node body a third
+// GAVE_UP (an halt) WITHOUT executing the node body a third
 // time. The assertions pin both halves of the contract:
 //   - the action fires exactly N=2 times (the over-cap pass is never spent), and
 //   - the run terminates via GAVE_UP, NOT via the 10000-dispatch backstop.
@@ -980,7 +980,7 @@ processes:
         max-visits: 2
         on-max-visits: GAVE_UP
       - id: GAVE_UP
-        type: error-end-event
+        type: halt
         name: "Gave Up After 2 Attempts"
     sequence-flows:
       - {from: WORK, to: WORK}
@@ -1007,7 +1007,7 @@ processes:
 
 	err = eng.RunProcess("loop", NewContext())
 	if err == nil {
-		t.Fatal("RunProcess returned nil; want error-end-event halt from GAVE_UP")
+		t.Fatal("RunProcess returned nil; want halt halt from GAVE_UP")
 	}
 	if !strings.Contains(err.Error(), "GAVE_UP") {
 		t.Errorf("halt error = %q; want it to reference GAVE_UP (the on-max-visits target)", err.Error())
@@ -1023,10 +1023,10 @@ processes:
 // TestVisitCount_PropagatesToDescendantDispatchOnly is the load-bearing
 // proof for the loop-attempt numbering wiring (plan 20260616-0649). It
 // mirrors the real fixer call-graph: the max-visits cap sits on an
-// ANCESTOR call-activity node (here LOOP → fixframe), while the agent that
+// ANCESTOR sub-flow node (here LOOP → fixframe), while the agent that
 // must read the attempt count is dispatched in a DESCENDANT frame
 // (fixframe's RUN_FIXER, itself uncapped). Because ctx.State is shared
-// across call-activity frames, the engine must (a) write visit-count /
+// across sub-flow frames, the engine must (a) write visit-count /
 // visit-max only on the loop node so the descendant dispatch sees the
 // loop's count rather than its own (always 1), and (b) restore the prior
 // values when the loop body returns so a NON-looped dispatch outside the
@@ -1048,7 +1048,7 @@ processes:
         agent: primary
         name: "Run primary"
       - id: LOOP
-        type: call-activity
+        type: sub-flow
         process: fixframe
         name: "Fix Loop"
         max-visits: 2
@@ -1171,7 +1171,7 @@ processes:
         name: "A"
         on-max-visits: B
       - id: B
-        type: error-end-event
+        type: halt
         name: "B"
     sequence-flows:
       - {from: A, to: A}

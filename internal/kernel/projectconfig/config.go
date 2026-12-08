@@ -228,7 +228,7 @@ type Config struct {
 	// body that replaces the embedded one. Partial overrides are allowed
 	// (an entry per task the operator wants to customize). Keys are the
 	// task-name verbs declared on each writing-agent MID's EXECUTE_AGENT
-	// call-activity in the embedded process-flow.yaml; values pass
+	// sub-flow in the embedded process-flow.yaml; values pass
 	// validatePath. The plan 20260526-1701 split separated task-name from
 	// agent — keys here remain the task-name verb (operator-facing schema
 	// is preserved), enumerated from the engine at Validate time.

@@ -13,7 +13,7 @@ import (
 // runs everything after push): `gh optivem system-test run --use-case <list>`.
 // No known use case means the whole suite.
 const (
-	// ParamTestUseCases is the call-activity param runCommand renders as
+	// ParamTestUseCases is the sub-flow param runCommand renders as
 	// `--use-case=<list>` onto `gh optivem system-test run`. Bound only by the
 	// refactor cycles and the review's guideline round; the processes between
 	// them and run-tests do not re-bind it, it reaches execute-command by

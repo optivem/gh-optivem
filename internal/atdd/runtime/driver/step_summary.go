@@ -162,7 +162,7 @@ func stepWorkflowLabel(s stepRecord) string {
 // rows. After the rows, one subtotal per kind (agent / command / service) gives
 // its elapsed and integer percentage of the step-sum, then a totals row carries
 // the step-sum. When wallClock > 0 two reconciliation lines follow: "untracked
-// overhead" (= wall-clock − step-sum, the time spent in gateways, param
+// overhead" (= wall-clock − step-sum, the time spent in branches, param
 // plumbing, and un-recorded service-tasks) and "wall-clock" itself — so the
 // headline visibly adds up. No-op when w is nil or there are no steps.
 //
@@ -403,7 +403,7 @@ func PrintStepSummaryFile(w io.Writer, path string) error {
 }
 
 // commandStepName resolves the display name for a command step from the live
-// call-activity params at run-command execution: the resolved command line is
+// sub-flow params at run-command execution: the resolved command line is
 // the most descriptive (e.g. "gh optivem system-test compile"), falling back to the
 // MID task-name and finally a generic label.
 //

@@ -148,7 +148,7 @@ whole `driver/adapter/shared` subtree (NOT just `…/shared/client` — the base
 `Client`, shared DTOs, serialization and config live directly under `shared/`).
 
 Adapter implementers may **extend** this foundation directly: the four adapter
-call-activities (`implement`/`update`-`system-driver-adapters` and their
+sub-flows (`implement`/`update`-`system-driver-adapters` and their
 external variants) carry `system-driver-adapter-shared` in both `read:` and
 `write:`. Unlike `system-driver-adapter`, this key is **never narrowed by
 channel** — `narrowAdapterScopeByChannel` rewrites only the exact
@@ -338,7 +338,7 @@ implementations.
 ## Where the per-phase scope comes from
 
 The vocabulary here is consumed by the inline `read:` and `write:` lists
-on each writing-agent MID's `EXECUTE_AGENT` call-activity node in
+on each writing-agent MID's `EXECUTE_AGENT` sub-flow node in
 `internal/atdd/process/process-flow.yaml`, which name the
 layers that MID's agent may read and modify. Layer names are joined
 with `gh-optivem.yaml system-test.paths:` values at runtime — by the

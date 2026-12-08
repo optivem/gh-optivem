@@ -9,11 +9,11 @@ type NodeKind int
 const (
 	StartEvent NodeKind = iota
 	EndEvent
-	ErrorEndEvent // exceptional exit; terminates the process with an error (workflow halt)
-	ServiceTask   // mechanical action; auto-executed via the actions registry
-	UserTask      // creative work; dispatches an agent (or blocks on human input)
-	Gateway       // XOR decision; binding evaluated via the gates registry
-	CallActivity  // embedded sub-process; runs to completion, returns to caller
+	Halt        // exceptional exit; terminates the process with an error (workflow halt)
+	ServiceTask // mechanical action; auto-executed via the actions registry
+	UserTask    // creative work; dispatches an agent (or blocks on human input)
+	Branch      // XOR decision; binding evaluated via the gates registry
+	SubFlow     // embedded sub-process; runs to completion, returns to caller
 )
 
 // executeAgentProcess is the process name of the canonical agent-dispatch
@@ -24,8 +24,8 @@ const executeAgentProcess = "execute-agent"
 // Outcome is what every NodeFn returns. The fields are union-style and only
 // the relevant one is populated:
 //
-//   - Bool: gateway result for boolean bindings (when: "x == true").
-//   - Value: gateway result for enum/string bindings (when: "x == story").
+//   - Bool: branch result for boolean bindings (when: "x == true").
+//   - Value: branch result for enum/string bindings (when: "x == story").
 //   - Err: stop the run and surface this error to the user.
 //
 // Predicate evaluation reads Value (string-coerced) and Bool, in that order;
@@ -38,7 +38,7 @@ type Outcome struct {
 
 // NodeFn is the body of a node. It receives the live Context and returns an
 // Outcome. Routing decisions live in the edge list, not inside NodeFn — this
-// keeps gateway nodes single-purpose ("compute one boolean") and lets the
+// keeps branch nodes single-purpose ("compute one boolean") and lets the
 // transitions test suite assert routing without mocking node bodies.
 type NodeFn func(*Context) Outcome
 
@@ -57,7 +57,7 @@ type Node struct {
 // When the predicate is empty (no `when:` clause in YAML), the edge is
 // unconditionally true. Run picks the first edge whose predicate matches in
 // declared order, so YAML authors should make `when:` clauses mutually
-// exclusive (the workflow exclusive-gateway rule).
+// exclusive (the workflow exclusive-branch rule).
 type Edge struct {
 	From      string
 	To        string
@@ -68,7 +68,7 @@ type Edge struct {
 // loaded from the YAML and bound to NodeFns.
 //
 // ID is the kebab-case identifier (the YAML map key under `processes:`),
-// used for cross-process references like call-activity `process:` targets
+// used for cross-process references like sub-flow `process:` targets
 // and as the link text on the diagram `see § <id>` suffix. Name is the
 // human-readable display label from the YAML `name:` field, used as the
 // diagram section heading. Authors set both explicitly; there is no
@@ -157,7 +157,7 @@ type Engine struct {
 	ActionFn func(name string) NodeFn
 	AgentFn  func(name string) NodeFn
 
-	// Resume, when set, lets call-activities that a previous run already
+	// Resume, when set, lets sub-flows that a previous run already
 	// completed and committed on the current branch be skipped.
 	Resume *ResumeConfig
 }
@@ -183,13 +183,13 @@ func (e *Engine) Outputs(processName string) ([]OutputSpec, bool) {
 
 // Scope returns the per-phase read / write scope lists for the named
 // writing-agent MID process. The convention (per plan 20260526-1536) is
-// that scope lives inline on the EXECUTE_AGENT call-activity node of each
+// that scope lives inline on the EXECUTE_AGENT sub-flow node of each
 // writing-agent MID (write-acceptance-tests, implement-system, …), so the
 // accessor looks up Processes[processName] and returns the Read / Write
 // fields of its EXECUTE_AGENT node.
 //
 // Returns ok == false when the named process does not exist, when it has
-// no EXECUTE_AGENT call-activity node (e.g. command-only MIDs like
+// no EXECUTE_AGENT sub-flow node (e.g. command-only MIDs like
 // compile, build-system, run-tests, commit), or when that node carries
 // neither Read nor Write (e.g. refine-acceptance-criteria — declares
 // `scope: none` on the workflow node; check IsScopeNone separately).
@@ -199,7 +199,7 @@ func (e *Engine) Scope(processName string) (read, write []string, ok bool) {
 		return nil, nil, false
 	}
 	for _, node := range proc.Nodes {
-		if node.Kind != CallActivity || node.Raw.Process != executeAgentProcess {
+		if node.Kind != SubFlow || node.Raw.Process != executeAgentProcess {
 			continue
 		}
 		if len(node.Raw.Read) == 0 && len(node.Raw.Write) == 0 {
@@ -211,14 +211,14 @@ func (e *Engine) Scope(processName string) (read, write []string, ok bool) {
 }
 
 // ScopeRationale returns the optional free-form rationale string declared
-// on the EXECUTE_AGENT call-activity node of the named writing-agent MID
+// on the EXECUTE_AGENT sub-flow node of the named writing-agent MID
 // process — the per-MID *why* that explains the shape of the `read:` /
 // `write:` lists (most commonly: why a key is in `write:` but not in
 // `read:`). The dispatcher renders it under the auto-derived "Write-only
 // paths" annotation in ${scope-block}; absence is the common case.
 //
 // Returns ok == false when the named process does not exist, has no
-// EXECUTE_AGENT call-activity node, or declares no rationale. Mirrors
+// EXECUTE_AGENT sub-flow node, or declares no rationale. Mirrors
 // the lookup pattern of Scope / Outputs / IsScopeNone.
 func (e *Engine) ScopeRationale(processName string) (string, bool) {
 	proc, exists := e.Processes[processName]
@@ -226,7 +226,7 @@ func (e *Engine) ScopeRationale(processName string) (string, bool) {
 		return "", false
 	}
 	for _, node := range proc.Nodes {
-		if node.Kind != CallActivity || node.Raw.Process != executeAgentProcess {
+		if node.Kind != SubFlow || node.Raw.Process != executeAgentProcess {
 			continue
 		}
 		if node.Raw.ScopeRationale == "" {
@@ -238,7 +238,7 @@ func (e *Engine) ScopeRationale(processName string) (string, bool) {
 }
 
 // IsScopeNone reports whether the named writing-agent MID declares
-// `scope: none` on its EXECUTE_AGENT call-activity node — the doctrinal
+// `scope: none` on its EXECUTE_AGENT sub-flow node — the doctrinal
 // artifact-only exemption (agent mutates only an inter-phase artifact or
 // external system, never the repo working tree; see runtime/shared/scope.md).
 // The workflow node is the SSoT for the exemption (plan 20260526-1448 Item 9
@@ -250,7 +250,7 @@ func (e *Engine) IsScopeNone(processName string) bool {
 		return false
 	}
 	for _, node := range proc.Nodes {
-		if node.Kind != CallActivity || node.Raw.Process != executeAgentProcess {
+		if node.Kind != SubFlow || node.Raw.Process != executeAgentProcess {
 			continue
 		}
 		return node.Raw.Scope == "none"

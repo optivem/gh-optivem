@@ -15,7 +15,7 @@ import (
 // Optional fields use omitempty so the zero value is "absent in YAML".
 //
 // Read / Write are the per-phase scope lists folded inline (per plan
-// 20260526-1536). They sit on the writing-agent EXECUTE_AGENT call-activity
+// 20260526-1536). They sit on the writing-agent EXECUTE_AGENT sub-flow
 // nodes inside each MID process; Engine.Scope(processName) looks them up.
 // Both lists are always declared together when present (no flat shorthand).
 //
@@ -63,7 +63,7 @@ type RawNode struct {
 	// Declared together with OnMaxVisits; validated in buildProcess.
 	MaxVisits int `yaml:"max-visits,omitempty"`
 	// OnMaxVisits names the node runProcess routes to once this node's
-	// MaxVisits cap is reached — typically an error-end-event that halts the
+	// MaxVisits cap is reached — typically an halt that halts the
 	// process for human adjudication. Required when MaxVisits > 0 and must
 	// reference a node in the same process.
 	OnMaxVisits string `yaml:"on-max-visits,omitempty"`
@@ -71,13 +71,13 @@ type RawNode struct {
 
 // approvalPrimitives is the closed set of primitive process IDs that
 // terminate in an `approve` call (either directly or via threading). Every
-// call-activity targeting one of these MUST resolve `category:` to a
+// sub-flow targeting one of these MUST resolve `category:` to a
 // literal token — either directly in its `params:` or transitively from an
 // ancestor caller's `params:`. validateApprovalCategories enforces this at
 // load time so unresolved sites never reach the dispatch-time fallback.
 //
 // `fix` is intentionally absent: it self-resolves with literal
-// `category: human` on its internal approve + execute-agent call-activities,
+// `category: human` on its internal approve + execute-agent sub-flows,
 // so its callers (execute-agent.FIX / execute-command.FIX) don't need to
 // pin a category.
 var approvalPrimitives = map[string]bool{
@@ -109,7 +109,7 @@ type rawEdge struct {
 // standalone section.
 //
 // DiagramNoInlineExpand suppresses inline subgraph expansion of this process
-// when it is referenced as a call-activity: it renders as a plain reference
+// when it is referenced as a sub-flow: it renders as a plain reference
 // box ("see § id") regardless of depth. Useful for low-level primitives
 // (execute-command, execute-agent) and for processes that already appear as
 // standalone sections and would otherwise balloon their parent's subgraph.
@@ -277,31 +277,31 @@ func parseKind(s string) (NodeKind, error) {
 		return StartEvent, nil
 	case "end-event":
 		return EndEvent, nil
-	case "error-end-event":
-		return ErrorEndEvent, nil
+	case "halt":
+		return Halt, nil
 	case "service-task":
 		return ServiceTask, nil
 	case "user-task":
 		return UserTask, nil
-	case "gateway":
-		return Gateway, nil
-	case "call-activity":
-		return CallActivity, nil
+	case "branch":
+		return Branch, nil
+	case "sub-flow":
+		return SubFlow, nil
 	default:
 		return 0, fmt.Errorf("unknown node type %q", s)
 	}
 }
 
 // validateNodeName enforces the plan-20260526-1730 Item-4 rule: every
-// non-gateway node must carry an explicit `name:` string. The renderer
+// non-branch node must carry an explicit `name:` string. The renderer
 // uses that string as the visible workflow label; no auto-Title-Case
 // fallback to the screaming-snake ID, no schema-level inference.
-// Gateways are exempt: an empty `name:` is allowed and the renderer
-// emits a bare `{ }` diamond (Item 13). When a gateway does carry a
+// Branches are exempt: an empty `name:` is allowed and the renderer
+// emits a bare `{ }` diamond (Item 13). When a branch does carry a
 // `name:`, the string is treated as a human-readable display label —
 // the machine key for dispatch lives in `binding:`.
 func validateNodeName(processID string, rn RawNode, kind NodeKind) error {
-	if kind == Gateway {
+	if kind == Branch {
 		return nil
 	}
 	if rn.Name == "" {
@@ -357,9 +357,9 @@ func validateTDDStage(processName string, rn RawNode) error {
 	}
 }
 
-// validateApprovalCategories walks every call-activity that targets one of
+// validateApprovalCategories walks every sub-flow that targets one of
 // the approvalPrimitives and verifies its `category:` resolves to a known
-// approval.Category token — either as a literal in the call-activity's own
+// approval.Category token — either as a literal in the sub-flow's own
 // `params:` or transitively from an ancestor caller via the `${category}`
 // threading chain.
 //
@@ -385,7 +385,7 @@ func validateApprovalCategories(processes map[string]*Process) error {
 		return nil
 	})
 
-	// Second pass: validate each call-activity.
+	// Second pass: validate each sub-flow.
 	return forEachApprovalCall(processes, func(parentID string, n Node, cat string) error {
 		switch {
 		case cat == "":
@@ -406,13 +406,13 @@ func validateApprovalCategories(processes map[string]*Process) error {
 	})
 }
 
-// forEachApprovalCall invokes visit for every call-activity that targets an
+// forEachApprovalCall invokes visit for every sub-flow that targets an
 // approval primitive, passing the trimmed `category:` param. It stops at and
 // returns the first error visit returns.
 func forEachApprovalCall(processes map[string]*Process, visit func(parentID string, n Node, cat string) error) error {
 	for parentID, p := range processes {
 		for _, n := range p.Nodes {
-			if n.Kind != CallActivity || !approvalPrimitives[n.Raw.Process] {
+			if n.Kind != SubFlow || !approvalPrimitives[n.Raw.Process] {
 				continue
 			}
 			if err := visit(parentID, n, strings.TrimSpace(n.Raw.Params["category"])); err != nil {

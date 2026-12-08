@@ -46,7 +46,7 @@ func newProcessCmd() *cobra.Command {
 // newProcessShowCmd renders the canonical process-flow Mermaid markdown to
 // stdout. CI's regenerate-diagram workflow pipes this output to
 // docs/process-diagram.md and commits any diff. The --expanded flag renders
-// a second variant where call-activity nodes are replaced by inline subgraph
+// a second variant where sub-flow nodes are replaced by inline subgraph
 // blocks showing the subprocess steps.
 func newProcessShowCmd() *cobra.Command {
 	var expanded bool
@@ -67,7 +67,7 @@ func newProcessShowCmd() *cobra.Command {
 			}
 		},
 	}
-	cmd.Flags().BoolVar(&expanded, "expanded", false, "expand call-activities into inline subgraphs")
+	cmd.Flags().BoolVar(&expanded, "expanded", false, "expand sub-flows into inline subgraphs")
 	return cmd
 }
 
@@ -134,7 +134,7 @@ func loadConfigIfPresent(configPath string) *projectconfig.Config {
 }
 
 // writingAgentMIDs returns the sorted set of writing-agent MID process
-// names — every process containing an EXECUTE_AGENT call-activity that
+// names — every process containing an EXECUTE_AGENT sub-flow that
 // dispatches the LOW execute-agent primitive with a concrete (non-
 // templated) task-name. The process name is the `task-name:` value on
 // that node and the same identifier Engine.Scope keys on. The `fix`
@@ -145,7 +145,7 @@ func writingAgentMIDs(eng *statemachine.Engine) []string {
 	var ids []string
 	for name, proc := range eng.Processes {
 		for _, node := range proc.Nodes {
-			if node.Kind != statemachine.CallActivity || node.Raw.Process != "execute-agent" {
+			if node.Kind != statemachine.SubFlow || node.Raw.Process != "execute-agent" {
 				continue
 			}
 			task := node.Raw.Params["task-name"]
@@ -161,7 +161,7 @@ func writingAgentMIDs(eng *statemachine.Engine) []string {
 }
 
 // taskNameOf returns the agent task-name dispatched by a writing-agent
-// MID — read from the EXECUTE_AGENT call-activity's `params.task-name`.
+// MID — read from the EXECUTE_AGENT sub-flow's `params.task-name`.
 // Defaults to the process name when the param is missing (matches the
 // MID-name == task-name convention).
 func taskNameOf(eng *statemachine.Engine, processName string) string {
@@ -170,7 +170,7 @@ func taskNameOf(eng *statemachine.Engine, processName string) string {
 		return ""
 	}
 	for _, node := range proc.Nodes {
-		if node.Kind != statemachine.CallActivity || node.Raw.Process != "execute-agent" {
+		if node.Kind != statemachine.SubFlow || node.Raw.Process != "execute-agent" {
 			continue
 		}
 		if t := node.Raw.Params["task-name"]; t != "" {

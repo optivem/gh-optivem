@@ -18,10 +18,10 @@ const (
 //
 //   - service-task → ActionFn(action)
 //   - user-task    → AgentFn(agent)
-//   - gateway      → GateFn(binding); the bound function must Set(binding, …)
+//   - branch      → GateFn(binding); the bound function must Set(binding, …)
 //     on the Context so downstream `when:` predicates can read
 //     the result.
-//   - call-activity → built-in dispatch into the named sub-process
+//   - sub-flow → built-in dispatch into the named sub-process
 //   - start-event / end-event → built-in no-ops; routing is decided entirely
 //     by `when:` predicates against the initial Context state.
 //
@@ -74,7 +74,7 @@ func resolveNamedFn(taskKind, label, ref string, lookup func(string) NodeFn) (No
 // engine's registries.
 func (e *Engine) resolve(parentProcess string, node Node) (NodeFn, error) {
 	switch node.Kind {
-	case StartEvent, EndEvent, ErrorEndEvent:
+	case StartEvent, EndEvent, Halt:
 		return func(ctx *Context) Outcome { return Outcome{} }, nil
 	case ServiceTask:
 		if e.ActionFn == nil {
@@ -82,7 +82,7 @@ func (e *Engine) resolve(parentProcess string, node Node) (NodeFn, error) {
 		}
 		// Templated action names (e.g. ${compile_action} in red_phase_cycle)
 		// are resolved at dispatch time once Context.Params is set by the
-		// calling call-activity. Bind validates only static names.
+		// calling sub-flow. Bind validates only static names.
 		return resolveNamedFn("service-task", "action", node.Raw.Action, e.ActionFn)
 	case UserTask:
 		if e.AgentFn == nil {
@@ -90,29 +90,29 @@ func (e *Engine) resolve(parentProcess string, node Node) (NodeFn, error) {
 		}
 		// Templated agent names (e.g. ${agent} in structural_cycle) are
 		// resolved at dispatch time once Context.Params is set by the calling
-		// call-activity. Bind validates only static names.
+		// sub-flow. Bind validates only static names.
 		return resolveNamedFn("user-task", "agent", node.Raw.Agent, e.AgentFn)
-	case Gateway:
+	case Branch:
 		if e.GateFn == nil {
-			return nil, fmt.Errorf("GateFn registry is nil but node is gateway")
+			return nil, fmt.Errorf("GateFn registry is nil but node is branch")
 		}
 		fn := e.GateFn(node.Raw.Binding)
 		if fn == nil {
-			return nil, fmt.Errorf("gateway binding %q not registered", node.Raw.Binding)
+			return nil, fmt.Errorf("branch binding %q not registered", node.Raw.Binding)
 		}
-		return e.wrapGateway(node.Raw.Binding, fn), nil
-	case CallActivity:
-		return e.wrapCallActivity(parentProcess, node.Raw), nil
+		return e.wrapBranch(node.Raw.Binding, fn), nil
+	case SubFlow:
+		return e.wrapSubFlow(parentProcess, node.Raw), nil
 	default:
 		return nil, fmt.Errorf("unhandled NodeKind %d", node.Kind)
 	}
 }
 
-// wrapGateway records the bound function's Outcome under the binding name in
+// wrapBranch records the bound function's Outcome under the binding name in
 // the Context state map, so later `when:` clauses (and gates that depend on
 // upstream gate decisions) can read it back. Gates SHOULD return an Outcome
 // whose Value or Bool is meaningful; either is recorded.
-func (e *Engine) wrapGateway(binding string, fn NodeFn) NodeFn {
+func (e *Engine) wrapBranch(binding string, fn NodeFn) NodeFn {
 	return func(ctx *Context) Outcome {
 		out := fn(ctx)
 		if out.Err != nil {
@@ -128,12 +128,12 @@ func (e *Engine) wrapGateway(binding string, fn NodeFn) NodeFn {
 	}
 }
 
-// wrapCallActivity returns a NodeFn that runs the named sub-process to
+// wrapSubFlow returns a NodeFn that runs the named sub-process to
 // completion. Params from the call site are pushed onto the Context and
 // popped on return, so the called process sees only its own substitutions.
 //
 // Call-site param values are template-expanded against the parent scope
-// before being pushed, so a nested call-activity declaring
+// before being pushed, so a nested sub-flow declaring
 // `params: {change_type: ${change_type}}` propagates the parent's resolved
 // value rather than the literal placeholder. ExpandParams is idempotent on
 // strings without ${…} placeholders, so leaf values pass through unchanged.
@@ -143,17 +143,17 @@ func (e *Engine) wrapGateway(binding string, fn NodeFn) NodeFn {
 // lines above) — so a call site like `process: ${action}` resolves the
 // sub-process name at dispatch time from caller-supplied params. Static names
 // (the common case) pass through unchanged because ExpandParams is idempotent.
-func (e *Engine) wrapCallActivity(parentProcess string, raw RawNode) NodeFn {
+func (e *Engine) wrapSubFlow(parentProcess string, raw RawNode) NodeFn {
 	return func(ctx *Context) Outcome {
 		processName, err := ExpandParams(raw.Process, ctx.Params, ctx.State)
 		if err != nil {
-			return Outcome{Err: fmt.Errorf("call-activity process template %q: %w", raw.Process, err)}
+			return Outcome{Err: fmt.Errorf("sub-flow process template %q: %w", raw.Process, err)}
 		}
 		sub, ok := e.Processes[processName]
 		if !ok {
-			return Outcome{Err: callActivityUnknownProcessErr(processName, raw.Process)}
+			return Outcome{Err: subFlowUnknownProcessErr(processName, raw.Process)}
 		}
-		merged, err := mergeCallActivityParams(ctx.Params, raw.Params, ctx.State, processName)
+		merged, err := mergeSubFlowParams(ctx.Params, raw.Params, ctx.State, processName)
 		if err != nil {
 			return Outcome{Err: err}
 		}
@@ -180,17 +180,17 @@ func (e *Engine) wrapCallActivity(parentProcess string, raw RawNode) NodeFn {
 	}
 }
 
-func callActivityUnknownProcessErr(processName, rawProcess string) error {
+func subFlowUnknownProcessErr(processName, rawProcess string) error {
 	if processName != rawProcess {
-		return fmt.Errorf("call-activity references unknown process %q (from template %q)", processName, rawProcess)
+		return fmt.Errorf("sub-flow references unknown process %q (from template %q)", processName, rawProcess)
 	}
-	return fmt.Errorf("call-activity references unknown process %q", processName)
+	return fmt.Errorf("sub-flow references unknown process %q", processName)
 }
 
-// mergeCallActivityParams builds the merged params map for a call-activity
+// mergeSubFlowParams builds the merged params map for a sub-flow
 // dispatch: the caller's params are copied in first, then raw call-site params
 // are template-expanded against the caller's scope and overlaid.
-func mergeCallActivityParams(prev map[string]string, rawParams map[string]string, state map[string]any, processName string) (map[string]string, error) {
+func mergeSubFlowParams(prev map[string]string, rawParams map[string]string, state map[string]any, processName string) (map[string]string, error) {
 	merged := make(map[string]string, len(prev)+len(rawParams))
 	for k, v := range prev {
 		merged[k] = v
@@ -198,7 +198,7 @@ func mergeCallActivityParams(prev map[string]string, rawParams map[string]string
 	for k, v := range rawParams {
 		expanded, err := ExpandParams(v, prev, state)
 		if err != nil {
-			return nil, fmt.Errorf("call-activity %q param %q: %w", processName, k, err)
+			return nil, fmt.Errorf("sub-flow %q param %q: %w", processName, k, err)
 		}
 		merged[k] = expanded
 	}
@@ -233,7 +233,7 @@ const maxDispatchesPerProcess = 10000
 // — see that constant for the rationale.
 //
 // External callers (driver, tests) enter through this name-keyed façade.
-// Internal callers (`wrapCallActivity`) already hold the resolved *Process
+// Internal callers (`wrapSubFlow`) already hold the resolved *Process
 // and use the runProcess helper to skip the redundant map lookup that
 // previously invited name/ID confusion at the call site.
 func (e *Engine) RunProcess(name string, ctx *Context) error {
@@ -309,15 +309,15 @@ func (e *Engine) runProcess(process *Process, ctx *Context) error {
 // visit is the node's 1-based visit count for this process run.
 func execNode(process *Process, cur string, node Node, visit int, ctx *Context) error {
 	// Expose this loop node's visit count and cap to the node body — and,
-	// because ctx.State is shared across call-activity frames, to any
+	// because ctx.State is shared across sub-flow frames, to any
 	// agent dispatched *inside* this node's subprocess. Generic engine
 	// vocabulary ("visit count", not "attempt"): downstream consumers
 	// (the ATDD driver) map it to whatever loop semantics they need.
 	//
 	// ONLY loop nodes (MaxVisits > 0) write the keys, and they save the
 	// prior values and restore them when the body returns — the same
-	// push/pop shape wrapCallActivity uses for Params. This is load-
-	// bearing: the max-visits cap sits on an *ancestor* call-activity
+	// push/pop shape wrapSubFlow uses for Params. This is load-
+	// bearing: the max-visits cap sits on an *ancestor* sub-flow
 	// node (e.g. execute-agent's FIX), while the agent that should read
 	// the count is dispatched in a *descendant* frame (execute-agent's
 	// RUN_AGENT, max-visits 0). If every node wrote the keys, that
@@ -356,7 +356,7 @@ func (e *Engine) routeAfterNode(process *Process, cur string, node Node, ctx *Co
 	if node.Kind == EndEvent {
 		return "", nil
 	}
-	if node.Kind == ErrorEndEvent {
+	if node.Kind == Halt {
 		return "", fmt.Errorf("process %q reached error end event %q: %s", process.ID, cur, node.Raw.Name)
 	}
 	next, err := e.nextEdge(process, cur, ctx)
@@ -385,7 +385,7 @@ func (e *Engine) NextEdge(processName, fromNode string, ctx *Context) (string, e
 // nextEdge picks the first outgoing edge from `from` whose predicate matches
 // the current Context state. Returns "" if there are no outgoing edges
 // (terminal node). Returns an error if multiple guarded edges all evaluate
-// false — that's an authoring bug in the YAML (gateway should be exhaustive).
+// false — that's an authoring bug in the YAML (branch should be exhaustive).
 func (e *Engine) nextEdge(process *Process, from string, ctx *Context) (string, error) {
 	edges := process.OutgoingByNode[from]
 	if len(edges) == 0 {
@@ -414,7 +414,7 @@ func (e *Engine) nextEdge(process *Process, from string, ctx *Context) (string, 
 // path is the bridge for binding-written values (failure-kind, test-outcome,
 // command-line, etc.) that downstream templates want to consume without
 // requiring every caller to declare a passthrough param at each
-// call-activity site (plan 20260526-1530, decision (b) with a small
+// sub-flow site (plan 20260526-1530, decision (b) with a small
 // extension). Params win on collision so call-site overrides remain
 // authoritative.
 //

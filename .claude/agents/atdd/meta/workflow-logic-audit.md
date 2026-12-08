@@ -17,7 +17,7 @@ Primary (the SSoT you audit):
 Cross-reference (read as needed to verify a finding — do not assume, confirm):
 - `internal/engine/statemachine/load.go` — the parser / accepted node-types + fields (the real schema; the YAML header comment is documentation, not the schema).
 - `internal/engine/statemachine/types.go` — `OutputSpec`, `EnvelopeOutputSpecs`, node-kind constants.
-- `internal/engine/statemachine/run.go` — `wrapCallActivity` (Params push/pop vs State shared), `ExpandParams` strict-mode resolution, `maxDispatchesPerProcess`, `max-visits`/`on-max-visits`.
+- `internal/engine/statemachine/run.go` — `wrapSubFlow` (Params push/pop vs State shared), `ExpandParams` strict-mode resolution, `maxDispatchesPerProcess`, `max-visits`/`on-max-visits`.
 - `internal/atdd/process/gates/bindings.go` — registered branch `binding:` functions.
 - `internal/atdd/process/actions/bindings.go` — registered service-task `action:` functions, output-JSONL landing, scope/outputs validation.
 - `internal/atdd/runtime/driver/target.go` — the `--target` slice entry points (`targetSlices`).
@@ -30,19 +30,19 @@ You MUST read `process-flow.yaml` fully before producing findings. Per the proje
 ## What to audit (the seven lenses)
 
 ### 1. Call-graph reachability & dead processes
-- Build the full call graph. Every `call-activity` `process:` target must resolve to a defined process. Resolve templated `process: ${action}` against the set of values callers actually bind (e.g. `implement-system` / `update-system` / `refactor-system`).
+- Build the full call graph. Every `sub-flow` `process:` target must resolve to a defined process. Resolve templated `process: ${action}` against the set of values callers actually bind (e.g. `implement-system` / `update-system` / `refactor-system`).
 - Entry points are: `main`, `refine-ticket`, `refactor` (TOP operator entries) and every `targetSlices` process in `driver/target.go`. Any defined process **not reachable** from an entry point is a dead/orphan process — flag it (and its `diagram.go` ordering entry, which would otherwise draw an orphan box).
 - Within a process, every node must be reachable from `start:` and every non-end node must have an outgoing edge. Flag dangling nodes and edges referencing undefined node ids.
 
 ### 2. Branch completeness
-- Boolean gates (`true`/`false`) must cover both values. Enumerated gates (e.g. `ticket-kind`, `task-subtype`, `expected-test-result`, `test-outcome`, `refactor-type-choice`) must either cover every value **or** carry an unguarded catch-all edge to an `error-end-event`. A gate that enumerates some values with no catch-all can dead-end — flag it, and call out inconsistency with sibling gates that *do* have a catch-all.
+- Boolean gates (`true`/`false`) must cover both values. Enumerated gates (e.g. `ticket-kind`, `task-subtype`, `expected-test-result`, `test-outcome`, `refactor-type-choice`) must either cover every value **or** carry an unguarded catch-all edge to an `halt`. A gate that enumerates some values with no catch-all can dead-end — flag it, and call out inconsistency with sibling gates that *do* have a catch-all.
 - Every `when:` predicate must reference the branch's own `binding`. Every branch must land on a real node.
 
 ### 3. State-vs-Params data flow
-This is the highest-value lens. `wrapCallActivity` pushes/pops **Params** per call-activity (downward only) but **shares State** with callers (flows back up). Therefore:
-- **Upward reads must use State, never Params.** A parent that re-reads a value produced inside a child call-activity must read it from State — a param set in the child is popped before the parent resumes. Flag any design that relies on a child→parent param flow.
-- **Clobber hazard.** A flat global State key written by more than one writer, where an earlier writer's value is re-read by a parent/sibling *after* an intervening sub-process excursion overwrote it, is a latent bug (the `*-port-changed` re-gate class). Trace every State key read by a gateway: list all nodes that write it and confirm no excursion between the write and the read can overwrite it. Cross-check `actions/bindings.go` for bindings that *force* a value on a sub-path.
-- **Strict-expand resolution.** `ExpandParams` rejects an unresolved `${name}` at dispatch. For every `${param}` in a call-activity's `params:` / `process:` / `agent:` / `command:`, confirm an ancestor binds it (call-site param, or an upstream binding that stashed it in State). Flag forwards of a `${x}` that no ancestor provides.
+This is the highest-value lens. `wrapSubFlow` pushes/pops **Params** per sub-flow (downward only) but **shares State** with callers (flows back up). Therefore:
+- **Upward reads must use State, never Params.** A parent that re-reads a value produced inside a child sub-flow must read it from State — a param set in the child is popped before the parent resumes. Flag any design that relies on a child→parent param flow.
+- **Clobber hazard.** A flat global State key written by more than one writer, where an earlier writer's value is re-read by a parent/sibling *after* an intervening sub-process excursion overwrote it, is a latent bug (the `*-port-changed` re-gate class). Trace every State key read by a branch: list all nodes that write it and confirm no excursion between the write and the read can overwrite it. Cross-check `actions/bindings.go` for bindings that *force* a value on a sub-path.
+- **Strict-expand resolution.** `ExpandParams` rejects an unresolved `${name}` at dispatch. For every `${param}` in a sub-flow's `params:` / `process:` / `agent:` / `command:`, confirm an ancestor binds it (call-site param, or an upstream binding that stashed it in State). Flag forwards of a `${x}` that no ancestor provides.
 
 ### 4. Verify / expected-result coherence
 - For each layer that verifies tests, confirm the expected polarity (`verify-tests-pass` vs `verify-tests-fail`, via `expected-test-result`) matches what is actually buildable/true at that point in the cascade. A layer told to expect PASS before its dependency layer is implemented (or expect FAIL when the behavior already exists and plumbing is complete) is a coherence bug — describe the concrete cascade trace that breaks it.
@@ -60,7 +60,7 @@ This is the highest-value lens. `wrapCallActivity` pushes/pops **Params** per ca
 - Every `targetSlices` process in `target.go` exists in the YAML (drift = build break). Every `diagram.go` ordering entry names a defined process.
 
 ### 7. Doc-block & comment drift
-- The header "Document shape" node-type enumeration and field list must match what `load.go` actually accepts and what the YAML actually uses (e.g. `error-end-event`, `tdd-stage`, `max-visits`/`on-max-visits`, node-level `read`/`write`/`scope`/`scope-rationale`/`outputs`). Flag omissions.
+- The header "Document shape" node-type enumeration and field list must match what `load.go` actually accepts and what the YAML actually uses (e.g. `halt`, `tdd-stage`, `max-visits`/`on-max-visits`, node-level `read`/`write`/`scope`/`scope-rationale`/`outputs`). Flag omissions.
 - Inline comments must not describe removed mechanisms (e.g. "disable/disabler" steps after the permanent env-var gate replaced them). Flag stale terminology and contradictions between a comment and the node it documents.
 
 ## Routing rule (decide where each finding lands)
@@ -77,7 +77,7 @@ If a finding reads "this seems wrong but maybe it's intentional," it belongs und
 ## Workflow
 
 1. **Read** `process-flow.yaml` in full (page through it). Then read `load.go` + `types.go` to fix the real schema before judging the header comment.
-2. **Enumerate** the structural pieces and hold them as side-by-side lists: every process, its `start:` and node ids, every `call-activity` target, every gateway `binding:` + its branches, every `${...}` placeholder, every service-task `action:`, every MID `agent:` + `category:` + scope, every State key written and every State key read.
+2. **Enumerate** the structural pieces and hold them as side-by-side lists: every process, its `start:` and node ids, every `sub-flow` target, every branch `binding:` + its branches, every `${...}` placeholder, every service-task `action:`, every MID `agent:` + `category:` + scope, every State key written and every State key read.
 3. **Apply the seven lenses in order.** For data-flow and cross-check findings, open the referenced Go file and confirm — cite the line. Do not assert a binding clobber or a missing registration without reading the Go.
 4. **Classify** each finding via the routing rule.
 5. **Return the findings** in the format below, as your reply. Write no file.

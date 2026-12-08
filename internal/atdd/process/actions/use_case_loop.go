@@ -20,7 +20,7 @@ import (
 const (
 	// CtxKeyUseCaseID is the use case the current layer pass works on.
 	CtxKeyUseCaseID = "use-case-id"
-	// CtxKeyUseCaseLeft is the GATE_USE_CASE_LEFT gateway signal.
+	// CtxKeyUseCaseLeft is the GATE_USE_CASE_LEFT branch signal.
 	CtxKeyUseCaseLeft = "use-case-left"
 	// CtxKeyUseCaseCursors is the JSON object {"<layer-process>|<use-cases>":
 	// <index of the next use case>}: one cursor per list, so the pilot and the

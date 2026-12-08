@@ -971,7 +971,7 @@ processes:
     start: CALL_IMPL
     nodes:
       - id: CALL_IMPL
-        type: call-activity
+        type: sub-flow
         process: impl-system
         name: "Call Impl"
       - id: ROOT_END
@@ -984,7 +984,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -1052,7 +1052,7 @@ processes:
     start: CALL_IMPL
     nodes:
       - id: CALL_IMPL
-        type: call-activity
+        type: sub-flow
         process: impl-system
         name: "Call Impl"
       - id: ROOT_END
@@ -1065,7 +1065,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -1157,7 +1157,7 @@ processes:
     start: CALL_VERIFY
     nodes:
       - id: CALL_VERIFY
-        type: call-activity
+        type: sub-flow
         process: verify
         name: "Call Verify"
       - id: ROOT_END
@@ -1202,7 +1202,7 @@ processes:
     start: CALL_VERIFY
     nodes:
       - id: CALL_VERIFY
-        type: call-activity
+        type: sub-flow
         process: verify
         name: "Call Verify"
         params:

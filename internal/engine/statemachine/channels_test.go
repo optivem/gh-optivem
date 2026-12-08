@@ -1,6 +1,6 @@
 // Tests for the project-declared channel unroll (plan 20260530-1702 Item 4).
 // The transform rewrites change-system-behavior's single template node into
-// one call-activity per channel; these assert the resulting graph shape,
+// one sub-flow per channel; these assert the resulting graph shape,
 // the per-channel params, the inherited template params, and the drift
 // guards. They load the embedded snapshot (via loadSnapshot) and unroll in
 // memory — the static YAML is never edited, so the snapshot itself stays the
@@ -25,8 +25,8 @@ func TestUnrollSystemChannels_TwoChannels(t *testing.T) {
 	api := requireNode(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_API")
 	ui := requireNode(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_UI")
 
-	if api.Kind != CallActivity {
-		t.Errorf("API node kind = %v, want CallActivity", api.Kind)
+	if api.Kind != SubFlow {
+		t.Errorf("API node kind = %v, want SubFlow", api.Kind)
 	}
 	if api.Raw.Process != implementAndVerifySystemProcess {
 		t.Errorf("API node calls %q, want %q", api.Raw.Process, implementAndVerifySystemProcess)
@@ -109,7 +109,7 @@ func TestUnrollSystemChannels_Guards(t *testing.T) {
 }
 
 // TestUnrollSystemChannels_BindsEndToEnd proves the synthesized per-channel
-// nodes are valid CallActivity nodes the engine can bind — a regression guard
+// nodes are valid SubFlow nodes the engine can bind — a regression guard
 // against producing a node the resolve step rejects.
 func TestUnrollSystemChannels_BindsEndToEnd(t *testing.T) {
 	eng := loadSnapshot(t)
@@ -127,9 +127,9 @@ func TestUnrollSystemChannels_BindsEndToEnd(t *testing.T) {
 //
 // Same transform as the system unroll, but on the RED
 // write-acceptance-tests-and-system-adapters cascade's adapter step, whose
-// predecessor is the GATE_SYSTEM_DRIVER_PORTS_CHANGED gateway. These assert
+// predecessor is the GATE_SYSTEM_DRIVER_PORTS_CHANGED branch. These assert
 // the per-channel shape, the channel-only param override (no common / suite),
-// and — the new wrinkle — that the gateway's TRUE-branch `when:` predicate is
+// and — the new wrinkle — that the branch's TRUE-branch `when:` predicate is
 // preserved on the edge into the first channel so the per-channel block stays
 // gated.
 
@@ -155,8 +155,8 @@ func TestUnrollSystemDriverAdapterChannels_TwoChannels(t *testing.T) {
 	api := requireNode(t, proc, sysDriverAdapterAnchorAPI)
 	ui := requireNode(t, proc, sysDriverAdapterAnchorUI)
 
-	if api.Kind != CallActivity {
-		t.Errorf("API node kind = %v, want CallActivity", api.Kind)
+	if api.Kind != SubFlow {
+		t.Errorf("API node kind = %v, want SubFlow", api.Kind)
 	}
 	if api.Raw.Process != implementAndVerifySystemDriverAdaptersProcess {
 		t.Errorf("API node calls %q, want %q", api.Raw.Process, implementAndVerifySystemDriverAdaptersProcess)
@@ -190,14 +190,14 @@ func TestUnrollSystemDriverAdapterChannels_TwoChannels(t *testing.T) {
 		checkParam(t, n, "expected-test-result", "${expected-test-result}")
 	}
 
-	// The gateway TRUE-branch predicate is preserved on the edge into the
+	// The branch TRUE-branch predicate is preserved on the edge into the
 	// first channel, so the per-channel adapter block still runs only when the
 	// system driver port changed (no-arg full-run behaviour intact).
 	entry := findEdge(t, proc, sysDriverPortChangedGate, sysDriverAdapterAnchorAPI)
 	if entry.Predicate != "system-driver-port-changed == true" {
 		t.Errorf("gate → first-channel edge predicate = %q, want %q", entry.Predicate, "system-driver-port-changed == true")
 	}
-	// The gateway FALSE branch (skip the whole block) survives untouched.
+	// The branch FALSE branch (skip the whole block) survives untouched.
 	skip := findEdge(t, proc, sysDriverPortChangedGate, "WAV_AT_END")
 	if skip.Predicate != "system-driver-port-changed == false" {
 		t.Errorf("gate skip edge predicate = %q, want %q", skip.Predicate, "system-driver-port-changed == false")
@@ -306,8 +306,8 @@ func TestUnrollExternalSystems_TwoSystems(t *testing.T) {
 	erp := requireNode(t, proc, extAdapterAnchorERP)
 	clock := requireNode(t, proc, extAdapterAnchorCLOCK)
 
-	if erp.Kind != CallActivity {
-		t.Errorf("ERP node kind = %v, want CallActivity", erp.Kind)
+	if erp.Kind != SubFlow {
+		t.Errorf("ERP node kind = %v, want SubFlow", erp.Kind)
 	}
 	if erp.Raw.Process != implementAndVerifyExternalDriverAdaptersProc {
 		t.Errorf("ERP node calls %q, want %q", erp.Raw.Process, implementAndVerifyExternalDriverAdaptersProc)
@@ -406,8 +406,8 @@ func TestUnrollExternalSystems_RedesignAnchor(t *testing.T) {
 
 	erp := requireNode(t, proc, redesignAnchorERP)
 	clock := requireNode(t, proc, redesignAnchorCLOCK)
-	if erp.Kind != CallActivity {
-		t.Errorf("ERP node kind = %v, want CallActivity", erp.Kind)
+	if erp.Kind != SubFlow {
+		t.Errorf("ERP node kind = %v, want SubFlow", erp.Kind)
 	}
 	if erp.Raw.Process != redesignExternalSystemPerSystemProcess {
 		t.Errorf("ERP node calls %q, want %q", erp.Raw.Process, redesignExternalSystemPerSystemProcess)
@@ -431,7 +431,7 @@ func TestUnrollExternalSystems_RedesignAnchor(t *testing.T) {
 }
 
 // TestUnrollExternalSystems_BindsEndToEnd proves the synthesized per-system
-// clones are valid CallActivity nodes the engine can bind, and that the
+// clones are valid SubFlow nodes the engine can bind, and that the
 // external unroll composes with the channel unrolls (different processes).
 func TestUnrollExternalSystems_BindsEndToEnd(t *testing.T) {
 	eng := loadSnapshot(t)
@@ -554,7 +554,7 @@ func assertSingleEdge(t *testing.T, proc *Process, from, to string) {
 }
 
 // findEdge returns the from→to edge, failing if absent. Unlike assertSingleEdge
-// it tolerates a source with several outgoing edges (e.g. a gateway), so the
+// it tolerates a source with several outgoing edges (e.g. a branch), so the
 // caller can inspect a specific branch's predicate.
 func findEdge(t *testing.T, proc *Process, from, to string) Edge {
 	t.Helper()

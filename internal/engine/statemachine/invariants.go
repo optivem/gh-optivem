@@ -74,11 +74,11 @@ func CheckInvariants(eng *Engine) []Violation {
 // Rule: commit-is-verified
 // ---------------------------------------------------------------------------
 
-// ruleCommitIsVerified asserts that every `commit` call-activity is reached
-// only through a verify-tests-pass / verify-tests-fail call-activity within the
+// ruleCommitIsVerified asserts that every `commit` sub-flow is reached
+// only through a verify-tests-pass / verify-tests-fail sub-flow within the
 // same process. It walks back from each commit site through non-dispatching
-// nodes (gateways, events) to the nearest dispatching ancestors; each of those
-// must be a verify-tests-* call-activity. Grounds on COMMIT_TEST_CODE /
+// nodes (branches, events) to the nearest dispatching ancestors; each of those
+// must be a verify-tests-* sub-flow. Grounds on COMMIT_TEST_CODE /
 // COMMIT_SYSTEM / COMMIT_TESTS / COMMIT_LAYER.
 //
 // Exception — the compile-only commit (plan 20260606-2330). A layer reached
@@ -123,7 +123,7 @@ func commitVerifiedViolations(proc *Process, node Node, rule string) []Violation
 	if len(preds) == 0 {
 		return append(out, Violation{
 			Process: proc.ID, Node: node.ID, Rule: rule,
-			Message: "commit has no dispatching predecessor — not gated by a verify-tests-* call-activity",
+			Message: "commit has no dispatching predecessor — not gated by a verify-tests-* sub-flow",
 		})
 	}
 	for _, pred := range preds {
@@ -133,7 +133,7 @@ func commitVerifiedViolations(proc *Process, node Node, rule string) []Violation
 		}
 		out = append(out, Violation{
 			Process: proc.ID, Node: node.ID, Rule: rule,
-			Message: fmt.Sprintf("commit's dispatching predecessor %q (process %q) is not a verify-tests-* call-activity", pred, pn.Raw.Process),
+			Message: fmt.Sprintf("commit's dispatching predecessor %q (process %q) is not a verify-tests-* sub-flow", pred, pn.Raw.Process),
 		})
 	}
 	return out
@@ -173,7 +173,7 @@ var specWriterProcesses = map[string]bool{
 
 // isSpecWriter reports whether pn calls a specWriterProcesses MID.
 func isSpecWriter(pn Node) bool {
-	return pn.Kind == CallActivity && specWriterProcesses[pn.Raw.Process]
+	return pn.Kind == SubFlow && specWriterProcesses[pn.Raw.Process]
 }
 
 // postGreenActions are the service-task actions of the post-green
@@ -191,7 +191,7 @@ var postGreenActions = map[string]bool{
 // isVerifiedPostGreenStep accepts a post-green bookkeeping step (a
 // postGreenActions service task). Each runs once every channel's
 // implement-and-verify-system clone is green, so it is accepted iff every
-// dispatching predecessor is an implement-and-verify-system call-activity, a
+// dispatching predecessor is an implement-and-verify-system sub-flow, a
 // write-acceptance-tests-and-system-adapters call with expected-test-result
 // success (cover path: the cascade verified the tests pass), or a commit whose
 // own predecessor is another accepted post-green step (the steps chain:
@@ -255,7 +255,7 @@ func isVerifiedPostGreenPredecessor(proc *Process, n Node, depth int) bool {
 // isCompileOnlyVerifiedCommit reports whether commitID is the compile-only
 // commit of plan 20260606-2330: it must be reached through the
 // `at-verify-expectation == none` skip edge AND have a compile-tests
-// call-activity that forward-reaches it (so the build was checked even though
+// sub-flow that forward-reaches it (so the build was checked even though
 // no suite verify ran). Both conditions are required so the carve-out cannot
 // excuse an ordinary commit that merely happens to sit after a start-system.
 func isCompileOnlyVerifiedCommit(proc *Process, commitID string) bool {
@@ -281,7 +281,7 @@ func isCompileOnlyVerifiedCommit(proc *Process, commitID string) bool {
 // Rule: fix-loops-back
 // ---------------------------------------------------------------------------
 
-// ruleFixLoopsBack asserts that every fixer dispatch (a call-activity into the
+// ruleFixLoopsBack asserts that every fixer dispatch (a sub-flow into the
 // `fix` or a `fix-*` process) has an outgoing edge that loops back to a node
 // from which the fix node is reachable again — the generalization of
 // TestFixDispatch_LoopsBackToOriginatingStep from a 4-row table to a quantifier
@@ -320,9 +320,9 @@ func hasLoopBackEdge(proc *Process, nodeID string) bool {
 // ---------------------------------------------------------------------------
 
 // ruleHaltTerminalsAreErrorEnd asserts that every terminal node whose id marks
-// a deliberate halt is an ErrorEndEvent, never a soft EndEvent — so the failure
+// a deliberate halt is an Halt, never a soft EndEvent — so the failure
 // bubbles up to driver.Run as a non-zero exit instead of looking like a clean
-// finish. Generalizes the per-process ErrorEndEvent-kind checks scattered
+// finish. Generalizes the per-process Halt-kind checks scattered
 // across TestFixDispatch_LoopsAreBounded, TestVerifyTests_InfraOutcomeRoutesToHalt,
 // and TestExecuteAgent_ScopeExceptionRoutesToStopViolation.
 //
@@ -341,16 +341,16 @@ func ruleHaltTerminalsAreErrorEnd(eng *Engine) []Violation {
 		for _, node := range proc.Nodes {
 			// Only terminal event nodes are in scope — a human-STOP
 			// user-task that blocks for input is not a terminal.
-			if node.Kind != EndEvent && node.Kind != ErrorEndEvent {
+			if node.Kind != EndEvent && node.Kind != Halt {
 				continue
 			}
 			if !isHaltID(node.ID) {
 				continue
 			}
-			if node.Kind != ErrorEndEvent {
+			if node.Kind != Halt {
 				out = append(out, Violation{
 					Process: proc.ID, Node: node.ID, Rule: rule,
-					Message: "deliberate-halt terminal is a soft end-event; must be error-end-event so the failure bubbles up",
+					Message: "deliberate-halt terminal is a soft end-event; must be halt so the failure bubbles up",
 				})
 			}
 		}
@@ -362,15 +362,15 @@ func ruleHaltTerminalsAreErrorEnd(eng *Engine) []Violation {
 // Shared graph primitives
 // ---------------------------------------------------------------------------
 
-// isCallTo reports whether node is a call-activity targeting the named process.
+// isCallTo reports whether node is a sub-flow targeting the named process.
 func isCallTo(node Node, process string) bool {
-	return node.Kind == CallActivity && node.Raw.Process == process
+	return node.Kind == SubFlow && node.Raw.Process == process
 }
 
 // isFixDispatch reports whether node dispatches a fixer subprocess (`fix` or
 // any `fix-*`, e.g. fix-unexpected-failing-tests).
 func isFixDispatch(node Node) bool {
-	if node.Kind != CallActivity {
+	if node.Kind != SubFlow {
 		return false
 	}
 	return node.Raw.Process == "fix" || strings.HasPrefix(node.Raw.Process, "fix-")
@@ -380,7 +380,7 @@ func isFixDispatch(node Node) bool {
 // agent, or action) as opposed to routing/terminating. The commit-precedence
 // walk stops at these boundaries.
 func isDispatching(kind NodeKind) bool {
-	return kind == CallActivity || kind == UserTask || kind == ServiceTask
+	return kind == SubFlow || kind == UserTask || kind == ServiceTask
 }
 
 // isHaltID reports whether a node id marks a deliberate halt. See
@@ -393,7 +393,7 @@ func isHaltID(id string) bool {
 
 // dispatchingPredecessors returns the ids of the nearest dispatching ancestor
 // nodes of start, reached by walking backward through non-dispatching nodes
-// (gateways, events) only. A dispatching node terminates the walk on its branch
+// (branches, events) only. A dispatching node terminates the walk on its branch
 // — its own predecessors are not explored. The result is the set of "what
 // dispatched immediately before this node" across every inbound path.
 func dispatchingPredecessors(proc *Process, start string) []string {

@@ -164,7 +164,7 @@ func TestEngine_Outputs_UnknownProcess(t *testing.T) {
 }
 
 // TestLoadBytes_ApprovalCategory_MissingErrors checks that a writing-agent
-// MID whose EXECUTE_AGENT call-activity omits `category:` is rejected at
+// MID whose EXECUTE_AGENT sub-flow omits `category:` is rejected at
 // load with the offending node named and the valid-set listed.
 func TestLoadBytes_ApprovalCategory_MissingErrors(t *testing.T) {
 	yaml := `
@@ -174,7 +174,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -222,7 +222,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
@@ -262,7 +262,7 @@ processes:
 }
 
 // midWithScope returns a one-process YAML doc whose EXECUTE_AGENT
-// call-activity carries the caller-provided read/write/rationale lines
+// sub-flow carries the caller-provided read/write/rationale lines
 // (each may be empty). Used to exercise Engine.ScopeRationale in
 // isolation from the rest of the schema.
 func midWithScope(scopeFragment string) string {
@@ -273,7 +273,7 @@ processes:
     start: EXECUTE_AGENT
     nodes:
       - id: EXECUTE_AGENT
-        type: call-activity
+        type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:

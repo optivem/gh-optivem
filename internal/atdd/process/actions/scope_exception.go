@@ -130,7 +130,7 @@ func (a actions) categorizeScopeException(ctx *statemachine.Context) statemachin
 	ctx.Set("scope-exception-kind", kind)
 
 	// Surface the actionable, system-named diagnostic on stderr — the
-	// error-end-event name is rendered literally (run.go does not
+	// halt name is rendered literally (run.go does not
 	// ExpandParams terminal names), so the dynamic detail rides here rather
 	// than in the terminal event's label.
 	switch kind {

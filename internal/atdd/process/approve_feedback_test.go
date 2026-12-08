@@ -11,9 +11,9 @@ import (
 
 // Plan 20261110-1130, Step 3a: every approve call site whose "no" redoes a
 // step passes `ask-for-changes: "true"`, so the operator's feedback reaches
-// the redone agent. A redo site is one whose approval-outcome gateway routes
+// the redone agent. A redo site is one whose approval-outcome branch routes
 // "rejected" back to a step (a call activity, service task or user task);
-// sites whose "rejected" ends the process (or hands it to a further gateway,
+// sites whose "rejected" ends the process (or hands it to a further branch,
 // as execute-agent's APPROVE_POST does) must not ask, or the approvals nested
 // inside a redo would overwrite or clear the feedback before the redone
 // agent reads it.
@@ -22,7 +22,7 @@ func TestApproveSites_RedoGatesAskForChanges(t *testing.T) {
 	var asking []string
 	for _, proc := range eng.Processes {
 		for id, node := range proc.Nodes {
-			if node.Kind != statemachine.CallActivity || node.Raw.Process != "approve" {
+			if node.Kind != statemachine.SubFlow || node.Raw.Process != "approve" {
 				continue
 			}
 			redo := rejectedRoutesToStep(t, proc, id)
@@ -51,7 +51,7 @@ func TestApproveSites_RedoGatesAskForChanges(t *testing.T) {
 	}
 }
 
-// rejectedRoutesToStep reports whether the approval-outcome gateway after the
+// rejectedRoutesToStep reports whether the approval-outcome branch after the
 // approve call site at id routes "rejected" to a step node.
 func rejectedRoutesToStep(t *testing.T, proc *statemachine.Process, id string) bool {
 	t.Helper()
@@ -60,15 +60,15 @@ func rejectedRoutesToStep(t *testing.T, proc *statemachine.Process, id string) b
 		t.Fatalf("%s/%s: approve site has %d outgoing edges, want 1", proc.ID, id, len(out))
 	}
 	gate, ok := proc.Nodes[out[0].To]
-	if !ok || gate.Kind != statemachine.Gateway || gate.Raw.Binding != "approval-outcome" {
-		t.Fatalf("%s/%s: approve site is not followed by an approval-outcome gateway", proc.ID, id)
+	if !ok || gate.Kind != statemachine.Branch || gate.Raw.Binding != "approval-outcome" {
+		t.Fatalf("%s/%s: approve site is not followed by an approval-outcome branch", proc.ID, id)
 	}
 	for _, e := range proc.OutgoingByNode[out[0].To] {
 		if !strings.Contains(e.Predicate, "rejected") {
 			continue
 		}
 		switch proc.Nodes[e.To].Kind {
-		case statemachine.CallActivity, statemachine.ServiceTask, statemachine.UserTask:
+		case statemachine.SubFlow, statemachine.ServiceTask, statemachine.UserTask:
 			return true
 		}
 	}

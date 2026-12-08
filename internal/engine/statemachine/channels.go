@@ -7,7 +7,7 @@ import (
 )
 
 // The constants below name the (process, anchor, expected-callee) triples the
-// two channel unrolls rewrite. Each anchor is a single template call-activity
+// two channel unrolls rewrite. Each anchor is a single template sub-flow
 // node that unrollChannelAnchor replaces with one cloned node per channel; its
 // `params:` carry over verbatim and only the channel-specific keys are
 // overridden by the caller-supplied perChannelParams.
@@ -21,7 +21,7 @@ const (
 	// System Driver Adapter step — write-acceptance-tests-and-system-adapters'
 	// IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS (plan 20260530-1725 Item 0).
 	// Unlike the system anchor, this one sits on the TRUE branch of the
-	// GATE_SYSTEM_DRIVER_PORTS_CHANGED gateway, so its incoming edge carries a
+	// GATE_SYSTEM_DRIVER_PORTS_CHANGED branch, so its incoming edge carries a
 	// `when:` predicate the unroll must preserve (see unrollAnchor).
 	writeAcceptanceTestsAndSystemAdaptersProcess  = "write-acceptance-tests-and-system-adapters"
 	implementSystemDriverAdaptersAnchor           = "IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS"
@@ -35,7 +35,7 @@ const (
 	// implement-external-drivers-if-needed's
 	// IMPLEMENT_AND_VERIFY_EXTERNAL_DRIVER_ADAPTERS anchor (plan 20260615-0755).
 	// External systems are project-declared (config `external-systems:`), so —
-	// like channels — the anchor unrolls into one cloned call-activity per
+	// like channels — the anchor unrolls into one cloned sub-flow per
 	// registered external system at load time. Both seam edges
 	// (VALIDATE_EXTERNAL_SYSTEMS_REGISTERED → anchor, anchor →
 	// IMPLEMENT_EXTERNAL_DRIVERS_END) are unconditional, so predicate
@@ -49,8 +49,8 @@ const (
 	// external-system anchor UnrollExternalSystems rewrites: the redesign cycle
 	// reshapes an external response contract per registered system, so — exactly
 	// like the implement-external-drivers-if-needed CT anchor — its single
-	// per-system call-activity is replaced at load time by one cloned, guarded
-	// call-activity per registered external system, baking the same
+	// per-system sub-flow is replaced at load time by one cloned, guarded
+	// sub-flow per registered external system, baking the same
 	// external-system-name + real-kind. Both seam edges
 	// (VALIDATE_EXTERNAL_SYSTEMS_REGISTERED → anchor, anchor →
 	// IMPLEMENT_AND_VERIFY_SYSTEM) are unconditional, so predicate preservation is
@@ -67,7 +67,7 @@ const (
 // rewrite the driver applies once per run from the loaded config.
 //
 // The single IMPLEMENT_AND_VERIFY_SYSTEM template node is replaced by one
-// call-activity per channel, each invoking the *unchanged* static
+// sub-flow per channel, each invoking the *unchanged* static
 // implement-and-verify-system chain with caller-bound params:
 //
 //   - channel: the channel token (api / ui) — threads through the call-
@@ -89,13 +89,13 @@ const (
 // In-cycle membership guard (plan 20260619-1139): the unroll stays STATIC (one
 // clone per configured channel), but each clone now self-guards inside the
 // cycle — the implement-and-verify-system process starts with a resolve-channel
-// service-task + GATE_CHANNEL_TOUCHED gateway (mirroring resolve-external-system
+// service-task + GATE_CHANNEL_TOUCHED branch (mirroring resolve-external-system
 // + GATE_EXTERNAL_SYSTEM_TOUCHED). A channel none of the ticket's acceptance
 // tests registered for no-ops straight to a CHANNEL_SKIPPED end-event, so an
 // API-only ticket does no UI implement and no UI verify. The guard lives inside
-// the clone, not in a preceding gateway here, for the same reason the external
-// unroll does: a gateway preceding the clone cannot read the clone's baked
-// call-activity params (they land in ctx.Params only at sub-process entry,
+// the clone, not in a preceding branch here, for the same reason the external
+// unroll does: a branch preceding the clone cannot read the clone's baked
+// sub-flow params (they land in ctx.Params only at sub-process entry,
 // run.go). "Always exercised" is therefore no longer true — membership is read
 // per ticket from the RED acceptance reports (see resolve-channel).
 func (e *Engine) UnrollSystemChannels(channels []string) error {
@@ -203,11 +203,11 @@ func (e *Engine) UnrollSystemDriverAdapterChannels(channels []string) error {
 // (config `external-systems:`), so — exactly like channels — the single
 // IMPLEMENT_AND_VERIFY_EXTERNAL_DRIVER_ADAPTERS anchor in
 // implement-external-drivers-if-needed is replaced at load time by one cloned
-// call-activity per registered external system, each invoking the unchanged
+// sub-flow per registered external system, each invoking the unchanged
 // contract cycle with caller-bound params:
 //
 //   - external-system-name: the registry key (erp / clock) — threads through
-//     the call-activity param push (run.go) into the cycle, where the
+//     the sub-flow param push (run.go) into the cycle, where the
 //     resolve-external-system service-task reads it to (a) self-guard the clone
 //     against the touched-system set and (b) drive the per-clone real-kind
 //     gate; it also reaches the three writing agents' prompts as
@@ -219,8 +219,8 @@ func (e *Engine) UnrollSystemDriverAdapterChannels(channels []string) error {
 // Like channels (plan 20260619-1139), a ticket touches only a subset of
 // external systems, so each clone is guarded INSIDE the cycle (by
 // resolve-external-system + GATE_EXTERNAL_SYSTEM_TOUCHED) rather than by a
-// per-clone gateway here: a gateway preceding the clone cannot read the clone's
-// baked params (call-activity params land in ctx.Params only at sub-process
+// per-clone branch here: a branch preceding the clone cannot read the clone's
+// baked params (sub-flow params land in ctx.Params only at sub-process
 // entry, run.go). An untouched clone no-ops to its skip end-event; the linear
 // chain then advances to the next clone. The channel unrolls now use the same
 // in-cycle self-guard (resolve-channel + GATE_CHANNEL_TOUCHED) for the same
@@ -271,8 +271,8 @@ func (e *Engine) UnrollExternalSystems(names []string, realKind map[string]strin
 	)
 }
 
-// unrollAnchor replaces a single template call-activity node (anchorID)
-// in process procName with one cloned call-activity per item, stitched
+// unrollAnchor replaces a single template sub-flow node (anchorID)
+// in process procName with one cloned sub-flow per item, stitched
 // linearly (pred → c0 → c1 → … → cN-1 → succ). The anchor must call
 // expectProcess and sit on a linear segment (exactly one edge in, one out).
 // "item" is a channel for the channel unrolls and a registered external
@@ -287,7 +287,7 @@ func (e *Engine) UnrollExternalSystems(names []string, realKind map[string]strin
 // Edge predicates are preserved at the seams: the incoming edge's `when:`
 // clause moves onto pred → ch0, and the outgoing edge's onto chN-1 → succ; the
 // intermediate ch_i → ch_{i+1} edges are unconditional. This matters for the
-// driver-adapter anchor, whose predecessor is a gateway whose TRUE branch must
+// driver-adapter anchor, whose predecessor is a branch whose TRUE branch must
 // keep guarding the (now per-channel) adapter block. For the system anchor
 // both seam edges are unconditional, so predicate preservation is a no-op
 // there — the rewrite stays backward-compatible.
@@ -330,7 +330,7 @@ func (e *Engine) unrollAnchor(
 		return fmt.Errorf("unroll anchor: %w", err)
 	}
 
-	// Build one call-activity per item, cloning the anchor and overriding
+	// Build one sub-flow per item, cloning the anchor and overriding
 	// only the item-specific params.
 	itemNodes := make([]Node, 0, len(items))
 	for i, item := range items {
@@ -342,7 +342,7 @@ func (e *Engine) unrollAnchor(
 		raw.ID = id
 		raw.Name = nameFor(item)
 		raw.Params = perItemParams(i, item, anchor.Raw.Params)
-		itemNodes = append(itemNodes, Node{ID: id, Kind: CallActivity, Raw: raw})
+		itemNodes = append(itemNodes, Node{ID: id, Kind: SubFlow, Raw: raw})
 	}
 
 	// Swap the anchor out for the per-item nodes.
@@ -353,7 +353,7 @@ func (e *Engine) unrollAnchor(
 
 	// Re-stitch edges: drop the two edges that touched the anchor, then wire
 	// pred → c0 → c1 → … → cN-1 → succ in declared item order, carrying
-	// the original seam predicates so any gateway guard on entry/exit survives.
+	// the original seam predicates so any branch guard on entry/exit survives.
 	rebuilt := rebuildEdgesAroundItems(proc.Edges, anchorID, itemNodes, inEdge, outEdge)
 	proc.Edges = rebuilt
 	proc.OutgoingByNode = indexOutgoing(rebuilt)

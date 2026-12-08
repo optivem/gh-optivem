@@ -137,7 +137,7 @@ func ValidateTaskPrompts(cfg *projectconfig.Config) error {
 }
 
 // knownTaskNames returns the set of MID task-name verbs declared on every
-// writing-agent EXECUTE_AGENT call-activity in the embedded process-flow
+// writing-agent EXECUTE_AGENT sub-flow in the embedded process-flow
 // YAML. Post-plan-1701 split, task-names (verbs) and agent names (nouns)
 // diverged — the schema field is keyed by task-name, so this is the right
 // source. Templated task-names (e.g. "fix-${failure-kind}" on the `fix` LOW
@@ -151,7 +151,7 @@ func knownTaskNames() (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, proc := range eng.Processes {
 		for _, node := range proc.Nodes {
-			if node.Kind != statemachine.CallActivity || node.Raw.Process != "execute-agent" {
+			if node.Kind != statemachine.SubFlow || node.Raw.Process != "execute-agent" {
 				continue
 			}
 			name := node.Raw.Params["task-name"]

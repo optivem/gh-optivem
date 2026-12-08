@@ -100,7 +100,7 @@ func footprintNonEmpty(repoPath string, args []string) (bool, error) {
 }
 
 // resolveScopedEntry validates a scoped --target request, enforces the
-// upstream-slice resume preconditions, seeds the slice's call-activity params
+// upstream-slice resume preconditions, seeds the slice's sub-flow params
 // onto sCtx, and returns the named sub-process Run should RunProcess.
 //
 // It is the single validation point shared by the eventual flag path (Item 4)
@@ -230,7 +230,7 @@ func requireDone(repoPath, label string, paths []string, remedy string) error {
 // sharedContractFootprint is the irreducible artifact of the `--target test`
 // slice: the acceptance tests. Every story/bug ticket writes them, so their
 // committed presence is the robust "shared contract ran" signal. (The slice's
-// DSL / system-driver-port / external writes are conditional on port-change gateways,
+// DSL / system-driver-port / external writes are conditional on port-change branches,
 // so they are deliberately NOT in the detection footprint — an unchanged port
 // would read as falsely-ABSENT.)
 func sharedContractFootprint(cfg *projectconfig.Config) []string {

@@ -112,7 +112,7 @@ func TestExecuteCommand_FailureDispatchesCommandFailedFixerAgent(t *testing.T) {
 	ctx := statemachine.NewContext()
 	ctx.Params["command"] = "noisy-broken-cmd"
 	// task-name mirrors the production scope: execute-command is always
-	// called from inside a writing-agent phase whose outer call-activity
+	// called from inside a writing-agent phase whose outer sub-flow
 	// binds task-name. fix's EXECUTE_AGENT reads it via
 	// `originating-task-name: ${task-name}` so the fix-agent inherits the
 	// outer phase's scope identity. Under strict-mode statemachine.ExpandParams the
@@ -277,9 +277,9 @@ func TestExecuteAgent_ValidationFailureDispatchesFixerForFailureKind(t *testing.
 // run-command stub that stamps `test-outcome="infra"` — mirroring
 // what `runCommand` does when the runner shell-out fails with stderr
 // matching one of the `verify_classify.go` infra patterns. The walk
-// must reach TESTS_INFRA_HALT (an error-end-event) and the engine
+// must reach TESTS_INFRA_HALT (an halt) and the engine
 // must surface a non-nil error from RunProcess so the failure
-// propagates up the call-activity chain instead of being silently
+// propagates up the sub-flow chain instead of being silently
 // absorbed.
 //
 // This is the seam-composition test: the action stamping infra
@@ -630,11 +630,11 @@ func TestExecuteAgent_FixLoopHaltsAtCap(t *testing.T) {
 
 // TestExecuteCommand_FixRejectHalts proves D2/D3 (plan 20260530-1604):
 // rejecting the fix's PRE approval halts the run (FIX_REJECTED_END is now an
-// error-end-event) instead of looping back to re-run the failed command. The
+// halt) instead of looping back to re-run the failed command. The
 // approval stub rejects ONLY the fix remediation prompt — keyed on
 // failure-kind, which run-command stamps before the fix dispatch and which is
 // absent at execute-command's own pre-approval — so the error propagates up
-// through the FIX call-activity and run-command fires only once. (Keying on
+// through the FIX sub-flow and run-command fires only once. (Keying on
 // state, not a call counter, is robust: each approval point is evaluated
 // twice — once by the inner approve subprocess, once by the caller's
 // GATE_APPROVED_PRE.)

@@ -12,7 +12,7 @@ const (
 	// TrailerTicket scopes a unit marker to one ticket so commits left on a
 	// shared base branch by an earlier ticket never count as markers.
 	TrailerTicket = "Atdd-Ticket"
-	// TrailerUnit identifies the unit: "<calling process>@<call-activity node>".
+	// TrailerUnit identifies the unit: "<calling process>@<sub-flow node>".
 	TrailerUnit = "Atdd-Unit"
 	// TrailerState carries the unit's output state as one line of JSON.
 	TrailerState = "Atdd-State"
@@ -37,7 +37,7 @@ type ResumeProbe interface {
 	WorkingTreeClean() (bool, error)
 }
 
-// ResumeConfig enables skipping call-activities that a previous run already
+// ResumeConfig enables skipping sub-flows that a previous run already
 // completed and committed on the current branch. A unit is skipped only when
 // its trailers are found on the branch history AND the working tree is clean;
 // anything else runs normally.
@@ -46,7 +46,7 @@ type ResumeConfig struct {
 	// own and may therefore be skipped.
 	Units map[string]bool
 	// ExcludeWhenParams lists params whose presence (non-empty) in the call
-	// scope keeps a call-activity out of the skippable set — used for the
+	// scope keeps a sub-flow out of the skippable set — used for the
 	// unrolled external-system units, which always re-run whole.
 	ExcludeWhenParams []string
 	// UnitKeyState lists state keys whose non-empty value is appended to the
@@ -63,7 +63,7 @@ type ResumeConfig struct {
 	Log io.Writer
 }
 
-// resumableUnit returns the unit id for a call-activity when it is eligible
+// resumableUnit returns the unit id for a sub-flow when it is eligible
 // for resume, or "" when it is not.
 func (e *Engine) resumableUnit(ctx *Context, parentProcess string, raw RawNode, calleeProcess string, params map[string]string) string {
 	cfg := e.Resume

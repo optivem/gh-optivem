@@ -2,9 +2,9 @@
 // a chronological audit trail of every step the ATDD pipeline takes:
 //
 //   - service-task: action name, ctx.State keys mutated, Outcome.Value/Bool
-//   - gateway:      binding name, evaluated value, ctx.State keys mutated
+//   - branch:      binding name, evaluated value, ctx.State keys mutated
 //   - user-task:    agent name, working-tree paths the agent touched
-//   - call-activity:process name, params pushed
+//   - sub-flow:process name, params pushed
 //   - start/end:    just the node id and kind
 //
 // The decorator sits at the outermost layer (after override.Wrap), so what
@@ -147,9 +147,9 @@ type Event struct {
 	// Enter-time fields — known before inner() fires.
 
 	// Params is a snapshot of ctx.Params at entry: what this node *receives*
-	// from the enclosing call-activity scope. Captured for all node kinds so
+	// from the enclosing sub-flow scope. Captured for all node kinds so
 	// the tree's `in` line is populated for service-/user-tasks too, not just
-	// call-activities (D2). Distinct from the call-activity's `params=` chip
+	// sub-flows (D2). Distinct from the sub-flow's `params=` chip
 	// (CallParams below), which is what it *pushes* to its sub-process.
 	Params map[string]string
 	// AgentExpanded is node.Raw.Agent with ${…} resolved against the live
@@ -158,7 +158,7 @@ type Event struct {
 	// authoritatively, trace must not block on it.
 	AgentExpanded string
 	// CallParams is node.Raw.Params template-expanded against the live scope
-	// (call-activities only): the values pushed onto the sub-process, shown
+	// (sub-flows only): the values pushed onto the sub-process, shown
 	// as the `params=` chip on the enter line.
 	CallParams map[string]string
 	// Depth is the sub-process nesting level for tree indentation (0 at the
@@ -186,9 +186,9 @@ type Event struct {
 // each side of the dispatch so the exit record can list what the agent
 // changed.
 //
-// For call-activity nodes the wrapper brackets inner() with TreeWriter
+// For sub-flow nodes the wrapper brackets inner() with TreeWriter
 // push/pop so the sub-process's children — which run synchronously inside
-// the call-activity NodeFn (statemachine.wrapCallActivity calls runProcess
+// the sub-flow NodeFn (statemachine.wrapSubFlow calls runProcess
 // inline) — record one greater depth and nest under this node in the tree.
 func wrap(node statemachine.Node, deps Deps) statemachine.NodeFn {
 	inner := node.Fn
@@ -208,13 +208,13 @@ func wrap(node statemachine.Node, deps Deps) statemachine.NodeFn {
 		}
 		ev.PreState = snapshotState(ctx.State)
 		ev.PreDirty = snapshotDirty(deps, node.Kind)
-		if node.Kind == statemachine.CallActivity && deps.Tree != nil {
+		if node.Kind == statemachine.SubFlow && deps.Tree != nil {
 			deps.Tree.push()
 		}
 		started := nowFn()
 		out := inner(ctx)
 		ev.Elapsed = nowFn().Sub(started).Round(time.Millisecond)
-		if node.Kind == statemachine.CallActivity && deps.Tree != nil {
+		if node.Kind == statemachine.SubFlow && deps.Tree != nil {
 			deps.Tree.pop()
 		}
 		ev.PostState = snapshotState(ctx.State)
@@ -229,7 +229,7 @@ func wrap(node statemachine.Node, deps Deps) statemachine.NodeFn {
 }
 
 // snapshotParams copies ctx.Params so the `in` line stays stable even after
-// a call-activity push mutates the live map. Returns nil for an empty scope
+// a sub-flow push mutates the live map. Returns nil for an empty scope
 // so the renderers can cheaply test "no params".
 func snapshotParams(params map[string]string) map[string]string {
 	if len(params) == 0 {
@@ -258,10 +258,10 @@ func expandedAgent(node statemachine.Node, ctx *statemachine.Context) string {
 }
 
 // callParams returns node.Raw.Params expanded against the live scope for
-// call-activity nodes (nil otherwise) — the values pushed onto the
+// sub-flow nodes (nil otherwise) — the values pushed onto the
 // sub-process, rendered as the `params=` chip.
 func callParams(node statemachine.Node, ctx *statemachine.Context) map[string]string {
-	if node.Kind != statemachine.CallActivity || len(node.Raw.Params) == 0 {
+	if node.Kind != statemachine.SubFlow || len(node.Raw.Params) == 0 {
 		return nil
 	}
 	return expandParamValues(node.Raw.Params, ctx)
@@ -277,16 +277,16 @@ func callParams(node statemachine.Node, ctx *statemachine.Context) map[string]st
 // than the literal placeholder.
 //
 // On a TTY: `[trace …]` faint, `>` cyan, node ID bold (cyan-bold for
-// call-activity so process boundaries stand out as the "phase" markers above
-// their service-task / gateway / user-task children).
+// sub-flow so process boundaries stand out as the "phase" markers above
+// their service-task / branch / user-task children).
 //
 // Renders from the Event's enter-time fields (D2): the expanded agent name
-// (ev.AgentExpanded) and the pushed call-activity params (ev.CallParams) are
+// (ev.AgentExpanded) and the pushed sub-flow params (ev.CallParams) are
 // pre-resolved by wrap() against the live scope, so this stays a pure
 // formatter. The field list (via enterParts) also carries inherited-scope
 // discriminator chips (channel / external-system-name) read from ev.Params —
 // the snapshot of what this node received from its enclosing unrolled
-// call-activity — not from the node's own selector metadata.
+// sub-flow — not from the node's own selector metadata.
 func writeEnter(deps Deps, ev *Event) {
 	node := ev.Node
 	fmt.Fprintf(deps.Out, "%s %s %s  %s\n",
@@ -302,10 +302,10 @@ func writeEnter(deps Deps, ev *Event) {
 //
 // After the per-kind selector it appends inherited-scope discriminator chips
 // (channel, external-system-name). These are NOT node selectors — they are
-// call-activity scope params bound by the channel / external-system unrolls and
+// sub-flow scope params bound by the channel / external-system unrolls and
 // pushed into ctx.Params at sub-process entry, so every node *inside* an
 // unrolled sub-process inherits them in ev.Params. Surfacing them is what makes
-// ASK_HUMAN / gateways / service-tasks under a channel split read
+// ASK_HUMAN / branches / service-tasks under a channel split read
 // `channel=api`; without it the live banner shows only the per-kind selector
 // and drops the discriminator (the tree's `in:` line carried the full scope,
 // but the live banner did not). The chip reads inherited scope (ev.Params), not
@@ -322,11 +322,11 @@ func enterParts(ev *Event) []string {
 		if node.Raw.Agent != "" {
 			parts = append(parts, fmt.Sprintf("agent=%s", ev.AgentExpanded))
 		}
-	case statemachine.Gateway:
+	case statemachine.Branch:
 		if node.Raw.Binding != "" {
 			parts = append(parts, fmt.Sprintf("binding=%s", node.Raw.Binding))
 		}
-	case statemachine.CallActivity:
+	case statemachine.SubFlow:
 		if node.Raw.Process != "" {
 			parts = append(parts, fmt.Sprintf("process=%s", node.Raw.Process))
 		}
@@ -335,10 +335,10 @@ func enterParts(ev *Event) []string {
 		}
 	}
 	// Inherited-scope discriminators (channel headlines; external-system-name
-	// kept symmetric). The CallParams guard skips the chip on a call-activity
+	// kept symmetric). The CallParams guard skips the chip on a sub-flow
 	// that pushes the same key via Raw.Params — it already shows the value in
 	// its `params=` chip, so the inherited chip would duplicate it on one line.
-	// The unrolling call-activity itself never trips this anyway: channel is
+	// The unrolling sub-flow itself never trips this anyway: channel is
 	// pushed only on sub-process entry, after capture, so its ev.Params is the
 	// channel-agnostic parent scope and the chip simply doesn't fire.
 	return appendScopeDiscriminators(parts, ev)
@@ -346,7 +346,7 @@ func enterParts(ev *Event) []string {
 
 // appendScopeDiscriminators adds inherited-scope discriminator chips (channel,
 // external-system-name) to parts. It skips any key already shown in a
-// CallActivity's params= chip to avoid duplication on the same line.
+// SubFlow's params= chip to avoid duplication on the same line.
 func appendScopeDiscriminators(parts []string, ev *Event) []string {
 	node := ev.Node
 	for _, key := range []string{"channel", "external-system-name"} {
@@ -354,7 +354,7 @@ func appendScopeDiscriminators(parts []string, ev *Event) []string {
 		if v == "" {
 			continue
 		}
-		if node.Kind == statemachine.CallActivity && ev.CallParams[key] != "" {
+		if node.Kind == statemachine.SubFlow && ev.CallParams[key] != "" {
 			continue
 		}
 		parts = append(parts, fmt.Sprintf("%s=%s", key, v))
@@ -378,17 +378,17 @@ func appendScopeDiscriminators(parts []string, ev *Event) []string {
 //
 // When the node returns an empty Outcome but did write to ctx.State
 // (e.g. a `user-task` `agent: human` that records `approval-outcome`,
-// or a gateway whose binding evaluated to a `Bool: false` that
+// or a branch whose binding evaluated to a `Bool: false` that
 // formatOutcome can't distinguish from "no result"), the state delta is
 // hoisted into the banner — so the line reads `OK ASK_HUMAN ->
 // approval-outcome=rejected` rather than the misleading `OK ASK_HUMAN ->
 // (no result)` followed by a separate `state:` line. The follow-on
 // `state:` line is suppressed in that case to avoid duplication.
 //
-// When the hoist doesn't fire because there is no delta — a gateway
+// When the hoist doesn't fire because there is no delta — a branch
 // re-affirms an existing binding value, so pre and post agree — a
-// gateway-specific fallback substitutes `bool=false` for `(no result)`.
-// wrapGateway guarantees gateways return a meaningful bool, so the
+// branch-specific fallback substitutes `bool=false` for `(no result)`.
+// wrapBranch guarantees branches return a meaningful bool, so the
 // `(no result)` label is never honest for that kind; without the
 // fallback the line would contradict the symmetric `bool=true` case and
 // hide the gate's actual decision.
@@ -456,8 +456,8 @@ func writeFixLoopEditedFiles(deps Deps, post map[string]string) {
 }
 
 // outcomeDetail computes the semantic exit detail for an Event — the `-> X`
-// payload — applying the hoist / gateway-bool / end-event-name /
-// call-activity-verdict rules in one place so the live banner (writeExit)
+// payload — applying the hoist / branch-bool / end-event-name /
+// sub-flow-verdict rules in one place so the live banner (writeExit)
 // and the flow.txt tree agree on what an exit *means* even though they lay
 // it out differently (D2). Returns the status label + colour, the detail
 // string, the raw state delta, and whether that delta was folded into the
@@ -466,12 +466,12 @@ func writeFixLoopEditedFiles(deps Deps, post map[string]string) {
 //   - detail "" means the status word alone conveys the outcome (verify
 //     classes ok/red/infra — see formatOutcome); the caller drops the
 //     `-> …` suffix.
-//   - A gateway whose Bool:false left no delta to hoist renders `bool=false`
-//     explicitly, because gateways are contractually bool-valued
-//     (wrapGateway) and `(no result)` would be misleading.
-//   - end-/error-end-events surface their YAML `name:` in place of the
+//   - A branch whose Bool:false left no delta to hoist renders `bool=false`
+//     explicitly, because branches are contractually bool-valued
+//     (wrapBranch) and `(no result)` would be misleading.
+//   - end-/halts surface their YAML `name:` in place of the
 //     content-free `(no result)` placeholder.
-//   - call-activities lead with a derived `verdict=` chip (the cycle's
+//   - sub-flows lead with a derived `verdict=` chip (the cycle's
 //     test-outcome × expected-test-result classification), prepended ahead
 //     of any hoisted delta so intent reads before mechanics.
 func outcomeDetail(ev *Event) (label string, attr color.Attribute, detail, delta string, hoisted bool) {
@@ -483,14 +483,14 @@ func outcomeDetail(ev *Event) (label string, attr color.Attribute, detail, delta
 	if hoisted {
 		detail = delta
 	}
-	if !hoisted && detail == noResultLabel && node.Kind == statemachine.Gateway {
+	if !hoisted && detail == noResultLabel && node.Kind == statemachine.Branch {
 		detail = "bool=false"
 	}
-	if detail == noResultLabel && (node.Kind == statemachine.EndEvent || node.Kind == statemachine.ErrorEndEvent) && node.Raw.Name != "" {
+	if detail == noResultLabel && (node.Kind == statemachine.EndEvent || node.Kind == statemachine.Halt) && node.Raw.Name != "" {
 		detail = fmt.Sprintf("%q", node.Raw.Name)
 	}
-	if node.Kind == statemachine.CallActivity {
-		if v := callActivityVerdict(ev.PostState); v != "" {
+	if node.Kind == statemachine.SubFlow {
+		if v := subFlowVerdict(ev.PostState); v != "" {
 			if detail == noResultLabel {
 				detail = "verdict=" + v
 			} else {
@@ -502,7 +502,7 @@ func outcomeDetail(ev *Event) (label string, attr color.Attribute, detail, delta
 }
 
 // writeInfraHaltBanner replaces the generic exit line for the
-// TESTS_INFRA_HALT error-end-event with a human-readable halt banner
+// TESTS_INFRA_HALT halt with a human-readable halt banner
 // that quotes the infra label, the failing command, and the stderr
 // tail — the three pieces of evidence the operator needs to diagnose
 // "the runner could not start" without reading the raw state dump.
@@ -570,7 +570,7 @@ func outcomeStatusLabel(out statemachine.Outcome) (string, color.Attribute) {
 	return "OK", color.FgGreen
 }
 
-// callActivityVerdict classifies the sub-process's terminal test state
+// subFlowVerdict classifies the sub-process's terminal test state
 // against the call-site's expectation, returning the short label that the
 // trace exit line surfaces as a leading `verdict=` chip. The chip lets the
 // operator read the cycle's *intent* — "this red wrapper expected fail and
@@ -580,13 +580,13 @@ func outcomeStatusLabel(out statemachine.Outcome) (string, color.Attribute) {
 // Returns the empty string when the sub-process is not a test-bearing
 // phase (neither field set, e.g. refine-ticket / refactor / commit
 // sub-processes). The caller treats empty as "omit the chip" so we don't
-// litter every non-test call-activity exit with `verdict=n/a`.
+// litter every non-test sub-flow exit with `verdict=n/a`.
 //
 // `infra` short-circuits the expectation comparison: an infra-classified
 // failure means the runner could not start, so the cycle never reached
 // the state where matching expectations is meaningful — surface the
 // classification directly.
-func callActivityVerdict(post map[string]string) string {
+func subFlowVerdict(post map[string]string) string {
 	outcome := post["test-outcome"]
 	if outcome == "infra" {
 		return "infra"
@@ -616,16 +616,16 @@ func kindLabel(k statemachine.NodeKind) string {
 		return "start-event"
 	case statemachine.EndEvent:
 		return "end-event"
-	case statemachine.ErrorEndEvent:
-		return "error-end-event"
+	case statemachine.Halt:
+		return "halt"
 	case statemachine.ServiceTask:
 		return "service-task"
 	case statemachine.UserTask:
 		return "user-task"
-	case statemachine.Gateway:
-		return "gateway"
-	case statemachine.CallActivity:
-		return "call-activity"
+	case statemachine.Branch:
+		return "branch"
+	case statemachine.SubFlow:
+		return "sub-flow"
 	default:
 		return fmt.Sprintf("kind%d", k)
 	}
@@ -650,8 +650,8 @@ func formatOutcome(out statemachine.Outcome) string {
 		return "bool=true"
 	default:
 		// Bool false is indistinguishable from "no result" via Outcome alone.
-		// For gateways, writeExit substitutes "bool=false" because wrapGateway
-		// guarantees gateways return a meaningful bool. For other node kinds,
+		// For branches, writeExit substitutes "bool=false" because wrapBranch
+		// guarantees branches return a meaningful bool. For other node kinds,
 		// "(no result)" is the honest label — they may legitimately return
 		// Outcome{} (and any state they wrote will be hoisted by writeExit).
 		return noResultLabel
@@ -729,7 +729,7 @@ func stateDelta(pre, post map[string]string) string {
 }
 
 // expandParamValues returns a copy of raw with each value template-expanded
-// against ctx.Params + ctx.State, mirroring the substitution wrapCallActivity
+// against ctx.Params + ctx.State, mirroring the substitution wrapSubFlow
 // will apply when pushing these params onto the sub-process scope (run.go
 // `for k, v := range raw.Params { ... ExpandParams(v, prev, ctx.State) ... }`).
 // We expand here so the trace banner shows the operator what value the called
@@ -739,7 +739,7 @@ func stateDelta(pre, post map[string]string) string {
 // correctly.
 //
 // On strict-mode expansion error the raw template is kept — the about-to-fire
-// wrapCallActivity will surface the same error authoritatively. Trace must
+// wrapSubFlow will surface the same error authoritatively. Trace must
 // not block on diagnostic output (same contract as the UserTask agent branch
 // in writeEnter).
 func expandParamValues(raw map[string]string, ctx *statemachine.Context) map[string]string {
@@ -772,7 +772,7 @@ func formatParams(params map[string]string) string {
 // snapshotDirty captures the set of working-tree paths that `git status
 // --porcelain` reports right now. We only call git for user-task nodes
 // because those are the ones an agent might mutate the working tree
-// from — service tasks and gateways are pure-Go and have no need for
+// from — service tasks and branches are pure-Go and have no need for
 // the snapshot (skipping them avoids one git shell-out per service node,
 // which adds up fast on a full pipeline run).
 //
@@ -832,10 +832,10 @@ func (d Deps) tracePrefix() string {
 }
 
 // nodeIDPaint renders the node ID with the kind-appropriate emphasis. On
-// a TTY: cyan-bold for call-activity (so process boundaries pop as the
+// a TTY: cyan-bold for sub-flow (so process boundaries pop as the
 // "phase" markers), plain bold for everything else, plain text off-TTY.
 func (d Deps) nodeIDPaint(node statemachine.Node) string {
-	if node.Kind == statemachine.CallActivity {
+	if node.Kind == statemachine.SubFlow {
 		return d.paint(node.ID, color.FgCyan, color.Bold)
 	}
 	return d.paint(node.ID, color.Bold)

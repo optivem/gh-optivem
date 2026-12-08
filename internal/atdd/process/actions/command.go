@@ -56,7 +56,7 @@ func shellEscape(s string) string {
 
 // runCommand is the body of the LOW `execute-command` primitive (per
 // the workflow-phase-d-bindings plan Item 1, Q-D5). The
-// caller's `call-activity.params:` block is expanded against the parent
+// caller's `sub-flow.params:` block is expanded against the parent
 // scope before dispatch, so by the time the action fires:
 //
 //   - ctx.Params["command"]     — the fully-resolved bash command line
@@ -84,7 +84,7 @@ func shellEscape(s string) string {
 // Writes ctx.State["command-succeeded"] = (exit == 0). For the
 // `gh optivem system-test run` family it additionally stamps
 // ctx.State["test-outcome"] = "pass"|"fail" so the verify-tests-pass /
-// verify-tests-fail gateways downstream of run-tests route without a
+// verify-tests-fail branches downstream of run-tests route without a
 // second shell-out. On failure it also stamps a diagnostic payload —
 // failure-kind = "command-failed", command-line, command-exit-code,
 // command-stderr-tail — which the `fix-command-failed` dispatch consumes
@@ -105,12 +105,12 @@ const wipTestsEnvVar = "GH_OPTIVEM_RUN_WIP_TESTS"
 func (a actions) runCommand(ctx *statemachine.Context) statemachine.Outcome {
 	cmd := strings.TrimSpace(ctx.Params["command"])
 	if cmd == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("run-command: command param not set — call-activity must pass `command:`")}
+		return statemachine.Outcome{Err: fmt.Errorf("run-command: command param not set — sub-flow must pass `command:`")}
 	}
 	isTestRun := strings.HasPrefix(cmd, "gh optivem system-test run")
 	isCommit := strings.HasPrefix(cmd, "gh optivem commit")
 	// `suite` / `test-names` are only meaningful for `gh optivem system-test run`.
-	// They MUST NOT leak into other commands: workflow call-activities inherit
+	// They MUST NOT leak into other commands: workflow sub-flows inherit
 	// the parent scope's ctx.Params (run.go:168-180), so an outer process
 	// that binds `suite:`/`test-names:` for a downstream `verify-tests-*`
 	// would otherwise have those flags rendered into every intermediate
@@ -250,7 +250,7 @@ func clearCommandDiagnostics(ctx *statemachine.Context) {
 }
 
 // classifyTestRunFailure distinguishes "the runner couldn't start" or "the
-// tests crashed" (infra) from "tests ran and failed" (red) so the gateway
+// tests crashed" (infra) from "tests ran and failed" (red) so the branch
 // downstream of run-tests does not take an infra failure as the expected red
 // outcome. Two passes: the verify_classify table (runner never started), then
 // classifyRedShape (verify_redshape.go), which requires this run's test

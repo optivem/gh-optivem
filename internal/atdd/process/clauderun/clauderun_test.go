@@ -514,7 +514,7 @@ func TestRenderPrompt_NoLegacyCommitGatingLeaksAcrossAgents(t *testing.T) {
 		opts.Checklist = "- [ ] placeholder checklist item"
 		//   - ${channel} / ${common} — channel-aware implement-system
 		//   - ${test-category} — dsl-implementer's test-layer banner (acceptance/
-		//     contract); production fills it from the inherited call-activity
+		//     contract); production fills it from the inherited sub-flow
 		//     param scope (process-flow.yaml `test-category: acceptance|contract`).
 		//   - ${external-system-name} — the three external-system writing
 		//     implementers (driver-adapter / stub / real-simulator), bound per
@@ -1010,14 +1010,14 @@ func TestRenderPrompt_HeadlessSuffixOmittedWhenNotHeadless(t *testing.T) {
 // appendix. If someone deletes the constant or unregisters the
 // substitution, this test fires.
 // reEntryPolicyAgentParams supplies the NodeParams each agent's body needs
-// directly, since this test bypasses the call-activity/unroll machinery that
+// directly, since this test bypasses the sub-flow/unroll machinery that
 // normally binds them in production:
 //   - system-driver-adapter-implementer is channel-aware (plan 20260530-1725
 //     Item 0): its body references ${channel}, bound per channel by the
 //     adapter unroll.
 //   - dsl-implementer's body names the test layer via ${test-category}
 //     (acceptance/contract); production fills it from the inherited
-//     call-activity param scope.
+//     sub-flow param scope.
 //   - external-system-driver-adapter-implementer is per-external-system
 //     (plan 20260615-0755): its body references ${external-system-name},
 //     bound by UnrollExternalSystems.

@@ -15,7 +15,7 @@ import (
 //	<key> in [<v1>, <v2>, ...]   membership
 //
 // Anything more elaborate is intentionally rejected — the YAML stays
-// machine-readable, and complex routing logic moves into the gateway's bound
+// machine-readable, and complex routing logic moves into the branch's bound
 // Go function (which can read whatever it wants from the Context).
 //
 // Values may be quoted ("story") or bare (story); both forms work. Whitespace

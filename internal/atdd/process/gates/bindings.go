@@ -1,4 +1,4 @@
-// Bindings — Go implementations of every gateway `binding:` referenced in
+// Bindings — Go implementations of every branch `binding:` referenced in
 // internal/atdd/process/process-flow.yaml.
 //
 // Each binding is a `statemachine.NodeFn` that:
@@ -166,7 +166,7 @@ func RegisterAll(r *Registry, deps Deps) {
 	// params).
 	r.Register("command-succeeded", b.commandSucceeded)
 	r.Register("test-outcome", b.testOutcome)
-	// verify-tests-pass no-progress gateway (plan 20260615-1845 Step 4).
+	// verify-tests-pass no-progress branch (plan 20260615-1845 Step 4).
 	// Reads the bool the check-fix-progress action stamps after a failing
 	// test run; true re-dispatches the fixer, false halts at
 	// FIX_LOOP_NO_PROGRESS. Strict on unset (the action runs immediately
@@ -210,7 +210,7 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("use-case-deferred", b.useCaseDeferred)
 	// characterize (GW_CHAR in 2d/2e): routes the verify fix loops and the
 	// external producer refresh to the characterization variants. gated
-	// (the GATE_GATED* gateways of characterize-use-case and
+	// (the GATE_GATED* branches of characterize-use-case and
 	// characterize-test-layers): the pilot use cases get a human approval
 	// after the narrative, the criteria and the tests. stand-ins-changed: the characterization fixer edited
 	// a stub/simulator, so the stand-ins are restarted.
@@ -260,14 +260,14 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("refactor-type-choice", b.refactorTypeChoice)
 	r.Register(stateApprovalOutcome, b.approvalOutcome)
 	r.Register("outputs-and-scopes-valid", b.outputsAndScopesValid)
-	// Two-axis implement-ticket gateway (Item 11): ticketKind resolves the
+	// Two-axis implement-ticket branch (Item 11): ticketKind resolves the
 	// kind (story | bug | task) at GATE_TICKET_KIND; taskSubtype resolves
 	// the subtype (legacy-coverage | system-redesign | …) at
 	// GATE_TASK_SUBTYPE, reached only when ticketKind emits bare `task`.
 	// Both resolve from the tracker (Classify / Subtypes respectively).
 	r.Register("ticket-kind", b.ticketKind)
 	r.Register("task-subtype", b.taskSubtype)
-	// Code & Architecture Review gateways (plan 20261109-1259).
+	// Code & Architecture Review branches (plan 20261109-1259).
 	registerCodeReview(r, b)
 }
 
@@ -348,7 +348,7 @@ func (b bindings) scopeExceptionKind(ctx *statemachine.Context) statemachine.Out
 	}
 }
 
-// dslFlagsPresent is the flag-presence-validation gateway sitting
+// dslFlagsPresent is the flag-presence-validation branch sitting
 // between the parameterized implement-dsl phase and the existing
 // GATE_EXT_AT in at_cycle (plan 20260518-1144 item 4). implement-dsl
 // must emit BOTH phase-output flags per implement-dsl.md — "unset is a
@@ -443,7 +443,7 @@ func (b bindings) testOutcome(ctx *statemachine.Context) statemachine.Outcome {
 	}
 }
 
-// fixLoopProgressing is the verify-tests-pass no-progress gateway
+// fixLoopProgressing is the verify-tests-pass no-progress branch
 // (GATE_FIX_PROGRESSING, plan 20260615-1845 Step 4). The check-fix-progress
 // action stamps ctx.State["fix-loop-progressing"] from a per-pass failure
 // fingerprint: true when the failure changed (or this is the loop's first
@@ -463,7 +463,7 @@ func (b bindings) fixLoopProgressing(ctx *statemachine.Context) statemachine.Out
 
 // expectedTestResult is the implement-test-layer fork gate. The
 // pinned-result wrapper passes `expected-test-result: success` or
-// `failure` via call-activity params (and parameterised callers forward
+// `failure` via sub-flow params (and parameterised callers forward
 // `${expected-test-result}`). Reads ctx.Params verbatim — this is
 // structural metadata of the call site, not a runtime decision the
 // operator re-makes — and halts on empty (the caller forgot to pin
@@ -471,7 +471,7 @@ func (b bindings) fixLoopProgressing(ctx *statemachine.Context) statemachine.Out
 func (b bindings) expectedTestResult(ctx *statemachine.Context) statemachine.Outcome {
 	v := strings.TrimSpace(ctx.Params["expected-test-result"])
 	if v == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("expected-test-result: call-activity param not set — caller must pin `expected-test-result: success` or `failure`")}
+		return statemachine.Outcome{Err: fmt.Errorf("expected-test-result: sub-flow param not set — caller must pin `expected-test-result: success` or `failure`")}
 	}
 	return statemachine.Outcome{Value: v}
 }
@@ -479,7 +479,7 @@ func (b bindings) expectedTestResult(ctx *statemachine.Context) statemachine.Out
 // fixOnFailureEnabled gates the LOW primitives' failure → FIX edges.
 // Used by both `execute-agent` (validation-failure branch) and
 // `execute-command` (command-failure branch). Reads the
-// `fix-on-failure` call-activity param: the `fix` primitive's
+// `fix-on-failure` sub-flow param: the `fix` primitive's
 // recursive `execute-agent` call sets it to "false" (single-attempt
 // remediation, no further recursion); `run-tests` sets it to "false"
 // on its `execute-command` call so verify-tests-pass / verify-tests-
@@ -616,7 +616,7 @@ func (b bindings) characterize(ctx *statemachine.Context) statemachine.Outcome {
 	return boolStateGate(ctx, "characterize")
 }
 
-// gated is the GATE_GATED* gateways of characterize-use-case and
+// gated is the GATE_GATED* branches of characterize-use-case and
 // characterize-test-layers: true for the pilot use cases (a human approval
 // after the narrative, the criteria and the tests), false for scaling. Every
 // characterize-use-cases call site passes the param, so unset is a wiring bug.
@@ -939,7 +939,7 @@ func (b bindings) ticketKind(ctx *statemachine.Context) statemachine.Outcome {
 		return statemachine.Outcome{Value: kind}
 	case "task":
 		// Subtype resolution lives on the downstream GATE_TASK_SUBTYPE
-		// axis (taskSubtype binding) — this gateway only discriminates
+		// axis (taskSubtype binding) — this branch only discriminates
 		// the kind, so it emits bare `task`.
 		return statemachine.Outcome{Value: "task"}
 	default:
@@ -948,7 +948,7 @@ func (b bindings) ticketKind(ctx *statemachine.Context) statemachine.Outcome {
 }
 
 // taskSubtype is the TOP `implement-ticket` second-level
-// (GATE_TASK_SUBTYPE) gateway, reached only after ticketKind emits
+// (GATE_TASK_SUBTYPE) branch, reached only after ticketKind emits
 // bare `task`. It resolves the subtype axis from Tracker.Subtypes —
 // the structural mirror of ticketKind's kind resolution. Exactly one
 // `subtype:*` label is expected; zero, multiple, or an out-of-set

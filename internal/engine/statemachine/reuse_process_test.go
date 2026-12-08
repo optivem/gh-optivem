@@ -2,7 +2,7 @@
 // swap contract from the *outside*: an external package (statemachine_test)
 // brings its own workflow — a small document-publishing flow that has nothing to
 // do with ATDD — loads it via the public LoadBytes entry point, binds plain
-// Go closures for its actions and its one gateway, and drives it to
+// Go closures for its actions and its one branch, and drives it to
 // completion with RunProcess.
 //
 // The point is the negative space: the engine needs no change and no
@@ -20,7 +20,7 @@ import (
 
 // publishFlowYAML is an arbitrary, non-ATDD business process: draft a
 // document, route on a reviewer's decision, then either publish or archive.
-// A start-event, two branching service-tasks, one gateway and two distinct
+// A start-event, two branching service-tasks, one branch and two distinct
 // end-events — enough to exercise sequential dispatch and predicate routing
 // without any ATDD concept.
 const publishFlowYAML = `
@@ -34,7 +34,7 @@ processes:
         action: write-draft
         name: "Write the draft"
       - id: REVIEW
-        type: gateway
+        type: branch
         binding: review-decision
         name: "Reviewer decision"
       - id: PUBLISH
@@ -62,7 +62,7 @@ processes:
 func TestReuse_SecondWorkflowDrivesOnGenericEngine(t *testing.T) {
 	tests := []struct {
 		name        string
-		decision    string   // value the gateway closure returns
+		decision    string   // value the branch closure returns
 		wantActions []string // expected service-task execution order
 	}{
 		{
@@ -92,7 +92,7 @@ func TestReuse_SecondWorkflowDrivesOnGenericEngine(t *testing.T) {
 					return statemachine.Outcome{}
 				}
 			}
-			// The single gateway returns the reviewer's verdict as its
+			// The single branch returns the reviewer's verdict as its
 			// Outcome value; the engine records it under the binding name
 			// (review-decision) so the two `when:` clauses route on it.
 			eng.GateFn = func(binding string) statemachine.NodeFn {
@@ -101,7 +101,7 @@ func TestReuse_SecondWorkflowDrivesOnGenericEngine(t *testing.T) {
 				}
 			}
 			// No AgentFn: this flow has no user-task, proving the engine
-			// drives an action+gateway-only process with no agent layer at
+			// drives an action+branch-only process with no agent layer at
 			// all — the agent set is genuinely a separable concern.
 
 			if err := eng.Bind(); err != nil {

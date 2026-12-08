@@ -15,7 +15,7 @@
 // which let the structural cycle quietly advance to human review with
 // zero signal about whether anything had actually been verified. The
 // classifier below is the pure-function half of fixing that; the
-// gateway and fix-agent dispatch land in later items of the same
+// branch and fix-agent dispatch land in later items of the same
 // plan.
 package actions
 
@@ -33,7 +33,7 @@ const (
 	classRed
 )
 
-// String renders the class as the lowercase identifier the gateway
+// String renders the class as the lowercase identifier the branch
 // binding compares against. Kept short so the trace line ("RED
 // RUN_TESTS ...") is easy to scan.
 func (c failureClass) String() string {

@@ -17,15 +17,15 @@ processes:
     start: FIRST
     nodes:
       - id: FIRST
-        type: call-activity
+        type: sub-flow
         process: unit
         name: "First"
       - id: SECOND
-        type: call-activity
+        type: sub-flow
         process: unit
         name: "Second"
       - id: EXTERNAL
-        type: call-activity
+        type: sub-flow
         process: unit
         name: "External"
         params:

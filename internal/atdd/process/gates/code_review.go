@@ -6,7 +6,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
-// Gateways of the Code & Architecture Review (plan 20261109-1259,
+// Branches of the Code & Architecture Review (plan 20261109-1259,
 // review-code-and-architecture in process-flow.yaml).
 const (
 	bindingRefactoringNeeded            = "refactoring-needed"
@@ -15,7 +15,7 @@ const (
 	bindingHumanReviewIssuesFound       = "human-review-issues-found"
 )
 
-// registerCodeReview wires the review's four gateways.
+// registerCodeReview wires the review's four branches.
 func registerCodeReview(r *Registry, b bindings) {
 	r.Register(bindingRefactoringNeeded, b.refactoringNeeded)
 	r.Register(bindingSystemRefactoringPlanPresent, b.systemRefactoringPlanPresent)

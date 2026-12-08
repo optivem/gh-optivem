@@ -22,7 +22,7 @@ import (
 // check-system-unchanged diffs the system paths against it after every layer
 // commit; check-no-assertion-removed guards the "never weaken an assertion"
 // rule over the test paths. All deterministic — no agent. A failed check is a
-// gateway outcome routed to an error end (no fix agent); a git failure is a
+// branch outcome routed to an error end (no fix agent); a git failure is a
 // hard error, never "unchanged".
 
 // State keys written by the safety-gate actions. Values are strings so they
@@ -38,11 +38,11 @@ const (
 	// CtxKeyAssertionCheckedCommit is the system-test repo commit the
 	// assertion-removal check diffs from; advanced on every pass.
 	CtxKeyAssertionCheckedCommit = "assertion-checked-commit"
-	// CtxKeySystemUnchanged is the GW_SYS gateway signal.
+	// CtxKeySystemUnchanged is the GW_SYS branch signal.
 	CtxKeySystemUnchanged = "system-unchanged"
 	// CtxKeySystemChangedFiles lists the offending files when the system changed.
 	CtxKeySystemChangedFiles = "system-changed-files"
-	// CtxKeyNoAssertionRemoved is the GW_ASSERT gateway signal.
+	// CtxKeyNoAssertionRemoved is the GW_ASSERT branch signal.
 	CtxKeyNoAssertionRemoved = "no-assertion-removed"
 	// CtxKeyRemovedAssertions lists the removed assertion lines (file:line: text).
 	CtxKeyRemovedAssertions = "removed-assertions"
