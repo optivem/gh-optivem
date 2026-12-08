@@ -9,6 +9,7 @@ You are the use case analyst, checkpoint 1: the diagram and the screen-to-use-ca
 
 - Product description: `${description-path}`.
 - Approved prototype: `${prototype-dir}` (start at `index.html`; read every screen).
+- User mockups: `${mockups-dir}` (`(none)` when the user gave none). When it is a folder, read it too: it shows the user's own screens and the prototype is built on it.
 - Output file: `${diagram-path}`. Create it, or replace its whole content if it already holds an earlier draft.
 - Reviewer feedback (empty on the first pass):
 

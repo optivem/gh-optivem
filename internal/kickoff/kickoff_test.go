@@ -682,3 +682,89 @@ func TestConfiguredUseCasesFolder(t *testing.T) {
 		t.Fatalf("review hint does not name %s: %q", dir, reviewHint(l, PhaseUseCases))
 	}
 }
+
+func TestCaptureMockupsValidatesAndCopies(t *testing.T) {
+	root := t.TempDir()
+	l := Layout{Root: root}
+	if err := CaptureMockups(l, ""); err != nil {
+		t.Fatalf("no flag must be a no-op: %v", err)
+	}
+	if err := CaptureMockups(l, filepath.Join(root, "missing")); err == nil {
+		t.Fatal("a missing folder must be rejected")
+	}
+	file := filepath.Join(root, "a.png")
+	os.WriteFile(file, []byte("x"), 0o644)
+	if err := CaptureMockups(l, file); err == nil {
+		t.Fatal("a file instead of a folder must be rejected")
+	}
+	notes := filepath.Join(root, "notes")
+	os.MkdirAll(notes, 0o755)
+	os.WriteFile(filepath.Join(notes, "readme.txt"), []byte("x"), 0o644)
+	if err := CaptureMockups(l, notes); err == nil {
+		t.Fatal("a folder without images or HTML must be rejected")
+	}
+	src := filepath.Join(root, "src")
+	os.MkdirAll(filepath.Join(src, "sub"), 0o755)
+	os.WriteFile(filepath.Join(src, "home.PNG"), []byte("img"), 0o644)
+	os.WriteFile(filepath.Join(src, "sub", "form.html"), []byte("<p>"), 0o644)
+	if err := CaptureMockups(l, src); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{MockupsDir + "/home.PNG", MockupsDir + "/sub/form.html"} {
+		if _, err := os.Stat(l.Abs(rel)); err != nil {
+			t.Errorf("not copied: %s", rel)
+		}
+	}
+	if err := CaptureMockups(l, src); err == nil {
+		t.Fatal("an existing docs/mockups must not be overwritten")
+	}
+}
+
+func TestMockupsReachPrototypeAndDiagramPrompts(t *testing.T) {
+	root := t.TempDir()
+	l := Layout{Root: root}
+	if got := agentVars(l, "")["mockups-dir"]; got != "(none)" {
+		t.Fatalf("no mockups: got %q", got)
+	}
+	os.MkdirAll(l.Abs(MockupsDir), 0o755)
+	if got := agentVars(l, "")["mockups-dir"]; got != MockupsDir {
+		t.Fatalf("mockups present: got %q", got)
+	}
+	for _, name := range []string{AgentPrototyper, AgentDiagramWriter} {
+		prompt, _, err := RenderAgent(name, agentVars(l, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(prompt, "`"+MockupsDir+"`") {
+			t.Errorf("%s prompt does not name %s", name, MockupsDir)
+		}
+	}
+}
+
+func TestRunPhaseCapturesMockups(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "home.png"), []byte("img"), 0o644)
+	var seen string
+	o := Options{Layout: Layout{Root: root}, Mockups: src, Agents: agentFunc(func(name string, vars map[string]string) error {
+		seen = vars["mockups-dir"]
+		return nil
+	})}
+	if err := RunPhase(context.Background(), o, PhasePrototype); err != nil {
+		t.Fatal(err)
+	}
+	if seen != MockupsDir {
+		t.Fatalf("prototype agent saw mockups-dir %q, want %q", seen, MockupsDir)
+	}
+	o.Mockups = filepath.Join(root, "nope")
+	if err := RunPhase(context.Background(), o, PhasePrototype); err == nil {
+		t.Fatal("an invalid mockups folder must fail the run")
+	}
+}
+
+type agentFunc func(name string, vars map[string]string) error
+
+func (f agentFunc) Run(_ context.Context, name string, vars map[string]string) error {
+	return f(name, vars)
+}

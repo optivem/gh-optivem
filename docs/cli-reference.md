@@ -176,12 +176,14 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 
 | Phase | What happens | Output |
 |---|---|---|
-| `description` | You write a few informal sentences (`--description`, `--description-file`, a terminal prompt, or edit the file). | `docs/product.md` |
-| `prototype` | An agent builds linked static HTML screens, covering normal and edge/empty states. You give feedback in plain language until you approve. The prototype is a throwaway spec; the real UI is built later by the ATDD agents in the scaffolded frontend tech. | `docs/prototype/` |
+| `description` | You write a few informal sentences (`--description`, `--description-file`, a terminal prompt, or edit the file). `--description-file` also accepts a raw idea transcript (a voice note or a meeting), up to 20000 characters. | `docs/product.md` |
+| `prototype` | An agent builds linked static HTML screens, covering normal and edge/empty states. You give feedback in plain language until you approve. With `--mockups <dir>` the agent builds on your mockups instead of inventing its own layout (see below). The prototype is a throwaway spec; the real UI is built later by the ATDD agents in the scaffolded frontend tech. | `docs/prototype/` |
 | `use-case-diagram` | From the approved prototype: a screen to use case table and the use case diagram, with the external systems as secondary actors. | `use-cases.md` in `use-cases-path` (default `docs/use-cases/use-cases.md`) |
 | `use-cases` | From the approved diagram: one narrative per use case with `UC-NNN.M` criteria, validated with `gh optivem spec validate`. The sample `UC-001-place-order.md` is deleted first. | `docs/use-cases/UC-NNN-<slug>.md` |
 | `remove-sample` | Deterministic code deletes the shop examples and keeps the test architecture. Not implemented yet: this phase fails loud (`shop removal is not implemented yet`) because it waits on an empty variant of the shop template, so kickoff does not currently run end to end. | none |
 | `stories` | One ticket per use case slice (main scenario, each extension), in ATDD intake format, referencing the `UC-NNN.M` ids it covers; drafts are validated with the intake parser and every criterion must be covered. | tracker issues labelled `kickoff` (GitHub: type Story, added to the board) |
+
+Your own mockups: `gh optivem kickoff --description-file idea.txt --mockups ./mockups` copies the folder (images: png, jpg, gif, webp, svg; or HTML) to `docs/mockups/` before the first phase. The `prototype` phase still runs, but builds on those mockups (reproducing each screen, then adding the linked screens and the edge and empty states they lack), and the `use-case-diagram` agent reads them too. The copy is committed with the repo, so later runs (feedback, `--redo`) use it without the flag. Passing `--mockups` when `docs/mockups/` already exists is refused: edit that folder directly. The folder must exist and hold at least one image or HTML file.
 
 A diagram an earlier version left at `docs/use-cases.md` is moved to `use-cases.md` in `use-cases-path` on the next `kickoff` run (with `git mv` when tracked); its approval is kept.
 

@@ -39,6 +39,10 @@ type Options struct {
 	Autopilot bool   // after use case approval, run every story unattended
 
 	Description DescriptionInput
+	// Mockups is a folder of the user's own mockups (images or HTML), copied
+	// to docs/mockups before the first phase; the prototype and use case
+	// diagram agents read them. Empty means none given.
+	Mockups string
 
 	Agents    AgentDispatcher
 	Remove    RemoveFunc
@@ -62,6 +66,9 @@ type Options struct {
 // command stops and says what to review; either way re-running continues.
 func Run(ctx context.Context, o Options) error {
 	o = withRunDefaults(o)
+	if err := CaptureMockups(o.Layout, o.Mockups); err != nil {
+		return err
+	}
 	prog, err := LoadProgress(o.Layout)
 	if err != nil {
 		return err
@@ -232,6 +239,7 @@ func agentVars(l Layout, feedback string) map[string]string {
 		"diagram-path":     l.DiagramFile(),
 		"use-cases-dir":    l.UseCasesRel(),
 		"stories-dir":      StoriesDraft,
+		"mockups-dir":      mockupsVar(l),
 		"feedback":         feedback,
 	}
 }
@@ -415,6 +423,9 @@ func RunAutopilot(ctx context.Context, o Options) error {
 func RunPhase(ctx context.Context, o Options, ph Phase) error {
 	if o.Stdin == nil {
 		o.Stdin = strings.NewReader("")
+	}
+	if err := CaptureMockups(o.Layout, o.Mockups); err != nil {
+		return err
 	}
 	switch ph {
 	case PhaseDescription:

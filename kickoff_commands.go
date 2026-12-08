@@ -26,6 +26,7 @@ import (
 type kickoffFlags struct {
 	description     string
 	descriptionFile string
+	mockups         string
 	feedback        string
 	approve         bool
 	redo            string
@@ -57,6 +58,7 @@ By default stories are then built one at a time with 'gh optivem implement'
 (attended). --autopilot instead runs every story unattended through the ATDD
 flow, stopping only on a failure.`,
 		Example: `  gh optivem kickoff --description "A booking site for small yoga studios: studios publish classes, members book and cancel."
+  gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
   gh optivem kickoff                              # resume at the next phase
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
   gh optivem kickoff --feedback "make the booking form a single step"
@@ -70,7 +72,8 @@ flow, stopping only on a failure.`,
 		},
 	}
 	cmd.Flags().StringVar(&f.description, "description", "", "Product description (a few informal sentences); written to docs/product.md")
-	cmd.Flags().StringVar(&f.descriptionFile, "description-file", "", "Read the product description from this file; written to docs/product.md")
+	cmd.Flags().StringVar(&f.descriptionFile, "description-file", "", "Read the product description from this file (a few sentences, or a raw idea transcript such as a voice note or meeting); written to docs/product.md")
+	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder of your own mockups (images or HTML), copied to docs/mockups; the prototype is built on them")
 	cmd.Flags().StringVar(&f.feedback, "feedback", "", "Feedback for the agent of the phase waiting at its checkpoint, in plain language")
 	cmd.Flags().BoolVar(&f.approve, "approve", false, "Approve the phase waiting at its checkpoint without prompting")
 	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (prototype, use-case-diagram, use-cases); every later approval is dropped")
@@ -150,6 +153,7 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Approve:     f.approve,
 		Autopilot:   f.autopilot,
 		Description: kickoff.DescriptionInput{Text: f.description, File: f.descriptionFile},
+		Mockups:     f.mockups,
 		Agents: kickoff.AgentRunner{
 			Layout: layout,
 			Claude: clauderun.NewClaudeRunner(),

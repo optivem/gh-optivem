@@ -4,7 +4,7 @@ import "testing"
 
 func TestKickoffCmdShape(t *testing.T) {
 	cmd := newKickoffCmd()
-	for _, flag := range []string{"description", "description-file", "feedback", "approve", "redo", "autopilot", "status"} {
+	for _, flag := range []string{"description", "description-file", "mockups", "feedback", "approve", "redo", "autopilot", "status"} {
 		if cmd.Flags().Lookup(flag) == nil {
 			t.Errorf("missing --%s", flag)
 		}
