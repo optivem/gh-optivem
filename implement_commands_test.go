@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -635,5 +636,70 @@ func TestDriverRunFlagsValidate_RejectsHeadlessWithManualAgents(t *testing.T) {
 	f.manualAgents = false
 	if err := f.validate(); err != nil {
 		t.Errorf("headless alone: %v", err)
+	}
+}
+
+// headlessChildEnv marks the re-executed test binary that runs the real CLI
+// (see TestHeadlessResultContract_EveryVerbEndsWithOneJSONLine).
+const headlessChildEnv = "GH_OPTIVEM_HEADLESS_CHILD_ARGS"
+
+func TestHeadlessChildProcess(t *testing.T) {
+	args := os.Getenv(headlessChildEnv)
+	if args == "" {
+		t.Skip("helper process only")
+	}
+	os.Args = append([]string{"gh-optivem"}, strings.Split(args, "|")...)
+	main()
+	os.Exit(0)
+}
+
+// Every unattended verb ends with one JSON result on the last stdout line and
+// exit 1 when it fails before it starts (here: an unparsable config), the
+// "failed" row of the shared headless result contract.
+func TestHeadlessResultContract_EveryVerbEndsWithOneJSONLine(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "gh-optivem.yaml")
+	if err := os.WriteFile(bad, []byte("kind: [not, a, mapping\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	verbs := map[string][]string{
+		"implement":    {"-c", bad, "implement", "7", "--headless"},
+		"characterize": {"-c", bad, "characterize", "--headless"},
+		"kickoff":      {"-c", bad, "kickoff", "--autopilot"},
+	}
+	for name, args := range verbs {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			cmd := exec.Command(os.Args[0], "-test.run=^TestHeadlessChildProcess$")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), headlessChildEnv+"="+strings.Join(args, "|"), "HOME="+home, "USERPROFILE="+home)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) || ee.ExitCode() != driver.ExitCodeFailed {
+				t.Fatalf("want exit %d, got %v\nstdout: %s\nstderr: %s", driver.ExitCodeFailed, err, stdout.String(), stderr.String())
+			}
+			lines := strings.Split(strings.TrimRight(stdout.String(), "\r\n"), "\n")
+			var got driver.RunReport
+			if err := json.Unmarshal([]byte(strings.TrimSpace(lines[len(lines)-1])), &got); err != nil {
+				t.Fatalf("last stdout line is not the JSON result: %q (%v)\nstderr: %s", stdout.String(), err, stderr.String())
+			}
+			if got.Result != driver.ResultFailed || got.Error == "" {
+				t.Errorf("result = %+v, want failed with an error", got)
+			}
+			if name != "implement" && got.Issue != 0 {
+				t.Errorf("%s has no ticket, issue = %d", name, got.Issue)
+			}
+		})
+	}
+}
+
+func TestCharacterizeHelp_DocumentsHeadlessResultAndExitCodes(t *testing.T) {
+	long := newCharacterizeCmd().Long
+	for _, want := range []string{"exit 0", "exit 1", "exit 2", `"result":"done"`, `"result":"failed"`, `"result":"needs-approval"`} {
+		if !strings.Contains(long, want) {
+			t.Errorf("characterize --help lacks %q", want)
+		}
 	}
 }

@@ -7,7 +7,10 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -56,7 +60,21 @@ content later marks that phase and every later one as needing re-approval.
 
 By default stories are then built one at a time with 'gh optivem implement'
 (attended). --autopilot instead runs every story unattended through the ATDD
-flow, stopping only on a failure.`,
+flow, stopping only on a failure.
+
+Headless result (--autopilot, for a caller with no human at the terminal, such
+as the optivem plugin): the run ends with one JSON object on the LAST line of
+stdout, and the exit code tells the outcome:
+
+  exit 0  "result":"done"            every story ran
+  exit 1  "result":"failed"          "failed_step" (the story) and "error"; also
+                                     setup failures (config, tracker)
+  exit 2  "result":"needs-approval"  a gate needs a human: "gate" (and its
+                                     "question") name it; re-run to continue
+
+The object has the same shape as the 'gh optivem implement --headless' result;
+see docs/cli-reference.md, "Headless result". Each story's own result is the
+JSON line its 'implement' child printed before this final one.`,
 		Example: `  gh optivem kickoff --description "A booking site for small yoga studios: studios publish classes, members book and cancel."
   gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
   gh optivem kickoff                              # resume at the next phase
@@ -68,7 +86,17 @@ flow, stopping only on a failure.`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem kickoff", "it replaces the shop sample of a system scaffold with the user's own product, and a kind: component project has no sample to replace")
-			exitOnError(runKickoff(cmd, f))
+			err := runKickoff(cmd, f)
+			if f.autopilot {
+				// An autopilot run is for a caller with no human at the
+				// terminal: it always ends with the headless result.
+				code := finishKickoffAutopilot(cmd.OutOrStdout(), cmd.ErrOrStderr(), err)
+				if code == driver.ExitCodePendingHuman {
+					runExitHooks()
+					os.Exit(code)
+				}
+			}
+			exitOnError(err)
 		},
 	}
 	cmd.Flags().StringVar(&f.description, "description", "", "Product description (a few informal sentences); written to docs/product.md")
@@ -201,4 +229,44 @@ func kickoffUser(root string) (string, error) {
 		return name, nil
 	}
 	return "", fmt.Errorf("git config user.name is not set: kickoff records who approved each phase")
+}
+
+// finishKickoffAutopilot prints the headless result, the last line of stdout,
+// for a `kickoff --autopilot` run and returns the exit code of its outcome:
+// 0 done, 1 failed, driver.ExitCodePendingHuman for needs-approval (a kickoff
+// checkpoint, or a story whose implement child exited needs-approval). The
+// caller prints the error and exits for the failed case.
+func finishKickoffAutopilot(stdout, stderr io.Writer, runErr error) int {
+	report := kickoffAutopilotReport(runErr)
+	if err := report.Write(stdout); err != nil {
+		fmt.Fprintf(stderr, "gh optivem: write headless result: %v\n", err)
+	}
+	return report.ExitCode()
+}
+
+// kickoffAutopilotReport maps the run's error to the shared headless result.
+func kickoffAutopilotReport(runErr error) driver.RunReport {
+	if runErr == nil {
+		return driver.RunReport{Result: driver.ResultDone}
+	}
+	var na *kickoff.NeedsApprovalError
+	if errors.As(runErr, &na) {
+		return driver.RunReport{Result: driver.ResultNeedsApproval, Gate: na.Gate, Question: na.Question}
+	}
+	var ie *kickoff.ImplementError
+	if errors.As(runErr, &ie) {
+		if ie.ExitCode == driver.ExitCodePendingHuman {
+			r := driver.RunReport{Result: driver.ResultNeedsApproval, Gate: ie.Story.ID, Error: runErr.Error()}
+			var child driver.RunReport
+			if json.Unmarshal([]byte(ie.Result), &child) == nil {
+				if child.Gate != "" {
+					r.Gate = child.Gate
+				}
+				r.Question = child.Question
+			}
+			return r
+		}
+		return driver.RunReport{Result: driver.ResultFailed, FailedStep: ie.Story.ID, Error: runErr.Error()}
+	}
+	return driver.NewFailedReport(0, "", runErr)
 }

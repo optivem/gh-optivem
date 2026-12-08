@@ -768,3 +768,30 @@ type agentFunc func(name string, vars map[string]string) error
 func (f agentFunc) Run(_ context.Context, name string, vars map[string]string) error {
 	return f(name, vars)
 }
+
+func TestAutopilotStopAtCheckpointNeedsApproval(t *testing.T) {
+	root := t.TempDir()
+	o := Options{Layout: Layout{Root: root}, Autopilot: true}
+	err := checkpointYield(o, PhasePrototype)
+	var na *NeedsApprovalError
+	if !errors.As(err, &na) || na.Gate != string(PhasePrototype) {
+		t.Fatalf("autopilot checkpoint stop must be needs-approval, got %v", err)
+	}
+	o.Autopilot = false
+	if err := checkpointYield(o, PhasePrototype); err != nil {
+		t.Fatalf("an attended stop is not an error: %v", err)
+	}
+}
+
+func TestLastLineWriterKeepsFinalJSONLine(t *testing.T) {
+	var sink bytes.Buffer
+	w := &lastLineWriter{w: &sink}
+	w.Write([]byte("progress\n{\"result\":\"fai"))
+	w.Write([]byte("led\"}\n"))
+	if got := w.Last(); got != `{"result":"failed"}` {
+		t.Fatalf("last = %q", got)
+	}
+	if !strings.Contains(sink.String(), "progress") {
+		t.Fatal("output must still be forwarded")
+	}
+}

@@ -451,7 +451,11 @@ To hand one ticket to the engine with no human at the terminal:
 gh optivem --auto implement 42 --headless
 ```
 
-`--auto` approves every gate below the `--confirm` floor (default `human`); `--headless` runs each step as `claude -p` and, at a gate that still needs a human, ends the run instead of waiting on stdin. The run ends with **one JSON object on the last line of stdout** (earlier stdout lines are progress output; stderr carries the banner and errors), and the **exit code** tells the outcome:
+`--auto` approves every gate below the `--confirm` floor (default `human`); `--headless` runs each step as `claude -p` and, at a gate that still needs a human, ends the run instead of waiting on stdin.
+
+### Headless result
+
+One contract, shared by `implement --headless`, `characterize --headless` and `kickoff --autopilot`: a caller with no human at the terminal (the plugin) reads every verb the same way. The run ends with **one JSON object on the last line of stdout** (earlier stdout lines are progress output; stderr carries the banner and errors), and the **exit code** tells the outcome:
 
 | Exit code | `result` | Meaning |
 | --- | --- | --- |
@@ -463,7 +467,17 @@ gh optivem --auto implement 42 --headless
 {"result":"done","issue":42,"commits":[{"sha":"a1b2c3d","subject":"..."}],"steps":[{"step":"acceptance-test-writer","model":"opus","auth":"none","input_tokens":1200,"cache_read_input_tokens":50000,"cache_creation_input_tokens":3000,"output_tokens":800,"cost_usd":0.41}],"tokens":{"input_tokens":1200,"cache_read_input_tokens":50000,"cache_creation_input_tokens":3000,"output_tokens":800,"cost_usd":0.41}}
 ```
 
-Fields: `result`, `issue`, `failed_step`, `failed_channel`, `gate`, `question`, `error` (each only when it applies); `commits` (the commits the run made, oldest first, short SHA and subject); `steps` (one entry per agent step in execution order, with its `channel` and `attempt`/`attempt_max` when it has them, `model`, `auth` = the `apiKeySource`, and the token buckets of the exit banner and `run summary`: `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens`, plus `cost_usd`, the notional API price, not what a subscription pays); `tokens` (the same buckets summed over the run). The shape is additive: new fields may appear, existing ones keep their meaning. The same exit codes are listed in `gh optivem implement --help`.
+Fields: `result`, `issue`, `failed_step`, `failed_channel`, `gate`, `question`, `error` (each only when it applies); `commits` (the commits the run made, oldest first, short SHA and subject); `steps` (one entry per agent step in execution order, with its `channel` and `attempt`/`attempt_max` when it has them, `model`, `auth` = the `apiKeySource`, and the token buckets of the exit banner and `run summary`: `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens`, plus `cost_usd`, the notional API price, not what a subscription pays); `tokens` (the same buckets summed over the run). The shape is additive: new fields may appear, existing ones keep their meaning. The same exit codes are listed in `gh optivem implement --help`, `gh optivem characterize --help` and `gh optivem kickoff --help`.
+
+Per verb:
+
+| Verb | Trigger | `issue` | `failed_step` | `gate` and `question` | `commits`, `steps`, `tokens` |
+| --- | --- | --- | --- | --- | --- |
+| `implement --headless` | the flag | the ticket number | the failing step | the approval gate that needs a human | the run's commits and agent steps |
+| `characterize --headless` | the flag | absent (no ticket) | the failing step | the approval gate that needs a human (e.g. the use case or test approvals) | the run's commits and agent steps |
+| `kickoff --autopilot` | the flag (no `--headless`; autopilot is always unattended) | absent | the id of the story whose `implement` run failed | a kickoff checkpoint (`gate` = the phase, e.g. `prototype`) or a story that stopped needs-approval | empty/zero: each story's own result is the JSON line its `implement` child printed earlier on stdout |
+
+`kickoff --autopilot` reports `needs-approval` (exit 2) when it stops at a checkpoint nobody approved (e.g. the prototype), where an attended `kickoff` exits 0 with a review hint, because a caller must not read an unfinished run as done. It reports `failed` (exit 1) for setup errors too (config, tracker).
 
 Project-stable overrides (`process_flow:, `task_prompts:`, `node_extras:`, `node_replacements:`) live in `gh-optivem.yaml` and are read at startup.
 
@@ -490,6 +504,7 @@ Each use case then gets its WIP gate removed and its acceptance criteria deleted
 - **External stand-ins**: stubs and simulators may change; when they do, the run restarts only them with `gh optivem system start --restart --external-only` (see [Start system](#start-system)).
 - **Resume**: run the same command again on the same branch. Done use cases are read back from the committed files, done layers from their commits.
 - **Flags**: the `implement` run flags (`--headless`, `--manual-agents`, `--workspace`, `--log-file`, `--log-level`, `--verbose`, `--keep-runs`, `--keep-run-history`, `--show-prompt`, `--reference`; see [Flags](#flags)). No `--target`, `--channel` or `--autonomous`; `--auto` is the root flag.
+- **Headless result**: with `--headless` the run follows the [headless result](#headless-result) contract (final JSON line on stdout; exit 0 done, 1 failed, 2 needs-approval); `issue` is absent because there is no ticket.
 - **Shop as pattern source**: shop is the reference agents read for patterns, a greeter only provides plumbing. Clone `optivem/shop` next to the legacy repo and run `gh optivem characterize --reference ../shop`; the agents are then told its absolute path and read it, never modify it. The folder must exist (a missing one fails the run before it starts). Without `--reference` the agents see no reference.
 - `kind: system` projects only (monolith and multitier); refused on `kind: component`.
 

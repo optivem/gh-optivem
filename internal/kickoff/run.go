@@ -271,7 +271,7 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			return false, approve(o, prog, ph)
 		case !o.Interactive:
 			fmt.Fprintf(o.Stdout, "Review it, then run `gh optivem kickoff --approve` to approve %s, or `gh optivem kickoff --feedback \"...\"` to change it.\n", ph)
-			return true, nil
+			return true, checkpointYield(o, ph)
 		}
 		answer, err := askApproval(o, ph)
 		if err != nil {
@@ -280,7 +280,7 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 		switch strings.ToLower(answer) {
 		case "":
 			fmt.Fprintln(o.Stdout, "Stopped. Re-run `gh optivem kickoff` to continue.")
-			return true, nil
+			return true, checkpointYield(o, ph)
 		case "y", "yes":
 			return false, approve(o, prog, ph)
 		}
@@ -289,6 +289,16 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			return false, err
 		}
 	}
+}
+
+// checkpointYield is what a stop at a checkpoint returns: nothing for an
+// attended run, but under --autopilot nobody is there to approve, so the run
+// ends needs-approval (the headless result contract) instead of looking done.
+func checkpointYield(o Options, ph Phase) error {
+	if !o.Autopilot {
+		return nil
+	}
+	return &NeedsApprovalError{Gate: string(ph), Question: reviewHint(o.Layout, ph) + " Then run `gh optivem kickoff --approve`, or give `--feedback`."}
 }
 
 // generatePhase runs the phase agent when the output is missing, was reopened,

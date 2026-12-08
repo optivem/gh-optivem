@@ -50,6 +50,19 @@ Resume: run the same command again on the same branch. Completed use cases
 are read back from the committed tests, and completed layers from their
 commit trailers.
 
+Headless result (--headless, for a caller with no human at the terminal, such
+as the optivem plugin): the run ends with one JSON object on the LAST line of
+stdout, and the exit code tells the outcome:
+
+  exit 0  "result":"done"            every use case was characterized
+  exit 1  "result":"failed"          "failed_step" (when a step can be named) and
+                                     "error"; also setup failures (preflight, config)
+  exit 2  "result":"needs-approval"  an approval gate needs a human: "gate" (and its
+                                     "question") name it; re-run to resume
+
+It is the same contract as 'gh optivem implement --headless' (there is no
+"issue"); see docs/cli-reference.md, "Headless result".
+
 Monolith and multitier projects only.`,
 		Example: `  gh optivem characterize
   gh optivem characterize --log-file characterize.log
