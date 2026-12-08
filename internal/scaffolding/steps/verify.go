@@ -736,10 +736,11 @@ var verifyStackLockDir = func() (string, error) {
 }
 
 // ensureVerifyStackLock takes the stack lock unless this run already holds it.
-// A stack held by another live command fails the verify naming the holder
-// (there is no --wait for a scaffold run); a stale lock is replaced with a
-// notice. A holder that dies without releasing (log.Fatalf exits the process)
-// leaves a lock that the next caller reclaims as stale.
+// A stack held by another live command is waited for (--wait behaviour); a
+// stale lock is replaced with a notice. The lock is held from Start system to
+// Stop/Clean system, so a failing step must not strand it: runInit releases it
+// through ReleaseVerifyStackLock on every exit path (deferred, and as an exit
+// hook for os.Exit paths).
 func ensureVerifyStackLock(cfg *config.Config) error {
 	if verifyStackLock != nil {
 		return nil
@@ -753,7 +754,7 @@ func ensureVerifyStackLock(cfg *config.Config) error {
 	for _, s := range sys.Systems {
 		keys = append(keys, runner.ComposeProjectName(s, dd))
 	}
-	release, err := stacklock.AcquireForCommand(dir, keys, "gh optivem init (verify)", false)
+	release, err := stacklock.AcquireForCommand(dir, keys, "gh optivem init (verify)", true)
 	if err != nil {
 		return err
 	}
@@ -767,6 +768,11 @@ func releaseVerifyStackLock() {
 		verifyStackLock = nil
 	}
 }
+
+// ReleaseVerifyStackLock releases the verify stack lock if this run holds it.
+// Safe to call repeatedly; callers use it as a defer and an exit hook so a
+// failed verify never leaves the stack locked.
+func ReleaseVerifyStackLock() { releaseVerifyStackLock() }
 
 // VerifyBuildSystem builds the docker images declared in systems.yaml.
 // In multirepo mode it first symlinks the component repos into the root repo

@@ -404,6 +404,10 @@ func runInit(cmd *cobra.Command, f *config.RawFlags) {
 		log.FatalExit(err.Error())
 	}
 	defer log.Close()
+	// The verify steps hold the stack lock from Start to Stop/Clean; a failed
+	// step must not leave it held (panic recovery, exitOnError, signals).
+	onExit(steps.ReleaseVerifyStackLock)
+	defer steps.ReleaseVerifyStackLock()
 
 	// Print update notice if a newer release is available. Notify-only — the
 	// user upgrades explicitly via `gh extension upgrade optivem`.
