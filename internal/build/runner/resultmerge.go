@@ -26,17 +26,30 @@ type snapshotFile struct {
 	modTime time.Time
 }
 
-// snapshotResults reads every listed result file. Unreadable files are skipped:
-// the snapshot is best-effort history, not a gate.
+// snapshotResults reads every listed result file. The snapshot is best-effort
+// history, not a gate: a file that is gone is skipped, and a file that cannot
+// be read is skipped with a note on stderr (it will not be restored).
 func snapshotResults(paths []string) resultSnapshot {
+	return snapshotResultsTo(os.Stderr, paths)
+}
+
+func snapshotResultsTo(w io.Writer, paths []string) resultSnapshot {
 	snap := resultSnapshot{}
 	for _, p := range paths {
 		info, err := os.Stat(p)
-		if err != nil || info.IsDir() {
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			fmt.Fprintf(w, "warning: earlier result %s not kept for the merge, it cannot be read: %v\n", p, err)
+			continue
+		}
+		if info.IsDir() {
 			continue
 		}
 		data, err := os.ReadFile(p)
 		if err != nil {
+			fmt.Fprintf(w, "warning: earlier result %s not kept for the merge, it cannot be read: %v\n", p, err)
 			continue
 		}
 		snap[p] = snapshotFile{data: data, modTime: info.ModTime()}
@@ -428,7 +441,15 @@ func junitCases(data []byte) ([]rawCase, error) {
 	return out, nil
 }
 
-var counterRE = map[string]*regexp.Regexp{}
+// counterRE holds the counter-attribute patterns. Built once at init and only
+// read afterwards, so concurrent merges cannot race on it.
+var counterRE = func() map[string]*regexp.Regexp {
+	m := map[string]*regexp.Regexp{}
+	for _, attr := range []string{"tests", "failures", "errors", "skipped"} {
+		m[attr] = regexp.MustCompile(`(\s` + attr + `\s*=\s*["'])(\d+)(["'])`)
+	}
+	return m
+}()
 
 // bumpCounters adds the deltas to the tests/failures/errors/skipped attributes
 // the open tag already carries (an absent counter is left absent).
@@ -439,8 +460,7 @@ func bumpCounters(tag string, deltas map[string]int) string {
 		}
 		re, ok := counterRE[attr]
 		if !ok {
-			re = regexp.MustCompile(`(\s` + attr + `\s*=\s*["'])(\d+)(["'])`)
-			counterRE[attr] = re
+			continue
 		}
 		tag = re.ReplaceAllStringFunc(tag, func(m string) string {
 			sub := re.FindStringSubmatch(m)
@@ -511,6 +531,7 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 	}
 	// Cases to add per target suite index of cur; wholly new suites separately.
 	add := map[int][]rawCase{}
+	rootDeltas := map[string]int{} // every case added, for the <testsuites> totals
 	var newSuites []string
 	for _, osu := range oldDoc.suites {
 		var fresh []rawCase
@@ -523,6 +544,9 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 		}
 		if len(fresh) == 0 {
 			continue
+		}
+		for k, v := range caseDeltas(fresh) {
+			rootDeltas[k] += v
 		}
 		target := -1
 		for i, su := range curDoc.suites {
@@ -569,10 +593,18 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 		edits = append(edits, mergeEdit{su.openStart, su.openEnd, open})
 		edits = append(edits, mergeEdit{su.closeStart, su.closeStart, b.String()})
 	}
+	if curDoc.hasRoot && !(curDoc.rootSelf && len(newSuites) > 0) {
+		// The <testsuites> totals follow the merged cases (a self-closing root
+		// is rewritten below when suites are added to it).
+		rootTag := string(cur[curDoc.rootStart:curDoc.rootEnd])
+		if bumped := bumpCounters(rootTag, rootDeltas); bumped != rootTag {
+			edits = append(edits, mergeEdit{curDoc.rootStart, curDoc.rootEnd, bumped})
+		}
+	}
 	if len(newSuites) > 0 {
 		if curDoc.rootSelf {
 			// Expand <testsuites/> into an open and close tag around the suites.
-			open := strings.TrimSuffix(strings.TrimRight(strings.TrimSuffix(string(cur[curDoc.rootStart:curDoc.rootEnd]), "/>"), " "), "/")
+			open := strings.TrimSuffix(strings.TrimRight(strings.TrimSuffix(bumpCounters(string(cur[curDoc.rootStart:curDoc.rootEnd]), rootDeltas), "/>"), " "), "/")
 			edits = append(edits, mergeEdit{curDoc.rootStart, curDoc.rootEnd, open + ">\n" + strings.Join(newSuites, "") + "</" + curDoc.rootQName + ">"})
 		} else {
 			edits = append(edits, mergeEdit{curDoc.rootClose, curDoc.rootClose, strings.Join(newSuites, "")})
