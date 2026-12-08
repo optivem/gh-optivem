@@ -715,8 +715,24 @@ func TestCaptureMockupsValidatesAndCopies(t *testing.T) {
 			t.Errorf("not copied: %s", rel)
 		}
 	}
+	if err := CaptureMockups(l, src); err != nil {
+		t.Fatalf("re-running with the same folder must succeed: %v", err)
+	}
+	other := filepath.Join(root, "other")
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, "x.png"), []byte("different"), 0o644)
+	if err := CaptureMockups(l, other); err == nil {
+		t.Fatal("a different folder must not overwrite docs/mockups")
+	}
+	os.WriteFile(filepath.Join(src, "home.PNG"), []byte("changed"), 0o644)
 	if err := CaptureMockups(l, src); err == nil {
-		t.Fatal("an existing docs/mockups must not be overwritten")
+		t.Fatal("same file names with different bytes must be refused")
+	}
+	entries, _ := os.ReadDir(filepath.Join(root, "docs"))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".mockups-tmp-") {
+			t.Errorf("temp folder left behind: %s", e.Name())
+		}
 	}
 }
 
@@ -793,5 +809,31 @@ func TestLastLineWriterKeepsFinalJSONLine(t *testing.T) {
 	}
 	if !strings.Contains(sink.String(), "progress") {
 		t.Fatal("output must still be forwarded")
+	}
+}
+
+func TestCaptureMockupsLeavesNoPartialFolderOnCopyError(t *testing.T) {
+	root := t.TempDir()
+	l := Layout{Root: root}
+	src := filepath.Join(root, "src")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "a.png"), []byte("img"), 0o644)
+	// A file where the copy needs a directory makes the copy fail half-way.
+	os.MkdirAll(l.Abs("docs"), 0o755)
+	os.MkdirAll(filepath.Join(src, "z"), 0o755)
+	os.WriteFile(filepath.Join(src, "z", "b.png"), []byte("img"), 0o644)
+	os.Remove(filepath.Join(src, "z", "b.png"))
+	os.Chmod(filepath.Join(src, "a.png"), 0o000)
+	err := CaptureMockups(l, src)
+	os.Chmod(filepath.Join(src, "a.png"), 0o644)
+	if err == nil {
+		t.Skip("cannot force a copy error on this platform")
+	}
+	if _, statErr := os.Stat(l.Abs(MockupsDir)); statErr == nil {
+		t.Fatal("a failed copy must not leave docs/mockups behind")
+	}
+	entries, _ := os.ReadDir(l.Abs("docs"))
+	if len(entries) != 0 {
+		t.Fatalf("a failed copy must leave no temp folder, found %d entries", len(entries))
 	}
 }
