@@ -527,6 +527,7 @@ gh optivem system start --log-lines 200   # lines of compose logs to dump on hea
 gh optivem system start --up-timeout 10m  # per-attempt timeout for `docker compose up -d` (default 5m)
 gh optivem system start --take-over        # start even though another checkout/systems config owns the running stack (the owner record is kept until system stop / clean; a record with nothing running is reclaimed silently; system-test run only warns)
 gh optivem system stop --take-over         # stop/clean (also `system clean --take-over`) a stack another checkout/systems config owns; without it that is refused while the stack is running. The bare `gh optivem test` also records and checks the owner and takes --take-over
+gh optivem system stop --reclaim-memory   # Windows/WSL2: after compose down run `wsl --shutdown` to free the VM memory (vmmem), only when no other container runs; no-op with a note on other OSes. Without the flag, stop on Windows prints a hint with the VM memory
 ```
 
 `--external-only` (requires `--restart`) narrows the recreate to the external-system stand-ins: the compose services whose build context or bind-mount source lies under a `stub.path` / `simulator.path` of the `external-systems:` registry in `gh-optivem.yaml`. The system under test and the database are not rebuilt or recreated (`--no-deps`). It is an error when `--restart` is missing, when the registry declares no stand-in paths, or when no compose service matches them. `characterize` uses it after a stub or simulator changes.

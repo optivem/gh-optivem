@@ -210,12 +210,13 @@ func newSystemStatusCmd() *cobra.Command {
 // newSystemStopCmd implements `gh optivem system stop`.
 // Tears down every entry in systems[] and force-removes stray containers.
 func newSystemStopCmd() *cobra.Command {
-	var wait, takeOver bool
+	var wait, takeOver, reclaim bool
 	cmd := &cobra.Command{
 		Use:     "stop",
 		Short:   "docker compose down + container cleanup",
-		Long:    "Tear down every entry in systems[] (docker compose down) and remove stray containers.\n\nA stack that another checkout or systems config owns (see system start) and that is still running is not stopped from here unless --take-over is passed.\n\n" + stackLockHelp,
-		Example: `  gh optivem system stop`,
+		Long:    "Tear down every entry in systems[] (docker compose down) and remove stray containers.\n\nA stack that another checkout or systems config owns (see system start) and that is still running is not stopped from here unless --take-over is passed.\n\nOn Windows with Docker on WSL2 the WSL VM keeps the memory the stack grew (vmmem) after stop. --reclaim-memory frees it by running wsl --shutdown after compose down, but only when no other container is running (it would stop them, and every WSL distro); otherwise it skips and says why. Docker restarts on demand. On other OSes the flag is a no-op with a one-line note. Without the flag, stop on Windows prints a hint with the VM's current memory.\n\n" + stackLockHelp,
+		Example: `  gh optivem system stop
+  gh optivem system stop --reclaim-memory`,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem system stop", "there is no compose stack to tear down")
 			resolved, err := resolveSystemPath()
@@ -228,9 +229,11 @@ func newSystemStopCmd() *cobra.Command {
 			exitOnError(checkStopOwner(sys, resolved, takeOver))
 			exitOnError(runner.Down(sys, cwdForPath(resolved)))
 			exitOnError(stopOwner(sys, resolved))
+			exitOnError(reclaimMemory(newReclaimEnv(os.Stdout), reclaim))
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
+	cmd.Flags().BoolVar(&reclaim, "reclaim-memory", false, "Windows/WSL2: run wsl --shutdown after stopping to free the VM's memory, only when no other container is running (no-op on other OSes)")
 	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Stop the stack even though another checkout or systems config owns it and it is still running")
 	return cmd
 }
