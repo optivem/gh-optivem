@@ -136,6 +136,12 @@ reclaimed silently. system-test run only warns about a different owner.
 			defer release()
 			exitOnError(startOwner(sys, resolved, takeOver))
 			exitOnSystemError(runner.Up(sys, cwdForPath(resolved), opts))
+			// Record the owner only after a successful start, and not for
+			// --external-only (it recreates stand-ins of a stack that is
+			// already running and owned).
+			if !externalOnly {
+				exitOnError(recordOwner(sys, resolved))
+			}
 		},
 	}
 	cmd.Flags().BoolVar(&restart, "restart", false, "Also force-recreate every non-persistent service (reloads stub mappings, re-runs migrations) even when no image changed; keeps the database running")
@@ -204,11 +210,11 @@ func newSystemStatusCmd() *cobra.Command {
 // newSystemStopCmd implements `gh optivem system stop`.
 // Tears down every entry in systems[] and force-removes stray containers.
 func newSystemStopCmd() *cobra.Command {
-	var wait bool
+	var wait, takeOver bool
 	cmd := &cobra.Command{
 		Use:     "stop",
 		Short:   "docker compose down + container cleanup",
-		Long:    "Tear down every entry in systems[] (docker compose down) and remove stray containers.\n\n" + stackLockHelp,
+		Long:    "Tear down every entry in systems[] (docker compose down) and remove stray containers.\n\nA stack that another checkout or systems config owns (see system start) and that is still running is not stopped from here unless --take-over is passed.\n\n" + stackLockHelp,
 		Example: `  gh optivem system stop`,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem system stop", "there is no compose stack to tear down")
@@ -219,11 +225,13 @@ func newSystemStopCmd() *cobra.Command {
 			release, err := lockStack(sys, cwdForPath(resolved), wait)
 			exitOnError(err)
 			defer release()
+			exitOnError(checkStopOwner(sys, resolved, takeOver))
 			exitOnError(runner.Down(sys, cwdForPath(resolved)))
 			exitOnError(stopOwner(sys, resolved))
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
+	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Stop the stack even though another checkout or systems config owns it and it is still running")
 	return cmd
 }
 
@@ -233,11 +241,11 @@ func newSystemStopCmd() *cobra.Command {
 // `dotnet clean` and `./gradlew clean` — deletes build outputs without
 // touching dependency caches (registry-pulled images are kept).
 func newSystemCleanCmd() *cobra.Command {
-	var wait bool
+	var wait, takeOver bool
 	cmd := &cobra.Command{
 		Use:     "clean",
 		Short:   "docker compose down -v --rmi local (delete volumes + locally-built images)",
-		Long:    "Tear down every entry in systems[] and delete its volumes and locally-built images (docker compose down -v --rmi local).\n\n" + stackLockHelp,
+		Long:    "Tear down every entry in systems[] and delete its volumes and locally-built images (docker compose down -v --rmi local).\n\nA stack that another checkout or systems config owns (see system start) and that is still running is not cleaned from here unless --take-over is passed.\n\n" + stackLockHelp,
 		Example: `  gh optivem system clean && gh optivem system-test run`,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem system clean", "there are no compose volumes or images to remove")
@@ -248,11 +256,13 @@ func newSystemCleanCmd() *cobra.Command {
 			release, err := lockStack(sys, cwdForPath(resolved), wait)
 			exitOnError(err)
 			defer release()
+			exitOnError(checkStopOwner(sys, resolved, takeOver))
 			exitOnError(runner.Clean(sys, cwdForPath(resolved)))
 			exitOnError(stopOwner(sys, resolved))
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
+	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Clean the stack even though another checkout or systems config owns it and it is still running")
 	return cmd
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +14,7 @@ import (
 
 // The owner record answers "which checkout started this stack?". It lives in
 // the same stacks dir as the lock, keyed by compose project
-// (<project>.owner.json), is written by `system start` and cleared by
+// (<project>.owner.json), is written by `system start` (and the bare `test`) once the start succeeded, and cleared by
 // `system stop` / `system clean`. "Same owner" means the same checkout root
 // (the directory of gh-optivem.yaml) and the same systems config path. A
 // `system start` from another owner is refused unless --take-over; a record
@@ -48,20 +49,25 @@ func (e *stackOwnerError) Error() string {
 	return fmt.Sprintf("stack %s is owned by %s and is still running; run `gh optivem system stop` there, or pass --take-over to start it from here", e.Project, e.Owner.Describe())
 }
 
-// claimStackOwner records me as the owner of every project (for `system
-// start`). It refuses, writing nothing, when a project is owned by someone
+// checkStackOwner refuses, writing nothing, when a project is owned by someone
 // else whose containers are running, unless takeOver. A record whose project
-// has no running containers is reclaimed silently.
-func claimStackOwner(dir string, projects []string, me stacklock.Owner, takeOver bool, systemCwd string, out io.Writer) error {
+// has no running containers is reclaimed silently. With takeOver a corrupt
+// record is replaced too (it is reported, not an error).
+func checkStackOwner(dir string, projects []string, me stacklock.Owner, takeOver bool, systemCwd string, out io.Writer) error {
 	for _, p := range projects {
 		rec, ok, err := stacklock.ReadOwner(dir, p)
 		if err != nil {
-			return err
-		}
-		if !ok || rec.Same(me) || takeOver {
-			if ok && !rec.Same(me) && takeOver {
-				fmt.Fprintf(out, "Taking over stack %s from %s.\n", p, rec.Describe())
+			if takeOver {
+				fmt.Fprintf(out, "Taking over stack %s: %v\n", p, err)
+				continue
 			}
+			return fmt.Errorf("%w; pass --take-over to replace it", err)
+		}
+		if !ok || rec.Same(me) {
+			continue
+		}
+		if takeOver {
+			fmt.Fprintf(out, "Taking over stack %s from %s.\n", p, rec.Describe())
 			continue
 		}
 		running, err := stackProjectRunning(p, systemCwd)
@@ -72,12 +78,26 @@ func claimStackOwner(dir string, projects []string, me stacklock.Owner, takeOver
 			return &stackOwnerError{Project: p, Owner: rec}
 		}
 	}
+	return nil
+}
+
+// recordStackOwner records me as the owner of every project. Call it only
+// after the stack started.
+func recordStackOwner(dir string, projects []string, me stacklock.Owner) error {
 	for _, p := range projects {
 		if err := stacklock.WriteOwner(dir, p, me); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// claimStackOwner is checkStackOwner followed by recordStackOwner.
+func claimStackOwner(dir string, projects []string, me stacklock.Owner, takeOver bool, systemCwd string, out io.Writer) error {
+	if err := checkStackOwner(dir, projects, me, takeOver, systemCwd, out); err != nil {
+		return err
+	}
+	return recordStackOwner(dir, projects, me)
 }
 
 // warnStackOwner prints a warning for every project owned by a different
@@ -116,6 +136,7 @@ func stackOwnerDir(sys *runner.SystemConfig, systemCwd string) (string, []string
 
 // startOwner / stopOwner / warnOwner are the command-level wrappers.
 func startOwner(sys *runner.SystemConfig, resolved string, takeOver bool) error {
+	// Check only; the record is written by recordOwner once the start succeeded.
 	dir, projects, err := stackOwnerDir(sys, cwdForPath(resolved))
 	if err != nil {
 		return err
@@ -124,7 +145,42 @@ func startOwner(sys *runner.SystemConfig, resolved string, takeOver bool) error 
 	if err != nil {
 		return err
 	}
-	return claimStackOwner(dir, projects, me, takeOver, cwdForPath(resolved), os.Stderr)
+	return checkStackOwner(dir, projects, me, takeOver, cwdForPath(resolved), os.Stderr)
+}
+
+// checkStopOwner refuses `system stop` / `system clean` from a different owner
+// whose stack is still running, unless takeOver (same rules as the start check;
+// the error says to pass --take-over to stop it from here).
+func checkStopOwner(sys *runner.SystemConfig, resolved string, takeOver bool) error {
+	dir, projects, err := stackOwnerDir(sys, cwdForPath(resolved))
+	if err != nil {
+		return err
+	}
+	me, err := currentStackOwner(resolved)
+	if err != nil {
+		return err
+	}
+	if err := checkStackOwner(dir, projects, me, takeOver, cwdForPath(resolved), os.Stderr); err != nil {
+		var oe *stackOwnerError
+		if errors.As(err, &oe) {
+			return fmt.Errorf("stack %s is owned by %s and is still running; pass --take-over to stop it from here", oe.Project, oe.Owner.Describe())
+		}
+		return err
+	}
+	return nil
+}
+
+// recordOwner records this checkout as the owner after a successful start.
+func recordOwner(sys *runner.SystemConfig, resolved string) error {
+	dir, projects, err := stackOwnerDir(sys, cwdForPath(resolved))
+	if err != nil {
+		return err
+	}
+	me, err := currentStackOwner(resolved)
+	if err != nil {
+		return err
+	}
+	return recordStackOwner(dir, projects, me)
 }
 
 func stopOwner(sys *runner.SystemConfig, resolved string) error {

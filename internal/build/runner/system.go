@@ -582,10 +582,14 @@ func Clean(sys *SystemConfig, cwd string) error {
 	return firstErr
 }
 
+// cleanupCtx is the context of the stop/clean commands: not bound to the
+// interrupt context, so they still run after Ctrl+C (see newChildCmd).
+var cleanupCtx = context.Background()
+
 func downOne(s SystemEntry, cwd string) error {
 	// `down` ignores its own exit code in PS1 (`2>$null`); we surface it here
 	// because the caller (Up) decides what to do with it.
-	if err := runCompose(cwd, "-f", s.ComposeFile, "down"); err != nil {
+	if err := runComposeCtx0(cleanupCtx, cwd, "-f", s.ComposeFile, "down"); err != nil {
 		return err
 	}
 	if s.ContainerName == "" {
@@ -594,7 +598,7 @@ func downOne(s SystemEntry, cwd string) error {
 	// Force-remove any stray containers matching the project name. Filter
 	// "name=" is a substring match in docker, so this catches sibling/orphan
 	// containers from previous runs.
-	out, err := dockerCapture(cwd, "ps", "-aq", "--filter", "name="+s.ContainerName)
+	out, err := dockerCaptureCtx(cleanupCtx, cwd, "ps", "-aq", "--filter", "name="+s.ContainerName)
 	if err != nil {
 		return nil // probe-only; don't fail Down on a missing daemon
 	}
@@ -603,7 +607,7 @@ func downOne(s SystemEntry, cwd string) error {
 		return nil
 	}
 	args := append([]string{"rm", "-f"}, ids...)
-	_ = runDocker(cwd, args...)
+	_ = runDockerCtx(cleanupCtx, cwd, args...)
 	return nil
 }
 
@@ -613,8 +617,13 @@ func downOne(s SystemEntry, cwd string) error {
 // FATAL line is self-contained — the live stream may have scrolled off or
 // been redirected to a log file the user does not look at.
 func runCompose(cwd string, args ...string) error {
+	return runComposeCtx0(nil, cwd, args...)
+}
+
+// runComposeCtx0 is runCompose with an explicit ctx (nil = the interrupt ctx).
+func runComposeCtx0(ctx context.Context, cwd string, args ...string) error {
 	full := append([]string{"compose"}, args...)
-	cmd := newChildCmd(nil, "docker", full...)
+	cmd := newChildCmd(ctx, "docker", full...)
 	cmd.Dir = cwd
 	tail := &tailWriter{cap: 16 * 1024}
 	cmd.Stdout = io.MultiWriter(os.Stdout, tail)
@@ -669,7 +678,12 @@ func runComposeCtx(cwd string, timeout time.Duration, args ...string) error {
 // runDocker executes `docker <args...>` with output streamed to the user
 // and the last 16 KB mirrored into the returned error.
 func runDocker(cwd string, args ...string) error {
-	cmd := newChildCmd(nil, "docker", args...)
+	return runDockerCtx(nil, cwd, args...)
+}
+
+// runDockerCtx is runDocker with an explicit ctx (nil = the interrupt ctx).
+func runDockerCtx(ctx context.Context, cwd string, args ...string) error {
+	cmd := newChildCmd(ctx, "docker", args...)
 	cmd.Dir = cwd
 	tail := &tailWriter{cap: 16 * 1024}
 	cmd.Stdout = io.MultiWriter(os.Stdout, tail)
@@ -684,7 +698,12 @@ func runDocker(cwd string, args ...string) error {
 // dockerCapture runs `docker <args...>` and returns its stdout. Used for
 // machine-readable docker queries (e.g. `docker ps -aq`).
 func dockerCapture(cwd string, args ...string) (string, error) {
-	cmd := newChildCmd(nil, "docker", args...)
+	return dockerCaptureCtx(nil, cwd, args...)
+}
+
+// dockerCaptureCtx is dockerCapture with an explicit ctx (nil = the interrupt ctx).
+func dockerCaptureCtx(ctx context.Context, cwd string, args ...string) (string, error) {
+	cmd := newChildCmd(ctx, "docker", args...)
 	cmd.Dir = cwd
 	out, err := cmd.Output()
 	return string(out), err

@@ -30,7 +30,7 @@ import (
 // help), this bare verb has a Run that walks every test level in pyramid order.
 func newTestAggregateCmd() *cobra.Command {
 	var assumeRunning bool
-	var wait bool
+	var wait, takeOver bool
 	cmd := &cobra.Command{
 		Use:   "test",
 		Short: "Run every test level in pyramid order (component-test suites → system tests)",
@@ -111,7 +111,11 @@ Use the level nouns to narrow to one level:
 			// 2. Start the system (unless the caller already owns the lifecycle).
 			if !assumeRunning {
 				next("Start system")
+				exitOnError(startOwner(sys, resolvedSystem, takeOver))
 				exitOnSystemError(runner.Up(sys, cwdForPath(resolvedSystem), runner.SystemOptions{}))
+				exitOnError(recordOwner(sys, resolvedSystem))
+			} else {
+				warnOwner(sys, resolvedSystem)
 			}
 
 			// 3. System-test level — all suites against the running system.
@@ -126,7 +130,11 @@ Use the level nouns to narrow to one level:
 			// leaks a running system. The run error still decides the exit code.
 			if !assumeRunning {
 				next("Stop system")
-				if stopErr := runner.Down(sys, cwdForPath(resolvedSystem)); stopErr != nil && runErr == nil {
+				stopErr := runner.Down(sys, cwdForPath(resolvedSystem))
+				if stopErr == nil {
+					stopErr = stopOwner(sys, resolvedSystem)
+				}
+				if stopErr != nil && runErr == nil {
 					runErr = stopErr
 				}
 			}
@@ -136,5 +144,6 @@ Use the level nouns to narrow to one level:
 	cmd.Flags().BoolVar(&assumeRunning, "assume-running", false,
 		"Skip the system start/stop — assume the system is already running (CI starts/stops it explicitly around the acceptance stage)")
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
+	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Start the stack even though another checkout or systems config owns it and it is still running (its owner record is replaced)")
 	return cmd
 }

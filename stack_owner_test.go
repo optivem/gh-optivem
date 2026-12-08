@@ -148,3 +148,55 @@ func TestSystemStartHasTakeOverFlag(t *testing.T) {
 		t.Fatal("system start must have --take-over")
 	}
 }
+
+func TestCheckStackOwner_WritesNothing(t *testing.T) {
+	dir := t.TempDir()
+	stubRunning(t, false, nil)
+	if err := checkStackOwner(dir, []string{"shop"}, ownerFor("/work/a"), false, ".", &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := stacklock.ReadOwner(dir, "shop"); ok {
+		t.Fatal("the check must not record an owner; that happens after a successful start")
+	}
+	if err := recordStackOwner(dir, []string{"shop"}, ownerFor("/work/a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := stacklock.ReadOwner(dir, "shop"); !ok {
+		t.Fatal("recordStackOwner must record")
+	}
+}
+
+func TestCheckStackOwner_StopFromOtherOwnerRefusesUnlessTakeOver(t *testing.T) {
+	dir := t.TempDir()
+	stubRunning(t, true, nil)
+	if err := stacklock.WriteOwner(dir, "shop", ownerFor("/work/a")); err != nil {
+		t.Fatal(err)
+	}
+	b := ownerFor("/work/b")
+	if err := checkStackOwner(dir, []string{"shop"}, b, false, ".", &bytes.Buffer{}); err == nil {
+		t.Fatal("stop from another owner must refuse")
+	}
+	if err := checkStackOwner(dir, []string{"shop"}, b, true, ".", &bytes.Buffer{}); err != nil {
+		t.Fatalf("--take-over must allow it: %v", err)
+	}
+}
+
+func TestCheckStackOwner_CorruptRecord(t *testing.T) {
+	dir := t.TempDir()
+	stubRunning(t, true, nil)
+	if err := os.WriteFile(stacklock.OwnerPath(dir, "shop"), []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	me := ownerFor("/work/a")
+	err := checkStackOwner(dir, []string{"shop"}, me, false, ".", &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "--take-over") {
+		t.Fatalf("a corrupt record must fail naming --take-over, got %v", err)
+	}
+	var out bytes.Buffer
+	if err := claimStackOwner(dir, []string{"shop"}, me, true, ".", &out); err != nil {
+		t.Fatalf("--take-over must replace a corrupt record: %v", err)
+	}
+	if got, ok, err := stacklock.ReadOwner(dir, "shop"); err != nil || !ok || !got.Same(me) {
+		t.Fatalf("record not replaced: %+v %v %v", got, ok, err)
+	}
+}
