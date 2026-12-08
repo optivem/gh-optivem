@@ -24,6 +24,10 @@ import (
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
+// flagTakeOver is the --take-over flag of the stack lifecycle verbs (start,
+// stop, clean).
+const flagTakeOver = "take-over"
+
 // newSystemCmd builds the `gh optivem system` parent. The parent has no Run,
 // so invoking it without a subcommand prints help (Cobra default).
 func newSystemCmd() *cobra.Command {
@@ -149,7 +153,7 @@ reclaimed silently. system-test run only warns about a different owner.
 	cmd.Flags().IntVar(&logLines, "log-lines", 50, "Lines of compose logs to dump on health-probe failure")
 	cmd.Flags().DurationVar(&upTimeout, "up-timeout", 0, "Per-attempt timeout for `docker compose up -d` (zero = 5m default)")
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
-	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Start the stack even though another checkout or systems config owns it and it is still running (its owner record is replaced)")
+	cmd.Flags().BoolVar(&takeOver, flagTakeOver, false, "Start the stack even though another checkout or systems config owns it and it is still running (its owner record is replaced)")
 	return cmd
 }
 
@@ -234,7 +238,7 @@ func newSystemStopCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
 	cmd.Flags().BoolVar(&reclaim, "reclaim-memory", false, "Windows/WSL2: run wsl --shutdown after stopping to free the VM's memory, only when no other container is running (no-op on other OSes)")
-	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Stop the stack even though another checkout or systems config owns it and it is still running")
+	cmd.Flags().BoolVar(&takeOver, flagTakeOver, false, "Stop the stack even though another checkout or systems config owns it and it is still running")
 	return cmd
 }
 
@@ -265,7 +269,7 @@ func newSystemCleanCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
-	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Clean the stack even though another checkout or systems config owns it and it is still running")
+	cmd.Flags().BoolVar(&takeOver, flagTakeOver, false, "Clean the stack even though another checkout or systems config owns it and it is still running")
 	return cmd
 }
 

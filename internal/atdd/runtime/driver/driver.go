@@ -1281,12 +1281,7 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 			return statemachine.Outcome{Err: fmt.Errorf("approve banner at %s: %w", nodeID, err)}
 		}
 
-		fmt.Fprintln(opts.Out.Phase)
-		if question != "" {
-			fmt.Fprintf(opts.Out.Phase, "[%s] %s\n", nodeID, question)
-		} else {
-			fmt.Fprintf(opts.Out.Phase, "[%s] Approve?\n", nodeID)
-		}
+		printApproveBanner(opts.Out.Phase, nodeID, question)
 		// Category comes from the YAML — either the ASK_HUMAN node's
 		// own `category:` field (statemachine.RawNode.Category, set
 		// when the author pins it at the node level) or a `category:`
@@ -1322,24 +1317,41 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 		if err != nil {
 			return statemachine.Outcome{Err: fmt.Errorf("read approve confirmation at %s: %w", nodeID, err)}
 		}
-		asksForChanges := ctx.Params[paramAskForChanges] == "true"
-		if ok {
-			ctx.Set("approval-outcome", "approved")
-			if asksForChanges {
-				ctx.Unset(stateFeedback)
-			}
-			return statemachine.Outcome{}
-		}
-		ctx.Set("approval-outcome", "rejected")
+		return recordApproveOutcome(opts, ctx, nodeID, in, ok)
+	}
+}
+
+// printApproveBanner prints the approve gate's question (or a bare "Approve?")
+// to the phase stream.
+func printApproveBanner(w io.Writer, nodeID, question string) {
+	fmt.Fprintln(w)
+	if question != "" {
+		fmt.Fprintf(w, "[%s] %s\n", nodeID, question)
+		return
+	}
+	fmt.Fprintf(w, "[%s] Approve?\n", nodeID)
+}
+
+// recordApproveOutcome stores the approve gate's routable outcome on ctx and,
+// when the gate asks for changes, applies or collects the operator feedback.
+func recordApproveOutcome(opts Options, ctx *statemachine.Context, nodeID string, in *bufio.Reader, ok bool) statemachine.Outcome {
+	asksForChanges := ctx.Params[paramAskForChanges] == "true"
+	if ok {
+		ctx.Set("approval-outcome", "approved")
 		if asksForChanges {
-			feedback, err := readFeedback(in, opts.Out.Phase)
-			if err != nil {
-				return statemachine.Outcome{Err: fmt.Errorf("read feedback at %s: %w", nodeID, err)}
-			}
-			ctx.Set(stateFeedback, feedback)
+			ctx.Unset(stateFeedback)
 		}
 		return statemachine.Outcome{}
 	}
+	ctx.Set("approval-outcome", "rejected")
+	if asksForChanges {
+		feedback, err := readFeedback(in, opts.Out.Phase)
+		if err != nil {
+			return statemachine.Outcome{Err: fmt.Errorf("read feedback at %s: %w", nodeID, err)}
+		}
+		ctx.Set(stateFeedback, feedback)
+	}
+	return statemachine.Outcome{}
 }
 
 // readFeedback asks what should change after a "no" at a redo gate. A blank
