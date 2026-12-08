@@ -730,113 +730,118 @@ jobs:
   # combo (cheapest/fastest test stack); the four combos cover every
   # arch × repo-strategy with the system-lang rotated so a language-specific
   # regression surfaces early.
-  smoke:
-    name: Smoke (${{ matrix.os }}, ${{ matrix.scenario.arch }}, ${{ matrix.scenario.repo-strategy }}, ${{ matrix.scenario.lang }})
-    needs: [check, commit-stage]
-    # !failure() && !cancelled() (not success()) so a skipped preflight (debug-shop-head=true
-    # path) does not cause the implicit success() check to drop this job — check itself
-    # succeeded, which is what we actually care about.
-    # Matrix-emptiness guard: smoke-mode=none produces {"include":[]}, which errors
-    # at strategy evaluation ("matrix must define at least one vector") and fails
-    # the job before any step runs. Skipping here keeps smoke-mode=none usable
-    # (e.g. go straight to acceptance + create-prerelease when the shop-tag is
-    # already smoke-verified).
-    if: >-
-      ${{ !failure() && !cancelled() &&
-      !inputs.debug-skip-tests &&
-      needs.check.outputs.should-run == 'true' &&
-      needs.check.outputs.verify-level != 'none' &&
-      needs.check.outputs.smoke-matrix != '{"include":[]}' }}
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    env:
-      VERIFY_TOKEN: ${{ secrets.VERIFY_TOKEN }}
-      GH_TOKEN: ${{ secrets.VERIFY_TOKEN }}
-      TEST_OWNER: ${{ vars.TEST_OWNER }}
-      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
-      WORKFLOW_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
-      REPO_TOKEN: ${{ secrets.REPO_TOKEN }}
-    strategy:
-      # All smoke combos run to completion even if one fails, so a single combo's
-      # failure doesn't mask regressions in the others.
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.check.outputs.smoke-matrix) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Acceptance Test
-        uses: ./.github/actions/acceptance-test
-        with:
-          arch: ${{ matrix.scenario.arch }}
-          repo-strategy: ${{ matrix.scenario.repo-strategy }}
-          lang: ${{ matrix.scenario.lang }}
-          test-lang: typescript
-          verify-level: ${{ inputs.smoke-verify-level }}
-          no-legacy: ${{ inputs.no-legacy && 'true' || 'false' }}
-          no-local-tests: ${{ inputs.no-local-tests && 'true' || 'false' }}
-          no-local-sonar: ${{ inputs.no-local-sonar && 'true' || 'false' }}
-          shop-tag: ${{ needs.check.outputs.shop-tag }}
-          retain-repos: ${{ needs.check.outputs.retain-repos }}
-          jitter-max-seconds: '30'
-
-  run:
-    name: Run (${{ matrix.arch }}, ${{ matrix.repo-strategy }}, ${{ matrix.lang }}, ${{ matrix.test-lang }})
-    needs: [check, smoke]
-    # !failure() && !cancelled() (not success()) so a skipped preflight (debug-shop-head=true
-    # path) does not cause the implicit success() check to drop this job.
-    # Matrix-emptiness guard: acceptance-mode=none produces {"include":[]}, which
-    # errors at strategy evaluation ("matrix must define at least one vector") and
-    # fails the job before any step runs. Skipping here keeps the recovery flow
-    # (smoke + create-prerelease, no acceptance matrix) working.
-    if: >-
-      ${{ !failure() && !cancelled() &&
-      !inputs.debug-skip-tests &&
-      needs.check.outputs.should-run == 'true' &&
-      needs.check.outputs.matrix != '{"include":[]}' &&
-      (needs.smoke.result == 'success' || needs.smoke.result == 'skipped') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      VERIFY_TOKEN: ${{ secrets.VERIFY_TOKEN }}
-      GH_TOKEN: ${{ secrets.VERIFY_TOKEN }}
-      TEST_OWNER: ${{ vars.TEST_OWNER }}
-      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
-      WORKFLOW_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
-      REPO_TOKEN: ${{ secrets.REPO_TOKEN }}
-    strategy:
-      fail-fast: false
-      max-parallel: 12
-      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Acceptance Test
-        uses: ./.github/actions/acceptance-test
-        with:
-          arch: ${{ matrix.arch }}
-          repo-strategy: ${{ matrix.repo-strategy }}
-          lang: ${{ matrix.lang }}
-          test-lang: ${{ matrix.test-lang }}
-          verify-level: ${{ needs.check.outputs.verify-level }}
-          no-legacy: ${{ inputs.no-legacy && 'true' || 'false' }}
-          no-local-tests: ${{ inputs.no-local-tests && 'true' || 'false' }}
-          no-local-sonar: ${{ inputs.no-local-sonar && 'true' || 'false' }}
-          shop-tag: ${{ needs.check.outputs.shop-tag }}
-          retain-repos: ${{ needs.check.outputs.retain-repos }}
+  # DISABLED (2026-12-08, optivem/gh-optivem#230): the smoke and run matrices
+  # test `init` by scaffolding against optivem/shop, which made every release
+  # wait on a slow, flaky run. Releases now go through on the commit stage.
+  # Restore both jobs (adapted to greeter) and add them back to the `needs` of
+  # create-prerelease and summary when optivem/gh-optivem#230 is done.
+  # smoke:
+  #   name: Smoke (${{ matrix.os }}, ${{ matrix.scenario.arch }}, ${{ matrix.scenario.repo-strategy }}, ${{ matrix.scenario.lang }})
+  #   needs: [check, commit-stage]
+  #   # !failure() && !cancelled() (not success()) so a skipped preflight (debug-shop-head=true
+  #   # path) does not cause the implicit success() check to drop this job — check itself
+  #   # succeeded, which is what we actually care about.
+  #   # Matrix-emptiness guard: smoke-mode=none produces {"include":[]}, which errors
+  #   # at strategy evaluation ("matrix must define at least one vector") and fails
+  #   # the job before any step runs. Skipping here keeps smoke-mode=none usable
+  #   # (e.g. go straight to acceptance + create-prerelease when the shop-tag is
+  #   # already smoke-verified).
+  #   if: >-
+  #     ${{ !failure() && !cancelled() &&
+  #     !inputs.debug-skip-tests &&
+  #     needs.check.outputs.should-run == 'true' &&
+  #     needs.check.outputs.verify-level != 'none' &&
+  #     needs.check.outputs.smoke-matrix != '{"include":[]}' }}
+  #   runs-on: ${{ matrix.os }}
+  #   permissions:
+  #     contents: read
+  #   env:
+  #     VERIFY_TOKEN: ${{ secrets.VERIFY_TOKEN }}
+  #     GH_TOKEN: ${{ secrets.VERIFY_TOKEN }}
+  #     TEST_OWNER: ${{ vars.TEST_OWNER }}
+  #     DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+  #     DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+  #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+  #     GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+  #     WORKFLOW_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
+  #     REPO_TOKEN: ${{ secrets.REPO_TOKEN }}
+  #   strategy:
+  #     # All smoke combos run to completion even if one fails, so a single combo's
+  #     # failure doesn't mask regressions in the others.
+  #     fail-fast: false
+  #     matrix: ${{ fromJSON(needs.check.outputs.smoke-matrix) }}
+  #   steps:
+  #     - name: Checkout
+  #       uses: actions/checkout@v6
+  #
+  #     - name: Acceptance Test
+  #       uses: ./.github/actions/acceptance-test
+  #       with:
+  #         arch: ${{ matrix.scenario.arch }}
+  #         repo-strategy: ${{ matrix.scenario.repo-strategy }}
+  #         lang: ${{ matrix.scenario.lang }}
+  #         test-lang: typescript
+  #         verify-level: ${{ inputs.smoke-verify-level }}
+  #         no-legacy: ${{ inputs.no-legacy && 'true' || 'false' }}
+  #         no-local-tests: ${{ inputs.no-local-tests && 'true' || 'false' }}
+  #         no-local-sonar: ${{ inputs.no-local-sonar && 'true' || 'false' }}
+  #         shop-tag: ${{ needs.check.outputs.shop-tag }}
+  #         retain-repos: ${{ needs.check.outputs.retain-repos }}
+  #         jitter-max-seconds: '30'
+  #
+  # run:
+  #   name: Run (${{ matrix.arch }}, ${{ matrix.repo-strategy }}, ${{ matrix.lang }}, ${{ matrix.test-lang }})
+  #   needs: [check, smoke]
+  #   # !failure() && !cancelled() (not success()) so a skipped preflight (debug-shop-head=true
+  #   # path) does not cause the implicit success() check to drop this job.
+  #   # Matrix-emptiness guard: acceptance-mode=none produces {"include":[]}, which
+  #   # errors at strategy evaluation ("matrix must define at least one vector") and
+  #   # fails the job before any step runs. Skipping here keeps the recovery flow
+  #   # (smoke + create-prerelease, no acceptance matrix) working.
+  #   if: >-
+  #     ${{ !failure() && !cancelled() &&
+  #     !inputs.debug-skip-tests &&
+  #     needs.check.outputs.should-run == 'true' &&
+  #     needs.check.outputs.matrix != '{"include":[]}' &&
+  #     (needs.smoke.result == 'success' || needs.smoke.result == 'skipped') }}
+  #   runs-on: ubuntu-latest
+  #   permissions:
+  #     contents: read
+  #   env:
+  #     VERIFY_TOKEN: ${{ secrets.VERIFY_TOKEN }}
+  #     GH_TOKEN: ${{ secrets.VERIFY_TOKEN }}
+  #     TEST_OWNER: ${{ vars.TEST_OWNER }}
+  #     DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+  #     DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+  #     SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+  #     GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+  #     WORKFLOW_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
+  #     REPO_TOKEN: ${{ secrets.REPO_TOKEN }}
+  #   strategy:
+  #     fail-fast: false
+  #     max-parallel: 12
+  #     matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
+  #   steps:
+  #     - name: Checkout
+  #       uses: actions/checkout@v6
+  #
+  #     - name: Acceptance Test
+  #       uses: ./.github/actions/acceptance-test
+  #       with:
+  #         arch: ${{ matrix.arch }}
+  #         repo-strategy: ${{ matrix.repo-strategy }}
+  #         lang: ${{ matrix.lang }}
+  #         test-lang: ${{ matrix.test-lang }}
+  #         verify-level: ${{ needs.check.outputs.verify-level }}
+  #         no-legacy: ${{ inputs.no-legacy && 'true' || 'false' }}
+  #         no-local-tests: ${{ inputs.no-local-tests && 'true' || 'false' }}
+  #         no-local-sonar: ${{ inputs.no-local-sonar && 'true' || 'false' }}
+  #         shop-tag: ${{ needs.check.outputs.shop-tag }}
+  #         retain-repos: ${{ needs.check.outputs.retain-repos }}
 
   create-prerelease:
     name: Create Prerelease
-    needs: [pick-gate, commit-stage, check, run]
+    needs: [pick-gate, commit-stage, check]  # run: disabled, optivem/gh-optivem#230
     # !failure() && !cancelled() (not success()) so run can be skipped (acceptance-mode=none)
     # when the shop-tag has already been verified manually or when recovering from a
     # stuck release. needs.check.outputs.release-mode is the single "should publish"
@@ -960,7 +965,7 @@ jobs:
 
   summary:
     name: Summary
-    needs: [smoke, run, create-prerelease]
+    needs: [create-prerelease]  # smoke, run: disabled, optivem/gh-optivem#230
     if: always()
     runs-on: ubuntu-latest
     permissions:
