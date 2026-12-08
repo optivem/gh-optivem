@@ -57,12 +57,7 @@ func (a actions) checkStoryCriteria(ctx *statemachine.Context, action, want stri
 	if !wholeSuite && strings.TrimSpace(ctx.Params["suite"]) != acceptanceSuite {
 		return statemachine.Outcome{}
 	}
-	var ids []string
-	for id := range strings.SplitSeq(ctx.GetString(CtxKeyMergedCriteria), ",") {
-		if id = strings.TrimSpace(id); id != "" && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
+	ids := mergedCriteriaIDs(ctx)
 	if len(ids) == 0 {
 		return statemachine.Outcome{}
 	}
@@ -74,6 +69,28 @@ func (a actions) checkStoryCriteria(ctx *statemachine.Context, action, want stri
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("%s: %w", action, err)}
 	}
+	if bad := criteriaNotIn(rep, ids, allowed); len(bad) > 0 {
+		return statemachine.Outcome{Err: fmt.Errorf("%s: the story's criteria must be %s, but %s", action, want, strings.Join(bad, "; "))}
+	}
+	fmt.Fprintf(a.deps.Out.Phase, "The story's criteria are %s (%s).\n", want, strings.Join(ids, ", "))
+	return statemachine.Outcome{}
+}
+
+// mergedCriteriaIDs returns the merged criteria IDs from the context, trimmed,
+// de-duplicated and in their original order.
+func mergedCriteriaIDs(ctx *statemachine.Context) []string {
+	var ids []string
+	for id := range strings.SplitSeq(ctx.GetString(CtxKeyMergedCriteria), ",") {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// criteriaNotIn describes each criterion whose state in rep is not one of
+// allowed. A criterion the report does not know is Planned.
+func criteriaNotIn(rep spec.Report, ids []string, allowed []spec.State) []string {
 	states := map[string]spec.State{}
 	for _, uc := range rep.AllUseCases() {
 		for _, c := range uc.Criteria {
@@ -86,19 +103,16 @@ func (a actions) checkStoryCriteria(ctx *statemachine.Context, action, want stri
 		if !ok {
 			state = spec.StatePlanned
 		}
-		if !slices.Contains(allowed, state) {
-			msg := fmt.Sprintf("%s is %s", id, state)
-			if state == spec.StatePlanned {
-				msg += " (no passing or failing test found)"
-			}
-			bad = append(bad, msg)
+		if slices.Contains(allowed, state) {
+			continue
 		}
+		msg := fmt.Sprintf("%s is %s", id, state)
+		if state == spec.StatePlanned {
+			msg += " (no passing or failing test found)"
+		}
+		bad = append(bad, msg)
 	}
-	if len(bad) > 0 {
-		return statemachine.Outcome{Err: fmt.Errorf("%s: the story's criteria must be %s, but %s", action, want, strings.Join(bad, "; "))}
-	}
-	fmt.Fprintf(a.deps.Out.Phase, "The story's criteria are %s (%s).\n", want, strings.Join(ids, ", "))
-	return statemachine.Outcome{}
+	return bad
 }
 
 // storySpecReport builds the spec report from spec.yaml, the use cases and

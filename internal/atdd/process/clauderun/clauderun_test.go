@@ -368,21 +368,28 @@ func TestRenderMatrix_NoExternalSystems(t *testing.T) {
 					continue
 				}
 				t.Run(arch+"/"+channel+"/"+name, func(t *testing.T) {
-					opts := renderMatrixOptsExt(arch, "system", channel, true)
-					opts.Agent = name
-					prompt, err := renderPrompt(opts)
-					if err != nil {
-						t.Fatalf("renderPrompt(%s): %v", name, err)
-					}
-					if leftovers := findUnfilledPlaceholders(prompt); len(leftovers) > 0 {
-						t.Errorf("agent %q has unfilled placeholders: %s", name, strings.Join(leftovers, ", "))
-					}
-					if strings.Contains(prompt, "if:external-systems") || strings.Contains(prompt, "end-if") {
-						t.Errorf("agent %q leaked a section marker", name)
-					}
+					assertRendersWithoutExternalSystems(t, arch, channel, name)
 				})
 			}
 		}
+	}
+}
+
+// assertRendersWithoutExternalSystems renders one agent against a config with
+// no external systems and checks that no placeholder or section marker leaks.
+func assertRendersWithoutExternalSystems(t *testing.T, arch, channel, name string) {
+	t.Helper()
+	opts := renderMatrixOptsExt(arch, "system", channel, true)
+	opts.Agent = name
+	prompt, err := renderPrompt(opts)
+	if err != nil {
+		t.Fatalf("renderPrompt(%s): %v", name, err)
+	}
+	if leftovers := findUnfilledPlaceholders(prompt); len(leftovers) > 0 {
+		t.Errorf("agent %q has unfilled placeholders: %s", name, strings.Join(leftovers, ", "))
+	}
+	if strings.Contains(prompt, "if:external-systems") || strings.Contains(prompt, "end-if") {
+		t.Errorf("agent %q leaked a section marker", name)
 	}
 }
 

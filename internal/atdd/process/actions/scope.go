@@ -218,16 +218,28 @@ func resolveLayer(layer string, cfg *projectconfig.Config) ([]string, error) {
 		return []string{cfg.UseCasesPath()}, nil
 	}
 	if atdd.FamilyAPathKeysInScope[layer] {
-		v, err := resolveFamilyAPath(layer, cfg)
-		if err != nil {
-			return nil, err
-		}
-		if v == "" {
-			// Optional key with no configured value: not applicable.
-			return nil, nil
-		}
-		return []string{v}, nil
+		return resolveFamilyALayer(layer, cfg)
 	}
+	return resolveSystemTestLayer(layer, cfg)
+}
+
+// resolveFamilyALayer resolves a Family A path-shaped key. An optional key
+// with no configured value is not applicable and resolves to no paths.
+func resolveFamilyALayer(layer string, cfg *projectconfig.Config) ([]string, error) {
+	v, err := resolveFamilyAPath(layer, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if v == "" {
+		return nil, nil
+	}
+	return []string{v}, nil
+}
+
+// resolveSystemTestLayer resolves a key from gh-optivem.yaml system-test.paths:.
+// A missing or empty entry is an error, except for an external-system-only key
+// on a config that declares no external systems: that layer is not applicable.
+func resolveSystemTestLayer(layer string, cfg *projectconfig.Config) ([]string, error) {
 	v, ok := cfg.SystemTest.Paths[layer]
 	if (!ok || v == "") && projectconfig.IsExternalSystemOnlyPathKey(layer) && !cfg.HasExternalSystems() {
 		// Contract-test / external-system driver layers do not exist when the
