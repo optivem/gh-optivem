@@ -6,8 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/build/stacklock"
 	"github.com/optivem/gh-optivem/internal/config"
+	"github.com/optivem/gh-optivem/internal/kernel/log"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+	"github.com/optivem/gh-optivem/internal/scaffolding/steps"
+	"github.com/optivem/gh-optivem/internal/userstate"
 )
 
 // TestLoadProjectConfigForInit_DefaultPathFlagsMissingFileBuildsInMemory
@@ -151,5 +155,47 @@ func TestWithPreview_ReordersRemoteWritesBehindPreview(t *testing.T) {
 		if phases[n] != phaseSetupRemote {
 			t.Errorf("%s phase = %q, want %q", n, phases[n], phaseSetupRemote)
 		}
+	}
+}
+
+// TestExecuteSteps_FailedStepReleasesVerifyStackLock: a failing step after
+// Start system skips Stop/Clean system (not alwaysRun), and runInit then exits
+// with os.Exit(1), which skips defers. executeSteps must already have released
+// the verify stack lock.
+func TestExecuteSteps_FailedStepReleasesVerifyStackLock(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("LOCALAPPDATA", state)
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("COMPOSE_PROJECT_NAME", "initfailrelease")
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "docker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	yaml := "systems:\n  - label: real\n    composeFile: docker-compose.yml\n    containerName: web\n    components: []\n"
+	if err := os.WriteFile(filepath.Join(repo, "docker", "systems.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{RepoDir: repo}
+	stopRan := false
+	list := []stepDef{
+		{name: "Start system", fn: func() {
+			if err := steps.EnsureVerifyStackLock(cfg); err != nil {
+				panic(err)
+			}
+		}},
+		{name: "Run tests", fn: func() { log.Fatalf("Run tests failed!") }},
+		{name: "Stop system", fn: func() { stopRan = true }},
+	}
+	var note string
+	errs, _ := executeSteps(list, &note)
+	if errs != 1 || stopRan {
+		t.Fatalf("errors=%d stopRan=%v, want 1 / false", errs, stopRan)
+	}
+	dir, err := userstate.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := stacklock.Read(filepath.Join(dir, "stacks"), "initfailrelease"); ok {
+		t.Fatalf("stack lock still held after a failed step: %+v", h)
 	}
 }

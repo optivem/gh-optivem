@@ -404,9 +404,11 @@ func runInit(cmd *cobra.Command, f *config.RawFlags) {
 		log.FatalExit(err.Error())
 	}
 	defer log.Close()
-	// The verify steps hold the stack lock from Start to Stop/Clean; a failed
-	// step must not leave it held (panic recovery, exitOnError, signals).
-	onExit(steps.ReleaseVerifyStackLock)
+	// The verify steps hold the stack lock from Start to Stop/Clean. executeSteps
+	// releases it when the steps end (also after a failed step, whose Stop/Clean
+	// are skipped); this defer covers a panic that escapes it. Deliberately no
+	// onExit hook: that would install the shared signal handler and change
+	// init's Ctrl-C behaviour.
 	defer steps.ReleaseVerifyStackLock()
 
 	// Print update notice if a newer release is available. Notify-only — the
@@ -805,6 +807,9 @@ func executeSteps(allSteps []stepDef, failureNote *string) (int, time.Duration) 
 			hardFailed = hardFailed || s.failHard
 		}
 	}
+	// A failed step skips Stop/Clean system, which would have released the
+	// verify stack lock; runInit goes on to os.Exit(1), which skips defers.
+	steps.ReleaseVerifyStackLock()
 	return errors, time.Since(totalStart)
 }
 

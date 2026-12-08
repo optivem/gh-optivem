@@ -996,3 +996,8 @@ func sonarComponent(label, dir string) {
 	}
 	log.Successf("SonarCloud scanned %s", label)
 }
+
+// EnsureVerifyStackLock takes the verify stack lock (a no-op when this run
+// already holds it). It is what Start system does first; exported so the
+// init step executor's failure path can be tested.
+func EnsureVerifyStackLock(cfg *config.Config) error { return ensureVerifyStackLock(cfg) }
