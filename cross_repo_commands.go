@@ -112,8 +112,8 @@ counted as idle since neither commit nor sync can occur.
 
 A commit message is required when any iterated repo has dirty changes.
 ` + "`--trailer`" + ` lines join the message's trailer block (no blank line inside
-it). A "Co-Authored-By: Claude …" trailer is added only when neither the
-message nor a ` + "`--trailer`" + ` already has a Co-Authored-By line.
+it). The tool adds no Co-Authored-By trailer of its own: attribution is the
+caller's job (put it in the message or pass it with ` + "`--trailer`" + `).
 
 ` + "`--paths`" + ` stages adds, edits and deletions under the named paths
 (` + "`git add -A -- <paths>`" + `); a path whose rename or delete is already
@@ -160,7 +160,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 	cmd.Flags().BoolVar(&opts.IncludeUntracked, "include-untracked", false,
 		"With --yes, also stage untracked (??) files. No effect interactively.")
 	cmd.Flags().StringArrayVar(&opts.Trailers, "trailer", nil,
-		`Git trailer ("Key: value") appended to the commit message's trailer block; repeatable. A Co-Authored-By trailer here replaces the default co-author. The orchestrator uses it to mark which ATDD unit a commit completes.`)
+		`Git trailer ("Key: value") appended to the commit message's trailer block; repeatable. Attribution (e.g. Co-Authored-By) is the caller's: pass it here or put it in the message. The orchestrator uses it to mark which ATDD unit a commit completes.`)
 	return cmd
 }
 
