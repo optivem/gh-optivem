@@ -574,6 +574,16 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 		}
 	}
 	if cleanCached, _ := gitCachedClean(repo); cleanCached {
+		// Nothing staged. Fine when the paths are unchanged, but a path that
+		// still shows changes (e.g. a submodule with a dirty worktree, which
+		// git add cannot stage) must not read as success.
+		dirty, err := captureGit(repo, append([]string{"status", "--porcelain", "--"}, pathArgs...)...)
+		if err != nil {
+			return false, fmt.Errorf("git status in %s: %w", repo, err)
+		}
+		if strings.TrimSpace(dirty) != "" {
+			return false, fmt.Errorf("nothing was committed in %s: --paths %s have changes that git add could not stage:\n%s", repo, opts.pathsLabel(), strings.TrimRight(dirty, "\r\n"))
+		}
 		fmt.Printf("  (no staged changes under: %s)\n", opts.pathsLabel())
 		return false, nil
 	}

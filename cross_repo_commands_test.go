@@ -1500,3 +1500,24 @@ func TestSelectCommitRepos_NameUnknownAndPath(t *testing.T) {
 		t.Fatal("a directory that is not a workspace clone must be an error")
 	}
 }
+
+// TestCommitPaths_ChangesButNothingStaged_Errors: a dirty submodule shows as
+// changed under --paths but git add stages nothing; that must be an error,
+// not a silent "0 committed".
+func TestCommitPaths_ChangesButNothingStaged_Errors(t *testing.T) {
+	sub := filepath.Join(t.TempDir(), "subsrc")
+	initTestRepo(t, sub)
+	repo := filepath.Join(t.TempDir(), "main")
+	initTestRepo(t, repo)
+	mustGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub")
+	mustGit(t, repo, "commit", "-q", "-m", "add sub")
+	writeFile(t, filepath.Join(repo, "sub", "seed.txt"), "dirty\n")
+
+	committed, err := commitOneRepo(repo, "x", commitOptions{Paths: []string{"sub"}})
+	if err == nil || committed {
+		t.Fatalf("want an error when paths have changes but nothing is committed, got committed=%v err=%v", committed, err)
+	}
+	if !strings.Contains(err.Error(), "nothing was committed") {
+		t.Errorf("want a specific message, got %v", err)
+	}
+}
