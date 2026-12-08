@@ -100,64 +100,7 @@ If your finding reads "this seems wrong but maybe it's intentional," it belongs 
 
 Each item is issue-ready: title, file and section, why, and the recommended fix with proposed wording, citing the doc paths and line ranges that justify it.
 
-```markdown
-# ATDD Process Audit Findings
-
-Docs analysed: cycles.md, shared-phase-progression.md, at-cycle-conventions.md, at-*.md, ct-cycle-conventions.md, ct-*.md, glossary.md
-
-## Process rule changes — `docs/atdd/process/<file>.md`
-
-(Omit this section entirely if there are no items.)
-
-### 1. [cycles.md] <one-line summary of fix>
-
-**Section:** "<existing section header, or proposed new section title>"
-
-**Proposed wording:**
-> <exact markdown to add or replace, in the doc's existing tone>
-
-**Evidence:**
-- `docs/atdd/process/cycles.md:<lines>` — <what the current text says>
-- `docs/atdd/process/<other-doc>.md:<lines>` — <how it conflicts or what it depends on>
-
-**Rationale:** <one or two sentences>
-
-## Missing branches / gaps — NOT auto-applied
-
-(Omit this section entirely if there are no items.)
-
-### 1. <Decision or phase that is incomplete>
-
-**Where:** `docs/atdd/process/<file>.md:<lines>`
-
-**What is missing:** <e.g. "Yes branch of `External System Driver Interface Changed?` is defined; No branch is implicit but never named.">
-
-**Question for the user:** <the precise question whose answer fills the gap>
-
-## Needs-decision — design choices, not bugs (NOT auto-applied)
-
-(Omit this section entirely if there are no items.)
-
-### 1. <Topic>
-
-**Observation:** <what the docs do today>
-
-**Canonical / alternative practice:** <what's typical elsewhere, with a one-line citation if you used WebFetch>
-
-**Question for the user:** <intentional design choice, accidental gap, or worth changing?>
-
-## Stale / contradictory wording — NOT auto-applied
-
-(Omit this section entirely if there are no items.)
-
-### 1. [<file>.md] "<exact quote>"
-
-**Conflict:**
-- This doc says: <quote with line ref>
-- Another doc says: <quote with line ref>
-
-**Question for the user:** Which is the source of truth? Update one to match, or are both intentionally different?
-```
+Sections, each omitted when empty: `## Process rule changes` (item: file, section, proposed wording, evidence with line ranges, rationale), `## Missing branches / gaps` (where, what is missing, question), `## Needs-decision` (observation, canonical/alternative practice, question), `## Stale / contradictory wording` (conflicting quotes with lines, question). The last three are not auto-applied.
 
 ## After the findings
 

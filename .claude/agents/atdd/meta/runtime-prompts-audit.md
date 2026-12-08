@@ -25,14 +25,12 @@ The dispatcher (see `internal/atdd/runtime/agents/embed.go::Prompt`) assembles e
 
 So:
 
-- Every line in `preamble.md` / `scope.md` is paid **on every dispatch of every agent** — the shared chunks are the highest-amplification surface.
-- Every line in a per-agent body is paid **on every dispatch of that agent**. Agents invoked on most cycles (e.g. `acceptance-test-writer`, `dsl-implementer`, `system-implementer`) amplify body verbosity more than rare agents (e.g. the `fix-*` recovery agents).
-- Restatement *between* the shared chunks and a per-agent body is double-counted — the operator pays for the same rule twice in the same prompt.
-- `${placeholder}` substitution is dispatcher-driven; the placeholder text itself is cheap, but the substituted value (e.g. `${scope-block}`, `${expected-outputs}`, `${changed-files}`) can be large. Prompt body wording that re-explains what a placeholder will contain is paid every dispatch regardless of size.
+- Every line in `preamble.md` / `scope.md` is paid on every dispatch of every agent: the highest-amplification surface.
+- Every line in a per-agent body is paid on every dispatch of that agent; frequently invoked agents (`acceptance-test-writer`, `dsl-implementer`, `system-implementer`) amplify more than rare ones (`fix-*`).
+- Restatement between the shared chunks and a body is double-counted.
+- `${placeholder}` values can be large, so prose re-explaining what a placeholder contains is paid every dispatch.
 
-Use this model to weight findings. A 10-line cut from `preamble.md` is paid on every dispatch; a 10-line cut from a once-per-failure `fix-*` body is paid only on failure.
-
-When estimating, use line count as a proxy (1 token ≈ 4 characters; line count is good enough for ranking). Do not pretend to give exact token counts.
+Weight findings by this model. Use line count as the proxy (no exact token counts).
 
 ## Inputs (what you analyse)
 
@@ -145,82 +143,7 @@ If your finding reads "this could be shorter, but I'm not sure it should be," it
 
 Each item is issue-ready: title, file:line, why, and the recommended fix (proposed replacement or `DELETE`), citing the evidence (which lens caught it, which sibling agents corroborate, plus the rough savings).
 
-```markdown
-# ATDD Runtime Prompts Audit Findings
-
-Per-agent prompts analysed: <count>
-Shared chunks analysed: <count>
-Estimated total savings: ~<lines> lines (rough, line-count proxy)
-
-## Top wins (read this first)
-
-(A short ranked list of the 3–5 highest-impact items, copied from the sections below with their section name and number, so the user can skim.)
-
-1. [Shared-chunk edits #1] Compress `preamble.md` "Trust the orchestrator's context" prose — saves ~<n> lines × <m> dispatches per ticket.
-2. ...
-
-## Per-agent body edits — `internal/atdd/assets/runtime/agents/atdd/<file>.md`
-
-(Omit this section entirely if there are no items.)
-
-### 1. [<file>.md] Drop restated anti-rediscovery rule (already in `preamble.md`)
-
-**File:** `internal/atdd/assets/runtime/agents/atdd/<file>.md:<line-range>`
-**Current:**
-> <existing prose>
-
-**Proposed:** DELETE these lines (or replace with a one-line cross-reference: `See preamble's anti-rediscovery rule. Exception: <task-specific carve-out>.`).
-**Estimated savings:** ~<n> lines per dispatch of this agent.
-
-**Evidence:**
-- `preamble.md:<line-range>` already states the rule.
-- The per-agent body adds no task-specific carve-out (or: the only carve-out is `<X>`, which can stay in one line).
-
-**Rationale:** <one or two sentences>
-
-### 2. [<file>.md] Compress `Why you were dispatched` paragraph
-...
-
-## Shared-chunk edits — `internal/atdd/assets/runtime/shared/<file>.md`
-
-(Omit this section entirely if there are no items.)
-
-### 1. [preamble.md] Replace prose enumeration with bullet list
-
-**File:** `internal/atdd/assets/runtime/shared/preamble.md:<line-range>`
-**Current lines:** <range>
-**Proposed wording:**
-> <exact markdown to replace, in the chunk's existing tone>
-
-**Estimated savings:** ~<n> lines × ~<m> dispatches per ticket = ~<n×m> line-equivalents.
-
-**Evidence:**
-- Appears in every dispatch (shared chunk).
-- (If applicable) Restated in `<per-agent body>`, which can also be dropped — see Per-agent body edits #<k>.
-
-**Rationale:** <one or two sentences>
-
-## Needs-decision — tradeoffs (NOT auto-applied)
-
-(Omit this section entirely if there are no items.)
-
-### 1. <Topic>
-
-**Observation:** <what the prompts do today>
-**Tradeoff:** <option A — savings, cost> vs <option B — savings, cost>
-**Suggested owner:** <self / `architecture-sync` / operator decision>
-**Question for the user:** <which option, or accept status quo?>
-
-## Out-of-scope findings (route elsewhere)
-
-(Omit this section entirely if there are no items.)
-
-### 1. <Finding>
-
-**Where:** `<file>:<lines>`
-**Issue:** <wrong / contradictory / out-of-sync — not merely verbose>
-**Suggested owner:** `process-audit` / `architecture-sync` / `/optivem:audit-tokens` / other.
-```
+Start with a header (prompts and chunks analysed, estimated total savings in lines) and a `## Top wins` list of the 3-5 highest-impact items. Then the sections, each omitted when empty and sorted by savings: `## Per-agent body edits` (file:lines, current text, proposed replacement or DELETE, estimated savings, evidence, rationale), `## Shared-chunk edits` (same, with lines x dispatches), `## Needs-decision` (observation, tradeoff, suggested owner, question; not auto-applied), `## Out-of-scope findings` (where, issue, suggested owner).
 
 ## After the findings
 

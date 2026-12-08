@@ -1,6 +1,6 @@
 ---
 name: workflow-logic-audit
-description: Audits the ATDD workflow orchestration (`internal/atdd/process/process-flow.yaml`) for logical soundness — call-graph reachability and dead/orphan processes, branch completeness, State-vs-Params data flow (clobber + upward-flow + strict-expand resolution), verify/expected-result coherence with the red-green model, scope/outputs/category consistency, YAML↔Go binding/action/agent cross-checks, and doc-block/comment drift. Returns issue-ready findings — read-only on the YAML and Go. Use when the user asks to review, audit, or logic-check the workflow / process flow.
+description: Audits the ATDD workflow (`internal/atdd/process/process-flow.yaml`) for logical soundness and returns issue-ready findings, read-only. Use when the user asks to review, audit, or logic-check the workflow / process flow.
 tools: Read, Glob, Grep
 model: opus
 ---
@@ -88,58 +88,7 @@ If a finding reads "this seems wrong but maybe it's intentional," it belongs und
 
 Each item is issue-ready: title, file and node/line range, why, and the recommended fix, citing the evidence lines (YAML + any Go it depends on).
 
-```markdown
-# Workflow logic audit findings
-
-Audited: internal/atdd/process/process-flow.yaml (+ load.go, gates/bindings.go, actions/bindings.go, driver/target.go, diagram/diagram.go cross-refs)
-
-## Flow & logic fixes
-
-(Omit this section entirely if there are no items.)
-
-### 1. [process-flow.yaml] <one-line summary>
-
-**Where:** `internal/atdd/process/process-flow.yaml:<lines>` (`<process / node id>`)
-
-**Change:** <exact edit — node/edge to add/remove/repoint, or comment to correct>
-
-**Evidence:**
-- `process-flow.yaml:<lines>` — <what it says now>
-- `<go file>:<lines>` — <the binding/action/target that justifies it>
-
-**Rationale:** <one or two sentences>
-
-## Missing branches / gaps — NOT auto-applied
-
-(Omit if empty.)
-
-### 1. <Branch or reachability hole>
-
-**Where:** `process-flow.yaml:<lines>`
-**What is missing:** <e.g. "GATE_REFACTOR_TYPE_CHOICE has no catch-all for an unrecognised value; sibling ticket branches do.">
-**Question for the user:** <the precise question whose answer fills the gap>
-
-## Needs-decision — design forks (NOT auto-applied)
-
-(Omit if empty.)
-
-### 1. <Topic>
-
-**Observation:** <what the flow does today, with line refs>
-**Options:** <A / B / C with the trade-off each carries>
-**Question for the user:** <which, or is the current behavior deliberate?>
-
-## Stale / contradictory wording — NOT auto-applied
-
-(Omit if empty.)
-
-### 1. [process-flow.yaml] "<exact quote>"
-
-**Conflict:**
-- Comment says: <quote + line>
-- Encoding / other comment says: <quote + line>
-**Question for the user:** Which is the source of truth?
-```
+Sections, each omitted when empty: `## Flow & logic fixes` (item: where, change, evidence, rationale), `## Missing branches / gaps` (where, what is missing, question), `## Needs-decision` (observation, options with trade-offs, question), `## Stale / contradictory wording` (conflicting quotes with lines, question). The last three are not auto-applied.
 
 ## After the findings
 
