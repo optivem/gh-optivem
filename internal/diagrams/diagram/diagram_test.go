@@ -1,15 +1,22 @@
 package diagram
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/optivem/gh-optivem/internal/atdd/process"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
+// loadDefaultFlow loads the shipped process-flow.yaml by path rather than via
+// internal/atdd/process: diagrams must not import internal/atdd (#222), so the
+// test reads the same file the renderer documents.
+func loadDefaultFlow() (*statemachine.Engine, error) {
+	return statemachine.LoadFile(filepath.Join("..", "..", "atdd", "process", "process-flow.yaml"))
+}
+
 func TestRender_AllProcessesAppearAsHeadings(t *testing.T) {
-	eng, err := process.Load()
+	eng, err := loadDefaultFlow()
 	if err != nil {
 		t.Fatalf("load default YAML: %v", err)
 	}
@@ -28,7 +35,7 @@ func TestRender_AllProcessesAppearAsHeadings(t *testing.T) {
 }
 
 func TestRender_SubFlowLinksToTargetProcess(t *testing.T) {
-	eng, err := process.Load()
+	eng, err := loadDefaultFlow()
 	if err != nil {
 		t.Fatalf("load default YAML: %v", err)
 	}
@@ -50,7 +57,7 @@ func TestRender_OutputIsDeterministic(t *testing.T) {
 	// Render twice and assert byte-equal output. Ordering bugs (map
 	// iteration leaking through) would surface as a random diff between
 	// the two runs.
-	eng, err := process.Load()
+	eng, err := loadDefaultFlow()
 	if err != nil {
 		t.Fatalf("load default YAML: %v", err)
 	}
@@ -180,7 +187,7 @@ processes:
 }
 
 func TestRenderExpanded_TopLevelSectionsPresent(t *testing.T) {
-	eng, err := process.Load()
+	eng, err := loadDefaultFlow()
 	if err != nil {
 		t.Fatalf("load default YAML: %v", err)
 	}
@@ -196,7 +203,7 @@ func TestRenderExpanded_TopLevelSectionsPresent(t *testing.T) {
 }
 
 func TestRenderExpanded_OutputIsDeterministic(t *testing.T) {
-	eng, err := process.Load()
+	eng, err := loadDefaultFlow()
 	if err != nil {
 		t.Fatalf("load default YAML: %v", err)
 	}
