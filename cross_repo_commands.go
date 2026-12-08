@@ -548,7 +548,7 @@ func restoreIndex(path string, data []byte, existed bool) error {
 
 // commitPathsInRepo is the --paths branch of commitOneRepo: stage only the
 // given paths, confirm, and commit.
-func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
+func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, err error) {
 	pathArgs := splitPaths(opts.Paths...)
 	// -A (pathspec-scoped) also stages deletions under the paths. A path
 	// whose rename or delete is already staged (git mv / git rm) matches
@@ -568,12 +568,27 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Every exit after this point except a successful commit (a decline, an
+	// early return, an error) puts the pre-stage index back, so this command
+	// never leaves its own staging behind.
+	defer func() {
+		if committed {
+			return
+		}
+		if rerr := restoreIndex(indexPath, preIndex, indexExisted); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("restoring the index in %s: %w", repo, rerr))
+		}
+	}()
 	if len(addArgs) > 0 {
 		if err := runGit(repo, append([]string{"add", "-A", "--"}, addArgs...)...); err != nil {
 			return false, fmt.Errorf("git add in %s: %w", repo, err)
 		}
 	}
-	if cleanCached, _ := gitCachedClean(repo); cleanCached {
+	cleanCached, err := gitCachedClean(repo)
+	if err != nil {
+		return false, fmt.Errorf("git diff --cached in %s: %w", repo, err)
+	}
+	if cleanCached {
 		// Nothing staged. Fine when the paths are unchanged, but a path that
 		// still shows changes (e.g. a submodule with a dirty worktree, which
 		// git add cannot stage) must not read as success.
@@ -604,9 +619,7 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (bool, error) {
 		return false, err
 	}
 	if !ok {
-		if err := restoreIndex(indexPath, preIndex, indexExisted); err != nil {
-			return false, fmt.Errorf("restoring the index in %s after declining: %w", repo, err)
-		}
+		// The deferred restore puts the index back.
 		fmt.Println("  ✗ Skipped (unstaged)")
 		return false, nil
 	}

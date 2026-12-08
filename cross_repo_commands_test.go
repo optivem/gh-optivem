@@ -365,8 +365,6 @@ func TestCommitPaths_Declined_RestoresUnmergedIndex(t *testing.T) {
 	}
 }
 
-// TestSyncOneRepo_FailurePrintsHeadHint drives the sync per-repo step with a
-// failing pull on a repo whose HEAD is already on the remote.
 // TestCommitPaths_FreshRepoWithoutIndex: a repo that never had an add has no
 // index file; --paths must still work, and a decline must leave it untracked.
 func TestCommitPaths_FreshRepoWithoutIndex(t *testing.T) {
@@ -392,6 +390,9 @@ func TestCommitPaths_FreshRepoWithoutIndex(t *testing.T) {
 	if got := strings.TrimSpace(captureGitOut(t, declined, "status", "--porcelain")); got != "?? f.txt" {
 		t.Errorf("want f.txt untracked again, got %q", got)
 	}
+	if _, err := os.Stat(filepath.Join(declined, ".git", "index.lock")); err == nil {
+		t.Errorf("index.lock must not remain after a decline")
+	}
 
 	accepted := newFresh("accepted")
 	confirmCommit = func(string, commitOptions) (bool, error) { return true, nil }
@@ -400,6 +401,8 @@ func TestCommitPaths_FreshRepoWithoutIndex(t *testing.T) {
 	}
 }
 
+// TestSyncOneRepo_FailurePrintsHeadHint drives the sync per-repo step with a
+// failing pull on a repo whose HEAD is already on the remote.
 func TestSyncOneRepo_FailurePrintsHeadHint(t *testing.T) {
 	_, a := initBareAndClone(t)
 	r, w, err := os.Pipe()
@@ -1519,5 +1522,21 @@ func TestCommitPaths_ChangesButNothingStaged_Errors(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "nothing was committed") {
 		t.Errorf("want a specific message, got %v", err)
+	}
+}
+
+// TestCommitPaths_EarlyExitRestoresIndex: a missing message (an exit after
+// staging, not a decline) must still put the pre-stage index back.
+func TestCommitPaths_EarlyExitRestoresIndex(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "r")
+	initTestRepo(t, repo)
+	writeFile(t, filepath.Join(repo, "seed.txt"), "changed\n")
+
+	committed, err := commitOneRepo(repo, "", commitOptions{Paths: []string{"seed.txt"}})
+	if err == nil || committed {
+		t.Fatalf("want a missing-message error, got committed=%v err=%v", committed, err)
+	}
+	if got := strings.TrimSpace(captureGitOut(t, repo, "diff", "--cached", "--name-only")); got != "" {
+		t.Errorf("index must be restored after the early exit, still staged: %q", got)
 	}
 }
