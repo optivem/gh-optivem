@@ -32,7 +32,8 @@ func monolithRawFlags() *config.RawFlags {
 // → steps.BuildOptivemYAML) so the in-memory and on-disk surfaces can
 // not drift.
 func TestBuildConfig_HappyPath(t *testing.T) {
-	t.Parallel()
+	// Not parallel: stubExistenceChecks swaps package-level globals, and a
+	// parallel sibling's Cleanup would restore the real gh probe mid-run.
 	stubExistenceChecks(t, nil, nil)
 	pc, err := BuildConfig(monolithRawFlags())
 	if err != nil {
@@ -65,7 +66,7 @@ func TestBuildConfig_HappyPath(t *testing.T) {
 // BuildConfig does not swallow validation failures or fall back to a
 // partial config.
 func TestBuildConfig_ValidationError(t *testing.T) {
-	t.Parallel()
+	// Not parallel: see TestBuildConfig_HappyPath.
 	stubExistenceChecks(t, nil, nil)
 	f := monolithRawFlags()
 	f.Arch = "" // required
