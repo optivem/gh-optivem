@@ -329,6 +329,11 @@ type Options struct {
 	// silently substituting an empty path.
 	Language string
 
+	// ReferenceDir is a read-only checkout of a reference implementation (for
+	// example optivem/shop) the agent copies patterns from. Substituted into
+	// ${reference-section}; empty renders nothing.
+	ReferenceDir string
+
 	// InnerLoopMode is the dispatch's resolved inner-loop mode
 	// (projectconfig.InnerLoopMode as a string). It selects the text rendered
 	// into ${inner-loop-section}: test-after inlines the shared chunk; none /
@@ -1023,6 +1028,9 @@ func renderPrompt(opts Options) (string, error) {
 	// Always registered: empty (renders nothing) unless the operator answered
 	// "no" at a redo gate and said what should change (plan 20261110-1130).
 	params["feedback-section"] = renderFeedbackSection(opts.Feedback)
+	// Always registered: empty (renders nothing) unless the operator pointed
+	// the run at a reference implementation with --reference.
+	params["reference-section"] = renderReferenceSection(opts.ReferenceDir)
 	// Checklist is load-bearing for the four task subtypes whose cycles
 	// consume ${checklist} (system-redesign, external-system-redesign,
 	// system-refactor, test-refactor). Same rationale as
@@ -1535,6 +1543,16 @@ func renderRefinementFeedbackSection(feedback string) string {
 	return "### Feedback from the previous round\n\n" +
 		"This is a refine round: the Three Amigos reviewed your previous draft and have not agreed yet. Your previous draft is already in the parsed-concepts file. Address this feedback and settle the open questions; change nothing else.\n\n" +
 		strings.TrimSpace(feedback) + "\n"
+}
+
+// renderReferenceSection renders the pointer to the reference implementation
+// the agent takes patterns from, or "" when none was given.
+func renderReferenceSection(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	return "### Reference implementation\n\n" +
+		"A reference implementation (the shop) is checked out at `" + filepath.ToSlash(dir) + "`. Read it for patterns: how it structures its tests, DSL and drivers, and its naming. Model your code on it where it fits, and never modify anything under that path.\n"
 }
 
 // renderFeedbackSection renders the operator's feedback from a declined

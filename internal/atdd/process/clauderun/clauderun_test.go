@@ -3450,3 +3450,32 @@ func TestRenderPrompt_UseCaseMerger(t *testing.T) {
 		t.Error("an empty ${acceptance-criteria} must fail the merger render")
 	}
 }
+
+// The test-writing agents of a characterize (or implement) run read a
+// reference implementation named by --reference, and render nothing for it
+// when none was given.
+func TestRenderPrompt_ReferenceSection(t *testing.T) {
+	for _, agent := range []string{
+		"acceptance-test-writer", "dsl-implementer",
+		"system-driver-adapter-implementer", "external-system-driver-adapter-implementer",
+	} {
+		opts := renderMatrixOpts(projectconfig.ArchMonolith, "system", "api")
+		opts.Agent = agent
+		opts.ReferenceDir = "/work/shop"
+		got, err := renderPrompt(opts)
+		if err != nil {
+			t.Fatalf("%s: renderPrompt: %v", agent, err)
+		}
+		mustContain(t, got, "### Reference implementation")
+		mustContain(t, got, "`/work/shop`")
+
+		opts.ReferenceDir = ""
+		got, err = renderPrompt(opts)
+		if err != nil {
+			t.Fatalf("%s: renderPrompt without reference: %v", agent, err)
+		}
+		if strings.Contains(got, "Reference implementation") {
+			t.Errorf("%s: no --reference must render no reference section", agent)
+		}
+	}
+}

@@ -19,6 +19,8 @@ ${use-case-traceability}
 
 ${review-findings-section}
 
+${reference-section}
+
 ${feedback-section}
 
 ## Steps

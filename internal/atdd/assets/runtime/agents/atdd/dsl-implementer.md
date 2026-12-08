@@ -32,6 +32,8 @@ No substituted input — discover `TODO: DSL` prototypes by reading the files un
 
 ${review-findings-section}
 
+${reference-section}
+
 ${feedback-section}
 
 ## Steps

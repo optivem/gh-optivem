@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -35,5 +37,31 @@ func TestNewCharacterizeCmd_Wiring(t *testing.T) {
 	}
 	if strings.Contains(cmd.Long+cmd.Example, "shop") {
 		t.Error("help text must use myorg/myrepo-style placeholders, not shop")
+	}
+}
+
+// TestCharacterizeReferenceFlag: --reference is shared with implement and
+// must name an existing directory.
+func TestCharacterizeReferenceFlag(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"characterize", "implement"} {
+		cmd, _, err := newRootCmd().Find([]string{verb})
+		if err != nil || cmd.Flags().Lookup("reference") == nil {
+			t.Errorf("%s: missing --reference (%v)", verb, err)
+		}
+	}
+	dir := t.TempDir()
+	if err := (&driverRunFlags{reference: dir, keepRuns: 10, keepRunHistory: 100}).validate(); err != nil {
+		t.Errorf("an existing directory must be accepted: %v", err)
+	}
+	if err := (&driverRunFlags{reference: dir + "/missing", keepRuns: 10, keepRunHistory: 100}).validate(); err == nil {
+		t.Error("a missing directory must be rejected")
+	}
+	file := filepath.Join(dir, "f.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&driverRunFlags{reference: file, keepRuns: 10, keepRunHistory: 100}).validate(); err == nil {
+		t.Error("a file must be rejected")
 	}
 }

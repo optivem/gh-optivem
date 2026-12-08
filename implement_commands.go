@@ -210,6 +210,7 @@ type driverRunFlags struct {
 	logLevel       string
 	verbose        bool
 	workspace      string
+	reference      string
 	keepRuns       int
 	keepRunHistory int
 	showPrompt     bool
@@ -219,6 +220,7 @@ func (f *driverRunFlags) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.headless, "headless", false, "Run the claude subprocess in headless `claude -p` mode (no interactive UI; structured JSON envelope captured for the exit banner)")
 	cmd.Flags().BoolVar(&f.manualAgents, "manual-agents", false, "Fall back to v1 manual dispatch: pause and let the operator launch each agent in a separate window")
 	cmd.Flags().StringVar(&f.workspace, "workspace", "", "Workspace root containing one clone per repo (default: parent directory of CWD). Each clone dir must be named after the repo-name component of its slug; symlink outliers into place.")
+	cmd.Flags().StringVar(&f.reference, "reference", "", "Folder of a reference implementation (a checkout of optivem/shop) the agents read for patterns, read-only. Default: none")
 	cmd.Flags().StringVar(&f.logFile, "log-file", "", "Mirror everything stdout/stderr emit during the run to this file (in addition to streaming live)")
 	cmd.Flags().StringVar(&f.logLevel, "log-level", "detail", "Verbosity of --log-file: phase (workflow trace + prompts only) or detail (everything, default)")
 	cmd.Flags().BoolVarP(&f.verbose, "verbose", "v", false, "Stream the full firehose (subprocess stdout and stderr, agent body, prompt-prep banners) to the terminal. Default: terminal shows only workflow trace lines, agent enter/exit banners, and prompts")
@@ -230,6 +232,15 @@ func (f *driverRunFlags) register(cmd *cobra.Command) {
 func (f *driverRunFlags) validate() error {
 	if f.headless && f.manualAgents {
 		return errors.New("--headless cannot be combined with --manual-agents: manual dispatch waits for an operator on stdin, and a headless run never does")
+	}
+	if f.reference != "" {
+		info, err := os.Stat(f.reference)
+		if err != nil {
+			return fmt.Errorf("--reference %s: %w", f.reference, err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("--reference %s: not a directory (pass a checkout of the reference implementation, e.g. optivem/shop)", f.reference)
+		}
 	}
 	if err := validateKeepRuns(f.keepRuns); err != nil {
 		return err
@@ -266,6 +277,11 @@ func runDriverCommand(cmd *cobra.Command, f *driverRunFlags, opts driver.Options
 		terminalLevel = outlog.Detail
 	}
 	opts.Headless = f.headless
+	if f.reference != "" {
+		abs, err := filepath.Abs(f.reference)
+		exitSetup("config", err)
+		opts.ReferenceDir = abs
+	}
 	opts.ManualAgents = f.manualAgents
 	opts.Override = hooks
 	opts.YAMLPath = cfg.ProcessFlow

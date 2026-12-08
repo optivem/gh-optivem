@@ -408,6 +408,7 @@ gh optivem implement 42 --target system --channel api          # API team: its s
 | `--headless` | Run the claude subprocess headless (`claude -p ... --output-format stream-json --verbose --allowedTools <list>`); a structured JSON envelope is captured for the exit banner, which also shows the step's auth source: the raw `apiKeySource` value from Claude Code's init event (`auth: <value>`), with `(bills the API)` added when it is `ANTHROPIC_API_KEY`. The child gets a least-privilege permission allowlist (`Read, Glob, Grep, Edit, Write, Bash(gh optivem *)` by default; an agent's `tools:` frontmatter replaces it). Path scope is still enforced afterwards by `validate-outputs-and-scopes`. |
 | `--manual-agents` | v1 fallback: pause at each user-task node and let the operator launch the agent manually. |
 | `--show-prompt` | Dump each agent's full rendered prompt before dispatch. Default: summary banner only. |
+| `--reference <dir>` | A checkout of a reference implementation (normally `optivem/shop`) that the test-writing agents (acceptance tests, DSL, system and external-system drivers) read for patterns, read-only. Shared by `implement` and `characterize`. Default: none. |
 | `--verbose` / `-v` | Stream the full firehose to the terminal (subprocess output, agent body, prompt-prep banners). |
 | `--log-file <path>` | Mirror everything stdout/stderr emit during the run to this file. |
 | `--log-level <lvl>` | Narrow the `--log-file` capture to `phase` (workflow trace + prompts) instead of `detail`. Pairs with `--log-file`. |
@@ -488,7 +489,8 @@ Each use case then gets its WIP gate removed and its acceptance criteria deleted
 - **Safety gate**: after every commit, and once at the end, the run checks that no system code changed since it started (committed, uncommitted or new files under the system paths) and that no test assertion was removed. Either one halts the run; there is no fix agent for it. Failing tests are fixed by a characterization fixer that may edit tests, DSL, drivers, stubs and simulators, never system code.
 - **External stand-ins**: stubs and simulators may change; when they do, the run restarts only them with `gh optivem system start --restart --external-only` (see [Start system](#start-system)).
 - **Resume**: run the same command again on the same branch. Done use cases are read back from the committed files, done layers from their commits.
-- **Flags**: the `implement` run flags (`--headless`, `--manual-agents`, `--workspace`, `--log-file`, `--log-level`, `--verbose`, `--keep-runs`, `--keep-run-history`, `--show-prompt`; see [Flags](#flags)). No `--target`, `--channel` or `--autonomous`; `--auto` is the root flag.
+- **Flags**: the `implement` run flags (`--headless`, `--manual-agents`, `--workspace`, `--log-file`, `--log-level`, `--verbose`, `--keep-runs`, `--keep-run-history`, `--show-prompt`, `--reference`; see [Flags](#flags)). No `--target`, `--channel` or `--autonomous`; `--auto` is the root flag.
+- **Shop as pattern source**: shop is the reference agents read for patterns, a greeter only provides plumbing. Clone `optivem/shop` next to the legacy repo and run `gh optivem characterize --reference ../shop`; the agents are then told its absolute path and read it, never modify it. The folder must exist (a missing one fails the run before it starts). Without `--reference` the agents see no reference.
 - `kind: system` projects only (monolith and multitier); refused on `kind: component`.
 
 ## System verbs

@@ -167,6 +167,11 @@ type Options struct {
 	// and for shell-outs. Optional; defaults to cwd.
 	RepoPath string
 
+	// ReferenceDir, when non-empty, is the absolute path of a reference
+	// implementation (e.g. a shop checkout) the dispatched agents read for
+	// patterns. Rendered into the agent prompts' ${reference-section}.
+	ReferenceDir string
+
 	// Headless flips agent dispatch into `claude -p` (one-shot, no
 	// interactive UI) mode. Default (false) runs `claude` interactively
 	// so the operator can observe / interject. Human-STOP semantics are
@@ -1578,6 +1583,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			Architecture:        ctx.GetString("architecture"),
 			Subtype:             ctx.GetString("subtype"),
 			Language:            ctx.GetString("language"),
+			ReferenceDir:        opts.ReferenceDir,
 			ScopeRead:           scopeRead,
 			ScopeWrite:          scopeWrite,
 			ScopeRationale:      scopeRationale,

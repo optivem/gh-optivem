@@ -20,6 +20,8 @@ ${scope-block}
 - `architecture` — the architecture variant (monolith / multitier) the implementation targets.
 - `external-system-name` — the external system whose driver adapters this dispatch must implement. Implement only the `${external-system-name}` adapters (under `${external-system-driver-adapter}`) and modify no other external system's adapters.
 
+${reference-section}
+
 ${feedback-section}
 
 ## Steps

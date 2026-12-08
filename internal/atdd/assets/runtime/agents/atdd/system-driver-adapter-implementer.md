@@ -22,6 +22,8 @@ ${scope-block}
 
 ${review-findings-section}
 
+${reference-section}
+
 ${feedback-section}
 
 ## Steps
