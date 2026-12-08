@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"os"
 	"context"
 	"errors"
 	"os/exec"
@@ -318,5 +319,35 @@ func TestServicesFromUpArgs(t *testing.T) {
 	}
 	if got := servicesFromUpArgs([]string{"-f", "c.yml", "up", "-d", "--build"}); len(got) != 0 {
 		t.Errorf("whole-stack up: got %v, want none", got)
+	}
+}
+
+func TestDownRunsAfterInterrupt(t *testing.T) {
+	Interrupt(os.Interrupt)
+	t.Cleanup(ResetInterrupt)
+	var ran []string
+	origC, origP, origD := cleanupCompose, cleanupCapture, cleanupDocker
+	t.Cleanup(func() { cleanupCompose, cleanupCapture, cleanupDocker = origC, origP, origD })
+	cleanupCompose = func(ctx context.Context, cwd string, args ...string) error {
+		if ctx == nil || ctx.Err() != nil {
+			t.Errorf("cleanup ctx must be live, got %v", ctx)
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("cleanup ctx must be bounded")
+		}
+		ran = append(ran, strings.Join(args, " "))
+		return nil
+	}
+	cleanupCapture = func(context.Context, string, ...string) (string, error) { return "", nil }
+	cleanupDocker = func(context.Context, string, ...string) error { return nil }
+	sys := &SystemConfig{Systems: []SystemEntry{{Label: "a", ComposeFile: "a.yml"}, {Label: "b", ComposeFile: "b.yml"}}}
+	if err := Down(sys, "."); err != nil {
+		t.Fatalf("Down after interrupt must run, got %v", err)
+	}
+	if len(ran) != 2 {
+		t.Fatalf("both systems must be stopped, ran %v", ran)
+	}
+	if err := Clean(sys, "."); err != nil || len(ran) != 4 {
+		t.Fatalf("Clean after interrupt: %v ran %v", err, ran)
 	}
 }

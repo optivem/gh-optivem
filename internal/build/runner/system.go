@@ -541,13 +541,11 @@ func printEndpointsForEntry(w io.Writer, s SystemEntry) {
 
 // Down brings down every system in sys (compose down + container cleanup).
 // Errors per-system are reported but do not short-circuit the loop, so a
-// partial cleanup still proceeds.
+// partial cleanup still proceeds. Down is cleanup: it also runs after an
+// interrupt (it does not return errInterrupted), with its own bounded context.
 func Down(sys *SystemConfig, cwd string) error {
 	var firstErr error
 	for _, s := range sys.Systems {
-		if Interrupted() != nil {
-			return errInterrupted()
-		}
 		fmt.Fprintf(os.Stdout, "\n=== Stop %s ===\n", s.Label)
 		if err := downOne(s, cwd); err != nil {
 			fmt.Fprintf(os.Stderr, "warn: down %s: %v\n", s.Label, err)
@@ -568,11 +566,11 @@ func Down(sys *SystemConfig, cwd string) error {
 func Clean(sys *SystemConfig, cwd string) error {
 	var firstErr error
 	for _, s := range sys.Systems {
-		if Interrupted() != nil {
-			return errInterrupted()
-		}
 		fmt.Fprintf(os.Stdout, "\n=== Clean %s ===\n", s.Label)
-		if err := runCompose(cwd, "-f", s.ComposeFile, "down", "-v", "--rmi", "local"); err != nil {
+		ctx, cancel := cleanupContext()
+		err := cleanupCompose(ctx, cwd, "-f", s.ComposeFile, "down", "-v", "--rmi", "local")
+		cancel()
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "warn: clean %s: %v\n", s.Label, err)
 			if firstErr == nil {
 				firstErr = err
@@ -582,14 +580,29 @@ func Clean(sys *SystemConfig, cwd string) error {
 	return firstErr
 }
 
-// cleanupCtx is the context of the stop/clean commands: not bound to the
+// cleanupTimeout bounds each stop/clean command, so a hung docker after Ctrl+C
+// cannot block the CLI forever (a second signal also exits at once).
+var cleanupTimeout = 5 * time.Minute
+
+// cleanupContext is the context of the stop/clean commands: not bound to the
 // interrupt context, so they still run after Ctrl+C (see newChildCmd).
-var cleanupCtx = context.Background()
+func cleanupContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), cleanupTimeout)
+}
+
+// The docker calls of stop/clean, vars so tests need no docker.
+var (
+	cleanupCompose = runComposeCtx0
+	cleanupCapture = dockerCaptureCtx
+	cleanupDocker  = runDockerCtx
+)
 
 func downOne(s SystemEntry, cwd string) error {
 	// `down` ignores its own exit code in PS1 (`2>$null`); we surface it here
 	// because the caller (Up) decides what to do with it.
-	if err := runComposeCtx0(cleanupCtx, cwd, "-f", s.ComposeFile, "down"); err != nil {
+	ctx, cancel := cleanupContext()
+	defer cancel()
+	if err := cleanupCompose(ctx, cwd, "-f", s.ComposeFile, "down"); err != nil {
 		return err
 	}
 	if s.ContainerName == "" {
@@ -598,7 +611,7 @@ func downOne(s SystemEntry, cwd string) error {
 	// Force-remove any stray containers matching the project name. Filter
 	// "name=" is a substring match in docker, so this catches sibling/orphan
 	// containers from previous runs.
-	out, err := dockerCaptureCtx(cleanupCtx, cwd, "ps", "-aq", "--filter", "name="+s.ContainerName)
+	out, err := cleanupCapture(ctx, cwd, "ps", "-aq", "--filter", "name="+s.ContainerName)
 	if err != nil {
 		return nil // probe-only; don't fail Down on a missing daemon
 	}
@@ -607,7 +620,7 @@ func downOne(s SystemEntry, cwd string) error {
 		return nil
 	}
 	args := append([]string{"rm", "-f"}, ids...)
-	_ = runDockerCtx(cleanupCtx, cwd, args...)
+	_ = cleanupDocker(ctx, cwd, args...)
 	return nil
 }
 
@@ -617,10 +630,10 @@ func downOne(s SystemEntry, cwd string) error {
 // FATAL line is self-contained — the live stream may have scrolled off or
 // been redirected to a log file the user does not look at.
 func runCompose(cwd string, args ...string) error {
-	return runComposeCtx0(nil, cwd, args...)
+	return runComposeCtx0(currentInterruptCtx(), cwd, args...)
 }
 
-// runComposeCtx0 is runCompose with an explicit ctx (nil = the interrupt ctx).
+// runComposeCtx0 is runCompose with an explicit ctx (callers pass the interrupt ctx or their own).
 func runComposeCtx0(ctx context.Context, cwd string, args ...string) error {
 	full := append([]string{"compose"}, args...)
 	cmd := newChildCmd(ctx, "docker", full...)
@@ -678,10 +691,10 @@ func runComposeCtx(cwd string, timeout time.Duration, args ...string) error {
 // runDocker executes `docker <args...>` with output streamed to the user
 // and the last 16 KB mirrored into the returned error.
 func runDocker(cwd string, args ...string) error {
-	return runDockerCtx(nil, cwd, args...)
+	return runDockerCtx(currentInterruptCtx(), cwd, args...)
 }
 
-// runDockerCtx is runDocker with an explicit ctx (nil = the interrupt ctx).
+// runDockerCtx is runDocker with an explicit ctx (callers pass the interrupt ctx or their own).
 func runDockerCtx(ctx context.Context, cwd string, args ...string) error {
 	cmd := newChildCmd(ctx, "docker", args...)
 	cmd.Dir = cwd
@@ -698,10 +711,10 @@ func runDockerCtx(ctx context.Context, cwd string, args ...string) error {
 // dockerCapture runs `docker <args...>` and returns its stdout. Used for
 // machine-readable docker queries (e.g. `docker ps -aq`).
 func dockerCapture(cwd string, args ...string) (string, error) {
-	return dockerCaptureCtx(nil, cwd, args...)
+	return dockerCaptureCtx(currentInterruptCtx(), cwd, args...)
 }
 
-// dockerCaptureCtx is dockerCapture with an explicit ctx (nil = the interrupt ctx).
+// dockerCaptureCtx is dockerCapture with an explicit ctx (callers pass the interrupt ctx or their own).
 func dockerCaptureCtx(ctx context.Context, cwd string, args ...string) (string, error) {
 	cmd := newChildCmd(ctx, "docker", args...)
 	cmd.Dir = cwd
@@ -714,7 +727,7 @@ func dockerCaptureCtx(ctx context.Context, cwd string, args ...string) (string, 
 // returned error so the cause (bad compose file, daemon down) is self-contained
 // rather than a bare "exit status N".
 func dockerCaptureChecked(cwd string, args ...string) (string, error) {
-	cmd := newChildCmd(nil, "docker", args...)
+	cmd := newChildCmd(currentInterruptCtx(), "docker", args...)
 	cmd.Dir = cwd
 	var stderr strings.Builder
 	cmd.Stderr = &stderr

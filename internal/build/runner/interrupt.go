@@ -78,7 +78,7 @@ func currentInterruptCtx() context.Context {
 // (e.g. docker compose down) must therefore pass its own non-nil ctx (such as
 // context.Background()) here; a nil ctx would bind the cleanup command to the
 // cancelled interrupt context and kill it at once. Down and Clean do so (see
-// cleanupCtx), so `gh optivem test` still stops the stack after Ctrl+C.
+// cleanupContext), so `gh optivem test` still stops the stack after Ctrl+C.
 //
 // newChildCmd builds an exec.Cmd bound to the interrupt context (and ctx, when
 // non-nil): on Interrupt the child receives the same signal (Kill where the

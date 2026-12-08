@@ -921,7 +921,7 @@ func runShell(command, cwd string, env map[string]string) error {
 	if len(parts) == 0 {
 		return errors.New("empty command")
 	}
-	cmd := newChildCmd(nil, pathx.NormalizeExe(parts[0]), parts[1:]...)
+	cmd := newChildCmd(currentInterruptCtx(), pathx.NormalizeExe(parts[0]), parts[1:]...)
 	cmd.Dir = cwd
 	tail := &tailWriter{cap: 16 * 1024}
 	cmd.Stdout = io.MultiWriter(os.Stdout, tail)
