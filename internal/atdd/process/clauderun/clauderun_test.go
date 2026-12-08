@@ -3479,3 +3479,34 @@ func TestRenderPrompt_ReferenceSection(t *testing.T) {
 		}
 	}
 }
+
+func TestHeadlessArgs_ReferenceDirAddsAddDir(t *testing.T) {
+	with := headlessArgs(RunOpts{ReferenceDir: "/work/shop"}, "P")
+	found := false
+	for _, a := range with {
+		if a == "--add-dir=/work/shop" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("argv lacks --add-dir: %q", with)
+	}
+	for _, a := range headlessArgs(RunOpts{}, "P") {
+		if strings.HasPrefix(a, "--add-dir") {
+			t.Errorf("no reference must add no --add-dir, got %q", a)
+		}
+	}
+}
+
+func TestDispatch_ReferenceDirReachesClaudeRun(t *testing.T) {
+	gitFake := &fakeGit{out: [][]byte{[]byte("aaaa\n"), []byte("aaaa\n")}}
+	claudeFake := &fakeClaude{}
+	opts := newOpts()
+	opts.ReferenceDir = "/work/shop"
+	if _, err := Dispatch(context.Background(), Deps{Claude: claudeFake, Git: gitFake}, opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(claudeFake.calls) != 1 || claudeFake.calls[0].ReferenceDir != "/work/shop" {
+		t.Fatalf("RunOpts.ReferenceDir not set: %+v", claudeFake.calls)
+	}
+}

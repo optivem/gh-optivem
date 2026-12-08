@@ -554,6 +554,9 @@ type RunOpts struct {
 	Headless bool
 	Model    string
 	Effort   string
+	// ReferenceDir, when set, is passed as --add-dir so the child may read
+	// the reference implementation outside its working directory.
+	ReferenceDir string
 	// AllowedTools overrides DefaultHeadlessAllowedTools for headless
 	// runs; empty → default. runInteractive ignores it.
 	AllowedTools []string
@@ -846,6 +849,7 @@ func runDispatchAttempt(ctx context.Context, deps Deps, opts Options, runnerStdo
 		Headless:          opts.Headless,
 		Model:             opts.Model,
 		Effort:            opts.Effort,
+		ReferenceDir:      opts.ReferenceDir,
 		AllowedTools:      opts.AllowedTools,
 		Dir:               opts.RepoPath,
 		Stdin:             opts.Stdin,
@@ -2311,6 +2315,11 @@ func claudeTuningArgs(opts RunOpts) []string {
 	}
 	if opts.Effort != "" {
 		args = append(args, "--effort", opts.Effort)
+	}
+	if opts.ReferenceDir != "" {
+		// The = form takes exactly one value: --add-dir is variadic and
+		// would otherwise swallow the positional prompt of an interactive run.
+		args = append(args, "--add-dir="+opts.ReferenceDir)
 	}
 	return args
 }
