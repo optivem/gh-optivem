@@ -48,3 +48,32 @@ func TestSnapshotResults_QuietForReadableAndMissing(t *testing.T) {
 		t.Fatalf("readable + missing: snap=%d note=%q", len(snap), buf.String())
 	}
 }
+
+// A suite added whole by the merge must not keep the earlier run's time or
+// timestamp: its time is the sum of the cases added and its timestamp the new
+// run's.
+func TestMergeJUnit_WholeSuiteGetsFreshTimes(t *testing.T) {
+	old := []byte(`<testsuites><testsuite name="B" tests="2" failures="0" time="99.5" timestamp="2020-01-01T00:00:00"><testcase classname="c" name="x" time="1.5"/><testcase classname="c" name="y" time="2"/></testsuite></testsuites>`)
+	cur := []byte(`<testsuites><testsuite name="A" tests="1" time="3" timestamp="2024-05-05T10:00:00"><testcase classname="c" name="z" time="3"/></testsuite></testsuites>`)
+	out, ok, err := mergeJUnit(old, cur)
+	if err != nil || !ok {
+		t.Fatalf("merge: ok=%v err=%v", ok, err)
+	}
+	if !strings.Contains(string(out), `name="B" tests="2" failures="0" time="3.5" timestamp="2024-05-05T10:00:00"`) {
+		t.Fatalf("merged suite kept stale times: %s", out)
+	}
+	if strings.Contains(string(out), "2020-01-01") || strings.Contains(string(out), "99.5") {
+		t.Fatalf("old time/timestamp survived: %s", out)
+	}
+}
+
+// Kotlin top-level declarations of Foo.kt compile into a FooKt facade class:
+// its result file is still produced while Foo.kt exists, stale once it is gone.
+func TestMergeStaleKotlinFacadeClass(t *testing.T) {
+	if !mergeStaleFixture(t, "com.shop.OrdersKt", map[string]string{"src/Orders.kt": "fun placeOrder() {}"}) {
+		t.Error("FooKt facade of an existing Foo.kt must be restored")
+	}
+	if mergeStaleFixture(t, "com.shop.GoneKt", map[string]string{"src/Orders.kt": "fun placeOrder() {}"}) {
+		t.Error("FooKt facade of a deleted Foo.kt must stay stale")
+	}
+}

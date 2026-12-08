@@ -641,7 +641,13 @@ func (t dotnetTerm) matches(name string) bool {
 	return false
 }
 
-var dotnetTermRE = regexp.MustCompile(`(?:FullyQualifiedName|Name|DisplayName)\s*(~|=)\s*([^|&()!]+)`)
+// dotnetTermRE starts at a word boundary so a longer property such as
+// `ClassName~x` or `TestName=x` is not read as its `Name` suffix. The `&` of a
+// filter is deliberately read as OR here, and `=` keeps its last-segment
+// fallback: reports without class info give only bare method names, so a
+// stricter reading would report a test that ran as "never executed". Both only
+// widen this after-the-fact check; what the runner executes is dotnet's own.
+var dotnetTermRE = regexp.MustCompile(`\b(?:FullyQualifiedName|Name|DisplayName)\s*(~|=)\s*([^|&()!]+)`)
 
 // dotnetFilterTerms returns the operands of a dotnet filter expression, or nil
 // when the token is not one (no `Property~`/`Property=` operand).

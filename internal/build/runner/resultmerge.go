@@ -187,6 +187,11 @@ func (s resultSnapshot) stillProduced(path string, index func() *sourceIndex) bo
 		if idx.stems[c.name] || (!c.pathDerived && idx.decls[c.name]) {
 			return true
 		}
+		// Kotlin compiles the top-level declarations of Foo.kt into a `FooKt`
+		// facade class that no source file or declaration names.
+		if base, ok := strings.CutSuffix(c.name, "Kt"); ok && base != "" && idx.stems[base] {
+			return true
+		}
 	}
 	return false
 }
@@ -482,6 +487,47 @@ func setCounters(tag string, vals map[string]int) string {
 	return tag
 }
 
+var (
+	timeAttrRE       = regexp.MustCompile(`(\stime\s*=\s*["'])[^"']*(["'])`)
+	timestampAttrRE  = regexp.MustCompile(`(\stimestamp\s*=\s*["'])[^"']*(["'])`)
+	timestampValueRE = regexp.MustCompile(`\stimestamp\s*=\s*["']([^"']*)["']`)
+	caseTimeRE       = regexp.MustCompile(`^<[^>]*\stime\s*=\s*["']([^"']*)["']`)
+)
+
+// firstTimestamp is the timestamp attribute of the first suite of cur ("" when
+// it has none), the run time a suite added by the merge is stamped with.
+func firstTimestamp(cur []byte, doc junitDoc) string {
+	if len(doc.suites) == 0 {
+		return ""
+	}
+	su := doc.suites[0]
+	if m := timestampValueRE.FindSubmatch(cur[su.openStart:su.openEnd]); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+// freshenTimes rewrites the time and timestamp of a suite added whole by the
+// merge: time becomes the sum of the added cases' own times (the old suite's
+// time also counted cases that were not added), and timestamp the new run's, so
+// the suite no longer claims the earlier run's duration and moment. An absent
+// attribute stays absent.
+func freshenTimes(tag string, cases []rawCase, timestamp string) string {
+	var total float64
+	for _, c := range cases {
+		if m := caseTimeRE.FindStringSubmatch(c.raw); m != nil {
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+				total += v
+			}
+		}
+	}
+	tag = timeAttrRE.ReplaceAllString(tag, "${1}"+strconv.FormatFloat(total, 'f', -1, 64)+"${2}")
+	if timestamp != "" {
+		tag = timestampAttrRE.ReplaceAllString(tag, "${1}"+timestamp+"${2}")
+	}
+	return tag
+}
+
 func caseDeltas(cases []rawCase) map[string]int {
 	d := map[string]int{"tests": len(cases)}
 	for _, c := range cases {
@@ -529,6 +575,10 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 			have[c.key()] = true
 		}
 	}
+	curTimestamp := ""
+	if curDoc.hasRoot {
+		curTimestamp = firstTimestamp(cur, curDoc)
+	}
 	// Cases to add per target suite index of cur; wholly new suites separately.
 	add := map[int][]rawCase{}
 	rootDeltas := map[string]int{} // every case added, for the <testsuites> totals
@@ -562,6 +612,7 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 				tag = strings.TrimSuffix(tag, "/>")
 				tag = strings.TrimSuffix(strings.TrimSuffix(tag, ">"), "/")
 				tag = setCounters(tag, caseDeltas(fresh))
+				tag = freshenTimes(tag, fresh, curTimestamp)
 				b.WriteString(tag + ">\n")
 				for _, c := range fresh {
 					b.WriteString(c.raw + "\n")

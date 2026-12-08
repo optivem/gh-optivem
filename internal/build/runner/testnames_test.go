@@ -233,3 +233,15 @@ func TestNameExecutedDotnetQualifiedAndClassOperands(t *testing.T) {
 		}
 	}
 }
+
+// A longer property that merely ends in "Name" (ClassName, TestName) is not one
+// of the filter's Name operands.
+func TestNameExecutedDotnetPropertyWordBoundary(t *testing.T) {
+	executed := map[string]bool{"placeOrder": true}
+	if nameExecuted("ClassName~placeOrder", executed) {
+		t.Error("ClassName~ must not be read as a Name~ operand")
+	}
+	if !nameExecuted("Name~placeOrder", executed) {
+		t.Error("Name~ operand must still match")
+	}
+}
