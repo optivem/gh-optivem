@@ -122,7 +122,7 @@ Results named `method [Channel: UI]` (a templated or parameterised method run on
 
 Precedence when conditions overlap: Waived (if unexpired) > In progress (`wip`) > Failing > Verified > Planned. A skipped result does not count as passing; a criterion with only skipped results is not Verified.
 
-**Use case state** is derived from its criteria: Planned (no criterion has a test), In progress (some verified, or a linked test tagged `wip`), Verified (all criteria verified, or none left: see section 12).
+**Use case state** is derived from its criteria: Planned (no criterion has a test), In progress (some verified, or a linked test tagged `wip`), Verified (all criteria verified, or none left: see section 13).
 
 A Waived criterion counts as **not verified** in the coverage percentage, but is not reported as a gap until its waiver expires; an expired waiver reverts the criterion to its test-derived state.
 
@@ -157,13 +157,13 @@ A criterion may carry `[flag: <name>]` in the markdown. In strict mode it is exc
 - malformed or missing front matter, or a `status` other than `implemented`/`planned`;
 - a Gherkin scenario tagged with more than one criterion ID.
 
-A use case with no criteria is valid: once every criterion is built, its criteria are deleted (section 12).
+A use case with no criteria is valid: once every criterion is built, its criteria are deleted (section 13).
 
 It warns (without failing) on a Gherkin scenario with no criterion tag and on a `UC-NNN-*` folder whose front-matter `id` differs.
 
 The report also lists:
 
-- **delivered criteria**: a test references an ID `UC-NNN.M` that is not in the use case but whose use case `UC-NNN` exists. It is a built criterion whose text was deleted on green (section 12): IDs are never renumbered or reused, so no other reading is possible. It is listed under its use case after the spec criteria, marked delivered, with no text, and gets Verified / Failing from its tests like any other criterion (it has no flag, and waivers apply by ID);
+- **delivered criteria**: a test references an ID `UC-NNN.M` that is not in the use case but whose use case `UC-NNN` exists. It is a built criterion whose text was deleted on green (section 13): IDs are never renumbered or reused, so no other reading is possible. It is listed under its use case after the spec criteria, marked delivered, with no text, and gets Verified / Failing from its tests like any other criterion (it has no flag, and waivers apply by ID);
 - **unknown IDs**: a test references an ID whose use case does not exist (a typo or a deleted use case);
 - **orphan tests**: tagged tests whose IDs are all unknown, or results that cannot be linked to a spec.
 
@@ -179,7 +179,7 @@ Located at the repository root.
 | `waivers` | list | `[]` | Waiver entries (section 6) |
 | `exclude` | list of globs | `[]` | Result files to ignore, for example `**/legacy/**` |
 | `flags` | list of strings | `[]` | Flags considered on |
-| `criteriaAtGreen` | `delete` or `keep` | `delete` | What `gh optivem implement` does with a story's criteria once its tests are green (section 13). Any other value is a configuration error |
+| `criteriaAtGreen` | `delete` or `keep` | `delete` | What `gh optivem implement` does with a story's criteria once its tests are green (section 14). Any other value is a configuration error |
 
 ## 9. Gating
 
@@ -288,7 +288,7 @@ Feature: UC-001 Place Order
 
 It is all or nothing. A test the grammar cannot read fails the run with `file:line test-name: reason`, and so does a criterion whose use case is not in `specDir`. On such a failure nothing is printed or written. Exit codes: 0 ok, 1 unparseable tests or unknown IDs, 2 usage or configuration error.
 
-## 12. Criteria of built behaviour
+## 13. Criteria of built behaviour
 
 A criterion and its acceptance test say the same thing, and only the test is guaranteed current because it must pass. So once a story's acceptance tests are green on every channel, `gh optivem implement` deletes the story's criteria (the ones its merge mapped to) from the use cases and commits the deletion. The narrative and business rules stay; each test keeps its `UC-NNN.M` tag.
 
@@ -297,7 +297,7 @@ A criterion and its acceptance test say the same thing, and only the test is gua
 - There is no criterion fingerprint or spec state file: with the text deleted, nothing can drift from the test.
 - `spec check` / `spec status` keep gating a deleted criterion as **delivered** (section 7): Verified while its tests pass, Failing (blocking) when one fails.
 
-## 13. The check inside a story
+## 14. The check inside a story
 
 The criteria are checked while a story is implemented, not by a permanent gate. `gh optivem implement` runs `CHECK_STORY_CRITERIA` at the verify-tests steps and compares each criterion the story's merge mapped to with the state its step expects:
 
