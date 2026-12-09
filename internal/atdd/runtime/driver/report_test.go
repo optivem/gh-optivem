@@ -315,13 +315,33 @@ func TestApproveDispatcher_CheckpointFeedback(t *testing.T) {
 	}
 }
 
-// Feedback only answers a checkpoint that asks for changes.
+// --feedback at a checkpoint that does not ask for changes fails the run
+// naming the node, and never falls through to --approve: approving would drop
+// the feedback and approve content the user wanted changed.
 func TestApproveDispatcher_CheckpointFeedbackNeedsRedoGate(t *testing.T) {
-	a := &CheckpointAnswer{Feedback: "x"}
-	if _, out := runCheckpoint(t, a, false); !errors.Is(out.Err, ErrPendingHuman) {
-		t.Errorf("want needs-approval at a gate without ask-for-changes, got %v", out.Err)
+	a := &CheckpointAnswer{Approve: true, Feedback: "x"}
+	ctx, out := runCheckpoint(t, a, false)
+	if out.Err == nil || errors.Is(out.Err, ErrPendingHuman) || !strings.Contains(out.Err.Error(), "--feedback can't be applied at ASK_HUMAN") {
+		t.Fatalf("want a --feedback error naming the node, got %v", out.Err)
 	}
-	if a.Feedback != "x" {
-		t.Error("unused feedback must stay for a later checkpoint")
+	if got := ctx.GetString("approval-outcome"); got != "" {
+		t.Errorf("approval-outcome must stay unset, got %q", got)
+	}
+	if !a.Approve {
+		t.Error("--approve must not be consumed at a gate the feedback could not answer")
+	}
+}
+
+// A run that finishes with --feedback unused fails instead of dropping it.
+func TestUnusedFeedbackError(t *testing.T) {
+	if err := unusedFeedbackError(nil); err != nil {
+		t.Errorf("no answers: %v", err)
+	}
+	if err := unusedFeedbackError(&CheckpointAnswer{Approve: true}); err != nil {
+		t.Errorf("an unused --approve is not an error: %v", err)
+	}
+	err := unusedFeedbackError(&CheckpointAnswer{Feedback: "x"})
+	if err == nil || !strings.Contains(err.Error(), "--feedback was not used") {
+		t.Errorf("unused feedback: got %v", err)
 	}
 }

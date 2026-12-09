@@ -56,9 +56,11 @@ commit trailers.
 Answering a checkpoint without the terminal prompt: --approve approves the
 checkpoint the run is waiting at; --feedback "<text>" rejects it and redoes
 the step with that feedback (only at a checkpoint that asks what should
-change). Each answer is used once; the next checkpoint prompts again, or
-ends a headless run with needs-approval. With both, the feedback is used
-first and --approve answers the checkpoint after the redo.
+change). Both answer the first checkpoint the run reaches; each is used
+once, and the next checkpoint prompts again, or ends a headless run with
+needs-approval. With both, the feedback is used first and --approve answers
+the checkpoint after the redo. --feedback fails the run at a checkpoint that
+does not ask for changes, and when the run finishes without using it.
 
 Headless result (--headless, for a caller with no human at the terminal, such
 as the optivem plugin): the run ends with one JSON object on the LAST line of

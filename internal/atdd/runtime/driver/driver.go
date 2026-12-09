@@ -579,6 +579,9 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	}
 
 	runErr = eng.RunProcess(entryProcess, sCtx)
+	if runErr == nil {
+		runErr = unusedFeedbackError(opts.Checkpoint)
+	}
 	if errors.Is(runErr, ErrPendingHuman) {
 		// Pending-human yield (Step 1): discard the uncommitted in-progress
 		// edits so a later resume re-enters the human gate from the last clean
@@ -1333,9 +1336,11 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 
 // CheckpointAnswer holds the answers given on the command line for the human
 // approval checkpoint a run is waiting at (`characterize --approve` and
-// `--feedback`). Feedback is used first, at a checkpoint that asks for
-// changes: it rejects the step, which is redone with the feedback. Approve
-// then approves the next human checkpoint. Each is used once.
+// `--feedback`). Both answer the first human checkpoint the run reaches.
+// Feedback is used first: it rejects the step, which is redone with the
+// feedback, and fails the run at a checkpoint that does not ask for changes
+// (never approving content the feedback wanted changed). Approve then
+// approves the next human checkpoint. Each is used once.
 type CheckpointAnswer struct {
 	Approve  bool
 	Feedback string
@@ -1348,7 +1353,10 @@ func answerCheckpoint(opts Options, ctx *statemachine.Context, cat approval.Cate
 	if a == nil || cat != approval.CategoryHuman {
 		return statemachine.Outcome{}, false
 	}
-	if a.Feedback != "" && ctx.Params[paramAskForChanges] == "true" {
+	if a.Feedback != "" && ctx.Params[paramAskForChanges] != "true" {
+		return statemachine.Outcome{Err: fmt.Errorf("--feedback can't be applied at %s: this checkpoint doesn't ask for changes; rerun with --approve or without --feedback", nodeID)}, true
+	}
+	if a.Feedback != "" {
 		feedback := a.Feedback
 		a.Feedback = ""
 		fmt.Fprintf(opts.Out.Phase, "  Not approved at %s (--feedback); the step is redone with your feedback.\n", nodeID)
@@ -1362,6 +1370,15 @@ func answerCheckpoint(opts Options, ctx *statemachine.Context, cat approval.Cate
 		return recordApproveOutcome(opts, ctx, nodeID, nil, true), true
 	}
 	return statemachine.Outcome{}, false
+}
+
+// unusedFeedbackError fails a run that finished without reaching a checkpoint
+// to apply --feedback at, so the feedback is never silently dropped.
+func unusedFeedbackError(a *CheckpointAnswer) error {
+	if a == nil || a.Feedback == "" {
+		return nil
+	}
+	return errors.New("--feedback was not used: the run finished without reaching a checkpoint that asks for changes")
 }
 
 // printApproveBanner prints the approve gate's question (or a bare "Approve?")
