@@ -6,6 +6,8 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
@@ -17,6 +19,7 @@ import (
 // message fields.
 func newCharacterizeCmd() *cobra.Command {
 	var f driverRunFlags
+	var answer driver.CheckpointAnswer
 	cmd := &cobra.Command{
 		Use:   "characterize",
 		Short: "Write characterization tests for an existing (legacy) system, use case by use case",
@@ -50,6 +53,13 @@ Resume: run the same command again on the same branch. Completed use cases
 are read back from the committed tests, and completed layers from their
 commit trailers.
 
+Answering a checkpoint without the terminal prompt: --approve approves the
+checkpoint the run is waiting at; --feedback "<text>" rejects it and redoes
+the step with that feedback (only at a checkpoint that asks what should
+change). Each answer is used once; the next checkpoint prompts again, or
+ends a headless run with needs-approval. With both, the feedback is used
+first and --approve answers the checkpoint after the redo.
+
 Headless result (--headless, for a caller with no human at the terminal, such
 as the optivem plugin): the run ends with one JSON object on the LAST line of
 stdout, and the exit code tells the outcome:
@@ -68,14 +78,19 @@ Monolith and multitier projects only.`,
   gh optivem characterize --log-file characterize.log
   gh optivem characterize --workspace /abs/path/to/workspace
   gh optivem -c ./myrepo-multitier.yaml characterize
-  gh optivem characterize --headless          # run each agent as claude -p`,
+  gh optivem characterize --headless          # run each agent as claude -p
+  gh optivem characterize --headless --approve   # approve the checkpoint the run is waiting at
+  gh optivem characterize --headless --feedback "name the actor Customer, not User"`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem characterize", "it writes acceptance tests against a running system, and a component project has no system")
 			exitOnError(f.validate())
-			runDriverCommand(cmd, &f, driver.Options{ProcessName: driver.CharacterizeProcessName}, nil)
+			answer.Feedback = strings.TrimSpace(answer.Feedback)
+			runDriverCommand(cmd, &f, driver.Options{ProcessName: driver.CharacterizeProcessName, Checkpoint: &answer}, nil)
 		},
 	}
 	f.register(cmd)
+	cmd.Flags().StringVar(&answer.Feedback, "feedback", "", "Feedback for the checkpoint the run is waiting at, in plain language: the step is redone with it")
+	cmd.Flags().BoolVar(&answer.Approve, "approve", false, "Approve the checkpoint the run is waiting at without prompting")
 	return cmd
 }

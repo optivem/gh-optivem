@@ -260,3 +260,68 @@ processes:
 		}
 	}
 }
+
+// runCheckpoint answers the approve gate headless from opts.Checkpoint; stdin
+// must never be read.
+func runCheckpoint(t *testing.T, a *CheckpointAnswer, askForChanges bool) (*statemachine.Context, statemachine.Outcome) {
+	t.Helper()
+	prevTTY := stdinIsTTYFn
+	stdinIsTTYFn = func() bool { return false }
+	defer func() { stdinIsTTYFn = prevTTY }()
+
+	opts := newDriverOpts(clauderun.Deps{})
+	opts.Headless = true
+	opts.Checkpoint = a
+	opts.Stdin = &failOnRead{t: t}
+	opts.Stdout = &bytes.Buffer{}
+	fn := buildEngineFromApprove(t, opts)
+	ctx := statemachine.NewContext()
+	if askForChanges {
+		ctx.Params[paramAskForChanges] = "true"
+	}
+	return ctx, fn(ctx)
+}
+
+// --approve answers the waiting checkpoint once; the next one ends headless
+// with needs-approval again.
+func TestApproveDispatcher_CheckpointApprove(t *testing.T) {
+	a := &CheckpointAnswer{Approve: true}
+	ctx, out := runCheckpoint(t, a, true)
+	if out.Err != nil || ctx.GetString("approval-outcome") != "approved" {
+		t.Fatalf("want approved, got outcome %q err %v", ctx.GetString("approval-outcome"), out.Err)
+	}
+	if a.Approve {
+		t.Error("the approve answer must be used once")
+	}
+	if _, out := runCheckpoint(t, a, true); !errors.Is(out.Err, ErrPendingHuman) {
+		t.Errorf("a second checkpoint must end with needs-approval, got %v", out.Err)
+	}
+}
+
+// --feedback rejects the waiting checkpoint with the feedback, so the step is
+// redone with it; an --approve given with it answers the next checkpoint.
+func TestApproveDispatcher_CheckpointFeedback(t *testing.T) {
+	a := &CheckpointAnswer{Approve: true, Feedback: "name the actor Customer"}
+	ctx, out := runCheckpoint(t, a, true)
+	if out.Err != nil || ctx.GetString("approval-outcome") != "rejected" {
+		t.Fatalf("want rejected, got outcome %q err %v", ctx.GetString("approval-outcome"), out.Err)
+	}
+	if got := ctx.GetString(stateFeedback); got != "name the actor Customer" {
+		t.Errorf("feedback = %q", got)
+	}
+	ctx, out = runCheckpoint(t, a, true)
+	if out.Err != nil || ctx.GetString("approval-outcome") != "approved" {
+		t.Fatalf("the next checkpoint must take --approve, got outcome %q err %v", ctx.GetString("approval-outcome"), out.Err)
+	}
+}
+
+// Feedback only answers a checkpoint that asks for changes.
+func TestApproveDispatcher_CheckpointFeedbackNeedsRedoGate(t *testing.T) {
+	a := &CheckpointAnswer{Feedback: "x"}
+	if _, out := runCheckpoint(t, a, false); !errors.Is(out.Err, ErrPendingHuman) {
+		t.Errorf("want needs-approval at a gate without ask-for-changes, got %v", out.Err)
+	}
+	if a.Feedback != "x" {
+		t.Error("unused feedback must stay for a later checkpoint")
+	}
+}

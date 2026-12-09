@@ -188,6 +188,13 @@ type Options struct {
 	// keep working.
 	Approval approval.Resolved
 
+	// Checkpoint, when non-nil, answers the next human approval checkpoint
+	// without prompting: the --approve and --feedback flags of
+	// `gh optivem characterize`. Each answer is used once; a checkpoint with
+	// no answer left prompts (or, headless, ends with needs-approval) as
+	// usual. Shared by pointer so every dispatcher consumes the same answers.
+	Checkpoint *CheckpointAnswer
+
 	// ManualAgents falls back to the v1 "pause and let the operator
 	// launch the agent in a second window" behaviour at every user-task
 	// dispatch. Default (false) shells out to the `claude` CLI via the
@@ -1301,6 +1308,9 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 		// io.EOF and silently record approval-outcome=rejected (the exact
 		// bug this routing fixes). Non-human categories fall through to the
 		// normal confirm path.
+		if out, answered := answerCheckpoint(opts, ctx, cat, nodeID); answered {
+			return out
+		}
 		if out, pend := pendIfHeadlessGateNeedsHuman(opts, cat, nodeID, question); pend {
 			return out
 		}
@@ -1319,6 +1329,39 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 		}
 		return recordApproveOutcome(opts, ctx, nodeID, in, ok)
 	}
+}
+
+// CheckpointAnswer holds the answers given on the command line for the human
+// approval checkpoint a run is waiting at (`characterize --approve` and
+// `--feedback`). Feedback is used first, at a checkpoint that asks for
+// changes: it rejects the step, which is redone with the feedback. Approve
+// then approves the next human checkpoint. Each is used once.
+type CheckpointAnswer struct {
+	Approve  bool
+	Feedback string
+}
+
+// answerCheckpoint answers a human approve gate from opts.Checkpoint, if an
+// answer is left for it. It reports whether the gate was answered.
+func answerCheckpoint(opts Options, ctx *statemachine.Context, cat approval.Category, nodeID string) (statemachine.Outcome, bool) {
+	a := opts.Checkpoint
+	if a == nil || cat != approval.CategoryHuman {
+		return statemachine.Outcome{}, false
+	}
+	if a.Feedback != "" && ctx.Params[paramAskForChanges] == "true" {
+		feedback := a.Feedback
+		a.Feedback = ""
+		fmt.Fprintf(opts.Out.Phase, "  Not approved at %s (--feedback); the step is redone with your feedback.\n", nodeID)
+		ctx.Set("approval-outcome", "rejected")
+		ctx.Set(stateFeedback, feedback)
+		return statemachine.Outcome{}, true
+	}
+	if a.Approve {
+		a.Approve = false
+		fmt.Fprintf(opts.Out.Phase, "  Approved at %s (--approve).\n", nodeID)
+		return recordApproveOutcome(opts, ctx, nodeID, nil, true), true
+	}
+	return statemachine.Outcome{}, false
 }
 
 // printApproveBanner prints the approve gate's question (or a bare "Approve?")

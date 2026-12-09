@@ -19,7 +19,7 @@ func TestNewCharacterizeCmd_Wiring(t *testing.T) {
 	if cmd.GroupID != "project" {
 		t.Errorf("GroupID = %q, want project (beside kickoff)", cmd.GroupID)
 	}
-	for _, name := range []string{"headless", "manual-agents", "workspace", "log-file", "log-level", "verbose", "keep-runs", "keep-run-history", "show-prompt"} {
+	for _, name := range []string{"approve", "feedback", "headless", "manual-agents", "workspace", "log-file", "log-level", "verbose", "keep-runs", "keep-run-history", "show-prompt"} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("missing flag --%s", name)
 		}
