@@ -89,6 +89,8 @@ type commitOptions struct {
 	Yes              bool
 	All              bool
 	IncludeUntracked bool
+	NoPush           bool // --no-push: commit locally only, no pull or push
+	FilesOnly        bool // --files-only: refuse a --paths entry that is a directory
 	Trailers         []string
 	Approval         approval.Resolved
 }
@@ -96,7 +98,7 @@ type commitOptions struct {
 func newCommitCmd() *cobra.Command {
 	opts := commitOptions{}
 	cmd := &cobra.Command{
-		Use:   `commit [--repo <name>] [--paths "<paths>"] [--yes] [--all] [--include-untracked] ["<message>"]`,
+		Use:   `commit [--repo <name>] [--paths "<paths>"] [--yes] [--all] [--include-untracked] [--no-push] [--files-only] ["<message>"]`,
 		Short: "Commit, pull, and push every dirty repo in scope",
 		Long: `Iterate every repo in scope (the current repo by default; every workspace
 folder with --workspace — see "Mode: …" banner). For each dirty repo,
@@ -125,6 +127,11 @@ fetched and, when it has nothing new, the commit is pushed with no pull;
 otherwise ` + "`git rebase --autostash <remote>/<branch>`" + ` runs first. If
 re-applying the autostash conflicts, git keeps the stash; the stash ref is
 reported and the repo counts as committed but NOT pushed.
+
+` + "`--no-push`" + ` commits locally only: no pull and no push, so the commit can be
+reviewed before it is pushed (a clean repo is not synced either).
+` + "`--files-only`" + ` refuses a ` + "`--paths`" + ` entry that is a directory (it would sweep in
+another session's edits); list the files instead.
 
 ` + "`--yes`" + ` skips the per-repo confirmation; required when stdin is not a TTY.
 
@@ -159,6 +166,10 @@ Interactively neither flag is needed: you confirm against the printed file list.
 		"With --yes, stage all tracked changes (git add -A scope). Required when --paths is not given — a blanket stage is opt-in for scripted callers, the same foot-gun guard as --include-untracked. No effect interactively or with --paths.")
 	cmd.Flags().BoolVar(&opts.IncludeUntracked, "include-untracked", false,
 		"With --yes, also stage untracked (??) files. No effect interactively.")
+	cmd.Flags().BoolVar(&opts.NoPush, "no-push", false,
+		"Commit locally only: no pull and no push (a clean repo is not synced either). For a review before pushing.")
+	cmd.Flags().BoolVar(&opts.FilesOnly, "files-only", false,
+		"Refuse a --paths entry that is a directory (it would sweep in another session's edits); list the files instead. No effect without --paths.")
 	cmd.Flags().StringArrayVar(&opts.Trailers, "trailer", nil,
 		`Git trailer ("Key: value") appended to the commit message's trailer block; repeatable. Attribution (e.g. Co-Authored-By) is the caller's: pass it here or put it in the message. The orchestrator uses it to mark which ATDD unit a commit completes.`)
 	return cmd
@@ -192,6 +203,11 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 	workingClean, err := workingTreeClean(repo)
 	if err != nil {
 		return fmt.Errorf("git status in %s: %w", repo, err)
+	}
+
+	// --no-push never pulls or pushes, so a clean repo has nothing to do.
+	if opts.NoPush {
+		hasUp = false
 	}
 
 	// Idle: nothing to do — no upstream to sync with and no local
@@ -260,7 +276,11 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 	case didCommit && !didPush:
 		c.committed++
 		c.localOnly++
-		fmt.Println("  ✓ Committed (local only — no upstream branch)")
+		if opts.NoPush {
+			fmt.Println("  ✓ Committed (not pushed — --no-push)")
+		} else {
+			fmt.Println("  ✓ Committed (local only — no upstream branch)")
+		}
 	case !didCommit && workingClean:
 		c.cleanSynced++
 		fmt.Println("  ✓ Pulled and pushed (clean)")
@@ -550,6 +570,13 @@ func restoreIndex(path string, data []byte, existed bool) error {
 // given paths, confirm, and commit.
 func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, err error) {
 	pathArgs := splitPaths(opts.Paths...)
+	if opts.FilesOnly {
+		for _, p := range pathArgs {
+			if st, serr := os.Stat(filepath.Join(repo, p)); serr == nil && st.IsDir() {
+				return false, fmt.Errorf("--files-only: %q in %s is a directory and would sweep in other sessions' edits; list the files you changed", p, repo)
+			}
+		}
+	}
 	// -A (pathspec-scoped) also stages deletions under the paths. A path
 	// whose rename or delete is already staged (git mv / git rm) matches
 	// nothing in the index or working tree, and git add rejects such a

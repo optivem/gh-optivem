@@ -1574,3 +1574,74 @@ func TestCommitPaths_EarlyExitRestoresIndex(t *testing.T) {
 		t.Errorf("index must be restored after the early exit, still staged: %q", got)
 	}
 }
+
+func TestCommitFlags_NoPushAndFilesOnlyRegistered(t *testing.T) {
+	cmd := newCommitCmd()
+	for _, name := range []string{"no-push", "files-only"} {
+		if cmd.Flags().Lookup(name) == nil {
+			t.Errorf("commit must have --%s", name)
+		}
+	}
+}
+
+func TestCommitAndSyncRepo_NoPush_CommitsLocallyWithoutPushing(t *testing.T) {
+	origin, a := initBareAndClone(t)
+	writeFile(t, filepath.Join(a, "mine.txt"), "mine\n")
+	opts := pathsCommitOpts(a, "mine.txt")
+	opts.NoPush = true
+
+	var c commitCounts
+	if err := commitAndSyncRepo(a, "feat: mine", opts, &c); err != nil {
+		t.Fatalf("commitAndSyncRepo: %v", err)
+	}
+	if c.committed != 1 || c.pushed != 0 || c.localOnly != 1 {
+		t.Fatalf("want committed=1 pushed=0 localOnly=1, got %+v", c)
+	}
+	if out := captureGitOut(t, a, "log", "--pretty=%s", "-1"); !strings.Contains(out, "feat: mine") {
+		t.Errorf("commit missing locally:\n%s", out)
+	}
+	b := cloneOf(t, origin, "b")
+	if out := captureGitOut(t, b, "log", "--pretty=%s", "HEAD"); strings.Contains(out, "feat: mine") {
+		t.Errorf("--no-push must not push, origin log:\n%s", out)
+	}
+}
+
+func TestCommitAndSyncRepo_NoPush_CleanRepoIsIdle(t *testing.T) {
+	_, a := initBareAndClone(t)
+	opts := commitOptions{Yes: true, NoPush: true}
+	var c commitCounts
+	if err := commitAndSyncRepo(a, "", opts, &c); err != nil {
+		t.Fatalf("commitAndSyncRepo: %v", err)
+	}
+	if c.idle != 1 || c.cleanSynced != 0 {
+		t.Fatalf("want idle=1 cleanSynced=0, got %+v", c)
+	}
+}
+
+func TestCommitAndSyncRepo_FilesOnly_RefusesDirectory(t *testing.T) {
+	_, a := initBareAndClone(t)
+	if err := os.MkdirAll(filepath.Join(a, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(a, "dir", "x.txt"), "x\n")
+	opts := pathsCommitOpts(a, "dir")
+	opts.FilesOnly = true
+	var c commitCounts
+	err := commitAndSyncRepo(a, "feat: x", opts, &c)
+	if err == nil || !strings.Contains(err.Error(), "--files-only") {
+		t.Fatalf("want --files-only refusal, got %v", err)
+	}
+	if c.committed != 0 {
+		t.Fatalf("nothing may be committed, got %+v", c)
+	}
+
+	opts = pathsCommitOpts(a, "dir/x.txt")
+	opts.FilesOnly = true
+	opts.NoPush = true
+	if err := commitAndSyncRepo(a, "feat: x", opts, &c); err != nil {
+		t.Fatalf("a file entry must pass: %v", err)
+	}
+	if c.committed != 1 {
+		t.Fatalf("want committed=1, got %+v", c)
+	}
+}
