@@ -15,19 +15,23 @@ type Phase string
 
 const (
 	PhaseDescription Phase = "description"
-	PhasePrototype   Phase = "prototype"
+	PhaseMockup      Phase = "mockup"
 	PhaseDiagram     Phase = "use-case-diagram"
 	PhaseUseCases    Phase = "use-cases"
 	PhaseRemove      Phase = "remove-sample"
 	PhaseStories     Phase = "stories"
 )
 
+// legacyPrototypePhase is the old name of PhaseMockup: still accepted by
+// --redo and as an approval key in the progress file.
+const legacyPrototypePhase = "prototype"
+
 // Phases lists every phase in execution order.
-var Phases = []Phase{PhaseDescription, PhasePrototype, PhaseDiagram, PhaseUseCases, PhaseRemove, PhaseStories}
+var Phases = []Phase{PhaseDescription, PhaseMockup, PhaseDiagram, PhaseUseCases, PhaseRemove, PhaseStories}
 
 // approvalPhases are the phases that end at a user checkpoint and store an
 // approval fingerprint in the progress file.
-var approvalPhases = []Phase{PhasePrototype, PhaseDiagram, PhaseUseCases}
+var approvalPhases = []Phase{PhaseMockup, PhaseDiagram, PhaseUseCases}
 
 // NeedsApproval reports whether p ends at a stored user approval.
 func NeedsApproval(p Phase) bool {
@@ -53,6 +57,9 @@ func ParsePhase(s string) (Phase, error) {
 // reopened: the description is edited in place, and shop removal and story
 // creation are not reversible by re-running.
 func ParseRedoPhase(s string) (Phase, error) {
+	if s == legacyPrototypePhase {
+		s = string(PhaseMockup)
+	}
 	p, err := ParsePhase(s)
 	if err != nil {
 		return "", err

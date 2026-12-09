@@ -81,14 +81,14 @@ cd book-shop
 
 `init` leaves a repo that runs green on the shop sample. If you are building your own product rather than adapting the sample, `gh optivem kickoff` takes you from an idea to the first stories before any code. The path is:
 
-`init` → describe → prototype → use cases → stories
+`init` → describe → mockup → use cases → stories
 
 1. **Describe**: a few informal sentences about the product.
-2. **Prototype**: an agent builds a clickable, throwaway HTML prototype; you review it and give feedback in plain language.
-3. **Use cases**: from the approved prototype, a use case diagram and one narrative per use case with `UC-NNN.M` acceptance criteria.
+2. **Mockup**: an agent builds clickable, throwaway HTML mockups in `docs/mockups/`; you review it and give feedback in plain language.
+3. **Use cases**: from the approved mockups, a use case diagram and one narrative per use case with `UC-NNN.M` acceptance criteria.
 4. **Stories**: one ticket per use case slice, in the format `gh optivem implement` expects, each naming the `UC-NNN.M` criteria it covers.
 
-It is one command you re-run: it reads what is already done and continues at the next phase. Each approval step (prototype, use case diagram, use cases) is yours; `--auto` never approves for you.
+It is one command you re-run: it reads what is already done and continues at the next phase. Each approval step (mockup, use case diagram, use cases) is yours; `--auto` never approves for you.
 
 ```bash
 gh optivem kickoff --description "A booking site for small yoga studios: studios publish classes, members book and cancel."
@@ -99,7 +99,7 @@ gh optivem kickoff --status    # show progress
 
 Then build the stories one at a time with `gh optivem implement <issue>`, or pass `--autopilot` to run them all unattended through the same ATDD flow.
 
-**Status:** the shop-sample removal phase (deleting the shop code while keeping the test architecture) is not implemented yet and fails with an explicit error, so kickoff does not yet run end to end. The phases before it (description, prototype, use case diagram, use cases) work. Phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
+**Status:** the shop-sample removal phase (deleting the shop code while keeping the test architecture) is not implemented yet and fails with an explicit error, so kickoff does not yet run end to end. The phases before it (description, mockup, use case diagram, use cases) work. Phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
 
 # Baseline a legacy system (characterize)
 

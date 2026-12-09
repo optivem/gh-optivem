@@ -40,7 +40,7 @@ var AgentNames = []string{AgentPrototyper, AgentDiagramWriter, AgentUseCaseWrite
 // scope, and this check enforces it.
 func agentWriteScope(l Layout) map[string][]string {
 	return map[string][]string{
-		AgentPrototyper:    {PrototypeDir + "/"},
+		AgentPrototyper:    {MockupsDir + "/"},
 		AgentDiagramWriter: {l.DiagramFile()},
 		AgentUseCaseWriter: {l.UseCasesRel() + "/"},
 		AgentStoryWriter:   {StoriesDraft + "/"},

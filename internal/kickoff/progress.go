@@ -42,6 +42,12 @@ func LoadProgress(l Layout) (*Progress, error) {
 	if p.Approvals == nil {
 		p.Approvals = map[string]Approval{}
 	}
+	if a, ok := p.Approvals[legacyPrototypePhase]; ok {
+		if _, has := p.Approvals[string(PhaseMockup)]; !has {
+			p.Approvals[string(PhaseMockup)] = a
+		}
+		delete(p.Approvals, legacyPrototypePhase)
+	}
 	for k := range p.Approvals {
 		if ph, err := ParsePhase(k); err != nil || !NeedsApproval(ph) {
 			return nil, fmt.Errorf("%s: %q is not an approval phase (valid: %s)", ProgressFile, k, joinPhases(approvalPhases))

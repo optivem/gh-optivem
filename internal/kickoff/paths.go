@@ -9,8 +9,7 @@ import (
 
 // Repo-relative locations the kickoff flow reads and writes, in slash form.
 const (
-	ProductFile  = "docs/product.md"
-	PrototypeDir = "docs/prototype"
+	ProductFile = "docs/product.md"
 	// UseCasesDir is the default use cases folder, used when the project
 	// config does not set use-cases-path (see Layout.UseCases).
 	UseCasesDir  = "docs/use-cases"

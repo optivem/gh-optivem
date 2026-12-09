@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // LegacyDiagramFile is where the use case diagram lived before it moved into
@@ -79,4 +80,70 @@ func moveFile(root, from, to string) error {
 		return nil
 	}
 	return os.Rename(filepath.Join(root, filepath.FromSlash(from)), filepath.Join(root, filepath.FromSlash(to)))
+}
+
+// LegacyPrototypeDir is where the generated mockups lived before the phase was
+// renamed from prototype to mockup.
+const LegacyPrototypeDir = "docs/prototype"
+
+// MigrateLegacyPrototype moves the files of LegacyPrototypeDir into MockupsDir,
+// so a repo in the middle of kickoff keeps its generated mockups. A file whose
+// target already exists stays where it is and is named in the notice. The move
+// uses `git mv` for tracked files. A mockup approval that matched the old
+// folder is re-recorded for the new content (it was approved, so it stays
+// approved). A one-line notice goes to out; nothing is printed when there is
+// nothing to migrate.
+func MigrateLegacyPrototype(l Layout, out io.Writer) error {
+	files, err := walkFiles(l.Abs(LegacyPrototypeDir))
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	prog, err := LoadProgress(l)
+	if err != nil {
+		return err
+	}
+	legacyFP, err := hashFiles(l, append([]string(nil), files...))
+	if err != nil {
+		return fmt.Errorf("fingerprint %s: %w", LegacyPrototypeDir, err)
+	}
+	var left []string
+	for _, f := range files {
+		rel, err := filepath.Rel(l.Abs(LegacyPrototypeDir), f)
+		if err != nil {
+			return err
+		}
+		from := LegacyPrototypeDir + "/" + filepath.ToSlash(rel)
+		to := MockupsDir + "/" + filepath.ToSlash(rel)
+		if _, err := os.Stat(l.Abs(to)); err == nil {
+			left = append(left, from)
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(l.Abs(to)), 0o755); err != nil {
+			return err
+		}
+		if err := moveFile(l.Root, from, to); err != nil {
+			return fmt.Errorf("move %s to %s: %w", from, to, err)
+		}
+	}
+	if a, ok := prog.Approvals[string(PhaseMockup)]; ok && a.Fingerprint == legacyFP && len(left) == 0 {
+		fp, err := Fingerprint(l, PhaseMockup)
+		if err != nil {
+			return err
+		}
+		a.Fingerprint = fp
+		prog.Approvals[string(PhaseMockup)] = a
+		if err := prog.Save(l); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(out, "Moved the mockups from %s to %s (the phase is now called mockup).\n", LegacyPrototypeDir, MockupsDir)
+	if len(left) > 0 {
+		fmt.Fprintf(out, "Left in place because the target exists: %s\n", strings.Join(left, ", "))
+	}
+	return nil
 }

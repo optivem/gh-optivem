@@ -172,18 +172,18 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 
 ## Your own product (`kickoff`)
 
-`init` leaves a repo that runs green on the shop sample. `gh optivem kickoff` is the next step for a user building their own product: description, clickable prototype, use cases, then the first stories, all before any code. It is one command that you run repeatedly; it reads what is already done and continues at the next phase, and each phase ends at a checkpoint where you review and approve.
+`init` leaves a repo that runs green on the shop sample. `gh optivem kickoff` is the next step for a user building their own product: description, clickable mockups, use cases, then the first stories, all before any code. It is one command that you run repeatedly; it reads what is already done and continues at the next phase, and each phase ends at a checkpoint where you review and approve.
 
 | Phase | What happens | Output |
 |---|---|---|
 | `description` | You write a few informal sentences (`--description`, `--description-file`, a terminal prompt, or edit the file). `--description-file` also accepts a raw idea transcript (a voice note or a meeting), up to 20000 characters. | `docs/product.md` |
-| `prototype` | An agent builds linked static HTML screens, covering normal and edge/empty states. You give feedback in plain language until you approve. With `--mockups <dir>` the agent builds on your mockups instead of inventing its own layout (see below). The prototype is a throwaway spec; the real UI is built later by the ATDD agents in the scaffolded frontend tech. | `docs/prototype/` |
-| `use-case-diagram` | From the approved prototype: a screen to use case table and the use case diagram, with the external systems as secondary actors. | `use-cases.md` in `use-cases-path` (default `docs/use-cases/use-cases.md`) |
+| `mockup` | An agent builds linked static HTML screens, covering normal and edge/empty states. You give feedback in plain language until you approve. With `--mockups <dir>` the agent builds on your mockups instead of inventing its own layout (see below). The mockups are a throwaway spec; the real UI is built later by the ATDD agents in the scaffolded frontend tech. | `docs/mockups/` |
+| `use-case-diagram` | From the approved mockups: a screen to use case table and the use case diagram, with the external systems as secondary actors. | `use-cases.md` in `use-cases-path` (default `docs/use-cases/use-cases.md`) |
 | `use-cases` | From the approved diagram: one narrative per use case with `UC-NNN.M` criteria, validated with `gh optivem spec validate`. The sample `UC-001-place-order.md` is deleted first. | `docs/use-cases/UC-NNN-<slug>.md` |
 | `remove-sample` | Deterministic code deletes the shop examples and keeps the test architecture. Not implemented yet: this phase fails loud (`shop removal is not implemented yet`) because it waits on an empty variant of the shop template, so kickoff does not currently run end to end. | none |
 | `stories` | One ticket per use case slice (main scenario, each extension), in ATDD intake format, referencing the `UC-NNN.M` ids it covers; drafts are validated with the intake parser and every criterion must be covered. | tracker issues labelled `kickoff` (GitHub: type Story, added to the board) |
 
-Your own mockups: `gh optivem kickoff --description-file idea.txt --mockups ./mockups` copies the folder (images: png, jpg, gif, webp, svg; or HTML) to `docs/mockups/` before the first phase. The `prototype` phase still runs, but builds on those mockups (reproducing each screen, then adding the linked screens and the edge and empty states they lack), and the `use-case-diagram` agent reads them too. The copy is committed with the repo, so later runs (feedback, `--redo`) use it without the flag. Passing `--mockups` when `docs/mockups/` already exists is refused: edit that folder directly. The folder must exist and hold at least one image or HTML file.
+Your own mockups: `gh optivem kickoff --description-file idea.txt --mockups ./mockups` copies the folder (images: png, jpg, gif, webp, svg; or HTML) to `docs/mockups/` before the first phase. The `mockup` phase still runs, but builds on those mockups (reproducing each screen, then adding the linked screens and the edge and empty states they lack), and the `use-case-diagram` agent reads them too. The copy is committed with the repo, so later runs (feedback, `--redo`) use it without the flag. Passing `--mockups` when `docs/mockups/` already exists is refused: edit that folder directly. The folder must exist and hold at least one image or HTML file. The phase used to be called `prototype` and write `docs/prototype/`: `--redo prototype` still works, and a repo part-way through kickoff has `docs/prototype/` moved to `docs/mockups/` (and its approval kept) on the next run.
 
 A diagram an earlier version left at `docs/use-cases.md` is moved to `use-cases.md` in `use-cases-path` on the next `kickoff` run (with `git mv` when tracked); its approval is kept.
 
@@ -192,12 +192,12 @@ gh optivem kickoff --description "A booking site for small yoga studios: studios
 gh optivem kickoff                      # resume at the next phase
 gh optivem kickoff --approve            # approve the phase waiting at its checkpoint (no terminal needed)
 gh optivem kickoff --feedback "make booking a single step"
-gh optivem kickoff --redo prototype     # reopen an approval phase; later approvals are dropped
+gh optivem kickoff --redo mockup        # reopen an approval phase; later approvals are dropped
 gh optivem kickoff --autopilot          # build every story unattended through the ATDD flow
 gh optivem kickoff --status             # show progress from the local files
 ```
 
-- **Progress is derived from the files**: the description exists, the prototype/diagram/narratives exist, the sample is gone, the stories exist in the tracker. Only the three approvals (prototype, use case diagram, use cases) are stored, in the committed `gh-optivem-progress.yaml` at the repo root, each with who approved, when, and a SHA-256 fingerprint of the approved content.
+- **Progress is derived from the files**: the description exists, the mockups/diagram/narratives exist, the sample is gone, the stories exist in the tracker. Only the three approvals (mockup, use case diagram, use cases) are stored, in the committed `gh-optivem-progress.yaml` at the repo root, each with who approved, when, and a SHA-256 fingerprint of the approved content.
 - **Edit after approval means re-approval**: if approved content no longer matches its fingerprint, that phase and every later one needs approving again. `--redo` uses the same invalidation. Only the approval phases can be redone; edit `docs/product.md` directly to change the description.
 - **Approvals are human-tier**: `--auto` never approves a phase for you. `--approve` is your explicit approval for a non-interactive run.
 - **Two build modes, both through ATDD**: attended (default) leaves the stories on the board for you to run one at a time with `gh optivem implement <issue>`; `--autopilot` runs every open kickoff story in order, headless and auto-approving below the human tier, and stops at the first failure. Re-run after fixing it to continue with the remaining stories.
@@ -205,7 +205,7 @@ gh optivem kickoff --status             # show progress from the local files
 - **Languages**: screen labels follow the language of your description; use case structure, criteria and tests are English.
 - The phases are also reachable as hidden `gh optivem kickoff phase <name>` subcommands for tests and debugging.
 
-The path is `init` → describe → prototype → use cases → stories; the README summarises it in [Build your own product](../README.md#build-your-own-product-kickoff). Each story names the `UC-NNN.M` criteria it covers with a `@UC-NNN.M` tag on its scenarios, so `implement` skips the story-merge approval for it (see [Stories and the merge step](#stories-and-the-merge-step)).
+The path is `init` → describe → mockup → use cases → stories; the README summarises it in [Build your own product](../README.md#build-your-own-product-kickoff). Each story names the `UC-NNN.M` criteria it covers with a `@UC-NNN.M` tag on its scenarios, so `implement` skips the story-merge approval for it (see [Stories and the merge step](#stories-and-the-merge-step)).
 
 Stories are created in the `system-test` repo (the repo `implement` works in) and, for the markdown provider, in the board's `ready/` column as `story-kickoff-NNN-<slug>.md`.
 
@@ -475,9 +475,9 @@ Per verb:
 | --- | --- | --- | --- | --- | --- |
 | `implement --headless` | the flag | the ticket number | the failing step | the approval gate that needs a human | the run's commits and agent steps |
 | `characterize --headless` | the flag | absent (no ticket) | the failing step | the approval gate that needs a human (e.g. the use case or test approvals) | the run's commits and agent steps |
-| `kickoff --autopilot` | the flag (no `--headless`; autopilot is always unattended) | absent | the id of the story whose `implement` run failed | a kickoff checkpoint (`gate` = the phase, e.g. `prototype`) or a story that stopped needs-approval | empty/zero: each story's own result is the JSON line its `implement` child printed earlier on stdout |
+| `kickoff --autopilot` | the flag (no `--headless`; autopilot is always unattended) | absent | the id of the story whose `implement` run failed | a kickoff checkpoint (`gate` = the phase, e.g. `mockup`) or a story that stopped needs-approval | empty/zero: each story's own result is the JSON line its `implement` child printed earlier on stdout |
 
-`kickoff --autopilot` reports `needs-approval` (exit 2) when it stops at a checkpoint nobody approved (e.g. the prototype), where an attended `kickoff` exits 0 with a review hint, because a caller must not read an unfinished run as done. It reports `failed` (exit 1) for setup errors too (config, tracker).
+`kickoff --autopilot` reports `needs-approval` (exit 2) when it stops at a checkpoint nobody approved (e.g. the mockups), where an attended `kickoff` exits 0 with a review hint, because a caller must not read an unfinished run as done. It reports `failed` (exit 1) for setup errors too (config, tracker).
 
 Project-stable overrides (`process_flow:, `task_prompts:`, `node_extras:`, `node_replacements:`) live in `gh-optivem.yaml` and are read at startup.
 

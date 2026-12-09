@@ -101,3 +101,37 @@ func TestMigrateLegacyDiagramLeavesExistingTarget(t *testing.T) {
 		t.Errorf("existing diagram overwritten: %q", data)
 	}
 }
+
+func TestMigrateLegacyPrototypeKeepsApproval(t *testing.T) {
+	root := t.TempDir()
+	l := Layout{Root: root}
+	write(t, root, "docs/prototype/index.html", "<a>")
+	fp, err := hashFiles(l, []string{l.Abs("docs/prototype/index.html")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, ProgressFile, "approvals:\n  prototype:\n    by: me\n    at: now\n    fingerprint: "+fp+"\n")
+	var out bytes.Buffer
+	if err := MigrateLegacyPrototype(l, &out); err != nil {
+		t.Fatal(err)
+	}
+	if fileExistsT(l.Abs("docs/prototype/index.html")) || !fileExistsT(l.Abs("docs/mockups/index.html")) {
+		t.Fatal("index.html was not moved")
+	}
+	prog, err := LoadProgress(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, _ := approvedCurrent(l, prog, PhaseMockup); !ok {
+		t.Fatal("approval not kept after the move")
+	}
+	if _, err := ParseRedoPhase("prototype"); err != nil {
+		t.Fatalf("--redo prototype alias: %v", err)
+	}
+	out.Reset()
+	if err := MigrateLegacyPrototype(l, &out); err != nil || out.Len() != 0 {
+		t.Fatalf("second run: err=%v out=%q", err, out.String())
+	}
+}
+
+func fileExistsT(p string) bool { _, err := os.Stat(p); return err == nil }

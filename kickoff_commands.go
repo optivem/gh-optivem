@@ -1,6 +1,6 @@
 // kickoff_commands.go wires `gh optivem kickoff`: the step after `init` that
 // takes a scaffolded repo from the shop sample to the user's own product. One
-// public command resumes at the next incomplete phase (description, prototype,
+// public command resumes at the next incomplete phase (description, mockup,
 // use case diagram, use cases, shop removal, stories); the phases are also
 // reachable through the hidden `kickoff phase <name>` subcommands for tests and
 // debugging.
@@ -49,7 +49,7 @@ One command, run repeatedly: it reads what is already done and continues at the
 next phase. Each phase ends at a checkpoint where you review and approve.
 
   1. description       docs/product.md: a few informal sentences about your product
-  2. prototype         a clickable HTML prototype in docs/prototype/; give feedback until you approve it
+  2. mockup            clickable HTML mockups in docs/mockups/; give feedback until you approve it
   3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): screen to use case table, use case diagram, external systems
   4. use-cases         docs/use-cases/UC-NNN-<slug>.md with UC-NNN.M acceptance criteria
   5. remove-sample     deletes the shop examples, keeping the test architecture
@@ -80,7 +80,7 @@ JSON line its 'implement' child printed before this final one.`,
   gh optivem kickoff                              # resume at the next phase
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
   gh optivem kickoff --feedback "make the booking form a single step"
-  gh optivem kickoff --redo prototype             # reopen the prototype; later approvals are dropped
+  gh optivem kickoff --redo mockup                # reopen the mockups; later approvals are dropped
   gh optivem kickoff --autopilot                  # build all stories unattended
   gh optivem kickoff --status                     # show progress only`,
 		Args: cobra.NoArgs,
@@ -101,10 +101,10 @@ JSON line its 'implement' child printed before this final one.`,
 	}
 	cmd.Flags().StringVar(&f.description, "description", "", "Product description (a few informal sentences); written to docs/product.md")
 	cmd.Flags().StringVar(&f.descriptionFile, "description-file", "", "Read the product description from this file (a few sentences, or a raw idea transcript such as a voice note or meeting); written to docs/product.md")
-	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder of your own mockups (images or HTML), copied to docs/mockups; the prototype is built on them")
+	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder of your own mockups (images or HTML), copied to docs/mockups; the mockups are built on them")
 	cmd.Flags().StringVar(&f.feedback, "feedback", "", "Feedback for the agent of the phase waiting at its checkpoint, in plain language")
 	cmd.Flags().BoolVar(&f.approve, "approve", false, "Approve the phase waiting at its checkpoint without prompting")
-	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (prototype, use-case-diagram, use-cases); every later approval is dropped")
+	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (mockup, use-case-diagram, use-cases); every later approval is dropped")
 	cmd.Flags().BoolVar(&f.autopilot, "autopilot", false, "After the stories exist, run every story through the ATDD flow unattended")
 	cmd.Flags().BoolVar(&f.status, "status", false, "Print the progress of each phase and exit")
 
@@ -160,6 +160,10 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 	root := filepath.Dir(cfgPath)
 	layout := kickoff.Layout{Root: root, UseCases: cfg.UseCasesPath()}
 	if err := kickoff.MigrateLegacyDiagram(layout, cmd.OutOrStdout()); err != nil {
+		return kickoff.Options{}, err
+	}
+
+	if err := kickoff.MigrateLegacyPrototype(layout, cmd.OutOrStdout()); err != nil {
 		return kickoff.Options{}, err
 	}
 

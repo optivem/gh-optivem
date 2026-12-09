@@ -40,7 +40,7 @@ type Options struct {
 
 	Description DescriptionInput
 	// Mockups is a folder of the user's own mockups (images or HTML), copied
-	// to docs/mockups before the first phase; the prototype and use case
+	// to docs/mockups before the first phase; the mockups and use case
 	// diagram agents read them. Empty means none given.
 	Mockups string
 
@@ -174,7 +174,7 @@ func runNextPhase(ctx context.Context, o Options, prog *Progress, st State, feed
 	switch st.Next {
 	case PhaseDescription:
 		return false, runDescription(o)
-	case PhasePrototype, PhaseDiagram, PhaseUseCases:
+	case PhaseMockup, PhaseDiagram, PhaseUseCases:
 		return runApprovalPhase(ctx, o, prog, st, feedback, approveBudget, force)
 	case PhaseRemove:
 		return false, runRemove(o)
@@ -221,7 +221,7 @@ func runDescription(o Options) error {
 
 func agentFor(ph Phase) string {
 	switch ph {
-	case PhasePrototype:
+	case PhaseMockup:
 		return AgentPrototyper
 	case PhaseDiagram:
 		return AgentDiagramWriter
@@ -235,7 +235,6 @@ func agentVars(l Layout, feedback string) map[string]string {
 	}
 	return map[string]string{
 		"description-path": ProductFile,
-		"prototype-dir":    PrototypeDir,
 		"diagram-path":     l.DiagramFile(),
 		"use-cases-dir":    l.UseCasesRel(),
 		"stories-dir":      StoriesDraft,
@@ -246,8 +245,8 @@ func agentVars(l Layout, feedback string) map[string]string {
 
 func reviewHint(l Layout, ph Phase) string {
 	switch ph {
-	case PhasePrototype:
-		return "Open " + PrototypeDir + "/index.html in a browser and click through it."
+	case PhaseMockup:
+		return "Open " + MockupsDir + "/index.html in a browser and click through the mockups."
 	case PhaseDiagram:
 		return "Review " + l.DiagramFile() + ": the screen-to-use-case table, the use case diagram and the external systems."
 	}
@@ -440,7 +439,7 @@ func RunPhase(ctx context.Context, o Options, ph Phase) error {
 	switch ph {
 	case PhaseDescription:
 		return runDescription(o)
-	case PhasePrototype, PhaseDiagram, PhaseUseCases:
+	case PhaseMockup, PhaseDiagram, PhaseUseCases:
 		if ph == PhaseUseCases {
 			if err := removeSampleUseCases(o.Layout); err != nil {
 				return err

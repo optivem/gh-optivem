@@ -125,8 +125,8 @@ func approvedCurrent(l Layout, prog *Progress, ph Phase) (bool, string, error) {
 // generated reports whether the output of an approval phase exists.
 func generated(l Layout, ph Phase) (bool, error) {
 	switch ph {
-	case PhasePrototype:
-		return fileExists(l.Abs(PrototypeDir + "/index.html"))
+	case PhaseMockup:
+		return fileExists(l.Abs(MockupsDir + "/index.html"))
 	case PhaseDiagram:
 		return fileExists(l.Abs(l.DiagramFile()))
 	case PhaseUseCases:

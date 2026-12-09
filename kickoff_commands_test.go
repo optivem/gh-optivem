@@ -45,7 +45,7 @@ func TestKickoffAutopilotReport_PinsHeadlessResultContract(t *testing.T) {
 		{"setup failure", errors.New("load config"), driver.ResultFailed, 1, "", ""},
 		{"story failed", fmt.Errorf("autopilot stopped: %w", &kickoff.ImplementError{Story: kickoff.Created{ID: "12"}, ExitCode: 1, Err: errors.New("exit status 1")}), driver.ResultFailed, 1, "12", ""},
 		{"story needs approval", fmt.Errorf("autopilot stopped: %w", &kickoff.ImplementError{Story: kickoff.Created{ID: "12"}, ExitCode: 2, Result: `{"result":"needs-approval","gate":"ASK_HUMAN","question":"ok?"}`, Err: errors.New("exit status 2")}), driver.ResultNeedsApproval, driver.ExitCodePendingHuman, "", "ASK_HUMAN"},
-		{"checkpoint", &kickoff.NeedsApprovalError{Gate: "prototype", Question: "review it"}, driver.ResultNeedsApproval, driver.ExitCodePendingHuman, "", "prototype"},
+		{"checkpoint", &kickoff.NeedsApprovalError{Gate: "mockup", Question: "review it"}, driver.ResultNeedsApproval, driver.ExitCodePendingHuman, "", "mockup"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

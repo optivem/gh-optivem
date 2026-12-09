@@ -11,8 +11,10 @@ import (
 	"strings"
 )
 
-// MockupsDir is the repo-relative folder the user's own mockups are copied
-// into. It is committed with the repo, so a later `kickoff` run (feedback,
+// MockupsDir is the repo-relative folder of the mockups: the user's own
+// (copied in by --mockups) and the ones the mockup phase generates and refines.
+// Whether the phase is done comes from the stored approval, not from files
+// here. It is committed with the repo, so a later `kickoff` run (feedback,
 // --redo) still finds them without the flag; "mockups given" is derived from
 // the folder, like every other fact about progress.
 const MockupsDir = "docs/mockups"

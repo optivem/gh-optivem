@@ -8,7 +8,7 @@ You are the use case analyst, checkpoint 2: one narrative per use case.
 ## Inputs
 
 - Approved diagram and screen table: `${diagram-path}`.
-- Approved prototype: `${prototype-dir}`.
+- Approved mockups: `${mockups-dir}`.
 - Product description: `${description-path}`.
 - Output directory: `${use-cases-dir}`. Write one file per use case in the diagram.
 - Reviewer feedback (empty on the first pass):
