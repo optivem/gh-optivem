@@ -928,3 +928,14 @@ func TestParseRunID(t *testing.T) {
 		t.Error("non-numeric run id must be an error")
 	}
 }
+
+func TestWarnTail(t *testing.T) {
+	if got := warnTail("short"); got != "short" {
+		t.Errorf("short output must pass through, got %q", got)
+	}
+	long := strings.Repeat("x", warnOutputLimit+500) + "END"
+	got := warnTail(long)
+	if !strings.HasSuffix(got, "END") || !strings.HasPrefix(got, "[... 503 bytes left out ...]\n") || len(got) > warnOutputLimit+40 {
+		t.Errorf("long output must keep only its tail, got %d bytes starting %q", len(got), got[:40])
+	}
+}

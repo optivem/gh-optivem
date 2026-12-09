@@ -183,8 +183,21 @@ func commandFailure(cmdStr, output string, err error, check bool) (string, error
 	if check {
 		return output, fmt.Errorf("command failed: %s: %w\n%s", cmdStr, err, output)
 	}
-	log.Warnf("command failed (check=false, continuing): %s: %v\n%s", cmdStr, err, output)
+	log.Warnf("command failed (check=false, continuing): %s: %v\n%s", cmdStr, err, warnTail(output))
 	return output, nil
+}
+
+// warnOutputLimit bounds the command output a failure warning prints: a failed
+// `gh run view --log-failed` once dumped a 13.7 MB run log into the warning.
+const warnOutputLimit = 2000
+
+// warnTail returns output when it fits warnOutputLimit, else its last
+// warnOutputLimit bytes after a note saying how much was left out.
+func warnTail(output string) string {
+	if len(output) <= warnOutputLimit {
+		return output
+	}
+	return fmt.Sprintf("[... %d bytes left out ...]\n%s", len(output)-warnOutputLimit, output[len(output)-warnOutputLimit:])
 }
 
 // RunWithDeadline is Run with a hard wall-clock bound: if the command has not

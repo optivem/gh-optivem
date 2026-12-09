@@ -1469,6 +1469,40 @@ func TestSelectActionsRepos(t *testing.T) {
 	}
 }
 
+func TestResolveActionsTargets(t *testing.T) {
+	folders := []string{"/ws/shop"}
+	nwo := func(f string) (string, error) {
+		if f == "/ws/shop" {
+			return "optivem/shop", nil
+		}
+		return "", fmt.Errorf("no remote")
+	}
+	got, err := resolveActionsTargets(folders, "optivem/shop", nwo)
+	if err != nil || len(got) != 1 || got[0].Dir != "/ws/shop" || got[0].NWO != "optivem/shop" {
+		t.Errorf("workspace repo: got %+v, %v", got, err)
+	}
+	got, err = resolveActionsTargets(folders, "optivem/optivem-testing", nwo)
+	if err != nil || len(got) != 1 || got[0].Dir != "" || got[0].NWO != "optivem/optivem-testing" || got[0].ghRepoArg() == "" {
+		t.Errorf("owner/repo outside the workspace should be a remote target: got %+v, %v", got, err)
+	}
+	for _, bad := range []string{"nope", "/x", "owner/", "a/b/c"} {
+		if _, err := resolveActionsTargets(folders, bad, nwo); err == nil {
+			t.Errorf("%q is not a repo and should fail", bad)
+		}
+	}
+}
+
+func TestPrintWorkflowFailures_LinksOnly(t *testing.T) {
+	out := strings.Join(workflowFailureLines([]workflowFailure{
+		{Workflow: "ci", RunID: "42", RunURL: "https://github.com/o/r/actions/runs/42"},
+		{Workflow: "nightly", RunID: "7"},
+	}), "\n")
+	want := "       ci  https://github.com/o/r/actions/runs/42\n       nightly  run 7"
+	if out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
 func TestActionsStatusCmd_HasRepoFlag(t *testing.T) {
 	if newActionsStatusCmd().Flags().Lookup("repo") == nil {
 		t.Error("actions status must have --repo")

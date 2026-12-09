@@ -896,7 +896,7 @@ func newActionsStatusCmd() *cobra.Command {
 			exitOnError(runActionsStatus(repoFlag))
 		},
 	}
-	cmd.Flags().StringVar(&repoFlag, "repo", "", "Only report the named repo (<name> or <owner/repo>); it is looked up among the workspace repos (implies --workspace)")
+	cmd.Flags().StringVar(&repoFlag, "repo", "", "Only report the named repo (<name> or <owner/repo>); it is looked up among the workspace repos (implies --workspace), and an <owner/repo> outside them is queried on GitHub directly")
 	return cmd
 }
 
@@ -929,20 +929,56 @@ func selectActionsRepos(folders []string, repo string, nwoOf func(folder string)
 		out = append(out, f)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("unknown repo %q: not found among the %d repo(s) of the workspace", repo, len(folders))
+		return nil, fmt.Errorf("%w %q: not found among the %d repo(s) of the workspace", errUnknownActionsRepo, repo, len(folders))
 	}
 	return out, nil
 }
 
-// workflowFailure carries the data needed to render the failure-details
-// footer for one failing workflow run.
+// errUnknownActionsRepo marks a --repo that names no workspace folder. An
+// <owner/repo> value is then queried on GitHub directly (-R) instead.
+var errUnknownActionsRepo = errors.New("unknown repo")
+
+// actionsTarget is one repo `actions status` reports on: a workspace folder
+// (Dir set) or a repo outside the workspace, reached only through -R (Dir "").
+type actionsTarget struct {
+	Dir   string
+	NWO   string
+	Label string
+}
+
+// ghRepoArg returns the ` -R <owner/repo>` suffix for gh calls on t, or ""
+// when the owner/repo is unknown and the call relies on the folder's remote.
+func (t actionsTarget) ghRepoArg() string {
+	if t.NWO == "" {
+		return ""
+	}
+	return " -R " + shellQuote(t.NWO)
+}
+
+// workflowFailure is one failing workflow listed under its repo's line.
 type workflowFailure struct {
-	Repo     string
 	Workflow string
-	Title    string
 	RunID    string
 	RunURL   string
-	Errors   string
+}
+
+// resolveActionsTargets turns the workspace folders and --repo into targets.
+// A --repo <owner/repo> missing from the workspace becomes a remote-only
+// target, so any repo the user can read can be checked.
+func resolveActionsTargets(folders []string, repoFilter string, nwoOf func(string) (string, error)) ([]actionsTarget, error) {
+	selected, err := selectActionsRepos(folders, repoFilter, nwoOf)
+	if err != nil {
+		if owner, name, ok := strings.Cut(repoFilter, "/"); errors.Is(err, errUnknownActionsRepo) && ok && owner != "" && name != "" && !strings.Contains(name, "/") {
+			return []actionsTarget{{NWO: repoFilter, Label: repoFilter}}, nil
+		}
+		return nil, err
+	}
+	targets := make([]actionsTarget, 0, len(selected))
+	for _, f := range selected {
+		nwo, _ := nwoOf(f)
+		targets = append(targets, actionsTarget{Dir: f, NWO: nwo, Label: relOrSelf(f)})
+	}
+	return targets, nil
 }
 
 func runActionsStatus(repoFilter string) error {
@@ -954,7 +990,7 @@ func runActionsStatus(repoFilter string) error {
 	if err != nil {
 		return err
 	}
-	folders, err := selectActionsRepos(scope.Folders, repoFilter, func(f string) (string, error) {
+	targets, err := resolveActionsTargets(scope.Folders, repoFilter, func(f string) (string, error) {
 		out, err := shell.RunWithRetry(`gh repo view --json nameWithOwner -q .nameWithOwner`, false, f)
 		if err != nil {
 			return "", err
@@ -971,29 +1007,26 @@ func runActionsStatus(repoFilter string) error {
 	fmt.Println(workspaceSeparator)
 
 	totalPassing, totalFailing, noWorkflows := 0, 0, 0
-	var failures []workflowFailure
 
-	for _, repo := range folders {
+	for _, t := range targets {
 		shell.CheckRateLimit()
 
-		workflows, err := shell.RunWithRetry(`gh workflow list --all`, true, repo)
+		workflows, err := shell.RunWithRetry(`gh workflow list --all`+t.ghRepoArg(), true, t.Dir)
+		if err != nil && t.Dir == "" {
+			return fmt.Errorf("--repo %s: cannot list its workflows (check the name and your access): %w", t.NWO, err)
+		}
 		if err != nil || strings.TrimSpace(workflows) == "" {
 			noWorkflows++
-			fmt.Printf("  ⏭  %s — no workflows\n", relOrSelf(repo))
+			fmt.Printf("  ⏭  %s — no workflows\n", t.Label)
 			continue
 		}
 
-		nwo := ""
-		if out, err := shell.RunWithRetry(`gh repo view --json nameWithOwner -q .nameWithOwner`, false, repo); err == nil {
-			nwo = strings.TrimSpace(out)
-		}
+		repoPassing, repoFailing, repoInProgress, repoFailures := scanRepoWorkflows(t, workflows)
 
-		repoPassing, repoFailing, repoInProgress, repoFailures := scanRepoWorkflows(repo, workflows, nwo)
-
-		printRepoActionsLine(repo, repoPassing, repoFailing, repoInProgress)
+		printRepoActionsLine(t.Label, repoPassing, repoFailing, repoInProgress)
+		printWorkflowFailures(repoFailures)
 		if repoFailing > 0 {
 			totalFailing++
-			failures = append(failures, repoFailures...)
 		} else {
 			totalPassing++
 		}
@@ -1003,8 +1036,6 @@ func runActionsStatus(repoFilter string) error {
 	fmt.Println(workspaceSeparator)
 	fmt.Printf("  Summary: %d passing, %d failing, %d no workflows\n", totalPassing, totalFailing, noWorkflows)
 	fmt.Println(workspaceSeparator)
-
-	printWorkflowFailures(failures)
 	return nil
 }
 
@@ -1021,21 +1052,21 @@ func printRepoActionsLine(repo string, repoPassing, repoFailing, repoInProgress 
 		if repoInProgress > 0 {
 			parts = append(parts, fmt.Sprintf("%d in progress", repoInProgress))
 		}
-		fmt.Printf("  ❌ %s — %s\n", relOrSelf(repo), strings.Join(parts, ", "))
+		fmt.Printf("  ❌ %s — %s\n", repo, strings.Join(parts, ", "))
 		return
 	}
 	if repoInProgress > 0 {
-		fmt.Printf("  ✅ %s — %d passing, %d in progress\n", relOrSelf(repo), repoPassing, repoInProgress)
+		fmt.Printf("  ✅ %s — %d passing, %d in progress\n", repo, repoPassing, repoInProgress)
 	} else {
-		fmt.Printf("  ✅ %s — %d passing\n", relOrSelf(repo), repoPassing)
+		fmt.Printf("  ✅ %s — %d passing\n", repo, repoPassing)
 	}
 }
 
 // latestRunColumns returns the tab-separated columns of the latest run of
-// workflow wfID in repo, or ok=false when there is no run or the row is too
+// workflow wfID in t, or ok=false when there is no run or the row is too
 // short to carry a run id.
-func latestRunColumns(repo, wfID string) (cols []string, ok bool) {
-	latest, err := shell.RunWithRetry(fmt.Sprintf(`gh run list --workflow %s --limit 1`, wfID), false, repo)
+func latestRunColumns(t actionsTarget, wfID string) (cols []string, ok bool) {
+	latest, err := shell.RunWithRetry(fmt.Sprintf(`gh run list --workflow %s --limit 1`, wfID)+t.ghRepoArg(), false, t.Dir)
 	if err != nil || strings.TrimSpace(latest) == "" {
 		return nil, false
 	}
@@ -1049,8 +1080,9 @@ func latestRunColumns(repo, wfID string) (cols []string, ok bool) {
 }
 
 // scanRepoWorkflows inspects the latest run of each listed workflow and
-// returns the passing / failing / in-progress counts plus failure details.
-func scanRepoWorkflows(repo, workflows, nwo string) (passing, failing, inProgress int, failures []workflowFailure) {
+// returns the passing / failing / in-progress counts plus the failing
+// workflows with their run links. It never downloads run logs.
+func scanRepoWorkflows(t actionsTarget, workflows string) (passing, failing, inProgress int, failures []workflowFailure) {
 	for line := range strings.SplitSeq(strings.TrimRight(workflows, "\n"), "\n") {
 		fields := strings.Split(line, "\t")
 		if len(fields) < 3 {
@@ -1061,11 +1093,11 @@ func scanRepoWorkflows(repo, workflows, nwo string) (passing, failing, inProgres
 			continue
 		}
 
-		cols, ok := latestRunColumns(repo, wfID)
+		cols, ok := latestRunColumns(t, wfID)
 		if !ok {
 			continue
 		}
-		status, conclusion, title, workflowCol, runID := cols[0], cols[1], cols[2], cols[3], cols[6]
+		status, conclusion, workflowCol, runID := cols[0], cols[1], cols[3], cols[6]
 
 		switch {
 		case status == "in_progress" || status == "queued":
@@ -1073,17 +1105,10 @@ func scanRepoWorkflows(repo, workflows, nwo string) (passing, failing, inProgres
 		case conclusion == "failure":
 			failing++
 			runURL := ""
-			if nwo != "" {
-				runURL = fmt.Sprintf("https://github.com/%s/actions/runs/%s", nwo, runID)
+			if t.NWO != "" {
+				runURL = fmt.Sprintf("https://github.com/%s/actions/runs/%s", t.NWO, runID)
 			}
-			failures = append(failures, workflowFailure{
-				Repo:     relOrSelf(repo),
-				Workflow: workflowCol,
-				Title:    title,
-				RunID:    runID,
-				RunURL:   runURL,
-				Errors:   failureSnippet(repo, runID),
-			})
+			failures = append(failures, workflowFailure{Workflow: workflowCol, RunID: runID, RunURL: runURL})
 		default:
 			passing++
 		}
@@ -1091,49 +1116,25 @@ func scanRepoWorkflows(repo, workflows, nwo string) (passing, failing, inProgres
 	return passing, failing, inProgress, failures
 }
 
+// printWorkflowFailures lists the failing workflows under their repo's line,
+// one line each with the run link (the run id when the link is unknown).
 func printWorkflowFailures(failures []workflowFailure) {
-	if len(failures) == 0 {
-		return
-	}
-	fmt.Println()
-	fmt.Println("Failure details:")
-	for _, f := range failures {
-		fmt.Println()
-		fmt.Printf("  ❌ %s / %s\n", f.Repo, f.Workflow)
-		fmt.Printf("     Commit: %s\n", f.Title)
-		if f.RunURL != "" {
-			fmt.Printf("     Run:    %s\n", f.RunURL)
-		}
-		fmt.Println("     Errors:")
-		fmt.Print(f.Errors)
-		if !strings.HasSuffix(f.Errors, "\n") {
-			fmt.Println()
-		}
+	for _, line := range workflowFailureLines(failures) {
+		fmt.Println(line)
 	}
 }
 
-// failureSnippet returns the last three `##[error]` lines from the failed-log
-// of a workflow run, each prefixed with "  ". Falls back to a placeholder
-// when no error lines are present. Matches the bash sed trim in
-// check-actions-all.sh:75.
-func failureSnippet(repo, runID string) string {
-	out, err := shell.RunWithRetry(fmt.Sprintf(`gh run view %s --log-failed`, runID), false, repo)
-	if err != nil && out == "" {
-		return "  (no error details available)\n"
-	}
-	var hits []string
-	for line := range strings.SplitSeq(out, "\n") {
-		if _, tail, ok := strings.Cut(line, "##[error]"); ok {
-			hits = append(hits, "  "+tail)
+// workflowFailureLines formats the failing workflows for printWorkflowFailures.
+func workflowFailureLines(failures []workflowFailure) []string {
+	lines := make([]string, 0, len(failures))
+	for _, f := range failures {
+		link := f.RunURL
+		if link == "" {
+			link = "run " + f.RunID
 		}
+		lines = append(lines, fmt.Sprintf("       %s  %s", f.Workflow, link))
 	}
-	if len(hits) == 0 {
-		return "  (no error details available)\n"
-	}
-	if len(hits) > 3 {
-		hits = hits[len(hits)-3:]
-	}
-	return strings.Join(hits, "\n") + "\n"
+	return lines
 }
 
 // ── rate-limit ──────────────────────────────────────────────────────────
