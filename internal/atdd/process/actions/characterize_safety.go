@@ -257,11 +257,31 @@ func RemovedAssertions(lang, diff string) []string {
 			patterns = append(patterns, assertionPatterns[l]...)
 		}
 	}
-	type removed struct {
-		file, text string
-		line       int
+	dels, added := parseRemovedLines(diff)
+	var hits []string
+	for _, d := range dels {
+		t := strings.TrimSpace(d.text)
+		if t == "" || isCommentLine(t) || !matchesAny(patterns, d.text) {
+			continue
+		}
+		if added[t] > 0 {
+			added[t]--
+			continue
+		}
+		hits = append(hits, fmt.Sprintf("%s:%d: %s", d.file, d.line, t))
 	}
-	var dels []removed
+	return hits
+}
+
+type removedLine struct {
+	file, text string
+	line       int
+}
+
+// parseRemovedLines walks a unified diff and returns every removed line with
+// its file and old line number, plus the count of each added (trimmed) line.
+func parseRemovedLines(diff string) ([]removedLine, map[string]int) {
+	var dels []removedLine
 	added := map[string]int{}
 	file, oldLine, inHeader := "", 0, false
 	for l := range strings.SplitSeq(diff, "\n") {
@@ -280,25 +300,13 @@ func RemovedAssertions(lang, diff string) []string {
 			inHeader = false
 			oldLine = hunkOldStart(l)
 		case strings.HasPrefix(l, "-"):
-			dels = append(dels, removed{file: file, text: l[1:], line: oldLine})
+			dels = append(dels, removedLine{file: file, text: l[1:], line: oldLine})
 			oldLine++
 		case strings.HasPrefix(l, "+"):
 			added[strings.TrimSpace(l[1:])]++
 		}
 	}
-	var hits []string
-	for _, d := range dels {
-		t := strings.TrimSpace(d.text)
-		if t == "" || isCommentLine(t) || !matchesAny(patterns, d.text) {
-			continue
-		}
-		if added[t] > 0 {
-			added[t]--
-			continue
-		}
-		hits = append(hits, fmt.Sprintf("%s:%d: %s", d.file, d.line, t))
-	}
-	return hits
+	return dels, added
 }
 
 // hunkOldStart parses the old-side start line of a "@@ -a,b +c,d @@" header.

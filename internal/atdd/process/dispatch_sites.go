@@ -63,6 +63,24 @@ func ExpandParamsOnly(s string, params map[string]string) string {
 // A sub-flow whose process stays unresolved after param expansion is an
 // error, as is a walk exceeding maxDispatchWalkPaths.
 func AgentDispatchSites(eng *statemachine.Engine) ([]AgentDispatchSite, []string, error) {
+	roots := dispatchRoots(eng)
+
+	w := &dispatchWalker{eng: eng}
+	for _, r := range roots {
+		w.walk(r, map[string]string{}, nil, nil)
+		if w.overflow {
+			return nil, roots, fmt.Errorf("agent dispatch walk exceeded %d call paths", maxDispatchWalkPaths)
+		}
+	}
+	if len(w.errs) > 0 {
+		return w.sites, roots, fmt.Errorf("agent dispatch walk:\n  %s", strings.Join(w.errs, "\n  "))
+	}
+	return w.sites, roots, nil
+}
+
+// dispatchRoots returns the sorted names of the processes no other process
+// references as a sub-flow or as a param value.
+func dispatchRoots(eng *statemachine.Engine) []string {
 	referenced := map[string]bool{}
 	for _, p := range eng.Processes {
 		for _, n := range p.Nodes {
@@ -82,18 +100,7 @@ func AgentDispatchSites(eng *statemachine.Engine) ([]AgentDispatchSite, []string
 		}
 	}
 	sort.Strings(roots)
-
-	w := &dispatchWalker{eng: eng}
-	for _, r := range roots {
-		w.walk(r, map[string]string{}, nil, nil)
-		if w.overflow {
-			return nil, roots, fmt.Errorf("agent dispatch walk exceeded %d call paths", maxDispatchWalkPaths)
-		}
-	}
-	if len(w.errs) > 0 {
-		return w.sites, roots, fmt.Errorf("agent dispatch walk:\n  %s", strings.Join(w.errs, "\n  "))
-	}
-	return w.sites, roots, nil
+	return roots
 }
 
 type dispatchWalker struct {
@@ -113,7 +120,7 @@ func (w *dispatchWalker) walk(proc string, params map[string]string, path, stack
 		w.errs = append(w.errs, fmt.Sprintf("call path %v: unknown process %q", path, proc))
 		return
 	}
-	if n := len(slices.DeleteFunc(slices.Clone(stack), func(s string) bool { return s != proc })); n >= 2 {
+	if len(slices.DeleteFunc(slices.Clone(stack), func(s string) bool { return s != proc })) >= 2 {
 		return
 	}
 	w.paths++
@@ -132,39 +139,49 @@ func (w *dispatchWalker) walk(proc string, params map[string]string, path, stack
 		here := append(slices.Clone(path), proc+"@"+id)
 		switch n.Kind {
 		case statemachine.UserTask:
-			agent := ExpandParamsOnly(n.Raw.Agent, params)
-			if agent == "human" {
-				continue
-			}
-			nodeParams := make(map[string]string, len(n.Raw.Params))
-			for k, v := range n.Raw.Params {
-				nodeParams[k] = ExpandParamsOnly(v, params)
-			}
-			w.sites = append(w.sites, AgentDispatchSite{Agent: agent, Params: params, NodeParams: nodeParams, Path: here})
+			w.addSite(n, params, here)
 		case statemachine.SubFlow:
-			callee := ExpandParamsOnly(n.Raw.Process, params)
-			if callee == "" || (proc == "execute-agent" && callee == "${reviewer}") {
-				continue
-			}
-			if callee == "fix" && fixOnFailureDisabled(params) {
-				// GATE_FIX_ON_FAILURE never takes FIX when the caller
-				// passed fix-on-failure: "false".
-				continue
-			}
-			if strings.Contains(callee, "${") {
-				w.errs = append(w.errs, fmt.Sprintf("call path %v: process %q unresolved from params", here, n.Raw.Process))
-				continue
-			}
-			merged := make(map[string]string, len(params)+len(n.Raw.Params))
-			for k, v := range params {
-				merged[k] = v
-			}
-			for k, v := range n.Raw.Params {
-				merged[k] = ExpandParamsOnly(v, params)
-			}
-			w.walk(callee, merged, here, stack)
+			w.walkSubFlow(proc, n, params, here, stack)
 		}
 	}
+}
+
+// addSite records the agent dispatch of a user task; human tasks dispatch none.
+func (w *dispatchWalker) addSite(n statemachine.Node, params map[string]string, here []string) {
+	agent := ExpandParamsOnly(n.Raw.Agent, params)
+	if agent == "human" {
+		return
+	}
+	nodeParams := make(map[string]string, len(n.Raw.Params))
+	for k, v := range n.Raw.Params {
+		nodeParams[k] = ExpandParamsOnly(v, params)
+	}
+	w.sites = append(w.sites, AgentDispatchSite{Agent: agent, Params: params, NodeParams: nodeParams, Path: here})
+}
+
+// walkSubFlow follows a sub-flow node into its callee with the merged params.
+func (w *dispatchWalker) walkSubFlow(proc string, n statemachine.Node, params map[string]string, here, stack []string) {
+	callee := ExpandParamsOnly(n.Raw.Process, params)
+	if callee == "" || (proc == "execute-agent" && callee == "${reviewer}") {
+		return
+	}
+	if callee == "fix" && fixOnFailureDisabled(params) {
+		// GATE_FIX_ON_FAILURE never takes FIX when the caller
+		// passed fix-on-failure: "false".
+		return
+	}
+	if strings.Contains(callee, "${") {
+		w.errs = append(w.errs, fmt.Sprintf("call path %v: process %q unresolved from params", here, n.Raw.Process))
+		return
+	}
+	merged := make(map[string]string, len(params)+len(n.Raw.Params))
+	for k, v := range params {
+		merged[k] = v
+	}
+	for k, v := range n.Raw.Params {
+		merged[k] = ExpandParamsOnly(v, params)
+	}
+	w.walk(callee, merged, here, stack)
 }
 
 // fixOnFailureDisabled mirrors the fix-on-failure-enabled binding: an absent

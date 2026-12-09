@@ -250,6 +250,8 @@ func (t *Tracker) Classify(ctx context.Context, i tracker.Issue) (string, bool, 
 	return strings.ToLower(it.Name), true, nil
 }
 
+const flagRepo = "--repo"
+
 // Subtypes returns every `subtype:<value>` label declared on the
 // issue, in the order GitHub returns them, with the `subtype:` prefix
 // stripped. Reads via `gh issue view <num> --json labels --repo
@@ -263,7 +265,7 @@ func (t *Tracker) Subtypes(ctx context.Context, i tracker.Issue) ([]string, erro
 	}
 	out, err := t.gh.Run(ctx, "issue", "view", strconv.Itoa(num),
 		"--json", "labels",
-		"--repo", owner+"/"+repo,
+		flagRepo, owner+"/"+repo,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("github: gh issue view labels: %w", err)
@@ -321,7 +323,7 @@ func (t *Tracker) WriteBody(ctx context.Context, i tracker.Issue, body string) e
 	}
 	if _, err := t.gh.Run(ctx, "issue", "edit", strconv.Itoa(num),
 		"--body-file", path,
-		"--repo", owner+"/"+repo,
+		flagRepo, owner+"/"+repo,
 	); err != nil {
 		return fmt.Errorf("github: gh issue edit %s/%s#%d: %w", owner, repo, num, err)
 	}
@@ -335,7 +337,7 @@ func (t *Tracker) WriteBody(ctx context.Context, i tracker.Issue, body string) e
 func (t *Tracker) fetchIssueBody(ctx context.Context, owner, repo string, num int) (string, error) {
 	out, err := t.gh.Run(ctx, "issue", "view", strconv.Itoa(num),
 		"--json", "body",
-		"--repo", owner+"/"+repo,
+		flagRepo, owner+"/"+repo,
 	)
 	if err != nil {
 		return "", fmt.Errorf("github: gh issue view: %w", err)

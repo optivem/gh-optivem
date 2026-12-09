@@ -51,7 +51,7 @@ type Result struct {
 // empty and the mono-repo branch does not match, the formula defaults to
 // filepath.Dir(cwd). cwd is the working directory used by the default
 // branch; when empty, the process CWD is used.
-func Resolve(cfg *projectconfig.Config, workspace string, cwd string) (Result, error) {
+func Resolve(cfg *projectconfig.Config, workspace, cwd string) (Result, error) {
 	if cfg == nil {
 		return Result{Local: map[string]string{}}, nil
 	}

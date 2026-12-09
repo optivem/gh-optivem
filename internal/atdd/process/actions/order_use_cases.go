@@ -100,107 +100,130 @@ func (a actions) orderUseCasesIn(ctx *statemachine.Context, mode string) statema
 	if _, err := deps.Order(nil); err != nil {
 		return fail(err)
 	}
-	declared := func(id string) error {
-		if _, ok := deps.Titles[id]; !ok {
-			return fmt.Errorf("use case %s is not in the dependency diagram %s", id, spec.DependencyDiagramFile)
-		}
-		return nil
-	}
-	notDone := func(ids []string) []string {
-		var out []string
-		for _, id := range ids {
-			if !done[id] {
-				out = append(out, id)
-			}
-		}
-		return out
-	}
-	prereq := deps.Prerequisites()
-
+	oc := orderCase{a: a, ctx: ctx, deps: deps, done: done, prereq: deps.Prerequisites(), fail: fail}
 	switch mode {
 	case OrderModePilot:
-		chosen := strings.TrimSpace(ctx.GetString(CtxKeyProposedUseCase))
-		if chosen == "" {
-			return fail(fmt.Errorf("%s is not in State; the use case diagram writer must have run", CtxKeyProposedUseCase))
-		}
-		if err := declared(chosen); err != nil {
-			return fail(err)
-		}
-		set := []string{chosen}
-		for id := range prereq[chosen] {
-			set = append(set, id)
-		}
-		pilot, err := deps.Order(set)
-		if err != nil {
-			return fail(err)
-		}
-		order := notDone(pilot)
-		ctx.Set(CtxKeyPilotUseCases, strings.Join(pilot, ", "))
-		ctx.Set(CtxKeyUseCaseOrder, strings.Join(order, ", "))
-		fmt.Fprintf(a.deps.Out.Phase, "Pilot use cases (%s and its dependencies): %s; %d to do.\n", chosen, strings.Join(pilot, ", "), len(order))
-
+		return oc.pilot()
 	case OrderModeScaling:
-		raw, ok := ctx.Get(CtxKeyPilotUseCases).(string)
-		if !ok {
-			return fail(fmt.Errorf("%s is not in State; the pilot order must run first", CtxKeyPilotUseCases))
-		}
-		var open []string
-		for _, id := range splitUseCaseIDs(raw) {
-			if !done[id] {
-				open = append(open, id)
-			}
-		}
-		if len(open) > 0 {
-			return fail(fmt.Errorf("pilot use case(s) %s are not done (no tagged acceptance test, or criteria still in the use case file); the pilot must finish first", strings.Join(open, ", ")))
-		}
-		order, err := deps.Order(notDone(deps.UseCases))
-		if err != nil {
-			return fail(err)
-		}
-		ctx.Set(CtxKeyUseCaseOrder, strings.Join(order, ", "))
-		fmt.Fprintf(a.deps.Out.Phase, "Scaling use cases: %d to do (%s).\n", len(order), strings.Join(order, ", "))
-
-	case OrderModeReorder:
-		cur := strings.TrimSpace(ctx.GetString(CtxKeyUseCaseID))
-		if cur == "" {
-			return fail(fmt.Errorf("%s is not in State; a use case must have been selected first", CtxKeyUseCaseID))
-		}
-		if err := declared(cur); err != nil {
-			return fail(err)
-		}
-		raw, ok := ctx.Get(CtxKeyUseCaseOrder).(string)
-		if !ok {
-			return fail(fmt.Errorf("%s is not in State; the pilot or scaling order must run first", CtxKeyUseCaseOrder))
-		}
-		var missing []string
-		for id := range prereq[cur] {
-			if !done[id] {
-				missing = append(missing, id)
-			}
-		}
-		if len(missing) == 0 {
-			ctx.Set(CtxKeyUseCaseDeferred, false)
-			fmt.Fprintf(a.deps.Out.Phase, "Use case %s: every dependency is done; order unchanged.\n", cur)
-			return statemachine.Outcome{}
-		}
-		slices.SortFunc(missing, spec.CompareUseCaseIDs)
-		for _, id := range splitUseCaseIDs(raw) {
-			if err := declared(id); err != nil {
-				return fail(err)
-			}
-		}
-		order, err := deps.Order(append(notDone(append(splitUseCaseIDs(raw), cur)), missing...))
-		if err != nil {
-			return fail(err)
-		}
-		list := strings.Join(order, ", ")
-		if err := resetUseCaseCursor(ctx, list); err != nil {
-			return fail(err)
-		}
-		ctx.Set(CtxKeyUseCaseOrder, list)
-		ctx.Set(CtxKeyUseCaseDeferred, true)
-		fmt.Fprintf(a.deps.Out.Phase, "Use case %s depends on %s, not done yet; it goes back behind them: %s.\n", cur, strings.Join(missing, ", "), list)
+		return oc.scaling()
+	default:
+		return oc.reorder()
 	}
+}
+
+// orderCase carries what one order-use-cases mode needs.
+type orderCase struct {
+	a      actions
+	ctx    *statemachine.Context
+	deps   spec.Dependencies
+	done   map[string]bool
+	prereq map[string]map[string]bool
+	fail   func(error) statemachine.Outcome
+}
+
+func (o orderCase) declared(id string) error {
+	if _, ok := o.deps.Titles[id]; !ok {
+		return fmt.Errorf("use case %s is not in the dependency diagram %s", id, spec.DependencyDiagramFile)
+	}
+	return nil
+}
+
+func (o orderCase) notDone(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if !o.done[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (o orderCase) pilot() statemachine.Outcome {
+	chosen := strings.TrimSpace(o.ctx.GetString(CtxKeyProposedUseCase))
+	if chosen == "" {
+		return o.fail(fmt.Errorf("%s is not in State; the use case diagram writer must have run", CtxKeyProposedUseCase))
+	}
+	if err := o.declared(chosen); err != nil {
+		return o.fail(err)
+	}
+	set := []string{chosen}
+	for id := range o.prereq[chosen] {
+		set = append(set, id)
+	}
+	pilot, err := o.deps.Order(set)
+	if err != nil {
+		return o.fail(err)
+	}
+	order := o.notDone(pilot)
+	o.ctx.Set(CtxKeyPilotUseCases, strings.Join(pilot, ", "))
+	o.ctx.Set(CtxKeyUseCaseOrder, strings.Join(order, ", "))
+	fmt.Fprintf(o.a.deps.Out.Phase, "Pilot use cases (%s and its dependencies): %s; %d to do.\n", chosen, strings.Join(pilot, ", "), len(order))
+	return statemachine.Outcome{}
+}
+
+func (o orderCase) scaling() statemachine.Outcome {
+	raw, ok := o.ctx.Get(CtxKeyPilotUseCases).(string)
+	if !ok {
+		return o.fail(fmt.Errorf("%s is not in State; the pilot order must run first", CtxKeyPilotUseCases))
+	}
+	var open []string
+	for _, id := range splitUseCaseIDs(raw) {
+		if !o.done[id] {
+			open = append(open, id)
+		}
+	}
+	if len(open) > 0 {
+		return o.fail(fmt.Errorf("pilot use case(s) %s are not done (no tagged acceptance test, or criteria still in the use case file); the pilot must finish first", strings.Join(open, ", ")))
+	}
+	order, err := o.deps.Order(o.notDone(o.deps.UseCases))
+	if err != nil {
+		return o.fail(err)
+	}
+	o.ctx.Set(CtxKeyUseCaseOrder, strings.Join(order, ", "))
+	fmt.Fprintf(o.a.deps.Out.Phase, "Scaling use cases: %d to do (%s).\n", len(order), strings.Join(order, ", "))
+	return statemachine.Outcome{}
+}
+
+func (o orderCase) reorder() statemachine.Outcome {
+	cur := strings.TrimSpace(o.ctx.GetString(CtxKeyUseCaseID))
+	if cur == "" {
+		return o.fail(fmt.Errorf("%s is not in State; a use case must have been selected first", CtxKeyUseCaseID))
+	}
+	if err := o.declared(cur); err != nil {
+		return o.fail(err)
+	}
+	raw, ok := o.ctx.Get(CtxKeyUseCaseOrder).(string)
+	if !ok {
+		return o.fail(fmt.Errorf("%s is not in State; the pilot or scaling order must run first", CtxKeyUseCaseOrder))
+	}
+	var missing []string
+	for id := range o.prereq[cur] {
+		if !o.done[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		o.ctx.Set(CtxKeyUseCaseDeferred, false)
+		fmt.Fprintf(o.a.deps.Out.Phase, "Use case %s: every dependency is done; order unchanged.\n", cur)
+		return statemachine.Outcome{}
+	}
+	slices.SortFunc(missing, spec.CompareUseCaseIDs)
+	for _, id := range splitUseCaseIDs(raw) {
+		if err := o.declared(id); err != nil {
+			return o.fail(err)
+		}
+	}
+	order, err := o.deps.Order(append(o.notDone(append(splitUseCaseIDs(raw), cur)), missing...))
+	if err != nil {
+		return o.fail(err)
+	}
+	list := strings.Join(order, ", ")
+	if err := resetUseCaseCursor(o.ctx, list); err != nil {
+		return o.fail(err)
+	}
+	o.ctx.Set(CtxKeyUseCaseOrder, list)
+	o.ctx.Set(CtxKeyUseCaseDeferred, true)
+	fmt.Fprintf(o.a.deps.Out.Phase, "Use case %s depends on %s, not done yet; it goes back behind them: %s.\n", cur, strings.Join(missing, ", "), list)
 	return statemachine.Outcome{}
 }
 

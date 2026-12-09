@@ -617,7 +617,7 @@ func TestCharacterize_SystemStartedOnce(t *testing.T) {
 				t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
 			}
 			firstAgent := slices.IndexFunc(run.events, func(e string) bool { return strings.HasPrefix(e, "agent:") })
-			if n := run.count("cmd:start-system"); n == 0 || run.index("cmd:start-system") > firstAgent {
+			if run.count("cmd:start-system") == 0 || run.index("cmd:start-system") > firstAgent {
 				t.Fatalf("no start-system before the first agent; trail:\n  %s", strings.Join(run.events, "\n  "))
 			}
 			if n := slices.Index(run.events[run.index("cmd:start-system")+1:firstAgent], "cmd:start-system"); n >= 0 {
@@ -752,7 +752,7 @@ func TestVerifyTests_CharacterizeBranchPicksFixer(t *testing.T) {
 				}
 				if c.wantAgent == "characterization-test-fixer" {
 					if c.proc == "verify-tests-fail" {
-						if got := run.agentParams[0].params["verify-failure-output"]; got == "" {
+						if run.agentParams[0].params["verify-failure-output"] == "" {
 							t.Error("the passing-tests fixer gets no verify-failure-output (a passing run leaves none in State)")
 						}
 					}
