@@ -1,0 +1,39 @@
+# Optivem: file a P0 Bug when one of the repo's pipeline workflows fails on the default branch, comment on a repeat
+# failure, and close the Bug on the first green run that includes a commit referencing it
+# (optivem/actions file-pipeline-bug). /optivem:implement then picks the Bug up like any ticket, with no pipeline scan.
+# Install: /optivem:setup writes it as .github/workflows/pipeline-bug.yml with the repo's pipeline workflow names
+# under workflow_run.workflows, and rewrites it when they change (preflight warns when a watched name no longer exists).
+#
+# A repo with a board adds the Bug to it in the intake status; that needs the secret OPTIVEM_PROJECT_TOKEN (or PROJECT_TOKEN)
+# (classic PAT: repo + project), since the default GITHUB_TOKEN can't see projects. In label mode no secret is needed:
+# an issue with no status label counts as backlog.
+name: pipeline-bug
+
+on:
+  workflow_run:
+    workflows: ["gh-acceptance-dry-run","gh-acceptance-stage","gh-actionlint-canary","gh-bump-patch-version","gh-cleanup-orphans","gh-cleanup-prereleases","gh-commit-stage","gh-lint-history","gh-post-release-stage","gh-release-stage","regenerate-architecture-diagram","regenerate-diagram"] # the names of your pipeline workflows
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: pipeline-bug-${{ github.event.workflow_run.name }}
+  cancel-in-progress: false
+
+jobs:
+  file:
+    if: >-
+      github.event.workflow_run.head_branch == github.event.repository.default_branch
+      && contains(fromJSON('["failure","timed_out","startup_failure","success"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: optivem/actions/file-pipeline-bug@v1
+        with:
+          labels: P0
+          project: optivem/21
+          project-status: "Backlog"
+          project-token: ${{ secrets.OPTIVEM_PROJECT_TOKEN || secrets.PROJECT_TOKEN }}
