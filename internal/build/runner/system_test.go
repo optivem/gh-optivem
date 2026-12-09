@@ -1,9 +1,9 @@
 package runner
 
 import (
-	"os"
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
