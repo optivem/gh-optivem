@@ -161,7 +161,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires exactly one --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space cannot be passed`)
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
 	cmd.Flags().BoolVar(&opts.All, "all", false,
-		"With --yes, stage all tracked changes (git add -A scope). Required when --paths is not given — a blanket stage is opt-in for scripted callers, the same foot-gun guard as --include-untracked. No effect interactively or with --paths.")
+		"With --yes, stage all tracked changes (git add -A scope). Required when neither --paths nor a single --repo is given — a blanket stage is opt-in for scripted callers, the same foot-gun guard as --include-untracked. No effect interactively or with --paths.")
 	cmd.Flags().BoolVar(&opts.IncludeUntracked, "include-untracked", false,
 		"With --yes, also stage untracked (??) files. No effect interactively.")
 	cmd.Flags().BoolVar(&opts.NoPush, "no-push", false,
@@ -726,10 +726,11 @@ func commitAllInRepo(repo, msg string, opts commitOptions) (bool, error) {
 	// A blanket `git add -A` under --yes is the stray-file foot-gun: with
 	// parallel agents writing the tree, it sweeps unrelated WIP into the
 	// commit. Require an explicit --all opt-in, symmetric to the
-	// --include-untracked guard below. Surgical callers use --paths (handled
+	// --include-untracked guard below. Naming exactly one --repo is already a
+	// deliberate scope, so it needs no --all. Surgical callers use --paths (handled
 	// in the branch above, which never reaches here). Interactive callers
 	// confirm against the printed status list, so the prompt is the gate.
-	if opts.Yes && !opts.All {
+	if opts.Yes && !opts.All && len(opts.Repos) != 1 {
 		return false, errSweepNeedsAll()
 	}
 	if opts.Yes && !opts.IncludeUntracked {

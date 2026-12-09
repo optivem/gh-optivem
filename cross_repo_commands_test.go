@@ -1694,3 +1694,39 @@ func TestCommitPathsRepoError(t *testing.T) {
 		t.Errorf("several --repo without --paths: got %v", err)
 	}
 }
+
+// TestCommitOneRepo_YesSingleRepoIncludeUntracked_NoPathsNoAll: naming one
+// --repo is a deliberate scope, so --yes --repo <name> --include-untracked
+// commits without --paths and without --all.
+func TestCommitOneRepo_YesSingleRepoIncludeUntracked_NoPathsNoAll(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "one-repo")
+	initTestRepo(t, repo)
+	writeFile(t, filepath.Join(repo, "seed.txt"), "changed\n")
+	writeFile(t, filepath.Join(repo, "new.txt"), "new\n")
+
+	opts := commitOptions{Repos: []string{"one-repo"}, Yes: true, IncludeUntracked: true}
+	committed, err := commitOneRepo(repo, "one repo", opts)
+	if err != nil || !committed {
+		t.Fatalf("want committed, got committed=%v err=%v", committed, err)
+	}
+	if !strings.Contains(captureGitOut(t, repo, "ls-files", "new.txt"), "new.txt") {
+		t.Error("new.txt not committed")
+	}
+}
+
+// With --repo but without --include-untracked the untracked guard still holds,
+// and with several --repo the --all requirement stays.
+func TestCommitOneRepo_YesSingleRepo_KeepsOtherGuards(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "guards")
+	initTestRepo(t, repo)
+	writeFile(t, filepath.Join(repo, "new.txt"), "new\n")
+
+	_, err := commitOneRepo(repo, "m", commitOptions{Repos: []string{"guards"}, Yes: true})
+	if err == nil || !strings.Contains(err.Error(), "untracked") {
+		t.Fatalf("single --repo without --include-untracked: want untracked refusal, got %v", err)
+	}
+	_, err = commitOneRepo(repo, "m", commitOptions{Repos: []string{"guards", "other"}, Yes: true, IncludeUntracked: true})
+	if err == nil || !strings.Contains(err.Error(), "--all") {
+		t.Fatalf("several --repo: want --all refusal, got %v", err)
+	}
+}
