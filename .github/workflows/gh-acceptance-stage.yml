@@ -1,30 +1,39 @@
 name: gh-acceptance-stage
 
+# What this runs today: pick-gate -> preflight -> commit-stage -> check ->
+# create-prerelease (about 13 min). The smoke and acceptance matrices that
+# tested `gh optivem init` against optivem/shop are off, so no `init` test runs
+# and smoke-mode / acceptance-mode have no effect; optivem/gh-optivem#230
+# brings the matrices back. The track the pick gate picks (full or fast) now
+# only decides the shop pin: full releases against the latest optivem/shop
+# meta-v* release, fast keeps the previous release's pin.
+
 run-name: >-
   gh Acceptance Stage${{ github.event_name == 'schedule' && ' [nightly]' || '' }}${{ inputs.force-full && ' [force-full]' || '' }}${{ inputs.debug-shop-head && ' [debug-shop-head]' || '' }}${{ inputs.debug-skip-tests && ' [debug-skip-tests]' || '' }}
 
 on:
-  # Nightly batch: ships the day's shop changes in one full-matrix run. The
-  # pick gate exits early unless there is a new optivem/shop meta-v* release
-  # since the pinned one or a scaffolding/shared-core change since the last
-  # release. A failed nightly creates no RC, so the shop pin stays where it was.
+  # Nightly batch: ships the day's shop changes in one release (commit stage
+  # only, no matrices until optivem/gh-optivem#230). The pick gate exits early
+  # unless there is a new optivem/shop meta-v* release since the pinned one or
+  # a scaffolding/shared-core change since the last release. A failed nightly
+  # creates no RC, so the shop pin stays where it was.
   schedule:
     - cron: '0 2 * * *'  # 02:00 UTC daily
   workflow_dispatch:
     inputs:
       force-full:
-        description: 'Run the full track (smoke + acceptance matrices, latest shop) even when the diff since the last release is ATDD-only. Without it, an ATDD-only diff takes the fast track (no matrices, previous shop pin).'
+        description: 'Take the full track (latest shop) even when the diff since the last release is ATDD-only; without it, an ATDD-only diff keeps the previous shop pin. Running the smoke + acceptance matrices has no effect until optivem/gh-optivem#230: they are off.'
         required: false
         type: boolean
         default: false
       smoke-mode:
-        description: 'Smoke matrix size'
+        description: 'Smoke matrix size. No effect until optivem/gh-optivem#230: the smoke matrix is off.'
         required: false
         type: choice
         options: [none, single, full]
         default: full
       acceptance-mode:
-        description: 'Acceptance matrix size'
+        description: 'Acceptance matrix size. No effect until optivem/gh-optivem#230: the acceptance matrix is off.'
         required: false
         type: choice
         options: [none, single, minimal, condensed, full]
@@ -40,7 +49,7 @@ on:
         type: boolean
         default: false
       debug-skip-tests:
-        description: 'Bypass ALL test phases (smoke + acceptance matrix) and create the RC prerelease directly. The version-not-already-released check still runs. smoke-mode and acceptance-mode are ignored when this is true.'
+        description: 'Bypass ALL test phases (smoke + acceptance matrix) and create the RC prerelease directly. The matrices are off until optivem/gh-optivem#230, so today it only takes the full track (latest shop). The commit stage and the version-not-already-released check still run.'
         required: false
         type: boolean
         default: false

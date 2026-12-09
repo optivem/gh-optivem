@@ -224,6 +224,7 @@ bash ../gh-optivem/scripts/atdd-rehearsal.sh 81 --config gh-optivem-monolith-jav
     - [ATDD-specific overrides](#atdd-specific-overrides)
 - [How it works](#how-it-works)
 - [Releasing](#releasing)
+  - [What the acceptance stage runs today](#what-the-acceptance-stage-runs-today)
 
 ## Prerequisites
 
@@ -663,3 +664,7 @@ git push origin v1.2.3
 ```
 
 Triggers the Release workflow (GoReleaser builds binaries for all platforms and publishes a GitHub Release). Users on `gh extension install optivem/gh-optivem` get the new version on their next `gh extension upgrade`.
+
+### What the acceptance stage runs today
+
+`gh-acceptance-stage` (nightly, or run by hand) cuts the RC prerelease: pick gate, preflight, commit stage, check, create prerelease (about 13 minutes). The smoke and acceptance matrices, which tested `gh optivem init` against optivem/shop, are off, so a release runs no `init` test. Its `smoke-mode` and `acceptance-mode` inputs have no effect, and `force-full` only moves the release to the latest shop version. optivem/gh-optivem#230 brings the matrices back.

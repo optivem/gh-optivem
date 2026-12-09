@@ -14,12 +14,12 @@ on:
         type: string
         default: 'release'
       smoke-mode:
-        description: 'Smoke matrix size: none, single, or full.'
+        description: 'Smoke matrix size: none, single, or full. No effect until optivem/gh-optivem#230: the smoke matrix is off.'
         required: false
         type: string
         default: 'full'
       acceptance-mode:
-        description: 'Acceptance matrix size: none, single, minimal, condensed, or full.'
+        description: 'Acceptance matrix size: none, single, minimal, condensed, or full. No effect until optivem/gh-optivem#230: the acceptance matrix is off.'
         required: false
         type: string
         default: 'condensed'
@@ -69,7 +69,7 @@ on:
         type: boolean
         default: false
       force-full:
-        description: 'Pick gate: force the full track (run the matrices) whatever the diff says.'
+        description: 'Pick gate: force the full track (latest shop) whatever the diff says. Running the matrices has no effect until optivem/gh-optivem#230: they are off.'
         required: false
         type: boolean
         default: false
@@ -80,12 +80,14 @@ on:
         default: false
 
 jobs:
-  # Pick gate: decides the release track before anything else runs.
-  #   full — run smoke + acceptance matrices as requested (today's behaviour).
-  #   fast — ATDD-only diff since the last release: skip both matrices (the
-  #          acceptance-mode=none path) and release with the previous release's
-  #          shop pin, so `init` output never changes on the fast track. The
-  #          commit stage (incl. the testdata/ fixture checks) still runs.
+  # Pick gate: decides the release track before anything else runs. The smoke
+  # and acceptance matrices are off until optivem/gh-optivem#230, so today both
+  # tracks run only the commit stage and differ in the shop pin.
+  #   full — release with the latest optivem/shop meta-v* release (with #230:
+  #          also run the smoke + acceptance matrices as requested).
+  #   fast — ATDD-only diff since the last release: release with the previous
+  #          release's shop pin, so `init` output never changes on the fast
+  #          track. The commit stage (incl. the testdata/ fixture checks) runs.
   #   none — nothing to do: no releasable change (manual) or, nightly, no new
   #          shop release and no scaffolding/shared change. Every later job skips.
   # Path rules live in internal/releasetrack (unit-tested in the commit stage).
@@ -282,7 +284,12 @@ jobs:
               echo "- Last release: \`$RELEASE_TAG\` (shop pin: \`${PINNED_TAG:-n/a}\` \`${PINNED_SHA:-n/a}\`)"
             fi
             if [ "$TRACK" = "fast" ]; then
-              echo "- Fast track: smoke + acceptance matrices skipped; the release keeps the shop pin above."
+              echo "- Fast track: the release keeps the shop pin above."
+            elif [ "$TRACK" = "full" ]; then
+              echo "- Full track: the shop pin moves (to shop-tag, else the latest optivem/shop meta-v* release)."
+            fi
+            if [ "$TRACK" != "none" ]; then
+              echo "- Runs: commit stage only. The smoke + acceptance matrices (the \`init\` tests) are off until optivem/gh-optivem#230."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$TRACK" = "none" ]; then
@@ -488,8 +495,8 @@ jobs:
             echo "| Input | Value |"
             echo "|-------|-------|"
             echo "| verify-level | $LEVEL |"
-            echo "| smoke-mode | $SMOKE_MODE |"
-            echo "| acceptance-mode | $ACCEPTANCE_MODE |"
+            echo "| smoke-mode | $SMOKE_MODE (no effect until optivem/gh-optivem#230) |"
+            echo "| acceptance-mode | $ACCEPTANCE_MODE (no effect until optivem/gh-optivem#230) |"
             echo "| shop-tag | $SHOP_TAG |"
             echo "| debug-shop-head | $SHOP_HEAD |"
             echo "| retain-repos | $RETAIN_REPOS |"
