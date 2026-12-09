@@ -64,7 +64,7 @@ on:
         type: boolean
         default: false
       pick-gate:
-        description: 'Let the pick gate choose the release track from the diff since the last release (fast = skip smoke + acceptance matrix and keep the previous shop pin; full = run the matrices as requested). false = always full (dry-runs).'
+        description: 'Let the pick gate choose the release track from the diff since the last release (fast = skip smoke + acceptance matrix and keep the previous shop pin; full = run the matrices as requested). false = always full.'
         required: false
         type: boolean
         default: false
@@ -468,7 +468,7 @@ jobs:
               exit 1
             fi
             if [ "$LEVEL" = "release" ] && [ "$SKIP_PRE" != "true" ]; then
-              echo "::error::debug-shop-head=true + verify-level=release requires skip-prerelease=true. HEAD mode cannot produce a real release; the dry-run workflow sets skip-prerelease=true automatically for exactly this case."
+              echo "::error::debug-shop-head=true + verify-level=release requires skip-prerelease=true. HEAD mode cannot produce a real release."
               exit 1
             fi
             if [ "$SKIP_TESTS" = "true" ] && [ "$SKIP_PRE" != "true" ]; then

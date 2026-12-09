@@ -11,7 +11,7 @@ name: pipeline-bug
 
 on:
   workflow_run:
-    workflows: ["gh-acceptance-dry-run","gh-acceptance-stage","gh-actionlint-canary","gh-bump-patch-version","gh-cleanup-orphans","gh-cleanup-prereleases","gh-commit-stage","gh-lint-history","gh-post-release-stage","gh-release-stage","regenerate-architecture-diagram","regenerate-diagram"] # the names of your pipeline workflows
+    workflows: ["gh-acceptance-stage","gh-actionlint-canary","gh-bump-patch-version","gh-cleanup-orphans","gh-cleanup-prereleases","gh-commit-stage","gh-lint-history","gh-post-release-stage","gh-release-stage","regenerate-architecture-diagram","regenerate-diagram"] # the names of your pipeline workflows
     types: [completed]
 
 permissions:
