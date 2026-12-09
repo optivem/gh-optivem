@@ -747,6 +747,8 @@ gh optivem commit --repo myrepo --paths "a b" "fix"                     # same a
 gh optivem commit --repo myrepo --paths "old new" "rename"              # --paths stages adds, edits and deletes under the paths (git add -A); an already staged git mv / git rm is accepted
 gh optivem commit --yes --all "Sync .claude"                            # skip the y/N confirmation; --all opts in to the blanket git add -A sweep
 gh optivem commit --yes "Sync .claude"                                  # ERROR: --yes refuses a blanket stage without --all (use --paths or --all)
+gh optivem commit --repo myrepo --paths "a.go b.go" --no-push "fix"     # commit locally only: no pull, no push (review the commit before pushing)
+gh optivem commit --repo myrepo --paths "src" --files-only "fix"        # ERROR: --files-only refuses a directory in --paths (list the files instead)
 gh optivem sync                                                         # pull + push every repo in scope (no commit)
 gh optivem actions status                                               # latest run of every workflow in every repo in scope
 gh optivem actions status --repo shop                                   # only that repo (<name> or <owner/repo>; implies --workspace)
@@ -757,6 +759,8 @@ gh optivem tickets acceptance pass --run-url <url> --since <sha>           # mov
 Each run prints a `Mode:` banner showing the resolved scope — `Mode: workspace (5 repos from page-turner.code-workspace)`, `Mode: project (3 repos from gh-optivem.yaml)`, or `Mode: single repo (shop)`.
 
 `commit --yes` refuses to stage untracked (`??`) files unless `--include-untracked` is also passed — the stray-file foot-gun is opt-in for scripted callers.
+
+`commit --no-push` commits locally only: no pull and no push, so the commit can be reviewed before it is pushed (a clean repo is not synced either). `commit --files-only` refuses a `--paths` entry that is a directory, since a directory would sweep in another session's edits under it; list the files instead. It has no effect without `--paths`.
 
 ## Cleanup
 
