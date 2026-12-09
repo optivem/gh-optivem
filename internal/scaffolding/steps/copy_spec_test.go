@@ -116,38 +116,46 @@ func TestCopySpec_PerLanguageConfigAndSpecDir(t *testing.T) {
 	for lang, results := range langResults {
 		t.Run(lang, func(t *testing.T) {
 			t.Parallel()
-			shop, repo := t.TempDir(), t.TempDir()
-			writeFile(t, filepath.Join(shop, "spec.yaml"), "specDir: "+specDir+"\nexclude:\n  - \"**/legacy/**\"\nthreshold: 90\n")
-			for other, r := range langResults {
-				writeFile(t, filepath.Join(shop, "spec-"+other+".yaml"), "specDir: "+specDir+"\nresults: \""+r[0]+"\"\nthreshold: 90\n")
-			}
-			ucDir := filepath.Join(shop, filepath.FromSlash(specDir), "UC-001-place-order")
-			if err := os.MkdirAll(ucDir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, filepath.Join(ucDir, "acceptance-criteria.md"), "x\n")
-
-			copySpec(shop, repo, lang)
-
-			cfg, err := spec.LoadConfig(filepath.Join(repo, "spec-"+lang+".yaml"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(cfg.Results) != 1 || cfg.Results[0] != results[1] {
-				t.Errorf("results = %v, want [%s]", cfg.Results, results[1])
-			}
-			for other := range langResults {
-				if other == lang {
-					continue
-				}
-				if _, err := os.Stat(filepath.Join(repo, "spec-"+other+".yaml")); !os.IsNotExist(err) {
-					t.Errorf("spec-%s.yaml shipped for test language %s", other, lang)
-				}
-			}
-			if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(specDir), "UC-001-place-order", "acceptance-criteria.md")); err != nil {
-				t.Errorf("use cases not copied from specDir: %v", err)
-			}
+			checkPerLanguageSpec(t, lang, results[1], specDir, langResults)
 		})
+	}
+}
+
+// checkPerLanguageSpec scaffolds from a shop with one spec-<lang>.yaml per
+// language and checks that only lang's file ships, with its results flattened
+// to wantResults, and that the use cases are copied from specDir.
+func checkPerLanguageSpec(t *testing.T, lang, wantResults, specDir string, langResults map[string][2]string) {
+	t.Helper()
+	shop, repo := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(shop, "spec.yaml"), "specDir: "+specDir+"\nexclude:\n  - \"**/legacy/**\"\nthreshold: 90\n")
+	for other, r := range langResults {
+		writeFile(t, filepath.Join(shop, "spec-"+other+".yaml"), "specDir: "+specDir+"\nresults: \""+r[0]+"\"\nthreshold: 90\n")
+	}
+	ucDir := filepath.Join(shop, filepath.FromSlash(specDir), "UC-001-place-order")
+	if err := os.MkdirAll(ucDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(ucDir, "acceptance-criteria.md"), "x\n")
+
+	copySpec(shop, repo, lang)
+
+	cfg, err := spec.LoadConfig(filepath.Join(repo, "spec-"+lang+".yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Results) != 1 || cfg.Results[0] != wantResults {
+		t.Errorf("results = %v, want [%s]", cfg.Results, wantResults)
+	}
+	for other := range langResults {
+		if other == lang {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(repo, "spec-"+other+".yaml")); !os.IsNotExist(err) {
+			t.Errorf("spec-%s.yaml shipped for test language %s", other, lang)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(specDir), "UC-001-place-order", "acceptance-criteria.md")); err != nil {
+		t.Errorf("use cases not copied from specDir: %v", err)
 	}
 }
 

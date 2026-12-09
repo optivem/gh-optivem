@@ -156,7 +156,7 @@ const defaultFloorWhenAuto = CategoryHuman
 // env is injected for testability — pass os.Getenv in production, a stub
 // in tests. An empty env value is treated as unset (matches shell
 // ergonomics).
-func Resolve(auto bool, autoChanged bool, confirm string, confirmChanged bool, env func(string) string) (Resolved, error) {
+func Resolve(auto, autoChanged bool, confirm string, confirmChanged bool, env func(string) string) (Resolved, error) {
 	r := Resolved{}
 	r.Auto, r.AutoSource = resolveAuto(auto, autoChanged, env)
 

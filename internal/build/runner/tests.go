@@ -127,16 +127,7 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 		if err != nil {
 			return fmt.Errorf("list result files to merge: %w", err)
 		}
-		snap := snapshotResults(files)
-		defer func() {
-			n, err := snap.mergeInto(testsCwd)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "warning: merging earlier results back: %v\n", err)
-			}
-			if n > 0 {
-				fmt.Fprintf(os.Stdout, "Filtered run: merged earlier results into %d result file(s) (newer results win).\n", n)
-			}
-		}()
+		defer mergeBackResults(snapshotResults(files), testsCwd)
 	}
 
 	// Track executed-test counts across the suites that opted into the count
@@ -164,6 +155,26 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 	// registered reads those reports after the runner exits, and an early
 	// abort leaves the isolated partitions' reports absent (plan 20260629-1726).
 
+	results = runSuites(suites, tests, testsCwd, opts, wantNames, &tally, results)
+
+	return checkRunOutcome(tests, testsCwd, opts, &tally, wantNames)
+}
+
+// mergeBackResults merges the results a filtered run would have overwritten
+// back into the result files, newer results winning.
+func mergeBackResults(snap resultSnapshot, testsCwd string) {
+	n, err := snap.mergeInto(testsCwd)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: merging earlier results back: %v\n", err)
+	}
+	if n > 0 {
+		fmt.Fprintf(os.Stdout, "Filtered run: merged earlier results into %d result file(s) (newer results win).\n", n)
+	}
+}
+
+// runSuites runs every suite in order, appending each outcome to results and
+// recording it in tally. It stops early when the run is interrupted.
+func runSuites(suites []Suite, tests *TestsConfig, testsCwd string, opts TestOptions, wantNames bool, tally *suiteTally, results []SuiteResult) []SuiteResult {
 	for _, suite := range suites {
 		if Interrupted() != nil {
 			if tally.firstErr == nil {
@@ -188,7 +199,11 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 		})
 		tally.record(suite, executed, counted, names, err, wantNames)
 	}
+	return results
+}
 
+// checkRunOutcome turns the tally of a finished run into its error, if any.
+func checkRunOutcome(tests *TestsConfig, testsCwd string, opts TestOptions, tally *suiteTally, wantNames bool) error {
 	// A suite command failure (e.g. RED verify) takes priority over the
 	// presence and zero-count checks, which are only meaningful for a clean run.
 	if tally.firstErr != nil {
@@ -560,23 +575,21 @@ func nameExecuted(requested string, executed map[string]bool) bool {
 		return true
 	}
 	want := strings.ToLower(requested)
-	for e := range executed {
-		if strings.Contains(strings.ToLower(e), want) {
-			return true
-		}
+	if anyExecuted(executed, func(e string) bool { return strings.Contains(strings.ToLower(e), want) }) {
+		return true
 	}
 	// A .NET filter expression such as
 	// `(FullyQualifiedName~A|FullyQualifiedName~B)` is satisfied when any of
 	// its operands (`~` substring, `=` exact) matches an executed name.
 	if terms := dotnetFilterTerms(requested); len(terms) > 0 {
-		for _, t := range terms {
-			for e := range executed {
+		return anyExecuted(executed, func(e string) bool {
+			for _, t := range terms {
 				if t.matches(e) {
 					return true
 				}
 			}
-		}
-		return false
+			return false
+		})
 	}
 	// A Java/Gradle wildcard such as `Foo*` is a glob, not a regex: `*` is
 	// any run of characters and everything else is literal.
@@ -587,28 +600,35 @@ func nameExecuted(requested string, executed map[string]bool) bool {
 		if i := strings.LastIndexByte(pattern, '.'); i >= 0 {
 			pattern = pattern[i+1:]
 		}
-		if re, err := regexp.Compile("(?i)^" + globToRegexp(pattern) + "$"); err == nil {
-			for e := range executed {
-				if re.MatchString(e) {
-					return true
-				}
-			}
-		}
-		return false
+		return anyMatchesRegexp("(?i)^"+globToRegexp(pattern)+"$", executed)
 	}
 	// A token with regex syntax (a Playwright --grep such as
 	// `place(Order|Cart)`) is matched the way the runner did: as a
 	// case-insensitive regular expression.
 	if strings.ContainsAny(requested, `()[]{}*+?^$\`) {
-		if re, err := regexp.Compile("(?i)" + requested); err == nil {
-			for e := range executed {
-				if re.MatchString(e) {
-					return true
-				}
-			}
+		return anyMatchesRegexp("(?i)"+requested, executed)
+	}
+	return false
+}
+
+// anyExecuted reports whether match holds for any executed name.
+func anyExecuted(executed map[string]bool, match func(string) bool) bool {
+	for e := range executed {
+		if match(e) {
+			return true
 		}
 	}
 	return false
+}
+
+// anyMatchesRegexp reports whether the pattern matches any executed name; a
+// pattern that does not compile matches nothing.
+func anyMatchesRegexp(pattern string, executed map[string]bool) bool {
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return false
+	}
+	return anyExecuted(executed, re.MatchString)
 }
 
 // dotnetTerm is one `Property~value` (substring) or `Property=value` (exact)
@@ -703,7 +723,7 @@ var setupLockTimeout = 15 * time.Minute
 func RunSetup(tests *TestsConfig, testsCwd string) error {
 	// Two setups at once in one tests dir corrupt its build output, so a
 	// second one waits for the first (and fails after setupLockTimeout).
-	release := func() {}
+	release := func() { /* no lock taken: nothing to release */ }
 	var lockDir string
 	var err error
 	if SetupLockDir != nil {

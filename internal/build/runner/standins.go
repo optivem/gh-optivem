@@ -25,10 +25,13 @@ var composeConfigJSON = func(composeFile, cwd string) ([]byte, error) {
 // with a context; volumes entries are long-form objects after `config`
 // normalisation (short-form strings are tolerated and skipped).
 type composeConfigDoc struct {
-	Services map[string]struct {
-		Build   json.RawMessage   `json:"build"`
-		Volumes []json.RawMessage `json:"volumes"`
-	} `json:"services"`
+	Services map[string]composeService `json:"services"`
+}
+
+// composeService is the part of a compose service the stand-in selection reads.
+type composeService struct {
+	Build   json.RawMessage   `json:"build"`
+	Volumes []json.RawMessage `json:"volumes"`
 }
 
 // SelectStandInServices returns, sorted, the compose services that are
@@ -71,15 +74,8 @@ func SelectStandInServices(configJSON []byte, composeDir, baseDir string, standI
 
 	var out []string
 	for name, svc := range doc.Services {
-		if under(buildContext(svc.Build)) {
+		if serviceIsStandIn(svc, under) {
 			out = append(out, name)
-			continue
-		}
-		for _, raw := range svc.Volumes {
-			if src, ok := bindSource(raw); ok && under(src) {
-				out = append(out, name)
-				break
-			}
 		}
 	}
 	if len(out) == 0 {
@@ -89,6 +85,20 @@ func SelectStandInServices(configJSON []byte, composeDir, baseDir string, standI
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// serviceIsStandIn reports whether the service's build context or any of its
+// bind-mount sources lies under a stand-in directory.
+func serviceIsStandIn(svc composeService, under func(string) bool) bool {
+	if under(buildContext(svc.Build)) {
+		return true
+	}
+	for _, raw := range svc.Volumes {
+		if src, ok := bindSource(raw); ok && under(src) {
+			return true
+		}
+	}
+	return false
 }
 
 // buildContext extracts the build context from a compose service's build

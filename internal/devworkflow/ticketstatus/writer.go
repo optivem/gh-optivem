@@ -79,7 +79,7 @@ func IsPullRequest(ctx context.Context, gh ghtracker.GhRunner, ref Ref) (bool, e
 	if gh == nil {
 		gh = ghtracker.DefaultRunner()
 	}
-	out, err := gh.Run(ctx, "api", "repos/"+ref.Owner+"/"+ref.Repo+"/issues/"+strconv.Itoa(ref.Number))
+	out, err := gh.Run(ctx, "api", issueAPIPath(ref))
 	if err != nil {
 		return false, notFoundOr(err, ref, fmt.Sprintf("ticketstatus: read %s: %%w", ref))
 	}
@@ -97,7 +97,7 @@ func Comment(ctx context.Context, gh ghtracker.GhRunner, ref Ref, body string) e
 	if gh == nil {
 		gh = ghtracker.DefaultRunner()
 	}
-	_, err := gh.Run(ctx, "api", "-X", "POST", "repos/"+ref.Owner+"/"+ref.Repo+"/issues/"+strconv.Itoa(ref.Number)+"/comments", "-f", "body="+body)
+	_, err := gh.Run(ctx, "api", "-X", "POST", issueAPIPath(ref)+"/comments", "-f", "body="+body)
 	if err != nil {
 		return notFoundOr(err, ref, fmt.Sprintf("ticketstatus: comment on %s: %%w", ref))
 	}
@@ -109,7 +109,7 @@ func Close(ctx context.Context, gh ghtracker.GhRunner, ref Ref) error {
 	if gh == nil {
 		gh = ghtracker.DefaultRunner()
 	}
-	_, err := gh.Run(ctx, "api", "-X", "PATCH", "repos/"+ref.Owner+"/"+ref.Repo+"/issues/"+strconv.Itoa(ref.Number), "-f", "state=closed", "-f", "state_reason=completed")
+	_, err := gh.Run(ctx, "api", "-X", "PATCH", issueAPIPath(ref), "-f", "state=closed", "-f", "state_reason=completed")
 	if err != nil {
 		return notFoundOr(err, ref, fmt.Sprintf("ticketstatus: close %s: %%w", ref))
 	}
@@ -207,7 +207,7 @@ const boardQuery = `query($owner:String!,$repo:String!){repository(owner:$owner,
 // FindBoard returns the repo's first open linked project, or nil when the
 // repo demonstrably has none. Any failure to find out is an error.
 func FindBoard(ctx context.Context, gh ghtracker.GhRunner, owner, repo string) (*Board, error) {
-	out, err := gh.Run(ctx, "api", "graphql", "-f", "owner="+owner, "-f", "repo="+repo, "-f", "query="+boardQuery)
+	out, err := gh.Run(ctx, "api", "graphql", "-f", "owner="+owner, "-f", "repo="+repo, "-f", queryParam+boardQuery)
 	if err != nil {
 		return nil, fmt.Errorf("ticketstatus: look up board of %s/%s: %w", owner, repo, err)
 	}
@@ -273,7 +273,7 @@ func (w *BoardWriter) Set(ctx context.Context, ref Ref, role Role) error {
 		return err
 	}
 	out, err := w.gh.Run(ctx, "api", "graphql", "-f", "owner="+ref.Owner, "-f", "repo="+ref.Repo,
-		"-F", "number="+strconv.Itoa(ref.Number), "-f", "query="+issueItemsQuery)
+		"-F", "number="+strconv.Itoa(ref.Number), "-f", queryParam+issueItemsQuery)
 	if err != nil {
 		return notFoundOr(err, ref, fmt.Sprintf("ticketstatus: look up board item of %s: %%w", ref))
 	}
@@ -332,7 +332,7 @@ func (w *BoardWriter) addToBoard(ctx context.Context, ref Ref, contentID string)
 	if contentID == "" {
 		return "", fmt.Errorf("ticketstatus: issue %s has no node id", ref)
 	}
-	out, err := w.gh.Run(ctx, "api", "graphql", "-f", "project="+w.board.ID, "-f", "content="+contentID, "-f", "query="+addItemMutation)
+	out, err := w.gh.Run(ctx, "api", "graphql", "-f", "project="+w.board.ID, "-f", "content="+contentID, "-f", queryParam+addItemMutation)
 	if err != nil {
 		return "", fmt.Errorf("ticketstatus: add %s to board %s: %w", ref, w.board.URL, err)
 	}
@@ -386,12 +386,12 @@ func (w *LabelWriter) Set(ctx context.Context, ref Ref, role Role) error {
 		return fmt.Errorf("ticketstatus: no label for role %q", role)
 	}
 	label := labelPrefix + slug
-	repoPath := "repos/" + ref.Owner + "/" + ref.Repo
+	repoPath := repoAPIPath(ref)
 
 	if err := w.ensureLabel(ctx, repoPath, label); err != nil {
 		return err
 	}
-	out, err := w.gh.Run(ctx, "api", repoPath+"/issues/"+strconv.Itoa(ref.Number)+"/labels?per_page=100")
+	out, err := w.gh.Run(ctx, "api", issueAPIPath(ref)+"/labels?per_page=100")
 	if err != nil {
 		return notFoundOr(err, ref, fmt.Sprintf("ticketstatus: list labels of %s: %%w", ref))
 	}
@@ -411,7 +411,7 @@ func (w *LabelWriter) Set(ctx context.Context, ref Ref, role Role) error {
 			stale = append(stale, l.Name)
 		}
 	}
-	issuePath := repoPath + "/issues/" + strconv.Itoa(ref.Number) + "/labels"
+	issuePath := issueAPIPath(ref) + "/labels"
 	if !has {
 		if _, err := w.gh.Run(ctx, "api", "-X", "POST", issuePath, "-f", "labels[]="+label); err != nil {
 			return fmt.Errorf("ticketstatus: add label %q to %s: %w", label, ref, err)
@@ -441,3 +441,12 @@ func (w *LabelWriter) ensureLabel(ctx context.Context, repoPath, label string) e
 	}
 	return nil
 }
+
+// queryParam is the gh api field name that carries a GraphQL document.
+const queryParam = "query="
+
+// repoAPIPath is the REST path of the ref's repository.
+func repoAPIPath(ref Ref) string { return "repos/" + ref.Owner + "/" + ref.Repo }
+
+// issueAPIPath is the REST path of the ref's issue.
+func issueAPIPath(ref Ref) string { return repoAPIPath(ref) + "/issues/" + strconv.Itoa(ref.Number) }

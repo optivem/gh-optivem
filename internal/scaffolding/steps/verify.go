@@ -819,17 +819,17 @@ func VerifyRunTests(cfg *config.Config, testsFile string) {
 	label := "Run tests (" + strings.TrimSuffix(testsFile, ".yaml") + ")"
 	log.Infof("%s...", label)
 	if err := ensureVerifyStackLock(cfg); err != nil {
-		log.Errorf("%s: %v", label, err)
+		log.Errorf(msgLabelErr, label, err)
 		log.Fatalf(msgStageFailed, label)
 	}
 	sys := loadSys(cfg)
 	tests := loadTests(cfg, testsFile)
 	if err := runner.RequireLocalPlaywright(tests, systemTestDir(cfg)); err != nil {
-		log.Errorf("%s: %v", label, err)
+		log.Errorf(msgLabelErr, label, err)
 		log.Fatalf(msgStageFailed, label)
 	}
 	if err := runner.RunTests(sys, tests, dockerDir(cfg), systemTestDir(cfg), runner.TestOptions{}); err != nil {
-		log.Errorf("%s: %v", label, err)
+		log.Errorf(msgLabelErr, label, err)
 		log.Fatalf(msgStageFailed, label)
 	}
 	log.Successf(msgStagePassed, label)
@@ -1001,3 +1001,5 @@ func sonarComponent(label, dir string) {
 // already holds it). It is what Start system does first; exported so the
 // init step executor's failure path can be tested.
 func EnsureVerifyStackLock(cfg *config.Config) error { return ensureVerifyStackLock(cfg) }
+
+const msgLabelErr = "%s: %v"

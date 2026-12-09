@@ -190,7 +190,7 @@ func subFlowUnknownProcessErr(processName, rawProcess string) error {
 // mergeSubFlowParams builds the merged params map for a sub-flow
 // dispatch: the caller's params are copied in first, then raw call-site params
 // are template-expanded against the caller's scope and overlaid.
-func mergeSubFlowParams(prev map[string]string, rawParams map[string]string, state map[string]any, processName string) (map[string]string, error) {
+func mergeSubFlowParams(prev, rawParams map[string]string, state map[string]any, processName string) (map[string]string, error) {
 	merged := make(map[string]string, len(prev)+len(rawParams))
 	for k, v := range prev {
 		merged[k] = v

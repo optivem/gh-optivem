@@ -265,51 +265,70 @@ var skipDirs = map[string]bool{"node_modules": true, ".git": true, ".venv": true
 // directly under the root, so a source under a package folder named `out` or
 // `build` still counts.
 func indexSources(root string) *sourceIndex {
-	idx := &sourceIndex{stems: map[string]bool{}, decls: map[string]bool{}}
-	topSkip := map[string]bool{"build": true, "bin": true, "obj": true, "target": true, "out": true, "dist": true, "test-results": true, "playwright-report": true}
-	files := 0
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if idx.doubt != "" {
-			return filepath.SkipAll
-		}
-		if err != nil {
-			idx.doubt = fmt.Sprintf("cannot read %s: %v", p, err)
-			return filepath.SkipAll
-		}
-		if d.IsDir() {
-			if p == root {
-				return nil
-			}
-			if skipDirs[d.Name()] || (topSkip[d.Name()] && filepath.Dir(p) == filepath.Clean(root)) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		stem, ok := sourceStem(d.Name())
-		if !ok {
-			return nil
-		}
-		if files++; files > maxIndexedSources {
-			idx.doubt = fmt.Sprintf("more than %d source files under %s", maxIndexedSources, root)
-			return filepath.SkipAll
-		}
-		info, err := d.Info()
-		if err != nil || info.Size() > maxSourceBytes {
-			idx.doubt = fmt.Sprintf("cannot read %s (unreadable or over %d bytes)", p, maxSourceBytes)
-			return filepath.SkipAll
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			idx.doubt = fmt.Sprintf("cannot read %s: %v", p, err)
-			return filepath.SkipAll
-		}
-		idx.stems[stem] = true
-		for _, m := range declRE.FindAllSubmatch(data, -1) {
-			idx.decls[string(m[1])] = true
-		}
+	w := &sourceWalker{
+		root: root,
+		idx:  &sourceIndex{stems: map[string]bool{}, decls: map[string]bool{}},
+	}
+	_ = filepath.WalkDir(root, w.visit)
+	return w.idx
+}
+
+// topSkipDirs are the build-output directories skipped only directly under the root.
+var topSkipDirs = map[string]bool{"build": true, "bin": true, "obj": true, "target": true, "out": true, "dist": true, "test-results": true, "playwright-report": true}
+
+// sourceWalker is the state of one indexSources walk.
+type sourceWalker struct {
+	root  string
+	idx   *sourceIndex
+	files int
+}
+
+func (w *sourceWalker) visit(p string, d fs.DirEntry, err error) error {
+	if w.idx.doubt != "" {
+		return filepath.SkipAll
+	}
+	if err != nil {
+		return w.giveUp(fmt.Sprintf("cannot read %s: %v", p, err))
+	}
+	if d.IsDir() {
+		return w.visitDir(p, d)
+	}
+	stem, ok := sourceStem(d.Name())
+	if !ok {
 		return nil
-	})
-	return idx
+	}
+	if w.files++; w.files > maxIndexedSources {
+		return w.giveUp(fmt.Sprintf("more than %d source files under %s", maxIndexedSources, w.root))
+	}
+	info, err := d.Info()
+	if err != nil || info.Size() > maxSourceBytes {
+		return w.giveUp(fmt.Sprintf("cannot read %s (unreadable or over %d bytes)", p, maxSourceBytes))
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return w.giveUp(fmt.Sprintf("cannot read %s: %v", p, err))
+	}
+	w.idx.stems[stem] = true
+	for _, m := range declRE.FindAllSubmatch(data, -1) {
+		w.idx.decls[string(m[1])] = true
+	}
+	return nil
+}
+
+func (w *sourceWalker) visitDir(p string, d fs.DirEntry) error {
+	if p == w.root {
+		return nil
+	}
+	if skipDirs[d.Name()] || (topSkipDirs[d.Name()] && filepath.Dir(p) == filepath.Clean(w.root)) {
+		return filepath.SkipDir
+	}
+	return nil
+}
+
+// giveUp records why the index is incomplete and ends the walk.
+func (w *sourceWalker) giveUp(doubt string) error {
+	w.idx.doubt = doubt
+	return filepath.SkipAll
 }
 
 // rawCase is one <testcase> element kept verbatim (its exact bytes, so
@@ -357,92 +376,131 @@ type junitDoc struct {
 // parseJUnit scans a JUnit XML document and records the byte ranges of every
 // <testsuite> and the verbatim bytes of every <testcase> directly inside one.
 func parseJUnit(data []byte) (junitDoc, error) {
-	doc := junitDoc{rootClose: -1}
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	var stack []int // indexes into doc.suites of the open suites
+	sc := &junitScanner{
+		doc:  junitDoc{rootClose: -1},
+		data: data,
+		dec:  xml.NewDecoder(bytes.NewReader(data)),
+	}
 	for {
-		start := int(dec.InputOffset())
-		tok, err := dec.Token()
+		start := int(sc.dec.InputOffset())
+		tok, err := sc.dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
 		if err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return doc, err
+			return sc.doc, err
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			end := int(dec.InputOffset())
-			switch t.Name.Local {
-			case "testsuites":
-				doc.hasRoot = true
-				doc.rootStart, doc.rootEnd = start, end
-				raw := string(data[start:end])
-				doc.rootSelf = strings.HasSuffix(raw, "/>")
-				if m := regexp.MustCompile(`^<([^\s/>]+)`).FindStringSubmatch(raw); m != nil {
-					doc.rootQName = m[1]
-				}
-			case "testsuite":
-				su := junitSuite{openStart: start, openEnd: end, closeStart: -1}
-				raw := string(data[start:end])
-				if m := regexp.MustCompile(`^<([^\s/>]+)`).FindStringSubmatch(raw); m != nil {
-					su.qname = m[1]
-				}
-				for _, a := range t.Attr {
-					if a.Name.Local == "name" {
-						su.name = a.Value
-					}
-				}
-				doc.suites = append(doc.suites, su)
-				stack = append(stack, len(doc.suites)-1)
-			case "testcase":
-				// Count outcome child elements (not text inside system-out).
-				var skip struct {
-					Failure []struct{} `xml:"failure"`
-					Error   []struct{} `xml:"error"`
-					Skipped []struct{} `xml:"skipped"`
-				}
-				if err := dec.DecodeElement(&skip, &t); err != nil {
-					return doc, err
-				}
-				c := rawCase{raw: string(data[start:int(dec.InputOffset())])}
-				for _, a := range t.Attr {
-					switch a.Name.Local {
-					case "classname":
-						c.classname = a.Value
-					case "name":
-						c.name = a.Value
-					}
-				}
-				if len(skip.Failure) > 0 {
-					c.failure = 1
-				}
-				if len(skip.Error) > 0 {
-					c.errors = 1
-				}
-				if len(skip.Skipped) > 0 {
-					c.skipped = 1
-				}
-				if len(stack) > 0 {
-					su := &doc.suites[stack[len(stack)-1]]
-					su.cases = append(su.cases, c)
-				}
+			if err := sc.startElement(t, start); err != nil {
+				return sc.doc, err
 			}
 		case xml.EndElement:
-			switch t.Name.Local {
-			case "testsuite":
-				idx := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				if !strings.HasSuffix(string(data[doc.suites[idx].openStart:doc.suites[idx].openEnd]), "/>") {
-					doc.suites[idx].closeStart = start
-				}
-			case "testsuites":
-				if !doc.rootSelf {
-					doc.rootClose = start
-				}
-			}
+			sc.endElement(t.Name.Local, start)
 		}
 	}
-	return doc, nil
+	return sc.doc, nil
+}
+
+// qnameRE captures the qualified element name of an open tag.
+var qnameRE = regexp.MustCompile(`^<([^\s/>]+)`)
+
+// junitScanner is the state of one parseJUnit pass.
+type junitScanner struct {
+	doc   junitDoc
+	data  []byte
+	dec   *xml.Decoder
+	stack []int // indexes into doc.suites of the open suites
+}
+
+func (sc *junitScanner) startElement(t xml.StartElement, start int) error {
+	end := int(sc.dec.InputOffset())
+	switch t.Name.Local {
+	case "testsuites":
+		sc.openRoot(start, end)
+	case "testsuite":
+		sc.openSuite(t, start, end)
+	case "testcase":
+		return sc.testCase(t, start)
+	}
+	return nil
+}
+
+func (sc *junitScanner) openRoot(start, end int) {
+	doc := &sc.doc
+	doc.hasRoot = true
+	doc.rootStart, doc.rootEnd = start, end
+	raw := string(sc.data[start:end])
+	doc.rootSelf = strings.HasSuffix(raw, "/>")
+	if m := qnameRE.FindStringSubmatch(raw); m != nil {
+		doc.rootQName = m[1]
+	}
+}
+
+func (sc *junitScanner) openSuite(t xml.StartElement, start, end int) {
+	su := junitSuite{openStart: start, openEnd: end, closeStart: -1}
+	if m := qnameRE.FindStringSubmatch(string(sc.data[start:end])); m != nil {
+		su.qname = m[1]
+	}
+	for _, a := range t.Attr {
+		if a.Name.Local == "name" {
+			su.name = a.Value
+		}
+	}
+	sc.doc.suites = append(sc.doc.suites, su)
+	sc.stack = append(sc.stack, len(sc.doc.suites)-1)
+}
+
+func (sc *junitScanner) testCase(t xml.StartElement, start int) error {
+	// Count outcome child elements (not text inside system-out).
+	var outcome struct {
+		Failure []struct{} `xml:"failure"`
+		Error   []struct{} `xml:"error"`
+		Skipped []struct{} `xml:"skipped"`
+	}
+	if err := sc.dec.DecodeElement(&outcome, &t); err != nil {
+		return err
+	}
+	c := rawCase{raw: string(sc.data[start:int(sc.dec.InputOffset())])}
+	for _, a := range t.Attr {
+		switch a.Name.Local {
+		case "classname":
+			c.classname = a.Value
+		case "name":
+			c.name = a.Value
+		}
+	}
+	c.failure = boolToInt(len(outcome.Failure) > 0)
+	c.errors = boolToInt(len(outcome.Error) > 0)
+	c.skipped = boolToInt(len(outcome.Skipped) > 0)
+	if len(sc.stack) > 0 {
+		su := &sc.doc.suites[sc.stack[len(sc.stack)-1]]
+		su.cases = append(su.cases, c)
+	}
+	return nil
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (sc *junitScanner) endElement(name string, start int) {
+	doc := &sc.doc
+	switch name {
+	case "testsuite":
+		idx := sc.stack[len(sc.stack)-1]
+		sc.stack = sc.stack[:len(sc.stack)-1]
+		if !strings.HasSuffix(string(sc.data[doc.suites[idx].openStart:doc.suites[idx].openEnd]), "/>") {
+			doc.suites[idx].closeStart = start
+		}
+	case "testsuites":
+		if !doc.rootSelf {
+			doc.rootClose = start
+		}
+	}
 }
 
 // junitCases returns the <testcase> elements of a JUnit XML document, wrapped
@@ -562,6 +620,86 @@ type mergeEdit struct {
 	text     string
 }
 
+// freshCases returns the cases of the old suite that are not yet in have,
+// marking them as present.
+func freshCases(osu junitSuite, have map[string]bool) []rawCase {
+	var fresh []rawCase
+	for _, c := range osu.cases {
+		if have[c.key()] {
+			continue
+		}
+		have[c.key()] = true
+		fresh = append(fresh, c)
+	}
+	return fresh
+}
+
+// suiteIndex returns the index of the suite with the given name, or -1.
+func suiteIndex(suites []junitSuite, name string) int {
+	for i, su := range suites {
+		if su.name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// wholeSuiteXML renders a suite of old that cur lacks, carrying only the fresh
+// cases, with its counters and times set for them.
+func wholeSuiteXML(old []byte, osu junitSuite, fresh []rawCase, curTimestamp string) string {
+	var b strings.Builder
+	tag := string(old[osu.openStart:osu.openEnd])
+	tag = strings.TrimSuffix(tag, "/>")
+	tag = strings.TrimSuffix(strings.TrimSuffix(tag, ">"), "/")
+	tag = setCounters(tag, caseDeltas(fresh))
+	tag = freshenTimes(tag, fresh, curTimestamp)
+	b.WriteString(tag + ">\n")
+	for _, c := range fresh {
+		b.WriteString(c.raw + "\n")
+	}
+	b.WriteString("</" + osu.qname + ">\n")
+	return b.String()
+}
+
+// mergeEdits lists the byte edits that add the cases and suites to cur.
+func mergeEdits(cur []byte, curDoc junitDoc, add map[int][]rawCase, rootDeltas map[string]int, newSuites []string) []mergeEdit {
+	var edits []mergeEdit
+	for i, cases := range add {
+		edits = append(edits, suiteEdits(cur, curDoc.suites[i], cases)...)
+	}
+	if curDoc.hasRoot && !(curDoc.rootSelf && len(newSuites) > 0) {
+		// The <testsuites> totals follow the merged cases (a self-closing root
+		// is rewritten below when suites are added to it).
+		rootTag := string(cur[curDoc.rootStart:curDoc.rootEnd])
+		if bumped := bumpCounters(rootTag, rootDeltas); bumped != rootTag {
+			edits = append(edits, mergeEdit{curDoc.rootStart, curDoc.rootEnd, bumped})
+		}
+	}
+	if len(newSuites) == 0 {
+		return edits
+	}
+	if !curDoc.rootSelf {
+		return append(edits, mergeEdit{curDoc.rootClose, curDoc.rootClose, strings.Join(newSuites, "")})
+	}
+	// Expand <testsuites/> into an open and close tag around the suites.
+	open := strings.TrimSuffix(strings.TrimRight(strings.TrimSuffix(bumpCounters(string(cur[curDoc.rootStart:curDoc.rootEnd]), rootDeltas), "/>"), " "), "/")
+	return append(edits, mergeEdit{curDoc.rootStart, curDoc.rootEnd, open + ">\n" + strings.Join(newSuites, "") + "</" + curDoc.rootQName + ">"})
+}
+
+// suiteEdits lists the edits that add the cases to one suite of cur.
+func suiteEdits(cur []byte, su junitSuite, cases []rawCase) []mergeEdit {
+	var b strings.Builder
+	for _, c := range cases {
+		b.WriteString(c.raw + "\n")
+	}
+	open := bumpCounters(string(cur[su.openStart:su.openEnd]), caseDeltas(cases))
+	if su.closeStart < 0 {
+		open = strings.TrimSuffix(strings.TrimRight(strings.TrimSuffix(open, "/>"), " "), "/")
+		return []mergeEdit{{su.openStart, su.openEnd, open + ">\n" + b.String() + "</" + su.qname + ">"}}
+	}
+	return []mergeEdit{{su.openStart, su.openEnd, open}, {su.closeStart, su.closeStart, b.String()}}
+}
+
 // mergeJUnit adds to cur every test case of old whose classname + name cur
 // does not have. Each case goes into the <testsuite> of cur with the same name
 // as the case's own suite in old (a suite cur lacks is added whole under
@@ -597,43 +735,19 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 	rootDeltas := map[string]int{} // every case added, for the <testsuites> totals
 	var newSuites []string
 	for _, osu := range oldDoc.suites {
-		var fresh []rawCase
-		for _, c := range osu.cases {
-			if have[c.key()] {
-				continue
-			}
-			have[c.key()] = true
-			fresh = append(fresh, c)
-		}
+		fresh := freshCases(osu, have)
 		if len(fresh) == 0 {
 			continue
 		}
 		for k, v := range caseDeltas(fresh) {
 			rootDeltas[k] += v
 		}
-		target := -1
-		for i, su := range curDoc.suites {
-			if su.name == osu.name {
-				target = i
-				break
-			}
+		target := suiteIndex(curDoc.suites, osu.name)
+		if target < 0 && curDoc.hasRoot && osu.qname != "" {
+			newSuites = append(newSuites, wholeSuiteXML(old, osu, fresh, curTimestamp))
+			continue
 		}
 		if target < 0 {
-			if curDoc.hasRoot && osu.qname != "" {
-				var b strings.Builder
-				tag := string(old[osu.openStart:osu.openEnd])
-				tag = strings.TrimSuffix(tag, "/>")
-				tag = strings.TrimSuffix(strings.TrimSuffix(tag, ">"), "/")
-				tag = setCounters(tag, caseDeltas(fresh))
-				tag = freshenTimes(tag, fresh, curTimestamp)
-				b.WriteString(tag + ">\n")
-				for _, c := range fresh {
-					b.WriteString(c.raw + "\n")
-				}
-				b.WriteString("</" + osu.qname + ">\n")
-				newSuites = append(newSuites, b.String())
-				continue
-			}
 			target = len(curDoc.suites) - 1
 		}
 		add[target] = append(add[target], fresh...)
@@ -641,39 +755,7 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 	if len(add) == 0 && len(newSuites) == 0 {
 		return nil, false, nil
 	}
-	var edits []mergeEdit
-	for i, cases := range add {
-		su := curDoc.suites[i]
-		var b strings.Builder
-		for _, c := range cases {
-			b.WriteString(c.raw + "\n")
-		}
-		open := bumpCounters(string(cur[su.openStart:su.openEnd]), caseDeltas(cases))
-		if su.closeStart < 0 {
-			open = strings.TrimSuffix(strings.TrimRight(strings.TrimSuffix(open, "/>"), " "), "/")
-			edits = append(edits, mergeEdit{su.openStart, su.openEnd, open + ">\n" + b.String() + "</" + su.qname + ">"})
-			continue
-		}
-		edits = append(edits, mergeEdit{su.openStart, su.openEnd, open})
-		edits = append(edits, mergeEdit{su.closeStart, su.closeStart, b.String()})
-	}
-	if curDoc.hasRoot && !(curDoc.rootSelf && len(newSuites) > 0) {
-		// The <testsuites> totals follow the merged cases (a self-closing root
-		// is rewritten below when suites are added to it).
-		rootTag := string(cur[curDoc.rootStart:curDoc.rootEnd])
-		if bumped := bumpCounters(rootTag, rootDeltas); bumped != rootTag {
-			edits = append(edits, mergeEdit{curDoc.rootStart, curDoc.rootEnd, bumped})
-		}
-	}
-	if len(newSuites) > 0 {
-		if curDoc.rootSelf {
-			// Expand <testsuites/> into an open and close tag around the suites.
-			open := strings.TrimSuffix(strings.TrimRight(strings.TrimSuffix(bumpCounters(string(cur[curDoc.rootStart:curDoc.rootEnd]), rootDeltas), "/>"), " "), "/")
-			edits = append(edits, mergeEdit{curDoc.rootStart, curDoc.rootEnd, open + ">\n" + strings.Join(newSuites, "") + "</" + curDoc.rootQName + ">"})
-		} else {
-			edits = append(edits, mergeEdit{curDoc.rootClose, curDoc.rootClose, strings.Join(newSuites, "")})
-		}
-	}
+	edits := mergeEdits(cur, curDoc, add, rootDeltas, newSuites)
 	sort.Slice(edits, func(a, b int) bool { return edits[a].pos > edits[b].pos })
 	out := append([]byte{}, cur...)
 	for _, e := range edits {

@@ -118,7 +118,18 @@ func ResolveUseCaseSelection(raw []string, lang string, declared map[string][]st
 	if err != nil {
 		return UseCaseSelection{}, err
 	}
-	sel.Criteria = map[string][]string{}
+	sel.Criteria, err = expandJavaCriteria(ids, declared, tagged, testsDir)
+	if err != nil {
+		return UseCaseSelection{}, err
+	}
+	return sel, nil
+}
+
+// expandJavaCriteria maps each use-case ID to the union of its declared
+// criteria and the tagged ones carrying its prefix. A use case with none is an
+// error.
+func expandJavaCriteria(ids []string, declared map[string][]string, tagged map[string]bool, testsDir string) (map[string][]string, error) {
+	criteria := map[string][]string{}
 	var empty []string
 	for _, id := range ids {
 		set := map[string]bool{}
@@ -134,12 +145,12 @@ func ResolveUseCaseSelection(raw []string, lang string, declared map[string][]st
 			empty = append(empty, id)
 			continue
 		}
-		sel.Criteria[id] = sortedCriterionIDs(set)
+		criteria[id] = sortedCriterionIDs(set)
 	}
 	if len(empty) > 0 {
-		return UseCaseSelection{}, fmt.Errorf("--use-case: no criterion IDs for %s in the spec or as @Tag(\"UC-NNN.M\") in the Java tests under %s — a JUnit tag filter needs them; run without --use-case", strings.Join(empty, ", "), testsDir)
+		return nil, fmt.Errorf("--use-case: no criterion IDs for %s in the spec or as @Tag(\"UC-NNN.M\") in the Java tests under %s — a JUnit tag filter needs them; run without --use-case", strings.Join(empty, ", "), testsDir)
 	}
-	return sel, nil
+	return criteria, nil
 }
 
 // javaCriterionTagRE matches a criterion ID string literal, the form

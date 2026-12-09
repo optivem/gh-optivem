@@ -14,7 +14,7 @@ import (
 // config.CheckProjectExistsFn with the supplied functions for the
 // duration of the test. Defaults that pass everything are used when nil
 // is passed. Returned restore func reverses the swap on t.Cleanup.
-func stubExistenceChecks(t *testing.T, owner func(string) error, project func(string) error) {
+func stubExistenceChecks(t *testing.T, owner, project func(string) error) {
 	t.Helper()
 	prevOwner := config.CheckOwnerExistsFn
 	prevProject := config.CheckProjectExistsFn

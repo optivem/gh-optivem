@@ -113,7 +113,7 @@ func (e *Engine) UnrollSystemChannels(channels []string) error {
 			// Per-channel commit-label discriminator (e.g. " (api)") appended to
 			// the hard-coded "SYSTEM" label at COMMIT_SYSTEM, so each channel's
 			// system commit reads distinctly. The static anchor binds "".
-			params["layer-suffix"] = fmt.Sprintf(" (%s)", ch)
+			params[layerSuffixParam] = fmt.Sprintf(" (%s)", ch)
 			return params
 		},
 		func(ch string) string {
@@ -177,7 +177,7 @@ func (e *Engine) UnrollSystemDriverAdapterChannels(channels []string) error {
 		// the hard-coded "SYSTEM DRIVER ADAPTERS" label, so each channel's
 		// adapter commit reads distinctly. It is appended to the anchor's own
 		// suffix: "" on the ticket path, the use case id on characterize.
-		params["layer-suffix"] = anchorParams["layer-suffix"] + fmt.Sprintf(" (%s)", ch)
+		params[layerSuffixParam] = anchorParams[layerSuffixParam] + fmt.Sprintf(" (%s)", ch)
 		return params
 	}
 	nameFor := func(ch string) string {
@@ -421,3 +421,6 @@ func boolParam(b bool) string {
 	}
 	return "false"
 }
+
+// layerSuffixParam is the sub-flow param carrying the per-channel commit-label suffix.
+const layerSuffixParam = "layer-suffix"

@@ -427,7 +427,7 @@ func forEachApprovalCall(processes map[string]*Process, visit func(parentID stri
 // reachable caller chain that lands on a literal category token. Walks
 // upward through the threadedCallers graph, terminating on either a
 // literal-bearing caller or a cycle (no progress).
-func resolvesToLiteral(proc string, literals map[string][]string, threaded map[string][]string, visited map[string]bool) bool {
+func resolvesToLiteral(proc string, literals, threaded map[string][]string, visited map[string]bool) bool {
 	if visited[proc] {
 		return false
 	}

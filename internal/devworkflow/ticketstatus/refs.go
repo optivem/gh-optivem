@@ -46,21 +46,11 @@ func ParseRefs(messages []string, defaultRepo string) ([]Ref, error) {
 	for _, msg := range messages {
 		msg = mergePRPattern.ReplaceAllString(msg, "")
 		for _, m := range refPattern.FindAllStringSubmatch(msg, -1) {
-			n, err := strconv.Atoi(m[3])
-			if err != nil || n <= 0 {
-				continue
+			ref, ok, err := refFromMatch(m, defaultRepo, defOwner, defRepo, defOK)
+			if err != nil {
+				return nil, err
 			}
-			if m[2] == "." || m[2] == ".." {
-				continue
-			}
-			ref := Ref{Owner: m[1], Repo: m[2], Number: n}
-			if ref.Owner == "" {
-				if !defOK {
-					return nil, fmt.Errorf("ticketstatus: bare ref #%d needs a default repo of the form owner/repo, got %q", n, defaultRepo)
-				}
-				ref.Owner, ref.Repo = defOwner, defRepo
-			}
-			if seen[ref] {
+			if !ok || seen[ref] {
 				continue
 			}
 			seen[ref] = true
@@ -68,6 +58,24 @@ func ParseRefs(messages []string, defaultRepo string) ([]Ref, error) {
 		}
 	}
 	return refs, nil
+}
+
+// refFromMatch builds the Ref of one refPattern match. ok is false for a match
+// that is not a ticket (a zero number, or "." / ".." as the repo). A bare ref
+// takes the default repo, and is an error when there is none.
+func refFromMatch(m []string, defaultRepo, defOwner, defRepo string, defOK bool) (Ref, bool, error) {
+	n, err := strconv.Atoi(m[3])
+	if err != nil || n <= 0 || m[2] == "." || m[2] == ".." {
+		return Ref{}, false, nil
+	}
+	ref := Ref{Owner: m[1], Repo: m[2], Number: n}
+	if ref.Owner == "" {
+		if !defOK {
+			return Ref{}, false, fmt.Errorf("ticketstatus: bare ref #%d needs a default repo of the form owner/repo, got %q", n, defaultRepo)
+		}
+		ref.Owner, ref.Repo = defOwner, defRepo
+	}
+	return ref, true, nil
 }
 
 func splitRepo(s string) (owner, repo string, ok bool) {

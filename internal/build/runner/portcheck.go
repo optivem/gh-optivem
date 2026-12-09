@@ -200,41 +200,50 @@ func checkHostPorts(s SystemEntry, cwd string) error {
 	if err != nil {
 		return nil
 	}
-	wantedTCP := make(map[int]bool, len(tcpPorts))
-	for _, p := range tcpPorts {
-		wantedTCP[p] = true
-	}
-	wantedUDP := make(map[int]bool, len(udpPorts))
-	for _, p := range udpPorts {
-		wantedUDP[p] = true
-	}
+	wantedTCP, wantedUDP := portSet(tcpPorts), portSet(udpPorts)
 	var conflicts []string
 	for _, h := range holders {
 		if project != "" && h.Project == project {
 			continue
 		}
-		owner := "not a compose container"
-		if h.Project != "" {
-			owner = "compose project " + h.Project
-		}
-		// A TCP and a UDP socket may share a port number, so each protocol
-		// is compared only with the same protocol.
-		for _, port := range h.HostPorts {
-			if wantedTCP[port] {
-				conflicts = append(conflicts, fmt.Sprintf("host port %d is held by container %s (%s)", port, h.Container, owner))
-			}
-		}
-		for _, port := range h.UDPPorts {
-			if wantedUDP[port] {
-				conflicts = append(conflicts, fmt.Sprintf("host port %d (udp) is held by container %s (%s)", port, h.Container, owner))
-			}
-		}
+		conflicts = append(conflicts, holderConflicts(h, wantedTCP, wantedUDP)...)
 	}
 	if len(conflicts) == 0 {
 		return nil
 	}
 	return fmt.Errorf("system %s: cannot start compose project %s: %s; stop the other stack (e.g. `docker compose -p <project> down`) or change the published port",
 		s.Label, project, strings.Join(conflicts, "; "))
+}
+
+// portSet turns a port list into a set.
+func portSet(ports []int) map[int]bool {
+	set := make(map[int]bool, len(ports))
+	for _, p := range ports {
+		set[p] = true
+	}
+	return set
+}
+
+// holderConflicts lists the wanted host ports the container holds. A TCP and a
+// UDP socket may share a port number, so each protocol is compared only with
+// the same protocol.
+func holderConflicts(h PortHolder, wantedTCP, wantedUDP map[int]bool) []string {
+	owner := "not a compose container"
+	if h.Project != "" {
+		owner = "compose project " + h.Project
+	}
+	var conflicts []string
+	for _, port := range h.HostPorts {
+		if wantedTCP[port] {
+			conflicts = append(conflicts, fmt.Sprintf("host port %d is held by container %s (%s)", port, h.Container, owner))
+		}
+	}
+	for _, port := range h.UDPPorts {
+		if wantedUDP[port] {
+			conflicts = append(conflicts, fmt.Sprintf("host port %d (udp) is held by container %s (%s)", port, h.Container, owner))
+		}
+	}
+	return conflicts
 }
 
 // ProjectRunning reports whether any container of the compose project is

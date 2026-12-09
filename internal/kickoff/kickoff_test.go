@@ -649,6 +649,13 @@ func TestConfiguredUseCasesFolder(t *testing.T) {
 	if !strings.Contains(reviewHint(l, PhaseDiagram), l.DiagramFile()) {
 		t.Fatalf("review hint does not name %s: %q", l.DiagramFile(), reviewHint(l, PhaseDiagram))
 	}
+	checkUseCasesInConfiguredFolder(t, root, l, dir)
+}
+
+// checkUseCasesInConfiguredFolder checks the use case side of a configured
+// use cases folder: fingerprint, narratives, sample removal and agent vars.
+func checkUseCasesInConfiguredFolder(t *testing.T, root string, l Layout, dir string) {
+	t.Helper()
 	fpBefore, err := Fingerprint(l, PhaseUseCases)
 	if err != nil {
 		t.Fatal(err)

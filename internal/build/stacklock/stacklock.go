@@ -115,31 +115,41 @@ func Acquire(dir string, keys []string, self Holder, opts Options) (func(), erro
 func acquireOne(dir, key string, self Holder, opts Options) (string, error) {
 	path := Path(dir, key)
 	if !opts.Wait {
-		for attempt := 0; attempt < 50; attempt++ {
-			ok, err := tryCreate(path, self)
-			if err != nil || ok {
-				return path, err
-			}
-			holder, raw, live := readHolder(path, opts)
-			if !live {
-				if !reclaimStale(path, key, raw, holder, opts.Out) {
-					time.Sleep(20 * time.Millisecond) // another caller is reclaiming
-				}
-				continue
-			}
-			return "", &HeldError{Stack: key, Path: path, Holder: holder}
-		}
-		// Reached when every attempt lost to a reclaim guard (a reclaimer is
-		// at work, or crashed and its guard is not yet old enough to ignore).
-		// Say so, and name the lock's holder when it can still be read, rather
-		// than a bare "could not take lock".
-		msg := fmt.Sprintf("could not take lock %s: another caller is reclaiming it (guard %s; a guard left by a crashed process is ignored after %s); retry shortly, or pass --wait", path, path+".reclaim", reclaimGuardStale)
-		if h, ok := Read(dir, key); ok {
-			msg += fmt.Sprintf(" (recorded holder: %s)", h.describe())
-		}
-		return "", errors.New(msg)
+		return acquireNoWait(dir, key, path, self, opts)
 	}
+	return acquireQueued(key, path, self, opts)
+}
 
+// acquireNoWait takes the lock or fails at once with the holder's name.
+func acquireNoWait(dir, key, path string, self Holder, opts Options) (string, error) {
+	for attempt := 0; attempt < 50; attempt++ {
+		ok, err := tryCreate(path, self)
+		if err != nil || ok {
+			return path, err
+		}
+		holder, raw, live := readHolder(path, opts)
+		if !live {
+			if !reclaimStale(path, key, raw, holder, opts.Out) {
+				time.Sleep(20 * time.Millisecond) // another caller is reclaiming
+			}
+			continue
+		}
+		return "", &HeldError{Stack: key, Path: path, Holder: holder}
+	}
+	// Reached when every attempt lost to a reclaim guard (a reclaimer is
+	// at work, or crashed and its guard is not yet old enough to ignore).
+	// Say so, and name the lock's holder when it can still be read, rather
+	// than a bare "could not take lock".
+	msg := fmt.Sprintf("could not take lock %s: another caller is reclaiming it (guard %s; a guard left by a crashed process is ignored after %s); retry shortly, or pass --wait", path, path+".reclaim", reclaimGuardStale)
+	if h, ok := Read(dir, key); ok {
+		msg += fmt.Sprintf(" (recorded holder: %s)", h.describe())
+	}
+	return "", errors.New(msg)
+}
+
+// acquireQueued waits its turn in the lock's queue (oldest ticket first) and
+// takes the lock, until opts.Timeout when set.
+func acquireQueued(key, path string, self Holder, opts Options) (string, error) {
 	queue := path + ".queue"
 	if err := os.MkdirAll(queue, 0o755); err != nil {
 		return "", fmt.Errorf("create lock queue %s: %w", queue, err)
@@ -163,33 +173,47 @@ func acquireOne(dir, key string, self Holder, opts Options) (string, error) {
 			return "", fmt.Errorf("timed out after %s waiting for %s: %w", opts.Timeout, key, &HeldError{Stack: key, Path: path, Holder: holder})
 		}
 		if firstInQueue(queue, filepath.Base(ticket), opts) {
-			ok, err := tryCreate(path, self)
+			done, err := queuedAttempt(key, path, self, opts, &announced)
 			if err != nil {
 				return "", err
 			}
-			if ok {
+			if done {
 				return path, nil
 			}
-			holder, raw, live := readHolder(path, opts)
-			if !live {
-				if !reclaimStale(path, key, raw, holder, opts.Out) {
-					// Lost the race or sits behind another reclaimer's guard:
-					// sleep so a crashed reclaimer's guard (ignored only after
-					// reclaimGuardStale) is not a busy spin.
-					time.Sleep(opts.Poll)
-				}
-				continue
-			}
-			if !announced {
-				fmt.Fprintf(opts.Out, "Waiting for stack %s: in use by %s\n", key, holder.describe())
-				announced = true
-			}
-		} else if !announced {
+			continue
+		}
+		if !announced {
 			fmt.Fprintf(opts.Out, "Waiting for stack %s: queued behind earlier waiters\n", key)
 			announced = true
 		}
 		time.Sleep(opts.Poll)
 	}
+}
+
+// queuedAttempt is one turn of the waiter at the head of the queue: it takes
+// the lock (done), reclaims a stale one, or announces who holds it, then
+// sleeps unless it only has to look again at once.
+func queuedAttempt(key, path string, self Holder, opts Options, announced *bool) (done bool, err error) {
+	ok, err := tryCreate(path, self)
+	if err != nil || ok {
+		return ok, err
+	}
+	holder, raw, live := readHolder(path, opts)
+	if !live {
+		if !reclaimStale(path, key, raw, holder, opts.Out) {
+			// Lost the race or sits behind another reclaimer's guard:
+			// sleep so a crashed reclaimer's guard (ignored only after
+			// reclaimGuardStale) is not a busy spin.
+			time.Sleep(opts.Poll)
+		}
+		return false, nil
+	}
+	if !*announced {
+		fmt.Fprintf(opts.Out, "Waiting for stack %s: in use by %s\n", key, holder.describe())
+		*announced = true
+	}
+	time.Sleep(opts.Poll)
+	return false, nil
 }
 
 // firstInQueue reports whether ticket is the oldest live ticket in queue,
