@@ -437,7 +437,7 @@ func exportConfigForShellOuts(resolvedConfigPath string) {
 // second LoadFromPath. The driver still re-loads internally via
 // loadDriverConfig — the double load is deliberate and a config file is
 // small enough that the second read is free.
-func runImplementPreflight(configPath string, workspace string, manualAgents bool) (*projectconfig.Config, error) {
+func runImplementPreflight(configPath, workspace string, manualAgents bool) (*projectconfig.Config, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, fmt.Errorf("preflight: getwd: %w", err)

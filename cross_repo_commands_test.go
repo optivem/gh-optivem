@@ -207,33 +207,38 @@ func TestCommitPaths_AcceptedForms(t *testing.T) {
 		{name: "repeated flag", args: []string{"--paths", "a.txt", "--paths", "b.txt"}},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := newCommitCmd()
-			if err := cmd.ParseFlags(tc.args); err != nil {
-				t.Fatalf("parse %v: %v", tc.args, err)
-			}
-			paths, err := cmd.Flags().GetStringArray("paths")
-			if err != nil {
-				t.Fatalf("get --paths: %v", err)
-			}
-			if got := splitPaths(paths...); strings.Join(got, "|") != "a.txt|b.txt" {
-				t.Fatalf("splitPaths(%q) = %q, want [a.txt b.txt]", paths, got)
-			}
+		t.Run(tc.name, func(t *testing.T) { checkCommitPathsForm(t, tc.args) })
+	}
+}
 
-			repo := filepath.Join(t.TempDir(), "forms")
-			initTestRepo(t, repo)
-			writeFile(t, filepath.Join(repo, "a.txt"), "a\n")
-			writeFile(t, filepath.Join(repo, "b.txt"), "b\n")
-			writeFile(t, filepath.Join(repo, "c.txt"), "c\n") // not named: must stay out
-			committed, err := commitOneRepo(repo, "two files", commitOptions{Yes: true, Paths: paths})
-			if err != nil || !committed {
-				t.Fatalf("commitOneRepo: committed=%v err=%v", committed, err)
-			}
-			files := captureGitOut(t, repo, "show", "--name-only", "--pretty=", "HEAD")
-			if got := strings.Join(strings.Fields(files), "|"); got != "a.txt|b.txt" {
-				t.Errorf("want a.txt and b.txt committed (not c.txt), got:\n%s", files)
-			}
-		})
+// checkCommitPathsForm parses args as `commit` flags, then commits only the
+// named files of a fresh repo and checks the third file stayed out.
+func checkCommitPathsForm(t *testing.T, args []string) {
+	t.Helper()
+	cmd := newCommitCmd()
+	if err := cmd.ParseFlags(args); err != nil {
+		t.Fatalf("parse %v: %v", args, err)
+	}
+	paths, err := cmd.Flags().GetStringArray("paths")
+	if err != nil {
+		t.Fatalf("get --paths: %v", err)
+	}
+	if strings.Join(splitPaths(paths...), "|") != "a.txt|b.txt" {
+		t.Fatalf("splitPaths(%q) = %q, want [a.txt b.txt]", paths, splitPaths(paths...))
+	}
+
+	repo := filepath.Join(t.TempDir(), "forms")
+	initTestRepo(t, repo)
+	writeFile(t, filepath.Join(repo, "a.txt"), "a\n")
+	writeFile(t, filepath.Join(repo, "b.txt"), "b\n")
+	writeFile(t, filepath.Join(repo, "c.txt"), "c\n") // not named: must stay out
+	committed, err := commitOneRepo(repo, "two files", commitOptions{Yes: true, Paths: paths})
+	if err != nil || !committed {
+		t.Fatalf("commitOneRepo: committed=%v err=%v", committed, err)
+	}
+	files := captureGitOut(t, repo, "show", "--name-only", "--pretty=", "HEAD")
+	if strings.Join(strings.Fields(files), "|") != "a.txt|b.txt" {
+		t.Errorf("want a.txt and b.txt committed (not c.txt), got:\n%s", files)
 	}
 }
 
@@ -360,7 +365,7 @@ func TestCommitPaths_Declined_RestoresUnmergedIndex(t *testing.T) {
 	if committed, err := commitOneRepo(repo, "x", commitOptions{Paths: []string{"seed.txt"}}); err != nil || committed {
 		t.Fatalf("declined commit in a conflicted index: committed=%v err=%v", committed, err)
 	}
-	if got := strings.TrimSpace(captureGitOut(t, repo, "ls-files", "-u")); got == "" {
+	if strings.TrimSpace(captureGitOut(t, repo, "ls-files", "-u")) == "" {
 		t.Errorf("declining must restore the unmerged entries")
 	}
 }

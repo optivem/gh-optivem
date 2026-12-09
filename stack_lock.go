@@ -126,7 +126,7 @@ func lockStack(sys *runner.SystemConfig, systemCwd string, wait bool) (func(), e
 	dir, err := stackLockDir()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: stack lock disabled: %v\n", err)
-		return func() {}, nil
+		return func() { /* nothing was locked, so nothing to release */ }, nil
 	}
 	command := strings.TrimSpace("gh optivem " + strings.Join(os.Args[1:], " "))
 	release, err := stacklock.AcquireForCommand(dir, stackProjectNames(sys, systemCwd), command, wait)

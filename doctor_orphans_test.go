@@ -95,7 +95,7 @@ func knownDeadPid(t *testing.T) int {
 
 // writeMarker writes a PID marker into the per-run subdir of stateRuns,
 // creating the dir if needed. Returns the full file path.
-func writeMarker(t *testing.T, stateRuns string, runTimestamp string, parentPid, seq int, agent string, marker userstate.PidMarker) string {
+func writeMarker(t *testing.T, stateRuns, runTimestamp string, parentPid, seq int, agent string, marker userstate.PidMarker) string {
 	t.Helper()
 	dir := filepath.Join(stateRuns, fmt.Sprintf("%s-%d", runTimestamp, parentPid))
 	if err := os.MkdirAll(dir, 0o755); err != nil {

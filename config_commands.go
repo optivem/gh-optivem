@@ -483,7 +483,7 @@ func migrateV0ToV1(path string, doc *yaml.Node, configDir string) error {
 // (the file predates the field). Anything other than a non-negative integer
 // scalar is an error naming the bad value — never coerced to a default.
 func readSchemaVersion(doc *yaml.Node) (int, error) {
-	n := mappingValue(doc, "schema-version")
+	n := mappingValue(doc, schemaVersionKey)
 	if n == nil {
 		return 0, nil
 	}
@@ -517,12 +517,12 @@ func yamlKindName(k yaml.Kind) string {
 // header comment, detached by the caller) is placed above it.
 func stampSchemaVersion(doc *yaml.Node, v int, headComment string) {
 	for i := 0; i+1 < len(doc.Content); i += 2 {
-		if doc.Content[i].Value == "schema-version" {
+		if doc.Content[i].Value == schemaVersionKey {
 			doc.Content = append(doc.Content[:i], doc.Content[i+2:]...)
 			break
 		}
 	}
-	keyNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "schema-version"}
+	keyNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: schemaVersionKey}
 	valNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(v)}
 	keyNode.HeadComment = headComment
 	doc.Content = append([]*yaml.Node{keyNode, valNode}, doc.Content...)
@@ -826,3 +826,6 @@ func runConfigPreflight(yamlPath string, optsFor func(*projectconfig.Config) (pr
 	}
 	return yamlPath, nil
 }
+
+// schemaVersionKey is the top-level YAML key holding the config schema version.
+const schemaVersionKey = "schema-version"

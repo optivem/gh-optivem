@@ -136,7 +136,7 @@ func runnerResolveSetup(t *testing.T, tmpDir string) {
 // test can pick it up via $GH_OPTIVEM_CONFIG. Skips Validate (the tests want
 // to exercise the bare system.config: / system-test.config: fields without
 // setting up a full architecture-shaped config).
-func writeYAMLConfig(t *testing.T, tmpDir string, systemConfig, testConfig string) {
+func writeYAMLConfig(t *testing.T, tmpDir, systemConfig, testConfig string) {
 	t.Helper()
 	// project.url is mandatory in any loadable gh-optivem.yaml; the value
 	// is irrelevant to these path-resolution tests but must be present so

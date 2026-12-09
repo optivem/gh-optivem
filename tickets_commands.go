@@ -104,7 +104,7 @@ func runTicketsAcceptance(ctx context.Context, opts *acceptanceOptions) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	root, err := gitOutput("", "rev-parse", "--show-toplevel")
+	root, err := gitOutput("", gitSubRevParse, "--show-toplevel")
 	if err != nil {
 		return fmt.Errorf("tickets acceptance: not in a git repo: %w", err)
 	}
@@ -148,7 +148,7 @@ func runTicketsAcceptance(ctx context.Context, opts *acceptanceOptions) error {
 			return err == nil
 		},
 		shallow: func() (bool, error) {
-			out, err := gitOutput(root, "rev-parse", "--is-shallow-repository")
+			out, err := gitOutput(root, gitSubRevParse, "--is-shallow-repository")
 			return out == "true", err
 		},
 	}
@@ -158,7 +158,7 @@ func runTicketsAcceptance(ctx context.Context, opts *acceptanceOptions) error {
 		deps.branch = os.Getenv("GITHUB_REF_NAME")
 	}
 	if deps.branch == "" {
-		deps.branch, err = gitOutput(root, "rev-parse", "--abbrev-ref", "HEAD")
+		deps.branch, err = gitOutput(root, gitSubRevParse, "--abbrev-ref", "HEAD")
 		if err != nil {
 			return fmt.Errorf("tickets acceptance: resolve the current branch: %w", err)
 		}
@@ -235,31 +235,9 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 	if err != nil {
 		return err
 	}
-	since := opts.Since
-	if since == "" {
-		if opts.Workflow == "" {
-			fmt.Fprintln(d.out, "No --since and no workflow known: reading HEAD only.")
-		} else {
-			if d.branch == "" || d.branch == "HEAD" {
-				return errors.New("tickets acceptance: no current branch (detached HEAD): pass --since")
-			}
-			since, err = d.previousRunSHA(opts.Workflow, d.branch)
-			if err != nil {
-				return err
-			}
-			if since != "" && !d.commitExists(since) {
-				hint := "fetch the missing history"
-				if sh, serr := d.shallow(); serr != nil {
-					hint = fmt.Sprintf("fetch the missing history (could not tell whether the checkout is shallow: %v)", serr)
-				} else if sh {
-					hint = "the checkout is shallow: use fetch-depth: 0"
-				}
-				return fmt.Errorf("tickets acceptance: the previous run's commit %s is not in this clone (%s), or pass --since", since, hint)
-			}
-			if since == "" {
-				fmt.Fprintf(d.out, "No previous successful run of %q: reading HEAD only.\n", opts.Workflow)
-			}
-		}
+	since, err := acceptanceSince(d, opts)
+	if err != nil {
+		return err
 	}
 	messages, err := d.commitMessages(since)
 	if err != nil {
@@ -275,19 +253,66 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 	}
 	router := ticketstatus.NewRouter(d.gh, statuses)
 	for _, ref := range refs {
-		err := applyAcceptance(ctx, d, router, statuses, ref, opts)
-		if errors.Is(err, ticketstatus.ErrIssueNotFound) {
-			if !strings.EqualFold(ref.Owner+"/"+ref.Repo, d.repo) {
-				return fmt.Errorf("tickets acceptance: %s not found: GitHub answers 404 for a private repo the token cannot see, so this fails the run; give the token access to %s/%s (repo scope, or issues:write)", ref, ref.Owner, ref.Repo)
-			}
-			fmt.Fprintf(d.out, "warning: %s does not exist, skipped\n", ref)
-			continue
-		}
-		if err != nil {
+		if err := applyAcceptanceRef(ctx, d, router, statuses, ref, opts); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// applyAcceptanceRef applies the acceptance action to one ref. A ref that does
+// not exist in this repo is skipped with a warning; in another repo it fails
+// the run, since the token may just not see it.
+func applyAcceptanceRef(ctx context.Context, d *acceptanceDeps, router *ticketstatus.Router, statuses ticketstatus.Statuses, ref ticketstatus.Ref, opts acceptanceOptions) error {
+	err := applyAcceptance(ctx, d, router, statuses, ref, opts)
+	if !errors.Is(err, ticketstatus.ErrIssueNotFound) {
+		return err
+	}
+	if !strings.EqualFold(ref.Owner+"/"+ref.Repo, d.repo) {
+		return fmt.Errorf("tickets acceptance: %s not found: GitHub answers 404 for a private repo the token cannot see, so this fails the run; give the token access to %s/%s (repo scope, or issues:write)", ref, ref.Owner, ref.Repo)
+	}
+	fmt.Fprintf(d.out, "warning: %s does not exist, skipped\n", ref)
+	return nil
+}
+
+// acceptanceSince returns the commit to read messages from: --since, else the
+// commit of the previous successful run of the workflow on this branch. Empty
+// means read HEAD only.
+func acceptanceSince(d *acceptanceDeps, opts acceptanceOptions) (string, error) {
+	if opts.Since != "" {
+		return opts.Since, nil
+	}
+	if opts.Workflow == "" {
+		fmt.Fprintln(d.out, "No --since and no workflow known: reading HEAD only.")
+		return "", nil
+	}
+	if d.branch == "" || d.branch == "HEAD" {
+		return "", errors.New("tickets acceptance: no current branch (detached HEAD): pass --since")
+	}
+	since, err := d.previousRunSHA(opts.Workflow, d.branch)
+	if err != nil {
+		return "", err
+	}
+	if since == "" {
+		fmt.Fprintf(d.out, "No previous successful run of %q: reading HEAD only.\n", opts.Workflow)
+		return "", nil
+	}
+	if !d.commitExists(since) {
+		return "", fmt.Errorf("tickets acceptance: the previous run's commit %s is not in this clone (%s), or pass --since", since, missingHistoryHint(d))
+	}
+	return since, nil
+}
+
+// missingHistoryHint says how to fetch the history a missing commit needs.
+func missingHistoryHint(d *acceptanceDeps) string {
+	sh, err := d.shallow()
+	if err != nil {
+		return fmt.Sprintf("fetch the missing history (could not tell whether the checkout is shallow: %v)", err)
+	}
+	if sh {
+		return "the checkout is shallow: use fetch-depth: 0"
+	}
+	return "fetch the missing history"
 }
 
 func applyAcceptance(ctx context.Context, d *acceptanceDeps, r *ticketstatus.Router, st ticketstatus.Statuses, ref ticketstatus.Ref, opts acceptanceOptions) error {

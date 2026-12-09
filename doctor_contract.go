@@ -236,7 +236,7 @@ func checkSystems(cfg *projectconfig.Config, base string) []contractItem {
 	sys, err := runner.LoadSystem(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return []contractItem{{Name: "systems.yaml", Problem: "missing " + cfg.System.Config + " (named by system.config)", Fix: "`systems: [{label: real, composeFile: docker-compose.yml}]`"}}
+			return []contractItem{{Name: "systems.yaml", Problem: missingPrefix + cfg.System.Config + " (named by system.config)", Fix: "`systems: [{label: real, composeFile: docker-compose.yml}]`"}}
 		}
 		return []contractItem{{Name: "systems.yaml", Problem: fmt.Sprintf("%s is invalid (%v)", cfg.System.Config, err), Fix: "each systems[] entry needs label + composeFile; each externalSystems[] entry needs name + url"}}
 	}
@@ -273,7 +273,7 @@ func checkTests(cfg *projectconfig.Config, base string) contractItem {
 		it.Name = cfg.SystemTest.Config + " (system-test.config)"
 		it.OK = true
 	case errors.Is(err, fs.ErrNotExist):
-		it.Problem = "missing " + cfg.SystemTest.Config + " (named by system-test.config)"
+		it.Problem = missingPrefix + cfg.SystemTest.Config + " (named by system-test.config)"
 		it.Fix = suiteFix
 	default:
 		it.Problem = fmt.Sprintf("%s is invalid (%v)", cfg.SystemTest.Config, err)
@@ -286,19 +286,19 @@ func checkTests(cfg *projectconfig.Config, base string) contractItem {
 // for `implement` (it falls back to docs/use-cases); `gh optivem spec` needs them.
 func checkSpec(base string) []contractItem {
 	const fix = "`specDir: docs/use-cases` and `results: \"**/test-results/**/*.xml\"` in spec.yaml"
-	cfg, err := spec.LoadConfig(filepath.Join(base, "spec.yaml"))
+	cfg, err := spec.LoadConfig(filepath.Join(base, specConfigFile))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		cfg = spec.Config{SpecDir: spec.DefaultSpecDir}
-		return append([]contractItem{{Name: "spec.yaml", Problem: "missing spec.yaml (needed by `gh optivem spec`)", Fix: fix}}, checkUseCases(base, cfg.SpecDir))
+		return append([]contractItem{{Name: specConfigFile, Problem: "missing spec.yaml (needed by `gh optivem spec`)", Fix: fix}}, checkUseCases(base, cfg.SpecDir))
 	case err != nil:
-		return []contractItem{{Name: "spec.yaml", Problem: fmt.Sprintf("spec.yaml is invalid (%v)", err), Fix: fix}}
+		return []contractItem{{Name: specConfigFile, Problem: fmt.Sprintf("spec.yaml is invalid (%v)", err), Fix: fix}}
 	}
 	items := []contractItem{}
 	if rerr := cfg.RequireResults(); rerr != nil {
 		items = append(items, contractItem{Name: "spec.yaml results", Problem: "missing results in spec.yaml (JUnit XML glob, needed by `gh optivem spec`)", Fix: "`results: \"**/test-results/**/*.xml\"`"})
 	} else {
-		items = append(items, contractItem{Name: "spec.yaml", OK: true})
+		items = append(items, contractItem{Name: specConfigFile, OK: true})
 	}
 	return append(items, checkUseCases(base, cfg.SpecDir))
 }
@@ -565,7 +565,14 @@ func checkComponentTests(cfg *projectconfig.Config, base string) contractItem {
 		it.OK = true
 		return it
 	}
-	it.Problem = "missing " + rel + " (needed by `gh optivem component-test`)"
+	it.Problem = missingPrefix + rel + " (needed by `gh optivem component-test`)"
 	it.Fix = "`suites: [{id: unit, name: Unit, command: npm test}]`"
 	return it
 }
+
+const (
+	// missingPrefix starts every "missing X" problem line.
+	missingPrefix = "missing "
+	// specConfigFile is the spec configuration file name.
+	specConfigFile = "spec.yaml"
+)

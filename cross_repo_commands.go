@@ -44,6 +44,9 @@ var workspaceFlagValue string
 // Shared git argument tokens, deduplicated across the cross-repo verbs.
 const (
 	gitFlagQuiet     = "--quiet"
+	gitFlagCached    = "--cached"
+	refsHeadsPrefix  = "refs/heads/"
+	pathsFlag        = "`--paths`"
 	gitFlagAbbrevRef = "--abbrev-ref"
 	gitSubRevParse   = "rev-parse"
 )
@@ -117,11 +120,11 @@ A commit message is required when any iterated repo has dirty changes.
 it). The tool adds no Co-Authored-By trailer of its own: attribution is the
 caller's job (put it in the message or pass it with ` + "`--trailer`" + `).
 
-` + "`--paths`" + ` stages adds, edits and deletions under the named paths
+` + pathsFlag + ` stages adds, edits and deletions under the named paths
 (` + "`git add -A -- <paths>`" + `); a path whose rename or delete is already
 staged (` + "`git mv`" + `, ` + "`git rm`" + `) is accepted and committed as staged.
 
-With ` + "`--paths`" + `, changes outside the paths (e.g. another session's work in
+With ` + pathsFlag + `, changes outside the paths (e.g. another session's work in
 the same clone) stay uncommitted and do not block the push: the upstream is
 fetched and, when it has nothing new, the commit is pushed with no pull;
 otherwise ` + "`git rebase --autostash <remote>/<branch>`" + ` runs first. If
@@ -130,14 +133,14 @@ reported and the repo counts as committed but NOT pushed.
 
 ` + "`--no-push`" + ` commits locally only: no pull and no push, so the commit can be
 reviewed before it is pushed (a clean repo is not synced either).
-` + "`--files-only`" + ` refuses a ` + "`--paths`" + ` entry that is a directory (it would sweep in
+` + "`--files-only`" + ` refuses a ` + pathsFlag + ` entry that is a directory (it would sweep in
 another session's edits); list the files instead.
 
 ` + "`--yes`" + ` skips the per-repo confirmation; required when stdin is not a TTY.
 
 Under ` + "`--yes`" + ` the stray-file foot-gun is opt-in on two orthogonal axes,
 so nothing is ever staged silently under automation:
-  • a blanket ` + "`git add -A`" + ` requires ` + "`--all`" + ` — otherwise pass ` + "`--paths`" + ` to
+  • a blanket ` + "`git add -A`" + ` requires ` + "`--all`" + ` — otherwise pass ` + pathsFlag + ` to
     stage only the files you touched (the surgical, drift-proof form);
   • staging untracked files additionally requires ` + "`--include-untracked`" + `.
 Interactively neither flag is needed: you confirm against the printed file list.`,
@@ -730,7 +733,7 @@ func reportNothingStaged(repo string, pathArgs []string, opts commitOptions) err
 
 // printStagedNames prints the staged file names of repo, one per line.
 func printStagedNames(repo string) error {
-	out, err := captureGit(repo, "diff", "--cached", "--name-only")
+	out, err := captureGit(repo, "diff", gitFlagCached, "--name-only")
 	if err != nil {
 		return fmt.Errorf("git diff in %s: %w", repo, err)
 	}
@@ -1723,7 +1726,7 @@ func pullRebaseUpstream(repo string) error {
 // a local branch (remote ".") needs no fetch: its target is the local branch.
 func fetchUpstreamRef(repo, remote, branch string) (string, error) {
 	if remote == "." {
-		return "refs/heads/" + branch, nil
+		return refsHeadsPrefix + branch, nil
 	}
 	target := "refs/remotes/" + remote + "/" + branch
 	refspec := "+refs/heads/" + branch + ":" + target
@@ -1749,7 +1752,7 @@ func headOnRemote(repo string) (on, ok bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), headOnRemoteTimeout)
 	defer cancel()
-	lsCmd := exec.CommandContext(ctx, "git", "-C", repo, "ls-remote", remote, "refs/heads/"+branch)
+	lsCmd := exec.CommandContext(ctx, "git", "-C", repo, "ls-remote", remote, refsHeadsPrefix+branch)
 	// Transport helpers (git-remote-https, ssh) can keep the stdout pipe open
 	// after git is killed; WaitDelay makes Output return anyway.
 	lsCmd.WaitDelay = 2 * time.Second
@@ -1775,7 +1778,7 @@ func headOnRemote(repo string) (on, ok bool) {
 		return false, true // branch absent on the remote: not pushed
 	}
 	remoteTip := fields[0]
-	head, err := captureGit(repo, gitSubRevParse, "refs/heads/"+branch)
+	head, err := captureGit(repo, gitSubRevParse, refsHeadsPrefix+branch)
 	if err != nil {
 		return false, false
 	}
@@ -1810,7 +1813,7 @@ func upstreamRemoteBranch(repo string) (remote, branch string, err error) {
 	if rerr != nil || merr != nil || remote == "" || merge == "" {
 		return "", "", fmt.Errorf("no tracking config for branch %q in %s (branch.%s.remote / branch.%s.merge unset)", cur, repo, cur, cur)
 	}
-	branch = strings.TrimPrefix(merge, "refs/heads/")
+	branch = strings.TrimPrefix(merge, refsHeadsPrefix)
 	return remote, branch, nil
 }
 
@@ -1906,7 +1909,7 @@ func captureGit(repo string, args ...string) (string, error) {
 // gitCachedClean returns true when `git diff --cached --quiet` exits zero —
 // i.e. nothing is staged.
 func gitCachedClean(repo string) (bool, error) {
-	full := []string{"-C", repo, "diff", "--cached", gitFlagQuiet}
+	full := []string{"-C", repo, "diff", gitFlagCached, gitFlagQuiet}
 	cmd := exec.Command("git", full...)
 	err := cmd.Run()
 	if err == nil {
@@ -1981,12 +1984,12 @@ func splitPaths(values ...string) []string {
 func pathsToAdd(repo string, paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
-		present, err := captureGit(repo, "ls-files", "--cached", "--others", "--", p)
+		present, err := captureGit(repo, "ls-files", gitFlagCached, "--others", "--", p)
 		if err != nil {
 			return nil, fmt.Errorf("git ls-files %s in %s: %w", p, repo, err)
 		}
 		if strings.TrimSpace(present) == "" {
-			deleted, err := captureGit(repo, "diff", "--cached", "--name-only", "--diff-filter=D", "--", p)
+			deleted, err := captureGit(repo, "diff", gitFlagCached, "--name-only", "--diff-filter=D", "--", p)
 			if err != nil {
 				return nil, fmt.Errorf("git diff --cached %s in %s: %w", p, repo, err)
 			}

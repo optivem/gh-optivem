@@ -979,7 +979,7 @@ func writeInitErrorJSON(w io.Writer, msg string, cfg *config.Config) error {
 	if cfg != nil {
 		s.System = cfg.SystemName
 		if cfg.FullRepo != "" {
-			s.Repository = "https://github.com/" + cfg.FullRepo
+			s.Repository = githubURLPrefix + cfg.FullRepo
 		}
 	}
 	return json.NewEncoder(w).Encode(s)
@@ -1000,17 +1000,17 @@ func stderrColorEnabled(fd uintptr, getenv func(string) string) bool {
 func buildInitSummary(cfg *config.Config, errors int, totalDuration time.Duration) initSummary {
 	s := initSummary{
 		System:          cfg.SystemName,
-		Repository:      "https://github.com/" + cfg.FullRepo,
-		Actions:         "https://github.com/" + cfg.FullRepo + "/actions",
+		Repository:      githubURLPrefix + cfg.FullRepo,
+		Actions:         githubURLPrefix + cfg.FullRepo + "/actions",
 		Errors:          errors,
 		DurationSeconds: int(totalDuration.Round(time.Second) / time.Second),
 	}
 	if cfg.RepoStrategy == "multirepo" {
 		if cfg.Arch == "multitier" {
-			s.BackendRepo = "https://github.com/" + cfg.BackendFullRepo
-			s.FrontendRepo = "https://github.com/" + cfg.FrontendFullRepo
+			s.BackendRepo = githubURLPrefix + cfg.BackendFullRepo
+			s.FrontendRepo = githubURLPrefix + cfg.FrontendFullRepo
 		} else {
-			s.SystemRepo = "https://github.com/" + cfg.SystemFullRepo
+			s.SystemRepo = githubURLPrefix + cfg.SystemFullRepo
 		}
 	}
 	return s
@@ -1440,3 +1440,6 @@ func formatDuration(d time.Duration) string {
 	}
 	return fmt.Sprintf("%ds", s)
 }
+
+// githubURLPrefix is the base URL of a GitHub repository ("owner/repo" follows).
+const githubURLPrefix = "https://github.com/"
