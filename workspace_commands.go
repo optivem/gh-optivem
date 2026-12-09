@@ -397,42 +397,64 @@ func parseFoldersLayout(src string) (foldersLayout, error) {
 		if src[i] == '}' {
 			break
 		}
-		if src[i] != '"' {
-			return l, fmt.Errorf("expected a key at offset %d", i)
-		}
-		keyEnd, err := scanJSONCString(src, i)
+		key, valueStart, err := scanJSONCKey(src, i)
 		if err != nil {
 			return l, err
 		}
-		var key string
-		if err := json.Unmarshal([]byte(src[i:keyEnd]), &key); err != nil {
-			return l, fmt.Errorf("bad key at offset %d: %w", i, err)
-		}
-		i = skipJSONCSpace(src, keyEnd)
-		if i >= len(src) || src[i] != ':' {
-			return l, fmt.Errorf("expected ':' at offset %d", i)
-		}
-		i = skipJSONCSpace(src, i+1)
-		if key == "folders" {
-			if i >= len(src) || src[i] != '[' {
-				return l, errors.New("folders is not an array")
-			}
-			if i, err = l.scanFolders(src, i); err != nil {
-				return l, err
-			}
-			found = true
-		} else if i, err = scanJSONCValue(src, i); err != nil {
+		isFolders := key == "folders"
+		if i, err = l.scanMemberValue(src, valueStart, isFolders); err != nil {
 			return l, err
 		}
-		i = skipJSONCSpace(src, i)
-		if i < len(src) && src[i] == ',' {
-			i++
-		}
+		found = found || isFolders
+		i = skipJSONCComma(src, i)
 	}
 	if !found {
 		return l, errors.New("no folders[] array")
 	}
 	return l, nil
+}
+
+// scanJSONCKey decodes the object key starting at src[i] and returns it with
+// the offset of its value (past the ':').
+func scanJSONCKey(src string, i int) (string, int, error) {
+	if src[i] != '"' {
+		return "", i, fmt.Errorf("expected a key at offset %d", i)
+	}
+	keyEnd, err := scanJSONCString(src, i)
+	if err != nil {
+		return "", i, err
+	}
+	var key string
+	if err := json.Unmarshal([]byte(src[i:keyEnd]), &key); err != nil {
+		return "", i, fmt.Errorf("bad key at offset %d: %w", i, err)
+	}
+	j := skipJSONCSpace(src, keyEnd)
+	if j >= len(src) || src[j] != ':' {
+		return "", j, fmt.Errorf("expected ':' at offset %d", j)
+	}
+	return key, skipJSONCSpace(src, j+1), nil
+}
+
+// scanMemberValue scans the object member value starting at src[i] and
+// returns the offset just past it; the folders value is recorded.
+func (l *foldersLayout) scanMemberValue(src string, i int, folders bool) (int, error) {
+	if !folders {
+		return scanJSONCValue(src, i)
+	}
+	if i >= len(src) || src[i] != '[' {
+		return i, errors.New("folders is not an array")
+	}
+	return l.scanFolders(src, i)
+}
+
+// skipJSONCComma skips whitespace and comments after a value and one ','
+// separator, if there is one.
+func skipJSONCComma(src string, i int) int {
+	i = skipJSONCSpace(src, i)
+	if i < len(src) && src[i] == ',' {
+		i++
+	}
+	return i
 }
 
 // scanFolders records the elements of the array opening at src[open] and
@@ -459,10 +481,7 @@ func (l *foldersLayout) scanFolders(src string, open int) (int, error) {
 		}
 		l.spans = append(l.spans, [2]int{i, end})
 		l.entries = append(l.entries, e)
-		i = skipJSONCSpace(src, end)
-		if i < len(src) && src[i] == ',' {
-			i++
-		}
+		i = skipJSONCComma(src, end)
 	}
 }
 
@@ -514,41 +533,53 @@ func scanJSONCValue(src string, i int) (int, error) {
 	case '"':
 		return scanJSONCString(src, i)
 	case '{', '[':
-		depth := 0
-		for j := i; j < len(src); {
-			j = skipJSONCSpace(src, j)
-			if j >= len(src) {
-				break
-			}
-			switch src[j] {
-			case '"':
-				end, err := scanJSONCString(src, j)
-				if err != nil {
-					return 0, err
-				}
-				j = end
-				continue
-			case '{', '[':
-				depth++
-			case '}', ']':
-				depth--
-				if depth == 0 {
-					return j + 1, nil
-				}
-			}
-			j++
-		}
-		return 0, fmt.Errorf("unterminated value at offset %d", i)
+		return scanJSONCContainer(src, i)
 	default:
-		j := i
-		for j < len(src) && !strings.ContainsRune(",]} \t\r\n/", rune(src[j])) {
-			j++
-		}
-		if j == i {
-			return 0, fmt.Errorf("unexpected %q at offset %d", src[i], i)
-		}
-		return j, nil
+		return scanJSONCLiteral(src, i)
 	}
+}
+
+// scanJSONCContainer returns the offset just past the object or array
+// starting at src[i].
+func scanJSONCContainer(src string, i int) (int, error) {
+	depth := 0
+	for j := i; j < len(src); {
+		j = skipJSONCSpace(src, j)
+		if j >= len(src) {
+			break
+		}
+		switch src[j] {
+		case '"':
+			end, err := scanJSONCString(src, j)
+			if err != nil {
+				return 0, err
+			}
+			j = end
+			continue
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				return j + 1, nil
+			}
+		}
+		j++
+	}
+	return 0, fmt.Errorf("unterminated value at offset %d", i)
+}
+
+// scanJSONCLiteral returns the offset just past the number, true, false or
+// null starting at src[i].
+func scanJSONCLiteral(src string, i int) (int, error) {
+	j := i
+	for j < len(src) && !strings.ContainsRune(",]} \t\r\n/", rune(src[j])) {
+		j++
+	}
+	if j == i {
+		return 0, fmt.Errorf("unexpected %q at offset %d", src[i], i)
+	}
+	return j, nil
 }
 
 // stripJSONC returns src with comments and trailing commas removed, so

@@ -285,6 +285,13 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 		didPush = true
 	}
 
+	recordCommitOutcome(c, opts, didCommit, didPush, workingClean)
+	return nil
+}
+
+// recordCommitOutcome counts and prints the terminal outcome of one repo whose
+// sync (if any) succeeded.
+func recordCommitOutcome(c *commitCounts, opts commitOptions, didCommit, didPush, workingClean bool) {
 	switch {
 	case didCommit && didPush:
 		c.committed++
@@ -307,7 +314,6 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 		// we refuse to stash it away under the operator.
 		c.declined++
 	}
-	return nil
 }
 
 // pullAndPushRepo pulls (rebase) then pushes repo. On failure it records the
@@ -431,39 +437,14 @@ func runCommit(msg string, opts commitOptions) error {
 // duplicates. A value matching neither is an error naming the value and the
 // workspace repos, raised before anything is returned so no repo is touched,
 // and a typo never ends as a silent "0 committed".
-func selectCommitRepos(folders []string, repos []string) ([]string, error) {
+func selectCommitRepos(folders, repos []string) ([]string, error) {
 	if len(repos) == 0 {
 		return folders, nil
 	}
 	picked := make(map[string]bool)
 	for _, repo := range repos {
-		found := false
-		for _, f := range folders {
-			if repoBaseName(f) == repo {
-				picked[f] = true
-				found = true
-			}
-		}
-		if found {
-			continue
-		}
-		if st, err := os.Stat(repo); err == nil && st.IsDir() {
-			if want, err := canonicalDir(repo); err == nil {
-				for _, f := range folders {
-					if have, err := canonicalDir(f); err == nil && strings.EqualFold(have, want) {
-						picked[f] = true
-						found = true
-						break
-					}
-				}
-			}
-		}
-		if !found {
-			names := make([]string, 0, len(folders))
-			for _, f := range folders {
-				names = append(names, repoBaseName(f))
-			}
-			return nil, fmt.Errorf("--repo %q matches no repo of the workspace (neither a repo name nor the path of a workspace clone); the workspace repos are: %s", repo, strings.Join(names, ", "))
+		if !pickCommitRepo(folders, repo, picked) {
+			return nil, fmt.Errorf("--repo %q matches no repo of the workspace (neither a repo name nor the path of a workspace clone); the workspace repos are: %s", repo, strings.Join(workspaceRepoNames(folders), ", "))
 		}
 	}
 	var got []string
@@ -473,6 +454,54 @@ func selectCommitRepos(folders []string, repos []string) ([]string, error) {
 		}
 	}
 	return got, nil
+}
+
+// pickCommitRepo marks in picked the workspace folders one --repo value names:
+// every folder with that repo name or, failing that, the workspace clone at
+// that path. It reports whether any folder matched.
+func pickCommitRepo(folders []string, repo string, picked map[string]bool) bool {
+	found := false
+	for _, f := range folders {
+		if repoBaseName(f) == repo {
+			picked[f] = true
+			found = true
+		}
+	}
+	if found {
+		return true
+	}
+	f, ok := workspaceCloneAt(folders, repo)
+	if ok {
+		picked[f] = true
+	}
+	return ok
+}
+
+// workspaceCloneAt returns the workspace folder that is the directory dir.
+func workspaceCloneAt(folders []string, dir string) (string, bool) {
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return "", false
+	}
+	want, err := canonicalDir(dir)
+	if err != nil {
+		return "", false
+	}
+	for _, f := range folders {
+		if have, err := canonicalDir(f); err == nil && strings.EqualFold(have, want) {
+			return f, true
+		}
+	}
+	return "", false
+}
+
+// workspaceRepoNames returns the repo name of each workspace folder.
+func workspaceRepoNames(folders []string) []string {
+	names := make([]string, 0, len(folders))
+	for _, f := range folders {
+		names = append(names, repoBaseName(f))
+	}
+	return names
 }
 
 func canonicalDir(p string) (string, error) {
@@ -605,10 +634,8 @@ func restoreIndex(path string, data []byte, existed bool) error {
 func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, err error) {
 	pathArgs := splitPaths(opts.Paths...)
 	if opts.FilesOnly {
-		for _, p := range pathArgs {
-			if st, serr := os.Stat(filepath.Join(repo, p)); serr == nil && st.IsDir() {
-				return false, fmt.Errorf("--files-only: %q in %s is a directory and would sweep in other sessions' edits; list the files you changed", p, repo)
-			}
+		if err := refuseDirPaths(repo, pathArgs); err != nil {
+			return false, err
 		}
 	}
 	// -A (pathspec-scoped) also stages deletions under the paths. A path
@@ -650,30 +677,13 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 		return false, fmt.Errorf("git diff --cached in %s: %w", repo, err)
 	}
 	if cleanCached {
-		// Nothing staged. Fine when the paths are unchanged, but a path that
-		// still shows changes (e.g. a submodule with a dirty worktree, which
-		// git add cannot stage) must not read as success.
-		dirty, err := captureGit(repo, append([]string{"status", "--porcelain", "--"}, pathArgs...)...)
-		if err != nil {
-			return false, fmt.Errorf("git status in %s: %w", repo, err)
-		}
-		if strings.TrimSpace(dirty) != "" {
-			return false, fmt.Errorf("nothing was committed in %s: --paths %s have changes that git add could not stage:\n%s", repo, opts.pathsLabel(), strings.TrimRight(dirty, "\r\n"))
-		}
-		fmt.Printf("  (no staged changes under: %s)\n", opts.pathsLabel())
-		return false, nil
+		return false, reportNothingStaged(repo, pathArgs, opts)
 	}
 	if msg == "" {
 		return false, errMissingMsg()
 	}
-	out, err := captureGit(repo, "diff", "--cached", "--name-only")
-	if err != nil {
-		return false, fmt.Errorf("git diff in %s: %w", repo, err)
-	}
-	for line := range strings.SplitSeq(strings.TrimRight(out, "\n"), "\n") {
-		if line != "" {
-			fmt.Printf("  %s\n", line)
-		}
+	if err := printStagedNames(repo); err != nil {
+		return false, err
 	}
 	ok, err := confirmCommit(repo, opts)
 	if err != nil {
@@ -689,6 +699,47 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 	}
 	fmt.Println("  ✓ Committed")
 	return true, nil
+}
+
+// refuseDirPaths is the --files-only check: an error for the first path that
+// is a directory in repo.
+func refuseDirPaths(repo string, pathArgs []string) error {
+	for _, p := range pathArgs {
+		if st, serr := os.Stat(filepath.Join(repo, p)); serr == nil && st.IsDir() {
+			return fmt.Errorf("--files-only: %q in %s is a directory and would sweep in other sessions' edits; list the files you changed", p, repo)
+		}
+	}
+	return nil
+}
+
+// reportNothingStaged handles a --paths commit that staged nothing. Fine when
+// the paths are unchanged, but a path that still shows changes (e.g. a
+// submodule with a dirty worktree, which git add cannot stage) must not read
+// as success.
+func reportNothingStaged(repo string, pathArgs []string, opts commitOptions) error {
+	dirty, err := captureGit(repo, append([]string{"status", "--porcelain", "--"}, pathArgs...)...)
+	if err != nil {
+		return fmt.Errorf("git status in %s: %w", repo, err)
+	}
+	if strings.TrimSpace(dirty) != "" {
+		return fmt.Errorf("nothing was committed in %s: --paths %s have changes that git add could not stage:\n%s", repo, opts.pathsLabel(), strings.TrimRight(dirty, "\r\n"))
+	}
+	fmt.Printf("  (no staged changes under: %s)\n", opts.pathsLabel())
+	return nil
+}
+
+// printStagedNames prints the staged file names of repo, one per line.
+func printStagedNames(repo string) error {
+	out, err := captureGit(repo, "diff", "--cached", "--name-only")
+	if err != nil {
+		return fmt.Errorf("git diff in %s: %w", repo, err)
+	}
+	for line := range strings.SplitSeq(strings.TrimRight(out, "\n"), "\n") {
+		if line != "" {
+			fmt.Printf("  %s\n", line)
+		}
+	}
+	return nil
 }
 
 // untrackedRefusalError builds the --yes refusal error naming the untracked
