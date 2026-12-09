@@ -63,39 +63,49 @@ func TestFixtures_PathKeysResolveToFixtureDirs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("config load/validate: %v", err)
 			}
-			for _, key := range pathKeys(cfg) {
-				paths, err := actions.ResolveLayerPaths([]string{key}, cfg)
-				if err != nil {
-					t.Errorf("path key %s: %v", key, err)
-					continue
-				}
-				if createdOnDemand(key) {
-					// The use cases and guidelines folders start absent and are
-					// created by the first agent that writes them; they only
-					// need to resolve.
-					if len(paths) == 0 {
-						t.Errorf("path key %s resolved to nothing (it has a default)", key)
-					}
-					continue
-				}
-				for _, p := range paths {
-					assertFixtureDir(t, f, key, p)
-				}
-			}
+			checkPathKeys(t, f, cfg)
 			for ch, p := range cfg.SystemTest.SystemDriverAdapterChannels {
 				assertFixtureDir(t, f, "system-test.system-driver-adapter-channels."+ch, p)
 			}
-			for _, ch := range append([]string{""}, cfg.ExecutionChannels()...) {
-				surface, ok := cfg.SystemSurfacePaths(ch)
-				if !ok {
-					t.Errorf("system surface for channel %q does not resolve", ch)
-					continue
-				}
-				for _, p := range surface {
-					assertFixtureDir(t, f, "system surface ("+ch+")", p)
-				}
-			}
+			checkSystemSurfaces(t, f, cfg)
 		})
+	}
+}
+
+func checkPathKeys(t *testing.T, f Fixture, cfg *projectconfig.Config) {
+	t.Helper()
+	for _, key := range pathKeys(cfg) {
+		paths, err := actions.ResolveLayerPaths([]string{key}, cfg)
+		if err != nil {
+			t.Errorf("path key %s: %v", key, err)
+			continue
+		}
+		if createdOnDemand(key) {
+			// The use cases and guidelines folders start absent and are
+			// created by the first agent that writes them; they only
+			// need to resolve.
+			if len(paths) == 0 {
+				t.Errorf("path key %s resolved to nothing (it has a default)", key)
+			}
+			continue
+		}
+		for _, p := range paths {
+			assertFixtureDir(t, f, key, p)
+		}
+	}
+}
+
+func checkSystemSurfaces(t *testing.T, f Fixture, cfg *projectconfig.Config) {
+	t.Helper()
+	for _, ch := range append([]string{""}, cfg.ExecutionChannels()...) {
+		surface, ok := cfg.SystemSurfacePaths(ch)
+		if !ok {
+			t.Errorf("system surface for channel %q does not resolve", ch)
+			continue
+		}
+		for _, p := range surface {
+			assertFixtureDir(t, f, "system surface ("+ch+")", p)
+		}
 	}
 }
 

@@ -45,52 +45,66 @@ func TestFixtures_PromptRenderDryRun(t *testing.T) {
 	set := agents.DefaultAgentSet()
 	for _, f := range all {
 		t.Run(f.Name, func(t *testing.T) {
-			cfg, err := f.Load()
-			if err != nil {
-				t.Fatalf("config load/validate: %v", err)
-			}
-			eng, err := process.Load()
-			if err != nil {
-				t.Fatalf("load process engine: %v", err)
-			}
-			if err := unrollProjectTopology(eng, cfg); err != nil {
-				t.Fatal(err)
-			}
-			sites, _, err := process.AgentDispatchSites(eng)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(sites) == 0 {
-				t.Fatal("no agent dispatches found")
-			}
-			seen := map[string]bool{}
-			rendered := map[string]bool{}
-			for _, site := range sites {
-				if len(cfg.ExternalSystems) == 0 && underExternalSystemAnchor(site.Path) {
-					continue
-				}
-				for _, d := range expandSiteAgents(t, site, set.Names()) {
-					opts := dryRunDispatchOptions(eng, cfg, set, site, d)
-					key := dryRunKey(opts)
-					if seen[key] {
-						continue
-					}
-					seen[key] = true
-					prompt, err := clauderun.RenderPrompt(opts)
-					if err != nil {
-						t.Errorf("agent %s: render: %v\n  call path: %s", d.agent, err, strings.Join(site.Path, " > "))
-						continue
-					}
-					if left := expand.FindUnfilled(prompt); len(left) > 0 {
-						t.Errorf("agent %s: unfilled placeholders %v\n  call path: %s", d.agent, left, strings.Join(site.Path, " > "))
-						continue
-					}
-					rendered[d.agent] = true
-				}
-			}
-			t.Logf("%d distinct dispatches, %d agents rendered", len(seen), len(rendered))
+			renderFixtureDryRun(t, f, set)
 		})
 	}
+}
+
+func renderFixtureDryRun(t *testing.T, f fixtures.Fixture, set *agents.AgentSet) {
+	t.Helper()
+	cfg, err := f.Load()
+	if err != nil {
+		t.Fatalf("config load/validate: %v", err)
+	}
+	eng, err := process.Load()
+	if err != nil {
+		t.Fatalf("load process engine: %v", err)
+	}
+	if err := unrollProjectTopology(eng, cfg); err != nil {
+		t.Fatal(err)
+	}
+	sites, _, err := process.AgentDispatchSites(eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sites) == 0 {
+		t.Fatal("no agent dispatches found")
+	}
+	seen := map[string]bool{}
+	rendered := map[string]bool{}
+	for _, site := range sites {
+		if len(cfg.ExternalSystems) == 0 && underExternalSystemAnchor(site.Path) {
+			continue
+		}
+		for _, d := range expandSiteAgents(t, site, set.Names()) {
+			opts := dryRunDispatchOptions(eng, cfg, set, site, d)
+			key := dryRunKey(opts)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if renderDispatch(t, d, opts, site) {
+				rendered[d.agent] = true
+			}
+		}
+	}
+	t.Logf("%d distinct dispatches, %d agents rendered", len(seen), len(rendered))
+}
+
+// renderDispatch renders one dispatch's prompt and reports whether it rendered
+// cleanly (no error, no unfilled placeholder).
+func renderDispatch(t *testing.T, d siteAgent, opts clauderun.Options, site process.AgentDispatchSite) bool {
+	t.Helper()
+	prompt, err := clauderun.RenderPrompt(opts)
+	if err != nil {
+		t.Errorf("agent %s: render: %v\n  call path: %s", d.agent, err, strings.Join(site.Path, " > "))
+		return false
+	}
+	if left := expand.FindUnfilled(prompt); len(left) > 0 {
+		t.Errorf("agent %s: unfilled placeholders %v\n  call path: %s", d.agent, left, strings.Join(site.Path, " > "))
+		return false
+	}
+	return true
 }
 
 // siteAgent is one concrete agent for a dispatch site plus the State values

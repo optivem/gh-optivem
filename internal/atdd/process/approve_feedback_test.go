@@ -25,15 +25,9 @@ func TestApproveSites_RedoGatesAskForChanges(t *testing.T) {
 			if node.Kind != statemachine.SubFlow || node.Raw.Process != "approve" {
 				continue
 			}
-			redo := rejectedRoutesToStep(t, proc, id)
-			asks := node.Raw.Params["ask-for-changes"] == "true"
 			site := proc.ID + "/" + id
-			switch {
-			case redo && !asks:
-				t.Errorf("%s: a \"no\" redoes a step but the site does not pass ask-for-changes: \"true\"", site)
-			case !redo && asks:
-				t.Errorf("%s: passes ask-for-changes but a \"no\" does not redo a step", site)
-			}
+			asks := node.Raw.Params["ask-for-changes"] == "true"
+			checkAskForChanges(t, site, rejectedRoutesToStep(t, proc, id), asks)
 			if asks {
 				asking = append(asking, site)
 			}
@@ -48,6 +42,16 @@ func TestApproveSites_RedoGatesAskForChanges(t *testing.T) {
 	}
 	if !slices.Equal(asking, want) {
 		t.Errorf("approve sites asking for changes = %v, want %v", asking, want)
+	}
+}
+
+func checkAskForChanges(t *testing.T, site string, redo, asks bool) {
+	t.Helper()
+	switch {
+	case redo && !asks:
+		t.Errorf("%s: a \"no\" redoes a step but the site does not pass ask-for-changes: \"true\"", site)
+	case !redo && asks:
+		t.Errorf("%s: passes ask-for-changes but a \"no\" does not redo a step", site)
 	}
 }
 

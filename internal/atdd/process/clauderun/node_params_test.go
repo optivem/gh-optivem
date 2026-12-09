@@ -75,6 +75,13 @@ func collectAgentDispatches(t *testing.T, eng *statemachine.Engine) ([]agentDisp
 func knownStateKeys(t *testing.T, eng *statemachine.Engine) map[string]bool {
 	t.Helper()
 	keys := map[string]bool{}
+	addEngineStateKeys(eng, keys)
+	addSourceStateKeys(t, keys)
+	return keys
+}
+
+// addEngineStateKeys adds the keys the process definitions themselves write.
+func addEngineStateKeys(eng *statemachine.Engine, keys map[string]bool) {
 	for _, p := range eng.Processes {
 		for _, o := range p.Outputs {
 			keys[o.Key] = true
@@ -91,6 +98,11 @@ func knownStateKeys(t *testing.T, eng *statemachine.Engine) map[string]bool {
 	for _, o := range statemachine.EnvelopeOutputSpecs() {
 		keys[o.Key] = true
 	}
+}
+
+// addSourceStateKeys adds the keys the actions and driver sources set.
+func addSourceStateKeys(t *testing.T, keys map[string]bool) {
+	t.Helper()
 	var files []string
 	for _, dir := range []string{filepath.Join("..", "actions"), filepath.Join("..", "..", "runtime", "driver")} {
 		m, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -128,7 +140,6 @@ func knownStateKeys(t *testing.T, eng *statemachine.Engine) map[string]bool {
 			keys[v] = true
 		}
 	}
-	return keys
 }
 
 // promptNodeParams returns the placeholders agent's prompt can only get from
@@ -242,18 +253,27 @@ func TestCharacterizeAgents_NodeParamValues(t *testing.T) {
 			t.Fatalf("%s is never dispatched", writer)
 		}
 		for _, s := range writers {
-			if s.params["use-case-id"] != "${use-case-id}" {
-				t.Errorf("%s use-case-id = %q (want the State use case, ${use-case-id}) on %v", writer, s.params["use-case-id"], s.path)
-			}
-			// "" on the criteria layer, the DSL's changed external port paths
-			// on the late-discovery route.
-			if v := s.params["discovered-external-port-paths"]; v != "" && v != "${external-driver-port-changed-paths}" {
-				t.Errorf("%s discovered-external-port-paths = %q on %v", writer, v, s.path)
-			}
+			checkWriterParams(t, writer, s)
 		}
 	}
 
-	fixers := byAgent["characterization-test-fixer"]
+	checkFixerParams(t, byAgent["characterization-test-fixer"])
+}
+
+func checkWriterParams(t *testing.T, writer string, s agentDispatchSite) {
+	t.Helper()
+	if s.params["use-case-id"] != "${use-case-id}" {
+		t.Errorf("%s use-case-id = %q (want the State use case, ${use-case-id}) on %v", writer, s.params["use-case-id"], s.path)
+	}
+	// "" on the criteria layer, the DSL's changed external port paths
+	// on the late-discovery route.
+	if v := s.params["discovered-external-port-paths"]; v != "" && v != "${external-driver-port-changed-paths}" {
+		t.Errorf("%s discovered-external-port-paths = %q on %v", writer, v, s.path)
+	}
+}
+
+func checkFixerParams(t *testing.T, fixers []agentDispatchSite) {
+	t.Helper()
 	if len(fixers) == 0 {
 		t.Fatal("characterization-test-fixer is never dispatched")
 	}
@@ -307,6 +327,27 @@ func TestAgentNodeParams_DetectsDroppedParam(t *testing.T) {
 	}
 }
 
+// missingParamsForSite lists the required node params params lacks or whose
+// ${x} placeholders nothing in stateKeys writes.
+func missingParamsForSite(req []string, params map[string]string, stateKeys map[string]bool) []string {
+	var missing []string
+	for _, k := range req {
+		v, ok := params[k]
+		if !ok {
+			missing = append(missing, k)
+			continue
+		}
+		// Left unresolved by the params, ${x} is read from State at
+		// dispatch (strict ExpandParams): something must write x.
+		for _, m := range placeholderRE.FindAllStringSubmatch(v, -1) {
+			if !stateKeys[m[1]] {
+				missing = append(missing, fmt.Sprintf("%s (= %q; nothing passes or writes %s)", k, v, m[1]))
+			}
+		}
+	}
+	return missing
+}
+
 // missingNodeParams returns one report per call path on which an agent lacks
 // a node param its prompt needs.
 func missingNodeParams(t *testing.T, eng *statemachine.Engine, sites []agentDispatchSite) []string {
@@ -328,21 +369,7 @@ func missingNodeParams(t *testing.T, eng *statemachine.Engine, sites []agentDisp
 			req = promptNodeParams(t, s.agent)
 			required[s.agent] = req
 		}
-		var missing []string
-		for _, k := range req {
-			v, ok := s.params[k]
-			if !ok {
-				missing = append(missing, k)
-				continue
-			}
-			// Left unresolved by the params, ${x} is read from State at
-			// dispatch (strict ExpandParams): something must write x.
-			for _, m := range placeholderRE.FindAllStringSubmatch(v, -1) {
-				if !stateKeys[m[1]] {
-					missing = append(missing, fmt.Sprintf("%s (= %q; nothing passes or writes %s)", k, v, m[1]))
-				}
-			}
-		}
+		missing := missingParamsForSite(req, s.params, stateKeys)
 		if len(missing) > 0 {
 			reports = append(reports, fmt.Sprintf("agent %s lacks node param(s) %v on call path\n  %s", s.agent, missing, strings.Join(s.path, "\n  ")))
 		}

@@ -57,6 +57,95 @@ type codeReviewRun struct {
 	err           error
 }
 
+func codeReviewActionFn(realActions *actions.Registry, run *codeReviewRun) func(string) statemachine.NodeFn {
+	return func(name string) statemachine.NodeFn {
+		switch name {
+		case "reset-code-review", "summarize-refactoring-plan", "record-human-review-issues", "resolve-test-use-cases":
+			return realActions.Lookup(name)
+		}
+		return func(ctx *statemachine.Context) statemachine.Outcome {
+			switch name {
+			case "validate-outputs-and-scopes":
+				ctx.Set("outputs-and-scopes-valid", true)
+			case "resolve-channel":
+				ctx.Set("channel-touched", true)
+			case "resolve-inner-loop":
+				ctx.Set("inner-loop-mode", "none")
+			case "run-command":
+				recordRunCommand(ctx, run)
+			}
+			return statemachine.Outcome{}
+		}
+	}
+}
+
+func recordRunCommand(ctx *statemachine.Context, run *codeReviewRun) {
+	ctx.Set("command-succeeded", true)
+	cmd := ctx.Params["command"]
+	if strings.HasPrefix(cmd, "gh optivem system-test run") {
+		ctx.Set("test-outcome", "pass")
+		useCases := ctx.Params[actions.ParamTestUseCases]
+		run.useCaseRuns = append(run.useCaseRuns, useCases)
+		if ctx.Params["suite"] == "" && ctx.Params["test-names"] == "" && useCases == "" {
+			run.fullSuiteRuns++
+		}
+	}
+	if strings.HasPrefix(cmd, "gh optivem commit") {
+		run.commits = append(run.commits, ctx.Params["layer"])
+	}
+}
+
+func setReviewerOutputs(ctx *statemachine.Context, sc codeReviewScenario) {
+	needed := sc.systemPlan != "" || sc.testPlan != ""
+	if !sc.noVerdictKey {
+		ctx.Set("refactoring-needed", needed)
+	}
+	ctx.Set("findings", "OrderService.place does validation and persistence")
+	if sc.systemPlan != "" {
+		ctx.Set("system-refactoring-plan", sc.systemPlan)
+	}
+	if sc.testPlan != "" {
+		ctx.Set("test-refactoring-plan", sc.testPlan)
+	}
+	if sc.useCaseIDs != nil {
+		ctx.Set("refactor-use-case-ids", sc.useCaseIDs)
+	}
+}
+
+func answerHuman(ctx *statemachine.Context, sc codeReviewScenario, run *codeReviewRun) {
+	q := ctx.Params["question"]
+	outcome := "approved"
+	if strings.HasPrefix(q, "Approve this refactoring plan?") {
+		run.planQuestion = q
+		if sc.rejectPlan {
+			outcome = "rejected"
+		}
+	}
+	ctx.Set("approval-outcome", outcome)
+}
+
+func codeReviewAgentFn(sc codeReviewScenario, run *codeReviewRun) func(string) statemachine.NodeFn {
+	return func(name string) statemachine.NodeFn {
+		n := name
+		return func(ctx *statemachine.Context) statemachine.Outcome {
+			if n != "human" {
+				run.agents = append(run.agents, n)
+			}
+			switch n {
+			case "code-architecture-reviewer":
+				setReviewerOutputs(ctx, sc)
+			case "system-refactorer", "test-refactorer":
+				run.checklists[n] = ctx.Params["checklist"]
+			case "guidelines-updater":
+				run.issuesSeen = append(run.issuesSeen, ctx.Params["human-review-issues"])
+			case "human":
+				answerHuman(ctx, sc, run)
+			}
+			return statemachine.Outcome{}
+		}
+	}
+}
+
 // runCodeReview drives review-code-and-architecture with synthetic agents.
 // The review's own actions and gates, and the approval / reviewer gates of
 // execute-agent, are the real implementations, so the test pins the YAML
@@ -83,77 +172,8 @@ func runCodeReview(t *testing.T, sc codeReviewScenario) codeReviewRun {
 	gates.RegisterAll(realGates, gates.Deps{})
 
 	run := codeReviewRun{checklists: map[string]string{}}
-	eng.ActionFn = func(name string) statemachine.NodeFn {
-		switch name {
-		case "reset-code-review", "summarize-refactoring-plan", "record-human-review-issues", "resolve-test-use-cases":
-			return realActions.Lookup(name)
-		}
-		return func(ctx *statemachine.Context) statemachine.Outcome {
-			switch name {
-			case "validate-outputs-and-scopes":
-				ctx.Set("outputs-and-scopes-valid", true)
-			case "resolve-channel":
-				ctx.Set("channel-touched", true)
-			case "resolve-inner-loop":
-				ctx.Set("inner-loop-mode", "none")
-			case "run-command":
-				ctx.Set("command-succeeded", true)
-				cmd := ctx.Params["command"]
-				if strings.HasPrefix(cmd, "gh optivem system-test run") {
-					ctx.Set("test-outcome", "pass")
-					useCases := ctx.Params[actions.ParamTestUseCases]
-					run.useCaseRuns = append(run.useCaseRuns, useCases)
-					if ctx.Params["suite"] == "" && ctx.Params["test-names"] == "" && useCases == "" {
-						run.fullSuiteRuns++
-					}
-				}
-				if strings.HasPrefix(cmd, "gh optivem commit") {
-					run.commits = append(run.commits, ctx.Params["layer"])
-				}
-			}
-			return statemachine.Outcome{}
-		}
-	}
-	eng.AgentFn = func(name string) statemachine.NodeFn {
-		n := name
-		return func(ctx *statemachine.Context) statemachine.Outcome {
-			if n != "human" {
-				run.agents = append(run.agents, n)
-			}
-			switch n {
-			case "code-architecture-reviewer":
-				needed := sc.systemPlan != "" || sc.testPlan != ""
-				if !sc.noVerdictKey {
-					ctx.Set("refactoring-needed", needed)
-				}
-				ctx.Set("findings", "OrderService.place does validation and persistence")
-				if sc.systemPlan != "" {
-					ctx.Set("system-refactoring-plan", sc.systemPlan)
-				}
-				if sc.testPlan != "" {
-					ctx.Set("test-refactoring-plan", sc.testPlan)
-				}
-				if sc.useCaseIDs != nil {
-					ctx.Set("refactor-use-case-ids", sc.useCaseIDs)
-				}
-			case "system-refactorer", "test-refactorer":
-				run.checklists[n] = ctx.Params["checklist"]
-			case "guidelines-updater":
-				run.issuesSeen = append(run.issuesSeen, ctx.Params["human-review-issues"])
-			case "human":
-				q := ctx.Params["question"]
-				outcome := "approved"
-				if strings.HasPrefix(q, "Approve this refactoring plan?") {
-					run.planQuestion = q
-					if sc.rejectPlan {
-						outcome = "rejected"
-					}
-				}
-				ctx.Set("approval-outcome", outcome)
-			}
-			return statemachine.Outcome{}
-		}
-	}
+	eng.ActionFn = codeReviewActionFn(realActions, &run)
+	eng.AgentFn = codeReviewAgentFn(sc, &run)
 	eng.GateFn = func(name string) statemachine.NodeFn {
 		switch name {
 		case "approval-outcome", "return-on-post-rejection", "reviewer-configured",

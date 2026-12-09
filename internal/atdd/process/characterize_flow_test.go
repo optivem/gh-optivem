@@ -152,253 +152,75 @@ func newCharEngine(t *testing.T, realKind string) *statemachine.Engine {
 	return eng
 }
 
+// charBinder holds the scripted state shared by the actions, agents and gates
+// bindChar wires onto an engine.
+type charBinder struct {
+	sc  *charScenario
+	run *charRun
+
+	cursors         map[string]int
+	systemChecks    int
+	assertionChecks int
+	// The verify expectation of the last at-verify-expectation gate, consumed
+	// by the next acceptance run (verify-tests-fail expects red).
+	lastExpectation string
+}
+
+// charUnrecordedActions are the actions bindChar does not record as events
+// (recorded elsewhere, or plumbing).
+var charUnrecordedActions = map[string]bool{
+	"snapshot-working-tree": true, "validate-outputs-and-scopes": true, "summarize-review": true, "run-command": true,
+	"check-story-criteria-not-passing": true, "check-story-criteria-verified": true, "check-story-criteria-verified-all": true,
+}
+
+func (b *charBinder) record(e string) error {
+	b.run.events = append(b.run.events, e)
+	if len(b.run.events) > charMaxEvents {
+		return fmt.Errorf("walk exceeded %d events (loop hazard); last %q", charMaxEvents, e)
+	}
+	return nil
+}
+
+func (b *charBinder) uc(id string) *charUseCase {
+	u, ok := b.sc.useCases[id]
+	if !ok {
+		u = &charUseCase{}
+		b.sc.useCases[id] = u
+	}
+	return u
+}
+
+// stamp mimics select-next-use-case's per-use-case State re-derivation.
+func (b *charBinder) stamp(ctx *statemachine.Context, id string) {
+	u := b.uc(id)
+	ctx.Set("use-case-id", id)
+	ctx.Set("ticket-has-escc", u.escc)
+	if u.escc {
+		ctx.Set("escc-systems", []string{"erp"})
+		ctx.Set("external-system-contract-criteria", "External System: erp ("+id+")")
+	} else {
+		ctx.Unset("external-system-contract-criteria")
+	}
+	ctx.Set("acceptance-criteria", "Scenario: "+id)
+	ctx.Set("test-names", []string{"at_" + id})
+	ctx.Set("dsl-port-changed", u.dslPort)
+	ctx.Set("system-driver-port-changed", u.sysPort)
+	ctx.Set("external-driver-port-changed", u.extPort)
+}
+
 // bindChar wires the scripted actions and agents and the real gates onto eng.
 func bindChar(t *testing.T, eng *statemachine.Engine, sc *charScenario, run *charRun) {
 	t.Helper()
 	realGates := gates.New()
 	gates.RegisterAll(realGates, gates.Deps{})
 
-	cursors := map[string]int{}
-	systemChecks, assertionChecks := 0, 0
-	// The verify expectation of the last at-verify-expectation gate, consumed
-	// by the next acceptance run (verify-tests-fail expects red).
-	lastExpectation := ""
-
-	record := func(e string) error {
-		run.events = append(run.events, e)
-		if len(run.events) > charMaxEvents {
-			return fmt.Errorf("walk exceeded %d events (loop hazard); last %q", charMaxEvents, e)
-		}
-		return nil
-	}
-	uc := func(id string) *charUseCase {
-		u, ok := sc.useCases[id]
-		if !ok {
-			u = &charUseCase{}
-			sc.useCases[id] = u
-		}
-		return u
-	}
-	// stamp mimics select-next-use-case's per-use-case State re-derivation.
-	stamp := func(ctx *statemachine.Context, id string) {
-		u := uc(id)
-		ctx.Set("use-case-id", id)
-		ctx.Set("ticket-has-escc", u.escc)
-		if u.escc {
-			ctx.Set("escc-systems", []string{"erp"})
-			ctx.Set("external-system-contract-criteria", "External System: erp ("+id+")")
-		} else {
-			ctx.Unset("external-system-contract-criteria")
-		}
-		ctx.Set("acceptance-criteria", "Scenario: "+id)
-		ctx.Set("test-names", []string{"at_" + id})
-		ctx.Set("dsl-port-changed", u.dslPort)
-		ctx.Set("system-driver-port-changed", u.sysPort)
-		ctx.Set("external-driver-port-changed", u.extPort)
-	}
-
+	b := &charBinder{sc: sc, run: run, cursors: map[string]int{}}
 	eng.ActionFn = func(name string) statemachine.NodeFn {
-		n := name
-		return func(ctx *statemachine.Context) statemachine.Outcome {
-			switch n {
-			case "snapshot-working-tree", "validate-outputs-and-scopes", "summarize-review", "run-command",
-				"check-story-criteria-not-passing", "check-story-criteria-verified", "check-story-criteria-verified-all":
-				// Recorded below (or not at all: plumbing).
-			default:
-				if err := record("action:" + n); err != nil {
-					return statemachine.Outcome{Err: err}
-				}
-			}
-			switch n {
-			case "record-start-commits", "delete-use-case-criteria",
-				"validate-channels-registered", "validate-external-systems-registered",
-				"snapshot-working-tree", "snapshot-stand-ins":
-			case "remove-wip-gate":
-				names, _ := ctx.Get("test-names").([]string)
-				run.wipNames = append(run.wipNames, strings.Join(names, ","))
-			case "order-pilot-use-cases":
-				ctx.Set("use-case-order", strings.Join(sc.pilot, ", "))
-				ctx.Set("pilot-use-cases", strings.Join(sc.pilot, ", "))
-			case "order-scaling-use-cases":
-				ctx.Set("use-case-order", strings.Join(sc.scaling, ", "))
-			case "reorder-use-cases":
-				// As the real action: deps first, then the current use case,
-				// then the rest of the current order; a fresh cursor.
-				cur := ctx.GetString("use-case-id")
-				u := uc(cur)
-				if len(u.dependsOn) == 0 {
-					ctx.Set("use-case-deferred", false)
-					break
-				}
-				order := append(slices.Clone(u.dependsOn), cur)
-				ids := strings.FieldsFunc(ctx.GetString("use-case-order"), func(r rune) bool { return r == ',' || r == ' ' })
-				for _, id := range ids[slices.Index(ids, cur)+1:] {
-					if !slices.Contains(order, id) {
-						order = append(order, id)
-					}
-				}
-				u.dependsOn = nil
-				delete(cursors, "characterize-use-case|"+strings.Join(order, ","))
-				ctx.Set("use-case-order", strings.Join(order, ", "))
-				ctx.Set("use-case-deferred", true)
-			case "select-next-use-case":
-				ids := strings.FieldsFunc(ctx.Params["use-cases"], func(r rune) bool { return r == ',' || r == ' ' })
-				site := ctx.Params["layer-process"] + "|" + strings.Join(ids, ",")
-				if cursors[site] >= len(ids) {
-					ctx.Set("use-case-left", false)
-					break
-				}
-				stamp(ctx, ids[cursors[site]])
-				cursors[site]++
-				ctx.Set("use-case-left", true)
-			case "restamp-current-use-case":
-				stamp(ctx, ctx.GetString("use-case-id"))
-				ctx.Set("use-case-left", true)
-			case "check-system-unchanged":
-				systemChecks++
-				ctx.Set("system-unchanged", systemChecks != sc.systemChangedAt)
-			case "check-no-assertion-removed":
-				assertionChecks++
-				ctx.Set("no-assertion-removed", assertionChecks != sc.assertionRemovedAt)
-			case "resolve-external-system":
-				ctx.Set("external-system-touched", true)
-				ctx.Set("real-kind", ctx.Params["real-kind"])
-			case "resolve-channel":
-				ctx.Set("channel-touched", true)
-			case "validate-outputs-and-scopes":
-				ctx.Set("outputs-and-scopes-valid", true)
-			case "check-story-criteria-not-passing", "check-story-criteria-verified", "check-story-criteria-verified-all":
-				// spec gate (#176): a no-op here, the fixture has no spec report
-			case "check-fix-progress":
-				ctx.Set("fix-loop-progressing", true)
-			case "check-stand-ins-changed":
-				ctx.Set("stand-ins-changed", sc.fixerTouchesStandIns)
-			case "summarize-review":
-				ctx.Set("review-summary", "")
-			case "run-command":
-				cmd := ctx.Params["command"]
-				run.commands = append(run.commands, cmd)
-				ctx.Set("command-succeeded", true)
-				switch {
-				case strings.HasPrefix(cmd, "gh optivem commit"):
-					run.messages = append(run.messages, ctx.Params["message"])
-					if err := record("commit:" + ctx.Params["layer"]); err != nil {
-						return statemachine.Outcome{Err: err}
-					}
-				default:
-					if err := record("cmd:" + ctx.Params["task-name"]); err != nil {
-						return statemachine.Outcome{Err: err}
-					}
-				}
-				if strings.HasPrefix(cmd, "gh optivem system-test run") {
-					suite := ctx.Params["suite"]
-					run.testRuns = append(run.testRuns, testRun{suite: suite, names: ctx.Params["test-names"]})
-					outcome := "pass"
-					if q := sc.contractOutcomes[suite]; len(q) > 0 {
-						outcome = q[0]
-						sc.contractOutcomes[suite] = q[1:]
-					} else if strings.HasPrefix(suite, "acceptance") && lastExpectation == "failure" {
-						outcome = "fail"
-					}
-					lastExpectation = ""
-					ctx.Set("test-outcome", outcome)
-				}
-			default:
-				return statemachine.Outcome{Err: fmt.Errorf("unscripted action %q", n)}
-			}
-			return statemachine.Outcome{}
-		}
+		return func(ctx *statemachine.Context) statemachine.Outcome { return b.runAction(ctx, name) }
 	}
-
 	eng.AgentFn = func(name string) statemachine.NodeFn {
-		n := name
-		return func(ctx *statemachine.Context) statemachine.Outcome {
-			if n == "human" {
-				q := ctx.Params["question"]
-				outcome := "approved"
-				step := ""
-				switch {
-				case strings.HasPrefix(q, "Approve the use case diagram"):
-					if err := record("approve:diagram"); err != nil {
-						return statemachine.Outcome{Err: err}
-					}
-					if sc.rejectDiagram > 0 {
-						sc.rejectDiagram--
-						outcome = "rejected"
-					}
-				case strings.HasPrefix(q, "Approve the narrative of use case "):
-					step = "narrative"
-				case strings.HasPrefix(q, "Approve the acceptance criteria of use case "):
-					step = "criteria"
-				case strings.HasPrefix(q, "Approve the acceptance tests of use case "):
-					step = "tests"
-				}
-				if step != "" {
-					id := ctx.GetString("use-case-id")
-					if err := record("approve:" + step + ":" + id); err != nil {
-						return statemachine.Outcome{Err: err}
-					}
-					if u := uc(id); u.rejects[step] > 0 {
-						u.rejects[step]--
-						outcome = "rejected"
-					}
-				}
-				// As the driver: a redo gate's "no" stores the feedback, its
-				// "yes" clears it.
-				if ctx.Params["ask-for-changes"] == "true" {
-					if outcome == "rejected" {
-						ctx.Set("feedback", "redo "+q)
-					} else {
-						ctx.Unset("feedback")
-					}
-				}
-				ctx.Set("approval-outcome", outcome)
-				return statemachine.Outcome{}
-			}
-			if err := record("agent:" + n); err != nil {
-				return statemachine.Outcome{Err: err}
-			}
-			run.agentParams = append(run.agentParams, agentDispatch{name: n, params: cloneParams(ctx.Params), feedback: ctx.GetString("feedback"), useCase: ctx.GetString("use-case-id")})
-			id := ctx.GetString("use-case-id")
-			switch n {
-			case "legacy-use-case-diagram-writer":
-				ctx.Set("proposed-use-case", sc.proposed)
-				ctx.Set("proposed-use-case-reasons", "most used")
-			case "legacy-use-case-criteria-writer":
-				// The criteria writer adds the ESCC section for discovered systems.
-				if ctx.Params["discovered-external-port-paths"] != "" {
-					uc(ctx.Params["use-case-id"]).escc = true
-				}
-			case "acceptance-test-writer":
-				ctx.Set("dsl-port-changed", uc(id).dslPort)
-				ctx.Set("test-names", []string{"at_" + id})
-			case "acceptance-test-reviewer", "dsl-reviewer", "system-driver-adapter-reviewer":
-				ctx.Set("review-has-blocking-findings", false)
-			case "dsl-implementer":
-				if ctx.Params["suite"] == "acceptance" {
-					u := uc(id)
-					ctx.Set("system-driver-port-changed", u.sysPort)
-					ctx.Set("external-driver-port-changed", u.extPort)
-					if u.extPort {
-						// validate-outputs-and-scopes preserves the paths.
-						ctx.Set("external-driver-port-changed-paths", "driver/port/external/erp/ErpDriver.java")
-						// The late discovery is one-shot: the use case now has its ESCC.
-						u.extPort = false
-					}
-				} else {
-					ctx.Set("system-driver-port-changed", false)
-					ctx.Set("external-driver-port-changed", false)
-				}
-			case "contract-test-writer":
-				ctx.Set("dsl-port-changed", uc(id).ctDSLPort)
-				ctx.Set("test-names", []string{"ct_" + id})
-			case "stub-fidelity-test-writer":
-				ctx.Set("isolated-test-names", []string{})
-			}
-			return statemachine.Outcome{}
-		}
+		return func(ctx *statemachine.Context) statemachine.Outcome { return b.runAgent(ctx, name) }
 	}
-
 	eng.GateFn = func(name string) statemachine.NodeFn {
 		fn := realGates.Lookup(name)
 		if fn == nil {
@@ -409,13 +231,248 @@ func bindChar(t *testing.T, eng *statemachine.Engine, sc *charScenario, run *cha
 		}
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			out := fn(ctx)
-			lastExpectation = out.Value
+			b.lastExpectation = out.Value
 			return out
 		}
 	}
 	if err := eng.Bind(); err != nil {
 		t.Fatalf("Bind: %v", err)
 	}
+}
+
+func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine.Outcome {
+	if !charUnrecordedActions[n] {
+		if err := b.record("action:" + n); err != nil {
+			return statemachine.Outcome{Err: err}
+		}
+	}
+	switch n {
+	case "record-start-commits", "delete-use-case-criteria",
+		"validate-channels-registered", "validate-external-systems-registered",
+		"snapshot-working-tree", "snapshot-stand-ins":
+	case "remove-wip-gate":
+		names, _ := ctx.Get("test-names").([]string)
+		b.run.wipNames = append(b.run.wipNames, strings.Join(names, ","))
+	case "order-pilot-use-cases":
+		ctx.Set("use-case-order", strings.Join(b.sc.pilot, ", "))
+		ctx.Set("pilot-use-cases", strings.Join(b.sc.pilot, ", "))
+	case "order-scaling-use-cases":
+		ctx.Set("use-case-order", strings.Join(b.sc.scaling, ", "))
+	case "reorder-use-cases":
+		b.reorderUseCases(ctx)
+	case "select-next-use-case":
+		b.selectNextUseCase(ctx)
+	case "restamp-current-use-case":
+		b.stamp(ctx, ctx.GetString("use-case-id"))
+		ctx.Set("use-case-left", true)
+	case "check-system-unchanged":
+		b.systemChecks++
+		ctx.Set("system-unchanged", b.systemChecks != b.sc.systemChangedAt)
+	case "check-no-assertion-removed":
+		b.assertionChecks++
+		ctx.Set("no-assertion-removed", b.assertionChecks != b.sc.assertionRemovedAt)
+	case "resolve-external-system":
+		ctx.Set("external-system-touched", true)
+		ctx.Set("real-kind", ctx.Params["real-kind"])
+	case "resolve-channel":
+		ctx.Set("channel-touched", true)
+	case "validate-outputs-and-scopes":
+		ctx.Set("outputs-and-scopes-valid", true)
+	case "check-story-criteria-not-passing", "check-story-criteria-verified", "check-story-criteria-verified-all":
+		// spec gate (#176): a no-op here, the fixture has no spec report
+	case "check-fix-progress":
+		ctx.Set("fix-loop-progressing", true)
+	case "check-stand-ins-changed":
+		ctx.Set("stand-ins-changed", b.sc.fixerTouchesStandIns)
+	case "summarize-review":
+		ctx.Set("review-summary", "")
+	case "run-command":
+		return b.runCommand(ctx)
+	default:
+		return statemachine.Outcome{Err: fmt.Errorf("unscripted action %q", n)}
+	}
+	return statemachine.Outcome{}
+}
+
+// reorderUseCases is the real action's effect: deps first, then the current
+// use case, then the rest of the current order; a fresh cursor.
+func (b *charBinder) reorderUseCases(ctx *statemachine.Context) {
+	cur := ctx.GetString("use-case-id")
+	u := b.uc(cur)
+	if len(u.dependsOn) == 0 {
+		ctx.Set("use-case-deferred", false)
+		return
+	}
+	order := append(slices.Clone(u.dependsOn), cur)
+	ids := strings.FieldsFunc(ctx.GetString("use-case-order"), func(r rune) bool { return r == ',' || r == ' ' })
+	for _, id := range ids[slices.Index(ids, cur)+1:] {
+		if !slices.Contains(order, id) {
+			order = append(order, id)
+		}
+	}
+	u.dependsOn = nil
+	delete(b.cursors, "characterize-use-case|"+strings.Join(order, ","))
+	ctx.Set("use-case-order", strings.Join(order, ", "))
+	ctx.Set("use-case-deferred", true)
+}
+
+func (b *charBinder) selectNextUseCase(ctx *statemachine.Context) {
+	ids := strings.FieldsFunc(ctx.Params["use-cases"], func(r rune) bool { return r == ',' || r == ' ' })
+	site := ctx.Params["layer-process"] + "|" + strings.Join(ids, ",")
+	if b.cursors[site] >= len(ids) {
+		ctx.Set("use-case-left", false)
+		return
+	}
+	b.stamp(ctx, ids[b.cursors[site]])
+	b.cursors[site]++
+	ctx.Set("use-case-left", true)
+}
+
+func (b *charBinder) runCommand(ctx *statemachine.Context) statemachine.Outcome {
+	cmd := ctx.Params["command"]
+	b.run.commands = append(b.run.commands, cmd)
+	ctx.Set("command-succeeded", true)
+	event := "cmd:" + ctx.Params["task-name"]
+	if strings.HasPrefix(cmd, "gh optivem commit") {
+		b.run.messages = append(b.run.messages, ctx.Params["message"])
+		event = "commit:" + ctx.Params["layer"]
+	}
+	if err := b.record(event); err != nil {
+		return statemachine.Outcome{Err: err}
+	}
+	if strings.HasPrefix(cmd, "gh optivem system-test run") {
+		b.recordTestRun(ctx)
+	}
+	return statemachine.Outcome{}
+}
+
+func (b *charBinder) recordTestRun(ctx *statemachine.Context) {
+	suite := ctx.Params["suite"]
+	b.run.testRuns = append(b.run.testRuns, testRun{suite: suite, names: ctx.Params["test-names"]})
+	outcome := "pass"
+	if q := b.sc.contractOutcomes[suite]; len(q) > 0 {
+		outcome = q[0]
+		b.sc.contractOutcomes[suite] = q[1:]
+	} else if strings.HasPrefix(suite, "acceptance") && b.lastExpectation == "failure" {
+		outcome = "fail"
+	}
+	b.lastExpectation = ""
+	ctx.Set("test-outcome", outcome)
+}
+
+func (b *charBinder) runAgent(ctx *statemachine.Context, n string) statemachine.Outcome {
+	if n == "human" {
+		return b.answerHuman(ctx)
+	}
+	if err := b.record("agent:" + n); err != nil {
+		return statemachine.Outcome{Err: err}
+	}
+	b.run.agentParams = append(b.run.agentParams, agentDispatch{name: n, params: cloneParams(ctx.Params), feedback: ctx.GetString("feedback"), useCase: ctx.GetString("use-case-id")})
+	id := ctx.GetString("use-case-id")
+	switch n {
+	case "legacy-use-case-diagram-writer":
+		ctx.Set("proposed-use-case", b.sc.proposed)
+		ctx.Set("proposed-use-case-reasons", "most used")
+	case "legacy-use-case-criteria-writer":
+		// The criteria writer adds the ESCC section for discovered systems.
+		if ctx.Params["discovered-external-port-paths"] != "" {
+			b.uc(ctx.Params["use-case-id"]).escc = true
+		}
+	case "acceptance-test-writer":
+		ctx.Set("dsl-port-changed", b.uc(id).dslPort)
+		ctx.Set("test-names", []string{"at_" + id})
+	case "acceptance-test-reviewer", "dsl-reviewer", "system-driver-adapter-reviewer":
+		ctx.Set("review-has-blocking-findings", false)
+	case "dsl-implementer":
+		b.scriptDSLImplementer(ctx, id)
+	case "contract-test-writer":
+		ctx.Set("dsl-port-changed", b.uc(id).ctDSLPort)
+		ctx.Set("test-names", []string{"ct_" + id})
+	case "stub-fidelity-test-writer":
+		ctx.Set("isolated-test-names", []string{})
+	}
+	return statemachine.Outcome{}
+}
+
+func (b *charBinder) scriptDSLImplementer(ctx *statemachine.Context, id string) {
+	if ctx.Params["suite"] != "acceptance" {
+		ctx.Set("system-driver-port-changed", false)
+		ctx.Set("external-driver-port-changed", false)
+		return
+	}
+	u := b.uc(id)
+	ctx.Set("system-driver-port-changed", u.sysPort)
+	ctx.Set("external-driver-port-changed", u.extPort)
+	if u.extPort {
+		// validate-outputs-and-scopes preserves the paths.
+		ctx.Set("external-driver-port-changed-paths", "driver/port/external/erp/ErpDriver.java")
+		// The late discovery is one-shot: the use case now has its ESCC.
+		u.extPort = false
+	}
+}
+
+// answerHuman scripts the human approval gates, recording each ask.
+func (b *charBinder) answerHuman(ctx *statemachine.Context) statemachine.Outcome {
+	q := ctx.Params["question"]
+	rejected, err := b.approvalDecision(ctx, q)
+	if err != nil {
+		return statemachine.Outcome{Err: err}
+	}
+	outcome := "approved"
+	if rejected {
+		outcome = "rejected"
+	}
+	// As the driver: a redo gate's "no" stores the feedback, its
+	// "yes" clears it.
+	if ctx.Params["ask-for-changes"] == "true" {
+		if rejected {
+			ctx.Set("feedback", "redo "+q)
+		} else {
+			ctx.Unset("feedback")
+		}
+	}
+	ctx.Set("approval-outcome", outcome)
+	return statemachine.Outcome{}
+}
+
+// approvalDecision records the approval ask for question q and reports whether
+// the scenario rejects it (consuming one scripted rejection).
+func (b *charBinder) approvalDecision(ctx *statemachine.Context, q string) (bool, error) {
+	if strings.HasPrefix(q, "Approve the use case diagram") {
+		if err := b.record("approve:diagram"); err != nil {
+			return false, err
+		}
+		if b.sc.rejectDiagram > 0 {
+			b.sc.rejectDiagram--
+			return true, nil
+		}
+		return false, nil
+	}
+	step := approvalStep(q)
+	if step == "" {
+		return false, nil
+	}
+	id := ctx.GetString("use-case-id")
+	if err := b.record("approve:" + step + ":" + id); err != nil {
+		return false, err
+	}
+	if u := b.uc(id); u.rejects[step] > 0 {
+		u.rejects[step]--
+		return true, nil
+	}
+	return false, nil
+}
+
+func approvalStep(q string) string {
+	switch {
+	case strings.HasPrefix(q, "Approve the narrative of use case "):
+		return "narrative"
+	case strings.HasPrefix(q, "Approve the acceptance criteria of use case "):
+		return "criteria"
+	case strings.HasPrefix(q, "Approve the acceptance tests of use case "):
+		return "tests"
+	}
+	return ""
 }
 
 func cloneParams(m map[string]string) map[string]string {
@@ -539,12 +596,7 @@ func TestCharacterize_HappyPath(t *testing.T) {
 	// Gated only for the pilot: 3 approvals for UC-001, none for UC-002, and
 	// no go-ahead gate between pilot and scaling.
 	wantApprovals := []string{"approve:diagram", "approve:narrative:UC-001", "approve:criteria:UC-001", "approve:tests:UC-001"}
-	var approvals []string
-	for _, e := range run.events {
-		if strings.HasPrefix(e, "approve:") {
-			approvals = append(approvals, e)
-		}
-	}
+	approvals := eventsWithPrefix(run.events, "approve:")
 	if !slices.Equal(approvals, wantApprovals) {
 		t.Errorf("approvals = %q, want %q", approvals, wantApprovals)
 	}
@@ -565,13 +617,29 @@ func TestCharacterize_HappyPath(t *testing.T) {
 	if got := run.count("agent:contract-test-writer"); got != 1 {
 		t.Errorf("contract-test-writer dispatched %d times, want 1", got)
 	}
-	// Nothing rejected: no agent saw feedback.
+	assertNoFeedbackNoPerTicketFixer(t, run)
+}
+
+// eventsWithPrefix returns the events that start with prefix, in order.
+func eventsWithPrefix(events []string, prefix string) []string {
+	var out []string
+	for _, e := range events {
+		if strings.HasPrefix(e, prefix) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// assertNoFeedbackNoPerTicketFixer checks that nothing was rejected (no agent
+// saw feedback) and no per-ticket fixer was dispatched.
+func assertNoFeedbackNoPerTicketFixer(t *testing.T, run *charRun) {
+	t.Helper()
 	for _, d := range run.agentParams {
 		if d.feedback != "" {
 			t.Errorf("%s saw feedback %q on an all-approved run", d.name, d.feedback)
 		}
 	}
-	// No per-ticket fixer anywhere.
 	for _, a := range []string{"agent:unexpected-failing-tests-fixer", "agent:unexpected-passing-tests-fixer"} {
 		if run.count(a) != 0 {
 			t.Errorf("%s dispatched during characterize", a)
@@ -616,28 +684,14 @@ func TestCharacterize_SystemStartedOnce(t *testing.T) {
 			if run.err != nil {
 				t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
 			}
-			firstAgent := slices.IndexFunc(run.events, func(e string) bool { return strings.HasPrefix(e, "agent:") })
-			if run.count("cmd:start-system") == 0 || run.index("cmd:start-system") > firstAgent {
-				t.Fatalf("no start-system before the first agent; trail:\n  %s", strings.Join(run.events, "\n  "))
-			}
-			if n := slices.Index(run.events[run.index("cmd:start-system")+1:firstAgent], "cmd:start-system"); n >= 0 {
-				t.Error("more than one start-system before the first agent")
-			}
+			assertStartedOnceBeforeFirstAgent(t, run)
 			for _, e := range []string{"cmd:build-system", "cmd:start-system-restart"} {
 				if c := run.count(e); c != 0 {
 					t.Errorf("%s dispatched %d time(s) during characterize, want 0", e, c)
 				}
 			}
 			for _, c := range run.commands {
-				if strings.Contains(c, "--restart") && c != "gh optivem system start --restart --external-only" {
-					t.Errorf("command %q restarts more than the stand-ins", c)
-				}
-				if strings.HasPrefix(c, "gh optivem system start") && c != "gh optivem system start" && c != "gh optivem system start --restart --external-only" {
-					t.Errorf("unexpected system start variant %q", c)
-				}
-				if strings.HasPrefix(c, "gh optivem system build") {
-					t.Errorf("system build %q dispatched during characterize", c)
-				}
+				assertStartCommandAllowed(t, c)
 			}
 			if run.count("cmd:restart-external-systems") == 0 {
 				t.Error("restart-external-systems never dispatched; the external layer should refresh the stand-ins")
@@ -646,6 +700,30 @@ func TestCharacterize_SystemStartedOnce(t *testing.T) {
 				t.Errorf("stop-system dispatched %d times, want 1", run.count("cmd:stop-system"))
 			}
 		})
+	}
+}
+
+func assertStartedOnceBeforeFirstAgent(t *testing.T, run *charRun) {
+	t.Helper()
+	firstAgent := slices.IndexFunc(run.events, func(e string) bool { return strings.HasPrefix(e, "agent:") })
+	if run.count("cmd:start-system") == 0 || run.index("cmd:start-system") > firstAgent {
+		t.Fatalf("no start-system before the first agent; trail:\n  %s", strings.Join(run.events, "\n  "))
+	}
+	if n := slices.Index(run.events[run.index("cmd:start-system")+1:firstAgent], "cmd:start-system"); n >= 0 {
+		t.Error("more than one start-system before the first agent")
+	}
+}
+
+func assertStartCommandAllowed(t *testing.T, c string) {
+	t.Helper()
+	if strings.Contains(c, "--restart") && c != "gh optivem system start --restart --external-only" {
+		t.Errorf("command %q restarts more than the stand-ins", c)
+	}
+	if strings.HasPrefix(c, "gh optivem system start") && c != "gh optivem system start" && c != "gh optivem system start --restart --external-only" {
+		t.Errorf("unexpected system start variant %q", c)
+	}
+	if strings.HasPrefix(c, "gh optivem system build") {
+		t.Errorf("system build %q dispatched during characterize", c)
 	}
 }
 
@@ -724,55 +802,63 @@ func TestVerifyTests_CharacterizeBranchPicksFixer(t *testing.T) {
 	for _, c := range cases {
 		for _, standIns := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/characterize=%v/stand-ins-changed=%v", c.proc, c.characterize, standIns), func(t *testing.T) {
-				converged := "pass"
-				if c.firstOutcome == "pass" {
-					converged = "fail"
-				}
-				sc := &charScenario{
-					contractOutcomes:     map[string][]string{"acceptance": {c.firstOutcome, converged}},
-					fixerTouchesStandIns: standIns,
-				}
-				run := runChar(t, c.proc, sc, func(ctx *statemachine.Context) {
-					ctx.Set("characterize", c.characterize)
-					ctx.Params["suite"] = "acceptance"
-					ctx.Params["test-names"] = "at_UC-001"
-				})
-				if run.err != nil {
-					t.Fatalf("%s: %v\ntrail: %q", c.proc, run.err, run.events)
-				}
-				var agents []string
-				for _, d := range run.agentParams {
-					agents = append(agents, d.name)
-				}
-				if !slices.Equal(agents, []string{c.wantAgent}) {
-					t.Fatalf("agents = %q, want [%s]", agents, c.wantAgent)
-				}
-				if got := run.agentParams[0].params["task-name"]; got != c.wantTask {
-					t.Errorf("task-name = %q, want %q", got, c.wantTask)
-				}
-				if c.wantAgent == "characterization-test-fixer" {
-					if c.proc == "verify-tests-fail" {
-						if run.agentParams[0].params["verify-failure-output"] == "" {
-							t.Error("the passing-tests fixer gets no verify-failure-output (a passing run leaves none in State)")
-						}
-					}
-					wantRestart := 0
-					if standIns {
-						wantRestart = 1
-					}
-					if got := run.count("cmd:restart-external-systems"); got != wantRestart {
-						t.Errorf("restart-external-systems = %d, want %d", got, wantRestart)
-					}
-					run.wantInOrder(t, "action:snapshot-stand-ins", "agent:characterization-test-fixer", "action:check-stand-ins-changed")
-				} else if run.count("cmd:restart-external-systems") != 0 {
-					t.Error("per-ticket fixer must not restart the stand-ins")
-				}
-				if got := run.count("cmd:run-tests"); got != 2 {
-					t.Errorf("run-tests = %d, want 2 (red, fix, re-run)", got)
-				}
+				checkVerifyBranch(t, c.proc, c.firstOutcome, c.characterize, c.wantAgent, c.wantTask, standIns)
 			})
 		}
 	}
+}
+
+func checkVerifyBranch(t *testing.T, proc, firstOutcome string, characterize bool, wantAgent, wantTask string, standIns bool) {
+	t.Helper()
+	converged := "pass"
+	if firstOutcome == "pass" {
+		converged = "fail"
+	}
+	sc := &charScenario{
+		contractOutcomes:     map[string][]string{"acceptance": {firstOutcome, converged}},
+		fixerTouchesStandIns: standIns,
+	}
+	run := runChar(t, proc, sc, func(ctx *statemachine.Context) {
+		ctx.Set("characterize", characterize)
+		ctx.Params["suite"] = "acceptance"
+		ctx.Params["test-names"] = "at_UC-001"
+	})
+	if run.err != nil {
+		t.Fatalf("%s: %v\ntrail: %q", proc, run.err, run.events)
+	}
+	var agents []string
+	for _, d := range run.agentParams {
+		agents = append(agents, d.name)
+	}
+	if !slices.Equal(agents, []string{wantAgent}) {
+		t.Fatalf("agents = %q, want [%s]", agents, wantAgent)
+	}
+	if got := run.agentParams[0].params["task-name"]; got != wantTask {
+		t.Errorf("task-name = %q, want %q", got, wantTask)
+	}
+	if wantAgent == "characterization-test-fixer" {
+		checkCharacterizationFixerRun(t, run, proc, standIns)
+	} else if run.count("cmd:restart-external-systems") != 0 {
+		t.Error("per-ticket fixer must not restart the stand-ins")
+	}
+	if got := run.count("cmd:run-tests"); got != 2 {
+		t.Errorf("run-tests = %d, want 2 (red, fix, re-run)", got)
+	}
+}
+
+func checkCharacterizationFixerRun(t *testing.T, run *charRun, proc string, standIns bool) {
+	t.Helper()
+	if proc == "verify-tests-fail" && run.agentParams[0].params["verify-failure-output"] == "" {
+		t.Error("the passing-tests fixer gets no verify-failure-output (a passing run leaves none in State)")
+	}
+	wantRestart := 0
+	if standIns {
+		wantRestart = 1
+	}
+	if got := run.count("cmd:restart-external-systems"); got != wantRestart {
+		t.Errorf("restart-external-systems = %d, want %d", got, wantRestart)
+	}
+	run.wantInOrder(t, "action:snapshot-stand-ins", "agent:characterization-test-fixer", "action:check-stand-ins-changed")
 }
 
 // 5. GATE_CONTRACT_REAL_RED_KIND's test-instance edge.
@@ -791,33 +877,10 @@ func TestReconcile_TestInstanceRedRoutesOnCharacterize(t *testing.T) {
 				ctx.Set("test-names", []string{"ct_UC-001"})
 			})
 			if !characterize {
-				if run.err == nil || !strings.Contains(run.err.Error(), "CONTRACT_REAL_UPSTREAM_GAP_HALT") {
-					t.Fatalf("err = %v, want CONTRACT_REAL_UPSTREAM_GAP_HALT", run.err)
-				}
-				if n := len(run.agentParams); n != 0 {
-					t.Errorf("%d agent(s) dispatched before the upstream-gap halt, want 0", n)
-				}
+				checkUpstreamGapHalt(t, run)
 				return
 			}
-			if run.err != nil {
-				t.Fatalf("reconcile: %v\ntrail: %q", run.err, run.events)
-			}
-			var realRuns int
-			for _, r := range run.testRuns {
-				if r.suite == "contract-real" {
-					realRuns++
-				}
-			}
-			// probe + verify red + verify green
-			if realRuns != 3 {
-				t.Errorf("contract-real runs = %d, want 3 (probe, red verify, green verify)", realRuns)
-			}
-			if run.count("agent:characterization-test-fixer") != 1 {
-				t.Errorf("characterization-test-fixer = %d, want 1", run.count("agent:characterization-test-fixer"))
-			}
-			if run.count("agent:external-system-real-simulator-implementer") != 0 {
-				t.Error("a test instance is not ours: no simulator implementer")
-			}
+			checkTestInstanceFixerRoute(t, run)
 		})
 	}
 	eng := loadSnapshot(t)
@@ -830,6 +893,39 @@ func TestReconcile_TestInstanceRedRoutesOnCharacterize(t *testing.T) {
 	}
 }
 
+func checkUpstreamGapHalt(t *testing.T, run *charRun) {
+	t.Helper()
+	if run.err == nil || !strings.Contains(run.err.Error(), "CONTRACT_REAL_UPSTREAM_GAP_HALT") {
+		t.Fatalf("err = %v, want CONTRACT_REAL_UPSTREAM_GAP_HALT", run.err)
+	}
+	if n := len(run.agentParams); n != 0 {
+		t.Errorf("%d agent(s) dispatched before the upstream-gap halt, want 0", n)
+	}
+}
+
+func checkTestInstanceFixerRoute(t *testing.T, run *charRun) {
+	t.Helper()
+	if run.err != nil {
+		t.Fatalf("reconcile: %v\ntrail: %q", run.err, run.events)
+	}
+	var realRuns int
+	for _, r := range run.testRuns {
+		if r.suite == "contract-real" {
+			realRuns++
+		}
+	}
+	// probe + verify red + verify green
+	if realRuns != 3 {
+		t.Errorf("contract-real runs = %d, want 3 (probe, red verify, green verify)", realRuns)
+	}
+	if run.count("agent:characterization-test-fixer") != 1 {
+		t.Errorf("characterization-test-fixer = %d, want 1", run.count("agent:characterization-test-fixer"))
+	}
+	if run.count("agent:external-system-real-simulator-implementer") != 0 {
+		t.Error("a test instance is not ours: no simulator implementer")
+	}
+}
+
 // lateDiscoverySetup seeds the State characterize-test-layers' RESTAMP_BEFORE_DSL
 // leaves before the DSL layer runs for UC-001.
 func lateDiscoverySetup(ctx *statemachine.Context) {
@@ -839,6 +935,25 @@ func lateDiscoverySetup(ctx *statemachine.Context) {
 	ctx.Set("dsl-port-changed", true)
 	ctx.Set("test-names", []string{"at_UC-001"})
 	ctx.Set("acceptance-criteria", "Scenario: UC-001")
+}
+
+func checkWriterGotDiscoveredPaths(t *testing.T, run *charRun, name string) {
+	t.Helper()
+	var writer *agentDispatch
+	for i := range run.agentParams {
+		if run.agentParams[i].name == name {
+			writer = &run.agentParams[i]
+		}
+	}
+	if writer == nil {
+		t.Fatalf("%s not dispatched", name)
+	}
+	if got := writer.params["discovered-external-port-paths"]; got != "driver/port/external/erp/ErpDriver.java" {
+		t.Errorf("%s discovered-external-port-paths = %q", name, got)
+	}
+	if got := writer.params["use-case-id"]; got != "UC-001" {
+		t.Errorf("%s use-case-id = %q, want UC-001", name, got)
+	}
 }
 
 // 6. The late-discovery route in characterize-dsl-layer, and its false branch.
@@ -864,21 +979,7 @@ func TestCharacterizeDSLLayer_LateExternalDiscovery(t *testing.T) {
 		)
 		// Both writers get the discovered port paths and the use case.
 		for _, name := range []string{"legacy-use-case-narrative-writer", "legacy-use-case-criteria-writer"} {
-			var writer *agentDispatch
-			for i := range run.agentParams {
-				if run.agentParams[i].name == name {
-					writer = &run.agentParams[i]
-				}
-			}
-			if writer == nil {
-				t.Fatalf("%s not dispatched", name)
-			}
-			if got := writer.params["discovered-external-port-paths"]; got != "driver/port/external/erp/ErpDriver.java" {
-				t.Errorf("%s discovered-external-port-paths = %q", name, got)
-			}
-			if got := writer.params["use-case-id"]; got != "UC-001" {
-				t.Errorf("%s use-case-id = %q, want UC-001", name, got)
-			}
+			checkWriterGotDiscoveredPaths(t, run, name)
 		}
 		// The DSL verify expected red (an external driver is pending); the
 		// route ends with the acceptance tests verified green.
@@ -1007,19 +1108,24 @@ func TestCharacterize_SafetyGateHaltStopsRun(t *testing.T) {
 			if run.err == nil || !strings.Contains(run.err.Error(), c.wantHalt) {
 				t.Fatalf("err = %v, want %s", run.err, c.wantHalt)
 			}
-			last := run.events[len(run.events)-1]
-			if last != "action:check-system-unchanged" && last != "action:check-no-assertion-removed" {
-				t.Errorf("run continued after the safety gate; trail ends %q", last)
-			}
-			for _, a := range []string{"agent:characterization-test-fixer", "agent:unexpected-failing-tests-fixer", "agent:acceptance-test-writer"} {
-				if run.count(a) != 0 {
-					t.Errorf("%s dispatched; the halt must come before any further agent", a)
-				}
-			}
-			if run.count("cmd:stop-system") != 0 {
-				t.Error("stop-system ran after a halt (the system is left running on a halt)")
-			}
+			assertHaltedAtSafetyGate(t, run)
 		})
+	}
+}
+
+func assertHaltedAtSafetyGate(t *testing.T, run *charRun) {
+	t.Helper()
+	last := run.events[len(run.events)-1]
+	if last != "action:check-system-unchanged" && last != "action:check-no-assertion-removed" {
+		t.Errorf("run continued after the safety gate; trail ends %q", last)
+	}
+	for _, a := range []string{"agent:characterization-test-fixer", "agent:unexpected-failing-tests-fixer", "agent:acceptance-test-writer"} {
+		if run.count(a) != 0 {
+			t.Errorf("%s dispatched; the halt must come before any further agent", a)
+		}
+	}
+	if run.count("cmd:stop-system") != 0 {
+		t.Error("stop-system ran after a halt (the system is left running on a halt)")
 	}
 }
 
@@ -1049,71 +1155,92 @@ func TestCharacterizeUseCase_GatesRedoWithFeedback(t *testing.T) {
 			sc.useCases["UC-002"].rejects = map[string]int{"narrative": 1, "criteria": 1, "tests": 1}
 			run := runChar(t, "characterize", sc, nil)
 			if c.wantErr != "" {
-				if run.err == nil || !strings.Contains(run.err.Error(), c.wantErr) {
-					t.Fatalf("err = %v, want %s", run.err, c.wantErr)
-				}
-				// Cap 3: three approvals, then the 4th arrival halts.
-				if got := run.count("approve:" + c.step + ":UC-001"); got != 3 {
-					t.Errorf("%s approvals = %d, want 3", c.step, got)
-				}
-				for _, a := range c.redone {
-					if got := run.count("agent:" + a); got != 4 {
-						t.Errorf("%s dispatched %d times, want 4", a, got)
-					}
-				}
-				if run.count("cmd:stop-system") != 0 {
-					t.Error("stop-system ran after a halt")
-				}
+				checkApprovalCapHalt(t, run, c.step, c.redone, c.wantErr)
 				return
 			}
-			if run.err != nil {
-				t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
-			}
-			if got := run.count("approve:" + c.step + ":UC-001"); got != 2 {
-				t.Errorf("%s approvals = %d, want 2 (declined, then approved)", c.step, got)
-			}
-			for _, e := range run.events {
-				if strings.HasSuffix(e, ":UC-002") && strings.HasPrefix(e, "approve:") {
-					t.Errorf("scaling use case gated: %s", e)
-				}
-			}
-			// The redone agents run twice as often for UC-001 (the DSL
-			// implementer runs in the external and the DSL layer); only the
-			// redo's dispatches see the feedback, cleared once approved.
-			for _, a := range c.redone {
-				var seen []string
-				for _, d := range run.agentParams {
-					if d.name == a && d.useCase == "UC-001" {
-						seen = append(seen, d.feedback)
-					}
-				}
-				half := len(seen) / 2
-				ok := len(seen) >= 2 && len(seen)%2 == 0
-				for i, f := range seen {
-					if (i < half) != (f == "") || (i >= half && !strings.HasPrefix(f, "redo Approve the ")) {
-						ok = false
-					}
-				}
-				if !ok {
-					t.Errorf("%s feedback per UC-001 dispatch = %q, want the first pass without, the redo with feedback", a, seen)
-				}
-			}
-			for _, d := range run.agentParams {
-				if d.feedback != "" && d.useCase == "UC-002" {
-					t.Errorf("%s still saw feedback for the scaling use case", d.name)
-				}
-			}
-			// The redo is a new commit on top.
-			label := map[string]string{
-				"narrative": "USE CASE NARRATIVE (UC-001)",
-				"criteria":  "USE CASE CRITERIA (UC-001)",
-				"tests":     "ACCEPTANCE TESTS (UC-001)",
-			}[c.step]
-			if got := run.count("commit:" + label); got != 2 {
-				t.Errorf("commit %q = %d, want 2", label, got)
-			}
+			checkRedoWithFeedback(t, run, c.step, c.redone)
 		})
 	}
+}
+
+func checkApprovalCapHalt(t *testing.T, run *charRun, step string, redone []string, wantErr string) {
+	t.Helper()
+	if run.err == nil || !strings.Contains(run.err.Error(), wantErr) {
+		t.Fatalf("err = %v, want %s", run.err, wantErr)
+	}
+	// Cap 3: three approvals, then the 4th arrival halts.
+	if got := run.count("approve:" + step + ":UC-001"); got != 3 {
+		t.Errorf("%s approvals = %d, want 3", step, got)
+	}
+	for _, a := range redone {
+		if got := run.count("agent:" + a); got != 4 {
+			t.Errorf("%s dispatched %d times, want 4", a, got)
+		}
+	}
+	if run.count("cmd:stop-system") != 0 {
+		t.Error("stop-system ran after a halt")
+	}
+}
+
+func checkRedoWithFeedback(t *testing.T, run *charRun, step string, redone []string) {
+	t.Helper()
+	if run.err != nil {
+		t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+	}
+	if got := run.count("approve:" + step + ":UC-001"); got != 2 {
+		t.Errorf("%s approvals = %d, want 2 (declined, then approved)", step, got)
+	}
+	for _, e := range run.events {
+		if strings.HasSuffix(e, ":UC-002") && strings.HasPrefix(e, "approve:") {
+			t.Errorf("scaling use case gated: %s", e)
+		}
+	}
+	// The redone agents run twice as often for UC-001 (the DSL
+	// implementer runs in the external and the DSL layer); only the
+	// redo's dispatches see the feedback, cleared once approved.
+	for _, a := range redone {
+		seen := feedbackPerDispatch(run, a, "UC-001")
+		if !redoFeedbackPattern(seen) {
+			t.Errorf("%s feedback per UC-001 dispatch = %q, want the first pass without, the redo with feedback", a, seen)
+		}
+	}
+	for _, d := range run.agentParams {
+		if d.feedback != "" && d.useCase == "UC-002" {
+			t.Errorf("%s still saw feedback for the scaling use case", d.name)
+		}
+	}
+	// The redo is a new commit on top.
+	label := map[string]string{
+		"narrative": "USE CASE NARRATIVE (UC-001)",
+		"criteria":  "USE CASE CRITERIA (UC-001)",
+		"tests":     "ACCEPTANCE TESTS (UC-001)",
+	}[step]
+	if got := run.count("commit:" + label); got != 2 {
+		t.Errorf("commit %q = %d, want 2", label, got)
+	}
+}
+
+func feedbackPerDispatch(run *charRun, agent, useCase string) []string {
+	var seen []string
+	for _, d := range run.agentParams {
+		if d.name == agent && d.useCase == useCase {
+			seen = append(seen, d.feedback)
+		}
+	}
+	return seen
+}
+
+// redoFeedbackPattern reports whether the first half of the dispatches saw no
+// feedback and the second half (the redo) saw "redo Approve the ..." feedback.
+func redoFeedbackPattern(seen []string) bool {
+	half := len(seen) / 2
+	ok := len(seen) >= 2 && len(seen)%2 == 0
+	for i, f := range seen {
+		if (i < half) != (f == "") || (i >= half && !strings.HasPrefix(f, "redo Approve the ")) {
+			ok = false
+		}
+	}
+	return ok
 }
 
 // A narrative that finds a dependency not done yet defers its use case behind

@@ -630,26 +630,37 @@ func TestSummarySidecar_APIKeySourceRoundTripsAndShowsInAuthColumn(t *testing.T)
 		t.Fatal(err)
 	}
 	lines := strings.Split(buf.String(), "\n")
-	var header string
-	for _, l := range lines {
-		if strings.Contains(l, "api-cost") && strings.Contains(l, "elapsed") {
-			header = l
-		}
-	}
+	header := lastCostHeaderLine(lines)
 	if !strings.HasSuffix(strings.TrimRight(header, " "), "auth") {
 		t.Errorf("table has no auth column:\n%s", buf.String())
 	}
 	for _, want := range []struct{ agent, auth string }{
 		{"acceptance-test-writer", "ANTHROPIC_API_KEY"}, {"dsl-implementer", "none"}, {"parse-ticket", "—"},
 	} {
-		found := false
-		for _, l := range lines {
-			if strings.Contains(l, want.agent) && strings.HasSuffix(strings.TrimRight(l, " "), want.auth) {
-				found = true
-			}
-		}
-		if !found {
+		if !hasRowWithAuth(lines, want.agent, want.auth) {
 			t.Errorf("row %s lacks auth %q:\n%s", want.agent, want.auth, buf.String())
 		}
 	}
+}
+
+// lastCostHeaderLine returns the last table header line (the one naming the
+// api-cost and elapsed columns), or "" when there is none.
+func lastCostHeaderLine(lines []string) string {
+	header := ""
+	for _, l := range lines {
+		if strings.Contains(l, "api-cost") && strings.Contains(l, "elapsed") {
+			header = l
+		}
+	}
+	return header
+}
+
+// hasRowWithAuth reports whether a table row names agent and ends in auth.
+func hasRowWithAuth(lines []string, agent, auth string) bool {
+	for _, l := range lines {
+		if strings.Contains(l, agent) && strings.HasSuffix(strings.TrimRight(l, " "), auth) {
+			return true
+		}
+	}
+	return false
 }

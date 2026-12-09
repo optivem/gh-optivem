@@ -275,6 +275,24 @@ func TestCheckSystemUnchanged_NotRecordedIsHardError(t *testing.T) {
 	}
 }
 
+func assertNoAssertionRemovedState(t *testing.T, ctx *statemachine.Context, repo, start string, want bool, hit string) {
+	t.Helper()
+	if got := ctx.Get(CtxKeyNoAssertionRemoved); got != want {
+		t.Fatalf("no-assertion-removed = %v, want %v (hits %q)", got, want, ctx.GetString(CtxKeyRemovedAssertions))
+	}
+	if got := ctx.GetString(CtxKeyRemovedAssertions); got != hit {
+		t.Errorf("removed-assertions = %q, want %q", got, hit)
+	}
+	head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	wantChecked := start
+	if want {
+		wantChecked = head
+	}
+	if got := ctx.GetString(CtxKeyAssertionCheckedCommit); got != wantChecked {
+		t.Errorf("assertion-checked-commit = %q, want %q", got, wantChecked)
+	}
+}
+
 func TestCheckNoAssertionRemoved(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -312,20 +330,7 @@ func TestCheckNoAssertionRemoved(t *testing.T) {
 			if out := a.checkNoAssertionRemoved(ctx); out.Err != nil {
 				t.Fatal(out.Err)
 			}
-			if got := ctx.Get(CtxKeyNoAssertionRemoved); got != tc.want {
-				t.Fatalf("no-assertion-removed = %v, want %v (hits %q)", got, tc.want, ctx.GetString(CtxKeyRemovedAssertions))
-			}
-			if got := ctx.GetString(CtxKeyRemovedAssertions); got != tc.hit {
-				t.Errorf("removed-assertions = %q, want %q", got, tc.hit)
-			}
-			head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
-			wantChecked := start
-			if tc.want {
-				wantChecked = head
-			}
-			if got := ctx.GetString(CtxKeyAssertionCheckedCommit); got != wantChecked {
-				t.Errorf("assertion-checked-commit = %q, want %q", got, wantChecked)
-			}
+			assertNoAssertionRemovedState(t, ctx, repo, start, tc.want, tc.hit)
 		})
 	}
 }

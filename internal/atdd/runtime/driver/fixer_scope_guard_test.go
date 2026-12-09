@@ -29,57 +29,66 @@ func TestFixerScope_NeverContainsProcessFlow(t *testing.T) {
 	set := agents.DefaultAgentSet()
 	for _, f := range all {
 		t.Run(f.Name, func(t *testing.T) {
-			cfg, err := f.Load()
-			if err != nil {
-				t.Fatalf("config load/validate: %v", err)
-			}
-			eng, err := process.Load()
-			if err != nil {
-				t.Fatalf("load process engine: %v", err)
-			}
-			if err := unrollProjectTopology(eng, cfg); err != nil {
-				t.Fatal(err)
-			}
-			sites, _, err := process.AgentDispatchSites(eng)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fixers := 0
-			for _, site := range sites {
-				if len(cfg.ExternalSystems) == 0 && underExternalSystemAnchor(site.Path) {
-					continue
-				}
-				for _, d := range expandSiteAgents(t, site, set.Names()) {
-					if d.state["failure-kind"] == "" {
-						continue
-					}
-					fixers++
-					opts := dryRunDispatchOptions(eng, cfg, set, site, d)
-					path := strings.Join(site.Path, " > ")
-					for _, k := range append(append([]string{}, opts.ScopeRead...), opts.ScopeWrite...) {
-						if strings.Contains(k, processFlowFile) {
-							t.Errorf("agent %s: scope key %q names %s\n  call path: %s", d.agent, k, processFlowFile, path)
-						}
-					}
-					for _, k := range opts.ScopeWrite {
-						if p := opts.Placeholders[k]; strings.Contains(p, processFlowFile) {
-							t.Errorf("agent %s: write scope key %q resolves to %q\n  call path: %s", d.agent, k, p, path)
-						}
-					}
-					prompt, err := clauderun.RenderPrompt(opts)
-					if err != nil {
-						t.Errorf("agent %s: render: %v\n  call path: %s", d.agent, err, path)
-						continue
-					}
-					if strings.Contains(prompt, processFlowFile) {
-						t.Errorf("agent %s: rendered prompt mentions %s\n  call path: %s", d.agent, processFlowFile, path)
-					}
-				}
-			}
-			if fixers == 0 {
-				t.Fatal("no fix-* dispatches found")
-			}
+			checkFixerScopeFixture(t, f, set)
 		})
+	}
+}
+
+func checkFixerScopeFixture(t *testing.T, f fixtures.Fixture, set *agents.AgentSet) {
+	t.Helper()
+	cfg, err := f.Load()
+	if err != nil {
+		t.Fatalf("config load/validate: %v", err)
+	}
+	eng, err := process.Load()
+	if err != nil {
+		t.Fatalf("load process engine: %v", err)
+	}
+	if err := unrollProjectTopology(eng, cfg); err != nil {
+		t.Fatal(err)
+	}
+	sites, _, err := process.AgentDispatchSites(eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixers := 0
+	for _, site := range sites {
+		if len(cfg.ExternalSystems) == 0 && underExternalSystemAnchor(site.Path) {
+			continue
+		}
+		for _, d := range expandSiteAgents(t, site, set.Names()) {
+			if d.state["failure-kind"] == "" {
+				continue
+			}
+			fixers++
+			opts := dryRunDispatchOptions(eng, cfg, set, site, d)
+			checkFixerDispatch(t, d, opts, strings.Join(site.Path, " > "))
+		}
+	}
+	if fixers == 0 {
+		t.Fatal("no fix-* dispatches found")
+	}
+}
+
+func checkFixerDispatch(t *testing.T, d siteAgent, opts clauderun.Options, path string) {
+	t.Helper()
+	for _, k := range append(append([]string{}, opts.ScopeRead...), opts.ScopeWrite...) {
+		if strings.Contains(k, processFlowFile) {
+			t.Errorf("agent %s: scope key %q names %s\n  call path: %s", d.agent, k, processFlowFile, path)
+		}
+	}
+	for _, k := range opts.ScopeWrite {
+		if p := opts.Placeholders[k]; strings.Contains(p, processFlowFile) {
+			t.Errorf("agent %s: write scope key %q resolves to %q\n  call path: %s", d.agent, k, p, path)
+		}
+	}
+	prompt, err := clauderun.RenderPrompt(opts)
+	if err != nil {
+		t.Errorf("agent %s: render: %v\n  call path: %s", d.agent, err, path)
+		return
+	}
+	if strings.Contains(prompt, processFlowFile) {
+		t.Errorf("agent %s: rendered prompt mentions %s\n  call path: %s", d.agent, processFlowFile, path)
 	}
 }
 

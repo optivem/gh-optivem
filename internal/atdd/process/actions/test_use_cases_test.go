@@ -63,24 +63,28 @@ func TestResolveTestUseCases(t *testing.T) {
 			if tc.merged != "" {
 				ctx.Set(CtxKeyMergedCriteria, tc.merged)
 			}
-			out := a.resolveTestUseCases(ctx)
-			if tc.wantErr {
-				if out.Err == nil {
-					t.Fatal("want an error")
-				}
-				return
-			}
-			if out.Err != nil {
-				t.Fatalf("unexpected err: %v", out.Err)
-			}
-			got, set := ctx.State[CtxKeyRefactorTestUseCases]
-			if !set {
-				t.Fatalf("%s not stamped (the cycle's verify binding would not resolve)", CtxKeyRefactorTestUseCases)
-			}
-			if got != tc.want {
-				t.Errorf("%s = %q, want %q", CtxKeyRefactorTestUseCases, got, tc.want)
-			}
+			assertResolvedTestUseCases(t, ctx, a.resolveTestUseCases(ctx), tc.want, tc.wantErr)
 		})
+	}
+}
+
+func assertResolvedTestUseCases(t *testing.T, ctx *statemachine.Context, out statemachine.Outcome, want string, wantErr bool) {
+	t.Helper()
+	if wantErr {
+		if out.Err == nil {
+			t.Fatal("want an error")
+		}
+		return
+	}
+	if out.Err != nil {
+		t.Fatalf("unexpected err: %v", out.Err)
+	}
+	got, set := ctx.State[CtxKeyRefactorTestUseCases]
+	if !set {
+		t.Fatalf("%s not stamped (the cycle's verify binding would not resolve)", CtxKeyRefactorTestUseCases)
+	}
+	if got != want {
+		t.Errorf("%s = %q, want %q", CtxKeyRefactorTestUseCases, got, want)
 	}
 }
 

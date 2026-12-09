@@ -1251,23 +1251,25 @@ func TestRunCommand_NoFilterFlagsForNonTestCommand(t *testing.T) {
 			a := newActions(Deps{Shell: sh, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
 			ctx := statemachine.NewContext()
 			ctx.Params["command"] = tc.command
-			if tc.suite != "" {
-				ctx.Params["suite"] = tc.suite
-			}
-			if tc.testNames != "" {
-				ctx.Params["test-names"] = tc.testNames
-			}
-			if tc.useCases != "" {
-				ctx.Params[ParamTestUseCases] = tc.useCases
-			}
+			setParamIfNonEmpty(ctx, "suite", tc.suite)
+			setParamIfNonEmpty(ctx, "test-names", tc.testNames)
+			setParamIfNonEmpty(ctx, ParamTestUseCases, tc.useCases)
 			out := a.runCommand(ctx)
 			if out.Err != nil {
 				t.Fatalf("unexpected err: %v", out.Err)
 			}
-			if strings.Contains(sh.calls[0], "--suite=") || strings.Contains(sh.calls[0], "--test=") || strings.Contains(sh.calls[0], "--use-case=") {
-				t.Fatalf("non-test-run shell call should not carry suite/test flags: %q", sh.calls[0])
+			for _, flag := range []string{"--suite=", "--test=", "--use-case="} {
+				if strings.Contains(sh.calls[0], flag) {
+					t.Fatalf("non-test-run shell call should not carry suite/test flags: %q", sh.calls[0])
+				}
 			}
 		})
+	}
+}
+
+func setParamIfNonEmpty(ctx *statemachine.Context, key, val string) {
+	if val != "" {
+		ctx.Params[key] = val
 	}
 }
 
