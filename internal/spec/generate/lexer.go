@@ -40,86 +40,103 @@ func (t token) String() string {
 // strings and template literals are single tokens, so parentheses and
 // semicolons inside them never confuse the structural scan.
 func lex(src string) ([]token, error) {
-	src = strings.ReplaceAll(src, "\r\n", "\n")
-	var toks []token
-	line := 1
-	i := 0
-	for i < len(src) {
-		c := src[i]
-		switch {
-		case c == '\n':
-			line++
-			i++
-		case c == ' ' || c == '\t' || c == '\r' || c == '\f':
-			i++
-		case strings.HasPrefix(src[i:], "//"):
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
-		case strings.HasPrefix(src[i:], "/*"):
-			end := strings.Index(src[i+2:], "*/")
-			if end < 0 {
-				return nil, fmt.Errorf("line %d: unterminated block comment", line)
-			}
-			line += strings.Count(src[i:i+2+end], "\n")
-			i += end + 4
-		case c == '"' || c == '\'':
-			text, n, err := scanQuoted(src[i:], c, true)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", line, err)
-			}
-			toks = append(toks, token{tokString, text, line})
-			i += n
-		case c == '@' && i+1 < len(src) && src[i+1] == '"': // C# verbatim string
-			text, n, err := scanQuoted(src[i+1:], '"', false)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", line, err)
-			}
-			toks = append(toks, token{tokString, text, line})
-			line += strings.Count(src[i:i+1+n], "\n")
-			i += 1 + n
-		case c == '$' && i+1 < len(src) && src[i+1] == '"': // C# interpolated string
-			text, n, err := scanQuoted(src[i+1:], '"', true)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", line, err)
-			}
-			toks = append(toks, token{tokTemplate, text, line})
-			i += 1 + n
-		case c == '`':
-			text, n, err := scanTemplate(src[i:])
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", line, err)
-			}
-			toks = append(toks, token{tokTemplate, text, line})
-			line += strings.Count(src[i:i+n], "\n")
-			i += n
-		case isDigit(c):
-			j := i
-			for j < len(src) && (isIdentByte(src[j]) || src[j] == '.' && j+1 < len(src) && isDigit(src[j+1])) {
-				j++
-			}
-			toks = append(toks, token{tokNumber, src[i:j], line})
-			i = j
-		case isIdentStart(c):
-			j := i
-			for j < len(src) && isIdentByte(src[j]) {
-				j++
-			}
-			toks = append(toks, token{tokIdent, src[i:j], line})
-			i = j
-		default:
-			n := 1
-			for _, p := range []string{"=>", "->", "::", "...", "?.", "??", "===", "!==", "==", "!="} {
-				if strings.HasPrefix(src[i:], p) {
-					n = len(p)
-					break
-				}
-			}
-			toks = append(toks, token{tokPunct, src[i : i+n], line})
-			i += n
+	lx := lexer{src: strings.ReplaceAll(src, "\r\n", "\n"), line: 1}
+	for lx.i < len(lx.src) {
+		if err := lx.step(); err != nil {
+			return nil, err
 		}
 	}
-	return toks, nil
+	return lx.toks, nil
+}
+
+// lexer is the scan state of lex.
+type lexer struct {
+	src  string
+	i    int
+	line int
+	toks []token
+}
+
+// step consumes the next token, comment or whitespace run.
+func (lx *lexer) step() error {
+	src, i := lx.src, lx.i
+	c := src[i]
+	switch {
+	case c == '\n':
+		lx.line++
+		lx.i++
+	case c == ' ' || c == '\t' || c == '\r' || c == '\f':
+		lx.i++
+	case strings.HasPrefix(src[i:], "//"):
+		for lx.i < len(src) && src[lx.i] != '\n' {
+			lx.i++
+		}
+	case strings.HasPrefix(src[i:], "/*"):
+		end := strings.Index(src[i+2:], "*/")
+		if end < 0 {
+			return fmt.Errorf("line %d: unterminated block comment", lx.line)
+		}
+		lx.line += strings.Count(src[i:i+2+end], "\n")
+		lx.i += end + 4
+	case c == '"' || c == '\'':
+		return lx.quoted(0, c, true, tokString)
+	case c == '@' && i+1 < len(src) && src[i+1] == '"': // C# verbatim string
+		return lx.quoted(1, '"', false, tokString)
+	case c == '$' && i+1 < len(src) && src[i+1] == '"': // C# interpolated string
+		return lx.quoted(1, '"', true, tokTemplate)
+	case c == '`':
+		text, n, err := scanTemplate(src[i:])
+		if err != nil {
+			return fmt.Errorf("line %d: %w", lx.line, err)
+		}
+		lx.toks = append(lx.toks, token{tokTemplate, text, lx.line})
+		lx.line += strings.Count(src[i:i+n], "\n")
+		lx.i += n
+	case isDigit(c):
+		j := i
+		for j < len(src) && (isIdentByte(src[j]) || src[j] == '.' && j+1 < len(src) && isDigit(src[j+1])) {
+			j++
+		}
+		lx.emit(tokNumber, j)
+	case isIdentStart(c):
+		j := i
+		for j < len(src) && isIdentByte(src[j]) {
+			j++
+		}
+		lx.emit(tokIdent, j)
+	default:
+		n := 1
+		for _, p := range []string{"=>", "->", "::", "...", "?.", "??", "===", "!==", "==", "!="} {
+			if strings.HasPrefix(src[i:], p) {
+				n = len(p)
+				break
+			}
+		}
+		lx.emit(tokPunct, i+n)
+	}
+	return nil
+}
+
+// emit appends the token src[i:end] of the given kind and moves past it.
+func (lx *lexer) emit(kind string, end int) {
+	lx.toks = append(lx.toks, token{kind, lx.src[lx.i:end], lx.line})
+	lx.i = end
+}
+
+// quoted scans a quoted literal that starts prefix bytes after the cursor,
+// appends it as a token of the given kind and moves past it. Verbatim strings
+// (no escapes) may span lines, so the line count follows their content.
+func (lx *lexer) quoted(prefix int, q byte, escapes bool, kind string) error {
+	text, n, err := scanQuoted(lx.src[lx.i+prefix:], q, escapes)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", lx.line, err)
+	}
+	lx.toks = append(lx.toks, token{kind, text, lx.line})
+	if !escapes {
+		lx.line += strings.Count(lx.src[lx.i:lx.i+prefix+n], "\n")
+	}
+	lx.i += prefix + n
+	return nil
 }
 
 // scanQuoted reads a quoted literal starting at s[0] == q and returns its

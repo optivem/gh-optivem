@@ -83,13 +83,7 @@ func Generate(opts Options) (Result, error) {
 		}
 		cs, es, _ := ParseFile(filepath.ToSlash(f), src)
 		errs = append(errs, es...)
-		for _, tc := range cs {
-			for _, id := range tc.Tags {
-				if _, ok := titles[useCaseOf(id)]; !ok {
-					errs = append(errs, ParseError{File: tc.File, Line: tc.Line, Test: tc.Name, Reason: fmt.Sprintf("criterion %s: use case %s is not in the spec dir", id, useCaseOf(id))})
-				}
-			}
-		}
+		errs = append(errs, unknownUseCaseErrors(cs, titles)...)
 		cases = append(cases, cs...)
 	}
 	if len(errs) > 0 {
@@ -108,6 +102,20 @@ func Generate(opts Options) (Result, error) {
 	}
 	res.Gherkin = Render(cases, titles, sources)
 	return res, nil
+}
+
+// unknownUseCaseErrors returns an error per tag of cases whose use case has no
+// title (is not in the spec dir).
+func unknownUseCaseErrors(cases []TestCase, titles map[string]string) []error {
+	var errs []error
+	for _, tc := range cases {
+		for _, id := range tc.Tags {
+			if _, ok := titles[useCaseOf(id)]; !ok {
+				errs = append(errs, ParseError{File: tc.File, Line: tc.Line, Test: tc.Name, Reason: fmt.Sprintf("criterion %s: use case %s is not in the spec dir", id, useCaseOf(id))})
+			}
+		}
+	}
+	return errs
 }
 
 // TaggedTestNames reads every test source under dirs (the files Generate

@@ -115,24 +115,7 @@ func RenderText(rep Report) string {
 	}
 	fmt.Fprintln(&b, strings.Join(parts, " | "))
 	for _, uc := range rep.UseCases {
-		fmt.Fprintf(&b, "\n%s %s [%s]\n", uc.ID, uc.Title, uc.State)
-		group := "\x00"
-		for _, c := range uc.Criteria {
-			g := c.Group
-			if c.Delivered {
-				g = "Delivered (text deleted on green)"
-			}
-			if g != group {
-				group = g
-				if group != "" {
-					fmt.Fprintf(&b, "  %s\n", group)
-				}
-			}
-			fmt.Fprintf(&b, "    %-13s %-10s %s\n", "["+string(c.State)+"]", c.ID, c.Text)
-			for _, n := range criterionNotes(c) {
-				fmt.Fprintf(&b, "                  note: %s\n", n)
-			}
-		}
+		writeTextUseCase(&b, uc)
 	}
 	writeTextList(&b, "Planned use cases (not gated)", len(rep.PlannedUseCases), func(i int) string {
 		p := rep.PlannedUseCases[i]
@@ -152,6 +135,28 @@ func RenderText(rep Report) string {
 		writeTextList(&b, "Gate reasons", len(rep.Gate.Reasons), func(i int) string { return rep.Gate.Reasons[i] })
 	}
 	return b.String()
+}
+
+// writeTextUseCase writes one use case's heading and its criteria, grouped.
+func writeTextUseCase(b *strings.Builder, uc ReportUseCase) {
+	fmt.Fprintf(b, "\n%s %s [%s]\n", uc.ID, uc.Title, uc.State)
+	group := "\x00"
+	for _, c := range uc.Criteria {
+		g := c.Group
+		if c.Delivered {
+			g = "Delivered (text deleted on green)"
+		}
+		if g != group {
+			group = g
+			if group != "" {
+				fmt.Fprintf(b, "  %s\n", group)
+			}
+		}
+		fmt.Fprintf(b, "    %-13s %-10s %s\n", "["+string(c.State)+"]", c.ID, c.Text)
+		for _, n := range criterionNotes(c) {
+			fmt.Fprintf(b, "                  note: %s\n", n)
+		}
+	}
 }
 
 func writeTextList(b *strings.Builder, title string, n int, item func(int) string) {

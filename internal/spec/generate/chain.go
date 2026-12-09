@@ -117,76 +117,105 @@ func parseChain(stmt []token, params []string, locals map[string]Arg, pascal boo
 	}
 	var calls []rawCall
 	for i < len(stmt) {
-		if !stmt[i].punct(".") || i+2 >= len(stmt) || stmt[i+1].Kind != tokIdent || !stmt[i+2].punct("(") {
-			return nil, fmt.Errorf("line %d: unexpected `%s` in scenario chain", stmt[i].Line, stmt[i])
+		call, next, err := parseChainCall(stmt, i, params, locals, pascal)
+		if err != nil {
+			return nil, err
 		}
-		name, open := stmt[i+1].Text, i+2
-		end := matching(stmt, open)
-		if end < 0 {
-			return nil, fmt.Errorf("line %d: unbalanced parentheses in `.%s(`", stmt[open].Line, name)
-		}
-		var args []Arg
-		for _, a := range splitTop(stmt[open+1:end], ",") {
-			arg, err := parseArg(a, params, locals)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: `.%s(...)`: %w", stmt[open].Line, name, err)
-			}
-			args = append(args, arg)
-		}
-		if pascal {
-			name = lowerFirst(name)
-		}
-		calls = append(calls, rawCall{name, args, stmt[i+1].Line})
-		i = end + 1
+		calls = append(calls, call)
+		i = next
 	}
 	return buildSections(calls)
 }
 
+// parseChainCall parses the `.name(args)` call starting at stmt[i] and
+// returns it with the index of the token after it.
+func parseChainCall(stmt []token, i int, params []string, locals map[string]Arg, pascal bool) (rawCall, int, error) {
+	if !stmt[i].punct(".") || i+2 >= len(stmt) || stmt[i+1].Kind != tokIdent || !stmt[i+2].punct("(") {
+		return rawCall{}, 0, fmt.Errorf("line %d: unexpected `%s` in scenario chain", stmt[i].Line, stmt[i])
+	}
+	name, open := stmt[i+1].Text, i+2
+	end := matching(stmt, open)
+	if end < 0 {
+		return rawCall{}, 0, fmt.Errorf("line %d: unbalanced parentheses in `.%s(`", stmt[open].Line, name)
+	}
+	var args []Arg
+	for _, a := range splitTop(stmt[open+1:end], ",") {
+		arg, err := parseArg(a, params, locals)
+		if err != nil {
+			return rawCall{}, 0, fmt.Errorf("line %d: `.%s(...)`: %w", stmt[open].Line, name, err)
+		}
+		args = append(args, arg)
+	}
+	if pascal {
+		name = lowerFirst(name)
+	}
+	return rawCall{name, args, stmt[i+1].Line}, end + 1, nil
+}
+
 var keywordRank = map[string]int{KeywordGiven: 0, KeywordWhen: 1, KeywordThen: 2}
 
+// sectionBuilder accumulates the sections of buildSections.
+type sectionBuilder struct {
+	sections    []Section
+	needSubject bool
+	hasThen     bool
+}
+
 func buildSections(calls []rawCall) ([]Section, error) {
-	var sections []Section
-	needSubject := false
-	hasThen := false
+	var b sectionBuilder
 	for _, c := range calls {
-		_, keyword := keywordRank[c.name]
-		if len(c.args) == 0 && (c.name == "and" || keyword) {
-			if needSubject {
-				return nil, fmt.Errorf("line %d: `.%s()` directly after a section keyword", c.line, c.name)
-			}
-			if c.name == "and" {
-				if len(sections) == 0 {
-					return nil, fmt.Errorf("line %d: `.and()` before any section", c.line)
-				}
-				sections = append(sections, Section{Keyword: sections[len(sections)-1].Keyword, Continuation: true})
-			} else {
-				if len(sections) > 0 && keywordRank[c.name] < keywordRank[sections[len(sections)-1].Keyword] {
-					return nil, fmt.Errorf("line %d: `.%s()` after `.%s()`", c.line, c.name, sections[len(sections)-1].Keyword)
-				}
-				hasThen = hasThen || c.name == KeywordThen
-				sections = append(sections, Section{Keyword: c.name})
-			}
-			needSubject = true
-			continue
-		}
-		if len(sections) == 0 {
-			return nil, fmt.Errorf("line %d: unknown section keyword `.%s()`; a chain starts with .given(), .when() or .then()", c.line, c.name)
-		}
-		s := &sections[len(sections)-1]
-		call := Call{Name: c.name, Args: c.args}
-		if needSubject {
-			s.Subject, needSubject = call, false
-		} else {
-			s.Modifiers = append(s.Modifiers, call)
+		if err := b.add(c); err != nil {
+			return nil, err
 		}
 	}
-	if needSubject {
+	if b.needSubject {
 		return nil, fmt.Errorf("chain ends with a section keyword that has no step")
 	}
-	if !hasThen {
+	if !b.hasThen {
 		return nil, fmt.Errorf("chain has no .then()")
 	}
-	return sections, nil
+	return b.sections, nil
+}
+
+// add consumes one call: a section keyword or `.and()`, or a step of the
+// current section.
+func (b *sectionBuilder) add(c rawCall) error {
+	_, keyword := keywordRank[c.name]
+	if len(c.args) == 0 && (c.name == "and" || keyword) {
+		return b.addKeyword(c)
+	}
+	if len(b.sections) == 0 {
+		return fmt.Errorf("line %d: unknown section keyword `.%s()`; a chain starts with .given(), .when() or .then()", c.line, c.name)
+	}
+	s := &b.sections[len(b.sections)-1]
+	call := Call{Name: c.name, Args: c.args}
+	if b.needSubject {
+		s.Subject, b.needSubject = call, false
+	} else {
+		s.Modifiers = append(s.Modifiers, call)
+	}
+	return nil
+}
+
+// addKeyword consumes a `.given()`, `.when()`, `.then()` or `.and()` call.
+func (b *sectionBuilder) addKeyword(c rawCall) error {
+	if b.needSubject {
+		return fmt.Errorf("line %d: `.%s()` directly after a section keyword", c.line, c.name)
+	}
+	if c.name == "and" {
+		if len(b.sections) == 0 {
+			return fmt.Errorf("line %d: `.and()` before any section", c.line)
+		}
+		b.sections = append(b.sections, Section{Keyword: b.sections[len(b.sections)-1].Keyword, Continuation: true})
+	} else {
+		if len(b.sections) > 0 && keywordRank[c.name] < keywordRank[b.sections[len(b.sections)-1].Keyword] {
+			return fmt.Errorf("line %d: `.%s()` after `.%s()`", c.line, c.name, b.sections[len(b.sections)-1].Keyword)
+		}
+		b.hasThen = b.hasThen || c.name == KeywordThen
+		b.sections = append(b.sections, Section{Keyword: c.name})
+	}
+	b.needSubject = true
+	return nil
 }
 
 // parseArg accepts a literal, a parameter or local name, a bare identifier
@@ -196,31 +225,8 @@ func parseArg(toks []token, params []string, locals map[string]Arg) (Arg, error)
 		return Arg{}, fmt.Errorf("empty argument")
 	}
 	if len(toks) == 1 {
-		t := toks[0]
-		switch t.Kind {
-		case tokString:
-			return Arg{ArgString, unescape(t.Text)}, nil
-		case tokTemplate:
-			if !strings.Contains(t.Text, "${") && !strings.Contains(t.Text, "{") {
-				return Arg{ArgString, unescape(t.Text)}, nil
-			}
-			return Arg{ArgTemplate, interpolate(t.Text, params, locals)}, nil
-		case tokNumber:
-			return Arg{ArgNumber, stripNumberSuffix(t.Text)}, nil
-		case tokIdent:
-			switch t.Text {
-			case "null", "undefined":
-				return Arg{ArgNull, "none"}, nil
-			case "true", "false":
-				return Arg{ArgBool, t.Text}, nil
-			}
-			if slices.Contains(params, t.Text) {
-				return Arg{ArgParam, t.Text}, nil
-			}
-			if a, ok := locals[t.Text]; ok {
-				return a, nil
-			}
-			return Arg{ArgIdentifier, t.Text}, nil
+		if a, ok := parseSingleToken(toks[0], params, locals); ok {
+			return a, nil
 		}
 	}
 	if len(toks) == 2 && toks[0].punct("-") && toks[1].Kind == tokNumber {
@@ -240,6 +246,42 @@ func parseArg(toks []token, params []string, locals map[string]Arg) (Arg, error)
 		reason = "unsupported lambda argument"
 	}
 	return Arg{}, fmt.Errorf("%s `%s`", reason, abbreviate(toks))
+}
+
+// parseSingleToken parses an argument made of one token; ok is false when the
+// token kind is not a literal or name.
+func parseSingleToken(t token, params []string, locals map[string]Arg) (Arg, bool) {
+	switch t.Kind {
+	case tokString:
+		return Arg{ArgString, unescape(t.Text)}, true
+	case tokTemplate:
+		if !strings.Contains(t.Text, "${") && !strings.Contains(t.Text, "{") {
+			return Arg{ArgString, unescape(t.Text)}, true
+		}
+		return Arg{ArgTemplate, interpolate(t.Text, params, locals)}, true
+	case tokNumber:
+		return Arg{ArgNumber, stripNumberSuffix(t.Text)}, true
+	case tokIdent:
+		return parseIdentArg(t, params, locals), true
+	}
+	return Arg{}, false
+}
+
+// parseIdentArg parses an argument that is one identifier.
+func parseIdentArg(t token, params []string, locals map[string]Arg) Arg {
+	switch t.Text {
+	case "null", "undefined":
+		return Arg{ArgNull, "none"}
+	case "true", "false":
+		return Arg{ArgBool, t.Text}
+	}
+	if slices.Contains(params, t.Text) {
+		return Arg{ArgParam, t.Text}
+	}
+	if a, ok := locals[t.Text]; ok {
+		return a
+	}
+	return Arg{ArgIdentifier, t.Text}
 }
 
 func dotted(toks []token) bool {

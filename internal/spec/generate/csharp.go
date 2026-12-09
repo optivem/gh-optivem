@@ -30,14 +30,10 @@ func parseCSharp(file string, toks []token) ([]TestCase, []error) {
 			classAttrs, pending = pending, nil
 		case t.punct(";") || t.punct("{") || t.punct("}"):
 			pending = nil
-		case t.Kind == tokIdent && i+1 < len(toks) && toks[i+1].punct("(") && hasAnnotation(pending, csharpTestAttributes...):
+		case isCSharpTestMethodStart(toks, i, pending):
 			tc, end, err := parseCSharpMethod(file, toks, i, append(slices.Clone(classAttrs), pending...))
 			pending = nil
-			if err != nil {
-				errs = append(errs, err)
-			} else {
-				cases = append(cases, tc)
-			}
+			cases, errs = collectCase(cases, errs, tc, err)
 			if end < 0 {
 				return cases, errs
 			}
@@ -45,6 +41,20 @@ func parseCSharp(file string, toks []token) ([]TestCase, []error) {
 		}
 	}
 	return cases, errs
+}
+
+// isCSharpTestMethodStart reports whether toks[i] is the name of a method
+// preceded by a test attribute.
+func isCSharpTestMethodStart(toks []token, i int, pending []annotation) bool {
+	return toks[i].Kind == tokIdent && i+1 < len(toks) && toks[i+1].punct("(") && hasAnnotation(pending, csharpTestAttributes...)
+}
+
+// collectCase appends a parsed test case, or its error, to the matching list.
+func collectCase(cases []TestCase, errs []error, tc TestCase, err error) ([]TestCase, []error) {
+	if err != nil {
+		return cases, append(errs, err)
+	}
+	return append(cases, tc), errs
 }
 
 // attributePosition reports whether the "[" at toks[i] opens an attribute

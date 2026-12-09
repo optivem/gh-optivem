@@ -46,72 +46,97 @@ var (
 // repeated mermaid block, an unrecognised line, a node declared twice, an
 // edge without a reason, and an edge naming an undeclared use case.
 func ParseDependencies(content string) (Dependencies, error) {
-	d := Dependencies{Titles: map[string]string{}}
+	p := depParser{d: Dependencies{Titles: map[string]string{}}}
 	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	blocks := 0
-	inBlock, sawHeader := false, false
 	for i, raw := range lines {
-		n := i + 1
-		if !inBlock {
-			if depFenceOpen.MatchString(raw) {
-				blocks++
-				if blocks > 1 {
-					return Dependencies{}, fmt.Errorf("line %d: more than one mermaid block; keep the dependency diagram in one", n)
-				}
-				inBlock, sawHeader = true, false
-			}
-			continue
+		if err := p.line(i+1, raw); err != nil {
+			return Dependencies{}, err
 		}
-		t := strings.TrimSpace(raw)
-		switch {
-		case strings.HasPrefix(t, "```"):
-			inBlock = false
-			continue
-		case t == "" || strings.HasPrefix(t, "%%"):
-			continue
-		case !sawHeader:
-			if !depFlowchart.MatchString(t) {
-				return Dependencies{}, fmt.Errorf("line %d: the mermaid block must start with `flowchart <direction>`, got %q", n, t)
-			}
-			sawHeader = true
-			continue
-		}
-		if m := depEdge.FindStringSubmatch(t); m != nil {
-			reason := strings.TrimSpace(m[2])
-			if reason == "" {
-				return Dependencies{}, fmt.Errorf("line %d: edge %s --> %s has no reason; write it as %s -->|\"<reason>\"| %s", n, m[1], m[3], m[1], m[3])
-			}
-			d.Edges = append(d.Edges, DependencyEdge{From: m[1], To: m[3], Reason: reason})
-			continue
-		}
-		if strings.Contains(t, "-->") {
-			return Dependencies{}, fmt.Errorf("line %d: write an edge as UC-A -->|\"<reason>\"| UC-B (plain ids, a one-line reason), got %q", n, t)
-		}
-		if m := depNode.FindStringSubmatch(t); m != nil {
-			if _, dup := d.Titles[m[1]]; dup {
-				return Dependencies{}, fmt.Errorf("line %d: use case %s is declared twice", n, m[1])
-			}
-			d.Titles[m[1]] = strings.TrimSpace(m[2])
-			d.UseCases = append(d.UseCases, m[1])
-			continue
-		}
-		return Dependencies{}, fmt.Errorf("line %d: not a use case node (UC-NNN[\"Title\"]) or a dependency edge (UC-A -->|\"reason\"| UC-B): %q", n, t)
 	}
-	if blocks == 0 {
+	if p.blocks == 0 {
 		return Dependencies{}, fmt.Errorf("no mermaid block")
 	}
-	if inBlock {
+	if p.inBlock {
 		return Dependencies{}, fmt.Errorf("the mermaid block is not closed")
 	}
+	if err := checkEdgesDeclared(p.d); err != nil {
+		return Dependencies{}, err
+	}
+	slices.SortFunc(p.d.UseCases, CompareUseCaseIDs)
+	return p.d, nil
+}
+
+// depParser holds the line-by-line state of ParseDependencies.
+type depParser struct {
+	d         Dependencies
+	blocks    int
+	inBlock   bool
+	sawHeader bool
+}
+
+// line consumes line n (1-based) of the diagram file.
+func (p *depParser) line(n int, raw string) error {
+	if !p.inBlock {
+		if depFenceOpen.MatchString(raw) {
+			p.blocks++
+			if p.blocks > 1 {
+				return fmt.Errorf("line %d: more than one mermaid block; keep the dependency diagram in one", n)
+			}
+			p.inBlock, p.sawHeader = true, false
+		}
+		return nil
+	}
+	t := strings.TrimSpace(raw)
+	switch {
+	case strings.HasPrefix(t, "```"):
+		p.inBlock = false
+		return nil
+	case t == "" || strings.HasPrefix(t, "%%"):
+		return nil
+	case !p.sawHeader:
+		if !depFlowchart.MatchString(t) {
+			return fmt.Errorf("line %d: the mermaid block must start with `flowchart <direction>`, got %q", n, t)
+		}
+		p.sawHeader = true
+		return nil
+	}
+	return p.statement(n, t)
+}
+
+// statement consumes one edge or node line inside the mermaid block.
+func (p *depParser) statement(n int, t string) error {
+	if m := depEdge.FindStringSubmatch(t); m != nil {
+		reason := strings.TrimSpace(m[2])
+		if reason == "" {
+			return fmt.Errorf("line %d: edge %s --> %s has no reason; write it as %s -->|\"<reason>\"| %s", n, m[1], m[3], m[1], m[3])
+		}
+		p.d.Edges = append(p.d.Edges, DependencyEdge{From: m[1], To: m[3], Reason: reason})
+		return nil
+	}
+	if strings.Contains(t, "-->") {
+		return fmt.Errorf("line %d: write an edge as UC-A -->|\"<reason>\"| UC-B (plain ids, a one-line reason), got %q", n, t)
+	}
+	if m := depNode.FindStringSubmatch(t); m != nil {
+		if _, dup := p.d.Titles[m[1]]; dup {
+			return fmt.Errorf("line %d: use case %s is declared twice", n, m[1])
+		}
+		p.d.Titles[m[1]] = strings.TrimSpace(m[2])
+		p.d.UseCases = append(p.d.UseCases, m[1])
+		return nil
+	}
+	return fmt.Errorf("line %d: not a use case node (UC-NNN[\"Title\"]) or a dependency edge (UC-A -->|\"reason\"| UC-B): %q", n, t)
+}
+
+// checkEdgesDeclared errors when an edge names a use case with no node.
+func checkEdgesDeclared(d Dependencies) error {
 	for _, e := range d.Edges {
 		for _, id := range []string{e.From, e.To} {
 			if _, ok := d.Titles[id]; !ok {
-				return Dependencies{}, fmt.Errorf("edge %s --> %s names unknown use case %s; declare it as a node (%s[\"Title\"])", e.From, e.To, id, id)
+				return fmt.Errorf("edge %s --> %s names unknown use case %s; declare it as a node (%s[\"Title\"])", e.From, e.To, id, id)
 			}
 		}
 	}
-	slices.SortFunc(d.UseCases, CompareUseCaseIDs)
-	return d, nil
+	return nil
 }
 
 // CompareUseCaseIDs orders UC-NNN ids by number (UC-9 before UC-10), then as
@@ -160,39 +185,47 @@ func (d Dependencies) Cycle() []string {
 	for k := range next {
 		slices.SortFunc(next[k], CompareUseCaseIDs)
 	}
-	const (
-		unvisited = iota
-		onStack
-		finished
-	)
-	state := map[string]int{}
-	var path []string
-	var visit func(string) []string
-	visit = func(id string) []string {
-		state[id] = onStack
-		path = append(path, id)
-		for _, to := range next[id] {
-			switch state[to] {
-			case onStack:
-				i := slices.Index(path, to)
-				return append(slices.Clone(path[i:]), to)
-			case unvisited:
-				if c := visit(to); c != nil {
-					return c
-				}
-			}
-		}
-		path = path[:len(path)-1]
-		state[id] = finished
-		return nil
-	}
+	w := cycleWalk{next: next, state: map[string]int{}}
 	for _, id := range d.UseCases {
-		if state[id] == unvisited {
-			if c := visit(id); c != nil {
+		if w.state[id] == cycleUnvisited {
+			if c := w.visit(id); c != nil {
 				return c
 			}
 		}
 	}
+	return nil
+}
+
+const (
+	cycleUnvisited = iota
+	cycleOnStack
+	cycleFinished
+)
+
+// cycleWalk is the depth-first search state of Cycle.
+type cycleWalk struct {
+	next  map[string][]string
+	state map[string]int
+	path  []string
+}
+
+// visit walks from id and returns the first cycle found, or nil.
+func (w *cycleWalk) visit(id string) []string {
+	w.state[id] = cycleOnStack
+	w.path = append(w.path, id)
+	for _, to := range w.next[id] {
+		switch w.state[to] {
+		case cycleOnStack:
+			i := slices.Index(w.path, to)
+			return append(slices.Clone(w.path[i:]), to)
+		case cycleUnvisited:
+			if c := w.visit(to); c != nil {
+				return c
+			}
+		}
+	}
+	w.path = w.path[:len(w.path)-1]
+	w.state[id] = cycleFinished
 	return nil
 }
 

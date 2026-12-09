@@ -169,33 +169,47 @@ func stepLines(sections []Section) []string {
 		subject := callProse(s.Subject)
 		switch s.Keyword {
 		case KeywordGiven, KeywordWhen:
-			if s.Keyword == KeywordGiven {
-				subject = article(s.Subject.Name) + subject
-			}
-			line := lead + " " + subject
-			if len(s.Modifiers) > 0 {
-				mods := make([]string, len(s.Modifiers))
-				for i, m := range s.Modifiers {
-					mods[i] = callProse(m)
-				}
-				line += " " + strings.Join(mods, ", ")
-			}
-			lines = append(lines, line)
+			lines = append(lines, givenWhenLine(s, lead, subject))
 		case KeywordThen:
-			if !s.Continuation {
-				lines = append(lines, lead+" "+subject)
-				for _, m := range s.Modifiers {
-					lines = append(lines, "And "+callProse(m))
-				}
-				continue
-			}
-			if len(s.Modifiers) == 0 {
-				lines = append(lines, "And "+subject)
-			}
-			for _, m := range s.Modifiers {
-				lines = append(lines, "And "+subject+" "+callProse(m))
-			}
+			lines = append(lines, thenLines(s, lead, subject)...)
 		}
+	}
+	return lines
+}
+
+// givenWhenLine is the one line of a given/when section: lead, subject, then
+// its comma-joined modifiers.
+func givenWhenLine(s Section, lead, subject string) string {
+	if s.Keyword == KeywordGiven {
+		subject = article(s.Subject.Name) + subject
+	}
+	line := lead + " " + subject
+	if len(s.Modifiers) > 0 {
+		mods := make([]string, len(s.Modifiers))
+		for i, m := range s.Modifiers {
+			mods[i] = callProse(m)
+		}
+		line += " " + strings.Join(mods, ", ")
+	}
+	return line
+}
+
+// thenLines are the lines of a then section: one for a plain section and one
+// per assertion for a continuation (prefixed by the entity it is called on).
+func thenLines(s Section, lead, subject string) []string {
+	var lines []string
+	if !s.Continuation {
+		lines = append(lines, lead+" "+subject)
+		for _, m := range s.Modifiers {
+			lines = append(lines, "And "+callProse(m))
+		}
+		return lines
+	}
+	if len(s.Modifiers) == 0 {
+		lines = append(lines, "And "+subject)
+	}
+	for _, m := range s.Modifiers {
+		lines = append(lines, "And "+subject+" "+callProse(m))
 	}
 	return lines
 }
@@ -245,12 +259,7 @@ func humanize(name string) string {
 		if i == start {
 			continue
 		}
-		prev := rs[i-1]
-		switch {
-		case unicode.IsUpper(r) && unicode.IsLower(prev),
-			unicode.IsUpper(r) && unicode.IsDigit(prev),
-			unicode.IsDigit(r) && unicode.IsLetter(prev),
-			unicode.IsUpper(r) && unicode.IsUpper(prev) && i+1 < len(rs) && unicode.IsLower(rs[i+1]):
+		if isWordBoundary(rs, i) {
 			flush(i)
 		}
 	}
@@ -261,6 +270,20 @@ func humanize(name string) string {
 		}
 	}
 	return strings.Join(words, " ")
+}
+
+// isWordBoundary reports whether a new word starts at rs[i] (i > 0): a case
+// change, a digit/letter change, or the last capital of an acronym.
+func isWordBoundary(rs []rune, i int) bool {
+	r, prev := rs[i], rs[i-1]
+	switch {
+	case unicode.IsUpper(r) && unicode.IsLower(prev),
+		unicode.IsUpper(r) && unicode.IsDigit(prev),
+		unicode.IsDigit(r) && unicode.IsLetter(prev),
+		unicode.IsUpper(r) && unicode.IsUpper(prev) && i+1 < len(rs) && unicode.IsLower(rs[i+1]):
+		return true
+	}
+	return false
 }
 
 func isAcronym(w string) bool {

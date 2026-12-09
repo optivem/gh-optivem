@@ -25,9 +25,7 @@ func parseTypeScript(file string, toks []token) ([]TestCase, []error) {
 	var errs []error
 	var loops []tsLoop
 	for i := 0; i < len(toks); i++ {
-		for len(loops) > 0 && i > loops[len(loops)-1].end {
-			loops = loops[:len(loops)-1]
-		}
+		loops = dropClosedLoops(loops, i)
 		if l, ok := tsForEach(toks, i); ok {
 			loops = append(loops, l)
 			continue
@@ -36,16 +34,9 @@ func parseTypeScript(file string, toks []token) ([]TestCase, []error) {
 		if !t.is(tokIdent, "test") || i > 0 && toks[i-1].punct(".") {
 			continue
 		}
-		var data []token
-		hasData := false
-		open := i + 1
-		if open+2 < len(toks) && toks[open].punct(".") && (toks[open+1].is(tokIdent, "each") || toks[open+1].is(tokIdent, "eachAlsoFirstRow")) && toks[open+2].punct("(") {
-			end := matching(toks, open+2)
-			if end < 0 {
-				return cases, append(errs, ParseError{File: file, Line: t.Line, Reason: "unbalanced parentheses in test.each"})
-			}
-			data, hasData = toks[open+3:end], true
-			open = end + 1
+		data, hasData, open, err := tsTestHeader(file, toks, i)
+		if err != nil {
+			return cases, append(errs, err)
 		}
 		if open >= len(toks) || !toks[open].punct("(") {
 			continue // test.describe, test.skip, test.extend, ...
@@ -59,14 +50,33 @@ func parseTypeScript(file string, toks []token) ([]TestCase, []error) {
 			loop = &loops[len(loops)-1]
 		}
 		tc, err := parseTSTest(file, t.Line, toks[open+1:end], data, hasData, loop, consts)
-		if err != nil {
-			errs = append(errs, err)
-		} else {
-			cases = append(cases, tc)
-		}
+		cases, errs = collectCase(cases, errs, tc, err)
 		i = end
 	}
 	return cases, errs
+}
+
+// dropClosedLoops pops the forEach loops that end before token i.
+func dropClosedLoops(loops []tsLoop, i int) []tsLoop {
+	for len(loops) > 0 && i > loops[len(loops)-1].end {
+		loops = loops[:len(loops)-1]
+	}
+	return loops
+}
+
+// tsTestHeader reads the optional `.each(data)` after the `test` at toks[i]
+// and returns the data tokens, whether there was an each, and the index just
+// after it (where the test( call's parenthesis should be).
+func tsTestHeader(file string, toks []token, i int) ([]token, bool, int, error) {
+	open := i + 1
+	if open+2 < len(toks) && toks[open].punct(".") && (toks[open+1].is(tokIdent, "each") || toks[open+1].is(tokIdent, "eachAlsoFirstRow")) && toks[open+2].punct("(") {
+		end := matching(toks, open+2)
+		if end < 0 {
+			return nil, false, 0, ParseError{File: file, Line: toks[i].Line, Reason: "unbalanced parentheses in test.each"}
+		}
+		return toks[open+3 : end], true, end + 1, nil
+	}
+	return nil, false, open, nil
 }
 
 // tsArrayConsts maps `const name = [ ... ]` declarations to their element tokens.

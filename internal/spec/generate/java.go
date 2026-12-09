@@ -159,32 +159,41 @@ func addTag(tc *TestCase, tag string) {
 func literals(toks []token) []string {
 	var out []string
 	for i := 0; i < len(toks); i++ {
-		t := toks[i]
-		if i+1 < len(toks) && toks[i+1].punct("=") && t.Kind == tokIdent {
+		if i+1 < len(toks) && toks[i+1].punct("=") && toks[i].Kind == tokIdent {
 			i++
 			continue
 		}
-		switch {
-		case t.punct("-") && i+1 < len(toks) && toks[i+1].Kind == tokNumber:
-			out = append(out, "-"+stripNumberSuffix(toks[i+1].Text))
-			i++
-		case t.Kind == tokString || t.Kind == tokTemplate:
-			out = append(out, unescape(t.Text))
-		case t.Kind == tokNumber:
-			out = append(out, stripNumberSuffix(t.Text))
-		case t.Kind == tokIdent && (t.Text == "null" || t.Text == "undefined"):
-			out = append(out, "none")
-		case t.Kind == tokIdent && (t.Text == "true" || t.Text == "false"):
-			out = append(out, t.Text)
-		case t.Kind == tokIdent && i+1 < len(toks) && toks[i+1].punct("."):
-			// enum path: keep its last segment
-			for i+2 < len(toks) && toks[i+1].punct(".") && toks[i+2].Kind == tokIdent {
-				i += 2
-			}
-			out = append(out, toks[i].Text)
+		if v, next, ok := literalAt(toks, i); ok {
+			out = append(out, v)
+			i = next
 		}
 	}
 	return out
+}
+
+// literalAt reads the literal starting at toks[i]: its cell text, the index of
+// its last token, and whether toks[i] starts a literal at all.
+func literalAt(toks []token, i int) (string, int, bool) {
+	t := toks[i]
+	switch {
+	case t.punct("-") && i+1 < len(toks) && toks[i+1].Kind == tokNumber:
+		return "-" + stripNumberSuffix(toks[i+1].Text), i + 1, true
+	case t.Kind == tokString || t.Kind == tokTemplate:
+		return unescape(t.Text), i, true
+	case t.Kind == tokNumber:
+		return stripNumberSuffix(t.Text), i, true
+	case t.Kind == tokIdent && (t.Text == "null" || t.Text == "undefined"):
+		return "none", i, true
+	case t.Kind == tokIdent && (t.Text == "true" || t.Text == "false"):
+		return t.Text, i, true
+	case t.Kind == tokIdent && i+1 < len(toks) && toks[i+1].punct("."):
+		// enum path: keep its last segment
+		for i+2 < len(toks) && toks[i+1].punct(".") && toks[i+2].Kind == tokIdent {
+			i += 2
+		}
+		return toks[i].Text, i, true
+	}
+	return "", i, false
 }
 
 // paramNames returns the parameter names of a Java/C# parameter list (the last
@@ -192,21 +201,7 @@ func literals(toks []token) []string {
 func paramNames(toks []token, skipTypes []string) []string {
 	var names []string
 	for _, part := range splitTop(toks, ",") {
-		var idents []string
-		for k := 0; k < len(part); k++ {
-			if part[k].punct("@") || part[k].punct("[") {
-				// annotation/attribute on the parameter: skip it
-				if part[k].punct("[") {
-					if e := matching(part, k); e > 0 {
-						k = e
-					}
-				}
-				continue
-			}
-			if part[k].Kind == tokIdent {
-				idents = append(idents, part[k].Text)
-			}
-		}
+		idents := paramIdents(part)
 		if len(idents) == 0 {
 			continue
 		}
@@ -216,6 +211,27 @@ func paramNames(toks []token, skipTypes []string) []string {
 		names = append(names, idents[len(idents)-1])
 	}
 	return names
+}
+
+// paramIdents returns the identifiers of one parameter, skipping annotations
+// and attributes on it.
+func paramIdents(part []token) []string {
+	var idents []string
+	for k := 0; k < len(part); k++ {
+		if part[k].punct("@") || part[k].punct("[") {
+			// annotation/attribute on the parameter: skip it
+			if part[k].punct("[") {
+				if e := matching(part, k); e > 0 {
+					k = e
+				}
+			}
+			continue
+		}
+		if part[k].Kind == tokIdent {
+			idents = append(idents, part[k].Text)
+		}
+	}
+	return idents
 }
 
 // checkExamples rejects a parameterised test whose rows don't match its
