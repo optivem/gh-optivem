@@ -68,7 +68,7 @@ func Detect(l Layout, prog *Progress, probes Probes) (State, error) {
 
 	earlierApproved := descDone
 	for _, ph := range approvalPhases {
-		gen, err := generated(l, ph)
+		gen, err := generated(l, prog, ph)
 		if err != nil {
 			return State{}, err
 		}
@@ -123,10 +123,13 @@ func approvedCurrent(l Layout, prog *Progress, ph Phase) (bool, string, error) {
 }
 
 // generated reports whether the output of an approval phase exists.
-func generated(l Layout, ph Phase) (bool, error) {
+func generated(l Layout, prog *Progress, ph Phase) (bool, error) {
 	switch ph {
 	case PhaseMockup:
-		return fileExists(l.Abs(MockupsDir + "/index.html"))
+		// Stored, not derived from the files: docs/mockups also holds the
+		// user's own mockups. An existing approval counts as generated.
+		_, approved := prog.Approvals[string(PhaseMockup)]
+		return prog.MockupGenerated || approved, nil
 	case PhaseDiagram:
 		return fileExists(l.Abs(l.DiagramFile()))
 	case PhaseUseCases:

@@ -130,6 +130,8 @@ func MigrateLegacyPrototype(l Layout, out io.Writer) error {
 			return fmt.Errorf("move %s to %s: %w", from, to, err)
 		}
 	}
+	// Moved output is generated output, so the phase is not regenerated.
+	prog.MockupGenerated = true
 	if a, ok := prog.Approvals[string(PhaseMockup)]; ok && a.Fingerprint == legacyFP && len(left) == 0 {
 		fp, err := Fingerprint(l, PhaseMockup)
 		if err != nil {
@@ -137,9 +139,9 @@ func MigrateLegacyPrototype(l Layout, out io.Writer) error {
 		}
 		a.Fingerprint = fp
 		prog.Approvals[string(PhaseMockup)] = a
-		if err := prog.Save(l); err != nil {
-			return err
-		}
+	}
+	if err := prog.Save(l); err != nil {
+		return err
 	}
 	fmt.Fprintf(out, "Moved the mockups from %s to %s (the phase is now called mockup).\n", LegacyPrototypeDir, MockupsDir)
 	if len(left) > 0 {

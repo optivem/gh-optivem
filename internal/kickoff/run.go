@@ -258,7 +258,7 @@ func reviewHint(l Layout, ph Phase) string {
 // to review.
 func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, feedback *string, approveBudget *bool, force *Phase) (bool, error) {
 	ph := st.Next
-	if err := generatePhase(ctx, o, ph, st.Status(ph), feedback, force); err != nil {
+	if err := generatePhase(ctx, o, prog, ph, st.Status(ph), feedback, force); err != nil {
 		return false, err
 	}
 
@@ -284,7 +284,7 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			return false, approve(o, prog, ph)
 		}
 		fmt.Fprintf(o.Stdout, "Running the %s agent with your feedback ...\n", agentFor(ph))
-		if err := runPhaseAgent(ctx, o, ph, answer); err != nil {
+		if err := runPhaseAgent(ctx, o, prog, ph, answer); err != nil {
 			return false, err
 		}
 	}
@@ -302,7 +302,7 @@ func checkpointYield(o Options, ph Phase) error {
 
 // generatePhase runs the phase agent when the output is missing, was reopened,
 // or has pending feedback; otherwise it reports the phase's status detail.
-func generatePhase(ctx context.Context, o Options, ph Phase, status PhaseStatus, feedback *string, force *Phase) error {
+func generatePhase(ctx context.Context, o Options, prog *Progress, ph Phase, status PhaseStatus, feedback *string, force *Phase) error {
 	regenerate := !status.Generated || *force == ph || *feedback != ""
 	if !regenerate {
 		if status.Detail != "" {
@@ -316,7 +316,7 @@ func generatePhase(ctx context.Context, o Options, ph Phase, status PhaseStatus,
 		}
 	}
 	fmt.Fprintf(o.Stdout, "Running the %s agent ...\n", agentFor(ph))
-	if err := runPhaseAgent(ctx, o, ph, *feedback); err != nil {
+	if err := runPhaseAgent(ctx, o, prog, ph, *feedback); err != nil {
 		return err
 	}
 	*feedback = ""
@@ -326,9 +326,15 @@ func generatePhase(ctx context.Context, o Options, ph Phase, status PhaseStatus,
 
 // runPhaseAgent runs the phase's agent with feedback and, for use cases,
 // validates the narratives it wrote.
-func runPhaseAgent(ctx context.Context, o Options, ph Phase, feedback string) error {
+func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
 	if err := o.Agents.Run(ctx, agentFor(ph), agentVars(o.Layout, feedback)); err != nil {
 		return err
+	}
+	if ph == PhaseMockup && !prog.MockupGenerated {
+		prog.MockupGenerated = true
+		if err := prog.Save(o.Layout); err != nil {
+			return err
+		}
 	}
 	if ph == PhaseUseCases {
 		return ValidateNarratives(o.Layout)

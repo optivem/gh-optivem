@@ -637,7 +637,7 @@ func TestConfiguredUseCasesFolder(t *testing.T) {
 		t.Fatalf("default DiagramFile = %q, want %q", got, want)
 	}
 	write(t, root, l.DiagramFile(), "diagram")
-	if ok, err := generated(l, PhaseDiagram); err != nil || !ok {
+	if ok, err := generated(l, &Progress{}, PhaseDiagram); err != nil || !ok {
 		t.Fatalf("diagram in %s not detected: %v %v", dir, ok, err)
 	}
 	if got := agentVars(l, "")["diagram-path"]; got != l.DiagramFile() {
@@ -842,5 +842,19 @@ func TestCaptureMockupsLeavesNoPartialFolderOnCopyError(t *testing.T) {
 	entries, _ := os.ReadDir(l.Abs("docs"))
 	if len(entries) != 0 {
 		t.Fatalf("a failed copy must leave no temp folder, found %d entries", len(entries))
+	}
+}
+
+func TestUserMockupsWithIndexAreNotGenerated(t *testing.T) {
+	root := t.TempDir()
+	l := Layout{Root: root}
+	write(t, root, "docs/mockups/index.html", "user's own")
+	prog := &Progress{Approvals: map[string]Approval{}}
+	if ok, err := generated(l, prog, PhaseMockup); err != nil || ok {
+		t.Fatalf("user mockups must not count as generated: ok=%v err=%v", ok, err)
+	}
+	prog.MockupGenerated = true
+	if ok, _ := generated(l, prog, PhaseMockup); !ok {
+		t.Fatal("recorded output must count as generated")
 	}
 }
