@@ -157,22 +157,8 @@ func (s resultSnapshot) stillProduced(path string, index func() *sourceIndex) bo
 	if err != nil {
 		return true
 	}
-	type class struct {
-		name        string
-		pathDerived bool
-	}
-	var classes []class
-	for _, c := range cases {
-		if c.classname == "" {
-			return true
-		}
-		stem, pathDerived, ok := classStem(c.classname)
-		if !ok {
-			return true
-		}
-		classes = append(classes, class{stem, pathDerived})
-	}
-	if len(classes) == 0 {
+	classes, ok := caseClasses(cases)
+	if !ok || len(classes) == 0 {
 		return true
 	}
 	idx := index()
@@ -184,16 +170,43 @@ func (s resultSnapshot) stillProduced(path string, index func() *sourceIndex) bo
 		return true
 	}
 	for _, c := range classes {
-		if idx.stems[c.name] || (!c.pathDerived && idx.decls[c.name]) {
-			return true
-		}
-		// Kotlin compiles the top-level declarations of Foo.kt into a `FooKt`
-		// facade class that no source file or declaration names.
-		if base, ok := strings.CutSuffix(c.name, "Kt"); ok && base != "" && idx.stems[base] {
+		if c.isIndexed(idx) {
 			return true
 		}
 	}
 	return false
+}
+
+type class struct {
+	name        string
+	pathDerived bool
+}
+
+// caseClasses maps each case to its class; ok is false when any case has no
+// usable classname (doubt).
+func caseClasses(cases []rawCase) ([]class, bool) {
+	var classes []class
+	for _, c := range cases {
+		if c.classname == "" {
+			return nil, false
+		}
+		stem, pathDerived, ok := classStem(c.classname)
+		if !ok {
+			return nil, false
+		}
+		classes = append(classes, class{stem, pathDerived})
+	}
+	return classes, true
+}
+
+func (c class) isIndexed(idx *sourceIndex) bool {
+	if idx.stems[c.name] || (!c.pathDerived && idx.decls[c.name]) {
+		return true
+	}
+	// Kotlin compiles the top-level declarations of Foo.kt into a `FooKt`
+	// facade class that no source file or declaration names.
+	base, ok := strings.CutSuffix(c.name, "Kt")
+	return ok && base != "" && idx.stems[base]
 }
 
 // classStem reduces a JUnit classname to the name of the class/file defining
