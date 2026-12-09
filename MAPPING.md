@@ -245,9 +245,7 @@ Scaffolded docs structure (all combinations):
     use-case-narrative.md     # from: docs/design/shared/use-case-narrative.md
     project-registration.md   # from: docs/design/shared/project-registration.md
     architecture.md           # from: docs/design/{arch}/architecture.md
-  <use-cases-path>/           # shop's spec.yaml specDir (default docs/use-cases)
-    use-cases.md              # from: docs/design/shared/use-cases.md, moved out of docs/
 ```
 
-The use case diagram lives next to the use cases it describes: after the docs copy, `docs/use-cases.md` is moved to `<use-cases-path>/use-cases.md` (dropped when the use cases folder already has one).
+The use case diagram is not a docs file: shop ships it as `use-cases.md` in its spec dir, so it comes with the use cases into `<use-cases-path>/use-cases.md`.
 
