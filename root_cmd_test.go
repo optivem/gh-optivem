@@ -50,16 +50,21 @@ func TestRootCmd_ActionsStatusSubcommandRegistered(t *testing.T) {
 	}
 }
 
-// TestRootCmd_WorkspaceNounRemoved is the inverse of CrossRepoVerbsRegistered.
-// The plan calls for a hard remove with no alias — `gh optivem workspace
-// commit` must produce cobra's standard unknown-command error, not silently
-// fall through to anything else.
-func TestRootCmd_WorkspaceNounRemoved(t *testing.T) {
+// TestRootCmd_WorkspaceNounOnlyEditsFolders pins the `workspace` noun to the
+// verbs that edit the *.code-workspace folders (add / remove). The old
+// `workspace commit` alias stays gone: the cross-repo verbs live at the root.
+func TestRootCmd_WorkspaceNounOnlyEditsFolders(t *testing.T) {
 	root := newRootCmd()
-	for _, c := range root.Commands() {
-		if c.Name() == "workspace" {
-			t.Fatalf("workspace noun must be removed entirely (no aliases). Found: %s", c.Use)
-		}
+	found, _, err := root.Find([]string{"workspace"})
+	if err != nil || found.Name() != "workspace" {
+		t.Fatalf("workspace noun not registered: %v", err)
+	}
+	var got []string
+	for _, c := range found.Commands() {
+		got = append(got, c.Name())
+	}
+	if strings.Join(got, ",") != "add,remove" {
+		t.Errorf("workspace subcommands = %v, want [add remove]", got)
 	}
 }
 
@@ -142,6 +147,7 @@ func TestRootCmd_CommandGroupAssignments(t *testing.T) {
 		"rate-limit":     "cross-repo",
 		"lint-history":   "cross-repo",
 		"stale-branches": "cross-repo",
+		"workspace":      "cross-repo",
 	}
 	for _, c := range root.Commands() {
 		want, tracked := wantGroup[c.Name()]
