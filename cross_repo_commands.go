@@ -84,7 +84,7 @@ func scopeBannerLine(scope workspace.Scope) string {
 // assignment for the non-implement workspace-commit flow is deferred to a
 // follow-up plan (see 20260528-0930-approval-tier-ladder.md §D5).
 type commitOptions struct {
-	Repo             string
+	Repos            []string // --repo values (repeatable)
 	Paths            []string // --paths values; each may hold several whitespace-separated paths (see splitPaths)
 	Yes              bool
 	All              bool
@@ -98,7 +98,7 @@ type commitOptions struct {
 func newCommitCmd() *cobra.Command {
 	opts := commitOptions{}
 	cmd := &cobra.Command{
-		Use:   `commit [--repo <name>] [--paths "<paths>"] [--yes] [--all] [--include-untracked] [--no-push] [--files-only] ["<message>"]`,
+		Use:   `commit [--repo <name>]... [--paths "<paths>"] [--yes] [--all] [--include-untracked] [--no-push] [--files-only] ["<message>"]`,
 		Short: "Commit, pull, and push every dirty repo in scope",
 		Long: `Iterate every repo in scope (the current repo by default; every workspace
 folder with --workspace — see "Mode: …" banner). For each dirty repo,
@@ -151,16 +151,14 @@ Interactively neither flag is needed: you confirm against the printed file list.
 			if len(args) > 0 {
 				msg = args[0]
 			}
-			if opts.hasPaths() && opts.Repo == "" {
-				exitOnError(errors.New("--paths requires --repo (path semantics are repo-scoped)"))
-			}
+			exitOnError(commitPathsRepoError(opts))
 			exitOnError(validateTrailers(opts.Trailers))
 			opts.Approval = cmdctx.Approval(cmd)
 			exitOnError(runCommit(msg, opts))
 		},
 	}
-	cmd.Flags().StringVar(&opts.Repo, "repo", "", "Only operate on the named repo; it is looked up among the workspace repos; a path to a workspace clone also works; an unknown value is an error (implies --workspace)")
-	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space cannot be passed`)
+	cmd.Flags().StringArrayVar(&opts.Repos, "repo", nil, "Only operate on the named repo; repeatable (--repo a --repo b operates on exactly those repos, in workspace order); each is looked up among the workspace repos; a path to a workspace clone also works; an unknown value is an error and fails before any repo is touched (implies --workspace)")
+	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires exactly one --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space cannot be passed`)
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
 	cmd.Flags().BoolVar(&opts.All, "all", false,
 		"With --yes, stage all tracked changes (git add -A scope). Required when --paths is not given — a blanket stage is opt-in for scripted callers, the same foot-gun guard as --include-untracked. No effect interactively or with --paths.")
@@ -175,11 +173,30 @@ Interactively neither flag is needed: you confirm against the printed file list.
 	return cmd
 }
 
+// commitPathsRepoError is the --paths scope check: path semantics are
+// repo-scoped, so --paths needs exactly one --repo.
+func commitPathsRepoError(opts commitOptions) error {
+	if !opts.hasPaths() {
+		return nil
+	}
+	switch {
+	case len(opts.Repos) == 0:
+		return errors.New("--paths requires --repo (path semantics are repo-scoped)")
+	case len(opts.Repos) > 1:
+		return errors.New("--paths requires exactly one --repo, but several --repo were given (path semantics are repo-scoped)")
+	}
+	return nil
+}
+
 func printCommitBanner(scope workspace.Scope, msg string, opts commitOptions) {
 	fmt.Println(workspaceSeparator)
 	fmt.Printf("  %s\n", scopeBannerLine(scope))
-	if opts.Repo != "" {
-		fmt.Printf("  Commit Repo: %s\n", opts.Repo)
+	if len(opts.Repos) > 0 {
+		label := "Repo"
+		if len(opts.Repos) > 1 {
+			label = "Repos"
+		}
+		fmt.Printf("  Commit %s: %s\n", label, strings.Join(opts.Repos, ", "))
 		if opts.hasPaths() {
 			fmt.Printf("  Paths: %s\n", opts.pathsLabel())
 		}
@@ -370,7 +387,7 @@ func remoteHasHeadHint(known, on bool) string {
 // commitWorkspaceFlag is the effective --workspace value for commit: --repo
 // names a repo of the workspace, so it implies the widened lookup.
 func commitWorkspaceFlag(opts commitOptions) string {
-	if workspaceFlagValue == "" && opts.Repo != "" {
+	if workspaceFlagValue == "" && len(opts.Repos) > 0 {
 		return workspace.FlagAll
 	}
 	return workspaceFlagValue
@@ -382,7 +399,7 @@ func runCommit(msg string, opts commitOptions) error {
 		return err
 	}
 
-	folders, err := selectCommitRepos(scope.Folders, opts.Repo)
+	folders, err := selectCommitRepos(scope.Folders, opts.Repos)
 	if err != nil {
 		return err
 	}
@@ -408,37 +425,54 @@ func runCommit(msg string, opts commitOptions) error {
 	return nil
 }
 
-// selectCommitRepos narrows folders to the repo named by --repo ("" keeps all).
-// repo is a workspace repo name, or the path (absolute or relative) of a
-// workspace clone. A value matching neither is an error naming the value and
-// the workspace repos, so a typo never ends as a silent "0 committed".
-func selectCommitRepos(folders []string, repo string) ([]string, error) {
-	if repo == "" {
+// selectCommitRepos narrows folders to the repos named by --repo (none keeps
+// all). Each value is a workspace repo name, or the path (absolute or
+// relative) of a workspace clone. The result keeps workspace order and has no
+// duplicates. A value matching neither is an error naming the value and the
+// workspace repos, raised before anything is returned so no repo is touched,
+// and a typo never ends as a silent "0 committed".
+func selectCommitRepos(folders []string, repos []string) ([]string, error) {
+	if len(repos) == 0 {
 		return folders, nil
 	}
-	var got []string
-	for _, f := range folders {
-		if repoBaseName(f) == repo {
-			got = append(got, f)
+	picked := make(map[string]bool)
+	for _, repo := range repos {
+		found := false
+		for _, f := range folders {
+			if repoBaseName(f) == repo {
+				picked[f] = true
+				found = true
+			}
 		}
-	}
-	if len(got) > 0 {
-		return got, nil
-	}
-	if st, err := os.Stat(repo); err == nil && st.IsDir() {
-		if want, err := canonicalDir(repo); err == nil {
-			for _, f := range folders {
-				if have, err := canonicalDir(f); err == nil && strings.EqualFold(have, want) {
-					return []string{f}, nil
+		if found {
+			continue
+		}
+		if st, err := os.Stat(repo); err == nil && st.IsDir() {
+			if want, err := canonicalDir(repo); err == nil {
+				for _, f := range folders {
+					if have, err := canonicalDir(f); err == nil && strings.EqualFold(have, want) {
+						picked[f] = true
+						found = true
+						break
+					}
 				}
 			}
 		}
+		if !found {
+			names := make([]string, 0, len(folders))
+			for _, f := range folders {
+				names = append(names, repoBaseName(f))
+			}
+			return nil, fmt.Errorf("--repo %q matches no repo of the workspace (neither a repo name nor the path of a workspace clone); the workspace repos are: %s", repo, strings.Join(names, ", "))
+		}
 	}
-	names := make([]string, 0, len(folders))
+	var got []string
 	for _, f := range folders {
-		names = append(names, repoBaseName(f))
+		if picked[f] {
+			got = append(got, f)
+		}
 	}
-	return nil, fmt.Errorf("--repo %q matches no repo of the workspace (neither a repo name nor the path of a workspace clone); the workspace repos are: %s", repo, strings.Join(names, ", "))
+	return got, nil
 }
 
 func canonicalDir(p string) (string, error) {

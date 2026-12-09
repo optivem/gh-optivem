@@ -1231,7 +1231,7 @@ func writeFile(t *testing.T, path, content string) {
 
 // pathsCommitOpts is a --paths commit of one file under --yes.
 func pathsCommitOpts(repo, paths string) commitOptions {
-	return commitOptions{Repo: filepath.Base(repo), Paths: []string{paths}, Yes: true}
+	return commitOptions{Repos: []string{filepath.Base(repo)}, Paths: []string{paths}, Yes: true}
 }
 
 func TestCommitAndSyncRepo_PathsDirtyTree_NothingToPull_PushesWithoutPull(t *testing.T) {
@@ -1362,11 +1362,11 @@ func TestCommitWorkspaceFlag(t *testing.T) {
 	if got := commitWorkspaceFlag(commitOptions{}); got != "" {
 		t.Errorf("no flag, no --repo: want single-repo default (empty), got %q", got)
 	}
-	if got := commitWorkspaceFlag(commitOptions{Repo: "x"}); got != workspace.FlagAll {
+	if got := commitWorkspaceFlag(commitOptions{Repos: []string{"x"}}); got != workspace.FlagAll {
 		t.Errorf("--repo must widen to the workspace, got %q", got)
 	}
 	workspaceFlagValue = "/some/dir"
-	if got := commitWorkspaceFlag(commitOptions{Repo: "x"}); got != "/some/dir" {
+	if got := commitWorkspaceFlag(commitOptions{Repos: []string{"x"}}); got != "/some/dir" {
 		t.Errorf("--workspace <dir> must be kept, got %q", got)
 	}
 }
@@ -1520,20 +1520,20 @@ func TestSelectCommitRepos_NameUnknownAndPath(t *testing.T) {
 	}
 	folders := []string{a, b}
 
-	if got, err := selectCommitRepos(folders, ""); err != nil || len(got) != 2 {
+	if got, err := selectCommitRepos(folders, nil); err != nil || len(got) != 2 {
 		t.Fatalf("empty --repo: got %v, %v", got, err)
 	}
-	if got, err := selectCommitRepos(folders, "beta"); err != nil || len(got) != 1 || got[0] != b {
+	if got, err := selectCommitRepos(folders, []string{"beta"}); err != nil || len(got) != 1 || got[0] != b {
 		t.Fatalf("name: got %v, %v", got, err)
 	}
-	if got, err := selectCommitRepos(folders, a); err != nil || len(got) != 1 || got[0] != a {
+	if got, err := selectCommitRepos(folders, []string{a}); err != nil || len(got) != 1 || got[0] != a {
 		t.Fatalf("path: got %v, %v", got, err)
 	}
-	_, err := selectCommitRepos(folders, "nope")
+	_, err := selectCommitRepos(folders, []string{"nope"})
 	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "alpha, beta") {
 		t.Fatalf("unknown name: want error naming value and repos, got %v", err)
 	}
-	if _, err := selectCommitRepos(folders, root); err == nil {
+	if _, err := selectCommitRepos(folders, []string{root}); err == nil {
 		t.Fatal("a directory that is not a workspace clone must be an error")
 	}
 }
@@ -1643,5 +1643,54 @@ func TestCommitAndSyncRepo_FilesOnly_RefusesDirectory(t *testing.T) {
 	}
 	if c.committed != 1 {
 		t.Fatalf("want committed=1, got %+v", c)
+	}
+}
+
+func TestSelectCommitRepos_SeveralRepos(t *testing.T) {
+	root := t.TempDir()
+	var folders []string
+	for _, n := range []string{"alpha", "beta", "gamma"} {
+		d := filepath.Join(root, n)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		folders = append(folders, d)
+	}
+	// Workspace order wins over the order of the flags; a repeat is dropped.
+	got, err := selectCommitRepos(folders, []string{"gamma", "alpha", "gamma"})
+	if err != nil || len(got) != 2 || got[0] != folders[0] || got[1] != folders[2] {
+		t.Fatalf("several --repo: got %v, %v", got, err)
+	}
+	// An unknown name among valid ones fails and returns nothing.
+	got, err = selectCommitRepos(folders, []string{"alpha", "nope"})
+	if err == nil || got != nil || !strings.Contains(err.Error(), `"nope"`) {
+		t.Fatalf("unknown among several: want error and no repos, got %v, %v", got, err)
+	}
+}
+
+func TestCommitCmd_RepoRepeatableAndPathsNeedsOneRepo(t *testing.T) {
+	cmd := newCommitCmd()
+	if err := cmd.Flags().Parse([]string{"--repo", "a", "--repo", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	repos, err := cmd.Flags().GetStringArray("repo")
+	if err != nil || len(repos) != 2 || repos[0] != "a" || repos[1] != "b" {
+		t.Fatalf("--repo must keep every value, got %v, %v", repos, err)
+	}
+}
+
+func TestCommitPathsRepoError(t *testing.T) {
+	if err := commitPathsRepoError(commitOptions{Paths: []string{"x"}}); err == nil || !strings.Contains(err.Error(), "requires --repo") {
+		t.Errorf("no --repo: got %v", err)
+	}
+	err := commitPathsRepoError(commitOptions{Paths: []string{"x"}, Repos: []string{"a", "b"}})
+	if err == nil || !strings.Contains(err.Error(), "exactly one --repo") {
+		t.Errorf("several --repo with --paths: got %v", err)
+	}
+	if err := commitPathsRepoError(commitOptions{Paths: []string{"x"}, Repos: []string{"a"}}); err != nil {
+		t.Errorf("one --repo: got %v", err)
+	}
+	if err := commitPathsRepoError(commitOptions{Repos: []string{"a", "b"}}); err != nil {
+		t.Errorf("several --repo without --paths: got %v", err)
 	}
 }
