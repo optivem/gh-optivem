@@ -1735,3 +1735,15 @@ func TestCommitOneRepo_YesSingleRepo_KeepsOtherGuards(t *testing.T) {
 		t.Fatalf("several --repo: want --all refusal, got %v", err)
 	}
 }
+
+func TestCommitPaths_UnchangedPaths_ErrorsNamingCause(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "r")
+	initTestRepo(t, repo)
+	committed, err := commitOneRepo(repo, "x", commitOptions{Paths: []string{"seed.txt"}})
+	if err == nil || committed {
+		t.Fatalf("want an error when no requested path was committed, got committed=%v err=%v", committed, err)
+	}
+	if !strings.Contains(err.Error(), "nothing was committed") || !strings.Contains(err.Error(), "seed.txt") {
+		t.Errorf("want a message naming the cause and paths, got %v", err)
+	}
+}

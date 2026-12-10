@@ -727,8 +727,7 @@ func reportNothingStaged(repo string, pathArgs []string, opts commitOptions) err
 	if strings.TrimSpace(dirty) != "" {
 		return fmt.Errorf("nothing was committed in %s: --paths %s have changes that git add could not stage:\n%s", repo, opts.pathsLabel(), strings.TrimRight(dirty, "\r\n"))
 	}
-	fmt.Printf("  (no staged changes under: %s)\n", opts.pathsLabel())
-	return nil
+	return fmt.Errorf("nothing was committed in %s: --paths %s have no changes to commit (unchanged, or already committed)", repo, opts.pathsLabel())
 }
 
 // printStagedNames prints the staged file names of repo, one per line.
