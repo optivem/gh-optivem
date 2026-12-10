@@ -35,12 +35,28 @@ type workspaceRemote interface {
 	OriginNWO(dir string) (string, error)
 }
 
+// ghCommand and gitCommand resolve the binary with exec.LookPath first, so the
+// command runs a path that was looked up explicitly rather than one the OS
+// resolves implicitly through PATH. When the lookup fails the bare name is
+// kept, so the run reports the usual "executable not found" error.
+func ghCommand(args ...string) *exec.Cmd { return lookedUpCommand("gh", args...) }
+
+func gitCommand(args ...string) *exec.Cmd { return lookedUpCommand("git", args...) }
+
+func lookedUpCommand(name string, args ...string) *exec.Cmd {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		path = name
+	}
+	return exec.Command(path, args...)
+}
+
 // ghWorkspaceRemote is the production workspaceRemote, backed by gh and git.
 type ghWorkspaceRemote struct{}
 
 func (ghWorkspaceRemote) RepoExists(nwo string) (bool, error) {
 	var stderr bytes.Buffer
-	cmd := exec.Command("gh", "repo", "view", nwo, "--json", "name")
+	cmd := ghCommand("repo", "view", nwo, "--json", "name")
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		msg := stderr.String()
@@ -53,7 +69,7 @@ func (ghWorkspaceRemote) RepoExists(nwo string) (bool, error) {
 }
 
 func (ghWorkspaceRemote) Clone(nwo, dir string) error {
-	cmd := exec.Command("gh", "repo", "clone", nwo, dir)
+	cmd := ghCommand("repo", "clone", nwo, dir)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -63,7 +79,7 @@ func (ghWorkspaceRemote) Clone(nwo, dir string) error {
 }
 
 func (ghWorkspaceRemote) OriginNWO(dir string) (string, error) {
-	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+	out, err := gitCommand("-C", dir, "remote", "get-url", "origin").Output()
 	if err != nil {
 		return "", err
 	}
