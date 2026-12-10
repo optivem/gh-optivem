@@ -69,13 +69,14 @@ const CharacterizeProcessName = "characterize"
 
 // Reused string literals across the driver.
 const (
-	gitRevParse       = "rev-parse"
-	githubHTTPSPrefix = "https://github.com/"
-	ghOptivemDir      = ".gh-optivem"
-	ctxKeyIssueNum    = "issue-num"
-	ctxKeyIssueTitle  = "issue-title"
-	approvePrompt     = "  Approve?"
-	ctxKeyOutputFile  = "output-file-path"
+	gitRevParse           = "rev-parse"
+	githubHTTPSPrefix     = "https://github.com/"
+	ghOptivemDir          = ".gh-optivem"
+	ctxKeyIssueNum        = "issue-num"
+	ctxKeyIssueTitle      = "issue-title"
+	approvePrompt         = "  Approve?"
+	ctxKeyOutputFile      = "output-file-path"
+	ctxKeyApprovalOutcome = "approval-outcome"
 )
 
 // Operator feedback at a redo gate (plan 20261110-1130, Step 3a). An approve
@@ -1360,7 +1361,7 @@ func answerCheckpoint(opts Options, ctx *statemachine.Context, cat approval.Cate
 		feedback := a.Feedback
 		a.Feedback = ""
 		fmt.Fprintf(opts.Out.Phase, "  Not approved at %s (--feedback); the step is redone with your feedback.\n", nodeID)
-		ctx.Set("approval-outcome", "rejected")
+		ctx.Set(ctxKeyApprovalOutcome, "rejected")
 		ctx.Set(stateFeedback, feedback)
 		return statemachine.Outcome{}, true
 	}
@@ -1397,13 +1398,13 @@ func printApproveBanner(w io.Writer, nodeID, question string) {
 func recordApproveOutcome(opts Options, ctx *statemachine.Context, nodeID string, in *bufio.Reader, ok bool) statemachine.Outcome {
 	asksForChanges := ctx.Params[paramAskForChanges] == "true"
 	if ok {
-		ctx.Set("approval-outcome", "approved")
+		ctx.Set(ctxKeyApprovalOutcome, "approved")
 		if asksForChanges {
 			ctx.Unset(stateFeedback)
 		}
 		return statemachine.Outcome{}
 	}
-	ctx.Set("approval-outcome", "rejected")
+	ctx.Set(ctxKeyApprovalOutcome, "rejected")
 	if asksForChanges {
 		feedback, err := readFeedback(in, opts.Out.Phase)
 		if err != nil {
