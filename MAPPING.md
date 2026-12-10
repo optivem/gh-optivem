@@ -242,10 +242,9 @@ Scaffolded docs structure (all combinations):
 ```
 {repo}/
   docs/
-    use-case-narrative.md     # from: docs/design/shared/use-case-narrative.md
     project-registration.md   # from: docs/design/shared/project-registration.md
     architecture.md           # from: docs/design/{arch}/architecture.md
 ```
 
-The use case diagram is not a docs file: shop ships it as `use-cases.md` in its spec dir, so it comes with the use cases into `<use-cases-path>/use-cases.md`.
+The use case diagram is not a docs file: shop ships it as `use-cases.md` in its spec dir, so it comes with the use cases into `<use-cases-path>/use-cases.md`. Likewise each use case's own `use-case-narrative.md` comes with the use cases into `<use-cases-path>/`, not from `docs/design/shared/`.
 
