@@ -1747,3 +1747,44 @@ func TestCommitPaths_UnchangedPaths_ErrorsNamingCause(t *testing.T) {
 		t.Errorf("want a message naming the cause and paths, got %v", err)
 	}
 }
+
+func TestCommitPaths_GenericClaudeMessageOnProductCode_Refused(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "r")
+	initTestRepo(t, repo)
+	if err := os.MkdirAll(filepath.Join(repo, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "src", "a.go"), "package a\n")
+	msg := "Sync changes\n\nCo-Authored-By: Claude <noreply@anthropic.com>"
+	committed, err := commitOneRepo(repo, msg, commitOptions{Yes: true, Paths: []string{"src/a.go"}})
+	if err == nil || committed || !strings.Contains(err.Error(), "src/a.go") || !strings.Contains(err.Error(), "generic message") {
+		t.Fatalf("want a refusal naming the file, got committed=%v err=%v", committed, err)
+	}
+	// A descriptive message passes.
+	good := "Add a (o/r#1)\n\nCo-Authored-By: Claude <noreply@anthropic.com>"
+	if committed, err := commitOneRepo(repo, good, commitOptions{Yes: true, Paths: []string{"src/a.go"}}); err != nil || !committed {
+		t.Fatalf("descriptive message must commit, got committed=%v err=%v", committed, err)
+	}
+}
+
+func TestRefuseGenericMessage(t *testing.T) {
+	claude := []string{"Co-Authored-By: Claude <noreply@anthropic.com>"}
+	cases := []struct {
+		name     string
+		msg      string
+		trailers []string
+		files    []string
+		refuse   bool
+	}{
+		{"generic+claude+product", "WIP", claude, []string{"system/x.go"}, true},
+		{"generic, no claude", "WIP", nil, []string{"system/x.go"}, false},
+		{"generic+claude, docs only", "Update", claude, []string{"docs/a.md"}, false},
+		{"specific", "Add retry (o/r#1)", claude, []string{"src/a.go"}, false},
+	}
+	for _, tc := range cases {
+		err := refuseGenericMessage(tc.msg, tc.trailers, tc.files)
+		if (err != nil) != tc.refuse {
+			t.Errorf("%s: refuse=%v, got %v", tc.name, tc.refuse, err)
+		}
+	}
+}

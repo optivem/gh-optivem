@@ -685,6 +685,13 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 	if msg == "" {
 		return false, errMissingMsg()
 	}
+	staged, err := captureGit(repo, "diff", gitFlagCached, "--name-only")
+	if err != nil {
+		return false, fmt.Errorf("git diff in %s: %w", repo, err)
+	}
+	if err := refuseGenericMessage(msg, opts.Trailers, strings.Split(strings.TrimSpace(staged), "\n")); err != nil {
+		return false, err
+	}
 	if err := printStagedNames(repo); err != nil {
 		return false, err
 	}
@@ -771,6 +778,9 @@ func commitAllInRepo(repo, msg string, opts commitOptions) (bool, error) {
 	}
 	if msg == "" {
 		return false, errMissingMsg()
+	}
+	if err := refuseGenericMessage(msg, opts.Trailers, statusFiles(status)); err != nil {
+		return false, err
 	}
 	fmt.Print(status)
 	if !strings.HasSuffix(status, "\n") {
