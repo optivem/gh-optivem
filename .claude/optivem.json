@@ -1,4 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/optivem/claude-skills/main/config/schema.json",
-  "sonar": { "enabled": true, "minSeverity": "INFO" }
+  "sonar": {
+    "enabled": true,
+    "minSeverity": "INFO"
+  },
+  "reviewGate": "code+security"
 }
