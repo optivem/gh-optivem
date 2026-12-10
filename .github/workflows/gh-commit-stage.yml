@@ -92,6 +92,8 @@ jobs:
       # replaces the bare SonarSource/sonarqube-scan-action@v7 composite, whose
       # internal scanner-CLI download from binaries.sonarsource.com 403'd
       # outside any retry layer. SONAR_TOKEN comes from the job-level env.
+      # go:S4036 (PATH lookup) is off: a CLI wrapping git and gh resolves them through PATH by design,
+      # and Go 1.19+ refuses current-directory lookups (optivem/gh-optivem#260, #262).
       - name: Run Code Analysis
         if: github.ref == 'refs/heads/main' && env.SONAR_TOKEN != ''
         uses: optivem/actions/retry@v1
@@ -109,3 +111,6 @@ jobs:
             -Dsonar.exclusions=**/*_test.go,**/testdata/**
             -Dsonar.tests=.
             -Dsonar.test.inclusions=**/*_test.go
+            -Dsonar.issue.ignore.multicriteria=e1
+            -Dsonar.issue.ignore.multicriteria.e1.ruleKey=go:S4036
+            -Dsonar.issue.ignore.multicriteria.e1.resourceKey=**/*.go
