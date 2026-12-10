@@ -106,7 +106,11 @@ func newWorkspaceCmd() *cobra.Command {
 The file is found the same way as a bare --workspace: --workspace <dir>,
 then $` + workspace.EnvVar + `, then a walk-up from the current directory. More than
 one *.code-workspace file in that directory is an error. Comments and
-formatting in the file are kept.`,
+formatting in the file are kept.
+
+When one of the workspace root's git folders holds a scope.json (the home
+repo), add and remove also update its "repos" list; without one, only the
+workspace file changes.`,
 	}
 	cmd.AddCommand(newWorkspaceAddCmd(), newWorkspaceRemoveCmd())
 	return cmd
@@ -228,7 +232,7 @@ func runWorkspaceAdd(wsFile, arg string, remote workspaceRemote, out io.Writer) 
 		return fmt.Errorf("workspace: write %s: %w", wsFile, err)
 	}
 	fmt.Fprintf(out, "Added %s to %s\n", name, wsFile)
-	return nil
+	return updateScope(root, name, true, out)
 }
 
 // inferWorkspaceOwner returns the GitHub owner of the first workspace folder
@@ -280,6 +284,96 @@ func runWorkspaceRemove(wsFile, name string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Removed %s from %s\n", name, wsFile)
 	fmt.Fprintf(out, "Local clone kept: %s\n", filepath.Clean(clone))
+	return updateScope(filepath.Dir(wsFile), name, false, out)
+}
+
+// scopeFileName is the home repo's file listing the repos a default-scope run
+// of the optivem plugin works: {"repos": ["home", "shop", ...]}.
+const scopeFileName = "scope.json"
+
+// findScopeFile returns the scope.json in the direct git subfolders of the
+// workspace root, or "" when there is none. Two files are an error.
+func findScopeFile(root string) (string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", fmt.Errorf("workspace: read %s: %w", root, err)
+	}
+	var found []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+			continue
+		}
+		f := filepath.Join(dir, scopeFileName)
+		if info, err := os.Stat(f); err == nil && !info.IsDir() {
+			found = append(found, f)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", nil
+	case 1:
+		return found[0], nil
+	}
+	return "", fmt.Errorf("workspace: more than one %s under %s: %s", scopeFileName, root, strings.Join(found, ", "))
+}
+
+// updateScope appends name to (add) or removes it from (!add) the repos list
+// of the home repo's scope.json. Without a scope.json it does nothing.
+func updateScope(root, name string, add bool, out io.Writer) error {
+	f, err := findScopeFile(root)
+	if err != nil || f == "" {
+		return err
+	}
+	data, err := os.ReadFile(f)
+	if err != nil {
+		return fmt.Errorf("workspace: read %s: %w", f, err)
+	}
+	doc := map[string]json.RawMessage{}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("workspace: %s: %w", f, err)
+	}
+	var repos []string
+	if raw, ok := doc["repos"]; ok {
+		if err := json.Unmarshal(raw, &repos); err != nil {
+			return fmt.Errorf("workspace: %s: repos is not a list of names: %w", f, err)
+		}
+	}
+	idx := -1
+	for i, r := range repos {
+		if r == name {
+			idx = i
+			break
+		}
+	}
+	switch {
+	case add && idx < 0:
+		repos = append(repos, name)
+	case !add && idx >= 0:
+		repos = append(repos[:idx], repos[idx+1:]...)
+	default:
+		return nil
+	}
+	if repos == nil {
+		repos = []string{}
+	}
+	doc["repos"], _ = json.Marshal(repos)
+	body, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return fmt.Errorf("workspace: %s: %w", f, err)
+	}
+	if err := os.WriteFile(f, append(body, '\n'), 0o644); err != nil {
+		return fmt.Errorf("workspace: write %s: %w", f, err)
+	}
+	verb := "Removed"
+	prep := "from"
+	if add {
+		verb, prep = "Added", "to"
+	}
+	fmt.Fprintf(out, "%s %s %s %s\n", verb, name, prep, f)
 	return nil
 }
 

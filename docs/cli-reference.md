@@ -765,6 +765,8 @@ Each run prints a `Mode:` banner showing the resolved scope — `Mode: workspace
 
 `commit --no-push` commits locally only: no pull and no push, so the commit can be reviewed before it is pushed (a clean repo is not synced either). `commit --files-only` refuses a `--paths` entry that is a directory, since a directory would sweep in another session's edits under it; list the files instead. It has no effect without `--paths`.
 
+`workspace add <owner/repo|name>` clones a repo into the workspace root and appends it to the `.code-workspace` folders; `workspace remove <name>` takes it out and keeps the clone. When one of the root's git folders (the home repo) holds a `scope.json`, both also update its `repos` list: add appends the name, remove deletes it, and a repo already listed (or absent, on remove) is left as is. Without a `scope.json` only the workspace file changes.
+
 ## Cleanup
 
 `gh optivem cleanup <verb>` bulk-deletes remote artifacts. Each subcommand pre-flights `gh api rate_limit` before every destructive call and sleeps `--delay-seconds` (default 10) after each delete to stay under GitHub's 80-mutating-calls/minute secondary limit. Always pass `--dry-run` first to preview.

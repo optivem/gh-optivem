@@ -305,3 +305,43 @@ func TestNwoFromRemoteURL(t *testing.T) {
 		t.Error("want error for a non-GitHub remote")
 	}
 }
+
+func TestWorkspaceAddRemove_UpdatesScopeJSON(t *testing.T) {
+	root, wsFile := writeSampleWorkspace(t, sampleWorkspace)
+	scope := filepath.Join(root, "home", "scope.json")
+	if err := os.WriteFile(scope, []byte("{\n  \"repos\": [\n    \"home\"\n  ]\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	remote := &fakeWorkspaceRemote{existing: map[string]bool{"acme/api": true}}
+	var out bytes.Buffer
+	if err := runWorkspaceAdd(wsFile, "acme/api", remote, &out); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if got, want := readFile(t, scope), "{\n  \"repos\": [\n    \"home\",\n    \"api\"\n  ]\n}\n"; got != want {
+		t.Errorf("scope.json after add:\n%s\nwant:\n%s", got, want)
+	}
+	if err := runWorkspaceRemove(wsFile, "api", &out); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if got, want := readFile(t, scope), "{\n  \"repos\": [\n    \"home\"\n  ]\n}\n"; got != want {
+		t.Errorf("scope.json after remove:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestWorkspaceAddRemove_WithoutScopeJSONUnchanged(t *testing.T) {
+	root, wsFile := writeSampleWorkspace(t, sampleWorkspace)
+	remote := &fakeWorkspaceRemote{existing: map[string]bool{"acme/api": true}}
+	var out bytes.Buffer
+	if err := runWorkspaceAdd(wsFile, "acme/api", remote, &out); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if err := runWorkspaceRemove(wsFile, "api", &out); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if strings.Contains(out.String(), "scope.json") {
+		t.Errorf("output mentions scope.json: %q", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "home", "scope.json")); err == nil {
+		t.Error("scope.json was created")
+	}
+}
