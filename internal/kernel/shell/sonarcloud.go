@@ -152,14 +152,18 @@ func (s *SonarCloud) CreateOrg() {
 	}
 }
 
-func (s *SonarCloud) CreateProject(key string) {
+// CreateProject creates the SonarCloud project key and renames its default
+// branch master -> main. A failed project creation is only logged; a failed
+// branch rename is returned as an error naming the project, because it leaves
+// the project analysing the wrong branch.
+func (s *SonarCloud) CreateProject(key string) error {
 	ctx := context.Background()
 	result, err := s.api(ctx, "POST", "/projects/create", map[string]string{
 		"organization": s.Org, "project": key, "name": key,
 	})
 	if err != nil {
 		log.Warnf("SonarCloud project %s creation failed: %v", key, err)
-		return
+		return nil
 	}
 	if e, ok := result["error"]; ok && e == true && !s.isAlreadyExists(result) {
 		log.Warnf("SonarCloud project %s: %v", key, result["message"])
@@ -177,12 +181,12 @@ func (s *SonarCloud) CreateProject(key string) {
 		"project": key, "name": "main",
 	})
 	if err != nil {
-		log.Warnf("SonarCloud branch rename for %s failed: %v", key, err)
-		return
+		return fmt.Errorf("SonarCloud project %s: branch rename master -> main failed: %w", key, err)
 	}
 	if e, ok := result["error"]; ok && e == true && !s.isAlreadyExists(result) {
-		log.Warnf("SonarCloud branch rename for %s: %v", key, result["message"])
+		return fmt.Errorf("SonarCloud project %s: branch rename master -> main failed: %v", key, result["message"])
 	}
+	return nil
 }
 
 // OrgExists reports whether a SonarCloud organization with the given key

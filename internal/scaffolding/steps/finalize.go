@@ -199,7 +199,9 @@ func CreateSonarCloudProjects(cfg *config.Config, pc *projectconfig.Config, sc *
 
 	sc.CreateOrg()
 	for _, key := range sonarProjectKeysFromConfig(pc) {
-		sc.CreateProject(key)
+		if err := sc.CreateProject(key); err != nil {
+			log.Fatalf("%v", err)
+		}
 	}
 }
 

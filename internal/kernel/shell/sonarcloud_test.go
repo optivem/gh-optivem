@@ -138,3 +138,28 @@ func TestSonarCloud_api_PostBodyResentOnRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestSonarCloud_CreateProject_RenameFailureReturnsErrorNamingProject(t *testing.T) {
+	s := newSonarTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		if strings.Contains(r.URL.Path, "/project_branches/rename") {
+			_, _ = w.Write([]byte(`{"error":true,"message":"cannot rename"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"project":{}}`))
+	})
+	err := s.CreateProject("my-proj")
+	if err == nil || !strings.Contains(err.Error(), "my-proj") || !strings.Contains(err.Error(), "rename") {
+		t.Fatalf("want an error naming the project and the rename, got %v", err)
+	}
+}
+
+func TestSonarCloud_CreateProject_RenameOK(t *testing.T) {
+	s := newSonarTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"project":{}}`))
+	})
+	if err := s.CreateProject("my-proj"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
