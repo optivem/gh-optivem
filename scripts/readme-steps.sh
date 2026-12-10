@@ -25,8 +25,9 @@
 #   - one `setup_<heading>` function per docs/setup.md heading, one
 #     `readme_<heading>` function per README.md heading, each holding that
 #     section's commands in its own doc's order;
-#   - one `ensure_<tool>_installed` per tool docs/setup.md asks you to have, so
-#     "what does this file do about Go" has one place to look;
+#   - one `ensure_<tool>_installed` per machine-setup tool (git, winget, gh,
+#     claude, docker); the rest is installed by `gh optivem environment setup`,
+#     which this file asserts rather than re-implements;
 #   - a "Run" block at the very bottom that is nothing but the call list. Read
 #     it side by side with the two docs' contents — they are the same list,
 #     docs/setup.md's headings first, then README.md's.
@@ -561,46 +562,37 @@ setup_local_environment_setup() {
     # re-run in setup_environment_variables is the one that must pass.
     gh optivem environment verify || true
 
-    # docs/setup.md's install step. It still reports Docker and credentials
-    # as outstanding on a fresh guest (they stay manual), so a non-zero exit
-    # is expected; the ensure_* calls below then probe first and only act
-    # where the command did not. Once a guest run proves the command, they
-    # go (issue #77).
+    # docs/setup.md's install step, and the thing this file now tests: it
+    # installs Git Bash, Go, actionlint and the three toolchains and fixes PATH.
+    # It still reports Docker and credentials as outstanding on a fresh guest
+    # (they stay manual), so a non-zero exit is expected - the assertions below
+    # are what must pass.
     gh optivem environment setup --lang java,dotnet,typescript || true
 
-    ensure_bash_installed
-    ensure_go_installed
-    ensure_actionlint_installed
+    # The command edits the user PATH, which this shell read at start-up.
+    refresh_path
+    add_go_bin_to_path
+
+    # No install fallbacks: a tool missing here is a defect in
+    # `gh optivem environment setup`, not something this script patches over.
+    assert_setup_installed 'Bash'       bash --version
+    assert_setup_installed 'Go'         go version
+    assert_setup_installed 'actionlint' actionlint --version
+    assert_setup_installed 'Java'       java -version
+    assert_setup_installed '.NET'       dotnet --version
+    assert_setup_installed 'Node.js'    npm --version
     ensure_docker_installed
-    ensure_language_toolchains
 }
 
-ensure_bash_installed() {
-    require_tool 'Bash' 'https://git-scm.com/download/win' bash --version
-}
-
-# docs/setup.md's own note: Go only matters because actionlint below is
-# installed with it — which is also why the version is deliberately left
-# unpinned. Nothing in this repo builds with Go; it is here to carry
-# `go install`.
-ensure_go_installed() {
-    winget_install GoLang.Go 'Go' go version
-}
-
-# The one docs/setup.md bullet that names an install command rather than a
-# download page, so this is the only tool down here that `ensure` can
-# actually install.
-ensure_actionlint_installed() {
-    if probe_tool 'actionlint' actionlint --version; then
+# $1 label, $2.. version command
+assert_setup_installed() {
+    local label="$1"
+    shift
+    if probe_tool "$label" "$@"; then
         return
     fi
-    echo "machine setup: installing actionlint ..."
-    go install github.com/rhysd/actionlint/cmd/actionlint@v1
-    add_go_bin_to_path
-    if ! probe_tool 'actionlint' actionlint --version; then
-        echo "machine setup: actionlint was installed but is not on PATH. Add $(go env GOPATH)/bin to PATH and re-run." >&2
-        exit 1
-    fi
+    echo "environment setup: $label is not runnable after 'gh optivem environment setup'. That command is meant to install it - fix the command, not this script." >&2
+    exit 1
 }
 
 # The one tool down here still left to the operator, and deliberately so — the
@@ -611,22 +603,6 @@ ensure_actionlint_installed() {
 # section that has nothing to do with Docker.
 ensure_docker_installed() {
     require_tool 'Docker' 'https://docs.docker.com/get-started/get-docker/' docker --version
-}
-
-# docs/setup.md says to check only the languages you need. All three are
-# installed because readme_generate_your_project scaffolds with all three.
-#
-# The versions are the ones CI pins in .github/actions/acceptance-test/action.yml
-# — Temurin 21, .NET 8.0.x, Node 22.x — so a scaffolded project that builds on
-# the runner builds in the guest, with no "works on CI" version drift.
-#
-# OpenJS.NodeJS.22 and not OpenJS.NodeJS.LTS on purpose: LTS is a moving target
-# (24.19.0 as this was written) and would silently drift off that pin the moment
-# upstream promotes a new LTS.
-ensure_language_toolchains() {
-    winget_install EclipseAdoptium.Temurin.21.JDK 'Java'    java   -version
-    winget_install Microsoft.DotNet.SDK.8         '.NET'    dotnet --version
-    winget_install OpenJS.NodeJS.22               'Node.js' npm    --version
 }
 
 
