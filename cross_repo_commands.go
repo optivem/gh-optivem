@@ -45,6 +45,7 @@ var workspaceFlagValue string
 const (
 	gitFlagQuiet     = "--quiet"
 	gitFlagCached    = "--cached"
+	gitFlagNameOnly  = "--name-only"
 	refsHeadsPrefix  = "refs/heads/"
 	pathsFlag        = "`--paths`"
 	gitFlagAbbrevRef = "--abbrev-ref"
@@ -685,7 +686,7 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 	if msg == "" {
 		return false, errMissingMsg()
 	}
-	staged, err := captureGit(repo, "diff", gitFlagCached, "--name-only")
+	staged, err := captureGit(repo, "diff", gitFlagCached, gitFlagNameOnly)
 	if err != nil {
 		return false, fmt.Errorf("git diff in %s: %w", repo, err)
 	}
@@ -739,7 +740,7 @@ func reportNothingStaged(repo string, pathArgs []string, opts commitOptions) err
 
 // printStagedNames prints the staged file names of repo, one per line.
 func printStagedNames(repo string) error {
-	out, err := captureGit(repo, "diff", gitFlagCached, "--name-only")
+	out, err := captureGit(repo, "diff", gitFlagCached, gitFlagNameOnly)
 	if err != nil {
 		return fmt.Errorf("git diff in %s: %w", repo, err)
 	}
@@ -1998,7 +1999,7 @@ func pathsToAdd(repo string, paths []string) ([]string, error) {
 			return nil, fmt.Errorf("git ls-files %s in %s: %w", p, repo, err)
 		}
 		if strings.TrimSpace(present) == "" {
-			deleted, err := captureGit(repo, "diff", gitFlagCached, "--name-only", "--diff-filter=D", "--", p)
+			deleted, err := captureGit(repo, "diff", gitFlagCached, gitFlagNameOnly, "--diff-filter=D", "--", p)
 			if err != nil {
 				return nil, fmt.Errorf("git diff --cached %s in %s: %w", p, repo, err)
 			}

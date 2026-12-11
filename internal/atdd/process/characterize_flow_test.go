@@ -716,7 +716,7 @@ func assertStartedOnceBeforeFirstAgent(t *testing.T, run *charRun) {
 	if run.count("cmd:start-system") == 0 || run.index("cmd:start-system") > firstAgent {
 		t.Fatalf("no start-system before the first agent; trail:\n  %s", strings.Join(run.events, "\n  "))
 	}
-	if n := slices.Index(run.events[run.index("cmd:start-system")+1:firstAgent], "cmd:start-system"); n >= 0 {
+	if slices.Contains(run.events[run.index("cmd:start-system")+1:firstAgent], "cmd:start-system") {
 		t.Error("more than one start-system before the first agent")
 	}
 }
