@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -14,6 +14,7 @@ type ticketsFakeGh struct {
 	calls    []string
 	notFound map[string]bool // substring of argv -> answer HTTP 404
 	fail     map[string]error
+	closed   map[int]bool // issue numbers whose state is closed
 }
 
 func (f *ticketsFakeGh) Run(_ context.Context, args ...string) ([]byte, error) {
@@ -29,18 +30,25 @@ func (f *ticketsFakeGh) Run(_ context.Context, args ...string) ([]byte, error) {
 			return nil, errors.New("gh api: HTTP 404: Not Found")
 		}
 	}
-	switch {
-	case strings.HasSuffix(line, "/issues/7"):
-		return []byte(`{"number":7,"pull_request":{"url":"x"}}`), nil
-	case strings.HasPrefix(line, "api repos/") && strings.Contains(line, "/issues/") && !strings.Contains(line, "labels") && !strings.Contains(line, "-X"):
-		return []byte(`{"number":1}`), nil
-	case strings.Contains(line, "per_page=100"):
-		return []byte(`[{"name":"status: in-acceptance"}]`), nil
-	case strings.Contains(line, "api graphql"):
-		// board lookup: no board, so labels are used
-		return []byte(`{"data":{"repository":{"projectsV2":{"nodes":[]}}}}`), nil
+	if strings.Contains(line, "-X") {
+		return []byte(`{}`), nil
 	}
-	return []byte(`{}`), nil
+	i := strings.LastIndex(line, "/issues/")
+	if i < 0 {
+		return []byte(`{}`), nil
+	}
+	n, err := strconv.Atoi(line[i+len("/issues/"):])
+	if err != nil {
+		return []byte(`{}`), nil
+	}
+	if n == 7 {
+		return []byte(`{"number":7,"state":"open","pull_request":{"url":"x"}}`), nil
+	}
+	state := "open"
+	if f.closed[n] {
+		state = "closed"
+	}
+	return []byte(fmt.Sprintf(`{"number":%d,"state":%q,"status":{"name":"In progress"}}`, n, state)), nil
 }
 
 func (f *ticketsFakeGh) called(sub string) bool {
@@ -52,18 +60,13 @@ func (f *ticketsFakeGh) called(sub string) bool {
 	return false
 }
 
-func ticketsDeps(t *testing.T, settings string, msgs []string, gh *ticketsFakeGh) (*acceptanceDeps, *bytes.Buffer) {
+// ticketsDeps builds deps for a repo with no .claude/optivem.json: the
+// command reads no settings (optivem/gh-optivem#274).
+func ticketsDeps(t *testing.T, msgs []string, gh *ticketsFakeGh) (*acceptanceDeps, *bytes.Buffer) {
 	t.Helper()
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, ".claude", "optivem.json"), []byte(settings), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	var out bytes.Buffer
 	return &acceptanceDeps{
-		gh: gh, repo: "o/r", repoRoot: root, out: &out,
+		gh: gh, repo: "o/r", out: &out,
 		commitMessages: func(string) ([]string, error) { return msgs, nil },
 		previousRunSHA: func(string, string) (string, error) { return "", nil },
 		branch:         "main",
@@ -72,65 +75,87 @@ func ticketsDeps(t *testing.T, settings string, msgs []string, gh *ticketsFakeGh
 	}, &out
 }
 
-const withQa = `{"statusSource":"labels","statuses":{"inAcceptance":"In Acceptance","inQa":"In QA"}}`
-const noQa = `{"statusSource":"labels","statuses":{"inAcceptance":"In Acceptance"}}`
+const setStatus = "-X PATCH repos/o/r/issues/5 -f status="
 
-func TestAcceptanceStart(t *testing.T) {
+func TestAcceptanceStartSetsInReviewWithoutSettings(t *testing.T) {
 	gh := &ticketsFakeGh{}
-	d, _ := ticketsDeps(t, withQa, []string{"Fix (#5)"}, gh)
+	d, out := ticketsDeps(t, []string{"Fix (#5)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err != nil {
 		t.Fatal(err)
 	}
-	if gh.called("comments") || gh.called("PATCH") {
-		t.Errorf("start must not comment or close: %v", gh.calls)
+	if !gh.called(setStatus+"In review") || gh.called("comments") || gh.called("state=") {
+		t.Errorf("calls: %v", gh.calls)
+	}
+	if !strings.Contains(out.String(), "o/r#5 -> In review") {
+		t.Errorf("out %q", out.String())
 	}
 }
 
-func TestAcceptancePassToQaDoesNotClose(t *testing.T) {
+func TestAcceptanceStartSkipsClosedTicket(t *testing.T) {
+	gh := &ticketsFakeGh{closed: map[int]bool{5: true}}
+	d, out := ticketsDeps(t, []string{"Fix (#5)"}, gh)
+	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err != nil {
+		t.Fatal(err)
+	}
+	if gh.called("-X") || !strings.Contains(out.String(), "o/r#5 is closed, skipped") {
+		t.Errorf("out %q calls %v", out.String(), gh.calls)
+	}
+}
+
+func TestAcceptancePassSetsDoneAndCloses(t *testing.T) {
 	gh := &ticketsFakeGh{}
-	d, _ := ticketsDeps(t, withQa, []string{"Fix (#5)"}, gh)
+	d, _ := ticketsDeps(t, []string{"Fix (#5)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "pass", RunURL: "http://run/1"}); err != nil {
 		t.Fatal(err)
 	}
-	if !gh.called("labels[]=status: in-qa") || !gh.called("body=Acceptance passed: http://run/1") || gh.called("PATCH") {
+	if !gh.called(setStatus+"Done") || !gh.called("body=Acceptance passed: http://run/1") || !gh.called("-X PATCH repos/o/r/issues/5 -f state=closed") {
 		t.Errorf("calls: %v", gh.calls)
 	}
 }
 
-func TestAcceptancePassToDoneCloses(t *testing.T) {
-	gh := &ticketsFakeGh{}
-	d, _ := ticketsDeps(t, noQa, []string{"Fix (#5)"}, gh)
-	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "pass", RunURL: "http://run/1"}); err != nil {
+func TestAcceptancePassOnClosedTicketDoesNotCloseAgain(t *testing.T) {
+	gh := &ticketsFakeGh{closed: map[int]bool{5: true}}
+	d, _ := ticketsDeps(t, []string{"Fix (#5)"}, gh)
+	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "pass", RunURL: "u"}); err != nil {
 		t.Fatal(err)
 	}
-	if !gh.called("labels[]=status: done") || !gh.called("-X PATCH repos/o/r/issues/5 -f state=closed") {
+	if !gh.called(setStatus+"Done") || gh.called("state=closed") {
 		t.Errorf("calls: %v", gh.calls)
 	}
 }
 
-func TestAcceptanceFailBackToReady(t *testing.T) {
-	gh := &ticketsFakeGh{}
-	d, _ := ticketsDeps(t, withQa, []string{"Fix (#5)"}, gh)
+func TestAcceptanceFailReopensAndSetsTodo(t *testing.T) {
+	gh := &ticketsFakeGh{closed: map[int]bool{5: true}}
+	d, _ := ticketsDeps(t, []string{"Fix (#5)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/1"}); err != nil {
 		t.Fatal(err)
 	}
-	if !gh.called("labels[]=status: ready") || !gh.called("body=Acceptance failed: http://run/1") {
+	if !gh.called("-X PATCH repos/o/r/issues/5 -f state=open") || !gh.called(setStatus+"Todo") || !gh.called("body=Acceptance failed: http://run/1") {
 		t.Errorf("calls: %v", gh.calls)
+	}
+
+	gh = &ticketsFakeGh{}
+	d, _ = ticketsDeps(t, []string{"Fix (#5)"}, gh)
+	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if gh.called("state=open") || !gh.called(setStatus+"Todo") {
+		t.Errorf("an open ticket is not reopened: %v", gh.calls)
 	}
 }
 
 func TestAcceptanceSkipsMissingIssueButFailsOnAuth(t *testing.T) {
 	gh := &ticketsFakeGh{notFound: map[string]bool{"issues/123456": true}}
-	d, out := ticketsDeps(t, withQa, []string{"color #123456 and (#5)"}, gh)
+	d, out := ticketsDeps(t, []string{"color #123456 and (#5)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "o/r#123456 does not exist, skipped") || !gh.called("issues/5/labels") {
+	if !strings.Contains(out.String(), "o/r#123456 does not exist, skipped") || !gh.called(setStatus+"In review") {
 		t.Errorf("out %q calls %v", out.String(), gh.calls)
 	}
 
-	gh = &ticketsFakeGh{fail: map[string]error{"per_page=100": errors.New("gh api: HTTP 403")}}
-	d, _ = ticketsDeps(t, withQa, []string{"(#5)"}, gh)
+	gh = &ticketsFakeGh{fail: map[string]error{"-f status=": errors.New("gh api: HTTP 403")}}
+	d, _ = ticketsDeps(t, []string{"(#5)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err == nil {
 		t.Fatal("403 must fail the run")
 	}
@@ -138,7 +163,7 @@ func TestAcceptanceSkipsMissingIssueButFailsOnAuth(t *testing.T) {
 
 func TestAcceptanceErrors(t *testing.T) {
 	gh := &ticketsFakeGh{}
-	d, _ := ticketsDeps(t, withQa, []string{"(#5)"}, gh)
+	d, _ := ticketsDeps(t, []string{"(#5)"}, gh)
 	for name, o := range map[string]acceptanceOptions{
 		"bad action":       {Action: "nope"},
 		"pass without url": {Action: "pass"},
@@ -148,11 +173,7 @@ func TestAcceptanceErrors(t *testing.T) {
 			t.Errorf("%s: want error", name)
 		}
 	}
-	d, _ = ticketsDeps(t, `{"statuses":{}}`, []string{"(#5)"}, gh)
-	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err == nil {
-		t.Error("missing inAcceptance must fail")
-	}
-	d, _ = ticketsDeps(t, withQa, []string{"(#5)"}, gh)
+	d, _ = ticketsDeps(t, []string{"(#5)"}, gh)
 	d.repo = ""
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err == nil {
 		t.Error("bare ref with empty repo must fail")
@@ -161,7 +182,7 @@ func TestAcceptanceErrors(t *testing.T) {
 
 func TestAcceptanceNoRefsAndSinceResolution(t *testing.T) {
 	gh := &ticketsFakeGh{}
-	d, out := ticketsDeps(t, withQa, []string{"no refs"}, gh)
+	d, out := ticketsDeps(t, []string{"no refs"}, gh)
 	var gotSince string
 	d.commitMessages = func(s string) ([]string, error) { gotSince = s; return []string{"no refs"}, nil }
 	d.previousRunSHA = func(string, string) (string, error) { return "abc123", nil }
@@ -182,22 +203,22 @@ func TestAcceptanceNoRefsAndSinceResolution(t *testing.T) {
 
 func TestAcceptanceSkipsPullRequests(t *testing.T) {
 	gh := &ticketsFakeGh{}
-	d, out := ticketsDeps(t, withQa, []string{"Merge pull request #7 from a/b\n\nFix (#7) and (#5)"}, gh)
+	d, out := ticketsDeps(t, []string{"Merge pull request #7 from a/b\n\nFix (#7) and (#5)"}, gh)
 	// "Merge pull request #7" is dropped by the parser; "(#7)" is a PR by REST.
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "pass", RunURL: "u"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "o/r#7 is a pull request") || gh.called("issues/7/labels") || gh.called("issues/7/comments") {
+	if !strings.Contains(out.String(), "o/r#7 is a pull request") || gh.called("issues/7 -f") || gh.called("issues/7/comments") {
 		t.Errorf("out %q calls %v", out.String(), gh.calls)
 	}
-	if !gh.called("issues/5/labels") {
+	if !gh.called(setStatus + "Done") {
 		t.Errorf("issue 5 must still be processed: %v", gh.calls)
 	}
 }
 
 func TestAcceptanceCrossRepoNotFoundFails(t *testing.T) {
 	gh := &ticketsFakeGh{notFound: map[string]bool{"repos/x/y/issues/9": true}}
-	d, _ := ticketsDeps(t, withQa, []string{"x/y#9"}, gh)
+	d, _ := ticketsDeps(t, []string{"x/y#9"}, gh)
 	err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"})
 	if err == nil || !strings.Contains(err.Error(), "x/y") || !strings.Contains(err.Error(), "token") {
 		t.Fatalf("got %v", err)
@@ -206,7 +227,7 @@ func TestAcceptanceCrossRepoNotFoundFails(t *testing.T) {
 
 func TestAcceptanceUnreachablePreviousSHA(t *testing.T) {
 	gh := &ticketsFakeGh{}
-	d, _ := ticketsDeps(t, withQa, []string{"(#5)"}, gh)
+	d, _ := ticketsDeps(t, []string{"(#5)"}, gh)
 	d.previousRunSHA = func(wf, br string) (string, error) {
 		if br != "main" {
 			t.Errorf("branch = %q", br)

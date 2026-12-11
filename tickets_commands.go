@@ -1,6 +1,6 @@
 // tickets_commands.go wires `gh optivem tickets acceptance start|pass|fail`:
 // the acceptance pipeline moves the tickets referenced by the run's commits
-// through In Acceptance, In QA and Done (optivem/gh-optivem#194). The logic
+// through GitHub's native issue statuses (optivem/gh-optivem#194, #274). The logic
 // lives in internal/devworkflow/ticketstatus; this file resolves the current
 // repo, the commit range and the run URL, then applies the action per ticket.
 package main
@@ -32,9 +32,8 @@ type acceptanceOptions struct {
 // acceptanceDeps are the environment lookups, injected so tests need no git
 // or network.
 type acceptanceDeps struct {
-	gh       ghtracker.GhRunner
-	repo     string // owner/repo of the current repo
-	repoRoot string
+	gh   ghtracker.GhRunner
+	repo string // owner/repo of the current repo
 	// commitMessages returns the messages of the commits in <since>..HEAD, or
 	// of HEAD alone when since is empty.
 	commitMessages func(since string) ([]string, error)
@@ -53,7 +52,7 @@ type acceptanceDeps struct {
 func newTicketsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tickets",
-		Short: "Move tickets through the acceptance statuses",
+		Short: "Move tickets through the native issue statuses during acceptance",
 	}
 	cmd.AddCommand(newTicketsAcceptanceCmd())
 	return cmd
@@ -63,7 +62,7 @@ func newTicketsAcceptanceCmd() *cobra.Command {
 	opts := &acceptanceOptions{}
 	cmd := &cobra.Command{
 		Use:   "acceptance <start|pass|fail>",
-		Short: "Move the tickets of the run's commits through In Acceptance, In QA and Done",
+		Short: "Move the tickets of the run's commits to In review, Done or back to Todo",
 		Long: `Move the tickets referenced by the acceptance run's commits.
 
 Ticket refs (owner/repo#N; a bare #N means the current repo) are read from the
@@ -71,15 +70,14 @@ commit messages in --since..HEAD. Without --since the range starts at the head
 of the previous successful run of --workflow (default $GITHUB_WORKFLOW); with
 no such run, or no workflow known, only HEAD is read.
 
-  start  move the tickets to statuses.inAcceptance
-  pass   move them to statuses.inQa when set, else to statuses.done and close
-         the issue; comments "Acceptance passed: <run-url>"
-  fail   move them back to statuses.ready and comment "Acceptance failed: <run-url>"
+  start  set open tickets to In review; a closed ticket is skipped
+  pass   set them to Done, comment "Acceptance passed: <run-url>" and close
+         the open ones
+  fail   reopen the closed ones, set them to Todo and comment
+         "Acceptance failed: <run-url>", so they go back into the queue
 
-Status names come from the repo's .claude/optivem.json (statuses, statusSource),
-the same settings the optivem plugin reads. The status is written on the repo's
-board (first open linked project) when it has one, otherwise as a
-"status: <role>" label; statusSource "board" or "labels" forces one.
+The status is GitHub's native issue status (Backlog, Todo, In progress,
+In review, Done), the same one the optivem plugin uses; no settings are read.
 
 A ref whose issue does not exist (e.g. a stray #123456 in a commit message) is
 reported as a warning and skipped. Auth failures, 5xx and any other unexpected
@@ -118,10 +116,9 @@ func runTicketsAcceptance(ctx context.Context, opts *acceptanceOptions) error {
 	}
 	gh := ghtracker.DefaultRunner()
 	deps := &acceptanceDeps{
-		gh:       gh,
-		repo:     repo,
-		repoRoot: root,
-		out:      os.Stdout,
+		gh:   gh,
+		repo: repo,
+		out:  os.Stdout,
 		commitMessages: func(since string) ([]string, error) {
 			args := []string{"log", "--format=%B%x00"}
 			if since == "" {
@@ -231,10 +228,6 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 	if opts.Action != "start" && opts.RunURL == "" {
 		return fmt.Errorf("tickets acceptance %s: --run-url is required (not in a GitHub Actions run?)", opts.Action)
 	}
-	statuses, err := ticketstatus.LoadStatuses(d.repoRoot)
-	if err != nil {
-		return err
-	}
 	since, err := acceptanceSince(d, opts)
 	if err != nil {
 		return err
@@ -251,9 +244,8 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 		fmt.Fprintln(d.out, "No ticket refs in the commit messages: nothing to do.")
 		return nil
 	}
-	router := ticketstatus.NewRouter(d.gh, statuses)
 	for _, ref := range refs {
-		if err := applyAcceptanceRef(ctx, d, router, statuses, ref, opts); err != nil {
+		if err := applyAcceptanceRef(ctx, d, ref, opts); err != nil {
 			return err
 		}
 	}
@@ -263,8 +255,8 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 // applyAcceptanceRef applies the acceptance action to one ref. A ref that does
 // not exist in this repo is skipped with a warning; in another repo it fails
 // the run, since the token may just not see it.
-func applyAcceptanceRef(ctx context.Context, d *acceptanceDeps, router *ticketstatus.Router, statuses ticketstatus.Statuses, ref ticketstatus.Ref, opts acceptanceOptions) error {
-	err := applyAcceptance(ctx, d, router, statuses, ref, opts)
+func applyAcceptanceRef(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, opts acceptanceOptions) error {
+	err := applyAcceptance(ctx, d, ref, opts)
 	if !errors.Is(err, ticketstatus.ErrIssueNotFound) {
 		return err
 	}
@@ -315,45 +307,53 @@ func missingHistoryHint(d *acceptanceDeps) string {
 	return "fetch the missing history"
 }
 
-func applyAcceptance(ctx context.Context, d *acceptanceDeps, r *ticketstatus.Router, st ticketstatus.Statuses, ref ticketstatus.Ref, opts acceptanceOptions) error {
-	isPR, err := ticketstatus.IsPullRequest(ctx, d.gh, ref)
+func applyAcceptance(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, opts acceptanceOptions) error {
+	iss, err := ticketstatus.GetIssue(ctx, d.gh, ref)
 	if err != nil {
 		return err
 	}
-	if isPR {
+	if iss.PullRequest {
 		fmt.Fprintf(d.out, "warning: %s is a pull request, not an issue, skipped\n", ref)
 		return nil
 	}
-	role := ticketstatus.RoleInAcceptance
-	comment := ""
-	closeIssue := false
+	var status string
 	switch opts.Action {
+	case "start":
+		if iss.Closed {
+			fmt.Fprintf(d.out, "%s is closed, skipped\n", ref)
+			return nil
+		}
+		status = ticketstatus.StatusInReview
+		if err := ticketstatus.SetStatus(ctx, d.gh, ref, status); err != nil {
+			return err
+		}
 	case "pass":
-		comment = "Acceptance passed: " + opts.RunURL
-		if st.InQa != "" {
-			role = ticketstatus.RoleInQa
-		} else {
-			role = ticketstatus.RoleDone
-			closeIssue = true
+		status = ticketstatus.StatusDone
+		if err := ticketstatus.SetStatus(ctx, d.gh, ref, status); err != nil {
+			return err
+		}
+		if err := ticketstatus.Comment(ctx, d.gh, ref, "Acceptance passed: "+opts.RunURL); err != nil {
+			return err
+		}
+		if !iss.Closed {
+			if err := ticketstatus.Close(ctx, d.gh, ref); err != nil {
+				return err
+			}
 		}
 	case "fail":
-		role = ticketstatus.RoleReady
-		comment = "Acceptance failed: " + opts.RunURL
-	}
-	if err := r.Set(ctx, ref, role); err != nil {
-		return err
-	}
-	if comment != "" {
-		if err := ticketstatus.Comment(ctx, d.gh, ref, comment); err != nil {
+		if iss.Closed {
+			if err := ticketstatus.Reopen(ctx, d.gh, ref); err != nil {
+				return err
+			}
+		}
+		status = ticketstatus.StatusTodo
+		if err := ticketstatus.SetStatus(ctx, d.gh, ref, status); err != nil {
+			return err
+		}
+		if err := ticketstatus.Comment(ctx, d.gh, ref, "Acceptance failed: "+opts.RunURL); err != nil {
 			return err
 		}
 	}
-	if closeIssue {
-		if err := ticketstatus.Close(ctx, d.gh, ref); err != nil {
-			return err
-		}
-	}
-	name, _ := st.Name(role)
-	fmt.Fprintf(d.out, "%s -> %s\n", ref, name)
+	fmt.Fprintf(d.out, "%s -> %s\n", ref, status)
 	return nil
 }

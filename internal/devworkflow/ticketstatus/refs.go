@@ -1,9 +1,6 @@
 // Package ticketstatus moves the tickets referenced by a pipeline's commits
-// through the acceptance statuses (In Acceptance, In QA, Done), writing the
-// status where the repo keeps it: the repo board's Status column, otherwise
-// `status: <role>` labels. Status names come from the repo's
-// `.claude/optivem.json` `statuses`, the same settings the optivem plugin
-// reads, so board and pipeline cannot disagree.
+// through GitHub's native issue statuses (In review, Done, back to Todo), the
+// same fixed flow the optivem plugin uses, so no settings are read.
 package ticketstatus
 
 import (
