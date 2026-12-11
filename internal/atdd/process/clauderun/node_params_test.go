@@ -103,43 +103,61 @@ func addEngineStateKeys(eng *statemachine.Engine, keys map[string]bool) {
 // addSourceStateKeys adds the keys the actions and driver sources set.
 func addSourceStateKeys(t *testing.T, keys map[string]bool) {
 	t.Helper()
-	var files []string
-	for _, dir := range []string{filepath.Join("..", "actions"), filepath.Join("..", "..", "runtime", "driver")} {
-		m, err := filepath.Glob(filepath.Join(dir, "*.go"))
-		if err != nil || len(m) == 0 {
-			t.Fatalf("scan %s: %v (%d files)", dir, err, len(m))
-		}
-		files = append(files, m...)
-	}
 	consts := map[string]string{}
 	var idents []string
-	constRE := regexp.MustCompile(`(?m)^\s*(?:const\s+)?(\w+)\s*=\s*"([a-z0-9_-]+)"`)
-	setLitRE := regexp.MustCompile(`(?:ctx\.Set\(|setOrUnset\(ctx,\s*)"([a-z0-9_-]+)"`)
-	setIdentRE := regexp.MustCompile(`(?:ctx\.Set\(|setOrUnset\(ctx,\s*)([A-Za-z]\w*)`)
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
+	for _, f := range stateKeySourceFiles(t) {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		src := string(b)
-		for _, m := range constRE.FindAllStringSubmatch(src, -1) {
-			consts[m[1]] = m[2]
-		}
-		for _, m := range setLitRE.FindAllStringSubmatch(src, -1) {
-			keys[m[1]] = true
-		}
-		for _, m := range setIdentRE.FindAllStringSubmatch(src, -1) {
-			idents = append(idents, m[1])
-		}
+		idents = append(idents, scanStateKeySource(string(b), consts, keys)...)
 	}
 	for _, id := range idents {
 		if v, ok := consts[id]; ok {
 			keys[v] = true
 		}
 	}
+}
+
+// stateKeySourceFiles lists the non-test Go files of the actions and driver
+// sources.
+func stateKeySourceFiles(t *testing.T) []string {
+	t.Helper()
+	var files []string
+	for _, dir := range []string{filepath.Join("..", "actions"), filepath.Join("..", "..", "runtime", "driver")} {
+		m, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil || len(m) == 0 {
+			t.Fatalf("scan %s: %v (%d files)", dir, err, len(m))
+		}
+		for _, f := range m {
+			if !strings.HasSuffix(f, "_test.go") {
+				files = append(files, f)
+			}
+		}
+	}
+	return files
+}
+
+var (
+	stateKeyConstRE    = regexp.MustCompile(`(?m)^\s*(?:const\s+)?(\w+)\s*=\s*"([a-z0-9_-]+)"`)
+	stateKeySetLitRE   = regexp.MustCompile(`(?:ctx\.Set\(|setOrUnset\(ctx,\s*)"([a-z0-9_-]+)"`)
+	stateKeySetIdentRE = regexp.MustCompile(`(?:ctx\.Set\(|setOrUnset\(ctx,\s*)([A-Za-z]\w*)`)
+)
+
+// scanStateKeySource records src's string constants in consts and its literal
+// set keys in keys, and returns the identifiers it sets keys through.
+func scanStateKeySource(src string, consts map[string]string, keys map[string]bool) []string {
+	for _, m := range stateKeyConstRE.FindAllStringSubmatch(src, -1) {
+		consts[m[1]] = m[2]
+	}
+	for _, m := range stateKeySetLitRE.FindAllStringSubmatch(src, -1) {
+		keys[m[1]] = true
+	}
+	var idents []string
+	for _, m := range stateKeySetIdentRE.FindAllStringSubmatch(src, -1) {
+		idents = append(idents, m[1])
+	}
+	return idents
 }
 
 // promptNodeParams returns the placeholders agent's prompt can only get from

@@ -684,22 +684,29 @@ func TestCharacterize_SystemStartedOnce(t *testing.T) {
 			if run.err != nil {
 				t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
 			}
-			assertStartedOnceBeforeFirstAgent(t, run)
-			for _, e := range []string{"cmd:build-system", "cmd:start-system-restart"} {
-				if c := run.count(e); c != 0 {
-					t.Errorf("%s dispatched %d time(s) during characterize, want 0", e, c)
-				}
-			}
-			for _, c := range run.commands {
-				assertStartCommandAllowed(t, c)
-			}
-			if run.count("cmd:restart-external-systems") == 0 {
-				t.Error("restart-external-systems never dispatched; the external layer should refresh the stand-ins")
-			}
-			if run.count("cmd:stop-system") != 1 {
-				t.Errorf("stop-system dispatched %d times, want 1", run.count("cmd:stop-system"))
-			}
+			assertSystemStartedOnce(t, run)
 		})
+	}
+}
+
+// assertSystemStartedOnce checks a characterize run started the system once,
+// never rebuilt or fully restarted it, refreshed the stand-ins and stopped once.
+func assertSystemStartedOnce(t *testing.T, run *charRun) {
+	t.Helper()
+	assertStartedOnceBeforeFirstAgent(t, run)
+	for _, e := range []string{"cmd:build-system", "cmd:start-system-restart"} {
+		if c := run.count(e); c != 0 {
+			t.Errorf("%s dispatched %d time(s) during characterize, want 0", e, c)
+		}
+	}
+	for _, c := range run.commands {
+		assertStartCommandAllowed(t, c)
+	}
+	if run.count("cmd:restart-external-systems") == 0 {
+		t.Error("restart-external-systems never dispatched; the external layer should refresh the stand-ins")
+	}
+	if run.count("cmd:stop-system") != 1 {
+		t.Errorf("stop-system dispatched %d times, want 1", run.count("cmd:stop-system"))
 	}
 }
 
@@ -958,70 +965,9 @@ func checkWriterGotDiscoveredPaths(t *testing.T, run *charRun, name string) {
 
 // 6. The late-discovery route in characterize-dsl-layer, and its false branch.
 func TestCharacterizeDSLLayer_LateExternalDiscovery(t *testing.T) {
-	t.Run("external driver port changed", func(t *testing.T) {
-		sc := &charScenario{useCases: map[string]*charUseCase{
-			"UC-001": {dslPort: true, extPort: true},
-		}}
-		run := runChar(t, "characterize-dsl-layer", sc, lateDiscoverySetup)
-		if run.err != nil {
-			t.Fatalf("characterize-dsl-layer: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
-		}
-		run.wantInOrder(t,
-			"agent:dsl-implementer",
-			"commit:DSL (UC-001)",
-			"agent:legacy-use-case-narrative-writer",
-			"agent:legacy-use-case-criteria-writer",
-			"commit:USE CASE (UC-001)",
-			"action:restamp-current-use-case",
-			"action:validate-external-systems-registered",
-			"agent:contract-test-writer",
-			"cmd:restart-external-systems",
-		)
-		// Both writers get the discovered port paths and the use case.
-		for _, name := range []string{"legacy-use-case-narrative-writer", "legacy-use-case-criteria-writer"} {
-			checkWriterGotDiscoveredPaths(t, run, name)
-		}
-		// The DSL verify expected red (an external driver is pending); the
-		// route ends with the acceptance tests verified green.
-		last := run.testRuns[len(run.testRuns)-1]
-		if last.suite != "acceptance" {
-			t.Errorf("last test run suite = %q, want acceptance (VERIFY_TESTS_PASS_ACCEPTANCE)", last.suite)
-		}
-		if run.events[len(run.events)-1] != "cmd:run-tests" {
-			t.Errorf("route must end with the acceptance verify; trail ends %q", run.events[len(run.events)-1])
-		}
-		if n := run.countPrefix("agent:characterization-test-fixer"); n != 0 {
-			t.Errorf("fixer dispatched %d times on a clean route", n)
-		}
-	})
-	t.Run("no external driver port change", func(t *testing.T) {
-		sc := &charScenario{useCases: map[string]*charUseCase{"UC-001": {dslPort: true}}}
-		run := runChar(t, "characterize-dsl-layer", sc, lateDiscoverySetup)
-		if run.err != nil {
-			t.Fatalf("characterize-dsl-layer: %v", run.err)
-		}
-		for _, e := range []string{"agent:legacy-use-case-narrative-writer", "agent:legacy-use-case-criteria-writer", "action:restamp-current-use-case", "agent:contract-test-writer"} {
-			if run.count(e) != 0 {
-				t.Errorf("%s ran without an external driver port change", e)
-			}
-		}
-		if got := run.commits(); !slices.Equal(got, []string{"DSL (UC-001)"}) {
-			t.Errorf("commits = %q, want [DSL (UC-001)]", got)
-		}
-	})
-	t.Run("no DSL port change", func(t *testing.T) {
-		sc := &charScenario{useCases: map[string]*charUseCase{"UC-001": {}}}
-		run := runChar(t, "characterize-dsl-layer", sc, func(ctx *statemachine.Context) {
-			lateDiscoverySetup(ctx)
-			ctx.Set("dsl-port-changed", false)
-		})
-		if run.err != nil {
-			t.Fatalf("characterize-dsl-layer: %v", run.err)
-		}
-		if len(run.events) != 0 {
-			t.Errorf("trail = %q, want nothing", run.events)
-		}
-	})
+	t.Run("external driver port changed", lateDiscoveryExternalPortChanged)
+	t.Run("no external driver port change", lateDiscoveryNoExternalPortChange)
+	t.Run("no DSL port change", lateDiscoveryNoDSLPortChange)
 	eng := loadSnapshot(t)
 	dsl := eng.Processes["characterize-dsl-layer"]
 	wantEdge(t, dsl, "GATE_EXTERNAL_DRIVER_PORT_CHANGED", "ADD_ESCC_FOR_DISCOVERED_SYSTEMS", "external-driver-port-changed == true")
@@ -1033,6 +979,77 @@ func TestCharacterizeDSLLayer_LateExternalDiscovery(t *testing.T) {
 	wantEdge(t, dsl, "VERIFY_TESTS_PASS_ACCEPTANCE", "CHARACTERIZE_DSL_LAYER_END", "")
 	if got := dsl.Nodes["IMPLEMENT_AND_VERIFY_DSL"].Raw.Params["verify-pending-on"]; got != "drivers" {
 		t.Errorf("DSL layer verify-pending-on = %q, want drivers", got)
+	}
+}
+
+// lateDiscoveryExternalPortChanged walks the late-discovery route to the
+// acceptance verify.
+func lateDiscoveryExternalPortChanged(t *testing.T) {
+	sc := &charScenario{useCases: map[string]*charUseCase{
+		"UC-001": {dslPort: true, extPort: true},
+	}}
+	run := runChar(t, "characterize-dsl-layer", sc, lateDiscoverySetup)
+	if run.err != nil {
+		t.Fatalf("characterize-dsl-layer: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+	}
+	run.wantInOrder(t,
+		"agent:dsl-implementer",
+		"commit:DSL (UC-001)",
+		"agent:legacy-use-case-narrative-writer",
+		"agent:legacy-use-case-criteria-writer",
+		"commit:USE CASE (UC-001)",
+		"action:restamp-current-use-case",
+		"action:validate-external-systems-registered",
+		"agent:contract-test-writer",
+		"cmd:restart-external-systems",
+	)
+	// Both writers get the discovered port paths and the use case.
+	for _, name := range []string{"legacy-use-case-narrative-writer", "legacy-use-case-criteria-writer"} {
+		checkWriterGotDiscoveredPaths(t, run, name)
+	}
+	// The DSL verify expected red (an external driver is pending); the
+	// route ends with the acceptance tests verified green.
+	last := run.testRuns[len(run.testRuns)-1]
+	if last.suite != "acceptance" {
+		t.Errorf("last test run suite = %q, want acceptance (VERIFY_TESTS_PASS_ACCEPTANCE)", last.suite)
+	}
+	if run.events[len(run.events)-1] != "cmd:run-tests" {
+		t.Errorf("route must end with the acceptance verify; trail ends %q", run.events[len(run.events)-1])
+	}
+	if n := run.countPrefix("agent:characterization-test-fixer"); n != 0 {
+		t.Errorf("fixer dispatched %d times on a clean route", n)
+	}
+}
+
+// lateDiscoveryNoExternalPortChange ends the DSL layer after its own commit.
+func lateDiscoveryNoExternalPortChange(t *testing.T) {
+	sc := &charScenario{useCases: map[string]*charUseCase{"UC-001": {dslPort: true}}}
+	run := runChar(t, "characterize-dsl-layer", sc, lateDiscoverySetup)
+	if run.err != nil {
+		t.Fatalf("characterize-dsl-layer: %v", run.err)
+	}
+	for _, e := range []string{"agent:legacy-use-case-narrative-writer", "agent:legacy-use-case-criteria-writer", "action:restamp-current-use-case", "agent:contract-test-writer"} {
+		if run.count(e) != 0 {
+			t.Errorf("%s ran without an external driver port change", e)
+		}
+	}
+	if got := run.commits(); !slices.Equal(got, []string{"DSL (UC-001)"}) {
+		t.Errorf("commits = %q, want [DSL (UC-001)]", got)
+	}
+}
+
+// lateDiscoveryNoDSLPortChange runs nothing at all.
+func lateDiscoveryNoDSLPortChange(t *testing.T) {
+	sc := &charScenario{useCases: map[string]*charUseCase{"UC-001": {}}}
+	run := runChar(t, "characterize-dsl-layer", sc, func(ctx *statemachine.Context) {
+		lateDiscoverySetup(ctx)
+		ctx.Set("dsl-port-changed", false)
+	})
+	if run.err != nil {
+		t.Fatalf("characterize-dsl-layer: %v", run.err)
+	}
+	if len(run.events) != 0 {
+		t.Errorf("trail = %q, want nothing", run.events)
 	}
 }
 
