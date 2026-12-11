@@ -1,0 +1,11 @@
+# Shop's GCP setup files that gh-optivem shares: bundled in the gh-optivem
+# release (scripts/bundle-cloud-setup.sh copies them from optivem/shop at build
+# time) and copied into scaffolds (copyCloudSetup).
+#
+# One path per line, relative to the shop repo root. A trailing "/" marks a
+# directory (copied whole, without local Terraform state). A "multitier" after
+# the path limits the entry to multitier scaffolds.
+setup-gcp.sh
+teardown-gcp.sh
+setup-custom-domains.sh multitier
+terraform/

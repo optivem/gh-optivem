@@ -33,3 +33,7 @@ scripts/logs/
 .gh-optivem/
 
 gh-optivem.linux*
+
+# Cloud setup bundle: filled at build time by scripts/bundle-cloud-setup.sh
+internal/scaffolding/cloudsetup/bundle/*
+!internal/scaffolding/cloudsetup/bundle/README.md

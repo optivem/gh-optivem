@@ -1,5 +1,11 @@
 version: 2
 
+before:
+  hooks:
+    # Bundle shop's GCP setup files (internal/scaffolding/cloudsetup/files.txt)
+    # at the shop SHA this release bakes in; the binary embeds them.
+    - bash scripts/bundle-cloud-setup.sh --ref {{ .Env.SHOP_SHA }}
+
 builds:
   - binary: gh-optivem
     main: .

@@ -9,6 +9,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
+	"github.com/optivem/gh-optivem/internal/scaffolding/cloudsetup"
 )
 
 // Cloud setup: every scaffold gets shop's GCP setup and teardown scripts and
@@ -20,11 +21,6 @@ import (
 
 const (
 	infoCopyingCloudSetup = "Copying cloud setup scripts and terraform/..."
-
-	scriptSetupGCP           = "setup-gcp.sh"
-	scriptTeardownGCP        = "teardown-gcp.sh"
-	scriptSetupCustomDomains = "setup-custom-domains.sh"
-	dirTerraform             = "terraform"
 
 	// shopReferenceFlavor is the flavor shop's cloud scripts name in their
 	// hints (the reference variant).
@@ -38,41 +34,52 @@ const (
 )
 
 // cloudSetupExecScripts are the cloud setup scripts that must stay executable
-// in the scaffold (fixExecBits). terraform/*.sh are sourced, not executed.
-var cloudSetupExecScripts = []string{scriptSetupGCP, scriptTeardownGCP, scriptSetupCustomDomains}
+// in the scaffold (fixExecBits): the file entries of the shared list.
+// terraform/*.sh are sourced, not executed.
+var cloudSetupExecScripts = cloudsetup.Scripts()
 
-// copyCloudSetup copies setup-gcp.sh, teardown-gcp.sh and terraform/ into
-// repoDir (the repo setup-gcp.sh is run from), plus setup-custom-domains.sh
-// for multitier (shop's _acceptance-stage.yml accepts custom domains only for
-// multitier). setup-gcp.sh runs it as ../setup-custom-domains.sh from
-// terraform/, so it sits at the repo root beside setup-gcp.sh, as in shop.
-// lang is the system (multitier: backend) language that names the Cloud Run
-// services. Files missing from shop are skipped.
+// copyCloudSetup copies the shared cloud setup files (cloudsetup.FilesFor:
+// setup-gcp.sh, teardown-gcp.sh and terraform/, plus setup-custom-domains.sh
+// for multitier, as shop's _acceptance-stage.yml accepts custom domains only
+// for multitier) into repoDir (the repo setup-gcp.sh is run from).
+// setup-gcp.sh runs setup-custom-domains.sh as ../setup-custom-domains.sh
+// from terraform/, so the scripts sit at the repo root, as in shop. lang is
+// the system (multitier: backend) language that names the Cloud Run services.
+// Files missing from shop are skipped.
 func copyCloudSetup(shop, repoDir, arch, lang string) {
 	rewrites := cloudSetupRewrites(arch, lang)
-	scripts := []string{scriptSetupGCP, scriptTeardownGCP}
-	if arch == "multitier" {
-		scripts = append(scripts, scriptSetupCustomDomains)
-	}
-	for _, name := range scripts {
-		src := filepath.Join(shop, name)
-		data, err := os.ReadFile(src)
-		if err != nil {
-			continue
-		}
-		s := string(data)
-		for _, r := range rewrites {
-			s = strings.ReplaceAll(s, r[0], r[1])
-		}
-		if err := os.WriteFile(filepath.Join(repoDir, name), []byte(s), 0o755); err != nil {
-			log.Fatalf("Write %s: %v", name, err)
+	for _, e := range cloudsetup.FilesFor(arch) {
+		if e.Dir {
+			copyCloudSetupDir(shop, repoDir, e.Path)
+		} else {
+			copyCloudSetupScript(shop, repoDir, e.Path, rewrites)
 		}
 	}
-	src := filepath.Join(shop, dirTerraform)
-	if dirExists(src) {
-		if err := copyTerraformDir(src, filepath.Join(repoDir, dirTerraform)); err != nil {
-			log.Fatalf("Copy %s/: %v", dirTerraform, err)
-		}
+}
+
+// copyCloudSetupScript copies one script with the rewrites applied, executable.
+func copyCloudSetupScript(shop, repoDir, name string, rewrites [][2]string) {
+	data, err := os.ReadFile(filepath.Join(shop, filepath.FromSlash(name)))
+	if err != nil {
+		return
+	}
+	s := string(data)
+	for _, r := range rewrites {
+		s = strings.ReplaceAll(s, r[0], r[1])
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, filepath.FromSlash(name)), []byte(s), 0o755); err != nil {
+		log.Fatalf("Write %s: %v", name, err)
+	}
+}
+
+// copyCloudSetupDir copies one directory without local Terraform state.
+func copyCloudSetupDir(shop, repoDir, dir string) {
+	src := filepath.Join(shop, filepath.FromSlash(dir))
+	if !dirExists(src) {
+		return
+	}
+	if err := copyTerraformDir(src, filepath.Join(repoDir, filepath.FromSlash(dir))); err != nil {
+		log.Fatalf("Copy %s/: %v", dir, err)
 	}
 }
 
@@ -144,11 +151,8 @@ func isTerraformLocalState(name string) bool {
 // them.
 func isCloudSetupPath(rel string) bool {
 	rel = filepath.ToSlash(rel)
-	if strings.HasPrefix(rel, dirTerraform+"/") {
-		return true
-	}
-	for _, s := range cloudSetupExecScripts {
-		if rel == s {
+	for _, e := range cloudsetup.Files() {
+		if e.Dir && strings.HasPrefix(rel, e.Path+"/") || !e.Dir && rel == e.Path {
 			return true
 		}
 	}
