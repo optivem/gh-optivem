@@ -720,20 +720,41 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 	if len(curDoc.suites) == 0 && !curDoc.hasRoot {
 		return nil, false, errors.New("no <testsuite> element to merge into")
 	}
-	have := map[string]bool{}
-	for _, su := range curDoc.suites {
-		for _, c := range su.cases {
-			have[c.key()] = true
-		}
-	}
+	have := caseKeys(curDoc)
 	curTimestamp := ""
 	if curDoc.hasRoot {
 		curTimestamp = firstTimestamp(cur, curDoc)
 	}
-	// Cases to add per target suite index of cur; wholly new suites separately.
-	add := map[int][]rawCase{}
-	rootDeltas := map[string]int{} // every case added, for the <testsuites> totals
-	var newSuites []string
+	add, rootDeltas, newSuites := planMerge(old, oldDoc, curDoc, have, curTimestamp)
+	if len(add) == 0 && len(newSuites) == 0 {
+		return nil, false, nil
+	}
+	edits := mergeEdits(cur, curDoc, add, rootDeltas, newSuites)
+	sort.Slice(edits, func(a, b int) bool { return edits[a].pos > edits[b].pos })
+	out := append([]byte{}, cur...)
+	for _, e := range edits {
+		out = append(out[:e.pos], append([]byte(e.text), out[e.end:]...)...)
+	}
+	return out, true, nil
+}
+
+// caseKeys returns the classname + name key of every test case in doc.
+func caseKeys(doc junitDoc) map[string]bool {
+	have := map[string]bool{}
+	for _, su := range doc.suites {
+		for _, c := range su.cases {
+			have[c.key()] = true
+		}
+	}
+	return have
+}
+
+// planMerge picks the cases of oldDoc that cur lacks: per target suite index
+// of curDoc (add), wholly new suites as XML (newSuites), and the counter
+// deltas of every case added, for the <testsuites> totals (rootDeltas).
+func planMerge(old []byte, oldDoc, curDoc junitDoc, have map[string]bool, curTimestamp string) (add map[int][]rawCase, rootDeltas map[string]int, newSuites []string) {
+	add = map[int][]rawCase{}
+	rootDeltas = map[string]int{}
 	for _, osu := range oldDoc.suites {
 		fresh := freshCases(osu, have)
 		if len(fresh) == 0 {
@@ -752,14 +773,5 @@ func mergeJUnit(old, cur []byte) ([]byte, bool, error) {
 		}
 		add[target] = append(add[target], fresh...)
 	}
-	if len(add) == 0 && len(newSuites) == 0 {
-		return nil, false, nil
-	}
-	edits := mergeEdits(cur, curDoc, add, rootDeltas, newSuites)
-	sort.Slice(edits, func(a, b int) bool { return edits[a].pos > edits[b].pos })
-	out := append([]byte{}, cur...)
-	for _, e := range edits {
-		out = append(out[:e.pos], append([]byte(e.text), out[e.end:]...)...)
-	}
-	return out, true, nil
+	return add, rootDeltas, newSuites
 }
