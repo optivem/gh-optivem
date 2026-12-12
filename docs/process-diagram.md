@@ -238,11 +238,13 @@ flowchart TD
     GATE_STORY_AC_POLICY{Story?}
     COMMIT_PENDING_TESTS["Commit Pending List — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS"]
     CHECK_STORY_CRITERIA_GREEN[[Check Story Criteria Verified]]
-    REFACTOR_OPPORTUNISTICALLY["Opportunistic Refactor (Loopable) — see § refactor"]
+    CHECK_REFACTOR_SIGNAL[[Check Static Refactor Signal]]
     OPEN_TESTS_PR["Story: Open the Tests PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = tests"]
     APPLY_AC_POLICY[[Delete Green Acceptance Criteria]]
-    OPEN_CODE_PR["Story: Open the Code PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
+    GATE_REFACTOR_SIGNAL{Refactor Signal Fired?}
     GATE_CRITERIA_DELETED{Criteria deleted?}
+    REFACTOR_SYSTEM_STRUCTURE[Refactor System Structure]
+    OPEN_CODE_PR["Story: Open the Code PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
     COMMIT_AC_POLICY["Commit Acceptance Criteria Deletion — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE CRITERIA DELETION"]
 
     CHECK_STORY_STAGE --> GATE_STORY_STAGE
@@ -262,16 +264,19 @@ flowchart TD
     COMMIT_PENDING_TESTS_REMOVAL --> GATE_STORY_AC_POLICY
     GATE_STORY_AC_POLICY -- Story --> CHECK_STORY_CRITERIA_GREEN
     CHECK_STORY_CRITERIA_GREEN --> APPLY_AC_POLICY
-    GATE_STORY_AC_POLICY --> REFACTOR_OPPORTUNISTICALLY
+    GATE_STORY_AC_POLICY --> CHECK_REFACTOR_SIGNAL
     APPLY_AC_POLICY --> GATE_CRITERIA_DELETED
     GATE_CRITERIA_DELETED -- Yes --> COMMIT_AC_POLICY
-    GATE_CRITERIA_DELETED -- No --> REFACTOR_OPPORTUNISTICALLY
-    COMMIT_AC_POLICY --> REFACTOR_OPPORTUNISTICALLY
-    REFACTOR_OPPORTUNISTICALLY --> OPEN_CODE_PR
+    GATE_CRITERIA_DELETED -- No --> CHECK_REFACTOR_SIGNAL
+    COMMIT_AC_POLICY --> CHECK_REFACTOR_SIGNAL
+    CHECK_REFACTOR_SIGNAL --> GATE_REFACTOR_SIGNAL
+    GATE_REFACTOR_SIGNAL -- Yes --> REFACTOR_SYSTEM_STRUCTURE
+    GATE_REFACTOR_SIGNAL -- No --> OPEN_CODE_PR
+    REFACTOR_SYSTEM_STRUCTURE --> OPEN_CODE_PR
     OPEN_CODE_PR --> CHANGE_SYSTEM_BEHAVIOR_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,LIST_PENDING_TESTS,MARK_AFTER_MERGE,REMOVE_PENDING_TESTS serviceNode
+    class APPLY_AC_POLICY,CHECK_REFACTOR_SIGNAL,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,LIST_PENDING_TESTS,MARK_AFTER_MERGE,REMOVE_PENDING_TESTS serviceNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
     class COMMIT_PENDING_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,LIST_PENDING_TESTS,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_STORY_TEST_SIDE tddRedNode
@@ -280,7 +285,7 @@ flowchart TD
     class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,COMMIT_AC_POLICY,COMMIT_PENDING_TESTS_REMOVAL,IMPLEMENT_AND_VERIFY_SYSTEM,REMOVE_PENDING_TESTS,START_STORY_CODE_BRANCH tddGreenNode
 
     classDef tddRefactorNode stroke:#007bff,stroke-width:3px
-    class OPEN_CODE_PR,REFACTOR_OPPORTUNISTICALLY tddRefactorNode
+    class CHECK_REFACTOR_SIGNAL,OPEN_CODE_PR,REFACTOR_SYSTEM_STRUCTURE tddRefactorNode
 ```
 
 ## Cover System Behavior
@@ -1004,6 +1009,8 @@ flowchart TD
     COMPILE_TESTS[Compile Tests]
     START_SYSTEM[Start System]
     VERIFY_TESTS_PASS_ACCEPTANCE["Verify Acceptance Tests Pass — see § verify-tests-pass<br/>suite = acceptance"]
+    CHECK_WEAK_ASSERTIONS[[Check New Tests Assert an Outcome]]
+    CHECK_TESTS_LIVE[[Check New Tests Fail With Their Expectation Flipped]]
     COMMIT_ACCEPTANCE_TESTS["Commit Acceptance Tests, DSL and Drivers — see § commit<br/>category = test-commit"]
     VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
     CHARACTERIZE_ACCEPTANCE_TESTS_END(( ))
@@ -1011,12 +1018,14 @@ flowchart TD
     WRITE_LEGACY_ACCEPTANCE_TESTS --> COMPILE_TESTS
     COMPILE_TESTS --> START_SYSTEM
     START_SYSTEM --> VERIFY_TESTS_PASS_ACCEPTANCE
-    VERIFY_TESTS_PASS_ACCEPTANCE --> COMMIT_ACCEPTANCE_TESTS
+    VERIFY_TESTS_PASS_ACCEPTANCE --> CHECK_WEAK_ASSERTIONS
+    CHECK_WEAK_ASSERTIONS --> CHECK_TESTS_LIVE
+    CHECK_TESTS_LIVE --> COMMIT_ACCEPTANCE_TESTS
     COMMIT_ACCEPTANCE_TESTS --> VALIDATE_CHANNELS_REGISTERED
     VALIDATE_CHANNELS_REGISTERED --> CHARACTERIZE_ACCEPTANCE_TESTS_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class VALIDATE_CHANNELS_REGISTERED serviceNode
+    class CHECK_TESTS_LIVE,CHECK_WEAK_ASSERTIONS,VALIDATE_CHANNELS_REGISTERED serviceNode
 ```
 
 ## Characterize and Review Use Case Tests

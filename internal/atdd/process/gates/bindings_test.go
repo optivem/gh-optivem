@@ -93,6 +93,7 @@ func TestRegisterAll_AllBindingsRegistered(t *testing.T) {
 		"gated",
 		"stand-ins-changed",
 		"criteria-deleted",
+		"refactor-signal",
 		"real-kind",
 		"external-system-touched",
 		"stub-fidelity-tests-present",

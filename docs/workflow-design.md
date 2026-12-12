@@ -114,12 +114,34 @@ refinement, never dispatched as one.
 Refactoring is reachable at three ceremony levels, all calling the same refactor CYCLEs:
 
 1. **Ticket-driven** — `task/refactor-system` (etc.) through the `implement-ticket` branch.
-2. **Opportunistic** — the red-green-**refactor** triad: `change-system-behavior` has a
-   loopable step 3 that calls the refactor CYCLEs in *opportunistic mode* (no checklist;
-   the cycle degrades to "look at the just-landed patch").
-3. **Ad-hoc** — a `refactor` TOP process for refactoring without ticket overhead.
+2. **Story refactor step** — the red-green-**refactor** triad: `change-system-behavior`'s
+   step 3 runs `refactor-system-structure` (system code only) when a *static signal*
+   fires on the story's changed system files, and skips it otherwise. No menu, no prompt
+   (optivem/gh-optivem#347).
+3. **Ad-hoc** — a `refactor` TOP process for refactoring without ticket overhead: the
+   operator picks a cycle from a menu.
 
-Only `change-system-behavior` gets the opportunistic step — the other cycles have no
+The static signal is code, not an agent: `check-refactor-signal` runs the repo's own
+tooling, `refactor-signal.command` in `gh-optivem.yaml` (a linter, a duplication or
+complexity check), over the files under the system paths that the story branch changed
+since it left the default branch. Each non-empty line the command prints is one finding;
+more findings than `refactor-signal.max-findings` (default 0) fire the signal. The
+findings become the refactorer's checklist. Without a command, or with no changed system
+file, nothing fires. The run log says which signal fired, or why none did:
+
+```yaml
+refactor-signal:
+  command: "npx eslint --format unix {files}"   # {files}: the changed system files
+  max-findings: 0
+```
+
+The refactor runs on the code PR branch before the code PR opens, so the person reviews
+one code PR and the acceptance tests check the refactor too. A story never refactors test
+structure, redesigns a contract or runs the code and architecture review: those are their
+own tickets (`task/refactor-tests`, `task/redesign-system`,
+`task/redesign-external-system`) or the ad-hoc menu.
+
+Only `change-system-behavior` gets the refactor step — the other cycles have no
 GREEN moment that triggers a follow-on refactor.
 
 ## Redesign-external reshapes both sides of the contract

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd"
+	"github.com/optivem/gh-optivem/internal/atdd/process"
 	"github.com/optivem/gh-optivem/internal/atdd/process/gates"
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -166,6 +167,9 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 				ctx.Set("inner-loop-mode", "none")
 			case "apply-ac-policy":
 				ctx.Set("criteria-deleted", false)
+			case "resolve-test-use-cases":
+				// No use case narrows the refactor's verify run.
+				ctx.Set("refactor-test-use-cases", "")
 			case "check-refactor-signal":
 				// No static signal unless the test's setup preset one.
 				if _, ok := ctx.State["refactor-signal"]; !ok {
@@ -430,4 +434,83 @@ func TestStoryFlow_TestSideScopeListsNoSystemCode(t *testing.T) {
 	wantEdge(t, csb, "IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED", "WRITE_STORY_TEST_SIDE", "")
 	ext := eng.Processes["implement-external-drivers-if-needed"]
 	wantEdge(t, ext, "GATE_TICKET_HAS_ESCC", "IMPLEMENT_EXTERNAL_DRIVERS_END", "ticket-has-escc == false")
+}
+
+// The story's refactor step (optivem/gh-optivem#347): with no static signal
+// the code PR opens straight after the check, with no refactor, no menu and no
+// prompt.
+func TestStoryFlow_NoRefactorSignalSkipsTheRefactor(t *testing.T) {
+	w := runStory(t, "story", map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+	}, nil)
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(w.run.err, &waiting) {
+		t.Fatalf("run err = %v, want waiting for the code PR; trail %q", w.run.err, w.run.events)
+	}
+	w.run.wantInOrder(t, "agent:system-implementer", "action:check-refactor-signal", "pr:code:story/1-code")
+	if n := w.run.count("agent:system-refactorer"); n != 0 {
+		t.Errorf("system-refactorer ran %d times with no static signal", n)
+	}
+	if approvals := eventsWithPrefix(w.run.events, "approve:"); len(approvals) != 0 {
+		t.Errorf("approvals = %q, want none", approvals)
+	}
+}
+
+// A static signal refactors the system code on the code branch before the
+// code PR opens; no other refactor cycle runs and nothing is asked.
+func TestStoryFlow_RefactorSignalRefactorsSystemBeforeTheCodePR(t *testing.T) {
+	w := runStory(t, "story", map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+	}, func(ctx *statemachine.Context) { ctx.Set("refactor-signal", true) })
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(w.run.err, &waiting) {
+		t.Fatalf("run err = %v, want waiting for the code PR; trail %q", w.run.err, w.run.events)
+	}
+	w.run.wantInOrder(t, "branch:story/1-code", "agent:system-implementer", "action:check-refactor-signal", "agent:system-refactorer", "pr:code:story/1-code")
+	for _, agent := range []string{"agent:test-refactorer", "agent:code-architecture-reviewer"} {
+		if n := w.run.count(agent); n != 0 {
+			t.Errorf("%s ran %d times in a story", agent, n)
+		}
+	}
+	if approvals := eventsWithPrefix(w.run.events, "approve:"); len(approvals) != 0 {
+		t.Errorf("approvals = %q, want none", approvals)
+	}
+}
+
+// No story path reaches the refactor menu or a cycle a story must not run
+// (decision 12 of #301): those are their own tickets.
+func TestStoryFlow_ReachesNoOtherRefactorCycle(t *testing.T) {
+	eng, err := process.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	for _, n := range eng.Processes["change-system-behavior"].Nodes {
+		if n.Raw.Binding == "refactor-type-choice" || n.Raw.Process == "refactor" {
+			t.Errorf("change-system-behavior node %s still uses the refactor menu", n.Raw.ID)
+		}
+	}
+	sites, _, err := process.AgentDispatchSites(eng)
+	if err != nil {
+		t.Fatalf("AgentDispatchSites: %v", err)
+	}
+	forbidden := []string{"refactor", "refactor-test-structure", "redesign-system-structure", "redesign-external-system-structure", "review-code-and-architecture"}
+	refactors := 0
+	for _, site := range sites {
+		i := slices.IndexFunc(site.Path, func(seg string) bool { return strings.HasPrefix(seg, "change-system-behavior@") })
+		if i < 0 {
+			continue
+		}
+		for _, seg := range site.Path[i:] {
+			proc, _, _ := strings.Cut(seg, "@")
+			if slices.Contains(forbidden, proc) {
+				t.Errorf("story flow reaches %s via %s", proc, strings.Join(site.Path, " > "))
+			}
+			if proc == "refactor-system-structure" && site.Agent == "system-refactorer" {
+				refactors++
+			}
+		}
+	}
+	if refactors == 0 {
+		t.Error("the story's refactor step no longer reaches refactor-system-structure")
+	}
 }
