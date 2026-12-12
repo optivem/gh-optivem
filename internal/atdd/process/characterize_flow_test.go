@@ -11,8 +11,9 @@ package process_test
 // the spec unit's dependency loop (WRITE_DEPENDENCY_SPEC ->
 // NEXT_UNSPECCED_DEPENDENCY, ends once each scripted dependency has had its
 // spec writer dispatch, exactly like the real action), and
-// the verify fix loops (max-visits 2), whose scripted test outcomes converge
-// to the expected result on the second run. Every validate passes and every command
+// the verify fix loops (one retry on characterize, optivem/gh-optivem#289),
+// whose scripted test outcomes converge to the expected result on the second
+// run, or end at the hand-off to a person. Every validate passes and every command
 // succeeds, so the execute-agent / execute-command FIX loops are never taken.
 // As a last guard, the harness fails the walk after charMaxEvents events.
 
@@ -55,6 +56,9 @@ type charScenario struct {
 	realKind string // baked real-kind of the one external system "erp"
 	// Queued outcomes per contract suite; an empty queue reads "pass".
 	contractOutcomes map[string][]string
+	// The fix loop makes no progress: every check-fix-progress after the
+	// first one stamps false (optivem/gh-optivem#289).
+	fixStalls bool
 	// Nth (1-based) check-system-unchanged / check-no-assertion-removed
 	// that reports a violation; 0 = never.
 	systemChangedAt    int
@@ -178,6 +182,7 @@ type charBinder struct {
 
 	systemChecks    int
 	assertionChecks int
+	progressChecks  int
 	// The verify expectation of the last at-verify-expectation gate, consumed
 	// by the next acceptance run (verify-tests-fail expects red).
 	lastExpectation string
@@ -290,6 +295,7 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		ctx.Set("use-case-issue", "5")
 		ctx.Set("use-case-issue-url", "https://github.com/o/r/issues/5-"+id)
 		ctx.Set("use-case-issue-handle", "o/r#5")
+		ctx.Set("human-ticket", "https://github.com/o/r/issues/5-"+id)
 	case "file-suspicious-behaviour":
 		id := ctx.GetString("use-case-id")
 		ctx.Set("suspicious-behaviour-links", "None.")
@@ -322,7 +328,15 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	case "check-story-criteria-not-passing", "check-story-criteria-verified", "check-story-criteria-verified-all":
 		// spec gate (#176): a no-op here, the fixture has no spec report
 	case "check-fix-progress":
-		ctx.Set("fix-loop-progressing", true)
+		b.progressChecks++
+		ctx.Set("fix-loop-progressing", !b.sc.fixStalls || b.progressChecks == 1)
+	case "hand-to-human":
+		if err := b.record("human:" + ctx.Params["gate"]); err != nil {
+			return statemachine.Outcome{Err: err}
+		}
+		if t := ctx.GetString("human-ticket"); t != "" {
+			return statemachine.Outcome{Err: &statemachine.HandedToHumanError{Ticket: t, Gate: ctx.Params["gate"]}}
+		}
 	case "check-stand-ins-changed":
 		ctx.Set("stand-ins-changed", b.sc.fixerTouchesStandIns)
 	case "summarize-review":
@@ -1740,5 +1754,94 @@ func TestCharacterize_SuspiciousBehaviourTicket(t *testing.T) {
 	// The suspicious use case's tests still pass and are committed (pinned).
 	if run.count("commit:ACCEPTANCE TESTS (UC-001)") != 1 {
 		t.Error("the suspicious behaviour must still be pinned by the use case's tests")
+	}
+}
+
+// optivem/gh-optivem#289: every fix loop of characterize retries once; when
+// the retry fails too (or the loop makes no progress), the use case's ticket
+// is handed to a person (hand-to-human: label human and a comment) and the
+// call ends cleanly (HandedToHumanError, exit 0 in the driver): no commit of
+// the failing layer, no tests PR. A retry that succeeds goes on
+// (TestCharacterizeAcceptanceTests_RedGoesToTestSideFixer).
+func TestCharacterize_RetryOnceThenHuman(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sc     *charScenario
+		fixers int
+		gate   string
+	}{
+		{"red tests after the retry", &charScenario{contractOutcomes: map[string][]string{"acceptance": {"fail", "fail", "pass"}}}, 1, "human:Verify tests pass (the characterization fixer's retry)"},
+		{"no progress", &charScenario{contractOutcomes: map[string][]string{"acceptance": {"fail", "fail", "pass"}}, fixStalls: true}, 1, "human:Verify tests pass (the fix loop made no progress)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := tc.sc
+			sc.order = []string{"UC-001", "UC-002"}
+			sc.useCases = map[string]*charUseCase{"UC-001": {}, "UC-002": {}}
+			run := runChar(t, "characterize", sc, nil)
+			var handed *statemachine.HandedToHumanError
+			if !errors.As(run.err, &handed) {
+				t.Fatalf("err = %v, want HandedToHumanError\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+			}
+			if handed.Ticket != "https://github.com/o/r/issues/5-UC-001" {
+				t.Errorf("handed ticket %q, want UC-001's", handed.Ticket)
+			}
+			if n := run.count("agent:characterization-test-fixer"); n != tc.fixers {
+				t.Errorf("fixer ran %d times, want %d (one retry)", n, tc.fixers)
+			}
+			if last := run.events[len(run.events)-1]; last != tc.gate {
+				t.Errorf("the call must end at the hand-off %q; trail ends %q", tc.gate, last)
+			}
+			for _, e := range []string{"commit:ACCEPTANCE TESTS (UC-001)", "cmd:stop-system"} {
+				if run.count(e) != 0 {
+					t.Errorf("%s after the hand-off, want none", e)
+				}
+			}
+		})
+	}
+
+	// Without a ticket in State (the story flows today) the hand-off does
+	// nothing and the loop's halt fires as before.
+	sc := &charScenario{contractOutcomes: map[string][]string{"acceptance": {"fail", "fail", "pass"}}}
+	run := runChar(t, "characterize-acceptance-tests", sc, func(ctx *statemachine.Context) {
+		ctx.Set("characterize", true)
+		ctx.Set("use-case-id", "UC-001")
+		ctx.Set("acceptance-criteria", "Scenario: UC-001")
+		ctx.Params["task-name"] = "write-legacy-acceptance-tests"
+	})
+	if run.err == nil || !strings.Contains(run.err.Error(), "FIX_LOOP_EXHAUSTED") {
+		t.Errorf("no ticket: err = %v, want the FIX_LOOP_EXHAUSTED halt", run.err)
+	}
+	if n := run.count("agent:characterization-test-fixer"); n != 1 {
+		t.Errorf("no ticket: fixer ran %d times, want 1 (one retry)", n)
+	}
+}
+
+// The shared fix loops keep their cap of 2 outside characterize and take
+// characterize's fix-retries (1) inside it; the characterization fixers retry
+// once (optivem/gh-optivem#289). Each cap goes to a hand-to-human call.
+func TestFixLoopCaps(t *testing.T) {
+	eng := newCharEngine(t, "simulator")
+	for proc, node := range map[string]string{"execute-agent": "FIX", "execute-command": "FIX"} {
+		raw := eng.Processes[proc].Nodes[node].Raw
+		if raw.MaxVisits != 2 || raw.MaxVisitsState != "fix-retries" {
+			t.Errorf("%s %s: max-visits %d, max-visits-state %q; want 2 and fix-retries", proc, node, raw.MaxVisits, raw.MaxVisitsState)
+		}
+	}
+	for proc, node := range map[string]string{"verify-tests-pass": "FIX_UNEXPECTED_FAILING_TESTS", "verify-tests-fail": "FIX_UNEXPECTED_PASSING_TESTS"} {
+		if raw := eng.Processes[proc].Nodes[node].Raw; raw.MaxVisits != 2 || raw.OnMaxVisits != "FIX_LOOP_EXHAUSTED" {
+			t.Errorf("%s %s: story max-visits %d -> %s, want 2 -> FIX_LOOP_EXHAUSTED (unchanged)", proc, node, raw.MaxVisits, raw.OnMaxVisits)
+		}
+	}
+	for proc, node := range map[string]string{"verify-tests-pass": "FIX_CHARACTERIZATION_FAILING_TESTS", "verify-tests-fail": "FIX_CHARACTERIZATION_PASSING_TESTS"} {
+		raw := eng.Processes[proc].Nodes[node].Raw
+		if raw.MaxVisits != 1 {
+			t.Errorf("%s %s: max-visits %d, want 1 (one retry)", proc, node, raw.MaxVisits)
+		}
+		if p := eng.Processes[proc].Nodes[raw.OnMaxVisits].Raw.Process; p != "hand-to-human" {
+			t.Errorf("%s %s: on-max-visits %s calls %q, want hand-to-human", proc, node, raw.OnMaxVisits, p)
+		}
+	}
+	if got := eng.Processes["characterize"].PresetState["fix-retries"]; got != 1 {
+		t.Errorf("characterize preset fix-retries = %v, want 1", got)
 	}
 }

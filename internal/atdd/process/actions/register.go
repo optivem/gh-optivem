@@ -228,6 +228,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("file-suspicious-behaviour", a.fileSuspiciousBehaviour)
 	// characterize's ticket per use case (optivem/gh-optivem#312).
 	r.Register("open-use-case-ticket", a.openUseCaseTicket)
+	// One retry per gate, then the ticket goes to a person
+	// (optivem/gh-optivem#289).
+	r.Register(ActionHandToHuman, a.handToHuman)
 	// Characterization fixer tail (plan 20261110-1130, 2d): stamps
 	// stand-ins-changed when the fixer's own edits touched a stub/simulator
 	// path, so the next test run does not hit a stale stand-in container.

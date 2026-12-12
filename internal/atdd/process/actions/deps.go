@@ -67,6 +67,9 @@ type Deps struct {
 	// UseCaseTickets lists, opens and closes characterize's use case tickets
 	// (optivem/gh-optivem#312). nil means the gh CLI.
 	UseCaseTickets UseCaseTickets
+	// Handoff labels and comments the ticket a gate that failed its retry
+	// hands to a person (optivem/gh-optivem#289). nil means the gh CLI.
+	Handoff HumanHandoff
 	// Review answers pick-next-use-case's lookup of a use case's tests PR
 	// (optivem/gh-optivem#306). nil means the engine PR step over Git and Gh.
 	Review statemachine.ReviewProbe

@@ -649,12 +649,14 @@ flowchart TD
     VERIFY_PASS_END(( ))
     GATE_FIX_PROGRESSING{Fix Loop Progressing?}
     GATE_CHARACTERIZE{Characterizing?}
-    FIX_LOOP_NO_PROGRESS_EXHAUSTED((⚡))
+    HAND_NO_PROGRESS_TO_HUMAN["Hand the Stalled Fix Loop to a Person — see § hand-to-human<br/>decision = the fixer's last pass left the test failure unchanged. Read the failure: is the test or the system side wrong? Fix it by hand or say how, then remove the label.<br/>gate = Verify tests pass (the fix loop made no progress)"]
     FIX_UNEXPECTED_FAILING_TESTS[Fix Unexpected Test Failures — see § fix-unexpected-failing-tests]
     FIX_CHARACTERIZATION_FAILING_TESTS[Fix Failing Characterization Tests]
+    FIX_LOOP_NO_PROGRESS_EXHAUSTED((⚡))
     GATE_FIX_FLOW_APPROVED{Fixer Dispatch Approved?}
     FIX_FLOW_NOT_APPROVED((⚡))
     FIX_LOOP_EXHAUSTED((⚡))
+    HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label.<br/>gate = Verify tests pass (the characterization fixer's retry)"]
 
     RUN_TESTS --> GATE_TESTS_OUTCOME
     GATE_TESTS_OUTCOME -- Pass --> CHECK_STORY_CRITERIA
@@ -664,7 +666,9 @@ flowchart TD
     GATE_TESTS_OUTCOME --> UNKNOWN_TESTS_OUTCOME
     CHECK_FIX_PROGRESS --> GATE_FIX_PROGRESSING
     GATE_FIX_PROGRESSING -- Yes --> GATE_CHARACTERIZE
-    GATE_FIX_PROGRESSING -- No --> FIX_LOOP_NO_PROGRESS_EXHAUSTED
+    GATE_FIX_PROGRESSING -- No --> HAND_NO_PROGRESS_TO_HUMAN
+    HAND_NO_PROGRESS_TO_HUMAN --> FIX_LOOP_NO_PROGRESS_EXHAUSTED
+    HAND_FIX_LOOP_TO_HUMAN --> FIX_LOOP_EXHAUSTED
     GATE_CHARACTERIZE -- No --> FIX_UNEXPECTED_FAILING_TESTS
     GATE_CHARACTERIZE -- Yes --> FIX_CHARACTERIZATION_FAILING_TESTS
     FIX_UNEXPECTED_FAILING_TESTS --> GATE_FIX_FLOW_APPROVED
@@ -695,6 +699,7 @@ flowchart TD
     GATE_FIX_FLOW_APPROVED{Fixer Dispatch Approved?}
     FIX_FLOW_NOT_APPROVED((⚡))
     FIX_LOOP_EXHAUSTED((⚡))
+    HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to fail still pass after the fixer's retry. Does the test reach its assertion on the right path? Tighten it by hand, or confirm the pass is right, then remove the label.<br/>gate = Verify tests fail (the characterization fixer's retry)"]
 
     RUN_TESTS --> GATE_TESTS_OUTCOME
     GATE_TESTS_OUTCOME -- Pass --> GATE_CHARACTERIZE
@@ -704,6 +709,7 @@ flowchart TD
     GATE_TESTS_OUTCOME --> UNKNOWN_TESTS_OUTCOME
     GATE_CHARACTERIZE -- No --> FIX_UNEXPECTED_PASSING_TESTS
     GATE_CHARACTERIZE -- Yes --> FIX_CHARACTERIZATION_PASSING_TESTS
+    HAND_FIX_LOOP_TO_HUMAN --> FIX_LOOP_EXHAUSTED
     FIX_UNEXPECTED_PASSING_TESTS --> GATE_FIX_FLOW_APPROVED
     FIX_CHARACTERIZATION_PASSING_TESTS --> GATE_FIX_FLOW_APPROVED
     GATE_FIX_FLOW_APPROVED -- Rejected --> FIX_FLOW_NOT_APPROVED
@@ -955,6 +961,7 @@ flowchart TD
     EXECUTE_AGENT_OUTPUT_DECLINED_END(( ))
     EXECUTE_AGENT_OUTPUT_REJECTED_END((⚡))
     AGENT_FIX_EXHAUSTED((⚡))
+    HAND_AGENT_FIX_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the agent's output is still invalid (outputs or write scope) after the fixer's retry. Widen the scope, or do the step by hand, then remove the label.<br/>gate = Agent output check (the fixer's retry)"]
 
     APPROVE_PRE --> GATE_APPROVED_PRE
     GATE_APPROVED_PRE -- Approved --> SNAPSHOT_WORKING_TREE
@@ -973,6 +980,7 @@ flowchart TD
     GATE_FIX_ON_FAILURE -- Yes --> FIX
     GATE_FIX_ON_FAILURE -- No --> APPROVE_POST
     FIX --> RUN_AGENT
+    HAND_AGENT_FIX_TO_HUMAN --> AGENT_FIX_EXHAUSTED
     GATE_REVIEWER_CONFIGURED -- Yes --> RUN_REVIEWER
     GATE_REVIEWER_CONFIGURED -- No --> APPROVE_POST
     RUN_REVIEWER --> GATE_REVIEW_FINDINGS
@@ -1010,6 +1018,7 @@ flowchart TD
     GATE_FIX_ON_FAILURE{Fix on Failure Enabled?}
     FIX[Fix the Failure — see § fix]
     COMMAND_FIX_EXHAUSTED((⚡))
+    HAND_COMMAND_FIX_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the command still fails after the fixer's retry (likely outside the fixer's scope: build setup, dependencies, the environment). Fix the cause by hand, then remove the label.<br/>gate = Command (the fixer's retry)"]
 
     APPROVE_PRE --> GATE_APPROVED_PRE
     GATE_APPROVED_PRE -- Approved --> RUN_COMMAND
@@ -1020,6 +1029,7 @@ flowchart TD
     GATE_FIX_ON_FAILURE -- Yes --> FIX
     GATE_FIX_ON_FAILURE -- No --> EXECUTE_COMMAND_END
     FIX --> RUN_COMMAND
+    HAND_COMMAND_FIX_TO_HUMAN --> COMMAND_FIX_EXHAUSTED
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class RUN_COMMAND serviceNode
@@ -1183,6 +1193,19 @@ flowchart TD
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class CHECK_STAND_INS_CHANGED,SNAPSHOT_STAND_INS serviceNode
+```
+
+## Hand to Human
+
+```mermaid
+flowchart TD
+    HAND_TO_HUMAN[[Label the Ticket Human and Say What to Decide]]
+    HAND_TO_HUMAN_END(( ))
+
+    HAND_TO_HUMAN --> HAND_TO_HUMAN_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class HAND_TO_HUMAN serviceNode
 ```
 
 ## Implement External System Real Simulator

@@ -432,9 +432,14 @@ func TestFixDispatch_LoopsAreBounded(t *testing.T) {
 			if fix.Raw.MaxVisits != 2 {
 				t.Errorf("%s: FIX max-visits = %d, want 2", c.proc, fix.Raw.MaxVisits)
 			}
-			if fix.Raw.OnMaxVisits != c.halt {
-				t.Errorf("%s: FIX on-max-visits = %q, want %q", c.proc, fix.Raw.OnMaxVisits, c.halt)
+			// One retry then a person (optivem/gh-optivem#289): the cap goes
+			// to the hand-to-human call, which goes on to the halt when
+			// there is no ticket to hand to (every flow but characterize).
+			hand := proc.Nodes[fix.Raw.OnMaxVisits]
+			if hand.Raw.Process != "hand-to-human" {
+				t.Errorf("%s: FIX on-max-visits = %q (process %q), want a hand-to-human call", c.proc, fix.Raw.OnMaxVisits, hand.Raw.Process)
 			}
+			wantEdge(t, proc, fix.Raw.OnMaxVisits, c.halt, "")
 			// The exhausted terminal's halt kind is asserted by
 			// the quantified halt-terminals-are-error-end rule (`_EXHAUSTED`
 			// marker) in invariants_test.go; here we keep the process-
@@ -473,7 +478,10 @@ func TestVerifyTestsPass_NoProgressGuardWiring(t *testing.T) {
 	wantEdge(t, p, "CHECK_FIX_PROGRESS", "GATE_FIX_PROGRESSING", "")
 	wantEdge(t, p, "GATE_FIX_PROGRESSING", "GATE_CHARACTERIZE", "fix-loop-progressing == true")
 	wantEdge(t, p, "GATE_CHARACTERIZE", "FIX_UNEXPECTED_FAILING_TESTS", "characterize == false")
-	wantEdge(t, p, "GATE_FIX_PROGRESSING", "FIX_LOOP_NO_PROGRESS_EXHAUSTED", "fix-loop-progressing == false")
+	// Through the hand-off to a person (optivem/gh-optivem#289; a no-op
+	// without a ticket, so the halt still fires there).
+	wantEdge(t, p, "GATE_FIX_PROGRESSING", "HAND_NO_PROGRESS_TO_HUMAN", "fix-loop-progressing == false")
+	wantEdge(t, p, "HAND_NO_PROGRESS_TO_HUMAN", "FIX_LOOP_NO_PROGRESS_EXHAUSTED", "")
 
 	// 3. CHECK_FIX_PROGRESS is a service-task bound to the check-fix-progress
 	//    action; GATE_FIX_PROGRESSING binds the fix-loop-progressing gate.

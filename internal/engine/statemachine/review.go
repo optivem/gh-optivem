@@ -81,6 +81,25 @@ func (e *WaitingForReviewError) Error() string {
 	return fmt.Sprintf("waiting for review: unit %s: pull request %s is open", e.Unit, e.PR)
 }
 
+// HandedToHumanError ends a run whose gate failed its retry: the ticket was
+// labelled HumanLabel with a comment saying what a person must decide
+// (optivem/gh-optivem#289). It is a clean stop, not a failure: the caller
+// moves on (characterize's next call takes the next use case).
+type HandedToHumanError struct {
+	Ticket string // the ticket's URL or number
+	Gate   string // the gate that failed its retry
+	// Branch holds the run's unfinished work, when it was parked there.
+	Branch string
+}
+
+func (e *HandedToHumanError) Error() string {
+	msg := fmt.Sprintf("handed to a human: %s failed its retry; ticket %s labelled %q", e.Gate, e.Ticket, HumanLabel)
+	if e.Branch != "" {
+		msg += fmt.Sprintf("; the unfinished work is on branch %s", e.Branch)
+	}
+	return msg
+}
+
 // ReviewClosedError ends a run whose unit's PR was closed without a merge; the
 // ticket was labelled HumanLabel.
 type ReviewClosedError struct {

@@ -67,6 +67,12 @@ type RawNode struct {
 	// process for human adjudication. Required when MaxVisits > 0 and must
 	// reference a node in the same process.
 	OnMaxVisits string `yaml:"on-max-visits,omitempty"`
+	// MaxVisitsState names a state key whose positive integer value, when
+	// set, replaces MaxVisits for this run: one flow can cap a shared loop
+	// lower than the others (characterize retries each gate once,
+	// optivem/gh-optivem#289, while the story flows keep MaxVisits). Unset,
+	// zero or not a number: MaxVisits applies. Needs MaxVisits.
+	MaxVisitsState string `yaml:"max-visits-state,omitempty"`
 }
 
 // approvalPrimitives is the closed set of primitive process IDs that
@@ -238,11 +244,11 @@ func addNodes(id string, rp rawProcess, process *Process) error {
 // (runProcess routes there in place of the over-cap dispatch).
 func validateVisitCaps(id string, rp rawProcess, process *Process) error {
 	for _, rn := range rp.Nodes {
-		if rn.MaxVisits == 0 && rn.OnMaxVisits == "" {
+		if rn.MaxVisits == 0 && rn.OnMaxVisits == "" && rn.MaxVisitsState == "" {
 			continue
 		}
 		if rn.MaxVisits <= 0 {
-			return fmt.Errorf("process %q node %q: on-max-visits set without a positive max-visits", id, rn.ID)
+			return fmt.Errorf("process %q node %q: on-max-visits or max-visits-state set without a positive max-visits", id, rn.ID)
 		}
 		if rn.OnMaxVisits == "" {
 			return fmt.Errorf("process %q node %q: max-visits set without an on-max-visits target", id, rn.ID)

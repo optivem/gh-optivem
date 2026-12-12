@@ -72,6 +72,13 @@ The diagram and the specs' narratives stay as the requirements
 documentation. Every step on a review branch commits, with messages like
 "#characterize Characterize legacy system - ACCEPTANCE TESTS (UC-001)".
 
+One retry per gate: a fix loop (tests that will not pass, agent output or a
+command that fails) retries once. When the retry fails too, the use case's
+ticket is labelled human with a comment (the gate, the failure, what a
+person must decide), the unfinished work is parked on a branch, and the run
+ends with exit 0; the next run skips that use case until the label is
+removed.
+
 Safety gate: after every commit the run checks that no system code changed
 since the run started and that no test assertion was removed; either one
 halts the run. Stubs and simulators of external systems may change; the
@@ -96,7 +103,8 @@ as the optivem plugin): the run ends with one JSON object on the LAST line of
 stdout, and the exit code tells the outcome:
 
   exit 0  "result":"done"            the run's use case is characterized, or every
-                                     use case already has tests
+                                     use case already has tests (or waits for a
+                                     person), or it was handed to a person
   exit 1  "result":"failed"          "failed_step" (when a step can be named) and
                                      "error"; also setup failures (preflight, config)
   exit 2  "result":"needs-approval"  an approval gate needs a human: "gate" (and its

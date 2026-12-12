@@ -3,6 +3,7 @@ package statemachine
 import (
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 )
 
@@ -244,6 +245,29 @@ func (e *Engine) RunProcess(name string, ctx *Context) error {
 	return e.runProcess(process, ctx)
 }
 
+// maxVisits is the node's visit cap for this run: the positive integer in
+// state key MaxVisitsState when set, else MaxVisits (0: uncapped).
+func (n Node) maxVisits(ctx *Context) int {
+	if n.Raw.MaxVisits <= 0 || n.Raw.MaxVisitsState == "" {
+		return n.Raw.MaxVisits
+	}
+	var v int
+	switch x := ctx.Get(n.Raw.MaxVisitsState).(type) {
+	case int:
+		v = x
+	case int64:
+		v = int(x)
+	case float64:
+		v = int(x)
+	case string:
+		v, _ = strconv.Atoi(strings.TrimSpace(x))
+	}
+	if v > 0 {
+		return v
+	}
+	return n.Raw.MaxVisits
+}
+
 // pushVisitContext writes the visit count and cap into ctx.State and returns
 // a function that restores the prior values (or unsets the keys if absent).
 func pushVisitContext(ctx *Context, count, maxVisits int) func() {
@@ -284,7 +308,7 @@ func (e *Engine) runProcess(process *Process, ctx *Context) error {
 		// body — so the over-cap dispatch (e.g. a third opus·high fixer
 		// pass) is never spent. Layered under maxDispatchesPerProcess,
 		// which still catches non-progressing loops the cap doesn't govern.
-		if node.Raw.MaxVisits > 0 && visits[cur] >= node.Raw.MaxVisits {
+		if maxVisits := node.maxVisits(ctx); maxVisits > 0 && visits[cur] >= maxVisits {
 			cur = node.Raw.OnMaxVisits
 			continue
 		}
@@ -327,8 +351,8 @@ func execNode(process *Process, cur string, node Node, visit int, ctx *Context) 
 	// outside any loop frame sees no count (so it renders no attempt
 	// label). visit is 1-based (the caller increments visits[cur] first).
 	restoreVisit := func() { /* no visit context to restore: node isn't a loop node */ }
-	if node.Raw.MaxVisits > 0 {
-		restoreVisit = pushVisitContext(ctx, visit, node.Raw.MaxVisits)
+	if maxVisits := node.maxVisits(ctx); maxVisits > 0 {
+		restoreVisit = pushVisitContext(ctx, visit, maxVisits)
 	}
 	if node.Fn == nil {
 		return fmt.Errorf("process %q node %q: NodeFn not bound (call Bind first)", process.ID, cur)

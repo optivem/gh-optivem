@@ -1533,6 +1533,10 @@ processes:
       # trailers (Atdd-Ticket) scope to this run kind.
       ticket-id: characterize
       issue-title: "Characterize legacy system"
+      # One retry per gate (optivem/gh-optivem#289): the shared fix loops
+      # (execute-agent, execute-command) cap at this many fix passes
+      # (max-visits-state); the story flows keep their max-visits.
+      fix-retries: 1
       # Port-changed flags start false: the adapter layer's gate reads
       # system-driver-port-changed even when no DSL change set it.
       system-driver-port-changed: false
@@ -1662,8 +1666,10 @@ processes:
   # In review (tests) while a PR waits, Done once the tests PR is merged), and
   # a PR closed unmerged labels it `human`.
   #
-  # A use case that cannot go green halts the run (the fix loop's human
-  # halt).
+  # A use case that cannot go green after one retry goes to a person
+  # (optivem/gh-optivem#289): its ticket is labelled `human` with the gate,
+  # the failure and the decision, the call ends cleanly, and the next call
+  # picks the next use case.
   characterize-use-case:
     name: "Characterize Use Case"
     start: OPEN_USE_CASE_TICKET
@@ -1837,6 +1843,28 @@ processes:
       - {from: DELETE_USE_CASE_CRITERIA,  to: COMMIT_CRITERIA_DELETION}
       - {from: COMMIT_CRITERIA_DELETION,  to: OPEN_TESTS_PR}
       - {from: OPEN_TESTS_PR,             to: CHARACTERIZE_AND_REVIEW_USE_CASE_TESTS_END}
+
+  # One retry per gate, then a person (optivem/gh-optivem#289), as a call so
+  # its gate / decision params reach the action. Reusable by any flow: put it
+  # between a fix loop's on-max-visits and its halt. With a ticket in State
+  # (human-ticket) the ticket is labelled `human` with the gate, the failure
+  # and the decision, the unfinished work is parked on a branch and the call
+  # ends cleanly; with none, it returns and the caller's halt fires.
+  hand-to-human:
+    name: "Hand to Human"
+    start: HAND_TO_HUMAN
+    nodes:
+      - id: HAND_TO_HUMAN
+        type: service-task
+        action: hand-to-human
+        name: "Label the Ticket Human and Say What to Decide"
+
+      - id: HAND_TO_HUMAN_END
+        type: end-event
+        name: "No Ticket to Hand To"
+
+    sequence-flows:
+      - {from: HAND_TO_HUMAN, to: HAND_TO_HUMAN_END}
 
   # The engine PR step as a call (optivem/gh-optivem#296), so its pr-title /
   # pr-body / pr-base / message params are expanded when it is reached, from
@@ -3503,13 +3531,34 @@ processes:
         binding: characterize
         name: "Characterizing?"
 
-      # Same cap as FIX_UNEXPECTED_FAILING_TESTS.
+      # One retry on characterize (optivem/gh-optivem#289), then a person.
       - id: FIX_CHARACTERIZATION_FAILING_TESTS
         type: sub-flow
         process: fix-characterization-failing-tests
         name: "Fix Failing Characterization Tests"
-        max-visits: 2
-        on-max-visits: FIX_LOOP_EXHAUSTED
+        max-visits: 1
+        on-max-visits: HAND_FIX_LOOP_TO_HUMAN
+
+      # One retry, then a person (optivem/gh-optivem#289): with a ticket in
+      # State (human-ticket; characterize's use case ticket) it is labelled
+      # human with the failure and the decision, and the call ends cleanly;
+      # without one (the story flows) the halt below fires as before.
+      - id: HAND_FIX_LOOP_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Verify tests pass (the characterization fixer's retry)"
+          decision: "the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label."
+
+      # The no-progress guard's hand-off: the same, for a stalled loop.
+      - id: HAND_NO_PROGRESS_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Stalled Fix Loop to a Person"
+        params:
+          gate: "Verify tests pass (the fix loop made no progress)"
+          decision: "the fixer's last pass left the test failure unchanged. Read the failure: is the test or the system side wrong? Fix it by hand or say how, then remove the label."
 
       # No-progress guard (plan 20260615-1845 Step 4). Runs on the fail
       # branch BEFORE re-dispatching the fixer; fingerprints the failing
@@ -3604,7 +3653,9 @@ processes:
       - {from: GATE_TESTS_OUTCOME, to: UNKNOWN_TESTS_OUTCOME}
       - {from: CHECK_FIX_PROGRESS,   to: GATE_FIX_PROGRESSING}
       - {from: GATE_FIX_PROGRESSING, to: GATE_CHARACTERIZE,              when: "fix-loop-progressing == true"}
-      - {from: GATE_FIX_PROGRESSING, to: FIX_LOOP_NO_PROGRESS_EXHAUSTED, when: "fix-loop-progressing == false"}
+      - {from: GATE_FIX_PROGRESSING, to: HAND_NO_PROGRESS_TO_HUMAN,      when: "fix-loop-progressing == false"}
+      - {from: HAND_NO_PROGRESS_TO_HUMAN, to: FIX_LOOP_NO_PROGRESS_EXHAUSTED}
+      - {from: HAND_FIX_LOOP_TO_HUMAN,    to: FIX_LOOP_EXHAUSTED}
       - {from: GATE_CHARACTERIZE, to: FIX_UNEXPECTED_FAILING_TESTS,       when: "characterize == false"}
       - {from: GATE_CHARACTERIZE, to: FIX_CHARACTERIZATION_FAILING_TESTS, when: "characterize == true"}
       - {from: FIX_UNEXPECTED_FAILING_TESTS, to: GATE_FIX_FLOW_APPROVED}
@@ -3649,13 +3700,25 @@ processes:
         binding: characterize
         name: "Characterizing?"
 
-      # Same cap as FIX_UNEXPECTED_PASSING_TESTS.
+      # One retry on characterize (optivem/gh-optivem#289), then a person.
       - id: FIX_CHARACTERIZATION_PASSING_TESTS
         type: sub-flow
         process: fix-characterization-passing-tests
         name: "Fix Passing Characterization Tests"
-        max-visits: 2
-        on-max-visits: FIX_LOOP_EXHAUSTED
+        max-visits: 1
+        on-max-visits: HAND_FIX_LOOP_TO_HUMAN
+
+      # One retry, then a person (optivem/gh-optivem#289): with a ticket in
+      # State (human-ticket; characterize's use case ticket) it is labelled
+      # human with the failure and the decision, and the call ends cleanly;
+      # without one (the story flows) the halt below fires as before.
+      - id: HAND_FIX_LOOP_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Verify tests fail (the characterization fixer's retry)"
+          decision: "the tests expected to fail still pass after the fixer's retry. Does the test reach its assertion on the right path? Tighten it by hand, or confirm the pass is right, then remove the label."
 
       # Spec gate (optivem/gh-optivem#176): on the acceptance suite with the
       # story's merged-criteria set, every story criterion must be In progress
@@ -3714,6 +3777,7 @@ processes:
       - {from: GATE_TESTS_OUTCOME, to: UNKNOWN_TESTS_OUTCOME}
       - {from: GATE_CHARACTERIZE, to: FIX_UNEXPECTED_PASSING_TESTS,       when: "characterize == false"}
       - {from: GATE_CHARACTERIZE, to: FIX_CHARACTERIZATION_PASSING_TESTS, when: "characterize == true"}
+      - {from: HAND_FIX_LOOP_TO_HUMAN, to: FIX_LOOP_EXHAUSTED}
       - {from: FIX_UNEXPECTED_PASSING_TESTS, to: GATE_FIX_FLOW_APPROVED}
       - {from: FIX_CHARACTERIZATION_PASSING_TESTS, to: GATE_FIX_FLOW_APPROVED}
       - {from: GATE_FIX_FLOW_APPROVED, to: FIX_FLOW_NOT_APPROVED, when: "approval-outcome == rejected"}
@@ -5336,7 +5400,22 @@ processes:
         # After 2 fix passes the output is still invalid; halt for a human
         # to widen scope or adjudicate. Mirrors the verify-loop cap.
         max-visits: 2
-        on-max-visits: AGENT_FIX_EXHAUSTED
+        # characterize: one fix pass (its preset fix-retries: 1,
+        # optivem/gh-optivem#289), then a person.
+        max-visits-state: fix-retries
+        on-max-visits: HAND_AGENT_FIX_TO_HUMAN
+
+      # One retry, then a person (optivem/gh-optivem#289): with a ticket in
+      # State (human-ticket; characterize's use case ticket) it is labelled
+      # human with the failure and the decision, and the call ends cleanly;
+      # without one (the story flows) the halt below fires as before.
+      - id: HAND_AGENT_FIX_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Agent output check (the fixer's retry)"
+          decision: "the agent's output is still invalid (outputs or write scope) after the fixer's retry. Widen the scope, or do the step by hand, then remove the label."
 
       # Red reviewer loop (plan 20261109-1257); see the doc-block above.
       - id: GATE_REVIEWER_CONFIGURED
@@ -5509,6 +5588,7 @@ processes:
       - {from: GATE_FIX_ON_FAILURE,           to: FIX,             when: "fix-on-failure-enabled == true"}
       - {from: GATE_FIX_ON_FAILURE,           to: APPROVE_POST,         when: "fix-on-failure-enabled == false"}
       - {from: FIX,                      to: RUN_AGENT}
+      - {from: HAND_AGENT_FIX_TO_HUMAN,  to: AGENT_FIX_EXHAUSTED}
       - {from: GATE_REVIEWER_CONFIGURED,      to: RUN_REVIEWER,          when: "reviewer-configured == true"}
       - {from: GATE_REVIEWER_CONFIGURED,      to: APPROVE_POST,          when: "reviewer-configured == false"}
       - {from: RUN_REVIEWER,                  to: GATE_REVIEW_FINDINGS}
@@ -5581,7 +5661,22 @@ processes:
         # spinning. Layered under the engine-wide maxDispatchesPerProcess
         # backstop.
         max-visits: 2
-        on-max-visits: COMMAND_FIX_EXHAUSTED
+        # characterize: one fix pass (its preset fix-retries: 1,
+        # optivem/gh-optivem#289), then a person.
+        max-visits-state: fix-retries
+        on-max-visits: HAND_COMMAND_FIX_TO_HUMAN
+
+      # One retry, then a person (optivem/gh-optivem#289): with a ticket in
+      # State (human-ticket; characterize's use case ticket) it is labelled
+      # human with the failure and the decision, and the call ends cleanly;
+      # without one (the story flows) the halt below fires as before.
+      - id: HAND_COMMAND_FIX_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Command (the fixer's retry)"
+          decision: "the command still fails after the fixer's retry (likely outside the fixer's scope: build setup, dependencies, the environment). Fix the cause by hand, then remove the label."
 
       - id: EXECUTE_COMMAND_END
         type: end-event
@@ -5610,6 +5705,7 @@ processes:
       - {from: GATE_FIX_ON_FAILURE,    to: FIX,                  when: "fix-on-failure-enabled == true"}
       - {from: GATE_FIX_ON_FAILURE,    to: EXECUTE_COMMAND_END,  when: "fix-on-failure-enabled == false"}
       - {from: FIX,                    to: RUN_COMMAND}
+      - {from: HAND_COMMAND_FIX_TO_HUMAN, to: COMMAND_FIX_EXHAUSTED}
 
   # Q-late-5 (β-convention) routing: the fix-* task-name is derived as
   # `"fix-" + failure.kind` and passed into the inner `execute-agent`. No

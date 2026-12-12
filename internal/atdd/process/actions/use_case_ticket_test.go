@@ -178,3 +178,42 @@ func TestGhUseCaseTickets(t *testing.T) {
 		t.Fatalf("CreateUseCaseTicket = %+v, %v", tk, err)
 	}
 }
+
+// optivem/gh-optivem#289: a use case whose open ticket is labelled `human`
+// (a gate failed its retry) waits for a person: the pick skips it and takes
+// the next one; with every uncovered use case waiting, none is left.
+func TestPickNextUseCase_SkipsUseCaseWaitingForAPerson(t *testing.T) {
+	root := useCaseRepo(t)
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
+	human := UseCaseTicket{Number: 8, Title: "Characterize UC-002", URL: "https://github.com/o/r/issues/8", Labels: []string{UseCaseTicketLabel, statemachine.HumanLabel}}
+	tickets := &fakeUseCaseTickets{open: []UseCaseTicket{human}}
+	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Review: &fakePickReview{}, UseCaseTickets: tickets, Tracker: &useCaseStatusTracker{}})
+	ctx := layerCtx(t, root, "", "")
+	ctx.Set("ticket-id", "characterize")
+	if o := a.pickNextUseCase(ctx); o.Err != nil {
+		t.Fatal(o.Err)
+	}
+	if got := ctx.GetString(CtxKeyUseCaseID); got != "UC-001" {
+		t.Errorf("picked %q, want UC-001 (UC-002 waits for a person)", got)
+	}
+
+	tickets.open = append(tickets.open, UseCaseTicket{Number: 9, Title: "Characterize UC-001", URL: "https://github.com/o/r/issues/9", Labels: []string{"Human"}})
+	ctx = layerCtx(t, root, "", "")
+	ctx.Set("ticket-id", "characterize")
+	if o := a.pickNextUseCase(ctx); o.Err != nil {
+		t.Fatal(o.Err)
+	}
+	if left, _ := ctx.Get(CtxKeyUseCaseLeft).(bool); left {
+		t.Errorf("%s = true, want false (every uncovered use case waits for a person)", CtxKeyUseCaseLeft)
+	}
+}
+
+// open-use-case-ticket names the ticket a failed retry hands to a person
+// (optivem/gh-optivem#289).
+func TestOpenUseCaseTicket_SetsTheHumanTicket(t *testing.T) {
+	tickets := &fakeUseCaseTickets{open: []UseCaseTicket{{Number: 7, Title: "Characterize UC-001", URL: "https://github.com/o/r/issues/7"}}}
+	ctx, _ := openTicket(t, tickets, &fakePickReview{})
+	if got := ctx.GetString(CtxKeyHumanTicket); got != "https://github.com/o/r/issues/7" {
+		t.Errorf("%s = %q, want the use case ticket's URL", CtxKeyHumanTicket, got)
+	}
+}

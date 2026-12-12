@@ -65,6 +65,16 @@ type UseCaseTicket struct {
 	Labels []string
 }
 
+// HasLabel reports whether the ticket carries label (case-insensitive).
+func (t UseCaseTicket) HasLabel(label string) bool {
+	for _, l := range t.Labels {
+		if strings.EqualFold(l, label) {
+			return true
+		}
+	}
+	return false
+}
+
 // UseCaseTickets is the GitHub side of the use case tickets.
 type UseCaseTickets interface {
 	// OpenUseCaseTickets lists the open issues labelled UseCaseTicketLabel.
@@ -96,7 +106,7 @@ func findUseCaseTicket(tickets []UseCaseTicket, useCaseID string) (UseCaseTicket
 func useCaseTicketBody(useCaseID string) string {
 	return fmt.Sprintf("The characterization of use case **%s** (`gh optivem characterize`): its spec PR and its tests PR link here.\n\n"+
 		"The status follows the run: In progress while an agent works on the use case, In review (tests) while its spec PR or tests PR waits for a review, Done (and closed) once its tests PR is merged. "+
-		"The label `%s` means a person must decide something: a PR of the use case was closed unmerged.\n",
+		"The label `%s` means a person must decide something: a PR of the use case was closed unmerged, or a gate failed its one retry (the comment says what to decide); the run skips the use case until the label is removed.\n",
 		useCaseID, statemachine.HumanLabel)
 }
 
@@ -129,6 +139,9 @@ func (a actions) openUseCaseTicket(ctx *statemachine.Context) statemachine.Outco
 	ctx.Set(CtxKeyUseCaseIssue, strconv.Itoa(t.Number))
 	ctx.Set(CtxKeyUseCaseIssueURL, t.URL)
 	ctx.Set(CtxKeyUseCaseIssueHandle, handle)
+	// A gate that fails its retry hands this ticket to a person
+	// (optivem/gh-optivem#289).
+	ctx.Set(CtxKeyHumanTicket, t.URL)
 
 	status := tracker.StatusInProgress
 	ticket := ctx.GetString("ticket-id")

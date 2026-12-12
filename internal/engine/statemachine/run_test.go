@@ -1209,3 +1209,55 @@ processes:
 		})
 	}
 }
+
+// optivem/gh-optivem#289: max-visits-state lets one flow cap a shared loop
+// lower (a positive int in the named state key); unset, MaxVisits applies.
+func TestMaxVisitsState_OverridesTheCap(t *testing.T) {
+	const yaml = `
+processes:
+  loop:
+    name: "Loop"
+    start: WORK
+    nodes:
+      - id: WORK
+        type: service-task
+        action: do-work
+        name: "Work"
+        max-visits: 2
+        max-visits-state: fix-retries
+        on-max-visits: GAVE_UP
+      - id: GAVE_UP
+        type: halt
+        name: "Gave Up"
+    sequence-flows:
+      - {from: WORK, to: WORK}
+`
+	for _, tc := range []struct {
+		state any
+		want  int
+	}{{nil, 2}, {1, 1}, {"1", 1}, {0, 2}} {
+		eng, err := LoadBytes([]byte(yaml))
+		if err != nil {
+			t.Fatalf("LoadBytes: %v", err)
+		}
+		calls := 0
+		eng.ActionFn = func(string) NodeFn {
+			return func(*Context) Outcome { calls++; return Outcome{} }
+		}
+		eng.AgentFn = func(string) NodeFn { return func(*Context) Outcome { return Outcome{} } }
+		eng.GateFn = func(string) NodeFn { return func(*Context) Outcome { return Outcome{} } }
+		if err := eng.Bind(); err != nil {
+			t.Fatalf("Bind: %v", err)
+		}
+		ctx := NewContext()
+		if tc.state != nil {
+			ctx.Set("fix-retries", tc.state)
+		}
+		if err := eng.RunProcess("loop", ctx); err == nil || !strings.Contains(err.Error(), "GAVE_UP") {
+			t.Errorf("state %v: err = %v, want the GAVE_UP halt", tc.state, err)
+		}
+		if calls != tc.want {
+			t.Errorf("state %v: WORK ran %d times, want %d", tc.state, calls, tc.want)
+		}
+	}
+}

@@ -91,8 +91,16 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 			}
 		}
 	}
+	// A use case whose ticket is labelled `human` waits for a person and
+	// is skipped (optivem/gh-optivem#289) until the label is removed.
+	var waiting []string
 	for _, id := range order {
 		if covered[id] {
+			continue
+		}
+		if t, ok := findUseCaseTicket(open, id); ok && t.HasLabel(statemachine.HumanLabel) {
+			waiting = append(waiting, id)
+			fmt.Fprintf(a.deps.Out.Phase, "Use case %s waits for a person (its ticket %s is labelled %s); skipping it.\n", id, t.URL, statemachine.HumanLabel)
 			continue
 		}
 		r, err := a.pickReview().UnitReview(ticket, CharacterizeTestsUnitPrefix+id)
@@ -137,6 +145,10 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 		return statemachine.Outcome{}
 	}
 	ctx.Set(CtxKeyUseCaseLeft, false)
+	if len(waiting) > 0 {
+		fmt.Fprintf(a.deps.Out.Phase, "No use case left to characterize: %s wait for a person (label %s), every other one has tests.\n", strings.Join(waiting, ", "), statemachine.HumanLabel)
+		return statemachine.Outcome{}
+	}
 	fmt.Fprintf(a.deps.Out.Phase, "Every use case is covered (%d with tests); nothing to characterize.\n", len(order))
 	return statemachine.Outcome{}
 }

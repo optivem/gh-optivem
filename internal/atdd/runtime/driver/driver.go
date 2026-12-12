@@ -586,6 +586,14 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	}
 
 	runErr = asReviewYield(eng.RunProcess(entryProcess, sCtx))
+	// A gate that failed its retry handed the ticket to a person
+	// (optivem/gh-optivem#289): a clean end, not a failure; the next call
+	// moves on (characterize: the next use case).
+	var handed *statemachine.HandedToHumanError
+	if errors.As(runErr, &handed) {
+		fmt.Fprintf(opts.Out.Phase, "%s. This call is done; the next one moves on.\n", handed.Error())
+		runErr = nil
+	}
 	if runErr == nil {
 		runErr = unusedFeedbackError(opts.Checkpoint)
 	}
