@@ -371,6 +371,20 @@ processes:
         process: refactor-test-structure
         name: "Refactor Test Structure"
 
+      # Story statuses (optivem/gh-optivem#346): a story's status follows its
+      # PRs inside change-system-behavior (In review (tests|code), In
+      # progress, then Done or Todo from trunk CI once the code PR is
+      # merged), so a story never reaches MARK_IN_ACCEPTANCE. Bugs still do.
+      # Reuses the ticket-kind binding stamped by GATE_TICKET_KIND.
+      - id: GATE_STORY_STATUS
+        type: branch
+        binding: ticket-kind
+        name: "Story?"
+
+      - id: IMPLEMENT_STORY_END
+        type: end-event
+        name: "Story Status Set From Its PRs"
+
       - id: MARK_IN_ACCEPTANCE
         type: service-task
         action: move-to-in-acceptance
@@ -403,7 +417,9 @@ processes:
       - {from: GATE_TASK_SUBTYPE, to: REFACTOR_SYSTEM_STRUCTURE,          when: "task-subtype == system-refactor"}
       - {from: GATE_TASK_SUBTYPE, to: REFACTOR_TEST_STRUCTURE,            when: "task-subtype == test-refactor"}
       - {from: GATE_TASK_SUBTYPE, to: UNKNOWN_TASK_SUBTYPE}
-      - {from: CHANGE_SYSTEM_BEHAVIOR,             to: MARK_IN_ACCEPTANCE}
+      - {from: CHANGE_SYSTEM_BEHAVIOR,             to: GATE_STORY_STATUS}
+      - {from: GATE_STORY_STATUS,                  to: IMPLEMENT_STORY_END, when: "ticket-kind == story"}
+      - {from: GATE_STORY_STATUS,                  to: MARK_IN_ACCEPTANCE}
       - {from: COVER_SYSTEM_BEHAVIOR,              to: MARK_IN_ACCEPTANCE}
       - {from: REDESIGN_SYSTEM_STRUCTURE,          to: MARK_IN_ACCEPTANCE}
       - {from: REDESIGN_EXTERNAL_SYSTEM_STRUCTURE, to: MARK_IN_ACCEPTANCE}

@@ -1264,6 +1264,24 @@ func TestImplementTicket_TwoAxisRouting(t *testing.T) {
 		t.Errorf("task routes to %q, want GATE_TASK_SUBTYPE (regression: must not dead-end at UNKNOWN_TICKET_KIND)", got)
 	}
 
+	// After the change cycle (optivem/gh-optivem#346): a story's status
+	// follows its PRs, so it ends without MARK_IN_ACCEPTANCE; a bug still
+	// goes there, and so does every task cycle.
+	if got := route(t, "CHANGE_SYSTEM_BEHAVIOR", nil); got != "GATE_STORY_STATUS" {
+		t.Errorf("CHANGE_SYSTEM_BEHAVIOR routes to %q, want GATE_STORY_STATUS", got)
+	}
+	if got := route(t, "GATE_STORY_STATUS", map[string]string{"ticket-kind": "story"}); got != "IMPLEMENT_STORY_END" {
+		t.Errorf("story after the change cycle routes to %q, want IMPLEMENT_STORY_END (never MARK_IN_ACCEPTANCE)", got)
+	}
+	if got := route(t, "GATE_STORY_STATUS", map[string]string{"ticket-kind": "bug"}); got != "MARK_IN_ACCEPTANCE" {
+		t.Errorf("bug after the change cycle routes to %q, want MARK_IN_ACCEPTANCE (unchanged)", got)
+	}
+	for _, cycle := range []string{"COVER_SYSTEM_BEHAVIOR", "REDESIGN_SYSTEM_STRUCTURE", "REDESIGN_EXTERNAL_SYSTEM_STRUCTURE", "REFACTOR_SYSTEM_STRUCTURE", "REFACTOR_TEST_STRUCTURE"} {
+		if got := route(t, cycle, nil); got != "MARK_IN_ACCEPTANCE" {
+			t.Errorf("%s routes to %q, want MARK_IN_ACCEPTANCE (unchanged)", cycle, got)
+		}
+	}
+
 	// Subtype axis: each of the 5 subtypes reaches its cycle.
 	for _, tc := range []struct{ subtype, cycle string }{
 		{"legacy-coverage", "COVER_SYSTEM_BEHAVIOR"},
