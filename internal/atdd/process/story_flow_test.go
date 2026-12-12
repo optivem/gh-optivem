@@ -7,6 +7,8 @@ package process_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +17,9 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/process"
 	"github.com/optivem/gh-optivem/internal/atdd/process/gates"
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
+	"github.com/optivem/gh-optivem/internal/atdd/process/verify/testcheck"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // storyHost is an in-memory GitHub: PRs by head branch, issue labels.
@@ -161,6 +165,17 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 				}
 				ctx.Set("review-pr-url", res.PR)
 				return statemachine.Outcome{}
+			}
+			if name == "check-weak-assertions" {
+				if root := ctx.GetString(storyWeakRootKey); root != "" {
+					// The real check over the test's own source tree.
+					if err := b.record("action:" + name); err != nil {
+						return statemachine.Outcome{Err: err}
+					}
+					return testcheck.WeakAssertionsNode(func(c *statemachine.Context) (testcheck.Inputs, error) {
+						return testcheck.Inputs{Lang: projectconfig.LangDotnet, Roots: []string{root}, Names: splitNames(c.GetString("test-names"))}, nil
+					}, nil)(ctx)
+				}
 			}
 			switch name {
 			case "resolve-inner-loop":
@@ -517,4 +532,88 @@ func TestStoryFlow_ReachesNoOtherRefactorCycle(t *testing.T) {
 	if refactors == 0 {
 		t.Error("the story's refactor step no longer reaches refactor-system-structure")
 	}
+}
+
+// storyWeakRootKey (test only) names a directory of test source: when set,
+// runStory runs the real weak-assertion check over it instead of a no-op.
+const storyWeakRootKey = "test-weak-assertion-root"
+
+func splitNames(s string) []string {
+	var out []string
+	for _, n := range strings.Split(s, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+const storyWeakSrc = `namespace SystemTests;
+
+public class GiftWrapTest : BaseAcceptanceTest
+{
+    [Theory]
+    public async Task StrongTest(Channel channel)
+    {
+        await Scenario(channel)
+            .When().PlaceOrder().WithGiftWrap()
+            .Then().ShouldSucceed()
+            .And().Order()
+            .HasGiftWrapPrice(5.00m);
+    }
+
+    [Theory]
+    public async Task SuccessOnlyTest(Channel channel)
+    {
+        await Scenario(channel)
+            .When().PlaceOrder().WithGiftWrap()
+            .Then().ShouldSucceed();
+    }
+}
+`
+
+// runStoryWithTests walks the story with the given new tests, checked by the
+// real weak-assertion check over storyWeakSrc.
+func runStoryWithTests(t *testing.T, names ...string) *storyWalk {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "GiftWrapTest.cs"), []byte(storyWeakSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return runStory(t, "story", nil, func(ctx *statemachine.Context) {
+		ctx.Set(storyWeakRootKey, dir)
+		ctx.Set("test-names", strings.Join(names, ","))
+	})
+}
+
+// The story's verified test side is checked for weak assertions before the
+// tests commit (optivem/gh-optivem#350): a test that asserts an outcome goes
+// on to the commit and the tests PR.
+func TestStoryFlow_StrongTestPassesTheWeakAssertionCheck(t *testing.T) {
+	w := runStoryWithTests(t, "StrongTest")
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(w.run.err, &waiting) {
+		t.Fatalf("run err = %v, want waiting for review; trail %q", w.run.err, w.run.events)
+	}
+	w.run.wantInOrder(t, "agent:story-test-writer", "cmd:run-tests", "action:check-weak-assertions", "commit:ACCEPTANCE TESTS", "pr:tests:story/1-tests")
+}
+
+// A new test that only asserts success fails the step, naming the test, and
+// nothing is committed or offered as a tests PR.
+func TestStoryFlow_WeakTestFailsBeforeTheTestsCommit(t *testing.T) {
+	w := runStoryWithTests(t, "StrongTest", "SuccessOnlyTest")
+	if w.run.err == nil {
+		t.Fatalf("run passed; want the weak-assertion check to fail; trail %q", w.run.events)
+	}
+	msg := w.run.err.Error()
+	if !strings.Contains(msg, "SuccessOnlyTest") || strings.Contains(msg, "StrongTest (") {
+		t.Errorf("err = %q, want it to name SuccessOnlyTest only", msg)
+	}
+	if n := w.run.count("commit:ACCEPTANCE TESTS"); n != 0 {
+		t.Errorf("tests committed %d times after a weak test", n)
+	}
+	if len(w.host.opened) != 0 {
+		t.Errorf("opened %d PRs after a weak test", len(w.host.opened))
+	}
+	w.run.wantInOrder(t, "agent:story-test-writer", "cmd:run-tests", "action:check-weak-assertions")
 }

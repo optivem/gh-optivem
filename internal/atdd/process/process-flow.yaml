@@ -2467,6 +2467,17 @@ processes:
           suite: acceptance
           test-names: ${test-names}
 
+      # The new tests are verified: each must assert the outcome the story
+      # asks for, not only success / no error, before the tests commit
+      # (optivem/gh-optivem#350, the check characterize runs since
+      # optivem/gh-optivem#287). A weak test fails the step, naming it (State
+      # weak-assertion-tests). The check reads the test source only, so the
+      # red verify above is enough.
+      - id: CHECK_WEAK_ASSERTIONS
+        type: service-task
+        action: check-weak-assertions
+        name: "Check New Tests Assert an Outcome"
+
       - id: COMMIT_TEST_SIDE
         type: sub-flow
         process: commit
@@ -2490,7 +2501,8 @@ processes:
       - {from: WRITE_STORY_TESTS,            to: COMPILE_TESTS}
       - {from: COMPILE_TESTS,                to: START_SYSTEM}
       - {from: START_SYSTEM,                 to: VERIFY_TESTS_FAIL_ACCEPTANCE}
-      - {from: VERIFY_TESTS_FAIL_ACCEPTANCE, to: COMMIT_TEST_SIDE}
+      - {from: VERIFY_TESTS_FAIL_ACCEPTANCE, to: CHECK_WEAK_ASSERTIONS}
+      - {from: CHECK_WEAK_ASSERTIONS,        to: COMMIT_TEST_SIDE}
       - {from: COMMIT_TEST_SIDE,             to: VALIDATE_CHANNELS_REGISTERED}
       - {from: VALIDATE_CHANNELS_REGISTERED, to: WRITE_STORY_TEST_SIDE_END}
 

@@ -1732,6 +1732,7 @@ flowchart TD
     COMPILE_TESTS[Compile Tests]
     START_SYSTEM[Start System]
     VERIFY_TESTS_FAIL_ACCEPTANCE["Verify Acceptance Tests Fail — see § verify-tests-fail<br/>suite = acceptance"]
+    CHECK_WEAK_ASSERTIONS[[Check New Tests Assert an Outcome]]
     COMMIT_TEST_SIDE["Commit Acceptance Tests, DSL and Drivers — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE TESTS"]
     VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
     WRITE_STORY_TEST_SIDE_END(( ))
@@ -1739,12 +1740,13 @@ flowchart TD
     WRITE_STORY_TESTS --> COMPILE_TESTS
     COMPILE_TESTS --> START_SYSTEM
     START_SYSTEM --> VERIFY_TESTS_FAIL_ACCEPTANCE
-    VERIFY_TESTS_FAIL_ACCEPTANCE --> COMMIT_TEST_SIDE
+    VERIFY_TESTS_FAIL_ACCEPTANCE --> CHECK_WEAK_ASSERTIONS
+    CHECK_WEAK_ASSERTIONS --> COMMIT_TEST_SIDE
     COMMIT_TEST_SIDE --> VALIDATE_CHANNELS_REGISTERED
     VALIDATE_CHANNELS_REGISTERED --> WRITE_STORY_TEST_SIDE_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class VALIDATE_CHANNELS_REGISTERED serviceNode
+    class CHECK_WEAK_ASSERTIONS,VALIDATE_CHANNELS_REGISTERED serviceNode
 ```
 
 ## Write the Story's Test Side
