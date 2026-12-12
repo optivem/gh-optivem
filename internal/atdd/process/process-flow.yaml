@@ -1216,7 +1216,8 @@ processes:
   #   PICK_USE_CASE          one use case per call (optivem/gh-optivem#306),
   #                          picked in code: the highest-priority use case
   #                          with no tests yet, after the uncovered use cases
-  #                          it depends on. No agent, no prompt; the first
+  #                          it depends on (the dependencies the specs added
+  #                          to the use case diagram, optivem/gh-optivem#307). No agent, no prompt; the first
   #                          call after the diagram's merge is the pilot.
   #                          None left: the call says every use case is
   #                          covered and goes to the final safety gate (exit
@@ -1353,10 +1354,10 @@ processes:
   #
   #   1. USE_CASE_SPEC: the spec (one agent: narrative, business rules with
   #      their source evidence, acceptance criteria with the ESCC section,
-  #      dependencies, external systems, suspicious behaviour) -> safety
-  #      gate -> the spec PR;
-  #      REORDER_USE_CASES: a dependency not covered yet ends the call after
-  #      the spec (its spec PR stays); the next call picks the dependency;
+  #      dependencies, external systems, suspicious behaviour); the
+  #      dependencies it derives go into the use case diagram, and each use
+  #      case it depends on that has no spec yet is specced too
+  #      (optivem/gh-optivem#307) -> safety gate -> the spec PR;
   #   2. USE_CASE_TESTS: on the use case's review branch, the test layers,
   #      the `human` tickets for the behaviour the spec flagged as looking
   #      wrong (the tests still pin it), the WIP gate removal and the
@@ -1379,16 +1380,6 @@ processes:
           pr-body: "The spec of use case ${use-case-id} (narrative, business rules with their source, acceptance criteria, dependencies, external systems, suspicious behaviour), written from the source code: what the system does today, quirks included. Merge this PR to approve it; characterize then writes the use case's tests against it in a tests PR. Edit the spec on the branch before merging to correct it. Close it unmerged to hand the run to a person; to have the spec written again, close it and delete its branch, then run characterize again."
           message: "#${ticket-id} ${issue-title} - USE CASE SPEC (${use-case-id})"
 
-      - id: REORDER_USE_CASES
-        type: service-task
-        action: reorder-use-cases
-        name: "Re-order If a Dependency Is Not Done"
-
-      - id: GATE_USE_CASE_DEFERRED
-        type: branch
-        binding: use-case-deferred
-        name: "Deferred Behind a Dependency?"
-
       # A resumable unit (driver resumableUnits) with a review PR.
       - id: USE_CASE_TESTS
         type: sub-flow
@@ -1399,19 +1390,17 @@ processes:
         type: end-event
         name: "Use Case Characterized"
 
-      - id: USE_CASE_DEFERRED_END
-        type: end-event
-        name: "Use Case Waits for Its Dependency"
-
     sequence-flows:
-      - {from: USE_CASE_SPEC,            to: REORDER_USE_CASES}
-      - {from: REORDER_USE_CASES,        to: GATE_USE_CASE_DEFERRED}
-      - {from: GATE_USE_CASE_DEFERRED,   to: USE_CASE_DEFERRED_END,     when: "use-case-deferred == true"}
-      - {from: GATE_USE_CASE_DEFERRED,   to: USE_CASE_TESTS,            when: "use-case-deferred == false"}
-      - {from: USE_CASE_TESTS,           to: CHARACTERIZE_USE_CASE_END}
+      - {from: USE_CASE_SPEC,  to: USE_CASE_TESTS}
+      - {from: USE_CASE_TESTS, to: CHARACTERIZE_USE_CASE_END}
 
   # The spec unit of one use case (optivem/gh-optivem#296): the spec writer,
-  # the safety gate on its working tree, then the engine PR step, which
+  # which also adds the dependencies it derives from the criteria to the use
+  # case diagram; then, one at a time, the spec of each use case it
+  # transitively depends on that has no spec yet (next-unspecced-dependency,
+  # optivem/gh-optivem#307: the loop ends, as each pass specs one use case and
+  # a pass that specs none fails); the safety gate on the working tree, then
+  # the engine PR step, which
   # commits the spec on the unit's review branch (with the unit's resume
   # trailers), opens the spec PR and ends the call. The pr-title / pr-body /
   # message params come from the calling node.
@@ -1425,6 +1414,24 @@ processes:
         name: "Write the Use Case Spec"
         params:
           use-case-id: ${use-case-id}
+          discovered-external-port-paths: ""
+
+      - id: NEXT_UNSPECCED_DEPENDENCY
+        type: service-task
+        action: next-unspecced-dependency
+        name: "Find a Dependency With No Spec Yet"
+
+      - id: GATE_DEPENDENCY_TO_SPEC
+        type: branch
+        binding: dependency-to-spec-left
+        name: "Dependency to Spec?"
+
+      - id: WRITE_DEPENDENCY_SPEC
+        type: sub-flow
+        process: write-legacy-use-case-spec
+        name: "Write the Dependency's Spec"
+        params:
+          use-case-id: ${dependency-to-spec}
           discovered-external-port-paths: ""
 
       - id: SAFETY_GATE_SPEC
@@ -1442,8 +1449,12 @@ processes:
         name: "Use Case Spec Approved"
 
     sequence-flows:
-      - {from: WRITE_SPEC,       to: SAFETY_GATE_SPEC}
-      - {from: SAFETY_GATE_SPEC, to: OPEN_REVIEW_PR}
+      - {from: WRITE_SPEC,                to: NEXT_UNSPECCED_DEPENDENCY}
+      - {from: NEXT_UNSPECCED_DEPENDENCY, to: GATE_DEPENDENCY_TO_SPEC}
+      - {from: GATE_DEPENDENCY_TO_SPEC,   to: WRITE_DEPENDENCY_SPEC,     when: "dependency-to-spec-left == true"}
+      - {from: GATE_DEPENDENCY_TO_SPEC,   to: SAFETY_GATE_SPEC,          when: "dependency-to-spec-left == false"}
+      - {from: WRITE_DEPENDENCY_SPEC,     to: NEXT_UNSPECCED_DEPENDENCY}
+      - {from: SAFETY_GATE_SPEC,          to: OPEN_REVIEW_PR}
       - {from: OPEN_REVIEW_PR,   to: WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END}
 
   # The tests unit of one use case (optivem/gh-optivem#296), after its spec PR
@@ -4294,8 +4305,8 @@ processes:
 
   # Characterize (plan 20261110-1130, optivem/gh-optivem#305): the use case
   # diagram from the source code, every use case with a proposed priority
-  # (read by order-use-cases-by-priority); no dependency diagram and no single
-  # pick. `scope: none` like
+  # (read by pick-next-use-case); no dependencies (the specs add them,
+  # optivem/gh-optivem#307) and no single pick. `scope: none` like
   # merge-use-cases: it writes only the use case spec, no code layer; the
   # safety gate checks the system code after the commit.
   write-legacy-use-case-diagram:
@@ -4325,8 +4336,9 @@ processes:
   # Characterize (optivem/gh-optivem#300): one use case's whole spec from the
   # source code in one dispatch: the narrative, the business rules (each with
   # its source evidence), the acceptance criteria with the ESCC section, the
-  # use case's dependencies on other use cases (it may add a found dependency
-  # to the dependency diagram) and the external systems it uses. `scope: none`
+  # use case's dependencies on other use cases (it adds them to the use case
+  # diagram's dependencies section, optivem/gh-optivem#307) and the external
+  # systems it uses. `scope: none`
   # like merge-use-cases (spec only, under the use cases dir).
   # characterize-use-case deletes the criteria (delete-use-case-criteria) once
   # the use case's tests are green.

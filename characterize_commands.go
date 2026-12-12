@@ -48,7 +48,10 @@ The run starts the system once, then:
      title; the merge is the approval, there is no terminal prompt:
      - the spec PR: one agent writes the spec (narrative, business rules,
        acceptance criteria, dependencies, external systems, suspicious
-       behaviour). The run stops there; merge it and run again.
+       behaviour). The dependencies it derives from the criteria go into
+       the use case diagram, and each use case it depends on that has no
+       spec yet is specced in the same PR. The run stops there; merge it
+       and run again.
      - the tests PR: the acceptance tests (external systems, acceptance
        tests, DSL, drivers) until they pass against the running system, the
        WIP gate removal and the criteria deletion (the tagged tests are the

@@ -25,11 +25,13 @@ type DependencyEdge struct {
 	From, To, Reason string
 }
 
-// Dependency diagram format (the legacy-use-case-diagram-writer prompt documents
-// the same): the file holds exactly one fenced ```mermaid block whose first
-// line is `flowchart <dir>`; inside it every non-blank line is one of
+// Dependency diagram format (the legacy-use-case-spec-writer prompt documents
+// the same; characterize keeps it in the `## Use case dependencies` section of
+// the use case diagram, optivem/gh-optivem#307): the content holds exactly one
+// fenced ```mermaid block whose first line is `flowchart <dir>`; inside it
+// every non-blank line is one of
 //
-//	UC-001["Register Product"]                 a use case (node); every use case is declared
+//	UC-001["Register Product"]                 a use case (node); every use case an edge names is declared
 //	UC-001 -->|"orders need a product"| UC-002 an edge with its one-line reason
 //	%% comment
 //

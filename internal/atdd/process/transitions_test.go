@@ -1506,9 +1506,10 @@ func TestMergeUseCases_AgentContract(t *testing.T) {
 func TestBackEdgesAreAudited(t *testing.T) {
 	eng := loadSnapshot(t)
 	want := map[string]bool{
-		"execute-agent: FIX -> RUN_AGENT":              true,
-		"execute-agent: REQUEST_REVISION -> RUN_AGENT": true,
-		"execute-command: FIX -> RUN_COMMAND":          true,
+		"execute-agent: FIX -> RUN_AGENT": true,
+		"write-and-review-legacy-use-case-spec: WRITE_DEPENDENCY_SPEC -> NEXT_UNSPECCED_DEPENDENCY": true,
+		"execute-agent: REQUEST_REVISION -> RUN_AGENT":                                              true,
+		"execute-command: FIX -> RUN_COMMAND":                                                       true,
 		// Align loop (plan 20261109-1255): capped by max-visits 5 on
 		// REFINE_ACCEPTANCE_CRITERIA, then AC_REFINEMENT_EXHAUSTED.
 		"refine-backlog-item: RECORD_REFINEMENT_FEEDBACK -> REFINE_ACCEPTANCE_CRITERIA": true,

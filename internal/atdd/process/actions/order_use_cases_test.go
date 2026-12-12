@@ -7,13 +7,22 @@ import (
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
-// dependencyDiagram renders a dependencies.md over UC-001..UC-006 with the
-// given edges ("UC-A>UC-B": B needs data A creates).
-func dependencyDiagram(edges ...string) string {
+// withDependencies appends the use case diagram's dependencies section
+// (optivem/gh-optivem#307) with the given edges ("UC-A>UC-B": B needs data A
+// creates), declaring each use case an edge names.
+func withDependencies(diagram string, edges ...string) string {
 	var b strings.Builder
-	b.WriteString("# Use case dependencies\n\n```mermaid\nflowchart LR\n")
-	for _, n := range []string{"UC-001", "UC-002", "UC-003", "UC-004", "UC-005", "UC-006"} {
-		b.WriteString("    " + n + "[\"Use case " + n + "\"]\n")
+	b.WriteString(diagram)
+	b.WriteString("\n" + UseCaseDependenciesHeading + "\n\n```mermaid\nflowchart LR\n")
+	seen := map[string]bool{}
+	for _, e := range edges {
+		from, to, _ := strings.Cut(e, ">")
+		for _, n := range []string{from, to} {
+			if !seen[n] {
+				seen[n] = true
+				b.WriteString("    " + n + "[\"Use case " + n + "\"]\n")
+			}
+		}
 	}
 	for _, e := range edges {
 		from, to, _ := strings.Cut(e, ">")
@@ -23,60 +32,70 @@ func dependencyDiagram(edges ...string) string {
 	return b.String()
 }
 
-// orderRepo holds the dependency diagram; each id in done gets a tagged
-// acceptance test and no use case file (its criteria deleted), so it is done.
-// UC-001's file is the criteria-free useCaseWithoutESCC and UC-002's the one
-// with a criterion: UC-001 is done once tagged, UC-002 never is.
-func orderRepo(t *testing.T, diagram string, done ...string) string {
+// specFile is a minimal spec of use case id.
+func specFile(id string) string {
+	return "---\nid: " + id + "\ntitle: Use case " + id + "\n---\n\n## Narrative\n\nIt does things.\n"
+}
+
+func nextDependency(t *testing.T, root, cur string, prev string) (string, bool, error) {
 	t.Helper()
+	ctx := statemachine.NewContext()
+	ctx.Set(CtxKeyUseCaseID, cur)
+	if prev != "" {
+		ctx.Set(CtxKeyDependencyToSpec, prev)
+	}
+	out := loopActions(root).nextUnspeccedDependency(ctx)
+	left, _ := ctx.Get(CtxKeyDependencyToSpecLeft).(bool)
+	return ctx.GetString(CtxKeyDependencyToSpec), left, out.Err
+}
+
+// optivem/gh-optivem#307: the use cases the current one transitively depends
+// on that have no spec yet are specced in the same call, one at a time; a
+// use case without dependencies has none to spec.
+func TestNextUnspeccedDependency(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/dependencies.md", diagram)
-	for _, id := range done {
-		writeRepoFile(t, root, "system-test/at/"+strings.ReplaceAll(id, "-", "")+"Test.java",
-			taggedJavaTest(strings.ReplaceAll(id, "-", "")+"Test", map[string]string{"should" + strings.ReplaceAll(id, "-", ""): id + ".1"}))
-	}
-	return root
-}
+	// UC-002 needs UC-003, which needs UC-004; UC-001 needs nothing.
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md",
+		withDependencies(useCaseDiagram("UC-001=1", "UC-002=2", "UC-003=3", "UC-004=4"), "UC-003>UC-002", "UC-004>UC-003"))
 
-// Default graph: UC-003 needs UC-001 and UC-002, UC-004 needs UC-003, UC-005
-// needs UC-006.
-var defaultEdges = []string{"UC-002>UC-003", "UC-001>UC-003", "UC-003>UC-004", "UC-006>UC-005"}
-
-func TestReorderUseCases_NewDependencyDefersCurrent(t *testing.T) {
-	// UC-003's spec added UC-006 --> UC-003, and UC-006 is not covered: the
-	// call ends after UC-003's spec.
-	root := orderRepo(t, dependencyDiagram(append(defaultEdges, "UC-006>UC-003")...), "UC-001", "UC-002")
-	ctx := statemachine.NewContext()
-	ctx.Set(CtxKeyUseCaseID, "UC-003")
-	if out := loopActions(root).reorderUseCases(ctx); out.Err != nil {
-		t.Fatal(out.Err)
+	if dep, left, err := nextDependency(t, root, "UC-001", ""); err != nil || left || dep != "" {
+		t.Errorf("UC-001 = %q, %v, %v; want none left", dep, left, err)
 	}
-	if v, _ := ctx.Get(CtxKeyUseCaseDeferred).(bool); !v {
-		t.Error("use-case-deferred = false, want true")
+	dep, left, err := nextDependency(t, root, "UC-002", "")
+	if err != nil || !left || dep != "UC-003" {
+		t.Fatalf("UC-002 = %q, %v, %v; want UC-003", dep, left, err)
 	}
-}
-
-func TestReorderUseCases_DependenciesCoveredGoesOn(t *testing.T) {
-	root := orderRepo(t, dependencyDiagram(defaultEdges...), "UC-001", "UC-002")
-	a := loopActions(root)
-	ctx := statemachine.NewContext()
-	ctx.Set(CtxKeyUseCaseID, "UC-003")
-	if out := a.reorderUseCases(ctx); out.Err != nil {
-		t.Fatal(out.Err)
+	// The spec writer did not write UC-003's spec: loud, not a loop.
+	if _, _, err := nextDependency(t, root, "UC-002", "UC-003"); err == nil || !strings.Contains(err.Error(), "still has no spec") {
+		t.Errorf("unwritten dependency spec: err = %v", err)
 	}
-	if v, ok := ctx.Get(CtxKeyUseCaseDeferred).(bool); !ok || v {
-		t.Errorf("use-case-deferred = %v, want false", ctx.Get(CtxKeyUseCaseDeferred))
+	writeRepoFile(t, root, "docs/use-cases/UC-003-x/acceptance-criteria.md", specFile("UC-003"))
+	if dep, left, err := nextDependency(t, root, "UC-002", "UC-003"); err != nil || !left || dep != "UC-004" {
+		t.Errorf("after UC-003's spec = %q, %v, %v; want UC-004", dep, left, err)
 	}
-	if out := a.reorderUseCases(statemachine.NewContext()); out.Err == nil {
+	writeRepoFile(t, root, "docs/use-cases/UC-004-y/acceptance-criteria.md", specFile("UC-004"))
+	if dep, left, err := nextDependency(t, root, "UC-002", "UC-004"); err != nil || left || dep != "" {
+		t.Errorf("all specced = %q, %v, %v; want none left", dep, left, err)
+	}
+	if _, _, err := nextDependency(t, root, "", ""); err == nil {
 		t.Error("no current use case must error")
 	}
 }
 
-func TestReorderUseCases_DiagramErrors(t *testing.T) {
-	ctx := statemachine.NewContext()
-	ctx.Set(CtxKeyUseCaseID, "UC-001")
-	cycle := orderRepo(t, dependencyDiagram("UC-001>UC-002", "UC-002>UC-001"))
-	if out := loopActions(cycle).reorderUseCases(ctx); out.Err == nil || !strings.Contains(out.Err.Error(), "cycle") {
-		t.Errorf("cycle: err = %v", out.Err)
+func TestUseCaseDependencies_Errors(t *testing.T) {
+	for name, c := range map[string]struct {
+		edges []string
+		want  string
+	}{
+		"cycle":           {[]string{"UC-001>UC-002", "UC-002>UC-001"}, "cycle"},
+		"undeclared edge": {[]string{"UC-009>UC-001"}, "UC-009"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := useCaseRepo(t)
+			writeRepoFile(t, root, "docs/use-cases/use-cases.md", withDependencies(useCaseDiagram("UC-001=1", "UC-002=2"), c.edges...))
+			if _, _, err := loopActions(root).useCaseDependencies(); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want it to name %s", err, c.want)
+			}
+		})
 	}
 }

@@ -151,7 +151,7 @@ func TestRegisterAll_AllActionsRegistered(t *testing.T) {
 		"snapshot-stand-ins",
 		"check-stand-ins-changed",
 		"pick-next-use-case",
-		"reorder-use-cases",
+		"next-unspecced-dependency",
 		"check-story-criteria-not-passing",
 		"check-story-criteria-verified",
 		"check-story-criteria-verified-all",

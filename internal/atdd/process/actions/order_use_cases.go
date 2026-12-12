@@ -1,9 +1,7 @@
 package actions
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,70 +11,145 @@ import (
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
-// Use case dependencies of the characterize flow (plan 20261110-1130). The
-// dependency diagram (spec.DependencyDiagramFile in the use cases dir, parsed
-// by spec.ParseDependencies) holds the "B needs data A creates" edges; a
-// dependency cycle or an edge naming an undeclared use case is a hard error,
-// as is a use case file whose id the diagram does not declare. Without a
-// dependency diagram the use cases come from the use case diagram's
-// priorities table, with no edges.
+// Use case dependencies of the characterize flow (optivem/gh-optivem#307).
+// They come from the specs, not from the diagram writer: the spec agent
+// derives them from each criterion's Given/When/Then and adds them to the use
+// case diagram (spec.UseCaseDiagramFile) under UseCaseDependenciesHeading, in
+// the use case's spec PR. The section holds one mermaid block in the
+// spec.ParseDependencies format (a node line per use case an edge names, then
+// `UC-A -->|"<reason>"| UC-B`: B needs data A creates); a cycle, an edge or
+// node naming a use case the diagram's priorities table does not list, and a
+// use case file the table does not list are hard errors.
 //
-// pick-next-use-case (use_case_pick.go) picks one use case per call from
-// them; reorder-use-cases runs after the use case's spec:
+// next-unspecced-dependency runs in the spec unit after the use case's spec:
+// it picks one use case the current one transitively depends on that has no
+// spec yet, so the spec unit specs it too, in the same call and the same spec
+// PR (the unit loops until none is left).
 //
-//   - reads use-case-id;
-//   - writes use-case-deferred (bool): true when the spec added a dependency
-//     on a use case not covered yet. The use case then ends this call after
-//     its spec (its spec PR stays), and the next call picks the dependency
-//     first.
+// State keys: reads use-case-id; writes dependency-to-spec (the use case to
+// spec next) and dependency-to-spec-left (bool, the loop's branch signal).
 //
 // A use case is covered when at least one acceptance test on the current
 // branch is tagged with one of its UC-NNN.M criteria (its tests PR merged):
 // re-derived from the files, so a resumed call decides the same.
 
+// UseCaseDependenciesHeading starts the dependencies section of the use case
+// diagram.
+const UseCaseDependenciesHeading = "## Use case dependencies"
+
 const (
-	// CtxKeyUseCaseDeferred is the reorder verdict.
-	CtxKeyUseCaseDeferred = "use-case-deferred"
+	// CtxKeyDependencyToSpec is the dependency the spec unit specs next.
+	CtxKeyDependencyToSpec = "dependency-to-spec"
+	// CtxKeyDependencyToSpecLeft is the dependency loop's branch signal.
+	CtxKeyDependencyToSpecLeft = "dependency-to-spec-left"
 )
 
-func (a actions) reorderUseCases(ctx *statemachine.Context) statemachine.Outcome {
+func (a actions) nextUnspeccedDependency(ctx *statemachine.Context) statemachine.Outcome {
 	fail := func(err error) statemachine.Outcome {
-		return statemachine.Outcome{Err: fmt.Errorf("reorder-use-cases: %w", err)}
-	}
-	deps, covered, err := a.useCaseDependencies()
-	if err != nil {
-		return fail(err)
-	}
-	if _, err := deps.Order(nil); err != nil {
-		return fail(err)
+		return statemachine.Outcome{Err: fmt.Errorf("next-unspecced-dependency: %w", err)}
 	}
 	cur := strings.TrimSpace(ctx.GetString(CtxKeyUseCaseID))
 	if cur == "" {
 		return fail(fmt.Errorf("%s is not in State; a use case must have been picked first", CtxKeyUseCaseID))
 	}
-	if _, ok := deps.Titles[cur]; !ok {
-		return fail(fmt.Errorf("use case %s is not in the dependency diagram %s", cur, spec.DependencyDiagramFile))
+	deps, _, err := a.useCaseDependencies()
+	if err != nil {
+		return fail(err)
+	}
+	ucs, _, err := a.loadUseCases()
+	if err != nil {
+		return fail(err)
+	}
+	specced := map[string]bool{}
+	for _, uc := range ucs {
+		specced[uc.ID] = true
 	}
 	var missing []string
 	for id := range deps.Prerequisites()[cur] {
-		if !covered[id] {
+		if id != cur && !specced[id] {
 			missing = append(missing, id)
 		}
 	}
+	prev := ctx.GetString(CtxKeyDependencyToSpec)
 	if len(missing) == 0 {
-		ctx.Set(CtxKeyUseCaseDeferred, false)
-		fmt.Fprintf(a.deps.Out.Phase, "Use case %s: every dependency is covered.\n", cur)
+		ctx.Set(CtxKeyDependencyToSpecLeft, false)
+		ctx.Unset(CtxKeyDependencyToSpec)
+		fmt.Fprintf(a.deps.Out.Phase, "Use case %s: every use case it depends on has a spec.\n", cur)
 		return statemachine.Outcome{}
 	}
 	slices.SortFunc(missing, spec.CompareUseCaseIDs)
-	ctx.Set(CtxKeyUseCaseDeferred, true)
-	fmt.Fprintf(a.deps.Out.Phase, "Use case %s depends on %s, not covered yet; the next call picks them first.\n", cur, strings.Join(missing, ", "))
+	next := missing[0]
+	if next == prev {
+		return fail(fmt.Errorf("use case %s still has no spec after the spec writer ran for it (a dependency of %s)", next, cur))
+	}
+	ctx.Set(CtxKeyDependencyToSpec, next)
+	ctx.Set(CtxKeyDependencyToSpecLeft, true)
+	fmt.Fprintf(a.deps.Out.Phase, "Use case %s depends on %s, which has no spec yet: it is specced in this spec PR.\n", cur, next)
 	return statemachine.Outcome{}
 }
 
-// useCaseDependencies parses the dependency diagram in the use cases dir and
-// returns it with the covered use cases. A use case file whose id the diagram
-// does not declare is an error: the diagram must list every use case.
+// loadUseCaseDependencies reads the use cases of the use case diagram's
+// priorities table and the edges of its dependencies section.
+func loadUseCaseDependencies(dir string) (spec.Dependencies, error) {
+	ps, err := loadUseCasePriorities(dir)
+	if err != nil {
+		return spec.Dependencies{}, err
+	}
+	deps := dependenciesFromPriorities(ps)
+	file := filepath.Join(dir, spec.UseCaseDiagramFile)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return spec.Dependencies{}, err
+	}
+	section, ok := markdownSection(string(data), UseCaseDependenciesHeading)
+	if !ok || strings.TrimSpace(section) == "" {
+		return deps, nil
+	}
+	parsed, err := spec.ParseDependencies(section)
+	if err != nil {
+		return spec.Dependencies{}, fmt.Errorf("%s, %q: %w", file, UseCaseDependenciesHeading, err)
+	}
+	for _, id := range parsed.UseCases {
+		if _, ok := deps.Titles[id]; !ok {
+			return spec.Dependencies{}, fmt.Errorf("%s, %q: use case %s is not in the %q table", file, UseCaseDependenciesHeading, id, useCasePrioritiesHeading)
+		}
+	}
+	deps.Edges = parsed.Edges
+	return deps, nil
+}
+
+// markdownSection returns the lines after heading up to the next heading of
+// the same or a higher level (a heading inside a fenced block does not end
+// it).
+func markdownSection(content, heading string) (string, bool) {
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	var out []string
+	in, fenced := false, false
+	for _, line := range lines {
+		if !in {
+			if strings.EqualFold(strings.TrimSpace(line), heading) {
+				in = true
+			}
+			continue
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+		}
+		if !fenced && markdownHeading.MatchString(line) && headingLevel(line) <= headingLevel(heading) {
+			break
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n"), in
+}
+
+func headingLevel(line string) int {
+	return len(line) - len(strings.TrimLeft(line, "#"))
+}
+
+// useCaseDependencies returns the use case dependencies with the covered use
+// cases. A use case file whose id the priorities table does not list is an
+// error: the diagram must list every use case.
 func (a actions) useCaseDependencies() (spec.Dependencies, map[string]bool, error) {
 	cfg := a.deps.Config
 	if cfg == nil {
@@ -86,34 +159,19 @@ func (a actions) useCaseDependencies() (spec.Dependencies, map[string]bool, erro
 	if err != nil {
 		return spec.Dependencies{}, nil, err
 	}
-	file := filepath.Join(dir, spec.DependencyDiagramFile)
-	data, err := os.ReadFile(file)
+	deps, err := loadUseCaseDependencies(dir)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			return spec.Dependencies{}, nil, err
-		}
-		data = nil
+		return spec.Dependencies{}, nil, err
 	}
-	var deps spec.Dependencies
-	if data == nil {
-		// No dependency diagram (optivem/gh-optivem#305: the diagram writer
-		// lists the use cases with their priorities only): the use cases of
-		// the priorities table, with no edges.
-		ps, perr := loadUseCasePriorities(dir)
-		if perr != nil {
-			return spec.Dependencies{}, nil, fmt.Errorf("dependency diagram %s not found, and %w", file, perr)
-		}
-		deps = dependenciesFromPriorities(ps)
-		file = filepath.Join(dir, spec.UseCaseDiagramFile)
-	} else if deps, err = spec.ParseDependencies(string(data)); err != nil {
-		return spec.Dependencies{}, nil, fmt.Errorf("%s: %w", file, err)
+	if _, err := deps.Order(nil); err != nil {
+		return spec.Dependencies{}, nil, fmt.Errorf("%s: %w", filepath.Join(dir, spec.UseCaseDiagramFile), err)
 	}
 	for _, uc := range ucs {
 		if uc.ID == "" {
 			continue
 		}
 		if _, ok := deps.Titles[uc.ID]; !ok {
-			return spec.Dependencies{}, nil, fmt.Errorf("use case %s (%s) is not in the dependency diagram %s; declare it as a node", uc.ID, uc.File, file)
+			return spec.Dependencies{}, nil, fmt.Errorf("use case %s (%s) is not in the use case diagram %s; add it with a priority", uc.ID, uc.File, filepath.Join(dir, spec.UseCaseDiagramFile))
 		}
 	}
 	covered := map[string]bool{}

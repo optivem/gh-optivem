@@ -205,9 +205,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("system-unchanged", b.systemUnchanged)
 	r.Register("no-assertion-removed", b.noAssertionRemoved)
 	r.Register("use-case-left", b.useCaseLeft)
-	// use-case-deferred: reorder-use-cases found an unfinished dependency of
-	// the current use case, which goes back in the list behind it.
-	r.Register("use-case-deferred", b.useCaseDeferred)
+	// dependency-to-spec-left: next-unspecced-dependency found a use case the
+	// current one depends on with no spec yet (optivem/gh-optivem#307).
+	r.Register("dependency-to-spec-left", b.dependencyToSpecLeft)
 	// characterize (GW_CHAR in 2d/2e): routes the verify fix loops and the
 	// external producer refresh to the characterization variants. gated
 	// (the GATE_GATED* branches of characterize-use-case and
@@ -591,16 +591,16 @@ func (b bindings) noAssertionRemoved(ctx *statemachine.Context) statemachine.Out
 	return boolStateGate(ctx, "no-assertion-removed")
 }
 
-// useCaseLeft is GATE_USE_CASE_LEFT in characterize-use-cases;
-// select-next-use-case always stamps it.
+// useCaseLeft is GATE_USE_CASE_LEFT in characterize; pick-next-use-case
+// always stamps it.
 func (b bindings) useCaseLeft(ctx *statemachine.Context) statemachine.Outcome {
 	return boolStateGate(ctx, "use-case-left")
 }
 
-// useCaseDeferred routes on reorder-use-cases' verdict (plan 20261110-1130,
-// Step 3c); the action always stamps it.
-func (b bindings) useCaseDeferred(ctx *statemachine.Context) statemachine.Outcome {
-	return boolStateGate(ctx, "use-case-deferred")
+// dependencyToSpecLeft is GATE_DEPENDENCY_TO_SPEC in the spec unit
+// (optivem/gh-optivem#307); next-unspecced-dependency always stamps it.
+func (b bindings) dependencyToSpecLeft(ctx *statemachine.Context) statemachine.Outcome {
+	return boolStateGate(ctx, "dependency-to-spec-left")
 }
 
 // characterize is GW_CHAR (plan 20261110-1130, 2d/2e). The characterize

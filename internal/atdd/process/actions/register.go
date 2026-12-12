@@ -184,10 +184,11 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("delete-use-case-criteria", a.deleteUseCaseCriteria)
 	// Characterize: one use case per call (optivem/gh-optivem#306),
 	// pick-next-use-case picks the highest-priority uncovered one in code
-	// (use_case_pick.go); reorder-use-cases ends the call after the spec when
-	// it added a dependency not covered yet (order_use_cases.go).
+	// (use_case_pick.go); next-unspecced-dependency picks a use case the
+	// current one depends on that has no spec yet, so its spec PR specs it
+	// too (optivem/gh-optivem#307, order_use_cases.go).
 	r.Register("pick-next-use-case", a.pickNextUseCase)
-	r.Register("reorder-use-cases", a.reorderUseCases)
+	r.Register("next-unspecced-dependency", a.nextUnspeccedDependency)
 	// optivem/gh-optivem#296: a use case's tests are committed on their
 	// review branch, and behaviour the spec agent flagged as looking wrong
 	// goes to a person as a `human` ticket. See characterize_review.go.

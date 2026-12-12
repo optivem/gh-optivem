@@ -8,7 +8,9 @@ package process_test
 // Loop-hazard audit (feedback_statemachine_test_loop_hazard): the reachable
 // loops are (one use case per call, optivem/gh-optivem#306, so no use case
 // loop)
-// the spec writer's dependency loop is absent (one spec per use case), and
+// the spec unit's dependency loop (WRITE_DEPENDENCY_SPEC ->
+// NEXT_UNSPECCED_DEPENDENCY, ends once each scripted dependency has had its
+// spec writer dispatch, exactly like the real action), and
 // the verify fix loops (max-visits 2), whose scripted test outcomes converge
 // to the expected result on the second run. Every validate passes and every command
 // succeeds, so the execute-agent / execute-command FIX loops are never taken.
@@ -38,8 +40,8 @@ type charUseCase struct {
 	// The spec flags behaviour that looks wrong (file-suspicious-behaviour
 	// files a `human` ticket).
 	suspicious bool
-	// The spec finds these not-done dependencies (the first reorder
-	// defers the use case behind them; one-shot).
+	// The spec finds these dependencies with no spec yet (the spec unit
+	// specs each one in the same call).
 	dependsOn []string
 }
 
@@ -163,6 +165,8 @@ func newCharEngine(t *testing.T, realKind string) *statemachine.Engine {
 type charBinder struct {
 	sc  *charScenario
 	run *charRun
+	// Use cases the spec writer was dispatched for (params use-case-id).
+	specced map[string]bool
 
 	systemChecks    int
 	assertionChecks int
@@ -219,7 +223,7 @@ func bindChar(t *testing.T, eng *statemachine.Engine, sc *charScenario, run *cha
 	realGates := gates.New()
 	gates.RegisterAll(realGates, gates.Deps{})
 
-	b := &charBinder{sc: sc, run: run}
+	b := &charBinder{sc: sc, run: run, specced: map[string]bool{}}
 	eng.ActionFn = func(name string) statemachine.NodeFn {
 		return func(ctx *statemachine.Context) statemachine.Outcome { return b.runAction(ctx, name) }
 	}
@@ -280,8 +284,8 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 			}
 			ctx.Set("suspicious-behaviour-links", "- https://github.com/o/r/issues/9: "+id+" looks wrong (keep it, or file a Bug?)")
 		}
-	case "reorder-use-cases":
-		b.reorderUseCases(ctx)
+	case "next-unspecced-dependency":
+		b.nextUnspeccedDependency(ctx)
 	case "restamp-current-use-case":
 		b.stamp(ctx, ctx.GetString("use-case-id"))
 		ctx.Set("use-case-left", true)
@@ -314,12 +318,17 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	return statemachine.Outcome{}
 }
 
-// reorderUseCases is the real action's effect: a not-covered dependency the
-// spec found ends the call after the spec (one-shot).
-func (b *charBinder) reorderUseCases(ctx *statemachine.Context) {
-	u := b.uc(ctx.GetString("use-case-id"))
-	ctx.Set("use-case-deferred", len(u.dependsOn) > 0)
-	u.dependsOn = nil
+// nextUnspeccedDependency is the real action's effect: the first dependency
+// of the use case the spec writer has not been dispatched for yet.
+func (b *charBinder) nextUnspeccedDependency(ctx *statemachine.Context) {
+	for _, d := range b.uc(ctx.GetString("use-case-id")).dependsOn {
+		if !b.specced[d] {
+			ctx.Set("dependency-to-spec", d)
+			ctx.Set("dependency-to-spec-left", true)
+			return
+		}
+	}
+	ctx.Set("dependency-to-spec-left", false)
 }
 
 // pickNextUseCase is the real action's effect: the first use case of the
@@ -377,6 +386,8 @@ func (b *charBinder) runAgent(ctx *statemachine.Context, n string) statemachine.
 	b.run.agentParams = append(b.run.agentParams, agentDispatch{name: n, params: cloneParams(ctx.Params), feedback: ctx.GetString("feedback"), useCase: ctx.GetString("use-case-id")})
 	id := ctx.GetString("use-case-id")
 	switch n {
+	case "legacy-use-case-spec-writer":
+		b.specced[ctx.Params["use-case-id"]] = true
 	case "legacy-use-case-criteria-writer":
 		// The criteria writer adds the ESCC section for discovered systems.
 		if ctx.Params["discovered-external-port-paths"] != "" {
@@ -516,9 +527,9 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"action:pick-next-use-case",
 		// First use case: one spec agent, its spec PR, no terminal approval.
 		"agent:legacy-use-case-spec-writer",
+		"action:next-unspecced-dependency",
 		"action:check-system-unchanged",
 		"pr:Characterize UC-001: spec",
-		"action:reorder-use-cases",
 		// Its tests, on their review branch, then the tests PR.
 		"action:start-review-branch",
 		"agent:contract-test-writer",
@@ -1150,14 +1161,15 @@ func assertHaltedAtSafetyGate(t *testing.T, run *charRun) {
 	}
 }
 
-// A spec that finds a dependency not covered yet ends the call after the
-// spec PR (it stays); no test is written, and the next call picks the
-// dependency first.
-func TestCharacterize_SpecWithUncoveredDependencyEndsCall(t *testing.T) {
+// optivem/gh-optivem#307: a spec that finds dependencies with no spec yet
+// gets them specced in the same call, before the safety gate, in the same
+// spec PR; then the use case's own tests follow. (Without dependencies the
+// spec writer runs once: TestCharacterize_HappyPath.)
+func TestCharacterize_SpecsDependenciesInTheSameSpecPR(t *testing.T) {
 	sc := &charScenario{
 		order: []string{"UC-002", "UC-004"},
 		useCases: map[string]*charUseCase{
-			"UC-002": {dslPort: true, dependsOn: []string{"UC-003"}},
+			"UC-002": {dslPort: true, dependsOn: []string{"UC-003", "UC-005"}},
 			"UC-004": {dslPort: true},
 		},
 	}
@@ -1165,14 +1177,28 @@ func TestCharacterize_SpecWithUncoveredDependencyEndsCall(t *testing.T) {
 	if run.err != nil {
 		t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
 	}
-	wantPRs := []string{"pr:Characterize: use case diagram and priorities", "pr:Characterize UC-002: spec"}
+	var specced []string
+	for _, d := range run.agentParams {
+		if d.name == "legacy-use-case-spec-writer" {
+			specced = append(specced, d.params["use-case-id"])
+		}
+	}
+	if want := []string{"UC-002", "UC-003", "UC-005"}; !slices.Equal(specced, want) {
+		t.Errorf("specs written = %q, want %q (the use case, then each dependency)", specced, want)
+	}
+	wantPRs := []string{"pr:Characterize: use case diagram and priorities", "pr:Characterize UC-002: spec", "pr:Characterize UC-002: tests"}
 	if prs := eventsWithPrefix(run.events, "pr:"); !slices.Equal(prs, wantPRs) {
-		t.Errorf("review PRs = %q, want %q", prs, wantPRs)
+		t.Errorf("review PRs = %q, want %q (one spec PR with the dependencies' specs)", prs, wantPRs)
 	}
-	if n := len(run.commits()); n != 0 {
-		t.Errorf("commits = %q, want none", run.commits())
+	run.wantInOrder(t,
+		"agent:legacy-use-case-spec-writer", "action:next-unspecced-dependency",
+		"agent:legacy-use-case-spec-writer", "action:next-unspecced-dependency",
+		"agent:legacy-use-case-spec-writer", "action:next-unspecced-dependency",
+		"action:check-system-unchanged", "pr:Characterize UC-002: spec",
+		"commit:ACCEPTANCE TESTS (UC-002)")
+	if n := run.count("action:reorder-use-cases"); n != 0 {
+		t.Errorf("reorder-use-cases ran %d times; the reorder step is gone", n)
 	}
-	run.wantInOrder(t, "action:reorder-use-cases", "action:check-system-unchanged", "cmd:stop-system")
 }
 
 // Every use case is covered: the call says so (no use case picked) and still
@@ -1228,7 +1254,12 @@ func TestCharacterize_Wiring(t *testing.T) {
 		t.Error("USE_CASE_DIAGRAM has no pr-title for the PR step")
 	}
 	uc := eng.Processes["characterize-use-case"]
-	wantEdge(t, uc, "GATE_USE_CASE_DEFERRED", "USE_CASE_DEFERRED_END", "use-case-deferred == true")
+	wantEdge(t, uc, "USE_CASE_SPEC", "USE_CASE_TESTS", "")
+	for _, gone := range []string{"REORDER_USE_CASES", "GATE_USE_CASE_DEFERRED", "USE_CASE_DEFERRED_END"} {
+		if _, ok := uc.Nodes[gone]; ok {
+			t.Errorf("characterize-use-case still has %s; the reorder step is gone (optivem/gh-optivem#307)", gone)
+		}
+	}
 	checkUseCaseReviewWiring(t, eng)
 	checkReviewerWiring(t, eng)
 }
@@ -1257,7 +1288,16 @@ func checkUseCaseReviewWiring(t *testing.T, eng *statemachine.Engine) {
 	if p := spec.Nodes["WRITE_SPEC"].Raw.Process; p != "write-legacy-use-case-spec" {
 		t.Errorf("WRITE_SPEC calls %q, want write-legacy-use-case-spec", p)
 	}
-	wantEdge(t, spec, "WRITE_SPEC", "SAFETY_GATE_SPEC", "")
+	// The dependencies with no spec yet are specced in the same unit
+	// (optivem/gh-optivem#307).
+	wantEdge(t, spec, "WRITE_SPEC", "NEXT_UNSPECCED_DEPENDENCY", "")
+	wantEdge(t, spec, "NEXT_UNSPECCED_DEPENDENCY", "GATE_DEPENDENCY_TO_SPEC", "")
+	wantEdge(t, spec, "GATE_DEPENDENCY_TO_SPEC", "WRITE_DEPENDENCY_SPEC", "dependency-to-spec-left == true")
+	wantEdge(t, spec, "GATE_DEPENDENCY_TO_SPEC", "SAFETY_GATE_SPEC", "dependency-to-spec-left == false")
+	wantEdge(t, spec, "WRITE_DEPENDENCY_SPEC", "NEXT_UNSPECCED_DEPENDENCY", "")
+	if p := spec.Nodes["WRITE_DEPENDENCY_SPEC"].Raw.Params["use-case-id"]; p != "${dependency-to-spec}" {
+		t.Errorf("WRITE_DEPENDENCY_SPEC use-case-id = %q, want ${dependency-to-spec}", p)
+	}
 	wantEdge(t, spec, "SAFETY_GATE_SPEC", "OPEN_REVIEW_PR", "")
 	tests := eng.Processes["characterize-and-review-use-case-tests"]
 	if tests.Start != "START_REVIEW_BRANCH" {

@@ -157,8 +157,8 @@ func TestPickNextUseCase_MergedTestsPRIsCovered(t *testing.T) {
 
 // An uncovered dependency goes first, whatever its priority.
 func TestPickNextUseCase_DependencyFirst(t *testing.T) {
-	root := orderRepo(t, dependencyDiagram("UC-003>UC-002"))
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=3", "UC-002=1", "UC-003=4"))
+	root := useCaseRepo(t)
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md", withDependencies(useCaseDiagram("UC-001=3", "UC-002=1", "UC-003=4"), "UC-003>UC-002"))
 	if got, _ := pick(t, root, &fakePickReview{}); got != "UC-003" {
 		t.Errorf("picked %q, want UC-003 (UC-002 needs it)", got)
 	}

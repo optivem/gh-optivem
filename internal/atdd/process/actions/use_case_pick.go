@@ -16,7 +16,8 @@ import (
 //
 // The rule: the use cases of the confirmed priorities table by priority (1
 // first; ties by the lower UC number), each after the uncovered use cases it
-// depends on (the dependency diagram); the first one not covered is picked.
+// depends on (the use case diagram's dependencies section, written by the
+// spec agent, optivem/gh-optivem#307); the first one not covered is picked.
 // Covered: at least one acceptance test on the current branch is tagged with
 // one of its UC-NNN.M criteria, or its tests PR (the review unit
 // CharacterizeTestsUnitPrefix+id) is merged; a merged PR not yet on the
@@ -77,9 +78,6 @@ func (a actions) useCasePickOrder() ([]string, map[string]bool, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := deps.Order(nil); err != nil {
-		return nil, nil, err
-	}
 	_, dir, err := a.loadUseCases()
 	if err != nil {
 		return nil, nil, err
@@ -128,7 +126,7 @@ func (a actions) useCasePickOrder() ([]string, map[string]bool, error) {
 	}
 	for _, p := range ps {
 		if _, ok := deps.Titles[p.ID]; !ok {
-			return nil, nil, fmt.Errorf("use case %s is not in the dependency diagram %s", p.ID, spec.DependencyDiagramFile)
+			return nil, nil, fmt.Errorf("use case %s is not in the use case diagram %s", p.ID, spec.UseCaseDiagramFile)
 		}
 		place(p.ID)
 	}
