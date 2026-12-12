@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
@@ -185,4 +186,64 @@ func (a actions) useCaseDependencies() (spec.Dependencies, map[string]bool, erro
 		covered[id] = len(names) > 0
 	}
 	return deps, covered, nil
+}
+
+// CtxKeyUseCaseSpecced is check-use-case-specced's branch signal.
+const CtxKeyUseCaseSpecced = "use-case-specced"
+
+// checkUseCaseSpecced runs first in the spec unit (optivem/gh-optivem#340): a
+// use case already specced, as a dependency in an earlier use case's merged
+// spec PR (next-unspecced-dependency), is not specced again and gets no
+// second spec PR; the call goes on to its tests. Specced means its spec file
+// is committed, unchanged, on the current branch. On the use case's own spec
+// review branch (a resumed spec unit) its spec is this unit's work, so it
+// does not count.
+//
+// State keys: reads use-case-id and ticket-id; writes use-case-specced.
+func (a actions) checkUseCaseSpecced(ctx *statemachine.Context) statemachine.Outcome {
+	fail := func(err error) statemachine.Outcome {
+		return statemachine.Outcome{Err: fmt.Errorf("check-use-case-specced: %w", err)}
+	}
+	id := strings.TrimSpace(ctx.GetString(CtxKeyUseCaseID))
+	if id == "" {
+		return fail(fmt.Errorf("%s is not in State; a use case must have been picked first", CtxKeyUseCaseID))
+	}
+	specced, err := a.useCaseSpecCommitted(ctx.GetString("ticket-id"), id)
+	if err != nil {
+		return fail(err)
+	}
+	ctx.Set(CtxKeyUseCaseSpecced, specced)
+	if specced {
+		fmt.Fprintf(a.deps.Out.Phase, "Use case %s already has a spec (written as a dependency of an earlier use case); not specced again.\n", id)
+	}
+	return statemachine.Outcome{}
+}
+
+// useCaseSpecCommitted reports whether the use case's spec file is committed,
+// unchanged, on the current branch, which is not its own spec review branch.
+func (a actions) useCaseSpecCommitted(ticket, id string) (bool, error) {
+	current, err := a.reviewStep().Repo.CurrentBranch()
+	if err != nil {
+		return false, err
+	}
+	if current == prstep.BranchName(ticket, CharacterizeSpecUnitPrefix+id) {
+		return false, nil
+	}
+	file, _, err := a.useCaseFile(id)
+	if err != nil || file == "" {
+		return false, err
+	}
+	_, dir, err := a.loadUseCases()
+	if err != nil {
+		return false, err
+	}
+	rel := filepath.FromSlash(file)
+	if _, err := a.gitIn(dir, "ls-files", "--error-unmatch", "--", rel); err != nil {
+		return false, nil // not tracked: written by this call, not yet committed
+	}
+	out, err := a.gitIn(dir, "status", "--porcelain", "--", rel)
+	if err != nil {
+		return false, fmt.Errorf("git status of %s: %w", file, err)
+	}
+	return strings.TrimSpace(string(out)) == "", nil
 }

@@ -1560,10 +1560,7 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		// UPDATE_GUIDELINES, then GUIDELINES_LOOP_EXHAUSTED.
 		"review-code-and-architecture: COMMIT_GUIDELINES -> HUMAN_REVIEW": true,
 		"verify-tests-fail: GATE_FIX_FLOW_APPROVED -> RUN_TESTS":          true,
-		// Characterize (plan 20261110-1130). The use case loop ends when
-		// select-next-use-case's cursor passes the last use case (it only moves
-		// forward; a deferral writes a new order only for a not-done
-		// dependency of an acyclic diagram); the tests redo is capped by
+		// Characterize (plan 20261110-1130): the tests redo is capped by
 		// max-visits 3 on its approve node, then TESTS_APPROVAL_EXHAUSTED.
 		"verify-tests-pass: GATE_FIX_FLOW_APPROVED -> RUN_TESTS": true,
 	}

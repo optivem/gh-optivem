@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// Dependencies is the parsed use case dependency diagram (DependencyDiagramFile,
-// plan 20261110-1130): the declared use cases and the "B needs data A
+// Dependencies is the parsed use case dependency diagram (the `## Use case
+// dependencies` section of UseCaseDiagramFile, optivem/gh-optivem#307): the
+// declared use cases and the "B needs data A
 // creates" edges between them.
 type Dependencies struct {
 	// UseCases are the declared node ids, sorted by UC number.

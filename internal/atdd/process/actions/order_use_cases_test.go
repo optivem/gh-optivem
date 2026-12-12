@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
@@ -97,5 +98,44 @@ func TestUseCaseDependencies_Errors(t *testing.T) {
 				t.Errorf("err = %v, want it to name %s", err, c.want)
 			}
 		})
+	}
+}
+
+// optivem/gh-optivem#340: a use case whose spec is committed (an earlier spec
+// PR specced it as a dependency) is not specced again; an uncommitted or
+// changed spec, or the use case's own spec review branch, is specced.
+func TestCheckUseCaseSpecced(t *testing.T) {
+	root := useCaseRepo(t)
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=1", "UC-003=2"))
+	commitAll(t, root, "diagram")
+	a := loopActions(root)
+	check := func(id string) bool {
+		t.Helper()
+		ctx := statemachine.NewContext()
+		ctx.Set("ticket-id", "characterize")
+		ctx.Set(CtxKeyUseCaseID, id)
+		if o := a.checkUseCaseSpecced(ctx); o.Err != nil {
+			t.Fatal(o.Err)
+		}
+		v, _ := ctx.Get(CtxKeyUseCaseSpecced).(bool)
+		return v
+	}
+	if check("UC-003") {
+		t.Error("UC-003 has no spec file, want not specced")
+	}
+	writeRepoFile(t, root, "docs/use-cases/UC-003-x/acceptance-criteria.md", specFile("UC-003"))
+	if check("UC-003") {
+		t.Error("UC-003's spec is not committed (this call wrote it), want not specced")
+	}
+	commitAll(t, root, "UC-002 spec with its dependency UC-003")
+	if !check("UC-003") {
+		t.Error("UC-003's spec is committed, want specced")
+	}
+	runGit(t, root, "switch", "-c", prstep.BranchName("characterize", CharacterizeSpecUnitPrefix+"UC-003"))
+	if check("UC-003") {
+		t.Error("on UC-003's own spec review branch, want not specced (the unit's own work)")
+	}
+	if o := a.checkUseCaseSpecced(statemachine.NewContext()); o.Err == nil {
+		t.Error("no use case in State: want an error")
 	}
 }

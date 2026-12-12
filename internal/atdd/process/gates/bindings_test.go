@@ -91,6 +91,7 @@ func TestRegisterAll_AllBindingsRegistered(t *testing.T) {
 		"tidy-acceptance-tests",
 		"use-case-left",
 		"dependency-to-spec-left",
+		"use-case-specced",
 		"characterize",
 		"gated",
 		"stand-ins-changed",

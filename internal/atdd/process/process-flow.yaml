@@ -1709,18 +1709,29 @@ processes:
   # the engine PR step, which
   # commits the spec on the unit's review branch (with the unit's resume
   # trailers), opens the spec PR and ends the call. The pr-title / pr-body /
-  # message params come from the calling node.
+  # message params come from the calling node. A use case an earlier spec PR
+  # already specced as a dependency is not specced again: no spec writer and
+  # no second spec PR (optivem/gh-optivem#340); the call goes on to its tests.
   write-and-review-legacy-use-case-spec:
     name: "Write and Review Legacy Use Case Spec"
-    start: WRITE_SPEC
+    start: CHECK_USE_CASE_SPECCED
     nodes:
+      - id: CHECK_USE_CASE_SPECCED
+        type: service-task
+        action: check-use-case-specced
+        name: "Check Whether the Use Case Has a Spec"
+
+      - id: GATE_USE_CASE_SPECCED
+        type: branch
+        binding: use-case-specced
+        name: "Already Specced?"
+
       - id: WRITE_SPEC
         type: sub-flow
         process: write-legacy-use-case-spec
         name: "Write the Use Case Spec"
         params:
           use-case-id: ${use-case-id}
-          discovered-external-port-paths: ""
 
       - id: NEXT_UNSPECCED_DEPENDENCY
         type: service-task
@@ -1738,7 +1749,6 @@ processes:
         name: "Write the Dependency's Spec"
         params:
           use-case-id: ${dependency-to-spec}
-          discovered-external-port-paths: ""
 
       - id: SAFETY_GATE_SPEC
         type: sub-flow
@@ -1755,6 +1765,9 @@ processes:
         name: "Use Case Spec Approved"
 
     sequence-flows:
+      - {from: CHECK_USE_CASE_SPECCED,    to: GATE_USE_CASE_SPECCED}
+      - {from: GATE_USE_CASE_SPECCED,     to: WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END, when: "use-case-specced == true"}
+      - {from: GATE_USE_CASE_SPECCED,     to: WRITE_SPEC,                when: "use-case-specced == false"}
       - {from: WRITE_SPEC,                to: NEXT_UNSPECCED_DEPENDENCY}
       - {from: NEXT_UNSPECCED_DEPENDENCY, to: GATE_DEPENDENCY_TO_SPEC}
       - {from: GATE_DEPENDENCY_TO_SPEC,   to: WRITE_DEPENDENCY_SPEC,     when: "dependency-to-spec-left == true"}

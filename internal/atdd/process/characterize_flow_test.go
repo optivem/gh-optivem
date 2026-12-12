@@ -70,6 +70,9 @@ type charScenario struct {
 	// check-tests-live finds this test still passing with its expected
 	// value flipped (optivem/gh-optivem#310).
 	notLiveTest string
+	// Use cases already specced before the call (an earlier spec PR specced
+	// them as a dependency, optivem/gh-optivem#340).
+	specced map[string]bool
 }
 
 // charRun is the observable trail of one walk.
@@ -223,6 +226,9 @@ func bindChar(t *testing.T, eng *statemachine.Engine, sc *charScenario, run *cha
 	gates.RegisterAll(realGates, gates.Deps{})
 
 	b := &charBinder{sc: sc, run: run, specced: map[string]bool{}}
+	for id, ok := range sc.specced {
+		b.specced[id] = ok
+	}
 	eng.ActionFn = func(name string) statemachine.NodeFn {
 		return func(ctx *statemachine.Context) statemachine.Outcome { return b.runAction(ctx, name) }
 	}
@@ -292,6 +298,8 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		}
 	case "next-unspecced-dependency":
 		b.nextUnspeccedDependency(ctx)
+	case "check-use-case-specced":
+		ctx.Set("use-case-specced", b.specced[ctx.GetString("use-case-id")])
 	case "restamp-current-use-case":
 		b.stamp(ctx, ctx.GetString("use-case-id"))
 		ctx.Set("use-case-left", true)
@@ -1226,6 +1234,30 @@ func TestCharacterize_SpecsDependenciesInTheSameSpecPR(t *testing.T) {
 	}
 }
 
+// optivem/gh-optivem#340: a use case specced as an earlier use case's
+// dependency is not specced again when it is picked: no spec writer, no
+// second spec PR; its call goes on to its tests.
+func TestCharacterize_SpeccedDependencyIsNotSpeccedAgain(t *testing.T) {
+	sc := &charScenario{
+		order:    []string{"UC-002", "UC-003"},
+		covered:  map[string]bool{"UC-002": true},
+		specced:  map[string]bool{"UC-003": true},
+		useCases: map[string]*charUseCase{"UC-002": {dependsOn: []string{"UC-003"}}, "UC-003": {}},
+	}
+	run := runChar(t, "characterize", sc, nil)
+	if run.err != nil {
+		t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+	}
+	if n := run.count("agent:legacy-use-case-spec-writer"); n != 0 {
+		t.Errorf("spec writer ran %d times for the already-specced UC-003, want 0", n)
+	}
+	wantPRs := []string{"pr:Characterize: use case diagram and priorities", "pr:Characterize UC-003: tests"}
+	if prs := eventsWithPrefix(run.events, "pr:"); !slices.Equal(prs, wantPRs) {
+		t.Errorf("review PRs = %q, want %q (no second spec PR for UC-003)", prs, wantPRs)
+	}
+	run.wantInOrder(t, "action:check-use-case-specced", "action:start-review-branch", "commit:ACCEPTANCE TESTS (UC-003)")
+}
+
 // Every use case is covered: the call says so (no use case picked) and still
 // ends with the final safety gate and the stop, with no error (exit 0).
 func TestCharacterize_AllCoveredCall(t *testing.T) {
@@ -1318,6 +1350,13 @@ func checkUseCaseReviewWiring(t *testing.T, eng *statemachine.Engine) {
 	if p := spec.Nodes["WRITE_SPEC"].Raw.Process; p != "write-legacy-use-case-spec" {
 		t.Errorf("WRITE_SPEC calls %q, want write-legacy-use-case-spec", p)
 	}
+	// An already-specced use case skips the spec writer and the spec PR
+	// (optivem/gh-optivem#340).
+	if spec.Start != "CHECK_USE_CASE_SPECCED" {
+		t.Errorf("the spec unit starts at %q, want CHECK_USE_CASE_SPECCED", spec.Start)
+	}
+	wantEdge(t, spec, "GATE_USE_CASE_SPECCED", "WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END", "use-case-specced == true")
+	wantEdge(t, spec, "GATE_USE_CASE_SPECCED", "WRITE_SPEC", "use-case-specced == false")
 	// The dependencies with no spec yet are specced in the same unit
 	// (optivem/gh-optivem#307).
 	wantEdge(t, spec, "WRITE_SPEC", "NEXT_UNSPECCED_DEPENDENCY", "")

@@ -48,8 +48,8 @@ var resumeUnitKeyState = []string{actions.CtxKeyUseCaseID}
 // that later steps read and a skipped unit must therefore restore.
 //
 // The characterize keys keep the start commits the safety gate diffs against,
-// the stand-in paths, the assertion-check cursor and the use case loop
-// cursors and the criteria to delete at the end across a resume (plan
+// the stand-in paths, the assertion-check cursor, the current use case and
+// the criteria to delete at the end across a resume (plan
 // 20261110-1130).
 var resumeExtraStateKeys = []string{
 	"external-driver-port-changed-paths",
@@ -58,7 +58,6 @@ var resumeExtraStateKeys = []string{
 	actions.CtxKeyStandInPaths,
 	actions.CtxKeyAssertionCheckedCommit,
 	actions.CtxKeySystemTestStartCommit,
-	actions.CtxKeyUseCaseCursors,
 	actions.CtxKeyUseCaseID,
 	actions.CtxKeyMergedCriteria,
 }

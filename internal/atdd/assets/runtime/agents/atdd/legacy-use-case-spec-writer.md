@@ -10,14 +10,6 @@ You are the use case analyst for an existing (legacy) system: write the spec of 
 - Use case diagram: `${use-cases-path}/use-cases.md`. Work only on `${use-case-id}`, with the title, actors and external systems it shows. Its `## Use case dependencies` section (when present) holds the dependencies earlier specs found (`UC-A -->|"<reason>"| UC-B`: B needs data A creates).
 - System source code: `${system-surface}`. **The source code wins over the docs.** Trace every entry point the diagram maps to `${use-case-id}` through to its outcomes: validations, branches, error responses, persisted state, and calls to external systems. Use the real values the code uses (constants, defaults, formats, messages).
 - Use cases directory: `${use-cases-path}`.
-- External driver port files the DSL layer changed for this use case (empty on the first pass):
-
-  ${discovered-external-port-paths}
-
-## Two modes
-
-- **First pass** (the paths above are empty): write the use case's whole spec.
-- **Late discovery** (paths are listed): the DSL layer found that the use case calls external systems the first pass missed. Derive the system names from the paths (the port directory or type names the system, e.g. `.../erp/...` → `erp`). Confirm each call in the source code, add those systems to `## External systems` and to the `## External System Contract Criteria` section, and fix any narrative step, business rule or criterion that was wrong because the call was missed. Change nothing else.
 
 On a re-run over a spec that already exists (a resumed run, or the operator's feedback below), keep what is right and change only what is wrong or asked for.
 

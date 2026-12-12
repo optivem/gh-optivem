@@ -253,7 +253,7 @@ func TestCharacterizeAgents_NodeParamValues(t *testing.T) {
 
 	// The prompts reference these, so the general test enforces presence.
 	for agent, keys := range map[string][]string{
-		"legacy-use-case-spec-writer": {"use-case-id", "discovered-external-port-paths"},
+		"legacy-use-case-spec-writer": {"use-case-id"},
 		"characterization-test-fixer": {"task-name"},
 	} {
 		got := promptNodeParams(t, agent)
@@ -289,11 +289,6 @@ func checkWriterParams(t *testing.T, writer string, s agentDispatchSite) {
 	// The picked use case, or a dependency with no spec yet.
 	if v := s.params["use-case-id"]; v != "${use-case-id}" && v != "${dependency-to-spec}" {
 		t.Errorf("%s use-case-id = %q (want ${use-case-id} or ${dependency-to-spec}) on %v", writer, v, s.path)
-	}
-	// Always "": the DSL layer's late-discovery route is gone
-	// (optivem/gh-optivem#309).
-	if v := s.params["discovered-external-port-paths"]; v != "" {
-		t.Errorf("%s discovered-external-port-paths = %q on %v", writer, v, s.path)
 	}
 }
 
@@ -337,15 +332,15 @@ func checkFixerParams(t *testing.T, fixers []agentDispatchSite) {
 }
 
 // The general check reports a dropped node param (self-test): without
-// WRITE_SPEC's discovered-external-port-paths, the spec writer's prompt
-// placeholder has no value on that path.
+// WRITE_SPEC's use-case-id, the spec writer's prompt placeholder has no value
+// on that path.
 func TestAgentNodeParams_DetectsDroppedParam(t *testing.T) {
 	eng := loadUnrolledFlow(t)
-	delete(eng.Processes["write-and-review-legacy-use-case-spec"].Nodes["WRITE_SPEC"].Raw.Params, "discovered-external-port-paths")
+	delete(eng.Processes["write-and-review-legacy-use-case-spec"].Nodes["WRITE_SPEC"].Raw.Params, "use-case-id")
 	sites, _ := collectAgentDispatches(t, eng)
 	if got := missingNodeParams(t, eng, sites); !slices.ContainsFunc(got, func(m string) bool {
 		return strings.Contains(m, "legacy-use-case-spec-writer") && strings.Contains(m, "WRITE_SPEC") &&
-			strings.Contains(m, "discovered-external-port-paths")
+			strings.Contains(m, "use-case-id")
 	}) {
 		t.Errorf("dropped param not reported; reports: %v", got)
 	}

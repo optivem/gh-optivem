@@ -202,14 +202,10 @@ func RegisterAll(r *Registry, deps Deps) {
 	// naming the changed acceptance-test / DSL-port files. See behaviour_check.go.
 	r.Register("record-behaviour-base", a.recordBehaviourBase)
 	r.Register("check-behaviour-unchanged", a.checkBehaviourUnchanged)
-	// Characterize use case loop (plan 20261110-1130). select-next-use-case
-	// pops the call site's next use case (use-case-left for GATE_USE_CASE_LEFT)
-	// and re-derives its State (use-case-id, ESCC keys, criteria, tagged
-	// test-names, port-changed flags from its layer commits);
-	// restamp-current-use-case is its same-use-case mode, run before each test
-	// layer and on the DSL layer's late-discovery route. See use_case_loop.go
-	// and use_case_state.go.
-	r.Register("select-next-use-case", a.selectNextUseCase)
+	// restamp-current-use-case re-derives the current use case's State
+	// (ESCC keys, criteria, tagged test-names, port-changed flags from its
+	// layer commits) before each test layer. See use_case_loop.go and
+	// use_case_state.go.
 	r.Register("restamp-current-use-case", a.restampUseCase)
 	// delete-use-case-criteria deletes the current use case's criteria once
 	// its tests are green and un-gated (apply-ac-policy's deletion, scoped to
@@ -222,6 +218,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// too (optivem/gh-optivem#307, order_use_cases.go).
 	r.Register("pick-next-use-case", a.pickNextUseCase)
 	r.Register("next-unspecced-dependency", a.nextUnspeccedDependency)
+	// check-use-case-specced skips the spec unit of a use case an earlier
+	// spec PR already specced as a dependency (optivem/gh-optivem#340).
+	r.Register("check-use-case-specced", a.checkUseCaseSpecced)
 	// optivem/gh-optivem#296: a use case's tests are committed on their
 	// review branch, and behaviour the spec agent flagged as looking wrong
 	// goes to a person as a `human` ticket. See characterize_review.go.

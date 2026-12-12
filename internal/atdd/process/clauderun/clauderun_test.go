@@ -285,10 +285,8 @@ func renderMatrixOptsExt(arch, surface, channel string, noExternal bool) Options
 			// its passing case (plan 20261110-1130).
 			"task-name": "fix-characterization-failing-tests",
 			// Characterize flow (plan 20261110-1130): the use case the
-			// legacy use case writers work on, and the external driver port
-			// paths of a late-discovery re-dispatch (empty on a first pass).
-			"use-case-id":                    "UC-001",
-			"discovered-external-port-paths": "system-test/src/main/java/shop/testkit/driver/port/external/erp/ErpDriver.java",
+			// legacy use case writers work on.
+			"use-case-id": "UC-001",
 			// Issues the human found at the Code & Architecture Review's
 			// HUMAN_REVIEW, passed to the guidelines-updater by the
 			// UPDATE_GUIDELINES node param (plan 20261109-1259).

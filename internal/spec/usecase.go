@@ -178,9 +178,13 @@ func validateFrontMatter(uc *UseCase) string {
 // the folder (narrative, business rules) are for people and are not parsed.
 const criteriaFileName = "acceptance-criteria.md"
 
-// DependencyDiagramFile is the use case dependency diagram (`UC-A --> UC-B`:
-// B needs data A creates) that the characterize flow keeps in the use cases
-// dir (plan 20261110-1130). It is not a use case, so LoadDir skips it.
+// DependencyDiagramFile is the standalone use case dependency diagram that
+// earlier characterize runs wrote to the use cases dir (plan
+// 20261110-1130). Nothing writes it any more: the dependencies live in the
+// `## Use case dependencies` section of UseCaseDiagramFile
+// (optivem/gh-optivem#307). It stays so LoadDir skips the file an earlier
+// run left behind instead of parsing it as a use case
+// (optivem/gh-optivem#340).
 const DependencyDiagramFile = "dependencies.md"
 
 // UseCaseDiagramFile is the use case diagram (screen to use case table, use

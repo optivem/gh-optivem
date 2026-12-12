@@ -221,7 +221,7 @@ func (a actions) tidyAcceptanceTestsLabelled(issue tracker.Issue) (bool, error) 
 // stampESCC writes the External System Contract Criteria triple
 // (ticket-has-escc, escc-systems, external-system-contract-criteria) the
 // contract/stub room reads. Shared by parse-ticket (from the ticket body) and
-// select-next-use-case (from the use case's criteria file), so both feed the
+// the use case stamp (stampUseCase, from the use case's criteria file), so both feed the
 // downstream ESCC consumers identically.
 func stampESCC(ctx *statemachine.Context, escc intake.ESCCResult) {
 	ctx.Set("ticket-has-escc", escc.Found)

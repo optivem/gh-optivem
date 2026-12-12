@@ -18,7 +18,7 @@ import (
 )
 
 // Per-use-case State of the characterize flow (plan 20261110-1130, decision
-// "Per-use-case State"). select-next-use-case and restamp-current-use-case
+// "Per-use-case State"). pick-next-use-case and restamp-current-use-case
 // re-derive it from the files and the branch history, so a resumed run and a
 // redone layer see the same values, and State another writer emitted in
 // between (the contract test writer's test-names) does not leak into the next

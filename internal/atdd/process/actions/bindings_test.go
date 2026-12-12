@@ -147,7 +147,6 @@ func TestRegisterAll_AllActionsRegistered(t *testing.T) {
 		"check-no-assertion-removed",
 		"record-behaviour-base",
 		"check-behaviour-unchanged",
-		"select-next-use-case",
 		"restamp-current-use-case",
 		"delete-use-case-criteria",
 		"snapshot-stand-ins",

@@ -214,6 +214,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// dependency-to-spec-left: next-unspecced-dependency found a use case the
 	// current one depends on with no spec yet (optivem/gh-optivem#307).
 	r.Register("dependency-to-spec-left", b.dependencyToSpecLeft)
+	// use-case-specced: check-use-case-specced found the use case already
+	// specced as an earlier use case's dependency (optivem/gh-optivem#340).
+	r.Register("use-case-specced", b.useCaseSpecced)
 	// characterize (GW_CHAR in 2d/2e): routes the verify fix loops and the
 	// external producer refresh to the characterization variants. gated
 	// (the GATE_GATED* branches of characterize-use-case and
@@ -637,6 +640,12 @@ func (b bindings) useCaseLeft(ctx *statemachine.Context) statemachine.Outcome {
 // (optivem/gh-optivem#307); next-unspecced-dependency always stamps it.
 func (b bindings) dependencyToSpecLeft(ctx *statemachine.Context) statemachine.Outcome {
 	return boolStateGate(ctx, "dependency-to-spec-left")
+}
+
+// useCaseSpecced is GATE_USE_CASE_SPECCED in the spec unit
+// (optivem/gh-optivem#340); check-use-case-specced always stamps it.
+func (b bindings) useCaseSpecced(ctx *statemachine.Context) statemachine.Outcome {
+	return boolStateGate(ctx, "use-case-specced")
 }
 
 // characterize is GW_CHAR (plan 20261110-1130, 2d/2e). The characterize
