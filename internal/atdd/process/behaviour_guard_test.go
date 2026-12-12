@@ -1,7 +1,8 @@
 package process_test
 
 // The structural cycles keep behaviour (optivem/gh-optivem#344): the
-// acceptance tests and the DSL interface stay unchanged.
+// acceptance tests and the DSL interface stay unchanged, the redesign keeps
+// the system driver ports, and each cycle ends with an unfiltered verify run.
 // The walks reuse the Code & Architecture Review harness (runCodeReview) with
 // the real record-behaviour-base / check-behaviour-unchanged actions over a
 // temporary git repo.
@@ -129,6 +130,58 @@ func TestRefactorTests_AcceptanceTestsAndDSLPortReadOnly(t *testing.T) {
 		}
 		if slices.Contains(write, k) {
 			t.Errorf("write: %v has %s; a structural change keeps it", write, k)
+		}
+	}
+}
+
+// TestStructuralCycles_EndWithFullSuite: the last verify run of every
+// structural cycle has no suite and no test-name filter, so it covers every
+// suite on every channel (the touched use cases may still narrow it).
+func TestStructuralCycles_EndWithFullSuite(t *testing.T) {
+	for _, cycle := range structuralCycles {
+		run := runCodeReview(t, codeReviewScenario{process: cycle})
+		if run.err != nil {
+			t.Fatalf("%s: RunProcess: %v", cycle, run.err)
+		}
+		if len(run.testRuns) == 0 {
+			t.Fatalf("%s: no verify run", cycle)
+		}
+		if last := run.testRuns[len(run.testRuns)-1]; last != "suite= test-names=" {
+			t.Errorf("%s: last verify run %q, want no suite / test-name filter", cycle, last)
+		}
+	}
+}
+
+// TestRedesignSystem_KeepsSystemDriverPorts: every agent the system redesign
+// dispatches may read the system driver ports but never write them.
+func TestRedesignSystem_KeepsSystemDriverPorts(t *testing.T) {
+	run := runCodeReview(t, codeReviewScenario{process: "redesign-system-structure"})
+	if run.err != nil {
+		t.Fatalf("RunProcess: %v", run.err)
+	}
+	mids := map[string]string{
+		"system-driver-adapter-updater": "update-system-driver-adapters",
+		"system-updater":                "update-system",
+	}
+	if len(run.agents) == 0 {
+		t.Fatal("redesign-system-structure dispatched no agent")
+	}
+	eng := loadSnapshot(t)
+	for _, agent := range run.agents {
+		mid, ok := mids[agent]
+		if !ok {
+			t.Errorf("redesign-system-structure dispatched %s; pin its scope here", agent)
+			continue
+		}
+		read, write, ok := eng.Scope(mid)
+		if !ok {
+			t.Fatalf("%s declares no scope", mid)
+		}
+		if !slices.Contains(read, "system-driver-port") {
+			t.Errorf("%s read: %v lacks system-driver-port", mid, read)
+		}
+		if slices.Contains(write, "system-driver-port") {
+			t.Errorf("%s write: %v has system-driver-port; the redesign keeps the system driver ports", mid, write)
 		}
 	}
 }
