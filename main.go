@@ -233,6 +233,9 @@ func newRootCmd() *cobra.Command {
 		// for visibility (the `gh optivem output --help` text spells out
 		// the env-var dispatch contract for anyone who finds it).
 		withGroup(newOutputCmd(), groupOther),
+		// Hidden PreToolUse path hook every agent dispatch runs with
+		// (optivem/gh-optivem#285). See agent_hook_commands.go.
+		newAgentHookCmd(),
 	)
 	return cmd
 }

@@ -34,6 +34,17 @@ var FamilyAPathKeysInScope = map[string]bool{
 	"system-db-migration-path": true,
 }
 
+// SystemImplementationPathKeys lists the scope keys naming the system's
+// implementation. A dispatch whose read:/write: names none of them is
+// test-side: its PreToolUse path hook (clauderun/pathhook.go,
+// optivem/gh-optivem#285) refuses Read/Glob/Grep inside these paths, except
+// the system's declared outside surface. Every entry must also appear in
+// FamilyAPathKeysInScope.
+var SystemImplementationPathKeys = []string{
+	"system-path",
+	"system-db-migration-path",
+}
+
 // MonolithOnlyPathKeys lists the Family A scope keys whose backing
 // gh-optivem.yaml field is populated only for monolith projects. Per the
 // projectconfig.System polymorphism, a monolith config populates

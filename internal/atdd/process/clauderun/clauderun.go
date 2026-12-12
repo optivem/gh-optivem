@@ -148,6 +148,14 @@ type Options struct {
 	// paths for the scope-block render rather than the prose display string.
 	SystemSurfacePaths []string
 
+	// SurfaceReadPaths is the system's outside surface (API route and UI
+	// page paths, repo-relative paths or globs) a test-side dispatch may
+	// still read although the PreToolUse path hook denies it the rest of
+	// the system's implementation (optivem/gh-optivem#285). Empty → the
+	// whole implementation is hidden. Ignored for dispatches whose scope
+	// names a system implementation key.
+	SurfaceReadPaths []string
+
 	// HasExternalSystems is whether the config declares external-systems:
 	// (cfg.HasExternalSystems()). It gates the prompt's
 	// <!-- if:external-systems --> blocks and whether the external-system-only
@@ -557,6 +565,13 @@ type RunOpts struct {
 	// ReferenceDir, when set, is passed as --add-dir so the child may read
 	// the reference implementation outside its working directory.
 	ReferenceDir string
+	// HookSettings is the `claude --settings` JSON installing the
+	// per-dispatch PreToolUse path hook (optivem/gh-optivem#285). The runner
+	// writes it to a temp file outside the clone for the run and removes it
+	// afterwards. Empty → no --settings flag.
+	HookSettings string
+	// settingsPath is the materialized HookSettings file, set by the runner.
+	settingsPath string
 	// AllowedTools overrides DefaultHeadlessAllowedTools for headless
 	// runs; empty → default. runInteractive ignores it.
 	AllowedTools []string
@@ -699,6 +714,13 @@ func Dispatch(ctx context.Context, deps Deps, opts Options) (RunResult, error) {
 		}
 	}
 
+	// Every dispatch runs with the PreToolUse path hook (optivem/gh-optivem#285).
+	// Failing to build it fails the dispatch: an unenforced run is not allowed.
+	hookSettings, err := dispatchHookSettings(opts)
+	if err != nil {
+		return RunResult{}, fmt.Errorf("clauderun: %w", err)
+	}
+
 	preState, err := snapshotRepo(ctx, deps.Git, opts.RepoPath)
 	if err != nil {
 		return RunResult{}, fmt.Errorf("clauderun: snapshot before dispatch: %w", err)
@@ -756,7 +778,7 @@ func Dispatch(ctx context.Context, deps Deps, opts Options) (RunResult, error) {
 	)
 	attempt := func() (string, error) {
 		var runErr error
-		runResult, lastClassifyText, startedAt, runErr = runDispatchAttempt(ctx, deps, opts, runnerStdout, prompt)
+		runResult, lastClassifyText, startedAt, runErr = runDispatchAttempt(ctx, deps, opts, runnerStdout, prompt, hookSettings)
 		return lastClassifyText, runErr
 	}
 
@@ -831,7 +853,7 @@ var (
 // mode is left untouched: its TUI keys interactivity off stdout being a real
 // TTY, so wrapping runnerStdout in a MultiWriter would break rendering (the
 // runnerStdout note on Dispatch flags exactly this).
-func runDispatchAttempt(ctx context.Context, deps Deps, opts Options, runnerStdout io.Writer, prompt string) (RunResult, string, time.Time, error) {
+func runDispatchAttempt(ctx context.Context, deps Deps, opts Options, runnerStdout io.Writer, prompt, hookSettings string) (RunResult, string, time.Time, error) {
 	var stderrCapture cappedBuffer
 	stderrCapture.cap = 64 * 1024
 	runStderr := io.MultiWriter(opts.Stderr, &stderrCapture)
@@ -850,6 +872,7 @@ func runDispatchAttempt(ctx context.Context, deps Deps, opts Options, runnerStdo
 		Model:             opts.Model,
 		Effort:            opts.Effort,
 		ReferenceDir:      opts.ReferenceDir,
+		HookSettings:      hookSettings,
 		AllowedTools:      opts.AllowedTools,
 		Dir:               opts.RepoPath,
 		Stdin:             opts.Stdin,
@@ -2242,6 +2265,12 @@ func runInteractive(ctx context.Context, opts RunOpts) (RunResult, error) {
 		return RunResult{}, err
 	}
 	defer cleanup()
+	settingsPath, settingsCleanup, err := materializeSettings(opts.HookSettings)
+	if err != nil {
+		return RunResult{}, err
+	}
+	defer settingsCleanup()
+	opts.settingsPath = settingsPath
 	args := claudeTuningArgs(opts)
 	args = append(args, arg)
 	cmd := exec.CommandContext(ctx, "claude", args...)
@@ -2316,6 +2345,9 @@ func claudeTuningArgs(opts RunOpts) []string {
 	if opts.Effort != "" {
 		args = append(args, "--effort", opts.Effort)
 	}
+	if opts.settingsPath != "" {
+		args = append(args, "--settings", opts.settingsPath)
+	}
 	if opts.ReferenceDir != "" {
 		// The = form takes exactly one value: --add-dir is variadic and
 		// would otherwise swallow the positional prompt of an interactive run.
@@ -2331,9 +2363,10 @@ func claudeTuningArgs(opts RunOpts) []string {
 //
 // Contents, and why nothing else:
 //   - Read/Glob/Grep/Edit/Write — the agent's file work. Path scope is NOT
-//     enforced here: the `validate-outputs-and-scopes` guard checks the
-//     post-run diff against the dispatch's scopes and remains the
-//     path-scope enforcer.
+//     enforced here: the per-dispatch PreToolUse path hook (pathhook.go)
+//     refuses out-of-scope calls as the agent works, and the
+//     `validate-outputs-and-scopes` guard still checks the post-run diff
+//     (it catches edits made through Bash).
 //   - Bash(gh optivem *) — every command the runtime prompts tell children
 //     to run is a `gh optivem` subcommand (`test compile`, `system
 //     compile|build|start`, `test run`, `output write`, ...). Language
@@ -2392,6 +2425,12 @@ func runHeadless(ctx context.Context, opts RunOpts) (RunResult, error) {
 		return RunResult{}, err
 	}
 	defer cleanup()
+	settingsPath, settingsCleanup, err := materializeSettings(opts.HookSettings)
+	if err != nil {
+		return RunResult{}, err
+	}
+	defer settingsCleanup()
+	opts.settingsPath = settingsPath
 	args := headlessArgs(opts, arg)
 	cmd := exec.CommandContext(ctx, "claude", args...)
 	if opts.Dir != "" {
