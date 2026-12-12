@@ -103,7 +103,11 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 		return err
 	}
 	if sys != nil {
-		if err := requireSystemsUp(probedSystems(sys, suites), opts); err != nil {
+		probed, err := probedSystems(sys, suites)
+		if err != nil {
+			return err
+		}
+		if err := requireSystemsUp(probed, opts); err != nil {
 			return err
 		}
 		exportKeycloakURLs(sys)
@@ -327,17 +331,18 @@ func (t *suiteTally) record(suite Suite, executed int, counted bool, names map[s
 
 // probedSystems is the part of sys the selected suites need: when every suite
 // declares its `system:` label, only those systems (so a stub-only start
-// passes an acceptance run); otherwise every system, as before.
-func probedSystems(sys *SystemConfig, suites []Suite) *SystemConfig {
+// passes an acceptance run); otherwise every system, as before. A suite label
+// that matches no system is an error naming the available labels.
+func probedSystems(sys *SystemConfig, suites []Suite) (*SystemConfig, error) {
 	labels, ok := SuiteSystems(suites)
 	if !ok {
-		return sys
+		return sys, nil
 	}
 	limited, err := sys.Limit(labels)
 	if err != nil {
-		return sys
+		return nil, fmt.Errorf("tests.yaml system: label: %w", err)
 	}
-	return limited
+	return limited, nil
 }
 
 // requireSystemsUp errors if any system does not answer its health probe.

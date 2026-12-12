@@ -199,8 +199,16 @@ func limitSystems(sys *runner.SystemConfig, systems, suites []string) (*runner.S
 // loaded.
 func limitSystemsForSuites(w io.Writer, sys *runner.SystemConfig, tests *runner.TestsConfig, systems, suites []string) (*runner.SystemConfig, error) {
 	ids := testselect.ExpandSuiteGroups(suites, tests.SuiteGroups, nil)
-	labels, ok := tests.SystemsForSuites(ids)
+	labels, ok, err := tests.SystemsForSuites(ids)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
+		// Every system starts, which covers any --system labels too; still
+		// reject a --system label that matches no system.
+		if _, err := sys.Limit(systems); err != nil {
+			return nil, err
+		}
 		fmt.Fprintf(w, "note: not every suite in --suite %s declares a system: in tests.yaml; starting every system\n", strings.Join(suites, ","))
 		return sys, nil
 	}

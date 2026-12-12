@@ -151,6 +151,17 @@ func TestLimitSystemsForSuites(t *testing.T) {
 		{name: "default starts every system", want: "real,stub"},
 		{name: "unlabelled suite falls back to every system", suites: []string{"e2e-api"}, want: "real,stub", wantNote: true},
 	}
+	for _, bad := range []struct {
+		name            string
+		systems, suites []string
+	}{
+		{"unknown suite id", nil, []string{"nope"}},
+		{"unknown --system with unlabelled suite", []string{"stbu"}, []string{"e2e-api"}},
+	} {
+		if _, err := limitSystemsForSuites(&strings.Builder{}, sys, tests, bad.systems, bad.suites); err == nil {
+			t.Errorf("%s: want an error, got none", bad.name)
+		}
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf strings.Builder

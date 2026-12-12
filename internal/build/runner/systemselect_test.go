@@ -60,20 +60,24 @@ func testsWithSystems() *TestsConfig {
 func TestSystemsForSuites(t *testing.T) {
 	tests := testsWithSystems()
 	cases := []struct {
-		name   string
-		ids    []string
-		want   []string
-		wantOK bool
+		name    string
+		ids     []string
+		want    []string
+		wantOK  bool
+		wantErr bool
 	}{
 		{name: "acceptance needs only stub", ids: []string{"acceptance-parallel-api", "acceptance-isolated-api"}, want: []string{"stub"}, wantOK: true},
 		{name: "mixed needs both", ids: []string{"contract-real", "acceptance-parallel-api"}, want: []string{"stub", "real"}, wantOK: true},
 		{name: "unlabelled suite needs every system", ids: []string{"e2e-api"}},
-		{name: "unknown id needs every system", ids: []string{"nope"}},
+		{name: "unknown id is an error", ids: []string{"nope"}, wantErr: true},
 		{name: "no ids needs every system"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := tests.SystemsForSuites(tc.ids)
+			got, ok, err := tests.SystemsForSuites(tc.ids)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
 			if ok != tc.wantOK || strings.Join(got, ",") != strings.Join(tc.want, ",") {
 				t.Fatalf("got %v ok=%v, want %v ok=%v", got, ok, tc.want, tc.wantOK)
 			}
@@ -83,11 +87,17 @@ func TestSystemsForSuites(t *testing.T) {
 
 func TestProbedSystems(t *testing.T) {
 	sys := twoSystems()
-	stubOnly := probedSystems(sys, []Suite{{ID: "a", System: "stub"}})
+	stubOnly, err := probedSystems(sys, []Suite{{ID: "a", System: "stub"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if l := labelsOf(stubOnly); len(l) != 1 || l[0] != "stub" {
 		t.Fatalf("labelled suites: probed %v, want [stub]", l)
 	}
-	if got := probedSystems(sys, []Suite{{ID: "a", System: "stub"}, {ID: "b"}}); got != sys {
-		t.Fatalf("an unlabelled suite must probe every system, got %v", labelsOf(got))
+	if got, err := probedSystems(sys, []Suite{{ID: "a", System: "stub"}, {ID: "b"}}); err != nil || got != sys {
+		t.Fatalf("an unlabelled suite must probe every system, got %v err %v", labelsOf(got), err)
+	}
+	if _, err := probedSystems(sys, []Suite{{ID: "a", System: "stbu"}}); err == nil {
+		t.Fatal("a system: label matching no system must be an error, not probe every system")
 	}
 }

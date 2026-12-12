@@ -28,17 +28,19 @@ func SuiteSystems(suites []Suite) (labels []string, ok bool) {
 }
 
 // SystemsForSuites resolves suite ids (already expanded from group aliases)
-// to the system labels they run against. ok is false when an id is unknown or
-// a suite declares no system, so the caller falls back to every system.
-func (t *TestsConfig) SystemsForSuites(ids []string) (labels []string, ok bool) {
+// to the system labels they run against. ok is false when a suite declares no
+// system, so the caller falls back to every system. An unknown id is an error,
+// never a silent fallback.
+func (t *TestsConfig) SystemsForSuites(ids []string) (labels []string, ok bool, err error) {
 	if len(ids) == 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	picked, err := selectSuites(t, ids)
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
-	return SuiteSystems(picked)
+	labels, ok = SuiteSystems(picked)
+	return labels, ok, nil
 }
 
 // Limit returns a copy of the config holding only the systems whose label is
