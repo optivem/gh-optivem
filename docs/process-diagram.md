@@ -219,24 +219,41 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED[Implement External Drivers If Needed]
-    WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS["Write Failing Acceptance Tests — see § write-acceptance-tests-and-system-adapters<br/>expected-test-result = failure"]
+    CHECK_STORY_STAGE[[Where Does the Story Stand?]]
+    GATE_STORY_STAGE{Story Stage?}
+    START_STORY_CODE_BRANCH[Story: Start the Code Branch — see § start-story-branch]
+    CHANGE_SYSTEM_BEHAVIOR_END(( ))
+    START_STORY_TESTS_BRANCH[Story: Start the Tests Branch — see § start-story-branch]
     IMPLEMENT_AND_VERIFY_SYSTEM["Implement System — see § implement-and-verify-system<br/>action = implement-system<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-system"]
-    REMOVE_WIP_GATE[[Remove WIP Gate From Green Tests]]
-    COMMIT_WIP_GATE_REMOVAL["Commit WIP Gate Removal — see § commit<br/>category = test-commit<br/>layer = WIP GATE REMOVAL"]
+    IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED[Implement External Drivers If Needed]
+    REMOVE_PENDING_TESTS[[Remove Green Tests From the Pending List]]
+    WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS["Write Failing Acceptance Tests — see § write-acceptance-tests-and-system-adapters<br/>expected-test-result = failure"]
+    COMMIT_PENDING_TESTS_REMOVAL["Commit Pending List Removal — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS REMOVAL"]
+    LIST_PENDING_TESTS[[List New Tests as Expected to Fail]]
     GATE_STORY_AC_POLICY{Story?}
+    COMMIT_PENDING_TESTS["Commit Pending List — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS"]
     CHECK_STORY_CRITERIA_GREEN[[Check Story Criteria Verified]]
     REFACTOR_OPPORTUNISTICALLY["Opportunistic Refactor (Loopable) — see § refactor"]
+    OPEN_TESTS_PR["Story: Open the Tests PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = tests"]
     APPLY_AC_POLICY[[Delete Green Acceptance Criteria]]
-    CHANGE_SYSTEM_BEHAVIOR_END(( ))
+    OPEN_CODE_PR["Story: Open the Code PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
     GATE_CRITERIA_DELETED{Criteria deleted?}
     COMMIT_AC_POLICY["Commit Acceptance Criteria Deletion — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE CRITERIA DELETION"]
 
+    CHECK_STORY_STAGE --> GATE_STORY_STAGE
+    GATE_STORY_STAGE -- Code --> START_STORY_CODE_BRANCH
+    GATE_STORY_STAGE -- Done --> CHANGE_SYSTEM_BEHAVIOR_END
+    GATE_STORY_STAGE --> START_STORY_TESTS_BRANCH
+    START_STORY_TESTS_BRANCH --> IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS
-    WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS --> IMPLEMENT_AND_VERIFY_SYSTEM
-    IMPLEMENT_AND_VERIFY_SYSTEM --> REMOVE_WIP_GATE
-    REMOVE_WIP_GATE --> COMMIT_WIP_GATE_REMOVAL
-    COMMIT_WIP_GATE_REMOVAL --> GATE_STORY_AC_POLICY
+    WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS --> LIST_PENDING_TESTS
+    LIST_PENDING_TESTS --> COMMIT_PENDING_TESTS
+    COMMIT_PENDING_TESTS --> OPEN_TESTS_PR
+    OPEN_TESTS_PR --> START_STORY_CODE_BRANCH
+    START_STORY_CODE_BRANCH --> IMPLEMENT_AND_VERIFY_SYSTEM
+    IMPLEMENT_AND_VERIFY_SYSTEM --> REMOVE_PENDING_TESTS
+    REMOVE_PENDING_TESTS --> COMMIT_PENDING_TESTS_REMOVAL
+    COMMIT_PENDING_TESTS_REMOVAL --> GATE_STORY_AC_POLICY
     GATE_STORY_AC_POLICY -- Story --> CHECK_STORY_CRITERIA_GREEN
     CHECK_STORY_CRITERIA_GREEN --> APPLY_AC_POLICY
     GATE_STORY_AC_POLICY --> REFACTOR_OPPORTUNISTICALLY
@@ -244,19 +261,20 @@ flowchart TD
     GATE_CRITERIA_DELETED -- Yes --> COMMIT_AC_POLICY
     GATE_CRITERIA_DELETED -- No --> REFACTOR_OPPORTUNISTICALLY
     COMMIT_AC_POLICY --> REFACTOR_OPPORTUNISTICALLY
-    REFACTOR_OPPORTUNISTICALLY --> CHANGE_SYSTEM_BEHAVIOR_END
+    REFACTOR_OPPORTUNISTICALLY --> OPEN_CODE_PR
+    OPEN_CODE_PR --> CHANGE_SYSTEM_BEHAVIOR_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,REMOVE_WIP_GATE serviceNode
+    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,LIST_PENDING_TESTS,REMOVE_PENDING_TESTS serviceNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
-    class IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS tddRedNode
+    class COMMIT_PENDING_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,LIST_PENDING_TESTS,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS tddRedNode
 
     classDef tddGreenNode stroke:#28a745,stroke-width:3px
-    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,COMMIT_AC_POLICY,COMMIT_WIP_GATE_REMOVAL,IMPLEMENT_AND_VERIFY_SYSTEM,REMOVE_WIP_GATE tddGreenNode
+    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,COMMIT_AC_POLICY,COMMIT_PENDING_TESTS_REMOVAL,IMPLEMENT_AND_VERIFY_SYSTEM,REMOVE_PENDING_TESTS,START_STORY_CODE_BRANCH tddGreenNode
 
     classDef tddRefactorNode stroke:#007bff,stroke-width:3px
-    class REFACTOR_OPPORTUNISTICALLY tddRefactorNode
+    class OPEN_CODE_PR,REFACTOR_OPPORTUNISTICALLY tddRefactorNode
 ```
 
 ## Cover System Behavior
@@ -265,20 +283,13 @@ flowchart TD
 flowchart TD
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED[Implement External Drivers If Needed]
     WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS["Write Passing Acceptance Tests — see § write-acceptance-tests-and-system-adapters<br/>expected-test-result = success<br/>verify-mode = green-when-complete"]
-    REMOVE_WIP_GATE[[Remove WIP Gate From Green Tests]]
-    COMMIT_WIP_GATE_REMOVAL["Commit WIP Gate Removal — see § commit<br/>category = test-commit<br/>layer = WIP GATE REMOVAL"]
     COVER_END(( ))
 
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS
-    WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS --> REMOVE_WIP_GATE
-    REMOVE_WIP_GATE --> COMMIT_WIP_GATE_REMOVAL
-    COMMIT_WIP_GATE_REMOVAL --> COVER_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class REMOVE_WIP_GATE serviceNode
+    WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS --> COVER_END
 
     classDef tddGreenNode stroke:#28a745,stroke-width:3px
-    class COMMIT_WIP_GATE_REMOVAL,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,REMOVE_WIP_GATE,WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS tddGreenNode
+    class IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS tddGreenNode
 ```
 
 ## Redesign System Structure
@@ -1009,8 +1020,6 @@ flowchart TD
     START_REVIEW_BRANCH[[Work on the Tests' Review Branch]]
     CHARACTERIZE_TEST_LAYERS[Characterize the Test Layers — see § characterize-test-layers]
     FILE_SUSPICIOUS_BEHAVIOUR[[Hand Suspicious Behaviour to a Person]]
-    REMOVE_WIP_GATE[[Remove WIP Gate From This Use Case's Tests]]
-    COMMIT_WIP_GATE_REMOVAL["Commit WIP Gate Removal — see § commit<br/>category = test-commit"]
     DELETE_USE_CASE_CRITERIA[[Delete This Use Case's Criteria]]
     COMMIT_CRITERIA_DELETION["Commit Criteria Deletion — see § commit<br/>category = test-commit"]
     OPEN_TESTS_PR[Open the Tests PR and Wait for Its Merge — see § review-pr]
@@ -1018,15 +1027,13 @@ flowchart TD
 
     START_REVIEW_BRANCH --> CHARACTERIZE_TEST_LAYERS
     CHARACTERIZE_TEST_LAYERS --> FILE_SUSPICIOUS_BEHAVIOUR
-    FILE_SUSPICIOUS_BEHAVIOUR --> REMOVE_WIP_GATE
-    REMOVE_WIP_GATE --> COMMIT_WIP_GATE_REMOVAL
-    COMMIT_WIP_GATE_REMOVAL --> DELETE_USE_CASE_CRITERIA
+    FILE_SUSPICIOUS_BEHAVIOUR --> DELETE_USE_CASE_CRITERIA
     DELETE_USE_CASE_CRITERIA --> COMMIT_CRITERIA_DELETION
     COMMIT_CRITERIA_DELETION --> OPEN_TESTS_PR
     OPEN_TESTS_PR --> CHARACTERIZE_AND_REVIEW_USE_CASE_TESTS_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class DELETE_USE_CASE_CRITERIA,FILE_SUSPICIOUS_BEHAVIOUR,REMOVE_WIP_GATE,START_REVIEW_BRANCH serviceNode
+    class DELETE_USE_CASE_CRITERIA,FILE_SUSPICIOUS_BEHAVIOUR,START_REVIEW_BRANCH serviceNode
 ```
 
 ## Characterize Test Layers
@@ -1040,7 +1047,7 @@ flowchart TD
     RESTAMP_BEFORE_ACCEPTANCE_TESTS[[Re-stamp the Use Case]]
     ACCEPTANCE_TEST_LAYER["Acceptance Tests, DSL and Drivers — see § characterize-acceptance-tests<br/>task-name = write-legacy-acceptance-tests"]
     SAFETY_GATE_ACCEPTANCE_TESTS[Safety Gate — see § verify-system-unchanged]
-    RESTAMP_FOR_WIP_GATE_REMOVAL[[Re-stamp the Use Case's Tests]]
+    RESTAMP_AFTER_TEST_LAYERS[[Re-stamp the Use Case's Tests]]
     CHARACTERIZE_TEST_LAYERS_END(( ))
 
     RESTAMP_BEFORE_EXTERNAL --> EXTERNAL_LAYER
@@ -1049,11 +1056,11 @@ flowchart TD
     SAFETY_GATE_EXTERNAL --> RESTAMP_BEFORE_ACCEPTANCE_TESTS
     RESTAMP_BEFORE_ACCEPTANCE_TESTS --> ACCEPTANCE_TEST_LAYER
     ACCEPTANCE_TEST_LAYER --> SAFETY_GATE_ACCEPTANCE_TESTS
-    SAFETY_GATE_ACCEPTANCE_TESTS --> RESTAMP_FOR_WIP_GATE_REMOVAL
-    RESTAMP_FOR_WIP_GATE_REMOVAL --> CHARACTERIZE_TEST_LAYERS_END
+    SAFETY_GATE_ACCEPTANCE_TESTS --> RESTAMP_AFTER_TEST_LAYERS
+    RESTAMP_AFTER_TEST_LAYERS --> CHARACTERIZE_TEST_LAYERS_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class RESTAMP_BEFORE_ACCEPTANCE_TESTS,RESTAMP_BEFORE_EXTERNAL,RESTAMP_FOR_WIP_GATE_REMOVAL serviceNode
+    class RESTAMP_AFTER_TEST_LAYERS,RESTAMP_BEFORE_ACCEPTANCE_TESTS,RESTAMP_BEFORE_EXTERNAL serviceNode
 ```
 
 ## Characterize Use Case
@@ -1418,6 +1425,22 @@ flowchart TD
     class OPEN_REVIEW_PR serviceNode
 ```
 
+## Review Story PR
+
+```mermaid
+flowchart TD
+    GATE_STORY_PR{Story?}
+    OPEN_STORY_PR[[Open the PR and Wait for Its Merge]]
+    REVIEW_STORY_PR_END(( ))
+
+    GATE_STORY_PR -- Story --> OPEN_STORY_PR
+    GATE_STORY_PR --> REVIEW_STORY_PR_END
+    OPEN_STORY_PR --> REVIEW_STORY_PR_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class OPEN_STORY_PR serviceNode
+```
+
 ## Review System Driver Adapters
 
 ```mermaid
@@ -1441,6 +1464,22 @@ flowchart TD
     SETUP_TESTS_END(( ))
 
     EXECUTE_COMMAND --> SETUP_TESTS_END
+```
+
+## Start Story Branch
+
+```mermaid
+flowchart TD
+    GATE_STORY_BRANCH{Story?}
+    START_REVIEW_BRANCH[[Check Out the Story Branch]]
+    START_STORY_BRANCH_END(( ))
+
+    GATE_STORY_BRANCH -- Story --> START_REVIEW_BRANCH
+    GATE_STORY_BRANCH --> START_STORY_BRANCH_END
+    START_REVIEW_BRANCH --> START_STORY_BRANCH_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class START_REVIEW_BRANCH serviceNode
 ```
 
 ## Start System (Restart)
