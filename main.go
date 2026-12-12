@@ -200,6 +200,7 @@ func newRootCmd() *cobra.Command {
 		withGroup(newSpecCmd(), groupProjectOps),
 		withGroup(newKickoffCmd(), groupProjectOps),
 		withGroup(newCharacterizeCmd(), groupProjectOps),
+		withGroup(newMigrateCmd(), groupProjectOps),
 
 		// Cross-repo ops — current repo by default, every workspace repo
 		// with --workspace. See cross_repo_commands.go.
