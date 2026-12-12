@@ -975,17 +975,27 @@ flowchart TD
     class FIX_REJECTED_END errorEndNode
 ```
 
-## Characterize System Driver Adapter Layer
+## Characterize Acceptance Tests
 
 ```mermaid
 flowchart TD
-    GATE_SYSTEM_DRIVER_PORTS_CHANGED{System Driver Ports Changed?}
-    IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS["Implement and Verify System Driver Adapters<br/>expected-test-result = success<br/>suite = acceptance<br/>task-name = implement-system-driver-adapters<br/>test-category = acceptance<br/>verify-mode = green-when-complete<br/>verify-pending-on = none"]
-    CHARACTERIZE_ADAPTER_LAYER_END(( ))
+    WRITE_LEGACY_ACCEPTANCE_TESTS[Write the Acceptance Tests, DSL and Drivers — see § write-legacy-acceptance-tests]
+    COMPILE_TESTS[Compile Tests]
+    START_SYSTEM[Start System]
+    VERIFY_TESTS_PASS_ACCEPTANCE["Verify Acceptance Tests Pass — see § verify-tests-pass<br/>suite = acceptance"]
+    COMMIT_ACCEPTANCE_TESTS["Commit Acceptance Tests, DSL and Drivers — see § commit<br/>category = test-commit"]
+    VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
+    CHARACTERIZE_ACCEPTANCE_TESTS_END(( ))
 
-    GATE_SYSTEM_DRIVER_PORTS_CHANGED -- Yes --> IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS
-    GATE_SYSTEM_DRIVER_PORTS_CHANGED -- No --> CHARACTERIZE_ADAPTER_LAYER_END
-    IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS --> CHARACTERIZE_ADAPTER_LAYER_END
+    WRITE_LEGACY_ACCEPTANCE_TESTS --> COMPILE_TESTS
+    COMPILE_TESTS --> START_SYSTEM
+    START_SYSTEM --> VERIFY_TESTS_PASS_ACCEPTANCE
+    VERIFY_TESTS_PASS_ACCEPTANCE --> COMMIT_ACCEPTANCE_TESTS
+    COMMIT_ACCEPTANCE_TESTS --> VALIDATE_CHANNELS_REGISTERED
+    VALIDATE_CHANNELS_REGISTERED --> CHARACTERIZE_ACCEPTANCE_TESTS_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class VALIDATE_CHANNELS_REGISTERED serviceNode
 ```
 
 ## Characterize and Review Use Case Tests
@@ -1015,50 +1025,6 @@ flowchart TD
     class DELETE_USE_CASE_CRITERIA,FILE_SUSPICIOUS_BEHAVIOUR,REMOVE_WIP_GATE,START_REVIEW_BRANCH serviceNode
 ```
 
-## Characterize Acceptance Test Layer
-
-```mermaid
-flowchart TD
-    WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE["Write and Verify Acceptance Test Code<br/>at-reviewer = <br/>expected-test-result = success<br/>task-name = write-acceptance-tests<br/>test-category = acceptance<br/>verify-mode = green-when-complete<br/>verify-pending-on = dsl"]
-    VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
-    CHARACTERIZE_AT_LAYER_END(( ))
-
-    WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE --> VALIDATE_CHANNELS_REGISTERED
-    VALIDATE_CHANNELS_REGISTERED --> CHARACTERIZE_AT_LAYER_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class VALIDATE_CHANNELS_REGISTERED serviceNode
-```
-
-## Characterize DSL Layer
-
-```mermaid
-flowchart TD
-    GATE_DSL_PORT_CHANGED{DSL Port Changed?}
-    IMPLEMENT_AND_VERIFY_DSL["Implement and Verify DSL<br/>dsl-reviewer = <br/>expected-test-result = success<br/>suite = acceptance<br/>task-name = implement-dsl<br/>test-category = acceptance<br/>verify-mode = green-when-complete<br/>verify-pending-on = drivers"]
-    CHARACTERIZE_DSL_LAYER_END(( ))
-    GATE_EXTERNAL_DRIVER_PORT_CHANGED{DSL Touched External Driver Port Files?}
-    ADD_ESCC_FOR_DISCOVERED_SYSTEMS[Add ESCC for the Discovered Systems — see § write-use-case-criteria]
-    RESTAMP_USE_CASE[[Re-stamp the ESCC Keys]]
-    EXTERNAL_LAYER[External Layer for This Use Case — see § implement-external-drivers-if-needed]
-    RESTAMP_USE_CASE_AFTER_EXTERNAL[[Re-stamp the Use Case Acceptance Tests]]
-    VERIFY_TESTS_PASS_ACCEPTANCE["Verify Use Case Acceptance Tests Pass — see § verify-tests-pass<br/>suite = acceptance"]
-
-    GATE_DSL_PORT_CHANGED -- Yes --> IMPLEMENT_AND_VERIFY_DSL
-    GATE_DSL_PORT_CHANGED -- No --> CHARACTERIZE_DSL_LAYER_END
-    IMPLEMENT_AND_VERIFY_DSL --> GATE_EXTERNAL_DRIVER_PORT_CHANGED
-    GATE_EXTERNAL_DRIVER_PORT_CHANGED -- Yes --> ADD_ESCC_FOR_DISCOVERED_SYSTEMS
-    GATE_EXTERNAL_DRIVER_PORT_CHANGED -- No --> CHARACTERIZE_DSL_LAYER_END
-    ADD_ESCC_FOR_DISCOVERED_SYSTEMS --> RESTAMP_USE_CASE
-    RESTAMP_USE_CASE --> EXTERNAL_LAYER
-    EXTERNAL_LAYER --> RESTAMP_USE_CASE_AFTER_EXTERNAL
-    RESTAMP_USE_CASE_AFTER_EXTERNAL --> VERIFY_TESTS_PASS_ACCEPTANCE
-    VERIFY_TESTS_PASS_ACCEPTANCE --> CHARACTERIZE_DSL_LAYER_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class RESTAMP_USE_CASE,RESTAMP_USE_CASE_AFTER_EXTERNAL serviceNode
-```
-
 ## Characterize Test Layers
 
 ```mermaid
@@ -1068,14 +1034,8 @@ flowchart TD
     COMMIT_EXTERNAL_SYSTEMS["Commit External Systems — see § commit<br/>category = test-commit"]
     SAFETY_GATE_EXTERNAL[Safety Gate — see § verify-system-unchanged]
     RESTAMP_BEFORE_ACCEPTANCE_TESTS[[Re-stamp the Use Case]]
-    ACCEPTANCE_TEST_LAYER[Acceptance Test Layer — see § characterize-at-layer]
+    ACCEPTANCE_TEST_LAYER["Acceptance Tests, DSL and Drivers — see § characterize-acceptance-tests<br/>task-name = write-legacy-acceptance-tests"]
     SAFETY_GATE_ACCEPTANCE_TESTS[Safety Gate — see § verify-system-unchanged]
-    RESTAMP_BEFORE_DSL[[Re-stamp the Use Case]]
-    DSL_LAYER[DSL Layer — see § characterize-dsl-layer]
-    SAFETY_GATE_DSL[Safety Gate — see § verify-system-unchanged]
-    RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS[[Re-stamp the Use Case]]
-    SYSTEM_DRIVER_ADAPTER_LAYER[System Driver Adapter Layer — see § characterize-adapter-layer]
-    SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS[Safety Gate — see § verify-system-unchanged]
     RESTAMP_FOR_WIP_GATE_REMOVAL[[Re-stamp the Use Case's Tests]]
     CHARACTERIZE_TEST_LAYERS_END(( ))
 
@@ -1085,17 +1045,11 @@ flowchart TD
     SAFETY_GATE_EXTERNAL --> RESTAMP_BEFORE_ACCEPTANCE_TESTS
     RESTAMP_BEFORE_ACCEPTANCE_TESTS --> ACCEPTANCE_TEST_LAYER
     ACCEPTANCE_TEST_LAYER --> SAFETY_GATE_ACCEPTANCE_TESTS
-    SAFETY_GATE_ACCEPTANCE_TESTS --> RESTAMP_BEFORE_DSL
-    RESTAMP_BEFORE_DSL --> DSL_LAYER
-    DSL_LAYER --> SAFETY_GATE_DSL
-    SAFETY_GATE_DSL --> RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS
-    RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS --> SYSTEM_DRIVER_ADAPTER_LAYER
-    SYSTEM_DRIVER_ADAPTER_LAYER --> SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS
-    SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS --> RESTAMP_FOR_WIP_GATE_REMOVAL
+    SAFETY_GATE_ACCEPTANCE_TESTS --> RESTAMP_FOR_WIP_GATE_REMOVAL
     RESTAMP_FOR_WIP_GATE_REMOVAL --> CHARACTERIZE_TEST_LAYERS_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class RESTAMP_BEFORE_ACCEPTANCE_TESTS,RESTAMP_BEFORE_DSL,RESTAMP_BEFORE_EXTERNAL,RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS,RESTAMP_FOR_WIP_GATE_REMOVAL serviceNode
+    class RESTAMP_BEFORE_ACCEPTANCE_TESTS,RESTAMP_BEFORE_EXTERNAL,RESTAMP_FOR_WIP_GATE_REMOVAL serviceNode
 ```
 
 ## Characterize Use Case
@@ -1624,14 +1578,19 @@ flowchart TD
     class NEXT_UNSPECCED_DEPENDENCY,OPEN_REVIEW_PR serviceNode
 ```
 
-## Write Legacy Use Case Criteria
+## Write Legacy Acceptance Tests
 
 ```mermaid
 flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = legacy-use-case-criteria-writer<br/>category = test-agent<br/>task-name = write-legacy-use-case-criteria"]
-    WRITE_LEGACY_USE_CASE_CRITERIA_END(( ))
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = legacy-acceptance-test-writer<br/>category = test-agent<br/>read-system-surface = true<br/>reviewer = <br/>task-name = write-legacy-acceptance-tests"]
+    WRITE_LEGACY_ACCEPTANCE_TESTS_END(( ))
 
-    EXECUTE_AGENT --> WRITE_LEGACY_USE_CASE_CRITERIA_END
+    EXECUTE_AGENT --> WRITE_LEGACY_ACCEPTANCE_TESTS_END
+    WRITE-LEGACY-ACCEPTANCE-TESTS_OUTPUTS[/"test-names: string-list<br/>scope-exception-files?: string-list<br/>scope-exception-reason?: string"/]
+    WRITE_LEGACY_ACCEPTANCE_TESTS_END -. produces .-> WRITE-LEGACY-ACCEPTANCE-TESTS_OUTPUTS
+
+    classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
+    class WRITE-LEGACY-ACCEPTANCE-TESTS_OUTPUTS outputNode
 ```
 
 ## Write Legacy Use Case Diagram
@@ -1642,16 +1601,6 @@ flowchart TD
     WRITE_LEGACY_USE_CASE_DIAGRAM_END(( ))
 
     EXECUTE_AGENT --> WRITE_LEGACY_USE_CASE_DIAGRAM_END
-```
-
-## Write Legacy Use Case Narrative
-
-```mermaid
-flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = legacy-use-case-narrative-writer<br/>category = test-agent<br/>task-name = write-legacy-use-case-narrative"]
-    WRITE_LEGACY_USE_CASE_NARRATIVE_END(( ))
-
-    EXECUTE_AGENT --> WRITE_LEGACY_USE_CASE_NARRATIVE_END
 ```
 
 ## Write Legacy Use Case Spec
@@ -1677,19 +1626,5 @@ flowchart TD
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
     class WRITE-STUB-FIDELITY-TESTS_OUTPUTS outputNode
-```
-
-## Write Use Case Criteria
-
-```mermaid
-flowchart TD
-    WRITE_LEGACY_USE_CASE_NARRATIVE[Write the Use Case Narrative — see § write-legacy-use-case-narrative]
-    WRITE_LEGACY_USE_CASE_CRITERIA[Write the Use Case Criteria — see § write-legacy-use-case-criteria]
-    COMMIT_USE_CASE["Commit the Use Case — see § commit<br/>category = test-commit"]
-    WRITE_USE_CASE_CRITERIA_END(( ))
-
-    WRITE_LEGACY_USE_CASE_NARRATIVE --> WRITE_LEGACY_USE_CASE_CRITERIA
-    WRITE_LEGACY_USE_CASE_CRITERIA --> COMMIT_USE_CASE
-    COMMIT_USE_CASE --> WRITE_USE_CASE_CRITERIA_END
 ```
 
