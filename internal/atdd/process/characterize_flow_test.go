@@ -602,6 +602,12 @@ func TestCharacterize_HappyPath(t *testing.T) {
 			t.Errorf("%s dispatched %d times, want 0 (the spec writer writes the whole spec)", a, got)
 		}
 	}
+	// No AI reviewer on characterize (optivem/gh-optivem#311).
+	for _, a := range []string{"agent:acceptance-test-reviewer", "agent:dsl-reviewer"} {
+		if got := run.count(a); got != 0 {
+			t.Errorf("%s dispatched %d times on characterize, want 0", a, got)
+		}
+	}
 	// Safety gate after the diagram, after each use case's spec and 4 test
 	// layers (5 x 2), and the final one.
 	if got := run.count("action:check-system-unchanged"); got != 12 {
@@ -1370,6 +1376,27 @@ func TestCharacterize_Wiring(t *testing.T) {
 		}
 	}
 	wantEdge(t, eng.Processes["characterize-test-layers"], "GATE_TESTS_APPROVED", "RESTAMP_BEFORE_EXTERNAL", "approval-outcome == rejected")
+	checkReviewerWiring(t, eng)
+}
+
+// checkReviewerWiring pins the AI reviewers off on characterize and on for
+// the story path (optivem/gh-optivem#311).
+func checkReviewerWiring(t *testing.T, eng *statemachine.Engine) {
+	t.Helper()
+	for _, c := range []struct{ proc, node, key, want string }{
+		{"characterize-at-layer", "WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE", "at-reviewer", ""},
+		{"characterize-dsl-layer", "IMPLEMENT_AND_VERIFY_DSL", "dsl-reviewer", ""},
+		{"write-acceptance-tests-and-dsl", "WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE", "at-reviewer", "review-acceptance-tests"},
+		{"write-acceptance-tests-and-dsl", "IMPLEMENT_AND_VERIFY_DSL", "dsl-reviewer", "review-dsl"},
+	} {
+		v, ok := eng.Processes[c.proc].Nodes[c.node].Raw.Params[c.key]
+		if !ok || v != c.want {
+			t.Errorf("%s/%s %s = %q (set: %v), want %q", c.proc, c.node, c.key, v, ok, c.want)
+		}
+	}
+	if r := eng.Processes["write-acceptance-tests"].Nodes["EXECUTE_AGENT"].Raw.Params["reviewer"]; r != "${at-reviewer}" {
+		t.Errorf("write-acceptance-tests reviewer = %q, want ${at-reviewer} (the caller picks)", r)
+	}
 }
 
 // TestCharacterize_CommitMessages: without a ticket, the preset ticket-id /

@@ -1715,6 +1715,10 @@ processes:
           verify-mode: green-when-complete
           verify-pending-on: dsl
           layer-suffix: " (${use-case-id})"
+          # No AI reviewer on characterize (optivem/gh-optivem#311): the
+          # weak-assertion and flipped-value checks and the person's tests PR
+          # review guard the tests.
+          at-reviewer: ""
 
       - id: VALIDATE_CHANNELS_REGISTERED
         type: service-task
@@ -1759,7 +1763,8 @@ processes:
           expected-test-result: success
           test-category: acceptance
           suite: acceptance
-          dsl-reviewer: review-dsl
+          # No AI reviewer on characterize (optivem/gh-optivem#311).
+          dsl-reviewer: ""
           test-names: ${test-names}
           verify-mode: green-when-complete
           verify-pending-on: drivers
@@ -2052,6 +2057,10 @@ processes:
           # Commit label discriminator; characterize-at-layer passes the use
           # case id.
           layer-suffix: ""
+          # Red AT reviewer for the story path (plan 20261109-1257); read by
+          # write-acceptance-tests' `reviewer: ${at-reviewer}`.
+          # characterize-at-layer passes "" (optivem/gh-optivem#311).
+          at-reviewer: review-acceptance-tests
 
       # Upfront no-silent-skip guard for the channel unroll (plan 20260619-1139
       # Step 5). Runs ONCE here — after WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE's
@@ -3391,8 +3400,10 @@ processes:
           # test-agent tier: writing tests is the test-contract step.
           category: test-agent
           # Red reviewer (plan 20261109-1257): every Given/When/Then has a
-          # line, values match, tags are right, nothing extra.
-          reviewer: review-acceptance-tests
+          # line, values match, tags are right, nothing extra. The caller
+          # names it: review-acceptance-tests on the story path, "" on
+          # characterize (optivem/gh-optivem#311).
+          reviewer: ${at-reviewer}
           approver-role: "QA and/or Developers"
         read:  [at-test, dsl-port, common, common-domain]
         write: [at-test, dsl-port, dsl-core, common, common-domain]
