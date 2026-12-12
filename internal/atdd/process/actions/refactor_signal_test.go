@@ -135,3 +135,16 @@ func TestCheckRefactorSignal_ToolFailureIsAnError(t *testing.T) {
 		t.Error("a failed check must not stamp refactor-signal")
 	}
 }
+
+// A tool that crashes (exit 2) with text on stdout is a failed check, never
+// findings.
+func TestCheckRefactorSignal_CrashWithOutputIsAnError(t *testing.T) {
+	shell := &fakeShell{out: []byte("lint 3.1: internal error\n"), exitCode: 2, err: errors.New("exit status 2")}
+	ctx, _, o := runRefactorSignalCheck(t, "lint", 0, refactorSignalGit(t, "system/monolith/Order.java\n"), shell)
+	if o.Err == nil || !strings.Contains(o.Err.Error(), "refactor-signal.command failed (exit 2)") {
+		t.Fatalf("err = %v, want the tool failure", o.Err)
+	}
+	if _, ok := ctx.State[CtxKeyRefactorSignal]; ok {
+		t.Error("a failed check must not stamp refactor-signal")
+	}
+}

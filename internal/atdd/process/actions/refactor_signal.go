@@ -116,9 +116,10 @@ func (a actions) storyChangedFiles(dir string, paths []string) ([]string, error)
 }
 
 // runRefactorSignal runs the configured command in dir over files and returns
-// its findings: the non-empty stdout lines. A linter exits non-zero when it
-// finds something, so a non-zero exit is not an error; a command that did not
-// start, or failed without printing a finding, is.
+// its findings: the non-empty stdout lines. Exit 0 (clean) and exit 1 (the
+// linter convention for "found something") are results; any other exit, or a
+// command that did not start, is an error, even when it printed something,
+// so a crashed tool's output is never read as findings.
 func (a actions) runRefactorSignal(dir, command string, files []string) ([]string, error) {
 	quoted := make([]string, len(files))
 	for i, f := range files {
@@ -136,7 +137,7 @@ func (a actions) runRefactorSignal(dir, command string, files []string) ([]strin
 	}
 	res, err := a.runShell(cmd)
 	findings := splitNonEmptyLines(string(res.Stdout))
-	if err != nil && (res.ExitCode < 0 || len(findings) == 0) {
+	if err != nil && res.ExitCode != 1 {
 		return nil, fmt.Errorf("refactor-signal.command failed (exit %d): %w", res.ExitCode, err)
 	}
 	return findings, nil

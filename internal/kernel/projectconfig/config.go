@@ -291,7 +291,9 @@ type Sonar struct {
 // tooling (a linter, a duplication or complexity check, a Sonar scanner
 // wrapper) run over the story's changed system files: `{files}` in it is
 // replaced by those files (repo-relative, shell-quoted), otherwise they are
-// appended. Every non-empty line it prints on stdout is one finding. The
+// appended. It exits 0 when clean and 1 when it found something (any other
+// exit is a failed check, which stops the run). Every non-empty line it prints
+// on stdout is one finding. The
 // signal fires when there are more findings than MaxFindings (default 0: any
 // finding fires it).
 type RefactorSignal struct {
