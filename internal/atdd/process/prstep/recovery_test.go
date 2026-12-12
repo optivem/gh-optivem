@@ -232,3 +232,32 @@ func TestStartBranch_StepCommitsGoToOnePR(t *testing.T) {
 		t.Errorf("tests.txt on main after the step (err %v), want it only on the review branch", err)
 	}
 }
+
+// optivem/gh-optivem#339: a characterize tests branch that exists only on
+// origin (a run on another machine pushed it) is fetched and reused, not
+// created afresh from the local HEAD.
+func TestStartBranch_OriginOnlyCharacterizeTestsBranchIsReused(t *testing.T) {
+	r := newGitRig(t)
+	const unit = "characterize-use-case@USE_CASE_TESTS@UC-001"
+	branch := BranchName("characterize", unit)
+	r.git(r.dir, "switch", "-c", branch)
+	r.write("tests.txt", "layer\n")
+	r.git(r.dir, "add", "--all")
+	r.git(r.dir, "commit", "--message", "ACCEPTANCE TESTS (UC-001)")
+	r.git(r.dir, "push", "--set-upstream", "origin", branch)
+	remoteTip := r.git(r.dir, "rev-parse", "HEAD")
+	r.git(r.dir, "switch", "main")
+	r.git(r.dir, "branch", "-D", branch)
+	r.git(r.dir, "update-ref", "-d", "refs/remotes/origin/"+branch)
+
+	got, base, err := Step{Repo: r.repo, Host: &fakeHost{}}.StartBranch("characterize", unit)
+	if err != nil {
+		t.Fatalf("StartBranch: %v", err)
+	}
+	if got != branch || base != "main" {
+		t.Errorf("StartBranch = %s (base %s), want %s (base main)", got, base, branch)
+	}
+	if head := r.git(r.dir, "rev-parse", "HEAD"); head != remoteTip {
+		t.Errorf("HEAD = %s, want origin's tip %s (the branch's committed layers)", head, remoteTip)
+	}
+}

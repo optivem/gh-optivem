@@ -23,7 +23,10 @@ import (
 // Covered: at least one acceptance test on the base branch is tagged with
 // one of its UC-NNN.M criteria, or its tests PR (the review unit
 // CharacterizeTestsUnitPrefix+id) is merged; a merged PR not yet on the
-// branch is brought in first (statemachine.ReviewProbe.Merged).
+// branch is brought in first (statemachine.ReviewProbe.Merged), and counts
+// only when the use case's tagged tests are then on the branch
+// (optivem/gh-optivem#339): a merged PR whose tests were reverted, or an old
+// run's PR, leaves the use case uncovered and skipped, for a person.
 //
 // A call that starts on a use case's review branch (a run that halted or
 // crashed mid-way left it checked out, with that use case's tagged tests
@@ -75,6 +78,7 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 			}
 		}
 	}
+	var stale []string
 	for _, id := range order {
 		if covered[id] {
 			continue
@@ -86,6 +90,18 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 		if r.Status == statemachine.ReviewMerged {
 			if err := a.pickReview().Merged(ticket, r); err != nil {
 				return fail(fmt.Errorf("use case %s: %w", id, err))
+			}
+			// The PR is found by its head branch alone: it counts only
+			// while its tests are on the base branch (optivem/gh-optivem#339),
+			// not when they were reverted or it is an old run's PR.
+			names, err := a.useCaseTestNames(a.deps.Config, []string{id})
+			if err != nil {
+				return fail(fmt.Errorf("use case %s: %w", id, err))
+			}
+			if len(names) == 0 {
+				stale = append(stale, id)
+				fmt.Fprintf(a.deps.Out.Phase, "Use case %s: its tests PR %s is merged, but none of its tests are on the base branch (reverted, or an old run's PR); it is not covered and its ticket stays open. A person decides: restore its tests to cover it. Skipping it.\n", id, r.URL)
+				continue
 			}
 			fmt.Fprintf(a.deps.Out.Phase, "Use case %s is covered: its tests PR %s is merged.\n", id, r.URL)
 			if open, err = a.markUseCaseDone(open, id); err != nil {
@@ -101,6 +117,10 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 		return statemachine.Outcome{}
 	}
 	ctx.Set(CtxKeyUseCaseLeft, false)
+	if len(stale) > 0 {
+		fmt.Fprintf(a.deps.Out.Phase, "No use case left to characterize; waiting for a person: %s (merged tests PR, tests not on the base branch).\n", strings.Join(stale, ", "))
+		return statemachine.Outcome{}
+	}
 	fmt.Fprintf(a.deps.Out.Phase, "Every use case is covered (%d with tests); nothing to characterize.\n", len(order))
 	return statemachine.Outcome{}
 }

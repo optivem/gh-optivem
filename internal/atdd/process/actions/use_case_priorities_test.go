@@ -83,6 +83,8 @@ type fakePickReview struct {
 	prs    map[string]statemachine.ReviewStatus
 	asked  []string
 	merged []string
+	// onMerge lands the merged PR's tests on the branch (Merged's sync).
+	onMerge func(unit string)
 }
 
 func (f *fakePickReview) UnitReview(_, unit string) (statemachine.Review, error) {
@@ -92,6 +94,9 @@ func (f *fakePickReview) UnitReview(_, unit string) (statemachine.Review, error)
 
 func (f *fakePickReview) Merged(_ string, r statemachine.Review) error {
 	f.merged = append(f.merged, r.URL)
+	if f.onMerge != nil {
+		f.onMerge(strings.TrimPrefix(r.URL, "https://github.com/o/r/pull/"))
+	}
 	return nil
 }
 
@@ -145,13 +150,33 @@ func TestPickNextUseCase_MergedTestsPRIsCovered(t *testing.T) {
 	root := useCaseRepo(t)
 	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
 	review := &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewMerged}}
+	review.onMerge = func(string) { tagUseCase(t, root, "UC-002") }
 	if got, _ := pick(t, root, review); got != "UC-001" {
 		t.Errorf("picked %q, want UC-001 (UC-002's tests PR is merged)", got)
 	}
 	if len(review.merged) != 1 {
 		t.Errorf("merged PRs brought in = %q, want UC-002's", review.merged)
 	}
+	// optivem/gh-optivem#339: a merged tests PR whose tests are not on the
+	// branch after the merge is brought in (reverted, or an old run's PR)
+	// does not cover the use case: it is skipped, not picked, for a person.
+	root = useCaseRepo(t)
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
+	review = &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewMerged}}
+	got, out := pick(t, root, review)
+	if got != "UC-001" {
+		t.Errorf("picked %q, want UC-001 (UC-002 waits for a person)", got)
+	}
+	if !strings.Contains(out.String(), "none of its tests are on the base branch") {
+		t.Errorf("output %q does not say UC-002's tests are missing", out.String())
+	}
+	tagUseCase(t, root, "UC-001")
+	if got, out := pick(t, root, review); got != "" || !strings.Contains(out.String(), "waiting for a person: UC-002") || strings.Contains(out.String(), "Every use case is covered") {
+		t.Errorf("picked %q, output %q; want none left, UC-002 waiting for a person", got, out.String())
+	}
 	// An open tests PR keeps its use case picked (the tests unit waits on it).
+	root = useCaseRepo(t)
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
 	review = &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewOpen}}
 	if got, _ := pick(t, root, review); got != "UC-002" {
 		t.Errorf("picked %q, want UC-002 (its tests PR is still open)", got)

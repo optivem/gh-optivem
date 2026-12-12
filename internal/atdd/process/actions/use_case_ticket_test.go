@@ -114,6 +114,7 @@ func TestPickNextUseCase_MergedTestsPRMarksTicketDone(t *testing.T) {
 	tickets := &fakeUseCaseTickets{open: []UseCaseTicket{{Number: 8, Title: "Characterize UC-002", URL: "https://github.com/o/r/issues/8"}}}
 	tr := &useCaseStatusTracker{}
 	review := &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewMerged}}
+	review.onMerge = func(string) { tagUseCase(t, root, "UC-002") }
 	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Review: review, UseCaseTickets: tickets, Tracker: tr})
 	ctx := layerCtx(t, root, "", "")
 	ctx.Set("ticket-id", "characterize")
