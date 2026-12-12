@@ -1,22 +1,17 @@
-// Package github implements tracker.Tracker against GitHub Projects v2.
-// It is the post-board.go shape of the same logic — verb-based methods
-// (FindIssue / SetStatus / Verify) instead of nouns + command-style
-// helpers, and the project-coordinates triple
-// (projectID, itemID, projectURL) collapsed into the opaque
-// Issue.Handle string the runtime threads through Context.
+// Package github implements tracker.Tracker against GitHub issues.
 //
-// All projectV2 calls go through `gh api graphql` with minimal queries.
-// `gh project view` / `gh project item-list` / `gh project field-list`
-// are intentionally avoided — those expand every projectV2 field-value
-// fragment per item, a heavy query that has triggered upstream resolver
-// regressions on the projectV2 path. See the projectMetaQuery /
-// projectItemsQuery / projectFieldsQuery comments for the per-call
-// rationale.
+// Workflow (FindIssue / SetStatus / Verify) uses GitHub's native issue
+// statuses over REST (optivem/gh-optivem#290): Backlog, Todo, In progress,
+// In review, Done, read from `.status.name` and written with `status` on
+// PATCH, both with the header X-GitHub-Api-Version: 2026-03-10 (the same
+// calls the optivem plugin's board.sh makes). The two reviews of a story
+// are told apart by a `tests` or `code` label, set together with each In
+// review move and removed when the ticket leaves In review. No GitHub
+// Project (v2) is read or written, so no project-scoped token is needed.
 //
-// All seven Tracker methods are implemented against the projectV2 path
-// (workflow methods) and against the issue-body REST path (inspection).
-// ReadBody returns the raw issue body; section extraction + validation
-// then lives in the intake package, not the adapter.
+// Inspection (Classify / Subtypes / ReadBody) and WriteBody read and write
+// the issue itself. ReadBody returns the raw issue body; section extraction
+// + validation then lives in the intake package, not the adapter.
 package github
 
 import (
@@ -35,26 +30,39 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 )
 
-// `gh api graphql` -f/-F variable prefixes reused across the GraphQL calls.
+// `gh api graphql` -f/-F variable prefixes used by Classify.
 const (
 	ghVarNumber = "number="
 	ghVarQuery  = "query="
-	ghVarLogin  = "login="
 )
+
+// apiVersionHeader is the REST API version that reads and writes the
+// native issue status.
+const apiVersionHeader = "X-GitHub-Api-Version: 2026-03-10"
+
+// currentRepo is gh's placeholder for the repository of the current
+// directory; `gh api` fills it from the clone's git remote (or GH_REPO).
+const currentRepo = "{owner}/{repo}"
+
+// The review labels: which PR an In review ticket waits on.
+const (
+	LabelTests = "tests"
+	LabelCode  = "code"
+)
+
+// reviewLabels lists every review label, in the order they are removed.
+var reviewLabels = []string{LabelTests, LabelCode}
 
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
 
 // Tracker is the GitHub adapter's implementation of tracker.Tracker.
-// Constructed via New from a project URL plus an optional GhRunner
+// Constructed via New from the tracker URL plus an optional GhRunner
 // (nil falls back to shelling out to the real `gh` CLI).
 type Tracker struct {
-	projectURL string
-	ownerKind  string // "organization" | "user"
-	owner      string
-	number     int
-	gh         GhRunner
+	repo string // "owner/name"; "" means the current directory's repository
+	gh   GhRunner
 }
 
 // GhRunner runs the `gh` CLI. The default implementation is execGh.
@@ -67,125 +75,197 @@ type GhRunner interface {
 // Errors
 // ---------------------------------------------------------------------------
 
-// ErrStatusFieldMissing is returned when the project has no field named
-// "Status" or the field has no option matching the requested status name.
-// The shop process flow assumes a standard kanban Status field; this
-// surfaces misconfiguration loudly instead of silently picking the wrong
-// column.
-var ErrStatusFieldMissing = errors.New("github: project is missing a Status field with the requested option")
+// ErrUnknownStatus is returned when SetStatus gets a status name that is
+// neither a canonical tracker status nor one of its legacy aliases.
+var ErrUnknownStatus = errors.New("github: unknown status")
 
 // ---------------------------------------------------------------------------
 // Constructor
 // ---------------------------------------------------------------------------
 
-// New constructs a github.Tracker bound to the given project URL.
-// projectURL must be a canonical GitHub Projects v2 URL of the form
-// `https://github.com/orgs/<org>/projects/<n>` or
-// `https://github.com/users/<user>/projects/<n>`. gh==nil falls back
-// to the real `gh` CLI via execGh.
-func New(projectURL string, gh GhRunner) (*Tracker, error) {
-	ownerKind, owner, number, err := parseProjectURL(projectURL)
+// New constructs a github.Tracker from the configured tracker URL.
+//
+// url is the repository whose issues are tracked,
+// `https://github.com/<owner>/<repo>`. A legacy GitHub Projects v2 URL
+// (`https://github.com/orgs/<org>/projects/<n>` or
+// `https://github.com/users/<user>/projects/<n>`) is still accepted so
+// existing configs keep working, but the project itself is never read:
+// issues then resolve against the repository of the current directory.
+// gh==nil falls back to the real `gh` CLI via execGh.
+func New(url string, gh GhRunner) (*Tracker, error) {
+	repo, err := parseTrackerURL(url)
 	if err != nil {
 		return nil, err
 	}
 	if gh == nil {
 		gh = execGh{}
 	}
-	return &Tracker{
-		projectURL: projectURL,
-		ownerKind:  ownerKind,
-		owner:      owner,
-		number:     number,
-		gh:         gh,
-	}, nil
+	return &Tracker{repo: repo, gh: gh}, nil
+}
+
+// repoPath is the owner/name segment of the REST paths for issues
+// addressed by number alone.
+func (t *Tracker) repoPath() string {
+	if t.repo == "" {
+		return currentRepo
+	}
+	return t.repo
+}
+
+// repoLabel names the configured repository in error messages.
+func (t *Tracker) repoLabel() string {
+	if t.repo == "" {
+		return "the current repository"
+	}
+	return t.repo
 }
 
 // ---------------------------------------------------------------------------
 // Tracker interface — workflow
 // ---------------------------------------------------------------------------
 
-// FindIssue resolves an issue by its numeric ID (e.g. "42") or by its
-// canonical issue URL (e.g. "https://github.com/optivem/shop/issues/42").
-// Both shapes are accepted; the adapter parses then walks the project
-// item list looking for a matching content number.
-//
-// Returns an error wrapping the input when no project item matches the
-// supplied issue number.
+// restIssue is the part of the REST issue payload the workflow methods read.
+type restIssue struct {
+	Number      int             `json:"number"`
+	Title       string          `json:"title"`
+	HTMLURL     string          `json:"html_url"`
+	PullRequest json.RawMessage `json:"pull_request"`
+	Labels      []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+}
+
+// FindIssue resolves an issue by its numeric ID (e.g. "42", in the
+// configured repository) or by its canonical issue URL (e.g.
+// "https://github.com/optivem/shop/issues/42"), with one REST read.
+// Returns an error wrapping the input when GitHub has no such issue or
+// the number is a pull request.
 func (t *Tracker) FindIssue(ctx context.Context, idOrURL string) (tracker.Issue, error) {
-	issueNum, err := parseIssueIDOrURL(idOrURL)
+	repo, num, err := t.issueRef(idOrURL)
 	if err != nil {
 		return tracker.Issue{}, err
 	}
-	meta, err := t.fetchProjectMetadata(ctx)
+	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, issuePath(repo, num))
 	if err != nil {
-		return tracker.Issue{}, fmt.Errorf("github: project metadata: %w", err)
+		return tracker.Issue{}, fmt.Errorf("github: issue #%d not found in %s: %w", num, t.labelOf(repo), err)
 	}
-	items, err := t.fetchProjectItems(ctx, 200)
+	var resp restIssue
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return tracker.Issue{}, fmt.Errorf("github: parse issue #%d: %w", num, err)
+	}
+	if len(resp.PullRequest) > 0 && string(resp.PullRequest) != "null" {
+		return tracker.Issue{}, fmt.Errorf("github: #%d in %s is a pull request, not an issue", num, t.labelOf(repo))
+	}
+	owner, name, n, err := parseIssueURL(resp.HTMLURL)
 	if err != nil {
-		return tracker.Issue{}, fmt.Errorf("github: project items: %w", err)
+		return tracker.Issue{}, fmt.Errorf("github: issue #%d: %w", num, err)
 	}
-	for _, it := range items {
-		if it.Content.Type != "Issue" {
-			continue
-		}
-		if it.Content.Number != issueNum {
-			continue
-		}
-		return tracker.Issue{
-			ID:     strconv.Itoa(it.Content.Number),
-			Title:  it.Content.Title,
-			URL:    it.Content.URL,
-			Handle: encodeHandle(meta.ID, it.ID),
-		}, nil
-	}
-	return tracker.Issue{}, fmt.Errorf("github: issue #%d not found on project %s/%d", issueNum, t.owner, t.number)
+	return tracker.Issue{
+		ID:     strconv.Itoa(n),
+		Title:  resp.Title,
+		URL:    resp.HTMLURL,
+		Handle: encodeHandle(owner+"/"+name, n),
+	}, nil
 }
 
-// SetStatus sets the project item's Status field to the given option
-// name. handle must be the opaque string returned by FindIssue
-// (encodes "projectID:itemID"). Status name lookup is case-insensitive;
-// ErrStatusFieldMissing is returned when the field or option is absent.
+// labelOf names repo in error messages, spelling out gh's placeholder.
+func (t *Tracker) labelOf(repo string) string {
+	if repo == currentRepo {
+		return "the current repository"
+	}
+	return repo
+}
+
+// SetStatus sets the issue's native status and its review label in one
+// step. handle must be the opaque string returned by FindIssue
+// ("owner/repo#N"). status is a canonical tracker status
+// (tracker.StatusBacklog ... tracker.StatusDone) or a legacy alias, matched
+// case-insensitively; ErrUnknownStatus is returned for anything else.
 //
-// Placement at the bottom of the destination lane is the GitHub
-// default when a card's status changes via the API (`gh project
-// item-edit` does not expose a position flag), which matches the
-// orchestrator agent's "bottom of the lane" requirement automatically.
+// tracker.StatusInReviewTests and tracker.StatusInReviewCode set the
+// native "In review" status plus the `tests` or `code` label; every move
+// removes the review label it does not want, so leaving In review drops it.
 func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
-	projectID, itemID, err := decodeHandle(handle)
+	repo, num, err := decodeHandle(handle)
 	if err != nil {
 		return err
 	}
-	statusFieldID, optionID, err := t.lookupStatusOption(ctx, status)
+	native, label, err := nativeStatus(status)
 	if err != nil {
 		return err
 	}
-	if _, err := t.gh.Run(ctx,
-		"project", "item-edit",
-		"--id", itemID,
-		"--field-id", statusFieldID,
-		"--project-id", projectID,
-		"--single-select-option-id", optionID,
-	); err != nil {
-		return fmt.Errorf("github: gh project item-edit: %w", err)
+	path := issuePath(repo, num)
+	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "-X", "PATCH", path, "-f", "status="+native)
+	if err != nil {
+		return fmt.Errorf("github: set status of %s#%d to %q: %w", repo, num, native, err)
+	}
+	var resp restIssue
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return fmt.Errorf("github: parse issue %s#%d after setting its status: %w", repo, num, err)
+	}
+	has := map[string]bool{}
+	for _, l := range resp.Labels {
+		has[l.Name] = true
+	}
+	if label != "" && !has[label] {
+		if _, err := t.gh.Run(ctx, "api", "-X", "POST", path+"/labels", "-f", "labels[]="+label); err != nil {
+			return fmt.Errorf("github: add label %q to %s#%d: %w", label, repo, num, err)
+		}
+	}
+	for _, l := range reviewLabels {
+		if l == label || !has[l] {
+			continue
+		}
+		if _, err := t.gh.Run(ctx, "api", "-X", "DELETE", path+"/labels/"+l); err != nil {
+			return fmt.Errorf("github: remove label %q from %s#%d: %w", l, repo, num, err)
+		}
 	}
 	return nil
 }
 
-// Verify checks that the configured project URL parses and that a
-// minimal GraphQL lookup against it succeeds. Returns nil when the
-// project resolves and is visible to the authenticated `gh` CLI;
-// otherwise an error describing the parse failure, the not-found
-// result, or the transport failure.
-//
-// Implementation note: uses `gh api graphql` with the minimal id+title
-// query rather than `gh project view`, whose internal query expands
-// ~50 fields and every field-value-type fragment — heavy enough to
-// have triggered upstream resolver bugs on the projectV2 path.
+// Verify checks that the configured repository is reachable by the
+// authenticated `gh` CLI with one REST read.
 func (t *Tracker) Verify(ctx context.Context) error {
-	if _, err := t.fetchProjectMetadata(ctx); err != nil {
-		return fmt.Errorf("github: project %s/#%d not accessible: %w", t.owner, t.number, err)
+	if _, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "repos/"+t.repoPath()); err != nil {
+		return fmt.Errorf("github: repository %s not accessible: %w", t.repoLabel(), err)
 	}
 	return nil
+}
+
+// nativeStatus maps a tracker status to GitHub's native status name and
+// the review label it carries ("" for none). The legacy names the
+// pipeline used with a Project v2 board map onto the native flow:
+// "In refinement" is Backlog (a ticket stays in Backlog until refined),
+// "Ready" is Todo, and "In acceptance" is the code review.
+func nativeStatus(status string) (native, label string, err error) {
+	s := strings.ToLower(strings.TrimSpace(status))
+	switch s {
+	case "backlog", "in refinement":
+		return "Backlog", "", nil
+	case "todo", "ready":
+		return "Todo", "", nil
+	case "in progress", "inprogress":
+		return "In progress", "", nil
+	case strings.ToLower(tracker.StatusInReviewTests):
+		return "In review", LabelTests, nil
+	case strings.ToLower(tracker.StatusInReviewCode), "in acceptance":
+		return "In review", LabelCode, nil
+	case "done":
+		return "Done", "", nil
+	}
+	if s == "in review" || s == "inreview" {
+		return "", "", fmt.Errorf("%w: %q needs its review, %q or %q", ErrUnknownStatus, status,
+			tracker.StatusInReviewTests, tracker.StatusInReviewCode)
+	}
+	return "", "", fmt.Errorf("%w: %q (want one of %q, %q, %q, %q, %q, %q)", ErrUnknownStatus, status,
+		tracker.StatusBacklog, tracker.StatusTodo, tracker.StatusInProgress,
+		tracker.StatusInReviewTests, tracker.StatusInReviewCode, tracker.StatusDone)
+}
+
+// issuePath is the REST path of issue num in repo ("owner/name" or
+// currentRepo).
+func issuePath(repo string, num int) string {
+	return "repos/" + repo + "/issues/" + strconv.Itoa(num)
 }
 
 // ---------------------------------------------------------------------------
@@ -354,7 +434,7 @@ func (t *Tracker) fetchIssueBody(ctx context.Context, owner, repo string, num in
 // issueTypeQuery fetches the native issue type — set by the Issue Form's
 // `type:` field at filing time and authoritative because it cannot drift
 // from a label-based heuristic. The classify package this replaced used
-// projectV2 Type field + label tokens; native issueType is a simpler
+// a Project v2 Type field + label tokens; native issueType is a simpler
 // single source.
 //
 // Whitespace matches the verbatim string the pre-Tracker actions package
@@ -391,58 +471,57 @@ func parseIssueURL(s string) (owner, repo string, num int, err error) {
 // Handle encoding
 // ---------------------------------------------------------------------------
 
-// handleSeparator is the delimiter between projectID and itemID inside
-// Issue.Handle. Both halves are GraphQL node IDs (PVT_… / PVTI_…),
-// neither of which contains a colon, so the round-trip is safe.
-const handleSeparator = ":"
-
-// encodeHandle packs the github-specific (projectID, itemID) pair into
-// the opaque string Issue.Handle the runtime threads around.
-func encodeHandle(projectID, itemID string) string {
-	return projectID + handleSeparator + itemID
+// encodeHandle packs the issue's repository ("owner/name") and number into
+// the opaque string Issue.Handle the runtime threads around:
+// "owner/name#N".
+func encodeHandle(repo string, num int) string {
+	return repo + "#" + strconv.Itoa(num)
 }
 
 // decodeHandle reverses encodeHandle. Returns a clear error when the
 // string is malformed so callers see "tracker handle is not a github
-// handle" rather than a downstream gh failure with empty IDs.
-func decodeHandle(h string) (projectID, itemID string, err error) {
+// handle" rather than a downstream gh failure.
+func decodeHandle(h string) (repo string, num int, err error) {
 	if h == "" {
-		return "", "", fmt.Errorf("github: handle is required")
+		return "", 0, fmt.Errorf("github: handle is required")
 	}
-	parts := strings.SplitN(h, handleSeparator, 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", fmt.Errorf("github: handle %q is not in projectID:itemID form", h)
+	i := strings.LastIndex(h, "#")
+	if i <= 0 {
+		return "", 0, fmt.Errorf("github: handle %q is not in owner/repo#N form", h)
 	}
-	return parts[0], parts[1], nil
+	repo = h[:i]
+	parts := strings.Split(repo, "/")
+	n, convErr := strconv.Atoi(h[i+1:])
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" || convErr != nil || n <= 0 {
+		return "", 0, fmt.Errorf("github: handle %q is not in owner/repo#N form", h)
+	}
+	return repo, n, nil
 }
 
 // ---------------------------------------------------------------------------
 // URL / ID parsing
 // ---------------------------------------------------------------------------
 
-// projectURLPattern matches the canonical org and user project URL forms.
-// Capture 1: "orgs"|"users"; capture 2: owner login; capture 3: project number.
-var projectURLPattern = regexp.MustCompile(`https://github\.com/(orgs|users)/([A-Za-z0-9][A-Za-z0-9-]*)/projects/(\d+)`)
+// projectURLPattern matches the legacy org and user Projects v2 URL forms,
+// still accepted by New (the project itself is never read).
+var projectURLPattern = regexp.MustCompile(`^https://github\.com/(orgs|users)/[A-Za-z0-9][A-Za-z0-9-]*/projects/\d+/?$`)
 
-// parseProjectURL splits a canonical project URL into ownerKind
-// ("organization" | "user"), owner login, and number. ownerKind is
-// used by the GraphQL queries to issue a targeted query (querying
-// both branches with a single query produces a partial NOT_FOUND
-// error for the wrong type, which gh treats as fatal).
-func parseProjectURL(url string) (ownerKind, owner string, number int, err error) {
-	m := projectURLPattern.FindStringSubmatch(url)
-	if m == nil {
-		return "", "", 0, fmt.Errorf("github: invalid project URL %q (want https://github.com/orgs/<org>/projects/<n>)", url)
+// repoURLPattern matches a repository URL. Capture 1: owner; capture 2:
+// repository name (without a trailing ".git").
+var repoURLPattern = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?$`)
+
+// parseTrackerURL returns the "owner/name" repository a tracker URL names,
+// or "" for a legacy Projects v2 URL (issues then resolve against the
+// current directory's repository).
+func parseTrackerURL(url string) (string, error) {
+	if projectURLPattern.MatchString(url) {
+		return "", nil
 	}
-	n, convErr := strconv.Atoi(m[3])
-	if convErr != nil {
-		return "", "", 0, fmt.Errorf("github: invalid project number in %q: %w", url, convErr)
+	m := repoURLPattern.FindStringSubmatch(url)
+	if m == nil || m[1] == "orgs" || m[1] == "users" {
+		return "", fmt.Errorf("github: invalid tracker URL %q (want the repository URL https://github.com/<owner>/<repo>)", url)
 	}
-	kind := "organization"
-	if m[1] == "users" {
-		kind = "user"
-	}
-	return kind, m[2], n, nil
+	return m[1] + "/" + m[2], nil
 }
 
 // issueURLPattern matches a canonical issue URL. The first three
@@ -451,356 +530,27 @@ func parseProjectURL(url string) (ownerKind, owner string, number int, err error
 // through and silently mismatch.
 var issueURLPattern = regexp.MustCompile(`https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/issues/(\d+)`)
 
-// parseIssueIDOrURL accepts either a stringified positive integer
-// ("42") or a full issue URL and returns the issue number. Used by
-// FindIssue to support both shapes via the --issue flag.
-func parseIssueIDOrURL(s string) (int, error) {
+// issueRef accepts either a stringified positive integer ("42", an issue
+// of the configured repository) or a full issue URL and returns the
+// issue's repository path and number.
+func (t *Tracker) issueRef(s string) (repo string, num int, err error) {
 	if s == "" {
-		return 0, fmt.Errorf("github: FindIssue requires an issue ID or URL")
+		return "", 0, fmt.Errorf("github: FindIssue requires an issue ID or URL")
 	}
 	if n, err := strconv.Atoi(s); err == nil {
 		if n <= 0 {
-			return 0, fmt.Errorf("github: issue ID %q must be positive", s)
+			return "", 0, fmt.Errorf("github: issue ID %q must be positive", s)
 		}
-		return n, nil
+		return t.repoPath(), n, nil
 	}
-	m := issueURLPattern.FindStringSubmatch(s)
-	if m == nil {
-		return 0, fmt.Errorf("github: %q is neither an issue ID nor a github issue URL", s)
+	if !issueURLPattern.MatchString(s) {
+		return "", 0, fmt.Errorf("github: %q is neither an issue ID nor a github issue URL", s)
 	}
-	n, err := strconv.Atoi(m[3])
+	owner, name, n, err := parseIssueURL(s)
 	if err != nil {
-		// Should be unreachable — the regex captures \d+.
-		return 0, fmt.Errorf("github: invalid issue number in %q: %w", s, err)
+		return "", 0, err
 	}
-	return n, nil
-}
-
-// equalStatus compares status strings case-insensitively. GitHub
-// Projects stores option names with friendly casing ("In progress")
-// but tools and users sometimes spell them differently ("InProgress",
-// "IN PROGRESS"). We compare on the normalised form.
-func equalStatus(a, b string) bool {
-	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
-}
-
-// ---------------------------------------------------------------------------
-// GraphQL queries — minimal, hand-rolled
-// ---------------------------------------------------------------------------
-
-// projectMeta is the minimal project metadata consumed by FindIssue
-// and Verify — the project node ID and the human title. URL and other
-// fields are intentionally omitted; callers that need them already
-// have the project URL on hand.
-type projectMeta struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-}
-
-// projectItem is the flattened representation of a project item that
-// FindIssue consumes. Status is resolved from the item's Status
-// single-select field value (empty when the item has no Status set);
-// Content.Type is the content's GraphQL __typename ("Issue",
-// "PullRequest", "DraftIssue").
-type projectItem struct {
-	ID      string
-	Status  string
-	Content projectItemContent
-}
-
-type projectItemContent struct {
-	Type       string // GraphQL __typename
-	Number     int
-	URL        string
-	Title      string
-	Repository string // owner/name — empty for DraftIssue
-}
-
-// projectItemsResponse mirrors the paginated projectItemsQuery payload
-// fetchProjectItems decodes. The map[string] at the data level absorbs the
-// "organization" vs "user" owner-kind alternation in a single shape.
-type projectItemsResponse struct {
-	Data map[string]projectItemsResponseOwner `json:"data"`
-}
-
-type projectItemsResponseOwner struct {
-	ProjectV2 *projectItemsResponseProjectV2 `json:"projectV2"`
-}
-
-type projectItemsResponseProjectV2 struct {
-	Items projectItemsConnection `json:"items"`
-}
-
-type projectItemsConnection struct {
-	PageInfo projectItemsPageInfo `json:"pageInfo"`
-	Nodes    []projectItemNode    `json:"nodes"`
-}
-
-type projectItemsPageInfo struct {
-	HasNextPage bool   `json:"hasNextPage"`
-	EndCursor   string `json:"endCursor"`
-}
-
-type projectItemNode struct {
-	ID          string `json:"id"`
-	FieldValues struct {
-		Nodes []projectItemFieldValueNode `json:"nodes"`
-	} `json:"fieldValues"`
-	Content projectItemNodeContent `json:"content"`
-}
-
-type projectItemFieldValueNode struct {
-	Typename string                   `json:"__typename"`
-	Name     string                   `json:"name"`
-	Field    projectItemFieldValueRef `json:"field"`
-}
-
-type projectItemFieldValueRef struct {
-	Name string `json:"name"`
-}
-
-type projectItemNodeContent struct {
-	Typename   string `json:"__typename"`
-	Number     int    `json:"number"`
-	URL        string `json:"url"`
-	Title      string `json:"title"`
-	Repository struct {
-		NameWithOwner string `json:"nameWithOwner"`
-	} `json:"repository"`
-}
-
-// projectFieldsResponse mirrors the projectFieldsQuery payload
-// lookupStatusOption decodes when resolving the Status field + option IDs.
-type projectFieldsResponse struct {
-	Data map[string]projectFieldsResponseOwner `json:"data"`
-}
-
-type projectFieldsResponseOwner struct {
-	ProjectV2 *projectFieldsResponseProjectV2 `json:"projectV2"`
-}
-
-type projectFieldsResponseProjectV2 struct {
-	Fields projectFieldsConnection `json:"fields"`
-}
-
-type projectFieldsConnection struct {
-	Nodes []projectField `json:"nodes"`
-}
-
-type projectField struct {
-	Typename string               `json:"__typename"`
-	ID       string               `json:"id"`
-	Name     string               `json:"name"`
-	Options  []projectFieldOption `json:"options"`
-}
-
-type projectFieldOption struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-// projectMetaQuery is a minimal GraphQL query that fetches the two
-// scalars callers actually need. The `%s` placeholder is filled with
-// "organization" or "user" based on parseProjectURL's ownerKind.
-//
-// Replaces `gh project view --format json`, whose internal query
-// expands ~50 field definitions and every projectV2 field-value-type
-// fragment per item. That heavy query has triggered upstream resolver
-// bugs (intermittent 500s with GitHub-side correlation IDs while the
-// minimal query succeeds against the same project) and produces a
-// response 50–200× larger than necessary for callers that only consume
-// id + title.
-const projectMetaQuery = `query($login:String!,$number:Int!){%s(login:$login){projectV2(number:$number){id title}}}`
-
-// projectItemsQuery is the paginated minimal GraphQL query for project
-// items. Replaces `gh project item-list`, whose query expands every
-// ProjectV2ItemFieldValue type variant per item plus every field-type
-// variant per value — a cartesian expansion that triggered the same
-// upstream resolver regression that bit `project view`. The minimal
-// query asks only for what FindIssue consumes: per item, id + the
-// Status single-select field value + the content union with the four
-// scalars callers read.
-//
-// %s is filled with "organization" or "user" from parseProjectURL.
-const projectItemsQuery = `query($login:String!,$number:Int!,$first:Int!,$after:String){%s(login:$login){projectV2(number:$number){items(first:$first,after:$after){pageInfo{hasNextPage endCursor} nodes{id fieldValues(first:20){nodes{__typename ... on ProjectV2ItemFieldSingleSelectValue{name field{... on ProjectV2SingleSelectField{name}}}}} content{__typename ... on Issue{number url title repository{nameWithOwner}} ... on PullRequest{number url title repository{nameWithOwner}} ... on DraftIssue{title}}}}}}}`
-
-// projectFieldsQuery is the minimal GraphQL query for project field
-// definitions. Replaces `gh project field-list`, whose query expands
-// every field-type variant — same heavy-query class that has triggered
-// upstream resolver bugs on the projectV2 path. The minimal query
-// asks only for what lookupStatusOption needs: the SingleSelect
-// field's id + name, plus its options' id + name.
-const projectFieldsQuery = `query($login:String!,$number:Int!){%s(login:$login){projectV2(number:$number){fields(first:100){nodes{__typename ... on ProjectV2FieldCommon{id name} ... on ProjectV2SingleSelectField{options{id name}}}}}}}`
-
-// projectItemsPageSize is the page size used by fetchProjectItems.
-// GitHub's GraphQL caps `items(first:N)` at 100, so 100 is the largest
-// useful page; matches what `gh project item-list` does internally.
-const projectItemsPageSize = 100
-
-// ---------------------------------------------------------------------------
-// GraphQL helpers
-// ---------------------------------------------------------------------------
-
-// fetchProjectMetadata issues projectMetaQuery against the configured
-// project and returns its node ID and title. Surfaces a clear "not
-// found" error when the GraphQL response carries a null projectV2
-// for the configured owner.
-func (t *Tracker) fetchProjectMetadata(ctx context.Context) (projectMeta, error) {
-	query := fmt.Sprintf(projectMetaQuery, t.ownerKind)
-	out, err := t.gh.Run(ctx, "api", "graphql",
-		"-F", ghVarLogin+t.owner,
-		"-F", ghVarNumber+strconv.Itoa(t.number),
-		"-f", ghVarQuery+query)
-	if err != nil {
-		return projectMeta{}, err
-	}
-	var resp struct {
-		Data map[string]struct {
-			ProjectV2 *projectMeta `json:"projectV2"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return projectMeta{}, fmt.Errorf("github: parse projectV2 metadata: %w", err)
-	}
-	p := resp.Data[t.ownerKind].ProjectV2
-	if p == nil {
-		return projectMeta{}, fmt.Errorf("github: project %s/#%d not found", t.owner, t.number)
-	}
-	return *p, nil
-}
-
-// fetchProjectItems issues projectItemsQuery paginated against the
-// configured project and returns up to `limit` items. Pagination
-// follows pageInfo.endCursor; stops early when hasNextPage is false.
-func (t *Tracker) fetchProjectItems(ctx context.Context, limit int) ([]projectItem, error) {
-	query := fmt.Sprintf(projectItemsQuery, t.ownerKind)
-	var items []projectItem
-	var after string
-	for len(items) < limit {
-		first := projectItemsPageSize
-		if remaining := limit - len(items); remaining < first {
-			first = remaining
-		}
-		out, err := t.gh.Run(ctx, projectItemsPageArgs(t.owner, t.number, query, first, after)...)
-		if err != nil {
-			return nil, err
-		}
-		owned, err := decodeProjectItemsPage(out, t.ownerKind, t.owner, t.number)
-		if err != nil {
-			return nil, err
-		}
-		items = appendProjectItemsPage(items, owned.Items.Nodes, limit)
-		if !owned.Items.PageInfo.HasNextPage || owned.Items.PageInfo.EndCursor == "" {
-			break
-		}
-		after = owned.Items.PageInfo.EndCursor
-	}
-	return items, nil
-}
-
-// projectItemsPageArgs builds the `gh api graphql` arguments for one page
-// of fetchProjectItems, including the optional after-cursor.
-func projectItemsPageArgs(owner string, number int, query string, first int, after string) []string {
-	args := []string{
-		"api", "graphql",
-		"-F", ghVarLogin + owner,
-		"-F", ghVarNumber + strconv.Itoa(number),
-		"-F", "first=" + strconv.Itoa(first),
-		"-f", ghVarQuery + query,
-	}
-	if after != "" {
-		args = append(args, "-F", "after="+after)
-	}
-	return args
-}
-
-// decodeProjectItemsPage parses one page of projectItemsQuery output and
-// returns the owner's projectV2 payload. Use map[string]... at the data
-// level so the same shape decodes whether ownerKind is "organization" or
-// "user".
-func decodeProjectItemsPage(out []byte, ownerKind, owner string, number int) (*projectItemsResponseProjectV2, error) {
-	var resp projectItemsResponse
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("github: parse projectV2 items: %w", err)
-	}
-	owned := resp.Data[ownerKind].ProjectV2
-	if owned == nil {
-		return nil, fmt.Errorf("github: project %s/#%d not found", owner, number)
-	}
-	return owned, nil
-}
-
-// appendProjectItemsPage flattens a page's item nodes onto items, stopping
-// once limit is reached.
-func appendProjectItemsPage(items []projectItem, nodes []projectItemNode, limit int) []projectItem {
-	for _, n := range nodes {
-		items = append(items, projectItem{
-			ID:     n.ID,
-			Status: extractStatusFieldValue(n.FieldValues.Nodes),
-			Content: projectItemContent{
-				Type:       n.Content.Typename,
-				Number:     n.Content.Number,
-				URL:        n.Content.URL,
-				Title:      n.Content.Title,
-				Repository: n.Content.Repository.NameWithOwner,
-			},
-		})
-		if len(items) >= limit {
-			break
-		}
-	}
-	return items
-}
-
-// extractStatusFieldValue walks an item's field-value nodes and returns
-// the option name for the Status single-select field, or "" when the
-// item has no Status value set. Field-name comparison ignores case to
-// tolerate projects that spell it "status".
-func extractStatusFieldValue(nodes []projectItemFieldValueNode) string {
-	for _, v := range nodes {
-		if v.Typename != "ProjectV2ItemFieldSingleSelectValue" {
-			continue
-		}
-		if strings.EqualFold(v.Field.Name, "Status") {
-			return v.Name
-		}
-	}
-	return ""
-}
-
-// lookupStatusOption fetches the project's field list and returns the
-// Status field ID and the option ID matching optionName (case-insensitive).
-// Errors out with ErrStatusFieldMissing if either the Status field or
-// the requested option is absent.
-func (t *Tracker) lookupStatusOption(ctx context.Context, optionName string) (fieldID, optionID string, err error) {
-	query := fmt.Sprintf(projectFieldsQuery, t.ownerKind)
-	out, err := t.gh.Run(ctx, "api", "graphql",
-		"-F", ghVarLogin+t.owner,
-		"-F", ghVarNumber+strconv.Itoa(t.number),
-		"-f", ghVarQuery+query)
-	if err != nil {
-		return "", "", fmt.Errorf("github: project field-list: %w", err)
-	}
-	var resp projectFieldsResponse
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return "", "", fmt.Errorf("github: parse project fields: %w", err)
-	}
-	owned := resp.Data[t.ownerKind].ProjectV2
-	if owned == nil {
-		return "", "", fmt.Errorf("github: project %s/#%d not found", t.owner, t.number)
-	}
-	for _, f := range owned.Fields.Nodes {
-		if !strings.EqualFold(f.Name, "Status") {
-			continue
-		}
-		for _, o := range f.Options {
-			if equalStatus(o.Name, optionName) {
-				return f.ID, o.ID, nil
-			}
-		}
-		return "", "", fmt.Errorf("%w: Status field present but no %q option", ErrStatusFieldMissing, optionName)
-	}
-	return "", "", fmt.Errorf("%w: no Status field on project %s/%d", ErrStatusFieldMissing, t.owner, t.number)
+	return owner + "/" + name, n, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -889,7 +639,7 @@ func ghWithRetry(args []string, sleep func(), do func() ([]byte, string, error))
 			return nil, fmt.Errorf("gh %s: GitHub auth unavailable (HTTP 401) after one retry — "+
 				"the gh token read keeps failing. The token may be expired/revoked, or the OS "+
 				"keyring is transiently unavailable.\n    "+
-				"Fix: gh auth status   (verify), then if needed: gh auth refresh -h github.com -s project   (or gh auth login)",
+				"Fix: gh auth status   (verify), then if needed: gh auth refresh -h github.com   (or gh auth login)",
 				ghCmdSummary(args))
 		}
 	}

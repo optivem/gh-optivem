@@ -1,5 +1,5 @@
 // Package tracker is the seam between the ATDD pipeline driver and the
-// concrete issue-tracker backend (GitHub Projects today, markdown files
+// concrete issue-tracker backend (GitHub issues today, markdown files
 // for the local/offline path, Jira tomorrow).
 //
 // The Tracker interface is the union of every tracker-shaped operation
@@ -25,16 +25,42 @@ package tracker
 
 import "context"
 
+// The canonical ticket statuses (optivem/gh-optivem#290). A story moves
+// Backlog -> Todo -> In progress (test side) -> In review (tests PR) ->
+// In progress (system side) -> In review (code PR) -> Done once the code
+// PR is merged and CI is green; Done -> Todo when CI is red after the
+// merge (see StatusAfterMerge). There is no "In refinement" status: a
+// ticket stays in Backlog until refined. In progress means an agent holds
+// the ticket, In review means a person does; the two In review statuses
+// differ only in which PR the person reviews.
+const (
+	StatusBacklog       = "Backlog"
+	StatusTodo          = "Todo"
+	StatusInProgress    = "In progress"
+	StatusInReviewTests = "In review (tests)"
+	StatusInReviewCode  = "In review (code)"
+	StatusDone          = "Done"
+)
+
+// StatusAfterMerge returns the status a ticket takes once its code PR is
+// merged: StatusDone when CI on trunk is green, StatusTodo when it is red
+// (the ticket goes back to the ready queue).
+func StatusAfterMerge(ciGreen bool) string {
+	if ciGreen {
+		return StatusDone
+	}
+	return StatusTodo
+}
+
 // Issue is the backend-agnostic representation of a tracker item. Every
 // adapter populates ID and Title; URL is populated when the backend
 // addresses items by URL (GitHub, Jira) and is empty for the markdown
 // adapter (file paths are reachable via FindIssue but not as URLs).
 //
 // Handle is the opaque per-backend payload that the runtime carries
-// between calls without inspecting. The github adapter encodes its
-// "projectID:itemID" pair into Handle so SetStatus can pass them back
-// to the Projects API; the markdown adapter encodes the absolute file
-// path. The runtime threads Handle through Context as a single
+// between calls without inspecting. The github adapter encodes the
+// issue's "owner/repo#N" into Handle so SetStatus can address the issue
+// over REST; the markdown adapter encodes the absolute file path. The runtime threads Handle through Context as a single
 // `issue-handle` string.
 //
 // Repo is intentionally NOT a field. The two flows that historically
@@ -66,22 +92,23 @@ type Tracker interface {
 	FindIssue(ctx context.Context, idOrURL string) (Issue, error)
 
 	// SetStatus moves the item identified by handle to the named
-	// status. Status names are the canonical column labels
-	// ("Ready", "In progress", "In acceptance", "Done"); adapters
-	// map them to backend-native mechanics (single-select option for
-	// GitHub Projects, target directory for markdown).
+	// status. Status names are the canonical statuses below
+	// (StatusBacklog ... StatusDone); adapters map them to
+	// backend-native mechanics (GitHub's native issue status plus a
+	// `tests` / `code` label for the two reviews, target directory for
+	// markdown).
 	SetStatus(ctx context.Context, handle, status string) error
 
 	// Verify checks that the configured project / board exists and
-	// is reachable. For github, this is a minimal projectV2 GraphQL
-	// lookup. For markdown, it stats the configured directory. Used
+	// is reachable. For github, this is a REST read of the tracked
+	// repository. For markdown, it stats the configured directory. Used
 	// by preflight to surface "you declared a board that doesn't
 	// exist or auth can't see it" up-front.
 	Verify(ctx context.Context) error
 
 	// Classify returns the issue's ticket kind (e.g. "feature",
 	// "bug", "tech debt") and a confidence flag. The github adapter
-	// reads the project's Type field plus a label-token table; the
+	// reads the issue's native issue type; the
 	// markdown adapter reads YAML frontmatter `type:` with a filename
 	// heuristic fallback.
 	Classify(ctx context.Context, i Issue) (kind string, confident bool, err error)

@@ -66,139 +66,81 @@ func joinArgs(args []string) string {
 }
 
 // ---------------------------------------------------------------------------
-// argv builders — pinned to the production query constants
+// Fixtures — REST issue payloads
 // ---------------------------------------------------------------------------
 
-func projectMetaArgs(ownerKind, owner string, number int) []string {
-	return []string{
-		"api", "graphql",
-		"-F", "login=" + owner,
-		"-F", "number=" + strconv.Itoa(number),
-		"-f", "query=" + fmt.Sprintf(projectMetaQuery, ownerKind),
+const repoURL = "https://github.com/optivem/shop"
+
+func issueJSON(num int, labels ...string) []byte {
+	ls := make([]string, 0, len(labels))
+	for _, l := range labels {
+		ls = append(ls, fmt.Sprintf(`{"name":%q}`, l))
 	}
+	return []byte(fmt.Sprintf(`{"number":%d,"title":"top ready","html_url":"https://github.com/optivem/shop/issues/%d","labels":[%s],"status":{"name":"Todo"}}`,
+		num, num, strings.Join(ls, ",")))
 }
 
-func projectItemsArgs(ownerKind, owner string, number, first int) []string {
-	return []string{
-		"api", "graphql",
-		"-F", "login=" + owner,
-		"-F", "number=" + strconv.Itoa(number),
-		"-F", "first=" + strconv.Itoa(first),
-		"-f", "query=" + fmt.Sprintf(projectItemsQuery, ownerKind),
-	}
+func getIssueArgs(repo string, num int) []string {
+	return []string{"api", "-H", apiVersionHeader, "repos/" + repo + "/issues/" + strconv.Itoa(num)}
 }
 
-func projectFieldsArgs(ownerKind, owner string, number int) []string {
-	return []string{
-		"api", "graphql",
-		"-F", "login=" + owner,
-		"-F", "number=" + strconv.Itoa(number),
-		"-f", "query=" + fmt.Sprintf(projectFieldsQuery, ownerKind),
-	}
+func patchStatusArgs(native string) []string {
+	return []string{"api", "-H", apiVersionHeader, "-X", "PATCH", "repos/optivem/shop/issues/42", "-f", "status=" + native}
 }
 
-// ---------------------------------------------------------------------------
-// Fixtures — minimal-GraphQL response shapes
-// ---------------------------------------------------------------------------
+func addLabelArgs(label string) []string {
+	return []string{"api", "-X", "POST", "repos/optivem/shop/issues/42/labels", "-f", "labels[]=" + label}
+}
 
-const projectMetaGraphQLJSON = `{"data":{"organization":{"projectV2":{"id":"PVT_xyz","title":"Shop Project"}}}}`
+func removeLabelArgs(label string) []string {
+	return []string{"api", "-X", "DELETE", "repos/optivem/shop/issues/42/labels/" + label}
+}
 
-const itemListJSON = `{
-  "data": {
-    "organization": {
-      "projectV2": {
-        "items": {
-          "pageInfo": {"hasNextPage": false, "endCursor": null},
-          "nodes": [
-            {"id":"item-A","fieldValues":{"nodes":[{"__typename":"ProjectV2ItemFieldSingleSelectValue","name":"In progress","field":{"name":"Status"}}]},"content":{"__typename":"Issue","number":36,"url":"https://github.com/optivem/shop/issues/36","title":"already moving","repository":{"nameWithOwner":"optivem/shop"}}},
-            {"id":"item-B","fieldValues":{"nodes":[{"__typename":"ProjectV2ItemFieldSingleSelectValue","name":"Ready","field":{"name":"Status"}}]},"content":{"__typename":"Issue","number":42,"url":"https://github.com/optivem/shop/issues/42","title":"top ready","repository":{"nameWithOwner":"optivem/shop"}}},
-            {"id":"item-C","fieldValues":{"nodes":[{"__typename":"ProjectV2ItemFieldSingleSelectValue","name":"Ready","field":{"name":"Status"}}]},"content":{"__typename":"Issue","number":43,"url":"https://github.com/optivem/shop/issues/43","title":"second ready","repository":{"nameWithOwner":"optivem/shop"}}},
-            {"id":"item-D","fieldValues":{"nodes":[{"__typename":"ProjectV2ItemFieldSingleSelectValue","name":"Backlog","field":{"name":"Status"}}]},"content":{"__typename":"Issue","number":44,"url":"https://github.com/optivem/shop/issues/44","title":"backlog","repository":{"nameWithOwner":"optivem/shop"}}}
-          ]
-        }
-      }
-    }
-  }
-}`
-
-const fieldListJSON = `{
-  "data": {
-    "organization": {
-      "projectV2": {
-        "fields": {
-          "nodes": [
-            {"__typename":"ProjectV2Field","id":"PVTF_title","name":"Title"},
-            {"__typename":"ProjectV2SingleSelectField","id":"PVTSSF_status","name":"Status","options":[
-              {"id":"opt-backlog","name":"Backlog"},
-              {"id":"opt-ready","name":"Ready"},
-              {"id":"opt-inprogress","name":"In progress"},
-              {"id":"opt-done","name":"Done"}
-            ]}
-          ]
-        }
-      }
-    }
-  }
-}`
-
-const fieldListNoStatusJSON = `{
-  "data": {
-    "organization": {
-      "projectV2": {
-        "fields": {
-          "nodes": [
-            {"__typename":"ProjectV2Field","id":"PVTF_title","name":"Title"}
-          ]
-        }
-      }
-    }
-  }
-}`
-
-const fieldListNoInProgressJSON = `{
-  "data": {
-    "organization": {
-      "projectV2": {
-        "fields": {
-          "nodes": [
-            {"__typename":"ProjectV2SingleSelectField","id":"PVTSSF_status","name":"Status","options":[
-              {"id":"opt-backlog","name":"Backlog"},
-              {"id":"opt-ready","name":"Ready"},
-              {"id":"opt-done","name":"Done"}
-            ]}
-          ]
-        }
-      }
-    }
-  }
-}`
+// assertNoProjectCalls fails when any recorded call reaches Projects v2
+// (GraphQL projectV2 or `gh project`).
+func assertNoProjectCalls(t *testing.T, calls [][]string) {
+	t.Helper()
+	for _, c := range calls {
+		j := strings.Join(c, " ")
+		if strings.Contains(j, "projectV2") || (len(c) > 0 && c[0] == "project") || strings.Contains(j, "graphql") {
+			t.Errorf("unexpected Projects v2 / GraphQL call: %v", c)
+		}
+	}
+}
 
 // ---------------------------------------------------------------------------
 // New
 // ---------------------------------------------------------------------------
 
-func TestNew_RejectsBadProjectURL(t *testing.T) {
-	_, err := New("https://example.com/not-a-project", nil)
-	if err == nil {
-		t.Fatalf("expected error for bad project URL")
+func TestNew_RejectsBadURL(t *testing.T) {
+	for _, u := range []string{
+		"", "not a url", "https://example.com/optivem/shop",
+		"https://github.com/optivem", "https://github.com/orgs/optivem",
+		"https://github.com/optivem/shop/issues/42",
+	} {
+		if _, err := New(u, newFakeRunner(t)); err == nil {
+			t.Errorf("New(%q): want error, got nil", u)
+		}
 	}
 }
 
-func TestNew_AcceptsOrgAndUserURLs(t *testing.T) {
-	cases := []string{
-		"https://github.com/orgs/optivem/projects/20",
-		"https://github.com/users/alice/projects/3",
-	}
-	for _, in := range cases {
-		t.Run(in, func(t *testing.T) {
-			tr, err := New(in, newFakeRunner(t))
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if tr == nil {
-				t.Fatalf("nil tracker")
-			}
-		})
+func TestNew_AcceptsRepoAndLegacyProjectURLs(t *testing.T) {
+	for _, tc := range []struct{ url, repo string }{
+		{repoURL, "optivem/shop"},
+		{repoURL + "/", "optivem/shop"},
+		{repoURL + ".git", "optivem/shop"},
+		{"https://github.com/my-org/my.repo_x", "my-org/my.repo_x"},
+		{"https://github.com/orgs/optivem/projects/20", ""},
+		{"https://github.com/users/jdoe/projects/3", ""},
+	} {
+		tr, err := New(tc.url, newFakeRunner(t))
+		if err != nil {
+			t.Errorf("New(%q): %v", tc.url, err)
+			continue
+		}
+		if tr.repo != tc.repo {
+			t.Errorf("New(%q).repo = %q, want %q", tc.url, tr.repo, tc.repo)
+		}
 	}
 }
 
@@ -208,75 +150,67 @@ func TestNew_AcceptsOrgAndUserURLs(t *testing.T) {
 
 func TestFindIssue_ByID(t *testing.T) {
 	gh := newFakeRunner(t)
-	gh.on(projectMetaArgs("organization", "optivem", 20),
-		[]byte(projectMetaGraphQLJSON), nil)
-	gh.on(projectItemsArgs("organization", "optivem", 20, 100),
-		[]byte(itemListJSON), nil)
-
-	tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-	issue, err := tr.FindIssue(context.Background(), "43")
+	gh.on(getIssueArgs("optivem/shop", 42), issueJSON(42), nil)
+	got, err := mustNew(t, repoURL, gh).FindIssue(context.Background(), "42")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("FindIssue: %v", err)
 	}
-	if issue.ID != "43" || issue.Title != "second ready" {
-		t.Errorf("got (%q, %q), want (43, second ready)", issue.ID, issue.Title)
+	want := tracker.Issue{ID: "42", Title: "top ready", URL: "https://github.com/optivem/shop/issues/42", Handle: "optivem/shop#42"}
+	if got != want {
+		t.Errorf("FindIssue = %+v, want %+v", got, want)
+	}
+	assertNoProjectCalls(t, gh.calls)
+}
+
+func TestFindIssue_ByIDWithLegacyProjectURLUsesCurrentRepo(t *testing.T) {
+	gh := newFakeRunner(t)
+	gh.on(getIssueArgs("{owner}/{repo}", 42), issueJSON(42), nil)
+	got, err := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh).FindIssue(context.Background(), "42")
+	if err != nil {
+		t.Fatalf("FindIssue: %v", err)
+	}
+	if got.Handle != "optivem/shop#42" {
+		t.Errorf("Handle = %q, want optivem/shop#42 (resolved from html_url)", got.Handle)
 	}
 }
 
-func TestFindIssue_ByURL(t *testing.T) {
+func TestFindIssue_ByURLUsesTheURLsRepo(t *testing.T) {
 	gh := newFakeRunner(t)
-	gh.on(projectMetaArgs("organization", "optivem", 20),
-		[]byte(projectMetaGraphQLJSON), nil)
-	gh.on(projectItemsArgs("organization", "optivem", 20, 100),
-		[]byte(itemListJSON), nil)
-
-	tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-	issue, err := tr.FindIssue(context.Background(),
-		"https://github.com/optivem/shop/issues/42")
+	gh.on(getIssueArgs("optivem/shop", 42), issueJSON(42), nil)
+	got, err := mustNew(t, "https://github.com/optivem/other", gh).FindIssue(context.Background(), "https://github.com/optivem/shop/issues/42")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("FindIssue: %v", err)
 	}
-	if issue.ID != "42" {
-		t.Errorf("ID = %q, want 42", issue.ID)
+	if got.ID != "42" || got.Handle != "optivem/shop#42" {
+		t.Errorf("FindIssue = %+v", got)
 	}
 }
 
 func TestFindIssue_NotFound(t *testing.T) {
 	gh := newFakeRunner(t)
-	gh.on(projectMetaArgs("organization", "optivem", 20),
-		[]byte(projectMetaGraphQLJSON), nil)
-	gh.on(projectItemsArgs("organization", "optivem", 20, 100),
-		[]byte(itemListJSON), nil)
-
-	tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-	_, err := tr.FindIssue(context.Background(), "999")
-	if err == nil {
-		t.Fatalf("expected error for missing issue")
+	gh.on(getIssueArgs("optivem/shop", 99), nil, errors.New("gh: Not Found (HTTP 404)"))
+	_, err := mustNew(t, repoURL, gh).FindIssue(context.Background(), "99")
+	if err == nil || !strings.Contains(err.Error(), "#99 not found in optivem/shop") {
+		t.Fatalf("FindIssue(99): want not-found error, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "not found") {
-		t.Errorf("error did not mention 'not found': %v", err)
+}
+
+func TestFindIssue_RejectsPullRequest(t *testing.T) {
+	gh := newFakeRunner(t)
+	gh.on(getIssueArgs("optivem/shop", 7),
+		[]byte(`{"number":7,"title":"pr","html_url":"https://github.com/optivem/shop/pull/7","pull_request":{"url":"x"}}`), nil)
+	_, err := mustNew(t, repoURL, gh).FindIssue(context.Background(), "7")
+	if err == nil || !strings.Contains(err.Error(), "pull request") {
+		t.Fatalf("FindIssue(7): want pull-request error, got %v", err)
 	}
 }
 
 func TestFindIssue_RejectsEmptyAndBadInput(t *testing.T) {
-	cases := []string{
-		"",
-		"0",
-		"-1",
-		"https://example.com/foo/bar/issues/1", // wrong host
-		"not a url",
-	}
-	for _, in := range cases {
-		t.Run(in, func(t *testing.T) {
-			gh := newFakeRunner(t)
-			tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-			if _, err := tr.FindIssue(context.Background(), in); err == nil {
-				t.Errorf("expected error for input %q", in)
-			}
-			if len(gh.calls) > 0 {
-				t.Errorf("invalid input must not call gh; got %v", gh.calls)
-			}
-		})
+	tr := mustNew(t, repoURL, newFakeRunner(t))
+	for _, in := range []string{"", "0", "-3", "abc", "https://github.com/optivem/shop/pull/4"} {
+		if _, err := tr.FindIssue(context.Background(), in); err == nil {
+			t.Errorf("FindIssue(%q): want error, got nil", in)
+		}
 	}
 }
 
@@ -284,103 +218,96 @@ func TestFindIssue_RejectsEmptyAndBadInput(t *testing.T) {
 // SetStatus
 // ---------------------------------------------------------------------------
 
-func TestSetStatus_PassesExpectedArgsToGh(t *testing.T) {
-	gh := newFakeRunner(t)
-	gh.on(projectFieldsArgs("organization", "optivem", 20),
-		[]byte(fieldListJSON), nil)
-	gh.on([]string{
-		"project", "item-edit",
-		"--id", "item-B",
-		"--field-id", "PVTSSF_status",
-		"--project-id", "PVT_xyz",
-		"--single-select-option-id", "opt-inprogress",
-	}, []byte(`{}`), nil)
+// TestSetStatus_Flow walks the story through every move of the approved
+// status flow and checks each sets the native status over REST, adds the
+// review label with each In review move and removes it on leaving.
+func TestSetStatus_Flow(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    string
+		before    []string // labels on the issue after the PATCH
+		native    string
+		wantCalls [][]string
+	}{
+		{name: "backlog", status: tracker.StatusBacklog, native: "Backlog"},
+		{name: "todo", status: tracker.StatusTodo, native: "Todo"},
+		{name: "in progress (test side)", status: tracker.StatusInProgress, native: "In progress"},
+		{name: "in review tests", status: tracker.StatusInReviewTests, native: "In review",
+			wantCalls: [][]string{addLabelArgs("tests")}},
+		{name: "in progress (system side) drops tests", status: tracker.StatusInProgress, before: []string{"tests", "P1"}, native: "In progress",
+			wantCalls: [][]string{removeLabelArgs("tests")}},
+		{name: "in review code", status: tracker.StatusInReviewCode, before: []string{"P1"}, native: "In review",
+			wantCalls: [][]string{addLabelArgs("code")}},
+		{name: "done drops code", status: tracker.StatusDone, before: []string{"code"}, native: "Done",
+			wantCalls: [][]string{removeLabelArgs("code")}},
+		{name: "done to todo on red CI", status: tracker.StatusAfterMerge(false), native: "Todo"},
+		{name: "in review code replaces stale tests label", status: tracker.StatusInReviewCode, before: []string{"tests"}, native: "In review",
+			wantCalls: [][]string{addLabelArgs("code"), removeLabelArgs("tests")}},
+		{name: "label already set", status: tracker.StatusInReviewTests, before: []string{"tests"}, native: "In review"},
+		{name: "legacy Ready is Todo", status: "Ready", native: "Todo"},
+		{name: "legacy In refinement is Backlog", status: "In refinement", native: "Backlog"},
+		{name: "legacy In acceptance is the code review", status: "In acceptance", native: "In review",
+			wantCalls: [][]string{addLabelArgs("code")}},
+		{name: "case-insensitive", status: "IN PROGRESS", native: "In progress"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := newFakeRunner(t)
+			gh.on(patchStatusArgs(tc.native), issueJSON(42, tc.before...), nil)
+			for _, c := range tc.wantCalls {
+				gh.on(c, []byte(`{}`), nil)
+			}
+			if err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", tc.status); err != nil {
+				t.Fatalf("SetStatus(%q): %v", tc.status, err)
+			}
+			want := append([][]string{patchStatusArgs(tc.native)}, tc.wantCalls...)
+			if len(gh.calls) != len(want) {
+				t.Fatalf("calls = %v, want %v", gh.calls, want)
+			}
+			for i := range want {
+				if joinArgs(gh.calls[i]) != joinArgs(want[i]) {
+					t.Errorf("call %d = %v, want %v", i, gh.calls[i], want[i])
+				}
+			}
+			assertNoProjectCalls(t, gh.calls)
+		})
+	}
+}
 
-	tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-	err := tr.SetStatus(context.Background(),
-		encodeHandle("PVT_xyz", "item-B"), "In progress")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(gh.calls) != 2 {
-		t.Fatalf("expected 2 gh calls (field-list, item-edit), got %d: %v", len(gh.calls), gh.calls)
-	}
-	wantEdit := []string{
-		"project", "item-edit",
-		"--id", "item-B",
-		"--field-id", "PVTSSF_status",
-		"--project-id", "PVT_xyz",
-		"--single-select-option-id", "opt-inprogress",
-	}
-	if joinArgs(gh.calls[1]) != joinArgs(wantEdit) {
-		t.Errorf("item-edit argv = %v\nwant %v", gh.calls[1], wantEdit)
+func TestSetStatus_RejectsUnknownStatus(t *testing.T) {
+	tr := mustNew(t, repoURL, newFakeRunner(t))
+	for _, s := range []string{"In review", "Shipped", ""} {
+		err := tr.SetStatus(context.Background(), "optivem/shop#42", s)
+		if !errors.Is(err, ErrUnknownStatus) {
+			t.Errorf("SetStatus(%q): want ErrUnknownStatus, got %v", s, err)
+		}
 	}
 }
 
 func TestSetStatus_RejectsMalformedHandle(t *testing.T) {
-	cases := []string{
-		"",
-		"only-one-part",
-		":missing-project",
-		"missing-item:",
-	}
-	for _, h := range cases {
-		t.Run(h, func(t *testing.T) {
-			gh := newFakeRunner(t)
-			tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-			if err := tr.SetStatus(context.Background(), h, "In progress"); err == nil {
-				t.Errorf("expected error for handle %q", h)
-			}
-			if len(gh.calls) > 0 {
-				t.Errorf("malformed handle must not call gh; got %v", gh.calls)
-			}
-		})
+	tr := mustNew(t, repoURL, newFakeRunner(t))
+	for _, h := range []string{"", "optivem/shop", "#42", "shop#42", "optivem/shop#x", "optivem/shop#0", "PVT_x:PVTI_y"} {
+		if err := tr.SetStatus(context.Background(), h, tracker.StatusTodo); err == nil {
+			t.Errorf("SetStatus(handle %q): want error, got nil", h)
+		}
 	}
 }
 
-func TestSetStatus_StatusFieldMissing(t *testing.T) {
-	cases := []struct {
-		name string
-		body string
-	}{
-		{"no Status field", fieldListNoStatusJSON},
-		{"Status field missing 'In progress' option", fieldListNoInProgressJSON},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			gh := newFakeRunner(t)
-			gh.on(projectFieldsArgs("organization", "optivem", 20),
-				[]byte(tc.body), nil)
-			tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-			err := tr.SetStatus(context.Background(),
-				encodeHandle("PVT_xyz", "item-B"), "In progress")
-			if !errors.Is(err, ErrStatusFieldMissing) {
-				t.Errorf("expected ErrStatusFieldMissing, got %v", err)
-			}
-		})
-	}
-}
-
-func TestSetStatus_GhItemEditError(t *testing.T) {
+func TestSetStatus_PatchErrorFailsLoudly(t *testing.T) {
 	gh := newFakeRunner(t)
-	gh.on(projectFieldsArgs("organization", "optivem", 20),
-		[]byte(fieldListJSON), nil)
-	gh.on([]string{
-		"project", "item-edit",
-		"--id", "item-B",
-		"--field-id", "PVTSSF_status",
-		"--project-id", "PVT_xyz",
-		"--single-select-option-id", "opt-inprogress",
-	}, nil, fmt.Errorf("gh: HTTP 403"))
-
-	tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-	err := tr.SetStatus(context.Background(),
-		encodeHandle("PVT_xyz", "item-B"), "In progress")
-	if err == nil {
-		t.Fatalf("expected wrapped error, got nil")
+	gh.on(patchStatusArgs("Done"), nil, errors.New("gh: Forbidden (HTTP 403)"))
+	err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", tracker.StatusDone)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !strings.Contains(err.Error(), `"Done"`) {
+		t.Fatalf("SetStatus: want wrapped 403, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "gh project item-edit") {
-		t.Errorf("error did not wrap gh failure: %v", err)
+}
+
+func TestSetStatus_LabelErrorFailsLoudly(t *testing.T) {
+	gh := newFakeRunner(t)
+	gh.on(patchStatusArgs("In review"), issueJSON(42), nil)
+	gh.on(addLabelArgs("tests"), nil, errors.New("gh: boom"))
+	err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", tracker.StatusInReviewTests)
+	if err == nil || !strings.Contains(err.Error(), `add label "tests"`) {
+		t.Fatalf("SetStatus: want label error, got %v", err)
 	}
 }
 
@@ -390,27 +317,19 @@ func TestSetStatus_GhItemEditError(t *testing.T) {
 
 func TestVerify_HappyPath(t *testing.T) {
 	gh := newFakeRunner(t)
-	gh.on(projectMetaArgs("organization", "optivem", 20),
-		[]byte(projectMetaGraphQLJSON), nil)
-
-	tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-	if err := tr.Verify(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	gh.on([]string{"api", "-H", apiVersionHeader, "repos/optivem/shop"}, []byte(`{"full_name":"optivem/shop"}`), nil)
+	if err := mustNew(t, repoURL, gh).Verify(context.Background()); err != nil {
+		t.Fatalf("Verify: %v", err)
 	}
+	assertNoProjectCalls(t, gh.calls)
 }
 
-func TestVerify_GraphQLNotFound(t *testing.T) {
+func TestVerify_NotAccessible(t *testing.T) {
 	gh := newFakeRunner(t)
-	gh.on(projectMetaArgs("organization", "optivem", 20),
-		[]byte(`{"data":{"organization":{"projectV2":null}}}`), nil)
-
-	tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
-	err := tr.Verify(context.Background())
-	if err == nil {
-		t.Fatalf("expected not-accessible error")
-	}
-	if !strings.Contains(err.Error(), "not accessible") {
-		t.Errorf("error did not mention 'not accessible': %v", err)
+	gh.on([]string{"api", "-H", apiVersionHeader, "repos/{owner}/{repo}"}, nil, errors.New("gh: Not Found (HTTP 404)"))
+	err := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh).Verify(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "not accessible") || !strings.Contains(err.Error(), "current repository") {
+		t.Fatalf("Verify: want not-accessible error, got %v", err)
 	}
 }
 
@@ -523,56 +442,6 @@ func TestReadBody_ReturnsRawBodyVerbatim(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Lower-level helpers
-// ---------------------------------------------------------------------------
-
-func TestParseProjectURL(t *testing.T) {
-	cases := []struct {
-		in        string
-		ownerKind string
-		owner     string
-		number    int
-		wantErr   bool
-	}{
-		{"https://github.com/orgs/optivem/projects/20", "organization", "optivem", 20, false},
-		{"https://github.com/users/alice/projects/3", "user", "alice", 3, false},
-		{"https://github.com/optivem/shop", "", "", 0, true},
-		{"", "", "", 0, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.in, func(t *testing.T) {
-			ownerKind, owner, number, err := parseProjectURL(tc.in)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("expected error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if ownerKind != tc.ownerKind || owner != tc.owner || number != tc.number {
-				t.Errorf("got (%q, %q, %d), want (%q, %q, %d)",
-					ownerKind, owner, number, tc.ownerKind, tc.owner, tc.number)
-			}
-		})
-	}
-}
-
-func TestEncodeDecodeHandle_RoundTrip(t *testing.T) {
-	const proj, item = "PVT_xyz", "PVTI_abc"
-	h := encodeHandle(proj, item)
-	gotProj, gotItem, err := decodeHandle(h)
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if gotProj != proj || gotItem != item {
-		t.Errorf("round-trip got (%q, %q), want (%q, %q)", gotProj, gotItem, proj, item)
-	}
-}
-
-// ---------------------------------------------------------------------------
 // execGh retry / 401-classification (the prevention for the transient
 // keyring 401 that crashed a rehearsal at MARK_IN_PROGRESS)
 // ---------------------------------------------------------------------------

@@ -34,3 +34,14 @@ func (fakeTracker) WriteBody(context.Context, tracker.Issue, string) error { ret
 func TestTrackerInterfaceContract(t *testing.T) {
 	var _ tracker.Tracker = fakeTracker{}
 }
+
+// TestStatusAfterMerge pins the post-merge rule: green CI on trunk is
+// Done, red CI sends the ticket back to Todo.
+func TestStatusAfterMerge(t *testing.T) {
+	if got := tracker.StatusAfterMerge(true); got != tracker.StatusDone {
+		t.Errorf("StatusAfterMerge(true) = %q, want %q", got, tracker.StatusDone)
+	}
+	if got := tracker.StatusAfterMerge(false); got != tracker.StatusTodo {
+		t.Errorf("StatusAfterMerge(false) = %q, want %q", got, tracker.StatusTodo)
+	}
+}

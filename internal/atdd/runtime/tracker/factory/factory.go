@@ -27,8 +27,9 @@ import (
 )
 
 // Open returns the Tracker adapter named by cfg.Provider, bound to
-// cfg.URL. The github adapter parses cfg.URL as a projectV2 URL and
-// reaches GitHub via the real `gh` CLI; the markdown adapter resolves
+// cfg.URL. The github adapter parses cfg.URL as the tracked repository URL (a
+// legacy Projects v2 URL is still accepted, never read) and reaches
+// GitHub via the real `gh` CLI; the markdown adapter resolves
 // cfg.URL as a directory and reaches `git` via the real CLI. Tests
 // that need to inject a fake runner construct the adapter directly
 // via the package-level New (this factory is the production wiring).
