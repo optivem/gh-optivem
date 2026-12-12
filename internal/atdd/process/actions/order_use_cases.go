@@ -29,9 +29,11 @@ import (
 // State keys: reads use-case-id; writes dependency-to-spec (the use case to
 // spec next) and dependency-to-spec-left (bool, the loop's branch signal).
 //
-// A use case is covered when at least one acceptance test on the current
-// branch is tagged with one of its UC-NNN.M criteria (its tests PR merged):
-// re-derived from the files, so a resumed call decides the same.
+// A use case is covered when at least one acceptance test on the base branch
+// is tagged with one of its UC-NNN.M criteria (its tests PR merged):
+// re-derived from the files, so a resumed call decides the same. On a
+// characterize review branch the pick resumes that branch's use case instead
+// (use_case_pick.go), so tests committed there never count.
 
 // UseCaseDependenciesHeading starts the dependencies section of the use case
 // diagram.

@@ -2,11 +2,14 @@ package actions
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
@@ -193,5 +196,80 @@ func TestPickNextUseCase_Errors(t *testing.T) {
 	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=1"))
 	if out := a.pickNextUseCase(statemachine.NewContext()); out.Err == nil || !strings.Contains(out.Err.Error(), "UC-002") {
 		t.Errorf("undeclared use case: err = %v", out.Err)
+	}
+}
+
+// Fix (optivem/gh-optivem#306 review): a run that crashed mid-tests left the
+// use case's review branch checked out, with its tagged tests committed on
+// it. The re-run resumes that use case (it is not covered: its tests are not
+// on the base branch), even though a higher-priority one is uncovered; back
+// on the base branch the same tests do not exist and it is picked by
+// priority again.
+func TestPickNextUseCase_ResumesTheCheckedOutReviewBranch(t *testing.T) {
+	root := useCaseRepo(t)
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=1", "UC-002=2"))
+	commitAll(t, root, "diagram")
+	base := strings.TrimSpace(runGit(t, root, "rev-parse", "--abbrev-ref", "HEAD"))
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	runGit(t, root, "init", "--bare", "-q", origin)
+	runGit(t, root, "remote", "add", "origin", origin)
+	runGit(t, root, "push", "-q", "origin", base)
+	runGit(t, root, "remote", "set-head", "origin", base)
+	branch := prstep.BranchName("characterize", CharacterizeTestsUnitPrefix+"UC-002")
+	runGit(t, root, "switch", "-q", "-c", branch)
+	tagUseCase(t, root, "UC-002")
+	commitAll(t, root, "ACCEPTANCE TESTS (UC-002)")
+
+	review := &fakePickReview{}
+	got, out := pick(t, root, review)
+	if got != "UC-002" {
+		t.Fatalf("picked %q on UC-002's review branch, want UC-002 resumed", got)
+	}
+	if !strings.Contains(out.String(), "resuming") {
+		t.Errorf("output %q does not say it resumes", out.String())
+	}
+	if len(review.asked) != 0 {
+		t.Errorf("tests PR lookups = %q, want none (the branch decides)", review.asked)
+	}
+	resumeOpensTestsPR(t, root, branch, base)
+
+	runGit(t, root, "switch", "-q", base)
+	if got, _ := pick(t, root, &fakePickReview{}); got != "UC-001" {
+		t.Errorf("picked %q on the base branch, want UC-001 (priority 1)", got)
+	}
+}
+
+// resumeOpensTestsPR runs the resumed tests unit's branch steps on root (the
+// review branch checked out): start-review-branch keeps the branch and takes
+// origin's default branch as the base, and the PR step pushes it and opens
+// the tests PR against that base, leaving the base checked out.
+func resumeOpensTestsPR(t *testing.T, root, branch, base string) {
+	t.Helper()
+	gh := newFakeRunner(t, "gh")
+	gh.on([]string{"pr", "list", "--head", branch, "--state", "all", "--limit", "1",
+		"--json", "number,url,state,headRefName,baseRefName,labels"}, []byte("[]"), nil)
+	gh.on([]string{"pr", "create", "--head", branch, "--base", base, "--title", "Characterize UC-002: tests",
+		"--body", "tests"}, []byte("https://github.com/o/r/pull/12\n"), nil)
+	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Gh: gh, Engine: &statemachine.Engine{}})
+	ctx := statemachine.NewContext()
+	ctx.Set("ticket-id", "characterize")
+	ctx.Unit = CharacterizeTestsUnitPrefix + "UC-002"
+	if out := a.startReviewBranch(ctx); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	if got := ctx.GetString(CtxKeyReviewBase); got != base {
+		t.Fatalf("review-base = %q, want %q", got, base)
+	}
+	ctx.Params = map[string]string{ParamPRTitle: "Characterize UC-002: tests", ParamPRBody: "tests", ParamPRBase: base}
+	out := a.openReviewPR(ctx)
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(out.Err, &waiting) || waiting.PR != "https://github.com/o/r/pull/12" {
+		t.Fatalf("Err = %v, want waiting for review on pull/12", out.Err)
+	}
+	if b := strings.TrimSpace(runGit(t, root, "rev-parse", "--abbrev-ref", "HEAD")); b != base {
+		t.Errorf("checked out %s after the PR step, want %s", b, base)
+	}
+	if strings.TrimSpace(runGit(t, root, "ls-remote", "--heads", "origin", branch)) == "" {
+		t.Errorf("review branch %s was not pushed", branch)
 	}
 }

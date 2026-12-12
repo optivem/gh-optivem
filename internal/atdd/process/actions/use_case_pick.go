@@ -3,7 +3,9 @@ package actions
 import (
 	"fmt"
 	"slices"
+	"strings"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
@@ -18,10 +20,15 @@ import (
 // first; ties by the lower UC number), each after the uncovered use cases it
 // depends on (the use case diagram's dependencies section, written by the
 // spec agent, optivem/gh-optivem#307); the first one not covered is picked.
-// Covered: at least one acceptance test on the current branch is tagged with
+// Covered: at least one acceptance test on the base branch is tagged with
 // one of its UC-NNN.M criteria, or its tests PR (the review unit
 // CharacterizeTestsUnitPrefix+id) is merged; a merged PR not yet on the
 // branch is brought in first (statemachine.ReviewProbe.Merged).
+//
+// A call that starts on a use case's review branch (a run that halted or
+// crashed mid-way left it checked out, with that use case's tagged tests
+// already committed on it) resumes that use case: the tests on a review
+// branch are not on the base branch yet, so they never count as covered.
 //
 // State keys: writes use-case-left (false when every use case is covered:
 // the call says so and goes on to the final safety gate and the stop, exit
@@ -44,6 +51,16 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 		return fail(err)
 	}
 	ticket := ctx.GetString("ticket-id")
+	if id, ok, err := a.reviewBranchUseCase(ticket, order); err != nil {
+		return fail(err)
+	} else if ok {
+		if err := a.stampUseCase(ctx, id); err != nil {
+			return fail(err)
+		}
+		ctx.Set(CtxKeyUseCaseLeft, true)
+		fmt.Fprintf(a.deps.Out.Phase, "Use case %s: its review branch is checked out; resuming it.\n", id)
+		return statemachine.Outcome{}
+	}
 	for _, id := range order {
 		if covered[id] {
 			continue
@@ -69,6 +86,26 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 	ctx.Set(CtxKeyUseCaseLeft, false)
 	fmt.Fprintf(a.deps.Out.Phase, "Every use case is covered (%d with tests); nothing to characterize.\n", len(order))
 	return statemachine.Outcome{}
+}
+
+// reviewBranchUseCase reports the use case whose spec or tests review branch
+// is checked out.
+func (a actions) reviewBranchUseCase(ticket string, ids []string) (string, bool, error) {
+	current, err := a.reviewStep().Repo.CurrentBranch()
+	if err != nil {
+		return "", false, err
+	}
+	if !strings.HasPrefix(current, prstep.BranchPrefix) {
+		return "", false, nil
+	}
+	for _, id := range ids {
+		for _, prefix := range []string{CharacterizeTestsUnitPrefix, CharacterizeSpecUnitPrefix} {
+			if current == prstep.BranchName(ticket, prefix+id) {
+				return id, true, nil
+			}
+		}
+	}
+	return "", false, nil
 }
 
 // useCasePickOrder returns every use case in pick order (see
