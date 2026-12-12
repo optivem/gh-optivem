@@ -1523,11 +1523,9 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		// Characterize (plan 20261110-1130). The use case loop ends when
 		// select-next-use-case's cursor passes the last use case (it only moves
 		// forward; a deferral writes a new order only for a not-done
-		// dependency of an acyclic diagram); the diagram and tests redos are
-		// each capped by max-visits 3 on their approve node, then the
-		// matching *_EXHAUSTED halt.
+		// dependency of an acyclic diagram); the tests redo is capped by
+		// max-visits 3 on its approve node, then TESTS_APPROVAL_EXHAUSTED.
 		"characterize-use-cases: CHARACTERIZE_USE_CASE -> NEXT_USE_CASE":           true,
-		"characterize: GATE_USE_CASE_DIAGRAM_CONFIRMED -> WRITE_USE_CASE_DIAGRAM":  true,
 		"characterize-test-layers: GATE_TESTS_APPROVED -> RESTAMP_BEFORE_EXTERNAL": true,
 		"verify-tests-pass: GATE_FIX_FLOW_APPROVED -> RUN_TESTS":                   true,
 	}

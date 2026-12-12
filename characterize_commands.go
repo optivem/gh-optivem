@@ -35,19 +35,22 @@ today, without changing the system code. No ticket is needed.
 
 The run starts the system once, then:
 
-  1. An agent writes the use case diagram and the use case dependency
-     diagram (docs/use-cases by default, config key use-cases-path) and
-     proposes the most important use case. You approve or give feedback.
-  2. Pilot: the proposed use case and the use cases it depends on, one at a
-     time. Per use case: narrative, acceptance criteria, then the acceptance
-     tests (external systems, acceptance tests, DSL, drivers) until they pass
-     against the running system. You approve after each of the three steps;
-     a "no" asks what should change and redoes the step with your feedback.
-  3. Scaling: every other use case, the same steps, unattended.
+  1. First run only: an agent writes the use case diagram (docs/use-cases by
+     default, config key use-cases-path), every use case with a proposed
+     priority, and opens a pull request with it. The run stops there. Merge
+     the PR to confirm the use cases and their priorities (edit them on the
+     branch first to change them); run the command again to go on.
+  2. The use cases, one at a time, by priority (a use case goes after the
+     ones it depends on). Per use case: one agent writes its spec
+     (narrative, business rules, acceptance criteria, dependencies, external
+     systems), then the acceptance tests (external systems, acceptance tests,
+     DSL, drivers) until they pass against the running system. You approve
+     the tests; a "no" asks what should change and redoes them with your
+     feedback.
 
 Each use case then gets its WIP gate removed and its acceptance criteria
 deleted (the tagged tests are the specification; 'gh optivem spec generate'
-renders them readable). The diagrams and narratives stay as the requirements
+renders them readable). The diagram and the specs' narratives stay as the requirements
 documentation. Every step commits, with messages like
 "#characterize Characterize legacy system - ACCEPTANCE TESTS (UC-001)".
 

@@ -1201,19 +1201,24 @@ processes:
   #                          the system and stand-in paths; hard error (no
   #                          branch) on microservices, unresolved or
   #                          overlapping paths.
-  #   WRITE_USE_CASE_DIAGRAM the agent writes the use case diagram and the
-  #                          dependency diagram from the source code and
-  #                          proposes the most important use case; the human
-  #                          confirms both (CONFIRM_USE_CASE_DIAGRAM; a "no"
-  #                          redoes the diagrams with the feedback).
-  #   PILOT                  the proposed use case and its transitive
-  #                          dependencies (ORDER_PILOT_USE_CASES), one at a
-  #                          time, each use case's spec written by one agent
-  #                          (no terminal approval), with a human approval
-  #                          after the tests (gated: "true").
-  #   SCALING                every other use case (ORDER_SCALING_USE_CASES),
-  #                          unattended. No go-ahead gate in between.
-  #   then the final safety gate and the system stop. The diagrams and the
+  #   USE_CASE_DIAGRAM       first call only (optivem/gh-optivem#305): the
+  #                          agent writes the use case diagram from the source
+  #                          code, every use case with a proposed priority (no
+  #                          dependency diagram, no single pick), and the PO
+  #                          confirms it in a PR (the engine PR step, #299):
+  #                          the open PR is the request, the merge the
+  #                          approval; no terminal prompt. The call ends while
+  #                          the PR is open. A resumable unit with a review
+  #                          PR: a later call waits while the PR is open, and
+  #                          once it is merged skips the unit (the diagram is
+  #                          not written again) and goes on.
+  #   ORDER_USE_CASES        every not-done use case by its confirmed priority,
+  #                          each after the not-done use cases it depends on.
+  #   USE_CASES              one at a time (characterize-use-cases), each
+  #                          use case's spec written by one agent, with a
+  #                          human approval after its tests (gated: "true")
+  #                          until the tests PR replaces it (#296).
+  #   then the final safety gate and the system stop. The diagram and the
   #   specs' narratives stay (the requirements documentation); each use case's
   #   criteria were deleted when its tests went green.
   characterize:
@@ -1245,65 +1250,28 @@ processes:
         process: start-system
         name: "Start System Once"
 
-      - id: WRITE_USE_CASE_DIAGRAM
+      # A resumable unit (driver resumableUnits) whose review PR the driver's
+      # review probe checks before it runs (characterize only).
+      - id: USE_CASE_DIAGRAM
         type: sub-flow
-        process: write-legacy-use-case-diagram
-        name: "Write the Use Case and Dependency Diagrams"
-
-      - id: COMMIT_USE_CASE_DIAGRAM
-        type: sub-flow
-        process: commit
-        name: "Commit the Use Case Diagrams"
+        process: write-and-review-legacy-use-case-diagram
+        name: "Write the Use Case Diagram and Have It Confirmed in a PR"
         params:
-          category: test-commit
-          layer: "USE CASE DIAGRAM"
+          pr-title: "Characterize: use case diagram and priorities"
+          pr-body: "The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human."
+          message: "#${ticket-id} ${issue-title} - USE CASE DIAGRAM"
 
-      - id: SAFETY_GATE_USE_CASE_DIAGRAM
-        type: sub-flow
-        process: verify-system-unchanged
-        name: "Safety Gate"
-
-      # A "no" asks what should change and re-runs the diagram writer with
-      # that feedback (capped).
-      - id: CONFIRM_USE_CASE_DIAGRAM
-        type: sub-flow
-        process: approve
-        name: "Confirm the Diagrams and the Most Important Use Case"
-        params:
-          question: "Approve the use case diagram, the dependency diagram and the proposed use case ${proposed-use-case}? ${proposed-use-case-reasons}"
-          ask-for-changes: "true"
-          category: human
-        max-visits: 3
-        on-max-visits: USE_CASE_DIAGRAM_CONFIRMATION_EXHAUSTED
-
-      - id: GATE_USE_CASE_DIAGRAM_CONFIRMED
-        type: branch
-        binding: approval-outcome
-        name: "Approved?"
-
-      - id: ORDER_PILOT_USE_CASES
+      - id: ORDER_USE_CASES
         type: service-task
-        action: order-pilot-use-cases
-        name: "Order the Pilot Use Cases"
+        action: order-use-cases-by-priority
+        name: "Order the Use Cases by Priority"
 
-      - id: PILOT
+      - id: USE_CASES
         type: sub-flow
         process: characterize-use-cases
-        name: "Pilot: the Use Case and Its Dependencies, Gated"
+        name: "The Use Cases, by Priority"
         params:
           gated: "true"
-
-      - id: ORDER_SCALING_USE_CASES
-        type: service-task
-        action: order-scaling-use-cases
-        name: "Order the Remaining Use Cases"
-
-      - id: SCALING
-        type: sub-flow
-        process: characterize-use-cases
-        name: "Scaling: the Remaining Use Cases, Unattended"
-        params:
-          gated: "false"
 
       - id: FINAL_SAFETY_GATE
         type: sub-flow
@@ -1319,27 +1287,48 @@ processes:
         type: end-event
         name: "Legacy System Characterized"
 
-      # Loop-cap halt. The `_EXHAUSTED` suffix marks it for the
-      # halt-terminals-are-error-end invariant.
-      - id: USE_CASE_DIAGRAM_CONFIRMATION_EXHAUSTED
-        type: halt
-        name: "Use Case Diagrams Not Confirmed — the diagrams or the proposed use case were declined 3 times (fix them by hand and re-run)"
+    sequence-flows:
+      - {from: RECORD_START_COMMITS, to: START_SYSTEM}
+      - {from: START_SYSTEM,         to: USE_CASE_DIAGRAM}
+      - {from: USE_CASE_DIAGRAM,     to: ORDER_USE_CASES}
+      - {from: ORDER_USE_CASES,      to: USE_CASES}
+      - {from: USE_CASES,            to: FINAL_SAFETY_GATE}
+      - {from: FINAL_SAFETY_GATE,    to: STOP_SYSTEM}
+      - {from: STOP_SYSTEM,          to: CHARACTERIZE_END}
+
+  # The use case diagram of characterize and its review (optivem/gh-optivem#305):
+  # the writer, the safety gate on its working tree, then the engine PR step
+  # (open-review-pr, #299), which commits the diagram on a review branch, opens
+  # the PR and ends the call ("waiting for review"); a later call that reaches
+  # it again goes on once the PR is merged. The pr-title / pr-body / message
+  # params come from the calling node.
+  write-and-review-legacy-use-case-diagram:
+    name: "Write and Review Legacy Use Case Diagram"
+    start: WRITE_USE_CASE_DIAGRAM
+    nodes:
+      - id: WRITE_USE_CASE_DIAGRAM
+        type: sub-flow
+        process: write-legacy-use-case-diagram
+        name: "Write the Use Case Diagram"
+
+      - id: SAFETY_GATE_USE_CASE_DIAGRAM
+        type: sub-flow
+        process: verify-system-unchanged
+        name: "Safety Gate"
+
+      - id: OPEN_REVIEW_PR
+        type: service-task
+        action: open-review-pr
+        name: "Open the Diagram PR and Wait for Its Merge"
+
+      - id: WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END
+        type: end-event
+        name: "Use Case Diagram Confirmed"
 
     sequence-flows:
-      - {from: RECORD_START_COMMITS,            to: START_SYSTEM}
-      - {from: START_SYSTEM,                    to: WRITE_USE_CASE_DIAGRAM}
-      - {from: WRITE_USE_CASE_DIAGRAM,          to: COMMIT_USE_CASE_DIAGRAM}
-      - {from: COMMIT_USE_CASE_DIAGRAM,         to: SAFETY_GATE_USE_CASE_DIAGRAM}
-      - {from: SAFETY_GATE_USE_CASE_DIAGRAM,    to: CONFIRM_USE_CASE_DIAGRAM}
-      - {from: CONFIRM_USE_CASE_DIAGRAM,        to: GATE_USE_CASE_DIAGRAM_CONFIRMED}
-      - {from: GATE_USE_CASE_DIAGRAM_CONFIRMED, to: ORDER_PILOT_USE_CASES,  when: "approval-outcome == approved"}
-      - {from: GATE_USE_CASE_DIAGRAM_CONFIRMED, to: WRITE_USE_CASE_DIAGRAM, when: "approval-outcome == rejected"}
-      - {from: ORDER_PILOT_USE_CASES,           to: PILOT}
-      - {from: PILOT,                           to: ORDER_SCALING_USE_CASES}
-      - {from: ORDER_SCALING_USE_CASES,         to: SCALING}
-      - {from: SCALING,                         to: FINAL_SAFETY_GATE}
-      - {from: FINAL_SAFETY_GATE,               to: STOP_SYSTEM}
-      - {from: STOP_SYSTEM,                     to: CHARACTERIZE_END}
+      - {from: WRITE_USE_CASE_DIAGRAM,       to: SAFETY_GATE_USE_CASE_DIAGRAM}
+      - {from: SAFETY_GATE_USE_CASE_DIAGRAM, to: OPEN_REVIEW_PR}
+      - {from: OPEN_REVIEW_PR,               to: WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END}
 
   # The use case loop of characterize (plan 20261110-1130): every use case in
   # `use-case-order`, one at a time, through characterize-use-case. Param
@@ -4291,19 +4280,15 @@ processes:
     sequence-flows:
       - {from: EXECUTE_AGENT, to: MERGE_USE_CASES_END}
 
-  # Characterize (plan 20261110-1130): the use case diagram and the dependency
-  # diagram (${use-cases-path}/dependencies.md, read by order-use-cases) from
-  # the source code, plus the proposed most important use case and why. `scope: none` like
+  # Characterize (plan 20261110-1130, optivem/gh-optivem#305): the use case
+  # diagram from the source code, every use case with a proposed priority
+  # (read by order-use-cases-by-priority); no dependency diagram and no single
+  # pick. `scope: none` like
   # merge-use-cases: it writes only the use case spec, no code layer; the
   # safety gate checks the system code after the commit.
   write-legacy-use-case-diagram:
     name: "Write Legacy Use Case Diagram"
     start: EXECUTE_AGENT
-    outputs:
-      - key: proposed-use-case
-        type: string
-      - key: proposed-use-case-reasons
-        type: string
     nodes:
       - id: EXECUTE_AGENT
         type: sub-flow
@@ -4312,8 +4297,9 @@ processes:
         params:
           task-name: write-legacy-use-case-diagram
           agent: legacy-use-case-diagram-writer
-          # test-agent tier: the use cases are the test contract; the human
-          # confirms the diagram at characterize's CONFIRM_USE_CASE_DIAGRAM.
+          # test-agent tier: the use cases are the test contract; the PO
+          # confirms the diagram and its priorities by merging its review PR
+          # (write-and-review-legacy-use-case-diagram).
           category: test-agent
         scope: none
 

@@ -427,6 +427,12 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	// scoped --target entry has its own content-addressed resume and is left alone.
 	if opts.Target == TargetUnset {
 		eng.Resume = newResumeConfig(repoPath, opts.Out.Phase)
+		// characterize confirms its use case diagram in a PR
+		// (optivem/gh-optivem#305): a later call waits while it is open
+		// and skips the unit once it is merged.
+		if opts.ProcessName == CharacterizeProcessName {
+			enableCharacterizeReview(eng.Resume, actions.ReviewProbe(actionDeps))
+		}
 	}
 
 	// Per-run diagnostic state: timestamp + monotonic dispatch counter,

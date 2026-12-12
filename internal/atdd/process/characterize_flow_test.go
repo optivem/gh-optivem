@@ -9,14 +9,15 @@ package process_test
 // loops are the use case loop (CHARACTERIZE_USE_CASE -> NEXT_USE_CASE, ends
 // when the scripted cursor passes the last use case, exactly like the real
 // action; a scripted deferral writes a new order at most once per use case),
-// the diagram redo and the tests redo (max-visits 3
-// each), whose scripted approvals always end in "approved" or hit the cap, and
+// the tests redo (max-visits 3), whose scripted approvals always end in
+// "approved" or hit the cap, and
 // the verify fix loops (max-visits 2), whose scripted test outcomes converge
 // to the expected result on the second run. Every validate passes and every command
 // succeeds, so the execute-agent / execute-command FIX loops are never taken.
 // As a last guard, the harness fails the walk after charMaxEvents events.
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -45,9 +46,7 @@ type charUseCase struct {
 
 // charScenario scripts one characterize walk.
 type charScenario struct {
-	proposed string   // the diagram writer's proposed use case
-	pilot    []string // order-pilot-use-cases' use-case-order
-	scaling  []string // order-scaling-use-cases' use-case-order
+	order    []string // order-use-cases-by-priority's use-case-order
 	useCases map[string]*charUseCase
 	realKind string // baked real-kind of the one external system "erp"
 	// Queued outcomes per contract suite; an empty queue reads "pass".
@@ -56,8 +55,9 @@ type charScenario struct {
 	// that reports a violation; 0 = never.
 	systemChangedAt    int
 	assertionRemovedAt int
-	// Rejections of CONFIRM_USE_CASE_DIAGRAM before approval.
-	rejectDiagram int
+	// The diagram's review PR is open: open-review-pr ends the call
+	// (waiting for review). False: the PR step goes on (its PR merged).
+	diagramPROpen bool
 	// The characterization fixer edits a stand-in.
 	fixerTouchesStandIns bool
 }
@@ -74,6 +74,8 @@ type charRun struct {
 	testRuns []testRun
 	// wipNames is the test-names each remove-wip-gate saw.
 	wipNames []string
+	// prParams is the ctx.Params each open-review-pr saw.
+	prParams []map[string]string
 	err      error
 }
 
@@ -253,11 +255,13 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	case "remove-wip-gate":
 		names, _ := ctx.Get("test-names").([]string)
 		b.run.wipNames = append(b.run.wipNames, strings.Join(names, ","))
-	case "order-pilot-use-cases":
-		ctx.Set("use-case-order", strings.Join(b.sc.pilot, ", "))
-		ctx.Set("pilot-use-cases", strings.Join(b.sc.pilot, ", "))
-	case "order-scaling-use-cases":
-		ctx.Set("use-case-order", strings.Join(b.sc.scaling, ", "))
+	case "order-use-cases-by-priority":
+		ctx.Set("use-case-order", strings.Join(b.sc.order, ", "))
+	case "open-review-pr":
+		b.run.prParams = append(b.run.prParams, cloneParams(ctx.Params))
+		if b.sc.diagramPROpen {
+			return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: ctx.Unit, PR: "https://github.com/o/r/pull/7"}}
+		}
 	case "reorder-use-cases":
 		b.reorderUseCases(ctx)
 	case "select-next-use-case":
@@ -370,9 +374,6 @@ func (b *charBinder) runAgent(ctx *statemachine.Context, n string) statemachine.
 	b.run.agentParams = append(b.run.agentParams, agentDispatch{name: n, params: cloneParams(ctx.Params), feedback: ctx.GetString("feedback"), useCase: ctx.GetString("use-case-id")})
 	id := ctx.GetString("use-case-id")
 	switch n {
-	case "legacy-use-case-diagram-writer":
-		ctx.Set("proposed-use-case", b.sc.proposed)
-		ctx.Set("proposed-use-case-reasons", "most used")
 	case "legacy-use-case-criteria-writer":
 		// The criteria writer adds the ESCC section for discovered systems.
 		if ctx.Params["discovered-external-port-paths"] != "" {
@@ -438,16 +439,6 @@ func (b *charBinder) answerHuman(ctx *statemachine.Context) statemachine.Outcome
 // approvalDecision records the approval ask for question q and reports whether
 // the scenario rejects it (consuming one scripted rejection).
 func (b *charBinder) approvalDecision(ctx *statemachine.Context, q string) (bool, error) {
-	if strings.HasPrefix(q, "Approve the use case diagram") {
-		if err := b.record("approve:diagram"); err != nil {
-			return false, err
-		}
-		if b.sc.rejectDiagram > 0 {
-			b.sc.rejectDiagram--
-			return true, nil
-		}
-		return false, nil
-	}
 	step := approvalStep(q)
 	if step == "" {
 		return false, nil
@@ -504,13 +495,11 @@ func runChar(t *testing.T, name string, sc *charScenario, setup func(ctx *statem
 	return run
 }
 
-// happyScenario: the pilot use case calls the external system and changes the
-// DSL and the system driver ports; the scaling use case changes only the DSL.
+// happyScenario: the first use case by priority calls the external system and
+// changes the DSL and the system driver ports; the second changes only the DSL.
 func happyScenario() *charScenario {
 	return &charScenario{
-		proposed: "UC-001",
-		pilot:    []string{"UC-001"},
-		scaling:  []string{"UC-002"},
+		order: []string{"UC-001", "UC-002"},
 		useCases: map[string]*charUseCase{
 			"UC-001": {escc: true, dslPort: true, sysPort: true, ctDSLPort: true},
 			"UC-002": {dslPort: true},
@@ -518,8 +507,8 @@ func happyScenario() *charScenario {
 	}
 }
 
-// 1. The characterize happy path, end to end: the pilot use case gated, the
-// scaling one unattended, no go-ahead gate in between, each use case's WIP
+// 1. The characterize happy path, end to end: the diagram confirmed in its PR
+// (merged), the use cases by priority, each one's tests gated, each use case's WIP
 // gate removal and criteria deletion committed when its tests are green, then
 // the final safety gate and the system stop.
 func TestCharacterize_HappyPath(t *testing.T) {
@@ -532,11 +521,10 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"action:record-start-commits",
 		"cmd:start-system",
 		"agent:legacy-use-case-diagram-writer",
-		"commit:USE CASE DIAGRAM",
 		"action:check-system-unchanged",
-		"approve:diagram",
-		"action:order-pilot-use-cases",
-		// Pilot use case: one spec agent, no terminal approval before the tests.
+		"action:open-review-pr",
+		"action:order-use-cases-by-priority",
+		// First use case: one spec agent, no terminal approval before the tests.
 		"agent:legacy-use-case-spec-writer", "commit:USE CASE SPEC (UC-001)",
 		"action:check-system-unchanged",
 		"action:reorder-use-cases",
@@ -547,8 +535,7 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"approve:tests:UC-001",
 		"action:remove-wip-gate", "commit:WIP GATE REMOVAL (UC-001)",
 		"action:delete-use-case-criteria", "commit:CRITERIA DELETION (UC-001)",
-		// Scaling, unattended.
-		"action:order-scaling-use-cases",
+		// Second use case.
 		"commit:USE CASE SPEC (UC-002)",
 		"commit:ACCEPTANCE TESTS (UC-002)",
 		"commit:DSL (UC-002)",
@@ -564,7 +551,6 @@ func TestCharacterize_HappyPath(t *testing.T) {
 	}
 
 	wantCommits := []string{
-		"USE CASE DIAGRAM",
 		"USE CASE SPEC (UC-001)",
 		"DSL (external: erp)",
 		"EXTERNAL SYSTEMS (UC-001)",
@@ -584,10 +570,9 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		t.Errorf("commits = %q, want %q", got, wantCommits)
 	}
 
-	// Gated only for the pilot's tests: no narrative or criteria approval
-	// (the spec goes to the use case's spec PR), none for UC-002, and no
-	// go-ahead gate between pilot and scaling.
-	wantApprovals := []string{"approve:diagram", "approve:tests:UC-001"}
+	// Gated only for the tests: no diagram approval (its PR), no narrative or
+	// criteria approval (the spec goes to the use case's spec PR).
+	wantApprovals := []string{"approve:tests:UC-001", "approve:tests:UC-002"}
 	approvals := eventsWithPrefix(run.events, "approve:")
 	if !slices.Equal(approvals, wantApprovals) {
 		t.Errorf("approvals = %q, want %q", approvals, wantApprovals)
@@ -1154,9 +1139,9 @@ func assertHaltedAtSafetyGate(t *testing.T, run *charRun) {
 	}
 }
 
-// 8. The pilot's three gates: a "no" redoes the step with the feedback (the
-// redone agents see it, the next "yes" clears it), the cap halts; scaling use
-// cases are never gated, whatever their scripted rejections.
+// 8. The tests gate: a "no" redoes the step with the feedback (the redone
+// agents see it, the next "yes" clears it), the cap halts; the other use
+// case's tests are approved without the feedback.
 func TestCharacterizeUseCase_GatesRedoWithFeedback(t *testing.T) {
 	cases := []struct {
 		step    string
@@ -1172,8 +1157,6 @@ func TestCharacterizeUseCase_GatesRedoWithFeedback(t *testing.T) {
 		t.Run(fmt.Sprintf("%s rejected %d", c.step, c.rejects), func(t *testing.T) {
 			sc := happyScenario()
 			sc.useCases["UC-001"].rejects = map[string]int{c.step: c.rejects}
-			// Scaling is never gated: these rejections must not fire.
-			sc.useCases["UC-002"].rejects = map[string]int{"tests": 1}
 			run := runChar(t, "characterize", sc, nil)
 			if c.wantErr != "" {
 				checkApprovalCapHalt(t, run, c.step, c.redone, c.wantErr)
@@ -1211,10 +1194,8 @@ func checkRedoWithFeedback(t *testing.T, run *charRun, step string, redone []str
 	if got := run.count("approve:" + step + ":UC-001"); got != 2 {
 		t.Errorf("%s approvals = %d, want 2 (declined, then approved)", step, got)
 	}
-	for _, e := range run.events {
-		if strings.HasSuffix(e, ":UC-002") && strings.HasPrefix(e, "approve:") {
-			t.Errorf("scaling use case gated: %s", e)
-		}
+	if got := run.count("approve:" + step + ":UC-002"); got != 1 {
+		t.Errorf("UC-002 %s approvals = %d, want 1", step, got)
 	}
 	// The redone agents run twice as often for UC-001 (the DSL
 	// implementer runs in the external and the DSL layer); only the
@@ -1227,7 +1208,7 @@ func checkRedoWithFeedback(t *testing.T, run *charRun, step string, redone []str
 	}
 	for _, d := range run.agentParams {
 		if d.feedback != "" && d.useCase == "UC-002" {
-			t.Errorf("%s still saw feedback for the scaling use case", d.name)
+			t.Errorf("%s still saw feedback for the next use case", d.name)
 		}
 	}
 	// The redo is a new commit on top.
@@ -1267,9 +1248,7 @@ func redoFeedbackPattern(seen []string) bool {
 // starts again from its spec (its first spec commit stays).
 func TestCharacterize_ReorderDefersBehindDependency(t *testing.T) {
 	sc := &charScenario{
-		proposed: "UC-002",
-		pilot:    []string{"UC-002"},
-		scaling:  []string{"UC-004"},
+		order: []string{"UC-002", "UC-004"},
 		useCases: map[string]*charUseCase{
 			"UC-002": {dslPort: true, dependsOn: []string{"UC-003"}},
 			"UC-003": {dslPort: true},
@@ -1281,7 +1260,6 @@ func TestCharacterize_ReorderDefersBehindDependency(t *testing.T) {
 		t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
 	}
 	wantCommits := []string{
-		"USE CASE DIAGRAM",
 		"USE CASE SPEC (UC-002)",
 		"USE CASE SPEC (UC-003)",
 		"EXTERNAL SYSTEMS (UC-003)",
@@ -1305,55 +1283,66 @@ func TestCharacterize_ReorderDefersBehindDependency(t *testing.T) {
 	if got := run.commits(); !slices.Equal(got, wantCommits) {
 		t.Errorf("commits = %q, want %q", got, wantCommits)
 	}
-	// The dependency, added during the pilot, is gated like it (its tests).
-	for _, want := range []string{"approve:tests:UC-003", "approve:tests:UC-002"} {
-		if run.count(want) == 0 {
-			t.Errorf("%s missing: the pilot (incl. a dependency found during it) is gated", want)
+	// The dependency is gated like the others (its tests).
+	for _, want := range []string{"approve:tests:UC-003", "approve:tests:UC-002", "approve:tests:UC-004"} {
+		if run.count(want) != 1 {
+			t.Errorf("%s = %d, want 1", want, run.count(want))
 		}
 	}
 	if run.count("agent:legacy-use-case-spec-writer") != 4 {
 		t.Errorf("spec writer = %d, want 4 (UC-002 before and after the deferral, UC-003, UC-004)", run.count("agent:legacy-use-case-spec-writer"))
 	}
-	if run.countPrefix("approve:") != 1+1+1 {
-		t.Errorf("approvals = %d, want 3 (diagram, UC-003 tests, UC-002 tests)", run.countPrefix("approve:"))
+	if run.countPrefix("approve:") != 3 {
+		t.Errorf("approvals = %d, want 3 (the tests of UC-003, UC-002, UC-004)", run.countPrefix("approve:"))
 	}
 	if run.count("action:reorder-use-cases") != 4 {
 		t.Errorf("reorder-use-cases = %d, want 4 (UC-002 deferred, UC-003, UC-002, UC-004)", run.count("action:reorder-use-cases"))
 	}
 }
 
-// Pilot covers every use case: scaling has nothing to do; the run still ends
-// with the final safety gate and the stop.
-func TestCharacterize_EmptyScaling(t *testing.T) {
+// Every use case is done: the order is empty; the run still ends with the
+// final safety gate and the stop.
+func TestCharacterize_NothingLeftToDo(t *testing.T) {
 	sc := happyScenario()
-	sc.scaling = nil
+	sc.order = nil
 	run := runChar(t, "characterize", sc, nil)
 	if run.err != nil {
 		t.Fatalf("characterize: %v", run.err)
 	}
-	if run.count("agent:legacy-use-case-spec-writer") != 1 {
-		t.Errorf("spec writer = %d, want 1 (pilot only)", run.count("agent:legacy-use-case-spec-writer"))
+	if run.count("agent:legacy-use-case-spec-writer") != 0 {
+		t.Errorf("spec writer = %d, want 0", run.count("agent:legacy-use-case-spec-writer"))
 	}
-	run.wantInOrder(t, "commit:CRITERIA DELETION (UC-001)", "action:order-scaling-use-cases", "action:check-system-unchanged", "cmd:stop-system")
+	run.wantInOrder(t, "action:order-use-cases-by-priority", "action:check-system-unchanged", "cmd:stop-system")
 }
 
 // The wiring the walks rely on, pinned on the graph.
 func TestCharacterize_Wiring(t *testing.T) {
 	eng := loadSnapshot(t)
 	ch := eng.Processes["characterize"]
-	wantEdge(t, ch, "GATE_USE_CASE_DIAGRAM_CONFIRMED", "ORDER_PILOT_USE_CASES", "approval-outcome == approved")
-	wantEdge(t, ch, "GATE_USE_CASE_DIAGRAM_CONFIRMED", "WRITE_USE_CASE_DIAGRAM", "approval-outcome == rejected")
-	wantEdge(t, ch, "ORDER_PILOT_USE_CASES", "PILOT", "")
-	wantEdge(t, ch, "PILOT", "ORDER_SCALING_USE_CASES", "")
-	wantEdge(t, ch, "ORDER_SCALING_USE_CASES", "SCALING", "")
-	wantEdge(t, ch, "SCALING", "FINAL_SAFETY_GATE", "")
+	wantEdge(t, ch, "START_SYSTEM", "USE_CASE_DIAGRAM", "")
+	wantEdge(t, ch, "USE_CASE_DIAGRAM", "ORDER_USE_CASES", "")
+	wantEdge(t, ch, "ORDER_USE_CASES", "USE_CASES", "")
+	wantEdge(t, ch, "USE_CASES", "FINAL_SAFETY_GATE", "")
 	wantEdge(t, ch, "FINAL_SAFETY_GATE", "STOP_SYSTEM", "")
 	wantEdge(t, ch, "STOP_SYSTEM", "CHARACTERIZE_END", "")
-	if g := ch.Nodes["PILOT"].Raw.Params["gated"]; g != "true" {
-		t.Errorf("PILOT gated = %q, want true", g)
+	if g := ch.Nodes["USE_CASES"].Raw.Params["gated"]; g != "true" {
+		t.Errorf("USE_CASES gated = %q, want true", g)
 	}
-	if g := ch.Nodes["SCALING"].Raw.Params["gated"]; g != "false" {
-		t.Errorf("SCALING gated = %q, want false", g)
+	// No terminal prompt anywhere in characterize itself
+	// (optivem/gh-optivem#305: the diagram is confirmed in a PR).
+	for id, n := range ch.Nodes {
+		if n.Raw.Process == "approve" {
+			t.Errorf("characterize has a terminal approval %s", id)
+		}
+	}
+	diag := eng.Processes["write-and-review-legacy-use-case-diagram"]
+	wantEdge(t, diag, "WRITE_USE_CASE_DIAGRAM", "SAFETY_GATE_USE_CASE_DIAGRAM", "")
+	wantEdge(t, diag, "SAFETY_GATE_USE_CASE_DIAGRAM", "OPEN_REVIEW_PR", "")
+	if a := diag.Nodes["OPEN_REVIEW_PR"].Raw.Action; a != "open-review-pr" {
+		t.Errorf("OPEN_REVIEW_PR action = %q, want open-review-pr", a)
+	}
+	if ch.Nodes["USE_CASE_DIAGRAM"].Raw.Params["pr-title"] == "" {
+		t.Error("USE_CASE_DIAGRAM has no pr-title for the PR step")
 	}
 	loop := eng.Processes["characterize-use-cases"]
 	if u := loop.Nodes["NEXT_USE_CASE"].Raw.Params["use-cases"]; u != "${use-case-order}" {
@@ -1430,31 +1419,116 @@ func TestCharacterize_CommitMessages(t *testing.T) {
 	}
 }
 
-// The diagram redo: a declined diagram re-runs the writer; the cap halts.
-func TestCharacterize_DiagramRedoAndCap(t *testing.T) {
-	t.Run("declined once", func(t *testing.T) {
-		sc := happyScenario()
-		sc.rejectDiagram = 1
-		run := runChar(t, "characterize", sc, nil)
+// First call (optivem/gh-optivem#305): the diagram writer writes the use
+// cases with their priorities, the diagram lands in a PR and the call ends
+// waiting for its review; no terminal prompt, no use case before the merge.
+func TestCharacterize_FirstCallOpensDiagramPR(t *testing.T) {
+	sc := happyScenario()
+	sc.diagramPROpen = true
+	run := runChar(t, "characterize", sc, nil)
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(run.err, &waiting) {
+		t.Fatalf("err = %v, want WaitingForReviewError", run.err)
+	}
+	run.wantInOrder(t, "cmd:start-system", "agent:legacy-use-case-diagram-writer", "action:check-system-unchanged", "action:open-review-pr")
+	if last := run.events[len(run.events)-1]; last != "action:open-review-pr" {
+		t.Errorf("the first call must end at the PR step; trail ends %q", last)
+	}
+	if n := run.countPrefix("approve:"); n != 0 {
+		t.Errorf("approvals = %d, want 0 (the PR is the request)", n)
+	}
+	if n := len(run.commits()); n != 0 {
+		t.Errorf("commits = %q, want none (the PR step commits the diagram on its branch)", run.commits())
+	}
+	if len(run.prParams) != 1 || run.prParams[0]["pr-title"] == "" {
+		t.Errorf("open-review-pr params = %v, want one call with a pr-title", run.prParams)
+	}
+}
+
+// fakeDiagramReview is the driver's review probe and resume probe for a
+// later call: the diagram unit's PR has the given status, and once merged its
+// commit (with the unit trailers) is on the branch.
+type fakeDiagramReview struct {
+	status statemachine.ReviewStatus
+	merged int
+}
+
+const diagramUnit = "characterize@USE_CASE_DIAGRAM"
+
+func (f *fakeDiagramReview) UnitReview(_, unit string) (statemachine.Review, error) {
+	if unit != diagramUnit {
+		return statemachine.Review{}, nil
+	}
+	return statemachine.Review{Status: f.status, URL: "https://github.com/o/r/pull/7"}, nil
+}
+
+func (f *fakeDiagramReview) Merged(string, statemachine.Review) error { f.merged++; return nil }
+
+func (f *fakeDiagramReview) ClosedUnmerged(string, statemachine.Review) error { return nil }
+
+func (f *fakeDiagramReview) FindUnitCommit(_, unit string) (statemachine.UnitCommit, bool, error) {
+	if unit == diagramUnit && f.merged > 0 {
+		return statemachine.UnitCommit{SHA: "abc123", State: "{}"}, true, nil
+	}
+	return statemachine.UnitCommit{}, false, nil
+}
+
+func (f *fakeDiagramReview) WorkingTreeClean() (bool, error) { return true, nil }
+
+// runCharLater runs characterize as a later call: resume on, with the diagram
+// unit's review PR in the given state.
+func runCharLater(t *testing.T, status statemachine.ReviewStatus) (*charRun, *fakeDiagramReview) {
+	t.Helper()
+	sc := happyScenario()
+	sc.useCases = map[string]*charUseCase{"UC-001": {dslPort: true}, "UC-002": {dslPort: true}}
+	sc.contractOutcomes = map[string][]string{}
+	sc.realKind = "simulator"
+	eng := newCharEngine(t, sc.realKind)
+	run := &charRun{}
+	bindChar(t, eng, sc, run)
+	f := &fakeDiagramReview{status: status}
+	eng.Resume = &statemachine.ResumeConfig{
+		Units:  map[string]bool{"write-and-review-legacy-use-case-diagram": true},
+		Probe:  f,
+		Review: f,
+	}
+	ctx := statemachine.NewContext()
+	ctx.Set("ticket-id", "1")
+	ctx.Set("issue-title", "Characterize")
+	run.err = eng.RunProcess("characterize", ctx)
+	return run, f
+}
+
+// A later call (optivem/gh-optivem#305): once the diagram PR is merged the
+// diagram step does not run again and characterize goes on with the first use
+// case; while the PR is open the call waits without writing the diagram again.
+func TestCharacterize_LaterCallSkipsDiagram(t *testing.T) {
+	t.Run("merged", func(t *testing.T) {
+		run, f := runCharLater(t, statemachine.ReviewMerged)
 		if run.err != nil {
-			t.Fatalf("characterize: %v", run.err)
+			t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
 		}
-		if got := run.count("agent:legacy-use-case-diagram-writer"); got != 2 {
-			t.Errorf("diagram writer = %d, want 2", got)
+		if f.merged != 1 {
+			t.Errorf("merged PR brought in %d times, want 1", f.merged)
 		}
+		for _, e := range []string{"agent:legacy-use-case-diagram-writer", "action:open-review-pr"} {
+			if n := run.count(e); n != 0 {
+				t.Errorf("%s ran %d times on a later call, want 0", e, n)
+			}
+		}
+		run.wantInOrder(t, "cmd:start-system", "action:order-use-cases-by-priority", "agent:legacy-use-case-spec-writer", "commit:USE CASE SPEC (UC-001)", "cmd:stop-system")
 	})
-	t.Run("declined at cap", func(t *testing.T) {
-		sc := happyScenario()
-		sc.rejectDiagram = 3
-		run := runChar(t, "characterize", sc, nil)
-		if run.err == nil || !strings.Contains(run.err.Error(), "USE_CASE_DIAGRAM_CONFIRMATION_EXHAUSTED") {
-			t.Fatalf("err = %v, want USE_CASE_DIAGRAM_CONFIRMATION_EXHAUSTED", run.err)
+	t.Run("open", func(t *testing.T) {
+		run, _ := runCharLater(t, statemachine.ReviewOpen)
+		var waiting *statemachine.WaitingForReviewError
+		if !errors.As(run.err, &waiting) {
+			t.Fatalf("err = %v, want WaitingForReviewError", run.err)
 		}
-		if got := run.count("agent:legacy-use-case-diagram-writer"); got != 4 {
-			t.Errorf("diagram writer = %d, want 4 (cap 3 approvals, the 4th writer pass then halts at the confirm)", got)
+		if n := run.count("agent:legacy-use-case-diagram-writer"); n != 0 {
+			t.Errorf("diagram writer ran %d times while its PR is open, want 0", n)
 		}
-		if run.count("agent:legacy-use-case-spec-writer") != 0 {
-			t.Error("a use case ran without confirmed diagrams")
+		if n := run.count("action:order-use-cases-by-priority"); n != 0 {
+			t.Error("a use case was ordered before the diagram PR merged")
 		}
 	})
 }

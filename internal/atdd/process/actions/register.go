@@ -191,6 +191,8 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("order-pilot-use-cases", a.orderPilotUseCases)
 	r.Register("order-scaling-use-cases", a.orderScalingUseCases)
 	r.Register("reorder-use-cases", a.reorderUseCases)
+	// optivem/gh-optivem#305: every not-done use case by its confirmed priority.
+	r.Register("order-use-cases-by-priority", a.orderUseCasesByPriority)
 	// Characterization fixer tail (plan 20261110-1130, 2d): stamps
 	// stand-ins-changed when the fixer's own edits touched a stub/simulator
 	// path, so the next test run does not hit a stale stand-in container.

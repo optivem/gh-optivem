@@ -88,8 +88,8 @@ func (a actions) orderUseCasesIn(ctx *statemachine.Context, mode string) statema
 	fail := func(err error) statemachine.Outcome {
 		return statemachine.Outcome{Err: fmt.Errorf("order-use-cases (%s): %w", mode, err)}
 	}
-	if mode != OrderModePilot && mode != OrderModeScaling && mode != OrderModeReorder {
-		return fail(fmt.Errorf("unknown mode %q; want %s, %s or %s", mode, OrderModePilot, OrderModeScaling, OrderModeReorder))
+	if mode != OrderModePilot && mode != OrderModeScaling && mode != OrderModeReorder && mode != OrderModePriority {
+		return fail(fmt.Errorf("unknown mode %q; want %s, %s, %s or %s", mode, OrderModePriority, OrderModePilot, OrderModeScaling, OrderModeReorder))
 	}
 	deps, done, err := a.useCaseDependencies()
 	if err != nil {
@@ -106,6 +106,8 @@ func (a actions) orderUseCasesIn(ctx *statemachine.Context, mode string) statema
 		return oc.pilot()
 	case OrderModeScaling:
 		return oc.scaling()
+	case OrderModePriority:
+		return oc.priority()
 	default:
 		return oc.reorder()
 	}
@@ -268,13 +270,23 @@ func (a actions) useCaseDependencies() (spec.Dependencies, map[string]bool, erro
 	file := filepath.Join(dir, spec.DependencyDiagramFile)
 	data, err := os.ReadFile(file)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return spec.Dependencies{}, nil, fmt.Errorf("dependency diagram %s not found; the use case diagram writer writes it", file)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return spec.Dependencies{}, nil, err
 		}
-		return spec.Dependencies{}, nil, err
+		data = nil
 	}
-	deps, err := spec.ParseDependencies(string(data))
-	if err != nil {
+	var deps spec.Dependencies
+	if data == nil {
+		// No dependency diagram (optivem/gh-optivem#305: the diagram writer
+		// lists the use cases with their priorities only): the use cases of
+		// the priorities table, with no edges.
+		ps, perr := loadUseCasePriorities(dir)
+		if perr != nil {
+			return spec.Dependencies{}, nil, fmt.Errorf("dependency diagram %s not found, and %w", file, perr)
+		}
+		deps = dependenciesFromPriorities(ps)
+		file = filepath.Join(dir, spec.UseCaseDiagramFile)
+	} else if deps, err = spec.ParseDependencies(string(data)); err != nil {
 		return spec.Dependencies{}, nil, fmt.Errorf("%s: %w", file, err)
 	}
 	criteria := map[string]int{}

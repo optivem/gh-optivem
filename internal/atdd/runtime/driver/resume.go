@@ -19,6 +19,10 @@ var resumableUnits = map[string]bool{
 	"implement-and-verify-system":                 true,
 	"implement-and-verify-system-driver-adapters": true,
 	"refactor-and-verify-tests":                   true,
+	// characterize's use case diagram (optivem/gh-optivem#305): its review
+	// PR commit carries the unit trailers, so once the PR is merged a later
+	// call skips the unit and the diagram is not written again.
+	"write-and-review-legacy-use-case-diagram": true,
 }
 
 // resumeExcludeParams keeps the unrolled external-system calls out of the
@@ -61,6 +65,42 @@ func newResumeConfig(repoPath string, log io.Writer) *statemachine.ResumeConfig 
 		Probe:             gitResumeProbe{repoPath: repoPath},
 		Log:               log,
 	}
+}
+
+// characterizeReviewUnits are the unit ids of characterize whose work goes
+// to a review PR (the engine PR step, optivem/gh-optivem#299): the use case
+// diagram (optivem/gh-optivem#305).
+var characterizeReviewUnits = map[string]bool{
+	"characterize@USE_CASE_DIAGRAM": true,
+}
+
+// enableCharacterizeReview wires the engine's review probe for a
+// characterize run, limited to the units that open a review PR, so the other
+// units cost no GitHub lookup. Ticket flows keep no review probe.
+func enableCharacterizeReview(cfg *statemachine.ResumeConfig, probe statemachine.ReviewProbe) {
+	cfg.Review = reviewUnitsProbe{inner: probe, units: characterizeReviewUnits}
+}
+
+// reviewUnitsProbe consults inner only for units (by id) in units; every
+// other unit has no review PR.
+type reviewUnitsProbe struct {
+	inner statemachine.ReviewProbe
+	units map[string]bool
+}
+
+func (p reviewUnitsProbe) UnitReview(ticket, unit string) (statemachine.Review, error) {
+	if !p.units[unit] {
+		return statemachine.Review{Status: statemachine.ReviewNone}, nil
+	}
+	return p.inner.UnitReview(ticket, unit)
+}
+
+func (p reviewUnitsProbe) Merged(ticket string, r statemachine.Review) error {
+	return p.inner.Merged(ticket, r)
+}
+
+func (p reviewUnitsProbe) ClosedUnmerged(ticket string, r statemachine.Review) error {
+	return p.inner.ClosedUnmerged(ticket, r)
 }
 
 // gitResumeProbe proves unit completion from the current branch's history.
