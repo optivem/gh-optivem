@@ -1131,7 +1131,7 @@ func TestCoverPath_GreenWhenComplete_Wiring(t *testing.T) {
 	if got := coverCsb.Nodes["WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS"].Raw.Params["verify-mode"]; got != "green-when-complete" {
 		t.Errorf("cover-system-behavior WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS verify-mode = %q, want green-when-complete", got)
 	}
-	if got, set := changeCsb.Nodes["WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS"].Raw.Params["verify-mode"]; set {
+	if got, set := changeCsb.Nodes["WRITE_STORY_TEST_SIDE"].Raw.Params["verify-mode"]; set {
 		t.Errorf("change-system-behavior must NOT pin verify-mode (defaults red), got %q", got)
 	}
 
@@ -1165,7 +1165,7 @@ func TestCoverPath_GreenWhenComplete_Wiring(t *testing.T) {
 
 	// 5. External drivers are lifted to cycle level: implement-external-drivers-if-needed
 	//    precedes write-acceptance-tests-and-system-adapters in both cycle entry processes.
-	wantEdge(t, changeCsb, "IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED", "WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS", "")
+	wantEdge(t, changeCsb, "IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED", "WRITE_STORY_TEST_SIDE", "")
 	wantEdge(t, coverCsb, "IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED", "WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS", "")
 	if _, ok := watd.Nodes["GATE_AT_TERMINAL_GREEN"]; ok {
 		t.Errorf("GATE_AT_TERMINAL_GREEN should be gone — adapters now precede acceptance tests")
@@ -1392,7 +1392,7 @@ func TestChangeSystemBehavior_PendingListAroundGreen(t *testing.T) {
 	eng := loadSnapshot(t)
 	csb := eng.Processes["change-system-behavior"]
 
-	wantEdge(t, csb, "WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS", "LIST_PENDING_TESTS", "")
+	wantEdge(t, csb, "WRITE_STORY_TEST_SIDE", "LIST_PENDING_TESTS", "")
 	wantEdge(t, csb, "LIST_PENDING_TESTS", "COMMIT_PENDING_TESTS", "")
 	wantEdge(t, csb, "COMMIT_PENDING_TESTS", "OPEN_TESTS_PR", "")
 	wantEdge(t, csb, "OPEN_TESTS_PR", "START_STORY_CODE_BRANCH", "")

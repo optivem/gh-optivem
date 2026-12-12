@@ -178,7 +178,15 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 		}
 	}
 	eng.AgentFn = func(name string) statemachine.NodeFn {
-		return func(ctx *statemachine.Context) statemachine.Outcome { return b.runAgent(ctx, name) }
+		return func(ctx *statemachine.Context) statemachine.Outcome {
+			if name == "story-test-writer" {
+				// The story's test side is verified red right after the
+				// one dispatch (optivem/gh-optivem#283): its next
+				// acceptance run fails.
+				b.lastExpectation = "failure"
+			}
+			return b.runAgent(ctx, name)
+		}
 	}
 	eng.GateFn = func(name string) statemachine.NodeFn {
 		fn := realGates.Lookup(name)
@@ -229,7 +237,7 @@ func TestStoryFlow_ReachesTheTestsPR(t *testing.T) {
 	}
 	w.run.wantInOrder(t,
 		"branch:story/1-tests",
-		"agent:acceptance-test-writer",
+		"agent:story-test-writer",
 		"action:list-pending-tests",
 		"commit:PENDING TESTS",
 		"pr:tests:story/1-tests")
@@ -302,8 +310,8 @@ func TestStoryFlow_ResumesAfterTestsPRMergedAndOpensCodePR(t *testing.T) {
 		"action:remove-pending-tests",
 		"commit:PENDING TESTS REMOVAL",
 		"pr:code:story/1-code")
-	if n := w.run.count("agent:acceptance-test-writer"); n != 0 {
-		t.Errorf("acceptance-test-writer ran %d times after the tests PR merged", n)
+	if n := w.run.count("agent:story-test-writer"); n != 0 {
+		t.Errorf("story-test-writer ran %d times after the tests PR merged", n)
 	}
 	if len(w.host.opened) != 1 || w.host.opened[0].Head != "story/1-code" || w.host.opened[0].Label != prstep.StoryCode {
 		t.Errorf("opened = %+v, want one PR on story/1-code labelled code", w.host.opened)
@@ -322,7 +330,7 @@ func TestStoryFlow_ReviewCommentStartsFixRun(t *testing.T) {
 	if !errors.As(w.run.err, &waiting) || waiting.PR != "https://github.com/o/r/pull/3" {
 		t.Fatalf("run err = %v, want waiting on the same PR; trail %q", w.run.err, w.run.events)
 	}
-	w.run.wantInOrder(t, "action:story-stage", "branch:"+branch, "agent:acceptance-test-writer", "pr:tests:"+branch)
+	w.run.wantInOrder(t, "action:story-stage", "branch:"+branch, "agent:story-test-writer", "pr:tests:"+branch)
 	if !slices.Equal(w.repo.pushed, []string{branch}) {
 		t.Errorf("pushed = %q, want the fix pushed to %s", w.repo.pushed, branch)
 	}
@@ -331,11 +339,11 @@ func TestStoryFlow_ReviewCommentStartsFixRun(t *testing.T) {
 	}
 	var sawFeedback bool
 	for _, d := range w.run.agentParams {
-		if d.name == "acceptance-test-writer" && strings.Contains(d.feedback, "rename the test") {
+		if d.name == "story-test-writer" && strings.Contains(d.feedback, "rename the test") {
 			sawFeedback = true
 		}
 	}
 	if !sawFeedback {
-		t.Error("the acceptance-test-writer did not get the review comment as feedback")
+		t.Error("the story-test-writer did not get the review comment as feedback")
 	}
 }

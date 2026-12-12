@@ -226,8 +226,9 @@ func isVerifiedPostGreenStep(proc *Process, pn Node, depth int) bool {
 
 // isVerifiedPostRedStep accepts the post-red bookkeeping step
 // (list-pending-tests, optivem/gh-optivem#288): it is accepted iff every
-// dispatching predecessor is a write-acceptance-tests-and-system-adapters call
-// with expected-test-result failure, whose cascade verified the tests red.
+// dispatching predecessor is a write-story-test-side or
+// write-acceptance-tests-and-system-adapters call with expected-test-result
+// failure, whose cascade verified the tests red.
 func isVerifiedPostRedStep(proc *Process, pn Node) bool {
 	if pn.Kind != ServiceTask || strings.TrimSpace(pn.Raw.Action) != "list-pending-tests" {
 		return false
@@ -238,11 +239,19 @@ func isVerifiedPostRedStep(proc *Process, pn Node) bool {
 	}
 	for _, p := range preds {
 		n := proc.Nodes[p]
-		if !isCallTo(n, "write-acceptance-tests-and-system-adapters") || strings.TrimSpace(n.Raw.Params["expected-test-result"]) != "failure" {
+		if !isRedTestSideCall(n) || strings.TrimSpace(n.Raw.Params["expected-test-result"]) != "failure" {
 			return false
 		}
 	}
 	return true
+}
+
+// isRedTestSideCall reports whether n calls a test-side cascade that verifies
+// the tests red: the story's one-dispatch test side (write-story-test-side,
+// optivem/gh-optivem#283) or the per-layer cascade
+// write-acceptance-tests-and-system-adapters.
+func isRedTestSideCall(n Node) bool {
+	return isCallTo(n, "write-story-test-side") || isCallTo(n, "write-acceptance-tests-and-system-adapters")
 }
 
 // isVerifiedPostGreenPredecessor reports whether n is an acceptable dispatching

@@ -591,9 +591,15 @@ processes:
         name: "Implement External Drivers If Needed"
         tdd-stage: red
 
-      - id: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS
+      # The story's whole test side in one agent dispatch
+      # (optivem/gh-optivem#283): acceptance tests, DSL and the system driver
+      # ports and adapters of every touched channel, then one right-red verify
+      # and one commit. The contract, stub and simulator work of a story with
+      # External System Contract Criteria is the separate step above; a story
+      # without them has none.
+      - id: WRITE_STORY_TEST_SIDE
         type: sub-flow
-        process: write-acceptance-tests-and-system-adapters
+        process: write-story-test-side
         name: "Write Failing Acceptance Tests"
         params:
           expected-test-result: failure
@@ -775,8 +781,8 @@ processes:
       - {from: GATE_STORY_STAGE,                            to: CHANGE_SYSTEM_BEHAVIOR_END, when: "story-stage == done"}
       - {from: GATE_STORY_STAGE,                            to: START_STORY_TESTS_BRANCH}
       - {from: START_STORY_TESTS_BRANCH,                    to: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED}
-      - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,        to: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS}
-      - {from: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS,  to: LIST_PENDING_TESTS}
+      - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,        to: WRITE_STORY_TEST_SIDE}
+      - {from: WRITE_STORY_TEST_SIDE,                       to: LIST_PENDING_TESTS}
       - {from: LIST_PENDING_TESTS,                          to: COMMIT_PENDING_TESTS}
       - {from: COMMIT_PENDING_TESTS,                        to: OPEN_TESTS_PR}
       - {from: OPEN_TESTS_PR,                               to: START_STORY_CODE_BRANCH}
@@ -2175,6 +2181,84 @@ processes:
       - {from: GATE_SYSTEM_DRIVER_PORTS_CHANGED, to: IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS, when: "system-driver-port-changed == true"}
       - {from: GATE_SYSTEM_DRIVER_PORTS_CHANGED, to: WAV_AT_END,                                  when: "system-driver-port-changed == false"}
       - {from: IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS, to: WAV_AT_END}
+
+  # The story's test side, verified red (optivem/gh-optivem#283). One agent
+  # (write-story-tests) writes the acceptance tests, the DSL and the system
+  # driver ports and adapters of every touched channel; then compile, the
+  # right-red verify runs once over the new tests, one commit, and the channel
+  # registration guard (it reads the acceptance run's per-channel reports).
+  # Replaces, on the story path, the per-layer cascade of
+  # write-acceptance-tests-and-system-adapters (one dispatch per layer and
+  # channel, each with its own red verify), which cover-system-behavior and the
+  # --target slices still use.
+  write-story-test-side:
+    name: "Write and Verify the Story's Test Side"
+    start: WRITE_STORY_TESTS
+    nodes:
+      - id: WRITE_STORY_TESTS
+        type: sub-flow
+        process: write-story-tests
+        name: "Write the Acceptance Tests, DSL and Drivers"
+        params:
+          # The originating writing-agent MID, inherited by every command
+          # child (compile/verify/commit) and any fix they dispatch.
+          task-name: write-story-tests
+          acceptance-criteria: ${acceptance-criteria}
+          test-category: acceptance
+
+      - id: COMPILE_TESTS
+        type: sub-flow
+        process: compile-tests
+        name: "Compile Tests"
+        params:
+          task-name: write-story-tests
+
+      # RED writes test code, not system source: start-only (no BUILD_SYSTEM).
+      - id: START_SYSTEM
+        type: sub-flow
+        process: start-system
+        name: "Start System"
+        params:
+          task-name: write-story-tests
+
+      # The one right-red verify: the new tests fail for a test-level reason
+      # (verify-tests-fail's red-shape check), not a crash or a broken build.
+      - id: VERIFY_TESTS_FAIL_ACCEPTANCE
+        type: sub-flow
+        process: verify-tests-fail
+        name: "Verify Acceptance Tests Fail"
+        params:
+          task-name: write-story-tests
+          suite: acceptance
+          test-names: ${test-names}
+
+      - id: COMMIT_TEST_SIDE
+        type: sub-flow
+        process: commit
+        name: "Commit Acceptance Tests, DSL and Drivers"
+        params:
+          task-name: write-story-tests
+          category: test-commit
+          layer: "ACCEPTANCE TESTS"
+
+      # No-silent-skip guard: a ticket acceptance test that ran in none of the
+      # configured channels fails the run.
+      - id: VALIDATE_CHANNELS_REGISTERED
+        type: service-task
+        action: validate-channels-registered
+        name: "Validate Touched Channels Are Configured"
+
+      - id: WRITE_STORY_TEST_SIDE_END
+        type: end-event
+        name: "Story Test Side Verified Red"
+
+    sequence-flows:
+      - {from: WRITE_STORY_TESTS,            to: COMPILE_TESTS}
+      - {from: COMPILE_TESTS,                to: START_SYSTEM}
+      - {from: START_SYSTEM,                 to: VERIFY_TESTS_FAIL_ACCEPTANCE}
+      - {from: VERIFY_TESTS_FAIL_ACCEPTANCE, to: COMMIT_TEST_SIDE}
+      - {from: COMMIT_TEST_SIDE,             to: VALIDATE_CHANNELS_REGISTERED}
+      - {from: VALIDATE_CHANNELS_REGISTERED, to: WRITE_STORY_TEST_SIDE_END}
 
   # Pure test-code authoring: write tests, compile, verify, commit. No
   # production-side impl. Branches on `expected-test-result` parameter
