@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -40,9 +41,10 @@ const (
 // native issue status.
 const apiVersionHeader = "X-GitHub-Api-Version: 2026-03-10"
 
-// currentRepo is gh's placeholder for the repository of the current
-// directory; `gh api` fills it from the clone's git remote (or GH_REPO).
-const currentRepo = "{owner}/{repo}"
+// warnOut receives the one-line warning printed when a legacy Projects v2
+// URL makes the tracker resolve its repository from the current directory.
+// Tests swap it.
+var warnOut io.Writer = os.Stderr
 
 // The review labels: which PR an In review ticket waits on.
 const (
@@ -61,8 +63,9 @@ var reviewLabels = []string{LabelTests, LabelCode}
 // Constructed via New from the tracker URL plus an optional GhRunner
 // (nil falls back to shelling out to the real `gh` CLI).
 type Tracker struct {
-	repo string // "owner/name"; "" means the current directory's repository
-	gh   GhRunner
+	repo   string // "owner/name"; "" until resolved for a legacy project URL
+	legacy bool   // project.url is a legacy Projects v2 URL: resolve repo from the current directory
+	gh     GhRunner
 }
 
 // GhRunner runs the `gh` CLI. The default implementation is execGh.
@@ -90,7 +93,8 @@ var ErrUnknownStatus = errors.New("github: unknown status")
 // (`https://github.com/orgs/<org>/projects/<n>` or
 // `https://github.com/users/<user>/projects/<n>`) is still accepted so
 // existing configs keep working, but the project itself is never read:
-// issues then resolve against the repository of the current directory.
+// the repository is then resolved once from the current directory, with a
+// warning (see resolveRepo).
 // gh==nil falls back to the real `gh` CLI via execGh.
 func New(url string, gh GhRunner) (*Tracker, error) {
 	repo, err := parseTrackerURL(url)
@@ -100,24 +104,34 @@ func New(url string, gh GhRunner) (*Tracker, error) {
 	if gh == nil {
 		gh = execGh{}
 	}
-	return &Tracker{repo: repo, gh: gh}, nil
+	return &Tracker{repo: repo, legacy: repo == "", gh: gh}, nil
 }
 
-// repoPath is the owner/name segment of the REST paths for issues
-// addressed by number alone.
-func (t *Tracker) repoPath() string {
-	if t.repo == "" {
-		return currentRepo
+// resolveRepo returns the "owner/name" repository whose issues are
+// tracked. With a repository URL that is the configured repo. With a
+// legacy Projects v2 URL it is resolved once, explicitly, from the current
+// directory (`gh repo view --json nameWithOwner`), with a one-line warning
+// naming it; when that fails the error names the setting to fix.
+func (t *Tracker) resolveRepo(ctx context.Context) (string, error) {
+	if t.repo != "" {
+		return t.repo, nil
 	}
-	return t.repo
-}
-
-// repoLabel names the configured repository in error messages.
-func (t *Tracker) repoLabel() string {
-	if t.repo == "" {
-		return "the current repository"
+	out, err := t.gh.Run(ctx, "repo", "view", "--json", "nameWithOwner")
+	var resp struct {
+		NameWithOwner string `json:"nameWithOwner"`
 	}
-	return t.repo
+	if err == nil {
+		err = json.Unmarshal(out, &resp)
+	}
+	if err == nil && !strings.Contains(resp.NameWithOwner, "/") {
+		err = fmt.Errorf("gh repo view returned no repository")
+	}
+	if err != nil {
+		return "", fmt.Errorf("github: project.url is a legacy Projects v2 URL and the repository of the current directory could not be resolved (%v); set project.url to the repository URL, https://github.com/<owner>/<repo>", err)
+	}
+	t.repo = resp.NameWithOwner
+	fmt.Fprintf(warnOut, "warning: project.url is a legacy Projects v2 URL (the project is not used); tracking issues of %s, the current directory's repository — set project.url to https://github.com/%s\n", t.repo, t.repo)
+	return t.repo, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -141,20 +155,20 @@ type restIssue struct {
 // Returns an error wrapping the input when GitHub has no such issue or
 // the number is a pull request.
 func (t *Tracker) FindIssue(ctx context.Context, idOrURL string) (tracker.Issue, error) {
-	repo, num, err := t.issueRef(idOrURL)
+	repo, num, err := t.issueRef(ctx, idOrURL)
 	if err != nil {
 		return tracker.Issue{}, err
 	}
 	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, issuePath(repo, num))
 	if err != nil {
-		return tracker.Issue{}, fmt.Errorf("github: issue #%d not found in %s: %w", num, t.labelOf(repo), err)
+		return tracker.Issue{}, fmt.Errorf("github: issue #%d not found in %s: %w", num, repo, err)
 	}
 	var resp restIssue
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return tracker.Issue{}, fmt.Errorf("github: parse issue #%d: %w", num, err)
 	}
 	if len(resp.PullRequest) > 0 && string(resp.PullRequest) != "null" {
-		return tracker.Issue{}, fmt.Errorf("github: #%d in %s is a pull request, not an issue", num, t.labelOf(repo))
+		return tracker.Issue{}, fmt.Errorf("github: #%d in %s is a pull request, not an issue", num, repo)
 	}
 	owner, name, n, err := parseIssueURL(resp.HTMLURL)
 	if err != nil {
@@ -168,14 +182,6 @@ func (t *Tracker) FindIssue(ctx context.Context, idOrURL string) (tracker.Issue,
 	}, nil
 }
 
-// labelOf names repo in error messages, spelling out gh's placeholder.
-func (t *Tracker) labelOf(repo string) string {
-	if repo == currentRepo {
-		return "the current repository"
-	}
-	return repo
-}
-
 // SetStatus sets the issue's native status and its review label in one
 // step. handle must be the opaque string returned by FindIssue
 // ("owner/repo#N"). status is a canonical tracker status
@@ -185,10 +191,21 @@ func (t *Tracker) labelOf(repo string) string {
 // tracker.StatusInReviewTests and tracker.StatusInReviewCode set the
 // native "In review" status plus the `tests` or `code` label; every move
 // removes the review label it does not want, so leaving In review drops it.
+//
+// The legacy "In refinement" status is a no-op: there is no such status,
+// and refinement must not move the ticket (it stays in Backlog until
+// refined, and a ticket already further along is left alone). SetStatus
+// then changes neither the status nor the labels and returns nil.
 func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	repo, num, err := decodeHandle(handle)
 	if err != nil {
 		return err
+	}
+	if isLegacyRefinement(status) {
+		// No "In refinement" status (optivem/gh-optivem#290): refinement
+		// leaves the ticket where it is, so a Todo or In progress ticket
+		// is never demoted to Backlog.
+		return nil
 	}
 	native, label, err := nativeStatus(status)
 	if err != nil {
@@ -223,11 +240,16 @@ func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	return nil
 }
 
-// Verify checks that the configured repository is reachable by the
+// Verify checks that the tracked repository (configured, or resolved from
+// the current directory for a legacy project URL) is reachable by the
 // authenticated `gh` CLI with one REST read.
 func (t *Tracker) Verify(ctx context.Context) error {
-	if _, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "repos/"+t.repoPath()); err != nil {
-		return fmt.Errorf("github: repository %s not accessible: %w", t.repoLabel(), err)
+	repo, err := t.resolveRepo(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "repos/"+repo); err != nil {
+		return fmt.Errorf("github: repository %s not accessible: %w", repo, err)
 	}
 	return nil
 }
@@ -235,12 +257,11 @@ func (t *Tracker) Verify(ctx context.Context) error {
 // nativeStatus maps a tracker status to GitHub's native status name and
 // the review label it carries ("" for none). The legacy names the
 // pipeline used with a Project v2 board map onto the native flow:
-// "In refinement" is Backlog (a ticket stays in Backlog until refined),
 // "Ready" is Todo, and "In acceptance" is the code review.
 func nativeStatus(status string) (native, label string, err error) {
 	s := strings.ToLower(strings.TrimSpace(status))
 	switch s {
-	case "backlog", "in refinement":
+	case "backlog":
 		return "Backlog", "", nil
 	case "todo", "ready":
 		return "Todo", "", nil
@@ -262,8 +283,13 @@ func nativeStatus(status string) (native, label string, err error) {
 		tracker.StatusInReviewTests, tracker.StatusInReviewCode, tracker.StatusDone)
 }
 
-// issuePath is the REST path of issue num in repo ("owner/name" or
-// currentRepo).
+// isLegacyRefinement reports whether status is the legacy "In refinement",
+// which SetStatus treats as a no-op.
+func isLegacyRefinement(status string) bool {
+	return strings.EqualFold(strings.TrimSpace(status), "in refinement")
+}
+
+// issuePath is the REST path of issue num in repo ("owner/name").
 func issuePath(repo string, num int) string {
 	return "repos/" + repo + "/issues/" + strconv.Itoa(num)
 }
@@ -533,7 +559,7 @@ var issueURLPattern = regexp.MustCompile(`https://github\.com/([A-Za-z0-9][A-Za-
 // issueRef accepts either a stringified positive integer ("42", an issue
 // of the configured repository) or a full issue URL and returns the
 // issue's repository path and number.
-func (t *Tracker) issueRef(s string) (repo string, num int, err error) {
+func (t *Tracker) issueRef(ctx context.Context, s string) (repo string, num int, err error) {
 	if s == "" {
 		return "", 0, fmt.Errorf("github: FindIssue requires an issue ID or URL")
 	}
@@ -541,7 +567,11 @@ func (t *Tracker) issueRef(s string) (repo string, num int, err error) {
 		if n <= 0 {
 			return "", 0, fmt.Errorf("github: issue ID %q must be positive", s)
 		}
-		return t.repoPath(), n, nil
+		repo, err := t.resolveRepo(ctx)
+		if err != nil {
+			return "", 0, err
+		}
+		return repo, n, nil
 	}
 	if !issueURLPattern.MatchString(s) {
 		return "", 0, fmt.Errorf("github: %q is neither an issue ID nor a github issue URL", s)

@@ -162,15 +162,75 @@ func TestFindIssue_ByID(t *testing.T) {
 	assertNoProjectCalls(t, gh.calls)
 }
 
-func TestFindIssue_ByIDWithLegacyProjectURLUsesCurrentRepo(t *testing.T) {
+var repoViewArgs = []string{"repo", "view", "--json", "nameWithOwner"}
+
+// captureWarn swaps warnOut for the test and returns what was written.
+func captureWarn(t *testing.T) *strings.Builder {
+	t.Helper()
+	var b strings.Builder
+	old := warnOut
+	warnOut = &b
+	t.Cleanup(func() { warnOut = old })
+	return &b
+}
+
+func TestFindIssue_LegacyProjectURLResolvesRepoOnceWithWarning(t *testing.T) {
+	warn := captureWarn(t)
 	gh := newFakeRunner(t)
-	gh.on(getIssueArgs("{owner}/{repo}", 42), issueJSON(42), nil)
-	got, err := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh).FindIssue(context.Background(), "42")
+	gh.on(repoViewArgs, []byte(`{"nameWithOwner":"optivem/shop"}`), nil)
+	gh.on(getIssueArgs("optivem/shop", 42), issueJSON(42), nil)
+	gh.on(getIssueArgs("optivem/shop", 43), issueJSON(43), nil)
+	tr := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh)
+	got, err := tr.FindIssue(context.Background(), "42")
 	if err != nil {
 		t.Fatalf("FindIssue: %v", err)
 	}
 	if got.Handle != "optivem/shop#42" {
-		t.Errorf("Handle = %q, want optivem/shop#42 (resolved from html_url)", got.Handle)
+		t.Errorf("Handle = %q, want optivem/shop#42", got.Handle)
+	}
+	if _, err := tr.FindIssue(context.Background(), "43"); err != nil {
+		t.Fatalf("FindIssue(43): %v", err)
+	}
+	views := 0
+	for _, c := range gh.calls {
+		if joinArgs(c) == joinArgs(repoViewArgs) {
+			views++
+		}
+		if strings.Contains(strings.Join(c, " "), "{owner}") {
+			t.Errorf("unexpected gh placeholder call: %v", c)
+		}
+	}
+	if views != 1 {
+		t.Errorf("gh repo view ran %d times, want 1", views)
+	}
+	w := warn.String()
+	if strings.Count(w, "\n") != 1 || !strings.Contains(w, "optivem/shop") || !strings.Contains(w, "legacy Projects v2") {
+		t.Errorf("warning = %q, want one line naming optivem/shop", w)
+	}
+}
+
+func TestFindIssue_LegacyProjectURLUnresolvableRepoFailsLoudly(t *testing.T) {
+	captureWarn(t)
+	gh := newFakeRunner(t)
+	gh.on(repoViewArgs, nil, errors.New("gh: not a git repository"))
+	_, err := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh).FindIssue(context.Background(), "42")
+	if err == nil || !strings.Contains(err.Error(), "set project.url to the repository URL, https://github.com/<owner>/<repo>") {
+		t.Fatalf("FindIssue: want error naming project.url, got %v", err)
+	}
+	if len(gh.calls) != 1 {
+		t.Errorf("calls = %v, want only the repo view", gh.calls)
+	}
+}
+
+func TestFindIssue_RepoURLNeverResolvesFromCwd(t *testing.T) {
+	warn := captureWarn(t)
+	gh := newFakeRunner(t)
+	gh.on(getIssueArgs("optivem/shop", 42), issueJSON(42), nil)
+	if _, err := mustNew(t, repoURL, gh).FindIssue(context.Background(), "42"); err != nil {
+		t.Fatalf("FindIssue: %v", err)
+	}
+	if warn.Len() != 0 {
+		t.Errorf("unexpected warning %q", warn.String())
 	}
 }
 
@@ -245,7 +305,6 @@ func TestSetStatus_Flow(t *testing.T) {
 			wantCalls: [][]string{addLabelArgs("code"), removeLabelArgs("tests")}},
 		{name: "label already set", status: tracker.StatusInReviewTests, before: []string{"tests"}, native: "In review"},
 		{name: "legacy Ready is Todo", status: "Ready", native: "Todo"},
-		{name: "legacy In refinement is Backlog", status: "In refinement", native: "Backlog"},
 		{name: "legacy In acceptance is the code review", status: "In acceptance", native: "In review",
 			wantCalls: [][]string{addLabelArgs("code")}},
 		{name: "case-insensitive", status: "IN PROGRESS", native: "In progress"},
@@ -326,10 +385,48 @@ func TestVerify_HappyPath(t *testing.T) {
 
 func TestVerify_NotAccessible(t *testing.T) {
 	gh := newFakeRunner(t)
-	gh.on([]string{"api", "-H", apiVersionHeader, "repos/{owner}/{repo}"}, nil, errors.New("gh: Not Found (HTTP 404)"))
-	err := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh).Verify(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "not accessible") || !strings.Contains(err.Error(), "current repository") {
+	gh.on([]string{"api", "-H", apiVersionHeader, "repos/optivem/shop"}, nil, errors.New("gh: Not Found (HTTP 404)"))
+	err := mustNew(t, repoURL, gh).Verify(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "not accessible") || !strings.Contains(err.Error(), "optivem/shop") {
 		t.Fatalf("Verify: want not-accessible error, got %v", err)
+	}
+}
+
+func TestVerify_LegacyProjectURLValidatesResolvedRepo(t *testing.T) {
+	warn := captureWarn(t)
+	gh := newFakeRunner(t)
+	gh.on(repoViewArgs, []byte(`{"nameWithOwner":"optivem/shop"}`), nil)
+	gh.on([]string{"api", "-H", apiVersionHeader, "repos/optivem/shop"}, []byte(`{}`), nil)
+	if err := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh).Verify(context.Background()); err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !strings.Contains(warn.String(), "optivem/shop") {
+		t.Errorf("warning = %q, want it to name the resolved repo", warn.String())
+	}
+}
+
+func TestVerify_LegacyProjectURLUnresolvableRepo(t *testing.T) {
+	captureWarn(t)
+	gh := newFakeRunner(t)
+	gh.on(repoViewArgs, nil, errors.New("gh: no git remotes"))
+	err := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh).Verify(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "project.url") {
+		t.Fatalf("Verify: want error naming project.url, got %v", err)
+	}
+}
+
+// TestSetStatus_InRefinementIsNoOp: there is no In refinement status, so
+// the legacy name must not demote a Todo / In progress ticket to Backlog
+// nor touch its labels — no gh call at all.
+func TestSetStatus_InRefinementIsNoOp(t *testing.T) {
+	gh := newFakeRunner(t)
+	for _, s := range []string{"In refinement", " in REFINEMENT "} {
+		if err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", s); err != nil {
+			t.Fatalf("SetStatus(%q): %v", s, err)
+		}
+	}
+	if len(gh.calls) != 0 {
+		t.Errorf("calls = %v, want none", gh.calls)
 	}
 }
 
