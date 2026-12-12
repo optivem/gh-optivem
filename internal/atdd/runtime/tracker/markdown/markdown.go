@@ -391,6 +391,10 @@ func (t *Tracker) CreateIssue(ctx context.Context, _ string, n tracker.NewIssue)
 // field of the blocked file (a comma-separated list of IDs), adding the
 // field, or a frontmatter block, when missing. An ID already listed is left
 // alone.
+//
+// The field is write-only by design: a record for people. No tracker (markdown
+// or GitHub) has a blocker lookup and no step needs one (YAGNI), so nothing
+// reads it back.
 func (t *Tracker) LinkBlocker(_ context.Context, blocked, blocker string) error {
 	if blocked == "" || blocker == "" {
 		return fmt.Errorf("markdown: LinkBlocker requires both handles")
@@ -437,6 +441,7 @@ func (t *Tracker) LinkBlocker(_ context.Context, blocked, blocker string) error 
 }
 
 // blockedBy returns the IDs in the file's `blocked-by:` frontmatter field.
+// Write-only in production (see LinkBlocker): kept for tests, no step reads it.
 func blockedBy(body string) []string {
 	var ids []string
 	for _, v := range strings.Split(frontmatterField(body, frontmatterBlockedByLine), ",") {

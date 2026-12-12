@@ -288,3 +288,20 @@ func TestExtractSection_AbsentReturnsNotFound(t *testing.T) {
 		t.Fatalf("Heading should still be set")
 	}
 }
+
+// A markdown-tracker ticket file carries YAML frontmatter (type/subtype and
+// blocked-by) and an H1 title; Parse must tolerate both and still extract the
+// body sections. Type is read from the frontmatter by the tracker, not Parse.
+func TestParse_ToleratesFrontmatterBlock(t *testing.T) {
+	body := "---\ntype: story\nsubtype: feature\nblocked-by: 12, 13\n---\n# My title\n\n## Description\n\nDo the thing.\n\n## Acceptance Criteria\n\nScenario: Foo\n  Given x\n  When y\n  Then z\n"
+	r, err := Parse(body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r.Description.Body != "Do the thing." {
+		t.Fatalf("Description.Body: got %q", r.Description.Body)
+	}
+	if !r.AcceptanceCriteria.Found {
+		t.Fatalf("AcceptanceCriteria.Found: got false, want true")
+	}
+}

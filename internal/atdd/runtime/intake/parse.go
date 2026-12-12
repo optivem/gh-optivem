@@ -355,6 +355,21 @@ func blankHTMLComments(body string) string {
 	return string(b)
 }
 
+// frontmatterRE matches a `---`-fenced YAML frontmatter block at the very top of
+// the body (the markdown tracker writes type/subtype/blocked-by there).
+var frontmatterRE = regexp.MustCompile(`(?s)\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(\r?\n|\z)`)
+
+// blankFrontmatter returns body with a leading frontmatter block replaced by
+// blank lines (newlines preserved, so line numbers are unchanged). Frontmatter
+// is tracker metadata, not ticket content, so it is not stray content.
+func blankFrontmatter(body string) string {
+	loc := frontmatterRE.FindStringIndex(body)
+	if loc == nil {
+		return body
+	}
+	return strings.Repeat("\n", strings.Count(body[:loc[1]], "\n")) + body[loc[1]:]
+}
+
 // validateBodyStructure enforces the closed-section contract on a raw ticket
 // body: every H2-or-deeper heading must be one of CanonicalHeadings, and every
 // non-blank line of content must sit inside a canonical section body. Tolerated
@@ -367,7 +382,7 @@ func blankHTMLComments(body string) string {
 // subheading nested under a canonical section is part of that section's body,
 // not a separate heading to whitelist.
 func validateBodyStructure(body string) error {
-	lines := strings.Split(blankHTMLComments(body), "\n")
+	lines := strings.Split(blankHTMLComments(blankFrontmatter(body)), "\n")
 	inSection, sectionDepth := false, 0
 	for i, line := range lines {
 		depth, text, isHeading := headingDepthAndText(line)
