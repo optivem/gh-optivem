@@ -383,10 +383,6 @@ func (b *charBinder) runAgent(ctx *statemachine.Context, n string) statemachine.
 		b.specced[ctx.Params["use-case-id"]] = true
 	case "legacy-acceptance-test-writer":
 		ctx.Set("test-names", []string{"at_" + id})
-	case "acceptance-test-reviewer", "dsl-reviewer", "system-driver-adapter-reviewer":
-		// The story flow tests share this harness and still run the
-		// reviewers; characterize asserts it never dispatches them.
-		ctx.Set("review-has-blocking-findings", false)
 	case "dsl-implementer":
 		// The contract path's DSL: no system or external driver port change.
 		ctx.Set("system-driver-port-changed", false)
@@ -1306,22 +1302,16 @@ func checkUseCaseReviewWiring(t *testing.T, eng *statemachine.Engine) {
 	}
 }
 
-// checkReviewerWiring pins the AI reviewers off on characterize and on for
-// the story path (optivem/gh-optivem#311).
+// checkReviewerWiring pins the AI reviewers off on characterize
+// (optivem/gh-optivem#311) and on the story path's writers
+// (optivem/gh-optivem#284).
 func checkReviewerWiring(t *testing.T, eng *statemachine.Engine) {
 	t.Helper()
-	for _, c := range []struct{ proc, node, key, want string }{
-		{"write-legacy-acceptance-tests", "EXECUTE_AGENT", "reviewer", ""},
-		{"write-acceptance-tests-and-dsl", "WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE", "at-reviewer", "review-acceptance-tests"},
-		{"write-acceptance-tests-and-dsl", "IMPLEMENT_AND_VERIFY_DSL", "dsl-reviewer", "review-dsl"},
-	} {
-		v, ok := eng.Processes[c.proc].Nodes[c.node].Raw.Params[c.key]
-		if !ok || v != c.want {
-			t.Errorf("%s/%s %s = %q (set: %v), want %q", c.proc, c.node, c.key, v, ok, c.want)
+	for _, proc := range []string{"write-legacy-acceptance-tests", "write-story-tests", "write-acceptance-tests", "implement-dsl", "implement-system-driver-adapters"} {
+		v, ok := eng.Processes[proc].Nodes["EXECUTE_AGENT"].Raw.Params["reviewer"]
+		if !ok || v != "" {
+			t.Errorf("%s/EXECUTE_AGENT reviewer = %q (set: %v), want \"\"", proc, v, ok)
 		}
-	}
-	if r := eng.Processes["write-acceptance-tests"].Nodes["EXECUTE_AGENT"].Raw.Params["reviewer"]; r != "${at-reviewer}" {
-		t.Errorf("write-acceptance-tests reviewer = %q, want ${at-reviewer} (the caller picks)", r)
 	}
 }
 

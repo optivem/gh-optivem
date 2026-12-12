@@ -3200,7 +3200,7 @@ func TestRenderPrompt_FeedbackSection(t *testing.T) {
 // and renders an explicit "change no files" line, not an empty list.
 func TestRenderPrompt_ReadOnlyReviewerScope(t *testing.T) {
 	opts := renderMatrixOpts(projectconfig.ArchMonolith, "system", "api")
-	opts.Agent = "acceptance-test-reviewer"
+	opts.Agent = "code-architecture-reviewer"
 	opts.ScopeRead = []string{"at-test"}
 	opts.ScopeWrite = nil
 	got, err := renderPrompt(opts)

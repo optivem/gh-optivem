@@ -2047,9 +2047,6 @@ processes:
           verify-pending-on: dsl
           # Commit label discriminator ("" on the ticket path).
           layer-suffix: ""
-          # Red AT reviewer for the story path (plan 20261109-1257); read by
-          # write-acceptance-tests' `reviewer: ${at-reviewer}`.
-          at-reviewer: review-acceptance-tests
 
       # Upfront no-silent-skip guard for the channel unroll (plan 20260619-1139
       # Step 5). Runs ONCE here — after WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE's
@@ -2075,9 +2072,6 @@ processes:
           expected-test-result: ${expected-test-result}
           test-category: acceptance
           suite: acceptance
-          # Red DSL reviewer for the acceptance-test path (plan 20261109-1257);
-          # read by implement-dsl's `reviewer: ${dsl-reviewer}`.
-          dsl-reviewer: review-dsl
           # Acceptance test list: the tests the AT writer just authored.
           # Threaded into implement-test-layer so VERIFY_TESTS_FAIL_FILTERED
           # selects only those methods rather than running the full suite.
@@ -2507,9 +2501,6 @@ processes:
           expected-test-result: success
           test-category: contract
           suite: contract-real
-          # No DSL reviewer on the contract-test path (plan 20261109-1257): the
-          # dsl-reviewer checks against the Acceptance Criteria.
-          dsl-reviewer: ""
           # External-system discriminator for the DSL commit label, e.g.
           # " (external: erp)". Resolves against the external clone's baked
           # external-system-name (channels.go UnrollExternalSystems), keeping
@@ -3456,10 +3447,9 @@ processes:
           agent: acceptance-test-writer
           # test-agent tier: writing tests is the test-contract step.
           category: test-agent
-          # Red reviewer (plan 20261109-1257): every Given/When/Then has a
-          # line, values match, tags are right, nothing extra. The caller
-          # names it: review-acceptance-tests on the story path.
-          reviewer: ${at-reviewer}
+          # No AI reviewer (optivem/gh-optivem#284): the code checks (right
+          # red, scope) and the person's tests PR review do that job.
+          reviewer: ""
           approver-role: "QA and/or Developers"
         read:  [at-test, dsl-port, common, common-domain]
         write: [at-test, dsl-port, dsl-core, common, common-domain]
@@ -3650,11 +3640,8 @@ processes:
           agent: dsl-implementer
           # system-agent tier: production-code writing agent.
           category: system-agent
-          # Red reviewer (plan 20261109-1257): business vocabulary matches the
-          # use case. Threaded per call site: review-dsl on the acceptance-test
-          # path, "" on the contract-test path (the reviewer checks against the
-          # Acceptance Criteria, not the External System Contract Criteria).
-          reviewer: ${dsl-reviewer}
+          # No AI reviewer (optivem/gh-optivem#284).
+          reviewer: ""
           approver-role: "Developers"
         # Adapters are in scope because dsl-implementer adds throwing-TODO
         # stub bodies in the impl classes whenever it adds a new method
@@ -3769,9 +3756,8 @@ processes:
           agent: system-driver-adapter-implementer
           # system-agent tier: production-code writing agent.
           category: system-agent
-          # Red reviewer (plan 20261109-1257): one port method per use case,
-          # request/response types, consistent REST design.
-          reviewer: review-system-driver-adapters
+          # No AI reviewer (optivem/gh-optivem#284).
+          reviewer: ""
           approver-role: "Developers"
         read:  [system-driver-port, system-driver-adapter, system-driver-adapter-shared, common, common-domain]
         # This node is shared: UnrollSystemDriverAdapterChannels clones it
@@ -3794,120 +3780,6 @@ processes:
 
     sequence-flows:
       - {from: EXECUTE_AGENT, to: IMPL_SYS_DA_END}
-
-  # Red reviewer MIDs (plan 20261109-1257). Each Red writer MID names one of
-  # these as its `reviewer:` param; execute-agent's RUN_REVIEWER calls it
-  # (process: ${reviewer}) after the writer's output validates. The reviewer is
-  # a read-only agent: `read:` covers the writer's whole read+write scope so it
-  # can see the writer's output, `write:` is empty so any working-tree change
-  # fails validate-outputs-and-scopes. `reviewer: ""` stops the nested
-  # execute-agent from reviewing the reviewer (params inherit down the call
-  # stack). The shared output contract:
-  #   - review-has-blocking-findings (required bool): the verdict
-  #     GATE_REVIEW_FINDINGS routes on; true re-dispatches the writer (capped).
-  #   - blocking-findings / non-blocking-findings (optional strings, one
-  #     finding per line): shown to the writer on re-dispatch (blocking only)
-  #     and to the human at APPROVE_POST_REVIEWED (both).
-  # Strings, not string-lists: the `output write` CLI comma-splits lists, and
-  # findings are prose that contains commas.
-  review-acceptance-tests:
-    name: "Review Acceptance Tests"
-    start: EXECUTE_AGENT
-    outputs:
-      - key: review-has-blocking-findings
-        type: bool
-      - key: blocking-findings
-        type: string
-        optional: true
-      - key: non-blocking-findings
-        type: string
-        optional: true
-    nodes:
-      - id: EXECUTE_AGENT
-        type: sub-flow
-        process: execute-agent
-        name: "Dispatch the Agent"
-        params:
-          task-name: review-acceptance-tests
-          agent: acceptance-test-reviewer
-          # Command tier: the reviewer is read-only, so its own pre/post approvals
-          # auto-yes under --auto; the human sees its findings at the writer's
-          # APPROVE_POST_REVIEWED instead.
-          category: command
-          reviewer: ""
-        read:  [at-test, dsl-port, dsl-core, common, common-domain]
-        write: []
-
-      - id: REVIEW_AT_END
-        type: end-event
-        name: "Acceptance Tests Reviewed"
-
-    sequence-flows:
-      - {from: EXECUTE_AGENT, to: REVIEW_AT_END}
-
-  review-dsl:
-    name: "Review DSL"
-    start: EXECUTE_AGENT
-    outputs:
-      - key: review-has-blocking-findings
-        type: bool
-      - key: blocking-findings
-        type: string
-        optional: true
-      - key: non-blocking-findings
-        type: string
-        optional: true
-    nodes:
-      - id: EXECUTE_AGENT
-        type: sub-flow
-        process: execute-agent
-        name: "Dispatch the Agent"
-        params:
-          task-name: review-dsl
-          agent: dsl-reviewer
-          category: command
-          reviewer: ""
-        read:  [dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, common, common-domain]
-        write: []
-
-      - id: REVIEW_DSL_END
-        type: end-event
-        name: "DSL Reviewed"
-
-    sequence-flows:
-      - {from: EXECUTE_AGENT, to: REVIEW_DSL_END}
-
-  review-system-driver-adapters:
-    name: "Review System Driver Adapters"
-    start: EXECUTE_AGENT
-    outputs:
-      - key: review-has-blocking-findings
-        type: bool
-      - key: blocking-findings
-        type: string
-        optional: true
-      - key: non-blocking-findings
-        type: string
-        optional: true
-    nodes:
-      - id: EXECUTE_AGENT
-        type: sub-flow
-        process: execute-agent
-        name: "Dispatch the Agent"
-        params:
-          task-name: review-system-driver-adapters
-          agent: system-driver-adapter-reviewer
-          category: command
-          reviewer: ""
-        read:  [system-driver-port, system-driver-adapter, system-driver-adapter-shared, common, common-domain]
-        write: []
-
-      - id: REVIEW_SYS_DA_END
-        type: end-event
-        name: "System Driver Adapters Reviewed"
-
-    sequence-flows:
-      - {from: EXECUTE_AGENT, to: REVIEW_SYS_DA_END}
 
   # Reshape variant of implement-system-driver-adapters (plan 20260526-1448
   # Item 10 verb split). Dispatched by redesign-system-structure CYCLE.
@@ -5023,11 +4895,11 @@ processes:
   # see the broken state. The fix recovery re-enters execute-agent, so
   # the fix agent gets its own snapshot step automatically.
   #
-  # Red reviewer loop (plan 20261109-1257). A caller may pass two more
-  # params: `reviewer` (a reviewer MID: review-acceptance-tests,
-  # review-dsl, review-system-driver-adapters) and `approver-role` (who
-  # approves: "QA and/or Developers" for acceptance tests, "Developers" for
-  # DSL and drivers). Without `reviewer` (every other call site) the flow
+  # Reviewer loop (plan 20261109-1257). A caller may pass two more
+  # params: `reviewer` (a reviewer MID; no call site names one since
+  # optivem/gh-optivem#284 dropped the story flow's AI reviewers) and
+  # `approver-role` (who approves: "QA and/or Developers" for acceptance
+  # tests, "Developers" for DSL and drivers). Without `reviewer` the flow
   # is unchanged: valid output goes straight to APPROVE_POST. With it, valid
   # output goes to RUN_REVIEWER, which calls the reviewer MID (itself an
   # execute-agent dispatch of a read-only `*-reviewer` agent). Blocking

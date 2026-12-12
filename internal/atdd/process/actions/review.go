@@ -8,8 +8,8 @@ import (
 
 // State keys of the Red reviewer loop in execute-agent (plan 20261109-1257).
 //
-// The reviewer MIDs (review-acceptance-tests, review-dsl,
-// review-system-driver-adapters) declare the first three as outputs;
+// A reviewer MID (none is wired since optivem/gh-optivem#284 dropped the
+// story flow's AI reviewers) declares the first three as outputs;
 // validate-outputs-and-scopes flattens them into ctx.State after the
 // reviewer runs. GATE_REVIEW_FINDINGS routes on CtxKeyReviewHasBlocking.
 const (
