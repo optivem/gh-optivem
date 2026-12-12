@@ -45,7 +45,7 @@ const CtxKeyReviewPR = "review-pr-url"
 func (a actions) reviewStep() prstep.Step {
 	return prstep.Step{
 		Repo: prstep.GitRepo{Git: a.deps.Git, Dir: a.deps.RepoPath},
-		Host: prstep.GhHost{Gh: a.deps.Gh},
+		Host: prstep.GhHost{Gh: a.deps.Gh, Dir: a.deps.RepoPath},
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(a.deps.Out.Phase, format+"\n", args...)
 		},

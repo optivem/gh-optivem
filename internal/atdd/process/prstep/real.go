@@ -163,16 +163,33 @@ func (g GitRepo) SyncBase(base string) error {
 	return err
 }
 
-// GhHost is the real Host: the gh CLI against the current repository.
+// DirRunner is a Runner that can run its CLI in a given directory.
+type DirRunner interface {
+	Runner
+	RunIn(ctx context.Context, dir string, args ...string) ([]byte, error)
+}
+
+// GhHost is the real Host: the gh CLI against the repository in Dir (the
+// current directory when empty). gh has no -C flag, so Dir needs a Gh that
+// is a DirRunner; gh then runs with the clone as its working directory, as
+// git does with -C, wherever the process was started.
 type GhHost struct {
-	Gh Runner
+	Gh  Runner
+	Dir string
 	// Wait pauses between polls for CI to start (MergeCommitCI); nil is
 	// time.Sleep.
 	Wait func(time.Duration)
 }
 
 func (h GhHost) run(args ...string) ([]byte, error) {
-	return h.Gh.Run(context.Background(), args...)
+	if h.Dir == "" {
+		return h.Gh.Run(context.Background(), args...)
+	}
+	dr, ok := h.Gh.(DirRunner)
+	if !ok {
+		return nil, fmt.Errorf("prstep: gh must run in %s, but its runner (%T) cannot set a working directory", h.Dir, h.Gh)
+	}
+	return dr.RunIn(context.Background(), h.Dir, args...)
 }
 
 type ghPR struct {

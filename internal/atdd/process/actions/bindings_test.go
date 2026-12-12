@@ -3208,3 +3208,9 @@ func TestStdinPrompter_SharedReaderKeepsReadAheadAndAcceptsLastLine(t *testing.T
 		t.Fatal("EOF after the last line must be an error")
 	}
 }
+
+// RunIn lets fakeRunner stand in for gh, which prstep.GhHost runs in the
+// clone's directory; the fake ignores the directory.
+func (f *fakeRunner) RunIn(ctx context.Context, _ string, args ...string) ([]byte, error) {
+	return f.Run(ctx, args...)
+}

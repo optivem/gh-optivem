@@ -454,3 +454,34 @@ func TestGitRepo_CheckoutBranch_NewBranchFromHead(t *testing.T) {
 		t.Errorf("calls =\n%q\nwant\n%q", git.calls, want)
 	}
 }
+
+// dirRunner records the directory each gh call runs in.
+type dirRunner struct {
+	recRunner
+	dirs []string
+}
+
+func (d *dirRunner) RunIn(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	d.dirs = append(d.dirs, dir)
+	return d.Run(ctx, args...)
+}
+
+func TestGhHostRunsInTheClone(t *testing.T) {
+	gh := &dirRunner{recRunner: recRunner{answers: map[string]string{"pr list": "[]"}}}
+	if _, _, err := (GhHost{Gh: gh, Dir: "/the/clone"}).FindPR("x"); err != nil {
+		t.Fatalf("FindPR: %v", err)
+	}
+	if !reflect.DeepEqual(gh.dirs, []string{"/the/clone"}) {
+		t.Errorf("gh ran in %q, want the clone", gh.dirs)
+	}
+}
+
+func TestGhHostRefusesARunnerThatCannotSetTheDir(t *testing.T) {
+	gh := &recRunner{answers: map[string]string{"pr list": "[]"}}
+	if _, _, err := (GhHost{Gh: gh, Dir: "/the/clone"}).FindPR("x"); err == nil {
+		t.Fatal("FindPR: want an error, gh would run in the process cwd instead of the clone")
+	}
+	if len(gh.calls) != 0 {
+		t.Errorf("gh ran %q, want no call", gh.calls)
+	}
+}

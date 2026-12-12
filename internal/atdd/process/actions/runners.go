@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/kernel/promptio"
 )
 
@@ -33,8 +34,16 @@ func (g ghAdapter) Run(ctx context.Context, args ...string) ([]byte, error) {
 
 type realGh struct{}
 
-func (realGh) Run(ctx context.Context, args ...string) ([]byte, error) {
+var _ prstep.DirRunner = realGh{}
+
+func (r realGh) Run(ctx context.Context, args ...string) ([]byte, error) {
+	return r.RunIn(ctx, "", args...)
+}
+
+// RunIn runs gh with dir as its working directory (the process's when empty).
+func (realGh) RunIn(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
