@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd"
 	"github.com/optivem/gh-optivem/internal/atdd/process/gates"
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -346,4 +347,58 @@ func TestStoryFlow_ReviewCommentStartsFixRun(t *testing.T) {
 	if !sawFeedback {
 		t.Error("the story-test-writer did not get the review comment as feedback")
 	}
+}
+
+// The story's whole test side is one agent dispatch (optivem/gh-optivem#283):
+// the per-layer writers never run, the right-red verify runs once after it,
+// and a story without External System Contract Criteria dispatches no
+// contract, stub or simulator work.
+func TestStoryFlow_TestSideIsOneDispatch(t *testing.T) {
+	w := runStory(t, "story", nil, nil)
+	if n := w.run.count("agent:story-test-writer"); n != 1 {
+		t.Errorf("story-test-writer ran %d times, want once; trail %q", n, w.run.events)
+	}
+	for _, a := range []string{
+		"agent:acceptance-test-writer", "agent:dsl-implementer", "agent:system-driver-adapter-implementer",
+		"agent:contract-test-writer", "agent:stub-fidelity-test-writer",
+		"agent:external-system-driver-adapter-implementer", "agent:external-system-stub-implementer",
+		"agent:external-system-real-simulator-implementer",
+	} {
+		if n := w.run.count(a); n != 0 {
+			t.Errorf("%s ran %d times on the story's test side", a, n)
+		}
+	}
+	var acceptanceRuns int
+	for _, r := range w.run.testRuns {
+		if strings.HasPrefix(r.suite, "acceptance") {
+			acceptanceRuns++
+		}
+	}
+	if acceptanceRuns != 1 {
+		t.Errorf("acceptance runs = %d, want one right-red verify; runs %+v", acceptanceRuns, w.run.testRuns)
+	}
+	w.run.wantInOrder(t, "agent:story-test-writer", "cmd:run-tests", "commit:ACCEPTANCE TESTS", "commit:PENDING TESTS")
+}
+
+// The one dispatch's combined write scope covers every test-side layer and
+// lists no system code path (optivem/gh-optivem#283); a story with External
+// System Contract Criteria gets its contract work as the separate step before
+// it, gated on the criteria.
+func TestStoryFlow_TestSideScopeListsNoSystemCode(t *testing.T) {
+	eng := loadSnapshot(t)
+	node := eng.Processes["write-story-tests"].Nodes["EXECUTE_AGENT"]
+	for _, want := range []string{"at-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter"} {
+		if !slices.Contains(node.Raw.Write, want) {
+			t.Errorf("write-story-tests write = %q, missing %s", node.Raw.Write, want)
+		}
+	}
+	for _, key := range atdd.SystemImplementationPathKeys {
+		if slices.Contains(node.Raw.Write, key) || slices.Contains(node.Raw.Read, key) {
+			t.Errorf("write-story-tests scope names system code path %s", key)
+		}
+	}
+	csb := eng.Processes["change-system-behavior"]
+	wantEdge(t, csb, "IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED", "WRITE_STORY_TEST_SIDE", "")
+	ext := eng.Processes["implement-external-drivers-if-needed"]
+	wantEdge(t, ext, "GATE_TICKET_HAS_ESCC", "IMPLEMENT_EXTERNAL_DRIVERS_END", "ticket-has-escc == false")
 }

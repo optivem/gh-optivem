@@ -603,6 +603,9 @@ processes:
         name: "Write Failing Acceptance Tests"
         params:
           expected-test-result: failure
+          # The originating writing-agent MID, inherited by every command
+          # child (compile/verify/commit) and any fix they dispatch.
+          task-name: write-story-tests
         tdd-stage: red
 
       # The test side is verified red: list its new tests as expected to fail
@@ -2200,9 +2203,6 @@ processes:
         process: write-story-tests
         name: "Write the Acceptance Tests, DSL and Drivers"
         params:
-          # The originating writing-agent MID, inherited by every command
-          # child (compile/verify/commit) and any fix they dispatch.
-          task-name: write-story-tests
           acceptance-criteria: ${acceptance-criteria}
           test-category: acceptance
 
@@ -2210,16 +2210,12 @@ processes:
         type: sub-flow
         process: compile-tests
         name: "Compile Tests"
-        params:
-          task-name: write-story-tests
 
       # RED writes test code, not system source: start-only (no BUILD_SYSTEM).
       - id: START_SYSTEM
         type: sub-flow
         process: start-system
         name: "Start System"
-        params:
-          task-name: write-story-tests
 
       # The one right-red verify: the new tests fail for a test-level reason
       # (verify-tests-fail's red-shape check), not a crash or a broken build.
@@ -2228,7 +2224,6 @@ processes:
         process: verify-tests-fail
         name: "Verify Acceptance Tests Fail"
         params:
-          task-name: write-story-tests
           suite: acceptance
           test-names: ${test-names}
 
@@ -2237,7 +2232,6 @@ processes:
         process: commit
         name: "Commit Acceptance Tests, DSL and Drivers"
         params:
-          task-name: write-story-tests
           category: test-commit
           layer: "ACCEPTANCE TESTS"
 
