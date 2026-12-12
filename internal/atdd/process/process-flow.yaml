@@ -210,6 +210,16 @@ processes:
         process: refine-backlog-item
         name: "Refine Backlog Item"
 
+      # The person confirms or corrects the refiner's proposed use case
+      # (UC-NNN) and the close ready stories in the same sitting; the tag goes
+      # on the criteria and the close stories on a `Related:` line in the
+      # ticket body (optivem/gh-optivem#297). No proposal (a bug, a task):
+      # nothing to confirm.
+      - id: CONFIRM_USE_CASE_AND_RELATED
+        type: service-task
+        action: confirm-use-case-and-related
+        name: "Confirm Use Case and Close Stories"
+
       - id: MARK_READY
         type: service-task
         action: move-to-ready
@@ -220,9 +230,10 @@ processes:
         name: "Ticket Ready"
 
     sequence-flows:
-      - {from: MARK_IN_REFINEMENT, to: REFINE_BACKLOG_ITEM}
-      - {from: REFINE_BACKLOG_ITEM, to: MARK_READY}
-      - {from: MARK_READY,         to: REFINE_TICKET_END}
+      - {from: MARK_IN_REFINEMENT,          to: REFINE_BACKLOG_ITEM}
+      - {from: REFINE_BACKLOG_ITEM,         to: CONFIRM_USE_CASE_AND_RELATED}
+      - {from: CONFIRM_USE_CASE_AND_RELATED, to: MARK_READY}
+      - {from: MARK_READY,                  to: REFINE_TICKET_END}
 
   # Per-ticket execution. Marks IN PROGRESS, picks a CYCLE via a
   # hierarchical two-level branch (type → subtype), runs the chosen
@@ -3999,6 +4010,17 @@ processes:
     start: EXECUTE_AGENT
     outputs:
       - key: open-questions
+        type: string
+        optional: true
+      # A story's proposed use case and close ready stories
+      # (optivem/gh-optivem#297), confirmed in refine-ticket.
+      - key: use-case
+        type: string
+        optional: true
+      - key: use-case-why
+        type: string
+        optional: true
+      - key: related-stories
         type: string
         optional: true
     nodes:

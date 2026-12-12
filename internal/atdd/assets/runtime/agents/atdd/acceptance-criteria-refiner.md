@@ -37,6 +37,13 @@ ${refinement-feedback-section}
 - `open-questions` (optional): one line per question only the Three Amigos
   can settle (a proposed example the PO must confirm, a contradiction to
   resolve). Omit it when nothing is open.
+- For a story only (see "Use case and close ready stories" below):
+  - `use-case`: the id (`UC-NNN`) of the use case the story changes;
+  - `use-case-why`: one line of why;
+  - `related-stories` (optional): one line per close ready story,
+    `<ref> - <one line of why>`. Omit it when no ready story is close.
+
+  Name both in the refinement report too. Omit all three for a bug or a task.
 
 ${expected-outputs}
 
@@ -57,7 +64,9 @@ ${expected-outputs}
    success scenario is the shortest path" below).
 6. Enforce Gherkin GIVEN-WHEN-THEN form on every scenario.
 7. Preserve any author-written `Rule:` grouping (see Additional Notes).
-8. Mutate `${parsed-concepts}` in place; set the `Refinement Changed`
+8. For a story, propose its use case and the close ready stories (see "Use
+   case and close ready stories" below).
+9. Mutate `${parsed-concepts}` in place; set the `Refinement Changed`
    flag if any change occurred. Write the refinement report and emit
    `open-questions` when anything is open.
 
@@ -121,6 +130,31 @@ no built criteria, skip this check.
 - Do not edit the use cases and do not resolve the contradiction yourself.
   Add an `open-questions` line for each one, naming the scenario and the
   criterion id.
+
+### Use case and close ready stories
+
+The test side runs on a small batch of stories that change the same use case,
+picked by a plain rule on the stories' use case tags. The functional analysis
+behind that choice is done here, once, and a person checks it right after the
+Three Amigos agree.
+
+- **Use case.** From the use cases (found as in "Contradictions with existing
+  use cases" below), pick the one use case the story changes and output its id
+  as `use-case`, with one line of why as `use-case-why`. A story that adds a
+  new use case gets the next free `UC-NNN`; say so in the why. Tag every
+  scenario with `@UC-NNN` (the use case, not a criterion id) on the tag line
+  above it.
+- **Close ready stories.** List the ready stories of this repo: the open
+  stories in status Todo of the configured tracker (GitHub: open issues of
+  type Feature whose status is Todo, e.g. `gh issue list --state open`; the
+  markdown tracker: the files in its Todo directory). Keep the ones that carry
+  the same use case tag in their criteria or are functionally close (they
+  change the same narrative steps, rules or data), and output each as one
+  `related-stories` line: `<ref> - <one line of why>`, the ref as `#N` or
+  `owner/repo#N`. Leave out the story itself. When none is close, omit
+  `related-stories`: the story then runs alone.
+- The person confirms or corrects both after you: do not write them into the
+  ticket yourself.
 
 ### Main success scenario is the shortest path
 

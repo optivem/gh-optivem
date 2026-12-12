@@ -149,6 +149,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// them when the round cap halts the loop. See refinement.go.
 	r.Register("record-refinement-feedback", a.recordRefinementFeedback)
 	r.Register("report-unresolved-refinement", a.reportUnresolvedRefinement)
+	// refine-ticket's use case proposal (optivem/gh-optivem#297): the person
+	// confirms or corrects the refiner's use case and close ready stories.
+	r.Register("confirm-use-case-and-related", a.confirmUseCaseAndRelated)
 	// Code & Architecture Review (plan 20261109-1259): reset the previous
 	// review's outputs, render the plan for APPROVE_PLAN, and capture the
 	// issues the human still finds. See code_review.go.
