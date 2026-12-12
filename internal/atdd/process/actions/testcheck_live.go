@@ -144,9 +144,33 @@ func (r liveTestRunner) clearReports() error {
 // or a qualified or parameterised form of it).
 func failedCase(failures []runner.FailedTestCase, name string) bool {
 	for _, f := range failures {
-		if f.Name == name || strings.Contains(f.Name, name) {
+		if f.Name == name || containsName(f.Name, name) {
 			return true
 		}
 	}
 	return false
+}
+
+// containsName reports whether name occurs in s as a whole identifier: a
+// qualified or decorated case name (Class.shouldX, shouldX(), "suite > shouldX")
+// matches, but shouldPlaceOrderWithCoupon never matches shouldPlaceOrder.
+func containsName(s, name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; ; {
+		j := strings.Index(s[i:], name)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(name)
+		if (start == 0 || !isIdentByte(s[start-1])) && (end == len(s) || !isIdentByte(s[end])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func isIdentByte(b byte) bool {
+	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }

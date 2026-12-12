@@ -150,3 +150,20 @@ func TestLiveTestRunnerBatch(t *testing.T) {
 		t.Errorf("commands = %q, want [%q]", sh.calls, want)
 	}
 }
+
+// A failing case only counts for the test it names as a whole identifier, so
+// a failing shouldPlaceOrderWithCoupon never makes shouldPlaceOrder look live.
+func TestFailedCaseMatchesWholeNames(t *testing.T) {
+	failures := []runner.FailedTestCase{{Name: "OrderTest.shouldPlaceOrderWithCoupon()"}}
+	if failedCase(failures, "shouldPlaceOrder") {
+		t.Error("shouldPlaceOrder matched shouldPlaceOrderWithCoupon")
+	}
+	for _, name := range []string{"shouldPlaceOrderWithCoupon", "OrderTest.shouldPlaceOrderWithCoupon()"} {
+		if !failedCase(failures, name) {
+			t.Errorf("%s did not match its own failure", name)
+		}
+	}
+	if !failedCase([]runner.FailedTestCase{{Name: "orders > shouldPlaceOrder"}}, "shouldPlaceOrder") {
+		t.Error("a suite-qualified name did not match")
+	}
+}
