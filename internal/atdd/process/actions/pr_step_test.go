@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
@@ -154,5 +156,72 @@ func TestStoryStage_Action(t *testing.T) {
 	}
 	if names, _ := ctx.Get("test-names").([]string); len(names) != 1 || names[0] != "shouldA" {
 		t.Fatalf("test-names = %v, want [shouldA]", ctx.Get("test-names"))
+	}
+}
+
+// storyPRActions scripts a story's PR step: the PR create returns createErr.
+func storyPRActions(t *testing.T, label string, createErr error) (actions, *statusTracker, *statemachine.Context) {
+	t.Helper()
+	gh := newFakeRunner(t, "gh")
+	git := newFakeRunner(t, "git")
+	gh.on(prListArgs(), []byte("[]"), nil)
+	git.on([]string{"rev-parse", "--abbrev-ref", "HEAD"}, []byte("main\n"), nil)
+	git.on([]string{"status", "--porcelain"}, []byte("?? at.cs\n"), nil)
+	git.on([]string{"rev-parse", "--verify", "--quiet", "refs/heads/" + prBranch}, nil, errors.New("exit 1"))
+	git.on([]string{"switch", "-c", prBranch}, nil, nil)
+	git.on([]string{"add", "--all"}, nil, nil)
+	ctx := prStepCtx()
+	ctx.Set("ticket-kind", "story")
+	ctx.Set(CtxKeyIssueHandle, "o/r#42")
+	ctx.Params[ParamPRLabel] = label
+	eng := &statemachine.Engine{}
+	trailers, err := eng.CommitTrailers(ctx)
+	if err != nil {
+		t.Fatalf("CommitTrailers: %v", err)
+	}
+	git.on([]string{"commit", "--message", "Spec for UC-1\n\n" + strings.Join(trailers, "\n")}, nil, nil)
+	git.on([]string{"push", "--set-upstream", "origin", prBranch}, nil, nil)
+	git.on([]string{"switch", "main"}, nil, nil)
+	gh.on([]string{"label", "create", label}, nil, nil)
+	out := []byte("https://github.com/o/r/pull/9\n")
+	if createErr != nil {
+		out = nil
+	}
+	gh.on([]string{"pr", "create", "--head", prBranch, "--base", "main", "--title", "Spec for UC-1",
+		"--body", "Please review", "--label", label}, out, createErr)
+	tk := &statusTracker{}
+	return newActions(Deps{Gh: gh, Git: git, Engine: eng, Tracker: tk, Stdout: &bytes.Buffer{}}), tk, ctx
+}
+
+// A story's PR opens, then the story is set In review for its side, and the
+// run ends waiting for review (optivem/gh-optivem#351).
+func TestOpenReviewPR_StoryInReviewOnlyOnceThePROpens(t *testing.T) {
+	for side, status := range map[string]string{"tests": tracker.StatusInReviewTests, "code": tracker.StatusInReviewCode} {
+		a, tk, ctx := storyPRActions(t, side, nil)
+		out := a.openReviewPR(ctx)
+		var waiting *statemachine.WaitingForReviewError
+		if !errors.As(out.Err, &waiting) || !waiting.Opened {
+			t.Fatalf("%s: Err = %v, want waiting for review on a PR this run opened", side, out.Err)
+		}
+		if want := []string{"o/r#42 " + status}; !reflect.DeepEqual(tk.statuses, want) {
+			t.Errorf("%s: statuses = %q, want %q", side, tk.statuses, want)
+		}
+	}
+}
+
+// A story's PR that fails to open fails the step and leaves the story where
+// the run put it (In progress): never In review with no PR.
+func TestOpenReviewPR_StoryFailedOpenStaysInProgress(t *testing.T) {
+	a, tk, ctx := storyPRActions(t, "tests", errors.New("gh: HTTP 502"))
+	out := a.openReviewPR(ctx)
+	if out.Err == nil {
+		t.Fatal("a failed PR open: want an error")
+	}
+	var waiting *statemachine.WaitingForReviewError
+	if errors.As(out.Err, &waiting) {
+		t.Fatalf("a failed PR open must not wait for review: %v", out.Err)
+	}
+	if len(tk.statuses) != 0 {
+		t.Errorf("statuses = %q, want none (the story stays In progress)", tk.statuses)
 	}
 }

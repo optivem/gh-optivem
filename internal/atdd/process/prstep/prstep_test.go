@@ -123,8 +123,8 @@ func TestRun_OpensPRAndWaitsForReview(t *testing.T) {
 	if !errors.As(err, &waiting) {
 		t.Fatalf("err = %v, want WaitingForReviewError", err)
 	}
-	if waiting.PR != "https://github.com/o/r/pull/9" || waiting.Unit != request().Unit {
-		t.Errorf("waiting = %+v, want the opened PR and the unit", waiting)
+	if waiting.PR != "https://github.com/o/r/pull/9" || waiting.Unit != request().Unit || !waiting.Opened {
+		t.Errorf("waiting = %+v, want the opened PR (Opened) and the unit", waiting)
 	}
 	wantCommit := wantBranch + "|main|Spec for UC-1\n\nAtdd-Ticket: 42\nAtdd-Unit: characterize@WRITE_SPEC@UC-1"
 	if !reflect.DeepEqual(repo.committed, []string{wantCommit}) {
@@ -143,6 +143,9 @@ func TestRun_OpenPRKeepsWaiting(t *testing.T) {
 	var waiting *statemachine.WaitingForReviewError
 	if !errors.As(err, &waiting) {
 		t.Fatalf("err = %v, want WaitingForReviewError", err)
+	}
+	if waiting.Opened {
+		t.Error("an already open PR: waiting.Opened = true, want false")
 	}
 	if len(repo.committed)+len(host.opened)+len(repo.synced) != 0 {
 		t.Errorf("committed %q opened %v synced %q, want nothing", repo.committed, host.opened, repo.synced)

@@ -261,7 +261,7 @@ func (s Step) Run(req Request) (Result, error) {
 		return Result{}, fmt.Errorf("pr step: open PR for %s: %w", branch, err)
 	}
 	s.logf("pr step: %s: opened %s, waiting for review", req.Unit, pr.URL)
-	return Result{}, &statemachine.WaitingForReviewError{Unit: req.Unit, PR: pr.URL}
+	return Result{}, &statemachine.WaitingForReviewError{Unit: req.Unit, PR: pr.URL, Opened: true}
 }
 
 // StartBranch checks out the review branch of a unit whose work is committed

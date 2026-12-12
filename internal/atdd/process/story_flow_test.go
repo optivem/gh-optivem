@@ -269,8 +269,12 @@ func TestStoryFlow_ReachesTheTestsPR(t *testing.T) {
 		"agent:story-test-writer",
 		"action:list-pending-tests",
 		"commit:PENDING TESTS",
-		"action:move-to-in-review",
 		"pr:tests:story/1-tests")
+	// In review is set by the PR step once the PR exists, never before it
+	// (optivem/gh-optivem#351, actions.TestOpenReviewPR_Story*).
+	if n := w.run.count("action:move-to-in-review"); n != 0 {
+		t.Errorf("move-to-in-review ran %d times before the PR step", n)
+	}
 	if last := w.run.events[len(w.run.events)-1]; last != "pr:tests:story/1-tests" {
 		t.Errorf("the run must end at the tests PR; trail ends %q", last)
 	}
@@ -345,7 +349,6 @@ func TestStoryFlow_ResumesAfterTestsPRMergedAndOpensCodePR(t *testing.T) {
 		"agent:system-implementer",
 		"action:remove-pending-tests",
 		"commit:PENDING TESTS REMOVAL",
-		"action:move-to-in-review",
 		"pr:code:story/1-code")
 	if n := w.run.count("agent:story-test-writer"); n != 0 {
 		t.Errorf("story-test-writer ran %d times after the tests PR merged", n)

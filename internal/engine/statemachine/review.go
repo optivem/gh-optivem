@@ -68,9 +68,16 @@ const HumanLabel = "human"
 type WaitingForReviewError struct {
 	Unit string
 	PR   string // the PR's URL
+	// Opened reports that this run opened the PR (it did not exist before),
+	// so a caller can act on the PR existing, e.g. set its ticket In review
+	// only after the PR is open (optivem/gh-optivem#351).
+	Opened bool
 }
 
 func (e *WaitingForReviewError) Error() string {
+	if e.Opened {
+		return fmt.Sprintf("waiting for review: unit %s: opened pull request %s", e.Unit, e.PR)
+	}
 	return fmt.Sprintf("waiting for review: unit %s: pull request %s is open", e.Unit, e.PR)
 }
 

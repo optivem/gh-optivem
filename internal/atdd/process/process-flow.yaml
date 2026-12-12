@@ -1891,14 +1891,12 @@ processes:
         binding: ticket-kind
         name: "Story?"
 
-      # Story statuses (optivem/gh-optivem#346): a person holds the story
-      # while its PR waits: native In review plus the PR's side as a label
-      # (`tests` or `code`, the caller's pr-label), set in one SetStatus call.
-      - id: MARK_IN_REVIEW
-        type: service-task
-        action: move-to-in-review
-        name: "Mark IN REVIEW (tests or code)"
-
+      # Story statuses (optivem/gh-optivem#346, #351): a person holds the
+      # story while its PR waits: native In review plus the PR's side as a
+      # label (`tests` or `code`, the caller's pr-label), set in one SetStatus
+      # call by open-review-pr once the PR exists, right before it ends the
+      # run waiting for review. A PR that fails to open leaves the story In
+      # progress.
       - id: OPEN_STORY_PR
         type: service-task
         action: open-review-pr
@@ -1909,9 +1907,8 @@ processes:
         name: "PR Merged (or Not a Story)"
 
     sequence-flows:
-      - {from: GATE_STORY_PR,  to: MARK_IN_REVIEW,      when: "ticket-kind == story"}
+      - {from: GATE_STORY_PR,  to: OPEN_STORY_PR,       when: "ticket-kind == story"}
       - {from: GATE_STORY_PR,  to: REVIEW_STORY_PR_END}
-      - {from: MARK_IN_REVIEW, to: OPEN_STORY_PR}
       - {from: OPEN_STORY_PR, to: REVIEW_STORY_PR_END}
 
   review-pr:

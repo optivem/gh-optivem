@@ -84,6 +84,16 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 	if err != nil {
 		var waiting *statemachine.WaitingForReviewError
 		if errors.As(err, &waiting) {
+			// A story's PR exists now (opened, or still open after a fix
+			// run): only then is the story In review for its side
+			// (optivem/gh-optivem#351). A PR that failed to open never
+			// gets here, so the ticket stays In progress. A failed move
+			// stops the run loudly; the next run resumes at the wait.
+			if ctx.GetString("ticket-kind") == "story" {
+				if serr := a.setStoryInReview(ctx, req.Label); serr != nil {
+					return statemachine.Outcome{Err: fmt.Errorf("%s: pull request %s waits for review, but the story could not be set to In review: %w", ActionOpenReviewPR, waiting.PR, serr)}
+				}
+			}
 			// A characterize use case's PR waits for a person: its ticket
 			// shows it (optivem/gh-optivem#312). A failed move stops the run
 			// loudly; the PR is open, so the next run resumes at the wait.

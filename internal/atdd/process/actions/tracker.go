@@ -67,25 +67,38 @@ func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcom
 	return statemachine.Outcome{}
 }
 
-// moveToInReview sets a story's status to In review for the PR it is about to
-// open (optivem/gh-optivem#346): "In review (tests)" or "In review (code)",
-// from the calling review-story-pr's pr-label param, so the native In review
-// status and the `tests` / `code` label move in one Tracker.SetStatus call.
-// Wired to review-story-pr's MARK_IN_REVIEW, right before OPEN_STORY_PR.
+// moveToInReview sets a story's status to In review for its PR
+// (optivem/gh-optivem#346): "In review (tests)" or "In review (code)", from
+// the pr-label param, so the native In review status and the `tests` /
+// `code` label move in one Tracker.SetStatus call. The story flow no longer
+// wires it before its PR step: open-review-pr sets In review itself once the
+// PR exists (setStoryInReview, optivem/gh-optivem#351).
 func (a actions) moveToInReview(ctx *statemachine.Context) statemachine.Outcome {
+	if err := a.setStoryInReview(ctx, ctx.Params[ParamPRLabel]); err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-review: %w", err)}
+	}
+	return statemachine.Outcome{}
+}
+
+// setStoryInReview sets the story to In review for the PR side (`tests` or
+// `code`) in one SetStatus call.
+func (a actions) setStoryInReview(ctx *statemachine.Context, side string) error {
 	handle := ctx.GetString(CtxKeyIssueHandle)
 	if handle == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-review: issue-handle not in Context")}
+		return fmt.Errorf("issue-handle not in Context")
 	}
-	status, err := inReviewStatus(ctx.Params[ParamPRLabel])
+	status, err := inReviewStatus(side)
 	if err != nil {
-		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-review: %w", err)}
+		return err
+	}
+	if a.deps.Tracker == nil {
+		return fmt.Errorf("no tracker to set the story to %q", status)
 	}
 	if err := a.deps.Tracker.SetStatus(context.Background(), handle, status); err != nil {
-		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-review: %w", err)}
+		return err
 	}
 	fmt.Fprintf(a.deps.Out.Phase, "Moved card to %s.\n", status)
-	return statemachine.Outcome{}
+	return nil
 }
 
 // moveAfterMerge sets a story whose code PR is merged to

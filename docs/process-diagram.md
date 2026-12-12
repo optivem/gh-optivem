@@ -1477,17 +1477,15 @@ flowchart TD
 ```mermaid
 flowchart TD
     GATE_STORY_PR{Story?}
-    MARK_IN_REVIEW[["Mark IN REVIEW (tests or code)"]]
-    REVIEW_STORY_PR_END(( ))
     OPEN_STORY_PR[[Open the PR and Wait for Its Merge]]
+    REVIEW_STORY_PR_END(( ))
 
-    GATE_STORY_PR -- Story --> MARK_IN_REVIEW
+    GATE_STORY_PR -- Story --> OPEN_STORY_PR
     GATE_STORY_PR --> REVIEW_STORY_PR_END
-    MARK_IN_REVIEW --> OPEN_STORY_PR
     OPEN_STORY_PR --> REVIEW_STORY_PR_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class MARK_IN_REVIEW,OPEN_STORY_PR serviceNode
+    class OPEN_STORY_PR serviceNode
 ```
 
 ## Setup Tests
