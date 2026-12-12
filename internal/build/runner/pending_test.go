@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -166,5 +167,56 @@ func TestRunTestsNamedRunIgnoresPendingList(t *testing.T) {
 	tests.TestFilter = "<test>"
 	if err := RunTests(nil, tests, cwd, cwd, TestOptions{Test: []string{"shouldFail"}}); err == nil {
 		t.Fatal("a named (verify) run reports the raw red, pending or not")
+	}
+}
+
+// A failed full run is excused only when every suite wrote a fresh report: a
+// suite whose report is stale (it crashed before writing) hides its failure
+// even when another suite's report shows only listed failures.
+func TestRunTestsStaleSuiteReportIsNotExcused(t *testing.T) {
+	tests, cwd := pendingRun(t, failingCommand, junitWith("shouldFail"), "shouldFail", 1)
+	stale := filepath.Join(cwd, "TEST-crashed.xml")
+	if err := os.WriteFile(stale, []byte(`<testsuite name="s" tests="1"><testcase name="old()" classname="c"/></testsuite>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	tests.Suites = append([]Suite{{ID: "crash", Name: "crash", Command: failingCommand, Path: ".", TestCountPath: "TEST-crashed.xml"}}, tests.Suites...)
+	if err := RunTests(nil, tests, cwd, cwd, TestOptions{}); err == nil {
+		t.Fatal("a suite with a stale report must not be excused by another suite's pending failures")
+	}
+}
+
+// A run with a suite that wrote no report at all is not excused either.
+func TestRunTestsMissingSuiteReportIsNotExcused(t *testing.T) {
+	tests, cwd := pendingRun(t, failingCommand, junitWith("shouldFail"), "shouldFail", 1)
+	tests.Suites = append(tests.Suites, Suite{ID: "noreport", Name: "noreport", Command: failingCommand, Path: ".", TestCountPath: "TEST-never.xml"})
+	if err := RunTests(nil, tests, cwd, cwd, TestOptions{}); err == nil {
+		t.Fatal("a suite with no report must not be excused")
+	}
+}
+
+// An interrupted run is never excused, whatever the reports say.
+func TestRunTestsInterruptedRunIsNotExcused(t *testing.T) {
+	t.Cleanup(resetInterrupt)
+	tests, cwd := pendingRun(t, failingCommand, junitWith("shouldFail"), "shouldFail", 1)
+	Interrupt(syscall.SIGINT)
+	if err := RunTests(nil, tests, cwd, cwd, TestOptions{}); err == nil {
+		t.Fatal("an interrupted run must fail")
+	}
+}
+
+// Every suite fresh with only listed failures: excused.
+func TestRunTestsAllSuitesFreshWithPendingFailuresIsExcused(t *testing.T) {
+	tests, cwd := pendingRun(t, failingCommand, junitWith("shouldFail"), "shouldFail", 1)
+	second := filepath.Join(cwd, "TEST-second.xml")
+	if err := os.WriteFile(second, []byte(junitWith("shouldFail")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tests.Suites = append(tests.Suites, Suite{ID: "acc2", Name: "acc2", Command: failingCommand, Path: ".", TestCountPath: "TEST-second.xml"})
+	if err := RunTests(nil, tests, cwd, cwd, TestOptions{}); err != nil {
+		t.Fatalf("every suite fresh with only listed failures must be excused, got: %v", err)
 	}
 }

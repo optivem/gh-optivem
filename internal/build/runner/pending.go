@@ -242,9 +242,15 @@ func reconcilePending(path string, tests *TestsConfig, testsCwd string, suites [
 	v := JudgePending(pending, failed, executed, time.Now())
 	pendingErr := v.Err()
 	if tally.firstErr != nil {
-		// Only a complete set of fresh reports with no run-level error can
-		// prove that every failure is a listed one.
-		if !v.OnlyPendingFailed || !report.Complete || report.FreshReports == 0 || len(report.GlobalErrors) > 0 {
+		// Only a run that was not interrupted, where every selected suite
+		// wrote a fresh report and no run-level error occurred, can prove
+		// that every failure is a listed one: a suite that crashed or failed
+		// to compile with no (or a stale) report hides its failure.
+		fresh, err := everySuiteFresh(tests, testsCwd, ids, start)
+		if err != nil {
+			return true, errors.Join(tally.firstErr, err)
+		}
+		if Interrupted() != nil || !fresh || !v.OnlyPendingFailed || !report.Complete || len(report.GlobalErrors) > 0 {
 			return true, errors.Join(tally.firstErr, pendingErr)
 		}
 		fmt.Fprintf(os.Stdout, "Expected to fail (listed in %s): %s\n", PendingTestsFile, strings.Join(failed, ", "))
@@ -254,4 +260,19 @@ func reconcilePending(path string, tests *TestsConfig, testsCwd string, suites [
 		return true, pendingErr
 	}
 	return false, nil
+}
+
+// everySuiteFresh reports whether each selected suite wrote a report of its
+// own since start (a suite with no declared report path never proves it).
+func everySuiteFresh(tests *TestsConfig, testsCwd string, ids []string, start time.Time) (bool, error) {
+	for _, id := range ids {
+		r, err := FailuresInReports(tests, testsCwd, []string{id}, start)
+		if err != nil {
+			return false, err
+		}
+		if !r.Complete || r.FreshReports == 0 {
+			return false, nil
+		}
+	}
+	return len(ids) > 0, nil
 }
