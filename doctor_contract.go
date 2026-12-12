@@ -81,7 +81,7 @@ var taskSubtypeLabels = []string{
 // markdownBoardDirs are the canonical status directories of a markdown board
 // (internal/atdd/runtime/tracker/markdown). Optional: SetStatus creates a
 // missing one on first use.
-var markdownBoardDirs = []string{"ready", "in-progress", "in-acceptance", "done"}
+var markdownBoardDirs = []string{"ready", "in-progress", "in-review-tests", "in-review-code", "in-acceptance", "done"}
 
 // ghTimeout bounds each gh call the contract check makes, so an unreachable
 // GitHub cannot hang doctor.

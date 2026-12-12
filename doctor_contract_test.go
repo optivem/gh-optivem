@@ -278,10 +278,10 @@ func TestCheckRepoContract_MarkdownBoard(t *testing.T) {
 	items, _ = checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, contractRemote{})
 	// implement's preflight runs the tracker's Verify, which refuses a board
 	// missing any status folder, so the folders are required.
-	if got := strings.Join(requiredMissing(items), "\n"); !strings.Contains(got, "missing in-progress/, in-acceptance/, done/ in markdown board board") {
+	if got := strings.Join(requiredMissing(items), "\n"); !strings.Contains(got, "missing in-progress/, in-review-tests/, in-review-code/, in-acceptance/, done/ in markdown board board") {
 		t.Errorf("missing status folders must be required:\n%s", got)
 	}
-	for _, d := range []string{"in-progress", "in-acceptance", "done"} {
+	for _, d := range []string{"in-progress", "in-review-tests", "in-review-code", "in-acceptance", "done"} {
 		writeContractFile(t, dir, "board/"+d+"/.keep", "")
 	}
 	items, _ = checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, contractRemote{})
