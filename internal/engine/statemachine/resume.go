@@ -59,6 +59,10 @@ type ResumeConfig struct {
 	// outputs.
 	ExtraStateKeys []string
 	Probe          ResumeProbe
+	// Review, when set, is consulted before a unit runs: a unit whose review
+	// PR is open waits, one whose PR was closed unmerged goes to a human, and
+	// one whose PR was merged has the merge brought in first (see review.go).
+	Review ReviewProbe
 	// Log receives one line per skip decision that is not a plain "run".
 	Log io.Writer
 }
@@ -214,6 +218,9 @@ func (e *Engine) trySkipUnit(ctx *Context, unit string) (bool, error) {
 	ticket := ctx.GetString(ticketStateKey)
 	if ticket == "" {
 		return false, fmt.Errorf("resume: unit %q: state key %q is not set", unit, ticketStateKey)
+	}
+	if err := e.checkReview(ticket, unit); err != nil {
+		return false, err
 	}
 	commit, found, err := cfg.Probe.FindUnitCommit(ticket, unit)
 	if err != nil {

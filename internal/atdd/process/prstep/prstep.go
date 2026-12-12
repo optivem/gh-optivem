@@ -1,0 +1,249 @@
+// Package prstep is the engine's PR step: a unit of work is committed on a
+// short-lived branch, pushed, and offered for human review as a pull request;
+// the open PR is the request for review and its merge the approval
+// (optivem/gh-optivem#299, the end design of optivem/gh-optivem#301).
+//
+// The step never prompts. Its state lives only in git and on GitHub: the
+// branch name is derived from the ticket and the unit id, and the PR is found
+// by that head branch, so any machine can resume the unit. Merges are checked
+// at the start of each run (no webhook): a run that reaches the step, or the
+// engine's resume check (statemachine.ReviewProbe, implemented by Step),
+// finds the PR and
+//
+//   - opens it when there is none (commit, push, `gh pr create`), then waits;
+//   - keeps waiting while it is open (statemachine.WaitingForReviewError);
+//   - brings the merge into the current branch and goes on when it is merged;
+//   - labels the ticket `human` and stops when it was closed unmerged
+//     (statemachine.ReviewClosedError).
+//
+// The git and GitHub calls sit behind the Repo and Host interfaces, so tests
+// use fakes; GitRepo and GhHost are the real implementations.
+package prstep
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+)
+
+// BranchPrefix starts every review branch the step creates.
+const BranchPrefix = "atdd/"
+
+// PR is a pull request as the Host reports it.
+type PR struct {
+	Number int
+	URL    string
+	State  string // OPEN, MERGED or CLOSED (gh's pr state names)
+	Head   string
+	Base   string
+}
+
+// OpenRequest is a PR to open.
+type OpenRequest struct {
+	Head, Base         string
+	Title, Body, Label string
+}
+
+// Host is the GitHub side of the step.
+type Host interface {
+	// FindPR returns the newest PR (any state) whose head is branch.
+	FindPR(branch string) (pr PR, found bool, err error)
+	// OpenPR opens a PR and returns it.
+	OpenPR(req OpenRequest) (PR, error)
+	// LabelIssue adds label to the issue (the ticket).
+	LabelIssue(issue, label string) error
+}
+
+// Repo is the git side of the step.
+type Repo interface {
+	// CurrentBranch names the checked-out branch.
+	CurrentBranch() (string, error)
+	// HasChanges reports uncommitted changes (tracked or untracked).
+	HasChanges() (bool, error)
+	// RemoteBranchExists reports whether origin has branch.
+	RemoteBranchExists(branch string) (bool, error)
+	// CommitOnBranch commits every change in the working tree on branch
+	// (created from the current HEAD when missing), pushes it to origin and
+	// switches back to base, leaving base unchanged and the tree clean.
+	CommitOnBranch(branch, base, message string) error
+	// SyncBase fast-forwards the current branch to origin's base.
+	SyncBase(base string) error
+}
+
+// Request is one PR step: the unit of work to offer for review.
+type Request struct {
+	Ticket string // the ticket (issue) number
+	Unit   string // the engine's unit id, the stable key of the step
+	Base   string // the PR's base; empty means the current branch
+	Title  string
+	Body   string
+	Label  string // optional label on the PR
+	// Message is the commit message (Title when empty); Trailers are appended
+	// as its trailer block (the engine's resume trailers).
+	Message  string
+	Trailers []string
+}
+
+// Step runs the PR step and answers the engine's review probe.
+type Step struct {
+	Repo Repo
+	Host Host
+	// Logf receives one line per decision; nil discards them.
+	Logf func(format string, args ...any)
+}
+
+// Result is the outcome of a step that lets the run go on.
+type Result struct {
+	// PR is the merged PR; empty when there was nothing to review.
+	PR string
+}
+
+var unsafeRef = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// BranchName is the review branch of a ticket's unit: deterministic, so a run
+// on any machine finds the same branch and PR. The unit's "@" separators
+// become "--" (a "/" would make "p@N" and "p@N@x" clash as a ref and a ref
+// directory).
+func BranchName(ticket, unit string) string {
+	u := strings.ReplaceAll(unit, "@", "--")
+	u = strings.Trim(unsafeRef.ReplaceAllString(u, "-"), "-.")
+	return BranchPrefix + strings.Trim(unsafeRef.ReplaceAllString(ticket, "-"), "-.") + "/" + u
+}
+
+// Run performs the step. A nil error means the unit is approved (its PR is
+// merged and brought in) or there was nothing to review; an open PR returns a
+// *statemachine.WaitingForReviewError and a closed-unmerged one a
+// *statemachine.ReviewClosedError.
+func (s Step) Run(req Request) (Result, error) {
+	if req.Ticket == "" || req.Unit == "" {
+		return Result{}, fmt.Errorf("pr step: ticket and unit are required (ticket %q, unit %q)", req.Ticket, req.Unit)
+	}
+	if strings.TrimSpace(req.Title) == "" {
+		return Result{}, fmt.Errorf("pr step: unit %s: a PR title is required", req.Unit)
+	}
+	branch := BranchName(req.Ticket, req.Unit)
+	r, err := s.UnitReview(req.Ticket, req.Unit)
+	if err != nil {
+		return Result{}, err
+	}
+	switch r.Status {
+	case statemachine.ReviewOpen:
+		s.logf("pr step: %s waits for review: %s", req.Unit, r.URL)
+		return Result{}, &statemachine.WaitingForReviewError{Unit: req.Unit, PR: r.URL}
+	case statemachine.ReviewClosed:
+		if err := s.ClosedUnmerged(req.Ticket, r); err != nil {
+			return Result{}, err
+		}
+		return Result{}, &statemachine.ReviewClosedError{Unit: req.Unit, PR: r.URL}
+	case statemachine.ReviewMerged:
+		if err := s.Merged(req.Ticket, r); err != nil {
+			return Result{}, err
+		}
+		return Result{PR: r.URL}, nil
+	}
+
+	base := req.Base
+	if base == "" {
+		if base, err = s.Repo.CurrentBranch(); err != nil {
+			return Result{}, fmt.Errorf("pr step: %w", err)
+		}
+	}
+	changed, err := s.Repo.HasChanges()
+	if err != nil {
+		return Result{}, fmt.Errorf("pr step: %w", err)
+	}
+	if changed {
+		if err := s.Repo.CommitOnBranch(branch, base, commitMessage(req)); err != nil {
+			return Result{}, fmt.Errorf("pr step: commit unit %s on %s: %w", req.Unit, branch, err)
+		}
+	} else {
+		// A run that pushed the branch but stopped before opening the PR
+		// left its work on origin: open the PR for it.
+		pushed, err := s.Repo.RemoteBranchExists(branch)
+		if err != nil {
+			return Result{}, fmt.Errorf("pr step: %w", err)
+		}
+		if !pushed {
+			s.logf("pr step: %s: no changes to review, going on", req.Unit)
+			return Result{}, nil
+		}
+	}
+	pr, err := s.Host.OpenPR(OpenRequest{Head: branch, Base: base, Title: req.Title, Body: req.Body, Label: req.Label})
+	if err != nil {
+		return Result{}, fmt.Errorf("pr step: open PR for %s: %w", branch, err)
+	}
+	s.logf("pr step: %s: opened %s, waiting for review", req.Unit, pr.URL)
+	return Result{}, &statemachine.WaitingForReviewError{Unit: req.Unit, PR: pr.URL}
+}
+
+// UnitReview implements statemachine.ReviewProbe from the PR state alone.
+func (s Step) UnitReview(ticket, unit string) (statemachine.Review, error) {
+	branch := BranchName(ticket, unit)
+	pr, found, err := s.Host.FindPR(branch)
+	if err != nil {
+		return statemachine.Review{}, fmt.Errorf("pr step: find PR for %s: %w", branch, err)
+	}
+	if !found {
+		return statemachine.Review{Branch: branch}, nil
+	}
+	r := statemachine.Review{Number: pr.Number, URL: pr.URL, Branch: branch, Base: pr.Base}
+	switch strings.ToUpper(pr.State) {
+	case "OPEN":
+		r.Status = statemachine.ReviewOpen
+	case "MERGED":
+		r.Status = statemachine.ReviewMerged
+	case "CLOSED":
+		r.Status = statemachine.ReviewClosed
+	default:
+		return statemachine.Review{}, fmt.Errorf("pr step: PR %s has unknown state %q", pr.URL, pr.State)
+	}
+	return r, nil
+}
+
+// Merged implements statemachine.ReviewProbe: fast-forward the current branch
+// to the PR's base on origin, which now carries the merged work.
+func (s Step) Merged(_ string, r statemachine.Review) error {
+	base := r.Base
+	if base == "" {
+		var err error
+		if base, err = s.Repo.CurrentBranch(); err != nil {
+			return fmt.Errorf("pr step: %w", err)
+		}
+	}
+	if err := s.Repo.SyncBase(base); err != nil {
+		return fmt.Errorf("pr step: bring in merged %s: %w", r.URL, err)
+	}
+	s.logf("pr step: %s is merged; brought in origin/%s", r.URL, base)
+	return nil
+}
+
+// ClosedUnmerged implements statemachine.ReviewProbe: label the ticket human.
+func (s Step) ClosedUnmerged(ticket string, r statemachine.Review) error {
+	if err := s.Host.LabelIssue(ticket, statemachine.HumanLabel); err != nil {
+		return fmt.Errorf("pr step: label ticket %s %q after %s was closed unmerged: %w", ticket, statemachine.HumanLabel, r.URL, err)
+	}
+	s.logf("pr step: %s was closed unmerged; ticket %s labelled %s", r.URL, ticket, statemachine.HumanLabel)
+	return nil
+}
+
+func (s Step) logf(format string, args ...any) {
+	if s.Logf != nil {
+		s.Logf(format, args...)
+	}
+}
+
+func commitMessage(req Request) string {
+	msg := strings.TrimSpace(req.Message)
+	if msg == "" {
+		msg = strings.TrimSpace(req.Title)
+	}
+	if len(req.Trailers) > 0 {
+		msg += "\n\n" + strings.Join(req.Trailers, "\n")
+	}
+	return msg
+}
+
+// Compile-time check: a Step is the engine's review probe.
+var _ statemachine.ReviewProbe = Step{}

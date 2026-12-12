@@ -579,7 +579,7 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 		return err
 	}
 
-	runErr = eng.RunProcess(entryProcess, sCtx)
+	runErr = asReviewYield(eng.RunProcess(entryProcess, sCtx))
 	if runErr == nil {
 		runErr = unusedFeedbackError(opts.Checkpoint)
 	}

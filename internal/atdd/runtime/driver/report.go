@@ -24,6 +24,9 @@ const (
 	ResultDone          = "done"
 	ResultFailed        = "failed"
 	ResultNeedsApproval = "needs-approval"
+	// ResultWaitingForReview: a unit of work opened a PR (the PR step,
+	// optivem/gh-optivem#299) and waits for its merge; PR names it.
+	ResultWaitingForReview = "waiting-for-review"
 )
 
 // Process exit codes of a headless run, one per outcome. needs-approval shares
@@ -98,7 +101,11 @@ type RunReport struct {
 	// "needs-approval").
 	Gate     string `json:"gate,omitempty"`
 	Question string `json:"question,omitempty"`
-	Error    string `json:"error,omitempty"`
+	// PR is the review pull request a unit of work waits on (result
+	// "waiting-for-review") or that was closed unmerged (result
+	// "needs-approval", the ticket labelled human).
+	PR    string `json:"pr,omitempty"`
+	Error string `json:"error,omitempty"`
 	// Commits are the commits the run made, oldest first.
 	Commits []ReportCommit `json:"commits"`
 	// Steps is the token usage of each agent step, in execution order;
@@ -140,12 +147,12 @@ type ReportStep struct {
 }
 
 // ExitCode is the process exit code for the report's outcome: 0 done, 1
-// failed, ExitCodePendingHuman (2) needs-approval.
+// failed, ExitCodePendingHuman (2) needs-approval and waiting-for-review.
 func (r RunReport) ExitCode() int {
 	switch r.Result {
 	case ResultDone:
 		return ExitCodeDone
-	case ResultNeedsApproval:
+	case ResultNeedsApproval, ResultWaitingForReview:
 		return ExitCodePendingHuman
 	default:
 		return ExitCodeFailed
@@ -179,6 +186,27 @@ func NewFailedReport(issue int, step string, err error) RunReport {
 	return r
 }
 
+// reviewYield makes a review pause (a unit waiting for its PR's review, or a
+// PR closed unmerged and handed to a human) a pending-human yield, so the run
+// ends with ExitCodePendingHuman instead of failing; the headless result
+// still tells the two apart from a gate (buildRunReport checks them first).
+type reviewYield struct{ err error }
+
+func (y *reviewYield) Error() string        { return y.err.Error() }
+func (y *reviewYield) Unwrap() error        { return y.err }
+func (y *reviewYield) Is(target error) bool { return target == ErrPendingHuman }
+
+// asReviewYield wraps a review pause as a reviewYield; any other error is
+// returned unchanged.
+func asReviewYield(err error) error {
+	var waiting *statemachine.WaitingForReviewError
+	var closed *statemachine.ReviewClosedError
+	if errors.As(err, &waiting) || errors.As(err, &closed) {
+		return &reviewYield{err: err}
+	}
+	return err
+}
+
 // buildRunReport assembles the result from the run's end state. commits are
 // in git-log order (newest first) and are reversed here.
 func buildRunReport(issue int, rs *runState, commits []commitInfo, runErr error) RunReport {
@@ -201,9 +229,20 @@ func buildRunReport(issue int, rs *runState, commits []commitInfo, runErr error)
 	}
 
 	var pending *PendingHumanError
+	var waiting *statemachine.WaitingForReviewError
+	var closed *statemachine.ReviewClosedError
 	switch {
 	case runErr == nil:
 		r.Result = ResultDone
+	case errors.As(runErr, &waiting):
+		r.Result = ResultWaitingForReview
+		r.PR = waiting.PR
+		r.Error = runErr.Error()
+	case errors.As(runErr, &closed):
+		r.Result = ResultNeedsApproval
+		r.Gate = closed.Unit
+		r.PR = closed.PR
+		r.Error = runErr.Error()
 	case errors.Is(runErr, ErrPendingHuman):
 		r.Result = ResultNeedsApproval
 		r.Error = runErr.Error()

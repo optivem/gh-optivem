@@ -13,6 +13,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// to context. The downstream phase-scope-clean gate consumes the
 	// boolean.
 	r.Register("check-phase-scope", a.checkPhaseScope)
+	// The PR step (optivem/gh-optivem#299): commit the unit's work on a
+	// short-lived branch, open a PR and wait for its merge. See pr_step.go.
+	r.Register(ActionOpenReviewPR, a.openReviewPR)
 	// workflow Phase D — LOW execute-command primitive. Reads ctx.Params["command"]
 	// (the templated bash line, post-ExpandParams), appends --suite= and
 	// --test= flags only when ctx.Params["suite"] / ctx.Params["test-names"]

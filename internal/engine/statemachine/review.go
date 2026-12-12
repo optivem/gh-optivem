@@ -1,0 +1,114 @@
+package statemachine
+
+import "fmt"
+
+// ReviewStatus is the state of the pull request a unit of work opened for
+// human review (the PR step: an open PR is the request for review, its merge
+// the approval).
+type ReviewStatus int
+
+const (
+	// ReviewNone: the unit has no review PR yet.
+	ReviewNone ReviewStatus = iota
+	// ReviewOpen: the PR is open; the unit waits for its review.
+	ReviewOpen
+	// ReviewMerged: the PR was merged; the unit is approved.
+	ReviewMerged
+	// ReviewClosed: the PR was closed without a merge; the unit is handed to a human.
+	ReviewClosed
+)
+
+func (s ReviewStatus) String() string {
+	switch s {
+	case ReviewOpen:
+		return "open"
+	case ReviewMerged:
+		return "merged"
+	case ReviewClosed:
+		return "closed"
+	default:
+		return "none"
+	}
+}
+
+// Review is a unit's review pull request.
+type Review struct {
+	Status ReviewStatus
+	Number int
+	URL    string
+	Branch string // the PR's head branch
+	Base   string // the PR's base branch
+}
+
+// ReviewProbe looks up a unit's review PR from the issue / PR state alone
+// (no local run state), so any machine can resume the unit. Merges are
+// checked at the start of each run, not by webhook (optivem/gh-optivem#301).
+type ReviewProbe interface {
+	// UnitReview returns the review PR the unit opened; Status is ReviewNone
+	// when there is none.
+	UnitReview(ticket, unit string) (Review, error)
+	// Merged brings the merged PR's work into the current branch, so the
+	// unit's commit (and its resume trailers) are on the branch history.
+	Merged(ticket string, r Review) error
+	// ClosedUnmerged hands the ticket to a human (label `human`).
+	ClosedUnmerged(ticket string, r Review) error
+}
+
+// HumanLabel is the label a ticket gets when its review PR is closed unmerged.
+const HumanLabel = "human"
+
+// WaitingForReviewError ends a run whose unit of work is waiting for its PR
+// to be reviewed. It is a clean pause, not a failure: a later run resumes the
+// unit once the PR is merged.
+type WaitingForReviewError struct {
+	Unit string
+	PR   string // the PR's URL
+}
+
+func (e *WaitingForReviewError) Error() string {
+	return fmt.Sprintf("waiting for review: unit %s: pull request %s is open", e.Unit, e.PR)
+}
+
+// ReviewClosedError ends a run whose unit's PR was closed without a merge; the
+// ticket was labelled HumanLabel.
+type ReviewClosedError struct {
+	Unit string
+	PR   string
+}
+
+func (e *ReviewClosedError) Error() string {
+	return fmt.Sprintf("review closed: unit %s: pull request %s was closed without a merge; ticket labelled %q", e.Unit, e.PR, HumanLabel)
+}
+
+// checkReview consults the review probe for a unit about to run. An open PR
+// returns a WaitingForReviewError (the unit's work is already on its branch,
+// so it is not run again); a closed-unmerged PR labels the ticket and returns
+// a ReviewClosedError; a merged PR is brought into the current branch so the
+// normal trailer lookup can prove the unit done.
+func (e *Engine) checkReview(ticket, unit string) error {
+	cfg := e.Resume
+	if cfg == nil || cfg.Review == nil {
+		return nil
+	}
+	r, err := cfg.Review.UnitReview(ticket, unit)
+	if err != nil {
+		return fmt.Errorf("resume: unit %q: look up review PR: %w", unit, err)
+	}
+	switch r.Status {
+	case ReviewOpen:
+		e.logResume("resume: %s waits for review: pull request %s is open", unit, r.URL)
+		return &WaitingForReviewError{Unit: unit, PR: r.URL}
+	case ReviewClosed:
+		if err := cfg.Review.ClosedUnmerged(ticket, r); err != nil {
+			return fmt.Errorf("resume: unit %q: hand closed PR %s to a human: %w", unit, r.URL, err)
+		}
+		e.logResume("resume: %s: pull request %s was closed unmerged; ticket labelled %s", unit, r.URL, HumanLabel)
+		return &ReviewClosedError{Unit: unit, PR: r.URL}
+	case ReviewMerged:
+		if err := cfg.Review.Merged(ticket, r); err != nil {
+			return fmt.Errorf("resume: unit %q: bring in merged PR %s: %w", unit, r.URL, err)
+		}
+		e.logResume("resume: %s: pull request %s is merged", unit, r.URL)
+	}
+	return nil
+}
