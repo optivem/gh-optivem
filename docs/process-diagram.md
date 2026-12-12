@@ -73,15 +73,19 @@ flowchart TD
 flowchart TD
     MARK_IN_REFINEMENT[[Mark IN REFINEMENT]]
     REFINE_BACKLOG_ITEM[Refine Backlog Item]
+    CONFIRM_USE_CASE_AND_RELATED[[Confirm Use Case and Close Stories]]
+    CHECK_USE_CASE_COVERAGE[[Block on Cover-Legacy If the Use Case Has No Tests]]
     MARK_READY[[Mark READY]]
     REFINE_TICKET_END(( ))
 
     MARK_IN_REFINEMENT --> REFINE_BACKLOG_ITEM
-    REFINE_BACKLOG_ITEM --> MARK_READY
+    REFINE_BACKLOG_ITEM --> CONFIRM_USE_CASE_AND_RELATED
+    CONFIRM_USE_CASE_AND_RELATED --> CHECK_USE_CASE_COVERAGE
+    CHECK_USE_CASE_COVERAGE --> MARK_READY
     MARK_READY --> REFINE_TICKET_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class MARK_IN_REFINEMENT,MARK_READY serviceNode
+    class CHECK_USE_CASE_COVERAGE,CONFIRM_USE_CASE_AND_RELATED,MARK_IN_REFINEMENT,MARK_READY serviceNode
 ```
 
 ## Implement Ticket
@@ -777,7 +781,7 @@ flowchart TD
     REFINE_AC_END(( ))
 
     EXECUTE_AGENT --> REFINE_AC_END
-    REFINE-ACCEPTANCE-CRITERIA_OUTPUTS[/open-questions?: string/]
+    REFINE-ACCEPTANCE-CRITERIA_OUTPUTS[/"open-questions?: string<br/>use-case?: string<br/>use-case-why?: string<br/>related-stories?: string"/]
     REFINE_AC_END -. produces .-> REFINE-ACCEPTANCE-CRITERIA_OUTPUTS
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
