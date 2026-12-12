@@ -227,7 +227,7 @@ flowchart TD
     IMPLEMENT_AND_VERIFY_SYSTEM["Implement System — see § implement-and-verify-system<br/>action = implement-system<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-system"]
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED[Implement External Drivers If Needed]
     REMOVE_PENDING_TESTS[[Remove Green Tests From the Pending List]]
-    WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS["Write Failing Acceptance Tests — see § write-acceptance-tests-and-system-adapters<br/>expected-test-result = failure"]
+    WRITE_STORY_TEST_SIDE["Write Failing Acceptance Tests — see § write-story-test-side<br/>expected-test-result = failure<br/>task-name = write-story-tests"]
     COMMIT_PENDING_TESTS_REMOVAL["Commit Pending List Removal — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS REMOVAL"]
     LIST_PENDING_TESTS[[List New Tests as Expected to Fail]]
     GATE_STORY_AC_POLICY{Story?}
@@ -245,8 +245,8 @@ flowchart TD
     GATE_STORY_STAGE -- Done --> CHANGE_SYSTEM_BEHAVIOR_END
     GATE_STORY_STAGE --> START_STORY_TESTS_BRANCH
     START_STORY_TESTS_BRANCH --> IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
-    IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS
-    WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS --> LIST_PENDING_TESTS
+    IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_STORY_TEST_SIDE
+    WRITE_STORY_TEST_SIDE --> LIST_PENDING_TESTS
     LIST_PENDING_TESTS --> COMMIT_PENDING_TESTS
     COMMIT_PENDING_TESTS --> OPEN_TESTS_PR
     OPEN_TESTS_PR --> START_STORY_CODE_BRANCH
@@ -268,7 +268,7 @@ flowchart TD
     class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,LIST_PENDING_TESTS,REMOVE_PENDING_TESTS serviceNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
-    class COMMIT_PENDING_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,LIST_PENDING_TESTS,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS tddRedNode
+    class COMMIT_PENDING_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,LIST_PENDING_TESTS,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_STORY_TEST_SIDE tddRedNode
 
     classDef tddGreenNode stroke:#28a745,stroke-width:3px
     class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,COMMIT_AC_POLICY,COMMIT_PENDING_TESTS_REMOVAL,IMPLEMENT_AND_VERIFY_SYSTEM,REMOVE_PENDING_TESTS,START_STORY_CODE_BRANCH tddGreenNode
@@ -383,10 +383,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE["Write and Verify Acceptance Test Code<br/>at-reviewer = review-acceptance-tests<br/>layer-suffix = <br/>task-name = write-acceptance-tests<br/>test-category = acceptance<br/>verify-pending-on = dsl"]
+    WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE["Write and Verify Acceptance Test Code<br/>layer-suffix = <br/>task-name = write-acceptance-tests<br/>test-category = acceptance<br/>verify-pending-on = dsl"]
     VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
     GATE_DSL_PORT_CHANGED{DSL Port Changed?}
-    IMPLEMENT_AND_VERIFY_DSL["Implement and Verify DSL<br/>dsl-reviewer = review-dsl<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-dsl<br/>test-category = acceptance<br/>verify-pending-on = system-drivers"]
+    IMPLEMENT_AND_VERIFY_DSL["Implement and Verify DSL<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-dsl<br/>test-category = acceptance<br/>verify-pending-on = system-drivers"]
     WRITE_ACCEPTANCE_TESTS_AND_DSL_END(( ))
     GATE_EXTERNAL_DRIVER_PORT_CHANGED{DSL Touched External Driver Port Files?}
     EXTERNAL_DRIVER_PORT_CHANGED_HALT((⚡))
@@ -473,7 +473,7 @@ flowchart TD
     EXTERNAL_SYSTEM_SKIPPED(( ))
     WRITE_STUB_FIDELITY_TESTS["Write External System Stub-Fidelity Tests<br/>expected-test-result = success"]
     GATE_DSL_PORT_CHANGED{DSL Port Changed?}
-    IMPLEMENT_AND_VERIFY_DSL["Implement and Verify DSL<br/>dsl-reviewer = <br/>expected-test-result = success<br/>suite = contract-real<br/>task-name = implement-dsl<br/>test-category = contract<br/>verify-mode = none"]
+    IMPLEMENT_AND_VERIFY_DSL["Implement and Verify DSL<br/>expected-test-result = success<br/>suite = contract-real<br/>task-name = implement-dsl<br/>test-category = contract<br/>verify-mode = none"]
     IMPLEMENT_EXTERNAL_SYSTEM_DRIVER_ADAPTERS[Implement External System Driver Adapters]
     RECONCILE_EXTERNAL_CONTRACT_PRODUCER[Reconcile External Contract Producer]
     IMPL_EXT_DRIVER_CT_END(( ))
@@ -663,7 +663,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-test-writer<br/>approver-role = QA and/or Developers<br/>category = test-agent<br/>task-name = write-acceptance-tests"]
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-test-writer<br/>approver-role = QA and/or Developers<br/>category = test-agent<br/>reviewer = <br/>task-name = write-acceptance-tests"]
     WAT_END(( ))
 
     EXECUTE_AGENT --> WAT_END
@@ -693,7 +693,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = dsl-implementer<br/>approver-role = Developers<br/>category = system-agent<br/>task-name = implement-dsl"]
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = dsl-implementer<br/>approver-role = Developers<br/>category = system-agent<br/>reviewer = <br/>task-name = implement-dsl"]
     IMPL_DSL_END(( ))
 
     EXECUTE_AGENT --> IMPL_DSL_END
@@ -718,7 +718,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = system-driver-adapter-implementer<br/>approver-role = Developers<br/>category = system-agent<br/>reviewer = review-system-driver-adapters<br/>task-name = implement-system-driver-adapters"]
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = system-driver-adapter-implementer<br/>approver-role = Developers<br/>category = system-agent<br/>reviewer = <br/>task-name = implement-system-driver-adapters"]
     IMPL_SYS_DA_END(( ))
 
     EXECUTE_AGENT --> IMPL_SYS_DA_END
@@ -1310,21 +1310,6 @@ flowchart TD
     EXECUTE_COMMAND --> RESTART_EXTERNAL_SYSTEMS_END
 ```
 
-## Review Acceptance Tests
-
-```mermaid
-flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-test-reviewer<br/>category = command<br/>reviewer = <br/>task-name = review-acceptance-tests"]
-    REVIEW_AT_END(( ))
-
-    EXECUTE_AGENT --> REVIEW_AT_END
-    REVIEW-ACCEPTANCE-TESTS_OUTPUTS[/"review-has-blocking-findings: bool<br/>blocking-findings?: string<br/>non-blocking-findings?: string"/]
-    REVIEW_AT_END -. produces .-> REVIEW-ACCEPTANCE-TESTS_OUTPUTS
-
-    classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
-    class REVIEW-ACCEPTANCE-TESTS_OUTPUTS outputNode
-```
-
 ## Code & Architecture Review
 
 ```mermaid
@@ -1397,21 +1382,6 @@ flowchart TD
     class REVIEW-CODE-ARCHITECTURE_OUTPUTS outputNode
 ```
 
-## Review DSL
-
-```mermaid
-flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = dsl-reviewer<br/>category = command<br/>reviewer = <br/>task-name = review-dsl"]
-    REVIEW_DSL_END(( ))
-
-    EXECUTE_AGENT --> REVIEW_DSL_END
-    REVIEW-DSL_OUTPUTS[/"review-has-blocking-findings: bool<br/>blocking-findings?: string<br/>non-blocking-findings?: string"/]
-    REVIEW_DSL_END -. produces .-> REVIEW-DSL_OUTPUTS
-
-    classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
-    class REVIEW-DSL_OUTPUTS outputNode
-```
-
 ## Review PR
 
 ```mermaid
@@ -1439,21 +1409,6 @@ flowchart TD
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class OPEN_STORY_PR serviceNode
-```
-
-## Review System Driver Adapters
-
-```mermaid
-flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = system-driver-adapter-reviewer<br/>category = command<br/>reviewer = <br/>task-name = review-system-driver-adapters"]
-    REVIEW_SYS_DA_END(( ))
-
-    EXECUTE_AGENT --> REVIEW_SYS_DA_END
-    REVIEW-SYSTEM-DRIVER-ADAPTERS_OUTPUTS[/"review-has-blocking-findings: bool<br/>blocking-findings?: string<br/>non-blocking-findings?: string"/]
-    REVIEW_SYS_DA_END -. produces .-> REVIEW-SYSTEM-DRIVER-ADAPTERS_OUTPUTS
-
-    classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
-    class REVIEW-SYSTEM-DRIVER-ADAPTERS_OUTPUTS outputNode
 ```
 
 ## Setup Tests
@@ -1654,6 +1609,44 @@ flowchart TD
     WRITE_LEGACY_USE_CASE_SPEC_END(( ))
 
     EXECUTE_AGENT --> WRITE_LEGACY_USE_CASE_SPEC_END
+```
+
+## Write and Verify the Story's Test Side
+
+```mermaid
+flowchart TD
+    WRITE_STORY_TESTS["Write the Acceptance Tests, DSL and Drivers — see § write-story-tests<br/>test-category = acceptance"]
+    COMPILE_TESTS[Compile Tests]
+    START_SYSTEM[Start System]
+    VERIFY_TESTS_FAIL_ACCEPTANCE["Verify Acceptance Tests Fail — see § verify-tests-fail<br/>suite = acceptance"]
+    COMMIT_TEST_SIDE["Commit Acceptance Tests, DSL and Drivers — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE TESTS"]
+    VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
+    WRITE_STORY_TEST_SIDE_END(( ))
+
+    WRITE_STORY_TESTS --> COMPILE_TESTS
+    COMPILE_TESTS --> START_SYSTEM
+    START_SYSTEM --> VERIFY_TESTS_FAIL_ACCEPTANCE
+    VERIFY_TESTS_FAIL_ACCEPTANCE --> COMMIT_TEST_SIDE
+    COMMIT_TEST_SIDE --> VALIDATE_CHANNELS_REGISTERED
+    VALIDATE_CHANNELS_REGISTERED --> WRITE_STORY_TEST_SIDE_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class VALIDATE_CHANNELS_REGISTERED serviceNode
+```
+
+## Write the Story's Test Side
+
+```mermaid
+flowchart TD
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = story-test-writer<br/>approver-role = QA and/or Developers<br/>category = test-agent<br/>reviewer = <br/>task-name = write-story-tests"]
+    WRITE_STORY_TESTS_END(( ))
+
+    EXECUTE_AGENT --> WRITE_STORY_TESTS_END
+    WRITE-STORY-TESTS_OUTPUTS[/"test-names: string-list<br/>scope-exception-files?: string-list<br/>scope-exception-reason?: string"/]
+    WRITE_STORY_TESTS_END -. produces .-> WRITE-STORY-TESTS_OUTPUTS
+
+    classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
+    class WRITE-STORY-TESTS_OUTPUTS outputNode
 ```
 
 ## Write External System Stub-Fidelity Tests
