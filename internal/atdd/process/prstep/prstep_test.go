@@ -58,6 +58,12 @@ func (r *fakeRepo) CommitOnBranch(branch, base, message string) error {
 	r.remote[branch] = true
 	return nil
 }
+func (r *fakeRepo) LocalBranchAhead(string, string) (bool, error) { return false, nil }
+func (r *fakeRepo) DefaultBranch() (string, error)                { return "main", nil }
+func (r *fakeRepo) PushBranch(branch, _ string) error {
+	r.remote[branch] = true
+	return nil
+}
 func (r *fakeRepo) SyncBase(base string) error {
 	r.synced = append(r.synced, base)
 	return nil
@@ -208,17 +214,22 @@ func (r *recRunner) Run(_ context.Context, args ...string) ([]byte, error) {
 }
 
 func TestGitRepo_CommitOnBranch(t *testing.T) {
-	git := &recRunner{fail: map[string]bool{"-C /repo rev-parse --verify": true}}
+	git := &recRunner{
+		answers: map[string]string{"-C /repo rev-parse --abbrev-ref HEAD": "main"},
+		fail:    map[string]bool{"-C /repo rev-parse --verify": true},
+	}
 	if err := (GitRepo{Git: git, Dir: "/repo"}).CommitOnBranch("atdd/42/u", "main", "msg"); err != nil {
 		t.Fatalf("CommitOnBranch: %v", err)
 	}
 	want := []string{
+		"-C /repo rev-parse --abbrev-ref HEAD",
 		"-C /repo rev-parse --verify --quiet refs/heads/atdd/42/u",
 		"-C /repo switch -c atdd/42/u",
 		"-C /repo add --all",
 		"-C /repo commit --message msg",
 		"-C /repo push --set-upstream origin atdd/42/u",
-		"-C /repo switch main",
+		// Back to base: the fake still answers main, so no switch.
+		"-C /repo rev-parse --abbrev-ref HEAD",
 	}
 	if !reflect.DeepEqual(git.calls, want) {
 		t.Errorf("calls =\n%q\nwant\n%q", git.calls, want)

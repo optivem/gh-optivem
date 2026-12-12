@@ -64,10 +64,19 @@ type Repo interface {
 	HasChanges() (bool, error)
 	// RemoteBranchExists reports whether origin has branch.
 	RemoteBranchExists(branch string) (bool, error)
+	// LocalBranchAhead reports whether the local branch exists and has
+	// commits that base does not (work a failed push left behind).
+	LocalBranchAhead(branch, base string) (bool, error)
+	// DefaultBranch names origin's default branch (origin/HEAD).
+	DefaultBranch() (string, error)
 	// CommitOnBranch commits every change in the working tree on branch
 	// (created from the current HEAD when missing), pushes it to origin and
-	// switches back to base, leaving base unchanged and the tree clean.
+	// switches back to base, leaving base unchanged and the tree clean. On a
+	// failure it switches back to base where it can and returns the error.
 	CommitOnBranch(branch, base, message string) error
+	// PushBranch pushes the local branch to origin and switches back to
+	// base where it can.
+	PushBranch(branch, base string) error
 	// SyncBase fast-forwards the current branch to origin's base.
 	SyncBase(base string) error
 }
@@ -144,11 +153,23 @@ func (s Step) Run(req Request) (Result, error) {
 		return Result{PR: r.URL}, nil
 	}
 
+	current, err := s.Repo.CurrentBranch()
+	if err != nil {
+		return Result{}, fmt.Errorf("pr step: %w", err)
+	}
 	base := req.Base
 	if base == "" {
-		if base, err = s.Repo.CurrentBranch(); err != nil {
-			return Result{}, fmt.Errorf("pr step: %w", err)
+		base = current
+		if current == branch {
+			// A retry after a failed commit or push can find the review
+			// branch still checked out: it is never its own base.
+			if base, err = s.Repo.DefaultBranch(); err != nil {
+				return Result{}, fmt.Errorf("pr step: unit %s: the review branch %s is checked out and its base branch is unknown (set pr-base, or switch back to the base branch and run again): %w", req.Unit, branch, err)
+			}
 		}
+	}
+	if base == branch {
+		return Result{}, fmt.Errorf("pr step: unit %s: the review branch %s cannot be its own base (set pr-base, or switch back to the base branch and run again)", req.Unit, branch)
 	}
 	changed, err := s.Repo.HasChanges()
 	if err != nil {
@@ -159,15 +180,26 @@ func (s Step) Run(req Request) (Result, error) {
 			return Result{}, fmt.Errorf("pr step: commit unit %s on %s: %w", req.Unit, branch, err)
 		}
 	} else {
-		// A run that pushed the branch but stopped before opening the PR
-		// left its work on origin: open the PR for it.
-		pushed, err := s.Repo.RemoteBranchExists(branch)
+		// A run that committed on the review branch but failed to push, or
+		// pushed but failed to open the PR, left its work on the local
+		// branch or on origin: push it and open the PR, never skip review.
+		ahead, err := s.Repo.LocalBranchAhead(branch, base)
 		if err != nil {
 			return Result{}, fmt.Errorf("pr step: %w", err)
 		}
-		if !pushed {
-			s.logf("pr step: %s: no changes to review, going on", req.Unit)
-			return Result{}, nil
+		if ahead {
+			if err := s.Repo.PushBranch(branch, base); err != nil {
+				return Result{}, fmt.Errorf("pr step: push unit %s on %s: %w", req.Unit, branch, err)
+			}
+		} else {
+			pushed, err := s.Repo.RemoteBranchExists(branch)
+			if err != nil {
+				return Result{}, fmt.Errorf("pr step: %w", err)
+			}
+			if !pushed {
+				s.logf("pr step: %s: no changes to review, going on", req.Unit)
+				return Result{}, nil
+			}
 		}
 	}
 	pr, err := s.Host.OpenPR(OpenRequest{Head: branch, Base: base, Title: req.Title, Body: req.Body, Label: req.Label})

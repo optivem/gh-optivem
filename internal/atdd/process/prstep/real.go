@@ -3,6 +3,7 @@ package prstep
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -54,30 +55,79 @@ func (g GitRepo) RemoteBranchExists(branch string) (bool, error) {
 	return out != "", nil
 }
 
+func (g GitRepo) LocalBranchAhead(branch, base string) (bool, error) {
+	if _, err := g.run("rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		return false, nil
+	}
+	out, err := g.run("rev-list", "--count", "refs/heads/"+base+"..refs/heads/"+branch)
+	if err != nil {
+		return false, fmt.Errorf("count commits of %s ahead of %s: %w", branch, base, err)
+	}
+	n, err := strconv.Atoi(out)
+	if err != nil {
+		return false, fmt.Errorf("count commits of %s ahead of %s: %q is not a number", branch, base, out)
+	}
+	return n > 0, nil
+}
+
+func (g GitRepo) DefaultBranch() (string, error) {
+	out, err := g.run("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "", fmt.Errorf("read origin's default branch: %w", err)
+	}
+	b := strings.TrimPrefix(out, "origin/")
+	if b == "" {
+		return "", fmt.Errorf("read origin's default branch: empty")
+	}
+	return b, nil
+}
+
 func (g GitRepo) CommitOnBranch(branch, base, message string) error {
-	if _, err := g.run("rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		if _, err := g.run("switch", branch); err != nil {
-			return err
-		}
-	} else if _, err := g.run("switch", "-c", branch); err != nil {
+	current, err := g.CurrentBranch()
+	if err != nil {
 		return err
 	}
-	steps := [][]string{
-		{"add", "--all"},
-		{"commit", "--message", message},
-		{"push", "--set-upstream", "origin", branch},
-	}
-	for _, args := range steps {
-		if _, err := g.run(args...); err != nil {
-			// Leave the work where it is (on the review branch) for the
-			// operator to inspect; the error names the failing git call.
+	if current != branch {
+		if _, err := g.run("rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+			if _, err := g.run("switch", branch); err != nil {
+				return err
+			}
+		} else if _, err := g.run("switch", "-c", branch); err != nil {
 			return err
 		}
+	}
+	for _, args := range [][]string{{"add", "--all"}, {"commit", "--message", message}} {
+		if _, err := g.run(args...); err != nil {
+			// Back to base, carrying the uncommitted work along, so the
+			// next run commits it again on the review branch.
+			return g.backToBase(base, err)
+		}
+	}
+	return g.PushBranch(branch, base)
+}
+
+func (g GitRepo) PushBranch(branch, base string) error {
+	if _, err := g.run("push", "--set-upstream", "origin", branch); err != nil {
+		// The commit stays on the local review branch; the next run finds
+		// it ahead of base and pushes it again.
+		return g.backToBase(base, err)
+	}
+	return g.backToBase(base, nil)
+}
+
+// backToBase switches to base and returns cause, joined with the switch's own
+// error when that fails too.
+func (g GitRepo) backToBase(base string, cause error) error {
+	if current, err := g.CurrentBranch(); err == nil && current == base {
+		return cause
 	}
 	if _, err := g.run("switch", base); err != nil {
-		return err
+		if cause == nil {
+			return err
+		}
+		return errors.Join(cause, fmt.Errorf("switch back to %s: %w", base, err))
 	}
-	return nil
+	return cause
 }
 
 func (g GitRepo) SyncBase(base string) error {
