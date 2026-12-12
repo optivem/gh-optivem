@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,5 +194,45 @@ func TestLivenessNode(t *testing.T) {
 	}
 	if got := ctx.GetString(CtxKeyNotLiveTests); got != "jestStrongTest" {
 		t.Errorf("%s = %q", CtxKeyNotLiveTests, got)
+	}
+}
+
+func TestRunFlippedRestoreFailureIsReported(t *testing.T) {
+	dir := writeTree(t, map[string]string{"PlaceOrderTest.java": liveJava})
+	file := filepath.Join(dir, "PlaceOrderTest.java")
+	orig := writeFile
+	t.Cleanup(func() { writeFile = orig })
+	writes := 0
+	writeFile = func(name string, data []byte, perm os.FileMode) error {
+		writes++
+		if writes > 1 { // the flipped write succeeds, the restore fails
+			return errors.New("disk full")
+		}
+		return orig(name, data, perm)
+	}
+	run := &fakeRunner{file: file, err: errors.New("runner did not start")}
+	_, err := CheckLive(context.Background(), Inputs{Lang: projectconfig.LangJava, Roots: []string{dir}, Names: []string{"liveTest"}}, run)
+	if err == nil || !strings.Contains(err.Error(), "runner did not start") || !strings.Contains(err.Error(), "restoring") || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("err = %v, want both the run and the restore error", err)
+	}
+}
+
+type panicRunner struct{}
+
+func (panicRunner) RunTest(context.Context, string, string) (bool, error) { panic("runner blew up") }
+
+func TestRunFlippedPanicRestoresFile(t *testing.T) {
+	dir := writeTree(t, map[string]string{"PlaceOrderTest.java": liveJava})
+	file := filepath.Join(dir, "PlaceOrderTest.java")
+	func() {
+		defer func() {
+			if p := recover(); p == nil || !strings.Contains(fmt.Sprint(p), "runner blew up") {
+				t.Errorf("panic = %v, want the runner's panic re-raised", p)
+			}
+		}()
+		_, _ = CheckLive(context.Background(), Inputs{Lang: projectconfig.LangJava, Roots: []string{dir}, Names: []string{"liveTest"}}, panicRunner{})
+	}()
+	if b, _ := os.ReadFile(file); string(b) != liveJava {
+		t.Error("the test file was not restored after the panic")
 	}
 }

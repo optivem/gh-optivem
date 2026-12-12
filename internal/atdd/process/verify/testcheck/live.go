@@ -15,6 +15,7 @@ package testcheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -193,22 +194,42 @@ func CheckLive(ctx context.Context, in Inputs, run TestRunner) ([]LiveResult, er
 	return out, nil
 }
 
+// writeFile is the file writer runFlipped uses; tests swap it to make a
+// restore fail.
+var writeFile = os.WriteFile
+
 // runFlipped writes the flipped source, runs the test and always restores
-// the original file.
+// the original file. The restore is registered before the flipped write, so a
+// partial write is undone too. A restore failure is never dropped: it is
+// joined with the run's own error, and on a panic in the runner the file is
+// restored first and the panic re-raised with the restore error included.
 func runFlipped(ctx context.Context, lang string, l located, f flip, run TestRunner) (passed bool, err error) {
 	info, err := os.Stat(l.file)
 	if err != nil {
 		return false, err
 	}
-	flipped := l.src[:f.start] + f.to + l.src[f.end:]
-	if err := os.WriteFile(l.file, []byte(flipped), info.Mode().Perm()); err != nil {
-		return false, err
+	perm := info.Mode().Perm()
+	restore := func() error {
+		if rerr := writeFile(l.file, []byte(l.src), perm); rerr != nil {
+			return fmt.Errorf("restoring %s: %w", l.file, rerr)
+		}
+		return nil
 	}
 	defer func() {
-		if rerr := os.WriteFile(l.file, []byte(l.src), info.Mode().Perm()); rerr != nil && err == nil {
-			err = fmt.Errorf("restoring %s: %w", l.file, rerr)
+		if p := recover(); p != nil {
+			if rerr := restore(); rerr != nil {
+				panic(fmt.Sprintf("%v (and %v)", p, rerr))
+			}
+			panic(p)
+		}
+		if rerr := restore(); rerr != nil {
+			err = errors.Join(err, rerr)
 		}
 	}()
+	flipped := l.src[:f.start] + f.to + l.src[f.end:]
+	if err := writeFile(l.file, []byte(flipped), perm); err != nil {
+		return false, err
+	}
 	return run.RunTest(ctx, lang, l.name)
 }
 
