@@ -362,6 +362,14 @@ type System struct {
 	// that entry the per-phase scope checker rejects the key.
 	DbMigrationPath string `yaml:"db-migration-path,omitempty"`
 
+	// SurfacePaths is the system's outside surface: the repo-relative paths
+	// (directories or path.Match globs) of its API routes and UI pages. A
+	// test-side agent that may not read the system's implementation may still
+	// read these (characterize's acceptance test agent,
+	// optivem/gh-optivem#285). Optional, any architecture; empty means the
+	// default per architecture (SystemSurfaceReadPaths).
+	SurfacePaths []string `yaml:"surface-paths,omitempty"`
+
 	// Multitier-only.
 	Backend  TierSpec `yaml:"backend,omitempty"`
 	Frontend TierSpec `yaml:"frontend,omitempty"`

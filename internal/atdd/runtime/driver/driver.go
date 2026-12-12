@@ -1668,6 +1668,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			ScopeRationale:      scopeRationale,
 			NoDeclaredScope:     noDeclaredScope,
 			SystemSurfacePaths:  systemSurfacePaths,
+			SurfaceReadPaths:    dispatchSurfaceReadPaths(cfg, opts.RepoPath, nodeParams),
 			HasExternalSystems:  cfg.HasExternalSystems(),
 			Checklist:           ctx.GetString("checklist"),
 			AcceptanceCriteria:  ctx.GetString("acceptance-criteria"),
@@ -1803,6 +1804,25 @@ func dispatchSystemSurfacePaths(cfg *projectconfig.Config, channel string) []str
 		return paths
 	}
 	return nil
+}
+
+// readSystemSurfaceParam is the node param a writing-agent MID sets to "true"
+// when its test-side agent may read the system's outside surface (API routes,
+// UI pages) though the path hook hides the rest of the system's
+// implementation: characterize's acceptance test agent (optivem/gh-optivem#309,
+// #285).
+const readSystemSurfaceParam = "read-system-surface"
+
+// dispatchSurfaceReadPaths returns clauderun.Options.SurfaceReadPaths for one
+// dispatch: the system's outside surface (system.surface-paths, else the
+// default per architecture found under repoPath) when the dispatch's node
+// params set read-system-surface, else nil (the whole implementation stays
+// hidden from a test-side dispatch).
+func dispatchSurfaceReadPaths(cfg *projectconfig.Config, repoPath string, nodeParams map[string]string) []string {
+	if cfg == nil || nodeParams[readSystemSurfaceParam] != "true" {
+		return nil
+	}
+	return cfg.SystemSurfaceReadPaths(repoPath)
 }
 
 // dispatchScopeKey returns the identity the per-phase scope and outputs are

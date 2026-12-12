@@ -4220,6 +4220,11 @@ processes:
           # reviews them in the use case's tests PR.
           category: test-agent
           reviewer: ""
+          # The path hook lets it read the system's outside surface (API
+          # routes, UI pages: system.surface-paths, else the default per
+          # architecture), and nothing else of the system
+          # (optivem/gh-optivem#285).
+          read-system-surface: "true"
         read:  [use-cases-path, at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, system-driver-adapter-shared, external-system-driver-port, common, common-domain]
         write: [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, system-driver-adapter-shared, common, common-domain]
         scope-rationale: |
