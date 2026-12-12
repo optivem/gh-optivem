@@ -113,11 +113,13 @@ func TestGitResumeProbe_HistoryReadErrorPropagates(t *testing.T) {
 }
 
 // TestNewResumeConfig_ScopesUnitsToUseCase: characterize runs its layer units
-// once per use case, so the unit id carries use-case-id.
+// once per use case, so the unit id carries use-case-id, then the use case's
+// redo suffix (optivem/gh-optivem#352; empty on a first pass, so the id is
+// unchanged).
 func TestNewResumeConfig_ScopesUnitsToUseCase(t *testing.T) {
 	cfg := newResumeConfig(t.TempDir(), nil)
-	if len(cfg.UnitKeyState) != 1 || cfg.UnitKeyState[0] != "use-case-id" {
-		t.Errorf("UnitKeyState = %q, want [use-case-id]", cfg.UnitKeyState)
+	if len(cfg.UnitKeyState) != 2 || cfg.UnitKeyState[0] != "use-case-id" || cfg.UnitKeyState[1] != "use-case-redo" {
+		t.Errorf("UnitKeyState = %q, want [use-case-id use-case-redo]", cfg.UnitKeyState)
 	}
 }
 
