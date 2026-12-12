@@ -522,7 +522,11 @@ func (t *Tracker) LinkBlocker(ctx context.Context, blocked, blocker string) erro
 		if b.Number != bNum {
 			continue
 		}
-		if o, r, _, err := parseIssueURL(b.HTMLURL); err != nil || o+"/"+r == bRepo {
+		o, r, _, err := parseIssueURL(b.HTMLURL)
+		if err != nil {
+			return fmt.Errorf("github: read what blocks %s#%d: blocker #%d has an unreadable URL %q: %w", repo, num, b.Number, b.HTMLURL, err)
+		}
+		if o+"/"+r == bRepo {
 			return nil
 		}
 	}

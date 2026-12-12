@@ -69,3 +69,16 @@ func TestLinkBlocker_LinksOnceByIssueID(t *testing.T) {
 		t.Errorf("an existing link was linked again: %v", gh.calls)
 	}
 }
+
+func TestLinkBlocker_UnreadableBlockerURLIsAnError(t *testing.T) {
+	gh := newFakeRunner(t)
+	deps := "repos/optivem/shop/issues/42/dependencies/blocked_by"
+	gh.on([]string{"api", deps}, []byte(`[{"number":51,"html_url":""}]`), nil)
+	tr, _ := New(repoURL, gh)
+	if err := tr.LinkBlocker(context.Background(), "optivem/shop#42", "optivem/shop#51"); err == nil {
+		t.Fatal("LinkBlocker: want an error, an unreadable blocker URL is not proof the link exists")
+	}
+	if len(gh.calls) != 1 {
+		t.Errorf("calls = %v, want only the list", gh.calls)
+	}
+}
