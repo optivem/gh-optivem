@@ -238,7 +238,11 @@ func (a actions) useCaseSpecCommitted(ticket, id string) (bool, error) {
 		return false, err
 	}
 	rel := filepath.FromSlash(file)
-	if _, err := a.gitIn(dir, "ls-files", "--error-unmatch", "--", rel); err != nil {
+	tracked, err := a.gitIn(dir, "ls-files", "--", rel)
+	if err != nil {
+		return false, fmt.Errorf("git ls-files %s: %w", file, err)
+	}
+	if strings.TrimSpace(string(tracked)) == "" {
 		return false, nil // not tracked: written by this call, not yet committed
 	}
 	out, err := a.gitIn(dir, "status", "--porcelain", "--", rel)
