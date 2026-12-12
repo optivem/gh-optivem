@@ -24,7 +24,8 @@
 // "Test-level reason" is deliberately broader than a literal assertion type:
 // the expected red of an acceptance test is often an unimplemented DSL or
 // System Driver stub exception, not an AssertionError, so requiring an
-// assertion exception class would reject every legitimate red.
+// assertion exception class would reject every legitimate red. The story's
+// test side is stricter per criterion: see classifyRightRed below.
 package actions
 
 import (
@@ -122,4 +123,90 @@ func completeNoFailureLabel(ev runner.ReportFailures) string {
 		return labelNoReport
 	}
 	return labelNoFailure
+}
+
+// ---- Right red per criterion (optivem/gh-optivem#286) -----------------------
+//
+// classifyRedShape accepts a stub exception as red on purpose: the per-layer
+// cascades (cover-system-behavior, the --target slices) verify red while a
+// `TODO: DSL` or `TODO: System Driver` stub is still pending. The story's test
+// side writes the tests, the DSL and every touched driver adapter in one go,
+// so after it each new criterion must fail because the BEHAVIOUR is missing:
+// an assertion failure, or a response showing it (404, an unknown UI element).
+// check-story-criteria-not-passing (story_criteria.go) runs classifyRightRed on
+// the failure detail of each failing test the runner's report links to a story
+// criterion. This is the acceptance-level stand-in for mutation testing.
+
+// brokenTestSidePattern is one row of the broken-test-side table: the
+// languages it is written for (documentation only: the exception names do not
+// collide, so every row is tried on every report), the reason the check
+// prints, and the match.
+type brokenTestSidePattern struct {
+	langs  string
+	reason string
+	re     *regexp.Regexp
+}
+
+// brokenTestSidePatterns is the short list of failure signatures that mean
+// the test side is broken, not that the behaviour is missing (decision of
+// 2026-12-12: classify from the runner's report, per language). Anything else
+// a failing test reports (an assertion error, a 404, a locator that finds no
+// element) is the right red. The crash signatures of crashPatterns are checked
+// too (brokenTestSide).
+var brokenTestSidePatterns = []brokenTestSidePattern{
+	{
+		langs:  "all (the stub markers the writer agents leave)",
+		reason: "a stub was reached (the test side is unfinished)",
+		re:     regexp.MustCompile(`TODO: (DSL|System Driver)`),
+	},
+	{
+		langs:  "java, dotnet, typescript",
+		reason: "a not-implemented exception was thrown (the test side is unfinished)",
+		re:     regexp.MustCompile(`(?i)(\bUnsupportedOperationException\b|\bNotImplemented(Exception|Error)\b|\bnot implemented( yet)?\b)`),
+	},
+	{
+		langs:  "java",
+		reason: "the test code does not compile or link",
+		re:     regexp.MustCompile(`(Unresolved compilation problem|\bNoClassDefFoundError\b|\bNoSuchMethodError\b|\bNoSuchFieldError\b|\bClassNotFoundException\b|\bAbstractMethodError\b)`),
+	},
+	{
+		langs:  "dotnet",
+		reason: "the test code does not compile or link",
+		re:     regexp.MustCompile(`(\berror CS\d{4}\b|\bTypeLoadException\b|\bMissingMethodException\b|\bMissingFieldException\b|Could not load (file or assembly|type))`),
+	},
+	{
+		langs:  "typescript",
+		reason: "the test code does not compile or load",
+		re:     regexp.MustCompile(`(\berror TS\d{4}\b|\bSyntaxError\b|\bReferenceError\b|\bis not a function\b)`),
+	},
+	{
+		langs:  "java",
+		reason: "the test code crashed",
+		re:     regexp.MustCompile(`(\bNullPointerException\b|\bClassCastException\b|\bStackOverflowError\b|\b(Array)?IndexOutOfBoundsException\b)`),
+	},
+	{
+		langs:  "dotnet",
+		reason: "the test code crashed",
+		re:     regexp.MustCompile(`(\bNullReferenceException\b|\bInvalidCastException\b|\bStackOverflowException\b|\bIndexOutOfRangeException\b)`),
+	},
+	{
+		langs:  "typescript",
+		reason: "the test code crashed",
+		re:     regexp.MustCompile(`(\bTypeError\b|\bRangeError\b)`),
+	},
+}
+
+// classifyRightRed reports whether one failing test's detail (failure type,
+// message and body from the runner's report) is the right red. When it is not,
+// reason names why, with the matched text.
+func classifyRightRed(detail string) (ok bool, reason string) {
+	for _, p := range brokenTestSidePatterns {
+		if m := p.re.FindString(detail); m != "" {
+			return false, p.reason + " (" + m + ")"
+		}
+	}
+	if label, crashed := matchCrash(detail); crashed {
+		return false, label
+	}
+	return true, ""
 }

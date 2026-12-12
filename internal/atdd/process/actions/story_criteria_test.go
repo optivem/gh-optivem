@@ -85,8 +85,78 @@ func TestCheckStoryCriteriaVerified(t *testing.T) {
 func TestCheckStoryCriteria_WipTagIsInProgress(t *testing.T) {
 	wip := `<testcase name="t1" classname="c"><properties><property name="tag" value="UC-001.1"/><property name="tag" value="wip"/></properties></testcase>`
 	a := newActions(Deps{RepoPath: criteriaRepo(t, wip+junitCase("t2", "UC-001.2", failedBody))})
-	assertCriteriaOutcome(t, a.checkStoryCriteriaNotPassing(criteriaCtx("acceptance", "UC-001.1, UC-001.2")), "")
+	// In progress, but its only test passes: no failing test (optivem/gh-optivem#286).
+	assertCriteriaOutcome(t, a.checkStoryCriteriaNotPassing(criteriaCtx("acceptance", "UC-001.1, UC-001.2")), "UC-001.1 has no failing test")
 	assertCriteriaOutcome(t, a.checkStoryCriteriaVerified(criteriaCtx("acceptance", "UC-001.1")), "UC-001.1 is In progress")
+	wipFailing := `<testcase name="t1" classname="c"><properties><property name="tag" value="UC-001.1"/><property name="tag" value="wip"/></properties>` + failedBody + `</testcase>`
+	a = newActions(Deps{RepoPath: criteriaRepo(t, wipFailing+junitCase("t2", "UC-001.2", failedBody))})
+	assertCriteriaOutcome(t, a.checkStoryCriteriaNotPassing(criteriaCtx("acceptance", "UC-001.1, UC-001.2")), "")
+}
+
+// Each new criterion must fail because the behaviour is missing
+// (optivem/gh-optivem#286).
+func TestCheckStoryCriteriaNotPassing_RightRed(t *testing.T) {
+	assertion := `<failure type="org.opentest4j.AssertionFailedError" message="expected: &lt;3&gt; but was: &lt;0&gt;"/>`
+	cases := []struct {
+		name    string
+		t2      string // body of UC-001.2's test
+		wantErr string
+	}{
+		{"assertion failure is a right red", assertion, ""},
+		{"404 is a right red", `<failure message="expected status 200 but was 404 Not Found"/>`, ""},
+		{"unknown UI element is a right red", `<failure message="TimeoutError: locator.click: Timeout 5000ms exceeded. waiting for getByTestId('export')"/>`, ""},
+		{"java driver stub", `<error type="java.lang.UnsupportedOperationException" message="TODO: System Driver"/>`, "UC-001.2 fails for the wrong reason in t2: a stub was reached (the test side is unfinished) (TODO: System Driver)"},
+		{"typescript DSL stub", `<failure message="Error: TODO: DSL">at ShopDsl.viewProductList</failure>`, "UC-001.2 fails for the wrong reason in t2: a stub was reached"},
+		{"dotnet not implemented", `<failure message="System.NotImplementedException : The method or operation is not implemented."/>`, "a not-implemented exception was thrown"},
+		{"java compile error", `<error type="java.lang.Error" message="Unresolved compilation problem: the method x() is undefined"/>`, "the test code does not compile or link"},
+		{"typescript crash", `<failure message="TypeError: Cannot read properties of undefined (reading 'id')"/>`, "the test code crashed (TypeError)"},
+		{"dotnet crash", `<failure message="System.NullReferenceException : Object reference not set"/>`, "the test code crashed (NullReferenceException)"},
+		{"browser crash", `<failure message="TargetClosedError: Target page, context or browser has been closed"/>`, "browser could not launch"},
+		{"wrong red on one channel taints the criterion", assertion + `</testcase>` + `<testcase name="t2 [Channel: UI]" classname="c"><properties><property name="tag" value="UC-001.2"/></properties><failure message="java.lang.NullPointerException"/>`, "UC-001.2 fails for the wrong reason in t2 [Channel: UI]"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a := newActions(Deps{RepoPath: criteriaRepo(t, junitCase("t1", "UC-001.1", assertion)+junitCase("t2", "UC-001.2", c.t2))})
+			out := a.checkStoryCriteriaNotPassing(criteriaCtx("acceptance", "UC-001.1, UC-001.2"))
+			assertCriteriaOutcome(t, out, c.wantErr)
+			if c.wantErr != "" && strings.Contains(out.Err.Error(), "UC-001.1") {
+				t.Errorf("the right red UC-001.1 must not be named: %v", out.Err)
+			}
+		})
+	}
+}
+
+// A criterion with no failing test fails, together with a state mismatch on
+// another criterion, in one message.
+func TestCheckStoryCriteriaNotPassing_NoFailingTest(t *testing.T) {
+	stub := `<error type="java.lang.UnsupportedOperationException" message="TODO: System Driver"/>`
+	a := newActions(Deps{RepoPath: criteriaRepo(t, junitCase("t1", "UC-001.1", stub))})
+	out := a.checkStoryCriteriaNotPassing(criteriaCtx("acceptance", "UC-001.1, UC-001.2"))
+	assertCriteriaOutcome(t, out, "UC-001.2 is Planned (no passing or failing test found)")
+	assertCriteriaOutcome(t, out, "UC-001.1 fails for the wrong reason in t1")
+}
+
+func TestClassifyRightRed(t *testing.T) {
+	for detail, wantOK := range map[string]bool{
+		"java.lang.AssertionError\nexpected [true] but was [false]": true,
+		"Xunit.Sdk.EqualException: Assert.Equal() Failure":          true,
+		"Error: expect(received).toBe(expected)":                    true,
+		"Response status 404 Not Found":                             true,
+		"":                                                          true,
+		"org.apache.commons.lang3.NotImplementedException":          false,
+		"Error: not implemented":                                    false,
+		"java.lang.NoSuchMethodError: Driver.export()":              false,
+		"error CS0117: 'Driver' does not contain a definition":      false,
+		"error TS2339: Property 'export' does not exist":            false,
+		"ReferenceError: driver is not defined":                     false,
+		"java.lang.ClassCastException":                              false,
+		"System.InvalidCastException":                               false,
+		"java.net.ConnectException: Connection refused":             false,
+	} {
+		if ok, reason := classifyRightRed(detail); ok != wantOK {
+			t.Errorf("classifyRightRed(%q) = %v (%s), want %v", detail, ok, reason, wantOK)
+		}
+	}
 }
 
 func TestCheckStoryCriteria_NoOps(t *testing.T) {
