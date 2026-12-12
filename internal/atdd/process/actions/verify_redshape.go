@@ -30,6 +30,7 @@ package actions
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/optivem/gh-optivem/internal/build/runner"
 )
@@ -50,7 +51,9 @@ var crashPatterns = []infraPattern{
 	},
 	{
 		label: "system under test unreachable (connection refused) — is the system running?",
-		re:    regexp.MustCompile(`(?i)(ECONNREFUSED|connection refused|java\.net\.ConnectException|actively refused it)`),
+		re: regexp.MustCompile(`(?i)(ECONNREFUSED|connection refused|java\.net\.ConnectException|actively refused it|` +
+			`net::ERR_(CONNECTION_(REFUSED|RESET|TIMED_OUT|CLOSED)|NAME_NOT_RESOLVED|ADDRESS_UNREACHABLE)|` +
+			`ECONNRESET|connection reset|ENOTFOUND|UnknownHostException|SocketTimeoutException)`),
 	},
 }
 
@@ -162,7 +165,17 @@ var brokenTestSidePatterns = []brokenTestSidePattern{
 	{
 		langs:  "java, dotnet, typescript",
 		reason: "a not-implemented exception was thrown (the test side is unfinished)",
-		re:     regexp.MustCompile(`(?i)(\bUnsupportedOperationException\b|\bNotImplemented(Exception|Error)\b|\bnot implemented( yet)?\b)`),
+		re:     regexp.MustCompile(`\b(UnsupportedOperationException|NotImplemented(Exception|Error))\b`),
+	},
+	{
+		// A 5xx answer means the system is down or erroring, not that the
+		// behaviour is missing (that is a 404 or an unknown UI element).
+		// Status-code shapes only, so a bare number in a message never matches.
+		langs:  "all",
+		reason: "the system answered with a server error (5xx), not missing behaviour",
+		re: regexp.MustCompile(`(?i)(\b5\d\d (Internal Server Error|Not Implemented|Bad Gateway|Service Unavailable|Gateway Time-?out)\b|` +
+			`\b(Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b|` +
+			`\b(HTTP|status( code)?)[ :=/]*5\d\d\b|\bbut (was|got|received)[ :<]*5\d\d\b|\bReceived:\s*5\d\d\b)`),
 	},
 	{
 		langs:  "java",
@@ -198,8 +211,13 @@ var brokenTestSidePatterns = []brokenTestSidePattern{
 
 // classifyRightRed reports whether one failing test's detail (failure type,
 // message and body from the runner's report) is the right red. When it is not,
-// reason names why, with the matched text.
+// reason names why, with the matched text. An empty detail (a bare
+// <failure/>: a killed runner, a truncated report) is indeterminate, so it
+// is not the right red either.
 func classifyRightRed(detail string) (ok bool, reason string) {
+	if strings.TrimSpace(detail) == "" {
+		return false, "the failure report has no detail, so it can't show the right red"
+	}
 	for _, p := range brokenTestSidePatterns {
 		if m := p.re.FindString(detail); m != "" {
 			return false, p.reason + " (" + m + ")"
