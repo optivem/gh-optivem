@@ -166,22 +166,25 @@ flowchart TD
     RECORD_START_COMMITS[[Record System Start Commits]]
     START_SYSTEM[Start System Once — see § start-system]
     USE_CASE_DIAGRAM["Write the Use Case Diagram and Have It Confirmed in a PR — see § write-and-review-legacy-use-case-diagram<br/>pr-body = The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human; to have the diagram written again, close it and delete its branch, then run characterize again.<br/>pr-title = Characterize: use case diagram and priorities"]
-    ORDER_USE_CASES[[Order the Use Cases by Priority]]
-    USE_CASES["The Use Cases, by Priority — see § characterize-use-cases<br/>gated = true"]
+    PICK_USE_CASE[[Pick the Highest-Priority Uncovered Use Case]]
+    GATE_USE_CASE_LEFT{Use Case Left?}
+    CHARACTERIZE_USE_CASE[Characterize This Use Case — see § characterize-use-case]
     FINAL_SAFETY_GATE[Final Safety Gate — see § verify-system-unchanged]
     STOP_SYSTEM[Stop System]
     CHARACTERIZE_END(( ))
 
     RECORD_START_COMMITS --> START_SYSTEM
     START_SYSTEM --> USE_CASE_DIAGRAM
-    USE_CASE_DIAGRAM --> ORDER_USE_CASES
-    ORDER_USE_CASES --> USE_CASES
-    USE_CASES --> FINAL_SAFETY_GATE
+    USE_CASE_DIAGRAM --> PICK_USE_CASE
+    PICK_USE_CASE --> GATE_USE_CASE_LEFT
+    GATE_USE_CASE_LEFT -- Yes --> CHARACTERIZE_USE_CASE
+    GATE_USE_CASE_LEFT -- No --> FINAL_SAFETY_GATE
+    CHARACTERIZE_USE_CASE --> FINAL_SAFETY_GATE
     FINAL_SAFETY_GATE --> STOP_SYSTEM
     STOP_SYSTEM --> CHARACTERIZE_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class ORDER_USE_CASES,RECORD_START_COMMITS serviceNode
+    class PICK_USE_CASE,RECORD_START_COMMITS serviceNode
 ```
 
 ## Refine Backlog Item
@@ -985,6 +988,33 @@ flowchart TD
     IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS --> CHARACTERIZE_ADAPTER_LAYER_END
 ```
 
+## Characterize and Review Use Case Tests
+
+```mermaid
+flowchart TD
+    START_REVIEW_BRANCH[[Work on the Tests' Review Branch]]
+    CHARACTERIZE_TEST_LAYERS[Characterize the Test Layers — see § characterize-test-layers]
+    FILE_SUSPICIOUS_BEHAVIOUR[[Hand Suspicious Behaviour to a Person]]
+    REMOVE_WIP_GATE[[Remove WIP Gate From This Use Case's Tests]]
+    COMMIT_WIP_GATE_REMOVAL["Commit WIP Gate Removal — see § commit<br/>category = test-commit"]
+    DELETE_USE_CASE_CRITERIA[[Delete This Use Case's Criteria]]
+    COMMIT_CRITERIA_DELETION["Commit Criteria Deletion — see § commit<br/>category = test-commit"]
+    OPEN_TESTS_PR[Open the Tests PR and Wait for Its Merge — see § review-pr]
+    CHARACTERIZE_AND_REVIEW_USE_CASE_TESTS_END(( ))
+
+    START_REVIEW_BRANCH --> CHARACTERIZE_TEST_LAYERS
+    CHARACTERIZE_TEST_LAYERS --> FILE_SUSPICIOUS_BEHAVIOUR
+    FILE_SUSPICIOUS_BEHAVIOUR --> REMOVE_WIP_GATE
+    REMOVE_WIP_GATE --> COMMIT_WIP_GATE_REMOVAL
+    COMMIT_WIP_GATE_REMOVAL --> DELETE_USE_CASE_CRITERIA
+    DELETE_USE_CASE_CRITERIA --> COMMIT_CRITERIA_DELETION
+    COMMIT_CRITERIA_DELETION --> OPEN_TESTS_PR
+    OPEN_TESTS_PR --> CHARACTERIZE_AND_REVIEW_USE_CASE_TESTS_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class DELETE_USE_CASE_CRITERIA,FILE_SUSPICIOUS_BEHAVIOUR,REMOVE_WIP_GATE,START_REVIEW_BRANCH serviceNode
+```
+
 ## Characterize Acceptance Test Layer
 
 ```mermaid
@@ -1046,12 +1076,8 @@ flowchart TD
     RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS[[Re-stamp the Use Case]]
     SYSTEM_DRIVER_ADAPTER_LAYER[System Driver Adapter Layer — see § characterize-adapter-layer]
     SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS[Safety Gate — see § verify-system-unchanged]
-    GATE_GATED{Gated?}
-    APPROVE_TESTS["Approve the Tests — see § approve<br/>ask-for-changes = true<br/>category = human"]
     RESTAMP_FOR_WIP_GATE_REMOVAL[[Re-stamp the Use Case's Tests]]
-    GATE_TESTS_APPROVED{Approved?}
     CHARACTERIZE_TEST_LAYERS_END(( ))
-    TESTS_APPROVAL_EXHAUSTED((⚡))
 
     RESTAMP_BEFORE_EXTERNAL --> EXTERNAL_LAYER
     EXTERNAL_LAYER --> COMMIT_EXTERNAL_SYSTEMS
@@ -1065,67 +1091,23 @@ flowchart TD
     SAFETY_GATE_DSL --> RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS
     RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS --> SYSTEM_DRIVER_ADAPTER_LAYER
     SYSTEM_DRIVER_ADAPTER_LAYER --> SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS
-    SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS --> GATE_GATED
-    GATE_GATED -- Yes --> APPROVE_TESTS
-    GATE_GATED -- No --> RESTAMP_FOR_WIP_GATE_REMOVAL
-    APPROVE_TESTS --> GATE_TESTS_APPROVED
-    GATE_TESTS_APPROVED -- Approved --> RESTAMP_FOR_WIP_GATE_REMOVAL
-    GATE_TESTS_APPROVED -- Rejected --> RESTAMP_BEFORE_EXTERNAL
+    SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS --> RESTAMP_FOR_WIP_GATE_REMOVAL
     RESTAMP_FOR_WIP_GATE_REMOVAL --> CHARACTERIZE_TEST_LAYERS_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class RESTAMP_BEFORE_ACCEPTANCE_TESTS,RESTAMP_BEFORE_DSL,RESTAMP_BEFORE_EXTERNAL,RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS,RESTAMP_FOR_WIP_GATE_REMOVAL serviceNode
-
-    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
-    class TESTS_APPROVAL_EXHAUSTED errorEndNode
 ```
 
 ## Characterize Use Case
 
 ```mermaid
 flowchart TD
-    WRITE_SPEC["Write the Use Case Spec — see § write-legacy-use-case-spec<br/>discovered-external-port-paths = "]
-    COMMIT_SPEC["Commit the Spec — see § commit<br/>category = test-commit"]
-    SAFETY_GATE_SPEC[Safety Gate — see § verify-system-unchanged]
-    REORDER_USE_CASES[[Re-order If a Dependency Is Not Done]]
-    GATE_USE_CASE_DEFERRED{Deferred Behind a Dependency?}
-    USE_CASE_DEFERRED_END(( ))
-    CHARACTERIZE_TEST_LAYERS[Characterize the Test Layers — see § characterize-test-layers]
-    REMOVE_WIP_GATE[[Remove WIP Gate From This Use Case's Tests]]
-    COMMIT_WIP_GATE_REMOVAL["Commit WIP Gate Removal — see § commit<br/>category = test-commit"]
-    DELETE_USE_CASE_CRITERIA[[Delete This Use Case's Criteria]]
-    COMMIT_CRITERIA_DELETION["Commit Criteria Deletion — see § commit<br/>category = test-commit"]
+    USE_CASE_SPEC[Write the Use Case Spec and Have It Reviewed in a PR — see § write-and-review-legacy-use-case-spec]
+    USE_CASE_TESTS[Characterize the Use Case's Tests and Have Them Reviewed in a PR — see § characterize-and-review-use-case-tests]
     CHARACTERIZE_USE_CASE_END(( ))
 
-    WRITE_SPEC --> COMMIT_SPEC
-    COMMIT_SPEC --> SAFETY_GATE_SPEC
-    SAFETY_GATE_SPEC --> REORDER_USE_CASES
-    REORDER_USE_CASES --> GATE_USE_CASE_DEFERRED
-    GATE_USE_CASE_DEFERRED -- Yes --> USE_CASE_DEFERRED_END
-    GATE_USE_CASE_DEFERRED -- No --> CHARACTERIZE_TEST_LAYERS
-    CHARACTERIZE_TEST_LAYERS --> REMOVE_WIP_GATE
-    REMOVE_WIP_GATE --> COMMIT_WIP_GATE_REMOVAL
-    COMMIT_WIP_GATE_REMOVAL --> DELETE_USE_CASE_CRITERIA
-    DELETE_USE_CASE_CRITERIA --> COMMIT_CRITERIA_DELETION
-    COMMIT_CRITERIA_DELETION --> CHARACTERIZE_USE_CASE_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class DELETE_USE_CASE_CRITERIA,REMOVE_WIP_GATE,REORDER_USE_CASES serviceNode
-```
-
-## Characterize Use Cases
-
-```mermaid
-flowchart TD
-    NEXT_USE_CASE["Select the Next Use Case — see § select-next-use-case-in-order<br/>layer-process = characterize-use-case"]
-    GATE_USE_CASE_LEFT{Use Case Left?}
-    CHARACTERIZE_USE_CASE[Characterize This Use Case — see § characterize-use-case]
-    CHARACTERIZE_USE_CASES_END(( ))
-
-    NEXT_USE_CASE --> GATE_USE_CASE_LEFT
-    GATE_USE_CASE_LEFT -- Yes --> CHARACTERIZE_USE_CASE
-    GATE_USE_CASE_LEFT -- No --> CHARACTERIZE_USE_CASES_END
-    CHARACTERIZE_USE_CASE --> NEXT_USE_CASE
+    USE_CASE_SPEC --> USE_CASE_TESTS
+    USE_CASE_TESTS --> CHARACTERIZE_USE_CASE_END
 ```
 
 ## Fix Failing Characterization Tests
@@ -1465,6 +1447,19 @@ flowchart TD
     class REVIEW-DSL_OUTPUTS outputNode
 ```
 
+## Review PR
+
+```mermaid
+flowchart TD
+    OPEN_REVIEW_PR[[Open the PR and Wait for Its Merge]]
+    REVIEW_PR_END(( ))
+
+    OPEN_REVIEW_PR --> REVIEW_PR_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class OPEN_REVIEW_PR serviceNode
+```
+
 ## Review System Driver Adapters
 
 ```mermaid
@@ -1478,19 +1473,6 @@ flowchart TD
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
     class REVIEW-SYSTEM-DRIVER-ADAPTERS_OUTPUTS outputNode
-```
-
-## Select the Next Use Case in Order
-
-```mermaid
-flowchart TD
-    SELECT_NEXT_USE_CASE[[Select the Next Use Case]]
-    SELECT_NEXT_USE_CASE_END(( ))
-
-    SELECT_NEXT_USE_CASE --> SELECT_NEXT_USE_CASE_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class SELECT_NEXT_USE_CASE serviceNode
 ```
 
 ## Setup Tests
@@ -1616,6 +1598,30 @@ flowchart TD
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class OPEN_REVIEW_PR serviceNode
+```
+
+## Write and Review Legacy Use Case Spec
+
+```mermaid
+flowchart TD
+    WRITE_SPEC["Write the Use Case Spec — see § write-legacy-use-case-spec<br/>discovered-external-port-paths = "]
+    NEXT_UNSPECCED_DEPENDENCY[[Find a Dependency With No Spec Yet]]
+    GATE_DEPENDENCY_TO_SPEC{Dependency to Spec?}
+    WRITE_DEPENDENCY_SPEC["Write the Dependency's Spec — see § write-legacy-use-case-spec<br/>discovered-external-port-paths = "]
+    SAFETY_GATE_SPEC[Safety Gate — see § verify-system-unchanged]
+    OPEN_REVIEW_PR[[Open the Spec PR and Wait for Its Merge]]
+    WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END(( ))
+
+    WRITE_SPEC --> NEXT_UNSPECCED_DEPENDENCY
+    NEXT_UNSPECCED_DEPENDENCY --> GATE_DEPENDENCY_TO_SPEC
+    GATE_DEPENDENCY_TO_SPEC -- Yes --> WRITE_DEPENDENCY_SPEC
+    GATE_DEPENDENCY_TO_SPEC -- No --> SAFETY_GATE_SPEC
+    WRITE_DEPENDENCY_SPEC --> NEXT_UNSPECCED_DEPENDENCY
+    SAFETY_GATE_SPEC --> OPEN_REVIEW_PR
+    OPEN_REVIEW_PR --> WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class NEXT_UNSPECCED_DEPENDENCY,OPEN_REVIEW_PR serviceNode
 ```
 
 ## Write Legacy Use Case Criteria
