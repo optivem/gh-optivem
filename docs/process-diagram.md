@@ -105,7 +105,7 @@ flowchart TD
     REDESIGN_SYSTEM_STRUCTURE[Redesign System Structure]
     REDESIGN_EXTERNAL_SYSTEM_STRUCTURE[Redesign External System Structure]
     REFACTOR_SYSTEM_STRUCTURE[Refactor System Structure]
-    REFACTOR_TEST_STRUCTURE[Refactor Test Structure]
+    REFACTOR_TEST_STRUCTURE["Refactor Test Structure<br/>tidy-opt-in = true"]
     UNKNOWN_TASK_SUBTYPE((⚡))
     IMPLEMENT_STORY_END(( ))
     MARK_IN_ACCEPTANCE[[Mark IN ACCEPTANCE]]
@@ -307,12 +307,26 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    RECORD_BEHAVIOUR_BASE[[Record Behaviour Base]]
     UPDATE_SYSTEM_DRIVER_ADAPTERS[Update System Driver Adapters]
     IMPLEMENT_AND_VERIFY_SYSTEM["Update System — see § implement-and-verify-system<br/>action = update-system<br/>layer-suffix = <br/>suite = <br/>task-name = update-system<br/>test-names = "]
+    CHECK_BEHAVIOUR_UNCHANGED[[Check Acceptance Tests and DSL Interface Unchanged]]
+    GATE_BEHAVIOUR_UNCHANGED{Behaviour Unchanged?}
     REDESIGN_END(( ))
+    BEHAVIOUR_CHANGED_HALT((⚡))
 
+    RECORD_BEHAVIOUR_BASE --> UPDATE_SYSTEM_DRIVER_ADAPTERS
     UPDATE_SYSTEM_DRIVER_ADAPTERS --> IMPLEMENT_AND_VERIFY_SYSTEM
-    IMPLEMENT_AND_VERIFY_SYSTEM --> REDESIGN_END
+    IMPLEMENT_AND_VERIFY_SYSTEM --> CHECK_BEHAVIOUR_UNCHANGED
+    CHECK_BEHAVIOUR_UNCHANGED --> GATE_BEHAVIOUR_UNCHANGED
+    GATE_BEHAVIOUR_UNCHANGED -- Yes --> REDESIGN_END
+    GATE_BEHAVIOUR_UNCHANGED -- No --> BEHAVIOUR_CHANGED_HALT
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class CHECK_BEHAVIOUR_UNCHANGED,RECORD_BEHAVIOUR_BASE serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class BEHAVIOUR_CHANGED_HALT errorEndNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
     class UPDATE_SYSTEM_DRIVER_ADAPTERS tddRedNode
@@ -325,15 +339,26 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    RECORD_BEHAVIOUR_BASE[[Record Behaviour Base]]
     RESOLVE_TEST_USE_CASES[[Resolve Use Cases to Verify]]
     IMPLEMENT_AND_VERIFY_SYSTEM["Refactor System — see § implement-and-verify-system<br/>action = refactor-system<br/>layer-suffix = <br/>suite = <br/>task-name = refactor-system<br/>test-names = "]
+    CHECK_BEHAVIOUR_UNCHANGED[[Check Acceptance Tests and DSL Interface Unchanged]]
+    GATE_BEHAVIOUR_UNCHANGED{Behaviour Unchanged?}
     REFACTOR_SYSTEM_STRUCTURE_END(( ))
+    BEHAVIOUR_CHANGED_HALT((⚡))
 
+    RECORD_BEHAVIOUR_BASE --> RESOLVE_TEST_USE_CASES
     RESOLVE_TEST_USE_CASES --> IMPLEMENT_AND_VERIFY_SYSTEM
-    IMPLEMENT_AND_VERIFY_SYSTEM --> REFACTOR_SYSTEM_STRUCTURE_END
+    IMPLEMENT_AND_VERIFY_SYSTEM --> CHECK_BEHAVIOUR_UNCHANGED
+    CHECK_BEHAVIOUR_UNCHANGED --> GATE_BEHAVIOUR_UNCHANGED
+    GATE_BEHAVIOUR_UNCHANGED -- Yes --> REFACTOR_SYSTEM_STRUCTURE_END
+    GATE_BEHAVIOUR_UNCHANGED -- No --> BEHAVIOUR_CHANGED_HALT
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class RESOLVE_TEST_USE_CASES serviceNode
+    class CHECK_BEHAVIOUR_UNCHANGED,RECORD_BEHAVIOUR_BASE,RESOLVE_TEST_USE_CASES serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class BEHAVIOUR_CHANGED_HALT errorEndNode
 
     classDef tddRefactorNode stroke:#007bff,stroke-width:3px
     class IMPLEMENT_AND_VERIFY_SYSTEM tddRefactorNode
@@ -343,18 +368,34 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    RECORD_BEHAVIOUR_BASE[[Record Behaviour Base]]
     RESOLVE_TEST_USE_CASES[[Resolve Use Cases to Verify]]
+    GATE_TIDY_ACCEPTANCE_TESTS{"Tidy Acceptance Tests (Opted In)?"}
+    TIDY_AND_REVIEW_TESTS["Tidy Tests and Open the Tests PR — see § tidy-and-review-tests<br/>pr-label = tests<br/>task-name = tidy-tests"]
     REFACTOR_AND_VERIFY_TESTS["Refactor and Verify Tests<br/>task-name = refactor-tests"]
+    CHECK_BEHAVIOUR_UNCHANGED[[Check Acceptance Tests and DSL Interface Unchanged]]
+    GATE_BEHAVIOUR_UNCHANGED{Behaviour Unchanged?}
     REFACTOR_TEST_STRUCTURE_END(( ))
+    BEHAVIOUR_CHANGED_HALT((⚡))
 
-    RESOLVE_TEST_USE_CASES --> REFACTOR_AND_VERIFY_TESTS
-    REFACTOR_AND_VERIFY_TESTS --> REFACTOR_TEST_STRUCTURE_END
+    RECORD_BEHAVIOUR_BASE --> RESOLVE_TEST_USE_CASES
+    RESOLVE_TEST_USE_CASES --> GATE_TIDY_ACCEPTANCE_TESTS
+    GATE_TIDY_ACCEPTANCE_TESTS -- Yes --> TIDY_AND_REVIEW_TESTS
+    GATE_TIDY_ACCEPTANCE_TESTS --> REFACTOR_AND_VERIFY_TESTS
+    REFACTOR_AND_VERIFY_TESTS --> CHECK_BEHAVIOUR_UNCHANGED
+    TIDY_AND_REVIEW_TESTS --> CHECK_BEHAVIOUR_UNCHANGED
+    CHECK_BEHAVIOUR_UNCHANGED --> GATE_BEHAVIOUR_UNCHANGED
+    GATE_BEHAVIOUR_UNCHANGED -- Yes --> REFACTOR_TEST_STRUCTURE_END
+    GATE_BEHAVIOUR_UNCHANGED -- No --> BEHAVIOUR_CHANGED_HALT
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class RESOLVE_TEST_USE_CASES serviceNode
+    class CHECK_BEHAVIOUR_UNCHANGED,RECORD_BEHAVIOUR_BASE,RESOLVE_TEST_USE_CASES serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class BEHAVIOUR_CHANGED_HALT errorEndNode
 
     classDef tddRefactorNode stroke:#007bff,stroke-width:3px
-    class REFACTOR_AND_VERIFY_TESTS tddRefactorNode
+    class REFACTOR_AND_VERIFY_TESTS,TIDY_AND_REVIEW_TESTS tddRefactorNode
 ```
 
 ## Implement External Drivers If Needed
@@ -547,6 +588,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    GATE_TIDY_ACCEPTANCE_TESTS{"Tidy Acceptance Tests (Opted In)?"}
+    TIDY_TESTS[Tidy Tests]
     REFACTOR_TESTS[Refactor Tests]
     COMPILE_TESTS[Compile Tests]
     START_SYSTEM[Start System]
@@ -554,7 +597,10 @@ flowchart TD
     COMMIT_TESTS["Commit Test Changes — see § commit<br/>category = test-commit<br/>layer = TESTS"]
     REFACTOR_AND_VERIFY_TESTS_END(( ))
 
+    GATE_TIDY_ACCEPTANCE_TESTS -- Yes --> TIDY_TESTS
+    GATE_TIDY_ACCEPTANCE_TESTS --> REFACTOR_TESTS
     REFACTOR_TESTS --> COMPILE_TESTS
+    TIDY_TESTS --> COMPILE_TESTS
     COMPILE_TESTS --> START_SYSTEM
     START_SYSTEM --> VERIFY_TESTS_PASS
     VERIFY_TESTS_PASS --> COMMIT_TESTS
@@ -1277,19 +1323,30 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    RECORD_BEHAVIOUR_BASE[[Record Behaviour Base]]
     VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC[[Validate Redesign-External Declares ESCC]]
     VALIDATE_EXTERNAL_SYSTEMS_REGISTERED[[Validate External Systems Registered]]
     REDESIGN_EXTERNAL_SYSTEM[Redesign External System — see § redesign-external-system-per-system]
     IMPLEMENT_AND_VERIFY_SYSTEM["Update System — see § implement-and-verify-system<br/>action = update-system<br/>layer-suffix = <br/>suite = <br/>task-name = update-system<br/>test-names = "]
+    CHECK_BEHAVIOUR_UNCHANGED[[Check Acceptance Tests and DSL Interface Unchanged]]
+    GATE_BEHAVIOUR_UNCHANGED{Behaviour Unchanged?}
     REDESIGN_EXTERNAL_END(( ))
+    BEHAVIOUR_CHANGED_HALT((⚡))
 
+    RECORD_BEHAVIOUR_BASE --> VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC
     VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC --> VALIDATE_EXTERNAL_SYSTEMS_REGISTERED
     VALIDATE_EXTERNAL_SYSTEMS_REGISTERED --> REDESIGN_EXTERNAL_SYSTEM
     REDESIGN_EXTERNAL_SYSTEM --> IMPLEMENT_AND_VERIFY_SYSTEM
-    IMPLEMENT_AND_VERIFY_SYSTEM --> REDESIGN_EXTERNAL_END
+    IMPLEMENT_AND_VERIFY_SYSTEM --> CHECK_BEHAVIOUR_UNCHANGED
+    CHECK_BEHAVIOUR_UNCHANGED --> GATE_BEHAVIOUR_UNCHANGED
+    GATE_BEHAVIOUR_UNCHANGED -- Yes --> REDESIGN_EXTERNAL_END
+    GATE_BEHAVIOUR_UNCHANGED -- No --> BEHAVIOUR_CHANGED_HALT
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class VALIDATE_EXTERNAL_SYSTEMS_REGISTERED,VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC serviceNode
+    class CHECK_BEHAVIOUR_UNCHANGED,RECORD_BEHAVIOUR_BASE,VALIDATE_EXTERNAL_SYSTEMS_REGISTERED,VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class BEHAVIOUR_CHANGED_HALT errorEndNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
     class REDESIGN_EXTERNAL_SYSTEM tddRedNode
@@ -1474,6 +1531,33 @@ flowchart TD
     SYSTEM_STOPPED_END(( ))
 
     EXECUTE_COMMAND --> SYSTEM_STOPPED_END
+```
+
+## Tidy and Review Tests
+
+```mermaid
+flowchart TD
+    START_TIDY_TESTS_BRANCH[[Check Out the Tests Branch]]
+    REFACTOR_AND_VERIFY_TESTS[Tidy and Verify Tests — see § refactor-and-verify-tests]
+    OPEN_TESTS_PR[[Open the Tests PR and Wait for Its Merge]]
+    TIDY_AND_REVIEW_TESTS_END(( ))
+
+    START_TIDY_TESTS_BRANCH --> REFACTOR_AND_VERIFY_TESTS
+    REFACTOR_AND_VERIFY_TESTS --> OPEN_TESTS_PR
+    OPEN_TESTS_PR --> TIDY_AND_REVIEW_TESTS_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class OPEN_TESTS_PR,START_TIDY_TESTS_BRANCH serviceNode
+```
+
+## Tidy Tests
+
+```mermaid
+flowchart TD
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = test-refactorer<br/>category = test-agent<br/>task-name = tidy-tests"]
+    TIDY_TESTS_END(( ))
+
+    EXECUTE_AGENT --> TIDY_TESTS_END
 ```
 
 ## Update External System Driver Adapters
