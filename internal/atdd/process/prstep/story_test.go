@@ -109,6 +109,22 @@ func TestNewReviewComments_InlineOnly(t *testing.T) {
 	}
 }
 
+// The inline list is paginated (gh api --paginate prints one array per
+// page): a new comment on the second page still counts, and a broken page is
+// an error.
+func TestNewReviewComments_InlinePaginated(t *testing.T) {
+	view := []byte(`{"commits":[{"committedDate":"2026-12-10T10:00:00Z"}],"comments":[],"reviews":[]}`)
+	inline := []byte(`[{"body":"old","path":"a.go","line":1,"created_at":"2026-12-09T11:00:00Z","author_association":"OWNER","user":{"login":"o","type":"User"}}]
+[{"body":"newest","path":"b.go","line":2,"created_at":"2026-12-10T11:00:00Z","author_association":"MEMBER","user":{"login":"m","type":"User"}}]`)
+	got, err := newReviewComments(view, inline)
+	if err != nil || !slices.Equal(got.Kept, []string{"b.go:2: newest"}) {
+		t.Fatalf("newReviewComments = %+v, %v", got, err)
+	}
+	if _, err := newReviewComments(view, []byte(`[] [{"body":`)); err == nil {
+		t.Fatal("a broken page must be an error")
+	}
+}
+
 // A failed read is an error, never "no comments".
 func TestGhHostReviewComments_FailedReadIsAnError(t *testing.T) {
 	gh := &recRunner{answers: map[string]string{"pr view": `{"commits":[],"comments":[],"reviews":[]}`}, fail: map[string]bool{"api": true}}

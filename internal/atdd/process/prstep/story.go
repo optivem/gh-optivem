@@ -1,8 +1,10 @@
 package prstep
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -114,7 +116,9 @@ func (h GhHost) ReviewComments(number int) ([]string, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("read PR %d comments: %w", number, err)
 	}
-	inline, err := h.run("api", fmt.Sprintf("repos/{owner}/{repo}/pulls/%d/comments?per_page=100", number))
+	// --paginate: the list is oldest first, so one page would drop the newest
+	// comments, the only ones that count. gh prints one JSON array per page.
+	inline, err := h.run("api", "--paginate", fmt.Sprintf("repos/{owner}/{repo}/pulls/%d/comments?per_page=100", number))
 	if err != nil {
 		return nil, 0, fmt.Errorf("read PR %d inline comments: %w", number, err)
 	}
@@ -184,11 +188,19 @@ func newReviewComments(view, inline []byte) (reviewFeedback, error) {
 	if err := json.Unmarshal(view, &v); err != nil {
 		return reviewFeedback{}, fmt.Errorf("parse gh pr view: %w", err)
 	}
+	// inline is the paginated REST list: one JSON array per page, back to back.
 	var lines []ghInlineComment
-	if len(strings.TrimSpace(string(inline))) > 0 {
-		if err := json.Unmarshal(inline, &lines); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(inline))
+	for {
+		var page []ghInlineComment
+		err := dec.Decode(&page)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
 			return reviewFeedback{}, fmt.Errorf("parse PR inline comments: %w", err)
 		}
+		lines = append(lines, page...)
 	}
 	var last time.Time
 	for _, c := range v.Commits {
