@@ -154,3 +154,23 @@ func TestSystemSurfaceReadPaths_RejectsEntriesOpeningTheSystem(t *testing.T) {
 		t.Errorf("entries inside the system path: %v", err)
 	}
 }
+
+func TestSystemImplementationPaths(t *testing.T) {
+	mt := &Config{System: System{Architecture: ArchMultitier, Backend: TierSpec{Path: "backend"}, Frontend: TierSpec{Path: "frontend"}}}
+	if got := strings.Join(mt.SystemImplementationPaths(), ","); got != "backend,frontend" {
+		t.Errorf("multitier: %q", got)
+	}
+	ms := &Config{System: System{Architecture: ArchMicroservices, Frontend: TierSpec{Path: "web"},
+		BackendServices: map[string]TierSpec{"orders": {Path: "svc/orders"}, "billing": {Path: "svc/billing"}}}}
+	if got := strings.Join(ms.SystemImplementationPaths(), ","); got != "web,svc/billing,svc/orders" {
+		t.Errorf("microservices: %q", got)
+	}
+	mono := &Config{System: System{Architecture: ArchMonolith, Path: "system"}}
+	if got := strings.Join(mono.SystemImplementationPaths(), ","); got != "system" {
+		t.Errorf("monolith: %q", got)
+	}
+	var nilCfg *Config
+	if nilCfg.SystemImplementationPaths() != nil {
+		t.Error("nil config must yield nil")
+	}
+}

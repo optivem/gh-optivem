@@ -348,3 +348,92 @@ func TestBuildPathPolicy_TestSideWithEmptySystemPathFailsLoudly(t *testing.T) {
 		t.Errorf("multitier surface: %+v, %v", p, err)
 	}
 }
+
+// optivem/gh-optivem#338: a `**` segment matches any number of segments
+// (none included); `*` stays inside one segment.
+func TestGlobMatch_DoubleStar(t *testing.T) {
+	cases := []struct {
+		pattern, name string
+		want          bool
+	}{
+		{"system/**/controller", "system/controller", true},
+		{"system/**/controller", "system/a/b/controller", true},
+		{"system/**/controller", "system/a/b/service", false},
+		{"system/**", "system/a/b.go", true},
+		{"**/pages", "frontend/src/pages", true},
+		{"**/*.tsx", "a/b/c.tsx", true},
+		{"system/*/controller", "system/a/b/controller", false},
+		{"system/**/**/x", "system/x", true},
+	}
+	for _, c := range cases {
+		if got := globMatch(c.pattern, c.name); got != c.want {
+			t.Errorf("globMatch(%q, %q) = %v, want %v", c.pattern, c.name, got, c.want)
+		}
+	}
+}
+
+func TestPathHook_DoubleStarEntries(t *testing.T) {
+	root := t.TempDir()
+	p := PathPolicy{Root: root, Write: []string{"system-test/**/at"}, DenyRead: []string{"backend"}, AllowRead: []string{"backend/**/controller"}}
+	if code, msg := runHook(t, p, hookPayload(t, root, "Read", map[string]any{"file_path": filepath.Join(root, "backend/src/main/shop/controller/OrderController.java")})); code != 0 {
+		t.Errorf("surface read through a ** allow entry: exit %d (%s), want 0", code, msg)
+	}
+	if code, _ := runHook(t, p, hookPayload(t, root, "Read", map[string]any{"file_path": filepath.Join(root, "backend/src/main/shop/service/OrderService.java")})); code != 2 {
+		t.Errorf("implementation read: exit %d, want 2", code)
+	}
+	if code, msg := runHook(t, p, hookPayload(t, root, "Edit", map[string]any{"file_path": filepath.Join(root, "system-test/java/x/at/OrderTest.java")})); code != 0 {
+		t.Errorf("edit under a ** write entry: exit %d (%s), want 0", code, msg)
+	}
+	if code, _ := runHook(t, p, hookPayload(t, root, "Edit", map[string]any{"file_path": filepath.Join(root, "system-test/java/dsl/Order.java")})); code != 2 {
+		t.Errorf("edit outside the ** write entry: exit %d, want 2", code)
+	}
+}
+
+// optivem/gh-optivem#338: a test-side dispatch on the api channel of a
+// multitier system is denied the frontend too, not only the backend its
+// channel resolves system-path to.
+func TestBuildPathPolicy_DeniesEveryTier(t *testing.T) {
+	root := t.TempDir()
+	opts := Options{RepoPath: root, ScopeRead: []string{"at-test"}, ScopeWrite: []string{"at-test"},
+		Placeholders:              map[string]string{"at-test": "system-test/at", "system-path": ""},
+		SystemSurfacePaths:        []string{"backend"},
+		SystemImplementationPaths: []string{"backend", "frontend"}}
+	p, err := buildPathPolicy(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.DenyRead, ","); got != "backend,frontend" {
+		t.Errorf("deny-read %q, want backend,frontend", got)
+	}
+	for _, f := range []string{"backend/src/Service.java", "frontend/src/App.tsx"} {
+		if code, _ := runHook(t, p, hookPayload(t, root, "Read", map[string]any{"file_path": filepath.Join(root, f)})); code != 2 {
+			t.Errorf("Read %s: exit %d, want 2", f, code)
+		}
+	}
+	// The tier paths alone keep the ban on when system-path resolves to nothing.
+	opts.SystemSurfacePaths = nil
+	if _, err := buildPathPolicy(opts); err != nil {
+		t.Errorf("tier paths given, system-path empty: %v", err)
+	}
+}
+
+func TestWriteGuardHookSettings(t *testing.T) {
+	orig := hookExecutable
+	hookExecutable = func() (string, error) { return "/bin/gh-optivem", nil }
+	t.Cleanup(func() { hookExecutable = orig })
+	root := t.TempDir()
+	settings, err := WriteGuardHookSettings(root, []string{"mockups"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{HookCommandName + ` ` + HookSubcommandName, `--write \"mockups\"`, `--root \"` + filepath.ToSlash(root)} {
+		if !strings.Contains(settings, want) {
+			t.Errorf("settings %s lack %q", settings, want)
+		}
+	}
+	for _, unwanted := range []string{"--write-any", "--deny-read"} {
+		if strings.Contains(settings, unwanted) {
+			t.Errorf("settings %s carry %s", settings, unwanted)
+		}
+	}
+}

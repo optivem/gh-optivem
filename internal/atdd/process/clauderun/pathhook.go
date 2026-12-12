@@ -24,6 +24,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd"
@@ -49,7 +50,11 @@ var hookExecutable = os.Executable
 
 // PathPolicy is what the PreToolUse hook enforces for one dispatch. Every
 // path list holds repo-relative paths (a directory covers everything under
-// it) or path.Match globs, resolved against Root.
+// it) or globs, resolved against Root. A glob segment matches like path.Match
+// (`*` stays inside one segment), except a `**` segment, which matches any
+// number of segments, none included (`system/**/controller` covers
+// `system/controller` and `system/a/b/controller`). A glob covers what it
+// matches and everything under it.
 type PathPolicy struct {
 	// Root is the absolute repository root the relative paths resolve from.
 	Root string
@@ -310,11 +315,46 @@ func matchEntry(rel, entry string) bool {
 		return rel == entry || strings.HasPrefix(rel, entry+"/")
 	}
 	for cur := rel; cur != "." && cur != "/" && cur != ""; cur = path.Dir(cur) {
-		if ok, _ := path.Match(entry, cur); ok {
+		if globMatch(entry, cur) {
 			return true
 		}
 	}
 	return false
+}
+
+// globMatch reports whether the slash-form path name matches pattern
+// segment by segment: a `**` segment matches zero or more segments, any other
+// segment matches one segment per path.Match.
+func globMatch(pattern, name string) bool {
+	return matchSegments(strings.Split(pattern, "/"), strings.Split(name, "/"))
+}
+
+func matchSegments(pat, name []string) bool {
+	for len(pat) > 0 {
+		if pat[0] == "**" {
+			// Collapse a run of `**` segments, then try every split.
+			for len(pat) > 0 && pat[0] == "**" {
+				pat = pat[1:]
+			}
+			if len(pat) == 0 {
+				return true
+			}
+			for i := 0; i <= len(name); i++ {
+				if matchSegments(pat, name[i:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(name) == 0 {
+			return false
+		}
+		if ok, _ := path.Match(pat[0], name[0]); !ok {
+			return false
+		}
+		pat, name = pat[1:], name[1:]
+	}
+	return len(name) == 0
 }
 
 func matchAny(rel string, entries []string) bool {
@@ -445,7 +485,9 @@ func shellQuote(v string) (string, error) {
 //   - otherwise writes only under the resolved write: keys;
 //   - a test-side dispatch (its read:/write: names neither system
 //     implementation key) is also denied reads of the system's
-//     implementation, except opts.SurfaceReadPaths.
+//     implementation, except opts.SurfaceReadPaths. The ban covers every
+//     tier (opts.SystemImplementationPaths), not only the dispatch
+//     channel's: an api test-side agent must not read the frontend either.
 func buildPathPolicy(opts Options) (PathPolicy, error) {
 	root := opts.RepoPath
 	if root == "" {
@@ -464,13 +506,18 @@ func buildPathPolicy(opts Options) (PathPolicy, error) {
 		p.Write = append(p.Write, scopeKeyPaths(k, opts.Placeholders, opts.SystemSurfacePaths)...)
 	}
 	if isTestSide(opts.ScopeRead, opts.ScopeWrite) {
+		systemPaths := appendUnique(scopeKeyPaths("system-path", opts.Placeholders, opts.SystemSurfacePaths), opts.SystemImplementationPaths...)
 		for _, k := range atdd.SystemImplementationPathKeys {
-			p.DenyRead = append(p.DenyRead, scopeKeyPaths(k, opts.Placeholders, opts.SystemSurfacePaths)...)
+			if k == "system-path" {
+				p.DenyRead = appendUnique(p.DenyRead, systemPaths...)
+				continue
+			}
+			p.DenyRead = appendUnique(p.DenyRead, scopeKeyPaths(k, opts.Placeholders, opts.SystemSurfacePaths)...)
 		}
 		// The system path is mandatory for the read ban: an empty one must
 		// not silently disable it. (system-db-migration-path is optional:
 		// empty means the project has no migrations.)
-		if len(scopeKeyPaths("system-path", opts.Placeholders, opts.SystemSurfacePaths)) == 0 {
+		if len(systemPaths) == 0 {
 			return PathPolicy{}, fmt.Errorf("path hook: test-side dispatch but system-path resolves to no path (no system.path and no tier surface), so the system implementation read ban cannot be enforced")
 		}
 		if len(p.DenyRead) > 0 {
@@ -479,6 +526,18 @@ func buildPathPolicy(opts Options) (PathPolicy, error) {
 		}
 	}
 	return p, nil
+}
+
+// appendUnique appends each non-blank v not already in dst.
+func appendUnique(dst []string, vs ...string) []string {
+	for _, v := range vs {
+		v = strings.TrimSpace(v)
+		if v == "" || slices.Contains(dst, v) {
+			continue
+		}
+		dst = append(dst, v)
+	}
+	return dst
 }
 
 // isTestSide reports whether a scoped dispatch names none of the system's
@@ -523,6 +582,22 @@ func dispatchHookSettings(opts Options) (string, error) {
 		return "", fmt.Errorf("path hook: locate the gh-optivem binary: %w", err)
 	}
 	return HookSettingsJSON(exe, p)
+}
+
+// WriteGuardHookSettings renders the `claude --settings` JSON for an agent run
+// outside a ticket dispatch (the kickoff agents): the PreToolUse hook refuses
+// Edit / Write outside write (repo-relative paths or globs under root, empty
+// means change nothing) and anywhere outside root. Reads stay open.
+func WriteGuardHookSettings(root string, write []string) (string, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("path hook: resolve repository root %q: %w", root, err)
+	}
+	exe, err := hookExecutable()
+	if err != nil {
+		return "", fmt.Errorf("path hook: locate the gh-optivem binary: %w", err)
+	}
+	return HookSettingsJSON(exe, PathPolicy{Root: abs, Write: append([]string(nil), write...)})
 }
 
 // materializeSettings writes settings JSON to a temp file outside the

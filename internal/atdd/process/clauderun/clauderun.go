@@ -148,6 +148,14 @@ type Options struct {
 	// paths for the scope-block render rather than the prose display string.
 	SystemSurfacePaths []string
 
+	// SystemImplementationPaths is every tier path of the system (monolith
+	// system.path; multitier backend and frontend; microservices every
+	// backend service and the frontend), whatever the dispatch's channel.
+	// The PreToolUse path hook denies a test-side dispatch reads of all of
+	// them (optivem/gh-optivem#338), not only the channel's tier that
+	// SystemSurfacePaths names.
+	SystemImplementationPaths []string
+
 	// SurfaceReadPaths is the system's outside surface (API route and UI
 	// page paths, repo-relative paths or globs) a test-side dispatch may
 	// still read although the PreToolUse path hook denies it the rest of

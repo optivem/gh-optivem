@@ -249,12 +249,14 @@ func TestOutOfScope(t *testing.T) {
 }
 
 type fakeClaude struct {
-	prompts []string
-	edit    func()
+	prompts  []string
+	settings []string
+	edit     func()
 }
 
 func (f *fakeClaude) Run(_ context.Context, o clauderun.RunOpts) (clauderun.RunResult, error) {
 	f.prompts = append(f.prompts, o.Prompt)
+	f.settings = append(f.settings, o.HookSettings)
 	if f.edit != nil {
 		f.edit()
 	}
@@ -279,6 +281,25 @@ func TestAgentRunnerEnforcesScope(t *testing.T) {
 	}
 	if len(fc.prompts) != 1 {
 		t.Fatal("agent must have run once")
+	}
+}
+
+// optivem/gh-optivem#338: a kickoff agent runs with the PreToolUse path hook,
+// whose write paths are the agent's write scope.
+func TestAgentRunnerPassesWriteGuardHook(t *testing.T) {
+	fc := &fakeClaude{}
+	r := AgentRunner{Layout: Layout{Root: t.TempDir()}, Claude: fc, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{},
+		Snapshot: func(string) (map[string]string, error) { return map[string]string{}, nil }}
+	if err := r.Run(context.Background(), AgentPrototyper, agentVars(Layout{}, "")); err != nil {
+		t.Fatal(err)
+	}
+	if len(fc.settings) != 1 {
+		t.Fatal("agent must have run once")
+	}
+	for _, want := range []string{"PreToolUse", clauderun.HookCommandName, `--write \"` + MockupsDir + `/\"`} {
+		if !strings.Contains(fc.settings[0], want) {
+			t.Errorf("hook settings %s lack %q", fc.settings[0], want)
+		}
 	}
 }
 

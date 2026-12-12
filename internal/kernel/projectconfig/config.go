@@ -363,7 +363,8 @@ type System struct {
 	DbMigrationPath string `yaml:"db-migration-path,omitempty"`
 
 	// SurfacePaths is the system's outside surface: the repo-relative paths
-	// (directories or path.Match globs) of its API routes and UI pages. A
+	// (directories or globs: `*` within one segment, a `**` segment across
+	// any number of segments) of its API routes and UI pages. A
 	// test-side agent that may not read the system's implementation may still
 	// read these (characterize's acceptance test agent,
 	// optivem/gh-optivem#285). Optional, any architecture; empty means the

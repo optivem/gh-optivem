@@ -1745,6 +1745,9 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			Stdin:         opts.Stdin,
 			Out:           opts.Out,
 		}
+		// Every tier of the system, whatever the channel: the path hook
+		// hides all of them from a test-side agent (optivem/gh-optivem#338).
+		cOpts.SystemImplementationPaths = cfg.SystemImplementationPaths()
 
 		t0 := nowFn()
 		runResult, runErr := clauderun.Dispatch(context.Background(), opts.ClaudeRunDeps, cOpts)

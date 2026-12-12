@@ -129,15 +129,24 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil {
 		return fmt.Errorf("snapshot before %s: %w", name, err)
 	}
+	scope := agentWriteScope(r.Layout)[name]
+	// The PreToolUse path hook refuses an Edit/Write outside the agent's
+	// write scope as it happens (optivem/gh-optivem#338); the snapshot check
+	// below stays for edits made through Bash.
+	hookSettings, err := clauderun.WriteGuardHookSettings(r.Layout.Root, scope)
+	if err != nil {
+		return fmt.Errorf("agent %s: %w", name, err)
+	}
 	if _, err := r.Claude.Run(ctx, clauderun.RunOpts{
-		Prompt:   prompt,
-		Headless: true,
-		Model:    tuning.Model,
-		Effort:   tuning.Effort,
-		Dir:      r.Layout.Root,
-		Stdin:    os.Stdin,
-		Stdout:   r.Stdout,
-		Stderr:   r.Stderr,
+		Prompt:       prompt,
+		Headless:     true,
+		Model:        tuning.Model,
+		Effort:       tuning.Effort,
+		HookSettings: hookSettings,
+		Dir:          r.Layout.Root,
+		Stdin:        os.Stdin,
+		Stdout:       r.Stdout,
+		Stderr:       r.Stderr,
 	}); err != nil {
 		return fmt.Errorf("agent %s failed: %w", name, err)
 	}
@@ -145,7 +154,6 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil {
 		return fmt.Errorf("snapshot after %s: %w", name, err)
 	}
-	scope := agentWriteScope(r.Layout)[name]
 	out := outOfScope(before, after, scope)
 	// The use case diagram sits inside the use cases folder, but it is the
 	// diagram writer's output: the use case writer must not change it.
