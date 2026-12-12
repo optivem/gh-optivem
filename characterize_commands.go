@@ -6,11 +6,18 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/repolocator"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // newCharacterizeCmd implements `gh optivem characterize`. It shares the
@@ -88,6 +95,14 @@ Monolith and multitier projects only.`,
 			exitIfComponentKind("gh optivem characterize", "it writes acceptance tests against a running system, and a component project has no system")
 			exitOnError(f.validate())
 			answer.Feedback = strings.TrimSpace(answer.Feedback)
+			configPath, _ := projectconfig.ResolvePath(projectConfigPath)
+			cwd, _ := os.Getwd()
+			if err := requireSystemTestProject(configPath, f.workspace, cwd); err != nil {
+				if f.headless {
+					_ = driver.NewFailedReport(0, "preflight", err).Write(cmd.OutOrStdout())
+				}
+				exitOnError(err)
+			}
 			runDriverCommand(cmd, &f, driver.Options{ProcessName: driver.CharacterizeProcessName, Checkpoint: &answer}, nil)
 		},
 	}
@@ -95,4 +110,51 @@ Monolith and multitier projects only.`,
 	cmd.Flags().StringVar(&answer.Feedback, "feedback", "", "Feedback for the checkpoint the run is waiting at, in plain language: the step is redone with it")
 	cmd.Flags().BoolVar(&answer.Approve, "approve", false, "Approve the checkpoint the run is waiting at without prompting")
 	return cmd
+}
+
+// requireSystemTestProject stops characterize before anything runs when the
+// repository has no system test project: characterize writes into one and
+// never creates it, so it names the command that does
+// (optivem/gh-optivem#304). The project is present when gh-optivem.yaml
+// exists and declares system-test (a path or a repo), and, for a system test
+// project with a path, that path exists on disk under the system-test repo's
+// local clone, resolved as the preflight resolves it (repolocator, from
+// --workspace and the working directory; the directory of gh-optivem.yaml
+// when system-test.repo is empty). A config file that does not load, or a
+// repo that does not resolve to a clone, is left to the preflight, which
+// reports it as before.
+func requireSystemTestProject(configPath, workspace, cwd string) error {
+	missing := func(why string) error {
+		return fmt.Errorf("characterize: no system test project (%s); run `gh optivem init` to create it, then run `gh optivem characterize` again", why)
+	}
+	if _, err := os.Stat(configPath); errors.Is(err, fs.ErrNotExist) {
+		return missing(fmt.Sprintf("no %s", configPath))
+	}
+	cfg, err := projectconfig.LoadFromPath(configPath)
+	if err != nil {
+		return nil
+	}
+	st := cfg.SystemTest
+	if st.Path == "" && st.Repo == "" {
+		return missing(fmt.Sprintf("%s declares no system-test", configPath))
+	}
+	if st.Path == "" {
+		return nil
+	}
+	root := filepath.Dir(configPath)
+	if st.Repo != "" {
+		res, err := repolocator.Resolve(cfg, workspace, cwd)
+		if err != nil || res.Local[st.Repo] == "" {
+			return nil
+		}
+		root = res.Local[st.Repo]
+	}
+	dir := st.Path
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(root, dir)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return missing(fmt.Sprintf("system-test.path %s does not exist", dir))
+	}
+	return nil
 }

@@ -5,6 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // TestNewCharacterizeCmd_Wiring: a top-level, argument-free command with the
@@ -63,5 +67,68 @@ func TestCharacterizeReferenceFlag(t *testing.T) {
 	}
 	if err := (&driverRunFlags{reference: file, keepRuns: 10, keepRunHistory: 100}).validate(); err == nil {
 		t.Error("a file must be rejected")
+	}
+}
+
+// writeCharacterizeConfig writes cfg as <workspace>/shop/gh-optivem.yaml (the
+// clone of myorg/shop under the workspace) and returns the workspace and the
+// config path.
+func writeCharacterizeConfig(t *testing.T, cfg *projectconfig.Config) (workspace, configPath string) {
+	t.Helper()
+	workspace = t.TempDir()
+	clone := filepath.Join(workspace, "shop")
+	if err := os.MkdirAll(clone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := yaml.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	configPath = filepath.Join(clone, "gh-optivem.yaml")
+	if err := os.WriteFile(configPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return workspace, configPath
+}
+
+// TestRequireSystemTestProject_MissingNamesInit: with no system test project,
+// characterize stops before anything runs (requireSystemTestProject runs
+// before runDriverCommand, so no agent is dispatched) and names
+// `gh optivem init` (optivem/gh-optivem#304).
+func TestRequireSystemTestProject_MissingNamesInit(t *testing.T) {
+	t.Parallel()
+	noSystemTest := minimalMonolithConfig(t)
+	noSystemTest.SystemTest = projectconfig.TierSpec{}
+	wsNoTier, pathNoTier := writeCharacterizeConfig(t, noSystemTest)
+	wsNoDir, pathNoDir := writeCharacterizeConfig(t, minimalMonolithConfig(t))
+
+	cases := map[string]struct{ configPath, workspace, why string }{
+		"no gh-optivem.yaml":     {filepath.Join(t.TempDir(), "gh-optivem.yaml"), "", "no "},
+		"no system-test section": {pathNoTier, wsNoTier, "declares no system-test"},
+		"system-test path gone":  {pathNoDir, wsNoDir, "does not exist"},
+	}
+	for name, tc := range cases {
+		err := requireSystemTestProject(tc.configPath, tc.workspace, tc.workspace)
+		if err == nil {
+			t.Errorf("%s: want an error, got nil", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "`gh optivem init`") || !strings.Contains(err.Error(), tc.why) {
+			t.Errorf("%s: error %q should name `gh optivem init` and say %q", name, err, tc.why)
+		}
+	}
+}
+
+// TestRequireSystemTestProject_PresentRunsAsBefore: with the system test
+// project on disk, the check passes and characterize goes on to the driver.
+func TestRequireSystemTestProject_PresentRunsAsBefore(t *testing.T) {
+	t.Parallel()
+	cfg := minimalMonolithConfig(t)
+	workspace, configPath := writeCharacterizeConfig(t, cfg)
+	if err := os.MkdirAll(filepath.Join(workspace, "shop", cfg.SystemTest.Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireSystemTestProject(configPath, workspace, workspace); err != nil {
+		t.Errorf("requireSystemTestProject = %v, want nil", err)
 	}
 }
