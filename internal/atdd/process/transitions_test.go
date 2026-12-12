@@ -1383,45 +1383,65 @@ func TestImplementTicket_StoryMergesIntoUseCasesFirst(t *testing.T) {
 	}
 }
 
-// The WIP gate is stripped once every touched channel is green, for stories and
-// bugs alike, before the story-only acceptance-criteria policy (plan
-// 20261109-1300).
-func TestChangeSystemBehavior_RemovesWipGateAfterGreen(t *testing.T) {
+// Once the test side is verified red, its new tests are listed as expected to
+// fail and the list is committed; once every touched channel is green the
+// ticket's entries are removed and the removal committed, for stories and bugs
+// alike, before the story-only acceptance-criteria policy
+// (optivem/gh-optivem#288).
+func TestChangeSystemBehavior_PendingListAroundGreen(t *testing.T) {
 	eng := loadSnapshot(t)
 	csb := eng.Processes["change-system-behavior"]
 
-	wantEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "REMOVE_WIP_GATE", "")
-	wantEdge(t, csb, "REMOVE_WIP_GATE", "COMMIT_WIP_GATE_REMOVAL", "")
-	wantEdge(t, csb, "COMMIT_WIP_GATE_REMOVAL", "GATE_STORY_AC_POLICY", "")
-	if got := csb.Nodes["REMOVE_WIP_GATE"].Raw.Action; got != "remove-wip-gate" {
-		t.Errorf("REMOVE_WIP_GATE action = %q, want remove-wip-gate", got)
+	wantEdge(t, csb, "WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS", "LIST_PENDING_TESTS", "")
+	wantEdge(t, csb, "LIST_PENDING_TESTS", "COMMIT_PENDING_TESTS", "")
+	wantEdge(t, csb, "COMMIT_PENDING_TESTS", "IMPLEMENT_AND_VERIFY_SYSTEM", "")
+	wantEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "REMOVE_PENDING_TESTS", "")
+	wantEdge(t, csb, "REMOVE_PENDING_TESTS", "COMMIT_PENDING_TESTS_REMOVAL", "")
+	wantEdge(t, csb, "COMMIT_PENDING_TESTS_REMOVAL", "GATE_STORY_AC_POLICY", "")
+	for id, want := range map[string]string{"LIST_PENDING_TESTS": "list-pending-tests", "REMOVE_PENDING_TESTS": "remove-pending-tests"} {
+		if got := csb.Nodes[id].Raw.Action; got != want {
+			t.Errorf("%s action = %q, want %s", id, got, want)
+		}
 	}
-	commit := csb.Nodes["COMMIT_WIP_GATE_REMOVAL"]
-	if commit.Raw.Process != "commit" || commit.Raw.Params["category"] != "test-commit" {
-		t.Errorf("COMMIT_WIP_GATE_REMOVAL = process %q category %q, want commit / test-commit", commit.Raw.Process, commit.Raw.Params["category"])
+	for _, id := range []string{"COMMIT_PENDING_TESTS", "COMMIT_PENDING_TESTS_REMOVAL"} {
+		commit := csb.Nodes[id]
+		if commit.Raw.Process != "commit" || commit.Raw.Params["category"] != "test-commit" {
+			t.Errorf("%s = process %q category %q, want commit / test-commit", id, commit.Raw.Process, commit.Raw.Params["category"])
+		}
 	}
 }
 
-func TestCoverSystemBehavior_RemovesWipGateAfterPassingTests(t *testing.T) {
+// Covered tests pass against the existing system: nothing is listed as
+// expected to fail, so the cover path ends right after its passing tests.
+func TestCoverSystemBehavior_NoPendingList(t *testing.T) {
 	eng := loadSnapshot(t)
 	cover := eng.Processes["cover-system-behavior"]
 
-	wantEdge(t, cover, "WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS", "REMOVE_WIP_GATE", "")
-	wantEdge(t, cover, "REMOVE_WIP_GATE", "COMMIT_WIP_GATE_REMOVAL", "")
-	wantEdge(t, cover, "COMMIT_WIP_GATE_REMOVAL", "COVER_END", "")
-	notEdge(t, cover, "WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS", "COVER_END")
+	wantEdge(t, cover, "WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS", "COVER_END", "")
+}
+
+// No flow keeps the retired WIP gate (optivem/gh-optivem#288).
+func TestNoWipGateNodes(t *testing.T) {
+	eng := loadSnapshot(t)
+	for pid, proc := range eng.Processes {
+		for id, n := range proc.Nodes {
+			if strings.Contains(id, "WIP_GATE") || n.Raw.Action == "remove-wip-gate" {
+				t.Errorf("%s/%s still carries the WIP gate", pid, id)
+			}
+		}
+	}
 }
 
 // A story deletes its acceptance criteria from the use cases once, after the
-// system GREEN step (every channel clone green and committed) and the WIP-gate
-// removal, and before the refactor, then commits the deletion (plan
+// system GREEN step (every channel clone green and committed) and the
+// pending-list removal, and before the refactor, then commits the deletion (plan
 // 20261109-1258). Bugs skip it: they carry no merged-criteria. The deletion is
 // a deterministic service task, not an agent or a command.
 func TestChangeSystemBehavior_StoryDeletesGreenCriteria(t *testing.T) {
 	eng := loadSnapshot(t)
 	csb := eng.Processes["change-system-behavior"]
 
-	wantEdge(t, csb, "COMMIT_WIP_GATE_REMOVAL", "GATE_STORY_AC_POLICY", "")
+	wantEdge(t, csb, "COMMIT_PENDING_TESTS_REMOVAL", "GATE_STORY_AC_POLICY", "")
 	notEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "REFACTOR_OPPORTUNISTICALLY")
 	wantEdge(t, csb, "GATE_STORY_AC_POLICY", "CHECK_STORY_CRITERIA_GREEN", "ticket-kind == story")
 	wantEdge(t, csb, "CHECK_STORY_CRITERIA_GREEN", "APPLY_AC_POLICY", "")

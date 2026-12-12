@@ -1013,25 +1013,12 @@ func renderPrompt(opts Options) (string, error) {
 	// non-empty so an absent value surfaces via findUnfilledPlaceholders
 	// rather than silently substituting "" when the prompt references it.
 	registerIfNonEmpty(params, "ticket-id", opts.TicketID)
-	// WIP-gate marker (acceptance-test-writer). The gate is
-	// ticket-independent — it keys on the GH_OPTIVEM_RUN_WIP_TESTS
-	// env var, not a per-ticket reason — so the renderer takes only the
-	// language. Same load-bearing pattern as Language: register only
-	// when the helper returns a non-empty string (language recognised);
-	// otherwise findUnfilledPlaceholders fails the dispatch fast when
-	// the prompt body references ${gate-marker-example}. Inlining the
-	// marker shape here replaces the previous "go read the
-	// language-equivalents row" instruction in the agent body — the row
-	// is out of scope and the agent was forced to grep in-scope tests
-	// to reverse-engineer the syntax (3-5 wasted tool calls per
-	// dispatch).
-	registerIfNonEmpty(params, "gate-marker-example", renderGateMarkerExample(opts.Language))
 	// Isolation marker (acceptance-test-writer). Mirrors the Gherkin
 	// `@isolated` tag in the Acceptance Criteria onto the test's
 	// language isolation shape (class-level @Isolated("reason") in Java,
 	// [Isolated("reason")] in C#, the serial-mode describe wrapper in
-	// TypeScript). Same load-bearing registration as
-	// the WIP gate above: register only when the language is recognised,
+	// TypeScript). Load-bearing registration: register only when the
+	// language is recognised,
 	// else findUnfilledPlaceholders fails the dispatch fast when the
 	// prompt references ${isolated-marker-example}. The per-language
 	// shapes are non-obvious and live outside the agent's read scope, so
@@ -1454,52 +1441,16 @@ func RenderScopeBlock(read, write []string, paths map[string]string, rationale s
 	return renderScopeBlock(read, write, paths, rationale, systemSurface, hasExternalSystems)
 }
 
-// renderGateMarkerExample inlines the per-language WIP-gate snippet the
-// acceptance-test-writer prepends to every AT method, via
-// ${gate-marker-example}. Previously the agent had to look up the
-// syntax in the language-equivalents reference doc (which is out of
-// scope under the agent's `read:` set) or grep the in-scope test tree
-// to reverse-engineer it — 3-5 wasted tool calls per dispatch. With
-// the snippet inlined the agent reads the target test file once and
-// edits it.
-//
-// The gate is ticket-independent, so it carries no per-ticket reason
-// string (unlike the disable marker it replaces). It stays in the
-// committed code while the test is work in progress; once the ticket's
-// tests are green, the remove-wip-gate service task strips it from the
-// ticket's test-names (actions/wip_gate.go, plan 20261109-1300).
-// The gate keys on the GH_OPTIVEM_RUN_WIP_TESTS env var, which only
-// the ATDD orchestrator sets (=1) when it runs verify steps; regular
-// CI, local `mvn test` / `dotnet test` / `npx playwright test`, and
-// IDE runs leave it unset, so the AT is skipped until remove-wip-gate
-// strips the gate at Green.
-//
-// Returns "" when `lang` is empty or unrecognised (see
-// readMarkerSnippet); the caller registers the placeholder only when non-empty so
-// an absent value surfaces via findUnfilledPlaceholders rather than
-// silently substituting "". The snippet body lives in
-// runtime/shared/wip-gate-<suffix>.md (embedded via assets.FS) so it is
-// visible/editable as prose rather than a buried Go literal, and is
-// shaped as an *additive* gate layered onto the scaffold's
-// channel-parameterized declaration — never a standalone test method
-// (the standalone shape regressed rehearsal-71 by dropping
-// @TestTemplate/@Channel). Adding a new language requires creating its
-// wip-gate-<suffix>.md asset AND adding it to markerSnippetAssetSuffix.
-func renderGateMarkerExample(lang string) string {
-	return readMarkerSnippet("wip-gate-", lang)
-}
-
 // renderIsolatedMarkerExample inlines the per-language isolation snippet
 // the acceptance-test-writer applies to a test whose source scenario
 // carries the Gherkin `@isolated` tag, via ${isolated-marker-example}.
-// It is the isolation twin of renderGateMarkerExample: the writer is a
+// The writer is a
 // mechanical 1:1 translator, so the per-language shape (class-level
 // @Isolated("reason") in Java, [Isolated("reason")] in C#, the
 // serial-mode describe wrapper in TypeScript) is injected rather
 // than reverse-engineered from out-of-scope sibling tests.
 //
-// Unlike the WIP gate the isolation shape is class/describe-level, not
-// per-method: an isolated scenario yields a dedicated isolated test
+// The isolation shape is class/describe-level, not per-method: an isolated scenario yields a dedicated isolated test
 // class/describe block.
 //
 // Returns "" when `lang` is empty or unrecognised (see
@@ -1561,7 +1512,7 @@ func renderTraceabilitySection(scenarioCriteria string) string {
 			b.WriteString("- " + line + "\n")
 		}
 	}
-	b.WriteString("\nTag syntax: Java `@Tag(\"UC-001.3\")`; .NET `[Trait(\"tag\", \"UC-001.3\")]` (one per id; the trait name must be lowercase `tag`); TypeScript the annotation `{ annotation: { type: \"tag\", description: \"UC-001.3\" } }` (or the repo's own helper that wraps it). Only the `UC-NNN.M` id goes on the test, never the use case's `@narrative-…` tags. Add the tag next to the test's existing annotations; it never replaces the channel or WIP-gate declarations.\n")
+	b.WriteString("\nTag syntax: Java `@Tag(\"UC-001.3\")`; .NET `[Trait(\"tag\", \"UC-001.3\")]` (one per id; the trait name must be lowercase `tag`); TypeScript the annotation `{ annotation: { type: \"tag\", description: \"UC-001.3\" } }` (or the repo's own helper that wraps it). Only the `UC-NNN.M` id goes on the test, never the use case's `@narrative-…` tags. Add the tag next to the test's existing annotations; it never replaces the channel declarations.\n")
 	return b.String()
 }
 

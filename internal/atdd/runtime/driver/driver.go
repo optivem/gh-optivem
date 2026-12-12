@@ -988,7 +988,7 @@ func seedScopeState(sCtx *statemachine.Context, cfg *projectconfig.Config) {
 // primaryLanguage picks the language seeded into ctx.State["language"] for
 // every dispatch in this run: cfg.SystemTest.Lang. ATDD writes system-test
 // code (tests, DSL, drivers), so the per-language prompt guidance keyed on
-// ${language} (e.g. the WIP-gate and isolation marker snippets) addresses
+// ${language} (e.g. the isolation marker snippets) addresses
 // the system-test language. The system language (system.lang /
 // system.backend.lang / system.frontend.lang / per-service lang) is
 // informational for ATDD and never consulted here, so an unrecognized

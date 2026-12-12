@@ -28,7 +28,7 @@ func TestGraphInvariants_SnapshotIsClean(t *testing.T) {
 }
 
 // The post-green carve-out of commit-is-verified only excuses an
-// apply-ac-policy (or remove-wip-gate) predecessor that is itself reached from
+// apply-ac-policy (or remove-pending-tests) predecessor that is itself reached from
 // implement-and-verify-system; a bare apply → commit chain still violates.
 func TestGraphInvariants_AcPolicyCommitNeedsVerifiedSystem(t *testing.T) {
 	const stub = `

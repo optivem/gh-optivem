@@ -128,10 +128,12 @@ func RegisterAll(r *Registry, deps Deps) {
 	// CONTRADICTORY_TESTS_HALT) instead of the generic STOP_SCOPE_VIOLATION.
 	// See scope_exception.go.
 	r.Register("categorize-scope-exception", a.categorizeScopeException)
-	// WIP-gate removal at Green (plan 20261109-1300). Strips the
-	// GH_OPTIVEM_RUN_WIP_TESTS gate from the ticket's acceptance tests once they
-	// pass on every touched channel, so CI runs them from then on. See wip_gate.go.
-	r.Register("remove-wip-gate", a.removeWipGate)
+	// Expected-to-fail list (optivem/gh-optivem#288). Lists the ticket's new
+	// acceptance tests in system-test/pending-tests.txt once the test side is
+	// verified red, and removes them once they pass on every touched channel.
+	// See pending_tests.go.
+	r.Register("list-pending-tests", a.listPendingTests)
+	r.Register("remove-pending-tests", a.removePendingTests)
 	// Acceptance-criteria policy at Green (plan 20261109-1258). Deletes the
 	// story's merged-criteria from the use cases once its acceptance tests are
 	// green; the tagged tests are the spec from then on. See ac_policy.go.

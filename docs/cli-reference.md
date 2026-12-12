@@ -500,7 +500,7 @@ The system starts once and stops at the end. The run then goes:
 2. **Pilot**: the proposed use case and the use cases it depends on, in dependency order. Per use case: narrative, acceptance criteria, then the tests (external systems, acceptance tests, DSL, drivers) until they pass against the running system. You approve after each of the three steps; a "no" asks "What should change?" and redoes the step with your answer.
 3. **Scaling**: every other use case, the same steps, unattended. A use case that turns out to need one not done yet is deferred behind it.
 
-Each use case then gets its WIP gate removed and its acceptance criteria deleted (the tagged tests are the spec; `gh optivem spec generate` renders them readable). Every step commits, e.g. `#characterize Characterize legacy system - ACCEPTANCE TESTS (UC-001)`.
+Each use case then gets its acceptance criteria deleted (the tagged tests are the spec; `gh optivem spec generate` renders them readable). Every step commits, e.g. `#characterize Characterize legacy system - ACCEPTANCE TESTS (UC-001)`.
 
 - **Safety gate**: after every commit, and once at the end, the run checks that no system code changed since it started (committed, uncommitted or new files under the system paths) and that no test assertion was removed. Either one halts the run; there is no fix agent for it. Failing tests are fixed by a characterization fixer that may edit tests, DSL, drivers, stubs and simulators, never system code.
 - **External stand-ins**: stubs and simulators may change; when they do, the run restarts only them with `gh optivem system start --restart --external-only` (see [Start system](#start-system)).

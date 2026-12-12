@@ -27,11 +27,7 @@ You may read the system's **outside surface** only: its API routes (the controll
 
 ## Steps
 
-1. **Acceptance tests** (`${at-test}`): one test per acceptance criterion, a 1:1 translation. Tag each test with the criterion's `@UC-NNN.M` id as the traceability section above shows. Model each test on the existing sibling test (same area): copy its shape, annotations and channel parameterization. Add the WIP gate to every test you add, alongside its channel annotations (the gate is additive):
-
-   ${gate-marker-example}
-
-   Do not remove the gate: the run removes it once the use case's tests are green. When a scenario carries the bare Gherkin `@isolated` tag, use the isolation shape below (lift an adjacent `# isolated: ...` reason verbatim, never invent one); an untagged scenario stays plain:
+1. **Acceptance tests** (`${at-test}`): one test per acceptance criterion, a 1:1 translation. Tag each test with the criterion's `@UC-NNN.M` id as the traceability section above shows. Model each test on the existing sibling test (same area): copy its shape, annotations and channel parameterization. Add no gate, skip or work-in-progress annotation to a test: these tests pin behaviour the system already has, so they pass from the start (optivem/gh-optivem#288). When a scenario carries the bare Gherkin `@isolated` tag, use the isolation shape below (lift an adjacent `# isolated: ...` reason verbatim, never invent one); an untagged scenario stays plain:
 
    ${isolated-marker-example}
 

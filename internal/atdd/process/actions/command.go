@@ -3,7 +3,6 @@ package actions
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -95,13 +94,6 @@ func shellEscape(s string) string {
 // consumer of the false branch (it dispatches `fix` with
 // failure-kind = "command-failed"). Empty `command` is a wiring bug, so
 // surfaces as Err.
-// wipTestsEnvVar gates the work-in-progress acceptance tests the
-// acceptance-test-writer emits. Only the orchestrator's own verify runs
-// set it (=1), lifting the gate for that invocation; see runCommand and
-// clauderun.renderGateMarkerExample. The literal must stay in sync with
-// the value the per-language gate annotations check against.
-const wipTestsEnvVar = "GH_OPTIVEM_RUN_WIP_TESTS"
-
 func (a actions) runCommand(ctx *statemachine.Context) statemachine.Outcome {
 	cmd := strings.TrimSpace(ctx.Params["command"])
 	if cmd == "" {
@@ -119,19 +111,6 @@ func (a actions) runCommand(ctx *statemachine.Context) statemachine.Outcome {
 	cmd, err := a.appendCommandFlags(ctx, cmd, isTestRun, isCommit)
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("run-command: %w", err)}
-	}
-	// Lift the WIP gate on the acceptance tests for the
-	// orchestrator's own verify runs only. The gated AT methods key on
-	// GH_OPTIVEM_RUN_WIP_TESTS (see clauderun.renderGateMarkerExample);
-	// we set it to "1" here — and nowhere else — so the child
-	// `gh optivem system-test run`, and the `mvn` / `dotnet` / `playwright` it
-	// shells out to, inherits it through the process environment.
-	// Operator, CI, and IDE invocations never traverse this path, so the
-	// gate keeps the WIP tests silently skipped there. Restored on return
-	// so the var cannot leak into a later non-test dispatch in the same
-	// (single-threaded) orchestrator process.
-	if isTestRun {
-		defer liftWipGate()()
 	}
 	runStarted := time.Now()
 	result, err := a.runShell(cmd)
@@ -200,20 +179,6 @@ func (a actions) commitTrailers(ctx *statemachine.Context) ([]string, error) {
 		return nil, err
 	}
 	return a.deps.Engine.CommitTrailers(ctx)
-}
-
-// liftWipGate sets the WIP-tests env var to "1" and returns a function that
-// restores its previous state (set to the prior value, or unset).
-func liftWipGate() func() {
-	prev, had := os.LookupEnv(wipTestsEnvVar)
-	os.Setenv(wipTestsEnvVar, "1")
-	return func() {
-		if had {
-			os.Setenv(wipTestsEnvVar, prev)
-		} else {
-			os.Unsetenv(wipTestsEnvVar)
-		}
-	}
 }
 
 func testOutcomeLabel(succeeded bool) string {

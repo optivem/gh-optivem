@@ -169,8 +169,7 @@ func setOrUnset[T string | []string](ctx *statemachine.Context, key string, v T)
 	ctx.Set(key, v)
 }
 
-// useCaseTestNames returns the acceptance tests under at-test (read where
-// remove-wip-gate reads them) tagged with a criterion of one of the use
+// useCaseTestNames returns the acceptance tests under at-test tagged with a criterion of one of the use
 // cases. An at-test directory that does not exist yet holds no tests.
 func (a actions) useCaseTestNames(cfg *projectconfig.Config, useCases []string) ([]string, error) {
 	roots, err := ResolveLayerPaths([]string{"at-test"}, cfg)

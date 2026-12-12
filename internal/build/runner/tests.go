@@ -155,7 +155,19 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 	// registered reads those reports after the runner exits, and an early
 	// abort leaves the isolated partitions' reports absent (plan 20260629-1726).
 
+	runStart := time.Now()
 	results = runSuites(suites, tests, testsCwd, opts, wantNames, &tally, results)
+
+	// A full run honours the expected-to-fail list (optivem/gh-optivem#288).
+	// Filtered runs (the orchestrator's named verifies, --sample, --use-case)
+	// report the raw result: a listed test that fails there is a red.
+	if !filteredRun(opts) {
+		if path := FindPendingTestsFile(testsCwd); path != "" {
+			if handled, err := reconcilePending(path, tests, testsCwd, suites, runStart, &tally); handled {
+				return err
+			}
+		}
+	}
 
 	return checkRunOutcome(tests, testsCwd, opts, &tally, wantNames)
 }
@@ -237,7 +249,7 @@ func checkRunOutcome(tests *TestsConfig, testsCwd string, opts TestOptions, tall
 			return err
 		}
 		if len(nowhere) > 0 {
-			return fmt.Errorf("requested test(s) never executed: %s — not found in any selected suite; check the test name, that it compiled, and that it isn't gated off (e.g. GH_OPTIVEM_RUN_WIP_TESTS)", strings.Join(nowhere, ", "))
+			return fmt.Errorf("requested test(s) never executed: %s — not found in any selected suite; check the test name and that it compiled", strings.Join(nowhere, ", "))
 		}
 		fmt.Fprintf(os.Stdout, "Skipped — requested test(s) %s are not registered for the selected suite(s) but exist in another channel/suite; nothing to verify here.\n", strings.Join(skipped, ", "))
 		return nil
@@ -449,8 +461,8 @@ func NamesExecutedIn(tests *TestsConfig, testsCwd string, suiteIDs, testNames []
 // Skipped testcases are excluded (see executedTestNames): a test skipped on a
 // channel did not execute there, so that channel reads as not touched. This is
 // the report-read counterpart of the run-side cross-channel skip net in
-// RunTests. WIP-gated tests stay counted because the RED verify runs with
-// GH_OPTIVEM_RUN_WIP_TESTS=1, so they execute (and fail) rather than skip.
+// RunTests. Pending (expected-to-fail) tests stay counted: they carry no
+// annotation, so they execute (and fail) rather than skip.
 //
 // Only suites the project actually declares AND that carry a TestCountPath
 // contribute names; an unknown id (or a TestCountPath-less suite) is skipped,

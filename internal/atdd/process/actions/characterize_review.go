@@ -18,8 +18,8 @@ import (
 // (open-review-pr, optivem/gh-optivem#299); the merge is the approval.
 //
 //   - start-review-branch checks out the review branch of the current
-//     resumable unit, so the unit's steps (the test layers, the WIP gate
-//     removal, the criteria deletion) commit on it; the PR step then pushes
+//     resumable unit, so the unit's steps (the test layers and the
+//     criteria deletion) commit on it; the PR step then pushes
 //     it and opens the PR against review-base;
 //   - file-suspicious-behaviour files one `human` ticket per behaviour the
 //     spec agent flagged as looking wrong (the test still pins it), and writes

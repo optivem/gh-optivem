@@ -155,10 +155,10 @@ var infraPatterns = []infraPattern{
 		// now expected (a named test lives only in the partition matching its
 		// tags/channel), so the runner no longer fails per-suite — it fails only
 		// when the name ran nowhere across the union. That is a wiring/typo/
-		// gated-off fault (e.g. GH_OPTIVEM_RUN_WIP_TESTS never lifted), never a
+		// not-compiled fault, never a
 		// legitimate red, so route it to the infra halt with a presence-specific
 		// label rather than the stale "did they compile?" wording.
-		label: "requested test never executed — wrong name, gated off (GH_OPTIVEM_RUN_WIP_TESTS), or wrong suite/partition?",
+		label: "requested test never executed — wrong name, not compiled, or wrong suite/partition?",
 		re:    regexp.MustCompile(`(?i)requested test\S* never executed`),
 	},
 	{

@@ -53,8 +53,8 @@ The run starts the system once, then:
        spec yet is specced in the same PR. The run stops there; merge it
        and run again.
      - the tests PR: the acceptance tests (external systems, acceptance
-       tests, DSL, drivers) until they pass against the running system, the
-       WIP gate removal and the criteria deletion (the tagged tests are the
+       tests, DSL, drivers) until they pass against the running system, and
+       the criteria deletion (the tagged tests are the
        specification; 'gh optivem spec generate' renders them readable).
        Behaviour the agent finds suspicious is still pinned by the tests;
        each one gets a ticket labelled human ("keep it, or file a Bug?"),

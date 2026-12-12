@@ -79,8 +79,6 @@ type charRun struct {
 	agentParams []agentDispatch
 	// testRuns is every `system-test run`: suite and test-names.
 	testRuns []testRun
-	// wipNames is the test-names each remove-wip-gate saw.
-	wipNames []string
 	// prParams is the ctx.Params each open-review-pr saw.
 	prParams []map[string]string
 	err      error
@@ -257,9 +255,6 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	case "record-start-commits", "delete-use-case-criteria",
 		"validate-channels-registered", "validate-external-systems-registered",
 		"snapshot-working-tree", "snapshot-stand-ins":
-	case "remove-wip-gate":
-		names, _ := ctx.Get("test-names").([]string)
-		b.run.wipNames = append(b.run.wipNames, strings.Join(names, ","))
 	case "pick-next-use-case":
 		b.pickNextUseCase(ctx)
 	case "open-review-pr":
@@ -486,7 +481,7 @@ func happyScenario() *charScenario {
 
 // 1. The characterize happy path, end to end, as if every review PR were
 // merged: the diagram confirmed in its PR, the use cases by priority, each
-// one's spec in its spec PR, then its tests, WIP gate removal and criteria
+// one's spec in its spec PR, then its tests and criteria
 // deletion committed on its review branch and offered in its tests PR, then
 // the final safety gate and the system stop.
 func TestCharacterize_HappyPath(t *testing.T) {
@@ -514,7 +509,6 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"agent:legacy-acceptance-test-writer", "cmd:run-tests", "commit:ACCEPTANCE TESTS (UC-001)",
 		"action:validate-channels-registered",
 		"action:file-suspicious-behaviour",
-		"action:remove-wip-gate", "commit:WIP GATE REMOVAL (UC-001)",
 		"action:delete-use-case-criteria", "commit:CRITERIA DELETION (UC-001)",
 		"pr:Characterize UC-001: tests",
 		// Tail.
@@ -531,7 +525,6 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"DSL (external: erp)",
 		"EXTERNAL SYSTEMS (UC-001)",
 		"ACCEPTANCE TESTS (UC-001)",
-		"WIP GATE REMOVAL (UC-001)",
 		"CRITERIA DELETION (UC-001)",
 	}
 	if got := run.commits(); !slices.Equal(got, wantCommits) {
@@ -584,9 +577,12 @@ func TestCharacterize_HappyPath(t *testing.T) {
 	if got := run.count("action:check-system-unchanged"); got != 5 {
 		t.Errorf("check-system-unchanged ran %d times, want 5", got)
 	}
-	// The WIP gate removal gets the use case's tests only.
-	if !slices.Equal(run.wipNames, []string{"at_UC-001"}) {
-		t.Errorf("remove-wip-gate test-names = %q, want UC-001's", run.wipNames)
+	// Characterization tests pass against the unchanged system: nothing is
+	// listed as expected to fail, so nothing is removed (optivem/gh-optivem#288).
+	for _, a := range []string{"action:list-pending-tests", "action:remove-pending-tests"} {
+		if got := run.count(a); got != 0 {
+			t.Errorf("%s ran %d times on characterize, want 0", a, got)
+		}
 	}
 	if got := run.count("agent:contract-test-writer"); got != 1 {
 		t.Errorf("contract-test-writer dispatched %d times, want 1", got)
@@ -949,7 +945,7 @@ func TestCharacterizeAcceptanceTests_OneAgent(t *testing.T) {
 	layers := eng.Processes["characterize-test-layers"]
 	wantEdge(t, layers, "RESTAMP_BEFORE_ACCEPTANCE_TESTS", "ACCEPTANCE_TEST_LAYER", "")
 	wantEdge(t, layers, "ACCEPTANCE_TEST_LAYER", "SAFETY_GATE_ACCEPTANCE_TESTS", "")
-	wantEdge(t, layers, "SAFETY_GATE_ACCEPTANCE_TESTS", "RESTAMP_FOR_WIP_GATE_REMOVAL", "")
+	wantEdge(t, layers, "SAFETY_GATE_ACCEPTANCE_TESTS", "RESTAMP_AFTER_TEST_LAYERS", "")
 	if p := layers.Nodes["ACCEPTANCE_TEST_LAYER"].Raw.Process; p != "characterize-acceptance-tests" {
 		t.Errorf("ACCEPTANCE_TEST_LAYER calls %q", p)
 	}
@@ -1514,7 +1510,7 @@ func TestCharacterize_UseCaseOpensSpecPR(t *testing.T) {
 
 // optivem/gh-optivem#296: once the spec PR is merged, a later call skips the
 // spec (its merged PR proves it done, trailers or not), writes the tests on
-// their review branch (every layer, the WIP gate removal and the criteria
+// their review branch (every layer and the criteria
 // deletion committed there, each through the safety gate) and opens the tests
 // PR against the branch it started from, then ends.
 func TestCharacterize_MergedSpecOpensTestsPR(t *testing.T) {
@@ -1538,7 +1534,6 @@ func TestCharacterize_MergedSpecOpensTestsPR(t *testing.T) {
 		"action:start-review-branch",
 		"commit:ACCEPTANCE TESTS (UC-001)",
 		"action:file-suspicious-behaviour",
-		"commit:WIP GATE REMOVAL (UC-001)",
 		"commit:CRITERIA DELETION (UC-001)",
 		"pr:Characterize UC-001: tests")
 	if last := run.events[len(run.events)-1]; last != "pr:Characterize UC-001: tests" {

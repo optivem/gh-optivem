@@ -93,14 +93,19 @@ func CheckInvariants(eng *Engine) []Violation {
 //
 // Exception — the post-green bookkeeping commits. Once every channel's
 // implement-and-verify-system clone is green (each clone ends in its own
-// verified COMMIT_SYSTEM), the WIP gate is removed (plan 20261109-1300) and a
+// verified COMMIT_SYSTEM), the ticket's tests leave the expected-to-fail list
+// (remove-pending-tests, optivem/gh-optivem#288) and a
 // story's acceptance criteria are deleted from the use cases (apply-ac-policy,
 // plan 20261109-1258), each committed right away. Those commits' dispatching
-// predecessors are the remove-wip-gate / apply-ac-policy service tasks,
+// predecessors are the remove-pending-tests / apply-ac-policy service tasks,
 // accepted iff the step is itself reached only from verified-green work. See
 // isVerifiedPostGreenStep. Characterize (plan 20261110-1130) does the same per
-// use case after its characterize-test-layers call (remove-wip-gate, then
-// delete-use-case-criteria).
+// use case after its characterize-test-layers call (delete-use-case-criteria).
+//
+// Exception — the post-red bookkeeping commit. Once the test side is verified
+// red (write-acceptance-tests-and-system-adapters with expected-test-result
+// failure), list-pending-tests lists the new tests as expected to fail and the
+// list is committed. See isVerifiedPostRedStep.
 func ruleCommitIsVerified(eng *Engine) []Violation {
 	const rule = "commit-is-verified"
 	var out []Violation
@@ -128,7 +133,7 @@ func commitVerifiedViolations(proc *Process, node Node, rule string) []Violation
 	}
 	for _, pred := range preds {
 		pn := proc.Nodes[pred]
-		if isVerifyingPredecessor(pn, compileOnly) || isVerifiedPostGreenStep(proc, pn, 0) || isSpecWriter(pn) {
+		if isVerifyingPredecessor(pn, compileOnly) || isVerifiedPostGreenStep(proc, pn, 0) || isVerifiedPostRedStep(proc, pn) || isSpecWriter(pn) {
 			continue
 		}
 		out = append(out, Violation{
@@ -178,16 +183,16 @@ func isSpecWriter(pn Node) bool {
 // postGreenActions are the service-task actions of the post-green
 // bookkeeping steps whose commits carry no verify of their own.
 var postGreenActions = map[string]bool{
-	"remove-wip-gate":          true, // plan 20261109-1300
+	"remove-pending-tests":     true, // optivem/gh-optivem#288
 	"apply-ac-policy":          true, // plan 20261109-1258
 	"delete-use-case-criteria": true, // plan 20261110-1130 (per use case)
 	// Read-only spec-gate check (optivem/gh-optivem#176): runs after the
-	// WIP-gate removal commit and before apply-ac-policy; it changes nothing,
+	// pending-list removal commit and before apply-ac-policy; it changes nothing,
 	// so the chain through it stays verified (optivem/gh-optivem#205).
 	"check-story-criteria-verified-all": true,
 	// Characterize (optivem/gh-optivem#296): files the `human` tickets for
 	// the behaviour a use case's spec flagged, between its green test layers
-	// and the WIP-gate removal; it changes no file, so the chain stays
+	// and the criteria deletion; it changes no file, so the chain stays
 	// verified.
 	"file-suspicious-behaviour": true,
 }
@@ -199,7 +204,7 @@ var postGreenActions = map[string]bool{
 // write-acceptance-tests-and-system-adapters call with expected-test-result
 // success (cover path: the cascade verified the tests pass), or a commit whose
 // own predecessor is another accepted post-green step (the steps chain:
-// WIP-gate removal is committed, then the criteria deletion runs).
+// pending-list removal is committed, then the criteria deletion runs).
 func isVerifiedPostGreenStep(proc *Process, pn Node, depth int) bool {
 	if depth > 8 {
 		return false
@@ -213,6 +218,27 @@ func isVerifiedPostGreenStep(proc *Process, pn Node, depth int) bool {
 	}
 	for _, p := range preds {
 		if !isVerifiedPostGreenPredecessor(proc, proc.Nodes[p], depth) {
+			return false
+		}
+	}
+	return true
+}
+
+// isVerifiedPostRedStep accepts the post-red bookkeeping step
+// (list-pending-tests, optivem/gh-optivem#288): it is accepted iff every
+// dispatching predecessor is a write-acceptance-tests-and-system-adapters call
+// with expected-test-result failure, whose cascade verified the tests red.
+func isVerifiedPostRedStep(proc *Process, pn Node) bool {
+	if pn.Kind != ServiceTask || strings.TrimSpace(pn.Raw.Action) != "list-pending-tests" {
+		return false
+	}
+	preds := dispatchingPredecessors(proc, pn.ID)
+	if len(preds) == 0 {
+		return false
+	}
+	for _, p := range preds {
+		n := proc.Nodes[p]
+		if !isCallTo(n, "write-acceptance-tests-and-system-adapters") || strings.TrimSpace(n.Raw.Params["expected-test-result"]) != "failure" {
 			return false
 		}
 	}

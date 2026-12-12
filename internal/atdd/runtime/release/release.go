@@ -14,11 +14,10 @@
 // Note: this package used to also expose `RemoveDisabledMarkers` for
 // stripping `@Disabled` markers from test files at the end of the AT cycle.
 // The disable/enable apparatus (deterministic, then the test-disabler /
-// test-enabler agents) was removed entirely once WIP acceptance tests
-// gained an env-var gate (GH_OPTIVEM_RUN_WIP_TESTS) the orchestrator lifts
-// at verify time and strips deterministically once the ticket's tests are
-// green (actions.removeWipGate, plan 20261109-1300). See
-// clauderun.renderGateMarkerExample and actions.runCommand.
+// test-enabler agents) was removed entirely: a ticket's new acceptance tests
+// carry no marker and are listed as expected to fail in
+// system-test/pending-tests.txt until they are green (optivem/gh-optivem#288).
+// See actions.listPendingTests and runner.PendingTestsFile.
 package release
 
 import (

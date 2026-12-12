@@ -162,10 +162,10 @@ func TestClassifyShellErr(t *testing.T) {
 			// the "no tests found" siblings — a per-partition empty slice is now
 			// expected, so this fires only when the name ran nowhere across the union.
 			name:      "runner requested test never executed",
-			stderr:    "suite acceptance-isolated-api: requested test(s) never executed: cannotCancelAnOrderAt2245OnDec31 — not found in any selected suite; check the test name, that it compiled, and that it isn't gated off (e.g. GH_OPTIVEM_RUN_WIP_TESTS)",
+			stderr:    "suite acceptance-isolated-api: requested test(s) never executed: cannotCancelAnOrderAt2245OnDec31 — not found in any selected suite; check the test name and that it compiled",
 			err:       exitErr,
 			wantClass: classInfra,
-			wantLabel: "requested test never executed — wrong name, gated off (GH_OPTIVEM_RUN_WIP_TESTS), or wrong suite/partition?",
+			wantLabel: "requested test never executed — wrong name, not compiled, or wrong suite/partition?",
 		},
 		// ---- infra: test harness deps not installed (missing node_modules) -
 		{

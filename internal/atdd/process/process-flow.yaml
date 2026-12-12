@@ -569,6 +569,25 @@ processes:
           expected-test-result: failure
         tdd-stage: red
 
+      # The test side is verified red: list its new tests as expected to fail
+      # (optivem/gh-optivem#288) in system-test/pending-tests.txt (test name,
+      # issue number, date added), outside the test files, so a full test run
+      # (CI, local) tolerates their failure until the system side is done.
+      - id: LIST_PENDING_TESTS
+        type: service-task
+        action: list-pending-tests
+        name: "List New Tests as Expected to Fail"
+        tdd-stage: red
+
+      - id: COMMIT_PENDING_TESTS
+        type: sub-flow
+        process: commit
+        name: "Commit Pending List"
+        params:
+          category: test-commit
+          layer: "PENDING TESTS"
+        tdd-stage: red
+
       - id: IMPLEMENT_AND_VERIFY_SYSTEM
         type: sub-flow
         process: implement-and-verify-system
@@ -591,34 +610,33 @@ processes:
         name: "Implement System"
         tdd-stage: green
 
-      # Remove the WIP gate (plan 20261109-1300). Runs once, after the LAST
-      # channel's IMPLEMENT_AND_VERIFY_SYSTEM clone (every touched channel is
-      # green), for stories and bugs alike. The AT writer gated every test it
-      # added with GH_OPTIVEM_RUN_WIP_TESTS, which only the orchestrator's own
-      # verify runs set; until the gate is stripped, CI / local / IDE runs skip
-      # these tests forever. remove-wip-gate strips it from exactly the tests in
+      # Remove the ticket's entries from the expected-to-fail list
+      # (optivem/gh-optivem#288). Runs once, after the LAST channel's
+      # IMPLEMENT_AND_VERIFY_SYSTEM clone (every touched channel is green), for
+      # stories and bugs alike. remove-pending-tests drops exactly the tests in
       # `test-names` (the AT writer's list; the contract excursion ran earlier,
-      # see IMPLEMENT_AND_VERIFY_SYSTEM) and the commit lands it as a
-      # test-commit. A ticket whose tests carried no gate leaves a clean tree,
-      # which `gh optivem commit` treats as a no-op.
-      - id: REMOVE_WIP_GATE
+      # see IMPLEMENT_AND_VERIFY_SYSTEM) and any other entry of the ticket's
+      # issue from system-test/pending-tests.txt: the one test-side path the
+      # system side changes. A ticket with no entry leaves a clean tree, which
+      # `gh optivem commit` treats as a no-op.
+      - id: REMOVE_PENDING_TESTS
         type: service-task
-        action: remove-wip-gate
-        name: "Remove WIP Gate From Green Tests"
+        action: remove-pending-tests
+        name: "Remove Green Tests From the Pending List"
         tdd-stage: green
 
-      - id: COMMIT_WIP_GATE_REMOVAL
+      - id: COMMIT_PENDING_TESTS_REMOVAL
         type: sub-flow
         process: commit
-        name: "Commit WIP Gate Removal"
+        name: "Commit Pending List Removal"
         params:
           category: test-commit
-          layer: "WIP GATE REMOVAL"
+          layer: "PENDING TESTS REMOVAL"
         tdd-stage: green
 
       # Story only: the acceptance-criteria policy (plan 20261109-1258). Once
-      # the LAST channel's IMPLEMENT_AND_VERIFY_SYSTEM clone is green and the
-      # WIP gate is gone, the story's criteria (`merged-criteria`) are deleted
+      # the LAST channel's IMPLEMENT_AND_VERIFY_SYSTEM clone is green and its
+      # tests are off the pending list, the story's criteria (`merged-criteria`) are deleted
       # from the use cases: the tagged acceptance tests are the spec from now
       # on, and `gh optivem spec generate` renders readable Gherkin from them.
       # The use case keeps its narrative and business rules. Deterministic Go,
@@ -678,10 +696,12 @@ processes:
 
     sequence-flows:
       - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,        to: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS}
-      - {from: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS,  to: IMPLEMENT_AND_VERIFY_SYSTEM}
-      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,                 to: REMOVE_WIP_GATE}
-      - {from: REMOVE_WIP_GATE,                             to: COMMIT_WIP_GATE_REMOVAL}
-      - {from: COMMIT_WIP_GATE_REMOVAL,                     to: GATE_STORY_AC_POLICY}
+      - {from: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS,  to: LIST_PENDING_TESTS}
+      - {from: LIST_PENDING_TESTS,                          to: COMMIT_PENDING_TESTS}
+      - {from: COMMIT_PENDING_TESTS,                        to: IMPLEMENT_AND_VERIFY_SYSTEM}
+      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,                 to: REMOVE_PENDING_TESTS}
+      - {from: REMOVE_PENDING_TESTS,                        to: COMMIT_PENDING_TESTS_REMOVAL}
+      - {from: COMMIT_PENDING_TESTS_REMOVAL,                to: GATE_STORY_AC_POLICY}
       - {from: GATE_STORY_AC_POLICY,                        to: CHECK_STORY_CRITERIA_GREEN, when: "ticket-kind == story"}
       - {from: CHECK_STORY_CRITERIA_GREEN,                  to: APPLY_AC_POLICY}
       - {from: GATE_STORY_AC_POLICY,                        to: REFACTOR_OPPORTUNISTICALLY}
@@ -723,34 +743,13 @@ processes:
           verify-mode: green-when-complete
         tdd-stage: green
 
-      # Remove the WIP gate (plan 20261109-1300). Covered tests pass against the
-      # existing system, but the AT writer still gated them with
-      # GH_OPTIVEM_RUN_WIP_TESTS, so CI would skip them forever. Strip the gate
-      # from the AT writer's `test-names` once the passing verify is done.
-      - id: REMOVE_WIP_GATE
-        type: service-task
-        action: remove-wip-gate
-        name: "Remove WIP Gate From Green Tests"
-        tdd-stage: green
-
-      - id: COMMIT_WIP_GATE_REMOVAL
-        type: sub-flow
-        process: commit
-        name: "Commit WIP Gate Removal"
-        params:
-          category: test-commit
-          layer: "WIP GATE REMOVAL"
-        tdd-stage: green
-
       - id: COVER_END
         type: end-event
         name: "System Behavior Covered"
 
     sequence-flows:
       - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,       to: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS}
-      - {from: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS, to: REMOVE_WIP_GATE}
-      - {from: REMOVE_WIP_GATE,                            to: COMMIT_WIP_GATE_REMOVAL}
-      - {from: COMMIT_WIP_GATE_REMOVAL,                    to: COVER_END}
+      - {from: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS, to: COVER_END}
 
   # System-side structure redesign. Step 1 calls MID
   # `update-system-driver-adapters` (reshape adapter layer to absorb the
@@ -1381,7 +1380,7 @@ processes:
   #      (optivem/gh-optivem#307) -> safety gate -> the spec PR;
   #   2. USE_CASE_TESTS: on the use case's review branch, the test layers,
   #      the `human` tickets for the behaviour the spec flagged as looking
-  #      wrong (the tests still pin it), the WIP gate removal and the
+  #      wrong (the tests still pin it) and the
   #      criteria deletion, each committed, then the tests PR (linking the
   #      tickets).
   #
@@ -1505,19 +1504,6 @@ processes:
         action: file-suspicious-behaviour
         name: "Hand Suspicious Behaviour to a Person"
 
-      - id: REMOVE_WIP_GATE
-        type: service-task
-        action: remove-wip-gate
-        name: "Remove WIP Gate From This Use Case's Tests"
-
-      - id: COMMIT_WIP_GATE_REMOVAL
-        type: sub-flow
-        process: commit
-        name: "Commit WIP Gate Removal"
-        params:
-          category: test-commit
-          layer: "WIP GATE REMOVAL (${use-case-id})"
-
       - id: DELETE_USE_CASE_CRITERIA
         type: service-task
         action: delete-use-case-criteria
@@ -1548,9 +1534,7 @@ processes:
     sequence-flows:
       - {from: START_REVIEW_BRANCH,       to: CHARACTERIZE_TEST_LAYERS}
       - {from: CHARACTERIZE_TEST_LAYERS,  to: FILE_SUSPICIOUS_BEHAVIOUR}
-      - {from: FILE_SUSPICIOUS_BEHAVIOUR, to: REMOVE_WIP_GATE}
-      - {from: REMOVE_WIP_GATE,           to: COMMIT_WIP_GATE_REMOVAL}
-      - {from: COMMIT_WIP_GATE_REMOVAL,   to: DELETE_USE_CASE_CRITERIA}
+      - {from: FILE_SUSPICIOUS_BEHAVIOUR, to: DELETE_USE_CASE_CRITERIA}
       - {from: DELETE_USE_CASE_CRITERIA,  to: COMMIT_CRITERIA_DELETION}
       - {from: COMMIT_CRITERIA_DELETION,  to: OPEN_TESTS_PR}
       - {from: OPEN_TESTS_PR,             to: CHARACTERIZE_AND_REVIEW_USE_CASE_TESTS_END}
@@ -1584,8 +1568,8 @@ processes:
   # the use case's State re-derived (RESTAMP_*): the criteria file's ESCC and
   # criteria, the tagged tests; the contract test writer overwrites
   # test-names. No terminal approval: the tests go to the use case's tests PR
-  # (optivem/gh-optivem#296). The last re-stamp gives REMOVE_WIP_GATE this
-  # use case's tagged tests.
+  # (optivem/gh-optivem#296). The last re-stamp gives the criteria deletion
+  # this use case's tagged tests.
   characterize-test-layers:
     name: "Characterize Test Layers"
     start: RESTAMP_BEFORE_EXTERNAL
@@ -1637,7 +1621,7 @@ processes:
         process: verify-system-unchanged
         name: "Safety Gate"
 
-      - id: RESTAMP_FOR_WIP_GATE_REMOVAL
+      - id: RESTAMP_AFTER_TEST_LAYERS
         type: service-task
         action: restamp-current-use-case
         name: "Re-stamp the Use Case's Tests"
@@ -1653,8 +1637,8 @@ processes:
       - {from: SAFETY_GATE_EXTERNAL,            to: RESTAMP_BEFORE_ACCEPTANCE_TESTS}
       - {from: RESTAMP_BEFORE_ACCEPTANCE_TESTS, to: ACCEPTANCE_TEST_LAYER}
       - {from: ACCEPTANCE_TEST_LAYER,           to: SAFETY_GATE_ACCEPTANCE_TESTS}
-      - {from: SAFETY_GATE_ACCEPTANCE_TESTS,    to: RESTAMP_FOR_WIP_GATE_REMOVAL}
-      - {from: RESTAMP_FOR_WIP_GATE_REMOVAL,    to: CHARACTERIZE_TEST_LAYERS_END}
+      - {from: SAFETY_GATE_ACCEPTANCE_TESTS,    to: RESTAMP_AFTER_TEST_LAYERS}
+      - {from: RESTAMP_AFTER_TEST_LAYERS,       to: CHARACTERIZE_TEST_LAYERS_END}
 
   # The acceptance test layer of one use case (optivem/gh-optivem#309): one
   # acceptance test agent writes the use case's acceptance tests, DSL and
@@ -2877,9 +2861,9 @@ processes:
   # `implement-and-verify-*-driver-adapters` and by `implement-and-verify-
   # dsl`. Branches on `expected-test-result` (success → verify-tests-pass;
   # failure → verify-tests-fail). Note that `commit` runs unconditionally —
-  # the branch is on the verify shape, not on whether to commit. WIP
-  # acceptance tests carry a permanent env-var gate the orchestrator lifts
-  # at verify time, so no enable/disable step is needed between layers.
+  # the branch is on the verify shape, not on whether to commit. New
+  # acceptance tests carry no marker (they go on the expected-to-fail list,
+  # optivem/gh-optivem#288), so no enable/disable step is needed between layers.
   implement-test-layer:
     name: "Implement Test Layer"
     start: RUN_ACTION
