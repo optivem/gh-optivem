@@ -142,6 +142,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// Weak-assertion check on new acceptance tests once they pass
 	// (optivem/gh-optivem#287). See testcheck_weak.go.
 	r.Register(ActionCheckWeakAssertions, a.checkWeakAssertions)
+	// The flipped-value liveness check, after the weak-assertion check
+	// (optivem/gh-optivem#310). See testcheck_live.go.
+	r.Register(ActionCheckTestsLive, a.checkTestsLive)
 	// Story flow over two PRs (optivem/gh-optivem#318): where the story
 	// stands (tests / code / done), from its PRs. See pr_step.go.
 	r.Register(ActionStoryStage, a.storyStage)

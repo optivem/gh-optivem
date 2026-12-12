@@ -4,10 +4,12 @@ import "strings"
 
 // testCheckActions are the read-only checks on tests that just verified
 // green (internal/atdd/process/verify/testcheck): the weak-assertion check
-// (optivem/gh-optivem#287). They run between the verify and the commit and
+// (optivem/gh-optivem#287) and the flipped-value liveness check
+// (optivem/gh-optivem#310). They run between the verify and the commit and
 // fail the step on a bad test, so they extend the verify.
 var testCheckActions = map[string]bool{
 	"check-weak-assertions": true,
+	"check-tests-live":      true,
 }
 
 // isVerifiedTestCheck accepts a testCheckActions service task as a commit's

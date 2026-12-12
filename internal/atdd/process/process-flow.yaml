@@ -1836,7 +1836,9 @@ processes:
   # (API routes, UI pages), never its implementation. Then compile, the
   # acceptance tests verified green (on characterize a red routes to the
   # characterization test fixer, which changes only test code, never the
-  # system), one commit, and the channel registration guard (it reads the
+  # system), the checks on the green tests (weak assertions,
+  # optivem/gh-optivem#287; liveness, optivem/gh-optivem#310),
+  # one commit, and the channel registration guard (it reads the
   # acceptance run's per-channel reports). A resumable unit (driver
   # resumableUnits): a resumed call skips it once its commit is on the
   # branch.
@@ -1878,6 +1880,15 @@ processes:
         action: check-weak-assertions
         name: "Check New Tests Assert an Outcome"
 
+      # The new tests are green here, which proves nothing about a test that
+      # passes whatever it expects: each is run with its expected value
+      # flipped and must fail (optivem/gh-optivem#310). A test that still
+      # passes fails the step, naming it (State not-live-tests).
+      - id: CHECK_TESTS_LIVE
+        type: service-task
+        action: check-tests-live
+        name: "Check New Tests Fail With Their Expectation Flipped"
+
       - id: COMMIT_ACCEPTANCE_TESTS
         type: sub-flow
         process: commit
@@ -1900,7 +1911,8 @@ processes:
       - {from: COMPILE_TESTS,                 to: START_SYSTEM}
       - {from: START_SYSTEM,                  to: VERIFY_TESTS_PASS_ACCEPTANCE}
       - {from: VERIFY_TESTS_PASS_ACCEPTANCE,  to: CHECK_WEAK_ASSERTIONS}
-      - {from: CHECK_WEAK_ASSERTIONS,         to: COMMIT_ACCEPTANCE_TESTS}
+      - {from: CHECK_WEAK_ASSERTIONS,         to: CHECK_TESTS_LIVE}
+      - {from: CHECK_TESTS_LIVE,              to: COMMIT_ACCEPTANCE_TESTS}
       - {from: COMMIT_ACCEPTANCE_TESTS,       to: VALIDATE_CHANNELS_REGISTERED}
       - {from: VALIDATE_CHANNELS_REGISTERED,  to: CHARACTERIZE_ACCEPTANCE_TESTS_END}
 

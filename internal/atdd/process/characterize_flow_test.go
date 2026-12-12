@@ -67,6 +67,9 @@ type charScenario struct {
 	// External systems an earlier use case already stubbed
 	// (resolve-external-system reuses them, optivem/gh-optivem#308).
 	stubbed map[string]bool
+	// check-tests-live finds this test still passing with its expected
+	// value flipped (optivem/gh-optivem#310).
+	notLiveTest string
 }
 
 // charRun is the observable trail of one walk.
@@ -268,6 +271,11 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		}
 	case "start-review-branch":
 		ctx.Set("review-base", "main")
+	case "check-tests-live":
+		ctx.Set("not-live-tests", b.sc.notLiveTest)
+		if b.sc.notLiveTest != "" {
+			return statemachine.Outcome{Err: errors.New("check-tests-live: 1 new test(s) pass whatever they expect: " + b.sc.notLiveTest)}
+		}
 	case "file-suspicious-behaviour":
 		id := ctx.GetString("use-case-id")
 		ctx.Set("suspicious-behaviour-links", "None.")
@@ -936,7 +944,8 @@ func TestCharacterizeAcceptanceTests_OneAgent(t *testing.T) {
 	wantEdge(t, at, "COMPILE_TESTS", "START_SYSTEM", "")
 	wantEdge(t, at, "START_SYSTEM", "VERIFY_TESTS_PASS_ACCEPTANCE", "")
 	wantEdge(t, at, "VERIFY_TESTS_PASS_ACCEPTANCE", "CHECK_WEAK_ASSERTIONS", "")
-	wantEdge(t, at, "CHECK_WEAK_ASSERTIONS", "COMMIT_ACCEPTANCE_TESTS", "")
+	wantEdge(t, at, "CHECK_WEAK_ASSERTIONS", "CHECK_TESTS_LIVE", "")
+	wantEdge(t, at, "CHECK_TESTS_LIVE", "COMMIT_ACCEPTANCE_TESTS", "")
 	wantEdge(t, at, "COMMIT_ACCEPTANCE_TESTS", "VALIDATE_CHANNELS_REGISTERED", "")
 	if p := at.Nodes["WRITE_LEGACY_ACCEPTANCE_TESTS"].Raw.Process; p != "write-legacy-acceptance-tests" {
 		t.Errorf("WRITE_LEGACY_ACCEPTANCE_TESTS calls %q", p)
@@ -1002,6 +1011,31 @@ func checkAcceptanceTestAgentScope(t *testing.T, eng *statemachine.Engine) {
 				t.Errorf("%s may write %s; a failing characterization test changes only test code", mid, k)
 			}
 		}
+	}
+}
+
+// optivem/gh-optivem#310: once a use case's tests pass, the liveness check
+// runs before their commit; a test that passes whatever it expects fails the
+// step, naming it (nothing is committed).
+func TestCharacterizeAcceptanceTests_LivenessCheck(t *testing.T) {
+	setup := func(ctx *statemachine.Context) {
+		ctx.Set("characterize", true)
+		ctx.Set("use-case-id", "UC-001")
+		ctx.Set("acceptance-criteria", "Scenario: UC-001")
+		ctx.Params["task-name"] = "write-legacy-acceptance-tests"
+	}
+	run := runChar(t, "characterize-acceptance-tests", &charScenario{}, setup)
+	if run.err != nil {
+		t.Fatalf("characterize-acceptance-tests: %v", run.err)
+	}
+	run.wantInOrder(t, "cmd:run-tests", "action:check-tests-live", "commit:ACCEPTANCE TESTS (UC-001)")
+
+	run = runChar(t, "characterize-acceptance-tests", &charScenario{notLiveTest: "at_UC-001"}, setup)
+	if run.err == nil || !strings.Contains(run.err.Error(), "at_UC-001") {
+		t.Fatalf("err = %v, want the test that is not live named", run.err)
+	}
+	if n := len(run.commits()); n != 0 {
+		t.Errorf("commits = %q, want none after a test that is not live", run.commits())
 	}
 }
 
