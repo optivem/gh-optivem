@@ -37,6 +37,29 @@ type StoryStatus struct {
 	Feedback []string
 	// Branch is the branch the stage works on.
 	Branch string
+	// TrunkCI is CI on the code PR's merge commit, read once the code PR is
+	// merged (StageDone) when the Host is a CISource; nil otherwise.
+	TrunkCI *CIResult
+}
+
+// CIResult is how CI ended on a merged PR's merge commit
+// (optivem/gh-optivem#346).
+type CIResult struct {
+	// Green: every run passed (or was skipped); also true when no run
+	// started on the commit (nothing is red).
+	Green bool
+	// Runs counts the CI runs on the commit; Failed names the ones that did
+	// not pass.
+	Runs   int
+	Failed []string
+}
+
+// CISource is the optional Host side that reads trunk CI after a merge.
+// GhHost implements it.
+type CISource interface {
+	// MergeCommitCI waits for the CI runs of PR number's merge commit to
+	// finish and reports how they ended.
+	MergeCommitCI(number int) (CIResult, error)
 }
 
 // CommentSource is the optional Host side of a fix run: the review comments
@@ -56,6 +79,7 @@ func (s Step) StoryStage(ticket string) (StoryStatus, error) {
 	if strings.TrimSpace(ticket) == "" {
 		return StoryStatus{}, fmt.Errorf("pr step: story stage: the ticket is required")
 	}
+	var codePR statemachine.Review
 	for _, side := range []string{StoryTests, StoryCode} {
 		branch := StoryBranch(ticket, side)
 		r, err := s.ReviewOn(branch)
@@ -85,9 +109,112 @@ func (s Step) StoryStage(ticket string) (StoryStatus, error) {
 			if err := s.Merged(ticket, r); err != nil {
 				return StoryStatus{}, err
 			}
+			if side == StoryCode {
+				codePR = r
+			}
 		}
 	}
-	return StoryStatus{Stage: StageDone}, nil
+	st := StoryStatus{Stage: StageDone}
+	// The code PR is merged: in the same PR-wait step, wait for CI on its
+	// merge commit, so the ticket's status follows trunk CI (Done on green,
+	// Todo on red).
+	if src, ok := s.Host.(CISource); ok && codePR.Number != 0 {
+		s.logf("pr step: %s merged; waiting for CI on its merge commit", codePR.URL)
+		ci, err := src.MergeCommitCI(codePR.Number)
+		if err != nil {
+			return StoryStatus{}, fmt.Errorf("pr step: read trunk CI after %s: %w", codePR.URL, err)
+		}
+		switch {
+		case ci.Runs == 0:
+			s.logf("pr step: no CI run on the merge commit of %s; nothing is red", codePR.URL)
+		case ci.Green:
+			s.logf("pr step: trunk CI is green on the merge commit of %s (%d run(s))", codePR.URL, ci.Runs)
+		default:
+			s.logf("pr step: trunk CI is red on the merge commit of %s: %s", codePR.URL, strings.Join(ci.Failed, ", "))
+		}
+		st.TrunkCI = &ci
+	}
+	return st, nil
+}
+
+// ciAppearTries and ciPoll bound the wait for a CI run to start on a merge
+// commit: GitHub queues workflow runs a little after the merge.
+const (
+	ciAppearTries = 18
+	ciPoll        = 10 * time.Second
+)
+
+type ghRun struct {
+	DatabaseID int64  `json:"databaseId"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+// MergeCommitCI implements CISource: it reads the PR's merge commit, waits
+// for a CI run to start on it (up to ciAppearTries polls), watches each run
+// still in progress with `gh run watch`, and reports green when every run
+// ended success, skipped or neutral.
+func (h GhHost) MergeCommitCI(number int) (CIResult, error) {
+	out, err := h.run("pr", "view", strconv.Itoa(number), "--json", "mergeCommit")
+	if err != nil {
+		return CIResult{}, fmt.Errorf("read the merge commit of PR %d: %w", number, err)
+	}
+	var pr struct {
+		MergeCommit struct {
+			Oid string `json:"oid"`
+		} `json:"mergeCommit"`
+	}
+	if err := json.Unmarshal(out, &pr); err != nil {
+		return CIResult{}, fmt.Errorf("parse the merge commit of PR %d: %w", number, err)
+	}
+	if pr.MergeCommit.Oid == "" {
+		return CIResult{}, fmt.Errorf("PR %d has no merge commit", number)
+	}
+	wait := h.Wait
+	if wait == nil {
+		wait = time.Sleep
+	}
+	for attempt := 1; ; attempt++ {
+		out, err := h.run("run", "list", "--commit", pr.MergeCommit.Oid, "--json", "databaseId,name,status,conclusion", "--limit", "100")
+		if err != nil {
+			return CIResult{}, fmt.Errorf("list the CI runs of %s: %w", pr.MergeCommit.Oid, err)
+		}
+		var runs []ghRun
+		if err := json.Unmarshal(out, &runs); err != nil {
+			return CIResult{}, fmt.Errorf("parse the CI runs of %s: %w", pr.MergeCommit.Oid, err)
+		}
+		if len(runs) == 0 {
+			if attempt >= ciAppearTries {
+				return CIResult{Green: true}, nil
+			}
+			wait(ciPoll)
+			continue
+		}
+		var pending *ghRun
+		for i := range runs {
+			if !strings.EqualFold(runs[i].Status, "completed") {
+				pending = &runs[i]
+				break
+			}
+		}
+		if pending != nil {
+			if _, err := h.run("run", "watch", strconv.FormatInt(pending.DatabaseID, 10), "--interval", "30"); err != nil {
+				return CIResult{}, fmt.Errorf("watch CI run %d (%s): %w", pending.DatabaseID, pending.Name, err)
+			}
+			continue
+		}
+		res := CIResult{Green: true, Runs: len(runs)}
+		for _, r := range runs {
+			switch strings.ToLower(r.Conclusion) {
+			case "success", "skipped", "neutral":
+			default:
+				res.Green = false
+				res.Failed = append(res.Failed, r.Name+" ("+r.Conclusion+")")
+			}
+		}
+		return res, nil
+	}
 }
 
 func (s Step) reviewComments(number int) ([]string, error) {

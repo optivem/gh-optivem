@@ -67,3 +67,26 @@ func TestRestoreInReview_FollowsTheWaitingBranch(t *testing.T) {
 		t.Errorf("statuses = %q, want %q", tk.statuses, want)
 	}
 }
+
+// The code PR merged: the ticket takes StatusAfterMerge(trunk CI): Done on
+// green, Todo on red; without the CI reading it fails, never guesses.
+func TestMoveAfterMerge_FollowsTrunkCI(t *testing.T) {
+	a, tk := newStatusActions()
+	for _, green := range []bool{true, false} {
+		ctx := statemachine.NewContext()
+		ctx.Set(CtxKeyIssueHandle, "o/r#1")
+		ctx.Set(CtxKeyTrunkCIGreen, green)
+		if out := a.moveAfterMerge(ctx); out.Err != nil {
+			t.Fatal(out.Err)
+		}
+	}
+	want := []string{"o/r#1 " + tracker.StatusDone, "o/r#1 " + tracker.StatusTodo}
+	if !reflect.DeepEqual(tk.statuses, want) {
+		t.Errorf("statuses = %q, want %q", tk.statuses, want)
+	}
+	ctx := statemachine.NewContext()
+	ctx.Set(CtxKeyIssueHandle, "o/r#1")
+	if out := a.moveAfterMerge(ctx); out.Err == nil {
+		t.Error("no trunk CI reading: want an error")
+	}
+}

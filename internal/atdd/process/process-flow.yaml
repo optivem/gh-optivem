@@ -774,6 +774,14 @@ processes:
           message: "#${ticket-id} ${issue-title} - CODE"
         tdd-stage: refactor
 
+      # Story statuses (optivem/gh-optivem#346): the code PR is merged and
+      # CHECK_STORY_STAGE waited for CI on its merge commit; the ticket takes
+      # tracker.StatusAfterMerge: Done when trunk CI is green, Todo when red.
+      - id: MARK_AFTER_MERGE
+        type: service-task
+        action: move-after-merge
+        name: "Mark DONE (trunk CI green) or TODO (red)"
+
       - id: CHANGE_SYSTEM_BEHAVIOR_END
         type: end-event
         name: "System Behavior Changed"
@@ -781,7 +789,8 @@ processes:
     sequence-flows:
       - {from: CHECK_STORY_STAGE,                           to: GATE_STORY_STAGE}
       - {from: GATE_STORY_STAGE,                            to: START_STORY_CODE_BRANCH,    when: "story-stage == code"}
-      - {from: GATE_STORY_STAGE,                            to: CHANGE_SYSTEM_BEHAVIOR_END, when: "story-stage == done"}
+      - {from: GATE_STORY_STAGE,                            to: MARK_AFTER_MERGE,           when: "story-stage == done"}
+      - {from: MARK_AFTER_MERGE,                            to: CHANGE_SYSTEM_BEHAVIOR_END}
       - {from: GATE_STORY_STAGE,                            to: START_STORY_TESTS_BRANCH}
       - {from: START_STORY_TESTS_BRANCH,                    to: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED}
       - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,        to: WRITE_STORY_TEST_SIDE}

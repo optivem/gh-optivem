@@ -1,9 +1,12 @@
 package prstep
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
@@ -131,4 +134,95 @@ func TestGhHostReviewComments_FailedReadIsAnError(t *testing.T) {
 	if _, _, err := (GhHost{Gh: gh}).ReviewComments(5); err == nil {
 		t.Fatal("a failed inline-comment read must be an error")
 	}
+}
+
+// ciHost is a fakeHost that reports trunk CI on a merged PR's merge commit.
+type ciHost struct {
+	*fakeHost
+	ci    CIResult
+	asked []int
+}
+
+func (h *ciHost) MergeCommitCI(number int) (CIResult, error) {
+	h.asked = append(h.asked, number)
+	return h.ci, nil
+}
+
+// The code PR merged: StoryStage waits for CI on its merge commit in the same
+// step and reports it (optivem/gh-optivem#346).
+func TestStoryStage_DoneReadsTrunkCI(t *testing.T) {
+	tests, code := StoryBranch("42", StoryTests), StoryBranch("42", StoryCode)
+	for _, green := range []bool{true, false} {
+		host := &ciHost{fakeHost: &fakeHost{prs: map[string]PR{
+			tests: {Number: 3, URL: "u/3", State: "MERGED", Head: tests, Base: "main"},
+			code:  {Number: 7, URL: "u/7", State: "MERGED", Head: code, Base: "main"},
+		}}, ci: CIResult{Green: green, Runs: 1}}
+		st, err := (Step{Repo: &fakeRepo{branch: "main"}, Host: host}).StoryStage("42")
+		if err != nil || st.Stage != StageDone || st.TrunkCI == nil || st.TrunkCI.Green != green {
+			t.Fatalf("StoryStage = %+v, %v; want done with trunk CI green=%v", st, err, green)
+		}
+		if !slices.Equal(host.asked, []int{7}) {
+			t.Errorf("asked CI of %v, want the code PR #7", host.asked)
+		}
+	}
+}
+
+func TestGhHost_MergeCommitCI(t *testing.T) {
+	list := "run list --commit abc --json databaseId,name,status,conclusion --limit 100"
+	t.Run("watches a running run, then green", func(t *testing.T) {
+		gh := &seqRunner{answers: map[string][]string{
+			"pr view 7 --json mergeCommit": {`{"mergeCommit":{"oid":"abc"}}`},
+			list: {`[{"databaseId":5,"name":"commit","status":"in_progress"}]`,
+				`[{"databaseId":5,"name":"commit","status":"completed","conclusion":"success"},{"databaseId":6,"name":"lint","status":"completed","conclusion":"skipped"}]`},
+		}}
+		res, err := GhHost{Gh: gh, Wait: func(time.Duration) {}}.MergeCommitCI(7)
+		if err != nil || !res.Green || res.Runs != 2 {
+			t.Fatalf("MergeCommitCI = %+v, %v", res, err)
+		}
+		if !slices.Contains(gh.calls, "run watch 5 --interval 30") {
+			t.Errorf("calls = %q, want the running run watched", gh.calls)
+		}
+	})
+	t.Run("a failed run is red", func(t *testing.T) {
+		gh := &seqRunner{answers: map[string][]string{
+			"pr view 7 --json mergeCommit": {`{"mergeCommit":{"oid":"abc"}}`},
+			list:                           {`[{"databaseId":5,"name":"commit","status":"completed","conclusion":"failure"}]`},
+		}}
+		res, err := GhHost{Gh: gh}.MergeCommitCI(7)
+		if err != nil || res.Green || !slices.Equal(res.Failed, []string{"commit (failure)"}) {
+			t.Fatalf("MergeCommitCI = %+v, %v", res, err)
+		}
+	})
+	t.Run("no run starts: nothing is red", func(t *testing.T) {
+		gh := &seqRunner{answers: map[string][]string{
+			"pr view 7 --json mergeCommit": {`{"mergeCommit":{"oid":"abc"}}`},
+			list:                           {`[]`},
+		}}
+		waits := 0
+		res, err := GhHost{Gh: gh, Wait: func(time.Duration) { waits++ }}.MergeCommitCI(7)
+		if err != nil || !res.Green || res.Runs != 0 || waits != ciAppearTries-1 {
+			t.Fatalf("MergeCommitCI = %+v, %v after %d waits", res, err, waits)
+		}
+	})
+}
+
+// seqRunner answers each exact argv with its next canned output (the last one
+// repeats) and records the calls.
+type seqRunner struct {
+	answers map[string][]string
+	calls   []string
+}
+
+func (r *seqRunner) Run(_ context.Context, args ...string) ([]byte, error) {
+	line := strings.Join(args, " ")
+	r.calls = append(r.calls, line)
+	outs := r.answers[line]
+	if len(outs) == 0 {
+		return nil, nil
+	}
+	out := outs[0]
+	if len(outs) > 1 {
+		r.answers[line] = outs[1:]
+	}
+	return []byte(out), nil
 }

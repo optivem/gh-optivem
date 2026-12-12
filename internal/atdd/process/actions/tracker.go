@@ -87,6 +87,29 @@ func (a actions) moveToInReview(ctx *statemachine.Context) statemachine.Outcome 
 	return statemachine.Outcome{}
 }
 
+// moveAfterMerge sets a story whose code PR is merged to
+// tracker.StatusAfterMerge(trunk-ci-green) (optivem/gh-optivem#346): Done
+// when CI on the merge commit is green, Todo when it is red (the ticket goes
+// back to the ready queue). Wired to change-system-behavior's
+// MARK_AFTER_MERGE on the story-stage == done route.
+func (a actions) moveAfterMerge(ctx *statemachine.Context) statemachine.Outcome {
+	handle := ctx.GetString(CtxKeyIssueHandle)
+	if handle == "" {
+		return statemachine.Outcome{Err: fmt.Errorf("move-after-merge: issue-handle not in Context")}
+	}
+	green, ok := ctx.Get(CtxKeyTrunkCIGreen).(bool)
+	if !ok {
+		return statemachine.Outcome{Err: fmt.Errorf("move-after-merge: %s not in Context (story-stage reads trunk CI once the code PR is merged)", CtxKeyTrunkCIGreen)}
+	}
+	status := tracker.StatusAfterMerge(green)
+	if err := a.deps.Tracker.SetStatus(context.Background(), handle, status); err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("move-after-merge: %w", err)}
+	}
+	ci := map[bool]string{true: "green", false: "red"}[green]
+	fmt.Fprintf(a.deps.Out.Phase, "Trunk CI is %s after the code PR merged; moved card to %s.\n", ci, status)
+	return statemachine.Outcome{}
+}
+
 // inReviewStatus is the In review status of a story PR side (its pr-label:
 // tests or code).
 func inReviewStatus(side string) (string, error) {

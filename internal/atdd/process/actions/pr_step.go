@@ -108,6 +108,11 @@ const ActionStoryStage = "story-stage"
 // CtxKeyStoryStage is the story-stage binding.
 const CtxKeyStoryStage = "story-stage"
 
+// CtxKeyTrunkCIGreen holds whether CI on the code PR's merge commit is green,
+// stamped by story-stage once the code PR is merged (optivem/gh-optivem#346)
+// and read by move-after-merge.
+const CtxKeyTrunkCIGreen = "trunk-ci-green"
+
 func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 	if ctx.GetString("ticket-kind") != "story" {
 		ctx.Set(CtxKeyStoryStage, "none")
@@ -127,6 +132,9 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 		return statemachine.Outcome{Err: err}
 	}
 	ctx.Set(CtxKeyStoryStage, st.Stage)
+	if st.TrunkCI != nil {
+		ctx.Set(CtxKeyTrunkCIGreen, st.TrunkCI.Green)
+	}
 	if len(st.Feedback) > 0 {
 		ctx.Set("feedback", "Review comments on the story's PR ("+st.Branch+") to address:\n\n- "+strings.Join(st.Feedback, "\n- "))
 	}

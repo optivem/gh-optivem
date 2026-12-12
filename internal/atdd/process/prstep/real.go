@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Runner runs one CLI (git or gh) with args and returns its stdout.
@@ -165,6 +166,9 @@ func (g GitRepo) SyncBase(base string) error {
 // GhHost is the real Host: the gh CLI against the current repository.
 type GhHost struct {
 	Gh Runner
+	// Wait pauses between polls for CI to start (MergeCommitCI); nil is
+	// time.Sleep.
+	Wait func(time.Duration)
 }
 
 func (h GhHost) run(args ...string) ([]byte, error) {

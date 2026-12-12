@@ -327,6 +327,22 @@ func TestStoryFlow_ResumesAfterTestsPRMergedAndOpensCodePR(t *testing.T) {
 	}
 }
 
+// A run that starts after the code PR merged sets the ticket's status from
+// trunk CI (MARK_AFTER_MERGE) and ends; it writes nothing (optivem/gh-optivem#346).
+func TestStoryFlow_CodePRMergedSetsStatusAfterMerge(t *testing.T) {
+	w := runStory(t, "story", map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
+	}, nil)
+	if w.run.err != nil {
+		t.Fatalf("run err = %v; trail %q", w.run.err, w.run.events)
+	}
+	w.run.wantInOrder(t, "action:story-stage", "action:move-after-merge")
+	if n := len(eventsWithPrefix(w.run.events, "agent:")) + len(eventsWithPrefix(w.run.events, "pr:")); n != 0 {
+		t.Errorf("a done story ran agents or PR steps: %q", w.run.events)
+	}
+}
+
 // A review comment on the open tests PR starts a fix run: the test side is
 // redone on story/<issue>-tests with the comment as feedback, and the fix is
 // pushed to the same branch; the run waits for review again.
