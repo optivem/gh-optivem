@@ -3,6 +3,8 @@ package actions
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -100,10 +102,57 @@ func TestOpenReviewPR_NamedBranchNeedsNoUnit(t *testing.T) {
 	ctx := prStepCtx()
 	ctx.Unit = ""
 	ctx.Params[ParamPRBranch] = "story/42-tests"
+	// No local fix commit to push.
+	git.on([]string{"rev-parse", "--verify", "--quiet", "refs/heads/story/42-tests"}, nil, errors.New("exit 1"))
 	a := newActions(Deps{Gh: gh, Git: git, Engine: &statemachine.Engine{}, Stdout: &bytes.Buffer{}})
 	out := a.openReviewPR(ctx)
 	var waiting *statemachine.WaitingForReviewError
 	if !errors.As(out.Err, &waiting) || waiting.PR != "https://github.com/o/r/pull/5" {
 		t.Fatalf("Err = %v, want waiting for review on pull/5", out.Err)
+	}
+}
+
+func storyPRList(branch string) []string {
+	return []string{"pr", "list", "--head", branch, "--state", "all", "--limit", "1",
+		"--json", "number,url,state,headRefName,baseRefName,labels"}
+}
+
+// story-stage (optivem/gh-optivem#318): a non-story is "none"; a story whose
+// tests PR merged is at "code", with test-names re-derived from its entries in
+// the pending list.
+func TestStoryStage_Action(t *testing.T) {
+	a := newActions(Deps{Gh: newFakeRunner(t, "gh"), Git: newFakeRunner(t, "git"), Stdout: &bytes.Buffer{}})
+	ctx := statemachine.NewContext()
+	ctx.Set("ticket-kind", "bug")
+	if out := a.storyStage(ctx); out.Err != nil || ctx.GetString(CtxKeyStoryStage) != "none" {
+		t.Fatalf("bug: stage %q err %v", ctx.GetString(CtxKeyStoryStage), out.Err)
+	}
+
+	pa, list := pendingActions(t)
+	if err := os.MkdirAll(filepath.Dir(list), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(list, []byte("shouldA #42 2026-12-12\nshouldOther #7 2026-12-12\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gh := newFakeRunner(t, "gh")
+	git := newFakeRunner(t, "git")
+	gh.on(storyPRList("story/42-tests"), []byte(`[{"number":3,"url":"https://github.com/o/r/pull/3","state":"MERGED","baseRefName":"main"}]`), nil)
+	gh.on(storyPRList("story/42-code"), []byte("[]"), nil)
+	repo := filepath.Dir(filepath.Dir(list))
+	git.on([]string{"-C", repo, "fetch", "origin", "main"}, nil, nil)
+	git.on([]string{"-C", repo, "merge", "--ff-only", "FETCH_HEAD"}, nil, nil)
+	pa.deps.Gh, pa.deps.Git = gh, git
+	ctx = statemachine.NewContext()
+	ctx.Set("ticket-kind", "story")
+	ctx.Set("ticket-id", "42")
+	if out := pa.storyStage(ctx); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	if got := ctx.GetString(CtxKeyStoryStage); got != "code" {
+		t.Fatalf("stage = %q, want code", got)
+	}
+	if names, _ := ctx.Get("test-names").([]string); len(names) != 1 || names[0] != "shouldA" {
+		t.Fatalf("test-names = %v, want [shouldA]", ctx.Get("test-names"))
 	}
 }

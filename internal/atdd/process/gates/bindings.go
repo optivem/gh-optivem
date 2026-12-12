@@ -219,6 +219,15 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("stand-ins-changed", b.standInsChanged)
 	// criteria-deleted: apply-ac-policy stamps it; false when spec.yaml says
 	// criteriaAtGreen: keep, so there is nothing for COMMIT_AC_POLICY to commit.
+	// Story flow over two PRs (optivem/gh-optivem#318): story-stage is
+	// stamped by the story-stage action (tests / code / done; none for a
+	// non-story ticket).
+	r.Register("story-stage", func(ctx *statemachine.Context) statemachine.Outcome {
+		if v := ctx.GetString("story-stage"); v != "" {
+			return statemachine.Outcome{Value: v}
+		}
+		return statemachine.Outcome{Err: fmt.Errorf("story-stage: not set in Context — the story-stage action must run first")}
+	})
 	r.Register("criteria-deleted", func(ctx *statemachine.Context) statemachine.Outcome {
 		return boolStateGate(ctx, "criteria-deleted")
 	})

@@ -174,6 +174,20 @@ func (s Step) Run(req Request) (Result, error) {
 	}
 	switch r.Status {
 	case statemachine.ReviewOpen:
+		// A fix run (optivem/gh-optivem#318) committed on the review branch:
+		// push it to the open PR, then keep waiting.
+		if r.Base != "" {
+			ahead, err := s.Repo.LocalBranchAhead(branch, r.Base)
+			if err != nil {
+				return Result{}, fmt.Errorf("pr step: %w", err)
+			}
+			if ahead {
+				if err := s.Repo.PushBranch(branch, r.Base); err != nil {
+					return Result{}, fmt.Errorf("pr step: push fix of unit %s on %s: %w", req.Unit, branch, err)
+				}
+				s.logf("pr step: %s: pushed the fix to %s", req.Unit, r.URL)
+			}
+		}
 		s.logf("pr step: %s waits for review: %s", req.Unit, r.URL)
 		return Result{}, &statemachine.WaitingForReviewError{Unit: req.Unit, PR: r.URL}
 	case statemachine.ReviewClosed:

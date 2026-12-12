@@ -7,6 +7,7 @@ package process_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,8 @@ type storyHost struct {
 	prs    map[string]prstep.PR
 	opened []prstep.OpenRequest
 	labels map[string][]string // issue -> labels
+	// comments are the new review comments per PR number.
+	comments map[int][]string
 }
 
 func (h *storyHost) FindPR(branch string) (prstep.PR, bool, error) {
@@ -38,6 +41,8 @@ func (h *storyHost) LabelIssue(issue, label string) error {
 	h.labels[issue] = append(h.labels[issue], label)
 	return nil
 }
+func (h *storyHost) ReviewComments(n int) ([]string, error) { return h.comments[n], nil }
+
 func (h *storyHost) LabelPR(int, string) error   { return nil }
 func (h *storyHost) CommentPR(int, string) error { return nil }
 
@@ -48,6 +53,7 @@ type storyRepo struct {
 	checkouts []string
 	ahead     map[string]bool
 	remote    map[string]bool
+	pushed    []string
 	synced    []string
 }
 
@@ -57,8 +63,12 @@ func (r *storyRepo) RemoteBranchExists(b string) (bool, error)  { return r.remot
 func (r *storyRepo) LocalBranchAhead(b, _ string) (bool, error) { return r.ahead[b], nil }
 func (r *storyRepo) DefaultBranch() (string, error)             { return "main", nil }
 func (r *storyRepo) CommitOnBranch(b, base, _ string) error     { r.branch = base; return nil }
-func (r *storyRepo) PushBranch(_, base string) error            { r.branch = base; return nil }
-func (r *storyRepo) SyncBase(base string) error                 { r.synced = append(r.synced, base); return nil }
+func (r *storyRepo) PushBranch(b, base string) error {
+	r.pushed = append(r.pushed, b)
+	r.branch = base
+	return nil
+}
+func (r *storyRepo) SyncBase(base string) error { r.synced = append(r.synced, base); return nil }
 func (r *storyRepo) CheckoutBranch(b string) error {
 	r.checkouts = append(r.checkouts, b)
 	r.branch = b
@@ -70,7 +80,7 @@ func (r *storyRepo) CheckoutBranch(b string) error {
 // storyScripted are the story-path actions the characterize harness does not
 // script: recorded, no effect.
 var storyScripted = map[string]bool{
-	"list-pending-tests": true, "remove-pending-tests": true, "apply-ac-policy": true,
+	"list-pending-tests": true, "remove-pending-tests": true, "apply-ac-policy": true, "resolve-inner-loop": true,
 }
 
 // storyWalk is one story run over change-system-behavior.
@@ -82,18 +92,23 @@ type storyWalk struct {
 
 // runStory walks change-system-behavior for story #1 with the given PRs
 // already on the host. setup may adjust the context before the walk.
-func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*statemachine.Context)) *storyWalk {
+func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*statemachine.Context), comments ...map[int][]string) *storyWalk {
 	t.Helper()
 	sc := &charScenario{useCases: map[string]*charUseCase{"UC-001": {}}, contractOutcomes: map[string][]string{}, realKind: "simulator"}
 	eng := newCharEngine(t, sc.realKind)
 	w := &storyWalk{
 		run:  &charRun{},
-		host: &storyHost{prs: map[string]prstep.PR{}, labels: map[string][]string{}},
+		host: &storyHost{prs: map[string]prstep.PR{}, labels: map[string][]string{}, comments: map[int][]string{}},
 		repo: &storyRepo{branch: "main", ahead: map[string]bool{}, remote: map[string]bool{}},
 	}
 	for k, v := range prs {
 		w.host.prs[k] = v
 		w.repo.remote[k] = true
+	}
+	for _, c := range comments {
+		for n, bodies := range c {
+			w.host.comments[n] = bodies
+		}
 	}
 	step := prstep.Step{Repo: w.repo, Host: w.host}
 	b := &charBinder{sc: sc, run: w.run, specced: map[string]bool{}}
@@ -112,6 +127,23 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 				}
 				ctx.Set("review-base", base)
 				return statemachine.Outcome{}
+			case "story-stage":
+				if err := b.record("action:story-stage"); err != nil {
+					return statemachine.Outcome{Err: err}
+				}
+				if ctx.GetString("ticket-kind") != "story" {
+					ctx.Set("story-stage", "none")
+					return statemachine.Outcome{}
+				}
+				st, err := step.StoryStage(ctx.GetString("ticket-id"))
+				if err != nil {
+					return statemachine.Outcome{Err: err}
+				}
+				ctx.Set("story-stage", st.Stage)
+				if len(st.Feedback) > 0 {
+					ctx.Set("feedback", strings.Join(st.Feedback, "\n"))
+				}
+				return statemachine.Outcome{}
 			case "open-review-pr":
 				if err := b.record("pr:" + ctx.Params["pr-label"] + ":" + ctx.Params["pr-branch"]); err != nil {
 					return statemachine.Outcome{Err: err}
@@ -127,10 +159,22 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 				ctx.Set("review-pr-url", res.PR)
 				return statemachine.Outcome{}
 			}
+			switch name {
+			case "resolve-inner-loop":
+				ctx.Set("inner-loop-mode", "none")
+			case "apply-ac-policy":
+				ctx.Set("criteria-deleted", false)
+			}
 			if storyScripted[name] {
 				return statemachine.Outcome{Err: b.record("action:" + name)}
 			}
-			return b.runAction(ctx, name)
+			out := b.runAction(ctx, name)
+			if out.Err != nil && strings.HasPrefix(out.Err.Error(), "unscripted action") {
+				// System-side plumbing the characterize harness does not
+				// script: recorded (by runAction), no effect.
+				return statemachine.Outcome{}
+			}
+			return out
 		}
 	}
 	eng.AgentFn = func(name string) statemachine.NodeFn {
@@ -159,6 +203,7 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 	ctx.Set("acceptance-criteria", "Scenario: UC-001")
 	ctx.Set("merged-criteria", "UC-001.1")
 	ctx.Set("ticket-has-escc", false)
+	ctx.Set("refactor-type-choice", "none")
 	ctx.Set("dsl-port-changed", false)
 	ctx.Set("system-driver-port-changed", false)
 	ctx.Set("external-driver-port-changed", false)
@@ -233,5 +278,64 @@ func TestStoryFlow_BugOpensNoTestsPR(t *testing.T) {
 	}
 	if br := eventsWithPrefix(w.run.events, "branch:"); len(br) != 0 {
 		t.Errorf("a bug started branches %q", br)
+	}
+}
+
+// A run that starts after the story's tests PR merged continues the story on
+// story/<issue>-code: no test side, the system side on every channel, then a
+// PR labelled `code`; the run ends waiting for review (optivem/gh-optivem#318).
+func TestStoryFlow_ResumesAfterTestsPRMergedAndOpensCodePR(t *testing.T) {
+	w := runStory(t, "story", map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+	}, nil)
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(w.run.err, &waiting) || waiting.PR != "https://github.com/o/r/pull/story/1-code" {
+		t.Fatalf("run err = %v, want waiting for the code PR; trail %q", w.run.err, w.run.events)
+	}
+	if !slices.Equal(w.repo.synced, []string{"main"}) {
+		t.Errorf("synced = %q, want the merged tests PR brought in", w.repo.synced)
+	}
+	w.run.wantInOrder(t,
+		"action:story-stage",
+		"branch:story/1-code",
+		"agent:system-implementer",
+		"action:remove-pending-tests",
+		"commit:PENDING TESTS REMOVAL",
+		"pr:code:story/1-code")
+	if n := w.run.count("agent:acceptance-test-writer"); n != 0 {
+		t.Errorf("acceptance-test-writer ran %d times after the tests PR merged", n)
+	}
+	if len(w.host.opened) != 1 || w.host.opened[0].Head != "story/1-code" || w.host.opened[0].Label != prstep.StoryCode {
+		t.Errorf("opened = %+v, want one PR on story/1-code labelled code", w.host.opened)
+	}
+}
+
+// A review comment on the open tests PR starts a fix run: the test side is
+// redone on story/<issue>-tests with the comment as feedback, and the fix is
+// pushed to the same branch; the run waits for review again.
+func TestStoryFlow_ReviewCommentStartsFixRun(t *testing.T) {
+	branch := "story/1-tests"
+	w := runStory(t, "story", map[string]prstep.PR{
+		branch: {Number: 3, URL: "https://github.com/o/r/pull/3", State: "OPEN", Head: branch, Base: "main"},
+	}, nil, map[int][]string{3: {"rename the test"}})
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(w.run.err, &waiting) || waiting.PR != "https://github.com/o/r/pull/3" {
+		t.Fatalf("run err = %v, want waiting on the same PR; trail %q", w.run.err, w.run.events)
+	}
+	w.run.wantInOrder(t, "action:story-stage", "branch:"+branch, "agent:acceptance-test-writer", "pr:tests:"+branch)
+	if !slices.Equal(w.repo.pushed, []string{branch}) {
+		t.Errorf("pushed = %q, want the fix pushed to %s", w.repo.pushed, branch)
+	}
+	if len(w.host.opened) != 0 {
+		t.Errorf("a fix run must not open a new PR: %+v", w.host.opened)
+	}
+	var sawFeedback bool
+	for _, d := range w.run.agentParams {
+		if d.name == "acceptance-test-writer" && strings.Contains(d.feedback, "rename the test") {
+			sawFeedback = true
+		}
+	}
+	if !sawFeedback {
+		t.Error("the acceptance-test-writer did not get the review comment as feedback")
 	}
 }

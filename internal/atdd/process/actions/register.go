@@ -134,6 +134,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// See pending_tests.go.
 	r.Register("list-pending-tests", a.listPendingTests)
 	r.Register("remove-pending-tests", a.removePendingTests)
+	// Story flow over two PRs (optivem/gh-optivem#318): where the story
+	// stands (tests / code / done), from its PRs. See pr_step.go.
+	r.Register(ActionStoryStage, a.storyStage)
 	// Acceptance-criteria policy at Green (plan 20261109-1258). Deletes the
 	// story's merged-criteria from the use cases once its acceptance tests are
 	// green; the tagged tests are the spec from then on. See ac_policy.go.

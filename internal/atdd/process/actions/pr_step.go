@@ -2,9 +2,11 @@ package actions
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
+	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
@@ -82,4 +84,75 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 		ctx.Set(CtxKeyReviewPR, res.PR)
 	}
 	return statemachine.Outcome{}
+}
+
+// ActionStoryStage is the story-stage service task (optivem/gh-optivem#318):
+// at the start of change-system-behavior it asks where a story stands from
+// its two PRs (prstep.Step.StoryStage) and stamps CtxKeyStoryStage:
+//
+//   - tests: write the test side (or fix it: its PR has review comments);
+//   - code: the tests PR is merged, write the system side on
+//     story/<issue>-code (or fix it); test-names is re-derived from the
+//     story's entries in the pending list, since the test side ran in an
+//     earlier run;
+//   - done: the code PR is merged;
+//   - none: not a story.
+//
+// A fix run's review comments go to State `feedback`, which the redone agents
+// render as ${feedback-section}. An open PR with no new comment ends the run
+// waiting for review; a PR closed unmerged labels the ticket `human`.
+const ActionStoryStage = "story-stage"
+
+// CtxKeyStoryStage is the story-stage binding.
+const CtxKeyStoryStage = "story-stage"
+
+func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
+	if ctx.GetString("ticket-kind") != "story" {
+		ctx.Set(CtxKeyStoryStage, "none")
+		return statemachine.Outcome{}
+	}
+	ticket := ctx.GetString("ticket-id")
+	st, err := a.reviewStep().StoryStage(ticket)
+	if err != nil {
+		return statemachine.Outcome{Err: err}
+	}
+	ctx.Set(CtxKeyStoryStage, st.Stage)
+	if len(st.Feedback) > 0 {
+		ctx.Set("feedback", "Review comments on the story's PR ("+st.Branch+") to address:\n\n- "+strings.Join(st.Feedback, "\n- "))
+	}
+	if st.Stage == prstep.StageCode {
+		names, err := a.pendingTestNames(ticket)
+		if err != nil {
+			return statemachine.Outcome{Err: fmt.Errorf("%s: %w", ActionStoryStage, err)}
+		}
+		if len(names) > 0 {
+			ctx.Set("test-names", names)
+		}
+	}
+	fmt.Fprintf(a.deps.Out.Phase, "Story #%s: %s stage%s.\n", strings.TrimPrefix(ticket, "#"), st.Stage, map[bool]string{true: " (fix run: review comments)", false: ""}[len(st.Feedback) > 0])
+	return statemachine.Outcome{}
+}
+
+// pendingTestNames returns the tests the pending list holds for the ticket.
+func (a actions) pendingTestNames(ticket string) ([]string, error) {
+	cfg := a.deps.Config
+	if cfg == nil {
+		return nil, nil
+	}
+	dir, err := a.repoDir(cfg, cfg.SystemTest.Repo)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := runner.ReadPendingTests(filepath.Join(dir, filepath.FromSlash(runner.PendingTestsFile)))
+	if err != nil {
+		return nil, err
+	}
+	issue := pendingIssue(ticket)
+	var names []string
+	for _, e := range entries {
+		if e.Issue == issue {
+			names = append(names, e.Name)
+		}
+	}
+	return names, nil
 }

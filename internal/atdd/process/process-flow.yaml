@@ -553,8 +553,26 @@ processes:
   change-system-behavior:
     name: "Change System Behavior"
     diagram-section-order: 4
-    start: START_STORY_TESTS_BRANCH
+    start: CHECK_STORY_STAGE
     nodes:
+      # Story flow over two PRs (optivem/gh-optivem#317, #318). Where does the
+      # story stand, from its PRs alone (any machine resumes it)? tests: write
+      # the test side, or fix it when its open PR has review comments; code:
+      # the tests PR is merged, write the system side on story/<issue>-code
+      # (or fix it); done: the code PR is merged. An open PR with no new
+      # comment ends the run waiting for review; one closed unmerged labels
+      # the ticket `human`. A fix run's comments become `feedback` for the
+      # redone agents. Bugs get `none` and take the single-branch path.
+      - id: CHECK_STORY_STAGE
+        type: service-task
+        action: story-stage
+        name: "Where Does the Story Stand?"
+
+      - id: GATE_STORY_STAGE
+        type: branch
+        binding: story-stage
+        name: "Story Stage?"
+
       # Story only: the test side is written on its own branch,
       # story/<issue>-tests, and offered as the tests PR once it is verified red
       # (optivem/gh-optivem#317, the first human gate of a story). Bugs stay on
@@ -618,6 +636,16 @@ processes:
           pr-body: "The acceptance tests of #${ticket-id}, verified red: they fail until the system code exists, so they are listed as expected to fail in system-test/pending-tests.txt. Merge this PR to approve them; the next run writes the system code in a code PR. Close it unmerged to hand the ticket to a person."
           message: "#${ticket-id} ${issue-title} - TESTS"
         tdd-stage: red
+
+      # Story only: the system side is written on story/<issue>-code, created
+      # from the base once the tests PR is merged (optivem/gh-optivem#318).
+      - id: START_STORY_CODE_BRANCH
+        type: sub-flow
+        process: start-story-branch
+        name: "Story: Start the Code Branch"
+        params:
+          pr-branch: "story/${ticket-id}-code"
+        tdd-stage: green
 
       - id: IMPLEMENT_AND_VERIFY_SYSTEM
         type: sub-flow
@@ -721,17 +749,38 @@ processes:
         name: "Opportunistic Refactor (Loopable)"
         tdd-stage: refactor
 
+      # The code PR (optivem/gh-optivem#318): every touched channel is green,
+      # so the story's system side on story/<issue>-code goes to a PR labelled
+      # `code`; the run ends waiting for review. Review comments start a fix
+      # run on the same branch (CHECK_STORY_STAGE); bugs pass straight through.
+      - id: OPEN_CODE_PR
+        type: sub-flow
+        process: review-story-pr
+        name: "Story: Open the Code PR and Wait for Its Merge"
+        params:
+          pr-branch: "story/${ticket-id}-code"
+          pr-label: code
+          pr-title: "#${ticket-id} ${issue-title}: code"
+          pr-body: "The system code of #${ticket-id}: its acceptance tests (merged in the tests PR) pass on every touched channel and are off the pending list. Merge this PR to finish the story. Comment on it to have the run fix the code on this branch; close it unmerged to hand the ticket to a person."
+          message: "#${ticket-id} ${issue-title} - CODE"
+        tdd-stage: refactor
+
       - id: CHANGE_SYSTEM_BEHAVIOR_END
         type: end-event
         name: "System Behavior Changed"
 
     sequence-flows:
+      - {from: CHECK_STORY_STAGE,                           to: GATE_STORY_STAGE}
+      - {from: GATE_STORY_STAGE,                            to: START_STORY_CODE_BRANCH,    when: "story-stage == code"}
+      - {from: GATE_STORY_STAGE,                            to: CHANGE_SYSTEM_BEHAVIOR_END, when: "story-stage == done"}
+      - {from: GATE_STORY_STAGE,                            to: START_STORY_TESTS_BRANCH}
       - {from: START_STORY_TESTS_BRANCH,                    to: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED}
       - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,        to: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS}
       - {from: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS,  to: LIST_PENDING_TESTS}
       - {from: LIST_PENDING_TESTS,                          to: COMMIT_PENDING_TESTS}
       - {from: COMMIT_PENDING_TESTS,                        to: OPEN_TESTS_PR}
-      - {from: OPEN_TESTS_PR,                               to: IMPLEMENT_AND_VERIFY_SYSTEM}
+      - {from: OPEN_TESTS_PR,                               to: START_STORY_CODE_BRANCH}
+      - {from: START_STORY_CODE_BRANCH,                     to: IMPLEMENT_AND_VERIFY_SYSTEM}
       - {from: IMPLEMENT_AND_VERIFY_SYSTEM,                 to: REMOVE_PENDING_TESTS}
       - {from: REMOVE_PENDING_TESTS,                        to: COMMIT_PENDING_TESTS_REMOVAL}
       - {from: COMMIT_PENDING_TESTS_REMOVAL,                to: GATE_STORY_AC_POLICY}
@@ -742,7 +791,8 @@ processes:
       - {from: GATE_CRITERIA_DELETED,                       to: COMMIT_AC_POLICY,           when: "criteria-deleted == true"}
       - {from: GATE_CRITERIA_DELETED,                       to: REFACTOR_OPPORTUNISTICALLY, when: "criteria-deleted == false"}
       - {from: COMMIT_AC_POLICY,                            to: REFACTOR_OPPORTUNISTICALLY}
-      - {from: REFACTOR_OPPORTUNISTICALLY,                  to: CHANGE_SYSTEM_BEHAVIOR_END}
+      - {from: REFACTOR_OPPORTUNISTICALLY,                  to: OPEN_CODE_PR}
+      - {from: OPEN_CODE_PR,                                to: CHANGE_SYSTEM_BEHAVIOR_END}
 
   # Legacy-coverage cycle. Operator specifies acceptance criteria only;
   # CT is a nested sub-process when the AT layer needs a stub/driver to
