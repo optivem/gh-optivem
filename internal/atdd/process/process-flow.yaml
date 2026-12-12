@@ -1656,12 +1656,25 @@ processes:
   #      criteria deletion, each committed, then the tests PR (linking the
   #      tickets).
   #
+  # First, the use case's ticket (optivem/gh-optivem#312): an issue titled
+  # "Characterize <UC>", opened or the open one reused, linked from both PRs;
+  # its native status follows the run (In progress while an agent works,
+  # In review (tests) while a PR waits, Done once the tests PR is merged), and
+  # a PR closed unmerged labels it `human`.
+  #
   # A use case that cannot go green halts the run (the fix loop's human
   # halt).
   characterize-use-case:
     name: "Characterize Use Case"
-    start: USE_CASE_SPEC
+    start: OPEN_USE_CASE_TICKET
     nodes:
+      # Before the review units: the driver's review probe hands a closed
+      # PR to this ticket.
+      - id: OPEN_USE_CASE_TICKET
+        type: service-task
+        action: open-use-case-ticket
+        name: "Open the Use Case's Ticket (or Reuse It)"
+
       # A resumable unit (driver resumableUnits) with a review PR.
       - id: USE_CASE_SPEC
         type: sub-flow
@@ -1669,7 +1682,7 @@ processes:
         name: "Write the Use Case Spec and Have It Reviewed in a PR"
         params:
           pr-title: "Characterize ${use-case-id}: spec"
-          pr-body: "The spec of use case ${use-case-id} (narrative, business rules with their source, acceptance criteria, dependencies, external systems, suspicious behaviour), written from the source code: what the system does today, quirks included. Merge this PR to approve it; characterize then writes the use case's tests against it in a tests PR. Edit the spec on the branch before merging to correct it. Close it unmerged to hand the run to a person; to have the spec written again, close it and delete its branch, then run characterize again."
+          pr-body: "The spec of use case ${use-case-id} (narrative, business rules with their source, acceptance criteria, dependencies, external systems, suspicious behaviour), written from the source code: what the system does today, quirks included. Merge this PR to approve it; characterize then writes the use case's tests against it in a tests PR. Edit the spec on the branch before merging to correct it. Close it unmerged to hand the run to a person; to have the spec written again, close it and delete its branch, then run characterize again.\n\nTicket: ${use-case-issue-url}"
           message: "#${ticket-id} ${issue-title} - USE CASE SPEC (${use-case-id})"
 
       # A resumable unit (driver resumableUnits) with a review PR.
@@ -1683,6 +1696,7 @@ processes:
         name: "Use Case Characterized"
 
     sequence-flows:
+      - {from: OPEN_USE_CASE_TICKET, to: USE_CASE_SPEC}
       - {from: USE_CASE_SPEC,  to: USE_CASE_TESTS}
       - {from: USE_CASE_TESTS, to: CHARACTERIZE_USE_CASE_END}
 
@@ -1795,7 +1809,7 @@ processes:
         name: "Open the Tests PR and Wait for Its Merge"
         params:
           pr-title: "Characterize ${use-case-id}: tests"
-          pr-body: "The characterization tests of use case ${use-case-id} (external systems, acceptance tests, DSL, drivers), written from its merged spec; they pass against the unchanged system. Merge this PR to approve them; characterize then goes on with the next use case. Close it unmerged to hand the run to a person; to have the tests written again, close it and delete its branch, then run characterize again.\n\nBehaviour that looks wrong (pinned by the tests as the system does it today; a person decides: keep it, or file a Bug?):\n\n${suspicious-behaviour-links}"
+          pr-body: "The characterization tests of use case ${use-case-id} (external systems, acceptance tests, DSL, drivers), written from its merged spec; they pass against the unchanged system. Merge this PR to approve them; characterize then goes on with the next use case. Close it unmerged to hand the run to a person; to have the tests written again, close it and delete its branch, then run characterize again.\n\nBehaviour that looks wrong (pinned by the tests as the system does it today; a person decides: keep it, or file a Bug?):\n\n${suspicious-behaviour-links}\n\nTicket: ${use-case-issue-url}"
           pr-base: ${review-base}
           message: "#${ticket-id} ${issue-title} - USE CASE TESTS (${use-case-id})"
 

@@ -45,7 +45,12 @@ The run starts the system once, then:
      the command itself. The first one is the pilot. When every use case
      has tests, the run says so and exits 0. Per use case, two pull
      requests, each from a short-lived branch with the use case id in its
-     title; the merge is the approval, there is no terminal prompt:
+     title; the merge is the approval, there is no terminal prompt. Each
+     use case has a ticket, an issue titled "Characterize <UC>" (labelled
+     characterize; opened by the first run on it, reused while open),
+     linked from both PRs; its status follows the run: In progress while
+     an agent works, In review (tests) while a PR waits, Done (and
+     closed) once the tests PR is merged.
      - the spec PR: one agent writes the spec (narrative, business rules,
        acceptance criteria, dependencies, external systems, suspicious
        behaviour). The dependencies it derives from the criteria go into
@@ -60,8 +65,8 @@ The run starts the system once, then:
        each one gets a ticket labelled human ("keep it, or file a Bug?"),
        linked from the tests PR. The run stops there; merge it and run
        again: the next run picks the next use case.
-     Close a PR unmerged to hand the run to a person; to have its work done
-     again, close it, delete its branch and run again.
+     Close a PR unmerged to hand the run to a person (the use case's
+     ticket is labelled human); to have its work done again, close it, delete its branch and run again.
 
 The diagram and the specs' narratives stay as the requirements
 documentation. Every step on a review branch commits, with messages like

@@ -88,9 +88,13 @@ func isCharacterizeReviewUnit(unit string) bool {
 
 // enableCharacterizeReview wires the engine's review probe for a
 // characterize run, limited to the units that open a review PR, so the other
-// units cost no GitHub lookup. Ticket flows keep no review probe.
+// units cost no GitHub lookup. Ticket flows keep no review probe. A use
+// case's PR closed unmerged hands that use case's ticket to a person
+// (optivem/gh-optivem#312); the diagram's PR, with no ticket, is labelled
+// itself.
 func enableCharacterizeReview(cfg *statemachine.ResumeConfig, probe statemachine.ReviewProbe) {
 	cfg.Review = reviewUnitsProbe{inner: probe, isReviewUnit: isCharacterizeReviewUnit}
+	cfg.ReviewIssueKey = actions.CtxKeyUseCaseIssue
 }
 
 // reviewUnitsProbe consults inner only for the units isReviewUnit names;

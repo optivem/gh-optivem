@@ -485,3 +485,33 @@ func TestGhHostRefusesARunnerThatCannotSetTheDir(t *testing.T) {
 		t.Errorf("gh ran %q, want no call", gh.calls)
 	}
 }
+
+// optivem/gh-optivem#312: a characterize use case PR closed unmerged labels
+// the use case's ticket (Request.Issue, or Review.Issue on the engine's resume
+// check), not the run's ticket id "characterize" and not the PR.
+func TestRun_ClosedUnmergedLabelsTheUseCaseTicket(t *testing.T) {
+	const unit = "characterize-use-case@USE_CASE_SPEC@UC-001"
+	branch := BranchName("characterize", unit)
+	repo := &fakeRepo{branch: "main", remote: map[string]bool{branch: true}}
+	host := &fakeHost{prs: map[string]PR{branch: {Number: 7, URL: "https://github.com/o/r/pull/7", State: "CLOSED", Head: branch}}}
+	step := Step{Repo: repo, Host: host}
+	_, err := step.Run(Request{Ticket: "characterize", Issue: "12", Unit: unit, Title: "Characterize UC-001: spec"})
+	var closed *statemachine.ReviewClosedError
+	if !errors.As(err, &closed) {
+		t.Fatalf("err = %v, want ReviewClosedError", err)
+	}
+	r, err := step.UnitReview("characterize", unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Issue = "https://github.com/o/r/issues/12"
+	if err := step.ClosedUnmerged("characterize", r); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"12:human", "https://github.com/o/r/issues/12:human"}; !reflect.DeepEqual(host.labelled, want) {
+		t.Errorf("labelled = %q, want %q", host.labelled, want)
+	}
+	if len(host.prLabels) != 0 {
+		t.Errorf("PR labels = %q, want none (the ticket is labelled)", host.prLabels)
+	}
+}

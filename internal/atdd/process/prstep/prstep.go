@@ -115,10 +115,13 @@ type Request struct {
 	// derived from Ticket and Unit (BranchName). With Branch set, Unit may
 	// be empty: the branch is then the step's key.
 	Branch string
-	Base   string // the PR's base; empty means the current branch
-	Title  string
-	Body   string
-	Label  string // optional label on the PR
+	// Issue is the issue a closed-unmerged PR hands to a person, when it is
+	// not the ticket (characterize's use case ticket, optivem/gh-optivem#312).
+	Issue string
+	Base  string // the PR's base; empty means the current branch
+	Title string
+	Body  string
+	Label string // optional label on the PR
 	// Message is the commit message (Title when empty); Trailers are appended
 	// as its trailer block (the engine's resume trailers).
 	Message  string
@@ -192,6 +195,7 @@ func (s Step) Run(req Request) (Result, error) {
 		s.logf("pr step: %s waits for review: %s", req.Unit, r.URL)
 		return Result{}, &statemachine.WaitingForReviewError{Unit: req.Unit, PR: r.URL}
 	case statemachine.ReviewClosed:
+		r.Issue = req.Issue
 		if err := s.ClosedUnmerged(req.Ticket, r); err != nil {
 			return Result{}, err
 		}
@@ -357,11 +361,16 @@ func (s Step) Merged(_ string, r statemachine.Review) error {
 var issueRef = regexp.MustCompile(`^(#?\d+|https?://\S+/issues/\d+)$`)
 
 // ClosedUnmerged implements statemachine.ReviewProbe: hand the unit to a
-// human. A ticket that names an issue gets the `human` label. A run without
-// an issue (characterize's ticket-id "characterize") labels the closed PR
-// itself and comments on it what a person must decide, once: a PR already
-// labelled is left alone, so every later call just reports it.
+// human. The review's Issue (characterize's use case ticket,
+// optivem/gh-optivem#312), else a ticket that names an issue, gets the
+// `human` label. A run without an issue (characterize's use case diagram,
+// under the ticket-id "characterize") labels the closed PR itself and
+// comments on it what a person must decide, once: a PR already labelled is
+// left alone, so every later call just reports it.
 func (s Step) ClosedUnmerged(ticket string, r statemachine.Review) error {
+	if issue := strings.TrimSpace(r.Issue); issue != "" {
+		ticket = issue
+	}
 	if issueRef.MatchString(strings.TrimSpace(ticket)) {
 		if err := s.Host.LabelIssue(ticket, statemachine.HumanLabel); err != nil {
 			return fmt.Errorf("pr step: label ticket %s %q after %s was closed unmerged: %w", ticket, statemachine.HumanLabel, r.URL, err)

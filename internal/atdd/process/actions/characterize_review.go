@@ -274,24 +274,5 @@ func searchPhrase(phrase string) string {
 }
 
 func (g ghHumanTickets) ensureLabel() error {
-	out, err := g.run("label", "list", "--search", statemachine.HumanLabel, "--limit", "100", "--json", "name")
-	if err != nil {
-		return fmt.Errorf("look up label %q: %w", statemachine.HumanLabel, err)
-	}
-	var labels []struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(out, &labels); err != nil {
-		return fmt.Errorf("parse gh label list: %w", err)
-	}
-	for _, l := range labels {
-		if strings.EqualFold(l.Name, statemachine.HumanLabel) {
-			return nil
-		}
-	}
-	if _, err := g.run("label", "create", statemachine.HumanLabel, "--color", "D93F0B",
-		"--description", "Needs a person to decide"); err != nil {
-		return fmt.Errorf("create label %q: %w", statemachine.HumanLabel, err)
-	}
-	return nil
+	return ensureGhLabel(g.gh, statemachine.HumanLabel, "D93F0B", "Needs a person to decide")
 }

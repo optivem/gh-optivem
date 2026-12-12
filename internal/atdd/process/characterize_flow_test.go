@@ -276,6 +276,11 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		if b.sc.notLiveTest != "" {
 			return statemachine.Outcome{Err: errors.New("check-tests-live: 1 new test(s) pass whatever they expect: " + b.sc.notLiveTest)}
 		}
+	case "open-use-case-ticket":
+		id := ctx.GetString("use-case-id")
+		ctx.Set("use-case-issue", "5")
+		ctx.Set("use-case-issue-url", "https://github.com/o/r/issues/5-"+id)
+		ctx.Set("use-case-issue-handle", "o/r#5")
 	case "file-suspicious-behaviour":
 		id := ctx.GetString("use-case-id")
 		ctx.Set("suspicious-behaviour-links", "None.")
@@ -1292,9 +1297,14 @@ func TestCharacterize_Wiring(t *testing.T) {
 func checkUseCaseReviewWiring(t *testing.T, eng *statemachine.Engine) {
 	t.Helper()
 	uc := eng.Processes["characterize-use-case"]
-	if uc.Start != "USE_CASE_SPEC" {
-		t.Errorf("characterize-use-case starts at %q, want USE_CASE_SPEC", uc.Start)
+	// The use case's ticket comes first (optivem/gh-optivem#312).
+	if uc.Start != "OPEN_USE_CASE_TICKET" {
+		t.Errorf("characterize-use-case starts at %q, want OPEN_USE_CASE_TICKET", uc.Start)
 	}
+	if n := uc.Nodes["OPEN_USE_CASE_TICKET"]; n.Raw.Action != "open-use-case-ticket" {
+		t.Errorf("OPEN_USE_CASE_TICKET runs %q, want open-use-case-ticket", n.Raw.Action)
+	}
+	wantEdge(t, uc, "OPEN_USE_CASE_TICKET", "USE_CASE_SPEC", "")
 	if p := uc.Nodes["USE_CASE_SPEC"].Raw.Process; p != "write-and-review-legacy-use-case-spec" {
 		t.Errorf("USE_CASE_SPEC calls %q", p)
 	}
@@ -1534,6 +1544,12 @@ func TestCharacterize_UseCaseOpensSpecPR(t *testing.T) {
 	if p["message"] != "#characterize Characterize legacy system - USE CASE SPEC (UC-001)" && !strings.Contains(p["message"], "USE CASE SPEC (UC-001)") {
 		t.Errorf("spec PR commit message = %q, want the use case's spec label", p["message"])
 	}
+	// optivem/gh-optivem#312: the use case's ticket is opened first and the
+	// spec PR links it.
+	run.wantInOrder(t, "action:pick-next-use-case", "action:open-use-case-ticket", "agent:legacy-use-case-spec-writer")
+	if !strings.Contains(p["pr-body"], "Ticket: https://github.com/o/r/issues/5-UC-001") {
+		t.Errorf("spec PR body = %q, want the use case ticket linked", p["pr-body"])
+	}
 }
 
 // optivem/gh-optivem#296: once the spec PR is merged, a later call skips the
@@ -1575,6 +1591,10 @@ func TestCharacterize_MergedSpecOpensTestsPR(t *testing.T) {
 	if p["pr-base"] != "main" || !strings.Contains(p["pr-title"], "UC-001") {
 		t.Errorf("tests PR params = %v, want base main and the use case in the title", p)
 	}
+	if !strings.Contains(p["pr-body"], "Ticket: https://github.com/o/r/issues/5-UC-001") {
+		t.Errorf("tests PR body = %q, want the use case ticket linked (optivem/gh-optivem#312)", p["pr-body"])
+	}
+	run.wantInOrder(t, "action:open-use-case-ticket", "action:start-review-branch")
 }
 
 // optivem/gh-optivem#296, resume from merged PRs and open branches: while the

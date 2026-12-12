@@ -227,6 +227,8 @@ func RegisterAll(r *Registry, deps Deps) {
 	// goes to a person as a `human` ticket. See characterize_review.go.
 	r.Register("start-review-branch", a.startReviewBranch)
 	r.Register("file-suspicious-behaviour", a.fileSuspiciousBehaviour)
+	// characterize's ticket per use case (optivem/gh-optivem#312).
+	r.Register("open-use-case-ticket", a.openUseCaseTicket)
 	// Characterization fixer tail (plan 20261110-1130, 2d): stamps
 	// stand-ins-changed when the fixer's own edits touched a stub/simulator
 	// path, so the next test run does not hit a stale stand-in container.

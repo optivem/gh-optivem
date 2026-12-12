@@ -102,7 +102,7 @@ func (f *fakePickReview) ClosedUnmerged(string, statemachine.Review) error { ret
 func pick(t *testing.T, root string, review *fakePickReview) (string, *bytes.Buffer) {
 	t.Helper()
 	out := &bytes.Buffer{}
-	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: out, Review: review})
+	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: out, Review: review, UseCaseTickets: &fakeUseCaseTickets{}, Tracker: &useCaseStatusTracker{}})
 	ctx := layerCtx(t, root, "", "")
 	ctx.Set("ticket-id", "characterize")
 	if o := a.pickNextUseCase(ctx); o.Err != nil {

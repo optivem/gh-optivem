@@ -38,6 +38,11 @@ type Review struct {
 	URL    string
 	Branch string // the PR's head branch
 	Base   string // the PR's base branch
+	// Issue is the issue a closed-unmerged review hands to a person (labels
+	// `human`), when it is not the ticket itself: characterize runs under
+	// the ticket id "characterize" and hands each use case's PRs to that use
+	// case's ticket (optivem/gh-optivem#312). Empty: the ticket.
+	Issue string
 }
 
 // ReviewProbe looks up a unit's review PR from the issue / PR state alone
@@ -94,7 +99,7 @@ func (e *ReviewClosedError) Error() string {
 // PR: it proves the unit done even when no commit carries the unit's trailers
 // (a squash merge may drop them, and a unit whose work was committed on its
 // review branch step by step carries only its inner units' trailers).
-func (e *Engine) checkReview(ticket, unit string) (merged bool, err error) {
+func (e *Engine) checkReview(ctx *Context, ticket, unit string) (merged bool, err error) {
 	cfg := e.Resume
 	if cfg == nil || cfg.Review == nil {
 		return false, nil
@@ -108,6 +113,9 @@ func (e *Engine) checkReview(ticket, unit string) (merged bool, err error) {
 		e.logResume("resume: %s waits for review: pull request %s is open", unit, r.URL)
 		return false, &WaitingForReviewError{Unit: unit, PR: r.URL}
 	case ReviewClosed:
+		if cfg.ReviewIssueKey != "" && r.Issue == "" {
+			r.Issue = ctx.GetString(cfg.ReviewIssueKey)
+		}
 		if err := cfg.Review.ClosedUnmerged(ticket, r); err != nil {
 			return false, fmt.Errorf("resume: unit %q: hand closed PR %s to a human: %w", unit, r.URL, err)
 		}

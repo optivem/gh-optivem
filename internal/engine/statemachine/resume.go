@@ -63,6 +63,10 @@ type ResumeConfig struct {
 	// PR is open waits, one whose PR was closed unmerged goes to a human, and
 	// one whose PR was merged has the merge brought in first (see review.go).
 	Review ReviewProbe
+	// ReviewIssueKey, when set, names the state key holding the issue a
+	// closed-unmerged review hands to a person (Review.Issue) instead of the
+	// ticket; an empty value there falls back to the ticket.
+	ReviewIssueKey string
 	// Log receives one line per skip decision that is not a plain "run".
 	Log io.Writer
 }
@@ -219,7 +223,7 @@ func (e *Engine) trySkipUnit(ctx *Context, unit string) (bool, error) {
 	if ticket == "" {
 		return false, fmt.Errorf("resume: unit %q: state key %q is not set", unit, ticketStateKey)
 	}
-	merged, err := e.checkReview(ticket, unit)
+	merged, err := e.checkReview(ctx, ticket, unit)
 	if err != nil {
 		return false, err
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
@@ -69,6 +70,7 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 	}
 	req := prstep.Request{
 		Ticket:   ctx.GetString("ticket-id"),
+		Issue:    ctx.GetString(CtxKeyUseCaseIssue),
 		Unit:     ctx.Unit,
 		Branch:   branch,
 		Base:     strings.TrimSpace(ctx.Params[ParamPRBase]),
@@ -80,6 +82,15 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 	}
 	res, err := a.reviewStep().Run(req)
 	if err != nil {
+		var waiting *statemachine.WaitingForReviewError
+		if errors.As(err, &waiting) {
+			// A characterize use case's PR waits for a person: its ticket
+			// shows it (optivem/gh-optivem#312). A failed move is reported,
+			// never in place of the wait.
+			if serr := a.setUseCaseStatus(ctx, tracker.StatusInReviewTests); serr != nil {
+				fmt.Fprintf(a.deps.Out.Phase, "%s: warning: %v\n", ActionOpenReviewPR, serr)
+			}
+		}
 		return statemachine.Outcome{Err: err}
 	}
 	if res.PR != "" {

@@ -61,6 +61,20 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 		fmt.Fprintf(a.deps.Out.Phase, "Use case %s: its review branch is checked out; resuming it.\n", id)
 		return statemachine.Outcome{}
 	}
+	// A covered use case's open ticket is Done and closed
+	// (optivem/gh-optivem#312), also when its tests reached the base branch
+	// without this pick seeing the merge.
+	open, err := a.useCaseTickets().OpenUseCaseTickets()
+	if err != nil {
+		return fail(err)
+	}
+	for _, id := range order {
+		if covered[id] {
+			if open, err = a.markUseCaseDone(open, id); err != nil {
+				return fail(fmt.Errorf("use case %s: %w", id, err))
+			}
+		}
+	}
 	for _, id := range order {
 		if covered[id] {
 			continue
@@ -74,6 +88,9 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 				return fail(fmt.Errorf("use case %s: %w", id, err))
 			}
 			fmt.Fprintf(a.deps.Out.Phase, "Use case %s is covered: its tests PR %s is merged.\n", id, r.URL)
+			if open, err = a.markUseCaseDone(open, id); err != nil {
+				return fail(fmt.Errorf("use case %s: %w", id, err))
+			}
 			continue
 		}
 		if err := a.stampUseCase(ctx, id); err != nil {
