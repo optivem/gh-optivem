@@ -125,8 +125,6 @@ func (s Step) StoryStage(ticket string) (StoryStatus, error) {
 			return StoryStatus{}, fmt.Errorf("pr step: read trunk CI after %s: %w", codePR.URL, err)
 		}
 		switch {
-		case ci.Runs == 0:
-			s.logf("pr step: no CI run on the merge commit of %s; nothing is red", codePR.URL)
 		case ci.Green:
 			s.logf("pr step: trunk CI is green on the merge commit of %s (%d run(s))", codePR.URL, ci.Runs)
 		default:
@@ -175,6 +173,7 @@ func (h GhHost) MergeCommitCI(number int) (CIResult, error) {
 	if wait == nil {
 		wait = time.Sleep
 	}
+	settledAt := -1
 	for attempt := 1; ; attempt++ {
 		out, err := h.run("run", "list", "--commit", pr.MergeCommit.Oid, "--json", "databaseId,name,status,conclusion", "--limit", "100")
 		if err != nil {
@@ -186,7 +185,7 @@ func (h GhHost) MergeCommitCI(number int) (CIResult, error) {
 		}
 		if len(runs) == 0 {
 			if attempt >= ciAppearTries {
-				return CIResult{Green: true}, nil
+				return CIResult{}, fmt.Errorf("no CI run started on merge commit %s of PR %d after %d checks: trunk CI is unknown, so the story is not moved to Done; re-run once CI has run", pr.MergeCommit.Oid, number, ciAppearTries)
 			}
 			wait(ciPoll)
 			continue
@@ -202,6 +201,15 @@ func (h GhHost) MergeCommitCI(number int) (CIResult, error) {
 			if _, err := h.run("run", "watch", strconv.FormatInt(pending.DatabaseID, 10), "--interval", "30"); err != nil {
 				return CIResult{}, fmt.Errorf("watch CI run %d (%s): %w", pending.DatabaseID, pending.Name, err)
 			}
+			settledAt = -1
+			continue
+		}
+		// Every listed run is done. A workflow that starts a little later
+		// (a workflow_run chain, a slower trigger) is not listed yet, so
+		// list once more after a poll before reading the result.
+		if settledAt != len(runs) {
+			settledAt = len(runs)
+			wait(ciPoll)
 			continue
 		}
 		res := CIResult{Green: true, Runs: len(runs)}

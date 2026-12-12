@@ -188,20 +188,31 @@ func TestGhHost_MergeCommitCI(t *testing.T) {
 			"pr view 7 --json mergeCommit": {`{"mergeCommit":{"oid":"abc"}}`},
 			list:                           {`[{"databaseId":5,"name":"commit","status":"completed","conclusion":"failure"}]`},
 		}}
-		res, err := GhHost{Gh: gh}.MergeCommitCI(7)
+		res, err := GhHost{Gh: gh, Wait: func(time.Duration) {}}.MergeCommitCI(7)
 		if err != nil || res.Green || !slices.Equal(res.Failed, []string{"commit (failure)"}) {
 			t.Fatalf("MergeCommitCI = %+v, %v", res, err)
 		}
 	})
-	t.Run("no run starts: nothing is red", func(t *testing.T) {
+	t.Run("no run starts: an error, never green", func(t *testing.T) {
 		gh := &seqRunner{answers: map[string][]string{
 			"pr view 7 --json mergeCommit": {`{"mergeCommit":{"oid":"abc"}}`},
 			list:                           {`[]`},
 		}}
 		waits := 0
 		res, err := GhHost{Gh: gh, Wait: func(time.Duration) { waits++ }}.MergeCommitCI(7)
-		if err != nil || !res.Green || res.Runs != 0 || waits != ciAppearTries-1 {
-			t.Fatalf("MergeCommitCI = %+v, %v after %d waits", res, err, waits)
+		if err == nil || res.Green || waits != ciAppearTries-1 {
+			t.Fatalf("MergeCommitCI = %+v, %v after %d waits, want an error", res, err, waits)
+		}
+	})
+	t.Run("a run that starts after the first ones finish is counted", func(t *testing.T) {
+		gh := &seqRunner{answers: map[string][]string{
+			"pr view 7 --json mergeCommit": {`{"mergeCommit":{"oid":"abc"}}`},
+			list: {`[{"databaseId":5,"name":"commit","status":"completed","conclusion":"success"}]`,
+				`[{"databaseId":5,"name":"commit","status":"completed","conclusion":"success"},{"databaseId":6,"name":"acceptance","status":"completed","conclusion":"failure"}]`},
+		}}
+		res, err := GhHost{Gh: gh, Wait: func(time.Duration) {}}.MergeCommitCI(7)
+		if err != nil || res.Green || !slices.Equal(res.Failed, []string{"acceptance (failure)"}) {
+			t.Fatalf("MergeCommitCI = %+v, %v, want the late run counted", res, err)
 		}
 	})
 }
