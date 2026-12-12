@@ -383,7 +383,9 @@ func (b *charBinder) runAgent(ctx *statemachine.Context, n string) statemachine.
 		b.specced[ctx.Params["use-case-id"]] = true
 	case "legacy-acceptance-test-writer":
 		ctx.Set("test-names", []string{"at_" + id})
-	case "dsl-reviewer":
+	case "acceptance-test-reviewer", "dsl-reviewer", "system-driver-adapter-reviewer":
+		// The story flow tests share this harness and still run the
+		// reviewers; characterize asserts it never dispatches them.
 		ctx.Set("review-has-blocking-findings", false)
 	case "dsl-implementer":
 		// The contract path's DSL: no system or external driver port change.
