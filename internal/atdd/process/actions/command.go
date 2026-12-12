@@ -75,6 +75,10 @@ func shellEscape(s string) string {
 //     bound by an intermediate process, it
 //     reaches here by Params inheritance.
 //     Empty or absent ⇒ no flag (whole suite)
+//   - ctx.Params["system-suite"] — optional; appended as --suite=… only
+//     onto `gh optivem system start`, so the
+//     start brings up just the systems that
+//     suite runs against (tests.yaml system:)
 //   - ctx.Params["message"]     — optional; appended as a positional
 //     `"<msg>"` argument when the command
 //     starts with `gh optivem commit`,
@@ -130,6 +134,12 @@ func (a actions) runCommand(ctx *statemachine.Context) statemachine.Outcome {
 	return statemachine.Outcome{}
 }
 
+// ParamSystemSuite is the start-system call-site param naming the suite the
+// following verify runs; it narrows `gh optivem system start` to that suite's
+// systems. A distinct name from `suite`, so a `suite` inherited from an outer
+// scope never narrows a start.
+const ParamSystemSuite = "system-suite"
+
 // appendCommandFlags renders the optional `--suite` / `--test` / `--use-case`
 // flags onto a `gh optivem system-test run` command and the `message`
 // positional onto a `gh optivem commit` command; any other command is returned
@@ -149,6 +159,11 @@ func (a actions) appendCommandFlags(ctx *statemachine.Context, cmd string, isTes
 		}
 		if useCases := strings.TrimSpace(ctx.Params[ParamTestUseCases]); useCases != "" {
 			cmd += " --use-case=" + shellEscape(useCases)
+		}
+	}
+	if strings.HasPrefix(cmd, "gh optivem system start") {
+		if suite := strings.TrimSpace(ctx.Params[ParamSystemSuite]); suite != "" {
+			cmd += " --suite=" + shellEscape(suite)
 		}
 	}
 	if isCommit {

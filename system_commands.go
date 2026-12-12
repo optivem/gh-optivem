@@ -12,13 +12,17 @@
 package main
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/testselect"
 	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -70,7 +74,7 @@ func newSystemBuildCmd() *cobra.Command {
 	return cmd
 }
 
-// newSystemStartCmd implements `gh optivem system start [--restart [--external-only]] [--log-lines 50] [--up-timeout 5m]`.
+// newSystemStartCmd implements `gh optivem system start [--system <label>] [--suite <id>] [--restart [--external-only]] [--log-lines 50] [--up-timeout 5m]`.
 // Brings up every entry in systems[] and waits for health. Pairs with
 // `system stop`; `start` rather than `run` so the verb doesn't collide with
 // `test run`. --external-only (with --restart) recreates only the
@@ -84,6 +88,8 @@ func newSystemStartCmd() *cobra.Command {
 		upTimeout    time.Duration
 		wait         bool
 		takeOver     bool
+		systems      []string
+		suites       []string
 	)
 	cmd := &cobra.Command{
 		Use:   "start",
@@ -99,6 +105,13 @@ whose image changed. A stack that does not respond is torn down first.
 its image did not change, so bind-mounted stub mappings are reloaded and
 database migrations re-run, while the database (and its data volume) keeps
 running. It is the prerequisite for --external-only.
+
+--system <label> limits the start to the systems[] entries with that label
+(repeatable, or comma-separated); the other stacks are left as they are.
+--suite <id> limits it to the systems the given test suites run against, read
+from each suite's system: field in tests.yaml (group aliases such as
+acceptance expand first). When a selected suite declares no system, the start
+falls back to every system. Without either flag every system starts.
 
 --restart --external-only narrows that recreate to the external-system
 stand-ins only: the compose services whose build context or bind-mount source
@@ -120,6 +133,8 @@ reclaimed silently. system-test run only warns about a different owner.
 
 ` + stackLockHelp,
 		Example: `  gh optivem system start --restart
+  gh optivem system start --system stub
+  gh optivem system start --restart --suite acceptance
   gh optivem system start --restart --external-only`,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem system start", "there is no compose stack to bring up")
@@ -134,6 +149,8 @@ reclaimed silently. system-test run only warns about a different owner.
 			resolved, err := resolveSystemPath()
 			exitOnError(err)
 			sys, err := runner.LoadSystem(resolved)
+			exitOnError(err)
+			sys, err = limitSystems(sys, systems, suites)
 			exitOnError(err)
 			release, err := lockStack(sys, cwdForPath(resolved), wait)
 			exitOnError(err)
@@ -154,7 +171,40 @@ reclaimed silently. system-test run only warns about a different owner.
 	cmd.Flags().DurationVar(&upTimeout, "up-timeout", 0, "Per-attempt timeout for `docker compose up -d` (zero = 5m default)")
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
 	cmd.Flags().BoolVar(&takeOver, flagTakeOver, false, "Start the stack even though another checkout or systems config owns it and it is still running (its owner record is replaced)")
+	cmd.Flags().StringSliceVar(&systems, "system", nil, "Start only the systems[] entries with this label (repeatable or comma-separated); default every system")
+	cmd.Flags().StringSliceVar(&suites, "suite", nil, "Start only the systems these test suites run against (each suite's system: field in tests.yaml; group aliases expand); falls back to every system when a suite declares none")
 	return cmd
+}
+
+// limitSystems narrows sys to the --system labels plus the systems the --suite
+// ids run against. With neither flag sys is returned unchanged. When a --suite
+// selection includes a suite with no system: label (or an unknown id), the
+// start needs every system, so sys is returned unchanged with a note.
+func limitSystems(sys *runner.SystemConfig, systems, suites []string) (*runner.SystemConfig, error) {
+	if len(suites) == 0 {
+		return sys.Limit(systems)
+	}
+	resolvedTests, err := resolveTestsPath()
+	if err != nil {
+		return nil, err
+	}
+	tests, err := runner.LoadTests(resolvedTests)
+	if err != nil {
+		return nil, err
+	}
+	return limitSystemsForSuites(os.Stderr, sys, tests, systems, suites)
+}
+
+// limitSystemsForSuites is the pure core of limitSystems once tests.yaml is
+// loaded.
+func limitSystemsForSuites(w io.Writer, sys *runner.SystemConfig, tests *runner.TestsConfig, systems, suites []string) (*runner.SystemConfig, error) {
+	ids := testselect.ExpandSuiteGroups(suites, tests.SuiteGroups, nil)
+	labels, ok := tests.SystemsForSuites(ids)
+	if !ok {
+		fmt.Fprintf(w, "note: not every suite in --suite %s declares a system: in tests.yaml; starting every system\n", strings.Join(suites, ","))
+		return sys, nil
+	}
+	return sys.Limit(append(append([]string(nil), systems...), labels...))
 }
 
 // externalStandInPaths returns the external-systems: registry stub.path +

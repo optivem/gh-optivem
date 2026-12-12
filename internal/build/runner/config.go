@@ -144,7 +144,13 @@ type Suite struct {
 	//     partition matching its tags/channel, so per-suite empties are
 	//     expected and not failures). See executedTestNames.
 	// Empty disables both guards for that suite, preserving prior behaviour.
-	TestCountPath       string   `json:"testCountPath" yaml:"testCountPath"`
+	TestCountPath string `json:"testCountPath" yaml:"testCountPath"`
+	// System, when set, is the label of the systems[] entry the suite runs
+	// against (e.g. "stub" for an acceptance suite, "real" for a contract-real
+	// suite). It is the one declarative source `system start --suite` and
+	// `system-test run` use to bring up / probe only the systems a run needs.
+	// A run whose suites do not all declare one uses every system, as before.
+	System              string   `json:"system,omitempty" yaml:"system,omitempty"`
 	SampleTest          string   `json:"sampleTest,omitempty" yaml:"sampleTest,omitempty"`
 	TestInstallCommands []string `json:"testInstallCommands,omitempty" yaml:"testInstallCommands,omitempty"`
 }

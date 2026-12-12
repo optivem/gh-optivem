@@ -77,11 +77,12 @@ type SuiteResult struct {
 
 // RunTests iterates suites in tests:
 //
-//  1. If sys is non-nil, probes every entry in sys.Systems and errors out
-//     if any isn't responding to its health probe (caller must have already
-//     started the system via `gh optivem system start`).
-//  2. Filters suites per opts.Suite (a set; empty means all). Errors out
+//  1. Filters suites per opts.Suite (a set; empty means all). Errors out
 //     with the available ids if any requested id doesn't match.
+//  2. If sys is non-nil, probes the systems those suites need (their
+//     `system:` labels, or every entry when not all declare one) and errors
+//     out if any isn't responding to its health probe (caller must have
+//     already started the system via `gh optivem system start`).
 //  3. Runs each remaining suite. After all suites run (regardless of
 //     individual failures), prints a summary table.
 //
@@ -97,16 +98,15 @@ type SuiteResult struct {
 // so the user always sees per-suite status.
 func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string, opts TestOptions) error {
 	_ = systemCwd
-	if sys != nil {
-		if err := requireSystemsUp(sys, opts); err != nil {
-			return err
-		}
-		exportKeycloakURLs(sys)
-	}
-
 	suites, err := selectSuites(tests, opts.Suite)
 	if err != nil {
 		return err
+	}
+	if sys != nil {
+		if err := requireSystemsUp(probedSystems(sys, suites), opts); err != nil {
+			return err
+		}
+		exportKeycloakURLs(sys)
 	}
 	// `|` is alternation in a --test value: "A|B" asks for A and B, so the
 	// filter and the "never executed" check both see them as two names.
@@ -323,6 +323,21 @@ func (t *suiteTally) record(suite Suite, executed int, counted bool, names map[s
 			t.executedNames[n] = true
 		}
 	}
+}
+
+// probedSystems is the part of sys the selected suites need: when every suite
+// declares its `system:` label, only those systems (so a stub-only start
+// passes an acceptance run); otherwise every system, as before.
+func probedSystems(sys *SystemConfig, suites []Suite) *SystemConfig {
+	labels, ok := SuiteSystems(suites)
+	if !ok {
+		return sys
+	}
+	limited, err := sys.Limit(labels)
+	if err != nil {
+		return sys
+	}
+	return limited
 }
 
 // requireSystemsUp errors if any system does not answer its health probe.

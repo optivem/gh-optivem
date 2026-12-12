@@ -8,6 +8,9 @@
 #   - env (optional): env vars added to the suite's process (CHANNEL,
 #     EXTERNAL_SYSTEM_MODE, etc.) — the runner injects these on top of the
 #     ambient environment
+#   - system (optional): the systems.yaml label the suite runs against;
+#     `system start --suite` and `system-test run` start / probe only those
+#     systems (every system when a selected suite has none)
 #   - path: cwd for the test process, relative to this file's directory
 #   - testReportPath: where the language runner drops the HTML report
 #   - sampleTest: the canonical test name passed to `command` when the user
@@ -52,6 +55,7 @@ suiteGroups:
 suites:
   - id: smoke-stub
     name: latest - Smoke (stub)
+    system: stub
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=smoke -DexternalSystemMode=stub -PtestResultsDir=test-results/smoke-stub
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -59,6 +63,7 @@ suites:
     sampleTest: shouldBeAbleToGoToClock
   - id: smoke-real
     name: latest - Smoke (real)
+    system: real
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=smoke -DexternalSystemMode=real -PtestResultsDir=test-results/smoke-real
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -66,6 +71,7 @@ suites:
     sampleTest: shouldBeAbleToGoToClock
   - id: acceptance-parallel-api
     name: latest - Acceptance Parallel (stub) - API
+    system: stub
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=acceptance -DexcludeTags=isolated -Dchannel=API -PtestResultsDir=test-results/parallel-api
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -73,6 +79,7 @@ suites:
     sampleTest: shouldBeAbleToPlaceOrderForValidInput
   - id: acceptance-parallel-ui
     name: latest - Acceptance Parallel (stub) - UI
+    system: stub
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=acceptance -DexcludeTags=isolated -Dchannel=UI -DchannelMode=static -PtestResultsDir=test-results/parallel-ui
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -80,6 +87,7 @@ suites:
     sampleTest: shouldBeAbleToPlaceOrderForValidInput
   - id: acceptance-isolated-api
     name: latest - Acceptance Isolated (stub) - API
+    system: stub
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=acceptance -DincludeTags=isolated -Dchannel=API -PtestResultsDir=test-results/isolated-api
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -87,6 +95,7 @@ suites:
     sampleTest: shouldRecordPlacementTimestamp
   - id: acceptance-isolated-ui
     name: latest - Acceptance Isolated (stub) - UI
+    system: stub
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=acceptance -DincludeTags=isolated -Dchannel=UI -DchannelMode=static -PtestResultsDir=test-results/isolated-ui
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -94,6 +103,7 @@ suites:
     sampleTest: shouldRecordPlacementTimestamp
   - id: contract-stub
     name: latest - Contract (stub)
+    system: stub
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=contract -DexcludeTags=isolated -DexternalSystemMode=stub -PtestResultsDir=test-results/stub
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -101,6 +111,7 @@ suites:
     sampleTest: shouldBeAbleToGetProduct
   - id: contract-stub-isolated
     name: latest - Contract Isolated (stub)
+    system: stub
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=contract -DincludeTags=isolated -DexternalSystemMode=stub -PtestResultsDir=test-results/stub-isolated
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -108,6 +119,7 @@ suites:
     sampleTest: shouldBeAbleToGetConfiguredTime
   - id: contract-real
     name: latest - Contract (real)
+    system: real
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=contract -DexternalSystemMode=real -PtestResultsDir=test-results/real
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -115,6 +127,7 @@ suites:
     sampleTest: shouldBeAbleToGetProduct
   - id: e2e-api
     name: latest - E2E (real) - API
+    system: real
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=e2e -Dchannel=API -PtestResultsDir=test-results/e2e-api
     path: .
     testReportPath: build/reports/tests/test/index.html
@@ -122,6 +135,7 @@ suites:
     sampleTest: shouldPlaceOrder
   - id: e2e-ui
     name: latest - E2E (real) - UI
+    system: real
     command: .\gradlew.bat test --warning-mode none -Dversion=latest -Dtype=e2e -Dchannel=UI -DchannelMode=static -PtestResultsDir=test-results/e2e-ui
     path: .
     testReportPath: build/reports/tests/test/index.html

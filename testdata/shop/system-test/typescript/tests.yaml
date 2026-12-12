@@ -8,6 +8,9 @@
 #   - env (optional): env vars added to the suite's process (CHANNEL,
 #     EXTERNAL_SYSTEM_MODE, etc.) — the runner injects these on top of the
 #     ambient environment
+#   - system (optional): the systems.yaml label the suite runs against;
+#     `system start --suite` and `system-test run` start / probe only those
+#     systems (every system when a selected suite has none)
 #   - path: cwd for the test process, relative to this file's directory
 #   - testReportPath: where the language runner drops the HTML report
 #   - sampleTest: the canonical test name passed to `command` when the user
@@ -57,6 +60,7 @@ suiteGroups:
 suites:
   - id: smoke-stub
     name: latest - Smoke (stub)
+    system: stub
     command: npx playwright test --project=smoke-test tests/latest/smoke
     env:
       EXTERNAL_SYSTEM_MODE: stub
@@ -68,6 +72,7 @@ suites:
     sampleTest: shouldBeAbleToGoToMyShop
   - id: smoke-real
     name: latest - Smoke (real)
+    system: real
     command: npx playwright test --project=smoke-test tests/latest/smoke
     env:
       EXTERNAL_SYSTEM_MODE: real
@@ -79,6 +84,7 @@ suites:
     sampleTest: shouldBeAbleToGoToMyShop
   - id: acceptance-parallel-api
     name: latest - Acceptance Parallel (stub) - API
+    system: stub
     command: npx playwright test --pass-with-no-tests --project=acceptance-test --grep-invert '@isolated' tests/latest/acceptance
     env:
       CHANNEL: API
@@ -91,6 +97,7 @@ suites:
     sampleTest: shouldBeAbleToBrowseCoupons
   - id: acceptance-parallel-ui
     name: latest - Acceptance Parallel (stub) - UI
+    system: stub
     command: npx playwright test --pass-with-no-tests --project=acceptance-test --grep-invert '@isolated' tests/latest/acceptance
     env:
       CHANNEL: UI
@@ -104,6 +111,7 @@ suites:
     sampleTest: shouldBeAbleToBrowseCoupons
   - id: acceptance-isolated-api
     name: latest - Acceptance Isolated (stub) - API
+    system: stub
     command: npx playwright test --pass-with-no-tests --project=acceptance-test --workers=1 --grep '@isolated' tests/latest/acceptance
     env:
       CHANNEL: API
@@ -116,6 +124,7 @@ suites:
     sampleTest: shouldBeAbleToCancelOrder
   - id: acceptance-isolated-ui
     name: latest - Acceptance Isolated (stub) - UI
+    system: stub
     command: npx playwright test --pass-with-no-tests --project=acceptance-test --workers=1 --grep '@isolated' tests/latest/acceptance
     env:
       CHANNEL: UI
@@ -129,6 +138,7 @@ suites:
     sampleTest: shouldBeAbleToCancelOrder
   - id: contract-stub
     name: latest - Contract (stub)
+    system: stub
     command: npx playwright test --pass-with-no-tests --project=external-system-contract-test --workers=1 --grep-invert '@isolated' 'tests/latest/contract/.*-stub-.*\.spec\.ts'
     env:
       EXTERNAL_SYSTEM_MODE: stub
@@ -140,6 +150,7 @@ suites:
     sampleTest: shouldBeAbleToGetTime
   - id: contract-stub-isolated
     name: latest - Contract Isolated (stub)
+    system: stub
     command: npx playwright test --pass-with-no-tests --project=external-system-contract-test --workers=1 --grep '@isolated' 'tests/latest/contract/.*-stub-.*\.spec\.ts'
     env:
       EXTERNAL_SYSTEM_MODE: stub
@@ -151,6 +162,7 @@ suites:
     sampleTest: shouldBeAbleToGetConfiguredTime
   - id: contract-real
     name: latest - Contract (real)
+    system: real
     command: npx playwright test --pass-with-no-tests --project=external-system-contract-test --workers=1 'tests/latest/contract/.*-real-.*\.spec\.ts'
     env:
       EXTERNAL_SYSTEM_MODE: real
@@ -162,6 +174,7 @@ suites:
     sampleTest: shouldBeAbleToGetTime
   - id: e2e-api
     name: latest - E2E (real) - API
+    system: real
     command: npx playwright test --project=e2e-test tests/latest/e2e
     env:
       CHANNEL: API
@@ -173,6 +186,7 @@ suites:
     sampleTest: shouldPlaceOrder
   - id: e2e-ui
     name: latest - E2E (real) - UI
+    system: real
     command: npx playwright test --project=e2e-test tests/latest/e2e
     env:
       CHANNEL: UI

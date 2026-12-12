@@ -501,7 +501,7 @@ flowchart TD
 flowchart TD
     WRITE_ACCEPTANCE_TESTS[Write Acceptance Tests]
     COMPILE_TESTS[Compile Tests]
-    START_SYSTEM[Start System]
+    START_SYSTEM["Start System<br/>system-suite = acceptance"]
     GATE_EXPECTED_TEST_RESULT{Expected Test Result?}
     VERIFY_TESTS_PASS_ACCEPTANCE["Verify Acceptance Tests Pass — see § verify-tests-pass<br/>suite = acceptance"]
     VERIFY_TESTS_FAIL_ACCEPTANCE["Verify Acceptance Tests Fail — see § verify-tests-fail<br/>suite = acceptance"]
@@ -1104,7 +1104,7 @@ flowchart TD
 flowchart TD
     WRITE_LEGACY_ACCEPTANCE_TESTS[Write the Acceptance Tests, DSL and Drivers — see § write-legacy-acceptance-tests]
     COMPILE_TESTS[Compile Tests]
-    START_SYSTEM[Start System]
+    START_SYSTEM["Start System<br/>system-suite = acceptance"]
     VERIFY_TESTS_PASS_ACCEPTANCE["Verify Acceptance Tests Pass — see § verify-tests-pass<br/>suite = acceptance"]
     CHECK_WEAK_ASSERTIONS[[Check New Tests Assert an Outcome]]
     CHECK_TESTS_LIVE[[Check New Tests Fail With Their Expectation Flipped]]
@@ -1303,7 +1303,7 @@ flowchart TD
     REFRESH_AFTER_DRIVER[Refresh External Producer]
     PROBE_CONTRACT_REAL["Probe External System Contract Tests Against the Real System — see § run-tests<br/>suite = contract-real"]
     GATE_CONTRACT_REAL_OUTCOME{Contract-Real Outcome?}
-    START_SYSTEM_BEFORE_STUB_PROBE[Start System]
+    START_SYSTEM_BEFORE_STUB_PROBE["Start System<br/>system-suite = contract-stub"]
     GATE_CONTRACT_REAL_RED_KIND{Real Kind?}
     TESTS_INFRA_HALT((⚡))
     UNKNOWN_TESTS_OUTCOME((⚡))
@@ -1792,7 +1792,7 @@ flowchart TD
 flowchart TD
     WRITE_STORY_TESTS["Write the Acceptance Tests, DSL and Drivers — see § write-story-tests<br/>test-category = acceptance"]
     COMPILE_TESTS[Compile Tests]
-    START_SYSTEM[Start System]
+    START_SYSTEM["Start System<br/>system-suite = acceptance"]
     VERIFY_TESTS_FAIL_ACCEPTANCE["Verify Acceptance Tests Fail — see § verify-tests-fail<br/>suite = acceptance"]
     CHECK_WEAK_ASSERTIONS[[Check New Tests Assert an Outcome]]
     COMMIT_TEST_SIDE["Commit Acceptance Tests, DSL and Drivers — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE TESTS"]

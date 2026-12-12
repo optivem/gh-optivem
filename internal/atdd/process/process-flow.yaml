@@ -2214,6 +2214,10 @@ processes:
         type: sub-flow
         process: start-system
         name: "Start System"
+        # Start only the systems the following verify's suite runs
+        # against (tests.yaml system:), e.g. just the stub stack.
+        params:
+          system-suite: acceptance
 
       - id: VERIFY_TESTS_PASS_ACCEPTANCE
         type: sub-flow
@@ -2625,6 +2629,10 @@ processes:
         type: sub-flow
         process: start-system
         name: "Start System"
+        # Start only the systems the following verify's suite runs
+        # against (tests.yaml system:), e.g. just the stub stack.
+        params:
+          system-suite: acceptance
 
       # The one right-red verify: the new tests fail for a test-level reason
       # (verify-tests-fail's red-shape check), not a crash or a broken build.
@@ -2703,6 +2711,10 @@ processes:
         type: sub-flow
         process: start-system
         name: "Start System"
+        # Start only the systems the following verify's suite runs
+        # against (tests.yaml system:), e.g. just the stub stack.
+        params:
+          system-suite: acceptance
 
       # Mode-aware verify gate (plan 20260606-1518). On the change path
       # (verify-mode red/unset) at-verify-expectation returns the pinned
@@ -3077,6 +3089,10 @@ processes:
         type: sub-flow
         process: start-system
         name: "Start System"
+        # Start only the systems the following verify's suite runs
+        # against (tests.yaml system:), e.g. just the stub stack.
+        params:
+          system-suite: contract-stub
 
       # Outcome-driven contract-stub (plan 20260606-1943). Same disease as
       # contract-real: the WireMock stub echoes the request DTO, so an additive
@@ -5244,6 +5260,11 @@ processes:
   #   - `refresh-external-producer` — `START_SYSTEM` after `BUILD_SYSTEM`
   #     (per-ticket branch), called by `reconcile-external-contract-producer`
   #     after the driver adapter, simulator and stub implements.
+  #
+  # A caller that knows the suite its next verify runs binds `system-suite`;
+  # execute-command then appends it as `--suite=…` to `system start`, which
+  # brings up only the systems that suite runs against (tests.yaml system:).
+  # Unbound, or a suite without a system: label, starts every system.
   start-system:
     name: "Start System"
     start: EXECUTE_COMMAND

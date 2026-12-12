@@ -117,3 +117,69 @@ func TestSystemErrorAnnotation_ComposeFailure(t *testing.T) {
 		t.Errorf("non-compose error: want no annotation, got %q", got)
 	}
 }
+
+// TestLimitSystemsForSuites covers system start's --system / --suite limit: a
+// stub-only start for the acceptance group, the default (every system) and the
+// fallback when a suite declares no system.
+func TestLimitSystemsForSuites(t *testing.T) {
+	sys := &runner.SystemConfig{Systems: []runner.SystemEntry{{Label: "real"}, {Label: "stub"}}}
+	tests := &runner.TestsConfig{Suites: []runner.Suite{
+		{ID: "acceptance-parallel-api", System: "stub"},
+		{ID: "acceptance-isolated-api", System: "stub"},
+		{ID: "acceptance-parallel-ui", System: "stub"},
+		{ID: "acceptance-isolated-ui", System: "stub"},
+		{ID: "contract-real", System: "real"},
+		{ID: "e2e-api"},
+	}}
+	labels := func(c *runner.SystemConfig) string {
+		var out []string
+		for _, s := range c.Systems {
+			out = append(out, s.Label)
+		}
+		return strings.Join(out, ",")
+	}
+	cases := []struct {
+		name     string
+		systems  []string
+		suites   []string
+		want     string
+		wantNote bool
+	}{
+		{name: "acceptance group starts only stub", suites: []string{"acceptance"}, want: "stub"},
+		{name: "--system stub", systems: []string{"stub"}, want: "stub"},
+		{name: "--system plus --suite union", systems: []string{"stub"}, suites: []string{"contract-real"}, want: "real,stub"},
+		{name: "default starts every system", want: "real,stub"},
+		{name: "unlabelled suite falls back to every system", suites: []string{"e2e-api"}, want: "real,stub", wantNote: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			var got *runner.SystemConfig
+			var err error
+			if len(tc.suites) == 0 {
+				got, err = sys.Limit(tc.systems)
+			} else {
+				got, err = limitSystemsForSuites(&buf, sys, tests, tc.systems, tc.suites)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l := labels(got); l != tc.want {
+				t.Fatalf("systems = %s, want %s", l, tc.want)
+			}
+			if hasNote := strings.Contains(buf.String(), "starting every system"); hasNote != tc.wantNote {
+				t.Fatalf("note = %q, wantNote %v", buf.String(), tc.wantNote)
+			}
+		})
+	}
+}
+
+// TestSystemStartCmd_HasLimitFlags: --system and --suite are wired on start.
+func TestSystemStartCmd_HasLimitFlags(t *testing.T) {
+	cmd := newSystemStartCmd()
+	for _, f := range []string{"system", "suite"} {
+		if cmd.Flags().Lookup(f) == nil {
+			t.Errorf("system start is missing --%s", f)
+		}
+	}
+}
