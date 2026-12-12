@@ -1208,12 +1208,13 @@ processes:
   #                          redoes the diagrams with the feedback).
   #   PILOT                  the proposed use case and its transitive
   #                          dependencies (ORDER_PILOT_USE_CASES), one at a
-  #                          time, with a human approval after the narrative,
-  #                          the criteria and the tests (gated: "true").
+  #                          time, each use case's spec written by one agent
+  #                          (no terminal approval), with a human approval
+  #                          after the tests (gated: "true").
   #   SCALING                every other use case (ORDER_SCALING_USE_CASES),
   #                          unattended. No go-ahead gate in between.
   #   then the final safety gate and the system stop. The diagrams and the
-  #   narratives stay (the requirements documentation); each use case's
+  #   specs' narratives stay (the requirements documentation); each use case's
   #   criteria were deleted when its tests went green.
   characterize:
     name: "Characterize Legacy System"
@@ -1404,67 +1405,47 @@ processes:
     sequence-flows:
       - {from: SELECT_NEXT_USE_CASE, to: SELECT_NEXT_USE_CASE_END}
 
-  # One use case of characterize (plan 20261110-1130, "Revised flow"):
+  # One use case of characterize (plan 20261110-1130, "Revised flow";
+  # optivem/gh-optivem#300):
   #
-  #   1. narrative (+ preconditions; may add a dependency to the dependency
-  #      diagram) -> commit -> safety gate -> gated? approve;
+  #   1. the spec (one agent: narrative, business rules with their source
+  #      evidence, acceptance criteria with the ESCC section, dependencies on
+  #      other use cases, external systems) -> commit -> safety gate; no
+  #      terminal approval: the spec is the content of the use case's spec PR
+  #      (optivem/gh-optivem#296);
   #      REORDER_USE_CASES: a dependency not done yet defers this use case
-  #      behind it (its narrative commit stays) and ends here;
-  #   2. criteria (Gherkin + ESCC) -> commit -> safety gate -> gated? approve;
-  #   3. the test layers (characterize-test-layers, gated approval inside);
-  #   4. the WIP gate removal for this use case's tests -> commit;
-  #   5. this use case's criteria deleted -> commit (`gh optivem spec
+  #      behind it (its spec commit stays) and ends here;
+  #   2. the test layers (characterize-test-layers, gated approval inside);
+  #   3. the WIP gate removal for this use case's tests -> commit;
+  #   4. this use case's criteria deleted -> commit (`gh optivem spec
   #      generate` renders them back from the tagged tests).
   #
-  # A gate's "no" asks what should change and redoes that step with the
-  # feedback, as a new commit on top (capped). A use case that cannot go
-  # green halts the run (the fix loop's human halt): later use cases may
-  # depend on it.
+  # A use case that cannot go green halts the run (the fix loop's human
+  # halt): later use cases may depend on it.
   characterize-use-case:
     name: "Characterize Use Case"
-    start: WRITE_NARRATIVE
+    start: WRITE_SPEC
     nodes:
-      - id: WRITE_NARRATIVE
+      - id: WRITE_SPEC
         type: sub-flow
-        process: write-legacy-use-case-narrative
-        name: "Write the Use Case Narrative"
+        process: write-legacy-use-case-spec
+        name: "Write the Use Case Spec"
         params:
           use-case-id: ${use-case-id}
           discovered-external-port-paths: ""
 
-      - id: COMMIT_NARRATIVE
+      - id: COMMIT_SPEC
         type: sub-flow
         process: commit
-        name: "Commit the Narrative"
+        name: "Commit the Spec"
         params:
           category: test-commit
-          layer: "USE CASE NARRATIVE (${use-case-id})"
+          layer: "USE CASE SPEC (${use-case-id})"
 
-      - id: SAFETY_GATE_NARRATIVE
+      - id: SAFETY_GATE_SPEC
         type: sub-flow
         process: verify-system-unchanged
         name: "Safety Gate"
-
-      - id: GATE_GATED_NARRATIVE
-        type: branch
-        binding: gated
-        name: "Gated?"
-
-      - id: APPROVE_NARRATIVE
-        type: sub-flow
-        process: approve
-        name: "Approve the Narrative"
-        params:
-          question: "Approve the narrative of use case ${use-case-id}?"
-          ask-for-changes: "true"
-          category: human
-        max-visits: 3
-        on-max-visits: NARRATIVE_APPROVAL_EXHAUSTED
-
-      - id: GATE_NARRATIVE_APPROVED
-        type: branch
-        binding: approval-outcome
-        name: "Approved?"
 
       - id: REORDER_USE_CASES
         type: service-task
@@ -1475,48 +1456,6 @@ processes:
         type: branch
         binding: use-case-deferred
         name: "Deferred Behind a Dependency?"
-
-      - id: WRITE_CRITERIA
-        type: sub-flow
-        process: write-legacy-use-case-criteria
-        name: "Write the Use Case Criteria"
-        params:
-          use-case-id: ${use-case-id}
-          discovered-external-port-paths: ""
-
-      - id: COMMIT_CRITERIA
-        type: sub-flow
-        process: commit
-        name: "Commit the Criteria"
-        params:
-          category: test-commit
-          layer: "USE CASE CRITERIA (${use-case-id})"
-
-      - id: SAFETY_GATE_CRITERIA
-        type: sub-flow
-        process: verify-system-unchanged
-        name: "Safety Gate"
-
-      - id: GATE_GATED_CRITERIA
-        type: branch
-        binding: gated
-        name: "Gated?"
-
-      - id: APPROVE_CRITERIA
-        type: sub-flow
-        process: approve
-        name: "Approve the Criteria"
-        params:
-          question: "Approve the acceptance criteria of use case ${use-case-id}?"
-          ask-for-changes: "true"
-          category: human
-        max-visits: 3
-        on-max-visits: CRITERIA_APPROVAL_EXHAUSTED
-
-      - id: GATE_CRITERIA_APPROVED
-        type: branch
-        binding: approval-outcome
-        name: "Approved?"
 
       - id: CHARACTERIZE_TEST_LAYERS
         type: sub-flow
@@ -1557,36 +1496,13 @@ processes:
         type: end-event
         name: "Use Case Deferred Behind Its Dependency"
 
-      # Loop-cap halts. The `_EXHAUSTED` suffix marks them for the
-      # halt-terminals-are-error-end invariant.
-      - id: NARRATIVE_APPROVAL_EXHAUSTED
-        type: halt
-        name: "Narrative Not Approved — the use case narrative was declined 3 times (fix it by hand, commit, and re-run)"
-
-      - id: CRITERIA_APPROVAL_EXHAUSTED
-        type: halt
-        name: "Criteria Not Approved — the use case criteria were declined 3 times (fix them by hand, commit, and re-run)"
-
     sequence-flows:
-      - {from: WRITE_NARRATIVE,          to: COMMIT_NARRATIVE}
-      - {from: COMMIT_NARRATIVE,         to: SAFETY_GATE_NARRATIVE}
-      - {from: SAFETY_GATE_NARRATIVE,    to: GATE_GATED_NARRATIVE}
-      - {from: GATE_GATED_NARRATIVE,     to: APPROVE_NARRATIVE,         when: "gated == true"}
-      - {from: GATE_GATED_NARRATIVE,     to: REORDER_USE_CASES,         when: "gated == false"}
-      - {from: APPROVE_NARRATIVE,        to: GATE_NARRATIVE_APPROVED}
-      - {from: GATE_NARRATIVE_APPROVED,  to: REORDER_USE_CASES,         when: "approval-outcome == approved"}
-      - {from: GATE_NARRATIVE_APPROVED,  to: WRITE_NARRATIVE,           when: "approval-outcome == rejected"}
+      - {from: WRITE_SPEC,               to: COMMIT_SPEC}
+      - {from: COMMIT_SPEC,              to: SAFETY_GATE_SPEC}
+      - {from: SAFETY_GATE_SPEC,         to: REORDER_USE_CASES}
       - {from: REORDER_USE_CASES,        to: GATE_USE_CASE_DEFERRED}
       - {from: GATE_USE_CASE_DEFERRED,   to: USE_CASE_DEFERRED_END,     when: "use-case-deferred == true"}
-      - {from: GATE_USE_CASE_DEFERRED,   to: WRITE_CRITERIA,            when: "use-case-deferred == false"}
-      - {from: WRITE_CRITERIA,           to: COMMIT_CRITERIA}
-      - {from: COMMIT_CRITERIA,          to: SAFETY_GATE_CRITERIA}
-      - {from: SAFETY_GATE_CRITERIA,     to: GATE_GATED_CRITERIA}
-      - {from: GATE_GATED_CRITERIA,      to: APPROVE_CRITERIA,          when: "gated == true"}
-      - {from: GATE_GATED_CRITERIA,      to: CHARACTERIZE_TEST_LAYERS,  when: "gated == false"}
-      - {from: APPROVE_CRITERIA,         to: GATE_CRITERIA_APPROVED}
-      - {from: GATE_CRITERIA_APPROVED,   to: CHARACTERIZE_TEST_LAYERS,  when: "approval-outcome == approved"}
-      - {from: GATE_CRITERIA_APPROVED,   to: WRITE_CRITERIA,            when: "approval-outcome == rejected"}
+      - {from: GATE_USE_CASE_DEFERRED,   to: CHARACTERIZE_TEST_LAYERS,  when: "use-case-deferred == false"}
       - {from: CHARACTERIZE_TEST_LAYERS, to: REMOVE_WIP_GATE}
       - {from: REMOVE_WIP_GATE,          to: COMMIT_WIP_GATE_REMOVAL}
       - {from: COMMIT_WIP_GATE_REMOVAL,  to: DELETE_USE_CASE_CRITERIA}
@@ -4397,7 +4313,38 @@ processes:
     sequence-flows:
       - {from: EXECUTE_AGENT, to: WRITE_LEGACY_USE_CASE_DIAGRAM_END}
 
-  # Characterize (plan 20261110-1130): one use case's narrative, preconditions
+  # Characterize (optivem/gh-optivem#300): one use case's whole spec from the
+  # source code in one dispatch: the narrative, the business rules (each with
+  # its source evidence), the acceptance criteria with the ESCC section, the
+  # use case's dependencies on other use cases (it may add a found dependency
+  # to the dependency diagram) and the external systems it uses. `scope: none`
+  # like merge-use-cases (spec only, under the use cases dir).
+  # characterize-use-case deletes the criteria (delete-use-case-criteria) once
+  # the use case's tests are green.
+  write-legacy-use-case-spec:
+    name: "Write Legacy Use Case Spec"
+    start: EXECUTE_AGENT
+    nodes:
+      - id: EXECUTE_AGENT
+        type: sub-flow
+        process: execute-agent
+        name: "Dispatch the Agent"
+        params:
+          task-name: write-legacy-use-case-spec
+          agent: legacy-use-case-spec-writer
+          # test-agent tier: the spec is the test contract.
+          category: test-agent
+        scope: none
+
+      - id: WRITE_LEGACY_USE_CASE_SPEC_END
+        type: end-event
+        name: "Use Case Spec Written"
+
+    sequence-flows:
+      - {from: EXECUTE_AGENT, to: WRITE_LEGACY_USE_CASE_SPEC_END}
+
+  # Characterize, late-discovery route only (write-use-case-criteria): one use
+  # case's narrative, preconditions
   # (the use cases it depends on) and business rules from the source code; it
   # may add a found dependency to the dependency diagram. `scope: none` like
   # merge-use-cases (spec only, under the use cases dir).
@@ -4423,8 +4370,9 @@ processes:
     sequence-flows:
       - {from: EXECUTE_AGENT, to: WRITE_LEGACY_USE_CASE_NARRATIVE_END}
 
-  # Characterize (plan 20261110-1130): one use case's Gherkin criteria (plus
-  # its ESCC section) from its narrative and the source code. `scope: none`
+  # Characterize, late-discovery route only (write-use-case-criteria): one use
+  # case's Gherkin criteria (plus its ESCC section) from its narrative and the
+  # source code. `scope: none`
   # like merge-use-cases (spec only). characterize-use-case deletes them all
   # (delete-use-case-criteria) once the use case's tests are green.
   write-legacy-use-case-criteria:

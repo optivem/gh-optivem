@@ -167,6 +167,7 @@ func isVerifyingPredecessor(pn Node, compileOnly bool) bool {
 // gate checks the system code after every commit instead.
 var specWriterProcesses = map[string]bool{
 	"write-legacy-use-case-diagram":   true,
+	"write-legacy-use-case-spec":      true,
 	"write-legacy-use-case-narrative": true,
 	"write-legacy-use-case-criteria":  true,
 }

@@ -9,7 +9,7 @@ package process_test
 // loops are the use case loop (CHARACTERIZE_USE_CASE -> NEXT_USE_CASE, ends
 // when the scripted cursor passes the last use case, exactly like the real
 // action; a scripted deferral writes a new order at most once per use case),
-// the diagram redo and the narrative / criteria / tests redos (max-visits 3
+// the diagram redo and the tests redo (max-visits 3
 // each), whose scripted approvals always end in "approved" or hit the cap, and
 // the verify fix loops (max-visits 2), whose scripted test outcomes converge
 // to the expected result on the second run. Every validate passes and every command
@@ -36,9 +36,9 @@ type charUseCase struct {
 	sysPort   bool // the DSL implementer changes system driver ports
 	extPort   bool // the DSL implementer changes external driver ports (late discovery)
 	ctDSLPort bool // the contract test writer changes DSL ports
-	// Rejections per gated step ("narrative", "criteria", "tests").
+	// Rejections per gated step ("tests"; the spec has no terminal gate).
 	rejects map[string]int
-	// The narrative finds these not-done dependencies (the first reorder
+	// The spec finds these not-done dependencies (the first reorder
 	// defers the use case behind them; one-shot).
 	dependsOn []string
 }
@@ -465,10 +465,6 @@ func (b *charBinder) approvalDecision(ctx *statemachine.Context, q string) (bool
 
 func approvalStep(q string) string {
 	switch {
-	case strings.HasPrefix(q, "Approve the narrative of use case "):
-		return "narrative"
-	case strings.HasPrefix(q, "Approve the acceptance criteria of use case "):
-		return "criteria"
 	case strings.HasPrefix(q, "Approve the acceptance tests of use case "):
 		return "tests"
 	}
@@ -540,12 +536,10 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"action:check-system-unchanged",
 		"approve:diagram",
 		"action:order-pilot-use-cases",
-		// Pilot use case: each step, then its human gate.
-		"agent:legacy-use-case-narrative-writer", "commit:USE CASE NARRATIVE (UC-001)",
-		"action:check-system-unchanged", "approve:narrative:UC-001",
+		// Pilot use case: one spec agent, no terminal approval before the tests.
+		"agent:legacy-use-case-spec-writer", "commit:USE CASE SPEC (UC-001)",
+		"action:check-system-unchanged",
 		"action:reorder-use-cases",
-		"agent:legacy-use-case-criteria-writer", "commit:USE CASE CRITERIA (UC-001)",
-		"action:check-system-unchanged", "approve:criteria:UC-001",
 		"agent:contract-test-writer",
 		"agent:acceptance-test-writer", "commit:ACCEPTANCE TESTS (UC-001)",
 		"agent:dsl-implementer", "commit:DSL (UC-001)",
@@ -555,8 +549,7 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"action:delete-use-case-criteria", "commit:CRITERIA DELETION (UC-001)",
 		// Scaling, unattended.
 		"action:order-scaling-use-cases",
-		"commit:USE CASE NARRATIVE (UC-002)",
-		"commit:USE CASE CRITERIA (UC-002)",
+		"commit:USE CASE SPEC (UC-002)",
 		"commit:ACCEPTANCE TESTS (UC-002)",
 		"commit:DSL (UC-002)",
 		"commit:WIP GATE REMOVAL (UC-002)",
@@ -572,8 +565,7 @@ func TestCharacterize_HappyPath(t *testing.T) {
 
 	wantCommits := []string{
 		"USE CASE DIAGRAM",
-		"USE CASE NARRATIVE (UC-001)",
-		"USE CASE CRITERIA (UC-001)",
+		"USE CASE SPEC (UC-001)",
 		"DSL (external: erp)",
 		"EXTERNAL SYSTEMS (UC-001)",
 		"ACCEPTANCE TESTS (UC-001)",
@@ -581,8 +573,7 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"SYSTEM DRIVER ADAPTERS (UC-001) (api)",
 		"WIP GATE REMOVAL (UC-001)",
 		"CRITERIA DELETION (UC-001)",
-		"USE CASE NARRATIVE (UC-002)",
-		"USE CASE CRITERIA (UC-002)",
+		"USE CASE SPEC (UC-002)",
 		"EXTERNAL SYSTEMS (UC-002)",
 		"ACCEPTANCE TESTS (UC-002)",
 		"DSL (UC-002)",
@@ -593,17 +584,28 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		t.Errorf("commits = %q, want %q", got, wantCommits)
 	}
 
-	// Gated only for the pilot: 3 approvals for UC-001, none for UC-002, and
-	// no go-ahead gate between pilot and scaling.
-	wantApprovals := []string{"approve:diagram", "approve:narrative:UC-001", "approve:criteria:UC-001", "approve:tests:UC-001"}
+	// Gated only for the pilot's tests: no narrative or criteria approval
+	// (the spec goes to the use case's spec PR), none for UC-002, and no
+	// go-ahead gate between pilot and scaling.
+	wantApprovals := []string{"approve:diagram", "approve:tests:UC-001"}
 	approvals := eventsWithPrefix(run.events, "approve:")
 	if !slices.Equal(approvals, wantApprovals) {
 		t.Errorf("approvals = %q, want %q", approvals, wantApprovals)
 	}
-	// Safety gate after the diagram, after each use case's narrative,
-	// criteria and 4 test layers (6 x 2), and the final one.
-	if got := run.count("action:check-system-unchanged"); got != 14 {
-		t.Errorf("check-system-unchanged ran %d times, want 14", got)
+	// One spec dispatch per use case, and no separate narrative or criteria
+	// writer.
+	if got := run.count("agent:legacy-use-case-spec-writer"); got != 2 {
+		t.Errorf("legacy-use-case-spec-writer dispatched %d times, want 2 (one per use case)", got)
+	}
+	for _, a := range []string{"agent:legacy-use-case-narrative-writer", "agent:legacy-use-case-criteria-writer"} {
+		if got := run.count(a); got != 0 {
+			t.Errorf("%s dispatched %d times, want 0 (the spec writer writes the whole spec)", a, got)
+		}
+	}
+	// Safety gate after the diagram, after each use case's spec and 4 test
+	// layers (5 x 2), and the final one.
+	if got := run.count("action:check-system-unchanged"); got != 12 {
+		t.Errorf("check-system-unchanged ran %d times, want 12", got)
 	}
 	// Each use case's WIP gate removal gets that use case's tests only.
 	if !slices.Equal(run.wipNames, []string{"at_UC-001", "at_UC-002"}) {
@@ -1113,7 +1115,7 @@ func TestCharacterize_SafetyGateHaltStopsRun(t *testing.T) {
 		mutate   func(sc *charScenario)
 		wantHalt string
 	}{
-		// 2nd check = after the pilot use case's narrative commit.
+		// 2nd check = after the pilot use case's spec commit.
 		{"system changed", func(sc *charScenario) { sc.systemChangedAt = 2 }, "SYSTEM_CHANGED_HALT"},
 		{"assertion removed", func(sc *charScenario) { sc.assertionRemovedAt = 2 }, "ASSERTION_REMOVED_HALT"},
 	}
@@ -1157,11 +1159,7 @@ func TestCharacterizeUseCase_GatesRedoWithFeedback(t *testing.T) {
 		redone  []string
 		wantErr string
 	}{
-		{step: "narrative", rejects: 1, redone: []string{"legacy-use-case-narrative-writer"}},
-		{step: "criteria", rejects: 1, redone: []string{"legacy-use-case-criteria-writer"}},
 		{step: "tests", rejects: 1, redone: []string{"contract-test-writer", "acceptance-test-writer", "dsl-implementer", "system-driver-adapter-implementer"}},
-		{step: "narrative", rejects: 3, redone: []string{"legacy-use-case-narrative-writer"}, wantErr: "NARRATIVE_APPROVAL_EXHAUSTED"},
-		{step: "criteria", rejects: 3, redone: []string{"legacy-use-case-criteria-writer"}, wantErr: "CRITERIA_APPROVAL_EXHAUSTED"},
 		{step: "tests", rejects: 3, redone: []string{"acceptance-test-writer"}, wantErr: "TESTS_APPROVAL_EXHAUSTED"},
 	}
 	for _, c := range cases {
@@ -1169,7 +1167,7 @@ func TestCharacterizeUseCase_GatesRedoWithFeedback(t *testing.T) {
 			sc := happyScenario()
 			sc.useCases["UC-001"].rejects = map[string]int{c.step: c.rejects}
 			// Scaling is never gated: these rejections must not fire.
-			sc.useCases["UC-002"].rejects = map[string]int{"narrative": 1, "criteria": 1, "tests": 1}
+			sc.useCases["UC-002"].rejects = map[string]int{"tests": 1}
 			run := runChar(t, "characterize", sc, nil)
 			if c.wantErr != "" {
 				checkApprovalCapHalt(t, run, c.step, c.redone, c.wantErr)
@@ -1228,9 +1226,7 @@ func checkRedoWithFeedback(t *testing.T, run *charRun, step string, redone []str
 	}
 	// The redo is a new commit on top.
 	label := map[string]string{
-		"narrative": "USE CASE NARRATIVE (UC-001)",
-		"criteria":  "USE CASE CRITERIA (UC-001)",
-		"tests":     "ACCEPTANCE TESTS (UC-001)",
+		"tests": "ACCEPTANCE TESTS (UC-001)",
 	}[step]
 	if got := run.count("commit:" + label); got != 2 {
 		t.Errorf("commit %q = %d, want 2", label, got)
@@ -1260,9 +1256,9 @@ func redoFeedbackPattern(seen []string) bool {
 	return ok
 }
 
-// A narrative that finds a dependency not done yet defers its use case behind
-// it: the dependency runs through every step first, then the deferred use
-// case starts again from its narrative (its first narrative commit stays).
+// A spec that finds a dependency not done yet defers its use case behind it:
+// the dependency runs through every step first, then the deferred use case
+// starts again from its spec (its first spec commit stays).
 func TestCharacterize_ReorderDefersBehindDependency(t *testing.T) {
 	sc := &charScenario{
 		proposed: "UC-002",
@@ -1280,23 +1276,20 @@ func TestCharacterize_ReorderDefersBehindDependency(t *testing.T) {
 	}
 	wantCommits := []string{
 		"USE CASE DIAGRAM",
-		"USE CASE NARRATIVE (UC-002)",
-		"USE CASE NARRATIVE (UC-003)",
-		"USE CASE CRITERIA (UC-003)",
+		"USE CASE SPEC (UC-002)",
+		"USE CASE SPEC (UC-003)",
 		"EXTERNAL SYSTEMS (UC-003)",
 		"ACCEPTANCE TESTS (UC-003)",
 		"DSL (UC-003)",
 		"WIP GATE REMOVAL (UC-003)",
 		"CRITERIA DELETION (UC-003)",
-		"USE CASE NARRATIVE (UC-002)",
-		"USE CASE CRITERIA (UC-002)",
+		"USE CASE SPEC (UC-002)",
 		"EXTERNAL SYSTEMS (UC-002)",
 		"ACCEPTANCE TESTS (UC-002)",
 		"DSL (UC-002)",
 		"WIP GATE REMOVAL (UC-002)",
 		"CRITERIA DELETION (UC-002)",
-		"USE CASE NARRATIVE (UC-004)",
-		"USE CASE CRITERIA (UC-004)",
+		"USE CASE SPEC (UC-004)",
 		"EXTERNAL SYSTEMS (UC-004)",
 		"ACCEPTANCE TESTS (UC-004)",
 		"DSL (UC-004)",
@@ -1306,18 +1299,17 @@ func TestCharacterize_ReorderDefersBehindDependency(t *testing.T) {
 	if got := run.commits(); !slices.Equal(got, wantCommits) {
 		t.Errorf("commits = %q, want %q", got, wantCommits)
 	}
-	// The deferred use case's criteria writer does not run before the
-	// re-order; the dependency, added during the pilot, is gated like it.
-	for _, want := range []string{"approve:narrative:UC-002", "approve:narrative:UC-003", "approve:criteria:UC-003", "approve:tests:UC-003", "approve:tests:UC-002"} {
+	// The dependency, added during the pilot, is gated like it (its tests).
+	for _, want := range []string{"approve:tests:UC-003", "approve:tests:UC-002"} {
 		if run.count(want) == 0 {
 			t.Errorf("%s missing: the pilot (incl. a dependency found during it) is gated", want)
 		}
 	}
-	if run.count("approve:narrative:UC-002") != 2 {
-		t.Errorf("approve:narrative:UC-002 = %d, want 2 (before and after the deferral)", run.count("approve:narrative:UC-002"))
+	if run.count("agent:legacy-use-case-spec-writer") != 4 {
+		t.Errorf("spec writer = %d, want 4 (UC-002 before and after the deferral, UC-003, UC-004)", run.count("agent:legacy-use-case-spec-writer"))
 	}
-	if run.countPrefix("approve:") != 1+1+3+3 {
-		t.Errorf("approvals = %d, want 8 (diagram, UC-002 narrative, UC-003 x3, UC-002 x3 again)", run.countPrefix("approve:"))
+	if run.countPrefix("approve:") != 1+1+1 {
+		t.Errorf("approvals = %d, want 3 (diagram, UC-003 tests, UC-002 tests)", run.countPrefix("approve:"))
 	}
 	if run.count("action:reorder-use-cases") != 4 {
 		t.Errorf("reorder-use-cases = %d, want 4 (UC-002 deferred, UC-003, UC-002, UC-004)", run.count("action:reorder-use-cases"))
@@ -1333,8 +1325,8 @@ func TestCharacterize_EmptyScaling(t *testing.T) {
 	if run.err != nil {
 		t.Fatalf("characterize: %v", run.err)
 	}
-	if run.count("agent:legacy-use-case-narrative-writer") != 1 {
-		t.Errorf("narrative writer = %d, want 1 (pilot only)", run.count("agent:legacy-use-case-narrative-writer"))
+	if run.count("agent:legacy-use-case-spec-writer") != 1 {
+		t.Errorf("spec writer = %d, want 1 (pilot only)", run.count("agent:legacy-use-case-spec-writer"))
 	}
 	run.wantInOrder(t, "commit:CRITERIA DELETION (UC-001)", "action:order-scaling-use-cases", "action:check-system-unchanged", "cmd:stop-system")
 }
@@ -1364,8 +1356,19 @@ func TestCharacterize_Wiring(t *testing.T) {
 	wantEdge(t, loop, "CHARACTERIZE_USE_CASE", "NEXT_USE_CASE", "")
 	uc := eng.Processes["characterize-use-case"]
 	wantEdge(t, uc, "GATE_USE_CASE_DEFERRED", "USE_CASE_DEFERRED_END", "use-case-deferred == true")
-	wantEdge(t, uc, "GATE_NARRATIVE_APPROVED", "WRITE_NARRATIVE", "approval-outcome == rejected")
-	wantEdge(t, uc, "GATE_CRITERIA_APPROVED", "WRITE_CRITERIA", "approval-outcome == rejected")
+	// One spec step, no terminal approval (optivem/gh-optivem#300).
+	if uc.Start != "WRITE_SPEC" {
+		t.Errorf("characterize-use-case starts at %q, want WRITE_SPEC", uc.Start)
+	}
+	if p := uc.Nodes["WRITE_SPEC"].Raw.Process; p != "write-legacy-use-case-spec" {
+		t.Errorf("WRITE_SPEC calls %q, want write-legacy-use-case-spec", p)
+	}
+	wantEdge(t, uc, "SAFETY_GATE_SPEC", "REORDER_USE_CASES", "")
+	for id, n := range uc.Nodes {
+		if n.Raw.Process == "approve" {
+			t.Errorf("characterize-use-case has a terminal approval %s; the spec goes to the use case's spec PR", id)
+		}
+	}
 	wantEdge(t, eng.Processes["characterize-test-layers"], "GATE_TESTS_APPROVED", "RESTAMP_BEFORE_EXTERNAL", "approval-outcome == rejected")
 }
 
@@ -1423,7 +1426,7 @@ func TestCharacterize_DiagramRedoAndCap(t *testing.T) {
 		if got := run.count("agent:legacy-use-case-diagram-writer"); got != 4 {
 			t.Errorf("diagram writer = %d, want 4 (cap 3 approvals, the 4th writer pass then halts at the confirm)", got)
 		}
-		if run.count("agent:legacy-use-case-narrative-writer") != 0 {
+		if run.count("agent:legacy-use-case-spec-writer") != 0 {
 			t.Error("a use case ran without confirmed diagrams")
 		}
 	})

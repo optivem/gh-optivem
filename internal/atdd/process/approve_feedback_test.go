@@ -36,8 +36,6 @@ func TestApproveSites_RedoGatesAskForChanges(t *testing.T) {
 	sort.Strings(asking)
 	want := []string{
 		"characterize-test-layers/APPROVE_TESTS",
-		"characterize-use-case/APPROVE_CRITERIA",
-		"characterize-use-case/APPROVE_NARRATIVE",
 		"characterize/CONFIRM_USE_CASE_DIAGRAM",
 	}
 	if !slices.Equal(asking, want) {
