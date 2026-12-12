@@ -828,6 +828,7 @@ gh optivem branch refresh                      # fetch origin, rebase current br
 gh optivem pr merge                            # squash-merge a PR via `gh pr merge` (TBD-safe: never a merge commit)
 gh optivem pr merge 123 --rebase               # rebase-merge instead
 gh optivem pr merge --auto --squash --delete-branch
+git diff --name-only origin/main...HEAD | gh optivem pr check-side --label tests   # fail a tests PR that changes system files (a code PR: test files other than the pending list); paths from gh-optivem.yaml
 gh optivem hooks install                       # install a pre-push hook that refuses non-fast-forward pushes to main
 gh optivem lint-history                        # flag merge commits on main in every repo in scope (periodic audit)
 gh optivem stale-branches --age 24h            # list local branches older than the threshold in every repo in scope
