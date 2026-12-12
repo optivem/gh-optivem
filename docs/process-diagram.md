@@ -165,40 +165,23 @@ flowchart TD
 flowchart TD
     RECORD_START_COMMITS[[Record System Start Commits]]
     START_SYSTEM[Start System Once — see § start-system]
-    WRITE_USE_CASE_DIAGRAM[Write the Use Case and Dependency Diagrams — see § write-legacy-use-case-diagram]
-    COMMIT_USE_CASE_DIAGRAM["Commit the Use Case Diagrams — see § commit<br/>category = test-commit<br/>layer = USE CASE DIAGRAM"]
-    SAFETY_GATE_USE_CASE_DIAGRAM[Safety Gate — see § verify-system-unchanged]
-    CONFIRM_USE_CASE_DIAGRAM["Confirm the Diagrams and the Most Important Use Case — see § approve<br/>ask-for-changes = true<br/>category = human"]
-    GATE_USE_CASE_DIAGRAM_CONFIRMED{Approved?}
-    ORDER_PILOT_USE_CASES[[Order the Pilot Use Cases]]
-    PILOT["Pilot: the Use Case and Its Dependencies, Gated — see § characterize-use-cases<br/>gated = true"]
-    ORDER_SCALING_USE_CASES[[Order the Remaining Use Cases]]
-    SCALING["Scaling: the Remaining Use Cases, Unattended — see § characterize-use-cases<br/>gated = false"]
+    USE_CASE_DIAGRAM["Write the Use Case Diagram and Have It Confirmed in a PR — see § write-and-review-legacy-use-case-diagram<br/>pr-body = The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human; to have the diagram written again, close it and delete its branch, then run characterize again.<br/>pr-title = Characterize: use case diagram and priorities"]
+    ORDER_USE_CASES[[Order the Use Cases by Priority]]
+    USE_CASES["The Use Cases, by Priority — see § characterize-use-cases<br/>gated = true"]
     FINAL_SAFETY_GATE[Final Safety Gate — see § verify-system-unchanged]
     STOP_SYSTEM[Stop System]
     CHARACTERIZE_END(( ))
-    USE_CASE_DIAGRAM_CONFIRMATION_EXHAUSTED((⚡))
 
     RECORD_START_COMMITS --> START_SYSTEM
-    START_SYSTEM --> WRITE_USE_CASE_DIAGRAM
-    WRITE_USE_CASE_DIAGRAM --> COMMIT_USE_CASE_DIAGRAM
-    COMMIT_USE_CASE_DIAGRAM --> SAFETY_GATE_USE_CASE_DIAGRAM
-    SAFETY_GATE_USE_CASE_DIAGRAM --> CONFIRM_USE_CASE_DIAGRAM
-    CONFIRM_USE_CASE_DIAGRAM --> GATE_USE_CASE_DIAGRAM_CONFIRMED
-    GATE_USE_CASE_DIAGRAM_CONFIRMED -- Approved --> ORDER_PILOT_USE_CASES
-    GATE_USE_CASE_DIAGRAM_CONFIRMED -- Rejected --> WRITE_USE_CASE_DIAGRAM
-    ORDER_PILOT_USE_CASES --> PILOT
-    PILOT --> ORDER_SCALING_USE_CASES
-    ORDER_SCALING_USE_CASES --> SCALING
-    SCALING --> FINAL_SAFETY_GATE
+    START_SYSTEM --> USE_CASE_DIAGRAM
+    USE_CASE_DIAGRAM --> ORDER_USE_CASES
+    ORDER_USE_CASES --> USE_CASES
+    USE_CASES --> FINAL_SAFETY_GATE
     FINAL_SAFETY_GATE --> STOP_SYSTEM
     STOP_SYSTEM --> CHARACTERIZE_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class ORDER_PILOT_USE_CASES,ORDER_SCALING_USE_CASES,RECORD_START_COMMITS serviceNode
-
-    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
-    class USE_CASE_DIAGRAM_CONFIRMATION_EXHAUSTED errorEndNode
+    class ORDER_USE_CASES,RECORD_START_COMMITS serviceNode
 ```
 
 ## Refine Backlog Item
@@ -382,7 +365,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE["Write and Verify Acceptance Test Code<br/>layer-suffix = <br/>task-name = write-acceptance-tests<br/>test-category = acceptance<br/>verify-pending-on = dsl"]
+    WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE["Write and Verify Acceptance Test Code<br/>at-reviewer = review-acceptance-tests<br/>layer-suffix = <br/>task-name = write-acceptance-tests<br/>test-category = acceptance<br/>verify-pending-on = dsl"]
     VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
     GATE_DSL_PORT_CHANGED{DSL Port Changed?}
     IMPLEMENT_AND_VERIFY_DSL["Implement and Verify DSL<br/>dsl-reviewer = review-dsl<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-dsl<br/>test-category = acceptance<br/>verify-pending-on = system-drivers"]
@@ -662,7 +645,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-test-writer<br/>approver-role = QA and/or Developers<br/>category = test-agent<br/>reviewer = review-acceptance-tests<br/>task-name = write-acceptance-tests"]
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-test-writer<br/>approver-role = QA and/or Developers<br/>category = test-agent<br/>task-name = write-acceptance-tests"]
     WAT_END(( ))
 
     EXECUTE_AGENT --> WAT_END
@@ -1006,7 +989,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE["Write and Verify Acceptance Test Code<br/>expected-test-result = success<br/>task-name = write-acceptance-tests<br/>test-category = acceptance<br/>verify-mode = green-when-complete<br/>verify-pending-on = dsl"]
+    WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE["Write and Verify Acceptance Test Code<br/>at-reviewer = <br/>expected-test-result = success<br/>task-name = write-acceptance-tests<br/>test-category = acceptance<br/>verify-mode = green-when-complete<br/>verify-pending-on = dsl"]
     VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
     CHARACTERIZE_AT_LAYER_END(( ))
 
@@ -1022,7 +1005,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     GATE_DSL_PORT_CHANGED{DSL Port Changed?}
-    IMPLEMENT_AND_VERIFY_DSL["Implement and Verify DSL<br/>dsl-reviewer = review-dsl<br/>expected-test-result = success<br/>suite = acceptance<br/>task-name = implement-dsl<br/>test-category = acceptance<br/>verify-mode = green-when-complete<br/>verify-pending-on = drivers"]
+    IMPLEMENT_AND_VERIFY_DSL["Implement and Verify DSL<br/>dsl-reviewer = <br/>expected-test-result = success<br/>suite = acceptance<br/>task-name = implement-dsl<br/>test-category = acceptance<br/>verify-mode = green-when-complete<br/>verify-pending-on = drivers"]
     CHARACTERIZE_DSL_LAYER_END(( ))
     GATE_EXTERNAL_DRIVER_PORT_CHANGED{DSL Touched External Driver Port Files?}
     ADD_ESCC_FOR_DISCOVERED_SYSTEMS[Add ESCC for the Discovered Systems — see § write-use-case-criteria]
@@ -1101,49 +1084,25 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    WRITE_NARRATIVE["Write the Use Case Narrative — see § write-legacy-use-case-narrative<br/>discovered-external-port-paths = "]
-    COMMIT_NARRATIVE["Commit the Narrative — see § commit<br/>category = test-commit"]
-    SAFETY_GATE_NARRATIVE[Safety Gate — see § verify-system-unchanged]
-    GATE_GATED_NARRATIVE{Gated?}
-    APPROVE_NARRATIVE["Approve the Narrative — see § approve<br/>ask-for-changes = true<br/>category = human"]
+    WRITE_SPEC["Write the Use Case Spec — see § write-legacy-use-case-spec<br/>discovered-external-port-paths = "]
+    COMMIT_SPEC["Commit the Spec — see § commit<br/>category = test-commit"]
+    SAFETY_GATE_SPEC[Safety Gate — see § verify-system-unchanged]
     REORDER_USE_CASES[[Re-order If a Dependency Is Not Done]]
-    GATE_NARRATIVE_APPROVED{Approved?}
     GATE_USE_CASE_DEFERRED{Deferred Behind a Dependency?}
     USE_CASE_DEFERRED_END(( ))
-    WRITE_CRITERIA["Write the Use Case Criteria — see § write-legacy-use-case-criteria<br/>discovered-external-port-paths = "]
-    COMMIT_CRITERIA["Commit the Criteria — see § commit<br/>category = test-commit"]
-    SAFETY_GATE_CRITERIA[Safety Gate — see § verify-system-unchanged]
-    GATE_GATED_CRITERIA{Gated?}
-    APPROVE_CRITERIA["Approve the Criteria — see § approve<br/>ask-for-changes = true<br/>category = human"]
     CHARACTERIZE_TEST_LAYERS[Characterize the Test Layers — see § characterize-test-layers]
-    GATE_CRITERIA_APPROVED{Approved?}
     REMOVE_WIP_GATE[[Remove WIP Gate From This Use Case's Tests]]
     COMMIT_WIP_GATE_REMOVAL["Commit WIP Gate Removal — see § commit<br/>category = test-commit"]
     DELETE_USE_CASE_CRITERIA[[Delete This Use Case's Criteria]]
     COMMIT_CRITERIA_DELETION["Commit Criteria Deletion — see § commit<br/>category = test-commit"]
     CHARACTERIZE_USE_CASE_END(( ))
-    CRITERIA_APPROVAL_EXHAUSTED((⚡))
-    NARRATIVE_APPROVAL_EXHAUSTED((⚡))
 
-    WRITE_NARRATIVE --> COMMIT_NARRATIVE
-    COMMIT_NARRATIVE --> SAFETY_GATE_NARRATIVE
-    SAFETY_GATE_NARRATIVE --> GATE_GATED_NARRATIVE
-    GATE_GATED_NARRATIVE -- Yes --> APPROVE_NARRATIVE
-    GATE_GATED_NARRATIVE -- No --> REORDER_USE_CASES
-    APPROVE_NARRATIVE --> GATE_NARRATIVE_APPROVED
-    GATE_NARRATIVE_APPROVED -- Approved --> REORDER_USE_CASES
-    GATE_NARRATIVE_APPROVED -- Rejected --> WRITE_NARRATIVE
+    WRITE_SPEC --> COMMIT_SPEC
+    COMMIT_SPEC --> SAFETY_GATE_SPEC
+    SAFETY_GATE_SPEC --> REORDER_USE_CASES
     REORDER_USE_CASES --> GATE_USE_CASE_DEFERRED
     GATE_USE_CASE_DEFERRED -- Yes --> USE_CASE_DEFERRED_END
-    GATE_USE_CASE_DEFERRED -- No --> WRITE_CRITERIA
-    WRITE_CRITERIA --> COMMIT_CRITERIA
-    COMMIT_CRITERIA --> SAFETY_GATE_CRITERIA
-    SAFETY_GATE_CRITERIA --> GATE_GATED_CRITERIA
-    GATE_GATED_CRITERIA -- Yes --> APPROVE_CRITERIA
-    GATE_GATED_CRITERIA -- No --> CHARACTERIZE_TEST_LAYERS
-    APPROVE_CRITERIA --> GATE_CRITERIA_APPROVED
-    GATE_CRITERIA_APPROVED -- Approved --> CHARACTERIZE_TEST_LAYERS
-    GATE_CRITERIA_APPROVED -- Rejected --> WRITE_CRITERIA
+    GATE_USE_CASE_DEFERRED -- No --> CHARACTERIZE_TEST_LAYERS
     CHARACTERIZE_TEST_LAYERS --> REMOVE_WIP_GATE
     REMOVE_WIP_GATE --> COMMIT_WIP_GATE_REMOVAL
     COMMIT_WIP_GATE_REMOVAL --> DELETE_USE_CASE_CRITERIA
@@ -1152,9 +1111,6 @@ flowchart TD
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class DELETE_USE_CASE_CRITERIA,REMOVE_WIP_GATE,REORDER_USE_CASES serviceNode
-
-    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
-    class CRITERIA_APPROVAL_EXHAUSTED,NARRATIVE_APPROVAL_EXHAUSTED errorEndNode
 ```
 
 ## Characterize Use Cases
@@ -1645,6 +1601,23 @@ flowchart TD
     class ASSERTION_REMOVED_HALT,SYSTEM_CHANGED_HALT errorEndNode
 ```
 
+## Write and Review Legacy Use Case Diagram
+
+```mermaid
+flowchart TD
+    WRITE_USE_CASE_DIAGRAM[Write the Use Case Diagram — see § write-legacy-use-case-diagram]
+    SAFETY_GATE_USE_CASE_DIAGRAM[Safety Gate — see § verify-system-unchanged]
+    OPEN_REVIEW_PR[[Open the Diagram PR and Wait for Its Merge]]
+    WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END(( ))
+
+    WRITE_USE_CASE_DIAGRAM --> SAFETY_GATE_USE_CASE_DIAGRAM
+    SAFETY_GATE_USE_CASE_DIAGRAM --> OPEN_REVIEW_PR
+    OPEN_REVIEW_PR --> WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class OPEN_REVIEW_PR serviceNode
+```
+
 ## Write Legacy Use Case Criteria
 
 ```mermaid
@@ -1663,11 +1636,6 @@ flowchart TD
     WRITE_LEGACY_USE_CASE_DIAGRAM_END(( ))
 
     EXECUTE_AGENT --> WRITE_LEGACY_USE_CASE_DIAGRAM_END
-    WRITE-LEGACY-USE-CASE-DIAGRAM_OUTPUTS[/"proposed-use-case: string<br/>proposed-use-case-reasons: string"/]
-    WRITE_LEGACY_USE_CASE_DIAGRAM_END -. produces .-> WRITE-LEGACY-USE-CASE-DIAGRAM_OUTPUTS
-
-    classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
-    class WRITE-LEGACY-USE-CASE-DIAGRAM_OUTPUTS outputNode
 ```
 
 ## Write Legacy Use Case Narrative
@@ -1678,6 +1646,16 @@ flowchart TD
     WRITE_LEGACY_USE_CASE_NARRATIVE_END(( ))
 
     EXECUTE_AGENT --> WRITE_LEGACY_USE_CASE_NARRATIVE_END
+```
+
+## Write Legacy Use Case Spec
+
+```mermaid
+flowchart TD
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = legacy-use-case-spec-writer<br/>category = test-agent<br/>task-name = write-legacy-use-case-spec"]
+    WRITE_LEGACY_USE_CASE_SPEC_END(( ))
+
+    EXECUTE_AGENT --> WRITE_LEGACY_USE_CASE_SPEC_END
 ```
 
 ## Write External System Stub-Fidelity Tests
