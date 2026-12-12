@@ -3,6 +3,8 @@ package process_test
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // scriptedPrompter answers every Ask with the same line and counts the calls.
@@ -265,6 +268,17 @@ const refineStoryBody = "## Description\n\nCustomers pay a delivery fee per orde
 // confirm step.
 func refineTicketRun(t *testing.T, useCase, related string, answers ...string) (*bodyTracker, *queuePrompter, *statemachine.Context, string) {
 	t.Helper()
+	// The acceptance tests already carry every use case tag the tests
+	// below confirm, so the coverage check files nothing.
+	dir := t.TempDir()
+	writeAcceptanceTest(t, dir, "@UC-012 @UC-007")
+	return refineTicketRunIn(t, dir, &fakeGh{}, useCase, related, answers...)
+}
+
+// refineTicketRunIn is refineTicketRun against the repo at repoDir (whose
+// acceptance tests are under at-test) and the gh fake gh.
+func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, related string, answers ...string) (*bodyTracker, *queuePrompter, *statemachine.Context, string) {
+	t.Helper()
 	eng, err := process.Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -273,7 +287,9 @@ func refineTicketRun(t *testing.T, useCase, related string, answers ...string) (
 	prompter := &queuePrompter{answers: answers}
 	var stdout bytes.Buffer
 	realActions := actions.New()
-	actions.RegisterAll(realActions, actions.Deps{Stdout: &stdout, Stderr: &bytes.Buffer{}, Prompter: prompter, Tracker: tk})
+	cfg := &projectconfig.Config{}
+	cfg.SystemTest.Paths = map[string]string{"at-test": "system-test/acceptance"}
+	actions.RegisterAll(realActions, actions.Deps{Stdout: &stdout, Stderr: &bytes.Buffer{}, Prompter: prompter, Tracker: tk, Gh: gh, Config: cfg, RepoPath: repoDir})
 	realGates := gates.New()
 	gates.RegisterAll(realGates, gates.Deps{})
 	eng.ActionFn = func(name string) statemachine.NodeFn {
@@ -283,7 +299,7 @@ func refineTicketRun(t *testing.T, useCase, related string, answers ...string) (
 				ctx.Set("outputs-and-scopes-valid", true)
 				return statemachine.Outcome{}
 			}
-		case "confirm-use-case-and-related":
+		case "confirm-use-case-and-related", "check-use-case-coverage":
 			return realActions.Lookup(name)
 		default:
 			return func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} }
@@ -394,5 +410,124 @@ func TestRefineTicket_NoProposalTouchesNothing(t *testing.T) {
 	tk, prompter, _, _ := refineTicketRun(t, "", "")
 	if len(prompter.questions) != 0 || tk.writes != 0 {
 		t.Errorf("asked %d, wrote %d; want 0/0", len(prompter.questions), tk.writes)
+	}
+}
+
+// writeAcceptanceTest writes one acceptance test carrying tags under the
+// at-test path of repoDir.
+func writeAcceptanceTest(t *testing.T, repoDir, tags string) {
+	t.Helper()
+	dir := filepath.Join(repoDir, "system-test", "acceptance")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "// " + tags + "\nfunc TestCheckoutFee(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(dir, "checkout_test.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeGh answers the GitHub REST calls of the cover-legacy step: the open
+// cover-legacy tasks (openTasks, JSON), a filed task (#51), the story's
+// blockers (none) and the link. It records every call.
+type fakeGh struct {
+	openTasks string
+	calls     []string
+}
+
+func (g *fakeGh) Run(_ context.Context, args ...string) ([]byte, error) {
+	call := strings.Join(args, " ")
+	g.calls = append(g.calls, call)
+	switch {
+	case strings.Contains(call, "issues?state=open"):
+		if g.openTasks == "" {
+			return []byte("[]"), nil
+		}
+		return []byte(g.openTasks), nil
+	case strings.HasPrefix(call, "api -X POST repos/example/shop/issues "):
+		return []byte(`{"id":900,"number":51}`), nil
+	case strings.HasPrefix(call, "api repos/example/shop/issues/42/dependencies/blocked_by"):
+		return []byte("[]"), nil
+	default:
+		return []byte("{}"), nil
+	}
+}
+
+// called reports whether a recorded call starts with prefix.
+func (g *fakeGh) called(prefix string) string {
+	for _, c := range g.calls {
+		if strings.HasPrefix(c, prefix) {
+			return c
+		}
+	}
+	return ""
+}
+
+// TestRefineTicket_UntestedUseCaseFilesCoverLegacy: no acceptance test
+// carries UC-012, the person takes the recommendation, so a cover-legacy Task
+// is filed for UC-012 and linked as blocking the story.
+func TestRefineTicket_UntestedUseCaseFilesCoverLegacy(t *testing.T) {
+	dir := t.TempDir()
+	writeAcceptanceTest(t, dir, "@UC-0123 @UC-007.2")
+	gh := &fakeGh{}
+	tk, prompter, _, out := refineTicketRunIn(t, dir, gh, "UC-012", "", "", "", "")
+	if !strings.Contains(out, "UC-012 has no acceptance tests") || !strings.Contains(out, "Recommended: cover UC-012 first") {
+		t.Errorf("recommendation not shown:\n%s", out)
+	}
+	if len(prompter.questions) != 3 {
+		t.Errorf("asked %d questions, want 3 (use case, close stories, cover first)", len(prompter.questions))
+	}
+	create := gh.called("api -X POST repos/example/shop/issues ")
+	for _, want := range []string{"title=Cover UC-012 with acceptance tests", "type=Task", "labels[]=subtype:legacy-coverage"} {
+		if !strings.Contains(create, want) {
+			t.Errorf("filed task missing %q: %q", want, create)
+		}
+	}
+	if link := gh.called("api -X POST repos/example/shop/issues/42/dependencies/blocked_by"); !strings.Contains(link, "issue_id=900") {
+		t.Errorf("story not blocked by the filed task; calls:\n%s", strings.Join(gh.calls, "\n"))
+	}
+	if strings.Contains(tk.body, "## Decisions") {
+		t.Errorf("a Decisions entry was written though the person agreed:\n%s", tk.body)
+	}
+}
+
+// TestRefineTicket_UntestedUseCaseFindsOpenCoverLegacy: an open cover-legacy
+// Task for the use case already exists, so it is linked, not filed again.
+func TestRefineTicket_UntestedUseCaseFindsOpenCoverLegacy(t *testing.T) {
+	gh := &fakeGh{openTasks: `[{"id":700,"number":33,"title":"Cover UC-012 with acceptance tests","body":""}]`}
+	refineTicketRunIn(t, t.TempDir(), gh, "UC-012", "", "", "", "y")
+	if c := gh.called("api -X POST repos/example/shop/issues "); c != "" {
+		t.Errorf("filed a second task: %q", c)
+	}
+	if link := gh.called("api -X POST repos/example/shop/issues/42/dependencies/blocked_by"); !strings.Contains(link, "issue_id=700") {
+		t.Errorf("story not blocked by the open task #33; calls:\n%s", strings.Join(gh.calls, "\n"))
+	}
+}
+
+// TestRefineTicket_UntestedUseCaseDeclined: the person declines to cover
+// first; nothing is filed and the decline is written under Decisions.
+func TestRefineTicket_UntestedUseCaseDeclined(t *testing.T) {
+	gh := &fakeGh{}
+	tk, _, _, _ := refineTicketRunIn(t, t.TempDir(), gh, "UC-012", "", "", "", "n", "the change is a copy fix")
+	if len(gh.calls) != 0 {
+		t.Errorf("gh called after a decline: %v", gh.calls)
+	}
+	if !strings.Contains(tk.body, "## Decisions\n\n- Change UC-012 without covering it with acceptance tests first") || !strings.Contains(tk.body, "the change is a copy fix") {
+		t.Errorf("decline not recorded under Decisions:\n%s", tk.body)
+	}
+	if _, err := intake.Parse(tk.body); err != nil {
+		t.Errorf("body with Decisions no longer parses: %v", err)
+	}
+}
+
+// TestRefineTicket_TestedUseCaseFilesNothing: a use case that already has
+// acceptance tests asks nothing more and files nothing.
+func TestRefineTicket_TestedUseCaseFilesNothing(t *testing.T) {
+	dir := t.TempDir()
+	writeAcceptanceTest(t, dir, "@UC-012.3")
+	gh := &fakeGh{}
+	_, prompter, _, out := refineTicketRunIn(t, dir, gh, "UC-012", "", "", "")
+	if len(gh.calls) != 0 || len(prompter.questions) != 2 || strings.Contains(out, "no acceptance tests") {
+		t.Errorf("gh calls %v, questions %d, output:\n%s", gh.calls, len(prompter.questions), out)
 	}
 }

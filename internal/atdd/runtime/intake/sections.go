@@ -37,4 +37,10 @@ const (
 	// into the use cases (plan 20261109-1256). It is on the whitelist so a
 	// re-run of the same ticket still parses; nothing reads it back.
 	SectionUseCaseCriteria = "Use Case Criteria"
+	// SectionDecisions lists the decisions taken on a ticket, one bullet each.
+	// No Issue Form declares it: refinement writes it, e.g. when the person
+	// declines to cover a story's untested use case first
+	// (optivem/gh-optivem#298). It is on the whitelist so the ticket still
+	// parses; nothing reads it back.
+	SectionDecisions = "Decisions"
 )

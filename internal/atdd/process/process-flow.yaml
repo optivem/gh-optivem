@@ -220,6 +220,15 @@ processes:
         action: confirm-use-case-and-related
         name: "Confirm Use Case and Close Stories"
 
+      # A confirmed use case with no acceptance tests (no test carries its
+      # UC-NNN tag) gets a cover-legacy task that blocks the story, unless the
+      # person declines; the decline goes under the story's Decisions
+      # (optivem/gh-optivem#298).
+      - id: CHECK_USE_CASE_COVERAGE
+        type: service-task
+        action: check-use-case-coverage
+        name: "Block on Cover-Legacy If the Use Case Has No Tests"
+
       - id: MARK_READY
         type: service-task
         action: move-to-ready
@@ -232,7 +241,8 @@ processes:
     sequence-flows:
       - {from: MARK_IN_REFINEMENT,          to: REFINE_BACKLOG_ITEM}
       - {from: REFINE_BACKLOG_ITEM,         to: CONFIRM_USE_CASE_AND_RELATED}
-      - {from: CONFIRM_USE_CASE_AND_RELATED, to: MARK_READY}
+      - {from: CONFIRM_USE_CASE_AND_RELATED, to: CHECK_USE_CASE_COVERAGE}
+      - {from: CHECK_USE_CASE_COVERAGE,     to: MARK_READY}
       - {from: MARK_READY,                  to: REFINE_TICKET_END}
 
   # Per-ticket execution. Marks IN PROGRESS, picks a CYCLE via a

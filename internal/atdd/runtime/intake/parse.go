@@ -85,6 +85,7 @@ var CanonicalHeadings = []string{
 	SectionChecklist,
 	SectionExternalSystemContractCriteria,
 	SectionUseCaseCriteria,
+	SectionDecisions,
 }
 
 // Parse extracts canonical sections from issue-body markdown and runs

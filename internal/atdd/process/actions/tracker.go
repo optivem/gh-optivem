@@ -2,7 +2,10 @@ package actions
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -156,4 +159,108 @@ func issueFromContext(ctx *statemachine.Context) (tracker.Issue, error) {
 		URL:    url,
 		Handle: ctx.GetString(CtxKeyIssueHandle),
 	}, nil
+}
+
+// ---------------------------------------------------------------------------
+// Cover-legacy blocker (optivem/gh-optivem#298)
+// ---------------------------------------------------------------------------
+
+// coverLegacySubtype is the `subtype:` label of a cover-legacy Task: the value
+// GATE_TASK_SUBTYPE dispatches to cover-system-behavior (the docs call the
+// ticket `task/cover-legacy`).
+const coverLegacySubtype = "legacy-coverage"
+
+// ghIssue is the slice of a GitHub REST issue the cover-legacy steps read.
+type ghIssue struct {
+	ID          int64           `json:"id"`
+	Number      int             `json:"number"`
+	Title       string          `json:"title"`
+	Body        string          `json:"body"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
+// splitIssueHandle splits a github tracker handle ("owner/repo#N") into the
+// repo ("owner/repo") and the issue number.
+func splitIssueHandle(handle string) (repo, num string, err error) {
+	repo, num, ok := strings.Cut(handle, "#")
+	if !ok || strings.Count(repo, "/") != 1 || num == "" {
+		return "", "", fmt.Errorf("issue handle %q is not a GitHub owner/repo#N", handle)
+	}
+	return repo, num, nil
+}
+
+// ensureCoverLegacyBlocker finds the open cover-legacy Task for useCase in the
+// story's repo (a `subtype:legacy-coverage` issue naming the use case), or
+// files one, and links it as blocking the story. A link already there is left
+// alone, so a re-run files and links nothing new. It returns the Task's ref
+// (#N) and whether it was filed now.
+func (a actions) ensureCoverLegacyBlocker(storyHandle, useCase string) (ref string, filed bool, err error) {
+	ctx := context.Background()
+	repo, story, err := splitIssueHandle(storyHandle)
+	if err != nil {
+		return "", false, err
+	}
+	out, err := a.deps.Gh.Run(ctx, "api", fmt.Sprintf("repos/%s/issues?state=open&labels=subtype:%s&per_page=100", repo, coverLegacySubtype))
+	if err != nil {
+		return "", false, fmt.Errorf("list the open cover-legacy tasks of %s: %w", repo, err)
+	}
+	var open []ghIssue
+	if err := json.Unmarshal(out, &open); err != nil {
+		return "", false, fmt.Errorf("parse the open cover-legacy tasks of %s: %w", repo, err)
+	}
+	mentions := useCaseMentionRE(useCase)
+	var task *ghIssue
+	for i := range open {
+		if len(open[i].PullRequest) == 0 && (mentions.MatchString(open[i].Title) || mentions.MatchString(open[i].Body)) {
+			task = &open[i]
+			break
+		}
+	}
+	if task == nil {
+		out, err := a.deps.Gh.Run(ctx, "api", "-X", "POST", "repos/"+repo+"/issues",
+			"-f", "title=Cover "+useCase+" with acceptance tests",
+			"-f", "body="+coverLegacyBody(useCase, "#"+story),
+			"-f", "type=Task",
+			"-f", "labels[]=subtype:"+coverLegacySubtype)
+		if err != nil {
+			return "", false, fmt.Errorf("file a cover-legacy task for %s in %s: %w", useCase, repo, err)
+		}
+		task = &ghIssue{}
+		if err := json.Unmarshal(out, task); err != nil {
+			return "", false, fmt.Errorf("parse the filed cover-legacy task: %w", err)
+		}
+		filed = true
+	}
+	ref = fmt.Sprintf("#%d", task.Number)
+	out, err = a.deps.Gh.Run(ctx, "api", fmt.Sprintf("repos/%s/issues/%s/dependencies/blocked_by", repo, story))
+	if err != nil {
+		return ref, filed, fmt.Errorf("read what blocks %s#%s: %w", repo, story, err)
+	}
+	var blockers []ghIssue
+	if err := json.Unmarshal(out, &blockers); err != nil {
+		return ref, filed, fmt.Errorf("parse what blocks %s#%s: %w", repo, story, err)
+	}
+	for _, b := range blockers {
+		if b.Number == task.Number {
+			return ref, filed, nil
+		}
+	}
+	if _, err := a.deps.Gh.Run(ctx, "api", "-X", "POST", fmt.Sprintf("repos/%s/issues/%s/dependencies/blocked_by", repo, story),
+		"-F", fmt.Sprintf("issue_id=%d", task.ID)); err != nil {
+		return ref, filed, fmt.Errorf("link %s as blocking %s#%s: %w", ref, repo, story, err)
+	}
+	return ref, filed, nil
+}
+
+// coverLegacyBody is the body of a filed cover-legacy Task: a Description
+// only, so it passes intake's closed-section contract.
+func coverLegacyBody(useCase, storyRef string) string {
+	return "## Description\n\nUse case " + useCase + " has no acceptance tests yet. Write acceptance tests that pin how the system behaves today, use case " +
+		useCase + " only, without changing the system code, so story " + storyRef + " changes a use case whose behaviour is pinned.\n"
+}
+
+// useCaseMentionRE matches useCase (UC-NNN) as a whole id: UC-012 and its
+// criteria UC-012.3, never UC-0123.
+func useCaseMentionRE(useCase string) *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^A-Za-z0-9])` + regexp.QuoteMeta(useCase) + `($|[^0-9])`)
 }

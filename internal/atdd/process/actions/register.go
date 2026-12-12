@@ -152,6 +152,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// refine-ticket's use case proposal (optivem/gh-optivem#297): the person
 	// confirms or corrects the refiner's use case and close ready stories.
 	r.Register("confirm-use-case-and-related", a.confirmUseCaseAndRelated)
+	// refine-ticket's coverage check (optivem/gh-optivem#298): a story whose
+	// use case has no acceptance tests is blocked on a cover-legacy task.
+	r.Register("check-use-case-coverage", a.checkUseCaseCoverage)
 	// Code & Architecture Review (plan 20261109-1259): reset the previous
 	// review's outputs, render the plan for APPROVE_PLAN, and capture the
 	// issues the human still finds. See code_review.go.

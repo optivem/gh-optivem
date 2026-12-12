@@ -2,9 +2,14 @@ package actions
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -298,4 +303,130 @@ func nonEmptyLines(s string) []string {
 		}
 	}
 	return lines
+}
+
+const (
+	coverFirstPrompt    = "Cover it first? A cover-legacy task will block this story until the use case's behaviour is pinned (recommended) [Y/n]: "
+	coverDeclinedPrompt = "Why change it without tests first? (one line, recorded under the story's Decisions): "
+)
+
+// checkUseCaseCoverage is refine-ticket's CHECK_USE_CASE_COVERAGE service
+// task, after the person confirmed the story's use case
+// (optivem/gh-optivem#298). It greps the acceptance tests (the `at-test` path
+// of gh-optivem.yaml system-test.paths) for the use case's `UC-NNN` tag, with
+// no test run. A use case with tests files nothing. One with none is shown to
+// the person with the recommendation to cover it first: on yes it files a
+// cover-legacy Task for the use case (or finds the open one) and links it as
+// blocking the story; on no the decline is written under the story's
+// Decisions. No confirmed use case (a bug, a task): nothing to check.
+func (a actions) checkUseCaseCoverage(ctx *statemachine.Context) statemachine.Outcome {
+	useCase := strings.TrimSpace(ctx.GetString(CtxKeyUseCase))
+	if useCase == "" {
+		return statemachine.Outcome{}
+	}
+	covered, err := a.useCaseHasTests(useCase)
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("check-use-case-coverage: %w", err)}
+	}
+	if covered {
+		return statemachine.Outcome{}
+	}
+	out := a.deps.Out.Phase
+	fmt.Fprintf(out, "Use case %s has no acceptance tests yet: no test carries its %s tag.\n", useCase, useCase)
+	fmt.Fprintf(out, "Recommended: cover %s first, so the story changes a use case whose behaviour is pinned.\n", useCase)
+	answer, err := a.deps.Prompter.Ask(coverFirstPrompt)
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("check-use-case-coverage: read the answer: %w", err)}
+	}
+	if yes := strings.ToLower(strings.TrimSpace(answer)); yes == "" || yes == "y" || yes == "yes" {
+		ref, filed, err := a.ensureCoverLegacyBlocker(ctx.GetString(CtxKeyIssueHandle), useCase)
+		if err != nil {
+			return statemachine.Outcome{Err: fmt.Errorf("check-use-case-coverage: %w", err)}
+		}
+		verb := "Found the open"
+		if filed {
+			verb = "Filed the"
+		}
+		fmt.Fprintf(out, "%s cover-legacy task %s for %s; it blocks this story.\n", verb, ref, useCase)
+		return statemachine.Outcome{}
+	}
+	reason, err := a.deps.Prompter.Ask(coverDeclinedPrompt)
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("check-use-case-coverage: read the reason: %w", err)}
+	}
+	if err := a.recordCoverDeclined(ctx, useCase, strings.TrimSpace(reason)); err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("check-use-case-coverage: %w", err)}
+	}
+	fmt.Fprintf(out, "Recorded under the story's Decisions: %s is changed without covering it first.\n", useCase)
+	return statemachine.Outcome{}
+}
+
+// useCaseHasTests reports whether a file under the acceptance test path names
+// useCase (its UC-NNN tag or one of its UC-NNN.M criteria).
+func (a actions) useCaseHasTests(useCase string) (bool, error) {
+	if a.deps.Config == nil {
+		return false, fmt.Errorf("gh-optivem.yaml is not loaded; cannot find the acceptance test path")
+	}
+	dir := a.deps.Config.SystemTest.Paths["at-test"]
+	if dir == "" {
+		return false, fmt.Errorf("at-test is not set in gh-optivem.yaml system-test.paths:")
+	}
+	if !filepath.IsAbs(dir) {
+		root := a.deps.RepoPath
+		if root == "" {
+			root = "."
+		}
+		dir = filepath.Join(root, dir)
+	}
+	mentions := useCaseMentionRE(useCase)
+	found := false
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if path == dir && errors.Is(err, fs.ErrNotExist) {
+				return fs.SkipAll
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if mentions.Match(b) {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("search the acceptance tests in %s: %w", dir, err)
+	}
+	return found, nil
+}
+
+// recordCoverDeclined appends the person's decline to the story's Decisions
+// section, with today's date.
+func (a actions) recordCoverDeclined(ctx *statemachine.Context, useCase, reason string) error {
+	issue, err := issueFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	body, err := a.deps.Tracker.ReadBody(context.Background(), issue)
+	if err != nil {
+		return fmt.Errorf("read the ticket body: %w", err)
+	}
+	if reason == "" {
+		reason = "no reason given"
+	}
+	line := fmt.Sprintf("- Change %s without covering it with acceptance tests first (declined the cover-legacy task): %s (%s)", useCase, reason, time.Now().Format("2006-01-02"))
+	decisions := intake.ExtractSection(body, intake.SectionDecisions).Body
+	if decisions != "" {
+		line = decisions + "\n" + line
+	}
+	if err := a.deps.Tracker.WriteBody(context.Background(), issue, intake.ReplaceSection(body, intake.SectionDecisions, line)); err != nil {
+		return fmt.Errorf("write the ticket body: %w", err)
+	}
+	return nil
 }
