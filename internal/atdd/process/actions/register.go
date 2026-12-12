@@ -95,6 +95,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("move-to-ready", a.moveToReady)
 	r.Register("move-to-in-progress", a.moveToInProgress)
 	r.Register("move-to-in-acceptance", a.moveToInAcceptance)
+	// Story statuses (optivem/gh-optivem#346): In review (tests|code) as a
+	// story PR opens.
+	r.Register("move-to-in-review", a.moveToInReview)
 	// PARSE_TICKET service task. Reads the raw body via Tracker.ReadBody and
 	// runs intake.Parse, which enforces the closed-section contract (only the
 	// canonical headings, no stray content) plus the shape rules (AC XOR

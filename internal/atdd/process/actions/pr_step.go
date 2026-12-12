@@ -1,6 +1,8 @@
 package actions
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -114,6 +116,14 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 	ticket := ctx.GetString("ticket-id")
 	st, err := a.reviewStep().StoryStage(ticket)
 	if err != nil {
+		var waiting *statemachine.WaitingForReviewError
+		if errors.As(err, &waiting) {
+			// The run started by marking the ticket In progress; a story PR
+			// still waiting for review puts it back with the person.
+			if serr := a.restoreInReview(ctx, waiting.Unit); serr != nil {
+				return statemachine.Outcome{Err: errors.Join(err, serr)}
+			}
+		}
 		return statemachine.Outcome{Err: err}
 	}
 	ctx.Set(CtxKeyStoryStage, st.Stage)
@@ -131,6 +141,28 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 	}
 	fmt.Fprintf(a.deps.Out.Phase, "Story #%s: %s stage%s.\n", strings.TrimPrefix(ticket, "#"), st.Stage, map[bool]string{true: " (fix run: review comments)", false: ""}[len(st.Feedback) > 0])
 	return statemachine.Outcome{}
+}
+
+// restoreInReview sets the story back to In review for the side whose PR
+// (on branch) waits for review (optivem/gh-optivem#346).
+func (a actions) restoreInReview(ctx *statemachine.Context, branch string) error {
+	handle := ctx.GetString(CtxKeyIssueHandle)
+	if handle == "" || a.deps.Tracker == nil {
+		return nil
+	}
+	side := prstep.StoryTests
+	if strings.HasSuffix(branch, "-"+prstep.StoryCode) {
+		side = prstep.StoryCode
+	}
+	status, err := inReviewStatus(side)
+	if err != nil {
+		return err
+	}
+	if err := a.deps.Tracker.SetStatus(context.Background(), handle, status); err != nil {
+		return fmt.Errorf("%s: %w", ActionStoryStage, err)
+	}
+	fmt.Fprintf(a.deps.Out.Phase, "Moved card back to %s.\n", status)
+	return nil
 }
 
 // pendingTestNames returns the tests the pending list holds for the ticket.

@@ -1652,6 +1652,14 @@ processes:
         binding: ticket-kind
         name: "Story?"
 
+      # Story statuses (optivem/gh-optivem#346): an agent holds the story
+      # again, so it is In progress and its review label is removed (one
+      # SetStatus call). On the code branch this is the tests PR's merge.
+      - id: MARK_STORY_IN_PROGRESS
+        type: service-task
+        action: move-to-in-progress
+        name: "Mark IN PROGRESS"
+
       - id: START_REVIEW_BRANCH
         type: service-task
         action: start-review-branch
@@ -1662,8 +1670,9 @@ processes:
         name: "On the Story Branch (or Not a Story)"
 
     sequence-flows:
-      - {from: GATE_STORY_BRANCH,   to: START_REVIEW_BRANCH,    when: "ticket-kind == story"}
-      - {from: GATE_STORY_BRANCH,   to: START_STORY_BRANCH_END}
+      - {from: GATE_STORY_BRANCH,      to: MARK_STORY_IN_PROGRESS, when: "ticket-kind == story"}
+      - {from: GATE_STORY_BRANCH,      to: START_STORY_BRANCH_END}
+      - {from: MARK_STORY_IN_PROGRESS, to: START_REVIEW_BRANCH}
       - {from: START_REVIEW_BRANCH, to: START_STORY_BRANCH_END}
 
   review-story-pr:
@@ -1675,6 +1684,14 @@ processes:
         binding: ticket-kind
         name: "Story?"
 
+      # Story statuses (optivem/gh-optivem#346): a person holds the story
+      # while its PR waits: native In review plus the PR's side as a label
+      # (`tests` or `code`, the caller's pr-label), set in one SetStatus call.
+      - id: MARK_IN_REVIEW
+        type: service-task
+        action: move-to-in-review
+        name: "Mark IN REVIEW (tests or code)"
+
       - id: OPEN_STORY_PR
         type: service-task
         action: open-review-pr
@@ -1685,8 +1702,9 @@ processes:
         name: "PR Merged (or Not a Story)"
 
     sequence-flows:
-      - {from: GATE_STORY_PR, to: OPEN_STORY_PR,       when: "ticket-kind == story"}
-      - {from: GATE_STORY_PR, to: REVIEW_STORY_PR_END}
+      - {from: GATE_STORY_PR,  to: MARK_IN_REVIEW,      when: "ticket-kind == story"}
+      - {from: GATE_STORY_PR,  to: REVIEW_STORY_PR_END}
+      - {from: MARK_IN_REVIEW, to: OPEN_STORY_PR}
       - {from: OPEN_STORY_PR, to: REVIEW_STORY_PR_END}
 
   review-pr:

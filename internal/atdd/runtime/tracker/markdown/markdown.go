@@ -8,13 +8,15 @@
 //	<boardDir>/
 //	  ready/
 //	  in-progress/
+//	  in-review-tests/
+//	  in-review-code/
 //	  in-acceptance/
 //	  done/
 //
 // The status column an item sits in is determined by its directory.
 // SetStatus performs a `git mv` between status dirs; reorderings
 // happen in the user's editor by renaming files. Verify checks the
-// four canonical dirs exist; other dirs are created on demand.
+// six canonical dirs exist; other dirs are created on demand.
 //
 // Issue.ID is the filename without `.md`. Issue.Title is the file's
 // first `# H1` heading with a filename fallback. Issue.URL is "" —
@@ -73,7 +75,8 @@ type GitRunner interface {
 // ---------------------------------------------------------------------------
 
 // ErrBoardDirMissing is returned by Verify when one of the canonical
-// status subdirectories (ready/, in-progress/, in-acceptance/, done/)
+// status subdirectories (ready/, in-progress/, in-review-tests/,
+// in-review-code/, in-acceptance/, done/)
 // is absent. Surfaced by preflight so the operator sees "create the
 // board dirs first" rather than a downstream "no such file" deep in
 // the pipeline.
@@ -83,21 +86,23 @@ var ErrBoardDirMissing = errors.New("markdown: board directory missing required 
 // Canonical statuses
 // ---------------------------------------------------------------------------
 
-// statusDirs are the four canonical status subdirectories Verify
+// statusDirs are the six canonical status subdirectories Verify
 // requires to exist. Other status names are accepted by SetStatus
-// (the target dir is created on demand), but these four are the
+// (the target dir is created on demand), but these six are the
 // minimum a markdown board declares up-front.
-var statusDirs = []string{"ready", "in-progress", "in-acceptance", "done"}
+var statusDirs = []string{"ready", "in-progress", "in-review-tests", "in-review-code", "in-acceptance", "done"}
 
 // statusDirName normalises a canonical status name ("Ready",
 // "In progress", "In acceptance", "Done") into its directory form
 // ("ready", "in-progress", "in-acceptance", "done"). The
-// normalisation is just `lowercase + spaces→hyphens`; SetStatus
+// normalisation is `lowercase, drop parentheses, spaces→hyphens` ("In
+// review (tests)" is "in-review-tests"); SetStatus
 // accepts any status the operator names and routes it through this
 // rule so adding a new column means creating a directory and nothing
 // else.
 func statusDirName(status string) string {
-	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(status)), " ", "-")
+	s := strings.NewReplacer("(", "", ")", "").Replace(strings.ToLower(strings.TrimSpace(status)))
+	return strings.Join(strings.Fields(s), "-")
 }
 
 // ---------------------------------------------------------------------------
@@ -215,7 +220,7 @@ func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	return nil
 }
 
-// Verify checks that the board root contains the four canonical
+// Verify checks that the board root contains the six canonical
 // status subdirectories. Each missing dir is reported with its full
 // path so the operator can mkdir the exact thing the adapter wants.
 func (t *Tracker) Verify(_ context.Context) error {

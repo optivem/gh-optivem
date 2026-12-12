@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -63,6 +64,39 @@ func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcom
 	}
 	fmt.Fprintln(a.deps.Out.Phase, "Moved card to In progress.")
 	return statemachine.Outcome{}
+}
+
+// moveToInReview sets a story's status to In review for the PR it is about to
+// open (optivem/gh-optivem#346): "In review (tests)" or "In review (code)",
+// from the calling review-story-pr's pr-label param, so the native In review
+// status and the `tests` / `code` label move in one Tracker.SetStatus call.
+// Wired to review-story-pr's MARK_IN_REVIEW, right before OPEN_STORY_PR.
+func (a actions) moveToInReview(ctx *statemachine.Context) statemachine.Outcome {
+	handle := ctx.GetString(CtxKeyIssueHandle)
+	if handle == "" {
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-review: issue-handle not in Context")}
+	}
+	status, err := inReviewStatus(ctx.Params[ParamPRLabel])
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-review: %w", err)}
+	}
+	if err := a.deps.Tracker.SetStatus(context.Background(), handle, status); err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-review: %w", err)}
+	}
+	fmt.Fprintf(a.deps.Out.Phase, "Moved card to %s.\n", status)
+	return statemachine.Outcome{}
+}
+
+// inReviewStatus is the In review status of a story PR side (its pr-label:
+// tests or code).
+func inReviewStatus(side string) (string, error) {
+	switch strings.TrimSpace(side) {
+	case prstep.StoryTests:
+		return tracker.StatusInReviewTests, nil
+	case prstep.StoryCode:
+		return tracker.StatusInReviewCode, nil
+	}
+	return "", fmt.Errorf("pr-label %q is not a story PR side (want %q or %q)", side, prstep.StoryTests, prstep.StoryCode)
 }
 
 // moveToInAcceptance sets the item status to "In acceptance" via

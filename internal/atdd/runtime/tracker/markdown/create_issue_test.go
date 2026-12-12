@@ -76,3 +76,17 @@ func TestLinkBlocker_RecordsBlockedByOnce(t *testing.T) {
 		t.Errorf("typed blocked-by = %v, file =\n%s", got, b)
 	}
 }
+
+// The story's review statuses have their own directories (optivem/gh-optivem#346).
+func TestStatusDirName_StoryReviewStatuses(t *testing.T) {
+	for status, want := range map[string]string{
+		tracker.StatusInReviewTests: "in-review-tests",
+		tracker.StatusInReviewCode:  "in-review-code",
+		tracker.StatusInProgress:    "in-progress",
+		"In acceptance":             "in-acceptance",
+	} {
+		if got := statusDirName(status); got != want {
+			t.Errorf("statusDirName(%q) = %q, want %q", status, got, want)
+		}
+	}
+}

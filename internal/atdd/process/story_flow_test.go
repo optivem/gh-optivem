@@ -241,6 +241,7 @@ func TestStoryFlow_ReachesTheTestsPR(t *testing.T) {
 		"agent:story-test-writer",
 		"action:list-pending-tests",
 		"commit:PENDING TESTS",
+		"action:move-to-in-review",
 		"pr:tests:story/1-tests")
 	if last := w.run.events[len(w.run.events)-1]; last != "pr:tests:story/1-tests" {
 		t.Errorf("the run must end at the tests PR; trail ends %q", last)
@@ -288,6 +289,11 @@ func TestStoryFlow_BugOpensNoTestsPR(t *testing.T) {
 	if br := eventsWithPrefix(w.run.events, "branch:"); len(br) != 0 {
 		t.Errorf("a bug started branches %q", br)
 	}
+	for _, a := range []string{"action:move-to-in-review", "action:move-to-in-progress"} {
+		if n := w.run.count(a); n != 0 {
+			t.Errorf("a bug ran %s %d times; story statuses are for stories", a, n)
+		}
+	}
 }
 
 // A run that starts after the story's tests PR merged continues the story on
@@ -306,10 +312,12 @@ func TestStoryFlow_ResumesAfterTestsPRMergedAndOpensCodePR(t *testing.T) {
 	}
 	w.run.wantInOrder(t,
 		"action:story-stage",
+		"action:move-to-in-progress",
 		"branch:story/1-code",
 		"agent:system-implementer",
 		"action:remove-pending-tests",
 		"commit:PENDING TESTS REMOVAL",
+		"action:move-to-in-review",
 		"pr:code:story/1-code")
 	if n := w.run.count("agent:story-test-writer"); n != 0 {
 		t.Errorf("story-test-writer ran %d times after the tests PR merged", n)
