@@ -218,3 +218,33 @@ func TestMaskFailure_MasksBeforeTheTail(t *testing.T) {
 		})
 	}
 }
+
+// optivem/gh-optivem#322: a story changes the system code by design, so its
+// hand-off skips the characterize safety checks, parks every changed file of
+// the story's branch on a parking branch and goes back to the base.
+func TestHandToHuman_StoryParksItsWork(t *testing.T) {
+	root, base, _, h, a, ctx := handoffRepo(t)
+	ctx.Set("ticket-kind", "story")
+	ctx.Set("ticket-id", "42")
+	ctx.Set(CtxKeyUseCaseID, "")
+	runGit(t, root, "switch", "-q", "-c", prstep.StoryBranch("42", prstep.StoryCode))
+	writeRepoFile(t, root, "system/monolith/App.java", "class App { int gift; }\n")
+	o := a.handToHuman(ctx)
+	var handed *statemachine.HandedToHumanError
+	if !errors.As(o.Err, &handed) {
+		t.Fatalf("err = %v, want HandedToHumanError", o.Err)
+	}
+	if len(h.labels) != 1 {
+		t.Errorf("labels = %q, want the story's ticket labelled human", h.labels)
+	}
+	park := prstep.BranchName("42", "human@ticket")
+	if handed.Branch != park {
+		t.Errorf("parked on %q, want %q", handed.Branch, park)
+	}
+	if files := runGit(t, root, "show", "--name-only", "--format=", park); !strings.Contains(files, "system/monolith/App.java") {
+		t.Errorf("parked files = %q, want the system change", files)
+	}
+	if got := strings.TrimSpace(runGit(t, root, "rev-parse", "--abbrev-ref", "HEAD")); got != base {
+		t.Errorf("checked out %q after the hand-off, want the base %q", got, base)
+	}
+}

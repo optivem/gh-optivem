@@ -158,8 +158,13 @@ func TestStoryStage_DoneReadsTrunkCI(t *testing.T) {
 			code:  {Number: 7, URL: "u/7", State: "MERGED", Head: code, Base: "main"},
 		}}, ci: CIResult{Green: green, Runs: 1}}
 		st, err := (Step{Repo: &fakeRepo{branch: "main"}, Host: host}).StoryStage("42")
-		if err != nil || st.Stage != StageDone || st.TrunkCI == nil || st.TrunkCI.Green != green {
-			t.Fatalf("StoryStage = %+v, %v; want done with trunk CI green=%v", st, err, green)
+		// Red: one fix attempt on the ci-fix branch (optivem/gh-optivem#322).
+		want, branch := StageDone, ""
+		if !green {
+			want, branch = StageCIFix, StoryBranch("42", StoryCIFix)
+		}
+		if err != nil || st.Stage != want || st.Branch != branch || st.TrunkCI == nil || st.TrunkCI.Green != green {
+			t.Fatalf("StoryStage = %+v, %v; want %s with trunk CI green=%v", st, err, want, green)
 		}
 		if !slices.Equal(host.asked, []int{7}) {
 			t.Errorf("asked CI of %v, want the code PR #7", host.asked)
@@ -237,3 +242,42 @@ func (r *seqRunner) Run(_ context.Context, args ...string) ([]byte, error) {
 	}
 	return []byte(out), nil
 }
+
+// optivem/gh-optivem#322: once the story's one CI fix PR is merged, StoryStage
+// reads CI on its merge commit and reports done (the fix spent); an open one
+// waits for review and one closed unmerged labels the ticket human.
+func TestStoryStage_CIFix(t *testing.T) {
+	tests, code, fix := StoryBranch("42", StoryTests), StoryBranch("42", StoryCode), StoryBranch("42", StoryCIFix)
+	prs := func(state string) map[string]PR {
+		return map[string]PR{
+			tests: {Number: 3, URL: "u/3", State: "MERGED", Head: tests, Base: "main"},
+			code:  {Number: 7, URL: "u/7", State: "MERGED", Head: code, Base: "main"},
+			fix:   {Number: 8, URL: "u/8", State: state, Head: fix, Base: "main"},
+		}
+	}
+	for _, green := range []bool{true, false} {
+		host := &ciByPR{fakeHost: &fakeHost{prs: prs("MERGED")}, ci: map[int]CIResult{7: {Green: false, Runs: 1}, 8: {Green: green, Runs: 1}}}
+		st, err := (Step{Repo: &fakeRepo{branch: "main"}, Host: host}).StoryStage("42")
+		if err != nil || st.Stage != StageDone || !st.CIFixSpent || st.TrunkCI == nil || st.TrunkCI.Green != green {
+			t.Fatalf("StoryStage = %+v, %v; want done, fix spent, trunk CI green=%v", st, err, green)
+		}
+	}
+	host := &ciByPR{fakeHost: &fakeHost{prs: prs("OPEN")}, ci: map[int]CIResult{7: {Green: false, Runs: 1}}}
+	var waiting *statemachine.WaitingForReviewError
+	if _, err := (Step{Repo: &fakeRepo{branch: "main"}, Host: host}).StoryStage("42"); !errors.As(err, &waiting) || waiting.Unit != fix {
+		t.Fatalf("open CI fix PR: err = %v, want waiting on %s", err, fix)
+	}
+	host = &ciByPR{fakeHost: &fakeHost{prs: prs("CLOSED")}, ci: map[int]CIResult{7: {Green: false, Runs: 1}}}
+	var closed *statemachine.ReviewClosedError
+	if _, err := (Step{Repo: &fakeRepo{branch: "main", remote: map[string]bool{fix: true}}, Host: host}).StoryStage("42"); !errors.As(err, &closed) || !slices.Contains(host.labelled, "42:human") {
+		t.Fatalf("closed CI fix PR: err = %v, labelled %v; want closed and the ticket labelled human", err, host.labelled)
+	}
+}
+
+// ciByPR reports trunk CI per merged PR number.
+type ciByPR struct {
+	*fakeHost
+	ci map[int]CIResult
+}
+
+func (h *ciByPR) MergeCommitCI(number int) (CIResult, error) { return h.ci[number], nil }

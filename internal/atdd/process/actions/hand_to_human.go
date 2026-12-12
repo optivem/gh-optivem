@@ -26,8 +26,8 @@ import (
 // halt, and the flow names its ticket in State CtxKeyHumanTicket
 // (characterize: the use case ticket, set by open-use-case-ticket). With no
 // ticket in State the action does nothing and the flow goes on to the halt,
-// as before (the story flows today, and characterize before a use case is
-// picked).
+// as before (bugs and tasks, and characterize before a use case is picked).
+// A story names its own ticket (story-stage, optivem/gh-optivem#322).
 //
 // Params: gate (the gate that failed its retry) and decision (what a person
 // must decide), both required.
@@ -148,14 +148,14 @@ func (a actions) parkWork(ctx *statemachine.Context, gate string) (string, error
 		return "", err
 	}
 	base := current
-	if strings.HasPrefix(current, prstep.BranchPrefix) {
+	if strings.HasPrefix(current, prstep.BranchPrefix) || strings.HasPrefix(current, prstep.StoryBranchPrefix) {
 		if base = strings.TrimSpace(ctx.GetString(CtxKeyReviewBase)); base == "" {
 			if base, err = repo.DefaultBranch(); err != nil {
 				return "", err
 			}
 		}
 	}
-	paths, err := a.parkablePaths()
+	paths, err := a.parkablePaths(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -203,7 +203,12 @@ func (a actions) parkWork(ctx *statemachine.Context, gate string) (string, error
 }
 
 // handoffSafe runs the characterize safety checks before anything is parked.
+// A story (optivem/gh-optivem#322) changes the system code by design, so the
+// checks are skipped for a story.
 func (a actions) handoffSafe(ctx *statemachine.Context) error {
+	if ctx.GetString("ticket-kind") == "story" {
+		return nil
+	}
 	if o := a.checkSystemUnchanged(ctx); o.Err != nil {
 		return errHandoffUnsafe{why: o.Err.Error()}
 	}
@@ -220,10 +225,13 @@ func (a actions) handoffSafe(ctx *statemachine.Context) error {
 }
 
 // parkablePaths lists the changed and untracked files inside
-// handoffWriteLayers (repo-relative); every other change is left alone.
-func (a actions) parkablePaths() ([]string, error) {
+// handoffWriteLayers (repo-relative); every other change is left alone. A
+// story (optivem/gh-optivem#322) writes the test and the system side, so
+// every changed file is its unfinished work.
+func (a actions) parkablePaths(ctx *statemachine.Context) ([]string, error) {
+	story := ctx.GetString("ticket-kind") == "story"
 	var roots []string
-	if a.deps.Config != nil {
+	if a.deps.Config != nil && !story {
 		for _, layer := range handoffWriteLayers {
 			ps, err := ResolveLayerPaths([]string{layer}, a.deps.Config)
 			if err != nil {
@@ -249,6 +257,10 @@ func (a actions) parkablePaths() ([]string, error) {
 	}
 	var out []string
 	for _, f := range porcelainPaths(string(status)) {
+		if story {
+			out = append(out, f)
+			continue
+		}
 		for _, r := range roots {
 			if f == r || strings.HasPrefix(f, r+"/") {
 				out = append(out, f)

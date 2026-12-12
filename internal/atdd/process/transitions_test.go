@@ -509,9 +509,12 @@ func TestVerifyTestsPass_NoProgressGuardWiring(t *testing.T) {
 	if k := p.Nodes["FIX_FLOW_NOT_APPROVED"].Kind; k != statemachine.Halt {
 		t.Errorf("FIX_FLOW_NOT_APPROVED kind = %v, want statemachine.Halt", k)
 	}
-	if fix := p.Nodes["FIX_UNEXPECTED_FAILING_TESTS"]; fix.Raw.MaxVisits != 2 || fix.Raw.OnMaxVisits != "FIX_LOOP_EXHAUSTED" {
-		t.Errorf("FIX_UNEXPECTED_FAILING_TESTS cap = (%d, %q), want (2, FIX_LOOP_EXHAUSTED)", fix.Raw.MaxVisits, fix.Raw.OnMaxVisits)
+	// The cap goes through the hand-to-human call (a story's ticket,
+	// optivem/gh-optivem#322) to FIX_LOOP_EXHAUSTED.
+	if fix := p.Nodes["FIX_UNEXPECTED_FAILING_TESTS"]; fix.Raw.MaxVisits != 2 || fix.Raw.OnMaxVisits != "HAND_FAILING_FIX_TO_HUMAN" {
+		t.Errorf("FIX_UNEXPECTED_FAILING_TESTS cap = (%d, %q), want (2, HAND_FAILING_FIX_TO_HUMAN)", fix.Raw.MaxVisits, fix.Raw.OnMaxVisits)
 	}
+	wantEdge(t, p, "HAND_FAILING_FIX_TO_HUMAN", "FIX_LOOP_EXHAUSTED", "")
 }
 
 // TestVerifyLoops_RejectedFixDispatchNotCounted is the structural guarantee for

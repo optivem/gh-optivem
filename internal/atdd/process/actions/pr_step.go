@@ -118,7 +118,9 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 //     story/<issue>-code (or fix it); test-names is re-derived from the
 //     story's entries in the pending list, since the test side ran in an
 //     earlier run;
-//   - done: the code PR is merged;
+//   - ci-fix: the code PR is merged but trunk CI is red on its merge
+//     commit: the story's one fix attempt (optivem/gh-optivem#322);
+//   - done: the code PR (or the CI fix PR) is merged, trunk CI read;
 //   - none: not a story.
 //
 // A fix run's review comments go to State `feedback`, which the redone agents
@@ -140,6 +142,17 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 		return statemachine.Outcome{}
 	}
 	ticket := ctx.GetString("ticket-id")
+	// One retry per gate, then a person (optivem/gh-optivem#322): the
+	// story's fix loops cap at one fix pass (max-visits-state), and a gate
+	// that fails its retry hands this ticket to hand-to-human, which labels
+	// it `human` and ends the story's run cleanly. Bugs and tasks keep
+	// their caps and halt as before.
+	ctx.Set(CtxKeyFixRetries, 1)
+	human := strings.TrimSpace(ctx.GetString("issue-url"))
+	if human == "" {
+		human = ticket
+	}
+	ctx.Set(CtxKeyHumanTicket, human)
 	st, err := a.reviewStep().StoryStage(ticket)
 	if err != nil {
 		var waiting *statemachine.WaitingForReviewError
@@ -155,6 +168,11 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 	ctx.Set(CtxKeyStoryStage, st.Stage)
 	if st.TrunkCI != nil {
 		ctx.Set(CtxKeyTrunkCIGreen, st.TrunkCI.Green)
+		if !st.TrunkCI.Green {
+			// The reason the CI fix and the hand-off carry: the runs
+			// that failed on trunk after the merge.
+			ctx.Set("verify_failure_output", trunkCIFailure(st))
+		}
 	}
 	if len(st.Feedback) > 0 {
 		ctx.Set("feedback", "Review comments on the story's PR ("+st.Branch+") to address:\n\n- "+strings.Join(st.Feedback, "\n- "))
@@ -172,6 +190,23 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 	return statemachine.Outcome{}
 }
 
+// CtxKeyFixRetries is the fix-pass cap the shared fix loops read through
+// max-visits-state (characterize presets it; a story sets it in story-stage).
+const CtxKeyFixRetries = "fix-retries"
+
+// trunkCIFailure says which CI runs are red on trunk after the story's merge.
+func trunkCIFailure(st prstep.StoryStatus) string {
+	what := "the merge commit of the story's code PR"
+	if st.CIFixSpent {
+		what = "the merge commit of the story's CI fix PR (its one fix attempt)"
+	}
+	failed := "(no failed run named)"
+	if len(st.TrunkCI.Failed) > 0 {
+		failed = strings.Join(st.TrunkCI.Failed, ", ")
+	}
+	return fmt.Sprintf("Trunk CI is red on %s: %s. Read the failed runs' logs (gh run list --branch <default branch>), reproduce the failure locally and fix it.", what, failed)
+}
+
 // restoreInReview sets the story back to In review for the side whose PR
 // (on branch) waits for review (optivem/gh-optivem#346).
 func (a actions) restoreInReview(ctx *statemachine.Context, branch string) error {
@@ -180,7 +215,7 @@ func (a actions) restoreInReview(ctx *statemachine.Context, branch string) error
 		return nil
 	}
 	side := prstep.StoryTests
-	if strings.HasSuffix(branch, "-"+prstep.StoryCode) {
+	if strings.HasSuffix(branch, "-"+prstep.StoryCode) || strings.HasSuffix(branch, "-"+prstep.StoryCIFix) {
 		side = prstep.StoryCode
 	}
 	status, err := inReviewStatus(side)

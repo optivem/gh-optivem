@@ -1816,8 +1816,8 @@ func TestCharacterize_RetryOnceThenHuman(t *testing.T) {
 	}
 }
 
-// The shared fix loops keep their cap of 2 outside characterize and take
-// characterize's fix-retries (1) inside it; the characterization fixers retry
+// The shared fix loops keep their cap of 2 outside characterize and stories
+// and take fix-retries (1) inside them (optivem/gh-optivem#322); the characterization fixers retry
 // once (optivem/gh-optivem#289). Each cap goes to a hand-to-human call.
 func TestFixLoopCaps(t *testing.T) {
 	eng := newCharEngine(t, "simulator")
@@ -1828,8 +1828,14 @@ func TestFixLoopCaps(t *testing.T) {
 		}
 	}
 	for proc, node := range map[string]string{"verify-tests-pass": "FIX_UNEXPECTED_FAILING_TESTS", "verify-tests-fail": "FIX_UNEXPECTED_PASSING_TESTS"} {
-		if raw := eng.Processes[proc].Nodes[node].Raw; raw.MaxVisits != 2 || raw.OnMaxVisits != "FIX_LOOP_EXHAUSTED" {
-			t.Errorf("%s %s: story max-visits %d -> %s, want 2 -> FIX_LOOP_EXHAUSTED (unchanged)", proc, node, raw.MaxVisits, raw.OnMaxVisits)
+		// A story's fix-retries (1, optivem/gh-optivem#322), else 2; the cap
+		// goes to a hand-to-human call, then the loop's halt.
+		raw := eng.Processes[proc].Nodes[node].Raw
+		if raw.MaxVisits != 2 || raw.MaxVisitsState != "fix-retries" {
+			t.Errorf("%s %s: max-visits %d, max-visits-state %q; want 2 and fix-retries", proc, node, raw.MaxVisits, raw.MaxVisitsState)
+		}
+		if p := eng.Processes[proc].Nodes[raw.OnMaxVisits].Raw.Process; p != "hand-to-human" {
+			t.Errorf("%s %s: on-max-visits %s calls %q, want hand-to-human", proc, node, raw.OnMaxVisits, p)
 		}
 	}
 	for proc, node := range map[string]string{"verify-tests-pass": "FIX_CHARACTERIZATION_FAILING_TESTS", "verify-tests-fail": "FIX_CHARACTERIZATION_PASSING_TESTS"} {

@@ -227,13 +227,19 @@ flowchart TD
     GATE_STORY_STAGE{Story Stage?}
     START_STORY_CODE_BRANCH[Story: Start the Code Branch — see § start-story-branch]
     MARK_AFTER_MERGE[["Mark DONE (trunk CI green) or TODO (red)"]]
+    START_STORY_CI_FIX_BRANCH[Story: Start the CI Fix Branch — see § start-story-branch]
     START_STORY_TESTS_BRANCH[Story: Start the Tests Branch — see § start-story-branch]
     IMPLEMENT_AND_VERIFY_SYSTEM["Implement System — see § implement-and-verify-system<br/>action = implement-system<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-system"]
-    CHANGE_SYSTEM_BEHAVIOR_END(( ))
+    GATE_TRUNK_CI_GREEN{Trunk CI Green?}
+    FIX_TRUNK_CI["Fix the Red Trunk CI (One Attempt) — see § fix-unexpected-failing-tests"]
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED[Implement External Drivers If Needed]
     REMOVE_PENDING_TESTS[[Remove Green Tests From the Pending List]]
+    HAND_TRUNK_CI_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = trunk CI is still red after the story's one CI fix was merged. Find what breaks on trunk (the failed runs above), fix it by hand or say how, then remove the label.<br/>gate = Trunk CI after the merge (the CI fix's retry)"]
+    CHANGE_SYSTEM_BEHAVIOR_END(( ))
+    OPEN_CI_FIX_PR["Story: Open the CI Fix PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
     WRITE_STORY_TEST_SIDE["Write Failing Acceptance Tests — see § write-story-test-side<br/>expected-test-result = failure<br/>task-name = write-story-tests"]
     COMMIT_PENDING_TESTS_REMOVAL["Commit Pending List Removal — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS REMOVAL"]
+    TRUNK_CI_FIX_EXHAUSTED((⚡))
     LIST_PENDING_TESTS[[List New Tests as Expected to Fail]]
     GATE_STORY_AC_POLICY{Story?}
     COMMIT_PENDING_TESTS["Commit Pending List — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS"]
@@ -250,7 +256,14 @@ flowchart TD
     CHECK_STORY_STAGE --> GATE_STORY_STAGE
     GATE_STORY_STAGE -- Code --> START_STORY_CODE_BRANCH
     GATE_STORY_STAGE -- Done --> MARK_AFTER_MERGE
-    MARK_AFTER_MERGE --> CHANGE_SYSTEM_BEHAVIOR_END
+    GATE_STORY_STAGE -- Ci Fix --> START_STORY_CI_FIX_BRANCH
+    START_STORY_CI_FIX_BRANCH --> FIX_TRUNK_CI
+    FIX_TRUNK_CI --> OPEN_CI_FIX_PR
+    OPEN_CI_FIX_PR --> CHANGE_SYSTEM_BEHAVIOR_END
+    MARK_AFTER_MERGE --> GATE_TRUNK_CI_GREEN
+    GATE_TRUNK_CI_GREEN -- No --> HAND_TRUNK_CI_TO_HUMAN
+    GATE_TRUNK_CI_GREEN --> CHANGE_SYSTEM_BEHAVIOR_END
+    HAND_TRUNK_CI_TO_HUMAN --> TRUNK_CI_FIX_EXHAUSTED
     GATE_STORY_STAGE --> START_STORY_TESTS_BRANCH
     START_STORY_TESTS_BRANCH --> IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_STORY_TEST_SIDE
@@ -277,6 +290,9 @@ flowchart TD
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class APPLY_AC_POLICY,CHECK_REFACTOR_SIGNAL,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,LIST_PENDING_TESTS,MARK_AFTER_MERGE,REMOVE_PENDING_TESTS serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class TRUNK_CI_FIX_EXHAUSTED errorEndNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
     class COMMIT_PENDING_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,LIST_PENDING_TESTS,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_STORY_TEST_SIDE tddRedNode
@@ -656,6 +672,7 @@ flowchart TD
     GATE_FIX_FLOW_APPROVED{Fixer Dispatch Approved?}
     FIX_FLOW_NOT_APPROVED((⚡))
     FIX_LOOP_EXHAUSTED((⚡))
+    HAND_FAILING_FIX_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the system code or the test wrong, or is the criterion wrong? Fix it by hand or say how, then remove the label.<br/>gate = Verify tests pass (the fixer's retry)"]
     HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label.<br/>gate = Verify tests pass (the characterization fixer's retry)"]
 
     RUN_TESTS --> GATE_TESTS_OUTCOME
@@ -669,6 +686,7 @@ flowchart TD
     GATE_FIX_PROGRESSING -- No --> HAND_NO_PROGRESS_TO_HUMAN
     HAND_NO_PROGRESS_TO_HUMAN --> FIX_LOOP_NO_PROGRESS_EXHAUSTED
     HAND_FIX_LOOP_TO_HUMAN --> FIX_LOOP_EXHAUSTED
+    HAND_FAILING_FIX_TO_HUMAN --> FIX_LOOP_EXHAUSTED
     GATE_CHARACTERIZE -- No --> FIX_UNEXPECTED_FAILING_TESTS
     GATE_CHARACTERIZE -- Yes --> FIX_CHARACTERIZATION_FAILING_TESTS
     FIX_UNEXPECTED_FAILING_TESTS --> GATE_FIX_FLOW_APPROVED
@@ -700,6 +718,7 @@ flowchart TD
     FIX_FLOW_NOT_APPROVED((⚡))
     FIX_LOOP_EXHAUSTED((⚡))
     HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to fail still pass after the fixer's retry. Does the test reach its assertion on the right path? Tighten it by hand, or confirm the pass is right, then remove the label.<br/>gate = Verify tests fail (the characterization fixer's retry)"]
+    HAND_PASSING_FIX_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to fail still pass after the fixer's retry. Does the test reach its assertion on the right path, or does the system already do what the story asks? Tighten the test by hand or confirm the pass is right, then remove the label.<br/>gate = Verify tests fail (the fixer's retry)"]
 
     RUN_TESTS --> GATE_TESTS_OUTCOME
     GATE_TESTS_OUTCOME -- Pass --> GATE_CHARACTERIZE
@@ -710,6 +729,7 @@ flowchart TD
     GATE_CHARACTERIZE -- No --> FIX_UNEXPECTED_PASSING_TESTS
     GATE_CHARACTERIZE -- Yes --> FIX_CHARACTERIZATION_PASSING_TESTS
     HAND_FIX_LOOP_TO_HUMAN --> FIX_LOOP_EXHAUSTED
+    HAND_PASSING_FIX_TO_HUMAN --> FIX_LOOP_EXHAUSTED
     FIX_UNEXPECTED_PASSING_TESTS --> GATE_FIX_FLOW_APPROVED
     FIX_CHARACTERIZATION_PASSING_TESTS --> GATE_FIX_FLOW_APPROVED
     GATE_FIX_FLOW_APPROVED -- Rejected --> FIX_FLOW_NOT_APPROVED

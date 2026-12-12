@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
@@ -156,6 +157,27 @@ func TestStoryStage_Action(t *testing.T) {
 	}
 	if names, _ := ctx.Get("test-names").([]string); len(names) != 1 || names[0] != "shouldA" {
 		t.Fatalf("test-names = %v, want [shouldA]", ctx.Get("test-names"))
+	}
+	// One retry per gate, then the story's own ticket goes to a person
+	// (optivem/gh-optivem#322).
+	if got := ctx.Get(CtxKeyFixRetries); got != 1 {
+		t.Errorf("fix-retries = %v, want 1", got)
+	}
+	if got := ctx.GetString(CtxKeyHumanTicket); got != "42" {
+		t.Errorf("human-ticket = %q, want the story's ticket 42", got)
+	}
+}
+
+// The reason a red trunk carries to the CI fix and the hand-off names the
+// failed runs and whether the one fix was spent (optivem/gh-optivem#322).
+func TestTrunkCIFailure(t *testing.T) {
+	st := prstep.StoryStatus{TrunkCI: &prstep.CIResult{Failed: []string{"commit-stage (failure)"}}}
+	if got := trunkCIFailure(st); !strings.Contains(got, "commit-stage (failure)") || !strings.Contains(got, "code PR") {
+		t.Errorf("trunkCIFailure = %q", got)
+	}
+	st.CIFixSpent = true
+	if got := trunkCIFailure(st); !strings.Contains(got, "CI fix PR") {
+		t.Errorf("spent: trunkCIFailure = %q", got)
 	}
 }
 

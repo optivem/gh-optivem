@@ -25,9 +25,18 @@ const (
 	// StageCode: the tests PR is merged; the system side is to be written
 	// (no code PR yet), or fixed (its PR is open with review comments).
 	StageCode = "code"
-	// StageDone: the code PR is merged.
+	// StageDone: the code PR is merged (and trunk CI read, when the Host
+	// is a CISource: green, or red after the one CI fix was spent).
 	StageDone = "done"
+	// StageCIFix: the code PR is merged but trunk CI is red on its merge
+	// commit (optivem/gh-optivem#322): the story gets one fix attempt on
+	// story/<issue>-ci-fix (or fixes it: its PR has review comments).
+	StageCIFix = "ci-fix"
 )
+
+// StoryCIFix is the side of a story's one trunk CI fix PR
+// (optivem/gh-optivem#322): story/<issue>-ci-fix.
+const StoryCIFix = "ci-fix"
 
 // StoryStatus is where a story stands.
 type StoryStatus struct {
@@ -40,6 +49,9 @@ type StoryStatus struct {
 	// TrunkCI is CI on the code PR's merge commit, read once the code PR is
 	// merged (StageDone) when the Host is a CISource; nil otherwise.
 	TrunkCI *CIResult
+	// CIFixSpent: the story's one trunk CI fix PR is merged
+	// (optivem/gh-optivem#322); TrunkCI is then CI on its merge commit.
+	CIFixSpent bool
 }
 
 // CIResult is how CI ended on a merged PR's merge commit
@@ -131,8 +143,62 @@ func (s Step) StoryStage(ticket string) (StoryStatus, error) {
 			s.logf("pr step: trunk CI is red on the merge commit of %s: %s", codePR.URL, strings.Join(ci.Failed, ", "))
 		}
 		st.TrunkCI = &ci
+		if !ci.Green {
+			// Trunk is red after the merge (optivem/gh-optivem#322): one
+			// fix attempt on the ci-fix branch, then a person.
+			return s.ciFixStage(ticket, src, ci)
+		}
 	}
 	return st, nil
+}
+
+// ciFixStage is where a story whose code PR left trunk CI red stands, from
+// its one ci-fix PR: none yet is StageCIFix (the fix attempt); an open PR
+// waits for review (or is fixed: it has review comments); one closed
+// unmerged labels the ticket `human`; a merged one is StageDone with CI on
+// its own merge commit (red: the fix was spent, the flow hands the ticket to
+// a person). Done is never reported green while trunk is red.
+func (s Step) ciFixStage(ticket string, src CISource, red CIResult) (StoryStatus, error) {
+	branch := StoryBranch(ticket, StoryCIFix)
+	r, err := s.ReviewOn(branch)
+	if err != nil {
+		return StoryStatus{}, err
+	}
+	switch r.Status {
+	case statemachine.ReviewOpen:
+		comments, err := s.reviewComments(r.Number)
+		if err != nil {
+			return StoryStatus{}, fmt.Errorf("pr step: read review comments of %s: %w", r.URL, err)
+		}
+		if len(comments) == 0 {
+			s.logf("pr step: %s waits for review: %s", branch, r.URL)
+			return StoryStatus{}, &statemachine.WaitingForReviewError{Unit: branch, PR: r.URL}
+		}
+		s.logf("pr step: %s has %d new review comment(s); fix run on %s", r.URL, len(comments), branch)
+		return StoryStatus{Stage: StageCIFix, Branch: branch, Feedback: comments, TrunkCI: &red}, nil
+	case statemachine.ReviewClosed:
+		if err := s.ClosedUnmerged(ticket, r); err != nil {
+			return StoryStatus{}, err
+		}
+		return StoryStatus{}, &statemachine.ReviewClosedError{Unit: branch, PR: r.URL, Branch: branch}
+	case statemachine.ReviewMerged:
+		if err := s.Merged(ticket, r); err != nil {
+			return StoryStatus{}, err
+		}
+		s.logf("pr step: %s merged; waiting for CI on its merge commit", r.URL)
+		ci, err := src.MergeCommitCI(r.Number)
+		if err != nil {
+			return StoryStatus{}, fmt.Errorf("pr step: read trunk CI after %s: %w", r.URL, err)
+		}
+		if ci.Green {
+			s.logf("pr step: trunk CI is green on the merge commit of %s (%d run(s))", r.URL, ci.Runs)
+		} else {
+			s.logf("pr step: trunk CI is still red after the CI fix %s: %s", r.URL, strings.Join(ci.Failed, ", "))
+		}
+		return StoryStatus{Stage: StageDone, TrunkCI: &ci, CIFixSpent: true}, nil
+	}
+	s.logf("pr step: trunk CI is red; one fix attempt on %s", branch)
+	return StoryStatus{Stage: StageCIFix, Branch: branch, TrunkCI: &red}, nil
 }
 
 // ciAppearTries and ciPoll bound the wait for a CI run to start on a merge
