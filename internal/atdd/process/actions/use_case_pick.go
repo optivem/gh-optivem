@@ -116,11 +116,10 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 		fmt.Fprintf(a.deps.Out.Phase, "Use case %s: the highest-priority use case with no tests yet.\n", id)
 		return statemachine.Outcome{}
 	}
-	ctx.Set(CtxKeyUseCaseLeft, false)
 	if len(stale) > 0 {
-		fmt.Fprintf(a.deps.Out.Phase, "No use case left to characterize; waiting for a person: %s (merged tests PR, tests not on the base branch).\n", strings.Join(stale, ", "))
-		return statemachine.Outcome{}
+		return fail(fmt.Errorf("no use case left to characterize, but %s %s not covered: %s tests PR is merged and none of its tests are on the base branch (reverted, or an old run's PR). A person restores the tests to the base branch", strings.Join(stale, ", "), pluralIsAre(len(stale)), pluralItsTheir(len(stale))))
 	}
+	ctx.Set(CtxKeyUseCaseLeft, false)
 	fmt.Fprintf(a.deps.Out.Phase, "Every use case is covered (%d with tests); nothing to characterize.\n", len(order))
 	return statemachine.Outcome{}
 }
@@ -205,4 +204,18 @@ func (a actions) useCasePickOrder() ([]string, map[string]bool, error) {
 		place(p.ID)
 	}
 	return order, covered, nil
+}
+
+func pluralIsAre(n int) string {
+	if n == 1 {
+		return "is"
+	}
+	return "are"
+}
+
+func pluralItsTheir(n int) string {
+	if n == 1 {
+		return "its"
+	}
+	return "their"
 }

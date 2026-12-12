@@ -171,8 +171,13 @@ func TestPickNextUseCase_MergedTestsPRIsCovered(t *testing.T) {
 		t.Errorf("output %q does not say UC-002's tests are missing", out.String())
 	}
 	tagUseCase(t, root, "UC-001")
-	if got, out := pick(t, root, review); got != "" || !strings.Contains(out.String(), "waiting for a person: UC-002") || strings.Contains(out.String(), "Every use case is covered") {
-		t.Errorf("picked %q, output %q; want none left, UC-002 waiting for a person", got, out.String())
+	// With only the stale use case left, the call fails loudly, naming it:
+	// never "every use case is covered".
+	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Review: review, UseCaseTickets: &fakeUseCaseTickets{}, Tracker: &useCaseStatusTracker{}})
+	ctx := layerCtx(t, root, "", "")
+	ctx.Set("ticket-id", "characterize")
+	if o := a.pickNextUseCase(ctx); o.Err == nil || !strings.Contains(o.Err.Error(), "UC-002 is not covered") {
+		t.Errorf("err = %v; want UC-002 named as not covered", o.Err)
 	}
 	// An open tests PR keeps its use case picked (the tests unit waits on it).
 	root = useCaseRepo(t)
