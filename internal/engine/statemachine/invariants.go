@@ -133,7 +133,7 @@ func commitVerifiedViolations(proc *Process, node Node, rule string) []Violation
 	}
 	for _, pred := range preds {
 		pn := proc.Nodes[pred]
-		if isVerifyingPredecessor(pn, compileOnly) || isVerifiedPostGreenStep(proc, pn, 0) || isVerifiedPostRedStep(proc, pn) || isSpecWriter(pn) {
+		if isVerifyingPredecessor(pn, compileOnly) || isVerifiedTestCheck(proc, pn, compileOnly, 0) || isVerifiedPostGreenStep(proc, pn, 0) || isVerifiedPostRedStep(proc, pn) || isSpecWriter(pn) {
 			continue
 		}
 		out = append(out, Violation{

@@ -1,0 +1,72 @@
+package actions
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+)
+
+// weakCheckRepo writes one Java acceptance test class under a relative at-test
+// root and returns the actions over it.
+func weakCheckRepo(t *testing.T, body string) actions {
+	t.Helper()
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "system-test", "acceptance")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "class OrderTest {\n    @Test\n    void shouldPlaceOrder() {\n" + body + "\n    }\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "OrderTest.java"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &projectconfig.Config{}
+	cfg.SystemTest.Lang = projectconfig.LangJava
+	cfg.SystemTest.Paths = map[string]string{"at-test": filepath.Join("system-test", "acceptance")}
+	return actions{deps: Deps{Config: cfg, RepoPath: repo, Stdout: &bytes.Buffer{}}.withDefaults()}
+}
+
+// optivem/gh-optivem#287: check-weak-assertions resolves the new tests from
+// test-names and the at-test root under the repo; a strong test passes, a
+// test with no assertion and a success-only test fail the step, naming it.
+func TestCheckWeakAssertionsAction(t *testing.T) {
+	cases := []struct {
+		name, body string
+		weak       bool
+	}{
+		{"strong", `        scenario.when().placeOrder().then().order().hasTotal("100.00");`, false},
+		{"no assertion", `        scenario.when().placeOrder();`, true},
+		{"success only", `        scenario.when().placeOrder().then().shouldSucceed();`, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := statemachine.NewContext()
+			ctx.Set("test-names", "shouldPlaceOrder")
+			o := weakCheckRepo(t, c.body).checkWeakAssertions(ctx)
+			if !c.weak {
+				if o.Err != nil {
+					t.Errorf("a test asserting its outcome: %v", o.Err)
+				}
+				return
+			}
+			if o.Err == nil || !strings.Contains(o.Err.Error(), "shouldPlaceOrder") {
+				t.Errorf("err = %v, want the test named", o.Err)
+			}
+			if got := ctx.GetString("weak-assertion-tests"); got != "shouldPlaceOrder" {
+				t.Errorf("weak-assertion-tests = %q", got)
+			}
+		})
+	}
+}
+
+// Empty test-names is an error, not a silent pass.
+func TestCheckWeakAssertionsAction_NoTestNames(t *testing.T) {
+	o := weakCheckRepo(t, `        x();`).checkWeakAssertions(statemachine.NewContext())
+	if o.Err == nil || !strings.Contains(o.Err.Error(), "test-names") {
+		t.Errorf("err = %v, want a test-names error", o.Err)
+	}
+}

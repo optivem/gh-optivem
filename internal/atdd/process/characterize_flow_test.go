@@ -254,7 +254,7 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	switch n {
 	case "record-start-commits", "delete-use-case-criteria",
 		"validate-channels-registered", "validate-external-systems-registered",
-		"snapshot-working-tree", "snapshot-stand-ins":
+		"snapshot-working-tree", "snapshot-stand-ins", "check-weak-assertions":
 	case "pick-next-use-case":
 		b.pickNextUseCase(ctx)
 	case "open-review-pr":
@@ -504,7 +504,7 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"action:start-review-branch",
 		"agent:contract-test-writer",
 		// One acceptance test agent: tests, DSL and drivers, one commit.
-		"agent:legacy-acceptance-test-writer", "cmd:run-tests", "commit:ACCEPTANCE TESTS (UC-001)",
+		"agent:legacy-acceptance-test-writer", "cmd:run-tests", "action:check-weak-assertions", "commit:ACCEPTANCE TESTS (UC-001)",
 		"action:validate-channels-registered",
 		"action:file-suspicious-behaviour",
 		"action:delete-use-case-criteria", "commit:CRITERIA DELETION (UC-001)",
@@ -935,7 +935,8 @@ func TestCharacterizeAcceptanceTests_OneAgent(t *testing.T) {
 	wantEdge(t, at, "WRITE_LEGACY_ACCEPTANCE_TESTS", "COMPILE_TESTS", "")
 	wantEdge(t, at, "COMPILE_TESTS", "START_SYSTEM", "")
 	wantEdge(t, at, "START_SYSTEM", "VERIFY_TESTS_PASS_ACCEPTANCE", "")
-	wantEdge(t, at, "VERIFY_TESTS_PASS_ACCEPTANCE", "COMMIT_ACCEPTANCE_TESTS", "")
+	wantEdge(t, at, "VERIFY_TESTS_PASS_ACCEPTANCE", "CHECK_WEAK_ASSERTIONS", "")
+	wantEdge(t, at, "CHECK_WEAK_ASSERTIONS", "COMMIT_ACCEPTANCE_TESTS", "")
 	wantEdge(t, at, "COMMIT_ACCEPTANCE_TESTS", "VALIDATE_CHANNELS_REGISTERED", "")
 	if p := at.Nodes["WRITE_LEGACY_ACCEPTANCE_TESTS"].Raw.Process; p != "write-legacy-acceptance-tests" {
 		t.Errorf("WRITE_LEGACY_ACCEPTANCE_TESTS calls %q", p)
@@ -1022,6 +1023,7 @@ func TestCharacterizeAcceptanceTests_RedGoesToTestSideFixer(t *testing.T) {
 		"cmd:run-tests",
 		"agent:characterization-test-fixer",
 		"cmd:run-tests",
+		"action:check-weak-assertions",
 		"commit:ACCEPTANCE TESTS (UC-001)",
 		"action:validate-channels-registered",
 	)

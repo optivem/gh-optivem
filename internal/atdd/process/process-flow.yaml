@@ -1870,6 +1870,14 @@ processes:
           suite: acceptance
           test-names: ${test-names}
 
+      # The new tests are green: each must assert the outcome the use case
+      # produces, not only success / no error (optivem/gh-optivem#287). A weak
+      # test fails the step, naming it (State weak-assertion-tests).
+      - id: CHECK_WEAK_ASSERTIONS
+        type: service-task
+        action: check-weak-assertions
+        name: "Check New Tests Assert an Outcome"
+
       - id: COMMIT_ACCEPTANCE_TESTS
         type: sub-flow
         process: commit
@@ -1891,7 +1899,8 @@ processes:
       - {from: WRITE_LEGACY_ACCEPTANCE_TESTS, to: COMPILE_TESTS}
       - {from: COMPILE_TESTS,                 to: START_SYSTEM}
       - {from: START_SYSTEM,                  to: VERIFY_TESTS_PASS_ACCEPTANCE}
-      - {from: VERIFY_TESTS_PASS_ACCEPTANCE,  to: COMMIT_ACCEPTANCE_TESTS}
+      - {from: VERIFY_TESTS_PASS_ACCEPTANCE,  to: CHECK_WEAK_ASSERTIONS}
+      - {from: CHECK_WEAK_ASSERTIONS,         to: COMMIT_ACCEPTANCE_TESTS}
       - {from: COMMIT_ACCEPTANCE_TESTS,       to: VALIDATE_CHANNELS_REGISTERED}
       - {from: VALIDATE_CHANNELS_REGISTERED,  to: CHARACTERIZE_ACCEPTANCE_TESTS_END}
 

@@ -139,6 +139,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// See pending_tests.go.
 	r.Register("list-pending-tests", a.listPendingTests)
 	r.Register("remove-pending-tests", a.removePendingTests)
+	// Weak-assertion check on new acceptance tests once they pass
+	// (optivem/gh-optivem#287). See testcheck_weak.go.
+	r.Register(ActionCheckWeakAssertions, a.checkWeakAssertions)
 	// Story flow over two PRs (optivem/gh-optivem#318): where the story
 	// stands (tests / code / done), from its PRs. See pr_step.go.
 	r.Register(ActionStoryStage, a.storyStage)
