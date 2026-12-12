@@ -345,3 +345,17 @@ func TestPrompt_StripsFrontmatter(t *testing.T) {
 		})
 	}
 }
+
+// optivem/gh-optivem#308: the characterize spec writer adds the external
+// systems it finds to the use case diagram as secondary actors.
+func TestPrompt_SpecWriterAddsExternalSystemsAsSecondaryActors(t *testing.T) {
+	body, err := DefaultAgentSet().Prompt("legacy-use-case-spec-writer")
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	for _, want := range []string{"as a **secondary actor** of `${use-case-id}`", "the secondary actors of `${use-case-id}` in its use case diagram"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("legacy-use-case-spec-writer prompt lacks %q", want)
+		}
+	}
+}

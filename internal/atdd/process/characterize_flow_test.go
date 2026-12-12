@@ -64,6 +64,9 @@ type charScenario struct {
 	openPR string
 	// The characterization fixer edits a stand-in.
 	fixerTouchesStandIns bool
+	// External systems an earlier use case already stubbed
+	// (resolve-external-system reuses them, optivem/gh-optivem#308).
+	stubbed map[string]bool
 }
 
 // charRun is the observable trail of one walk.
@@ -291,7 +294,7 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		b.assertionChecks++
 		ctx.Set("no-assertion-removed", b.assertionChecks != b.sc.assertionRemovedAt)
 	case "resolve-external-system":
-		ctx.Set("external-system-touched", true)
+		ctx.Set("external-system-touched", !b.sc.stubbed[ctx.Params["external-system-name"]])
 		ctx.Set("real-kind", ctx.Params["real-kind"])
 	case "resolve-channel":
 		ctx.Set("channel-touched", true)
@@ -1039,6 +1042,37 @@ func TestCharacterizeAcceptanceTests_RedGoesToTestSideFixer(t *testing.T) {
 			t.Errorf("test run = suite %q names %q, want acceptance / at_UC-001", r.suite, r.names)
 		}
 	}
+}
+
+// optivem/gh-optivem#308: before the acceptance test agent runs, an external
+// system with no stub yet gets its stub and contract test (the external
+// driver cycle); one an earlier use case stubbed is reused, not rebuilt.
+func TestCharacterize_ExternalSystemStubBuiltOnceAndShared(t *testing.T) {
+	t.Run("new external system", func(t *testing.T) {
+		run := runChar(t, "characterize", happyScenario(), nil)
+		if run.err != nil {
+			t.Fatalf("characterize: %v", run.err)
+		}
+		run.wantInOrder(t, "action:resolve-external-system", "agent:contract-test-writer",
+			"commit:EXTERNAL SYSTEMS (UC-001)", "agent:legacy-acceptance-test-writer")
+		if got := run.count("agent:contract-test-writer"); got != 1 {
+			t.Errorf("contract-test-writer = %d, want 1 (one contract test for the new system)", got)
+		}
+	})
+	t.Run("shared external system", func(t *testing.T) {
+		sc := happyScenario()
+		sc.stubbed = map[string]bool{"erp": true}
+		run := runChar(t, "characterize", sc, nil)
+		if run.err != nil {
+			t.Fatalf("characterize: %v", run.err)
+		}
+		for _, a := range []string{"agent:contract-test-writer", "agent:stub-fidelity-test-writer", "agent:external-system-driver-adapter-implementer", "agent:external-system-stub-implementer"} {
+			if got := run.count(a); got != 0 {
+				t.Errorf("%s dispatched %d times for an already stubbed system, want 0 (reused)", a, got)
+			}
+		}
+		run.wantInOrder(t, "action:resolve-external-system", "agent:legacy-acceptance-test-writer", "commit:ACCEPTANCE TESTS (UC-001)")
+	})
 }
 
 // 7. Safety gate halts, with no fix agent.

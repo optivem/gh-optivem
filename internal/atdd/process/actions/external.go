@@ -2,6 +2,10 @@ package actions
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -186,8 +190,86 @@ func (a actions) resolveExternalSystem(ctx *statemachine.Context) statemachine.O
 	}
 	names := touchedExternalSystemNames(ctx, roots[0])
 	_, touched := names[name]
+	// Characterize (optivem/gh-optivem#308): one stub and one contract test per
+	// external system, shared by every use case that uses it. A system an
+	// earlier use case already built is reused, not rebuilt.
+	if touched && characterizing(ctx) {
+		built, err := a.externalSystemAlreadyBuilt(roots[0], name)
+		if err != nil {
+			return statemachine.Outcome{Err: fmt.Errorf("resolve-external-system: %w", err)}
+		}
+		if built {
+			touched = false
+			fmt.Fprintf(a.deps.Out.Phase, "External system %s already has its stub and contract test; reusing them.\n", name)
+		}
+	}
 	ctx.Set("external-system-touched", touched)
 	return statemachine.Outcome{}
+}
+
+// characterizing reports whether the run is `gh optivem characterize` (the
+// flow presets State characterize=true).
+func characterizing(ctx *statemachine.Context) bool {
+	v, _ := ctx.State["characterize"].(bool)
+	return v
+}
+
+// externalSystemAlreadyBuilt reports whether external system name already has
+// its driver and contract test in the repository (optivem/gh-optivem#308): a
+// file under its driver port directory (<external-system-driver-port>/<name>)
+// and a contract test under ct-test that names it (a `<name>` directory, or a
+// file name starting with it, e.g. ErpContractTest). Both come from one
+// external-driver cycle, which also builds or checks the stub; an earlier
+// use case's cycle committed them.
+func (a actions) externalSystemAlreadyBuilt(portRoot, name string) (bool, error) {
+	root := a.deps.RepoPath
+	if root == "" {
+		root = "."
+	}
+	name = strings.ToLower(name)
+	hasDriver, err := anyFile(filepath.Join(root, portRoot, name), func(string) bool { return true })
+	if err != nil || !hasDriver {
+		return false, err
+	}
+	ctRoots, err := ResolveLayerPaths([]string{"ct-test"}, a.deps.Config)
+	if err != nil {
+		return false, err
+	}
+	for _, ct := range ctRoots {
+		dir := filepath.Join(root, ct)
+		found, err := anyFile(dir, func(p string) bool {
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return false
+			}
+			parts := strings.Split(strings.ToLower(filepath.ToSlash(rel)), "/")
+			return strings.HasPrefix(parts[len(parts)-1], name) || slices.Contains(parts[:len(parts)-1], name)
+		})
+		if err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
+// anyFile reports whether dir holds a regular file (at any depth) that match
+// accepts. A missing dir holds none.
+func anyFile(dir string, match func(path string) bool) (bool, error) {
+	found := false
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return filepath.SkipAll
+			}
+			return err
+		}
+		if d.Type().IsRegular() && match(p) {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found, err
 }
 
 // sortedSetKeys returns the keys of a string-set in deterministic order, so

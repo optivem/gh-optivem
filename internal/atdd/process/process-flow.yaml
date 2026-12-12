@@ -1556,7 +1556,10 @@ processes:
   # The test layers of one use case (plan 20261110-1130,
   # optivem/gh-optivem#309): external -> acceptance tests, each committing its
   # own work, then the safety gate. The external layer runs before the
-  # acceptance tests so the stubs exist when they run. Each layer starts with
+  # acceptance tests so the stubs exist when they run: one stub and one
+  # contract test per external system the spec found (its ESCC), built once
+  # and shared by every use case that uses it (optivem/gh-optivem#308:
+  # resolve-external-system skips a system an earlier use case built). Each layer starts with
   # the use case's State re-derived (RESTAMP_*): the criteria file's ESCC and
   # criteria, the tagged tests; the contract test writer overwrites
   # test-names. No terminal approval: the tests go to the use case's tests PR
