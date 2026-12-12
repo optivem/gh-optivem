@@ -130,6 +130,9 @@ type Inputs struct {
 	Roots []string
 	// Names are the new tests (the acceptance-test writer's test-names).
 	Names []string
+	// SourceRoots are more directories the liveness check scans for enum
+	// declarations (the DSL); one that does not exist is skipped.
+	SourceRoots []string
 }
 
 // located is one wanted test found on disk.

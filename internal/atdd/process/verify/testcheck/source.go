@@ -32,10 +32,16 @@ var Extensions = map[string]string{
 
 // TestCase is one test found in a source file. Body is the byte range of the
 // test body, braces included: src[BodyStart:BodyEnd] is "{ ... }".
+//
+// ParamsStart / ParamsEnd is the byte range of the test's parameter list,
+// parentheses excluded (Java / C#: the method's; TypeScript: the test
+// callback's); both are 0 when there is none.
 type TestCase struct {
-	Name      string
-	BodyStart int
-	BodyEnd   int
+	Name        string
+	BodyStart   int
+	BodyEnd     int
+	ParamsStart int
+	ParamsEnd   int
 }
 
 // maskSource returns src with every comment replaced by spaces and the
@@ -174,7 +180,7 @@ func findMethodTests(src, mask string, re *regexp.Regexp) []TestCase {
 		if end < 0 {
 			continue
 		}
-		out = append(out, TestCase{Name: src[m[2]:m[3]], BodyStart: open, BodyEnd: end + 1})
+		out = append(out, TestCase{Name: src[m[2]:m[3]], BodyStart: open, BodyEnd: end + 1, ParamsStart: paren + 1, ParamsEnd: closeParen})
 	}
 	return out
 }
@@ -222,9 +228,36 @@ func findTSTests(src, mask string) []TestCase {
 		if be < 0 {
 			continue
 		}
-		out = append(out, TestCase{Name: title, BodyStart: bs, BodyEnd: be + 1})
+		tc := TestCase{Name: title, BodyStart: bs, BodyEnd: be + 1}
+		tc.ParamsStart, tc.ParamsEnd = tsCallbackParams(mask, after, bs)
+		out = append(out, tc)
 	}
 	return out
+}
+
+// tsCallbackParams finds the parameter list of a test callback in
+// mask[from:body]: `(a, { b })` in `(a, { b }) => {` or `function (a) {`,
+// or the bare parameter of `a => {`. It returns 0, 0 when there is none.
+func tsCallbackParams(mask string, from, body int) (int, int) {
+	seg := mask[from:body]
+	arrow := strings.LastIndex(seg, "=>")
+	if open := strings.IndexByte(seg, '('); open >= 0 {
+		if close := matchClose(mask, from+open); close > 0 && close < body {
+			return from + open + 1, close
+		}
+	}
+	if arrow < 0 {
+		return 0, 0
+	}
+	end := from + arrow
+	start := end
+	for start > from && (isIdent(mask[start-1]) || mask[start-1] == ' ' || mask[start-1] == '\t') {
+		start--
+	}
+	if strings.TrimSpace(mask[start:end]) == "" {
+		return 0, 0
+	}
+	return start, end
 }
 
 // matches reports whether the found test answers to a wanted name.

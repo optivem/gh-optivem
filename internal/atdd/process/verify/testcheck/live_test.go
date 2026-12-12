@@ -15,7 +15,8 @@ import (
 )
 
 // fakeRunner stands in for `gh optivem system-test run`: each test's verdict
-// is computed from the file content at run time, so it sees the flip.
+// is computed from the file content at run time, so it sees the flip. ran
+// records each batch, its names comma-joined.
 type fakeRunner struct {
 	file    string
 	verdict map[string]func(src string) bool
@@ -23,16 +24,22 @@ type fakeRunner struct {
 	ran     []string
 }
 
-func (f *fakeRunner) RunTest(_ context.Context, _ string, name string) (bool, error) {
-	f.ran = append(f.ran, name)
+func (f *fakeRunner) RunTests(_ context.Context, _ string, names []string) (map[string]bool, error) {
+	f.ran = append(f.ran, strings.Join(names, ","))
 	if f.err != nil {
-		return false, f.err
+		return nil, f.err
 	}
 	b, err := os.ReadFile(f.file)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return f.verdict[name](string(b)), nil
+	failed := map[string]bool{}
+	for _, n := range names {
+		if !f.verdict[n](string(b)) {
+			failed[n] = true
+		}
+	}
+	return failed, nil
 }
 
 const liveJava = `class PlaceOrderTest {
@@ -55,6 +62,110 @@ const liveJava = `class PlaceOrderTest {
     }
 }
 `
+
+// optivem/gh-optivem#336: parameterised and enum expectations are flipped
+// and checked; the flipped tests of a file run in one batch.
+func TestCheckLiveParameterisedAndEnum(t *testing.T) {
+	const src = `class PlaceOrderTest {
+    @ParameterizedTest
+    @CsvSource({"5, 100.00", "2, 40.00"})
+    void paramTest(int quantity, String expectedTotal) {
+        scenario.when().placeOrder().withQuantity(quantity)
+                .then().order().hasTotal(expectedTotal);
+    }
+
+    @Test
+    void enumTest() {
+        scenario.when().placeOrder()
+                .then().order().hasStatus(OrderStatus.PLACED);
+    }
+
+    @Test
+    void constantTest() {
+        scenario.when().placeOrder()
+                .then().order().hasStatus(Statuses.PLACED);
+    }
+}
+`
+	dir := writeTree(t, map[string]string{"PlaceOrderTest.java": src})
+	dsl := writeTree(t, map[string]string{"OrderStatus.java": "public enum OrderStatus { PLACED, CANCELLED }\n"})
+	file := filepath.Join(dir, "PlaceOrderTest.java")
+	run := &fakeRunner{file: file, verdict: map[string]func(string) bool{
+		"paramTest": func(src string) bool { return !strings.Contains(src, `expectedTotal += "-flipped";`) },
+		"enumTest":  func(src string) bool { return strings.Contains(src, "hasStatus(OrderStatus.PLACED)") },
+	}}
+	got, err := CheckLive(context.Background(), Inputs{
+		Lang: projectconfig.LangJava, Roots: []string{dir}, SourceRoots: []string{dsl, filepath.Join(dsl, "missing")},
+		Names: []string{"paramTest", "enumTest", "constantTest"},
+	}, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Liveness{"paramTest": Live, "enumTest": Live, "constantTest": Unflippable}
+	for _, r := range got {
+		if r.Liveness != want[r.Test] {
+			t.Errorf("%s: got %v (%s -> %s), want %v", r.Test, r.Liveness, r.From, r.To, want[r.Test])
+		}
+	}
+	if len(run.ran) != 1 || run.ran[0] != "paramTest,enumTest" {
+		t.Errorf("ran %v, want one batch of the two flippable tests", run.ran)
+	}
+	if b, _ := os.ReadFile(file); string(b) != src {
+		t.Error("the test file was not restored")
+	}
+}
+
+// optivem/gh-optivem#336: the parameter and enum flips per language.
+func TestPlanFlipParamsAndEnums(t *testing.T) {
+	enums := map[string]bool{"OrderStatus": true}
+	cases := []struct {
+		lang, src, name, want string
+	}{
+		{projectconfig.LangJava, "class T {\n @ParameterizedTest\n @ValueSource(ints = {1, 2})\n void qtyTest(final int q, int expected) { scenario.then().order().hasQuantity(expected); }\n}", "qtyTest", "expected += 1;"},
+		{projectconfig.LangJava, "class T {\n @ParameterizedTest\n void okTest(boolean expected) { scenario.then().order().isValid(expected); }\n}", "okTest", "expected = !expected;"},
+		{projectconfig.LangJava, "class T {\n @ParameterizedTest\n void amountTest(BigDecimal expected) { scenario.then().order().hasTotal(expected); }\n}", "amountTest", "expected = expected.add(java.math.BigDecimal.ONE);"},
+		{projectconfig.LangJava, "class T {\n @ParameterizedTest\n @EnumSource(OrderStatus.class)\n void statusTest(OrderStatus status) { scenario.then().order().hasStatus(status); }\n}", "statusTest", "status = OrderStatus.values()[(status.ordinal() + 1) % OrderStatus.values().length];"},
+		{projectconfig.LangJava, "class T {\n @Test\n void enumTest() { scenario.then().order().hasStatus(OrderStatus.PLACED); }\n}", "enumTest", "OrderStatus.values()[(OrderStatus.PLACED.ordinal() + 1) % OrderStatus.values().length]"},
+		{projectconfig.LangDotnet, "class T {\n [Theory]\n [InlineData(\"5\", \"100.00\")]\n public async Task TotalTest(string qty, string expected) { await scenario.Then().Order().HasTotal(expected); }\n}", "TotalTest", "expected += \"-flipped\";"},
+		{projectconfig.LangDotnet, "class T {\n [Theory]\n [InlineData(OrderStatus.Placed)]\n public void StatusTest(OrderStatus status) { scenario.Then().Order().HasStatus(status); }\n}", "StatusTest", "status = (OrderStatus)((int)status + 1);"},
+		{projectconfig.LangDotnet, "class T {\n [Fact]\n public void EnumTest() { scenario.Then().Order().HasStatus(OrderStatus.Placed); }\n}", "EnumTest", "((OrderStatus)((int)OrderStatus.Placed + 1))"},
+		{projectconfig.LangTypescript, "test.each([[5, '100.00']])('totalTest', async (qty, expected) => { await scenario.then().order().hasTotal(expected); });", "totalTest", "expected = (typeof expected === 'string' ? expected + '-flipped' : typeof expected === 'number' ? expected + 1 : typeof expected === 'boolean' ? !expected : 'flipped') as any;"},
+		{projectconfig.LangTypescript, "test.each([{ qty: 5, total: '100.00' }])('objTest', async ({ qty, total: expected }) => { await scenario.then().order().hasTotal(expected); });", "objTest", "expected = (typeof expected === 'string'"},
+		{projectconfig.LangTypescript, "test('enumTest', async () => { expect(order.status).toBe(OrderStatus.Placed); });", "enumTest", "((OrderStatus.Placed as any) + 1)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.lang+"/"+tc.name, func(t *testing.T) {
+			var test *TestCase
+			for _, c := range FindTests(tc.lang, tc.src) {
+				if c.Name == tc.name {
+					c := c
+					test = &c
+				}
+			}
+			if test == nil {
+				t.Fatalf("test %s not found", tc.name)
+			}
+			f, ok := planFlip(tc.lang, tc.src, *test, enums)
+			if !ok {
+				t.Fatal("no flip planned")
+			}
+			if !strings.Contains(f.to, tc.want) {
+				t.Errorf("flip to %q, want it to contain %q", f.to, tc.want)
+			}
+		})
+	}
+	// A final Java parameter, or an unknown type, cannot be flipped.
+	for _, src := range []string{
+		"class T {\n @ParameterizedTest\n void finalTest(final String expected) { scenario.then().order().hasTotal(expected); }\n}",
+		"class T {\n @ParameterizedTest\n void moneyTest(Money expected) { scenario.then().order().hasTotal(expected); }\n}",
+	} {
+		for _, c := range FindTests(projectconfig.LangJava, src) {
+			if f, ok := planFlip(projectconfig.LangJava, src, c, enums); ok {
+				t.Errorf("%s: planned flip %+v", c.Name, f)
+			}
+		}
+	}
+}
 
 func TestCheckLive(t *testing.T) {
 	dir := writeTree(t, map[string]string{"PlaceOrderTest.java": liveJava})
@@ -84,8 +195,8 @@ func TestCheckLive(t *testing.T) {
 	if got[0].From != `"100.00"` || got[0].To != `"100.00-flipped"` {
 		t.Errorf("liveTest flip = %s -> %s", got[0].From, got[0].To)
 	}
-	if strings.Join(run.ran, ",") != "liveTest,passesWhateverTest" {
-		t.Errorf("ran %v (the unflippable test must not run)", run.ran)
+	if len(run.ran) != 1 || run.ran[0] != "liveTest,passesWhateverTest" {
+		t.Errorf("ran %v, want one batch (the unflippable test not in it)", run.ran)
 	}
 	if b, _ := os.ReadFile(file); string(b) != liveJava {
 		t.Error("the test file was not restored")
@@ -132,7 +243,7 @@ func TestPlanFlipPerLanguage(t *testing.T) {
 			if test == nil {
 				t.Fatalf("test %s not found", tc.name)
 			}
-			f, ok := planFlip(tc.lang, tc.src, *test)
+			f, ok := planFlip(tc.lang, tc.src, *test, nil)
 			if !ok {
 				t.Fatal("no flip planned")
 			}
@@ -147,7 +258,7 @@ func TestPlanFlipNothingToFlip(t *testing.T) {
 	for _, name := range []string{"successOnlyTest", "noAssertionTest"} {
 		for _, c := range FindTests(projectconfig.LangJava, javaSrc) {
 			if c.Name == name {
-				if f, ok := planFlip(projectconfig.LangJava, javaSrc, c); ok {
+				if f, ok := planFlip(projectconfig.LangJava, javaSrc, c, nil); ok {
 					t.Errorf("%s: planned flip %+v", name, f)
 				}
 			}
@@ -219,7 +330,9 @@ func TestRunFlippedRestoreFailureIsReported(t *testing.T) {
 
 type panicRunner struct{}
 
-func (panicRunner) RunTest(context.Context, string, string) (bool, error) { panic("runner blew up") }
+func (panicRunner) RunTests(context.Context, string, []string) (map[string]bool, error) {
+	panic("runner blew up")
+}
 
 func TestRunFlippedPanicRestoresFile(t *testing.T) {
 	dir := writeTree(t, map[string]string{"PlaceOrderTest.java": liveJava})

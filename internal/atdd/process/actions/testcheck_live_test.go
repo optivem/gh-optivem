@@ -100,9 +100,9 @@ func TestLiveTestRunner(t *testing.T) {
 				sh.exitCode = 1
 			}
 			a := newActions(Deps{Shell: sh, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, TestsConfig: cfg, TestsCwd: dir, Config: &projectconfig.Config{Channels: []string{"api"}}})
-			passed, err := liveTestRunner{a: a}.RunTest(context.Background(), "java", "shouldX")
-			if passed != tc.wantPassed || (err != nil) != tc.wantErr {
-				t.Errorf("RunTest = %v, %v; want passed %v, error %v", passed, err, tc.wantPassed, tc.wantErr)
+			failed, err := liveTestRunner{a: a}.RunTests(context.Background(), "java", []string{"shouldX"})
+			if passed := err == nil && !failed["shouldX"]; passed != tc.wantPassed || (err != nil) != tc.wantErr {
+				t.Errorf("RunTests = %v, %v; want passed %v, error %v", failed, err, tc.wantPassed, tc.wantErr)
 			}
 			if want := "gh optivem system-test run --suite=acceptance --test=shouldX"; len(sh.calls) != 1 || sh.calls[0] != want {
 				t.Errorf("commands = %q, want [%q]", sh.calls, want)
@@ -122,4 +122,31 @@ func (g *reportShell) Run(ctx context.Context, cmd string) (ShellResult, error) 
 		g.onRun()
 	}
 	return g.fakeShell.Run(ctx, cmd)
+}
+
+// optivem/gh-optivem#336: the flipped tests of one file run in one batch; the
+// run's report tells which of them failed (live) and which still passed.
+func TestLiveTestRunnerBatch(t *testing.T) {
+	dir := t.TempDir()
+	report := filepath.Join(dir, "results.json")
+	const batchReport = `{"suites":[{"specs":[{"title":"shouldX","tests":[{"results":[{"status":"failed","error":{"message":"Error: expect(received).toBe(expected)"}}]}]},{"title":"shouldY","tests":[{"results":[{"status":"passed"}]}]}]}]}`
+	cfg := &runner.TestsConfig{Suites: []runner.Suite{
+		{ID: "acceptance-parallel-api", Name: "acceptance-parallel-api", Path: ".", TestCountPath: "results.json"},
+	}}
+	sh := &reportShell{fakeShell: fakeShell{stderr: []byte("1 failed"), err: errors.New("exit 1"), exitCode: 1}, onRun: func() {
+		if err := os.WriteFile(report, []byte(batchReport), 0o644); err != nil {
+			t.Error(err)
+		}
+	}}
+	a := newActions(Deps{Shell: sh, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, TestsConfig: cfg, TestsCwd: dir, Config: &projectconfig.Config{Channels: []string{"api"}}})
+	failed, err := liveTestRunner{a: a}.RunTests(context.Background(), "java", []string{"shouldX", "shouldY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !failed["shouldX"] || failed["shouldY"] {
+		t.Errorf("failed = %v, want only shouldX", failed)
+	}
+	if want := "gh optivem system-test run --suite=acceptance --test=shouldX,shouldY"; len(sh.calls) != 1 || sh.calls[0] != want {
+		t.Errorf("commands = %q, want [%q]", sh.calls, want)
+	}
 }

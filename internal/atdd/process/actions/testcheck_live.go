@@ -22,56 +22,94 @@ import (
 const ActionCheckTestsLive = "check-tests-live"
 
 // checkTestsLive is the check-tests-live service task: each new test is run
-// with its expected value flipped, and the step fails naming each test that
-// still passes (State not-live-tests). The system is still running from the
-// verify.
+// with its expected value flipped (the flipped tests of one file in one run),
+// and the step fails naming each test that still passes (State
+// not-live-tests). The system is still running from the verify.
 func (a actions) checkTestsLive(ctx *statemachine.Context) statemachine.Outcome {
-	return testcheck.LivenessNode(a.testCheckInputs, liveTestRunner{a: a}, a.deps.Out.Phase)(ctx)
+	return testcheck.LivenessNode(a.liveCheckInputs, liveTestRunner{a: a}, a.deps.Out.Phase)(ctx)
 }
 
-// liveTestRunner is the liveness check's real testcheck.TestRunner: one
-// acceptance test through `gh optivem system-test run`, judged on the same
+// liveEnumLayers are the layers the liveness check also scans for enum
+// declarations, so an enum expectation (often a DSL type) can be flipped
+// (optivem/gh-optivem#336).
+var liveEnumLayers = []string{"dsl-port", "dsl-core"}
+
+// liveCheckInputs is testCheckInputs plus the DSL roots as SourceRoots; a
+// DSL layer that is not configured is skipped.
+func (a actions) liveCheckInputs(ctx *statemachine.Context) (testcheck.Inputs, error) {
+	in, err := a.testCheckInputs(ctx)
+	if err != nil {
+		return in, err
+	}
+	for _, layer := range liveEnumLayers {
+		paths, err := ResolveLayerPaths([]string{layer}, a.deps.Config)
+		if err != nil {
+			continue
+		}
+		for _, p := range paths {
+			if !filepath.IsAbs(p) && a.deps.RepoPath != "" {
+				p = filepath.Join(a.deps.RepoPath, p)
+			}
+			in.SourceRoots = append(in.SourceRoots, p)
+		}
+	}
+	return in, nil
+}
+
+// liveTestRunner is the liveness check's real testcheck.TestRunner: a batch
+// of acceptance tests in one `gh optivem system-test run`, judged on the same
 // evidence as a verify run (classifyShellErr, then this run's test reports
 // through classifyRedShape), and stricter: the reports are removed before the
-// run, and a failed run must have a failing case for the requested test in
-// the report it wrote. Only a test that ran and failed reads as failed; a
-// runner that never started, a crash, a build failure (the flipped source does
-// not compile) or a report with no failing case for the test is an error,
-// never a failed test: otherwise a broken stack would count every test as
-// live.
+// run, and a failed run must have a failing case for a requested test in the
+// report it wrote. Only a test that ran and failed reads as failed; a runner
+// that never started, a crash, a build failure (the flipped source does not
+// compile) or a report with no failing case for any requested test is an
+// error, never a failed test: otherwise a broken stack would count every test
+// as live.
 type liveTestRunner struct {
 	a actions
 }
 
-func (r liveTestRunner) RunTest(_ context.Context, _ string, name string) (bool, error) {
+func (r liveTestRunner) RunTests(_ context.Context, _ string, names []string) (map[string]bool, error) {
+	name := strings.Join(names, ",")
 	// Only this run's report may judge it: an earlier run's report (the
 	// previous flipped test's) is removed first, so a run that writes none
 	// has no verdict.
 	if err := r.clearReports(); err != nil {
-		return false, fmt.Errorf("run %s: %w", name, err)
+		return nil, fmt.Errorf("run %s: %w", name, err)
 	}
 	cmd := "gh optivem system-test run --suite=acceptance --test=" + shellEscape(name)
 	started := time.Now()
 	result, err := r.a.runShell(cmd)
 	if err == nil {
-		return true, nil
+		return map[string]bool{}, nil
 	}
+	failed := map[string]bool{}
 	class, label := classifyShellErr(string(result.Stderr), err, false)
 	if class != classInfra {
 		ev, evErr := runner.FailuresInReports(r.a.deps.TestsConfig, r.a.deps.TestsCwd, r.a.verifySuiteIDs("acceptance"), started)
 		switch {
 		case evErr != nil:
 			class, label = classInfra, "test report unreadable: "+evErr.Error()
-		case !failedCase(ev.Failures, name):
-			class, label = classInfra, "this run's test report records no failing case for the test (a build failure, a crash, or no report)"
+		default:
+			for _, n := range names {
+				if failedCase(ev.Failures, n) {
+					failed[n] = true
+				}
+			}
+		}
+		switch {
+		case class == classInfra:
+		case len(failed) == 0:
+			class, label = classInfra, "this run's test report records no failing case for the tests (a build failure, a crash, or no report)"
 		default:
 			class, label = classifyRedShape(ev, string(result.Stdout)+"\n"+string(result.Stderr))
 		}
 	}
 	if class == classInfra {
-		return false, fmt.Errorf("run %s: no verdict (%s): %w", name, label, err)
+		return nil, fmt.Errorf("run %s: no verdict (%s): %w", name, label, err)
 	}
-	return false, nil
+	return failed, nil
 }
 
 // clearReports removes the acceptance suites' report files before a run.
