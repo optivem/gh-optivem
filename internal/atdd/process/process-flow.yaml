@@ -4187,7 +4187,9 @@ processes:
           # test-agent tier: edits the test contract.
           category: test-agent
         read:  [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, common, common-domain]
-        write: [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, common, common-domain]
+        # at-test and dsl-port are read-only: they describe the behaviour a
+        # structural change keeps (optivem/gh-optivem#344).
+        write: [ct-test, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, common, common-domain]
 
       - id: REFACTOR_TESTS_END
         type: end-event

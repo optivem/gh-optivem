@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,6 +112,23 @@ func TestStructuralCycles_RefuseBehaviourChange(t *testing.T) {
 					t.Fatalf("err = %v, want BEHAVIOUR_CHANGED_HALT", run.err)
 				}
 			})
+		}
+	}
+}
+
+// TestRefactorTests_AcceptanceTestsAndDSLPortReadOnly: the test-refactorer
+// reads the acceptance tests and the DSL interface but never writes them.
+func TestRefactorTests_AcceptanceTestsAndDSLPortReadOnly(t *testing.T) {
+	read, write, ok := loadSnapshot(t).Scope("refactor-tests")
+	if !ok {
+		t.Fatal("refactor-tests declares no scope")
+	}
+	for _, k := range []string{"at-test", "dsl-port"} {
+		if !slices.Contains(read, k) {
+			t.Errorf("read: %v lacks %s", read, k)
+		}
+		if slices.Contains(write, k) {
+			t.Errorf("write: %v has %s; a structural change keeps it", write, k)
 		}
 	}
 }
