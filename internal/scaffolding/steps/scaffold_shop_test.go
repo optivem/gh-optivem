@@ -91,7 +91,7 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 		"_acceptance-stage-docker-compose.yml", "_acceptance-stage.yml", "_deploy-stage.yml",
 		"_prod-stage.yml", "_qa-stage.yml",
 		"acceptance-stage-docker-compose.yml", "acceptance-stage.yml",
-		"bump-patch-version.yml", "cleanup.yml", "prod-stage.yml", "qa-signoff.yml", "qa-stage.yml",
+		"bump-patch-version.yml", "cleanup.yml", "pr-side.yml", "prod-stage.yml", "qa-signoff.yml", "qa-stage.yml",
 	}
 	if !cfg.NoLegacy {
 		want = append(want, "acceptance-stage-docker-compose-legacy.yml")
@@ -182,9 +182,16 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 	}
 }
 
-// environmentRefRe matches a non-comment "environment:" key (a job's GitHub
-// environment, or an action input naming one) and captures its value.
-var environmentRefRe = regexp.MustCompile(`(?m)^\s*(?:-\s*)?environment:\s*(\S.*?)\s*$`)
+// environmentRefRe matches a non-comment "environment:" key with a value on
+// the same line (a job's GitHub environment, or an action input naming one)
+// and captures that value. environmentBlockRefRe matches the block form
+// ("environment:" then an indented "name: <env>", optivem/shop#313) and
+// captures the name. An "environment:" key with neither (an action's input
+// declaration) is not a reference.
+var (
+	environmentRefRe      = regexp.MustCompile(`(?m)^[ \t]*(?:-[ \t]*)?environment:[ \t]*([^\s#].*?)[ \t]*$`)
+	environmentBlockRefRe = regexp.MustCompile(`(?m)^[ \t]*(?:-[ \t]*)?environment:[ \t]*\n[ \t]+name:[ \t]*(\S.*?)[ \t]*$`)
+)
 
 // unknownEnvironmentRefs returns the environment values in a workflow that
 // are neither a SetupEnvironments name nor ${{ inputs.stage }} (which the
@@ -195,7 +202,9 @@ func unknownEnvironmentRefs(workflow string) []string {
 		known[e] = true
 	}
 	var bad []string
-	for _, m := range environmentRefRe.FindAllStringSubmatch(workflow, -1) {
+	refs := append(environmentRefRe.FindAllStringSubmatch(workflow, -1),
+		environmentBlockRefRe.FindAllStringSubmatch(workflow, -1)...)
+	for _, m := range refs {
 		v := strings.Trim(m[1], `'"`)
 		if !known[v] {
 			bad = append(bad, v)

@@ -93,6 +93,54 @@ func TestCopySharedPipeline_MissingSharedWorkflowFails(t *testing.T) {
 	}
 }
 
+// A local action shop never ships is skipped when its use is guarded by
+// hashFiles on its action.yml (the local-deploy extension point,
+// optivem/gh-optivem#341); an unguarded missing action still fails.
+func TestCopySharedPipeline_OptionalLocalAction(t *testing.T) {
+	t.Parallel()
+	guarded := "jobs:\n  d:\n    steps:\n      - name: Deploy Extra Service\n        if: hashFiles('.github/actions/local-deploy/action.yml') != ''\n        uses: ./.github/actions/local-deploy\n"
+	shop, repo := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(shop, ".github", "workflows", "_deploy-stage.yml"), guarded)
+	writeTestFile(t, filepath.Join(repo, ".github", "workflows", "qa-stage.yml"), "jobs:\n  qa:\n    uses: ./.github/workflows/_deploy-stage.yml\n")
+	if err := copySharedPipeline(shop, repo); err != nil {
+		t.Fatalf("guarded optional action: %v", err)
+	}
+	if dirExists(filepath.Join(repo, ".github", "actions", "local-deploy")) {
+		t.Error("optional action copied though shop does not have it")
+	}
+
+	shop, repo = t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(shop, ".github", "workflows", "_deploy-stage.yml"), "jobs:\n  d:\n    steps:\n      - uses: ./.github/actions/local-deploy\n")
+	writeTestFile(t, filepath.Join(repo, ".github", "workflows", "qa-stage.yml"), "jobs:\n  qa:\n    uses: ./.github/workflows/_deploy-stage.yml\n")
+	err := copySharedPipeline(shop, repo)
+	if err == nil || !strings.Contains(err.Error(), "local-deploy") {
+		t.Fatalf("want error naming local-deploy, got %v", err)
+	}
+}
+
+// Shop's block-form job environments (optivem/shop#313) flatten like the
+// one-line form.
+func TestSharedWorkflowRewrites_BlockEnvironment(t *testing.T) {
+	t.Parallel()
+	in := "    environment:\n      name: ${{ inputs.architecture }}-${{ inputs.language }}-acceptance\n      deployment: false\n" +
+		"    environment:\n      name: ${{ inputs.architecture }}-${{ inputs.language }}-${{ inputs.stage }}\n"
+	want := "    environment:\n      name: acceptance\n      deployment: false\n" +
+		"    environment:\n      name: ${{ inputs.stage }}\n"
+	if got := applyRewritePairs(in, sharedWorkflowRewrites()); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if bad := unknownEnvironmentRefs(want); len(bad) != 0 {
+		t.Errorf("unexpected unknown refs: %v", bad)
+	}
+	if bad := unknownEnvironmentRefs(in); len(bad) != 2 {
+		t.Errorf("want 2 unknown refs, got %v", bad)
+	}
+	// An action input declaration is not an environment reference.
+	if bad := unknownEnvironmentRefs("inputs:\n  environment:\n    description: 'acceptance, qa or production'\n"); len(bad) != 0 {
+		t.Errorf("input declaration read as a reference: %v", bad)
+	}
+}
+
 func applyRewritePairs(s string, pairs [][2]string) string {
 	for _, p := range pairs {
 		s = strings.ReplaceAll(s, p[0], p[1])

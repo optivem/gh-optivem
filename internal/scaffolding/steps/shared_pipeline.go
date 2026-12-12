@@ -36,6 +36,10 @@ var (
 	sharedWorkflowUseRe = regexp.MustCompile(`(?m)^\s*uses:\s*['"]?\./\.github/workflows/(_[^\s'"/]+\.yml)`)
 	// localActionUseRe matches a step-level use of a repo-local composite action.
 	localActionUseRe = regexp.MustCompile(`(?m)^\s*(?:-\s*)?uses:\s*['"]?\./\.github/actions/([^\s'"/]+)`)
+	// optionalActionGuardRe matches a step guard that runs a local action only
+	// when its metadata file exists (an extension point such as local-deploy,
+	// which shop never ships and a system made from shop adds).
+	optionalActionGuardRe = regexp.MustCompile(`hashFiles\(\s*['"]\.github/actions/([^\s'"/]+)/action\.ya?ml['"]\s*\)\s*!=\s*''`)
 )
 
 // copySharedPipeline copies into repoDir every shop shared reusable workflow
@@ -106,8 +110,14 @@ func copyReferencedWorkflows(data, caller, wfSrc, wfDst string, seen map[string]
 
 // copyReferencedActions copies every not-yet-seen local composite action that
 // data uses from actSrc to actDst and returns the copied action metadata files
-// for scanning.
+// for scanning. An action missing from shop is skipped only when data guards
+// its use with a hashFiles check on .github/actions/<name>/action.yml (an
+// optional extension point); any other missing action is an error.
 func copyReferencedActions(data, caller, actSrc, actDst string, seen map[string]bool) ([]string, error) {
+	optional := map[string]bool{}
+	for _, m := range optionalActionGuardRe.FindAllStringSubmatch(data, -1) {
+		optional[m[1]] = true
+	}
 	var added []string
 	for _, m := range localActionUseRe.FindAllStringSubmatch(data, -1) {
 		name := m[1]
@@ -117,6 +127,9 @@ func copyReferencedActions(data, caller, actSrc, actDst string, seen map[string]
 		seen[name] = true
 		src := filepath.Join(actSrc, name)
 		if !dirExists(src) {
+			if optional[name] {
+				continue
+			}
 			return nil, fmt.Errorf("%s uses local action ./.github/actions/%s, which shop does not have", caller, name)
 		}
 		dst := filepath.Join(actDst, name)
@@ -167,6 +180,8 @@ func sharedWorkflowRewrites() [][2]string {
 		testLang = "${{ inputs.test-language || inputs.language }}"
 		prefix   = "${{ env.PREFIX }}"
 		legacy   = "${{ inputs.suite-set == 'legacy' && '-legacy' || '' }}"
+		// envNameYAML is the name key of a block-form environment.
+		envNameYAML = "name: "
 	)
 	return [][2]string{
 		// One root VERSION, one docker/ dir, one system-test/ dir.
@@ -185,6 +200,12 @@ func sharedWorkflowRewrites() [][2]string {
 		{envPrefixYAML + arch + "-" + lang + "-${{ inputs.stage }}", "environment: ${{ inputs.stage }}"},
 		{envPrefixYAML + arch + "-" + lang + "-", envPrefixYAML},
 		{envPrefixYAML + prefix + "-", envPrefixYAML},
+		// The same, in the block form shop uses for a job's environment
+		// ("environment:" then "name: <env>" and "deployment: false",
+		// optivem/shop#313). Shop's shared files use this name text only
+		// for environments.
+		{envNameYAML + arch + "-" + lang + "-${{ inputs.stage }}", envNameYAML + "${{ inputs.stage }}"},
+		{envNameYAML + arch + "-" + lang + "-", envNameYAML},
 		// Unprefixed workflow file names and v<x.y.z> tags. PREFIX itself stays:
 		// it still names the Cloud Run services and databases.
 		{".github/workflows/" + prefix + "-", ".github/workflows/"},
