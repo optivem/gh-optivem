@@ -152,6 +152,10 @@ func RegisterAll(r *Registry, deps Deps) {
 	// story's merged-criteria from the use cases once its acceptance tests are
 	// green; the tagged tests are the spec from then on. See ac_policy.go.
 	r.Register("apply-ac-policy", a.applyAcPolicy)
+	// Story refactor step (optivem/gh-optivem#347): stamps refactor-signal
+	// from the findings the repo's own tooling reports on the story's changed
+	// system files. No agent, no menu. See refactor_signal.go.
+	r.Register(ActionCheckRefactorSignal, a.checkRefactorSignal)
 	// Red reviewer loop in execute-agent (plan 20261109-1257). request-review-
 	// revision hands blocking findings to the writer's re-dispatch;
 	// summarize-review renders the findings for APPROVE_POST_REVIEWED. Both

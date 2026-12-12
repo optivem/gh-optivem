@@ -231,6 +231,12 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("criteria-deleted", func(ctx *statemachine.Context) statemachine.Outcome {
 		return boolStateGate(ctx, "criteria-deleted")
 	})
+	// refactor-signal: check-refactor-signal stamps it; true when a static
+	// signal fired on the story's changed system files, so the story's
+	// refactor step runs refactor-system-structure (optivem/gh-optivem#347).
+	r.Register("refactor-signal", func(ctx *statemachine.Context) statemachine.Outcome {
+		return boolStateGate(ctx, "refactor-signal")
+	})
 	// Cover-path mode-aware acceptance-test verify gate + its case-D
 	// terminal-verify gate (plan 20260606-1518). The shared verify gate
 	// routes on at-verify-expectation so the cover path expects AT green
@@ -844,8 +850,8 @@ func boolStateGate(ctx *statemachine.Context, key string) statemachine.Outcome {
 }
 
 // refactorTypeChoice prompts the operator for the loopable refactor
-// menu (TOP `refactor` and the opportunistic-refactor branch inside
-// `change-system-behavior`). Preseed via ctx.State to short-circuit
+// menu of the TOP `refactor` (ad-hoc refactoring; a story's refactor step
+// runs on refactor-signal instead, optivem/gh-optivem#347). Preseed via ctx.State to short-circuit
 // the prompt for hand-debug or transitions tests; under --auto, the
 // menu's natural default (none) is taken without prompting so an
 // autonomous run does not stall on stdin. Otherwise delegate to

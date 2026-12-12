@@ -82,6 +82,7 @@ func (r *storyRepo) CheckoutBranch(b string) error {
 // script: recorded, no effect.
 var storyScripted = map[string]bool{
 	"list-pending-tests": true, "remove-pending-tests": true, "apply-ac-policy": true, "resolve-inner-loop": true,
+	"check-refactor-signal": true,
 }
 
 // storyWalk is one story run over change-system-behavior.
@@ -165,6 +166,11 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 				ctx.Set("inner-loop-mode", "none")
 			case "apply-ac-policy":
 				ctx.Set("criteria-deleted", false)
+			case "check-refactor-signal":
+				// No static signal unless the test's setup preset one.
+				if _, ok := ctx.State["refactor-signal"]; !ok {
+					ctx.Set("refactor-signal", false)
+				}
 			}
 			if storyScripted[name] {
 				return statemachine.Outcome{Err: b.record("action:" + name)}
@@ -212,7 +218,6 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 	ctx.Set("acceptance-criteria", "Scenario: UC-001")
 	ctx.Set("merged-criteria", "UC-001.1")
 	ctx.Set("ticket-has-escc", false)
-	ctx.Set("refactor-type-choice", "none")
 	ctx.Set("dsl-port-changed", false)
 	ctx.Set("system-driver-port-changed", false)
 	ctx.Set("external-driver-port-changed", false)

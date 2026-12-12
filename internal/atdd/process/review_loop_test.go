@@ -242,9 +242,9 @@ func TestExecuteAgent_ReviewerDeclined(t *testing.T) {
 }
 
 // The story flow dispatches no AI reviewer (optivem/gh-optivem#284): no agent
-// reachable from change-system-behavior is a `*-reviewer`, except the
-// person-driven code-architecture review the `refactor` menu offers, which a
-// person asks for and whose plan a person approves.
+// reachable from change-system-behavior is a `*-reviewer`. Since the story's
+// refactor step runs on a static signal instead of the `refactor` menu
+// (optivem/gh-optivem#347), not even the code-architecture review is reachable.
 func TestStoryFlow_DispatchesNoReviewer(t *testing.T) {
 	eng, err := process.Load()
 	if err != nil {
@@ -254,7 +254,7 @@ func TestStoryFlow_DispatchesNoReviewer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AgentDispatchSites: %v", err)
 	}
-	var story, menuReview int
+	var story int
 	for _, site := range sites {
 		path := strings.Join(site.Path, " > ")
 		if !strings.Contains(path, "change-system-behavior@") {
@@ -264,17 +264,10 @@ func TestStoryFlow_DispatchesNoReviewer(t *testing.T) {
 		if !strings.HasSuffix(site.Agent, "-reviewer") {
 			continue
 		}
-		if strings.Contains(path, "review-code-and-architecture@") {
-			menuReview++
-			continue
-		}
 		t.Errorf("story flow dispatches reviewer %s via %s", site.Agent, path)
 	}
 	if story == 0 {
 		t.Fatal("no dispatch site reached from change-system-behavior")
-	}
-	if menuReview == 0 {
-		t.Error("review-code-and-architecture is no longer reachable from the refactor menu")
 	}
 	for _, gone := range []string{"review-acceptance-tests", "review-dsl", "review-system-driver-adapters"} {
 		if _, ok := eng.Processes[gone]; ok {

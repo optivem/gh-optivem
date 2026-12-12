@@ -1462,17 +1462,17 @@ func TestChangeSystemBehavior_StoryDeletesGreenCriteria(t *testing.T) {
 	csb := eng.Processes["change-system-behavior"]
 
 	wantEdge(t, csb, "COMMIT_PENDING_TESTS_REMOVAL", "GATE_STORY_AC_POLICY", "")
-	notEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "REFACTOR_OPPORTUNISTICALLY")
+	notEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "CHECK_REFACTOR_SIGNAL")
 	wantEdge(t, csb, "GATE_STORY_AC_POLICY", "CHECK_STORY_CRITERIA_GREEN", "ticket-kind == story")
 	wantEdge(t, csb, "CHECK_STORY_CRITERIA_GREEN", "APPLY_AC_POLICY", "")
 	if got := csb.Nodes["CHECK_STORY_CRITERIA_GREEN"].Raw.Action; got != "check-story-criteria-verified-all" {
 		t.Errorf("CHECK_STORY_CRITERIA_GREEN action = %q, want check-story-criteria-verified-all", got)
 	}
-	wantEdge(t, csb, "GATE_STORY_AC_POLICY", "REFACTOR_OPPORTUNISTICALLY", "")
+	wantEdge(t, csb, "GATE_STORY_AC_POLICY", "CHECK_REFACTOR_SIGNAL", "")
 	wantEdge(t, csb, "APPLY_AC_POLICY", "GATE_CRITERIA_DELETED", "")
 	wantEdge(t, csb, "GATE_CRITERIA_DELETED", "COMMIT_AC_POLICY", "criteria-deleted == true")
-	wantEdge(t, csb, "GATE_CRITERIA_DELETED", "REFACTOR_OPPORTUNISTICALLY", "criteria-deleted == false")
-	wantEdge(t, csb, "COMMIT_AC_POLICY", "REFACTOR_OPPORTUNISTICALLY", "")
+	wantEdge(t, csb, "GATE_CRITERIA_DELETED", "CHECK_REFACTOR_SIGNAL", "criteria-deleted == false")
+	wantEdge(t, csb, "COMMIT_AC_POLICY", "CHECK_REFACTOR_SIGNAL", "")
 	if got := csb.Nodes["GATE_STORY_AC_POLICY"].Raw.Binding; got != "ticket-kind" {
 		t.Errorf("GATE_STORY_AC_POLICY binding = %q, want ticket-kind", got)
 	}
@@ -1484,7 +1484,7 @@ func TestChangeSystemBehavior_StoryDeletesGreenCriteria(t *testing.T) {
 		t.Errorf("COMMIT_AC_POLICY = process %q category %q, want commit / test-commit", commit.Raw.Process, commit.Raw.Params["category"])
 	}
 
-	for kind, want := range map[string]string{"story": "CHECK_STORY_CRITERIA_GREEN", "bug": "REFACTOR_OPPORTUNISTICALLY"} {
+	for kind, want := range map[string]string{"story": "CHECK_STORY_CRITERIA_GREEN", "bug": "CHECK_REFACTOR_SIGNAL"} {
 		ctx := statemachine.NewContext()
 		ctx.Set("ticket-kind", kind)
 		if to, err := eng.NextEdge("change-system-behavior", "GATE_STORY_AC_POLICY", ctx); err != nil || to != want {

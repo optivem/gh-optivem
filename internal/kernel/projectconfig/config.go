@@ -151,6 +151,11 @@ type Config struct {
 	SystemTest      TierSpec        `yaml:"system-test,omitempty"`
 	ExternalSystems ExternalSystems `yaml:"external-systems,omitempty"`
 
+	// RefactorSignal is the static signal of a story's refactor step
+	// (optivem/gh-optivem#347). Optional: without a command no signal
+	// fires and the step is skipped.
+	RefactorSignal RefactorSignal `yaml:"refactor-signal,omitempty"`
+
 	// Component declares the single unit of code a kind: component
 	// project owns. Required (all four fields) when kind is component;
 	// rejected otherwise — it is the component-kind counterpart of the
@@ -279,6 +284,19 @@ type Project struct {
 // GitHub owner can override the value without a schema migration.
 type Sonar struct {
 	Organization string `yaml:"organization,omitempty"`
+}
+
+// RefactorSignal configures the static signal that decides whether a story
+// runs its refactor step (optivem/gh-optivem#347). Command is the repo's own
+// tooling (a linter, a duplication or complexity check, a Sonar scanner
+// wrapper) run over the story's changed system files: `{files}` in it is
+// replaced by those files (repo-relative, shell-quoted), otherwise they are
+// appended. Every non-empty line it prints on stdout is one finding. The
+// signal fires when there are more findings than MaxFindings (default 0: any
+// finding fires it).
+type RefactorSignal struct {
+	Command     string `yaml:"command,omitempty"`
+	MaxFindings int    `yaml:"max-findings,omitempty"`
 }
 
 // Component describes the single unit of code a kind: component project

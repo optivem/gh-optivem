@@ -431,13 +431,11 @@ processes:
   # (opportunistic mode, no checklist), the Code & Architecture Review
   # (`review-code-and-architecture`: review-first, the human approves the
   # plan; plan 20261109-1259), or exits. No Mark-Ticket bookends —
-  # there is no ticket. Reused by `change-system-behavior` step 3 (via a
-  # single `REFACTOR_OPPORTUNISTICALLY` sub-flow) so the
-  # opportunistic-inside-change surface shares this menu instead of
-  # duplicating the branch. Three call surfaces, one definition:
-  # (1) ticket-driven via `task/system-refactor` → `implement-ticket`
-  # branch → CYCLE; (2) opportunistic-inside-change via the call into
-  # this TOP; (3) ad-hoc operator entry directly into this TOP.
+  # there is no ticket. Ad-hoc operator entry only: a story's refactor step
+  # does not show this menu, it runs refactor-system-structure when a static
+  # signal fires (CHECK_REFACTOR_SIGNAL in `change-system-behavior`,
+  # optivem/gh-optivem#347); ticket-driven refactors go through
+  # `implement-ticket`'s branch to the CYCLE.
   refactor:
     name: "Refactor"
     diagram-section-order: 10
@@ -557,13 +555,10 @@ processes:
       - {from: RECORD_REFINEMENT_FEEDBACK,   to: REFINE_ACCEPTANCE_CRITERIA}
       - {from: REPORT_UNRESOLVED_REFINEMENT, to: AC_REFINEMENT_EXHAUSTED}
 
-  # Classic red-green-REFACTOR triad (Q33). Step 3 delegates to the
-  # canonical `refactor` TOP process — same branch, same three
-  # refactor-cycle options, same `none` exit. Two surfaces, one
-  # definition: the ticket-driven path (`task/system-refactor` →
-  # `implement-ticket` branch → CYCLE) and the opportunistic-in-place
-  # path (here, via the `refactor` sub-flow) both land on the
-  # `refactor-*-structure` CYCLEs through one shared menu. Between GREEN and
+  # Classic red-green-REFACTOR triad (Q33). Step 3 runs
+  # `refactor-system-structure` only when a static signal fires on the
+  # story's changed system files, else skips it: no menu, no prompt
+  # (optivem/gh-optivem#347, see CHECK_REFACTOR_SIGNAL). Between GREEN and
   # REFACTOR a story deletes its green acceptance criteria from the use cases
   # and commits the deletion (see GATE_STORY_AC_POLICY).
   change-system-behavior:
@@ -768,10 +763,29 @@ processes:
           layer: "ACCEPTANCE CRITERIA DELETION"
         tdd-stage: green
 
-      - id: REFACTOR_OPPORTUNISTICALLY
+      # The story's refactor step (optivem/gh-optivem#347, decision 12 of
+      # #301): no menu, no prompt. check-refactor-signal runs the repo's own
+      # tooling (refactor-signal.command in gh-optivem.yaml) over the story's
+      # changed system files; over the refactor-signal.max-findings threshold
+      # the signal fires and refactor-system-structure tidies the system code
+      # (system code only) on the code PR branch before the code PR opens.
+      # Otherwise the step is skipped; the run log says which. Test structure,
+      # redesigns and the code review are their own tickets, never a story's.
+      - id: CHECK_REFACTOR_SIGNAL
+        type: service-task
+        action: check-refactor-signal
+        name: "Check Static Refactor Signal"
+        tdd-stage: refactor
+
+      - id: GATE_REFACTOR_SIGNAL
+        type: branch
+        binding: refactor-signal
+        name: "Refactor Signal Fired?"
+
+      - id: REFACTOR_SYSTEM_STRUCTURE
         type: sub-flow
-        process: refactor
-        name: "Opportunistic Refactor (Loopable)"
+        process: refactor-system-structure
+        name: "Refactor System Structure"
         tdd-stage: refactor
 
       # The code PR (optivem/gh-optivem#318): every touched channel is green,
@@ -820,12 +834,15 @@ processes:
       - {from: COMMIT_PENDING_TESTS_REMOVAL,                to: GATE_STORY_AC_POLICY}
       - {from: GATE_STORY_AC_POLICY,                        to: CHECK_STORY_CRITERIA_GREEN, when: "ticket-kind == story"}
       - {from: CHECK_STORY_CRITERIA_GREEN,                  to: APPLY_AC_POLICY}
-      - {from: GATE_STORY_AC_POLICY,                        to: REFACTOR_OPPORTUNISTICALLY}
+      - {from: GATE_STORY_AC_POLICY,                        to: CHECK_REFACTOR_SIGNAL}
       - {from: APPLY_AC_POLICY,                             to: GATE_CRITERIA_DELETED}
       - {from: GATE_CRITERIA_DELETED,                       to: COMMIT_AC_POLICY,           when: "criteria-deleted == true"}
-      - {from: GATE_CRITERIA_DELETED,                       to: REFACTOR_OPPORTUNISTICALLY, when: "criteria-deleted == false"}
-      - {from: COMMIT_AC_POLICY,                            to: REFACTOR_OPPORTUNISTICALLY}
-      - {from: REFACTOR_OPPORTUNISTICALLY,                  to: OPEN_CODE_PR}
+      - {from: GATE_CRITERIA_DELETED,                       to: CHECK_REFACTOR_SIGNAL,      when: "criteria-deleted == false"}
+      - {from: COMMIT_AC_POLICY,                            to: CHECK_REFACTOR_SIGNAL}
+      - {from: CHECK_REFACTOR_SIGNAL,                       to: GATE_REFACTOR_SIGNAL}
+      - {from: GATE_REFACTOR_SIGNAL,                        to: REFACTOR_SYSTEM_STRUCTURE,  when: "refactor-signal == true"}
+      - {from: GATE_REFACTOR_SIGNAL,                        to: OPEN_CODE_PR,               when: "refactor-signal == false"}
+      - {from: REFACTOR_SYSTEM_STRUCTURE,                   to: OPEN_CODE_PR}
       - {from: OPEN_CODE_PR,                                to: CHANGE_SYSTEM_BEHAVIOR_END}
 
   # Legacy-coverage cycle. Operator specifies acceptance criteria only;
