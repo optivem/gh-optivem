@@ -1574,6 +1574,9 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		// Characterize (plan 20261110-1130): the tests redo is capped by
 		// max-visits 3 on its approve node, then TESTS_APPROVAL_EXHAUSTED.
 		"verify-tests-pass: GATE_FIX_FLOW_APPROVED -> RUN_TESTS": true,
+		// The story's one trunk CI fix (optivem/gh-optivem#322): bounded by
+		// FIX_TRUNK_CI's max-visits 1, the second arrival hands to a person.
+		"change-system-behavior: GATE_CI_FIX_TESTS -> FIX_TRUNK_CI": true,
 	}
 	got := map[string]bool{}
 	for name, p := range eng.Processes {

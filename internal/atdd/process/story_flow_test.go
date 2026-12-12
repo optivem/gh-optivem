@@ -721,12 +721,34 @@ func TestStoryFlow_TrunkCIRedGetsOneFixAttempt(t *testing.T) {
 	if !errors.As(w.run.err, &waiting) {
 		t.Fatalf("run err = %v, want waiting for the CI fix PR; trail %q", w.run.err, w.run.events)
 	}
-	w.run.wantInOrder(t, "action:story-stage", "branch:story/1-ci-fix", "agent:unexpected-failing-tests-fixer", "pr:code:story/1-ci-fix")
+	w.run.wantInOrder(t, "action:story-stage", "branch:story/1-ci-fix", "agent:unexpected-failing-tests-fixer", "cmd:run-tests", "pr:code:story/1-ci-fix")
 	if n := w.run.count("agent:unexpected-failing-tests-fixer"); n != 1 {
 		t.Errorf("CI fixer ran %d times, want 1", n)
 	}
 	if n := w.run.count("action:move-after-merge"); n != 0 {
 		t.Errorf("move-after-merge ran %d times while trunk is red", n)
+	}
+}
+
+// The one CI fix attempt still fails the acceptance suite locally: no second
+// fix pass, the ticket goes to a person and no PR opens.
+func TestStoryFlow_CIFixFailingLocallyHandsToHuman(t *testing.T) {
+	w := runStoryScripted(t, storyScript{
+		outcomes: map[string][]string{"acceptance": {"fail"}},
+		ci:       map[int]prstep.CIResult{4: {Green: false, Runs: 1}},
+	}, "story", map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
+	}, nil)
+	var handed *statemachine.HandedToHumanError
+	if !errors.As(w.run.err, &handed) {
+		t.Fatalf("run err = %v, want handed to a person; trail %q", w.run.err, w.run.events)
+	}
+	if n := w.run.count("agent:unexpected-failing-tests-fixer"); n != 1 {
+		t.Errorf("CI fixer ran %d times, want 1", n)
+	}
+	if len(w.host.opened) != 0 {
+		t.Errorf("opened %d PRs after a failing CI fix", len(w.host.opened))
 	}
 }
 

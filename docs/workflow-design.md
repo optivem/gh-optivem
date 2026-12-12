@@ -288,7 +288,7 @@ status and the label always move in one `Tracker.SetStatus` call:
 | The code PR opens | In review + `code` |
 | A run finds the story's PR still waiting for review (`story-stage`) | back to In review + that PR's label |
 | The code PR is merged: `story-stage` waits for CI on its merge commit, then `MARK_AFTER_MERGE` sets `tracker.StatusAfterMerge` | Done when trunk CI is green; red goes to the one CI fix below |
-| Trunk CI is red after the code PR's merge (checked by `story-stage` at the start of each run of the story) | one fix attempt on `story/<issue>-ci-fix`, offered as a `code` PR (In review + `code`) |
+| Trunk CI is red after the code PR's merge (checked by `story-stage` at the start of each run of the story) | one fix attempt on `story/<issue>-ci-fix` (the fixer gets the failed runs, the acceptance suite re-verifies it), offered as a `code` PR (In review + `code`); still failing locally, the label `human` |
 | The CI fix PR is merged | Done when CI on its merge commit is green; Todo plus the label `human` when it is still red (optivem/gh-optivem#322) |
 
 Done is never set while trunk is red.

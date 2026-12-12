@@ -834,10 +834,45 @@ processes:
         params:
           pr-branch: "story/${ticket-id}-ci-fix"
 
+      # The one fix attempt (max-visits 1): the fixer gets the red trunk CI
+      # runs as its reason, then the acceptance suite re-verifies the fix
+      # locally. Still failing: the second arrival is capped and the ticket
+      # goes to a person; passing: the fix goes to the CI fix PR.
       - id: FIX_TRUNK_CI
         type: sub-flow
         process: fix-unexpected-failing-tests
         name: "Fix the Red Trunk CI (One Attempt)"
+        max-visits: 1
+        on-max-visits: HAND_CI_FIX_TO_HUMAN
+
+      - id: RUN_CI_FIX_TESTS
+        type: sub-flow
+        process: run-tests
+        name: "Re-Verify the CI Fix"
+        params:
+          suite: acceptance
+          test-names: ""
+
+      - id: GATE_CI_FIX_TESTS
+        type: branch
+        binding: test-outcome
+        name: "CI Fix Verified?"
+
+      - id: HAND_CI_FIX_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Trunk CI fix (its one attempt still fails locally)"
+          decision: "trunk CI went red after the story's merge and the one fix attempt still fails the acceptance suite. Fix trunk by hand or say how, then remove the label."
+
+      - id: CI_FIX_EXHAUSTED
+        type: halt
+        name: "CI Fix Exhausted — the one fix attempt still fails (review the test output; fix trunk by hand)"
+
+      - id: CI_FIX_TESTS_INFRA_HALT
+        type: halt
+        name: "Test Runner Infra Failure"
 
       - id: OPEN_CI_FIX_PR
         type: sub-flow
@@ -882,7 +917,12 @@ processes:
       - {from: GATE_STORY_STAGE,                            to: MARK_AFTER_MERGE,           when: "story-stage == done"}
       - {from: GATE_STORY_STAGE,                            to: START_STORY_CI_FIX_BRANCH,  when: "story-stage == ci-fix"}
       - {from: START_STORY_CI_FIX_BRANCH,                   to: FIX_TRUNK_CI}
-      - {from: FIX_TRUNK_CI,                                to: OPEN_CI_FIX_PR}
+      - {from: FIX_TRUNK_CI,                                to: RUN_CI_FIX_TESTS}
+      - {from: RUN_CI_FIX_TESTS,                            to: GATE_CI_FIX_TESTS}
+      - {from: GATE_CI_FIX_TESTS,                           to: OPEN_CI_FIX_PR,             when: "test-outcome == pass"}
+      - {from: GATE_CI_FIX_TESTS,                           to: CI_FIX_TESTS_INFRA_HALT,    when: "test-outcome == infra"}
+      - {from: GATE_CI_FIX_TESTS,                           to: FIX_TRUNK_CI}
+      - {from: HAND_CI_FIX_TO_HUMAN,                        to: CI_FIX_EXHAUSTED}
       - {from: OPEN_CI_FIX_PR,                              to: CHANGE_SYSTEM_BEHAVIOR_END}
       - {from: MARK_AFTER_MERGE,                            to: GATE_TRUNK_CI_GREEN}
       - {from: GATE_TRUNK_CI_GREEN,                         to: HAND_TRUNK_CI_TO_HUMAN,     when: "trunk-ci-green == false"}

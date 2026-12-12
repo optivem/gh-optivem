@@ -236,12 +236,15 @@ flowchart TD
     REMOVE_PENDING_TESTS[[Remove Green Tests From the Pending List]]
     HAND_TRUNK_CI_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = trunk CI is still red after the story's one CI fix was merged. Find what breaks on trunk (the failed runs above), fix it by hand or say how, then remove the label.<br/>gate = Trunk CI after the merge (the CI fix's retry)"]
     CHANGE_SYSTEM_BEHAVIOR_END(( ))
-    OPEN_CI_FIX_PR["Story: Open the CI Fix PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
+    RUN_CI_FIX_TESTS["Re-Verify the CI Fix — see § run-tests<br/>suite = acceptance<br/>test-names = "]
     WRITE_STORY_TEST_SIDE["Write Failing Acceptance Tests — see § write-story-test-side<br/>expected-test-result = failure<br/>task-name = write-story-tests"]
     COMMIT_PENDING_TESTS_REMOVAL["Commit Pending List Removal — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS REMOVAL"]
     TRUNK_CI_FIX_EXHAUSTED((⚡))
+    GATE_CI_FIX_TESTS{CI Fix Verified?}
     LIST_PENDING_TESTS[[List New Tests as Expected to Fail]]
     GATE_STORY_AC_POLICY{Story?}
+    OPEN_CI_FIX_PR["Story: Open the CI Fix PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
+    CI_FIX_TESTS_INFRA_HALT((⚡))
     COMMIT_PENDING_TESTS["Commit Pending List — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS"]
     CHECK_STORY_CRITERIA_GREEN[[Check Story Criteria Verified]]
     CHECK_REFACTOR_SIGNAL[[Check Static Refactor Signal]]
@@ -252,13 +255,20 @@ flowchart TD
     REFACTOR_SYSTEM_STRUCTURE[Refactor System Structure]
     OPEN_CODE_PR["Story: Open the Code PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
     COMMIT_AC_POLICY["Commit Acceptance Criteria Deletion — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE CRITERIA DELETION"]
+    CI_FIX_EXHAUSTED((⚡))
+    HAND_CI_FIX_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = trunk CI went red after the story's merge and the one fix attempt still fails the acceptance suite. Fix trunk by hand or say how, then remove the label.<br/>gate = Trunk CI fix (its one attempt still fails locally)"]
 
     CHECK_STORY_STAGE --> GATE_STORY_STAGE
     GATE_STORY_STAGE -- Code --> START_STORY_CODE_BRANCH
     GATE_STORY_STAGE -- Done --> MARK_AFTER_MERGE
     GATE_STORY_STAGE -- Ci Fix --> START_STORY_CI_FIX_BRANCH
     START_STORY_CI_FIX_BRANCH --> FIX_TRUNK_CI
-    FIX_TRUNK_CI --> OPEN_CI_FIX_PR
+    FIX_TRUNK_CI --> RUN_CI_FIX_TESTS
+    RUN_CI_FIX_TESTS --> GATE_CI_FIX_TESTS
+    GATE_CI_FIX_TESTS -- Pass --> OPEN_CI_FIX_PR
+    GATE_CI_FIX_TESTS -- Infra --> CI_FIX_TESTS_INFRA_HALT
+    GATE_CI_FIX_TESTS --> FIX_TRUNK_CI
+    HAND_CI_FIX_TO_HUMAN --> CI_FIX_EXHAUSTED
     OPEN_CI_FIX_PR --> CHANGE_SYSTEM_BEHAVIOR_END
     MARK_AFTER_MERGE --> GATE_TRUNK_CI_GREEN
     GATE_TRUNK_CI_GREEN -- No --> HAND_TRUNK_CI_TO_HUMAN
@@ -292,7 +302,7 @@ flowchart TD
     class APPLY_AC_POLICY,CHECK_REFACTOR_SIGNAL,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,LIST_PENDING_TESTS,MARK_AFTER_MERGE,REMOVE_PENDING_TESTS serviceNode
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
-    class TRUNK_CI_FIX_EXHAUSTED errorEndNode
+    class CI_FIX_EXHAUSTED,CI_FIX_TESTS_INFRA_HALT,TRUNK_CI_FIX_EXHAUSTED errorEndNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
     class COMMIT_PENDING_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,LIST_PENDING_TESTS,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_STORY_TEST_SIDE tddRedNode
