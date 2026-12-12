@@ -43,6 +43,11 @@ func handoffCtx(ticket string) *statemachine.Context {
 func handoffRepo(t *testing.T) (root, base, review string, h *fakeHandoff, a actions, ctx *statemachine.Context) {
 	t.Helper()
 	root = gitRepo(t, baseRepoFiles)
+	// hand-to-human commits through the real git (not runGit's -c identity),
+	// so the repo needs its own identity: CI runners have none globally.
+	runGit(t, root, "config", "user.name", "t")
+	runGit(t, root, "config", "user.email", "t@example.com")
+	runGit(t, root, "config", "commit.gpgsign", "false")
 	base = strings.TrimSpace(runGit(t, root, "rev-parse", "--abbrev-ref", "HEAD"))
 	origin := filepath.Join(t.TempDir(), "origin.git")
 	runGit(t, root, "init", "--bare", "-q", origin)
