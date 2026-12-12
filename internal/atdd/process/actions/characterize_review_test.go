@@ -2,7 +2,10 @@ package actions
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -126,12 +129,14 @@ func TestFileSuspiciousBehaviour_NoneFilesNothing(t *testing.T) {
 func TestGhHumanTickets(t *testing.T) {
 	const title = "Characterize UC-001: looks wrong: x"
 	labelList := []string{"label", "list", "--search", "human", "--limit", "100", "--json", "name"}
-	issueList := []string{"issue", "list", "--state", "all", "--label", "human", "--search", title + " in:title", "--limit", "50", "--json", "title,url"}
+	listAll := []string{"issue", "list", "--state", "all", "--label", "human", "--limit", "1000", "--json", "title,url"}
+	issueList := []string{"issue", "list", "--state", "all", "--label", "human", "--search", `"` + title + `" in:title`, "--limit", "50", "--json", "title,url"}
 	create := []string{"issue", "create", "--title", title, "--body", "b", "--label", "human"}
 
 	gh := newFakeRunner(t, "gh")
 	gh.on(labelList, []byte(`[{"name":"humans"}]`), nil)
 	gh.on([]string{"label", "create", "human", "--color", "D93F0B", "--description", "Needs a person to decide"}, nil, nil)
+	gh.on(listAll, []byte(`[{"title":"other","url":"u1"}]`), nil)
 	gh.on(issueList, []byte(`[{"title":"`+title+` (old)","url":"u0"}]`), nil)
 	gh.on(create, []byte("https://github.com/o/r/issues/5\n"), nil)
 	url, err := ghHumanTickets{gh: gh}.FileHumanTicket(title, "b")
@@ -146,6 +151,7 @@ func TestGhHumanTickets(t *testing.T) {
 
 	gh = newFakeRunner(t, "gh")
 	gh.on(labelList, []byte(`[{"name":"human"}]`), nil)
+	gh.on(listAll, []byte(`[]`), nil)
 	gh.on(issueList, []byte(`[{"title":"`+title+`","url":"https://github.com/o/r/issues/5"}]`), nil)
 	if url, err := (ghHumanTickets{gh: gh}).FileHumanTicket(title, "b"); err != nil || url != "https://github.com/o/r/issues/5" {
 		t.Errorf("existing ticket: %q, %v; want issues/5 without filing again", url, err)
@@ -180,5 +186,46 @@ func TestStartReviewBranch(t *testing.T) {
 	ctx.Unit = ""
 	if out := a.startReviewBranch(ctx); out.Err == nil {
 		t.Error("outside a unit: want an error")
+	}
+}
+
+// statefulGh is a gh whose `human` tickets persist across calls; its title
+// search finds nothing (the search index lags behind a ticket just filed).
+type statefulGh struct {
+	issues  []map[string]string
+	created int
+}
+
+func (g *statefulGh) Run(_ context.Context, args ...string) ([]byte, error) {
+	switch {
+	case args[0] == "label":
+		return []byte(`[{"name":"human"}]`), nil
+	case args[0] == "issue" && args[1] == "list":
+		if slices.Contains(args, "--search") {
+			return []byte(`[]`), nil
+		}
+		return json.Marshal(g.issues)
+	case args[0] == "issue" && args[1] == "create":
+		g.created++
+		url := fmt.Sprintf("https://github.com/o/r/issues/%d", 10+g.created)
+		g.issues = append(g.issues, map[string]string{"title": args[3], "url": url})
+		return []byte(url + "\n"), nil
+	}
+	return nil, fmt.Errorf("unexpected gh %v", args)
+}
+
+// Fix (optivem/gh-optivem#296 review): a re-run after a crash reuses the
+// ticket it filed, even when GitHub's search index does not list it yet.
+func TestGhHumanTickets_RerunReusesTicket(t *testing.T) {
+	gh := &statefulGh{}
+	filer := ghHumanTickets{gh: gh}
+	const title = "Characterize UC-001: looks wrong: a negative price is shown as zero"
+	first, err := filer.FileHumanTicket(title, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := filer.FileHumanTicket(title, "b")
+	if err != nil || again != first || gh.created != 1 {
+		t.Errorf("re-run = %q, %v (created %d); want %q reused, filed once", again, err, gh.created, first)
 	}
 }

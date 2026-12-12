@@ -209,24 +209,23 @@ func (g ghHumanTickets) FileHumanTicket(title, body string) (string, error) {
 	if err := g.ensureLabel(); err != nil {
 		return "", err
 	}
-	out, err := g.run("issue", "list", "--state", "all", "--label", statemachine.HumanLabel,
-		"--search", title+" in:title", "--limit", "50", "--json", "title,url")
-	if err != nil {
-		return "", fmt.Errorf("look up ticket %q: %w", title, err)
-	}
-	var issues []struct {
-		Title string `json:"title"`
-		URL   string `json:"url"`
-	}
-	if err := json.Unmarshal(out, &issues); err != nil {
-		return "", fmt.Errorf("parse gh issue list: %w", err)
-	}
-	for _, i := range issues {
-		if i.Title == title {
-			return i.URL, nil
+	// A re-run after a crash must find the ticket it filed: first the plain
+	// listing of every `human` ticket (no search index, so a ticket filed
+	// seconds ago is there), then a quoted title search for a repository
+	// with more than the listing holds.
+	for _, args := range [][]string{
+		{"issue", "list", "--state", "all", "--label", statemachine.HumanLabel, "--limit", "1000", "--json", "title,url"},
+		{"issue", "list", "--state", "all", "--label", statemachine.HumanLabel, "--search", searchPhrase(title) + " in:title", "--limit", "50", "--json", "title,url"},
+	} {
+		url, found, err := g.findTitle(title, args)
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return url, nil
 		}
 	}
-	out, err = g.run("issue", "create", "--title", title, "--body", body, "--label", statemachine.HumanLabel)
+	out, err := g.run("issue", "create", "--title", title, "--body", body, "--label", statemachine.HumanLabel)
 	if err != nil {
 		return "", fmt.Errorf("file ticket %q: %w", title, err)
 	}
@@ -236,6 +235,34 @@ func (g ghHumanTickets) FileHumanTicket(title, body string) (string, error) {
 		return "", fmt.Errorf("file ticket %q: gh issue create printed no URL", title)
 	}
 	return url, nil
+}
+
+// findTitle runs a gh issue list and returns the ticket whose title is
+// exactly title.
+func (g ghHumanTickets) findTitle(title string, args []string) (string, bool, error) {
+	out, err := g.run(args...)
+	if err != nil {
+		return "", false, fmt.Errorf("look up ticket %q: %w", title, err)
+	}
+	var issues []struct {
+		Title string `json:"title"`
+		URL   string `json:"url"`
+	}
+	if err := json.Unmarshal(out, &issues); err != nil {
+		return "", false, fmt.Errorf("parse gh issue list: %w", err)
+	}
+	for _, i := range issues {
+		if i.Title == title {
+			return i.URL, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// searchPhrase quotes a phrase for GitHub search (a title holds ":" and
+// "UC-001"); an inner double quote cannot be escaped there, so it is dropped.
+func searchPhrase(phrase string) string {
+	return `"` + strings.ReplaceAll(phrase, `"`, "") + `"`
 }
 
 func (g ghHumanTickets) ensureLabel() error {
