@@ -2,12 +2,11 @@ package actions
 
 import (
 	"fmt"
-	"io/fs"
-	"os"
+	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
@@ -194,7 +193,7 @@ func (a actions) resolveExternalSystem(ctx *statemachine.Context) statemachine.O
 	// external system, shared by every use case that uses it. A system an
 	// earlier use case already built is reused, not rebuilt.
 	if touched && characterizing(ctx) {
-		built, err := a.externalSystemAlreadyBuilt(roots[0], name)
+		built, err := a.externalSystemAlreadyBuilt(ctx, roots[0], name)
 		if err != nil {
 			return statemachine.Outcome{Err: fmt.Errorf("resolve-external-system: %w", err)}
 		}
@@ -214,62 +213,129 @@ func characterizing(ctx *statemachine.Context) bool {
 	return v
 }
 
-// externalSystemAlreadyBuilt reports whether external system name already has
-// its driver and contract test in the repository (optivem/gh-optivem#308): a
-// file under its driver port directory (<external-system-driver-port>/<name>)
-// and a contract test under ct-test that names it (a `<name>` directory, or a
-// file name starting with it, e.g. ErpContractTest). Both come from one
-// external-driver cycle, which also builds or checks the stub; an earlier
-// use case's cycle committed them.
-func (a actions) externalSystemAlreadyBuilt(portRoot, name string) (bool, error) {
-	root := a.deps.RepoPath
-	if root == "" {
-		root = "."
+// externalSystemAlreadyBuilt reports whether external system name is already
+// built, judged from the committed tree of the base branch (State
+// review-base, set by start-review-branch; HEAD when unset), never the
+// working tree (optivem/gh-optivem#308): a half-built system an earlier run
+// left behind when it halted is not counted. The base branch holds only the
+// merged tests PRs of earlier use cases, whose external layer ran to the end.
+// Built means all three of: a driver port file (under
+// <external-system-driver-port>/<name>), a stub file (under the system's
+// registry stub.path) and a contract test (under ct-test) naming the system.
+// Placeholder files (.gitkeep, README) do not count. Names match exactly after
+// normaliseSystemName on both sides (see pathNamesSystem).
+func (a actions) externalSystemAlreadyBuilt(ctx *statemachine.Context, portRoot, name string) (bool, error) {
+	cfg := a.deps.Config
+	want := normaliseSystemName(name)
+	stub := ""
+	for key, sys := range cfg.ExternalSystems {
+		if normaliseSystemName(key) == want {
+			stub = sys.Stub.Path
+		}
 	}
-	name = strings.ToLower(name)
-	hasDriver, err := anyFile(filepath.Join(root, portRoot, name), func(string) bool { return true })
-	if err != nil || !hasDriver {
-		return false, err
+	// A stub path no other system shares is this system's own: any file
+	// under it is its stub. A shared stubs dir needs a file naming it.
+	stubWant := ""
+	for key, sys := range cfg.ExternalSystems {
+		if normaliseSystemName(key) != want && path.Clean(sys.Stub.Path) == path.Clean(stub) {
+			stubWant = want
+		}
 	}
-	ctRoots, err := ResolveLayerPaths([]string{"ct-test"}, a.deps.Config)
+	ctRoots, err := ResolveLayerPaths([]string{"ct-test"}, cfg)
 	if err != nil {
 		return false, err
 	}
-	for _, ct := range ctRoots {
-		dir := filepath.Join(root, ct)
-		found, err := anyFile(dir, func(p string) bool {
-			rel, err := filepath.Rel(dir, p)
-			if err != nil {
-				return false
-			}
-			parts := strings.Split(strings.ToLower(filepath.ToSlash(rel)), "/")
-			return strings.HasPrefix(parts[len(parts)-1], name) || slices.Contains(parts[:len(parts)-1], name)
-		})
-		if err != nil || found {
-			return found, err
-		}
+	if stub == "" || len(ctRoots) == 0 {
+		return false, nil
 	}
-	return false, nil
+	ref := strings.TrimSpace(ctx.GetString(CtxKeyReviewBase))
+	if ref == "" {
+		ref = "HEAD"
+	}
+	out, err := a.gitIn(a.deps.RepoPath, "ls-tree", "-r", "--name-only", ref)
+	if err != nil {
+		return false, fmt.Errorf("list the committed files of %s: %w", ref, err)
+	}
+	files := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return anyCommittedFileNaming(files, []string{portRoot}, want) &&
+		anyCommittedFileNaming(files, []string{stub}, stubWant) &&
+		anyCommittedFileNaming(files, ctRoots, want), nil
 }
 
-// anyFile reports whether dir holds a regular file (at any depth) that match
-// accepts. A missing dir holds none.
-func anyFile(dir string, match func(path string) bool) (bool, error) {
-	found := false
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if os.IsNotExist(err) {
-				return filepath.SkipAll
+// anyCommittedFileNaming reports whether a committed, non-placeholder file
+// under one of roots names the system (pathNamesSystem on its path below the
+// root); an empty want accepts any such file.
+func anyCommittedFileNaming(files, roots []string, want string) bool {
+	for _, f := range files {
+		base := strings.ToLower(path.Base(f))
+		if base == ".gitkeep" || base == ".keep" || strings.HasPrefix(base, "readme") {
+			continue
+		}
+		for _, r := range roots {
+			r = strings.TrimSuffix(path.Clean(filepath.ToSlash(r)), "/")
+			if rel, ok := strings.CutPrefix(f, r+"/"); ok && (want == "" || pathNamesSystem(rel, want)) {
+				return true
 			}
-			return err
 		}
-		if d.Type().IsRegular() && match(p) {
-			found = true
-			return filepath.SkipAll
+	}
+	return false
+}
+
+// normaliseSystemName lower-cases name and drops '-', '_', '.' and spaces, so
+// "Erp", "erp", "payment-gateway" and "PaymentGateway" compare equal.
+func normaliseSystemName(name string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '-', '_', '.', ' ':
+			return -1
 		}
-		return nil
-	})
-	return found, err
+		return unicode.ToLower(r)
+	}, name)
+}
+
+// systemFileSuffixes are the role suffixes a per-system file name carries
+// after the system's name (ErpContractTest, ErpStubContractIsolatedTest).
+var systemFileSuffixes = []string{"stubcontractisolatedtest", "contractisolatedtest", "contracttest", "mappings", "mapping", "stubs", "stub", "driver", "test"}
+
+// pathNamesSystem reports whether rel (a path below a layer root) names the
+// system whose normalised name is want, exactly: a directory segment equal to
+// it ("erp/", "Erp/"), a file stem equal to it once a role suffix is removed
+// ("ErpContractTest"), or a file stem whose leading separator-delimited words
+// spell it ("erp-products.json", "payment-gateway-orders.json"). "tax" never
+// matches "TaxiContractTest" or "taxi-rates.json".
+func pathNamesSystem(rel, want string) bool {
+	if want == "" {
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	for _, d := range parts[:len(parts)-1] {
+		if normaliseSystemName(d) == want {
+			return true
+		}
+	}
+	file := parts[len(parts)-1]
+	stem := strings.TrimSuffix(file, path.Ext(file))
+	n := normaliseSystemName(stem)
+	if n == want {
+		return true
+	}
+	for _, suf := range systemFileSuffixes {
+		if strings.TrimSuffix(n, suf) == want && strings.HasSuffix(n, suf) {
+			return true
+		}
+	}
+	words := strings.FieldsFunc(stem, func(r rune) bool { return r == '-' || r == '_' || r == '.' || r == ' ' })
+	joined := ""
+	for _, w := range words {
+		joined += strings.ToLower(w)
+		if joined == want {
+			return true
+		}
+		if len(joined) >= len(want) {
+			break
+		}
+	}
+	return false
 }
 
 // sortedSetKeys returns the keys of a string-set in deterministic order, so
