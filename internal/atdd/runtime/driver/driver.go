@@ -1651,6 +1651,13 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 		// Inner-loop mode for this dispatch's component (api -> backend,
 		// ui -> frontend, monolith -> system); empty/none renders nothing.
 		innerLoopMode := dispatchInnerLoopMode(cfg, nodeParams["channel"])
+		surfaceRead, surfaceRequested, err := dispatchSurfaceReadPaths(cfg, opts.RepoPath, nodeParams)
+		if err != nil {
+			return statemachine.Outcome{Err: fmt.Errorf("dispatcher: %s: %w", agentName, err)}
+		}
+		if surfaceRequested {
+			printSurfaceReadPaths(opts.Out, agentName, surfaceRead)
+		}
 		cOpts := clauderun.Options{
 			InnerLoopMode:       innerLoopMode,
 			Agent:               agentName,
@@ -1668,7 +1675,8 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			ScopeRationale:      scopeRationale,
 			NoDeclaredScope:     noDeclaredScope,
 			SystemSurfacePaths:  systemSurfacePaths,
-			SurfaceReadPaths:    dispatchSurfaceReadPaths(cfg, opts.RepoPath, nodeParams),
+			SurfaceReadPaths:    surfaceRead,
+			SurfaceNotFound:     surfaceRequested && len(surfaceRead) == 0,
 			HasExternalSystems:  cfg.HasExternalSystems(),
 			Checklist:           ctx.GetString("checklist"),
 			AcceptanceCriteria:  ctx.GetString("acceptance-criteria"),
@@ -1816,13 +1824,28 @@ const readSystemSurfaceParam = "read-system-surface"
 // dispatchSurfaceReadPaths returns clauderun.Options.SurfaceReadPaths for one
 // dispatch: the system's outside surface (system.surface-paths, else the
 // default per architecture found under repoPath) when the dispatch's node
-// params set read-system-surface, else nil (the whole implementation stays
-// hidden from a test-side dispatch).
-func dispatchSurfaceReadPaths(cfg *projectconfig.Config, repoPath string, nodeParams map[string]string) []string {
+// params set read-system-surface (requested), else nil (the whole
+// implementation stays hidden from a test-side dispatch). A
+// system.surface-paths entry that would open the whole system is an error.
+func dispatchSurfaceReadPaths(cfg *projectconfig.Config, repoPath string, nodeParams map[string]string) (paths []string, requested bool, err error) {
 	if cfg == nil || nodeParams[readSystemSurfaceParam] != "true" {
-		return nil
+		return nil, false, nil
 	}
-	return cfg.SystemSurfaceReadPaths(repoPath)
+	paths, err = cfg.SystemSurfaceReadPaths(repoPath)
+	return paths, true, err
+}
+
+// printSurfaceReadPaths prints, once per dispatch, what of the system the
+// test-side agent may read, so a person sees it in the run output.
+func printSurfaceReadPaths(out *outlog.Out, agent string, paths []string) {
+	if out == nil || out.Phase == nil {
+		return
+	}
+	if len(paths) == 0 {
+		fmt.Fprintf(out.Phase, "%s may read none of the system: no outside surface (API routes, UI pages) was found; set system.surface-paths in gh-optivem.yaml.\n", agent)
+		return
+	}
+	fmt.Fprintf(out.Phase, "%s may read this outside surface of the system (API routes, UI pages), nothing else of it: %s\n", agent, strings.Join(paths, ", "))
 }
 
 // dispatchScopeKey returns the identity the per-phase scope and outputs are

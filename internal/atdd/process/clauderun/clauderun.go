@@ -156,6 +156,11 @@ type Options struct {
 	// names a system implementation key.
 	SurfaceReadPaths []string
 
+	// SurfaceNotFound is set when the dispatch may read the system's outside
+	// surface but none was found (SurfaceReadPaths empty): the path hook's
+	// refusals then tell the person to set system.surface-paths.
+	SurfaceNotFound bool
+
 	// HasExternalSystems is whether the config declares external-systems:
 	// (cfg.HasExternalSystems()). It gates the prompt's
 	// <!-- if:external-systems --> blocks and whether the external-system-only

@@ -1,12 +1,15 @@
 package driver
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/outlog"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -23,15 +26,37 @@ func TestDispatchSurfaceReadPaths(t *testing.T) {
 	}
 	cfg := &projectconfig.Config{System: projectconfig.System{Architecture: projectconfig.ArchMonolith, Path: "system/monolith/java"}}
 
-	got := dispatchSurfaceReadPaths(cfg, root, map[string]string{readSystemSurfaceParam: "true"})
-	if !slices.Equal(got, []string{"system/monolith/java/src/controller"}) {
-		t.Errorf("with %s: got %q, want the controller directory", readSystemSurfaceParam, got)
+	got, requested, err := dispatchSurfaceReadPaths(cfg, root, map[string]string{readSystemSurfaceParam: "true"})
+	if err != nil || !requested || !slices.Equal(got, []string{"system/monolith/java/src/controller"}) {
+		t.Errorf("with %s: got %q requested %v err %v, want the controller directory", readSystemSurfaceParam, got, requested, err)
 	}
-	if got := dispatchSurfaceReadPaths(cfg, root, map[string]string{}); got != nil {
-		t.Errorf("without %s: got %q, want nil (the whole implementation stays hidden)", readSystemSurfaceParam, got)
+	if got, requested, _ := dispatchSurfaceReadPaths(cfg, root, map[string]string{}); got != nil || requested {
+		t.Errorf("without %s: got %q requested %v, want nil (the whole implementation stays hidden)", readSystemSurfaceParam, got, requested)
 	}
-	if got := dispatchSurfaceReadPaths(nil, root, map[string]string{readSystemSurfaceParam: "true"}); got != nil {
+	if got, _, _ := dispatchSurfaceReadPaths(nil, root, map[string]string{readSystemSurfaceParam: "true"}); got != nil {
 		t.Errorf("nil config: got %q", got)
+	}
+	// A configured entry opening the whole system fails the dispatch build.
+	bad := *cfg
+	bad.System.SurfacePaths = []string{"**"}
+	if _, _, err := dispatchSurfaceReadPaths(&bad, root, map[string]string{readSystemSurfaceParam: "true"}); err == nil || !strings.Contains(err.Error(), `"**"`) {
+		t.Errorf("surface-paths [**]: err = %v, want a config error naming the entry", err)
+	}
+}
+
+// The resolved surface is printed once per dispatch; none found says to set
+// system.surface-paths.
+func TestPrintSurfaceReadPaths(t *testing.T) {
+	var buf bytes.Buffer
+	out := outlog.Default(&buf)
+	printSurfaceReadPaths(out, "legacy-acceptance-test-writer", []string{"sys/controller", "sys/templates"})
+	if got := buf.String(); !strings.Contains(got, "sys/controller, sys/templates") || strings.Count(got, "\n") != 1 {
+		t.Errorf("printout = %q, want one line listing the surface", got)
+	}
+	buf.Reset()
+	printSurfaceReadPaths(out, "legacy-acceptance-test-writer", nil)
+	if !strings.Contains(buf.String(), "set system.surface-paths") {
+		t.Errorf("none found printout = %q, want the system.surface-paths hint", buf.String())
 	}
 }
 

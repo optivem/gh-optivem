@@ -65,6 +65,10 @@ type PathPolicy struct {
 	// AllowRead lists the paths inside DenyRead that may still be read (the
 	// system's outside surface: API routes, UI pages).
 	AllowRead []string
+	// SurfaceNotFound marks a step that may read the system's outside
+	// surface for which none was found: its refusals tell the person to set
+	// system.surface-paths.
+	SurfaceNotFound bool
 }
 
 // hookInput is the subset of Claude Code's PreToolUse hook stdin payload the
@@ -224,6 +228,9 @@ func (p PathPolicy) writeList() string {
 
 func (p PathPolicy) surfaceNote() string {
 	if len(p.AllowRead) == 0 {
+		if p.SurfaceNotFound {
+			return " This step may read the system's outside surface (API routes, UI pages), but none was found: set system.surface-paths in gh-optivem.yaml to the system's API route and UI page paths."
+		}
 		return ""
 	}
 	return " Of the system you may read only its outside surface: " + strings.Join(p.AllowRead, ", ") + "."
@@ -406,6 +413,9 @@ func hookCommand(exe string, p PathPolicy) (string, error) {
 	if p.WriteAny {
 		parts = append(parts, "--write-any")
 	}
+	if p.SurfaceNotFound {
+		parts = append(parts, "--surface-not-found")
+	}
 	for _, list := range []struct {
 		flag  string
 		paths []string
@@ -465,6 +475,7 @@ func buildPathPolicy(opts Options) (PathPolicy, error) {
 		}
 		if len(p.DenyRead) > 0 {
 			p.AllowRead = append(p.AllowRead, opts.SurfaceReadPaths...)
+			p.SurfaceNotFound = opts.SurfaceNotFound && len(p.AllowRead) == 0
 		}
 	}
 	return p, nil

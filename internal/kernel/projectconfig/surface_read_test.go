@@ -1,6 +1,7 @@
 package projectconfig
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,7 +27,7 @@ func TestSystemSurfaceReadPaths_ConfiguredKeyWins(t *testing.T) {
 	touchFile(t, root, "system/monolith/java/src/controller/OrderController.java")
 	c := &Config{System: System{Architecture: ArchMonolith, Path: "system/monolith/java",
 		SurfacePaths: []string{"system/monolith/java/src/api/*.java"}}}
-	if got := c.SystemSurfaceReadPaths(root); !slices.Equal(got, []string{"system/monolith/java/src/api/*.java"}) {
+	if got := mustSurface(t, c, root); !slices.Equal(got, []string{"system/monolith/java/src/api/*.java"}) {
 		t.Errorf("got %q, want the configured surface", got)
 	}
 }
@@ -53,7 +54,7 @@ func TestSystemSurfaceReadPaths_MonolithDefault(t *testing.T) {
 		"system/monolith/java/src/main/java/shop/web/ProductController.java",
 		"system/monolith/java/src/main/resources/templates",
 	}
-	if got := c.SystemSurfaceReadPaths(root); !slices.Equal(got, want) {
+	if got := mustSurface(t, c, root); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -77,7 +78,7 @@ func TestSystemSurfaceReadPaths_MultitierDefault(t *testing.T) {
 		Backend:  TierSpec{Path: "system/multitier/backend"},
 		Frontend: TierSpec{Path: "system/multitier/frontend"}}}
 	want := []string{"system/multitier/backend/src/Controllers", "system/multitier/frontend/src/pages"}
-	if got := c.SystemSurfaceReadPaths(root); !slices.Equal(got, want) {
+	if got := mustSurface(t, c, root); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -86,11 +87,11 @@ func TestSystemSurfaceReadPaths_MultitierDefault(t *testing.T) {
 // config contribute nothing.
 func TestSystemSurfaceReadPaths_NothingFound(t *testing.T) {
 	c := &Config{System: System{Architecture: ArchMonolith, Path: "system/missing"}}
-	if got := c.SystemSurfaceReadPaths(t.TempDir()); len(got) != 0 {
+	if got := mustSurface(t, c, t.TempDir()); len(got) != 0 {
 		t.Errorf("got %q, want none", got)
 	}
 	var nilCfg *Config
-	if got := nilCfg.SystemSurfaceReadPaths("."); got != nil {
+	if got := mustSurface(t, nilCfg, "."); got != nil {
 		t.Errorf("nil config: got %q", got)
 	}
 }
@@ -113,5 +114,43 @@ func TestSystemSurfacePaths_YAML(t *testing.T) {
 	}
 	if !slices.Equal(cfg.System.SurfacePaths, []string{"system/monolith/java/src/main/java/shop/controller"}) {
 		t.Errorf("SurfacePaths = %q", cfg.System.SurfacePaths)
+	}
+}
+
+func mustSurface(t *testing.T, c *Config, root string) []string {
+	t.Helper()
+	got, err := c.SystemSurfaceReadPaths(root)
+	if err != nil {
+		t.Fatalf("SystemSurfaceReadPaths: %v", err)
+	}
+	return got
+}
+
+// A configured entry that would open the whole system is an error naming the
+// entry, never an allow-all; entries inside a tier path are fine.
+func TestSystemSurfaceReadPaths_RejectsEntriesOpeningTheSystem(t *testing.T) {
+	sys := System{Architecture: ArchMonolith, Path: "system/monolith/java", DbMigrationPath: "system/db/migrations"}
+	for _, e := range []string{"**", "*", ".", "./", "", "system/monolith/java", "system/monolith/java/", "system", "system/*",
+		"system/**/controller", "system/db/migrations", "system/db", "/etc", "../other"} {
+		c := &Config{System: sys}
+		c.System.SurfacePaths = []string{"system/monolith/java/src/controller", e}
+		_, err := c.SystemSurfaceReadPaths(t.TempDir())
+		if err == nil {
+			t.Errorf("entry %q: no error, want a config error", e)
+			continue
+		}
+		if !strings.Contains(err.Error(), "system.surface-paths") || !strings.Contains(err.Error(), fmt.Sprintf("%q", e)) {
+			t.Errorf("entry %q: error %q must name the key and the entry", e, err)
+		}
+	}
+	mt := &Config{System: System{Architecture: ArchMultitier, Backend: TierSpec{Path: "backend"}, Frontend: TierSpec{Path: "frontend"},
+		SurfacePaths: []string{"frontend"}}}
+	if _, err := mt.SystemSurfaceReadPaths("."); err == nil {
+		t.Error("multitier: the frontend tier path itself must be rejected")
+	}
+	ok := &Config{System: sys}
+	ok.System.SurfacePaths = []string{"system/monolith/java/src/*/controller", "system/monolith/java/src/main/resources/templates"}
+	if _, err := ok.SystemSurfaceReadPaths("."); err != nil {
+		t.Errorf("entries inside the system path: %v", err)
 	}
 }

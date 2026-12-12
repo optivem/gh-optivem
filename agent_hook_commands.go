@@ -59,6 +59,7 @@ func newAgentHookPreToolUseCmd() *cobra.Command {
 	f.BoolVar(&p.WriteAny, "write-any", false, "Allow modifying anywhere inside the repository (a dispatch with no declared scope)")
 	f.StringArrayVar(&p.DenyRead, "deny-read", nil, "Repo-relative path or glob Read/Glob/Grep may not look into (repeatable)")
 	f.StringArrayVar(&p.AllowRead, "allow-read", nil, "Repo-relative path or glob inside --deny-read that may still be read (repeatable)")
+	f.BoolVar(&p.SurfaceNotFound, "surface-not-found", false, "The step may read the system's outside surface but none was found (refusals say to set system.surface-paths)")
 	return cmd
 }
 

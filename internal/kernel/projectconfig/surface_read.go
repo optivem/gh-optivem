@@ -1,6 +1,7 @@
 package projectconfig
 
 import (
+	"fmt"
 	"io/fs"
 	"path"
 	"path/filepath"
@@ -30,8 +31,10 @@ var (
 
 // SystemSurfaceReadPaths returns the system's outside surface (API routes and
 // UI pages) as repo-relative paths, for the PreToolUse path hook's read
-// allow-list (optivem/gh-optivem#285). system.surface-paths wins when set.
-// Otherwise the default per architecture is found under repoRoot:
+// allow-list (optivem/gh-optivem#285). system.surface-paths wins when set;
+// each entry is checked by validateSurfacePath (an entry that would open the
+// whole system is an error, never an allow-all). Otherwise the default per
+// architecture is found under repoRoot:
 //
 //   - monolith: the API route and UI page directories (and API route files)
 //     under system.path;
@@ -43,12 +46,17 @@ var (
 // A tier path that does not exist under repoRoot (a multi-repo sibling clone)
 // contributes nothing. The result is sorted and has no duplicates; empty
 // means the whole implementation stays hidden.
-func (c *Config) SystemSurfaceReadPaths(repoRoot string) []string {
+func (c *Config) SystemSurfaceReadPaths(repoRoot string) ([]string, error) {
 	if c == nil {
-		return nil
+		return nil, nil
 	}
 	if len(c.System.SurfacePaths) > 0 {
-		return append([]string(nil), c.System.SurfacePaths...)
+		for _, e := range c.System.SurfacePaths {
+			if err := c.validateSurfacePath(e); err != nil {
+				return nil, err
+			}
+		}
+		return append([]string(nil), c.System.SurfacePaths...), nil
 	}
 	if repoRoot == "" {
 		repoRoot = "."
@@ -79,7 +87,57 @@ func (c *Config) SystemSurfaceReadPaths(repoRoot string) []string {
 		out = append(out, p)
 	}
 	sort.Strings(out)
-	return out
+	return out, nil
+}
+
+// validateSurfacePath rejects a system.surface-paths entry that would open
+// the system's whole implementation: an empty or bare wildcard entry (`*`,
+// `**`, `.`), an absolute or escaping path, or one whose literal part (the
+// segments before the first glob character) is the system path (any tier),
+// system.db-migration-path or an ancestor of one. An entry inside a tier
+// path (its routes or pages folder) is what the key is for.
+func (c *Config) validateSurfacePath(entry string) error {
+	e := strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(entry))), "./")
+	lit := surfaceLiteralPrefix(e)
+	bad := func(why string) error {
+		return fmt.Errorf("system.%s entry %q %s; list only the system's API route and UI page paths (e.g. <system path>/src/.../controller)", SurfacePathsKey, entry, why)
+	}
+	if lit == "." || lit == "" {
+		return bad("would let the test agent read the whole repository")
+	}
+	if path.IsAbs(e) || lit == ".." || strings.HasPrefix(lit, "../") {
+		return bad("is not a repo-relative path inside the repository")
+	}
+	protected := []string{c.System.Path, c.System.Backend.Path, c.System.Frontend.Path, c.System.DbMigrationPath}
+	for _, svc := range c.System.BackendServices {
+		protected = append(protected, svc.Path)
+	}
+	for _, p := range protected {
+		p = strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(p))), "./")
+		if p == "" || p == "." {
+			continue
+		}
+		if lit == p || strings.HasPrefix(p, lit+"/") {
+			return bad(fmt.Sprintf("covers %s, the system's implementation, not only its outside surface", p))
+		}
+	}
+	return nil
+}
+
+// surfaceLiteralPrefix returns the leading segments of e before the first
+// segment holding a glob character ("." when the first one does).
+func surfaceLiteralPrefix(e string) string {
+	var keep []string
+	for _, seg := range strings.Split(e, "/") {
+		if strings.ContainsAny(seg, "*?[") {
+			break
+		}
+		keep = append(keep, seg)
+	}
+	if len(keep) == 0 {
+		return "."
+	}
+	return strings.Join(keep, "/")
 }
 
 // findSurface walks tier (repo-relative) under repoRoot and returns the
