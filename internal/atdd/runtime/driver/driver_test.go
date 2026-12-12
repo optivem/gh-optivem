@@ -1270,6 +1270,43 @@ func TestHumanStopDispatcher_YieldsWhenNoTTY(t *testing.T) {
 	}
 }
 
+// A story skips the per-step approve gates below the human tier (the tests PR
+// and the code PR are its gates), with no --auto and no input; a human-tier
+// gate still prompts, and a non-story ticket keeps its prompt
+// (optivem/gh-optivem#319).
+func TestApproveDispatcher_StorySkipsBelowHumanTier(t *testing.T) {
+	prevTTY := stdinIsTTYFn
+	stdinIsTTYFn = func() bool { return true }
+	defer func() { stdinIsTTYFn = prevTTY }()
+
+	cases := []struct {
+		kind, category, input, want string
+	}{
+		{"story", "test-agent", "", "approved"},
+		{"story", "command", "", "approved"},
+		{"story", "system-commit", "", "approved"},
+		{"story", "human", "n\n", "rejected"},
+		{"bug", "test-agent", "n\n", "rejected"},
+		{"", "command", "n\n", "rejected"},
+	}
+	for _, c := range cases {
+		opts := newDriverOpts(clauderun.Deps{})
+		opts.Stdin = strings.NewReader(c.input)
+		fn := buildEngineFromApprove(t, opts)
+		ctx := statemachine.NewContext()
+		if c.kind != "" {
+			ctx.Set("ticket-kind", c.kind)
+		}
+		ctx.Params["category"] = c.category
+		if out := fn(ctx); out.Err != nil {
+			t.Fatalf("%s/%s: %v", c.kind, c.category, out.Err)
+		}
+		if got := ctx.GetString("approval-outcome"); got != c.want {
+			t.Errorf("%s/%s: approval-outcome = %q, want %q", c.kind, c.category, got, c.want)
+		}
+	}
+}
+
 // buildEngineFromApprove loads approveYAML, binds, wraps dispatchers,
 // and returns the wrapped NodeFn for ASK_HUMAN — which must be the
 // approve dispatcher (not the human-stop one), per the case ordering

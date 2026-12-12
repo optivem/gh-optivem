@@ -1312,6 +1312,15 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 		if err != nil {
 			return statemachine.Outcome{Err: err}
 		}
+		// Story path (optivem/gh-optivem#319): the tests PR and the code PR
+		// are the human gates, so the per-step approvals between them are
+		// skipped, with or without --auto. The human tier (fix agents, the
+		// refinement contract, workflow STOPs) still prompts, and every
+		// other ticket kind keeps its prompts.
+		if skipsStepApproval(ctx, cat) {
+			fmt.Fprintf(opts.Out.Phase, "  Approved at %s (story: the PRs are the gates).\n", nodeID)
+			return recordApproveOutcome(opts, ctx, nodeID, nil, true)
+		}
 		// Same unattended-gate guard newClaudeRunDispatcher and
 		// newHumanStopDispatcher use: a human-tier approve with no operator
 		// TTY yields to pending-human instead of letting promptio read
@@ -1339,6 +1348,13 @@ func newApproveDispatcher(opts Options, raw statemachine.RawNode, nodeID string)
 		}
 		return recordApproveOutcome(opts, ctx, nodeID, in, ok)
 	}
+}
+
+// skipsStepApproval reports whether an approve gate of the given category is
+// skipped because the run is a story (ticket-kind == story) and the gate is
+// below the human tier.
+func skipsStepApproval(ctx *statemachine.Context, cat approval.Category) bool {
+	return ctx.GetString("ticket-kind") == "story" && cat < approval.CategoryHuman
 }
 
 // CheckpointAnswer holds the answers given on the command line for the human

@@ -711,6 +711,8 @@ gh optivem --auto --confirm=system-agent implement 42    # narrower still: promp
 
 Default `--confirm` when `--auto` is set and `--confirm` is omitted: `human` — i.e. truly autonomous, everything below the human tier auto-yeses. Pass a lower tier to keep prompting on it and everything above it.
 
+A story run (a Feature ticket) never prompts below the `human` tier, with or without `--auto`: its two PRs (the tests PR, then the code PR) are the human gates, so the per-step approvals before and after each agent and command are skipped. The `human` tier (fix agents, refinement, workflow STOP nodes) still prompts, and every other ticket kind keeps its per-step prompts.
+
 > [!WARNING]
 > `--confirm` is a single tier, not a list: a comma-separated value (`--confirm=system-commit,human`) is rejected. An explicit empty `--confirm=` resolves the floor to the lowest tier, which makes *every* site prompt — the opposite of autonomous.
 
