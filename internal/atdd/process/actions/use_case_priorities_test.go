@@ -8,14 +8,30 @@ import (
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
-// useCaseDiagram renders a use-cases.md whose priorities table gives each
-// "UC-NNN=P" its priority P.
+// useCaseDiagram renders a use-cases.md whose diagram declares each use case
+// and whose priorities table gives each "UC-NNN=P" its priority P.
 func useCaseDiagram(prios ...string) string {
-	var b strings.Builder
-	b.WriteString("# Use cases\n\n```mermaid\nflowchart LR\n```\n\n## Use case priorities\n\n| Use case | Title | Priority | Why |\n|---|---|---|---|\n")
+	var rows []string
+	var ids []string
 	for _, p := range prios {
 		id, prio, _ := strings.Cut(p, "=")
-		fmt.Fprintf(&b, "| %s | Use case %s | %s | because |\n", id, id, prio)
+		ids = append(ids, id)
+		rows = append(rows, fmt.Sprintf("| %s | Use case %s | %s | because |", id, id, prio))
+	}
+	return diagramWith(ids, rows)
+}
+
+// diagramWith renders a use-cases.md whose mermaid diagram declares ids and
+// whose priorities table holds rows verbatim.
+func diagramWith(ids, rows []string) string {
+	var b strings.Builder
+	b.WriteString("# Use cases\n\n| Entry point | Use case |\n|---|---|\n| GET /x | UC-099 |\n\n```mermaid\nflowchart LR\n")
+	for _, id := range ids {
+		fmt.Fprintf(&b, "    %s([%s Title])\n", id, id)
+	}
+	b.WriteString("```\n\n## Use case priorities\n\n| Use case | Title | Priority | Why |\n|---|---|---|---|\n")
+	for _, r := range rows {
+		b.WriteString(r + "\n")
 	}
 	b.WriteString("\n## Notes\n\n| UC-009 | Not a priority row | 1 | ignored |\n")
 	return b.String()
@@ -33,9 +49,26 @@ func TestParseUseCasePriorities(t *testing.T) {
 		"no section":  {"# Use cases\n", "no \"## Use case priorities\" section"},
 		"empty table": {"## Use case priorities\n\n| Use case | Title | Priority | Why |\n|---|---|---|---|\n", "lists no use case"},
 		"duplicate":   {useCaseDiagram("UC-001=1", "UC-001=2"), "UC-001 is listed twice"},
+		"no diagram":  {"## Use case priorities\n\n| UC-001 | T | 1 | x |\n", "no use case diagram"},
+		// Cross-check against the diagram.
+		"missing from table": {diagramWith([]string{"UC-001", "UC-002"}, []string{"| UC-001 | T | 1 | x |"}), "UC-002 of the use case diagram have no row"},
+		"not in diagram":     {diagramWith([]string{"UC-001"}, []string{"| UC-001 | T | 1 | x |", "| UC-003 | T | 2 | x |"}), "UC-003 is in the"},
 	} {
 		if _, err := ParseUseCasePriorities(c.content); err == nil || !strings.Contains(err.Error(), c.wantErr) {
 			t.Errorf("%s: err = %v, want %q", name, err, c.wantErr)
+		}
+	}
+}
+
+// A use case row that does not parse is an error naming the row, never
+// skipped (a skipped row would drop its use case from the baseline).
+func TestParseUseCasePriorities_BadRowIsAnError(t *testing.T) {
+	for _, prio := range []string{"P1", "high", "1.5", "", "0", "-1"} {
+		row := "| UC-002 | Place Order | " + prio + " | why |"
+		content := diagramWith([]string{"UC-001", "UC-002"}, []string{"| UC-001 | Browse | 1 | why |", row})
+		_, err := ParseUseCasePriorities(content)
+		if err == nil || !strings.Contains(err.Error(), row) {
+			t.Errorf("priority %q: err = %v, want an error naming the row %q", prio, err, row)
 		}
 	}
 }

@@ -1258,7 +1258,7 @@ processes:
         name: "Write the Use Case Diagram and Have It Confirmed in a PR"
         params:
           pr-title: "Characterize: use case diagram and priorities"
-          pr-body: "The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human."
+          pr-body: "The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human; to have the diagram written again, close it and delete its branch, then run characterize again."
           message: "#${ticket-id} ${issue-title} - USE CASE DIAGRAM"
 
       - id: ORDER_USE_CASES

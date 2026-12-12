@@ -3,6 +3,7 @@ package prstep
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,9 +12,11 @@ import (
 )
 
 type fakeHost struct {
-	prs      map[string]PR // by head branch
-	opened   []OpenRequest
-	labelled []string // "issue:label"
+	prs       map[string]PR // by head branch
+	opened    []OpenRequest
+	labelled  []string // "issue:label"
+	prLabels  []string // "#number:label"
+	commented []string // "#number:body"
 }
 
 func (h *fakeHost) FindPR(branch string) (PR, bool, error) {
@@ -32,7 +35,29 @@ func (h *fakeHost) OpenPR(req OpenRequest) (PR, error) {
 }
 
 func (h *fakeHost) LabelIssue(issue, label string) error {
+	if !issueRef.MatchString(issue) {
+		// As gh: `gh issue edit characterize` finds no issue.
+		return errors.New("could not resolve to an issue: " + issue)
+	}
 	h.labelled = append(h.labelled, issue+":"+label)
+	return nil
+}
+
+// LabelPR labels the PR found by number, as GitHub does, so a later FindPR
+// sees the label.
+func (h *fakeHost) LabelPR(number int, label string) error {
+	h.prLabels = append(h.prLabels, fmt.Sprintf("#%d:%s", number, label))
+	for head, pr := range h.prs {
+		if pr.Number == number {
+			pr.Labels = append(pr.Labels, label)
+			h.prs[head] = pr
+		}
+	}
+	return nil
+}
+
+func (h *fakeHost) CommentPR(number int, body string) error {
+	h.commented = append(h.commented, fmt.Sprintf("#%d:%s", number, body))
 	return nil
 }
 
@@ -142,7 +167,7 @@ func TestRun_ResumesAfterMerge(t *testing.T) {
 }
 
 func TestRun_ClosedUnmergedLabelsTicketHuman(t *testing.T) {
-	repo := &fakeRepo{branch: "main"}
+	repo := &fakeRepo{branch: "main", remote: map[string]bool{wantBranch: true}}
 	host := &fakeHost{prs: map[string]PR{wantBranch: {URL: "https://github.com/o/r/pull/9", State: "CLOSED"}}}
 	_, err := Step{Repo: repo, Host: host}.Run(request())
 	var closed *statemachine.ReviewClosedError
@@ -278,10 +303,18 @@ func TestGhHost(t *testing.T) {
 	if err := host.LabelIssue("42", "human"); err != nil {
 		t.Fatalf("LabelIssue: %v", err)
 	}
+	if err := host.LabelPR(7, "human"); err != nil {
+		t.Fatalf("LabelPR: %v", err)
+	}
+	if err := host.CommentPR(7, "decide"); err != nil {
+		t.Fatalf("CommentPR: %v", err)
+	}
 	want := []string{
-		"pr list --head atdd/42/u --state all --limit 1 --json number,url,state,headRefName,baseRefName",
+		"pr list --head atdd/42/u --state all --limit 1 --json number,url,state,headRefName,baseRefName,labels",
 		"pr create --head atdd/42/u --base main --title T --body B --label L",
 		"issue edit 42 --add-label human",
+		"pr edit 7 --add-label human",
+		"pr comment 7 --body decide",
 	}
 	if !reflect.DeepEqual(gh.calls, want) {
 		t.Errorf("calls =\n%q\nwant\n%q", gh.calls, want)
@@ -289,5 +322,62 @@ func TestGhHost(t *testing.T) {
 	empty := &recRunner{answers: map[string]string{"pr list": "[]"}}
 	if _, found, err := (GhHost{Gh: empty}).FindPR("x"); found || err != nil {
 		t.Errorf("FindPR on no PR = found %v err %v", found, err)
+	}
+}
+
+// characterize has no issue (ticket-id "characterize"): a diagram PR closed
+// unmerged labels the PR itself human and comments what to decide, once; the
+// next call reports the hand-off with how to redo it, and once the review
+// branch is deleted the unit runs again and opens a new PR.
+func TestRun_ClosedUnmergedWithoutIssueHandsPRToHuman(t *testing.T) {
+	const unit = "characterize@USE_CASE_DIAGRAM"
+	branch := BranchName("characterize", unit)
+	req := Request{Ticket: "characterize", Unit: unit, Title: "Use case diagram"}
+	repo := &fakeRepo{branch: "main", remote: map[string]bool{branch: true}}
+	host := &fakeHost{prs: map[string]PR{branch: {Number: 7, URL: "https://github.com/o/r/pull/7", State: "CLOSED", Head: branch, Base: "main"}}}
+	step := Step{Repo: repo, Host: host}
+
+	// The engine's resume check: probe, then hand off.
+	r, err := step.UnitReview(req.Ticket, unit)
+	if err != nil || r.Status != statemachine.ReviewClosed {
+		t.Fatalf("UnitReview = %+v, %v; want closed", r, err)
+	}
+	if err := step.ClosedUnmerged(req.Ticket, r); err != nil {
+		t.Fatalf("ClosedUnmerged: %v", err)
+	}
+	if len(host.labelled) != 0 {
+		t.Errorf("issue labelled %q, want none (no issue)", host.labelled)
+	}
+	if !reflect.DeepEqual(host.prLabels, []string{"#7:human"}) {
+		t.Errorf("PR labels = %q, want [#7:human]", host.prLabels)
+	}
+	if len(host.commented) != 1 || !strings.Contains(host.commented[0], "git push origin --delete "+branch) {
+		t.Errorf("comments = %q, want one naming the branch to delete", host.commented)
+	}
+
+	// The next call: already handed off, no second label or comment; the
+	// error says how to redo it.
+	_, err = step.Run(req)
+	var closed *statemachine.ReviewClosedError
+	if !errors.As(err, &closed) {
+		t.Fatalf("err = %v, want ReviewClosedError", err)
+	}
+	if !strings.Contains(err.Error(), "git push origin --delete "+branch) {
+		t.Errorf("err = %q, want the branch to delete", err)
+	}
+	if len(host.prLabels) != 1 || len(host.commented) != 1 {
+		t.Errorf("labels %q comments %q, want one each (handed off once)", host.prLabels, host.commented)
+	}
+
+	// The branch deleted: the unit runs again and opens a new PR.
+	delete(repo.remote, branch)
+	repo.changes = true
+	_, err = step.Run(req)
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(err, &waiting) {
+		t.Fatalf("err = %v, want WaitingForReviewError (a new PR)", err)
+	}
+	if len(repo.committed) != 1 || len(host.opened) != 1 {
+		t.Errorf("committed %q opened %v, want a new commit and PR", repo.committed, host.opened)
 	}
 }

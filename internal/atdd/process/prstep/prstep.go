@@ -23,6 +23,7 @@ package prstep
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -38,6 +39,7 @@ type PR struct {
 	State  string // OPEN, MERGED or CLOSED (gh's pr state names)
 	Head   string
 	Base   string
+	Labels []string
 }
 
 // OpenRequest is a PR to open.
@@ -54,6 +56,10 @@ type Host interface {
 	OpenPR(req OpenRequest) (PR, error)
 	// LabelIssue adds label to the issue (the ticket).
 	LabelIssue(issue, label string) error
+	// LabelPR adds label to the pull request.
+	LabelPR(number int, label string) error
+	// CommentPR adds a comment to the pull request.
+	CommentPR(number int, body string) error
 }
 
 // Repo is the git side of the step.
@@ -145,7 +151,7 @@ func (s Step) Run(req Request) (Result, error) {
 		if err := s.ClosedUnmerged(req.Ticket, r); err != nil {
 			return Result{}, err
 		}
-		return Result{}, &statemachine.ReviewClosedError{Unit: req.Unit, PR: r.URL}
+		return Result{}, &statemachine.ReviewClosedError{Unit: req.Unit, PR: r.URL, Branch: r.Branch}
 	case statemachine.ReviewMerged:
 		if err := s.Merged(req.Ticket, r); err != nil {
 			return Result{}, err
@@ -227,6 +233,16 @@ func (s Step) UnitReview(ticket, unit string) (statemachine.Review, error) {
 	case "MERGED":
 		r.Status = statemachine.ReviewMerged
 	case "CLOSED":
+		// A closed PR whose review branch was deleted is given up: the
+		// unit runs again and opens a new PR (the way to redo it).
+		exists, err := s.Repo.RemoteBranchExists(branch)
+		if err != nil {
+			return statemachine.Review{}, fmt.Errorf("pr step: %w", err)
+		}
+		if !exists {
+			s.logf("pr step: %s was closed unmerged and its branch %s deleted; the unit runs again", pr.URL, branch)
+			return statemachine.Review{Branch: branch}, nil
+		}
 		r.Status = statemachine.ReviewClosed
 	default:
 		return statemachine.Review{}, fmt.Errorf("pr step: PR %s has unknown state %q", pr.URL, pr.State)
@@ -251,13 +267,49 @@ func (s Step) Merged(_ string, r statemachine.Review) error {
 	return nil
 }
 
-// ClosedUnmerged implements statemachine.ReviewProbe: label the ticket human.
+// issueRef matches a ticket that names a GitHub issue: a number ("42",
+// "#42") or an issue URL.
+var issueRef = regexp.MustCompile(`^(#?\d+|https?://\S+/issues/\d+)$`)
+
+// ClosedUnmerged implements statemachine.ReviewProbe: hand the unit to a
+// human. A ticket that names an issue gets the `human` label. A run without
+// an issue (characterize's ticket-id "characterize") labels the closed PR
+// itself and comments on it what a person must decide, once: a PR already
+// labelled is left alone, so every later call just reports it.
 func (s Step) ClosedUnmerged(ticket string, r statemachine.Review) error {
-	if err := s.Host.LabelIssue(ticket, statemachine.HumanLabel); err != nil {
-		return fmt.Errorf("pr step: label ticket %s %q after %s was closed unmerged: %w", ticket, statemachine.HumanLabel, r.URL, err)
+	if issueRef.MatchString(strings.TrimSpace(ticket)) {
+		if err := s.Host.LabelIssue(ticket, statemachine.HumanLabel); err != nil {
+			return fmt.Errorf("pr step: label ticket %s %q after %s was closed unmerged: %w", ticket, statemachine.HumanLabel, r.URL, err)
+		}
+		s.logf("pr step: %s was closed unmerged; ticket %s labelled %s", r.URL, ticket, statemachine.HumanLabel)
+		return nil
 	}
-	s.logf("pr step: %s was closed unmerged; ticket %s labelled %s", r.URL, ticket, statemachine.HumanLabel)
+	if r.Number == 0 {
+		return fmt.Errorf("pr step: %s was closed unmerged and run %q has no issue to label; the PR number is unknown", r.URL, ticket)
+	}
+	if pr, found, err := s.Host.FindPR(r.Branch); err != nil {
+		return fmt.Errorf("pr step: find PR for %s: %w", r.Branch, err)
+	} else if found && slices.Contains(pr.Labels, statemachine.HumanLabel) {
+		s.logf("pr step: %s was closed unmerged and is already handed to a human", r.URL)
+		return nil
+	}
+	if err := s.Host.LabelPR(r.Number, statemachine.HumanLabel); err != nil {
+		return fmt.Errorf("pr step: label %s %q after it was closed unmerged: %w", r.URL, statemachine.HumanLabel, err)
+	}
+	if err := s.Host.CommentPR(r.Number, closedComment(r.Branch)); err != nil {
+		return fmt.Errorf("pr step: comment on %s after it was closed unmerged: %w", r.URL, err)
+	}
+	s.logf("pr step: %s was closed unmerged; labelled %s", r.URL, statemachine.HumanLabel)
 	return nil
+}
+
+// closedComment tells a person what to decide about a review PR closed
+// without a merge.
+func closedComment(branch string) string {
+	return "This review PR was closed without a merge, so the run stopped and is handed to a person (label `" + statemachine.HumanLabel + "`).\n\n" +
+		"Decide how to go on:\n\n" +
+		"- To have the work done again, delete the review branch (`git push origin --delete " + branch + "`) and run the command again: it redoes this step and opens a new PR.\n" +
+		"- To keep the work after all, reopen this PR and merge it, then run the command again.\n"
 }
 
 func (s Step) logf(format string, args ...any) {

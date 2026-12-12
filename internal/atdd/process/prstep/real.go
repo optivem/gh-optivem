@@ -153,15 +153,22 @@ type ghPR struct {
 	State       string `json:"state"`
 	HeadRefName string `json:"headRefName"`
 	BaseRefName string `json:"baseRefName"`
+	Labels      []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
 }
 
 func (p ghPR) pr() PR {
-	return PR{Number: p.Number, URL: p.URL, State: p.State, Head: p.HeadRefName, Base: p.BaseRefName}
+	pr := PR{Number: p.Number, URL: p.URL, State: p.State, Head: p.HeadRefName, Base: p.BaseRefName}
+	for _, l := range p.Labels {
+		pr.Labels = append(pr.Labels, l.Name)
+	}
+	return pr
 }
 
 func (h GhHost) FindPR(branch string) (PR, bool, error) {
 	out, err := h.run("pr", "list", "--head", branch, "--state", "all", "--limit", "1",
-		"--json", "number,url,state,headRefName,baseRefName")
+		"--json", "number,url,state,headRefName,baseRefName,labels")
 	if err != nil {
 		return PR{}, false, err
 	}
@@ -196,5 +203,15 @@ func (h GhHost) OpenPR(req OpenRequest) (PR, error) {
 
 func (h GhHost) LabelIssue(issue, label string) error {
 	_, err := h.run("issue", "edit", issue, "--add-label", label)
+	return err
+}
+
+func (h GhHost) LabelPR(number int, label string) error {
+	_, err := h.run("pr", "edit", strconv.Itoa(number), "--add-label", label)
+	return err
+}
+
+func (h GhHost) CommentPR(number int, body string) error {
+	_, err := h.run("pr", "comment", strconv.Itoa(number), "--body", body)
 	return err
 }

@@ -74,10 +74,16 @@ func (e *WaitingForReviewError) Error() string {
 type ReviewClosedError struct {
 	Unit string
 	PR   string
+	// Branch is the PR's head branch; deleting it lets the unit run again.
+	Branch string
 }
 
 func (e *ReviewClosedError) Error() string {
-	return fmt.Sprintf("review closed: unit %s: pull request %s was closed without a merge; ticket labelled %q", e.Unit, e.PR, HumanLabel)
+	msg := fmt.Sprintf("review closed: unit %s: pull request %s was closed without a merge and handed to a human (label %q)", e.Unit, e.PR, HumanLabel)
+	if e.Branch != "" {
+		msg += fmt.Sprintf("; to run the unit again (e.g. redo the work), delete its review branch: git push origin --delete %s", e.Branch)
+	}
+	return msg
 }
 
 // checkReview consults the review probe for a unit about to run. An open PR
@@ -102,8 +108,8 @@ func (e *Engine) checkReview(ticket, unit string) error {
 		if err := cfg.Review.ClosedUnmerged(ticket, r); err != nil {
 			return fmt.Errorf("resume: unit %q: hand closed PR %s to a human: %w", unit, r.URL, err)
 		}
-		e.logResume("resume: %s: pull request %s was closed unmerged; ticket labelled %s", unit, r.URL, HumanLabel)
-		return &ReviewClosedError{Unit: unit, PR: r.URL}
+		e.logResume("resume: %s: pull request %s was closed unmerged; handed to a human (label %s)", unit, r.URL, HumanLabel)
+		return &ReviewClosedError{Unit: unit, PR: r.URL, Branch: r.Branch}
 	case ReviewMerged:
 		if err := cfg.Review.Merged(ticket, r); err != nil {
 			return fmt.Errorf("resume: unit %q: bring in merged PR %s: %w", unit, r.URL, err)

@@ -23,7 +23,7 @@ func prStepCtx() *statemachine.Context {
 
 func prListArgs() []string {
 	return []string{"pr", "list", "--head", prBranch, "--state", "all", "--limit", "1",
-		"--json", "number,url,state,headRefName,baseRefName"}
+		"--json", "number,url,state,headRefName,baseRefName,labels"}
 }
 
 func TestOpenReviewPR_OpensPRAndEndsWaitingForReview(t *testing.T) {
