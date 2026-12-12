@@ -100,13 +100,15 @@ flowchart TD
     CHANGE_SYSTEM_BEHAVIOR[Change System Behavior]
     GATE_TASK_SUBTYPE{Task Subtype?}
     UNKNOWN_TICKET_KIND((⚡))
-    MARK_IN_ACCEPTANCE[[Mark IN ACCEPTANCE]]
+    GATE_STORY_STATUS{Story?}
     COVER_SYSTEM_BEHAVIOR[Cover System Behavior]
     REDESIGN_SYSTEM_STRUCTURE[Redesign System Structure]
     REDESIGN_EXTERNAL_SYSTEM_STRUCTURE[Redesign External System Structure]
     REFACTOR_SYSTEM_STRUCTURE[Refactor System Structure]
     REFACTOR_TEST_STRUCTURE[Refactor Test Structure]
     UNKNOWN_TASK_SUBTYPE((⚡))
+    IMPLEMENT_STORY_END(( ))
+    MARK_IN_ACCEPTANCE[[Mark IN ACCEPTANCE]]
     IMPLEMENT_TICKET_END(( ))
 
     SETUP_TESTS --> MARK_IN_PROGRESS
@@ -123,7 +125,9 @@ flowchart TD
     GATE_TASK_SUBTYPE -- System Refactor --> REFACTOR_SYSTEM_STRUCTURE
     GATE_TASK_SUBTYPE -- Test Refactor --> REFACTOR_TEST_STRUCTURE
     GATE_TASK_SUBTYPE --> UNKNOWN_TASK_SUBTYPE
-    CHANGE_SYSTEM_BEHAVIOR --> MARK_IN_ACCEPTANCE
+    CHANGE_SYSTEM_BEHAVIOR --> GATE_STORY_STATUS
+    GATE_STORY_STATUS -- Story --> IMPLEMENT_STORY_END
+    GATE_STORY_STATUS --> MARK_IN_ACCEPTANCE
     COVER_SYSTEM_BEHAVIOR --> MARK_IN_ACCEPTANCE
     REDESIGN_SYSTEM_STRUCTURE --> MARK_IN_ACCEPTANCE
     REDESIGN_EXTERNAL_SYSTEM_STRUCTURE --> MARK_IN_ACCEPTANCE
@@ -222,9 +226,10 @@ flowchart TD
     CHECK_STORY_STAGE[[Where Does the Story Stand?]]
     GATE_STORY_STAGE{Story Stage?}
     START_STORY_CODE_BRANCH[Story: Start the Code Branch — see § start-story-branch]
-    CHANGE_SYSTEM_BEHAVIOR_END(( ))
+    MARK_AFTER_MERGE[["Mark DONE (trunk CI green) or TODO (red)"]]
     START_STORY_TESTS_BRANCH[Story: Start the Tests Branch — see § start-story-branch]
     IMPLEMENT_AND_VERIFY_SYSTEM["Implement System — see § implement-and-verify-system<br/>action = implement-system<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-system"]
+    CHANGE_SYSTEM_BEHAVIOR_END(( ))
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED[Implement External Drivers If Needed]
     REMOVE_PENDING_TESTS[[Remove Green Tests From the Pending List]]
     WRITE_STORY_TEST_SIDE["Write Failing Acceptance Tests — see § write-story-test-side<br/>expected-test-result = failure<br/>task-name = write-story-tests"]
@@ -242,7 +247,8 @@ flowchart TD
 
     CHECK_STORY_STAGE --> GATE_STORY_STAGE
     GATE_STORY_STAGE -- Code --> START_STORY_CODE_BRANCH
-    GATE_STORY_STAGE -- Done --> CHANGE_SYSTEM_BEHAVIOR_END
+    GATE_STORY_STAGE -- Done --> MARK_AFTER_MERGE
+    MARK_AFTER_MERGE --> CHANGE_SYSTEM_BEHAVIOR_END
     GATE_STORY_STAGE --> START_STORY_TESTS_BRANCH
     START_STORY_TESTS_BRANCH --> IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_STORY_TEST_SIDE
@@ -265,7 +271,7 @@ flowchart TD
     OPEN_CODE_PR --> CHANGE_SYSTEM_BEHAVIOR_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,LIST_PENDING_TESTS,REMOVE_PENDING_TESTS serviceNode
+    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,LIST_PENDING_TESTS,MARK_AFTER_MERGE,REMOVE_PENDING_TESTS serviceNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
     class COMMIT_PENDING_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,LIST_PENDING_TESTS,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_STORY_TEST_SIDE tddRedNode
@@ -1400,15 +1406,17 @@ flowchart TD
 ```mermaid
 flowchart TD
     GATE_STORY_PR{Story?}
-    OPEN_STORY_PR[[Open the PR and Wait for Its Merge]]
+    MARK_IN_REVIEW[["Mark IN REVIEW (tests or code)"]]
     REVIEW_STORY_PR_END(( ))
+    OPEN_STORY_PR[[Open the PR and Wait for Its Merge]]
 
-    GATE_STORY_PR -- Story --> OPEN_STORY_PR
+    GATE_STORY_PR -- Story --> MARK_IN_REVIEW
     GATE_STORY_PR --> REVIEW_STORY_PR_END
+    MARK_IN_REVIEW --> OPEN_STORY_PR
     OPEN_STORY_PR --> REVIEW_STORY_PR_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class OPEN_STORY_PR serviceNode
+    class MARK_IN_REVIEW,OPEN_STORY_PR serviceNode
 ```
 
 ## Setup Tests
@@ -1426,15 +1434,17 @@ flowchart TD
 ```mermaid
 flowchart TD
     GATE_STORY_BRANCH{Story?}
-    START_REVIEW_BRANCH[[Check Out the Story Branch]]
+    MARK_STORY_IN_PROGRESS[[Mark IN PROGRESS]]
     START_STORY_BRANCH_END(( ))
+    START_REVIEW_BRANCH[[Check Out the Story Branch]]
 
-    GATE_STORY_BRANCH -- Story --> START_REVIEW_BRANCH
+    GATE_STORY_BRANCH -- Story --> MARK_STORY_IN_PROGRESS
     GATE_STORY_BRANCH --> START_STORY_BRANCH_END
+    MARK_STORY_IN_PROGRESS --> START_REVIEW_BRANCH
     START_REVIEW_BRANCH --> START_STORY_BRANCH_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class START_REVIEW_BRANCH serviceNode
+    class MARK_STORY_IN_PROGRESS,START_REVIEW_BRANCH serviceNode
 ```
 
 ## Start System (Restart)

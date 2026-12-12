@@ -36,6 +36,8 @@ The process model is structured as five nested levels. Each level is built by
 
 `implement-ticket` is the spine: mark ticket IN PROGRESS → a classification branch
 that maps ticket type/subtype 1:1 to a CYCLE → call that CYCLE → mark IN ACCEPTANCE.
+A story is the exception: its status follows its two PRs inside `change-system-behavior`
+(see [Story statuses](#story-statuses)), so it never reaches MARK_IN_ACCEPTANCE.
 
 ## LOW primitives
 
@@ -229,7 +231,24 @@ time. Current state per stage:
 | Refactor & review | The `refactor` menu offers `review-code-and-architecture`: reviewer proposes a plan, human approves, refactorers execute it with the full suite, human lists issues, `guidelines-updater` records rules under `${guidelines-path}` and fixes other occurrences (3 rounds max). | UX/UI review ([plan](../plans/20261109-1302-ux-ui-review.md)); running only the touched use case's tests after refactor ([discussion](../plans/20261109-1250-refactor-touched-use-case-tests.md)). |
 | Legacy | `cover-system-behavior` pins the expected result to success (per ticket). `characterize` baselines a whole legacy system in one run (see [Legacy baseline](#legacy-baseline-characterize)). | — |
 
-Statuses are unchanged: gh-optivem ends at IN ACCEPTANCE; manual QA (quick functional,
+### Story statuses
+
+A story's native status says who holds it (In progress: an agent; In review: a person),
+and a `tests` or `code` label says which PR it waits on (optivem/gh-optivem#346). The
+status and the label always move in one `Tracker.SetStatus` call:
+
+| When | Status |
+|---|---|
+| A run starts, or a story branch is checked out (`MARK_STORY_IN_PROGRESS`; on the code branch this follows the tests PR's merge) | In progress (label removed) |
+| The tests PR opens (`MARK_IN_REVIEW` in `review-story-pr`) | In review + `tests` |
+| The code PR opens | In review + `code` |
+| A run finds the story's PR still waiting for review (`story-stage`) | back to In review + that PR's label |
+| The code PR is merged: `story-stage` waits for CI on its merge commit, then `MARK_AFTER_MERGE` sets `tracker.StatusAfterMerge` | Done when trunk CI is green, Todo when red |
+
+The markdown tracker keeps each status as a directory: `in-review-tests/` and
+`in-review-code/` next to `ready/`, `in-progress/`, `in-acceptance/` and `done/`.
+
+Other ticket kinds are unchanged: gh-optivem ends at IN ACCEPTANCE; manual QA (quick functional,
 exploratory and usability testing) happens outside it, and a human sets DONE.
 
 ## Open explorations
