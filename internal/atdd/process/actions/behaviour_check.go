@@ -97,16 +97,17 @@ func (a actions) checkBehaviourUnchanged(ctx *statemachine.Context) statemachine
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("check-behaviour-unchanged: %w", err)}
 	}
+	if len(paths) == 0 {
+		return statemachine.Outcome{Err: fmt.Errorf("check-behaviour-unchanged: no acceptance test or DSL interface path resolved, so there is nothing to compare")}
+	}
 	var changed []string
-	if len(paths) > 0 {
-		r := systemRepoBaseline{Repo: cfg.SystemTest.Repo, Commit: base, Paths: paths}
-		files, err := a.systemChangedFiles(cfg, r)
-		if err != nil {
-			return statemachine.Outcome{Err: fmt.Errorf("check-behaviour-unchanged: %w", err)}
-		}
-		for _, f := range files {
-			changed = append(changed, repoLabel(cfg, r.Repo)+f)
-		}
+	r := systemRepoBaseline{Repo: cfg.SystemTest.Repo, Commit: base, Paths: paths}
+	files, err := a.systemChangedFiles(cfg, r)
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("check-behaviour-unchanged: %w", err)}
+	}
+	for _, f := range files {
+		changed = append(changed, repoLabel(cfg, r.Repo)+f)
 	}
 	if len(changed) == 0 {
 		ctx.Set(CtxKeyBehaviourUnchanged, true)
