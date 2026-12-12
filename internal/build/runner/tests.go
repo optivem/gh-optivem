@@ -111,6 +111,7 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 			return err
 		}
 		exportKeycloakURLs(sys)
+		exportCheckoutURLs(sys)
 	}
 	// `|` is alternation in a --test value: "A|B" asks for A and B, so the
 	// filter and the "never executed" check both see them as two names.

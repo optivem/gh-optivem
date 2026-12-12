@@ -64,6 +64,21 @@ func systemErrorAnnotation(err error) string {
 	return "::error::" + msg
 }
 
+// loadSystemForCheckout loads the systems config at path and points it at this
+// checkout's own stack: a linked worktree gets its own compose project names
+// and host ports, the main checkout keeps the compose files' own
+// (runner.ApplyCheckout, optivem/gh-optivem#333).
+func loadSystemForCheckout(path string) (*runner.SystemConfig, error) {
+	sys, err := runner.LoadSystem(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := runner.ApplyCheckout(sys, cwdForPath(path)); err != nil {
+		return nil, err
+	}
+	return sys, nil
+}
+
 // cwdForPath returns the directory to run docker / setup / suite commands in
 // for a given config file. Compose paths in the system config are relative
 // to its directory; setup commands and suite.path in the tests config are

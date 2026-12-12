@@ -419,9 +419,16 @@ func externalOnlyUpArgs(s SystemEntry, cwd string, opts SystemOptions) ([]string
 	if err != nil {
 		return nil, err
 	}
-	composeDir := filepath.Join(cwd, filepath.Dir(s.ComposeFile))
-	if filepath.IsAbs(s.ComposeFile) {
-		composeDir = filepath.Dir(s.ComposeFile)
+	// A linked checkout's generated compose file lives in the state dir: its
+	// paths are resolved already, but the original's directory is still the
+	// one relative stand-in paths are matched against.
+	composeFile := s.ComposeFile
+	if s.SourceComposeFile != "" {
+		composeFile = s.SourceComposeFile
+	}
+	composeDir := filepath.Join(cwd, filepath.Dir(composeFile))
+	if filepath.IsAbs(composeFile) {
+		composeDir = filepath.Dir(composeFile)
 	}
 	if abs, err := filepath.Abs(composeDir); err == nil {
 		composeDir = abs
@@ -610,18 +617,37 @@ func downOne(s SystemEntry, cwd string) error {
 	}
 	// Force-remove any stray containers matching the project name. Filter
 	// "name=" is a substring match in docker, so this catches sibling/orphan
-	// containers from previous runs.
-	out, err := cleanupCapture(ctx, cwd, "ps", "-aq", "--filter", "name="+s.ContainerName)
+	// containers from previous runs. A container of another compose project is
+	// left alone: a linked checkout's stack (`<name>-<suffix>`, ApplyCheckout)
+	// matches the main checkout's name too.
+	out, err := cleanupCapture(ctx, cwd, "ps", "-a", "--filter", "name="+s.ContainerName,
+		"--format", `{{.ID}}\t{{.Label "`+composeProjectLabel+`"}}`)
 	if err != nil {
 		return nil // probe-only; don't fail Down on a missing daemon
 	}
-	ids := strings.Fields(out)
+	ids := strayContainers(out, ComposeProjectName(s, cwd))
 	if len(ids) == 0 {
 		return nil
 	}
 	args := append([]string{"rm", "-f"}, ids...)
 	_ = cleanupDocker(ctx, cwd, args...)
 	return nil
+}
+
+// strayContainers returns the container ids of a `docker ps --format
+// '{{.ID}}\t{{.Label "com.docker.compose.project"}}'` listing that are not
+// compose containers or belong to project.
+func strayContainers(out, project string) []string {
+	var ids []string
+	for _, line := range strings.Split(out, "\n") {
+		id, label, _ := strings.Cut(strings.TrimRight(line, "\r"), "\t")
+		id, label = strings.TrimSpace(id), strings.TrimSpace(label)
+		if id == "" || (label != "" && label != project) {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // runCompose executes `docker compose <args...>` from cwd. stdout+stderr are

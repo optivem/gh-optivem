@@ -29,6 +29,9 @@ var stackLockDir = func() (string, error) {
 
 // The setup lock (runner.RunSetup) lives beside the stack locks, under setup/.
 func init() {
+	// The generated per-checkout compose files (runner.ApplyCheckout) live
+	// beside the stack locks, under stacks/<project>/.
+	runner.CheckoutStackDir = func() (string, error) { return stackLockDir() }
 	runner.SetupLockDir = func() (string, error) {
 		dir, err := userstate.Dir()
 		if err != nil {

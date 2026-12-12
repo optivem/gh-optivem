@@ -95,7 +95,7 @@ Use the level nouns to narrow to one level:
 			// so a wiring error fails before we start a system we'd have to stop.
 			resolvedSystem, err := resolveSystemPath()
 			exitOnError(err)
-			sys, err := runner.LoadSystem(resolvedSystem)
+			sys, err := loadSystemForCheckout(resolvedSystem)
 			exitOnError(err)
 			resolvedTests, err := resolveTestsPath()
 			exitOnError(err)

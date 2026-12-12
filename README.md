@@ -215,7 +215,7 @@ gh optivem --auto --confirm=command implement 56 --headless         # narrowest:
 
 Default when `--auto` is set and `--confirm` is omitted: `human`. See [Auto-approve](docs/cli-reference.md#auto-approve) for env-var overrides and more detail.
 
-Several sessions or agents on one machine share one local Docker stack. `gh optivem system-test run` and `gh optivem system start` / `stop` / `clean` therefore take a lock per stack (per compose project), so a second one fails at once naming the command that holds it; add `--wait` to queue behind it instead. No wrapper script with its own lock file is needed. See [Stack lock](docs/cli-reference.md#stack-lock).
+Several sessions or agents on one machine share one local Docker stack. `gh optivem system-test run` and `gh optivem system start` / `stop` / `clean` therefore take a lock per stack (per compose project), so a second one fails at once naming the command that holds it; add `--wait` to queue behind it instead. No wrapper script with its own lock file is needed. See [Stack lock](docs/cli-reference.md#stack-lock). A story worktree (`git worktree add`) gets a stack of its own, with its own compose project names and host ports, so two stories run their system tests at the same time; see [One stack per checkout](docs/cli-reference.md#one-stack-per-checkout).
 
 ## Stories, use cases and the merge step
 

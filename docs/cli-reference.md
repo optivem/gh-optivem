@@ -561,6 +561,18 @@ gh optivem system stop --reclaim-memory   # Windows/WSL2: after compose down run
 
 Before `docker compose up`, `system start` checks every host port the stack publishes (`docker compose config`) against the host side of the published ports of every running container (one `docker ps` call). A port held by a container of another compose project (read from its `com.docker.compose.project` label), for example a second agent's stack on the same docker host, fails the start right away: `host port 8192 is held by container shop-b-backend-1 (compose project shop-b)`. Free ports and ports held by the stack's own project pass, and when docker cannot be queried the check is skipped (compose then reports the conflict itself).
 
+### One stack per checkout
+
+Two checkouts of one project (for example a story worktree each) run their stacks side by side. The main checkout keeps the compose project names and host ports of its compose files. A linked git worktree (`git worktree add`) gets its own, derived from the checkout's path, so they are the same on every run:
+
+- compose project `<name>-<suffix>` (e.g. `my-shop-stub-1a2b3c4d`), so its containers, volumes, networks, [stack lock](#stack-lock) and owner record are its own;
+- a host-port offset (between 10000 and 55000) added to every published port, to the `localhost:<port>` URLs in the services' environment (token issuer, CORS origins, Keycloak hostname) and to the `systems.yaml` probe URLs;
+- the suffix on `container_name` and on the image name of every built service, so one checkout's build never replaces the image the other one runs.
+
+The compose files are not changed: every command that drives the stack (`system build` / `start` / `status` / `stop` / `clean`, `system-test run`, `test`) writes a generated compose file per system (the resolved `docker compose config` with these changes) to `<state dir>/stacks/<project>/<label>.compose.json` and runs compose with it, printing one line per system (`Checkout <path>: system stub runs as compose project my-shop-stub-1a2b3c4d, host ports +23456`).
+
+`system-test run` and `test` export each system's own URLs to the test suites as `<NAME>_URL_<LABEL>`: the origin of every component and external system URL, the name and label upper-cased with non-alphanumerics as `_` (e.g. `BACKEND_API_URL_STUB=http://localhost:31568`, `ERP_API_STUB_URL_STUB`), like `KEYCLOAK_URL_<LABEL>`. They are exported only for a checkout with an offset, and a value already set in the environment wins, so the main checkout and CI are unchanged. Two separate clones (not worktrees) are both main checkouts and still share one stack.
+
 ### Probe system status
 
 Snapshot probe of every component + external-system URL in `systems.yaml`. Prints `OK` or `DOWN` per entry and exits non-zero if any are DOWN, so it can be used in shell pipelines.
@@ -585,7 +597,7 @@ gh optivem system clean    # docker compose down -v --rmi local
 
 Several sessions or agents on one machine share one docker host, and two commands driving the same stack at once corrupt each other's state. `system-test run`, `system start`, `system stop` and `system clean` therefore take one lock per stack before they touch it:
 
-- The lock is a file per compose project (`<state dir>/stacks/<project>.lock`, where the state dir is `$XDG_STATE_HOME/gh-optivem` or `~/.local/state/gh-optivem`, and `%LOCALAPPDATA%\gh-optivem` on Windows). Every checkout that drives the same compose project shares it. It records the pid, start time and command, and is removed when the command exits, also on an error. On Ctrl+C or SIGTERM the signal is passed to the running child processes (docker compose, the test runner), no further work starts, and the lock is removed once they have ended; the command then exits with 130 (SIGINT) or 143 (SIGTERM). A second signal exits at once and leaves the lock to the stale-lock check.
+- The lock is a file per compose project (`<state dir>/stacks/<project>.lock`, where the state dir is `$XDG_STATE_HOME/gh-optivem` or `~/.local/state/gh-optivem`, and `%LOCALAPPDATA%\gh-optivem` on Windows). Every checkout that drives the same compose project shares it; a linked worktree has a compose project of its own ([One stack per checkout](#one-stack-per-checkout)). It records the pid, start time and command, and is removed when the command exits, also on an error. On Ctrl+C or SIGTERM the signal is passed to the running child processes (docker compose, the test runner), no further work starts, and the lock is removed once they have ended; the command then exits with 130 (SIGINT) or 143 (SIGTERM). A second signal exits at once and leaves the lock to the stale-lock check.
 - A second command while the lock is held exits non-zero naming the holder: `stack shop is in use by pid 4242 (gh optivem system-test run --suite acceptance) since 2026-12-05 10:00:00`.
 - A lock whose process is no longer running is stale: it is replaced and one line says so (`Removed stale lock for stack shop: pid 4242 (...) is no longer running.`).
 - `--wait` queues behind the holder instead of failing; waiters get the lock first come, first served.

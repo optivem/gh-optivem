@@ -376,7 +376,7 @@ func printRunEndBanner(w io.Writer, cfg *projectconfig.Config, ticketURL, ticket
 	if cfg == nil || cfg.System.Config == "" {
 		return
 	}
-	sys, err := runner.LoadSystem(cfg.System.Config)
+	sys, err := loadSystemForCheckout(cfg.System.Config)
 	if err != nil {
 		return
 	}

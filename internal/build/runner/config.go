@@ -50,6 +50,13 @@ type SystemEntry struct {
 	ContainerName   string      `json:"containerName" yaml:"containerName"`
 	Components      []Component `json:"components" yaml:"components"`
 	ExternalSystems []Component `json:"externalSystems" yaml:"externalSystems"`
+	// SourceComposeFile and PortOffset are set by ApplyCheckout for a linked
+	// checkout (never read from systems.yaml): ComposeFile then names the
+	// generated per-checkout compose file, SourceComposeFile the original, and
+	// PortOffset the offset added to its host ports. Zero: the compose file's
+	// own names and ports.
+	SourceComposeFile string `json:"-" yaml:"-"`
+	PortOffset        int    `json:"-" yaml:"-"`
 }
 
 // Component is one service within a system (a SUT component or external sim).

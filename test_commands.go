@@ -144,7 +144,7 @@ still exist in the tests tree (a renamed or deleted class's file stays gone).
 			suites = testselect.ExpandSuiteGroups(suites, tests.SuiteGroups, nil)
 			resolvedSystem, err := resolveSystemPath()
 			exitOnError(err)
-			sys, err := runner.LoadSystem(resolvedSystem)
+			sys, err := loadSystemForCheckout(resolvedSystem)
 			exitOnError(err)
 			opts := runner.TestOptions{
 				Suite:       suites,
