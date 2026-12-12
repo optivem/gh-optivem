@@ -6,10 +6,16 @@
 package main
 
 import (
+	"bufio"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"strings"
 
+	"github.com/optivem/gh-optivem/internal/atdd"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/spf13/cobra"
 )
 
@@ -30,6 +36,7 @@ func newPrCmd() *cobra.Command {
 		Short: "TBD-safe wrappers over `gh pr`",
 	}
 	cmd.AddCommand(newPrMergeCmd())
+	cmd.AddCommand(newPrCheckSideCmd())
 	return cmd
 }
 
@@ -99,4 +106,67 @@ func runPrMerge(opts prMergeOptions, args []string) error {
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
 	return cmd.Run()
+}
+
+// newPrCheckSideCmd builds `gh optivem pr check-side` (optivem/gh-optivem#292),
+// the CI check the scaffolded pr-side workflow runs on every PR: a PR
+// labelled `tests` changes only the test side, a PR labelled `code` changes
+// no test-side file except system-test/pending-tests.txt. The test-side paths
+// come from the repo's gh-optivem.yaml; the changed files are read from stdin,
+// one per line (e.g. `git diff --name-only base...head`).
+func newPrCheckSideCmd() *cobra.Command {
+	var label, dir string
+	cmd := &cobra.Command{
+		Use:     "check-side",
+		Short:   "Fail when a `tests` PR changes system files or a `code` PR changes test files",
+		Long:    `Reads the PR's changed files from stdin, one per line, and the test-side paths from gh-optivem.yaml (system-test.path, system-test.paths:, the external systems' stub and simulator folders). A PR labelled tests may change only the test side and the use cases folder; a PR labelled code may change no test-side file except system-test/pending-tests.txt. Any other label passes unchecked.`,
+		Example: `  git diff --name-only origin/main...HEAD | gh optivem pr check-side --label tests`,
+		Args:    cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			exitOnError(runPrCheckSide(os.Stdin, os.Stdout, dir, label))
+		},
+	}
+	cmd.Flags().StringVar(&label, "label", "", "The PR's side label: tests or code (any other value is not checked)")
+	cmd.Flags().StringVar(&dir, "dir", ".", "The repo folder holding gh-optivem.yaml")
+	return cmd
+}
+
+// runPrCheckSide checks the changed files read from in against the side
+// label, printing the verdict to out; a violation is an error naming every
+// offending file.
+func runPrCheckSide(in io.Reader, out io.Writer, dir, label string) error {
+	if label != atdd.PRSideTests && label != atdd.PRSideCode {
+		fmt.Fprintf(out, "PR side check: label %q is neither %s nor %s; nothing to check.\n", label, atdd.PRSideTests, atdd.PRSideCode)
+		return nil
+	}
+	cfg, err := projectconfig.Load(dir)
+	if err != nil {
+		return fmt.Errorf("pr check-side: %w", err)
+	}
+	if cfg == nil {
+		return fmt.Errorf("pr check-side: no %s in %s", projectconfig.Path, dir)
+	}
+	var changed []string
+	sc := bufio.NewScanner(in)
+	for sc.Scan() {
+		if f := strings.TrimSpace(sc.Text()); f != "" {
+			changed = append(changed, f)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return fmt.Errorf("pr check-side: read changed files: %w", err)
+	}
+	bad, err := atdd.PRSideViolations(cfg, label, changed)
+	if err != nil {
+		return fmt.Errorf("pr check-side: %w", err)
+	}
+	if len(bad) > 0 {
+		rule := "a tests PR changes only the test side (" + strings.Join(atdd.TestSidePaths(cfg), ", ") + ") and the use cases"
+		if label == atdd.PRSideCode {
+			rule = "a code PR changes no test-side file (" + strings.Join(atdd.TestSidePaths(cfg), ", ") + ") except " + atdd.PendingTestsFile
+		}
+		return fmt.Errorf("pr check-side: %s; this PR changes:\n  %s", rule, strings.Join(bad, "\n  "))
+	}
+	fmt.Fprintf(out, "PR side check: the %s PR's %d changed file(s) stay on its side.\n", label, len(changed))
+	return nil
 }

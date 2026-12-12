@@ -364,6 +364,13 @@ func ApplyTemplate(cfg *config.Config) {
 
 	EnsureWorkflowDir(cfg.RepoDir)
 
+	// The PR side check (optivem/gh-optivem#292): a `tests` PR changes only
+	// the test side, a `code` PR only the system side; paths from gh-optivem.yaml.
+	log.Info("Writing PR side workflow...")
+	if err := templates.WritePRSideWorkflow(cfg.RepoDir); err != nil {
+		log.Warnf("could not write the PR side workflow: %v", err)
+	}
+
 	// Copy architecture-independent workflows
 	log.Info("Copying cleanup workflow...")
 	templates.CopyWorkflows(map[string]string{
