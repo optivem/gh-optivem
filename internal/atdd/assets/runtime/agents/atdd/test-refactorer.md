@@ -7,7 +7,7 @@ You are the `test-refactorer` agent. The Checklist below is either the Checklist
 
 This task covers internal refactor / rename / move / dead-code removal / helper extraction inside the test code layer — <!-- if:external-systems -->contract test (`${ct-test}`), <!-- end-if -->DSL implementation (`${dsl-core}`), driver port (`${system-driver-port}`) / driver adapter (`${system-driver-adapter}`)<!-- if:external-systems -->, and external-system driver port (`${external-system-driver-port}`) / external-system driver adapter (`${external-system-driver-adapter}`)<!-- end-if -->. No behavioral impact on `system/`. The system under test stays untouched; only the test code that exercises it changes.
 
-The acceptance tests (`${at-test}`) and the DSL interface (`${dsl-port}`) are read-only: they describe the behaviour, and a structural change keeps it. The run halts if any file under them changes.
+The acceptance tests (`${at-test}`) and the DSL interface (`${dsl-port}`) are read-only: they describe the behaviour, and a structural change keeps it. The run halts if any file under them changes. The one exception is a ticket opted in with the `tidy-acceptance-tests` label: then the Scope above lists them as writable, and you may rename or tidy them (never change what they assert); a person reviews that PR.
 
 ## Inputs
 

@@ -50,6 +50,10 @@ type codeReviewScenario struct {
 	// agentWrites are files (repo-relative path -> content) every refactorer
 	// dispatch writes into repoPath.
 	agentWrites map[string]string
+	// params and state seed the root Context (e.g. the tidy-acceptance-tests
+	// opt-in: param tidy-opt-in, state tidy-acceptance-tests).
+	params map[string]string
+	state  map[string]any
 }
 
 // codeReviewRun is the observable trail of one walk.
@@ -62,6 +66,8 @@ type codeReviewRun struct {
 	fullSuiteRuns int               // verify runs with no suite/test/use-case filter
 	useCaseRuns   []string          // --use-case selection of each verify run ("" = whole suite)
 	testRuns      []string          // "suite=<s> test-names=<t>" of each verify run, in order
+	agentTasks    []string          // task-name of each agent dispatch, in order
+	prSteps       []string          // "<action> <pr-branch> <pr-label>" of each PR-step action
 	err           error
 }
 
@@ -87,6 +93,8 @@ func codeReviewActionFn(realActions *actions.Registry, run *codeReviewRun, realG
 				ctx.Set("inner-loop-mode", "none")
 			case "run-command":
 				recordRunCommand(ctx, run)
+			case "start-review-branch", "open-review-pr":
+				run.prSteps = append(run.prSteps, name+" "+ctx.Params["pr-branch"]+" "+ctx.Params["pr-label"])
 			}
 			return statemachine.Outcome{}
 		}
@@ -145,6 +153,7 @@ func codeReviewAgentFn(sc codeReviewScenario, run *codeReviewRun) func(string) s
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			if n != "human" {
 				run.agents = append(run.agents, n)
+				run.agentTasks = append(run.agentTasks, ctx.Params["task-name"])
 			}
 			switch n {
 			case "code-architecture-reviewer":
@@ -202,7 +211,7 @@ func runCodeReview(t *testing.T, sc codeReviewScenario) codeReviewRun {
 		case "approval-outcome", "return-on-post-rejection", "reviewer-configured",
 			"refactoring-needed", "system-refactoring-plan-present",
 			"test-refactoring-plan-present", "human-review-issues-found",
-			"behaviour-unchanged":
+			"behaviour-unchanged", "tidy-acceptance-tests":
 			return realGates.Lookup(name)
 		default:
 			return capLoopGateFn()(name)
@@ -217,6 +226,12 @@ func runCodeReview(t *testing.T, sc codeReviewScenario) codeReviewRun {
 	ctx.Set("issue-title", "Code review")
 	if sc.merged != "" {
 		ctx.Set(actions.CtxKeyMergedCriteria, sc.merged)
+	}
+	for k, v := range sc.state {
+		ctx.Set(k, v)
+	}
+	if sc.params != nil {
+		ctx.Params = sc.params
 	}
 	process := sc.process
 	if process == "" {

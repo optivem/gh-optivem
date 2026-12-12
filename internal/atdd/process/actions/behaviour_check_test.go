@@ -2,9 +2,11 @@ package actions
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
@@ -83,5 +85,73 @@ func TestCheckBehaviourUnchanged_NotRecordedIsHardError(t *testing.T) {
 	a := newActions(Deps{Config: characterizeConfig(), Stdout: &bytes.Buffer{}})
 	if out := a.checkBehaviourUnchanged(statemachine.NewContext()); out.Err == nil || !strings.Contains(out.Err.Error(), "record-behaviour-base") {
 		t.Fatalf("Err = %v, want the record-behaviour-base wiring error", out.Err)
+	}
+}
+
+// optivem/gh-optivem#345: the opt-in (call-site param plus the stamped
+// label) allows an acceptance-test change; the label alone does not.
+func TestCheckBehaviourUnchanged_TidyOptIn(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		params map[string]string
+		want   bool
+	}{
+		{"opted in", map[string]string{ParamTidyOptIn: "true"}, true},
+		{"label without the call site", nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := gitRepo(t, baseRepoFiles)
+			a := newActions(Deps{Config: characterizeConfig(), RepoPath: repo, Stdout: &bytes.Buffer{}})
+			ctx := behaviourCtx(t, a)
+			ctx.Set(CtxKeyTidyAcceptanceTests, true)
+			ctx.Params = c.params
+			writeRepoFile(t, repo, "system-test/at/OrderTest.java", "class OrderTest {}\n")
+			if out := a.checkBehaviourUnchanged(ctx); out.Err != nil {
+				t.Fatal(out.Err)
+			}
+			if got, _ := ctx.State[CtxKeyBehaviourUnchanged].(bool); got != c.want {
+				t.Errorf("behaviour-unchanged = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// labelTracker is a fakeTracker with labels (tracker.LabelReader).
+type labelTracker struct {
+	fakeTracker
+	labels   []string
+	subtypes []string
+}
+
+func (l *labelTracker) Labels(context.Context, tracker.Issue) ([]string, error) { return l.labels, nil }
+func (l *labelTracker) Subtypes(context.Context, tracker.Issue) ([]string, error) {
+	return l.subtypes, nil
+}
+
+func TestParseTicket_StampsTidyAcceptanceTests(t *testing.T) {
+	const body = "## Checklist\n\n- [ ] Rename the order tests\n"
+	cases := []struct {
+		name string
+		tk   tracker.Tracker
+		want bool
+	}{
+		{"test-refactor with the label", &labelTracker{fakeTracker: fakeTracker{body: body}, labels: []string{"subtype:test-refactor", TidyAcceptanceTestsLabel}, subtypes: []string{"test-refactor"}}, true},
+		{"system-refactor with the label", &labelTracker{fakeTracker: fakeTracker{body: body}, labels: []string{"subtype:system-refactor", TidyAcceptanceTestsLabel}, subtypes: []string{"system-refactor"}}, false},
+		{"test-refactor without the label", &labelTracker{fakeTracker: fakeTracker{body: body}, labels: []string{"subtype:test-refactor"}, subtypes: []string{"test-refactor"}}, false},
+		{"tracker without labels", &fakeTracker{body: body}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a := newActions(Deps{Tracker: c.tk})
+			ctx := statemachine.NewContext()
+			seedIssue(ctx)
+			if out := a.parseTicket(ctx); out.Err != nil {
+				t.Fatal(out.Err)
+			}
+			got, ok := ctx.State[CtxKeyTidyAcceptanceTests].(bool)
+			if !ok || got != c.want {
+				t.Errorf("tidy-acceptance-tests = %v (set %v), want %v", got, ok, c.want)
+			}
+		})
 	}
 }

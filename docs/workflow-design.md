@@ -157,6 +157,15 @@ cycle's last verify, which has no suite or test-name filter (every suite on ever
 channel; the touched use cases may narrow it). `redesign-system-structure` also keeps
 the system driver ports: its agents read `system-driver-port` but never write it.
 
+The one opt-in (optivem/gh-optivem#345): a `task/test-refactor` ticket labelled
+`tidy-acceptance-tests` may rename or tidy the acceptance tests and the DSL interface.
+`parse-ticket` stamps `tidy-acceptance-tests: true` for such a ticket, and only
+`implement-ticket`'s call of `refactor-test-structure` honours it (`tidy-opt-in`), so
+the refactor menu (ad hoc, and the opportunistic refactor in `change-system-behavior`)
+keeps both locked. An opted-in run dispatches `tidy-tests` (the test-refactorer with
+`at-test` and `dsl-port` in its write scope) on `refactor/<issue>-tests` and ends with
+`open-review-pr`: a PR labelled `tests` that a person reviews, like the story tests PR.
+
 ## Redesign-external reshapes both sides of the contract
 
 A `redesign-external-system-structure` ticket reshapes an external response

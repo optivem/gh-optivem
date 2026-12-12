@@ -177,3 +177,11 @@ type Tracker interface {
 	// left alone.
 	LinkBlocker(ctx context.Context, blocked, blocker string) error
 }
+
+// LabelReader is the optional capability of a backend whose issues carry
+// labels (the github adapter). Labels returns every label name on the issue.
+// parse-ticket reads it for the `tidy-acceptance-tests` opt-in
+// (optivem/gh-optivem#345); a backend without labels (markdown) never opts in.
+type LabelReader interface {
+	Labels(ctx context.Context, i Issue) ([]string, error)
+}

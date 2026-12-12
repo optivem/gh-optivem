@@ -360,11 +360,27 @@ const flagRepo = "--repo"
 
 // Subtypes returns every `subtype:<value>` label declared on the
 // issue, in the order GitHub returns them, with the `subtype:` prefix
-// stripped. Reads via `gh issue view <num> --json labels --repo
-// <owner>/<repo>`. The runtime's intake gate treats count==1 as
+// stripped. Reads via Labels. The runtime's intake gate treats count==1 as
 // "unambiguous", 0 as "operator must declare", and 2+ as "operator
 // must reconcile".
 func (t *Tracker) Subtypes(ctx context.Context, i tracker.Issue) ([]string, error) {
+	labels, err := t.Labels(ctx, i)
+	if err != nil {
+		return nil, err
+	}
+	var subs []string
+	for _, l := range labels {
+		if strings.HasPrefix(l, "subtype:") {
+			subs = append(subs, strings.TrimPrefix(l, "subtype:"))
+		}
+	}
+	return subs, nil
+}
+
+// Labels returns every label name on the issue, in the order GitHub returns
+// them (tracker.LabelReader). Reads via `gh issue view <num> --json labels
+// --repo <owner>/<repo>`.
+func (t *Tracker) Labels(ctx context.Context, i tracker.Issue) ([]string, error) {
 	owner, repo, num, err := parseIssueURL(i.URL)
 	if err != nil {
 		return nil, err
@@ -384,13 +400,11 @@ func (t *Tracker) Subtypes(ctx context.Context, i tracker.Issue) ([]string, erro
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return nil, fmt.Errorf("github: parse labels response: %w", err)
 	}
-	var subs []string
+	names := make([]string, 0, len(resp.Labels))
 	for _, l := range resp.Labels {
-		if strings.HasPrefix(l.Name, "subtype:") {
-			subs = append(subs, strings.TrimPrefix(l.Name, "subtype:"))
-		}
+		names = append(names, l.Name)
 	}
-	return subs, nil
+	return names, nil
 }
 
 // ReadBody fetches and returns the issue's raw body markdown verbatim — the

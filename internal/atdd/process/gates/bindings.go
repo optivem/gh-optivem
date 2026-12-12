@@ -207,6 +207,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// Structural-cycle behaviour guard (optivem/gh-optivem#344):
 	// check-behaviour-unchanged stamps the bool immediately upstream.
 	r.Register("behaviour-unchanged", b.behaviourUnchanged)
+	// tidy-acceptance-tests (optivem/gh-optivem#345): the opt-in that routes
+	// refactor-test-structure to its branch, wider-scoped agent and reviewed PR.
+	r.Register("tidy-acceptance-tests", b.tidyAcceptanceTests)
 	r.Register("use-case-left", b.useCaseLeft)
 	// dependency-to-spec-left: next-unspecced-dependency found a use case the
 	// current one depends on with no spec yet (optivem/gh-optivem#307).
@@ -613,6 +616,15 @@ func (b bindings) noAssertionRemoved(ctx *statemachine.Context) statemachine.Out
 // check-behaviour-unchanged always stamps it.
 func (b bindings) behaviourUnchanged(ctx *statemachine.Context) statemachine.Outcome {
 	return boolStateGate(ctx, "behaviour-unchanged")
+}
+
+// tidyAcceptanceTests is GATE_TIDY_ACCEPTANCE_TESTS (optivem/gh-optivem#345):
+// true only when the call site binds tidy-opt-in "true" (implement-ticket's
+// test-refactor route, never the refactor menu) and parse-ticket stamped
+// tidy-acceptance-tests true. Unset reads as false (the ad-hoc refactor has no
+// ticket). Mirrors actions.TidyAcceptanceTestsOptedIn.
+func (b bindings) tidyAcceptanceTests(ctx *statemachine.Context) statemachine.Outcome {
+	return statemachine.Outcome{Bool: ctx.Params["tidy-opt-in"] == "true" && ctx.GetString("tidy-acceptance-tests") == "true"}
 }
 
 // useCaseLeft is GATE_USE_CASE_LEFT in characterize; pick-next-use-case

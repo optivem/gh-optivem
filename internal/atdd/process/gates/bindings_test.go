@@ -88,6 +88,7 @@ func TestRegisterAll_AllBindingsRegistered(t *testing.T) {
 		"system-unchanged",
 		"no-assertion-removed",
 		"behaviour-unchanged",
+		"tidy-acceptance-tests",
 		"use-case-left",
 		"dependency-to-spec-left",
 		"characterize",

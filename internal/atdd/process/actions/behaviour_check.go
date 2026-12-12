@@ -31,6 +31,26 @@ const (
 	CtxKeyBehaviourChangedFiles = "behaviour-changed-files"
 )
 
+// The `tidy-acceptance-tests` opt-in (optivem/gh-optivem#345, step 2 of
+// optivem/gh-optivem#291): a task/test-refactor ticket labelled
+// TidyAcceptanceTestsLabel lets its refactor-tests run rename or tidy the
+// acceptance tests and the DSL interface, on its own branch and through a
+// reviewed PR. parse-ticket stamps CtxKeyTidyAcceptanceTests; only the
+// implement-ticket call site of refactor-test-structure binds
+// ParamTidyOptIn, so the refactor menu (ad hoc, and the opportunistic
+// refactor inside change-system-behavior) never carries the opt-in.
+const (
+	TidyAcceptanceTestsLabel  = "tidy-acceptance-tests"
+	CtxKeyTidyAcceptanceTests = "tidy-acceptance-tests"
+	ParamTidyOptIn            = "tidy-opt-in"
+)
+
+// TidyAcceptanceTestsOptedIn reports the opt-in: the call site honours it and
+// the ticket carries it. The gates package mirrors it (tidyAcceptanceTests).
+func TidyAcceptanceTestsOptedIn(ctx *statemachine.Context) bool {
+	return ctx.Params[ParamTidyOptIn] == "true" && ctx.GetString(CtxKeyTidyAcceptanceTests) == "true"
+}
+
 // behaviourLayers are the layers a structural cycle must leave unchanged: the
 // acceptance tests and the DSL interface.
 var behaviourLayers = []string{"at-test", "dsl-port"}
@@ -65,6 +85,13 @@ func (a actions) checkBehaviourUnchanged(ctx *statemachine.Context) statemachine
 	base := ctx.GetString(CtxKeyBehaviourBaseCommit)
 	if base == "" {
 		return statemachine.Outcome{Err: fmt.Errorf("check-behaviour-unchanged: %s not in State; record-behaviour-base must run first", CtxKeyBehaviourBaseCommit)}
+	}
+	if TidyAcceptanceTestsOptedIn(ctx) {
+		ctx.Set(CtxKeyBehaviourUnchanged, true)
+		ctx.Unset(CtxKeyBehaviourChangedFiles)
+		ctx.Unset(CtxKeyBehaviourBaseCommit)
+		fmt.Fprintf(a.deps.Out.Phase, "Acceptance test and DSL interface changes allowed: the ticket opted in with the %s label; a person reviews the PR.\n", TidyAcceptanceTestsLabel)
+		return statemachine.Outcome{}
 	}
 	paths, err := ResolveLayerPaths(behaviourLayers, cfg)
 	if err != nil {

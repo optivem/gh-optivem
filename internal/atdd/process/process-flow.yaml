@@ -370,6 +370,12 @@ processes:
         type: sub-flow
         process: refactor-test-structure
         name: "Refactor Test Structure"
+        params:
+          # Only this call site honours the `tidy-acceptance-tests` ticket
+          # label (optivem/gh-optivem#345); the refactor menu never binds it,
+          # so ad-hoc and opportunistic test refactors keep the acceptance
+          # tests and the DSL interface locked.
+          tidy-opt-in: "true"
 
       # Story statuses (optivem/gh-optivem#346): a story's status follows its
       # PRs inside change-system-behavior (In review (tests|code), In
@@ -1414,6 +1420,17 @@ processes:
         action: resolve-test-use-cases
         name: "Resolve Use Cases to Verify"
 
+      # The `tidy-acceptance-tests` opt-in (optivem/gh-optivem#345): a
+      # task/test-refactor ticket with that label (parse-ticket stamps it,
+      # implement-ticket binds tidy-opt-in) may rename or tidy the acceptance
+      # tests and the DSL interface, on refactor/<issue>-tests, ending with a
+      # PR labelled `tests` that a person reviews (like the story tests PR).
+      # Every other run takes the locked path.
+      - id: GATE_TIDY_ACCEPTANCE_TESTS
+        type: branch
+        binding: tidy-acceptance-tests
+        name: "Tidy Acceptance Tests (Opted In)?"
+
       - id: REFACTOR_AND_VERIFY_TESTS
         type: sub-flow
         process: refactor-and-verify-tests
@@ -1423,6 +1440,20 @@ processes:
           task-name: refactor-tests
           # Inherited by refactor-and-verify-tests' VERIFY_TESTS_PASS.
           test-use-cases: ${refactor-test-use-cases}
+
+      - id: TIDY_AND_REVIEW_TESTS
+        type: sub-flow
+        process: tidy-and-review-tests
+        name: "Tidy Tests and Open the Tests PR"
+        tdd-stage: refactor
+        params:
+          task-name: tidy-tests
+          test-use-cases: ${refactor-test-use-cases}
+          pr-branch: "refactor/${ticket-id}-tests"
+          pr-label: tests
+          pr-title: "#${ticket-id} ${issue-title}: tests"
+          pr-body: "The test refactor of #${ticket-id}, opted in with the tidy-acceptance-tests label: it may rename or tidy the acceptance tests and the DSL interface, so a person reviews it. The tests pass. Merge this PR to approve it; close it unmerged to hand the ticket to a person."
+          message: "#${ticket-id} ${issue-title} - TESTS"
 
       - id: CHECK_BEHAVIOUR_UNCHANGED
         type: service-task
@@ -1444,8 +1475,11 @@ processes:
 
     sequence-flows:
       - {from: RECORD_BEHAVIOUR_BASE, to: RESOLVE_TEST_USE_CASES}
-      - {from: RESOLVE_TEST_USE_CASES,         to: REFACTOR_AND_VERIFY_TESTS}
+      - {from: RESOLVE_TEST_USE_CASES,         to: GATE_TIDY_ACCEPTANCE_TESTS}
+      - {from: GATE_TIDY_ACCEPTANCE_TESTS,     to: TIDY_AND_REVIEW_TESTS,     when: "tidy-acceptance-tests == true"}
+      - {from: GATE_TIDY_ACCEPTANCE_TESTS,     to: REFACTOR_AND_VERIFY_TESTS}
       - {from: REFACTOR_AND_VERIFY_TESTS,      to: CHECK_BEHAVIOUR_UNCHANGED}
+      - {from: TIDY_AND_REVIEW_TESTS,          to: CHECK_BEHAVIOUR_UNCHANGED}
       - {from: CHECK_BEHAVIOUR_UNCHANGED, to: GATE_BEHAVIOUR_UNCHANGED}
       - {from: GATE_BEHAVIOUR_UNCHANGED, to: REFACTOR_TEST_STRUCTURE_END, when: "behaviour-unchanged == true"}
       - {from: GATE_BEHAVIOUR_UNCHANGED, to: BEHAVIOUR_CHANGED_HALT, when: "behaviour-unchanged == false"}
@@ -3193,12 +3227,24 @@ processes:
 
   refactor-and-verify-tests:
     name: "Refactor and Verify Tests"
-    start: REFACTOR_TESTS
+    start: GATE_TIDY_ACCEPTANCE_TESTS
     nodes:
+      # Opted in (optivem/gh-optivem#345): tidy-tests, whose write scope adds
+      # the acceptance tests and the DSL interface; otherwise refactor-tests.
+      - id: GATE_TIDY_ACCEPTANCE_TESTS
+        type: branch
+        binding: tidy-acceptance-tests
+        name: "Tidy Acceptance Tests (Opted In)?"
+
       - id: REFACTOR_TESTS
         type: sub-flow
         process: refactor-tests
         name: "Refactor Tests"
+
+      - id: TIDY_TESTS
+        type: sub-flow
+        process: tidy-tests
+        name: "Tidy Tests"
 
       - id: COMPILE_TESTS
         type: sub-flow
@@ -3242,11 +3288,47 @@ processes:
         name: "Tests Refactored and Verified"
 
     sequence-flows:
+      - {from: GATE_TIDY_ACCEPTANCE_TESTS, to: TIDY_TESTS, when: "tidy-acceptance-tests == true"}
+      - {from: GATE_TIDY_ACCEPTANCE_TESTS, to: REFACTOR_TESTS}
       - {from: REFACTOR_TESTS,    to: COMPILE_TESTS}
+      - {from: TIDY_TESTS,        to: COMPILE_TESTS}
       - {from: COMPILE_TESTS,     to: START_SYSTEM}
       - {from: START_SYSTEM,      to: VERIFY_TESTS_PASS}
       - {from: VERIFY_TESTS_PASS, to: COMMIT_TESTS}
       - {from: COMMIT_TESTS,      to: REFACTOR_AND_VERIFY_TESTS_END}
+
+  # The opted-in test refactor (optivem/gh-optivem#345): on its own branch
+  # (pr-branch, refactor/<issue>-tests), the same refactor-and-verify-tests
+  # cascade (its gate picks tidy-tests), then the engine PR step: a PR
+  # labelled `tests`, and the run ends "waiting for review" naming it, like
+  # the story tests PR. The pr-* / message params come from the calling node.
+  tidy-and-review-tests:
+    name: "Tidy and Review Tests"
+    start: START_TIDY_TESTS_BRANCH
+    nodes:
+      - id: START_TIDY_TESTS_BRANCH
+        type: service-task
+        action: start-review-branch
+        name: "Check Out the Tests Branch"
+
+      - id: REFACTOR_AND_VERIFY_TESTS
+        type: sub-flow
+        process: refactor-and-verify-tests
+        name: "Tidy and Verify Tests"
+
+      - id: OPEN_TESTS_PR
+        type: service-task
+        action: open-review-pr
+        name: "Open the Tests PR and Wait for Its Merge"
+
+      - id: TIDY_AND_REVIEW_TESTS_END
+        type: end-event
+        name: "Tests PR Merged"
+
+    sequence-flows:
+      - {from: START_TIDY_TESTS_BRANCH,   to: REFACTOR_AND_VERIFY_TESTS}
+      - {from: REFACTOR_AND_VERIFY_TESTS, to: OPEN_TESTS_PR}
+      - {from: OPEN_TESTS_PR,             to: TIDY_AND_REVIEW_TESTS_END}
 
   # Shared cascade for any test-layer impl that follows the "agent runs,
   # then compile / verify / commit" rhythm. Called by every
@@ -4197,6 +4279,33 @@ processes:
 
     sequence-flows:
       - {from: EXECUTE_AGENT, to: REFACTOR_TESTS_END}
+
+  # refactor-tests with the `tidy-acceptance-tests` opt-in
+  # (optivem/gh-optivem#345): the same agent, whose write scope adds the
+  # acceptance tests and the DSL interface. Reached only through
+  # tidy-and-review-tests, so its work always goes to a reviewed PR.
+  tidy-tests:
+    name: "Tidy Tests"
+    start: EXECUTE_AGENT
+    nodes:
+      - id: EXECUTE_AGENT
+        type: sub-flow
+        process: execute-agent
+        name: "Dispatch the Agent"
+        params:
+          task-name: tidy-tests
+          agent: test-refactorer
+          # test-agent tier: edits the test contract.
+          category: test-agent
+        read:  [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, common, common-domain]
+        write: [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, common, common-domain]
+
+      - id: TIDY_TESTS_END
+        type: end-event
+        name: "Tests Tidied"
+
+    sequence-flows:
+      - {from: EXECUTE_AGENT, to: TIDY_TESTS_END}
 
   # Reads system-db-migration-path so the agent can see the current
   # schema (column names, types, NOT NULL constraints) when refactoring

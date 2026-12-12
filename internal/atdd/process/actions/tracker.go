@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
@@ -186,7 +187,35 @@ func (a actions) parseTicket(ctx *statemachine.Context) statemachine.Outcome {
 	// body flows to the contract-test writers via ${external-system-contract-
 	// criteria}. parse-ticket stays dumb — it reads only presence + names.
 	stampESCC(ctx, r.ExternalSystemContractCriteria)
+	tidy, err := a.tidyAcceptanceTestsLabelled(issue)
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("parse-ticket: %w", err)}
+	}
+	ctx.Set(CtxKeyTidyAcceptanceTests, tidy)
 	return statemachine.Outcome{}
+}
+
+// tidyAcceptanceTestsLabelled reports the `tidy-acceptance-tests` opt-in
+// (optivem/gh-optivem#345): true only for a task/test-refactor ticket (exactly
+// the subtype:test-refactor label) that carries the TidyAcceptanceTestsLabel
+// label. A tracker without labels never opts in.
+func (a actions) tidyAcceptanceTestsLabelled(issue tracker.Issue) (bool, error) {
+	lr, ok := a.deps.Tracker.(tracker.LabelReader)
+	if !ok {
+		return false, nil
+	}
+	labels, err := lr.Labels(context.Background(), issue)
+	if err != nil {
+		return false, fmt.Errorf("read labels: %w", err)
+	}
+	if !slices.Contains(labels, TidyAcceptanceTestsLabel) {
+		return false, nil
+	}
+	subs, err := a.deps.Tracker.Subtypes(context.Background(), issue)
+	if err != nil {
+		return false, fmt.Errorf("read subtype: %w", err)
+	}
+	return len(subs) == 1 && subs[0] == "test-refactor", nil
 }
 
 // stampESCC writes the External System Contract Criteria triple
