@@ -5,9 +5,9 @@
 // The Tracker interface is the union of every tracker-shaped operation
 // the runtime issues — resolving a ticket by ID/URL, moving it through
 // status columns, inspecting its body for classification and section
-// content, and writing a body section back. Each backend implements the same
-// seven methods; the runtime
-// never branches on backend type.
+// content, writing a body section back, and filing a ticket that blocks
+// another. Each backend implements the same nine methods; the runtime never
+// branches on backend type.
 //
 // Construction goes through the sibling factory package
 // (internal/atdd/runtime/tracker/factory): factory.Open dispatches on
@@ -23,7 +23,10 @@
 // interface and shared types, so it has no runtime behavior to mock.
 package tracker
 
-import "context"
+import (
+	"context"
+	"regexp"
+)
 
 // The canonical ticket statuses (optivem/gh-optivem#290). A story moves
 // Backlog -> Todo -> In progress (test side) -> In review (tests PR) ->
@@ -74,12 +77,35 @@ type Issue struct {
 	Handle string
 }
 
-// Tracker is the seven-method interface every backend implements. The
+// NewIssue is an issue for CreateIssue to file.
+type NewIssue struct {
+	Title string
+	// Body is the issue's description, markdown.
+	Body string
+	// Kind is the ticket kind ("Task", "Bug", ...): GitHub's native issue
+	// type, the markdown file's frontmatter `type:`.
+	Kind string
+	// Subtype is the ticket's subtype ("legacy-coverage"), "" for none: a
+	// `subtype:<value>` label on GitHub, frontmatter `subtype:` in markdown.
+	Subtype string
+	// Key, when set, makes CreateIssue idempotent: an open issue of the same
+	// Subtype whose title or body names Key as a whole id (see MentionRE) is
+	// returned instead of filing a new one.
+	Key string
+}
+
+// MentionRE matches id (e.g. the use case UC-012) as a whole id in text:
+// UC-012 and its criteria UC-012.3, never UC-0123 or XUC-012.
+func MentionRE(id string) *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^A-Za-z0-9])` + regexp.QuoteMeta(id) + `($|[^0-9])`)
+}
+
+// Tracker is the nine-method interface every backend implements. The
 // methods divide into three groups:
 //
 //   - Workflow:   FindIssue, SetStatus, Verify
 //   - Inspection: Classify, Subtypes, ReadBody
-//   - Update:     WriteBody
+//   - Update:     WriteBody, CreateIssue, LinkBlocker
 //
 // Adapters are constructed via Open (or directly via package
 // constructors in tests). All methods accept a context.Context and
@@ -137,4 +163,17 @@ type Tracker interface {
 	// section is preserved. The github adapter runs `gh issue edit
 	// --body-file`; the markdown adapter rewrites the file.
 	WriteBody(ctx context.Context, i Issue, body string) error
+
+	// CreateIssue files n next to the issue whose handle is near (its
+	// repository on GitHub, the board in markdown) and returns it with
+	// created=true. With n.Key set, an open issue of the same subtype that
+	// names the key is returned instead, with created=false, so a re-run
+	// files nothing new.
+	CreateIssue(ctx context.Context, near string, n NewIssue) (i Issue, created bool, err error)
+
+	// LinkBlocker records the issue whose handle is blocker as blocking the
+	// issue whose handle is blocked: GitHub's issue dependency (blocked by),
+	// a frontmatter `blocked-by:` entry in markdown. A link already there is
+	// left alone.
+	LinkBlocker(ctx context.Context, blocked, blocker string) error
 }

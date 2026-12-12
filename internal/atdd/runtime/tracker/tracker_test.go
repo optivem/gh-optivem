@@ -26,6 +26,10 @@ func (fakeTracker) Subtypes(context.Context, tracker.Issue) ([]string, error) {
 func (fakeTracker) ReadBody(context.Context, tracker.Issue) (string, error) {
 	return "", nil
 }
+func (fakeTracker) CreateIssue(context.Context, string, tracker.NewIssue) (tracker.Issue, bool, error) {
+	return tracker.Issue{}, false, nil
+}
+func (fakeTracker) LinkBlocker(context.Context, string, string) error      { return nil }
 func (fakeTracker) WriteBody(context.Context, tracker.Issue, string) error { return nil }
 
 // TestTrackerInterfaceContract is a compile-time assertion that

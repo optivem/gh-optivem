@@ -436,6 +436,120 @@ func (t *Tracker) WriteBody(ctx context.Context, i tracker.Issue, body string) e
 	return nil
 }
 
+// createdIssue is the part of a REST issue CreateIssue and LinkBlocker read.
+type createdIssue struct {
+	ID          int64           `json:"id"`
+	Number      int             `json:"number"`
+	Title       string          `json:"title"`
+	Body        string          `json:"body"`
+	HTMLURL     string          `json:"html_url"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
+func (c createdIssue) issue(repo string) tracker.Issue {
+	return tracker.Issue{ID: strconv.Itoa(c.Number), Title: c.Title, URL: c.HTMLURL, Handle: encodeHandle(repo, c.Number)}
+}
+
+// CreateIssue files n in the repository of the issue near (the tracked
+// repository when near is empty) with one REST POST: title, body, native
+// issue type n.Kind and a `subtype:<n.Subtype>` label. With n.Key set it
+// first lists the repository's open issues carrying that subtype label and
+// returns the first (not a pull request) whose title or body names the key.
+func (t *Tracker) CreateIssue(ctx context.Context, near string, n tracker.NewIssue) (tracker.Issue, bool, error) {
+	repo, err := t.repoNear(ctx, near)
+	if err != nil {
+		return tracker.Issue{}, false, err
+	}
+	if n.Key != "" {
+		path := "repos/" + repo + "/issues?state=open&per_page=100"
+		if n.Subtype != "" {
+			path += "&labels=subtype:" + n.Subtype
+		}
+		out, err := t.gh.Run(ctx, "api", path)
+		if err != nil {
+			return tracker.Issue{}, false, fmt.Errorf("github: list the open issues of %s: %w", repo, err)
+		}
+		var open []createdIssue
+		if err := json.Unmarshal(out, &open); err != nil {
+			return tracker.Issue{}, false, fmt.Errorf("github: parse the open issues of %s: %w", repo, err)
+		}
+		mentions := tracker.MentionRE(n.Key)
+		for _, o := range open {
+			if len(o.PullRequest) == 0 && (mentions.MatchString(o.Title) || mentions.MatchString(o.Body)) {
+				return o.issue(repo), false, nil
+			}
+		}
+	}
+	args := []string{"api", "-X", "POST", "repos/" + repo + "/issues", "-f", "title=" + n.Title, "-f", "body=" + n.Body}
+	if n.Kind != "" {
+		args = append(args, "-f", "type="+n.Kind)
+	}
+	if n.Subtype != "" {
+		args = append(args, "-f", "labels[]=subtype:"+n.Subtype)
+	}
+	out, err := t.gh.Run(ctx, args...)
+	if err != nil {
+		return tracker.Issue{}, false, fmt.Errorf("github: file %q in %s: %w", n.Title, repo, err)
+	}
+	var c createdIssue
+	if err := json.Unmarshal(out, &c); err != nil {
+		return tracker.Issue{}, false, fmt.Errorf("github: parse the filed issue %q: %w", n.Title, err)
+	}
+	return c.issue(repo), true, nil
+}
+
+// LinkBlocker adds blocker to blocked's "blocked by" issue dependencies over
+// REST, unless it is already listed there.
+func (t *Tracker) LinkBlocker(ctx context.Context, blocked, blocker string) error {
+	repo, num, err := decodeHandle(blocked)
+	if err != nil {
+		return err
+	}
+	bRepo, bNum, err := decodeHandle(blocker)
+	if err != nil {
+		return err
+	}
+	deps := issuePath(repo, num) + "/dependencies/blocked_by"
+	out, err := t.gh.Run(ctx, "api", deps)
+	if err != nil {
+		return fmt.Errorf("github: read what blocks %s#%d: %w", repo, num, err)
+	}
+	var blockers []createdIssue
+	if err := json.Unmarshal(out, &blockers); err != nil {
+		return fmt.Errorf("github: parse what blocks %s#%d: %w", repo, num, err)
+	}
+	for _, b := range blockers {
+		if b.Number != bNum {
+			continue
+		}
+		if o, r, _, err := parseIssueURL(b.HTMLURL); err != nil || o+"/"+r == bRepo {
+			return nil
+		}
+	}
+	out, err = t.gh.Run(ctx, "api", issuePath(bRepo, bNum))
+	if err != nil {
+		return fmt.Errorf("github: read %s#%d: %w", bRepo, bNum, err)
+	}
+	var b createdIssue
+	if err := json.Unmarshal(out, &b); err != nil {
+		return fmt.Errorf("github: parse %s#%d: %w", bRepo, bNum, err)
+	}
+	if _, err := t.gh.Run(ctx, "api", "-X", "POST", deps, "-F", fmt.Sprintf("issue_id=%d", b.ID)); err != nil {
+		return fmt.Errorf("github: link %s#%d as blocking %s#%d: %w", bRepo, bNum, repo, num, err)
+	}
+	return nil
+}
+
+// repoNear is the repository of the issue whose handle is near, or the
+// tracked repository when near is empty.
+func (t *Tracker) repoNear(ctx context.Context, near string) (string, error) {
+	if near == "" {
+		return t.resolveRepo(ctx)
+	}
+	repo, _, err := decodeHandle(near)
+	return repo, err
+}
+
 // fetchIssueBody runs `gh issue view <num> --json body --repo <owner>/<repo>`
 // and returns the decoded body string. Argv order matches the pre-Tracker
 // call sites in actions/bindings.go and gates/bindings.go so their tests'

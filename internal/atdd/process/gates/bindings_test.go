@@ -390,6 +390,12 @@ func (f fakeTracker) Subtypes(_ context.Context, _ tracker.Issue) ([]string, err
 func (f fakeTracker) ReadBody(context.Context, tracker.Issue) (string, error) {
 	panic("fakeTracker.ReadBody: not implemented")
 }
+func (f fakeTracker) CreateIssue(context.Context, string, tracker.NewIssue) (tracker.Issue, bool, error) {
+	panic("fakeTracker.CreateIssue: not implemented")
+}
+func (f fakeTracker) LinkBlocker(context.Context, string, string) error {
+	panic("fakeTracker.LinkBlocker: not implemented")
+}
 func (f fakeTracker) WriteBody(context.Context, tracker.Issue, string) error {
 	panic("fakeTracker.WriteBody: not implemented")
 }

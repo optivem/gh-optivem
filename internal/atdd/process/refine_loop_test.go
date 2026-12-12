@@ -13,6 +13,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/process/gates"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
@@ -219,11 +220,20 @@ func TestExecuteAgent_PostRejectionStillHalts(t *testing.T) {
 }
 
 // bodyTracker is a tracker.Tracker holding one ticket body: ReadBody returns
-// it and WriteBody replaces it, counting the writes. The other methods are
-// never reached by refine-ticket's body steps.
+// it and WriteBody replaces it, counting the writes. CreateIssue and
+// LinkBlocker go to the real github adapter over gh (the cover-legacy step).
+// The other methods are never reached by refine-ticket's body steps.
 type bodyTracker struct {
 	body   string
 	writes int
+	gh     *github.Tracker
+}
+
+func (b *bodyTracker) CreateIssue(ctx context.Context, near string, n tracker.NewIssue) (tracker.Issue, bool, error) {
+	return b.gh.CreateIssue(ctx, near, n)
+}
+func (b *bodyTracker) LinkBlocker(ctx context.Context, blocked, blocker string) error {
+	return b.gh.LinkBlocker(ctx, blocked, blocker)
 }
 
 func (b *bodyTracker) FindIssue(context.Context, string) (tracker.Issue, error) {
@@ -283,7 +293,11 @@ func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, relate
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	tk := &bodyTracker{body: refineStoryBody}
+	ghTracker, err := github.New("https://github.com/example/shop", gh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := &bodyTracker{body: refineStoryBody, gh: ghTracker}
 	prompter := &queuePrompter{answers: answers}
 	var stdout bytes.Buffer
 	realActions := actions.New()
@@ -429,7 +443,8 @@ func writeAcceptanceTest(t *testing.T, repoDir, tags string) {
 
 // fakeGh answers the GitHub REST calls of the cover-legacy step: the open
 // cover-legacy tasks (openTasks, JSON), a filed task (#51), the story's
-// blockers (none) and the link. It records every call.
+// blockers (none), a read of the blocker (#51 or #33) and the link. It
+// records every call.
 type fakeGh struct {
 	openTasks string
 	calls     []string
@@ -448,6 +463,10 @@ func (g *fakeGh) Run(_ context.Context, args ...string) ([]byte, error) {
 		return []byte(`{"id":900,"number":51}`), nil
 	case strings.HasPrefix(call, "api repos/example/shop/issues/42/dependencies/blocked_by"):
 		return []byte("[]"), nil
+	case call == "api repos/example/shop/issues/51":
+		return []byte(`{"id":900,"number":51}`), nil
+	case call == "api repos/example/shop/issues/33":
+		return []byte(`{"id":700,"number":33}`), nil
 	default:
 		return []byte("{}"), nil
 	}

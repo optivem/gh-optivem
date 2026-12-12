@@ -35,6 +35,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -305,9 +306,188 @@ func (t *Tracker) WriteBody(_ context.Context, i tracker.Issue, body string) err
 	return nil
 }
 
+// CreateIssue files n as a new file in the board's backlog/ directory (the
+// status a filed ticket starts in), named `<NNN>-<slug>.md` with NNN one past
+// the highest numeric prefix on the board, and stages it with `git add` so a
+// later SetStatus can `git mv` it. The file carries frontmatter `type:` and
+// `subtype:`, the title as its H1, then n.Body. near is unused: a markdown
+// tracker has one board. With n.Key set, an open file (any directory but
+// done/) of the same subtype whose title or body names the key is returned
+// instead.
+func (t *Tracker) CreateIssue(ctx context.Context, _ string, n tracker.NewIssue) (tracker.Issue, bool, error) {
+	if strings.TrimSpace(n.Title) == "" {
+		return tracker.Issue{}, false, fmt.Errorf("markdown: CreateIssue requires a title")
+	}
+	files, err := t.boardFiles()
+	if err != nil {
+		return tracker.Issue{}, false, err
+	}
+	if n.Key != "" {
+		mentions := tracker.MentionRE(n.Key)
+		for _, f := range files {
+			if filepath.Base(filepath.Dir(f)) == statusDirName(tracker.StatusDone) {
+				continue
+			}
+			body, err := os.ReadFile(f)
+			if err != nil {
+				return tracker.Issue{}, false, fmt.Errorf("markdown: read %q: %w", f, err)
+			}
+			if !strings.EqualFold(frontmatterSubtype(string(body)), n.Subtype) || !mentions.Match(body) {
+				continue
+			}
+			i, err := t.issueFromFile(f)
+			return i, false, err
+		}
+	}
+	next := 1
+	for _, f := range files {
+		if m := numericPrefix.FindStringSubmatch(filepath.Base(f)); m != nil {
+			if v, err := strconv.Atoi(m[1]); err == nil && v >= next {
+				next = v + 1
+			}
+		}
+	}
+	dir := filepath.Join(t.boardDir, statusDirName(tracker.StatusBacklog))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return tracker.Issue{}, false, fmt.Errorf("markdown: mkdir %s: %w", dir, err)
+	}
+	name := fmt.Sprintf("%03d", next)
+	if slug := slugify(n.Title); slug != "" {
+		name += "-" + slug
+	}
+	abs := filepath.Join(dir, name+".md")
+	var b strings.Builder
+	if n.Kind != "" || n.Subtype != "" {
+		b.WriteString("---\n")
+		if n.Kind != "" {
+			b.WriteString("type: " + strings.ToLower(n.Kind) + "\n")
+		}
+		if n.Subtype != "" {
+			b.WriteString("subtype: " + n.Subtype + "\n")
+		}
+		b.WriteString("---\n")
+	}
+	b.WriteString("# " + strings.TrimSpace(n.Title) + "\n\n" + n.Body)
+	if err := os.WriteFile(abs, []byte(b.String()), 0o644); err != nil {
+		return tracker.Issue{}, false, fmt.Errorf("markdown: write %q: %w", abs, err)
+	}
+	rel, err := filepath.Rel(t.boardDir, abs)
+	if err != nil {
+		return tracker.Issue{}, false, fmt.Errorf("markdown: relpath %s: %w", abs, err)
+	}
+	if _, err := t.git.Run(ctx, "add", rel); err != nil {
+		return tracker.Issue{}, false, fmt.Errorf("markdown: git add %s: %w", rel, err)
+	}
+	i, err := t.issueFromFile(abs)
+	return i, true, err
+}
+
+// LinkBlocker adds the blocker file's ID to the `blocked-by:` frontmatter
+// field of the blocked file (a comma-separated list of IDs), adding the
+// field, or a frontmatter block, when missing. An ID already listed is left
+// alone.
+func (t *Tracker) LinkBlocker(_ context.Context, blocked, blocker string) error {
+	if blocked == "" || blocker == "" {
+		return fmt.Errorf("markdown: LinkBlocker requires both handles")
+	}
+	if _, err := os.Stat(blocker); err != nil {
+		return fmt.Errorf("markdown: blocker %q: %w", blocker, err)
+	}
+	id := strings.TrimSuffix(filepath.Base(blocker), ".md")
+	info, err := os.Stat(blocked)
+	if err != nil {
+		return fmt.Errorf("markdown: read %q: %w", blocked, err)
+	}
+	raw, err := os.ReadFile(blocked)
+	if err != nil {
+		return fmt.Errorf("markdown: read %q: %w", blocked, err)
+	}
+	body := string(raw)
+	var updated string
+	if fm := frontmatterTypePattern.FindStringSubmatchIndex(body); fm != nil {
+		block := body[fm[2]:fm[3]]
+		if m := frontmatterBlockedByLine.FindStringSubmatchIndex(block); m != nil {
+			var ids []string
+			for _, v := range strings.Split(block[m[2]:m[3]], ",") {
+				if v = strings.TrimSpace(v); v != "" {
+					if v == id {
+						return nil
+					}
+					ids = append(ids, v)
+				}
+			}
+			ids = append(ids, id)
+			block = block[:m[2]] + strings.Join(ids, ", ") + block[m[3]:]
+		} else {
+			block += "\nblocked-by: " + id
+		}
+		updated = body[:fm[2]] + block + body[fm[3]:]
+	} else {
+		updated = "---\nblocked-by: " + id + "\n---\n" + body
+	}
+	if err := os.WriteFile(blocked, []byte(updated), info.Mode().Perm()); err != nil {
+		return fmt.Errorf("markdown: write %q: %w", blocked, err)
+	}
+	return nil
+}
+
+// blockedBy returns the IDs in the file's `blocked-by:` frontmatter field.
+func blockedBy(body string) []string {
+	var ids []string
+	for _, v := range strings.Split(frontmatterField(body, frontmatterBlockedByLine), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			ids = append(ids, v)
+		}
+	}
+	return ids
+}
+
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
+
+// numericPrefix captures the leading number of an item file name (001-x.md).
+var numericPrefix = regexp.MustCompile(`^(\d+)`)
+
+// slugify turns a title into a lowercase, hyphen-separated file name part.
+func slugify(title string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(title) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	return strings.TrimSuffix(b.String(), "-")
+}
+
+// boardFiles lists every item file (`<status>/<id>.md`) on the board.
+func (t *Tracker) boardFiles() ([]string, error) {
+	entries, err := os.ReadDir(t.boardDir)
+	if err != nil {
+		return nil, fmt.Errorf("markdown: read board dir: %w", err)
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		items, err := os.ReadDir(filepath.Join(t.boardDir, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("markdown: read %s: %w", e.Name(), err)
+		}
+		for _, it := range items {
+			if !it.IsDir() && strings.HasSuffix(it.Name(), ".md") {
+				files = append(files, filepath.Join(t.boardDir, e.Name(), it.Name()))
+			}
+		}
+	}
+	return files, nil
+}
 
 // issueFromFile builds a tracker.Issue from a file path. Title is the
 // first H1 in the file; on absence (or read error) the filename sans
@@ -336,6 +516,7 @@ func (t *Tracker) issueFromFile(absPath string) (tracker.Issue, error) {
 var frontmatterTypePattern = regexp.MustCompile(`(?s)\A---\s*\n(.*?)\n---\s*\n`)
 var frontmatterTypeLine = regexp.MustCompile(`(?m)^type:\s*(\S+)\s*$`)
 var frontmatterSubtypeLine = regexp.MustCompile(`(?m)^subtype:\s*(\S+)\s*$`)
+var frontmatterBlockedByLine = regexp.MustCompile(`(?m)^blocked-by:[ \t]*(.*?)[ \t]*$`)
 
 // frontmatterType extracts the value of a `type:` field from a YAML
 // frontmatter block at the top of body. Returns "" when no

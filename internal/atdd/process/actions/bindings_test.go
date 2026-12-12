@@ -2364,6 +2364,12 @@ func (f *fakeTracker) ReadBody(_ context.Context, _ tracker.Issue) (string, erro
 	f.readCalled = true
 	return f.body, f.readErr
 }
+func (f *fakeTracker) CreateIssue(context.Context, string, tracker.NewIssue) (tracker.Issue, bool, error) {
+	panic("fakeTracker.CreateIssue: not implemented")
+}
+func (f *fakeTracker) LinkBlocker(context.Context, string, string) error {
+	panic("fakeTracker.LinkBlocker: not implemented")
+}
 func (f *fakeTracker) WriteBody(_ context.Context, _ tracker.Issue, body string) error {
 	if f.writeErr != nil {
 		return f.writeErr
