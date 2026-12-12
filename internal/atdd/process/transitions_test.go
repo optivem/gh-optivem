@@ -935,9 +935,11 @@ func TestRedesignExternalSystemStructure_Wiring(t *testing.T) {
 
 	// 1. Upfront guards: ESCC-required (the redesign path's only selection source)
 	//    then the shared registered-systems guard, before the per-system anchor.
-	if cyc.Start != "VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC" {
-		t.Errorf("redesign-external start = %q, want VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC", cyc.Start)
+	//    The behaviour guard's base record comes first (optivem/gh-optivem#344).
+	if cyc.Start != "RECORD_BEHAVIOUR_BASE" {
+		t.Errorf("redesign-external start = %q, want RECORD_BEHAVIOUR_BASE", cyc.Start)
 	}
+	wantEdge(t, cyc, "RECORD_BEHAVIOUR_BASE", "VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC", "")
 	if got := cyc.Nodes["VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC"].Raw.Action; got != "validate-redesign-external-requires-escc" {
 		t.Errorf("ESCC guard action = %q, want validate-redesign-external-requires-escc", got)
 	}

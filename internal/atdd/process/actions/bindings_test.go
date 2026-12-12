@@ -145,6 +145,8 @@ func TestRegisterAll_AllActionsRegistered(t *testing.T) {
 		"record-start-commits",
 		"check-system-unchanged",
 		"check-no-assertion-removed",
+		"record-behaviour-base",
+		"check-behaviour-unchanged",
 		"select-next-use-case",
 		"restamp-current-use-case",
 		"delete-use-case-criteria",

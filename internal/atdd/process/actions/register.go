@@ -195,6 +195,13 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("record-start-commits", a.recordStartCommits)
 	r.Register("check-system-unchanged", a.checkSystemUnchanged)
 	r.Register("check-no-assertion-removed", a.checkNoAssertionRemoved)
+	// Structural-cycle behaviour guard (optivem/gh-optivem#344):
+	// record-behaviour-base pins the system-test HEAD at the cycle's start
+	// (kept across resumes); check-behaviour-unchanged stamps
+	// behaviour-unchanged for GATE_BEHAVIOUR_UNCHANGED, whose false arm halts
+	// naming the changed acceptance-test / DSL-port files. See behaviour_check.go.
+	r.Register("record-behaviour-base", a.recordBehaviourBase)
+	r.Register("check-behaviour-unchanged", a.checkBehaviourUnchanged)
 	// Characterize use case loop (plan 20261110-1130). select-next-use-case
 	// pops the call site's next use case (use-case-left for GATE_USE_CASE_LEFT)
 	// and re-derives its State (use-case-id, ESCC keys, criteria, tagged

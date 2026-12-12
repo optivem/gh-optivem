@@ -87,6 +87,7 @@ func TestRegisterAll_AllBindingsRegistered(t *testing.T) {
 		"story-merge-needed",
 		"system-unchanged",
 		"no-assertion-removed",
+		"behaviour-unchanged",
 		"use-case-left",
 		"dependency-to-spec-left",
 		"characterize",

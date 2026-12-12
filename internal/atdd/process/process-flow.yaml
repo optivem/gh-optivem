@@ -901,8 +901,16 @@ processes:
   redesign-system-structure:
     name: "Redesign System Structure"
     diagram-section-order: 6
-    start: UPDATE_SYSTEM_DRIVER_ADAPTERS
+    start: RECORD_BEHAVIOUR_BASE
     nodes:
+      # Behaviour guard (optivem/gh-optivem#344): pins the system-test HEAD
+      # so CHECK_BEHAVIOUR_UNCHANGED can refuse any acceptance-test or
+      # DSL-interface change this structural cycle makes.
+      - id: RECORD_BEHAVIOUR_BASE
+        type: service-task
+        action: record-behaviour-base
+        name: "Record Behaviour Base"
+
       - id: UPDATE_SYSTEM_DRIVER_ADAPTERS
         type: sub-flow
         process: update-system-driver-adapters
@@ -925,13 +933,31 @@ processes:
         name: "Update System"
         tdd-stage: green
 
+      - id: CHECK_BEHAVIOUR_UNCHANGED
+        type: service-task
+        action: check-behaviour-unchanged
+        name: "Check Acceptance Tests and DSL Interface Unchanged"
+
+      - id: GATE_BEHAVIOUR_UNCHANGED
+        type: branch
+        binding: behaviour-unchanged
+        name: "Behaviour Unchanged?"
+
+      - id: BEHAVIOUR_CHANGED_HALT
+        type: halt
+        name: "Behaviour Changed — a structural change keeps the acceptance tests and the DSL interface; revert the listed files and re-run"
+
       - id: REDESIGN_END
         type: end-event
         name: "System Structure Redesigned"
 
     sequence-flows:
+      - {from: RECORD_BEHAVIOUR_BASE, to: UPDATE_SYSTEM_DRIVER_ADAPTERS}
       - {from: UPDATE_SYSTEM_DRIVER_ADAPTERS,  to: IMPLEMENT_AND_VERIFY_SYSTEM}
-      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,    to: REDESIGN_END}
+      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,    to: CHECK_BEHAVIOUR_UNCHANGED}
+      - {from: CHECK_BEHAVIOUR_UNCHANGED, to: GATE_BEHAVIOUR_UNCHANGED}
+      - {from: GATE_BEHAVIOUR_UNCHANGED, to: REDESIGN_END, when: "behaviour-unchanged == true"}
+      - {from: GATE_BEHAVIOUR_UNCHANGED, to: BEHAVIOUR_CHANGED_HALT, when: "behaviour-unchanged == false"}
 
   # External-side sibling of `redesign-system-structure`. Reshapes an external
   # response contract on BOTH sides of the boundary, per registered external
@@ -968,8 +994,16 @@ processes:
   redesign-external-system-structure:
     name: "Redesign External System Structure"
     diagram-section-order: 7
-    start: VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC
+    start: RECORD_BEHAVIOUR_BASE
     nodes:
+      # Behaviour guard (optivem/gh-optivem#344): pins the system-test HEAD
+      # so CHECK_BEHAVIOUR_UNCHANGED can refuse any acceptance-test or
+      # DSL-interface change this structural cycle makes.
+      - id: RECORD_BEHAVIOUR_BASE
+        type: service-task
+        action: record-behaviour-base
+        name: "Record Behaviour Base"
+
       - id: VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC
         type: service-task
         action: validate-redesign-external-requires-escc
@@ -1006,15 +1040,33 @@ processes:
         name: "Update System"
         tdd-stage: green
 
+      - id: CHECK_BEHAVIOUR_UNCHANGED
+        type: service-task
+        action: check-behaviour-unchanged
+        name: "Check Acceptance Tests and DSL Interface Unchanged"
+
+      - id: GATE_BEHAVIOUR_UNCHANGED
+        type: branch
+        binding: behaviour-unchanged
+        name: "Behaviour Unchanged?"
+
+      - id: BEHAVIOUR_CHANGED_HALT
+        type: halt
+        name: "Behaviour Changed — a structural change keeps the acceptance tests and the DSL interface; revert the listed files and re-run"
+
       - id: REDESIGN_EXTERNAL_END
         type: end-event
         name: "External System Structure Redesigned"
 
     sequence-flows:
+      - {from: RECORD_BEHAVIOUR_BASE, to: VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC}
       - {from: VALIDATE_REDESIGN_EXTERNAL_REQUIRES_ESCC, to: VALIDATE_EXTERNAL_SYSTEMS_REGISTERED}
       - {from: VALIDATE_EXTERNAL_SYSTEMS_REGISTERED,     to: REDESIGN_EXTERNAL_SYSTEM}
       - {from: REDESIGN_EXTERNAL_SYSTEM,                 to: IMPLEMENT_AND_VERIFY_SYSTEM}
-      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,              to: REDESIGN_EXTERNAL_END}
+      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,              to: CHECK_BEHAVIOUR_UNCHANGED}
+      - {from: CHECK_BEHAVIOUR_UNCHANGED, to: GATE_BEHAVIOUR_UNCHANGED}
+      - {from: GATE_BEHAVIOUR_UNCHANGED, to: REDESIGN_EXTERNAL_END, when: "behaviour-unchanged == true"}
+      - {from: GATE_BEHAVIOUR_UNCHANGED, to: BEHAVIOUR_CHANGED_HALT, when: "behaviour-unchanged == false"}
 
   # Per-external-system reshape body unrolled by UnrollExternalSystems from the
   # redesign-external-system-structure REDESIGN_EXTERNAL_SYSTEM anchor (plan
@@ -1284,8 +1336,16 @@ processes:
   refactor-system-structure:
     name: "Refactor System Structure"
     diagram-section-order: 8
-    start: RESOLVE_TEST_USE_CASES
+    start: RECORD_BEHAVIOUR_BASE
     nodes:
+      # Behaviour guard (optivem/gh-optivem#344): pins the system-test HEAD
+      # so CHECK_BEHAVIOUR_UNCHANGED can refuse any acceptance-test or
+      # DSL-interface change this structural cycle makes.
+      - id: RECORD_BEHAVIOUR_BASE
+        type: service-task
+        action: record-behaviour-base
+        name: "Record Behaviour Base"
+
       - id: RESOLVE_TEST_USE_CASES
         type: service-task
         action: resolve-test-use-cases
@@ -1308,21 +1368,47 @@ processes:
         name: "Refactor System"
         tdd-stage: refactor
 
+      - id: CHECK_BEHAVIOUR_UNCHANGED
+        type: service-task
+        action: check-behaviour-unchanged
+        name: "Check Acceptance Tests and DSL Interface Unchanged"
+
+      - id: GATE_BEHAVIOUR_UNCHANGED
+        type: branch
+        binding: behaviour-unchanged
+        name: "Behaviour Unchanged?"
+
+      - id: BEHAVIOUR_CHANGED_HALT
+        type: halt
+        name: "Behaviour Changed — a structural change keeps the acceptance tests and the DSL interface; revert the listed files and re-run"
+
       - id: REFACTOR_SYSTEM_STRUCTURE_END
         type: end-event
         name: "System Structure Refactored"
 
     sequence-flows:
+      - {from: RECORD_BEHAVIOUR_BASE, to: RESOLVE_TEST_USE_CASES}
       - {from: RESOLVE_TEST_USE_CASES,          to: IMPLEMENT_AND_VERIFY_SYSTEM}
-      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,     to: REFACTOR_SYSTEM_STRUCTURE_END}
+      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,     to: CHECK_BEHAVIOUR_UNCHANGED}
+      - {from: CHECK_BEHAVIOUR_UNCHANGED, to: GATE_BEHAVIOUR_UNCHANGED}
+      - {from: GATE_BEHAVIOUR_UNCHANGED, to: REFACTOR_SYSTEM_STRUCTURE_END, when: "behaviour-unchanged == true"}
+      - {from: GATE_BEHAVIOUR_UNCHANGED, to: BEHAVIOUR_CHANGED_HALT, when: "behaviour-unchanged == false"}
 
   # RESOLVE_TEST_USE_CASES: as in refactor-system-structure (the review's
   # EXECUTE_TEST_PLAN binds test-use-cases).
   refactor-test-structure:
     name: "Refactor Test Structure"
     diagram-section-order: 9
-    start: RESOLVE_TEST_USE_CASES
+    start: RECORD_BEHAVIOUR_BASE
     nodes:
+      # Behaviour guard (optivem/gh-optivem#344): pins the system-test HEAD
+      # so CHECK_BEHAVIOUR_UNCHANGED can refuse any acceptance-test or
+      # DSL-interface change this structural cycle makes.
+      - id: RECORD_BEHAVIOUR_BASE
+        type: service-task
+        action: record-behaviour-base
+        name: "Record Behaviour Base"
+
       - id: RESOLVE_TEST_USE_CASES
         type: service-task
         action: resolve-test-use-cases
@@ -1338,13 +1424,31 @@ processes:
           # Inherited by refactor-and-verify-tests' VERIFY_TESTS_PASS.
           test-use-cases: ${refactor-test-use-cases}
 
+      - id: CHECK_BEHAVIOUR_UNCHANGED
+        type: service-task
+        action: check-behaviour-unchanged
+        name: "Check Acceptance Tests and DSL Interface Unchanged"
+
+      - id: GATE_BEHAVIOUR_UNCHANGED
+        type: branch
+        binding: behaviour-unchanged
+        name: "Behaviour Unchanged?"
+
+      - id: BEHAVIOUR_CHANGED_HALT
+        type: halt
+        name: "Behaviour Changed — a structural change keeps the acceptance tests and the DSL interface; revert the listed files and re-run"
+
       - id: REFACTOR_TEST_STRUCTURE_END
         type: end-event
         name: "Test Structure Refactored"
 
     sequence-flows:
+      - {from: RECORD_BEHAVIOUR_BASE, to: RESOLVE_TEST_USE_CASES}
       - {from: RESOLVE_TEST_USE_CASES,         to: REFACTOR_AND_VERIFY_TESTS}
-      - {from: REFACTOR_AND_VERIFY_TESTS,      to: REFACTOR_TEST_STRUCTURE_END}
+      - {from: REFACTOR_AND_VERIFY_TESTS,      to: CHECK_BEHAVIOUR_UNCHANGED}
+      - {from: CHECK_BEHAVIOUR_UNCHANGED, to: GATE_BEHAVIOUR_UNCHANGED}
+      - {from: GATE_BEHAVIOUR_UNCHANGED, to: REFACTOR_TEST_STRUCTURE_END, when: "behaviour-unchanged == true"}
+      - {from: GATE_BEHAVIOUR_UNCHANGED, to: BEHAVIOUR_CHANGED_HALT, when: "behaviour-unchanged == false"}
 
   # Legacy baseline (plan 20261110-1130): `gh optivem characterize` baselines a
   # whole legacy system with characterization tests, one use case per call

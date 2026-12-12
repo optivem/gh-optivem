@@ -144,6 +144,19 @@ own tickets (`task/refactor-tests`, `task/redesign-system`,
 Only `change-system-behavior` gets the refactor step — the other cycles have no
 GREEN moment that triggers a follow-on refactor.
 
+## Structural cycles keep behaviour
+
+Behaviour is what the acceptance tests and the DSL interface (`dsl-port`) describe,
+and a structural change keeps both (optivem/gh-optivem#344). Every structural cycle
+(`refactor-system-structure`, `refactor-test-structure`, `redesign-system-structure`,
+`redesign-external-system-structure`) starts with `record-behaviour-base`, which pins
+the system-test repo HEAD (kept on resume), and ends with `check-behaviour-unchanged`:
+any file under the `at-test` or `dsl-port` paths that differs from that commit, or is
+new and untracked, halts the run and names the files. The check runs after the
+cycle's last verify, which has no suite or test-name filter (every suite on every
+channel; the touched use cases may narrow it). `redesign-system-structure` also keeps
+the system driver ports: its agents read `system-driver-port` but never write it.
+
 ## Redesign-external reshapes both sides of the contract
 
 A `redesign-external-system-structure` ticket reshapes an external response

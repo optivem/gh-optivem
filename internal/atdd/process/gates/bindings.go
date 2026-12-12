@@ -204,6 +204,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// loop actions stamp these bools immediately upstream.
 	r.Register("system-unchanged", b.systemUnchanged)
 	r.Register("no-assertion-removed", b.noAssertionRemoved)
+	// Structural-cycle behaviour guard (optivem/gh-optivem#344):
+	// check-behaviour-unchanged stamps the bool immediately upstream.
+	r.Register("behaviour-unchanged", b.behaviourUnchanged)
 	r.Register("use-case-left", b.useCaseLeft)
 	// dependency-to-spec-left: next-unspecced-dependency found a use case the
 	// current one depends on with no spec yet (optivem/gh-optivem#307).
@@ -604,6 +607,12 @@ func (b bindings) systemUnchanged(ctx *statemachine.Context) statemachine.Outcom
 // check-no-assertion-removed always stamps it.
 func (b bindings) noAssertionRemoved(ctx *statemachine.Context) statemachine.Outcome {
 	return boolStateGate(ctx, "no-assertion-removed")
+}
+
+// behaviourUnchanged is GATE_BEHAVIOUR_UNCHANGED in the structural cycles;
+// check-behaviour-unchanged always stamps it.
+func (b bindings) behaviourUnchanged(ctx *statemachine.Context) statemachine.Outcome {
+	return boolStateGate(ctx, "behaviour-unchanged")
 }
 
 // useCaseLeft is GATE_USE_CASE_LEFT in characterize; pick-next-use-case

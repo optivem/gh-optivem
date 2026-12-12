@@ -43,6 +43,13 @@ type codeReviewScenario struct {
 	useCaseIDs   []string   // reviewer's refactor-use-case-ids (nil = omitted)
 	merged       string     // the story's merged-criteria in State ("" = none)
 	process      string     // process to run ("" = review-code-and-architecture)
+	// repoPath, when set, wires the real behaviour guard actions
+	// (record-behaviour-base, check-behaviour-unchanged) over this git repo
+	// with behaviourGuardConfig; unset, the guard is scripted to pass.
+	repoPath string
+	// agentWrites are files (repo-relative path -> content) every refactorer
+	// dispatch writes into repoPath.
+	agentWrites map[string]string
 }
 
 // codeReviewRun is the observable trail of one walk.
@@ -54,19 +61,26 @@ type codeReviewRun struct {
 	commits       []string          // commit layers, in order
 	fullSuiteRuns int               // verify runs with no suite/test/use-case filter
 	useCaseRuns   []string          // --use-case selection of each verify run ("" = whole suite)
+	testRuns      []string          // "suite=<s> test-names=<t>" of each verify run, in order
 	err           error
 }
 
-func codeReviewActionFn(realActions *actions.Registry, run *codeReviewRun) func(string) statemachine.NodeFn {
+func codeReviewActionFn(realActions *actions.Registry, run *codeReviewRun, realGuard bool) func(string) statemachine.NodeFn {
 	return func(name string) statemachine.NodeFn {
 		switch name {
 		case "reset-code-review", "summarize-refactoring-plan", "record-human-review-issues", "resolve-test-use-cases":
 			return realActions.Lookup(name)
+		case "record-behaviour-base", "check-behaviour-unchanged":
+			if realGuard {
+				return realActions.Lookup(name)
+			}
 		}
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			switch name {
 			case "validate-outputs-and-scopes":
 				ctx.Set("outputs-and-scopes-valid", true)
+			case "check-behaviour-unchanged":
+				ctx.Set("behaviour-unchanged", true)
 			case "resolve-channel":
 				ctx.Set("channel-touched", true)
 			case "resolve-inner-loop":
@@ -86,6 +100,7 @@ func recordRunCommand(ctx *statemachine.Context, run *codeReviewRun) {
 		ctx.Set("test-outcome", "pass")
 		useCases := ctx.Params[actions.ParamTestUseCases]
 		run.useCaseRuns = append(run.useCaseRuns, useCases)
+		run.testRuns = append(run.testRuns, "suite="+ctx.Params["suite"]+" test-names="+ctx.Params["test-names"])
 		if ctx.Params["suite"] == "" && ctx.Params["test-names"] == "" && useCases == "" {
 			run.fullSuiteRuns++
 		}
@@ -134,8 +149,11 @@ func codeReviewAgentFn(sc codeReviewScenario, run *codeReviewRun) func(string) s
 			switch n {
 			case "code-architecture-reviewer":
 				setReviewerOutputs(ctx, sc)
-			case "system-refactorer", "test-refactorer":
+			case "system-refactorer", "test-refactorer", "system-driver-adapter-updater", "system-updater":
 				run.checklists[n] = ctx.Params["checklist"]
+				if err := writeAgentFiles(sc); err != nil {
+					return statemachine.Outcome{Err: err}
+				}
 			case "guidelines-updater":
 				run.issuesSeen = append(run.issuesSeen, ctx.Params["human-review-issues"])
 			case "human":
@@ -167,18 +185,24 @@ func runCodeReview(t *testing.T, sc codeReviewScenario) codeReviewRun {
 	}
 	prompter := &issuePrompter{issues: sc.humanIssues}
 	realActions := actions.New()
-	actions.RegisterAll(realActions, actions.Deps{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Prompter: prompter})
+	deps := actions.Deps{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Prompter: prompter}
+	if sc.repoPath != "" {
+		deps.Config = behaviourGuardConfig()
+		deps.RepoPath = sc.repoPath
+	}
+	actions.RegisterAll(realActions, deps)
 	realGates := gates.New()
 	gates.RegisterAll(realGates, gates.Deps{})
 
 	run := codeReviewRun{checklists: map[string]string{}}
-	eng.ActionFn = codeReviewActionFn(realActions, &run)
+	eng.ActionFn = codeReviewActionFn(realActions, &run, sc.repoPath != "")
 	eng.AgentFn = codeReviewAgentFn(sc, &run)
 	eng.GateFn = func(name string) statemachine.NodeFn {
 		switch name {
 		case "approval-outcome", "return-on-post-rejection", "reviewer-configured",
 			"refactoring-needed", "system-refactoring-plan-present",
-			"test-refactoring-plan-present", "human-review-issues-found":
+			"test-refactoring-plan-present", "human-review-issues-found",
+			"behaviour-unchanged":
 			return realGates.Lookup(name)
 		default:
 			return capLoopGateFn()(name)
