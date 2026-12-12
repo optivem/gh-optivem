@@ -566,7 +566,11 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	// disk and the verdict stamped before the table prints and the log file
 	// closes. Best-effort: a write failure warns to stderr and never alters
 	// the run outcome (D6), mirroring appendSummaryLine.
-	defer func() { finishRunDigest(opts, runState, repoPath, sCtx, runErr) }()
+	// handed is set when a gate handed the ticket to a person
+	// (optivem/gh-optivem#289): Run returns nil (exit 0), but the report
+	// and the digest say handed-to-human, not done.
+	var handed *statemachine.HandedToHumanError
+	defer func() { finishRunDigest(opts, runState, repoPath, sCtx, reportErr(runErr, handed)) }()
 
 	if opts.IssueNum > 0 {
 		if err := preResolveIssue(ctx, opts, sCtx, cfg); err != nil {
@@ -587,9 +591,9 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 
 	runErr = asReviewYield(eng.RunProcess(entryProcess, sCtx))
 	// A gate that failed its retry handed the ticket to a person
-	// (optivem/gh-optivem#289): a clean end, not a failure; the next call
-	// moves on (characterize: the next use case).
-	var handed *statemachine.HandedToHumanError
+	// (optivem/gh-optivem#289): a clean end (exit 0), not a failure; the next
+	// call moves on (characterize: the next use case). The report and the
+	// digest still say handed-to-human (reportErr), never done.
 	if errors.As(runErr, &handed) {
 		fmt.Fprintf(opts.Out.Phase, "%s. This call is done; the next one moves on.\n", handed.Error())
 		runErr = nil
@@ -702,11 +706,39 @@ func startFlowTree(opts Options, rs *runState, repoPath, runDir string) (*trace.
 	}
 }
 
+// reportErr is the verdict the report and the digest get: runErr, or the
+// hand-off to a person when the run ended with one (Run itself returns nil
+// then, exit 0, optivem/gh-optivem#289).
+func reportErr(runErr error, handed *statemachine.HandedToHumanError) error {
+	if runErr == nil && handed != nil {
+		return handed
+	}
+	return runErr
+}
+
+// digestResult is the digest's failure: nil for a hand-off to a person,
+// which the digest names on its own (runDigest.handedToHuman).
+func digestResult(err error) error {
+	var handed *statemachine.HandedToHumanError
+	if errors.As(err, &handed) {
+		return nil
+	}
+	return err
+}
+
 // finishRunDigest stamps the overall verdict into runState, writes the human
 // digest (summary.md) and echoes its path. Best-effort: a write failure warns
 // and never alters the run outcome.
 func finishRunDigest(opts Options, rs *runState, repoPath string, sCtx *statemachine.Context, runErr error) {
-	rs.setResult(runErr)
+	var handed *statemachine.HandedToHumanError
+	if errors.As(runErr, &handed) {
+		// A clean end (exit 0): the verdict is success, the digest names
+		// the hand-off.
+		rs.setResult(nil)
+	} else {
+		rs.setResult(runErr)
+		handed = nil
+	}
 	digestPath := rs.summaryMarkdownPath()
 	commits := commitsSince(repoPath, rs.baseSHA)
 	if opts.Report != nil {
@@ -719,7 +751,8 @@ func finishRunDigest(opts Options, rs *runState, repoPath string, sCtx *statemac
 		description:        sCtx.GetString("description"),
 		acceptanceCriteria: sCtx.GetString("acceptance-criteria"),
 		records:            rs.snapshotRecords(),
-		result:             runErr,
+		result:             digestResult(runErr),
+		handedToHuman:      handed,
 		commits:            commits,
 		compareURL:         compareURL(repoPath, rs.baseSHA, len(commits)),
 		steps:              rs.snapshotSteps(),

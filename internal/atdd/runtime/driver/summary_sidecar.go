@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
 // dispatchRecordJSON is the on-disk shape of one dispatch row in
@@ -323,8 +324,11 @@ type runDigest struct {
 	acceptanceCriteria string
 	records            []dispatchRecord
 	result             error
-	commits            []commitInfo
-	compareURL         string
+	// handedToHuman is set when a gate handed the ticket to a person
+	// (optivem/gh-optivem#289): a clean end that is not "succeeded".
+	handedToHuman *statemachine.HandedToHumanError
+	commits       []commitInfo
+	compareURL    string
 	// steps + wallClock back the digest's "Steps executed" section — the
 	// agents-and-commands execution timeline rendered by renderStepSummary.
 	// Empty steps omits the table body (a "_No steps_" note instead).
@@ -372,7 +376,9 @@ func renderRunDigest(w io.Writer, d runDigest) {
 	}
 
 	writeDigestHeading(w, d)
-	if d.result == nil {
+	if d.result == nil && d.handedToHuman != nil {
+		fmt.Fprintf(w, "**Result:** handed to a person: %s\n", d.handedToHuman.Error())
+	} else if d.result == nil {
 		fmt.Fprintln(w, "**Result:** ✅ succeeded")
 	} else {
 		fmt.Fprintf(w, "**Result:** ❌ failed: %s\n", d.result.Error())

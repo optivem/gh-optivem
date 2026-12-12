@@ -104,7 +104,10 @@ stdout, and the exit code tells the outcome:
 
   exit 0  "result":"done"            the run's use case is characterized, or every
                                      use case already has tests (or waits for a
-                                     person), or it was handed to a person
+                                     person)
+  exit 0  "result":"handed-to-human" a gate failed its one retry: "ticket" was
+                                     labelled human, "gate" names the gate,
+                                     "branch" holds the unfinished work
   exit 1  "result":"failed"          "failed_step" (when a step can be named) and
                                      "error"; also setup failures (preflight, config)
   exit 2  "result":"needs-approval"  an approval gate needs a human: "gate" (and its

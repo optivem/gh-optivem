@@ -278,29 +278,43 @@ func (a actions) freeParkingBranch(repo prstep.Repo, name string) (string, error
 	return "", fmt.Errorf("no free parking branch for %s", name)
 }
 
-// Secrets never go into a ticket comment: common token shapes, NAME=value
-// pairs whose name says token/key/secret/password, and the values of such
-// environment variables.
+// Secrets never go into a ticket comment: common token shapes, any PEM
+// block (also one whose BEGIN line is cut off: base64 lines up to an END
+// line), NAME=value pairs and JSON "name": value pairs whose name says
+// token/key/secret/password, Authorization header values, bearer tokens,
+// and the values of such environment variables. The whole text is masked
+// before the tail is taken, so a cut never splits a secret from the shape
+// that marks it.
 var (
-	secretShapes = regexp.MustCompile(`(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$))`)
+	secretShapes = regexp.MustCompile(`(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,})`)
+	pemBlock     = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(-----END [A-Z0-9 ]+-----|\z)`)
+	pemDangling  = regexp.MustCompile(`(?m)(?:^[ \t]*[A-Za-z0-9+/=]{16,}[ \t]*\r?\n)*^[ \t]*[A-Za-z0-9+/=]*-----END [A-Z0-9 ]+-----`)
+	secretJSON   = regexp.MustCompile(`(?i)("[A-Za-z0-9_.-]*(?:token|key|secret|password|passwd)[A-Za-z0-9_.-]*"\s*:\s*)("(?:[^"\\]|\\.)*"|[^\s,}\]]+)`)
 	secretPairs  = regexp.MustCompile(`(?i)\b([A-Z0-9_.-]*(token|key|secret|password|passwd)[A-Z0-9_.-]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)`)
+	authHeader   = regexp.MustCompile(`(?i)(\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic|token|digest)\s+)[^\s"',]+`)
+	bearerToken  = regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
 	secretEnv    = regexp.MustCompile(`(?i)(token|key|secret|password)`)
 )
 
 const handoffFailureMaxBytes = 4000
 
-// maskFailure truncates a failure tail for a ticket comment and masks
-// secrets in it.
+// maskFailure masks secrets in a failure text, then truncates it to its tail
+// for a ticket comment.
 func maskFailure(s string) string {
-	s = lastNLines(s, handoffFailureMaxLines)
 	for _, kv := range os.Environ() {
 		name, val, ok := strings.Cut(kv, "=")
 		if ok && len(val) >= 6 && secretEnv.MatchString(name) {
 			s = strings.ReplaceAll(s, val, "***")
 		}
 	}
+	s = pemBlock.ReplaceAllString(s, "***")
+	s = pemDangling.ReplaceAllString(s, "***")
 	s = secretShapes.ReplaceAllString(s, "***")
+	s = authHeader.ReplaceAllString(s, "${1}***")
+	s = bearerToken.ReplaceAllString(s, "${1}***")
+	s = secretJSON.ReplaceAllString(s, `${1}"***"`)
 	s = secretPairs.ReplaceAllString(s, "$1$3***")
+	s = lastNLines(s, handoffFailureMaxLines)
 	if len(s) > handoffFailureMaxBytes {
 		s = "..." + s[len(s)-handoffFailureMaxBytes:]
 	}

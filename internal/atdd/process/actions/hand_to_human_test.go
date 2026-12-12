@@ -181,3 +181,40 @@ func TestHandToHuman_NoTicketHalts(t *testing.T) {
 		t.Error("no decision param: want an error")
 	}
 }
+
+// The whole failure is masked before its tail is taken: a PEM block whose
+// BEGIN line falls outside the tail, a dangling one, JSON-quoted secrets and
+// Authorization header values never reach the comment.
+func TestMaskFailure_MasksBeforeTheTail(t *testing.T) {
+	keyLines := []string{"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj", "MqzD6xJ1rN0wyVqP8sS3kQ4mQ2sQ9a8Z"}
+	var b strings.Builder
+	b.WriteString("-----BEGIN PRIVATE KEY-----\n")
+	for i := 0; i < handoffFailureMaxLines; i++ {
+		b.WriteString(keyLines[i%len(keyLines)] + "\n")
+	}
+	b.WriteString("-----END PRIVATE KEY-----\nafter the key\n")
+	for name, tc := range map[string]struct {
+		in    string
+		leaks []string
+		keeps string
+	}{
+		"PEM block cut by the tail": {b.String(), keyLines, "after the key"},
+		"dangling PEM, no BEGIN": {"log line\n" + strings.Join(keyLines, "\n") + "\n-----END RSA PRIVATE KEY-----\nnext", keyLines, "log line"},
+		"certificate PEM": {"-----BEGIN CERTIFICATE-----\n" + keyLines[0] + "\n-----END CERTIFICATE-----\nok", keyLines[:1], "ok"},
+		"JSON-quoted secrets": {`{"password":"hunter22","api_token": "tok-abc123", "Secret": 12345678, "name":"keep"}`, []string{"hunter22", "tok-abc123", "12345678"}, `"name":"keep"`},
+		"Authorization headers": {"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\nauthorization: Basic dXNlcjpwYXNzd29yZA==\nplain", []string{"eyJhbGciOiJIUzI1NiJ9", "dXNlcjpwYXNzd29yZA=="}, "plain"},
+		"bare bearer token": {`curl -H "X: Bearer abcdefgh12345678" failed`, []string{"abcdefgh12345678"}, "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := maskFailure(tc.in)
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("masked = %q, leaks %q", got, leak)
+				}
+			}
+			if !strings.Contains(got, tc.keeps) {
+				t.Errorf("masked = %q, lost %q", got, tc.keeps)
+			}
+		})
+	}
+}

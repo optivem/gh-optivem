@@ -27,6 +27,11 @@ const (
 	// ResultWaitingForReview: a unit of work opened a PR (the PR step,
 	// optivem/gh-optivem#299) and waits for its merge; PR names it.
 	ResultWaitingForReview = "waiting-for-review"
+	// ResultHandedToHuman: a gate failed its one retry and handed the
+	// ticket to a person (label human, a comment saying what to decide,
+	// optivem/gh-optivem#289). A clean end, exit 0, but not done: Ticket,
+	// Gate and Branch (the parked unfinished work) name it.
+	ResultHandedToHuman = "handed-to-human"
 )
 
 // Process exit codes of a headless run, one per outcome. needs-approval shares
@@ -89,7 +94,8 @@ func wrapHeadlessGateNames(eng *statemachine.Engine) {
 
 // RunReport is the headless result printed as one JSON line on stdout.
 type RunReport struct {
-	// Result is "done", "failed" or "needs-approval".
+	// Result is "done", "failed", "needs-approval", "waiting-for-review" or
+	// "handed-to-human".
 	Result string `json:"result"`
 	// Issue is the issue number the run was for.
 	Issue int `json:"issue,omitempty"`
@@ -104,8 +110,13 @@ type RunReport struct {
 	// PR is the review pull request a unit of work waits on (result
 	// "waiting-for-review") or that was closed unmerged (result
 	// "needs-approval", the ticket labelled human).
-	PR    string `json:"pr,omitempty"`
-	Error string `json:"error,omitempty"`
+	PR string `json:"pr,omitempty"`
+	// Ticket and Branch name the ticket handed to a person and the branch
+	// holding the parked unfinished work (result "handed-to-human", Gate is
+	// the gate that failed its retry).
+	Ticket string `json:"ticket,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Error  string `json:"error,omitempty"`
 	// Commits are the commits the run made, oldest first.
 	Commits []ReportCommit `json:"commits"`
 	// Steps is the token usage of each agent step, in execution order;
@@ -146,11 +157,12 @@ type ReportStep struct {
 	ReportTokens
 }
 
-// ExitCode is the process exit code for the report's outcome: 0 done, 1
+// ExitCode is the process exit code for the report's outcome: 0 done and
+// handed-to-human, 1
 // failed, ExitCodePendingHuman (2) needs-approval and waiting-for-review.
 func (r RunReport) ExitCode() int {
 	switch r.Result {
-	case ResultDone:
+	case ResultDone, ResultHandedToHuman:
 		return ExitCodeDone
 	case ResultNeedsApproval, ResultWaitingForReview:
 		return ExitCodePendingHuman
@@ -231,9 +243,14 @@ func buildRunReport(issue int, rs *runState, commits []commitInfo, runErr error)
 	var pending *PendingHumanError
 	var waiting *statemachine.WaitingForReviewError
 	var closed *statemachine.ReviewClosedError
+	var handed *statemachine.HandedToHumanError
 	switch {
 	case runErr == nil:
 		r.Result = ResultDone
+	case errors.As(runErr, &handed):
+		r.Result = ResultHandedToHuman
+		r.Gate, r.Ticket, r.Branch = handed.Gate, handed.Ticket, handed.Branch
+		r.Error = handed.Error()
 	case errors.As(runErr, &waiting):
 		r.Result = ResultWaitingForReview
 		r.PR = waiting.PR

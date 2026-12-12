@@ -460,6 +460,7 @@ One contract, shared by `implement --headless`, `characterize --headless` and `k
 | Exit code | `result` | Meaning |
 | --- | --- | --- |
 | `0` | `done` | Every step passed. |
+| `0` | `handed-to-human` | A gate failed its one retry (characterize, optivem/gh-optivem#289): the ticket was labelled `human` with a comment saying what to decide, and the run ended cleanly. `ticket`, `gate` and `branch` (the parked unfinished work, when there is any) name it; the next run moves on. |
 | `1` | `failed` | A step failed, or setup failed (preflight, config). `failed_step` (and `failed_channel`) name the step when one can be named; `error` is always set. |
 | `2` | `needs-approval` | An approval gate needs a human. `gate` names it and `question` is what it asks. The run stopped at a clean point, discarding uncommitted edits, and resumes from the last committed phase when re-run with an operator present. The plugin parks the ticket with that question. |
 
@@ -467,7 +468,7 @@ One contract, shared by `implement --headless`, `characterize --headless` and `k
 {"result":"done","issue":42,"commits":[{"sha":"a1b2c3d","subject":"..."}],"steps":[{"step":"acceptance-test-writer","model":"opus","auth":"none","input_tokens":1200,"cache_read_input_tokens":50000,"cache_creation_input_tokens":3000,"output_tokens":800,"cost_usd":0.41}],"tokens":{"input_tokens":1200,"cache_read_input_tokens":50000,"cache_creation_input_tokens":3000,"output_tokens":800,"cost_usd":0.41}}
 ```
 
-Fields: `result`, `issue`, `failed_step`, `failed_channel`, `gate`, `question`, `error` (each only when it applies); `commits` (the commits the run made, oldest first, short SHA and subject); `steps` (one entry per agent step in execution order, with its `channel` and `attempt`/`attempt_max` when it has them, `model`, `auth` = the `apiKeySource`, and the token buckets of the exit banner and `run summary`: `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens`, plus `cost_usd`, the notional API price, not what a subscription pays); `tokens` (the same buckets summed over the run). The shape is additive: new fields may appear, existing ones keep their meaning. The same exit codes are listed in `gh optivem implement --help`, `gh optivem characterize --help` and `gh optivem kickoff --help`.
+Fields: `result`, `issue`, `failed_step`, `failed_channel`, `gate`, `question`, `ticket`, `branch`, `error` (each only when it applies); `commits` (the commits the run made, oldest first, short SHA and subject); `steps` (one entry per agent step in execution order, with its `channel` and `attempt`/`attempt_max` when it has them, `model`, `auth` = the `apiKeySource`, and the token buckets of the exit banner and `run summary`: `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens`, plus `cost_usd`, the notional API price, not what a subscription pays); `tokens` (the same buckets summed over the run). The shape is additive: new fields may appear, existing ones keep their meaning. The same exit codes are listed in `gh optivem implement --help`, `gh optivem characterize --help` and `gh optivem kickoff --help`.
 
 Per verb:
 
