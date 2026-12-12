@@ -83,7 +83,7 @@ func (r *storyRepo) CheckoutBranch(b string) error {
 // script: recorded, no effect.
 var storyScripted = map[string]bool{
 	"list-pending-tests": true, "remove-pending-tests": true, "apply-ac-policy": true, "resolve-inner-loop": true,
-	"check-refactor-signal": true,
+	"check-refactor-signal": true, "record-behaviour-base": true, "check-behaviour-unchanged": true,
 }
 
 // storyWalk is one story run over change-system-behavior.
@@ -170,6 +170,10 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 			case "resolve-test-use-cases":
 				// No use case narrows the refactor's verify run.
 				ctx.Set("refactor-test-use-cases", "")
+			case "check-behaviour-unchanged":
+				// The story's refactor keeps behaviour (behaviour_guard_test.go
+				// covers the real check).
+				ctx.Set("behaviour-unchanged", true)
 			case "check-refactor-signal":
 				// No static signal unless the test's setup preset one.
 				if _, ok := ctx.State["refactor-signal"]; !ok {
