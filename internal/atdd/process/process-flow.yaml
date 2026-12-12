@@ -3397,6 +3397,55 @@ processes:
     sequence-flows:
       - {from: EXECUTE_AGENT, to: WAT_END}
 
+  # The story's whole test side in one dispatch (optivem/gh-optivem#283): one
+  # agent writes the acceptance tests, the DSL and the system driver ports and
+  # adapters of every touched channel, from the criteria. Built on the
+  # one-agent characterize writer (write-legacy-acceptance-tests, #309), but
+  # with no read of the system at all: the story's system side does not exist
+  # yet, and the driver port the agent designs is the contract it is written
+  # against next. The combined scope lists no system code path.
+  write-story-tests:
+    name: "Write the Story's Test Side"
+    start: EXECUTE_AGENT
+    outputs:
+      - key: test-names
+        type: string-list
+      - key: scope-exception-files
+        type: string-list
+        optional: true
+      - key: scope-exception-reason
+        type: string
+        optional: true
+    nodes:
+      - id: EXECUTE_AGENT
+        type: sub-flow
+        process: execute-agent
+        name: "Dispatch the Agent"
+        params:
+          task-name: write-story-tests
+          agent: story-test-writer
+          # test-agent tier: the test side is the test contract; a person
+          # reviews it in the story's tests PR.
+          category: test-agent
+          reviewer: ""
+          approver-role: "QA and/or Developers"
+        read:  [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, system-driver-adapter-shared, external-system-driver-port, common, common-domain]
+        write: [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, system-driver-adapter-shared, common, common-domain]
+        scope-rationale: |
+          One agent writes the whole test side of a story (tests, DSL, system
+          driver ports and adapters of every channel), so it reads and writes
+          all of those layers. No system code path is in scope: the agent sees
+          the criteria and the test side's contract, never the system's code.
+          External system drivers were built by the separate contract step;
+          reading their port is allowed, changing them is out of scope.
+
+      - id: WRITE_STORY_TESTS_END
+        type: end-event
+        name: "Story Test Side Written"
+
+    sequence-flows:
+      - {from: EXECUTE_AGENT, to: WRITE_STORY_TESTS_END}
+
   write-contract-tests:
     name: "Write External System Contract Tests"
     start: EXECUTE_AGENT
