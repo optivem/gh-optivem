@@ -49,10 +49,7 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		"characterize-and-review-use-case-tests",
 		"review-pr",
 		"characterize-test-layers",
-		"write-use-case-criteria",
-		"characterize-at-layer",
-		"characterize-dsl-layer",
-		"characterize-adapter-layer",
+		"characterize-acceptance-tests",
 		"verify-system-unchanged",
 		"refresh-external-producer",
 		// HIGH
@@ -89,8 +86,7 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		"merge-use-cases",
 		"write-legacy-use-case-diagram",
 		"write-legacy-use-case-spec",
-		"write-legacy-use-case-narrative",
-		"write-legacy-use-case-criteria",
+		"write-legacy-acceptance-tests",
 		"fix-characterization-failing-tests",
 		"fix-characterization-passing-tests",
 		// MID — command tasks

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd"
 	"github.com/optivem/gh-optivem/internal/atdd/process"
 	"github.com/optivem/gh-optivem/internal/atdd/process/gates"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -33,9 +34,6 @@ const charMaxEvents = 5000
 // charUseCase is one use case's scripted behaviour.
 type charUseCase struct {
 	escc      bool // the criteria file declares ESCC (ticket-has-escc)
-	dslPort   bool // the AT writer adds DSL port methods (dsl-port-changed)
-	sysPort   bool // the DSL implementer changes system driver ports
-	extPort   bool // the DSL implementer changes external driver ports (late discovery)
 	ctDSLPort bool // the contract test writer changes DSL ports
 	// The spec flags behaviour that looks wrong (file-suspicious-behaviour
 	// files a `human` ticket).
@@ -212,9 +210,6 @@ func (b *charBinder) stamp(ctx *statemachine.Context, id string) {
 	}
 	ctx.Set("acceptance-criteria", "Scenario: "+id)
 	ctx.Set("test-names", []string{"at_" + id})
-	ctx.Set("dsl-port-changed", u.dslPort)
-	ctx.Set("system-driver-port-changed", u.sysPort)
-	ctx.Set("external-driver-port-changed", u.extPort)
 }
 
 // bindChar wires the scripted actions and agents and the real gates onto eng.
@@ -388,18 +383,14 @@ func (b *charBinder) runAgent(ctx *statemachine.Context, n string) statemachine.
 	switch n {
 	case "legacy-use-case-spec-writer":
 		b.specced[ctx.Params["use-case-id"]] = true
-	case "legacy-use-case-criteria-writer":
-		// The criteria writer adds the ESCC section for discovered systems.
-		if ctx.Params["discovered-external-port-paths"] != "" {
-			b.uc(ctx.Params["use-case-id"]).escc = true
-		}
-	case "acceptance-test-writer":
-		ctx.Set("dsl-port-changed", b.uc(id).dslPort)
+	case "legacy-acceptance-test-writer":
 		ctx.Set("test-names", []string{"at_" + id})
-	case "acceptance-test-reviewer", "dsl-reviewer", "system-driver-adapter-reviewer":
+	case "dsl-reviewer":
 		ctx.Set("review-has-blocking-findings", false)
 	case "dsl-implementer":
-		b.scriptDSLImplementer(ctx, id)
+		// The contract path's DSL: no system or external driver port change.
+		ctx.Set("system-driver-port-changed", false)
+		ctx.Set("external-driver-port-changed", false)
 	case "contract-test-writer":
 		ctx.Set("dsl-port-changed", b.uc(id).ctDSLPort)
 		ctx.Set("test-names", []string{"ct_" + id})
@@ -407,23 +398,6 @@ func (b *charBinder) runAgent(ctx *statemachine.Context, n string) statemachine.
 		ctx.Set("isolated-test-names", []string{})
 	}
 	return statemachine.Outcome{}
-}
-
-func (b *charBinder) scriptDSLImplementer(ctx *statemachine.Context, id string) {
-	if ctx.Params["suite"] != "acceptance" {
-		ctx.Set("system-driver-port-changed", false)
-		ctx.Set("external-driver-port-changed", false)
-		return
-	}
-	u := b.uc(id)
-	ctx.Set("system-driver-port-changed", u.sysPort)
-	ctx.Set("external-driver-port-changed", u.extPort)
-	if u.extPort {
-		// validate-outputs-and-scopes preserves the paths.
-		ctx.Set("external-driver-port-changed-paths", "driver/port/external/erp/ErpDriver.java")
-		// The late discovery is one-shot: the use case now has its ESCC.
-		u.extPort = false
-	}
 }
 
 // answerHuman scripts the human approval gates, recording each ask.
@@ -495,14 +469,14 @@ func runChar(t *testing.T, name string, sc *charScenario, setup func(ctx *statem
 	return run
 }
 
-// happyScenario: the first use case by priority calls the external system and
-// changes the DSL and the system driver ports; the second changes only the DSL.
+// happyScenario: the first use case by priority calls the external system;
+// the second calls none.
 func happyScenario() *charScenario {
 	return &charScenario{
 		order: []string{"UC-001", "UC-002"},
 		useCases: map[string]*charUseCase{
-			"UC-001": {escc: true, dslPort: true, sysPort: true, ctDSLPort: true},
-			"UC-002": {dslPort: true},
+			"UC-001": {escc: true, ctDSLPort: true},
+			"UC-002": {},
 		},
 	}
 }
@@ -533,9 +507,9 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		// Its tests, on their review branch, then the tests PR.
 		"action:start-review-branch",
 		"agent:contract-test-writer",
-		"agent:acceptance-test-writer", "commit:ACCEPTANCE TESTS (UC-001)",
-		"agent:dsl-implementer", "commit:DSL (UC-001)",
-		"agent:system-driver-adapter-implementer", "commit:SYSTEM DRIVER ADAPTERS (UC-001) (api)",
+		// One acceptance test agent: tests, DSL and drivers, one commit.
+		"agent:legacy-acceptance-test-writer", "cmd:run-tests", "commit:ACCEPTANCE TESTS (UC-001)",
+		"action:validate-channels-registered",
 		"action:file-suspicious-behaviour",
 		"action:remove-wip-gate", "commit:WIP GATE REMOVAL (UC-001)",
 		"action:delete-use-case-criteria", "commit:CRITERIA DELETION (UC-001)",
@@ -554,8 +528,6 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"DSL (external: erp)",
 		"EXTERNAL SYSTEMS (UC-001)",
 		"ACCEPTANCE TESTS (UC-001)",
-		"DSL (UC-001)",
-		"SYSTEM DRIVER ADAPTERS (UC-001) (api)",
 		"WIP GATE REMOVAL (UC-001)",
 		"CRITERIA DELETION (UC-001)",
 	}
@@ -583,21 +555,31 @@ func TestCharacterize_HappyPath(t *testing.T) {
 			t.Errorf("%s ran for UC-002; a call works on one use case", d.name)
 		}
 	}
-	for _, a := range []string{"agent:legacy-use-case-narrative-writer", "agent:legacy-use-case-criteria-writer"} {
+	// One acceptance test agent per use case (optivem/gh-optivem#309): no
+	// separate test, DSL or system driver adapter dispatch.
+	if got := run.count("agent:legacy-acceptance-test-writer"); got != 1 {
+		t.Errorf("legacy-acceptance-test-writer dispatched %d times, want 1", got)
+	}
+	for _, a := range []string{"agent:acceptance-test-writer", "agent:system-driver-adapter-implementer"} {
 		if got := run.count(a); got != 0 {
-			t.Errorf("%s dispatched %d times, want 0 (the spec writer writes the whole spec)", a, got)
+			t.Errorf("%s dispatched %d times on characterize, want 0 (one acceptance test agent)", a, got)
+		}
+	}
+	for _, d := range run.agentParams {
+		if d.name == "dsl-implementer" && d.params["suite"] == "acceptance" {
+			t.Errorf("an acceptance-side dsl-implementer ran on characterize; the acceptance test agent writes the DSL")
 		}
 	}
 	// No AI reviewer on characterize (optivem/gh-optivem#311).
-	for _, a := range []string{"agent:acceptance-test-reviewer", "agent:dsl-reviewer"} {
+	for _, a := range []string{"agent:acceptance-test-reviewer", "agent:dsl-reviewer", "agent:system-driver-adapter-reviewer"} {
 		if got := run.count(a); got != 0 {
 			t.Errorf("%s dispatched %d times on characterize, want 0", a, got)
 		}
 	}
-	// Safety gate after the diagram, after the use case's spec and 4 test
+	// Safety gate after the diagram, after the use case's spec and its 2 test
 	// layers, and the final one.
-	if got := run.count("action:check-system-unchanged"); got != 7 {
-		t.Errorf("check-system-unchanged ran %d times, want 7", got)
+	if got := run.count("action:check-system-unchanged"); got != 5 {
+		t.Errorf("check-system-unchanged ran %d times, want 5", got)
 	}
 	// The WIP gate removal gets the use case's tests only.
 	if !slices.Equal(run.wipNames, []string{"at_UC-001"}) {
@@ -610,8 +592,7 @@ func TestCharacterize_HappyPath(t *testing.T) {
 }
 
 // optivem/gh-optivem#306: the next call, with UC-001 covered, picks UC-002 and
-// works on it alone; it changes no system driver port (its adapter layer is
-// skipped) and has no ESCC (no contract cycle).
+// works on it alone; it has no ESCC (no contract cycle).
 func TestCharacterize_NextCallPicksNextUseCase(t *testing.T) {
 	sc := happyScenario()
 	sc.covered = map[string]bool{"UC-001": true}
@@ -666,8 +647,7 @@ func assertNoFeedbackNoPerTicketFixer(t *testing.T, run *charRun) {
 // full restart; stand-ins are recreated only by the external-only restart.
 //
 // The harness cannot tell the cold start from the inner start-system probes
-// (write-and-verify-acceptance-test-code, implement-test-layer,
-// START_SYSTEM_BEFORE_STUB_PROBE): all dispatch the same idempotent
+// (characterize-acceptance-tests, START_SYSTEM_BEFORE_STUB_PROBE): all dispatch the same idempotent
 // `gh optivem system start`. So it asserts: exactly one start-system before
 // the first agent, every start-system is that exact command (no --restart),
 // and no build-system / start-system-restart at all.
@@ -948,140 +928,116 @@ func checkTestInstanceFixerRoute(t *testing.T, run *charRun) {
 	}
 }
 
-// lateDiscoverySetup seeds the State characterize-test-layers' RESTAMP_BEFORE_DSL
-// leaves before the DSL layer runs for UC-001.
-func lateDiscoverySetup(ctx *statemachine.Context) {
-	ctx.Set("characterize", true)
-	ctx.Set("use-case-id", "UC-001")
-	ctx.Set("ticket-has-escc", false)
-	ctx.Set("dsl-port-changed", true)
-	ctx.Set("test-names", []string{"at_UC-001"})
-	ctx.Set("acceptance-criteria", "Scenario: UC-001")
-}
-
-func checkWriterGotDiscoveredPaths(t *testing.T, run *charRun, name string) {
-	t.Helper()
-	var writer *agentDispatch
-	for i := range run.agentParams {
-		if run.agentParams[i].name == name {
-			writer = &run.agentParams[i]
-		}
-	}
-	if writer == nil {
-		t.Fatalf("%s not dispatched", name)
-	}
-	if got := writer.params["discovered-external-port-paths"]; got != "driver/port/external/erp/ErpDriver.java" {
-		t.Errorf("%s discovered-external-port-paths = %q", name, got)
-	}
-	if got := writer.params["use-case-id"]; got != "UC-001" {
-		t.Errorf("%s use-case-id = %q, want UC-001", name, got)
-	}
-}
-
-// 6. The late-discovery route in characterize-dsl-layer, and its false branch.
-func TestCharacterizeDSLLayer_LateExternalDiscovery(t *testing.T) {
-	t.Run("external driver port changed", lateDiscoveryExternalPortChanged)
-	t.Run("no external driver port change", lateDiscoveryNoExternalPortChange)
-	t.Run("no DSL port change", lateDiscoveryNoDSLPortChange)
+// 6. The acceptance test layer (optivem/gh-optivem#309): one dispatch writes
+// the use case's tests, DSL and system driver adapters; its scope reads the
+// criteria and the test layers, never the system implementation; the old
+// separate test, DSL and driver adapter layers are gone.
+func TestCharacterizeAcceptanceTests_OneAgent(t *testing.T) {
 	eng := loadSnapshot(t)
-	dsl := eng.Processes["characterize-dsl-layer"]
-	wantEdge(t, dsl, "GATE_EXTERNAL_DRIVER_PORT_CHANGED", "ADD_ESCC_FOR_DISCOVERED_SYSTEMS", "external-driver-port-changed == true")
-	wantEdge(t, dsl, "GATE_EXTERNAL_DRIVER_PORT_CHANGED", "CHARACTERIZE_DSL_LAYER_END", "external-driver-port-changed == false")
-	wantEdge(t, dsl, "ADD_ESCC_FOR_DISCOVERED_SYSTEMS", "RESTAMP_USE_CASE", "")
-	wantEdge(t, dsl, "RESTAMP_USE_CASE", "EXTERNAL_LAYER", "")
-	wantEdge(t, dsl, "EXTERNAL_LAYER", "RESTAMP_USE_CASE_AFTER_EXTERNAL", "")
-	wantEdge(t, dsl, "RESTAMP_USE_CASE_AFTER_EXTERNAL", "VERIFY_TESTS_PASS_ACCEPTANCE", "")
-	wantEdge(t, dsl, "VERIFY_TESTS_PASS_ACCEPTANCE", "CHARACTERIZE_DSL_LAYER_END", "")
-	if got := dsl.Nodes["IMPLEMENT_AND_VERIFY_DSL"].Raw.Params["verify-pending-on"]; got != "drivers" {
-		t.Errorf("DSL layer verify-pending-on = %q, want drivers", got)
+	at := eng.Processes["characterize-acceptance-tests"]
+	wantEdge(t, at, "WRITE_LEGACY_ACCEPTANCE_TESTS", "COMPILE_TESTS", "")
+	wantEdge(t, at, "COMPILE_TESTS", "START_SYSTEM", "")
+	wantEdge(t, at, "START_SYSTEM", "VERIFY_TESTS_PASS_ACCEPTANCE", "")
+	wantEdge(t, at, "VERIFY_TESTS_PASS_ACCEPTANCE", "COMMIT_ACCEPTANCE_TESTS", "")
+	wantEdge(t, at, "COMMIT_ACCEPTANCE_TESTS", "VALIDATE_CHANNELS_REGISTERED", "")
+	if p := at.Nodes["WRITE_LEGACY_ACCEPTANCE_TESTS"].Raw.Process; p != "write-legacy-acceptance-tests" {
+		t.Errorf("WRITE_LEGACY_ACCEPTANCE_TESTS calls %q", p)
 	}
-}
-
-// lateDiscoveryExternalPortChanged walks the late-discovery route to the
-// acceptance verify.
-func lateDiscoveryExternalPortChanged(t *testing.T) {
-	sc := &charScenario{useCases: map[string]*charUseCase{
-		"UC-001": {dslPort: true, extPort: true},
-	}}
-	run := runChar(t, "characterize-dsl-layer", sc, lateDiscoverySetup)
-	if run.err != nil {
-		t.Fatalf("characterize-dsl-layer: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+	layers := eng.Processes["characterize-test-layers"]
+	wantEdge(t, layers, "RESTAMP_BEFORE_ACCEPTANCE_TESTS", "ACCEPTANCE_TEST_LAYER", "")
+	wantEdge(t, layers, "ACCEPTANCE_TEST_LAYER", "SAFETY_GATE_ACCEPTANCE_TESTS", "")
+	wantEdge(t, layers, "SAFETY_GATE_ACCEPTANCE_TESTS", "RESTAMP_FOR_WIP_GATE_REMOVAL", "")
+	if p := layers.Nodes["ACCEPTANCE_TEST_LAYER"].Raw.Process; p != "characterize-acceptance-tests" {
+		t.Errorf("ACCEPTANCE_TEST_LAYER calls %q", p)
 	}
-	run.wantInOrder(t,
-		"agent:dsl-implementer",
-		"commit:DSL (UC-001)",
-		"agent:legacy-use-case-narrative-writer",
-		"agent:legacy-use-case-criteria-writer",
-		"commit:USE CASE (UC-001)",
-		"action:restamp-current-use-case",
-		"action:validate-external-systems-registered",
-		"agent:contract-test-writer",
-		"cmd:restart-external-systems",
-	)
-	// Both writers get the discovered port paths and the use case.
-	for _, name := range []string{"legacy-use-case-narrative-writer", "legacy-use-case-criteria-writer"} {
-		checkWriterGotDiscoveredPaths(t, run, name)
-	}
-	// The DSL verify expected red (an external driver is pending); the
-	// route ends with the acceptance tests verified green.
-	last := run.testRuns[len(run.testRuns)-1]
-	if last.suite != "acceptance" {
-		t.Errorf("last test run suite = %q, want acceptance (VERIFY_TESTS_PASS_ACCEPTANCE)", last.suite)
-	}
-	if run.events[len(run.events)-1] != "cmd:run-tests" {
-		t.Errorf("route must end with the acceptance verify; trail ends %q", run.events[len(run.events)-1])
-	}
-	if n := run.countPrefix("agent:characterization-test-fixer"); n != 0 {
-		t.Errorf("fixer dispatched %d times on a clean route", n)
-	}
-}
-
-// lateDiscoveryNoExternalPortChange ends the DSL layer after its own commit.
-func lateDiscoveryNoExternalPortChange(t *testing.T) {
-	sc := &charScenario{useCases: map[string]*charUseCase{"UC-001": {dslPort: true}}}
-	run := runChar(t, "characterize-dsl-layer", sc, lateDiscoverySetup)
-	if run.err != nil {
-		t.Fatalf("characterize-dsl-layer: %v", run.err)
-	}
-	for _, e := range []string{"agent:legacy-use-case-narrative-writer", "agent:legacy-use-case-criteria-writer", "action:restamp-current-use-case", "agent:contract-test-writer"} {
-		if run.count(e) != 0 {
-			t.Errorf("%s ran without an external driver port change", e)
+	for _, gone := range []string{"characterize-at-layer", "characterize-dsl-layer", "characterize-adapter-layer",
+		"write-use-case-criteria", "write-legacy-use-case-narrative", "write-legacy-use-case-criteria"} {
+		if _, ok := eng.Processes[gone]; ok {
+			t.Errorf("process %s still exists; one acceptance test agent writes the tests, DSL and drivers", gone)
 		}
 	}
-	if got := run.commits(); !slices.Equal(got, []string{"DSL (UC-001)"}) {
-		t.Errorf("commits = %q, want [DSL (UC-001)]", got)
+	for _, proc := range []string{"characterize-test-layers", "characterize-acceptance-tests"} {
+		for id, n := range eng.Processes[proc].Nodes {
+			switch n.Raw.Process {
+			case "write-and-verify-acceptance-test-code", "implement-and-verify-dsl", "implement-and-verify-system-driver-adapters":
+				t.Errorf("%s/%s still calls %s", proc, id, n.Raw.Process)
+			}
+		}
+	}
+	checkAcceptanceTestAgentScope(t, eng)
+}
+
+// checkAcceptanceTestAgentScope pins the agent's read: scope to the criteria
+// and the test layers (no system implementation key: the path hook then lets
+// it read only the system's outside surface), its write: scope to test code,
+// and the characterization fixers' write: scope to test code too.
+func checkAcceptanceTestAgentScope(t *testing.T, eng *statemachine.Engine) {
+	t.Helper()
+	read, write, ok := eng.Scope("write-legacy-acceptance-tests")
+	if !ok {
+		t.Fatal("write-legacy-acceptance-tests declares no scope")
+	}
+	for _, k := range []string{"use-cases-path", "at-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter"} {
+		if !slices.Contains(read, k) {
+			t.Errorf("read: %v lacks %s", read, k)
+		}
+	}
+	for _, k := range []string{"at-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter"} {
+		if !slices.Contains(write, k) {
+			t.Errorf("write: %v lacks %s (one agent writes the tests, DSL and drivers)", write, k)
+		}
+	}
+	for _, k := range atdd.SystemImplementationPathKeys {
+		if slices.Contains(read, k) || slices.Contains(write, k) {
+			t.Errorf("the acceptance test agent's scope names %s; it may read only the system's outside surface", k)
+		}
+	}
+	for _, k := range []string{"use-cases-path", "external-system-driver-port", "external-system-driver-adapter", "external-system-stub", "external-system-simulator"} {
+		if slices.Contains(write, k) {
+			t.Errorf("write: %v has %s; the criteria and the external systems are inputs", write, k)
+		}
+	}
+	for _, mid := range []string{"fix-characterization-failing-tests", "fix-characterization-passing-tests"} {
+		_, w, _ := eng.Scope(mid)
+		for _, k := range atdd.SystemImplementationPathKeys {
+			if slices.Contains(w, k) {
+				t.Errorf("%s may write %s; a failing characterization test changes only test code", mid, k)
+			}
+		}
 	}
 }
 
-// lateDiscoveryNoDSLPortChange runs nothing at all.
-func lateDiscoveryNoDSLPortChange(t *testing.T) {
-	sc := &charScenario{useCases: map[string]*charUseCase{"UC-001": {}}}
-	run := runChar(t, "characterize-dsl-layer", sc, func(ctx *statemachine.Context) {
-		lateDiscoverySetup(ctx)
-		ctx.Set("dsl-port-changed", false)
+// A red acceptance run goes to the characterization test fixer (test code
+// only), then the verify re-runs; one writer dispatch, one commit.
+func TestCharacterizeAcceptanceTests_RedGoesToTestSideFixer(t *testing.T) {
+	sc := &charScenario{contractOutcomes: map[string][]string{"acceptance": {"fail", "pass"}}}
+	run := runChar(t, "characterize-acceptance-tests", sc, func(ctx *statemachine.Context) {
+		ctx.Set("characterize", true)
+		ctx.Set("use-case-id", "UC-001")
+		ctx.Set("acceptance-criteria", "Scenario: UC-001")
+		ctx.Params["task-name"] = "write-legacy-acceptance-tests"
 	})
 	if run.err != nil {
-		t.Fatalf("characterize-dsl-layer: %v", run.err)
+		t.Fatalf("characterize-acceptance-tests: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
 	}
-	if len(run.events) != 0 {
-		t.Errorf("trail = %q, want nothing", run.events)
+	run.wantInOrder(t,
+		"agent:legacy-acceptance-test-writer",
+		"cmd:run-tests",
+		"agent:characterization-test-fixer",
+		"cmd:run-tests",
+		"commit:ACCEPTANCE TESTS (UC-001)",
+		"action:validate-channels-registered",
+	)
+	if got := run.count("agent:legacy-acceptance-test-writer"); got != 1 {
+		t.Errorf("legacy-acceptance-test-writer dispatched %d times, want 1", got)
 	}
-}
-
-// The late-discovery route's final verify must run the use case's acceptance
-// tests. The external layer's contract-test-writer emits `test-names` (its
-// contract tests) into the shared State, and VERIFY_TESTS_PASS_ACCEPTANCE binds
-// `test-names: ${test-names}` from State, so RESTAMP_USE_CASE_AFTER_EXTERNAL
-// must re-derive the acceptance tests first.
-func TestCharacterizeDSLLayer_LateDiscoveryVerifiesUseCaseAcceptanceTests(t *testing.T) {
-	sc := &charScenario{useCases: map[string]*charUseCase{"UC-001": {dslPort: true, extPort: true}}}
-	run := runChar(t, "characterize-dsl-layer", sc, lateDiscoverySetup)
-	if run.err != nil {
-		t.Fatalf("characterize-dsl-layer: %v", run.err)
+	if got := run.agentParams[0].params["acceptance-criteria"]; got != "Scenario: UC-001" {
+		t.Errorf("the writer's acceptance-criteria = %q, want the use case's criteria", got)
 	}
-	last := run.testRuns[len(run.testRuns)-1]
-	if last.suite != "acceptance" || last.names != "at_UC-001" {
-		t.Errorf("final verify = suite %q test-names %q, want acceptance / at_UC-001", last.suite, last.names)
+	for _, r := range run.testRuns {
+		if r.suite != "acceptance" || r.names != "at_UC-001" {
+			t.Errorf("test run = suite %q names %q, want acceptance / at_UC-001", r.suite, r.names)
+		}
 	}
 }
 
@@ -1151,7 +1107,7 @@ func assertHaltedAtSafetyGate(t *testing.T, run *charRun) {
 	if last != "action:check-system-unchanged" && last != "action:check-no-assertion-removed" {
 		t.Errorf("run continued after the safety gate; trail ends %q", last)
 	}
-	for _, a := range []string{"agent:characterization-test-fixer", "agent:unexpected-failing-tests-fixer", "agent:acceptance-test-writer"} {
+	for _, a := range []string{"agent:characterization-test-fixer", "agent:unexpected-failing-tests-fixer", "agent:legacy-acceptance-test-writer"} {
 		if run.count(a) != 0 {
 			t.Errorf("%s dispatched; the halt must come before any further agent", a)
 		}
@@ -1169,8 +1125,8 @@ func TestCharacterize_SpecsDependenciesInTheSameSpecPR(t *testing.T) {
 	sc := &charScenario{
 		order: []string{"UC-002", "UC-004"},
 		useCases: map[string]*charUseCase{
-			"UC-002": {dslPort: true, dependsOn: []string{"UC-003", "UC-005"}},
-			"UC-004": {dslPort: true},
+			"UC-002": {dependsOn: []string{"UC-003", "UC-005"}},
+			"UC-004": {},
 		},
 	}
 	run := runChar(t, "characterize", sc, nil)
@@ -1323,8 +1279,7 @@ func checkUseCaseReviewWiring(t *testing.T, eng *statemachine.Engine) {
 func checkReviewerWiring(t *testing.T, eng *statemachine.Engine) {
 	t.Helper()
 	for _, c := range []struct{ proc, node, key, want string }{
-		{"characterize-at-layer", "WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE", "at-reviewer", ""},
-		{"characterize-dsl-layer", "IMPLEMENT_AND_VERIFY_DSL", "dsl-reviewer", ""},
+		{"write-legacy-acceptance-tests", "EXECUTE_AGENT", "reviewer", ""},
 		{"write-acceptance-tests-and-dsl", "WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE", "at-reviewer", "review-acceptance-tests"},
 		{"write-acceptance-tests-and-dsl", "IMPLEMENT_AND_VERIFY_DSL", "dsl-reviewer", "review-dsl"},
 	} {
@@ -1341,7 +1296,7 @@ func checkReviewerWiring(t *testing.T, eng *statemachine.Engine) {
 // TestCharacterize_CommitMessages: without a ticket, the preset ticket-id /
 // issue-title render every commit as "#characterize Characterize legacy system
 // - <layer>", so use_case_state.go's " - <label> (<use case id>)" grep finds
-// the use case's acceptance-test and DSL commits.
+// the use case's acceptance-test commit.
 func TestCharacterize_CommitMessages(t *testing.T) {
 	run := runChar(t, "characterize", happyScenario(), nil)
 	if run.err != nil {
@@ -1356,7 +1311,7 @@ func TestCharacterize_CommitMessages(t *testing.T) {
 			t.Errorf("commit %d message = %q, want %q", i, run.messages[i], want)
 		}
 	}
-	for _, grep := range []string{" - ACCEPTANCE TESTS (UC-001)", " - DSL (UC-001)"} {
+	for _, grep := range []string{" - ACCEPTANCE TESTS (UC-001)"} {
 		n := 0
 		for _, m := range run.messages {
 			if strings.Contains(m, grep) {
@@ -1433,7 +1388,7 @@ func runCharLater(t *testing.T, sc *charScenario, prs map[string]statemachine.Re
 	t.Helper()
 	if sc == nil {
 		sc = happyScenario()
-		sc.useCases = map[string]*charUseCase{"UC-001": {dslPort: true}, "UC-002": {dslPort: true}}
+		sc.useCases = map[string]*charUseCase{"UC-001": {}, "UC-002": {}}
 	}
 	sc.contractOutcomes = map[string][]string{}
 	sc.realKind = "simulator"
@@ -1509,7 +1464,7 @@ func TestCharacterize_UseCaseOpensSpecPR(t *testing.T) {
 		t.Errorf("the call must end at the spec PR; trail ends %q", last)
 	}
 	run.wantInOrder(t, "agent:legacy-use-case-spec-writer", "action:check-system-unchanged", "action:open-review-pr")
-	for _, e := range []string{"agent:acceptance-test-writer", "action:start-review-branch", "agent:contract-test-writer"} {
+	for _, e := range []string{"agent:legacy-acceptance-test-writer", "action:start-review-branch", "agent:contract-test-writer"} {
 		if n := run.count(e); n != 0 {
 			t.Errorf("%s ran %d times before the spec PR merged, want 0", e, n)
 		}
@@ -1555,9 +1510,9 @@ func TestCharacterize_MergedSpecOpensTestsPR(t *testing.T) {
 	if last := run.events[len(run.events)-1]; last != "pr:Characterize UC-001: tests" {
 		t.Errorf("the call must end at the tests PR; trail ends %q", last)
 	}
-	// The safety gate runs after each test layer of the use case (4).
-	if got := run.count("action:check-system-unchanged"); got != 4 {
-		t.Errorf("check-system-unchanged ran %d times, want 4 (one per test layer)", got)
+	// The safety gate runs after each test layer of the use case (2).
+	if got := run.count("action:check-system-unchanged"); got != 2 {
+		t.Errorf("check-system-unchanged ran %d times, want 2 (one per test layer)", got)
 	}
 	p := run.prParams[len(run.prParams)-1]
 	if p["pr-base"] != "main" || !strings.Contains(p["pr-title"], "UC-001") {
@@ -1585,7 +1540,7 @@ func TestCharacterize_ResumeFromReviewPRs(t *testing.T) {
 		// The real pick brings the merged tests PR in and counts the use
 		// case covered (TestPickNextUseCase_MergedTestsPRIsCovered).
 		sc := happyScenario()
-		sc.useCases = map[string]*charUseCase{"UC-001": {dslPort: true}, "UC-002": {dslPort: true}}
+		sc.useCases = map[string]*charUseCase{"UC-001": {}, "UC-002": {}}
 		sc.covered = map[string]bool{"UC-001": true}
 		run, _ := runCharLater(t, sc, map[string]statemachine.ReviewStatus{
 			diagramUnit: statemachine.ReviewMerged, specUnit1: statemachine.ReviewMerged, testsUnit1: statemachine.ReviewMerged,
@@ -1612,7 +1567,7 @@ func TestCharacterize_SuspiciousBehaviourTicket(t *testing.T) {
 	if run.err != nil {
 		t.Fatalf("characterize: %v", run.err)
 	}
-	run.wantInOrder(t, "commit:SYSTEM DRIVER ADAPTERS (UC-001) (api)", "ticket:human:UC-001", "pr:Characterize UC-001: tests")
+	run.wantInOrder(t, "commit:ACCEPTANCE TESTS (UC-001)", "ticket:human:UC-001", "pr:Characterize UC-001: tests")
 	if n := run.countPrefix("ticket:human:"); n != 1 {
 		t.Errorf("human tickets = %d, want 1 (UC-002 flags nothing)", n)
 	}

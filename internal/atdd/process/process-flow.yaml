@@ -1553,14 +1553,13 @@ processes:
     sequence-flows:
       - {from: OPEN_REVIEW_PR, to: REVIEW_PR_END}
 
-  # The test layers of one use case (plan 20261110-1130): external ->
-  # acceptance tests -> DSL -> system driver adapters, each committing its own
-  # work, then the safety gate. The external layer runs before the acceptance
-  # tests so the stubs exist when they run. Each layer starts with the use
-  # case's State re-derived (RESTAMP_*): the criteria file's ESCC and
-  # criteria, the tagged tests, the port changes of its layer commits; the
-  # contract test writer overwrites test-names and dsl-port-changed. No
-  # terminal approval: the tests go to the use case's tests PR
+  # The test layers of one use case (plan 20261110-1130,
+  # optivem/gh-optivem#309): external -> acceptance tests, each committing its
+  # own work, then the safety gate. The external layer runs before the
+  # acceptance tests so the stubs exist when they run. Each layer starts with
+  # the use case's State re-derived (RESTAMP_*): the criteria file's ESCC and
+  # criteria, the tagged tests; the contract test writer overwrites
+  # test-names. No terminal approval: the tests go to the use case's tests PR
   # (optivem/gh-optivem#296). The last re-stamp gives REMOVE_WIP_GATE this
   # use case's tagged tests.
   characterize-test-layers:
@@ -1598,42 +1597,18 @@ processes:
         action: restamp-current-use-case
         name: "Re-stamp the Use Case"
 
+      # One acceptance test agent writes the use case's tests, DSL and system
+      # driver adapters (optivem/gh-optivem#309).
       - id: ACCEPTANCE_TEST_LAYER
         type: sub-flow
-        process: characterize-at-layer
-        name: "Acceptance Test Layer"
+        process: characterize-acceptance-tests
+        name: "Acceptance Tests, DSL and Drivers"
+        params:
+          # The originating writing-agent MID, inherited by every command
+          # child (compile/verify/commit) and any fix they dispatch.
+          task-name: write-legacy-acceptance-tests
 
       - id: SAFETY_GATE_ACCEPTANCE_TESTS
-        type: sub-flow
-        process: verify-system-unchanged
-        name: "Safety Gate"
-
-      - id: RESTAMP_BEFORE_DSL
-        type: service-task
-        action: restamp-current-use-case
-        name: "Re-stamp the Use Case"
-
-      - id: DSL_LAYER
-        type: sub-flow
-        process: characterize-dsl-layer
-        name: "DSL Layer"
-
-      - id: SAFETY_GATE_DSL
-        type: sub-flow
-        process: verify-system-unchanged
-        name: "Safety Gate"
-
-      - id: RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS
-        type: service-task
-        action: restamp-current-use-case
-        name: "Re-stamp the Use Case"
-
-      - id: SYSTEM_DRIVER_ADAPTER_LAYER
-        type: sub-flow
-        process: characterize-adapter-layer
-        name: "System Driver Adapter Layer"
-
-      - id: SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS
         type: sub-flow
         process: verify-system-unchanged
         name: "Safety Gate"
@@ -1648,230 +1623,79 @@ processes:
         name: "Test Layers Characterized"
 
     sequence-flows:
-      - {from: RESTAMP_BEFORE_EXTERNAL,               to: EXTERNAL_LAYER}
-      - {from: EXTERNAL_LAYER,                        to: COMMIT_EXTERNAL_SYSTEMS}
-      - {from: COMMIT_EXTERNAL_SYSTEMS,               to: SAFETY_GATE_EXTERNAL}
-      - {from: SAFETY_GATE_EXTERNAL,                  to: RESTAMP_BEFORE_ACCEPTANCE_TESTS}
-      - {from: RESTAMP_BEFORE_ACCEPTANCE_TESTS,       to: ACCEPTANCE_TEST_LAYER}
-      - {from: ACCEPTANCE_TEST_LAYER,                 to: SAFETY_GATE_ACCEPTANCE_TESTS}
-      - {from: SAFETY_GATE_ACCEPTANCE_TESTS,          to: RESTAMP_BEFORE_DSL}
-      - {from: RESTAMP_BEFORE_DSL,                    to: DSL_LAYER}
-      - {from: DSL_LAYER,                             to: SAFETY_GATE_DSL}
-      - {from: SAFETY_GATE_DSL,                       to: RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS}
-      - {from: RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS, to: SYSTEM_DRIVER_ADAPTER_LAYER}
-      - {from: SYSTEM_DRIVER_ADAPTER_LAYER,           to: SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS}
-      - {from: SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS,    to: RESTAMP_FOR_WIP_GATE_REMOVAL}
-      - {from: RESTAMP_FOR_WIP_GATE_REMOVAL,          to: CHARACTERIZE_TEST_LAYERS_END}
+      - {from: RESTAMP_BEFORE_EXTERNAL,         to: EXTERNAL_LAYER}
+      - {from: EXTERNAL_LAYER,                  to: COMMIT_EXTERNAL_SYSTEMS}
+      - {from: COMMIT_EXTERNAL_SYSTEMS,         to: SAFETY_GATE_EXTERNAL}
+      - {from: SAFETY_GATE_EXTERNAL,            to: RESTAMP_BEFORE_ACCEPTANCE_TESTS}
+      - {from: RESTAMP_BEFORE_ACCEPTANCE_TESTS, to: ACCEPTANCE_TEST_LAYER}
+      - {from: ACCEPTANCE_TEST_LAYER,           to: SAFETY_GATE_ACCEPTANCE_TESTS}
+      - {from: SAFETY_GATE_ACCEPTANCE_TESTS,    to: RESTAMP_FOR_WIP_GATE_REMOVAL}
+      - {from: RESTAMP_FOR_WIP_GATE_REMOVAL,    to: CHARACTERIZE_TEST_LAYERS_END}
 
-  # The DSL layer's late-discovery route (plan 20261110-1130, 2b): a DSL
-  # change to external driver port files means the criteria missed an
-  # external call. Both writers get the external driver port paths the DSL
-  # touched as `discovered-external-port-paths` (the narrative writer fixes
-  # the narrative steps, the criteria writer adds the ESCC section), then one
-  # commit. The use case's criteria (old and new) are deleted with the rest
-  # once its tests are green.
-  write-use-case-criteria:
-    name: "Write Use Case Criteria"
-    start: WRITE_LEGACY_USE_CASE_NARRATIVE
+  # The acceptance test layer of one use case (optivem/gh-optivem#309): one
+  # acceptance test agent writes the use case's acceptance tests, DSL and
+  # system driver adapters from its criteria and the system's outside surface
+  # (API routes, UI pages), never its implementation. Then compile, the
+  # acceptance tests verified green (on characterize a red routes to the
+  # characterization test fixer, which changes only test code, never the
+  # system), one commit, and the channel registration guard (it reads the
+  # acceptance run's per-channel reports). A resumable unit (driver
+  # resumableUnits): a resumed call skips it once its commit is on the
+  # branch.
+  characterize-acceptance-tests:
+    name: "Characterize Acceptance Tests"
+    start: WRITE_LEGACY_ACCEPTANCE_TESTS
     nodes:
-      - id: WRITE_LEGACY_USE_CASE_NARRATIVE
+      - id: WRITE_LEGACY_ACCEPTANCE_TESTS
         type: sub-flow
-        process: write-legacy-use-case-narrative
-        name: "Write the Use Case Narrative"
+        process: write-legacy-acceptance-tests
+        name: "Write the Acceptance Tests, DSL and Drivers"
         params:
-          use-case-id: ${use-case-id}
-          discovered-external-port-paths: ${discovered-external-port-paths}
+          acceptance-criteria: ${acceptance-criteria}
 
-      - id: WRITE_LEGACY_USE_CASE_CRITERIA
+      - id: COMPILE_TESTS
         type: sub-flow
-        process: write-legacy-use-case-criteria
-        name: "Write the Use Case Criteria"
-        params:
-          use-case-id: ${use-case-id}
-          discovered-external-port-paths: ${discovered-external-port-paths}
+        process: compile-tests
+        name: "Compile Tests"
 
-      - id: COMMIT_USE_CASE
+      # A no-op health probe: characterize started the system once.
+      - id: START_SYSTEM
+        type: sub-flow
+        process: start-system
+        name: "Start System"
+
+      - id: VERIFY_TESTS_PASS_ACCEPTANCE
+        type: sub-flow
+        process: verify-tests-pass
+        name: "Verify Acceptance Tests Pass"
+        params:
+          suite: acceptance
+          test-names: ${test-names}
+
+      - id: COMMIT_ACCEPTANCE_TESTS
         type: sub-flow
         process: commit
-        name: "Commit the Use Case"
+        name: "Commit Acceptance Tests, DSL and Drivers"
         params:
           category: test-commit
-          layer: "USE CASE (${use-case-id})"
-
-      - id: WRITE_USE_CASE_CRITERIA_END
-        type: end-event
-        name: "Use Case Criteria Written"
-
-    sequence-flows:
-      - {from: WRITE_LEGACY_USE_CASE_NARRATIVE, to: WRITE_LEGACY_USE_CASE_CRITERIA}
-      - {from: WRITE_LEGACY_USE_CASE_CRITERIA,  to: COMMIT_USE_CASE}
-      - {from: COMMIT_USE_CASE,                 to: WRITE_USE_CASE_CRITERIA_END}
-
-  # Acceptance test layer (plan 20261110-1130, 2b): the cover-path test-code
-  # step (tests expected to pass once nothing is pending) plus the channel
-  # registration guard that write-acceptance-tests-and-dsl runs on the ticket
-  # path.
-  characterize-at-layer:
-    name: "Characterize Acceptance Test Layer"
-    start: WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE
-    nodes:
-      - id: WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE
-        type: sub-flow
-        process: write-and-verify-acceptance-test-code
-        name: "Write and Verify Acceptance Test Code"
-        params:
-          task-name: write-acceptance-tests
-          acceptance-criteria: ${acceptance-criteria}
-          expected-test-result: success
-          test-category: acceptance
-          verify-mode: green-when-complete
-          verify-pending-on: dsl
-          layer-suffix: " (${use-case-id})"
-          # No AI reviewer on characterize (optivem/gh-optivem#311): the
-          # weak-assertion and flipped-value checks and the person's tests PR
-          # review guard the tests.
-          at-reviewer: ""
+          layer: "ACCEPTANCE TESTS (${use-case-id})"
 
       - id: VALIDATE_CHANNELS_REGISTERED
         type: service-task
         action: validate-channels-registered
         name: "Validate Touched Channels Are Configured"
 
-      - id: CHARACTERIZE_AT_LAYER_END
+      - id: CHARACTERIZE_ACCEPTANCE_TESTS_END
         type: end-event
-        name: "Acceptance Test Layer Characterized"
+        name: "Acceptance Tests Characterized"
 
     sequence-flows:
-      - {from: WRITE_AND_VERIFY_ACCEPTANCE_TEST_CODE, to: VALIDATE_CHANNELS_REGISTERED}
-      - {from: VALIDATE_CHANNELS_REGISTERED,          to: CHARACTERIZE_AT_LAYER_END}
-
-  # DSL layer (plan 20261110-1130, 2b). Unlike write-acceptance-tests-and-dsl,
-  # a DSL change to external driver port files does not halt: it means the
-  # criteria layer missed an external call, so the criteria are fixed first
-  # (the ESCC section for the discovered systems), the ESCC keys re-stamped,
-  # the external layer run for this use case, and its acceptance tests
-  # verified green (the adapter layer may skip, so it cannot be relied on).
-  # verify-pending-on: drivers, so a late external change expects the AT red
-  # at this step.
-  characterize-dsl-layer:
-    name: "Characterize DSL Layer"
-    preset-state:
-      # Reset per use case: a skipped DSL change leaves no port change.
-      system-driver-port-changed: false
-      external-driver-port-changed: false
-    start: GATE_DSL_PORT_CHANGED
-    nodes:
-      - id: GATE_DSL_PORT_CHANGED
-        type: branch
-        binding: dsl-port-changed
-        name: "DSL Port Changed?"
-
-      - id: IMPLEMENT_AND_VERIFY_DSL
-        type: sub-flow
-        process: implement-and-verify-dsl
-        name: "Implement and Verify DSL"
-        params:
-          task-name: implement-dsl
-          expected-test-result: success
-          test-category: acceptance
-          suite: acceptance
-          # No AI reviewer on characterize (optivem/gh-optivem#311).
-          dsl-reviewer: ""
-          test-names: ${test-names}
-          verify-mode: green-when-complete
-          verify-pending-on: drivers
-          layer-suffix: " (${use-case-id})"
-
-      - id: GATE_EXTERNAL_DRIVER_PORT_CHANGED
-        type: branch
-        binding: external-driver-port-changed
-        name: "DSL Touched External Driver Port Files?"
-
-      - id: ADD_ESCC_FOR_DISCOVERED_SYSTEMS
-        type: sub-flow
-        process: write-use-case-criteria
-        name: "Add ESCC for the Discovered Systems"
-        params:
-          discovered-external-port-paths: ${external-driver-port-changed-paths}
-
-      - id: RESTAMP_USE_CASE
-        type: service-task
-        action: restamp-current-use-case
-        name: "Re-stamp the ESCC Keys"
-
-      - id: EXTERNAL_LAYER
-        type: sub-flow
-        process: implement-external-drivers-if-needed
-        name: "External Layer for This Use Case"
-
-      # The external layer's contract-test-writer overwrites `test-names` with
-      # its contract tests; re-derive the use case's acceptance tests first.
-      - id: RESTAMP_USE_CASE_AFTER_EXTERNAL
-        type: service-task
-        action: restamp-current-use-case
-        name: "Re-stamp the Use Case Acceptance Tests"
-
-      - id: VERIFY_TESTS_PASS_ACCEPTANCE
-        type: sub-flow
-        process: verify-tests-pass
-        name: "Verify Use Case Acceptance Tests Pass"
-        params:
-          suite: acceptance
-          test-names: ${test-names}
-
-      - id: CHARACTERIZE_DSL_LAYER_END
-        type: end-event
-        name: "DSL Layer Characterized"
-
-    sequence-flows:
-      - {from: GATE_DSL_PORT_CHANGED,             to: IMPLEMENT_AND_VERIFY_DSL,          when: "dsl-port-changed == true"}
-      - {from: GATE_DSL_PORT_CHANGED,             to: CHARACTERIZE_DSL_LAYER_END,        when: "dsl-port-changed == false"}
-      - {from: IMPLEMENT_AND_VERIFY_DSL,          to: GATE_EXTERNAL_DRIVER_PORT_CHANGED}
-      - {from: GATE_EXTERNAL_DRIVER_PORT_CHANGED, to: ADD_ESCC_FOR_DISCOVERED_SYSTEMS,   when: "external-driver-port-changed == true"}
-      - {from: GATE_EXTERNAL_DRIVER_PORT_CHANGED, to: CHARACTERIZE_DSL_LAYER_END,        when: "external-driver-port-changed == false"}
-      - {from: ADD_ESCC_FOR_DISCOVERED_SYSTEMS,   to: RESTAMP_USE_CASE}
-      - {from: RESTAMP_USE_CASE,                  to: EXTERNAL_LAYER}
-      - {from: EXTERNAL_LAYER,                    to: RESTAMP_USE_CASE_AFTER_EXTERNAL}
-      - {from: RESTAMP_USE_CASE_AFTER_EXTERNAL,   to: VERIFY_TESTS_PASS_ACCEPTANCE}
-      - {from: VERIFY_TESTS_PASS_ACCEPTANCE,      to: CHARACTERIZE_DSL_LAYER_END}
-
-  # System driver adapter layer (plan 20261110-1130, 2b): the adapter tail of
-  # write-acceptance-tests-and-system-adapters, run on its own. UNROLL ANCHOR:
-  # UnrollSystemDriverAdapterChannels (channels.go) replaces
-  # IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS with one clone per channel,
-  # exactly as on the ticket path (gate → anchor TRUE-branch, gate → end
-  # skip-branch, anchor → end).
-  characterize-adapter-layer:
-    name: "Characterize System Driver Adapter Layer"
-    start: GATE_SYSTEM_DRIVER_PORTS_CHANGED
-    nodes:
-      - id: GATE_SYSTEM_DRIVER_PORTS_CHANGED
-        type: branch
-        binding: system-driver-port-changed
-        name: "System Driver Ports Changed?"
-
-      - id: IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS
-        type: sub-flow
-        process: implement-and-verify-system-driver-adapters
-        name: "Implement and Verify System Driver Adapters"
-        params:
-          task-name: implement-system-driver-adapters
-          expected-test-result: success
-          test-category: acceptance
-          suite: acceptance
-          test-names: ${test-names}
-          verify-mode: green-when-complete
-          verify-pending-on: none
-          layer-suffix: " (${use-case-id})"
-
-      - id: CHARACTERIZE_ADAPTER_LAYER_END
-        type: end-event
-        name: "System Driver Adapter Layer Characterized"
-
-    sequence-flows:
-      - {from: GATE_SYSTEM_DRIVER_PORTS_CHANGED,            to: IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS, when: "system-driver-port-changed == true"}
-      - {from: GATE_SYSTEM_DRIVER_PORTS_CHANGED,            to: CHARACTERIZE_ADAPTER_LAYER_END,              when: "system-driver-port-changed == false"}
-      - {from: IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS, to: CHARACTERIZE_ADAPTER_LAYER_END}
+      - {from: WRITE_LEGACY_ACCEPTANCE_TESTS, to: COMPILE_TESTS}
+      - {from: COMPILE_TESTS,                 to: START_SYSTEM}
+      - {from: START_SYSTEM,                  to: VERIFY_TESTS_PASS_ACCEPTANCE}
+      - {from: VERIFY_TESTS_PASS_ACCEPTANCE,  to: COMMIT_ACCEPTANCE_TESTS}
+      - {from: COMMIT_ACCEPTANCE_TESTS,       to: VALIDATE_CHANNELS_REGISTERED}
+      - {from: VALIDATE_CHANNELS_REGISTERED,  to: CHARACTERIZE_ACCEPTANCE_TESTS_END}
 
   # Hard safety gate of characterize (plan 20261110-1130, 2c), after every
   # layer of every use case and at the end. Both checks halt; there is no fix
@@ -2066,12 +1890,10 @@ processes:
           # adapters are already built before this node runs, so plumbing is
           # complete unless the DSL port changed.
           verify-pending-on: dsl
-          # Commit label discriminator; characterize-at-layer passes the use
-          # case id.
+          # Commit label discriminator ("" on the ticket path).
           layer-suffix: ""
           # Red AT reviewer for the story path (plan 20261109-1257); read by
           # write-acceptance-tests' `reviewer: ${at-reviewer}`.
-          # characterize-at-layer passes "" (optivem/gh-optivem#311).
           at-reviewer: review-acceptance-tests
 
       # Upfront no-silent-skip guard for the channel unroll (plan 20260619-1139
@@ -2270,8 +2092,7 @@ processes:
         params:
           # test-commit tier: persists the test contract.
           category: test-commit
-          # layer-suffix: "" on the ticket path; the use case id on
-          # characterize (one commit per layer and use case).
+          # layer-suffix: "" on the ticket path.
           layer: "ACCEPTANCE TESTS${layer-suffix}"
 
       - id: WAV_AT_CODE_END
@@ -3413,8 +3234,7 @@ processes:
           category: test-agent
           # Red reviewer (plan 20261109-1257): every Given/When/Then has a
           # line, values match, tags are right, nothing extra. The caller
-          # names it: review-acceptance-tests on the story path, "" on
-          # characterize (optivem/gh-optivem#311).
+          # names it: review-acceptance-tests on the story path.
           reviewer: ${at-reviewer}
           approver-role: "QA and/or Developers"
         read:  [at-test, dsl-port, common, common-domain]
@@ -4364,59 +4184,56 @@ processes:
     sequence-flows:
       - {from: EXECUTE_AGENT, to: WRITE_LEGACY_USE_CASE_SPEC_END}
 
-  # Characterize, late-discovery route only (write-use-case-criteria): one use
-  # case's narrative, preconditions
-  # (the use cases it depends on) and business rules from the source code; it
-  # may add a found dependency to the dependency diagram. `scope: none` like
-  # merge-use-cases (spec only, under the use cases dir).
-  write-legacy-use-case-narrative:
-    name: "Write Legacy Use Case Narrative"
+  # Characterize (optivem/gh-optivem#309): the acceptance test agent. One
+  # dispatch per use case writes its acceptance tests, the DSL they speak and
+  # the system driver adapters, from the use case's criteria and the system's
+  # outside surface (API routes, UI pages). Test-side: its scope names no
+  # system implementation key, so the PreToolUse path hook
+  # (optivem/gh-optivem#285) refuses reads of the system's implementation
+  # except its outside surface. External system drivers and stubs are built
+  # before it runs (the external layer); it reads their DSL and ports and may
+  # not change them. No AI reviewer (optivem/gh-optivem#311).
+  write-legacy-acceptance-tests:
+    name: "Write Legacy Acceptance Tests"
     start: EXECUTE_AGENT
+    outputs:
+      - key: test-names
+        type: string-list
+      - key: scope-exception-files
+        type: string-list
+        optional: true
+      - key: scope-exception-reason
+        type: string
+        optional: true
     nodes:
       - id: EXECUTE_AGENT
         type: sub-flow
         process: execute-agent
         name: "Dispatch the Agent"
         params:
-          task-name: write-legacy-use-case-narrative
-          agent: legacy-use-case-narrative-writer
-          # test-agent tier: the use case is the test contract.
+          task-name: write-legacy-acceptance-tests
+          agent: legacy-acceptance-test-writer
+          # test-agent tier: the tests are the test contract; the person
+          # reviews them in the use case's tests PR.
           category: test-agent
-        scope: none
+          reviewer: ""
+        read:  [use-cases-path, at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, system-driver-adapter-shared, external-system-driver-port, common, common-domain]
+        write: [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, system-driver-adapter-shared, common, common-domain]
+        scope-rationale: |
+          One agent writes the whole acceptance test stack of a use case
+          (tests, DSL, system driver ports and adapters), so it reads and
+          writes all of those layers. use-cases-path is read-only: the
+          criteria are the input. The system implementation is not in scope:
+          only its outside surface (API routes, UI pages) may be read.
+          External system drivers were built by the external layer; reading
+          their port is allowed, changing them is out of scope.
 
-      - id: WRITE_LEGACY_USE_CASE_NARRATIVE_END
+      - id: WRITE_LEGACY_ACCEPTANCE_TESTS_END
         type: end-event
-        name: "Use Case Narrative Written"
+        name: "Legacy Acceptance Tests Written"
 
     sequence-flows:
-      - {from: EXECUTE_AGENT, to: WRITE_LEGACY_USE_CASE_NARRATIVE_END}
-
-  # Characterize, late-discovery route only (write-use-case-criteria): one use
-  # case's Gherkin criteria (plus its ESCC section) from its narrative and the
-  # source code. `scope: none`
-  # like merge-use-cases (spec only). characterize-use-case deletes them all
-  # (delete-use-case-criteria) once the use case's tests are green.
-  write-legacy-use-case-criteria:
-    name: "Write Legacy Use Case Criteria"
-    start: EXECUTE_AGENT
-    nodes:
-      - id: EXECUTE_AGENT
-        type: sub-flow
-        process: execute-agent
-        name: "Dispatch the Agent"
-        params:
-          task-name: write-legacy-use-case-criteria
-          agent: legacy-use-case-criteria-writer
-          # test-agent tier: the criteria are the test contract.
-          category: test-agent
-        scope: none
-
-      - id: WRITE_LEGACY_USE_CASE_CRITERIA_END
-        type: end-event
-        name: "Use Case Criteria Written"
-
-    sequence-flows:
-      - {from: EXECUTE_AGENT, to: WRITE_LEGACY_USE_CASE_CRITERIA_END}
+      - {from: EXECUTE_AGENT, to: WRITE_LEGACY_ACCEPTANCE_TESTS_END}
 
   # Characterization fixers (plan 20261110-1130, 2d), the characterize variant
   # of fix-unexpected-failing-tests / fix-unexpected-passing-tests. The system

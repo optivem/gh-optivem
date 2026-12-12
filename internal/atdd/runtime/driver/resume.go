@@ -29,6 +29,9 @@ var resumableUnits = map[string]bool{
 	// that unit done (the engine's review check).
 	"write-and-review-legacy-use-case-spec":  true,
 	"characterize-and-review-use-case-tests": true,
+	// A characterize use case's acceptance test layer (optivem/gh-optivem#309),
+	// committed on the tests' review branch: a resumed call skips it.
+	"characterize-acceptance-tests": true,
 }
 
 // resumeExcludeParams keeps the unrolled external-system calls out of the

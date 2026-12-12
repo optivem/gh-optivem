@@ -161,15 +161,13 @@ func isVerifyingPredecessor(pn Node, compileOnly bool) bool {
 }
 
 // specWriterProcesses are the writing-agent MIDs that write only the spec (the
-// use case diagram, narratives, business rules and criteria under the use
-// cases dir), never code a test could verify: their commits carry no verify.
+// use case diagram and the use case specs under the use cases dir), never
+// code a test could verify: their commits carry no verify.
 // All belong to the characterize flow (plan 20261110-1130), whose safety
 // gate checks the system code after every commit instead.
 var specWriterProcesses = map[string]bool{
-	"write-legacy-use-case-diagram":   true,
-	"write-legacy-use-case-spec":      true,
-	"write-legacy-use-case-narrative": true,
-	"write-legacy-use-case-criteria":  true,
+	"write-legacy-use-case-diagram": true,
+	"write-legacy-use-case-spec":    true,
 }
 
 // isSpecWriter reports whether pn calls a specWriterProcesses MID.
