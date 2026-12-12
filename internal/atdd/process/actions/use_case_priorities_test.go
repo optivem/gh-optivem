@@ -1,7 +1,9 @@
 package actions
 
 import (
+	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,63 +75,123 @@ func TestParseUseCasePriorities_BadRowIsAnError(t *testing.T) {
 	}
 }
 
-// Without a dependency diagram (optivem/gh-optivem#305) the use cases come
-// from the priorities table: every not-done one by priority, ties by UC
-// number; a done one is left out.
-func TestOrderUseCasesByPriority_NoDependencyDiagram(t *testing.T) {
+// fakePickReview answers pick-next-use-case's tests PR lookups.
+type fakePickReview struct {
+	prs    map[string]statemachine.ReviewStatus
+	asked  []string
+	merged []string
+}
+
+func (f *fakePickReview) UnitReview(_, unit string) (statemachine.Review, error) {
+	f.asked = append(f.asked, unit)
+	return statemachine.Review{Status: f.prs[unit], URL: "https://github.com/o/r/pull/" + unit}, nil
+}
+
+func (f *fakePickReview) Merged(_ string, r statemachine.Review) error {
+	f.merged = append(f.merged, r.URL)
+	return nil
+}
+
+func (f *fakePickReview) ClosedUnmerged(string, statemachine.Review) error { return nil }
+
+// pick runs pick-next-use-case on root and returns the picked use case ("" when
+// none is left).
+func pick(t *testing.T, root string, review *fakePickReview) (string, *bytes.Buffer) {
+	t.Helper()
+	out := &bytes.Buffer{}
+	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: out, Review: review})
+	ctx := layerCtx(t, root, "", "")
+	ctx.Set("ticket-id", "characterize")
+	if o := a.pickNextUseCase(ctx); o.Err != nil {
+		t.Fatal(o.Err)
+	}
+	if left, _ := ctx.Get(CtxKeyUseCaseLeft).(bool); !left {
+		return "", out
+	}
+	return ctx.GetString(CtxKeyUseCaseID), out
+}
+
+func tagUseCase(t *testing.T, root, id string) {
+	t.Helper()
+	c := strings.ReplaceAll(id, "-", "")
+	writeRepoFile(t, root, "system-test/at/"+c+"Test.java", taggedJavaTest(c+"Test", map[string]string{"should" + c: id + ".1"}))
+}
+
+// optivem/gh-optivem#306: each call picks the highest-priority use case with
+// no tests yet (ties by UC number), skipping covered ones, and asks GitHub
+// only about the picked one's tests PR.
+func TestPickNextUseCase_ByPriorityThenSkipsCovered(t *testing.T) {
 	root := useCaseRepo(t)
 	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=3", "UC-002=1", "UC-003=2", "UC-004=2"))
-	ctx := statemachine.NewContext()
-	if out := loopActions(root).orderUseCasesByPriority(ctx); out.Err != nil {
-		t.Fatal(out.Err)
+	review := &fakePickReview{}
+	if got, _ := pick(t, root, review); got != "UC-002" {
+		t.Errorf("picked %q, want UC-002 (priority 1)", got)
 	}
-	if got := ctx.GetString(CtxKeyUseCaseOrder); got != "UC-002, UC-003, UC-004, UC-001" {
-		t.Errorf("use-case-order = %q", got)
+	if want := []string{CharacterizeTestsUnitPrefix + "UC-002"}; !slices.Equal(review.asked, want) {
+		t.Errorf("tests PR lookups = %q, want %q", review.asked, want)
 	}
-
-	// UC-001 done (tagged, no criteria): left out.
-	writeRepoFile(t, root, "system-test/at/UC001Test.java", taggedJavaTest("UC001Test", map[string]string{"shouldUC001": "UC-001.1"}))
-	ctx = statemachine.NewContext()
-	if out := loopActions(root).orderUseCasesByPriority(ctx); out.Err != nil {
-		t.Fatal(out.Err)
-	}
-	if got := ctx.GetString(CtxKeyUseCaseOrder); got != "UC-002, UC-003, UC-004" {
-		t.Errorf("use-case-order with UC-001 done = %q", got)
-	}
-
-	// The reorder of a use case finds no dependency: never deferred.
-	ctx.Set(CtxKeyUseCaseID, "UC-002")
-	if out := loopActions(root).reorderUseCases(ctx); out.Err != nil {
-		t.Fatal(out.Err)
-	}
-	if d, _ := ctx.Get(CtxKeyUseCaseDeferred).(bool); d {
-		t.Error("deferred without a dependency diagram")
+	tagUseCase(t, root, "UC-002")
+	if got, _ := pick(t, root, &fakePickReview{}); got != "UC-003" {
+		t.Errorf("picked %q with UC-002 covered, want UC-003 (priority 2, before UC-004)", got)
 	}
 }
 
-// A dependency diagram (written while the specs find dependencies) puts a
-// use case after the not-done use cases it depends on, whatever their priority.
-func TestOrderUseCasesByPriority_DependenciesFirst(t *testing.T) {
-	// UC-003 needs UC-001 and UC-002, UC-004 needs UC-003, UC-005 needs UC-006.
-	root := orderRepo(t, dependencyDiagram(defaultEdges...))
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=6", "UC-002=5", "UC-003=2", "UC-004=1", "UC-005=3", "UC-006=4"))
-	ctx := statemachine.NewContext()
-	if out := loopActions(root).orderUseCasesByPriority(ctx); out.Err != nil {
-		t.Fatal(out.Err)
-	}
-	if got := ctx.GetString(CtxKeyUseCaseOrder); got != "UC-002, UC-001, UC-003, UC-004, UC-006, UC-005" {
-		t.Errorf("use-case-order = %q", got)
-	}
-}
-
-func TestOrderUseCasesByPriority_Errors(t *testing.T) {
+// A use case whose tests PR is merged but not yet on the branch is covered:
+// the merge is brought in and the next one is picked.
+func TestPickNextUseCase_MergedTestsPRIsCovered(t *testing.T) {
 	root := useCaseRepo(t)
-	if out := loopActions(root).orderUseCasesByPriority(statemachine.NewContext()); out.Err == nil || !strings.Contains(out.Err.Error(), "use-cases.md not found") {
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
+	review := &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewMerged}}
+	if got, _ := pick(t, root, review); got != "UC-001" {
+		t.Errorf("picked %q, want UC-001 (UC-002's tests PR is merged)", got)
+	}
+	if len(review.merged) != 1 {
+		t.Errorf("merged PRs brought in = %q, want UC-002's", review.merged)
+	}
+	// An open tests PR keeps its use case picked (the tests unit waits on it).
+	review = &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewOpen}}
+	if got, _ := pick(t, root, review); got != "UC-002" {
+		t.Errorf("picked %q, want UC-002 (its tests PR is still open)", got)
+	}
+}
+
+// An uncovered dependency goes first, whatever its priority.
+func TestPickNextUseCase_DependencyFirst(t *testing.T) {
+	root := orderRepo(t, dependencyDiagram("UC-003>UC-002"))
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=3", "UC-002=1", "UC-003=4"))
+	if got, _ := pick(t, root, &fakePickReview{}); got != "UC-003" {
+		t.Errorf("picked %q, want UC-003 (UC-002 needs it)", got)
+	}
+}
+
+// A call with every use case covered says so and picks nothing.
+func TestPickNextUseCase_AllCovered(t *testing.T) {
+	root := useCaseRepo(t)
+	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=1", "UC-002=2"))
+	tagUseCase(t, root, "UC-001")
+	tagUseCase(t, root, "UC-002")
+	review := &fakePickReview{}
+	got, out := pick(t, root, review)
+	if got != "" {
+		t.Errorf("picked %q, want none", got)
+	}
+	if !strings.Contains(out.String(), "Every use case is covered") {
+		t.Errorf("output %q does not say every use case is covered", out.String())
+	}
+	if len(review.asked) != 0 {
+		t.Errorf("tests PR lookups = %q, want none", review.asked)
+	}
+}
+
+func TestPickNextUseCase_Errors(t *testing.T) {
+	root := useCaseRepo(t)
+	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Review: &fakePickReview{}})
+	if out := a.pickNextUseCase(statemachine.NewContext()); out.Err == nil || !strings.Contains(out.Err.Error(), "use-cases.md not found") {
 		t.Errorf("no diagram: err = %v", out.Err)
 	}
 	// A use case file the priorities table does not list.
 	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=1"))
-	if out := loopActions(root).orderUseCasesByPriority(statemachine.NewContext()); out.Err == nil || !strings.Contains(out.Err.Error(), "UC-002") {
+	if out := a.pickNextUseCase(statemachine.NewContext()); out.Err == nil || !strings.Contains(out.Err.Error(), "UC-002") {
 		t.Errorf("undeclared use case: err = %v", out.Err)
 	}
 }

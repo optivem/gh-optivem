@@ -64,6 +64,9 @@ type Deps struct {
 	// HumanTickets files the `human` tickets of characterize's suspicious
 	// behaviour (optivem/gh-optivem#296). nil means the gh CLI.
 	HumanTickets HumanTicketFiler
+	// Review answers pick-next-use-case's lookup of a use case's tests PR
+	// (optivem/gh-optivem#306). nil means the engine PR step over Git and Gh.
+	Review statemachine.ReviewProbe
 	// Engine is the loaded process-flow state machine. Scope-checking
 	// actions (validate-outputs-and-scopes, check-phase-scope) call
 	// Engine.Scope(processName) to resolve per-phase read / write lists

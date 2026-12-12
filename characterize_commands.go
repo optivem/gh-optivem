@@ -40,10 +40,12 @@ The run starts the system once, then:
      priority, and opens a pull request with it. The run stops there. Merge
      the PR to confirm the use cases and their priorities (edit them on the
      branch first to change them); run the command again to go on.
-  2. The use cases, one at a time, by priority (a use case goes after the
-     ones it depends on). Per use case, two pull requests, each from a
-     short-lived branch with the use case id in its title; the merge is
-     the approval, there is no terminal prompt:
+  2. One use case per run: the highest-priority use case with no tests yet
+     (a use case goes after the uncovered ones it depends on), picked by
+     the command itself. The first one is the pilot. When every use case
+     has tests, the run says so and exits 0. Per use case, two pull
+     requests, each from a short-lived branch with the use case id in its
+     title; the merge is the approval, there is no terminal prompt:
      - the spec PR: one agent writes the spec (narrative, business rules,
        acceptance criteria, dependencies, external systems, suspicious
        behaviour). The run stops there; merge it and run again.
@@ -54,7 +56,7 @@ The run starts the system once, then:
        Behaviour the agent finds suspicious is still pinned by the tests;
        each one gets a ticket labelled human ("keep it, or file a Bug?"),
        linked from the tests PR. The run stops there; merge it and run
-       again for the next use case.
+       again: the next run picks the next use case.
      Close a PR unmerged to hand the run to a person; to have its work done
      again, close it, delete its branch and run again.
 
@@ -85,7 +87,8 @@ Headless result (--headless, for a caller with no human at the terminal, such
 as the optivem plugin): the run ends with one JSON object on the LAST line of
 stdout, and the exit code tells the outcome:
 
-  exit 0  "result":"done"            every use case was characterized
+  exit 0  "result":"done"            the run's use case is characterized, or every
+                                     use case already has tests
   exit 1  "result":"failed"          "failed_step" (when a step can be named) and
                                      "error"; also setup failures (preflight, config)
   exit 2  "result":"needs-approval"  an approval gate needs a human: "gate" (and its

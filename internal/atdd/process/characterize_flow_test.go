@@ -6,9 +6,8 @@ package process_test
 // binding; actions and agents are scripted.
 //
 // Loop-hazard audit (feedback_statemachine_test_loop_hazard): the reachable
-// loops are the use case loop (CHARACTERIZE_USE_CASE -> NEXT_USE_CASE, ends
-// when the scripted cursor passes the last use case, exactly like the real
-// action; a scripted deferral writes a new order at most once per use case),
+// loops are (one use case per call, optivem/gh-optivem#306, so no use case
+// loop)
 // the spec writer's dependency loop is absent (one spec per use case), and
 // the verify fix loops (max-visits 2), whose scripted test outcomes converge
 // to the expected result on the second run. Every validate passes and every command
@@ -46,7 +45,9 @@ type charUseCase struct {
 
 // charScenario scripts one characterize walk.
 type charScenario struct {
-	order    []string // order-use-cases-by-priority's use-case-order
+	order []string // pick-next-use-case's pick order (priority, dependencies first)
+	// Use cases already covered (their tests merged): the pick skips them.
+	covered  map[string]bool
 	useCases map[string]*charUseCase
 	realKind string // baked real-kind of the one external system "erp"
 	// Queued outcomes per contract suite; an empty queue reads "pass".
@@ -163,7 +164,6 @@ type charBinder struct {
 	sc  *charScenario
 	run *charRun
 
-	cursors         map[string]int
 	systemChecks    int
 	assertionChecks int
 	// The verify expectation of the last at-verify-expectation gate, consumed
@@ -195,7 +195,7 @@ func (b *charBinder) uc(id string) *charUseCase {
 	return u
 }
 
-// stamp mimics select-next-use-case's per-use-case State re-derivation.
+// stamp mimics pick-next-use-case's per-use-case State re-derivation.
 func (b *charBinder) stamp(ctx *statemachine.Context, id string) {
 	u := b.uc(id)
 	ctx.Set("use-case-id", id)
@@ -219,7 +219,7 @@ func bindChar(t *testing.T, eng *statemachine.Engine, sc *charScenario, run *cha
 	realGates := gates.New()
 	gates.RegisterAll(realGates, gates.Deps{})
 
-	b := &charBinder{sc: sc, run: run, cursors: map[string]int{}}
+	b := &charBinder{sc: sc, run: run}
 	eng.ActionFn = func(name string) statemachine.NodeFn {
 		return func(ctx *statemachine.Context) statemachine.Outcome { return b.runAction(ctx, name) }
 	}
@@ -258,8 +258,8 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	case "remove-wip-gate":
 		names, _ := ctx.Get("test-names").([]string)
 		b.run.wipNames = append(b.run.wipNames, strings.Join(names, ","))
-	case "order-use-cases-by-priority":
-		ctx.Set("use-case-order", strings.Join(b.sc.order, ", "))
+	case "pick-next-use-case":
+		b.pickNextUseCase(ctx)
 	case "open-review-pr":
 		b.run.prParams = append(b.run.prParams, cloneParams(ctx.Params))
 		title := ctx.Params["pr-title"]
@@ -282,8 +282,6 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		}
 	case "reorder-use-cases":
 		b.reorderUseCases(ctx)
-	case "select-next-use-case":
-		b.selectNextUseCase(ctx)
 	case "restamp-current-use-case":
 		b.stamp(ctx, ctx.GetString("use-case-id"))
 		ctx.Set("use-case-left", true)
@@ -316,38 +314,25 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	return statemachine.Outcome{}
 }
 
-// reorderUseCases is the real action's effect: deps first, then the current
-// use case, then the rest of the current order; a fresh cursor.
+// reorderUseCases is the real action's effect: a not-covered dependency the
+// spec found ends the call after the spec (one-shot).
 func (b *charBinder) reorderUseCases(ctx *statemachine.Context) {
-	cur := ctx.GetString("use-case-id")
-	u := b.uc(cur)
-	if len(u.dependsOn) == 0 {
-		ctx.Set("use-case-deferred", false)
-		return
-	}
-	order := append(slices.Clone(u.dependsOn), cur)
-	ids := strings.FieldsFunc(ctx.GetString("use-case-order"), func(r rune) bool { return r == ',' || r == ' ' })
-	for _, id := range ids[slices.Index(ids, cur)+1:] {
-		if !slices.Contains(order, id) {
-			order = append(order, id)
-		}
-	}
+	u := b.uc(ctx.GetString("use-case-id"))
+	ctx.Set("use-case-deferred", len(u.dependsOn) > 0)
 	u.dependsOn = nil
-	delete(b.cursors, "characterize-use-case|"+strings.Join(order, ","))
-	ctx.Set("use-case-order", strings.Join(order, ", "))
-	ctx.Set("use-case-deferred", true)
 }
 
-func (b *charBinder) selectNextUseCase(ctx *statemachine.Context) {
-	ids := strings.FieldsFunc(ctx.Params["use-cases"], func(r rune) bool { return r == ',' || r == ' ' })
-	site := ctx.Params["layer-process"] + "|" + strings.Join(ids, ",")
-	if b.cursors[site] >= len(ids) {
-		ctx.Set("use-case-left", false)
-		return
+// pickNextUseCase is the real action's effect: the first use case of the
+// scripted order not covered yet, or none left.
+func (b *charBinder) pickNextUseCase(ctx *statemachine.Context) {
+	for _, id := range b.sc.order {
+		if !b.sc.covered[id] {
+			b.stamp(ctx, id)
+			ctx.Set("use-case-left", true)
+			return
+		}
 	}
-	b.stamp(ctx, ids[b.cursors[site]])
-	b.cursors[site]++
-	ctx.Set("use-case-left", true)
+	ctx.Set("use-case-left", false)
 }
 
 func (b *charBinder) runCommand(ctx *statemachine.Context) statemachine.Outcome {
@@ -528,7 +513,7 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"agent:legacy-use-case-diagram-writer",
 		"action:check-system-unchanged",
 		"action:open-review-pr",
-		"action:order-use-cases-by-priority",
+		"action:pick-next-use-case",
 		// First use case: one spec agent, its spec PR, no terminal approval.
 		"agent:legacy-use-case-spec-writer",
 		"action:check-system-unchanged",
@@ -544,13 +529,6 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"action:remove-wip-gate", "commit:WIP GATE REMOVAL (UC-001)",
 		"action:delete-use-case-criteria", "commit:CRITERIA DELETION (UC-001)",
 		"pr:Characterize UC-001: tests",
-		// Second use case.
-		"pr:Characterize UC-002: spec",
-		"commit:ACCEPTANCE TESTS (UC-002)",
-		"commit:DSL (UC-002)",
-		"commit:WIP GATE REMOVAL (UC-002)",
-		"commit:CRITERIA DELETION (UC-002)",
-		"pr:Characterize UC-002: tests",
 		// Tail.
 		"action:check-system-unchanged",
 		"action:check-no-assertion-removed",
@@ -569,11 +547,6 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		"SYSTEM DRIVER ADAPTERS (UC-001) (api)",
 		"WIP GATE REMOVAL (UC-001)",
 		"CRITERIA DELETION (UC-001)",
-		"EXTERNAL SYSTEMS (UC-002)",
-		"ACCEPTANCE TESTS (UC-002)",
-		"DSL (UC-002)",
-		"WIP GATE REMOVAL (UC-002)",
-		"CRITERIA DELETION (UC-002)",
 	}
 	if got := run.commits(); !slices.Equal(got, wantCommits) {
 		t.Errorf("commits = %q, want %q", got, wantCommits)
@@ -585,15 +558,19 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		t.Errorf("approvals = %q, want none", approvals)
 	}
 	wantPRs := []string{"pr:Characterize: use case diagram and priorities",
-		"pr:Characterize UC-001: spec", "pr:Characterize UC-001: tests",
-		"pr:Characterize UC-002: spec", "pr:Characterize UC-002: tests"}
+		"pr:Characterize UC-001: spec", "pr:Characterize UC-001: tests"}
 	if prs := eventsWithPrefix(run.events, "pr:"); !slices.Equal(prs, wantPRs) {
 		t.Errorf("review PRs = %q, want %q", prs, wantPRs)
 	}
-	// One spec dispatch per use case, and no separate narrative or criteria
-	// writer.
-	if got := run.count("agent:legacy-use-case-spec-writer"); got != 2 {
-		t.Errorf("legacy-use-case-spec-writer dispatched %d times, want 2 (one per use case)", got)
+	// One use case per call (optivem/gh-optivem#306): one spec dispatch, and
+	// no separate narrative or criteria writer.
+	if got := run.count("agent:legacy-use-case-spec-writer"); got != 1 {
+		t.Errorf("legacy-use-case-spec-writer dispatched %d times, want 1 (one use case per call)", got)
+	}
+	for _, d := range run.agentParams {
+		if d.useCase == "UC-002" {
+			t.Errorf("%s ran for UC-002; a call works on one use case", d.name)
+		}
 	}
 	for _, a := range []string{"agent:legacy-use-case-narrative-writer", "agent:legacy-use-case-criteria-writer"} {
 		if got := run.count(a); got != 0 {
@@ -606,24 +583,45 @@ func TestCharacterize_HappyPath(t *testing.T) {
 			t.Errorf("%s dispatched %d times on characterize, want 0", a, got)
 		}
 	}
-	// Safety gate after the diagram, after each use case's spec and 4 test
-	// layers (5 x 2), and the final one.
-	if got := run.count("action:check-system-unchanged"); got != 12 {
-		t.Errorf("check-system-unchanged ran %d times, want 12", got)
+	// Safety gate after the diagram, after the use case's spec and 4 test
+	// layers, and the final one.
+	if got := run.count("action:check-system-unchanged"); got != 7 {
+		t.Errorf("check-system-unchanged ran %d times, want 7", got)
 	}
-	// Each use case's WIP gate removal gets that use case's tests only.
-	if !slices.Equal(run.wipNames, []string{"at_UC-001", "at_UC-002"}) {
-		t.Errorf("remove-wip-gate test-names = %q, want one use case each", run.wipNames)
+	// The WIP gate removal gets the use case's tests only.
+	if !slices.Equal(run.wipNames, []string{"at_UC-001"}) {
+		t.Errorf("remove-wip-gate test-names = %q, want UC-001's", run.wipNames)
 	}
-	// UC-002 changes no system driver port: its adapter layer is skipped.
-	if got := run.count("agent:system-driver-adapter-implementer"); got != 1 {
-		t.Errorf("system-driver-adapter-implementer dispatched %d times, want 1 (UC-002 has no port change)", got)
-	}
-	// UC-002 has no ESCC: one contract cycle in total.
 	if got := run.count("agent:contract-test-writer"); got != 1 {
 		t.Errorf("contract-test-writer dispatched %d times, want 1", got)
 	}
 	assertNoFeedbackNoPerTicketFixer(t, run)
+}
+
+// optivem/gh-optivem#306: the next call, with UC-001 covered, picks UC-002 and
+// works on it alone; it changes no system driver port (its adapter layer is
+// skipped) and has no ESCC (no contract cycle).
+func TestCharacterize_NextCallPicksNextUseCase(t *testing.T) {
+	sc := happyScenario()
+	sc.covered = map[string]bool{"UC-001": true}
+	run := runChar(t, "characterize", sc, nil)
+	if run.err != nil {
+		t.Fatalf("characterize: %v", run.err)
+	}
+	wantPRs := []string{"pr:Characterize: use case diagram and priorities", "pr:Characterize UC-002: spec", "pr:Characterize UC-002: tests"}
+	if prs := eventsWithPrefix(run.events, "pr:"); !slices.Equal(prs, wantPRs) {
+		t.Errorf("review PRs = %q, want %q", prs, wantPRs)
+	}
+	for _, d := range run.agentParams {
+		if d.useCase == "UC-001" {
+			t.Errorf("%s ran for the covered UC-001", d.name)
+		}
+	}
+	for _, a := range []string{"agent:system-driver-adapter-implementer", "agent:contract-test-writer"} {
+		if got := run.count(a); got != 0 {
+			t.Errorf("%s dispatched %d times for UC-002, want 0", a, got)
+		}
+	}
 }
 
 // eventsWithPrefix returns the events that start with prefix, in order.
@@ -1152,15 +1150,14 @@ func assertHaltedAtSafetyGate(t *testing.T, run *charRun) {
 	}
 }
 
-// A spec that finds a dependency not done yet defers its use case behind it:
-// the dependency runs through every step first, then the deferred use case
-// starts again from its spec (its first spec commit stays).
-func TestCharacterize_ReorderDefersBehindDependency(t *testing.T) {
+// A spec that finds a dependency not covered yet ends the call after the
+// spec PR (it stays); no test is written, and the next call picks the
+// dependency first.
+func TestCharacterize_SpecWithUncoveredDependencyEndsCall(t *testing.T) {
 	sc := &charScenario{
 		order: []string{"UC-002", "UC-004"},
 		useCases: map[string]*charUseCase{
 			"UC-002": {dslPort: true, dependsOn: []string{"UC-003"}},
-			"UC-003": {dslPort: true},
 			"UC-004": {dslPort: true},
 		},
 	}
@@ -1168,57 +1165,29 @@ func TestCharacterize_ReorderDefersBehindDependency(t *testing.T) {
 	if run.err != nil {
 		t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
 	}
-	wantPRs := []string{
-		"pr:Characterize: use case diagram and priorities",
-		"pr:Characterize UC-002: spec",
-		"pr:Characterize UC-003: spec", "pr:Characterize UC-003: tests",
-		"pr:Characterize UC-002: spec", "pr:Characterize UC-002: tests",
-		"pr:Characterize UC-004: spec", "pr:Characterize UC-004: tests",
-	}
+	wantPRs := []string{"pr:Characterize: use case diagram and priorities", "pr:Characterize UC-002: spec"}
 	if prs := eventsWithPrefix(run.events, "pr:"); !slices.Equal(prs, wantPRs) {
 		t.Errorf("review PRs = %q, want %q", prs, wantPRs)
 	}
-	wantCommits := []string{
-		"EXTERNAL SYSTEMS (UC-003)",
-		"ACCEPTANCE TESTS (UC-003)",
-		"DSL (UC-003)",
-		"WIP GATE REMOVAL (UC-003)",
-		"CRITERIA DELETION (UC-003)",
-		"EXTERNAL SYSTEMS (UC-002)",
-		"ACCEPTANCE TESTS (UC-002)",
-		"DSL (UC-002)",
-		"WIP GATE REMOVAL (UC-002)",
-		"CRITERIA DELETION (UC-002)",
-		"EXTERNAL SYSTEMS (UC-004)",
-		"ACCEPTANCE TESTS (UC-004)",
-		"DSL (UC-004)",
-		"WIP GATE REMOVAL (UC-004)",
-		"CRITERIA DELETION (UC-004)",
+	if n := len(run.commits()); n != 0 {
+		t.Errorf("commits = %q, want none", run.commits())
 	}
-	if got := run.commits(); !slices.Equal(got, wantCommits) {
-		t.Errorf("commits = %q, want %q", got, wantCommits)
-	}
-	if run.count("agent:legacy-use-case-spec-writer") != 4 {
-		t.Errorf("spec writer = %d, want 4 (UC-002 before and after the deferral, UC-003, UC-004)", run.count("agent:legacy-use-case-spec-writer"))
-	}
-	if run.count("action:reorder-use-cases") != 4 {
-		t.Errorf("reorder-use-cases = %d, want 4 (UC-002 deferred, UC-003, UC-002, UC-004)", run.count("action:reorder-use-cases"))
-	}
+	run.wantInOrder(t, "action:reorder-use-cases", "action:check-system-unchanged", "cmd:stop-system")
 }
 
-// Every use case is done: the order is empty; the run still ends with the
-// final safety gate and the stop.
-func TestCharacterize_NothingLeftToDo(t *testing.T) {
+// Every use case is covered: the call says so (no use case picked) and still
+// ends with the final safety gate and the stop, with no error (exit 0).
+func TestCharacterize_AllCoveredCall(t *testing.T) {
 	sc := happyScenario()
-	sc.order = nil
+	sc.covered = map[string]bool{"UC-001": true, "UC-002": true}
 	run := runChar(t, "characterize", sc, nil)
 	if run.err != nil {
 		t.Fatalf("characterize: %v", run.err)
 	}
-	if run.count("agent:legacy-use-case-spec-writer") != 0 {
-		t.Errorf("spec writer = %d, want 0", run.count("agent:legacy-use-case-spec-writer"))
+	if n := run.countPrefix("agent:legacy-use-case-spec"); n != 0 {
+		t.Errorf("spec writer = %d, want 0", n)
 	}
-	run.wantInOrder(t, "action:order-use-cases-by-priority", "action:check-system-unchanged", "cmd:stop-system")
+	run.wantInOrder(t, "action:pick-next-use-case", "action:check-system-unchanged", "cmd:stop-system")
 }
 
 // The wiring the walks rely on, pinned on the graph.
@@ -1226,9 +1195,20 @@ func TestCharacterize_Wiring(t *testing.T) {
 	eng := loadSnapshot(t)
 	ch := eng.Processes["characterize"]
 	wantEdge(t, ch, "START_SYSTEM", "USE_CASE_DIAGRAM", "")
-	wantEdge(t, ch, "USE_CASE_DIAGRAM", "ORDER_USE_CASES", "")
-	wantEdge(t, ch, "ORDER_USE_CASES", "USE_CASES", "")
-	wantEdge(t, ch, "USE_CASES", "FINAL_SAFETY_GATE", "")
+	// One use case per call, picked in code (optivem/gh-optivem#306).
+	wantEdge(t, ch, "USE_CASE_DIAGRAM", "PICK_USE_CASE", "")
+	wantEdge(t, ch, "PICK_USE_CASE", "GATE_USE_CASE_LEFT", "")
+	wantEdge(t, ch, "GATE_USE_CASE_LEFT", "CHARACTERIZE_USE_CASE", "use-case-left == true")
+	wantEdge(t, ch, "GATE_USE_CASE_LEFT", "FINAL_SAFETY_GATE", "use-case-left == false")
+	wantEdge(t, ch, "CHARACTERIZE_USE_CASE", "FINAL_SAFETY_GATE", "")
+	if a := ch.Nodes["PICK_USE_CASE"].Raw.Action; a != "pick-next-use-case" {
+		t.Errorf("PICK_USE_CASE action = %q, want pick-next-use-case", a)
+	}
+	for _, gone := range []string{"characterize-use-cases", "select-next-use-case-in-order"} {
+		if _, ok := eng.Processes[gone]; ok {
+			t.Errorf("process %s still exists; the use case loop is gone", gone)
+		}
+	}
 	wantEdge(t, ch, "FINAL_SAFETY_GATE", "STOP_SYSTEM", "")
 	wantEdge(t, ch, "STOP_SYSTEM", "CHARACTERIZE_END", "")
 	// No terminal prompt anywhere in characterize itself
@@ -1247,11 +1227,6 @@ func TestCharacterize_Wiring(t *testing.T) {
 	if ch.Nodes["USE_CASE_DIAGRAM"].Raw.Params["pr-title"] == "" {
 		t.Error("USE_CASE_DIAGRAM has no pr-title for the PR step")
 	}
-	loop := eng.Processes["characterize-use-cases"]
-	if u := loop.Nodes["NEXT_USE_CASE"].Raw.Params["use-cases"]; u != "${use-case-order}" {
-		t.Errorf("NEXT_USE_CASE use-cases = %q, want ${use-case-order} (re-read on every pass)", u)
-	}
-	wantEdge(t, loop, "CHARACTERIZE_USE_CASE", "NEXT_USE_CASE", "")
 	uc := eng.Processes["characterize-use-case"]
 	wantEdge(t, uc, "GATE_USE_CASE_DEFERRED", "USE_CASE_DEFERRED_END", "use-case-deferred == true")
 	checkUseCaseReviewWiring(t, eng)
@@ -1341,7 +1316,7 @@ func TestCharacterize_CommitMessages(t *testing.T) {
 			t.Errorf("commit %d message = %q, want %q", i, run.messages[i], want)
 		}
 	}
-	for _, grep := range []string{" - ACCEPTANCE TESTS (UC-001)", " - DSL (UC-001)", " - ACCEPTANCE TESTS (UC-002)", " - DSL (UC-002)"} {
+	for _, grep := range []string{" - ACCEPTANCE TESTS (UC-001)", " - DSL (UC-001)"} {
 		n := 0
 		for _, m := range run.messages {
 			if strings.Contains(m, grep) {
@@ -1463,7 +1438,7 @@ func TestCharacterize_LaterCallSkipsDiagram(t *testing.T) {
 		if n := run.count("agent:legacy-use-case-diagram-writer"); n != 0 {
 			t.Errorf("diagram writer ran %d times on a later call, want 0", n)
 		}
-		run.wantInOrder(t, "cmd:start-system", "action:order-use-cases-by-priority", "agent:legacy-use-case-spec-writer", "pr:Characterize UC-001: spec", "cmd:stop-system")
+		run.wantInOrder(t, "cmd:start-system", "action:pick-next-use-case", "agent:legacy-use-case-spec-writer", "pr:Characterize UC-001: spec", "cmd:stop-system")
 	})
 	t.Run("open", func(t *testing.T) {
 		run, _ := runCharLater(t, nil, map[string]statemachine.ReviewStatus{diagramUnit: statemachine.ReviewOpen})
@@ -1474,7 +1449,7 @@ func TestCharacterize_LaterCallSkipsDiagram(t *testing.T) {
 		if n := run.count("agent:legacy-use-case-diagram-writer"); n != 0 {
 			t.Errorf("diagram writer ran %d times while its PR is open, want 0", n)
 		}
-		if n := run.count("action:order-use-cases-by-priority"); n != 0 {
+		if n := run.count("action:pick-next-use-case"); n != 0 {
 			t.Error("a use case was ordered before the diagram PR merged")
 		}
 	})
@@ -1567,7 +1542,12 @@ func TestCharacterize_ResumeFromReviewPRs(t *testing.T) {
 		}
 	})
 	t.Run("tests PR merged", func(t *testing.T) {
-		run, _ := runCharLater(t, nil, map[string]statemachine.ReviewStatus{
+		// The real pick brings the merged tests PR in and counts the use
+		// case covered (TestPickNextUseCase_MergedTestsPRIsCovered).
+		sc := happyScenario()
+		sc.useCases = map[string]*charUseCase{"UC-001": {dslPort: true}, "UC-002": {dslPort: true}}
+		sc.covered = map[string]bool{"UC-001": true}
+		run, _ := runCharLater(t, sc, map[string]statemachine.ReviewStatus{
 			diagramUnit: statemachine.ReviewMerged, specUnit1: statemachine.ReviewMerged, testsUnit1: statemachine.ReviewMerged,
 		})
 		if run.err != nil {

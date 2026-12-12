@@ -1193,9 +1193,10 @@ processes:
       - {from: REFACTOR_AND_VERIFY_TESTS,      to: REFACTOR_TEST_STRUCTURE_END}
 
   # Legacy baseline (plan 20261110-1130): `gh optivem characterize` baselines a
-  # whole legacy system with characterization tests, use case by use case. The
-  # system is the truth and never changes: it is started once and stopped once,
-  # and verify-system-unchanged halts the run if any system code changed.
+  # whole legacy system with characterization tests, one use case per call
+  # (optivem/gh-optivem#306). The system is the truth and never changes: it is
+  # started once and stopped once per call, and verify-system-unchanged halts
+  # the run if any system code changed.
   #
   #   RECORD_START_COMMITS   pins a start commit per system repo and resolves
   #                          the system and stand-in paths; hard error (no
@@ -1212,14 +1213,19 @@ processes:
   #                          PR: a later call waits while the PR is open, and
   #                          once it is merged skips the unit (the diagram is
   #                          not written again) and goes on.
-  #   ORDER_USE_CASES        every not-done use case by its confirmed priority,
-  #                          each after the not-done use cases it depends on.
-  #   USE_CASES              one at a time (characterize-use-cases). Each use
-  #                          case gets a spec PR and, once it is merged, a
-  #                          tests PR (optivem/gh-optivem#296): the open PR is
-  #                          the request, the merge the approval; no terminal
-  #                          prompt. The call ends at the first PR it opens or
-  #                          finds open.
+  #   PICK_USE_CASE          one use case per call (optivem/gh-optivem#306),
+  #                          picked in code: the highest-priority use case
+  #                          with no tests yet, after the uncovered use cases
+  #                          it depends on. No agent, no prompt; the first
+  #                          call after the diagram's merge is the pilot.
+  #                          None left: the call says every use case is
+  #                          covered and goes to the final safety gate (exit
+  #                          0).
+  #   CHARACTERIZE_USE_CASE  the picked use case: its spec PR and, once it is
+  #                          merged, its tests PR (optivem/gh-optivem#296):
+  #                          the open PR is the request, the merge the
+  #                          approval; no terminal prompt. The call ends at
+  #                          the PR it opens or finds open.
   #   then the final safety gate and the system stop. The diagram and the
   #   specs' narratives stay (the requirements documentation); each use case's
   #   criteria are deleted in its tests PR, once its tests are green.
@@ -1263,15 +1269,20 @@ processes:
           pr-body: "The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human; to have the diagram written again, close it and delete its branch, then run characterize again."
           message: "#${ticket-id} ${issue-title} - USE CASE DIAGRAM"
 
-      - id: ORDER_USE_CASES
+      - id: PICK_USE_CASE
         type: service-task
-        action: order-use-cases-by-priority
-        name: "Order the Use Cases by Priority"
+        action: pick-next-use-case
+        name: "Pick the Highest-Priority Uncovered Use Case"
 
-      - id: USE_CASES
+      - id: GATE_USE_CASE_LEFT
+        type: branch
+        binding: use-case-left
+        name: "Use Case Left?"
+
+      - id: CHARACTERIZE_USE_CASE
         type: sub-flow
-        process: characterize-use-cases
-        name: "The Use Cases, by Priority"
+        process: characterize-use-case
+        name: "Characterize This Use Case"
 
       - id: FINAL_SAFETY_GATE
         type: sub-flow
@@ -1290,9 +1301,11 @@ processes:
     sequence-flows:
       - {from: RECORD_START_COMMITS, to: START_SYSTEM}
       - {from: START_SYSTEM,         to: USE_CASE_DIAGRAM}
-      - {from: USE_CASE_DIAGRAM,     to: ORDER_USE_CASES}
-      - {from: ORDER_USE_CASES,      to: USE_CASES}
-      - {from: USE_CASES,            to: FINAL_SAFETY_GATE}
+      - {from: USE_CASE_DIAGRAM,      to: PICK_USE_CASE}
+      - {from: PICK_USE_CASE,         to: GATE_USE_CASE_LEFT}
+      - {from: GATE_USE_CASE_LEFT,    to: CHARACTERIZE_USE_CASE, when: "use-case-left == true"}
+      - {from: GATE_USE_CASE_LEFT,    to: FINAL_SAFETY_GATE,     when: "use-case-left == false"}
+      - {from: CHARACTERIZE_USE_CASE, to: FINAL_SAFETY_GATE}
       - {from: FINAL_SAFETY_GATE,    to: STOP_SYSTEM}
       - {from: STOP_SYSTEM,          to: CHARACTERIZE_END}
 
@@ -1330,69 +1343,6 @@ processes:
       - {from: SAFETY_GATE_USE_CASE_DIAGRAM, to: OPEN_REVIEW_PR}
       - {from: OPEN_REVIEW_PR,               to: WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END}
 
-  # The use case loop of characterize (plan 20261110-1130): every use case in
-  # `use-case-order`, one at a time, through characterize-use-case.
-  #
-  # NEXT_USE_CASE pops the next use case and stamps its State (use-case-id,
-  # ESCC keys, criteria, tagged test-names, port-changed flags), re-derived
-  # from the files and its commits. It is a call so `use-cases:
-  # ${use-case-order}` is expanded on every pass: a deferred use case
-  # (characterize-use-case's REORDER_USE_CASES) writes a new order, whose
-  # cursor starts at its beginning. The loop terminates: within one order the
-  # cursor only moves forward, and a new order is only written when a use
-  # case depends on one not done yet, which goes first (the diagram is
-  # acyclic, order-use-cases fails on a cycle).
-  characterize-use-cases:
-    name: "Characterize Use Cases"
-    start: NEXT_USE_CASE
-    nodes:
-      - id: NEXT_USE_CASE
-        type: sub-flow
-        process: select-next-use-case-in-order
-        name: "Select the Next Use Case"
-        params:
-          use-cases: ${use-case-order}
-          layer-process: characterize-use-case
-
-      - id: GATE_USE_CASE_LEFT
-        type: branch
-        binding: use-case-left
-        name: "Use Case Left?"
-
-      - id: CHARACTERIZE_USE_CASE
-        type: sub-flow
-        process: characterize-use-case
-        name: "Characterize This Use Case"
-
-      - id: CHARACTERIZE_USE_CASES_END
-        type: end-event
-        name: "Use Cases Characterized"
-
-    sequence-flows:
-      - {from: NEXT_USE_CASE,         to: GATE_USE_CASE_LEFT}
-      - {from: GATE_USE_CASE_LEFT,    to: CHARACTERIZE_USE_CASE,      when: "use-case-left == true"}
-      - {from: GATE_USE_CASE_LEFT,    to: CHARACTERIZE_USE_CASES_END, when: "use-case-left == false"}
-      - {from: CHARACTERIZE_USE_CASE, to: NEXT_USE_CASE}
-
-  # Wrapper so select-next-use-case reads the current `use-case-order`
-  # (service tasks carry no params of their own; call params are expanded
-  # on entry).
-  select-next-use-case-in-order:
-    name: "Select the Next Use Case in Order"
-    start: SELECT_NEXT_USE_CASE
-    nodes:
-      - id: SELECT_NEXT_USE_CASE
-        type: service-task
-        action: select-next-use-case
-        name: "Select the Next Use Case"
-
-      - id: SELECT_NEXT_USE_CASE_END
-        type: end-event
-        name: "Next Use Case Selected"
-
-    sequence-flows:
-      - {from: SELECT_NEXT_USE_CASE, to: SELECT_NEXT_USE_CASE_END}
-
   # One use case of characterize (plan 20261110-1130, "Revised flow";
   # optivem/gh-optivem#300, #296): two review units, each a resumable unit
   # whose work goes to a PR from a short-lived branch through the engine PR
@@ -1405,8 +1355,8 @@ processes:
   #      their source evidence, acceptance criteria with the ESCC section,
   #      dependencies, external systems, suspicious behaviour) -> safety
   #      gate -> the spec PR;
-  #      REORDER_USE_CASES: a dependency not done yet defers this use case
-  #      behind it (its spec stays) and ends here;
+  #      REORDER_USE_CASES: a dependency not covered yet ends the call after
+  #      the spec (its spec PR stays); the next call picks the dependency;
   #   2. USE_CASE_TESTS: on the use case's review branch, the test layers,
   #      the `human` tickets for the behaviour the spec flagged as looking
   #      wrong (the tests still pin it), the WIP gate removal and the
@@ -1414,7 +1364,7 @@ processes:
   #      tickets).
   #
   # A use case that cannot go green halts the run (the fix loop's human
-  # halt): later use cases may depend on it.
+  # halt).
   characterize-use-case:
     name: "Characterize Use Case"
     start: USE_CASE_SPEC
@@ -1451,7 +1401,7 @@ processes:
 
       - id: USE_CASE_DEFERRED_END
         type: end-event
-        name: "Use Case Deferred Behind Its Dependency"
+        name: "Use Case Waits for Its Dependency"
 
     sequence-flows:
       - {from: USE_CASE_SPEC,            to: REORDER_USE_CASES}

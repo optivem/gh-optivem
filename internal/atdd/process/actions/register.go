@@ -182,17 +182,12 @@ func RegisterAll(r *Registry, deps Deps) {
 	// its tests are green and un-gated (apply-ac-policy's deletion, scoped to
 	// one use case). See ac_policy.go.
 	r.Register("delete-use-case-criteria", a.deleteUseCaseCriteria)
-	// Characterize use case order (plan 20261110-1130, Step 3c): the pilot
-	// (proposed use case + its transitive dependencies), the scaling rest, and
-	// the re-order after a narrative adds a dependency, from the dependency
-	// diagram. order-use-cases takes the mode from its `order-mode` param; the
-	// three aliases fix it for a bare service task. See order_use_cases.go.
-	r.Register("order-use-cases", a.orderUseCases)
-	r.Register("order-pilot-use-cases", a.orderPilotUseCases)
-	r.Register("order-scaling-use-cases", a.orderScalingUseCases)
+	// Characterize: one use case per call (optivem/gh-optivem#306),
+	// pick-next-use-case picks the highest-priority uncovered one in code
+	// (use_case_pick.go); reorder-use-cases ends the call after the spec when
+	// it added a dependency not covered yet (order_use_cases.go).
+	r.Register("pick-next-use-case", a.pickNextUseCase)
 	r.Register("reorder-use-cases", a.reorderUseCases)
-	// optivem/gh-optivem#305: every not-done use case by its confirmed priority.
-	r.Register("order-use-cases-by-priority", a.orderUseCasesByPriority)
 	// optivem/gh-optivem#296: a use case's tests are committed on their
 	// review branch, and behaviour the spec agent flagged as looking wrong
 	// goes to a person as a `human` ticket. See characterize_review.go.

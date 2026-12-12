@@ -11,15 +11,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // Use case priorities of the characterize flow (optivem/gh-optivem#305): the
 // use case diagram writer lists every use case with a proposed priority in the
 // use case diagram (spec.UseCaseDiagramFile), and the product owner confirms
-// them by merging the diagram's review PR. order-use-cases-by-priority then
-// orders the use cases the loop works through by that priority.
+// them by merging the diagram's review PR. pick-next-use-case then picks the
+// use case of each call by that priority (use_case_pick.go).
 //
 // Priorities format (the legacy-use-case-diagram-writer prompt documents the
 // same): a `## Use case priorities` heading followed by a Markdown table whose
@@ -33,9 +32,6 @@ import (
 // other; a row that starts with a use case id but does not parse (priority
 // "P1", "high", "1.5", blank) is an error, never skipped: a dropped row would
 // drop its use case from the baseline.
-
-// OrderModePriority orders every not-done use case by its confirmed priority.
-const OrderModePriority = "priority"
 
 // useCasePrioritiesHeading starts the priorities section of the use case diagram.
 const useCasePrioritiesHeading = "## Use case priorities"
@@ -185,65 +181,4 @@ func dependenciesFromPriorities(ps []UseCasePriority) spec.Dependencies {
 	}
 	slices.SortFunc(d.UseCases, spec.CompareUseCaseIDs)
 	return d
-}
-
-func (a actions) orderUseCasesByPriority(ctx *statemachine.Context) statemachine.Outcome {
-	return a.orderUseCasesIn(ctx, OrderModePriority)
-}
-
-// priority orders every not-done use case by priority (ties by the lower UC
-// number), each after the not-done use cases it depends on.
-func (o orderCase) priority() statemachine.Outcome {
-	_, dir, err := o.a.loadUseCases()
-	if err != nil {
-		return o.fail(err)
-	}
-	ps, err := loadUseCasePriorities(dir)
-	if err != nil {
-		return o.fail(err)
-	}
-	slices.SortStableFunc(ps, func(x, y UseCasePriority) int {
-		if x.Priority != y.Priority {
-			return x.Priority - y.Priority
-		}
-		return spec.CompareUseCaseIDs(x.ID, y.ID)
-	})
-	rank := map[string]int{}
-	for i, p := range ps {
-		rank[p.ID] = i
-	}
-	var order []string
-	placed := map[string]bool{}
-	var place func(id string)
-	place = func(id string) {
-		if placed[id] || o.done[id] {
-			return
-		}
-		placed[id] = true
-		var pre []string
-		for d := range o.prereq[id] {
-			pre = append(pre, d)
-		}
-		slices.SortFunc(pre, func(x, y string) int {
-			rx, okx := rank[x]
-			ry, oky := rank[y]
-			if okx && oky && rx != ry {
-				return rx - ry
-			}
-			return spec.CompareUseCaseIDs(x, y)
-		})
-		for _, d := range pre {
-			place(d)
-		}
-		order = append(order, id)
-	}
-	for _, p := range ps {
-		if err := o.declared(p.ID); err != nil {
-			return o.fail(err)
-		}
-		place(p.ID)
-	}
-	o.ctx.Set(CtxKeyUseCaseOrder, strings.Join(order, ", "))
-	fmt.Fprintf(o.a.deps.Out.Phase, "Use cases by priority: %d to do (%s).\n", len(order), strings.Join(order, ", "))
-	return statemachine.Outcome{}
 }

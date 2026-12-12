@@ -44,9 +44,10 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		"review-code-and-architecture",
 		// TOP — legacy baseline (plan 20261110-1130)
 		"characterize",
-		"characterize-use-cases",
-		"select-next-use-case-in-order",
 		"characterize-use-case",
+		"write-and-review-legacy-use-case-spec",
+		"characterize-and-review-use-case-tests",
+		"review-pr",
 		"characterize-test-layers",
 		"write-use-case-criteria",
 		"characterize-at-layer",
@@ -1525,8 +1526,7 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		// forward; a deferral writes a new order only for a not-done
 		// dependency of an acyclic diagram); the tests redo is capped by
 		// max-visits 3 on its approve node, then TESTS_APPROVAL_EXHAUSTED.
-		"characterize-use-cases: CHARACTERIZE_USE_CASE -> NEXT_USE_CASE": true,
-		"verify-tests-pass: GATE_FIX_FLOW_APPROVED -> RUN_TESTS":         true,
+		"verify-tests-pass: GATE_FIX_FLOW_APPROVED -> RUN_TESTS": true,
 	}
 	got := map[string]bool{}
 	for name, p := range eng.Processes {
