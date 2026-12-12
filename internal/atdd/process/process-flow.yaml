@@ -821,12 +821,12 @@ processes:
         name: "Mark DONE (trunk CI green) or TODO (red)"
 
       # CI red after the merge (optivem/gh-optivem#322), checked at the start
-      # of each run of the story (CHECK_STORY_STAGE): one fix attempt on
-      # story/<issue>-ci-fix, offered as a PR labelled `code`. Its reason is
-      # the failed trunk CI runs (verify_failure_output, stamped by
-      # story-stage). CI on that PR's merge commit decides: green, Done; red,
-      # the ticket is labelled human (GATE_TRUNK_CI_GREEN). Done is never set
-      # while trunk is red.
+      # of each run of the story (CHECK_STORY_STAGE; a red merge commit with a
+      # green default-branch head is green): one fix attempt on
+      # story/<issue>-ci-fix, offered as a PR labelled `code`, once the red
+      # reproduces locally. CI on that PR's merge commit (or the current
+      # head) decides: green, Done; red, the ticket is labelled human
+      # (GATE_TRUNK_CI_GREEN). Done is never set while trunk is red.
       - id: START_STORY_CI_FIX_BRANCH
         type: sub-flow
         process: start-story-branch
@@ -834,8 +834,45 @@ processes:
         params:
           pr-branch: "story/${ticket-id}-ci-fix"
 
-      # The one fix attempt (max-visits 1): the fixer gets the red trunk CI
-      # runs as its reason, then the acceptance suite re-verifies the fix
+      # Reproduce the red trunk locally first: the acceptance suite on the CI
+      # fix branch. A local failure is the fixer's evidence; a green local
+      # suite cannot reproduce trunk's red, so the ticket goes to a person
+      # (never a blind fix PR).
+      - id: REPRODUCE_TRUNK_CI
+        type: sub-flow
+        process: run-tests
+        name: "Reproduce the Red Trunk Locally"
+        params:
+          suite: acceptance
+          test-names: ""
+
+      - id: GATE_TRUNK_CI_REPRODUCED
+        type: branch
+        binding: test-outcome
+        name: "Red Trunk Reproduced?"
+
+      # The reason: a regression on the default branch after the story's
+      # merge, the failed trunk runs, the merged change's files (the
+      # fixer's changed files) and the real local failure.
+      - id: PREPARE_CI_FIX
+        type: service-task
+        action: prepare-ci-fix
+        name: "Give the CI Fixer the Reproduced Failure"
+
+      - id: HAND_CI_NOT_REPRODUCED_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Trunk CI fix (the red trunk does not reproduce locally)"
+          decision: "trunk CI went red after the story's merge, but the acceptance suite passes locally, so no fix was attempted. Is it a CI-only failure (environment, another suite, a flaky test)? Fix trunk by hand or say how, then remove the label."
+
+      - id: CI_NOT_REPRODUCED_EXHAUSTED
+        type: halt
+        name: "Red Trunk Not Reproduced — the acceptance suite passes locally (review the failed trunk runs; fix trunk by hand)"
+
+      # The one fix attempt (max-visits 1): the fixer gets the reproduced
+      # failure as its reason, then the acceptance suite re-verifies the fix
       # locally. Still failing: the second arrival is capped and the ticket
       # goes to a person; passing: the fix goes to the CI fix PR.
       - id: FIX_TRUNK_CI
@@ -916,7 +953,13 @@ processes:
       - {from: GATE_STORY_STAGE,                            to: START_STORY_CODE_BRANCH,    when: "story-stage == code"}
       - {from: GATE_STORY_STAGE,                            to: MARK_AFTER_MERGE,           when: "story-stage == done"}
       - {from: GATE_STORY_STAGE,                            to: START_STORY_CI_FIX_BRANCH,  when: "story-stage == ci-fix"}
-      - {from: START_STORY_CI_FIX_BRANCH,                   to: FIX_TRUNK_CI}
+      - {from: START_STORY_CI_FIX_BRANCH,                   to: REPRODUCE_TRUNK_CI}
+      - {from: REPRODUCE_TRUNK_CI,                          to: GATE_TRUNK_CI_REPRODUCED}
+      - {from: GATE_TRUNK_CI_REPRODUCED,                    to: PREPARE_CI_FIX,             when: "test-outcome == fail"}
+      - {from: GATE_TRUNK_CI_REPRODUCED,                    to: CI_FIX_TESTS_INFRA_HALT,    when: "test-outcome == infra"}
+      - {from: GATE_TRUNK_CI_REPRODUCED,                    to: HAND_CI_NOT_REPRODUCED_TO_HUMAN}
+      - {from: HAND_CI_NOT_REPRODUCED_TO_HUMAN,             to: CI_NOT_REPRODUCED_EXHAUSTED}
+      - {from: PREPARE_CI_FIX,                              to: FIX_TRUNK_CI}
       - {from: FIX_TRUNK_CI,                                to: RUN_CI_FIX_TESTS}
       - {from: RUN_CI_FIX_TESTS,                            to: GATE_CI_FIX_TESTS}
       - {from: GATE_CI_FIX_TESTS,                           to: OPEN_CI_FIX_PR,             when: "test-outcome == pass"}

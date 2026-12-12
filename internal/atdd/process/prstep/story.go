@@ -64,6 +64,8 @@ type CIResult struct {
 	// not pass.
 	Runs   int
 	Failed []string
+	// Commit is the commit CI was read on.
+	Commit string
 }
 
 // CISource is the optional Host side that reads trunk CI after a merge.
@@ -72,6 +74,16 @@ type CISource interface {
 	// MergeCommitCI waits for the CI runs of PR number's merge commit to
 	// finish and reports how they ended.
 	MergeCommitCI(number int) (CIResult, error)
+}
+
+// HeadCISource is the optional Host side that reads CI on the current head
+// of the default branch (optivem/gh-optivem#322): a red merge commit that a
+// later commit (a person's fix) made green again is not a red trunk. GhHost
+// implements it.
+type HeadCISource interface {
+	// HeadCI waits for the CI runs of the default branch's head commit to
+	// finish and reports how they ended.
+	HeadCI() (CIResult, error)
 }
 
 // CommentSource is the optional Host side of a fix run: the review comments
@@ -144,6 +156,14 @@ func (s Step) StoryStage(ticket string) (StoryStatus, error) {
 		}
 		st.TrunkCI = &ci
 		if !ci.Green {
+			now, green, err := s.trunkGreenNow(ci)
+			if err != nil {
+				return StoryStatus{}, err
+			}
+			if green {
+				st.TrunkCI = &now
+				return st, nil
+			}
 			// Trunk is red after the merge (optivem/gh-optivem#322): one
 			// fix attempt on the ci-fix branch, then a person.
 			return s.ciFixStage(ticket, src, ci)
@@ -193,7 +213,14 @@ func (s Step) ciFixStage(ticket string, src CISource, red CIResult) (StoryStatus
 		if ci.Green {
 			s.logf("pr step: trunk CI is green on the merge commit of %s (%d run(s))", r.URL, ci.Runs)
 		} else {
-			s.logf("pr step: trunk CI is still red after the CI fix %s: %s", r.URL, strings.Join(ci.Failed, ", "))
+			s.logf("pr step: trunk CI is red on the merge commit of the CI fix %s: %s", r.URL, strings.Join(ci.Failed, ", "))
+			now, green, err := s.trunkGreenNow(ci)
+			if err != nil {
+				return StoryStatus{}, err
+			}
+			if green {
+				ci = now
+			}
 		}
 		return StoryStatus{Stage: StageDone, TrunkCI: &ci, CIFixSpent: true}, nil
 	}
@@ -235,23 +262,54 @@ func (h GhHost) MergeCommitCI(number int) (CIResult, error) {
 	if pr.MergeCommit.Oid == "" {
 		return CIResult{}, fmt.Errorf("PR %d has no merge commit", number)
 	}
+	return h.commitCI(pr.MergeCommit.Oid, fmt.Sprintf("merge commit %s of PR %d", pr.MergeCommit.Oid, number))
+}
+
+// HeadCI implements HeadCISource: CI on the default branch's head commit.
+func (h GhHost) HeadCI() (CIResult, error) {
+	out, err := h.run("repo", "view", "--json", "defaultBranchRef")
+	if err != nil {
+		return CIResult{}, fmt.Errorf("read the default branch: %w", err)
+	}
+	var repo struct {
+		DefaultBranchRef struct {
+			Name string `json:"name"`
+		} `json:"defaultBranchRef"`
+	}
+	if err := json.Unmarshal(out, &repo); err != nil || repo.DefaultBranchRef.Name == "" {
+		return CIResult{}, fmt.Errorf("parse the default branch: %q: %v", strings.TrimSpace(string(out)), err)
+	}
+	out, err = h.run("api", "repos/{owner}/{repo}/commits/"+repo.DefaultBranchRef.Name, "--jq", ".sha")
+	if err != nil {
+		return CIResult{}, fmt.Errorf("read the head of %s: %w", repo.DefaultBranchRef.Name, err)
+	}
+	sha := strings.TrimSpace(string(out))
+	if sha == "" {
+		return CIResult{}, fmt.Errorf("the head of %s has no commit", repo.DefaultBranchRef.Name)
+	}
+	return h.commitCI(sha, fmt.Sprintf("head %s of %s", sha, repo.DefaultBranchRef.Name))
+}
+
+// commitCI waits for the CI runs of commit oid (what names it in errors) and
+// reports how they ended.
+func (h GhHost) commitCI(oid, what string) (CIResult, error) {
 	wait := h.Wait
 	if wait == nil {
 		wait = time.Sleep
 	}
 	settledAt := -1
 	for attempt := 1; ; attempt++ {
-		out, err := h.run("run", "list", "--commit", pr.MergeCommit.Oid, "--json", "databaseId,name,status,conclusion", "--limit", "100")
+		out, err := h.run("run", "list", "--commit", oid, "--json", "databaseId,name,status,conclusion", "--limit", "100")
 		if err != nil {
-			return CIResult{}, fmt.Errorf("list the CI runs of %s: %w", pr.MergeCommit.Oid, err)
+			return CIResult{}, fmt.Errorf("list the CI runs of %s: %w", oid, err)
 		}
 		var runs []ghRun
 		if err := json.Unmarshal(out, &runs); err != nil {
-			return CIResult{}, fmt.Errorf("parse the CI runs of %s: %w", pr.MergeCommit.Oid, err)
+			return CIResult{}, fmt.Errorf("parse the CI runs of %s: %w", oid, err)
 		}
 		if len(runs) == 0 {
 			if attempt >= ciAppearTries {
-				return CIResult{}, fmt.Errorf("no CI run started on merge commit %s of PR %d after %d checks: trunk CI is unknown, so the story is not moved to Done; re-run once CI has run", pr.MergeCommit.Oid, number, ciAppearTries)
+				return CIResult{}, fmt.Errorf("no CI run started on %s after %d checks: trunk CI is unknown, so the story is not moved to Done; re-run once CI has run", what, ciAppearTries)
 			}
 			wait(ciPoll)
 			continue
@@ -278,7 +336,7 @@ func (h GhHost) MergeCommitCI(number int) (CIResult, error) {
 			wait(ciPoll)
 			continue
 		}
-		res := CIResult{Green: true, Runs: len(runs)}
+		res := CIResult{Green: true, Runs: len(runs), Commit: oid}
 		for _, r := range runs {
 			switch strings.ToLower(r.Conclusion) {
 			case "success", "skipped", "neutral":
@@ -289,6 +347,29 @@ func (h GhHost) MergeCommitCI(number int) (CIResult, error) {
 		}
 		return res, nil
 	}
+}
+
+// trunkGreenNow reads CI on the default branch's current head when a merge
+// commit's CI is red (optivem/gh-optivem#322): a person may have fixed trunk
+// since, and a historic red commit must not hand the story off again. It
+// reports the head's result and whether it is green (a newer commit than the
+// red one); a Host without HeadCISource keeps the merge commit's red. A read
+// error is an error, never green.
+func (s Step) trunkGreenNow(red CIResult) (CIResult, bool, error) {
+	src, ok := s.Host.(HeadCISource)
+	if !ok {
+		return red, false, nil
+	}
+	now, err := src.HeadCI()
+	if err != nil {
+		return CIResult{}, false, fmt.Errorf("pr step: read CI on the default branch's head: %w", err)
+	}
+	if !now.Green || (now.Commit != "" && now.Commit == red.Commit) {
+		s.logf("pr step: trunk CI is red on the default branch's head too")
+		return red, false, nil
+	}
+	s.logf("pr step: trunk CI is green on the default branch's head %s (%d run(s)); trunk was fixed after the merge", now.Commit, now.Runs)
+	return now, true, nil
 }
 
 func (s Step) reviewComments(number int) ([]string, error) {

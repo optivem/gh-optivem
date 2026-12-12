@@ -54,8 +54,8 @@ func (a actions) humanHandoff() HumanHandoff {
 
 // handoffFailureKeys are the State keys that hold a failure's evidence, most
 // specific first: a test run's output (also the checks' findings), then a
-// command's stderr.
-var handoffFailureKeys = []string{"verify_failure_output", "command-stderr-tail", "failure-kind"}
+// command's stderr, then a story's red trunk runs (optivem/gh-optivem#322).
+var handoffFailureKeys = []string{"verify_failure_output", "command-stderr-tail", CtxKeyTrunkCIFailure, "failure-kind"}
 
 const handoffFailureMaxLines = 60
 

@@ -247,3 +247,37 @@ func TestOpenReviewPR_StoryFailedOpenStaysInProgress(t *testing.T) {
 		t.Errorf("statuses = %q, want none (the story stays In progress)", tk.statuses)
 	}
 }
+
+// optivem/gh-optivem#322: the CI fixer's reason is the trunk context (a
+// regression on the default branch after the merge, the failed trunk runs)
+// followed by the real local failure, and its changed files are the merged
+// change's files; without a local failure it is an error, never a blind fix.
+func TestPrepareCIFix(t *testing.T) {
+	root := gitRepo(t, baseRepoFiles)
+	writeRepoFile(t, root, "system/monolith/Gift.java", "class Gift {}\n")
+	commitAll(t, root, "the merged story")
+	commit := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+	a := newActions(Deps{RepoPath: root, Stdout: &bytes.Buffer{}})
+	ctx := statemachine.NewContext()
+	ctx.Set(CtxKeyTrunkCIFailure, "Trunk CI is red on the merge commit of the story's code PR: commit-stage (failure).")
+	ctx.Set(CtxKeyTrunkCICommit, commit)
+	if out := a.prepareCIFix(ctx); out.Err == nil {
+		t.Fatal("no local failure: want an error")
+	}
+	ctx.Set("verify_failure_output", "GiftTest.shouldWrap: expected wrapped but was plain")
+	if out := a.prepareCIFix(ctx); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	got := ctx.GetString("verify_failure_output")
+	for _, want := range []string{"regression on the default branch", "commit-stage (failure)", commit, "GiftTest.shouldWrap: expected wrapped but was plain"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason misses %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "gh run") {
+		t.Errorf("reason tells the fixer to run gh:\n%s", got)
+	}
+	if files := ctx.GetString("phase-changed-files"); files != "system/monolith/Gift.java" {
+		t.Errorf("phase-changed-files = %q, want the merged change's file", files)
+	}
+}

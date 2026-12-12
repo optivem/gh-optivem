@@ -31,6 +31,8 @@ type storyHost struct {
 	comments map[int][]string
 	// ci is trunk CI on a merged PR's merge commit, per PR number.
 	ci map[int]prstep.CIResult
+	// head is CI on the default branch's head (nil: red).
+	head *prstep.CIResult
 }
 
 func (h *storyHost) FindPR(branch string) (prstep.PR, bool, error) {
@@ -58,6 +60,15 @@ func (h *storyHost) MergeCommitCI(n int) (prstep.CIResult, error) {
 		return ci, nil
 	}
 	return prstep.CIResult{Green: true, Runs: 1}, nil
+}
+
+// HeadCI reports CI on the default branch's head: red unless the test
+// scripted it (optivem/gh-optivem#322).
+func (h *storyHost) HeadCI() (prstep.CIResult, error) {
+	if h.head != nil {
+		return *h.head, nil
+	}
+	return prstep.CIResult{Green: false, Runs: 1, Commit: "head"}, nil
 }
 
 func (h *storyHost) LabelPR(int, string) error   { return nil }
@@ -120,6 +131,7 @@ func runStory(t *testing.T, kind string, prs map[string]prstep.PR, setup func(*s
 type storyScript struct {
 	outcomes map[string][]string
 	ci       map[int]prstep.CIResult
+	head     *prstep.CIResult
 }
 
 func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[string]prstep.PR, setup func(*statemachine.Context), comments ...map[int][]string) *storyWalk {
@@ -131,7 +143,7 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[str
 	eng := newCharEngine(t, sc.realKind)
 	w := &storyWalk{
 		run:  &charRun{},
-		host: &storyHost{prs: map[string]prstep.PR{}, labels: map[string][]string{}, comments: map[int][]string{}, ci: script.ci},
+		host: &storyHost{prs: map[string]prstep.PR{}, labels: map[string][]string{}, comments: map[int][]string{}, ci: script.ci, head: script.head},
 		repo: &storyRepo{branch: "main", ahead: map[string]bool{}, remote: map[string]bool{}},
 	}
 	for k, v := range prs {
@@ -181,7 +193,7 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[str
 				if st.TrunkCI != nil {
 					ctx.Set("trunk-ci-green", st.TrunkCI.Green)
 					if !st.TrunkCI.Green {
-						ctx.Set("verify_failure_output", "trunk CI red: "+strings.Join(st.TrunkCI.Failed, ", "))
+						ctx.Set("trunk-ci-failure", "trunk CI red: "+strings.Join(st.TrunkCI.Failed, ", "))
 					}
 				}
 				if len(st.Feedback) > 0 {
@@ -713,7 +725,10 @@ func TestStoryFlow_ScopeCheckTakesOneRetry(t *testing.T) {
 // start check (story-stage) gives the story one fix attempt on
 // story/<issue>-ci-fix, offered as a code PR; Done is not set.
 func TestStoryFlow_TrunkCIRedGetsOneFixAttempt(t *testing.T) {
-	w := runStoryScripted(t, storyScript{ci: map[int]prstep.CIResult{4: {Green: false, Runs: 1, Failed: []string{"commit-stage (failure)"}}}}, "story", map[string]prstep.PR{
+	w := runStoryScripted(t, storyScript{
+		outcomes: map[string][]string{"acceptance": {"fail", "pass"}},
+		ci:       map[int]prstep.CIResult{4: {Green: false, Runs: 1, Failed: []string{"commit-stage (failure)"}}},
+	}, "story", map[string]prstep.PR{
 		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
 		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
 	}, nil)
@@ -721,7 +736,9 @@ func TestStoryFlow_TrunkCIRedGetsOneFixAttempt(t *testing.T) {
 	if !errors.As(w.run.err, &waiting) {
 		t.Fatalf("run err = %v, want waiting for the CI fix PR; trail %q", w.run.err, w.run.events)
 	}
-	w.run.wantInOrder(t, "action:story-stage", "branch:story/1-ci-fix", "agent:unexpected-failing-tests-fixer", "cmd:run-tests", "pr:code:story/1-ci-fix")
+	// The red reproduces locally first; the reproduced failure is the
+	// fixer's reason (prepare-ci-fix, actions.TestPrepareCIFix).
+	w.run.wantInOrder(t, "action:story-stage", "branch:story/1-ci-fix", "cmd:run-tests", "action:prepare-ci-fix", "agent:unexpected-failing-tests-fixer", "cmd:run-tests", "pr:code:story/1-ci-fix")
 	if n := w.run.count("agent:unexpected-failing-tests-fixer"); n != 1 {
 		t.Errorf("CI fixer ran %d times, want 1", n)
 	}
@@ -734,7 +751,7 @@ func TestStoryFlow_TrunkCIRedGetsOneFixAttempt(t *testing.T) {
 // fix pass, the ticket goes to a person and no PR opens.
 func TestStoryFlow_CIFixFailingLocallyHandsToHuman(t *testing.T) {
 	w := runStoryScripted(t, storyScript{
-		outcomes: map[string][]string{"acceptance": {"fail"}},
+		outcomes: map[string][]string{"acceptance": {"fail", "fail"}},
 		ci:       map[int]prstep.CIResult{4: {Green: false, Runs: 1}},
 	}, "story", map[string]prstep.PR{
 		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
@@ -783,4 +800,44 @@ func TestStoryFlow_TrunkCIAfterTheCIFix(t *testing.T) {
 			t.Errorf("a spent CI fix ran agents again: %q", w.run.events)
 		}
 	})
+}
+
+// optivem/gh-optivem#322: trunk CI is red but the acceptance suite passes
+// locally: the red does not reproduce, so no fixer runs and no PR opens; the
+// ticket goes to a person with the failed trunk runs.
+func TestStoryFlow_TrunkCIRedNotReproducedHandsToHuman(t *testing.T) {
+	w := runStoryScripted(t, storyScript{ci: map[int]prstep.CIResult{4: {Green: false, Runs: 1, Failed: []string{"commit-stage (failure)"}}}}, "story", map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
+	}, nil)
+	var handed *statemachine.HandedToHumanError
+	if !errors.As(w.run.err, &handed) || handed.Ticket != "1" {
+		t.Fatalf("run err = %v, want handed to a person; trail %q", w.run.err, w.run.events)
+	}
+	w.run.wantInOrder(t, "branch:story/1-ci-fix", "cmd:run-tests", "human:Trunk CI fix (the red trunk does not reproduce locally)")
+	if n := len(eventsWithPrefix(w.run.events, "agent:")); n != 0 {
+		t.Errorf("a fixer ran on an unreproduced red: %q", w.run.events)
+	}
+	if len(w.host.opened) != 0 {
+		t.Errorf("opened %d PRs on an unreproduced red", len(w.host.opened))
+	}
+}
+
+// optivem/gh-optivem#322: the code PR's merge commit is red but the default
+// branch's head is green (a person fixed trunk): trunk is green, Done.
+func TestStoryFlow_RedMergeCommitGreenHeadIsDone(t *testing.T) {
+	w := runStoryScripted(t, storyScript{
+		ci:   map[int]prstep.CIResult{4: {Green: false, Runs: 1, Commit: "m"}},
+		head: &prstep.CIResult{Green: true, Runs: 1, Commit: "h"},
+	}, "story", map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
+	}, nil)
+	if w.run.err != nil {
+		t.Fatalf("run err = %v; trail %q", w.run.err, w.run.events)
+	}
+	w.run.wantInOrder(t, "action:story-stage", "action:move-after-merge")
+	if n := len(eventsWithPrefix(w.run.events, "human:")) + len(eventsWithPrefix(w.run.events, "agent:")); n != 0 {
+		t.Errorf("a green head ran a fix or a hand-off: %q", w.run.events)
+	}
 }

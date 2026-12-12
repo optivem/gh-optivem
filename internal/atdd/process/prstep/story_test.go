@@ -281,3 +281,51 @@ type ciByPR struct {
 }
 
 func (h *ciByPR) MergeCommitCI(number int) (CIResult, error) { return h.ci[number], nil }
+
+// headCIHost reports CI per merged PR and on the default branch's head.
+type headCIHost struct {
+	*ciByPR
+	head    CIResult
+	headErr error
+}
+
+func (h *headCIHost) HeadCI() (CIResult, error) { return h.head, h.headErr }
+
+// optivem/gh-optivem#322: a red merge commit is checked against the default
+// branch's current head: green there is Done (trunk was fixed after the
+// merge); red there too keeps the CI fix path; a read error is an error,
+// never green.
+func TestStoryStage_RedMergeCommitReadsTheCurrentHead(t *testing.T) {
+	tests, code := StoryBranch("42", StoryTests), StoryBranch("42", StoryCode)
+	prs := map[string]PR{
+		tests: {Number: 3, URL: "u/3", State: "MERGED", Head: tests, Base: "main"},
+		code:  {Number: 7, URL: "u/7", State: "MERGED", Head: code, Base: "main"},
+	}
+	host := func(head CIResult, err error) *headCIHost {
+		return &headCIHost{ciByPR: &ciByPR{fakeHost: &fakeHost{prs: prs}, ci: map[int]CIResult{7: {Green: false, Runs: 1, Commit: "m"}}}, head: head, headErr: err}
+	}
+	st, err := (Step{Repo: &fakeRepo{branch: "main"}, Host: host(CIResult{Green: true, Runs: 1, Commit: "h"}, nil)}).StoryStage("42")
+	if err != nil || st.Stage != StageDone || st.TrunkCI == nil || !st.TrunkCI.Green {
+		t.Fatalf("green head: StoryStage = %+v, %v; want done, green", st, err)
+	}
+	st, err = (Step{Repo: &fakeRepo{branch: "main"}, Host: host(CIResult{Green: false, Runs: 1, Commit: "h"}, nil)}).StoryStage("42")
+	if err != nil || st.Stage != StageCIFix || st.TrunkCI == nil || st.TrunkCI.Green {
+		t.Fatalf("red head: StoryStage = %+v, %v; want ci-fix, red", st, err)
+	}
+	if _, err := (Step{Repo: &fakeRepo{branch: "main"}, Host: host(CIResult{}, errors.New("gh down"))}).StoryStage("42"); err == nil {
+		t.Fatal("a failed head read must be an error")
+	}
+}
+
+// HeadCI reads the default branch, its head commit and CI on it.
+func TestGhHost_HeadCI(t *testing.T) {
+	gh := &seqRunner{answers: map[string][]string{
+		"repo view --json defaultBranchRef":                                         {`{"defaultBranchRef":{"name":"main"}}`},
+		"api repos/{owner}/{repo}/commits/main --jq .sha":                           {"h1\n"},
+		"run list --commit h1 --json databaseId,name,status,conclusion --limit 100": {`[{"databaseId":5,"name":"commit","status":"completed","conclusion":"success"}]`},
+	}}
+	res, err := GhHost{Gh: gh, Wait: func(time.Duration) {}}.HeadCI()
+	if err != nil || !res.Green || res.Commit != "h1" {
+		t.Fatalf("HeadCI = %+v, %v", res, err)
+	}
+}

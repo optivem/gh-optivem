@@ -169,9 +169,11 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 	if st.TrunkCI != nil {
 		ctx.Set(CtxKeyTrunkCIGreen, st.TrunkCI.Green)
 		if !st.TrunkCI.Green {
-			// The reason the CI fix and the hand-off carry: the runs
-			// that failed on trunk after the merge.
-			ctx.Set("verify_failure_output", trunkCIFailure(st))
+			// The trunk context the CI fix and the hand-off carry: the
+			// runs that failed on trunk after the merge, and the commit
+			// they failed on (prepare-ci-fix diffs it).
+			ctx.Set(CtxKeyTrunkCIFailure, trunkCIFailure(st))
+			ctx.Set(CtxKeyTrunkCICommit, st.TrunkCI.Commit)
 		}
 	}
 	if len(st.Feedback) > 0 {
@@ -204,7 +206,49 @@ func trunkCIFailure(st prstep.StoryStatus) string {
 	if len(st.TrunkCI.Failed) > 0 {
 		failed = strings.Join(st.TrunkCI.Failed, ", ")
 	}
-	return fmt.Sprintf("Trunk CI is red on %s: %s. Read the failed runs' logs (gh run list --branch <default branch>), reproduce the failure locally and fix it.", what, failed)
+	return fmt.Sprintf("Trunk CI is red on %s: %s.", what, failed)
+}
+
+// State keys of a story's red trunk (optivem/gh-optivem#322), stamped by
+// story-stage: the failed trunk runs (also a hand-off's failure when no
+// local output exists) and the commit CI was red on.
+const (
+	CtxKeyTrunkCIFailure = "trunk-ci-failure"
+	CtxKeyTrunkCICommit  = "trunk-ci-commit"
+)
+
+// ActionPrepareCIFix gives the story's one trunk CI fix its reason
+// (optivem/gh-optivem#322). It runs after the acceptance suite reproduced the
+// red trunk locally on story/<issue>-ci-fix: verify_failure_output becomes
+// the trunk context (a regression on the default branch after the story's
+// merge, the failed trunk runs) followed by the real local failure, and
+// phase-changed-files the merged change's files (the red commit's diff), so
+// the fixer can tie the failure to a line of that diff.
+const ActionPrepareCIFix = "prepare-ci-fix"
+
+func (a actions) prepareCIFix(ctx *statemachine.Context) statemachine.Outcome {
+	local := strings.TrimSpace(ctx.GetString("verify_failure_output"))
+	if local == "" {
+		return statemachine.Outcome{Err: fmt.Errorf("%s: no local failure output: the acceptance suite must reproduce the red trunk first", ActionPrepareCIFix)}
+	}
+	var b strings.Builder
+	b.WriteString("Trunk CI went red after this story's change was merged: a regression on the default branch, introduced by the merged change listed under changed files, not a test the story is still writing. ")
+	b.WriteString(ctx.GetString(CtxKeyTrunkCIFailure))
+	if commit := strings.TrimSpace(ctx.GetString(CtxKeyTrunkCICommit)); commit != "" {
+		out, err := a.gitIn(a.deps.RepoPath, "diff", "--name-only", commit+"^1", commit)
+		if err != nil {
+			return statemachine.Outcome{Err: fmt.Errorf("%s: list the files of the merged change %s: %w (%s)", ActionPrepareCIFix, commit, err, strings.TrimSpace(string(out)))}
+		}
+		if files := strings.TrimSpace(string(out)); files != "" {
+			ctx.Set("phase-changed-files", files)
+		}
+		fmt.Fprintf(&b, " The merged change is commit %s; its files are the changed files.", commit)
+	}
+	b.WriteString("\n\nThe same failure, reproduced locally by the acceptance suite on the CI fix branch:\n\n")
+	b.WriteString(local)
+	ctx.Set("verify_failure_output", b.String())
+	fmt.Fprintln(a.deps.Out.Phase, "Trunk CI's red reproduced locally; the CI fixer gets the local failure and the merged change.")
+	return statemachine.Outcome{}
 }
 
 // restoreInReview sets the story back to In review for the side whose PR
