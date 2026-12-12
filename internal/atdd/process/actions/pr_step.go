@@ -85,10 +85,10 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 		var waiting *statemachine.WaitingForReviewError
 		if errors.As(err, &waiting) {
 			// A characterize use case's PR waits for a person: its ticket
-			// shows it (optivem/gh-optivem#312). A failed move is reported,
-			// never in place of the wait.
+			// shows it (optivem/gh-optivem#312). A failed move stops the run
+			// loudly; the PR is open, so the next run resumes at the wait.
 			if serr := a.setUseCaseStatus(ctx, tracker.StatusInReviewTests); serr != nil {
-				fmt.Fprintf(a.deps.Out.Phase, "%s: warning: %v\n", ActionOpenReviewPR, serr)
+				return statemachine.Outcome{Err: fmt.Errorf("%s: the PR waits for review, but its ticket could not be set to In review: %w", ActionOpenReviewPR, serr)}
 			}
 		}
 		return statemachine.Outcome{Err: err}
