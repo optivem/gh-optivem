@@ -220,3 +220,18 @@ func TestRunTestsAllSuitesFreshWithPendingFailuresIsExcused(t *testing.T) {
 		t.Fatalf("every suite fresh with only listed failures must be excused, got: %v", err)
 	}
 }
+
+// A suite that exited non-zero while its own fresh report shows no failure (a
+// crash after the report was written) is never excused by another suite's
+// pending failures.
+func TestRunTestsFailedSuiteWithoutListedFailureIsNotExcused(t *testing.T) {
+	tests, cwd := pendingRun(t, failingCommand, junitWith("shouldFail"), "shouldFail", 1)
+	clean := filepath.Join(cwd, "TEST-clean.xml")
+	if err := os.WriteFile(clean, []byte(`<testsuite name="s" tests="1"><testcase name="shouldPass()" classname="c"/></testsuite>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tests.Suites = append(tests.Suites, Suite{ID: "crashed-late", Name: "crashed-late", Command: failingCommand, Path: ".", TestCountPath: "TEST-clean.xml"})
+	if err := RunTests(nil, tests, cwd, cwd, TestOptions{}); err == nil {
+		t.Fatal("a failed suite with no listed failure in its report must not be excused")
+	}
+}

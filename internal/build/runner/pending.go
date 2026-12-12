@@ -250,7 +250,14 @@ func reconcilePending(path string, tests *TestsConfig, testsCwd string, suites [
 		if err != nil {
 			return true, errors.Join(tally.firstErr, err)
 		}
-		if Interrupted() != nil || !fresh || !v.OnlyPendingFailed || !report.Complete || len(report.GlobalErrors) > 0 {
+		// Every suite that exited non-zero must show a listed failure in its
+		// own report: one that failed with none (a crash after its report
+		// was written) is a real failure, whatever the other suites show.
+		explained, err := failedSuitesShowPending(tests, testsCwd, tally.failedIDs, pending, start)
+		if err != nil {
+			return true, errors.Join(tally.firstErr, err)
+		}
+		if Interrupted() != nil || !fresh || !explained || !v.OnlyPendingFailed || !report.Complete || len(report.GlobalErrors) > 0 {
 			return true, errors.Join(tally.firstErr, pendingErr)
 		}
 		fmt.Fprintf(os.Stdout, "Expected to fail (listed in %s): %s\n", PendingTestsFile, strings.Join(failed, ", "))
@@ -275,4 +282,26 @@ func everySuiteFresh(tests *TestsConfig, testsCwd string, ids []string, start ti
 		}
 	}
 	return len(ids) > 0, nil
+}
+
+// failedSuitesShowPending reports whether each suite whose command failed has
+// at least one listed (pending) failure in its own fresh report.
+func failedSuitesShowPending(tests *TestsConfig, testsCwd string, failedIDs []string, pending []PendingTest, start time.Time) (bool, error) {
+	for _, id := range failedIDs {
+		r, err := FailuresInReports(tests, testsCwd, []string{id}, start)
+		if err != nil {
+			return false, err
+		}
+		listed := false
+		for _, f := range r.Failures {
+			if slices.ContainsFunc(pending, func(p PendingTest) bool { return PendingTestMatches(p.Name, f.Name) }) {
+				listed = true
+				break
+			}
+		}
+		if !listed {
+			return false, nil
+		}
+	}
+	return true, nil
 }

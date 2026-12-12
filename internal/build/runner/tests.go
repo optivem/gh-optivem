@@ -299,6 +299,8 @@ type suiteTally struct {
 	anyNamed      bool
 	executedNames map[string]bool
 	firstErr      error
+	// failedIDs are the suites whose command failed, in run order.
+	failedIDs []string
 }
 
 // record folds one suite's result into the tally. A failed suite only records
@@ -308,6 +310,7 @@ func (t *suiteTally) record(suite Suite, executed int, counted bool, names map[s
 		if t.firstErr == nil {
 			t.firstErr = fmt.Errorf("suite %s: %w", suite.Name, err)
 		}
+		t.failedIDs = append(t.failedIDs, suite.ID)
 		return
 	}
 	if counted {
