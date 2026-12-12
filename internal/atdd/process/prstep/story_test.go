@@ -14,7 +14,9 @@ type commentHost struct {
 	comments map[int][]string
 }
 
-func (h commentHost) ReviewComments(number int) ([]string, error) { return h.comments[number], nil }
+func (h commentHost) ReviewComments(number int) ([]string, int, error) {
+	return h.comments[number], 0, nil
+}
 
 func TestStoryStage(t *testing.T) {
 	tests, code := StoryBranch("42", StoryTests), StoryBranch("42", StoryCode)
@@ -74,11 +76,43 @@ func TestStoryStage(t *testing.T) {
 }
 
 func TestNewReviewComments(t *testing.T) {
-	got, err := newReviewComments([]byte(`{
+	view := []byte(`{
 		"commits":[{"committedDate":"2026-12-10T10:00:00Z"}],
-		"comments":[{"body":"old","createdAt":"2026-12-10T09:00:00Z"},{"body":"new","createdAt":"2026-12-10T11:00:00Z"},{"body":" ","createdAt":"2026-12-10T12:00:00Z"}],
-		"reviews":[{"body":"please fix","submittedAt":"2026-12-10T11:30:00Z"}]}`))
-	if err != nil || !slices.Equal(got, []string{"new", "please fix"}) {
-		t.Fatalf("newReviewComments = %q, %v", got, err)
+		"comments":[
+			{"body":"old","createdAt":"2026-12-10T09:00:00Z","author":{"login":"owner"},"authorAssociation":"OWNER"},
+			{"body":"new","createdAt":"2026-12-10T11:00:00Z","author":{"login":"owner"},"authorAssociation":"OWNER"},
+			{"body":"spam from outside","createdAt":"2026-12-10T11:00:00Z","author":{"login":"stranger"},"authorAssociation":"NONE"},
+			{"body":"coverage dropped","createdAt":"2026-12-10T11:00:00Z","author":{"login":"codecov[bot]"},"authorAssociation":"NONE"},
+			{"body":" ","createdAt":"2026-12-10T12:00:00Z","author":{"login":"owner"},"authorAssociation":"OWNER"}],
+		"reviews":[{"body":"please fix","submittedAt":"2026-12-10T11:30:00Z","author":{"login":"m"},"authorAssociation":"MEMBER"}]}`)
+	inline := []byte(`[
+		{"body":"rename this","path":"src/A.java","line":12,"created_at":"2026-12-10T11:40:00Z","author_association":"COLLABORATOR","user":{"login":"c","type":"User"}},
+		{"body":"stale line note","path":"src/A.java","line":3,"created_at":"2026-12-10T09:40:00Z","author_association":"OWNER","user":{"login":"owner","type":"User"}},
+		{"body":"bot nit","path":"src/A.java","line":4,"created_at":"2026-12-10T11:40:00Z","author_association":"MEMBER","user":{"login":"copilot","type":"Bot"}}]`)
+	got, err := newReviewComments(view, inline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"new", "please fix", "src/A.java:12: rename this"}
+	if !slices.Equal(got.Kept, want) || got.Ignored != 3 {
+		t.Fatalf("newReviewComments = %+v, want kept %q and 3 ignored", got, want)
+	}
+}
+
+// A review made only of inline comments starts a fix run.
+func TestNewReviewComments_InlineOnly(t *testing.T) {
+	view := []byte(`{"commits":[{"committedDate":"2026-12-10T10:00:00Z"}],"comments":[],"reviews":[{"body":"","submittedAt":"2026-12-10T11:00:00Z","author":{"login":"o"},"authorAssociation":"OWNER"}]}`)
+	inline := []byte(`[{"body":"use a constant","path":"src/B.ts","line":7,"created_at":"2026-12-10T11:00:00Z","author_association":"OWNER","user":{"login":"o","type":"User"}}]`)
+	got, err := newReviewComments(view, inline)
+	if err != nil || !slices.Equal(got.Kept, []string{"src/B.ts:7: use a constant"}) {
+		t.Fatalf("newReviewComments = %+v, %v", got, err)
+	}
+}
+
+// A failed read is an error, never "no comments".
+func TestGhHostReviewComments_FailedReadIsAnError(t *testing.T) {
+	gh := &recRunner{answers: map[string]string{"pr view": `{"commits":[],"comments":[],"reviews":[]}`}, fail: map[string]bool{"api": true}}
+	if _, _, err := (GhHost{Gh: gh}).ReviewComments(5); err == nil {
+		t.Fatal("a failed inline-comment read must be an error")
 	}
 }

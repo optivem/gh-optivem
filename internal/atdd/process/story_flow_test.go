@@ -41,7 +41,7 @@ func (h *storyHost) LabelIssue(issue, label string) error {
 	h.labels[issue] = append(h.labels[issue], label)
 	return nil
 }
-func (h *storyHost) ReviewComments(n int) ([]string, error) { return h.comments[n], nil }
+func (h *storyHost) ReviewComments(n int) ([]string, int, error) { return h.comments[n], 0, nil }
 
 func (h *storyHost) LabelPR(int, string) error   { return nil }
 func (h *storyHost) CommentPR(int, string) error { return nil }

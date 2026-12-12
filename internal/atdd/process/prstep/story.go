@@ -41,7 +41,9 @@ type StoryStatus struct {
 // of a PR made after its newest commit (comments the branch has not answered
 // yet). GhHost implements it.
 type CommentSource interface {
-	ReviewComments(number int) ([]string, error)
+	// ReviewComments returns the new comments kept as feedback and how
+	// many new ones were left out (not the repo's own people, or bots).
+	ReviewComments(number int) (kept []string, ignored int, err error)
 }
 
 // StoryStage reports where the story of ticket stands. An open PR with no new
@@ -91,40 +93,102 @@ func (s Step) reviewComments(number int) ([]string, error) {
 	if !ok || number == 0 {
 		return nil, nil
 	}
-	return src.ReviewComments(number)
-}
-
-// ReviewComments implements CommentSource: the PR's conversation comments and
-// review bodies made after its newest commit.
-func (h GhHost) ReviewComments(number int) ([]string, error) {
-	out, err := h.run("pr", "view", strconv.Itoa(number), "--json", "comments,reviews,commits")
+	kept, ignored, err := src.ReviewComments(number)
 	if err != nil {
 		return nil, err
 	}
-	return newReviewComments(out)
+	if ignored > 0 {
+		s.logf("pr step: left out %d new comment(s) on PR %d from outside the repo's people or from bots", ignored, number)
+	}
+	return kept, nil
+}
+
+// ReviewComments implements CommentSource: the PR's conversation comments,
+// review bodies and inline (line) review comments made after its newest
+// commit by the repo's own people (author association OWNER, MEMBER or
+// COLLABORATOR, not a bot). Others are left out (and counted in the log), so
+// an outside commenter cannot write into an agent's prompt and a bot comment
+// never starts a fix run. A failed read is an error, never "no comments".
+func (h GhHost) ReviewComments(number int) ([]string, int, error) {
+	view, err := h.run("pr", "view", strconv.Itoa(number), "--json", "comments,reviews,commits")
+	if err != nil {
+		return nil, 0, fmt.Errorf("read PR %d comments: %w", number, err)
+	}
+	inline, err := h.run("api", fmt.Sprintf("repos/{owner}/{repo}/pulls/%d/comments?per_page=100", number))
+	if err != nil {
+		return nil, 0, fmt.Errorf("read PR %d inline comments: %w", number, err)
+	}
+	got, err := newReviewComments(view, inline)
+	if err != nil {
+		return nil, 0, err
+	}
+	return got.Kept, got.Ignored, nil
+}
+
+// reviewFeedback is the outcome of newReviewComments: the comments kept as
+// feedback and how many new ones were left out (outsiders, bots).
+type reviewFeedback struct {
+	Kept    []string
+	Ignored int
+}
+
+type ghAuthor struct {
+	Login string `json:"login"`
+	IsBot bool   `json:"is_bot"`
 }
 
 type ghReviewView struct {
 	Comments []struct {
-		Body      string    `json:"body"`
-		CreatedAt time.Time `json:"createdAt"`
+		Body              string    `json:"body"`
+		CreatedAt         time.Time `json:"createdAt"`
+		Author            ghAuthor  `json:"author"`
+		AuthorAssociation string    `json:"authorAssociation"`
 	} `json:"comments"`
 	Reviews []struct {
-		Body        string    `json:"body"`
-		SubmittedAt time.Time `json:"submittedAt"`
+		Body              string    `json:"body"`
+		SubmittedAt       time.Time `json:"submittedAt"`
+		Author            ghAuthor  `json:"author"`
+		AuthorAssociation string    `json:"authorAssociation"`
 	} `json:"reviews"`
 	Commits []struct {
 		CommittedDate time.Time `json:"committedDate"`
 	} `json:"commits"`
 }
 
+type ghInlineComment struct {
+	Body              string    `json:"body"`
+	Path              string    `json:"path"`
+	Line              int       `json:"line"`
+	OriginalLine      int       `json:"original_line"`
+	CreatedAt         time.Time `json:"created_at"`
+	AuthorAssociation string    `json:"author_association"`
+	User              struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"user"`
+}
+
+// trustedAssociations are the author associations whose comments count.
+var trustedAssociations = map[string]bool{"OWNER": true, "MEMBER": true, "COLLABORATOR": true}
+
+func isBot(login string, flagged bool) bool {
+	return flagged || strings.HasSuffix(login, "[bot]") || strings.HasPrefix(login, "app/")
+}
+
 // newReviewComments parses `gh pr view --json comments,reviews,commits` and
-// returns the non-empty comment and review bodies newer than the newest
-// commit.
-func newReviewComments(data []byte) ([]string, error) {
+// the REST list of the PR's inline review comments, and keeps the non-empty
+// bodies newer than the newest commit written by the repo's own people.
+// Inline comments carry their file:line.
+func newReviewComments(view, inline []byte) (reviewFeedback, error) {
 	var v ghReviewView
-	if err := json.Unmarshal(data, &v); err != nil {
-		return nil, fmt.Errorf("parse gh pr view: %w", err)
+	if err := json.Unmarshal(view, &v); err != nil {
+		return reviewFeedback{}, fmt.Errorf("parse gh pr view: %w", err)
+	}
+	var lines []ghInlineComment
+	if len(strings.TrimSpace(string(inline))) > 0 {
+		if err := json.Unmarshal(inline, &lines); err != nil {
+			return reviewFeedback{}, fmt.Errorf("parse PR inline comments: %w", err)
+		}
 	}
 	var last time.Time
 	for _, c := range v.Commits {
@@ -132,17 +196,34 @@ func newReviewComments(data []byte) ([]string, error) {
 			last = c.CommittedDate
 		}
 	}
-	var out []string
-	add := func(body string, at time.Time) {
-		if b := strings.TrimSpace(body); b != "" && at.After(last) {
-			out = append(out, b)
+	var out reviewFeedback
+	add := func(body string, at time.Time, assoc string, bot bool) {
+		b := strings.TrimSpace(body)
+		if b == "" || !at.After(last) {
+			return
 		}
+		if bot || !trustedAssociations[strings.ToUpper(assoc)] {
+			out.Ignored++
+			return
+		}
+		out.Kept = append(out.Kept, b)
 	}
 	for _, c := range v.Comments {
-		add(c.Body, c.CreatedAt)
+		add(c.Body, c.CreatedAt, c.AuthorAssociation, isBot(c.Author.Login, c.Author.IsBot))
 	}
 	for _, r := range v.Reviews {
-		add(r.Body, r.SubmittedAt)
+		add(r.Body, r.SubmittedAt, r.AuthorAssociation, isBot(r.Author.Login, r.Author.IsBot))
+	}
+	for _, c := range lines {
+		line := c.Line
+		if line == 0 {
+			line = c.OriginalLine
+		}
+		body := c.Body
+		if c.Path != "" {
+			body = fmt.Sprintf("%s:%d: %s", c.Path, line, strings.TrimSpace(c.Body))
+		}
+		add(body, c.CreatedAt, c.AuthorAssociation, isBot(c.User.Login, strings.EqualFold(c.User.Type, "Bot")))
 	}
 	return out, nil
 }
