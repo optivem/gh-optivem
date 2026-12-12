@@ -90,31 +90,35 @@ func (e *ReviewClosedError) Error() string {
 // returns a WaitingForReviewError (the unit's work is already on its branch,
 // so it is not run again); a closed-unmerged PR labels the ticket and returns
 // a ReviewClosedError; a merged PR is brought into the current branch so the
-// normal trailer lookup can prove the unit done.
-func (e *Engine) checkReview(ticket, unit string) error {
+// normal trailer lookup can restore the unit's state. merged reports a merged
+// PR: it proves the unit done even when no commit carries the unit's trailers
+// (a squash merge may drop them, and a unit whose work was committed on its
+// review branch step by step carries only its inner units' trailers).
+func (e *Engine) checkReview(ticket, unit string) (merged bool, err error) {
 	cfg := e.Resume
 	if cfg == nil || cfg.Review == nil {
-		return nil
+		return false, nil
 	}
 	r, err := cfg.Review.UnitReview(ticket, unit)
 	if err != nil {
-		return fmt.Errorf("resume: unit %q: look up review PR: %w", unit, err)
+		return false, fmt.Errorf("resume: unit %q: look up review PR: %w", unit, err)
 	}
 	switch r.Status {
 	case ReviewOpen:
 		e.logResume("resume: %s waits for review: pull request %s is open", unit, r.URL)
-		return &WaitingForReviewError{Unit: unit, PR: r.URL}
+		return false, &WaitingForReviewError{Unit: unit, PR: r.URL}
 	case ReviewClosed:
 		if err := cfg.Review.ClosedUnmerged(ticket, r); err != nil {
-			return fmt.Errorf("resume: unit %q: hand closed PR %s to a human: %w", unit, r.URL, err)
+			return false, fmt.Errorf("resume: unit %q: hand closed PR %s to a human: %w", unit, r.URL, err)
 		}
 		e.logResume("resume: %s: pull request %s was closed unmerged; handed to a human (label %s)", unit, r.URL, HumanLabel)
-		return &ReviewClosedError{Unit: unit, PR: r.URL, Branch: r.Branch}
+		return false, &ReviewClosedError{Unit: unit, PR: r.URL, Branch: r.Branch}
 	case ReviewMerged:
 		if err := cfg.Review.Merged(ticket, r); err != nil {
-			return fmt.Errorf("resume: unit %q: bring in merged PR %s: %w", unit, r.URL, err)
+			return false, fmt.Errorf("resume: unit %q: bring in merged PR %s: %w", unit, r.URL, err)
 		}
 		e.logResume("resume: %s: pull request %s is merged", unit, r.URL)
+		return true, nil
 	}
-	return nil
+	return false, nil
 }

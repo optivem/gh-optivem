@@ -193,6 +193,11 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("reorder-use-cases", a.reorderUseCases)
 	// optivem/gh-optivem#305: every not-done use case by its confirmed priority.
 	r.Register("order-use-cases-by-priority", a.orderUseCasesByPriority)
+	// optivem/gh-optivem#296: a use case's tests are committed on their
+	// review branch, and behaviour the spec agent flagged as looking wrong
+	// goes to a person as a `human` ticket. See characterize_review.go.
+	r.Register("start-review-branch", a.startReviewBranch)
+	r.Register("file-suspicious-behaviour", a.fileSuspiciousBehaviour)
 	// Characterization fixer tail (plan 20261110-1130, 2d): stamps
 	// stand-ins-changed when the fixer's own edits touched a stub/simulator
 	// path, so the next test run does not hit a stale stand-in container.

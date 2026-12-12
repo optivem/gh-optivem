@@ -100,3 +100,21 @@ func TestReview_NoPRRunsAsBefore(t *testing.T) {
 		t.Errorf("worked = %q, want %q", rig.worked, want)
 	}
 }
+
+// A merged review PR proves the unit done even when no commit carries its
+// trailers (a squash merge, or work committed step by step on the review
+// branch): the unit is skipped, not run again.
+func TestReview_MergedPRWithoutTrailersSkipsTheUnit(t *testing.T) {
+	rig, fr := newReviewRig(t, map[string]statemachine.Review{
+		"root@FIRST": {Status: statemachine.ReviewMerged, URL: "https://github.com/o/r/pull/7"},
+	})
+	if err := rig.eng.RunProcess("root", newResumeCtx()); err != nil {
+		t.Fatalf("RunProcess: %v", err)
+	}
+	if len(fr.merged) != 1 {
+		t.Errorf("merged = %q, want the PR brought in once", fr.merged)
+	}
+	if want := []string{"root@SECOND", ""}; !reflect.DeepEqual(rig.worked, want) {
+		t.Errorf("worked = %q, want %q (FIRST skipped on its merged PR alone)", rig.worked, want)
+	}
+}

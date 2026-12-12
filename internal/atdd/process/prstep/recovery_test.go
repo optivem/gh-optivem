@@ -195,3 +195,40 @@ func TestRun_ReviewBranchIsNeverItsOwnBase(t *testing.T) {
 		t.Errorf("err = %v, want an own-base refusal naming the branch", err)
 	}
 }
+
+// A unit whose work is committed step by step on its review branch
+// (StartBranch): the steps commit on the branch, Run pushes it and opens the
+// PR against the branch the run started on, and main is checked out again
+// with none of the work. A run resumed on the review branch keeps it and takes
+// origin's default branch as the base.
+func TestStartBranch_StepCommitsGoToOnePR(t *testing.T) {
+	r := newGitRig(t)
+	host := &flakyHost{}
+	step := Step{Repo: r.repo, Host: host}
+	req := request()
+	branch, base, err := step.StartBranch(req.Ticket, req.Unit)
+	if err != nil || branch != wantBranch || base != "main" {
+		t.Fatalf("StartBranch = %q, %q, %v; want %q, main", branch, base, err, wantBranch)
+	}
+	if b := r.git(r.dir, "rev-parse", "--abbrev-ref", "HEAD"); b != wantBranch {
+		t.Fatalf("checked out %s, want the review branch", b)
+	}
+	r.write("tests.txt", "a test\n")
+	r.git(r.dir, "add", "--all")
+	r.git(r.dir, "commit", "--message", "ACCEPTANCE TESTS")
+	// A resumed run finds the review branch checked out.
+	branch, base, err = step.StartBranch(req.Ticket, req.Unit)
+	if err != nil || branch != wantBranch || base != "main" {
+		t.Fatalf("resumed StartBranch = %q, %q, %v; want %q, main", branch, base, err, wantBranch)
+	}
+	req.Base = base
+	_, err = step.Run(req)
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(err, &waiting) {
+		t.Fatalf("Run err = %v, want WaitingForReviewError", err)
+	}
+	r.assertOpenedFromMain(host)
+	if _, err := os.Stat(filepath.Join(r.dir, "tests.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("tests.txt on main after the step (err %v), want it only on the review branch", err)
+	}
+}

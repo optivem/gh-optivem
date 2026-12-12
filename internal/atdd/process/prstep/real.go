@@ -130,6 +130,15 @@ func (g GitRepo) backToBase(base string, cause error) error {
 	return cause
 }
 
+func (g GitRepo) CheckoutBranch(branch string) error {
+	if _, err := g.run("rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		_, err := g.run("switch", branch)
+		return err
+	}
+	_, err := g.run("switch", "-c", branch)
+	return err
+}
+
 func (g GitRepo) SyncBase(base string) error {
 	if _, err := g.run("fetch", "origin", base); err != nil {
 		return err

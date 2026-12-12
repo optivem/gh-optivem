@@ -1525,9 +1525,8 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		// forward; a deferral writes a new order only for a not-done
 		// dependency of an acyclic diagram); the tests redo is capped by
 		// max-visits 3 on its approve node, then TESTS_APPROVAL_EXHAUSTED.
-		"characterize-use-cases: CHARACTERIZE_USE_CASE -> NEXT_USE_CASE":           true,
-		"characterize-test-layers: GATE_TESTS_APPROVED -> RESTAMP_BEFORE_EXTERNAL": true,
-		"verify-tests-pass: GATE_FIX_FLOW_APPROVED -> RUN_TESTS":                   true,
+		"characterize-use-cases: CHARACTERIZE_USE_CASE -> NEXT_USE_CASE": true,
+		"verify-tests-pass: GATE_FIX_FLOW_APPROVED -> RUN_TESTS":         true,
 	}
 	got := map[string]bool{}
 	for name, p := range eng.Processes {

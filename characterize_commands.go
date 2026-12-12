@@ -41,17 +41,25 @@ The run starts the system once, then:
      the PR to confirm the use cases and their priorities (edit them on the
      branch first to change them); run the command again to go on.
   2. The use cases, one at a time, by priority (a use case goes after the
-     ones it depends on). Per use case: one agent writes its spec
-     (narrative, business rules, acceptance criteria, dependencies, external
-     systems), then the acceptance tests (external systems, acceptance tests,
-     DSL, drivers) until they pass against the running system. You approve
-     the tests; a "no" asks what should change and redoes them with your
-     feedback.
+     ones it depends on). Per use case, two pull requests, each from a
+     short-lived branch with the use case id in its title; the merge is
+     the approval, there is no terminal prompt:
+     - the spec PR: one agent writes the spec (narrative, business rules,
+       acceptance criteria, dependencies, external systems, suspicious
+       behaviour). The run stops there; merge it and run again.
+     - the tests PR: the acceptance tests (external systems, acceptance
+       tests, DSL, drivers) until they pass against the running system, the
+       WIP gate removal and the criteria deletion (the tagged tests are the
+       specification; 'gh optivem spec generate' renders them readable).
+       Behaviour the agent finds suspicious is still pinned by the tests;
+       each one gets a ticket labelled human ("keep it, or file a Bug?"),
+       linked from the tests PR. The run stops there; merge it and run
+       again for the next use case.
+     Close a PR unmerged to hand the run to a person; to have its work done
+     again, close it, delete its branch and run again.
 
-Each use case then gets its WIP gate removed and its acceptance criteria
-deleted (the tagged tests are the specification; 'gh optivem spec generate'
-renders them readable). The diagram and the specs' narratives stay as the requirements
-documentation. Every step commits, with messages like
+The diagram and the specs' narratives stay as the requirements
+documentation. Every step on a review branch commits, with messages like
 "#characterize Characterize legacy system - ACCEPTANCE TESTS (UC-001)".
 
 Safety gate: after every commit the run checks that no system code changed
@@ -59,9 +67,10 @@ since the run started and that no test assertion was removed; either one
 halts the run. Stubs and simulators of external systems may change; the
 run restarts only those (system start --restart --external-only).
 
-Resume: run the same command again on the same branch. Completed use cases
-are read back from the committed tests, and completed layers from their
-commit trailers.
+Resume: run the same command again on the same branch. Merged PRs are
+brought in and their steps skipped, an open PR keeps the run waiting, and a
+run stopped mid-way picks up its review branch and the layers already
+committed on it (their commit trailers).
 
 Answering a checkpoint without the terminal prompt: --approve approves the
 checkpoint the run is waiting at; --feedback "<text>" rejects it and redoes

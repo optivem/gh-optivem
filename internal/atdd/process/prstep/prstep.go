@@ -85,6 +85,9 @@ type Repo interface {
 	PushBranch(branch, base string) error
 	// SyncBase fast-forwards the current branch to origin's base.
 	SyncBase(base string) error
+	// CheckoutBranch switches to branch, creating it from the current HEAD
+	// when there is no local branch of that name.
+	CheckoutBranch(branch string) error
 }
 
 // Request is one PR step: the unit of work to offer for review.
@@ -214,6 +217,35 @@ func (s Step) Run(req Request) (Result, error) {
 	}
 	s.logf("pr step: %s: opened %s, waiting for review", req.Unit, pr.URL)
 	return Result{}, &statemachine.WaitingForReviewError{Unit: req.Unit, PR: pr.URL}
+}
+
+// StartBranch checks out the review branch of a unit whose work is committed
+// step by step on that branch (created from the current HEAD when missing)
+// instead of in one commit by Run. It returns the branch and its base: the
+// branch checked out before, or origin's default branch when the review branch
+// already was (a run resumed after a crash). Run then pushes the branch and
+// opens the PR against base (pass base as Request.Base).
+func (s Step) StartBranch(ticket, unit string) (branch, base string, err error) {
+	if ticket == "" || unit == "" {
+		return "", "", fmt.Errorf("pr step: ticket and unit are required (ticket %q, unit %q)", ticket, unit)
+	}
+	branch = BranchName(ticket, unit)
+	base, err = s.Repo.CurrentBranch()
+	if err != nil {
+		return "", "", fmt.Errorf("pr step: %w", err)
+	}
+	if base == branch {
+		if base, err = s.Repo.DefaultBranch(); err != nil {
+			return "", "", fmt.Errorf("pr step: unit %s: the review branch %s is checked out and its base branch is unknown (switch back to the base branch and run again): %w", unit, branch, err)
+		}
+		s.logf("pr step: %s: working on %s (base %s)", unit, branch, base)
+		return branch, base, nil
+	}
+	if err := s.Repo.CheckoutBranch(branch); err != nil {
+		return "", "", fmt.Errorf("pr step: unit %s: check out %s: %w", unit, branch, err)
+	}
+	s.logf("pr step: %s: working on %s (base %s)", unit, branch, base)
+	return branch, base, nil
 }
 
 // UnitReview implements statemachine.ReviewProbe from the PR state alone.

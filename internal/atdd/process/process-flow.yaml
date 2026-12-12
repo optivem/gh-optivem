@@ -1214,13 +1214,15 @@ processes:
   #                          not written again) and goes on.
   #   ORDER_USE_CASES        every not-done use case by its confirmed priority,
   #                          each after the not-done use cases it depends on.
-  #   USE_CASES              one at a time (characterize-use-cases), each
-  #                          use case's spec written by one agent, with a
-  #                          human approval after its tests (gated: "true")
-  #                          until the tests PR replaces it (#296).
+  #   USE_CASES              one at a time (characterize-use-cases). Each use
+  #                          case gets a spec PR and, once it is merged, a
+  #                          tests PR (optivem/gh-optivem#296): the open PR is
+  #                          the request, the merge the approval; no terminal
+  #                          prompt. The call ends at the first PR it opens or
+  #                          finds open.
   #   then the final safety gate and the system stop. The diagram and the
   #   specs' narratives stay (the requirements documentation); each use case's
-  #   criteria were deleted when its tests went green.
+  #   criteria are deleted in its tests PR, once its tests are green.
   characterize:
     name: "Characterize Legacy System"
     diagram-section-order: 12
@@ -1270,8 +1272,6 @@ processes:
         type: sub-flow
         process: characterize-use-cases
         name: "The Use Cases, by Priority"
-        params:
-          gated: "true"
 
       - id: FINAL_SAFETY_GATE
         type: sub-flow
@@ -1331,8 +1331,7 @@ processes:
       - {from: OPEN_REVIEW_PR,               to: WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END}
 
   # The use case loop of characterize (plan 20261110-1130): every use case in
-  # `use-case-order`, one at a time, through characterize-use-case. Param
-  # `gated` ("true" for the pilot) flows down to its gates.
+  # `use-case-order`, one at a time, through characterize-use-case.
   #
   # NEXT_USE_CASE pops the next use case and stamps its State (use-case-id,
   # ESCC keys, criteria, tagged test-names, port-changed flags), re-derived
@@ -1395,46 +1394,40 @@ processes:
       - {from: SELECT_NEXT_USE_CASE, to: SELECT_NEXT_USE_CASE_END}
 
   # One use case of characterize (plan 20261110-1130, "Revised flow";
-  # optivem/gh-optivem#300):
+  # optivem/gh-optivem#300, #296): two review units, each a resumable unit
+  # whose work goes to a PR from a short-lived branch through the engine PR
+  # step (optivem/gh-optivem#299); the merge is the approval, no terminal
+  # prompt. The driver's review probe checks each unit's PR before it runs:
+  # open -> the call waits; merged -> the merge is brought in and the unit
+  # skipped; closed unmerged -> handed to a person.
   #
-  #   1. the spec (one agent: narrative, business rules with their source
-  #      evidence, acceptance criteria with the ESCC section, dependencies on
-  #      other use cases, external systems) -> commit -> safety gate; no
-  #      terminal approval: the spec is the content of the use case's spec PR
-  #      (optivem/gh-optivem#296);
+  #   1. USE_CASE_SPEC: the spec (one agent: narrative, business rules with
+  #      their source evidence, acceptance criteria with the ESCC section,
+  #      dependencies, external systems, suspicious behaviour) -> safety
+  #      gate -> the spec PR;
   #      REORDER_USE_CASES: a dependency not done yet defers this use case
-  #      behind it (its spec commit stays) and ends here;
-  #   2. the test layers (characterize-test-layers, gated approval inside);
-  #   3. the WIP gate removal for this use case's tests -> commit;
-  #   4. this use case's criteria deleted -> commit (`gh optivem spec
-  #      generate` renders them back from the tagged tests).
+  #      behind it (its spec stays) and ends here;
+  #   2. USE_CASE_TESTS: on the use case's review branch, the test layers,
+  #      the `human` tickets for the behaviour the spec flagged as looking
+  #      wrong (the tests still pin it), the WIP gate removal and the
+  #      criteria deletion, each committed, then the tests PR (linking the
+  #      tickets).
   #
   # A use case that cannot go green halts the run (the fix loop's human
   # halt): later use cases may depend on it.
   characterize-use-case:
     name: "Characterize Use Case"
-    start: WRITE_SPEC
+    start: USE_CASE_SPEC
     nodes:
-      - id: WRITE_SPEC
+      # A resumable unit (driver resumableUnits) with a review PR.
+      - id: USE_CASE_SPEC
         type: sub-flow
-        process: write-legacy-use-case-spec
-        name: "Write the Use Case Spec"
+        process: write-and-review-legacy-use-case-spec
+        name: "Write the Use Case Spec and Have It Reviewed in a PR"
         params:
-          use-case-id: ${use-case-id}
-          discovered-external-port-paths: ""
-
-      - id: COMMIT_SPEC
-        type: sub-flow
-        process: commit
-        name: "Commit the Spec"
-        params:
-          category: test-commit
-          layer: "USE CASE SPEC (${use-case-id})"
-
-      - id: SAFETY_GATE_SPEC
-        type: sub-flow
-        process: verify-system-unchanged
-        name: "Safety Gate"
+          pr-title: "Characterize ${use-case-id}: spec"
+          pr-body: "The spec of use case ${use-case-id} (narrative, business rules with their source, acceptance criteria, dependencies, external systems, suspicious behaviour), written from the source code: what the system does today, quirks included. Merge this PR to approve it; characterize then writes the use case's tests against it in a tests PR. Edit the spec on the branch before merging to correct it. Close it unmerged to hand the run to a person; to have the spec written again, close it and delete its branch, then run characterize again."
+          message: "#${ticket-id} ${issue-title} - USE CASE SPEC (${use-case-id})"
 
       - id: REORDER_USE_CASES
         type: service-task
@@ -1446,10 +1439,89 @@ processes:
         binding: use-case-deferred
         name: "Deferred Behind a Dependency?"
 
+      # A resumable unit (driver resumableUnits) with a review PR.
+      - id: USE_CASE_TESTS
+        type: sub-flow
+        process: characterize-and-review-use-case-tests
+        name: "Characterize the Use Case's Tests and Have Them Reviewed in a PR"
+
+      - id: CHARACTERIZE_USE_CASE_END
+        type: end-event
+        name: "Use Case Characterized"
+
+      - id: USE_CASE_DEFERRED_END
+        type: end-event
+        name: "Use Case Deferred Behind Its Dependency"
+
+    sequence-flows:
+      - {from: USE_CASE_SPEC,            to: REORDER_USE_CASES}
+      - {from: REORDER_USE_CASES,        to: GATE_USE_CASE_DEFERRED}
+      - {from: GATE_USE_CASE_DEFERRED,   to: USE_CASE_DEFERRED_END,     when: "use-case-deferred == true"}
+      - {from: GATE_USE_CASE_DEFERRED,   to: USE_CASE_TESTS,            when: "use-case-deferred == false"}
+      - {from: USE_CASE_TESTS,           to: CHARACTERIZE_USE_CASE_END}
+
+  # The spec unit of one use case (optivem/gh-optivem#296): the spec writer,
+  # the safety gate on its working tree, then the engine PR step, which
+  # commits the spec on the unit's review branch (with the unit's resume
+  # trailers), opens the spec PR and ends the call. The pr-title / pr-body /
+  # message params come from the calling node.
+  write-and-review-legacy-use-case-spec:
+    name: "Write and Review Legacy Use Case Spec"
+    start: WRITE_SPEC
+    nodes:
+      - id: WRITE_SPEC
+        type: sub-flow
+        process: write-legacy-use-case-spec
+        name: "Write the Use Case Spec"
+        params:
+          use-case-id: ${use-case-id}
+          discovered-external-port-paths: ""
+
+      - id: SAFETY_GATE_SPEC
+        type: sub-flow
+        process: verify-system-unchanged
+        name: "Safety Gate"
+
+      - id: OPEN_REVIEW_PR
+        type: service-task
+        action: open-review-pr
+        name: "Open the Spec PR and Wait for Its Merge"
+
+      - id: WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END
+        type: end-event
+        name: "Use Case Spec Approved"
+
+    sequence-flows:
+      - {from: WRITE_SPEC,       to: SAFETY_GATE_SPEC}
+      - {from: SAFETY_GATE_SPEC, to: OPEN_REVIEW_PR}
+      - {from: OPEN_REVIEW_PR,   to: WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END}
+
+  # The tests unit of one use case (optivem/gh-optivem#296), after its spec PR
+  # is merged. START_REVIEW_BRANCH checks out the unit's review branch, so
+  # every step below commits there (a resumed call checks it out again and
+  # skips the layer units already committed on it). FILE_SUSPICIOUS_BEHAVIOUR
+  # files one `human` ticket per behaviour the spec flagged as looking wrong
+  # ("keep it, or file a Bug?"; never a `bug` label), before the criteria are
+  # deleted. OPEN_TESTS_PR pushes the branch and opens the tests PR, linking
+  # the tickets (its params are expanded on entry, after the filing).
+  characterize-and-review-use-case-tests:
+    name: "Characterize and Review Use Case Tests"
+    start: START_REVIEW_BRANCH
+    nodes:
+      - id: START_REVIEW_BRANCH
+        type: service-task
+        action: start-review-branch
+        name: "Work on the Tests' Review Branch"
+
       - id: CHARACTERIZE_TEST_LAYERS
         type: sub-flow
         process: characterize-test-layers
         name: "Characterize the Test Layers"
+
+      - id: FILE_SUSPICIOUS_BEHAVIOUR
+        type: service-task
+        action: file-suspicious-behaviour
+        name: "Hand Suspicious Behaviour to a Person"
 
       - id: REMOVE_WIP_GATE
         type: service-task
@@ -1477,26 +1549,48 @@ processes:
           category: test-commit
           layer: "CRITERIA DELETION (${use-case-id})"
 
-      - id: CHARACTERIZE_USE_CASE_END
-        type: end-event
-        name: "Use Case Characterized"
+      - id: OPEN_TESTS_PR
+        type: sub-flow
+        process: review-pr
+        name: "Open the Tests PR and Wait for Its Merge"
+        params:
+          pr-title: "Characterize ${use-case-id}: tests"
+          pr-body: "The characterization tests of use case ${use-case-id} (external systems, acceptance tests, DSL, drivers), written from its merged spec; they pass against the unchanged system. Merge this PR to approve them; characterize then goes on with the next use case. Close it unmerged to hand the run to a person; to have the tests written again, close it and delete its branch, then run characterize again.\n\nBehaviour that looks wrong (pinned by the tests as the system does it today; a person decides: keep it, or file a Bug?):\n\n${suspicious-behaviour-links}"
+          pr-base: ${review-base}
+          message: "#${ticket-id} ${issue-title} - USE CASE TESTS (${use-case-id})"
 
-      - id: USE_CASE_DEFERRED_END
+      - id: CHARACTERIZE_AND_REVIEW_USE_CASE_TESTS_END
         type: end-event
-        name: "Use Case Deferred Behind Its Dependency"
+        name: "Use Case Tests Approved"
 
     sequence-flows:
-      - {from: WRITE_SPEC,               to: COMMIT_SPEC}
-      - {from: COMMIT_SPEC,              to: SAFETY_GATE_SPEC}
-      - {from: SAFETY_GATE_SPEC,         to: REORDER_USE_CASES}
-      - {from: REORDER_USE_CASES,        to: GATE_USE_CASE_DEFERRED}
-      - {from: GATE_USE_CASE_DEFERRED,   to: USE_CASE_DEFERRED_END,     when: "use-case-deferred == true"}
-      - {from: GATE_USE_CASE_DEFERRED,   to: CHARACTERIZE_TEST_LAYERS,  when: "use-case-deferred == false"}
-      - {from: CHARACTERIZE_TEST_LAYERS, to: REMOVE_WIP_GATE}
-      - {from: REMOVE_WIP_GATE,          to: COMMIT_WIP_GATE_REMOVAL}
-      - {from: COMMIT_WIP_GATE_REMOVAL,  to: DELETE_USE_CASE_CRITERIA}
-      - {from: DELETE_USE_CASE_CRITERIA, to: COMMIT_CRITERIA_DELETION}
-      - {from: COMMIT_CRITERIA_DELETION, to: CHARACTERIZE_USE_CASE_END}
+      - {from: START_REVIEW_BRANCH,       to: CHARACTERIZE_TEST_LAYERS}
+      - {from: CHARACTERIZE_TEST_LAYERS,  to: FILE_SUSPICIOUS_BEHAVIOUR}
+      - {from: FILE_SUSPICIOUS_BEHAVIOUR, to: REMOVE_WIP_GATE}
+      - {from: REMOVE_WIP_GATE,           to: COMMIT_WIP_GATE_REMOVAL}
+      - {from: COMMIT_WIP_GATE_REMOVAL,   to: DELETE_USE_CASE_CRITERIA}
+      - {from: DELETE_USE_CASE_CRITERIA,  to: COMMIT_CRITERIA_DELETION}
+      - {from: COMMIT_CRITERIA_DELETION,  to: OPEN_TESTS_PR}
+      - {from: OPEN_TESTS_PR,             to: CHARACTERIZE_AND_REVIEW_USE_CASE_TESTS_END}
+
+  # The engine PR step as a call (optivem/gh-optivem#296), so its pr-title /
+  # pr-body / pr-base / message params are expanded when it is reached, from
+  # the State the unit's earlier steps wrote. It runs in the caller's unit.
+  review-pr:
+    name: "Review PR"
+    start: OPEN_REVIEW_PR
+    nodes:
+      - id: OPEN_REVIEW_PR
+        type: service-task
+        action: open-review-pr
+        name: "Open the PR and Wait for Its Merge"
+
+      - id: REVIEW_PR_END
+        type: end-event
+        name: "PR Merged"
+
+    sequence-flows:
+      - {from: OPEN_REVIEW_PR, to: REVIEW_PR_END}
 
   # The test layers of one use case (plan 20261110-1130): external ->
   # acceptance tests -> DSL -> system driver adapters, each committing its own
@@ -1504,10 +1598,10 @@ processes:
   # tests so the stubs exist when they run. Each layer starts with the use
   # case's State re-derived (RESTAMP_*): the criteria file's ESCC and
   # criteria, the tagged tests, the port changes of its layer commits; the
-  # contract test writer overwrites test-names and dsl-port-changed. Gated
-  # (the pilot): a "no" asks what should change and redoes every layer with
-  # the feedback, as new commits on top (capped). The last re-stamp gives
-  # REMOVE_WIP_GATE this use case's tagged tests.
+  # contract test writer overwrites test-names and dsl-port-changed. No
+  # terminal approval: the tests go to the use case's tests PR
+  # (optivem/gh-optivem#296). The last re-stamp gives REMOVE_WIP_GATE this
+  # use case's tagged tests.
   characterize-test-layers:
     name: "Characterize Test Layers"
     start: RESTAMP_BEFORE_EXTERNAL
@@ -1583,27 +1677,6 @@ processes:
         process: verify-system-unchanged
         name: "Safety Gate"
 
-      - id: GATE_GATED
-        type: branch
-        binding: gated
-        name: "Gated?"
-
-      - id: APPROVE_TESTS
-        type: sub-flow
-        process: approve
-        name: "Approve the Tests"
-        params:
-          question: "Approve the acceptance tests of use case ${use-case-id} (external, acceptance test, DSL and driver adapter layers)?"
-          ask-for-changes: "true"
-          category: human
-        max-visits: 3
-        on-max-visits: TESTS_APPROVAL_EXHAUSTED
-
-      - id: GATE_TESTS_APPROVED
-        type: branch
-        binding: approval-outcome
-        name: "Approved?"
-
       - id: RESTAMP_FOR_WIP_GATE_REMOVAL
         type: service-task
         action: restamp-current-use-case
@@ -1612,12 +1685,6 @@ processes:
       - id: CHARACTERIZE_TEST_LAYERS_END
         type: end-event
         name: "Test Layers Characterized"
-
-      # Loop-cap halt. The `_EXHAUSTED` suffix marks it for the
-      # halt-terminals-are-error-end invariant.
-      - id: TESTS_APPROVAL_EXHAUSTED
-        type: halt
-        name: "Tests Not Approved — the use case's tests were declined 3 times (fix them by hand, commit, and re-run)"
 
     sequence-flows:
       - {from: RESTAMP_BEFORE_EXTERNAL,               to: EXTERNAL_LAYER}
@@ -1632,12 +1699,7 @@ processes:
       - {from: SAFETY_GATE_DSL,                       to: RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS}
       - {from: RESTAMP_BEFORE_SYSTEM_DRIVER_ADAPTERS, to: SYSTEM_DRIVER_ADAPTER_LAYER}
       - {from: SYSTEM_DRIVER_ADAPTER_LAYER,           to: SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS}
-      - {from: SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS,    to: GATE_GATED}
-      - {from: GATE_GATED,                            to: APPROVE_TESTS,                 when: "gated == true"}
-      - {from: GATE_GATED,                            to: RESTAMP_FOR_WIP_GATE_REMOVAL,  when: "gated == false"}
-      - {from: APPROVE_TESTS,                         to: GATE_TESTS_APPROVED}
-      - {from: GATE_TESTS_APPROVED,                   to: RESTAMP_FOR_WIP_GATE_REMOVAL,  when: "approval-outcome == approved"}
-      - {from: GATE_TESTS_APPROVED,                   to: RESTAMP_BEFORE_EXTERNAL,       when: "approval-outcome == rejected"}
+      - {from: SAFETY_GATE_SYSTEM_DRIVER_ADAPTERS,    to: RESTAMP_FOR_WIP_GATE_REMOVAL}
       - {from: RESTAMP_FOR_WIP_GATE_REMOVAL,          to: CHARACTERIZE_TEST_LAYERS_END}
 
   # The DSL layer's late-discovery route (plan 20261110-1130, 2b): a DSL

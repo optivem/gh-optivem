@@ -219,7 +219,8 @@ func (e *Engine) trySkipUnit(ctx *Context, unit string) (bool, error) {
 	if ticket == "" {
 		return false, fmt.Errorf("resume: unit %q: state key %q is not set", unit, ticketStateKey)
 	}
-	if err := e.checkReview(ticket, unit); err != nil {
+	merged, err := e.checkReview(ticket, unit)
+	if err != nil {
 		return false, err
 	}
 	commit, found, err := cfg.Probe.FindUnitCommit(ticket, unit)
@@ -227,6 +228,12 @@ func (e *Engine) trySkipUnit(ctx *Context, unit string) (bool, error) {
 		return false, fmt.Errorf("resume: unit %q: %w", unit, err)
 	}
 	if !found {
+		if merged {
+			// The merged review PR is the proof (its merge is the approval);
+			// there is no trailer state to restore.
+			e.logResume("resume: skipping %s: its review pull request is merged", unit)
+			return true, nil
+		}
 		return false, nil
 	}
 	clean, err := cfg.Probe.WorkingTreeClean()

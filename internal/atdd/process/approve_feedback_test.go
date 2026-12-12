@@ -34,9 +34,9 @@ func TestApproveSites_RedoGatesAskForChanges(t *testing.T) {
 		}
 	}
 	sort.Strings(asking)
-	want := []string{
-		"characterize-test-layers/APPROVE_TESTS",
-	}
+	// None: characterize's tests go to a tests PR (optivem/gh-optivem#296),
+	// whose merge is the approval.
+	want := []string{}
 	if !slices.Equal(asking, want) {
 		t.Errorf("approve sites asking for changes = %v, want %v", asking, want)
 	}

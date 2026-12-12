@@ -187,6 +187,11 @@ var postGreenActions = map[string]bool{
 	// WIP-gate removal commit and before apply-ac-policy; it changes nothing,
 	// so the chain through it stays verified (optivem/gh-optivem#205).
 	"check-story-criteria-verified-all": true,
+	// Characterize (optivem/gh-optivem#296): files the `human` tickets for
+	// the behaviour a use case's spec flagged, between its green test layers
+	// and the WIP-gate removal; it changes no file, so the chain stays
+	// verified.
+	"file-suspicious-behaviour": true,
 }
 
 // isVerifiedPostGreenStep accepts a post-green bookkeeping step (a

@@ -23,6 +23,12 @@ var resumableUnits = map[string]bool{
 	// PR commit carries the unit trailers, so once the PR is merged a later
 	// call skips the unit and the diagram is not written again.
 	"write-and-review-legacy-use-case-diagram": true,
+	// A characterize use case's spec PR and tests PR (optivem/gh-optivem#296).
+	// The spec's PR commit carries the unit trailers; the tests are committed
+	// layer by layer on their review branch, so the merged PR alone proves
+	// that unit done (the engine's review check).
+	"write-and-review-legacy-use-case-spec":  true,
+	"characterize-and-review-use-case-tests": true,
 }
 
 // resumeExcludeParams keeps the unrolled external-system calls out of the
@@ -67,29 +73,32 @@ func newResumeConfig(repoPath string, log io.Writer) *statemachine.ResumeConfig 
 	}
 }
 
-// characterizeReviewUnits are the unit ids of characterize whose work goes
-// to a review PR (the engine PR step, optivem/gh-optivem#299): the use case
-// diagram (optivem/gh-optivem#305).
-var characterizeReviewUnits = map[string]bool{
-	"characterize@USE_CASE_DIAGRAM": true,
+// isCharacterizeReviewUnit reports the unit ids of characterize whose work
+// goes to a review PR (the engine PR step, optivem/gh-optivem#299): the use
+// case diagram (optivem/gh-optivem#305) and each use case's spec and tests
+// (optivem/gh-optivem#296, unit ids end in the use case id).
+func isCharacterizeReviewUnit(unit string) bool {
+	return unit == "characterize@USE_CASE_DIAGRAM" ||
+		strings.HasPrefix(unit, actions.CharacterizeSpecUnitPrefix) ||
+		strings.HasPrefix(unit, actions.CharacterizeTestsUnitPrefix)
 }
 
 // enableCharacterizeReview wires the engine's review probe for a
 // characterize run, limited to the units that open a review PR, so the other
 // units cost no GitHub lookup. Ticket flows keep no review probe.
 func enableCharacterizeReview(cfg *statemachine.ResumeConfig, probe statemachine.ReviewProbe) {
-	cfg.Review = reviewUnitsProbe{inner: probe, units: characterizeReviewUnits}
+	cfg.Review = reviewUnitsProbe{inner: probe, isReviewUnit: isCharacterizeReviewUnit}
 }
 
-// reviewUnitsProbe consults inner only for units (by id) in units; every
-// other unit has no review PR.
+// reviewUnitsProbe consults inner only for the units isReviewUnit names;
+// every other unit has no review PR.
 type reviewUnitsProbe struct {
-	inner statemachine.ReviewProbe
-	units map[string]bool
+	inner        statemachine.ReviewProbe
+	isReviewUnit func(unit string) bool
 }
 
 func (p reviewUnitsProbe) UnitReview(ticket, unit string) (statemachine.Review, error) {
-	if !p.units[unit] {
+	if !p.isReviewUnit(unit) {
 		return statemachine.Review{Status: statemachine.ReviewNone}, nil
 	}
 	return p.inner.UnitReview(ticket, unit)

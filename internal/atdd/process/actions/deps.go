@@ -61,6 +61,9 @@ type Deps struct {
 	// constructed github tracker then routes through the fake), or by
 	// setting Tracker directly for full control.
 	Tracker tracker.Tracker
+	// HumanTickets files the `human` tickets of characterize's suspicious
+	// behaviour (optivem/gh-optivem#296). nil means the gh CLI.
+	HumanTickets HumanTicketFiler
 	// Engine is the loaded process-flow state machine. Scope-checking
 	// actions (validate-outputs-and-scopes, check-phase-scope) call
 	// Engine.Scope(processName) to resolve per-phase read / write lists

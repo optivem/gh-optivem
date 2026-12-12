@@ -89,6 +89,7 @@ func (r *fakeRepo) PushBranch(branch, _ string) error {
 	r.remote[branch] = true
 	return nil
 }
+func (r *fakeRepo) CheckoutBranch(b string) error { r.branch = b; return nil }
 func (r *fakeRepo) SyncBase(base string) error {
 	r.synced = append(r.synced, base)
 	return nil
