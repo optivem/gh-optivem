@@ -1128,12 +1128,17 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    OPEN_USE_CASE_TICKET[["Open the Use Case's Ticket (or Reuse It)"]]
     USE_CASE_SPEC[Write the Use Case Spec and Have It Reviewed in a PR — see § write-and-review-legacy-use-case-spec]
     USE_CASE_TESTS[Characterize the Use Case's Tests and Have Them Reviewed in a PR — see § characterize-and-review-use-case-tests]
     CHARACTERIZE_USE_CASE_END(( ))
 
+    OPEN_USE_CASE_TICKET --> USE_CASE_SPEC
     USE_CASE_SPEC --> USE_CASE_TESTS
     USE_CASE_TESTS --> CHARACTERIZE_USE_CASE_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class OPEN_USE_CASE_TICKET serviceNode
 ```
 
 ## Fix Failing Characterization Tests
@@ -1659,14 +1664,19 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    WRITE_SPEC["Write the Use Case Spec — see § write-legacy-use-case-spec<br/>discovered-external-port-paths = "]
+    CHECK_USE_CASE_SPECCED[[Check Whether the Use Case Has a Spec]]
+    GATE_USE_CASE_SPECCED{Already Specced?}
+    WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END(( ))
+    WRITE_SPEC[Write the Use Case Spec — see § write-legacy-use-case-spec]
     NEXT_UNSPECCED_DEPENDENCY[[Find a Dependency With No Spec Yet]]
     GATE_DEPENDENCY_TO_SPEC{Dependency to Spec?}
-    WRITE_DEPENDENCY_SPEC["Write the Dependency's Spec — see § write-legacy-use-case-spec<br/>discovered-external-port-paths = "]
+    WRITE_DEPENDENCY_SPEC[Write the Dependency's Spec — see § write-legacy-use-case-spec]
     SAFETY_GATE_SPEC[Safety Gate — see § verify-system-unchanged]
     OPEN_REVIEW_PR[[Open the Spec PR and Wait for Its Merge]]
-    WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END(( ))
 
+    CHECK_USE_CASE_SPECCED --> GATE_USE_CASE_SPECCED
+    GATE_USE_CASE_SPECCED -- Yes --> WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END
+    GATE_USE_CASE_SPECCED -- No --> WRITE_SPEC
     WRITE_SPEC --> NEXT_UNSPECCED_DEPENDENCY
     NEXT_UNSPECCED_DEPENDENCY --> GATE_DEPENDENCY_TO_SPEC
     GATE_DEPENDENCY_TO_SPEC -- Yes --> WRITE_DEPENDENCY_SPEC
@@ -1676,7 +1686,7 @@ flowchart TD
     OPEN_REVIEW_PR --> WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class NEXT_UNSPECCED_DEPENDENCY,OPEN_REVIEW_PR serviceNode
+    class CHECK_USE_CASE_SPECCED,NEXT_UNSPECCED_DEPENDENCY,OPEN_REVIEW_PR serviceNode
 ```
 
 ## Write Legacy Acceptance Tests
