@@ -27,15 +27,21 @@ jobs:
         run: gh extension install optivem/gh-optivem
 
       - name: Check the PR stays on its side
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          # A failed diff (bad SHA, missing history) fails the step; it must
+          # never feed an empty list that reads as green. --no-renames lists
+          # both the old and the new path of a move, so a move across sides
+          # is checked on both.
+          git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed-files.txt"
           status=0
           for label in tests code; do
             case " $LABELS " in *" $label "*) ;; *) continue ;; esac
-            git diff --name-only "$BASE_SHA...$HEAD_SHA" | gh optivem pr check-side --label "$label" || status=1
+            gh optivem pr check-side --label "$label" < "$RUNNER_TEMP/changed-files.txt" || status=1
           done
           exit $status

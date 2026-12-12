@@ -26,10 +26,16 @@ func TestWritePRSideWorkflow(t *testing.T) {
 		t.Fatalf("workflow is not valid YAML: %v", err)
 	}
 	body := string(data)
-	for _, want := range []string{"pull_request:", "labeled", "gh optivem pr check-side --label", "git diff --name-only"} {
+	// shell: bash runs with -eo pipefail; the diff goes to a file first so a
+	// failed diff fails the step instead of feeding an empty list, and
+	// --no-renames checks both paths of a move.
+	for _, want := range []string{"pull_request:", "labeled", "gh optivem pr check-side --label", "shell: bash", "git diff --no-renames --name-only", "> \"$RUNNER_TEMP/changed-files.txt\"", "< \"$RUNNER_TEMP/changed-files.txt\""} {
 		if !strings.Contains(body, want) {
 			t.Errorf("workflow lacks %q", want)
 		}
+	}
+	if strings.Contains(body, "| gh optivem") {
+		t.Error("the diff must not be piped into the check: a failed diff would read as an empty, green list")
 	}
 	for _, hardCoded := range []string{"system-test/", "acceptance/", "pending-tests.txt", "src/"} {
 		if strings.Contains(body, hardCoded) {
