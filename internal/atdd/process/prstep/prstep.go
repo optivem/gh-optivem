@@ -29,8 +29,24 @@ import (
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
-// BranchPrefix starts every review branch the step creates.
+// BranchPrefix starts every review branch the step derives from a unit id.
 const BranchPrefix = "atdd/"
+
+// StoryBranchPrefix starts the branches of a story's two PRs
+// (optivem/gh-optivem#317): story/<issue>-tests and story/<issue>-code.
+const StoryBranchPrefix = "story/"
+
+// Story PR sides: the PR label and the branch suffix of each of a story's PRs.
+const (
+	StoryTests = "tests"
+	StoryCode  = "code"
+)
+
+// StoryBranch is the branch of one side (StoryTests or StoryCode) of a
+// story's PRs: story/<issue>-<side>.
+func StoryBranch(ticket, side string) string {
+	return StoryBranchPrefix + strings.Trim(unsafeRef.ReplaceAllString(strings.TrimPrefix(ticket, "#"), "-"), "-.") + "-" + side
+}
 
 // PR is a pull request as the Host reports it.
 type PR struct {
@@ -94,6 +110,10 @@ type Repo interface {
 type Request struct {
 	Ticket string // the ticket (issue) number
 	Unit   string // the engine's unit id, the stable key of the step
+	// Branch, when set, is the review branch (e.g. StoryBranch); else it is
+	// derived from Ticket and Unit (BranchName). With Branch set, Unit may
+	// be empty: the branch is then the step's key.
+	Branch string
 	Base   string // the PR's base; empty means the current branch
 	Title  string
 	Body   string
@@ -135,14 +155,20 @@ func BranchName(ticket, unit string) string {
 // *statemachine.WaitingForReviewError and a closed-unmerged one a
 // *statemachine.ReviewClosedError.
 func (s Step) Run(req Request) (Result, error) {
+	if req.Unit == "" {
+		req.Unit = req.Branch
+	}
 	if req.Ticket == "" || req.Unit == "" {
-		return Result{}, fmt.Errorf("pr step: ticket and unit are required (ticket %q, unit %q)", req.Ticket, req.Unit)
+		return Result{}, fmt.Errorf("pr step: ticket and unit (or branch) are required (ticket %q, unit %q)", req.Ticket, req.Unit)
 	}
 	if strings.TrimSpace(req.Title) == "" {
 		return Result{}, fmt.Errorf("pr step: unit %s: a PR title is required", req.Unit)
 	}
-	branch := BranchName(req.Ticket, req.Unit)
-	r, err := s.UnitReview(req.Ticket, req.Unit)
+	branch := req.Branch
+	if branch == "" {
+		branch = BranchName(req.Ticket, req.Unit)
+	}
+	r, err := s.ReviewOn(branch)
 	if err != nil {
 		return Result{}, err
 	}
@@ -229,7 +255,15 @@ func (s Step) StartBranch(ticket, unit string) (branch, base string, err error) 
 	if ticket == "" || unit == "" {
 		return "", "", fmt.Errorf("pr step: ticket and unit are required (ticket %q, unit %q)", ticket, unit)
 	}
-	branch = BranchName(ticket, unit)
+	return s.StartNamedBranch(BranchName(ticket, unit), unit)
+}
+
+// StartNamedBranch is StartBranch for an explicit review branch (e.g.
+// StoryBranch); unit only labels the log and errors.
+func (s Step) StartNamedBranch(branch, unit string) (_, base string, err error) {
+	if branch == "" {
+		return "", "", fmt.Errorf("pr step: unit %s: a review branch is required", unit)
+	}
 	base, err = s.Repo.CurrentBranch()
 	if err != nil {
 		return "", "", fmt.Errorf("pr step: %w", err)
@@ -250,7 +284,11 @@ func (s Step) StartBranch(ticket, unit string) (branch, base string, err error) 
 
 // UnitReview implements statemachine.ReviewProbe from the PR state alone.
 func (s Step) UnitReview(ticket, unit string) (statemachine.Review, error) {
-	branch := BranchName(ticket, unit)
+	return s.ReviewOn(BranchName(ticket, unit))
+}
+
+// ReviewOn returns the review PR whose head is branch.
+func (s Step) ReviewOn(branch string) (statemachine.Review, error) {
 	pr, found, err := s.Host.FindPR(branch)
 	if err != nil {
 		return statemachine.Review{}, fmt.Errorf("pr step: find PR for %s: %w", branch, err)

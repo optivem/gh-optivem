@@ -19,15 +19,19 @@ import (
 //
 //   - pr-title (required), pr-body, pr-label: the PR to open;
 //   - message: the commit message (pr-title when empty);
-//   - pr-base: the PR's base branch (the current branch when empty).
+//   - pr-base: the PR's base branch (the current branch when empty);
+//   - pr-branch: the review branch (e.g. a story's story/<issue>-tests,
+//     optivem/gh-optivem#317); derived from the unit id when empty. With it
+//     the step needs no resumable unit.
 const ActionOpenReviewPR = "open-review-pr"
 
 // Param names of the open-review-pr action.
 const (
-	ParamPRTitle = "pr-title"
-	ParamPRBody  = "pr-body"
-	ParamPRLabel = "pr-label"
-	ParamPRBase  = "pr-base"
+	ParamPRTitle  = "pr-title"
+	ParamPRBody   = "pr-body"
+	ParamPRLabel  = "pr-label"
+	ParamPRBase   = "pr-base"
+	ParamPRBranch = "pr-branch"
 )
 
 // CtxKeyReviewPR holds the merged review PR's URL once the step goes on.
@@ -51,8 +55,9 @@ func ReviewProbe(deps Deps) statemachine.ReviewProbe {
 }
 
 func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
-	if ctx.Unit == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("%s: must run inside a resumable unit (its unit id names the review branch)", ActionOpenReviewPR)}
+	branch := strings.TrimSpace(ctx.Params[ParamPRBranch])
+	if ctx.Unit == "" && branch == "" {
+		return statemachine.Outcome{Err: fmt.Errorf("%s: must run inside a resumable unit (its unit id names the review branch) or name its pr-branch", ActionOpenReviewPR)}
 	}
 	trailers, err := a.commitTrailers(ctx)
 	if err != nil {
@@ -61,6 +66,7 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 	req := prstep.Request{
 		Ticket:   ctx.GetString("ticket-id"),
 		Unit:     ctx.Unit,
+		Branch:   branch,
 		Base:     strings.TrimSpace(ctx.Params[ParamPRBase]),
 		Title:    ctx.Params[ParamPRTitle],
 		Body:     ctx.Params[ParamPRBody],

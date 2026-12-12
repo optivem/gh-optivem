@@ -202,6 +202,26 @@ func TestRun_NothingToReviewGoesOn(t *testing.T) {
 	}
 }
 
+// A story's PR (optivem/gh-optivem#317) goes on its named branch,
+// story/<issue>-tests, with its label, and the run waits for review.
+func TestRun_StoryBranchOpensLabelledPR(t *testing.T) {
+	if got := StoryBranch("#42", StoryTests); got != "story/42-tests" {
+		t.Fatalf("StoryBranch = %q", got)
+	}
+	host := &fakeHost{}
+	repo := &fakeRepo{branch: "main", changes: true}
+	req := request()
+	req.Unit, req.Branch, req.Label = "", StoryBranch("42", StoryTests), StoryTests
+	_, err := (Step{Repo: repo, Host: host}).Run(req)
+	var wait *statemachine.WaitingForReviewError
+	if !errors.As(err, &wait) {
+		t.Fatalf("Run = %v, want waiting for review", err)
+	}
+	if len(host.opened) != 1 || host.opened[0].Head != "story/42-tests" || host.opened[0].Label != "tests" || host.opened[0].Base != "main" {
+		t.Fatalf("opened = %+v", host.opened)
+	}
+}
+
 func TestRun_RequiresTicketUnitAndTitle(t *testing.T) {
 	for _, mut := range []func(*Request){
 		func(r *Request) { r.Ticket = "" },
@@ -312,6 +332,7 @@ func TestGhHost(t *testing.T) {
 	}
 	want := []string{
 		"pr list --head atdd/42/u --state all --limit 1 --json number,url,state,headRefName,baseRefName,labels",
+		"label create L",
 		"pr create --head atdd/42/u --base main --title T --body B --label L",
 		"issue edit 42 --add-label human",
 		"pr edit 7 --add-label human",

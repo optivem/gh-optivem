@@ -44,6 +44,7 @@ func TestOpenReviewPR_OpensPRAndEndsWaitingForReview(t *testing.T) {
 	git.on([]string{"commit", "--message", "Spec for UC-1\n\n" + strings.Join(trailers, "\n")}, nil, nil)
 	git.on([]string{"push", "--set-upstream", "origin", prBranch}, nil, nil)
 	git.on([]string{"switch", "main"}, nil, nil)
+	gh.on([]string{"label", "create", "atdd-review"}, nil, nil)
 	gh.on([]string{"pr", "create", "--head", prBranch, "--base", "main", "--title", "Spec for UC-1",
 		"--body", "Please review", "--label", "atdd-review"}, []byte("https://github.com/o/r/pull/9\n"), nil)
 
@@ -85,5 +86,24 @@ func TestOpenReviewPR_IsRegistered(t *testing.T) {
 	RegisterAll(r, Deps{Stdout: &bytes.Buffer{}})
 	if r.Lookup(ActionOpenReviewPR) == nil {
 		t.Errorf("action %q is not registered", ActionOpenReviewPR)
+	}
+}
+
+// A story's PR names its branch (optivem/gh-optivem#317): no resumable unit
+// is needed, and the PR is looked up by that branch.
+func TestOpenReviewPR_NamedBranchNeedsNoUnit(t *testing.T) {
+	gh := newFakeRunner(t, "gh")
+	git := newFakeRunner(t, "git")
+	gh.on([]string{"pr", "list", "--head", "story/42-tests", "--state", "all", "--limit", "1",
+		"--json", "number,url,state,headRefName,baseRefName,labels"},
+		[]byte(`[{"number":5,"url":"https://github.com/o/r/pull/5","state":"OPEN","baseRefName":"main"}]`), nil)
+	ctx := prStepCtx()
+	ctx.Unit = ""
+	ctx.Params[ParamPRBranch] = "story/42-tests"
+	a := newActions(Deps{Gh: gh, Git: git, Engine: &statemachine.Engine{}, Stdout: &bytes.Buffer{}})
+	out := a.openReviewPR(ctx)
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(out.Err, &waiting) || waiting.PR != "https://github.com/o/r/pull/5" {
+		t.Fatalf("Err = %v, want waiting for review on pull/5", out.Err)
 	}
 }

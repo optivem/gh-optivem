@@ -58,10 +58,18 @@ type HumanTicketFiler interface {
 }
 
 func (a actions) startReviewBranch(ctx *statemachine.Context) statemachine.Outcome {
-	if ctx.Unit == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("start-review-branch: must run inside a resumable unit (its unit id names the review branch)")}
+	var base string
+	var err error
+	if branch := strings.TrimSpace(ctx.Params[ParamPRBranch]); branch != "" {
+		// A named review branch (a story's story/<issue>-tests,
+		// optivem/gh-optivem#317) needs no resumable unit.
+		_, base, err = a.reviewStep().StartNamedBranch(branch, branch)
+	} else {
+		if ctx.Unit == "" {
+			return statemachine.Outcome{Err: fmt.Errorf("start-review-branch: must run inside a resumable unit (its unit id names the review branch) or name its pr-branch")}
+		}
+		_, base, err = a.reviewStep().StartBranch(ctx.GetString("ticket-id"), ctx.Unit)
 	}
-	_, base, err := a.reviewStep().StartBranch(ctx.GetString("ticket-id"), ctx.Unit)
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("start-review-branch: %w", err)}
 	}

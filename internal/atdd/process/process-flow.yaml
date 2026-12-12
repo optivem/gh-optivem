@@ -553,8 +553,20 @@ processes:
   change-system-behavior:
     name: "Change System Behavior"
     diagram-section-order: 4
-    start: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
+    start: START_STORY_TESTS_BRANCH
     nodes:
+      # Story only: the test side is written on its own branch,
+      # story/<issue>-tests, and offered as the tests PR once it is verified red
+      # (optivem/gh-optivem#317, the first human gate of a story). Bugs stay on
+      # the current branch (start-story-branch passes straight through).
+      - id: START_STORY_TESTS_BRANCH
+        type: sub-flow
+        process: start-story-branch
+        name: "Story: Start the Tests Branch"
+        params:
+          pr-branch: "story/${ticket-id}-tests"
+        tdd-stage: red
+
       - id: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
         type: sub-flow
         process: implement-external-drivers-if-needed
@@ -586,6 +598,25 @@ processes:
         params:
           category: test-commit
           layer: "PENDING TESTS"
+        tdd-stage: red
+
+      # The tests PR (optivem/gh-optivem#317): the verified-red test side,
+      # committed on story/<issue>-tests, goes to a PR labelled `tests`
+      # through open-review-pr; the run then ends "waiting for review" naming
+      # the PR, with no prompt. A PR closed unmerged labels the ticket `human`.
+      # Bugs pass straight through (review-story-pr).
+      - id: OPEN_TESTS_PR
+        type: sub-flow
+        process: review-story-pr
+        name: "Story: Open the Tests PR and Wait for Its Merge"
+        params:
+          pr-branch: "story/${ticket-id}-tests"
+          pr-label: tests
+          # No pr-base: the story branch is checked out, so the PR step
+          # targets origin's default branch (prstep.Step.Run).
+          pr-title: "#${ticket-id} ${issue-title}: tests"
+          pr-body: "The acceptance tests of #${ticket-id}, verified red: they fail until the system code exists, so they are listed as expected to fail in system-test/pending-tests.txt. Merge this PR to approve them; the next run writes the system code in a code PR. Close it unmerged to hand the ticket to a person."
+          message: "#${ticket-id} ${issue-title} - TESTS"
         tdd-stage: red
 
       - id: IMPLEMENT_AND_VERIFY_SYSTEM
@@ -695,10 +726,12 @@ processes:
         name: "System Behavior Changed"
 
     sequence-flows:
+      - {from: START_STORY_TESTS_BRANCH,                    to: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED}
       - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,        to: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS}
       - {from: WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS,  to: LIST_PENDING_TESTS}
       - {from: LIST_PENDING_TESTS,                          to: COMMIT_PENDING_TESTS}
-      - {from: COMMIT_PENDING_TESTS,                        to: IMPLEMENT_AND_VERIFY_SYSTEM}
+      - {from: COMMIT_PENDING_TESTS,                        to: OPEN_TESTS_PR}
+      - {from: OPEN_TESTS_PR,                               to: IMPLEMENT_AND_VERIFY_SYSTEM}
       - {from: IMPLEMENT_AND_VERIFY_SYSTEM,                 to: REMOVE_PENDING_TESTS}
       - {from: REMOVE_PENDING_TESTS,                        to: COMMIT_PENDING_TESTS_REMOVAL}
       - {from: COMMIT_PENDING_TESTS_REMOVAL,                to: GATE_STORY_AC_POLICY}
@@ -1542,6 +1575,61 @@ processes:
   # The engine PR step as a call (optivem/gh-optivem#296), so its pr-title /
   # pr-body / pr-base / message params are expanded when it is reached, from
   # the State the unit's earlier steps wrote. It runs in the caller's unit.
+  # A story's PR (optivem/gh-optivem#317, #318): a story offers its work on
+  # its named branch (pr-branch) through open-review-pr and waits for the
+  # merge; any other ticket kind passes straight through. A sub-flow so the
+  # caller keeps a single path into its next node.
+  # A story's branch (optivem/gh-optivem#317, #318): a story checks out its
+  # named branch (pr-branch, created from the current HEAD when missing) so
+  # its commits land there, and stamps review-base; any other ticket kind
+  # stays on the current branch. Reuses the ticket-kind binding stamped by
+  # implement-ticket.
+  start-story-branch:
+    name: "Start Story Branch"
+    start: GATE_STORY_BRANCH
+    nodes:
+      - id: GATE_STORY_BRANCH
+        type: branch
+        binding: ticket-kind
+        name: "Story?"
+
+      - id: START_REVIEW_BRANCH
+        type: service-task
+        action: start-review-branch
+        name: "Check Out the Story Branch"
+
+      - id: START_STORY_BRANCH_END
+        type: end-event
+        name: "On the Story Branch (or Not a Story)"
+
+    sequence-flows:
+      - {from: GATE_STORY_BRANCH,   to: START_REVIEW_BRANCH,    when: "ticket-kind == story"}
+      - {from: GATE_STORY_BRANCH,   to: START_STORY_BRANCH_END}
+      - {from: START_REVIEW_BRANCH, to: START_STORY_BRANCH_END}
+
+  review-story-pr:
+    name: "Review Story PR"
+    start: GATE_STORY_PR
+    nodes:
+      - id: GATE_STORY_PR
+        type: branch
+        binding: ticket-kind
+        name: "Story?"
+
+      - id: OPEN_STORY_PR
+        type: service-task
+        action: open-review-pr
+        name: "Open the PR and Wait for Its Merge"
+
+      - id: REVIEW_STORY_PR_END
+        type: end-event
+        name: "PR Merged (or Not a Story)"
+
+    sequence-flows:
+      - {from: GATE_STORY_PR, to: OPEN_STORY_PR,       when: "ticket-kind == story"}
+      - {from: GATE_STORY_PR, to: REVIEW_STORY_PR_END}
+      - {from: OPEN_STORY_PR, to: REVIEW_STORY_PR_END}
+
   review-pr:
     name: "Review PR"
     start: OPEN_REVIEW_PR

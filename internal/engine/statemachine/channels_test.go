@@ -57,10 +57,10 @@ func TestUnrollSystemChannels_TwoChannels(t *testing.T) {
 		checkParam(t, n, "test-names", "${test-names}")
 	}
 
-	// Linear chain: pending list commit → API → UI → pending list removal, no
+	// Linear chain: tests PR (story) → API → UI → pending list removal, no
 	// loopback. The story's acceptance criteria are deleted once, after the
 	// LAST channel is green.
-	assertSingleEdge(t, proc, "COMMIT_PENDING_TESTS", "IMPLEMENT_AND_VERIFY_SYSTEM_API")
+	assertSingleEdge(t, proc, "OPEN_TESTS_PR", "IMPLEMENT_AND_VERIFY_SYSTEM_API")
 	assertSingleEdge(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_API", "IMPLEMENT_AND_VERIFY_SYSTEM_UI")
 	assertSingleEdge(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_UI", "REMOVE_PENDING_TESTS")
 
@@ -85,7 +85,7 @@ func TestUnrollSystemChannels_SingleChannel(t *testing.T) {
 	checkParam(t, api, "suite", "acceptance-api")
 
 	// The sole channel stitches straight from predecessor to successor.
-	assertSingleEdge(t, proc, "COMMIT_PENDING_TESTS", "IMPLEMENT_AND_VERIFY_SYSTEM_API")
+	assertSingleEdge(t, proc, "OPEN_TESTS_PR", "IMPLEMENT_AND_VERIFY_SYSTEM_API")
 	assertSingleEdge(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_API", "REMOVE_PENDING_TESTS")
 }
 

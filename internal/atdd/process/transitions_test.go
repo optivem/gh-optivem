@@ -1394,7 +1394,8 @@ func TestChangeSystemBehavior_PendingListAroundGreen(t *testing.T) {
 
 	wantEdge(t, csb, "WRITE_ACCEPTANCE_TESTS_AND_SYSTEM_ADAPTERS", "LIST_PENDING_TESTS", "")
 	wantEdge(t, csb, "LIST_PENDING_TESTS", "COMMIT_PENDING_TESTS", "")
-	wantEdge(t, csb, "COMMIT_PENDING_TESTS", "IMPLEMENT_AND_VERIFY_SYSTEM", "")
+	wantEdge(t, csb, "COMMIT_PENDING_TESTS", "OPEN_TESTS_PR", "")
+	wantEdge(t, csb, "OPEN_TESTS_PR", "IMPLEMENT_AND_VERIFY_SYSTEM", "")
 	wantEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "REMOVE_PENDING_TESTS", "")
 	wantEdge(t, csb, "REMOVE_PENDING_TESTS", "COMMIT_PENDING_TESTS_REMOVAL", "")
 	wantEdge(t, csb, "COMMIT_PENDING_TESTS_REMOVAL", "GATE_STORY_AC_POLICY", "")

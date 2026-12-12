@@ -194,6 +194,9 @@ func (h GhHost) FindPR(branch string) (PR, bool, error) {
 func (h GhHost) OpenPR(req OpenRequest) (PR, error) {
 	args := []string{"pr", "create", "--head", req.Head, "--base", req.Base, "--title", req.Title, "--body", req.Body}
 	if req.Label != "" {
+		// `gh pr create --label` fails on a label the repo lacks: create it
+		// first (an existing label makes this fail, which is fine).
+		_, _ = h.run("label", "create", req.Label)
 		args = append(args, "--label", req.Label)
 	}
 	out, err := h.run(args...)
