@@ -157,28 +157,9 @@ func TestPickNextUseCase_MergedTestsPRIsCovered(t *testing.T) {
 	if len(review.merged) != 1 {
 		t.Errorf("merged PRs brought in = %q, want UC-002's", review.merged)
 	}
-	// optivem/gh-optivem#339: a merged tests PR whose tests are not on the
-	// branch after the merge is brought in (reverted, or an old run's PR)
-	// does not cover the use case: it is skipped, not picked, for a person.
-	root = useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
-	review = &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewMerged}}
-	got, out := pick(t, root, review)
-	if got != "UC-001" {
-		t.Errorf("picked %q, want UC-001 (UC-002 waits for a person)", got)
-	}
-	if !strings.Contains(out.String(), "none of its tests are on the base branch") {
-		t.Errorf("output %q does not say UC-002's tests are missing", out.String())
-	}
-	tagUseCase(t, root, "UC-001")
-	// With only the stale use case left, the call fails loudly, naming it:
-	// never "every use case is covered".
-	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Review: review, UseCaseTickets: &fakeUseCaseTickets{}, Tracker: &useCaseStatusTracker{}})
-	ctx := layerCtx(t, root, "", "")
-	ctx.Set("ticket-id", "characterize")
-	if o := a.pickNextUseCase(ctx); o.Err == nil || !strings.Contains(o.Err.Error(), "UC-002 is not covered") {
-		t.Errorf("err = %v; want UC-002 named as not covered", o.Err)
-	}
+	// A merged tests PR whose tests are not on the branch after the merge is
+	// brought in is redone: TestPickNextUseCase_RevertedTestsAreRedone
+	// (optivem/gh-optivem#352).
 	// An open tests PR keeps its use case picked (the tests unit waits on it).
 	root = useCaseRepo(t)
 	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))

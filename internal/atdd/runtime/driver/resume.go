@@ -41,8 +41,10 @@ var resumeExcludeParams = []string{"external-system-name"}
 // resumeUnitKeyState scopes characterize's layer units to the current use
 // case: the same sub-flow runs once per use case, so its marker must
 // name the use case (ticket flows never set use-case-id; their unit ids are
-// unchanged).
-var resumeUnitKeyState = []string{actions.CtxKeyUseCaseID}
+// unchanged). A use case characterized again after its merged tests were
+// reverted adds its redo suffix (optivem/gh-optivem#352), so its units get
+// new ids and a new review branch; empty on a first pass.
+var resumeUnitKeyState = []string{actions.CtxKeyUseCaseID, actions.CtxKeyUseCaseRedo}
 
 // resumeExtraStateKeys are derived state keys (not declared agent outputs)
 // that later steps read and a skipped unit must therefore restore.

@@ -47,7 +47,10 @@ type charUseCase struct {
 type charScenario struct {
 	order []string // pick-next-use-case's pick order (priority, dependencies first)
 	// Use cases already covered (their tests merged): the pick skips them.
-	covered  map[string]bool
+	covered map[string]bool
+	// redo: the pick's redo suffix per use case (a use case whose merged
+	// tests were reverted, optivem/gh-optivem#352).
+	redo     map[string]string
 	useCases map[string]*charUseCase
 	realKind string // baked real-kind of the one external system "erp"
 	// Queued outcomes per contract suite; an empty queue reads "pass".
@@ -351,6 +354,7 @@ func (b *charBinder) pickNextUseCase(ctx *statemachine.Context) {
 	for _, id := range b.sc.order {
 		if !b.sc.covered[id] {
 			b.stamp(ctx, id)
+			ctx.Set("use-case-redo", b.sc.redo[id])
 			ctx.Set("use-case-left", true)
 			return
 		}
@@ -1509,7 +1513,7 @@ func runCharLater(t *testing.T, sc *charScenario, prs map[string]statemachine.Re
 			"write-and-review-legacy-use-case-spec":    true,
 			"characterize-and-review-use-case-tests":   true,
 		},
-		UnitKeyState: []string{"use-case-id"},
+		UnitKeyState: []string{"use-case-id", "use-case-redo"},
 		Probe:        f,
 		Review:       f,
 	}
@@ -1671,6 +1675,38 @@ func TestCharacterize_ResumeFromReviewPRs(t *testing.T) {
 		}
 		run.wantInOrder(t, "agent:legacy-use-case-spec-writer", "pr:Characterize UC-002: spec", "pr:Characterize UC-002: tests")
 	})
+}
+
+// optivem/gh-optivem#352: a use case whose merged tests PR's tests were
+// reverted is characterized again under its redo suffix: its spec is still on
+// the branch (no spec writer, no spec PR), its tests are written again and go
+// to a fresh tests PR from the redo unit's own branch, past the stale merged
+// PR of its first pass.
+func TestCharacterize_RevertedUseCaseIsCharacterizedAgain(t *testing.T) {
+	sc := happyScenario()
+	sc.specced = map[string]bool{"UC-001": true}
+	sc.redo = map[string]string{"UC-001": "redo-2"}
+	sc.openPR = "Characterize UC-001: tests"
+	run, _ := runCharLater(t, sc, map[string]statemachine.ReviewStatus{
+		diagramUnit: statemachine.ReviewMerged, specUnit1: statemachine.ReviewMerged, testsUnit1: statemachine.ReviewMerged,
+	})
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(run.err, &waiting) {
+		t.Fatalf("err = %v, want WaitingForReviewError\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+	}
+	if want := testsUnit1 + "@redo-2"; waiting.Unit != want {
+		t.Errorf("waiting on unit %q, want the redo's tests unit %q (a new review branch)", waiting.Unit, want)
+	}
+	if n := run.count("agent:legacy-use-case-spec-writer"); n != 0 {
+		t.Errorf("spec writer ran %d times; the spec is still on the branch", n)
+	}
+	run.wantInOrder(t,
+		"action:pick-next-use-case",
+		"action:check-use-case-specced",
+		"action:start-review-branch",
+		"agent:legacy-acceptance-test-writer",
+		"commit:ACCEPTANCE TESTS (UC-001)",
+		"pr:Characterize UC-001: tests")
 }
 
 // optivem/gh-optivem#296: behaviour the spec flagged as looking wrong is still

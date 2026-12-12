@@ -25,8 +25,19 @@ import (
 // CharacterizeTestsUnitPrefix+id) is merged; a merged PR not yet on the
 // branch is brought in first (statemachine.ReviewProbe.Merged), and counts
 // only when the use case's tagged tests are then on the branch
-// (optivem/gh-optivem#339): a merged PR whose tests were reverted, or an old
-// run's PR, leaves the use case uncovered and skipped, for a person.
+// (optivem/gh-optivem#339).
+//
+// A merged tests PR whose tests are no longer on the branch (reverted, or an
+// old run's PR) leaves the use case uncovered, and characterize redoes it
+// with no manual git work (optivem/gh-optivem#352): the review branch is
+// fixed per unit id, so the use case is picked with a fresh redo suffix
+// (CtxKeyUseCaseRedo, "redo-2", "redo-3", ...: the first one whose tests PR
+// is not merged), which the driver appends to the use case's unit ids
+// (resumeUnitKeyState). Its units then have new ids, so the stale merged PR
+// and the reverted layer commits' trailers no longer prove them done; the
+// spec unit finds the spec still on the branch and goes on to the tests
+// (check-use-case-specced), and the tests unit opens a fresh tests PR on the
+// new branch.
 //
 // A call that starts on a use case's review branch (a run that halted or
 // crashed mid-way left it checked out, with that use case's tagged tests
@@ -54,12 +65,14 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 		return fail(err)
 	}
 	ticket := ctx.GetString("ticket-id")
-	if id, ok, err := a.reviewBranchUseCase(ticket, order); err != nil {
+	ctx.Set(CtxKeyUseCaseRedo, "")
+	if id, redo, ok, err := a.reviewBranchUseCase(ticket, order); err != nil {
 		return fail(err)
 	} else if ok {
 		if err := a.stampUseCase(ctx, id); err != nil {
 			return fail(err)
 		}
+		ctx.Set(CtxKeyUseCaseRedo, redo)
 		ctx.Set(CtxKeyUseCaseLeft, true)
 		fmt.Fprintf(a.deps.Out.Phase, "Use case %s: its review branch is checked out; resuming it.\n", id)
 		return statemachine.Outcome{}
@@ -78,7 +91,6 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 			}
 		}
 	}
-	var stale []string
 	for _, id := range order {
 		if covered[id] {
 			continue
@@ -99,9 +111,17 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 				return fail(fmt.Errorf("use case %s: %w", id, err))
 			}
 			if len(names) == 0 {
-				stale = append(stale, id)
-				fmt.Fprintf(a.deps.Out.Phase, "Use case %s: its tests PR %s is merged, but none of its tests are on the base branch (reverted, or an old run's PR); it is not covered and its ticket stays open. A person decides: restore its tests to cover it. Skipping it.\n", id, r.URL)
-				continue
+				redo, err := a.freshRedo(ticket, id)
+				if err != nil {
+					return fail(fmt.Errorf("use case %s: %w", id, err))
+				}
+				if err := a.stampUseCase(ctx, id); err != nil {
+					return fail(err)
+				}
+				ctx.Set(CtxKeyUseCaseRedo, redo)
+				ctx.Set(CtxKeyUseCaseLeft, true)
+				fmt.Fprintf(a.deps.Out.Phase, "Use case %s: its tests PR %s is merged, but none of its tests are on the base branch (reverted, or an old run's PR); it is not covered. Characterizing it again (%s) on a new review branch.\n", id, r.URL, redo)
+				return statemachine.Outcome{}
 			}
 			fmt.Fprintf(a.deps.Out.Phase, "Use case %s is covered: its tests PR %s is merged.\n", id, r.URL)
 			if open, err = a.markUseCaseDone(open, id); err != nil {
@@ -116,32 +136,69 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 		fmt.Fprintf(a.deps.Out.Phase, "Use case %s: the highest-priority use case with no tests yet.\n", id)
 		return statemachine.Outcome{}
 	}
-	if len(stale) > 0 {
-		return fail(fmt.Errorf("no use case left to characterize, but %s %s not covered: %s tests PR is merged and none of its tests are on the base branch (reverted, or an old run's PR). A person restores the tests to the base branch", strings.Join(stale, ", "), pluralIsAre(len(stale)), pluralItsTheir(len(stale))))
-	}
 	ctx.Set(CtxKeyUseCaseLeft, false)
 	fmt.Fprintf(a.deps.Out.Phase, "Every use case is covered (%d with tests); nothing to characterize.\n", len(order))
 	return statemachine.Outcome{}
 }
 
-// reviewBranchUseCase reports the use case whose spec or tests review branch
-// is checked out.
-func (a actions) reviewBranchUseCase(ticket string, ids []string) (string, bool, error) {
+// CtxKeyUseCaseRedo is the picked use case's redo suffix ("redo-2", ...;
+// empty on its first pass), appended to its unit ids by the driver
+// (optivem/gh-optivem#352).
+const CtxKeyUseCaseRedo = "use-case-redo"
+
+// maxUseCaseRedos bounds the search for a fresh redo suffix.
+const maxUseCaseRedos = 50
+
+// UseCaseUnit is the unit id of a use case's review unit (prefix is
+// CharacterizeSpecUnitPrefix or CharacterizeTestsUnitPrefix) for its redo
+// suffix: the driver's unit id ("<prefix><id>@<redo>").
+func UseCaseUnit(prefix, id, redo string) string {
+	if redo == "" {
+		return prefix + id
+	}
+	return prefix + id + "@" + redo
+}
+
+// freshRedo returns the first redo suffix whose tests PR is not merged: an
+// open one is the redo in flight (its unit waits on it), none is a fresh
+// branch. A merged one is a redo whose tests went the same way.
+func (a actions) freshRedo(ticket, id string) (string, error) {
+	for n := 2; n < 2+maxUseCaseRedos; n++ {
+		redo := fmt.Sprintf("redo-%d", n)
+		r, err := a.pickReview().UnitReview(ticket, UseCaseUnit(CharacterizeTestsUnitPrefix, id, redo))
+		if err != nil {
+			return "", err
+		}
+		if r.Status != statemachine.ReviewMerged {
+			return redo, nil
+		}
+	}
+	return "", fmt.Errorf("its tests were merged and are gone from the base branch %d times over; a person checks why", maxUseCaseRedos+1)
+}
+
+// reviewBranchUseCase reports the use case (and its redo suffix) whose spec
+// or tests review branch is checked out.
+func (a actions) reviewBranchUseCase(ticket string, ids []string) (string, string, bool, error) {
 	current, err := a.reviewStep().Repo.CurrentBranch()
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	if !strings.HasPrefix(current, prstep.BranchPrefix) {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	for _, id := range ids {
 		for _, prefix := range []string{CharacterizeTestsUnitPrefix, CharacterizeSpecUnitPrefix} {
-			if current == prstep.BranchName(ticket, prefix+id) {
-				return id, true, nil
+			branch := prstep.BranchName(ticket, prefix+id)
+			if current == branch {
+				return id, "", true, nil
+			}
+			// A redo's branch: BranchName turns the unit's "@" into "--".
+			if redo, ok := strings.CutPrefix(current, branch+"--"); ok && strings.HasPrefix(redo, "redo-") && current == prstep.BranchName(ticket, UseCaseUnit(prefix, id, redo)) {
+				return id, redo, true, nil
 			}
 		}
 	}
-	return "", false, nil
+	return "", "", false, nil
 }
 
 // useCasePickOrder returns every use case in pick order (see
@@ -204,18 +261,4 @@ func (a actions) useCasePickOrder() ([]string, map[string]bool, error) {
 		place(p.ID)
 	}
 	return order, covered, nil
-}
-
-func pluralIsAre(n int) string {
-	if n == 1 {
-		return "is"
-	}
-	return "are"
-}
-
-func pluralItsTheir(n int) string {
-	if n == 1 {
-		return "its"
-	}
-	return "their"
 }

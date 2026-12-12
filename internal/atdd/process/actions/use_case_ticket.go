@@ -133,7 +133,7 @@ func (a actions) openUseCaseTicket(ctx *statemachine.Context) statemachine.Outco
 	status := tracker.StatusInProgress
 	ticket := ctx.GetString("ticket-id")
 	for _, prefix := range []string{CharacterizeSpecUnitPrefix, CharacterizeTestsUnitPrefix} {
-		r, err := a.pickReview().UnitReview(ticket, prefix+id)
+		r, err := a.pickReview().UnitReview(ticket, UseCaseUnit(prefix, id, ctx.GetString(CtxKeyUseCaseRedo)))
 		if err != nil {
 			return fail(fmt.Errorf("use case %s: %w", id, err))
 		}
