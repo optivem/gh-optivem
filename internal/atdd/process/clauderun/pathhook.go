@@ -39,6 +39,10 @@ const (
 // hookToolMatcher is the PreToolUse matcher: the file tools the hook judges.
 const hookToolMatcher = "Edit|Write|MultiEdit|NotebookEdit|Read|Glob|Grep"
 
+// caseInsensitivePaths folds case when matching paths (Windows file
+// systems). A var so tests can exercise the Windows behaviour on Linux.
+var caseInsensitivePaths = runtime.GOOS == "windows"
+
 // hookExecutable is a seam over os.Executable so tests can pin the binary
 // path written into the hook command.
 var hookExecutable = os.Executable
@@ -116,9 +120,15 @@ func (p PathPolicy) Decide(raw []byte) (bool, string) {
 		if ok, reason := p.decideSearch(in.ToolName, target); !ok {
 			return false, reason
 		}
-		// An absolute Glob pattern names its own search root.
-		if pat, _ := in.ToolInput["pattern"].(string); in.ToolName == "Glob" && filepath.IsAbs(pat) {
-			return p.decideSearch(in.ToolName, filepath.FromSlash(literalPrefix(pat)))
+		// A Glob pattern's literal prefix can move the search root: an
+		// absolute pattern names its own, and a relative one (e.g.
+		// `../system/**`) resolves against the search root.
+		if pat, _ := in.ToolInput["pattern"].(string); in.ToolName == "Glob" && strings.TrimSpace(pat) != "" {
+			prefix := filepath.FromSlash(literalPrefix(pat))
+			if !filepath.IsAbs(prefix) {
+				prefix = filepath.Join(target, prefix)
+			}
+			return p.decideSearch(in.ToolName, filepath.Clean(prefix))
 		}
 		return true, ""
 	default:
@@ -225,7 +235,7 @@ func (p PathPolicy) surfaceNote() string {
 func (p PathPolicy) relToRoot(target string) (string, bool) {
 	root := evalExisting(filepath.Clean(p.Root))
 	t := evalExisting(filepath.Clean(target))
-	if runtime.GOOS == "windows" {
+	if caseInsensitivePaths {
 		root, t = strings.ToLower(root), strings.ToLower(t)
 	}
 	rel, err := filepath.Rel(root, t)
@@ -269,6 +279,11 @@ func evalExisting(p string) string {
 func normalizeEntry(e string) string {
 	e = filepath.ToSlash(strings.TrimSpace(e))
 	e = path.Clean(e)
+	if caseInsensitivePaths {
+		// Same folding relToRoot applies to root and target, so a
+		// configured "System/Monolith" matches on Windows.
+		e = strings.ToLower(e)
+	}
 	return strings.TrimPrefix(e, "./")
 }
 
@@ -405,7 +420,11 @@ func hookCommand(exe string, p PathPolicy) (string, error) {
 }
 
 func shellQuote(v string) (string, error) {
-	if strings.ContainsAny(v, "\"$`%\r\n") {
+	// Slash form first (a Windows "C:\" becomes "C:/"): inside double quotes
+	// bash reads a backslash before `"` or `\` as an escape, which would
+	// break the quoting and leave the hook unparsable (exit 1, non-blocking).
+	v = filepath.ToSlash(v)
+	if strings.ContainsAny(v, "\"$`%\\\r\n") {
 		return "", fmt.Errorf("path hook: cannot pass %q to the hook command safely (it holds a shell metacharacter)", v)
 	}
 	return `"` + v + `"`, nil
@@ -437,6 +456,12 @@ func buildPathPolicy(opts Options) (PathPolicy, error) {
 	if isTestSide(opts.ScopeRead, opts.ScopeWrite) {
 		for _, k := range atdd.SystemImplementationPathKeys {
 			p.DenyRead = append(p.DenyRead, scopeKeyPaths(k, opts.Placeholders, opts.SystemSurfacePaths)...)
+		}
+		// The system path is mandatory for the read ban: an empty one must
+		// not silently disable it. (system-db-migration-path is optional:
+		// empty means the project has no migrations.)
+		if len(scopeKeyPaths("system-path", opts.Placeholders, opts.SystemSurfacePaths)) == 0 {
+			return PathPolicy{}, fmt.Errorf("path hook: test-side dispatch but system-path resolves to no path (no system.path and no tier surface), so the system implementation read ban cannot be enforced")
 		}
 		if len(p.DenyRead) > 0 {
 			p.AllowRead = append(p.AllowRead, opts.SurfaceReadPaths...)

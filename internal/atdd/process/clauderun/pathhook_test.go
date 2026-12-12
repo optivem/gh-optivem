@@ -293,3 +293,58 @@ func TestMaterializeSettings_TempFileOutsideCloneRemovedAfter(t *testing.T) {
 		t.Errorf("empty settings should write no file, got %s", p)
 	}
 }
+
+func TestPathHook_CaseInsensitiveMatchesMixedCaseEntries(t *testing.T) {
+	orig := caseInsensitivePaths
+	caseInsensitivePaths = true
+	t.Cleanup(func() { caseInsensitivePaths = orig })
+
+	p := PathPolicy{Root: t.TempDir(), Write: []string{"System-Test/AT"}, DenyRead: []string{"System/Monolith"}}
+	code, msg := runHook(t, p, hookPayload(t, p.Root, "Read", map[string]any{"file_path": filepath.Join(p.Root, "System", "Monolith", "Order.java")}))
+	if code != 2 {
+		t.Errorf("mixed-case denied read: exit %d (%s), want 2", code, msg)
+	}
+	code, msg = runHook(t, p, hookPayload(t, p.Root, "Edit", map[string]any{"file_path": filepath.Join(p.Root, "System-Test", "AT", "A.java")}))
+	if code != 0 {
+		t.Errorf("mixed-case allowed edit: exit %d (%s), want 0", code, msg)
+	}
+}
+
+func TestPathHook_RelativeGlobPatternEscapingIntoSystemIsRefused(t *testing.T) {
+	p := testPolicy(t)
+	code, msg := runHook(t, p, hookPayload(t, p.Root, "Glob", map[string]any{"pattern": "../system/**/*.java", "path": filepath.Join(p.Root, "tests")}))
+	if code != 2 {
+		t.Errorf("relative ../system glob: exit %d (%s), want 2", code, msg)
+	}
+	code, _ = runHook(t, p, hookPayload(t, p.Root, "Glob", map[string]any{"pattern": "../system-test/**/*.java", "path": filepath.Join(p.Root, "tests")}))
+	if code != 0 {
+		t.Errorf("relative glob outside system: exit %d, want 0", code)
+	}
+}
+
+func TestHookSettingsJSON_BackslashNeverBreaksQuoting(t *testing.T) {
+	got, err := HookSettingsJSON("/bin/x", PathPolicy{Root: `C:\`})
+	if err == nil {
+		// Windows: slash form, so no backslash can escape the closing quote.
+		if strings.Contains(got, `\\"`) || !strings.Contains(got, `C:/`) {
+			t.Errorf("trailing backslash not made safe: %s", got)
+		}
+		return
+	}
+	if !strings.Contains(err.Error(), "metacharacter") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestBuildPathPolicy_TestSideWithEmptySystemPathFailsLoudly(t *testing.T) {
+	opts := Options{RepoPath: "/repo", ScopeRead: []string{"at-test"}, ScopeWrite: []string{"at-test"},
+		Placeholders: map[string]string{"at-test": "system-test/at", "system-path": "", "system-db-migration-path": "db"}}
+	if _, err := buildPathPolicy(opts); err == nil || !strings.Contains(err.Error(), "system-path") {
+		t.Errorf("want a loud error naming system-path, got %v", err)
+	}
+	opts.SystemSurfacePaths = []string{"backend"}
+	p, err := buildPathPolicy(opts)
+	if err != nil || strings.Join(p.DenyRead, ",") != "backend,db" {
+		t.Errorf("multitier surface: %+v, %v", p, err)
+	}
+}
