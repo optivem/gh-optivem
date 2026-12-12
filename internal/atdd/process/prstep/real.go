@@ -135,7 +135,22 @@ func (g GitRepo) CheckoutBranch(branch string) error {
 		_, err := g.run("switch", branch)
 		return err
 	}
-	_, err := g.run("switch", "-c", branch)
+	// No local branch: a run resumed on another machine (a code PR, or a fix
+	// run from review comments) must continue origin's branch, so its push
+	// fast-forwards onto the PR branch instead of diverging from it.
+	onOrigin, err := g.RemoteBranchExists(branch)
+	if err != nil {
+		return err
+	}
+	if onOrigin {
+		remote := "refs/remotes/origin/" + branch
+		if _, err := g.run("fetch", "origin", "+refs/heads/"+branch+":"+remote); err != nil {
+			return fmt.Errorf("fetch origin/%s: %w", branch, err)
+		}
+		_, err := g.run("switch", "-c", branch, "--track", "origin/"+branch)
+		return err
+	}
+	_, err = g.run("switch", "-c", branch)
 	return err
 }
 

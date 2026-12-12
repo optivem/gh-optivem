@@ -172,6 +172,7 @@ func TestStartReviewBranch(t *testing.T) {
 	const branch = "atdd/characterize/characterize-use-case--USE_CASE_TESTS--UC-001"
 	git.on([]string{"rev-parse", "--abbrev-ref", "HEAD"}, []byte("main\n"), nil)
 	git.on([]string{"rev-parse", "--verify", "--quiet", "refs/heads/" + branch}, nil, errors.New("exit 1"))
+	git.on([]string{"ls-remote", "--heads", "origin", "refs/heads/" + branch}, nil, nil)
 	git.on([]string{"switch", "-c", branch}, nil, nil)
 	a := newActions(Deps{Gh: newFakeRunner(t, "gh"), Git: git, Stdout: &bytes.Buffer{}})
 	ctx := statemachine.NewContext()

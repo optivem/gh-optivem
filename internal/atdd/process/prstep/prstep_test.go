@@ -403,3 +403,54 @@ func TestRun_ClosedUnmergedWithoutIssueHandsPRToHuman(t *testing.T) {
 		t.Errorf("committed %q opened %v, want a new commit and PR", repo.committed, host.opened)
 	}
 }
+
+// A story run resumed on a machine without the local review branch (a code PR,
+// or a fix run from review comments) continues origin's branch: the new commit
+// lands on top of it and the push fast-forwards the PR branch.
+func TestGitRepo_CheckoutBranch_MissingLocalBranchTracksOrigin(t *testing.T) {
+	r := newGitRig(t)
+	const branch = "story/42-tests"
+	// Another machine pushed the review branch with one commit.
+	r.git(r.dir, "switch", "-c", branch)
+	r.write("tests.txt", "first\n")
+	r.git(r.dir, "add", "--all")
+	r.git(r.dir, "commit", "--message", "first")
+	r.git(r.dir, "push", "--set-upstream", "origin", branch)
+	remoteTip := r.git(r.dir, "rev-parse", "HEAD")
+	// This machine has no local branch of that name.
+	r.git(r.dir, "switch", "main")
+	r.git(r.dir, "branch", "-D", branch)
+	r.git(r.dir, "update-ref", "-d", "refs/remotes/origin/"+branch)
+
+	if err := r.repo.CheckoutBranch(branch); err != nil {
+		t.Fatalf("CheckoutBranch: %v", err)
+	}
+	if got := r.git(r.dir, "rev-parse", "HEAD"); got != remoteTip {
+		t.Fatalf("HEAD = %s, want origin's tip %s", got, remoteTip)
+	}
+	r.write("tests.txt", "fixed\n")
+	r.git(r.dir, "add", "--all")
+	r.git(r.dir, "commit", "--message", "fix")
+	if err := r.repo.PushBranch(branch, "main"); err != nil {
+		t.Fatalf("PushBranch: %v", err)
+	}
+	if n := r.git(r.origin, "rev-list", "--count", remoteTip+".."+branch); n != "1" {
+		t.Errorf("origin's %s is %s commits past the old tip, want 1 (a fast-forward)", branch, n)
+	}
+}
+
+// With neither a local nor an origin branch, CheckoutBranch creates it from HEAD.
+func TestGitRepo_CheckoutBranch_NewBranchFromHead(t *testing.T) {
+	git := &recRunner{fail: map[string]bool{"rev-parse --verify": true}}
+	if err := (GitRepo{Git: git}).CheckoutBranch("story/42-code"); err != nil {
+		t.Fatalf("CheckoutBranch: %v", err)
+	}
+	want := []string{
+		"rev-parse --verify --quiet refs/heads/story/42-code",
+		"ls-remote --heads origin refs/heads/story/42-code",
+		"switch -c story/42-code",
+	}
+	if !reflect.DeepEqual(git.calls, want) {
+		t.Errorf("calls =\n%q\nwant\n%q", git.calls, want)
+	}
+}

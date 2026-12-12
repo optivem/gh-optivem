@@ -101,8 +101,9 @@ type Repo interface {
 	PushBranch(branch, base string) error
 	// SyncBase fast-forwards the current branch to origin's base.
 	SyncBase(base string) error
-	// CheckoutBranch switches to branch, creating it from the current HEAD
-	// when there is no local branch of that name.
+	// CheckoutBranch switches to branch. With no local branch of that name
+	// it checks out origin's branch when there is one (a run resumed on
+	// another machine), else creates it from the current HEAD.
 	CheckoutBranch(branch string) error
 }
 
