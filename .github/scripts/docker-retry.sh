@@ -34,7 +34,7 @@ _DOCKER_RETRY_ATTEMPTS=4
 _DOCKER_RETRY_DELAYS=(5 15 45)
 
 # shellcheck disable=SC2034  # referenced via grep -E
-_DOCKER_RETRY_RETRYABLE='context deadline exceeded|Client\.Timeout|i/o timeout|timed out|connection reset|connection refused|\bEOF\b|unexpected EOF|was closed|TLS handshake|tls:.*handshake|temporary failure in name resolution|no such host|HTTP 5[0-9][0-9]|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|server error|received unexpected HTTP status: 5[0-9][0-9]|received unexpected HTTP status 5[0-9][0-9]|net/http: TLS handshake timeout|http2: server sent GOAWAY'
+_DOCKER_RETRY_RETRYABLE='context deadline exceeded|Client\.Timeout|i/o timeout|timed out|connection reset|connection refused|\bEOF\b|unexpected EOF|was closed|TLS handshake|tls:.*handshake|temporary failure in name resolution|no such host|HTTP 5[0-9][0-9]|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out|status code does not indicate success: 5[0-9][0-9]|server error|received unexpected HTTP status: 5[0-9][0-9]|received unexpected HTTP status 5[0-9][0-9]|net/http: TLS handshake timeout|http2: server sent GOAWAY'
 # shellcheck disable=SC2034
 _DOCKER_RETRY_HARD_FAIL='unauthorized|denied: permission|denied: requested access|manifest unknown|name unknown|repository name not known|requested access to the resource is denied|insufficient_scope|HTTP 4[0-9][0-9]'
 

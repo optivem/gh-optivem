@@ -37,7 +37,7 @@ _GIT_RETRY_ATTEMPTS=4
 _GIT_RETRY_DELAYS=(5 15 45)
 
 # shellcheck disable=SC2034  # referenced via grep -E
-_GIT_RETRY_RETRYABLE='Could not resolve host|Connection reset by peer|RPC failed.*HTTP 5[0-9][0-9]|Operation timed out|unable to access|\bEOF\b|TLS handshake|tls:.*handshake|temporary failure in name resolution|no such host|HTTP 502|HTTP 503|HTTP 504|server certificate verification failed'
+_GIT_RETRY_RETRYABLE='Could not resolve host|Connection reset by peer|RPC failed.*HTTP 5[0-9][0-9]|Operation timed out|unable to access|\bEOF\b|TLS handshake|tls:.*handshake|temporary failure in name resolution|no such host|HTTP 502|HTTP 503|HTTP 504|Gateway Time-?out|status code does not indicate success: 5[0-9][0-9]|server certificate verification failed'
 # shellcheck disable=SC2034
 _GIT_RETRY_HARD_FAIL='Permission denied|HTTP 401|HTTP 403|! \[remote rejected\]|pre-receive hook declined|repository .* not found|fatal: protocol|fatal: bad refspec'
 

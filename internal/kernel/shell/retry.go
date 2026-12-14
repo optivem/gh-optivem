@@ -31,7 +31,7 @@ var (
 			`received unexpected HTTP status:? 5\d\d|` +
 			`RPC failed.*HTTP 5\d\d|` +
 			`Request failed with status code 5\d\d|Bootstrapper: An error occurred|` +
-			`Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|server error|` +
+			`Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out|status code does not indicate success: 5\d\d|server error|` +
 			`Something went wrong while executing your query|` +
 			`Endpoint request timed out|context deadline exceeded|Client\.Timeout|Operation timed out|` +
 			`timeout|timed out|i/o timeout|net/http: TLS handshake timeout|` +

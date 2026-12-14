@@ -38,7 +38,7 @@ _SONAR_RETRY_ATTEMPTS=4
 _SONAR_RETRY_DELAYS=(5 15 45)
 
 # shellcheck disable=SC2034  # referenced via grep -E
-_SONAR_RETRY_RETRYABLE='Error 5[0-9][0-9] on https://|Endpoint request timed out|HTTP 5[0-9][0-9]|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|server error|timeout|timed out|i/o timeout|connection reset|connection refused|\bEOF\b|unexpected EOF|was closed|TLS handshake|tls:.*handshake|temporary failure in name resolution|no such host'
+_SONAR_RETRY_RETRYABLE='Error 5[0-9][0-9] on https://|Endpoint request timed out|HTTP 5[0-9][0-9]|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out|status code does not indicate success: 5[0-9][0-9]|server error|timeout|timed out|i/o timeout|connection reset|connection refused|\bEOF\b|unexpected EOF|was closed|TLS handshake|tls:.*handshake|temporary failure in name resolution|no such host'
 # shellcheck disable=SC2034
 _SONAR_RETRY_HARD_FAIL='HTTP 401|HTTP 403|Unauthorized|Forbidden|Project key .* does not exist|Project .* not found|Not authorized'
 
