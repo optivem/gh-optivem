@@ -46,6 +46,10 @@ type charUseCase struct {
 
 // charScenario scripts one characterize walk.
 type charScenario struct {
+	// baselineCheck, when set, is check-baseline-tests (the real action with
+	// fakes, optivem/gh-optivem#385); nil: a no-op (every old test green).
+	baselineCheck statemachine.NodeFn
+
 	order []string // pick-next-use-case's pick order (priority, dependencies first)
 	// Use cases already covered (their tests merged): the pick skips them.
 	covered map[string]bool
@@ -283,6 +287,10 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		}
 	}
 	switch n {
+	case "check-baseline-tests":
+		if b.sc.baselineCheck != nil {
+			return b.sc.baselineCheck(ctx)
+		}
 	case "delete-use-case-criteria":
 		if id := ctx.GetString("use-case-id"); b.sc.restoredCriteria[id] {
 			delete(b.sc.restoredCriteria, id)
@@ -1438,7 +1446,8 @@ func TestCharacterize_AllCoveredCall(t *testing.T) {
 func TestCharacterize_Wiring(t *testing.T) {
 	eng := loadSnapshot(t)
 	ch := eng.Processes["characterize"]
-	wantEdge(t, ch, "START_SYSTEM", "FIND_COVERAGE_GAP", "")
+	wantEdge(t, ch, "START_SYSTEM", "CHECK_BASELINE_TESTS", "")
+	wantEdge(t, ch, "CHECK_BASELINE_TESTS", "FIND_COVERAGE_GAP", "")
 	wantEdge(t, ch, "GATE_COVERAGE_GAP_LEFT", "USE_CASE_DIAGRAM", "coverage-gap-left == true")
 	wantEdge(t, ch, "GATE_COVERAGE_GAP_LEFT", "PICK_USE_CASE", "coverage-gap-left == false")
 	// One use case per call, picked in code (optivem/gh-optivem#306).

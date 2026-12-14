@@ -1709,6 +1709,17 @@ processes:
         process: start-system
         name: "Start System Once"
 
+      # The covered use cases' tagged tests run against the system
+      # (optivem/gh-optivem#385): a red one is a regression or an intended
+      # change, and only a person can tell, so the use case's ticket is
+      # labelled human with that choice; the run goes on with the uncovered
+      # use cases. An intended change updates spec and test through a
+      # reviewed PR, never by removing an assertion.
+      - id: CHECK_BASELINE_TESTS
+        type: service-task
+        action: check-baseline-tests
+        name: "Run the Existing Tests; a Red One Goes to a Person"
+
       # What to scan for use cases the baseline misses (optivem/gh-optivem#383):
       # the system files changed since the last #characterize commit, or the
       # whole system when there is none. A rerun with no change skips the
@@ -1768,7 +1779,8 @@ processes:
     sequence-flows:
       - {from: RECORD_START_COMMITS,   to: READ_COVERAGE_BASELINE}
       - {from: READ_COVERAGE_BASELINE, to: START_SYSTEM}
-      - {from: START_SYSTEM,         to: FIND_COVERAGE_GAP}
+      - {from: START_SYSTEM,         to: CHECK_BASELINE_TESTS}
+      - {from: CHECK_BASELINE_TESTS, to: FIND_COVERAGE_GAP}
       - {from: FIND_COVERAGE_GAP,    to: GATE_COVERAGE_GAP_LEFT}
       - {from: GATE_COVERAGE_GAP_LEFT, to: USE_CASE_DIAGRAM, when: "coverage-gap-left == true"}
       - {from: GATE_COVERAGE_GAP_LEFT, to: PICK_USE_CASE,    when: "coverage-gap-left == false"}

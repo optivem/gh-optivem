@@ -40,6 +40,10 @@ const (
 	CtxKeyCoverageBaseline = "coverage-baseline"
 	// CtxKeyCoverageBaselineUseCases is the model's use case ids, comma-joined.
 	CtxKeyCoverageBaselineUseCases = "coverage-baseline-use-cases"
+	// CtxKeyCoverageBaselineTests is each covered use case's tagged tests,
+	// one "UC-NNN: test,test" line per use case (CoverageModel.TestsLines),
+	// for check-baseline-tests (optivem/gh-optivem#385).
+	CtxKeyCoverageBaselineTests = "coverage-baseline-tests"
 )
 
 // CoveredUseCase is one use case of the coverage model.
@@ -91,6 +95,35 @@ func (m CoverageModel) IDs() []string {
 		ids = append(ids, u.ID)
 	}
 	return ids
+}
+
+// TestsLines is each covered use case's tagged tests, one
+// "UC-NNN: test,test" line per use case.
+func (m CoverageModel) TestsLines() string {
+	var lines []string
+	for _, u := range m.UseCases {
+		if u.Covered() {
+			lines = append(lines, u.ID+": "+strings.Join(u.Tests, ","))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ParseCoverageBaselineTests reads TestsLines back.
+func ParseCoverageBaselineTests(s string) map[string][]string {
+	out := map[string][]string{}
+	for line := range strings.SplitSeq(s, "\n") {
+		id, names, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		for n := range strings.SplitSeq(names, ",") {
+			if n = strings.TrimSpace(n); n != "" {
+				out[strings.TrimSpace(id)] = append(out[strings.TrimSpace(id)], n)
+			}
+		}
+	}
+	return out
 }
 
 // Render is the model as text: one line per use case, then a count.
@@ -149,6 +182,7 @@ func (a actions) readCoverageBaseline(ctx *statemachine.Context) statemachine.Ou
 	}
 	ctx.Set(CtxKeyCoverageBaseline, m.Render())
 	ctx.Set(CtxKeyCoverageBaselineUseCases, strings.Join(m.IDs(), ","))
+	setOrUnset(ctx, CtxKeyCoverageBaselineTests, m.TestsLines())
 	fmt.Fprintln(a.deps.Out.Phase, m.Render())
 	return statemachine.Outcome{}
 }

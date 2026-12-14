@@ -233,6 +233,11 @@ func RegisterAll(r *Registry, deps Deps) {
 	// cases: the diff since the last #characterize commit, or the whole
 	// system when there is none (optivem/gh-optivem#383, cover_legacy_gap.go).
 	r.Register(ActionFindCoverageGap, a.findCoverageGap)
+	// check-baseline-tests runs the covered use cases' tagged tests; a red
+	// one labels the use case's ticket human with the regression vs
+	// intended-change choice (optivem/gh-optivem#385,
+	// characterize_baseline_red.go).
+	r.Register(ActionCheckBaselineTests, a.checkBaselineTests)
 	r.Register("pick-next-use-case", a.pickNextUseCase)
 	r.Register("next-unspecced-dependency", a.nextUnspeccedDependency)
 	// check-use-case-specced skips the spec unit of a use case an earlier

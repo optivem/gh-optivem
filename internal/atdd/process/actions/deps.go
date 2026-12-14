@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/verify/testcheck"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/outlog"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	trackergithub "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
@@ -70,6 +71,10 @@ type Deps struct {
 	// Handoff labels and comments the ticket a gate that failed its retry
 	// hands to a person (optivem/gh-optivem#289). nil means the gh CLI.
 	Handoff HumanHandoff
+	// BaselineTests runs a covered use case's tagged tests for characterize's
+	// red-old-test check (optivem/gh-optivem#385). nil means the real
+	// acceptance run.
+	BaselineTests testcheck.TestRunner
 	// Review answers pick-next-use-case's lookup of a use case's tests PR
 	// (optivem/gh-optivem#306). nil means the engine PR step over Git and Gh.
 	Review statemachine.ReviewProbe
