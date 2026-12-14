@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/batch"
@@ -74,4 +78,142 @@ func TestSummarizeBatch_ReviewLimitIsNeedsApproval(t *testing.T) {
 	if res.Result != "needs-approval" {
 		t.Errorf("one done, one kept back by the review limit: result %q, want needs-approval", res.Result)
 	}
+}
+
+func TestStoryCheckouts_MonoRepoKeepsTheSiblingWorktree(t *testing.T) {
+	root := filepath.Join("ws", "shop")
+	l, err := storyCheckouts(root, "", []string{root}, "12", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join("ws", "shop-story-12")
+	if l.dir != want || l.workspace != "" || len(l.checkouts) != 1 || l.checkouts[0].worktree != want {
+		t.Errorf("layout = %+v, want one worktree %q and no story workspace", l, want)
+	}
+	if got := l.childArgs([]string{"--headless"}); strings.Join(got, " ") != "--headless" {
+		t.Errorf("childArgs = %v: a mono-repo story with no --workspace passes none", got)
+	}
+}
+
+// A single repo the child resolves through the workspace (a --workspace, or
+// a repo strategy other than mono-repo) needs a story workspace too, or the
+// child would resolve <workspace>/shop, the main clone.
+func TestStoryCheckouts_SingleRepoResolvedByWorkspaceGetsAStoryWorkspace(t *testing.T) {
+	ws := filepath.Join("home", "ws")
+	root := filepath.Join(ws, "shop")
+	for _, c := range []struct {
+		name      string
+		workspace string
+		monoRepo  bool
+	}{{"mono-repo with --workspace", ws, true}, {"multi-repo strategy, one repo", "", false}} {
+		l, err := storyCheckouts(root, c.workspace, []string{root}, "12", c.monoRepo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sws := filepath.Join("home", "ws-story-12")
+		if l.workspace != sws || l.dir != filepath.Join(sws, "shop") {
+			t.Errorf("%s: layout = %+v, want story workspace %q", c.name, l, sws)
+		}
+	}
+}
+
+func TestStoryCheckouts_MultiRepoGetsAStoryWorkspace(t *testing.T) {
+	ws := filepath.Join("home", "ws")
+	root := filepath.Join(ws, "shop")
+	tests := filepath.Join(ws, "shop-tests")
+	l, err := storyCheckouts(root, ws, []string{tests, root}, "12", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sws := filepath.Join("home", "ws-story-12")
+	if l.workspace != sws || l.dir != filepath.Join(sws, "shop") {
+		t.Errorf("layout = %+v, want story workspace %q", l, sws)
+	}
+	got := map[string]string{}
+	for _, c := range l.checkouts {
+		got[c.clone] = c.worktree
+	}
+	if got[root] != filepath.Join(sws, "shop") || got[tests] != filepath.Join(sws, "shop-tests") {
+		t.Errorf("checkouts = %v", got)
+	}
+	if args := strings.Join(l.childArgs([]string{"--headless"}), " "); args != "--headless --workspace "+sws {
+		t.Errorf("childArgs = %q: the child must be pointed at the story workspace", args)
+	}
+}
+
+func TestStoryCheckouts_SameFolderNameIsAnError(t *testing.T) {
+	root := filepath.Join("a", "shop")
+	if _, err := storyCheckouts(root, "", []string{root, filepath.Join("b", "shop")}, "1", false); err == nil {
+		t.Error("two clones named shop cannot share a story workspace")
+	}
+}
+
+// TestStoryRunner_ParallelStoriesNeverShareACheckout adds the worktrees of two
+// stories at once in a fake two-repo workspace and checks that every repo of
+// every story is its own checkout.
+func TestStoryRunner_ParallelStoriesNeverShareACheckout(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	ws := filepath.Join(t.TempDir(), "ws")
+	var clones []string
+	for _, name := range []string{"shop", "shop-tests"} {
+		dir := filepath.Join(ws, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"init", "-q"},
+			{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"},
+		} {
+			if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		clones = append(clones, dir)
+	}
+	r := &storyRunner{root: clones[0], clones: clones}
+	layouts := make([]storyLayout, 2)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i, id := range []string{"1", "2"} {
+		wg.Add(1)
+		go func(i int, id string) {
+			defer wg.Done()
+			l, err := storyCheckouts(r.root, r.workspace, r.clones, id, r.monoRepo)
+			if err == nil {
+				err = r.ensureWorktrees(context.Background(), l)
+			}
+			layouts[i], errs[i] = l, err
+		}(i, id)
+	}
+	wg.Wait()
+	seen := map[string]string{}
+	for _, c := range clones {
+		seen[toplevel(t, c)] = "main clone " + c
+	}
+	for i, l := range layouts {
+		if errs[i] != nil {
+			t.Fatalf("story %d: %v", i+1, errs[i])
+		}
+		if len(l.checkouts) != len(clones) {
+			t.Fatalf("story %d has %d checkouts, want one per repo (%d)", i+1, len(l.checkouts), len(clones))
+		}
+		for _, c := range l.checkouts {
+			top := toplevel(t, c.worktree)
+			if prev, ok := seen[top]; ok {
+				t.Errorf("story %d's checkout %s is also %s", i+1, top, prev)
+			}
+			seen[top] = "a checkout of story " + string(rune('1'+i))
+		}
+	}
+}
+
+func toplevel(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--show-toplevel").Output()
+	if err != nil {
+		t.Fatalf("%s is not a git checkout: %v", dir, err)
+	}
+	return filepath.Clean(strings.TrimSpace(string(out)))
 }

@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/process/actions"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/batch"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/repolocator"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/factory"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
@@ -84,7 +86,9 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	}
 	stories, err := readyStories(ctx, tr, lister)
 	fail(err)
-	runner, err := newStoryRunner(resolvedConfigPath, f, cmdctx.Approval(cmd))
+	located, err := repolocator.Resolve(cfg, f.workspace, "")
+	fail(err)
+	runner, err := newStoryRunner(resolvedConfigPath, f, cmdctx.Approval(cmd), located.Local, cfg.RepoStrategy == projectconfig.RepoStrategyMonoRepo)
 	fail(err)
 
 	limit := cfg.Stories.ReviewWaitLimit()
@@ -171,20 +175,24 @@ func summarizeBatch(results []batch.Result, limit int) batchResult {
 }
 
 // storyRunner runs one story as a child `gh optivem implement <N> --headless`
-// in the story's own checkout: a linked git worktree next to the main one,
-// which gets its own compose project and host ports (optivem/gh-optivem#333),
-// so stories running side by side never share a branch, a working tree or a
-// stack. The worktree is kept, so the story's next run resumes from it.
+// in the story's own checkouts: a linked git worktree of every repo of the
+// project, which gets its own compose project and host ports
+// (optivem/gh-optivem#333), so stories running side by side never share a
+// branch, a working tree or a stack (optivem/gh-optivem#371). The worktrees
+// are kept, so the story's next run resumes from them.
 type storyRunner struct {
-	root       string // main checkout root
-	configPath string // absolute gh-optivem.yaml of the main checkout
+	root       string   // main checkout root
+	clones     []string // the project's local clones (the main checkout among them)
+	workspace  string   // the parent's absolute --workspace, "" when unset
+	monoRepo   bool     // repo-strategy mono-repo: a child with no --workspace finds its repo by walking up from its directory
+	configPath string   // absolute gh-optivem.yaml of the main checkout
 	exe        string
 	args       []string // flags passed on to every child run
 	env        []string
 	mu         sync.Mutex // serializes `git worktree add`
 }
 
-func newStoryRunner(configPath string, f *driverRunFlags, r approval.Resolved) (*storyRunner, error) {
+func newStoryRunner(configPath string, f *driverRunFlags, r approval.Resolved, local map[string]string, monoRepo bool) (*storyRunner, error) {
 	out, err := exec.Command("git", "rev-parse", "--path-format=absolute", "--show-toplevel").Output()
 	if err != nil {
 		return nil, fmt.Errorf("a run with no issue needs a git checkout (one worktree per story): git rev-parse: %w", err)
@@ -197,8 +205,22 @@ func newStoryRunner(configPath string, f *driverRunFlags, r approval.Resolved) (
 	if err != nil {
 		return nil, err
 	}
+	clones := make([]string, 0, len(local))
+	for _, p := range local {
+		clones = append(clones, p)
+	}
+	sort.Strings(clones)
+	workspace := ""
+	if f.workspace != "" {
+		if workspace, err = filepath.Abs(f.workspace); err != nil {
+			return nil, err
+		}
+	}
 	return &storyRunner{
 		root:       filepath.Clean(strings.TrimSpace(string(out))),
+		clones:     clones,
+		workspace:  workspace,
+		monoRepo:   monoRepo,
 		configPath: abs,
 		exe:        exe,
 		args:       childFlags(f),
@@ -207,15 +229,9 @@ func newStoryRunner(configPath string, f *driverRunFlags, r approval.Resolved) (
 }
 
 // childFlags are the parent's flags a story run gets too. The workspace is
-// passed only when set: the default (the checkout's parent directory) is the
-// same for a sibling worktree.
+// not among them: it depends on the story (storyLayout.childArgs).
 func childFlags(f *driverRunFlags) []string {
 	args := []string{"--headless", "--keep-runs", strconv.Itoa(f.keepRuns), "--keep-run-history", strconv.Itoa(f.keepRunHistory)}
-	if f.workspace != "" {
-		if abs, err := filepath.Abs(f.workspace); err == nil {
-			args = append(args, "--workspace", abs)
-		}
-	}
 	if f.reference != "" {
 		if abs, err := filepath.Abs(f.reference); err == nil {
 			args = append(args, "--reference", abs)
@@ -232,9 +248,83 @@ func approvalEnv(r approval.Resolved) []string {
 	return []string{approval.EnvAuto + "=true", approval.EnvConfirm + "=" + r.ConfirmFloorString()}
 }
 
-// storyWorktree is the checkout of story id: a sibling of the main checkout.
+// storyWorktree is the checkout of story id in a mono-repo project run with
+// no --workspace: a sibling of the main checkout.
 func storyWorktree(root, id string) string {
 	return filepath.Join(filepath.Dir(root), filepath.Base(root)+"-story-"+id)
+}
+
+// storyCheckout is one repo's worktree of a story.
+type storyCheckout struct {
+	clone    string // the main clone the worktree is added from
+	worktree string
+}
+
+// storyLayout is where story id's checkouts live and how its child run finds
+// them.
+type storyLayout struct {
+	dir       string // the child's working directory: the main checkout's worktree
+	workspace string // the child's --workspace; "" keeps the parent's
+	checkouts []storyCheckout
+}
+
+// storyCheckouts lays out story id's checkouts. A mono-repo project run
+// with no --workspace keeps one worktree next to the main checkout
+// (storyWorktree): its child finds the repo by walking up from that worktree.
+// Every other project gets a story workspace next to the workspace,
+// <workspace>-story-<id>, holding one worktree of every repo under the
+// repo's own name, so the child run, pointed at it with --workspace,
+// resolves every repo to this story's worktree and never to a checkout
+// another story uses. workspace is the parent's --workspace (default: the
+// main checkout's parent directory); clones are the project's local clones.
+func storyCheckouts(root, workspace string, clones []string, id string, monoRepo bool) (storyLayout, error) {
+	root = filepath.Clean(root)
+	var others []string
+	for _, c := range clones {
+		if c = filepath.Clean(c); !samePath(c, root) {
+			others = append(others, c)
+		}
+	}
+	if len(others) == 0 && monoRepo && workspace == "" {
+		wt := storyWorktree(root, id)
+		return storyLayout{dir: wt, checkouts: []storyCheckout{{clone: root, worktree: wt}}}, nil
+	}
+	if workspace == "" {
+		workspace = filepath.Dir(root)
+	}
+	workspace = filepath.Clean(workspace)
+	ws := filepath.Join(filepath.Dir(workspace), filepath.Base(workspace)+"-story-"+id)
+	l := storyLayout{dir: filepath.Join(ws, filepath.Base(root)), workspace: ws}
+	l.checkouts = append(l.checkouts, storyCheckout{clone: root, worktree: l.dir})
+	seen := map[string]string{strings.ToLower(filepath.Base(root)): root}
+	for _, c := range others {
+		name := filepath.Base(c)
+		if prev, ok := seen[strings.ToLower(name)]; ok {
+			return storyLayout{}, fmt.Errorf("story %s: clones %s and %s share the folder name %q, so they cannot both be checked out in the story workspace %s", id, prev, c, name, ws)
+		}
+		seen[strings.ToLower(name)] = c
+		l.checkouts = append(l.checkouts, storyCheckout{clone: c, worktree: filepath.Join(ws, name)})
+	}
+	return l, nil
+}
+
+// samePath reports whether a and b name the same folder (case-insensitive on
+// Windows).
+func samePath(a, b string) bool {
+	if os.PathSeparator == '\\' {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// childArgs are the child run's flags: the shared ones plus the story's
+// workspace, when it has one.
+func (l storyLayout) childArgs(shared []string) []string {
+	args := append([]string(nil), shared...)
+	if l.workspace != "" {
+		args = append(args, "--workspace", l.workspace)
+	}
+	return args
 }
 
 // childConfigPath is the story checkout's copy of the project config: the
@@ -249,10 +339,14 @@ func childConfigPath(root, configPath, worktree string) string {
 }
 
 func (r *storyRunner) run(ctx context.Context, s batch.Story) (string, error) {
-	wt := storyWorktree(r.root, s.ID)
-	if err := r.ensureWorktree(ctx, wt); err != nil {
+	layout, err := storyCheckouts(r.root, r.workspace, r.clones, s.ID, r.monoRepo)
+	if err != nil {
 		return "", err
 	}
+	if err := r.ensureWorktrees(ctx, layout); err != nil {
+		return "", err
+	}
+	wt := layout.dir
 	logPath := filepath.Join(wt, ".gh-optivem", "implement-story.log")
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return "", err
@@ -263,7 +357,7 @@ func (r *storyRunner) run(ctx context.Context, s batch.Story) (string, error) {
 	}
 	defer logFile.Close()
 	var stdout bytes.Buffer
-	cmd := exec.CommandContext(ctx, r.exe, append([]string{"implement", s.ID}, r.args...)...)
+	cmd := exec.CommandContext(ctx, r.exe, append([]string{"implement", s.ID}, layout.childArgs(r.args)...)...)
 	cmd.Dir = wt
 	cmd.Env = append(append(os.Environ(), "GH_OPTIVEM_CONFIG="+childConfigPath(r.root, r.configPath, wt)), r.env...)
 	cmd.Stdout = io.MultiWriter(&stdout, logFile)
@@ -272,14 +366,21 @@ func (r *storyRunner) run(ctx context.Context, s batch.Story) (string, error) {
 	return childOutcome(stdout.Bytes(), runErr, logPath)
 }
 
-func (r *storyRunner) ensureWorktree(ctx context.Context, wt string) error {
+// ensureWorktrees adds each missing worktree of the story, detached at its
+// clone's HEAD; one that exists is kept (the story resumes from it).
+func (r *storyRunner) ensureWorktrees(ctx context.Context, l storyLayout) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, err := os.Stat(wt); err == nil {
-		return nil
-	}
-	if out, err := exec.CommandContext(ctx, "git", "-C", r.root, "worktree", "add", "--detach", wt).CombinedOutput(); err != nil {
-		return fmt.Errorf("git worktree add %s: %w\n%s", wt, err, out)
+	for _, c := range l.checkouts {
+		if _, err := os.Stat(c.worktree); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(c.worktree), 0o755); err != nil {
+			return err
+		}
+		if out, err := exec.CommandContext(ctx, "git", "-C", c.clone, "worktree", "add", "--detach", c.worktree).CombinedOutput(); err != nil {
+			return fmt.Errorf("git worktree add %s (from %s): %w\n%s", c.worktree, c.clone, err, out)
+		}
 	}
 	return nil
 }
