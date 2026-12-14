@@ -31,9 +31,16 @@ You may read the system's **outside surface** only: its API routes (the controll
 
    ${isolated-marker-example}
 
+   Shape the tests the way a person reviewing them wants to read them, unless the sibling tests already do it another way:
+   - **One test file per use case**, named after it (`uc-NNN-<slug>`), with the isolated scenarios in their own file next to it (the same name with an `-isolated` part); a short header comment names the use case and the criteria it translates (`UC-NNN.1` to `UC-NNN.M`).
+   - **The Gherkin `Background` becomes one helper** in the file (or a shared one when several files use it) that every test starts from, never a `Given` chain copied into each test. Values that several tests share (a date, a name, an address) are named constants at the top of the file.
+   - **Run each test on the channels where its behaviour can be seen.** A criterion about something only one channel shows (a page, a message, a popup) runs on that channel alone; say why in a one-line comment above the channel block.
+   - **Comment a value that depends on the seed data**: when a test picks a date, record or name because of what the system already holds (a day that has no entry, a record that already exists), say so in one line above the test, so a reader knows the value is not arbitrary.
+   - **Assert through the result, area by area**: `then().shouldSucceed()` (or `shouldFail()`) and then the area's own assertions chained with `and()`, one assertion method per observable value, named for what it checks (`hasX`, `showsX`, `hasNoX`).
+
    Keep every `Given` self-consistent: when it overrides an attribute that refers to another seeded entity (a product key, a customer, a coupon code), seed that entity with the same value. A scenario that reads a collection served by an external system stages it through the DSL's list-shaped `Given` and asserts on the staged items by key, not on an exact count.
 
-2. **DSL** (`${dsl-port}`, `${dsl-core}`): add the port methods the tests need and implement them for real in the DSL core; no `TODO` stubs are left. Reuse existing DSL methods wherever they fit (grep `${dsl-port}` for the builders the criteria name). Give each seeded instance of an entity its own default identity, make a builder called once per entity accumulate them, and resolve aliases through the use case context, as the existing DSL does.
+2. **DSL** (`${dsl-port}`, `${dsl-core}`): add the port methods the tests need and implement them for real in the DSL core; no `TODO` stubs are left. Reuse existing DSL methods wherever they fit (grep `${dsl-port}` for the builders the criteria name). Put each `Given` / `When` / `Then` step type in its own port file, and give each port method a one-line doc comment naming the UI label or API field it drives, so the DSL reads against the screen without opening the driver. Give each seeded instance of an entity its own default identity, make a builder called once per entity accumulate them, and resolve aliases through the use case context, as the existing DSL does.
 
 3. **System driver adapters** (`${system-driver-port}`, `${system-driver-adapter}`): add the driver port methods the DSL needs and implement them in the adapter of every channel the tests run on, against the outside surface you read (the API route, the UI page). Extend the shared adapter foundation (`${system-driver-adapter-shared}`) only when a channel needs it.
 
