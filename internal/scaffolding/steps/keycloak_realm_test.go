@@ -5,56 +5,40 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/optivem/gh-optivem/internal/scaffolding/files"
 	"github.com/optivem/gh-optivem/internal/scaffolding/templates"
 )
 
-// shopCheckout returns the sibling shop checkout, skipping the test when it is
-// absent. The Keycloak tests assert against shop's real compose text, not
-// synthetic strings, so a shop-side edit to the mount line fails here first.
-func shopCheckout(t *testing.T) string {
-	t.Helper()
-	shop, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "shop"))
-	if err != nil {
-		t.Fatalf("resolve shop path: %v", err)
-	}
-	if !dirExists(filepath.Join(shop, "docker")) {
-		t.Skipf("shop checkout not found at %s", shop)
-	}
-	return shop
-}
+// shopRealmMountCompose is a compose file in shop's per-lang/arch layout
+// (docker/<lang>/<arch>/) with the Keycloak realm mount shop's compose files
+// carried before shop moved the shared services into docker/shared/compose.yml.
+// The scaffold still rewrites this literal (keycloakRealmPathReplacements), so
+// the test keeps a fixture of it rather than reading a sibling shop checkout
+// whose compose files no longer contain it.
+const shopRealmMountCompose = "services:\n  keycloak:\n    volumes:\n      - ../../keycloak/shop-realm.json:/opt/keycloak/data/import/shop-realm.json:ro\n"
 
-// scaffoldComposeFromShop mimics the scaffold's docker/ layout for one
-// lang/arch: flattened compose files plus the shared docker/keycloak copy.
-func scaffoldComposeFromShop(t *testing.T, shop, lang, arch string) string {
+// scaffoldComposeFixture mimics the scaffold's docker/ layout: the flattened
+// compose file plus the shared docker/keycloak copy.
+func scaffoldComposeFixture(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
-	vars := map[string]string{"testLang": lang, "arch": arch}
-	dockerDst := filepath.Join(repo, Names.TargetDockerDir)
-	files.CopyDir(filepath.Join(shop, Expand(Names.ShopDockerDir, vars)), dockerDst)
-	if dirExists(filepath.Join(shop, Names.ShopKeycloakDir)) {
-		files.CopyDir(filepath.Join(shop, Names.ShopKeycloakDir), filepath.Join(dockerDst, "keycloak"))
-	}
+	writeRepoFile(t, repo, Names.TargetDockerDir+"/docker-compose.local.stub.yml", shopRealmMountCompose)
+	writeRepoFile(t, repo, Names.TargetDockerDir+"/keycloak/shop-realm.json", "{}")
 	return repo
 }
 
 func TestKeycloakRealmMountsResolveAfterRewrite(t *testing.T) {
-	shop := shopCheckout(t)
 	for _, lang := range []string{"java", "dotnet", "typescript"} {
 		for _, arch := range []string{"monolith", "multitier"} {
 			t.Run(lang+"/"+arch, func(t *testing.T) {
-				if !dirExists(filepath.Join(shop, "docker", lang, arch)) {
-					t.Skipf("no shop docker dir for %s/%s", lang, arch)
-				}
-				repo := scaffoldComposeFromShop(t, shop, lang, arch)
+				repo := scaffoldComposeFixture(t)
 
 				// Before the rewrite, shop's literal escapes the repo.
 				before, err := findKeycloakRealmMountViolations(repo)
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
 				}
-				if len(before) == 0 {
-					t.Fatalf("shop compose has no Keycloak realm mount; test no longer exercises the guard")
+				if len(before) != 1 || before[0].Literal != "../../keycloak/shop-realm.json" {
+					t.Fatalf("want 1 violation for shop's realm mount before the rewrite, got %+v", before)
 				}
 
 				var pairs [][2]string
