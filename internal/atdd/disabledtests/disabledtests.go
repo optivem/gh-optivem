@@ -96,9 +96,13 @@ var (
 	csSkipRE   = regexp.MustCompile(`\bSkip\s*=\s*"([^"]*)"`)
 	csMethodRE = regexp.MustCompile(`^\s*(?:(?:public|private|protected|internal|static|async|virtual|override|new|unsafe)\s+)+[\w<>\[\],.? ]*?\b(\w+)\s*\(`)
 
-	tsSkipRE      = regexp.MustCompile("^\\s*test\\.skip\\(\\s*true\\s*,\\s*(['\"`])(.*?)['\"`]\\s*\\)\\s*;?\\s*$")
-	tsTestRE      = regexp.MustCompile("\\btest\\s*\\(\\s*(['\"`])((?:[^'\"`\\\\]|\\\\.)*)['\"`]")
-	tsTestOpenRE  = regexp.MustCompile(`\btest\s*\(\s*$`)
+	tsSkipRE     = regexp.MustCompile("^\\s*test\\.skip\\(\\s*true\\s*,\\s*(['\"`])(.*?)['\"`]\\s*\\)\\s*;?\\s*$")
+	tsTestRE     = regexp.MustCompile("\\btest\\s*\\(\\s*(['\"`])((?:[^'\"`\\\\]|\\\\.)*)['\"`]")
+	tsTestOpenRE = regexp.MustCompile(`\btest\s*\(\s*$`)
+	// tsBodyOpenRE is the line that opens a test callback's body: an arrow
+	// `=> {` or a function's `) {`, never the `({` of a destructured
+	// parameter list split over several lines.
+	tsBodyOpenRE  = regexp.MustCompile(`(=>\s*|\)\s*)\{\s*$`)
 	tsTitleLineRE = regexp.MustCompile("^\\s*(['\"`])((?:[^'\"`\\\\]|\\\\.)*)['\"`]")
 )
 
@@ -400,7 +404,7 @@ func disableTypeScript(file string, ls []string, name, reason string) ([]string,
 		}
 		open := -1
 		for j := i; j < len(ls); j++ {
-			if strings.HasSuffix(strings.TrimRight(ls[j], " \t"), "{") {
+			if tsBodyOpenRE.MatchString(ls[j]) {
 				open = j
 				break
 			}
@@ -568,8 +572,9 @@ func Names(found []Test) []string {
 
 // DisableInDirs disables each named test under dirs for reason and returns
 // the files it changed. All or nothing: a name declared nowhere under dirs,
-// or a test already disabled for another reason, is an error and no file is
-// written.
+// a name declared in more than one file (it cannot tell which one is the
+// story's, so it never disables an extra test), or a test already disabled
+// for another reason, is an error and no file is written.
 func DisableInDirs(dirs, names []string, reason string) ([]string, error) {
 	if err := validReason(reason); err != nil {
 		return nil, err
@@ -584,7 +589,7 @@ func DisableInDirs(dirs, names []string, reason string) ([]string, error) {
 		out  []byte
 	}
 	var changes []change
-	found := map[string]bool{}
+	found := map[string][]string{}
 	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if err != nil {
@@ -601,7 +606,7 @@ func DisableInDirs(dirs, names []string, reason string) ([]string, error) {
 				return nil, err
 			}
 			if n > 0 {
-				found[name] = true
+				found[name] = append(found[name], f)
 				cur = out
 			}
 		}
@@ -613,14 +618,21 @@ func DisableInDirs(dirs, names []string, reason string) ([]string, error) {
 			changes = append(changes, change{path: f, mode: info.Mode().Perm(), out: cur})
 		}
 	}
-	var missing []string
+	var missing, ambiguous []string
 	for _, n := range names {
-		if !found[n] {
+		switch len(found[n]) {
+		case 0:
 			missing = append(missing, n)
+		case 1:
+		default:
+			ambiguous = append(ambiguous, fmt.Sprintf("%s (in %s)", n, strings.Join(found[n], ", ")))
 		}
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("no test named %s under %s; nothing was disabled", strings.Join(missing, ", "), strings.Join(dirs, ", "))
+	}
+	if len(ambiguous) > 0 {
+		return nil, fmt.Errorf("test name declared in more than one file, so the story's test is ambiguous: %s; nothing was disabled", strings.Join(ambiguous, "; "))
 	}
 	var changed []string
 	for _, c := range changes {

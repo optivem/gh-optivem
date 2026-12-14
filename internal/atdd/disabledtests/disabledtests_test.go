@@ -174,6 +174,49 @@ func TestTypeScript(t *testing.T) {
 	}
 }
 
+func TestTypeScriptMultiLineParams(t *testing.T) {
+	src := "test('shouldX', async ({\n    page,\n    scenario,\n}) => {\n    await scenario.given();\n});\n"
+	out, n, err := Disable(TypeScript, "f.ts", []byte(src), "shouldX", "#142")
+	if err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	want := "}) => {\n    test.skip(true, '#142');\n    await scenario.given();"
+	if !strings.Contains(string(out), want) || strings.Contains(string(out), "({\n    test.skip") {
+		t.Fatalf("test.skip not at the body's first line:\n%s", out)
+	}
+	back, _, _ := Enable(TypeScript, "f.ts", out, "#142")
+	if string(back) != src {
+		t.Fatalf("Enable did not restore:\n%s", back)
+	}
+	fn := "test('shouldY', async function ({ page }) {\n    await page.goto('/');\n});\n"
+	if out, _, _ := Disable(TypeScript, "g.ts", []byte(fn), "shouldY", "#142"); !strings.Contains(string(out), "{ page }) {\n    test.skip(true, '#142');") {
+		t.Fatalf("function callback not disabled in its body:\n%s", out)
+	}
+}
+
+func TestDisableInDirsSameNameInTwoFilesFails(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a", "PlaceOrderTest.java")
+	b := filepath.Join(dir, "b", "CancelOrderTest.java")
+	for _, p := range []string{a, b} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(javaSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := DisableInDirs([]string{dir}, []string{"shouldApplyGiftWrapFee"}, "#142")
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") || !strings.Contains(err.Error(), a) || !strings.Contains(err.Error(), b) {
+		t.Fatalf("want an ambiguity error naming both files, got %v", err)
+	}
+	for _, p := range []string{a, b} {
+		if got, _ := os.ReadFile(p); string(got) != javaSrc {
+			t.Fatalf("%s was written despite the ambiguity:\n%s", p, got)
+		}
+	}
+}
+
 func TestDisableUnknownNameIsZero(t *testing.T) {
 	_, n, err := Disable(Java, "f.java", []byte(javaSrc), "shouldNotExist", "#142")
 	if err != nil || n != 0 {
@@ -211,9 +254,15 @@ func TestInDirs(t *testing.T) {
 		t.Fatal("a failed DisableInDirs wrote a file")
 	}
 
-	changed, err := DisableInDirs([]string{dir}, []string{"shouldApplyGiftWrapFee", "ShouldApplyGiftWrapFee"}, "#142")
-	if err != nil {
-		t.Fatal(err)
+	// One project holds one language: the same name in the Java and the
+	// TypeScript tree would be ambiguous, so each tree is disabled on its own.
+	var changed []string
+	for _, sub := range []struct{ dir, name string }{{"dotnet", "ShouldApplyGiftWrapFee"}, {"java", "shouldApplyGiftWrapFee"}, {"ts", "shouldApplyGiftWrapFee"}} {
+		ch, err := DisableInDirs([]string{filepath.Join(dir, sub.dir)}, []string{sub.name}, "#142")
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed = append(changed, ch...)
 	}
 	if want := []string{c, j, ts}; !slices.Equal(changed, want) {
 		t.Fatalf("changed = %v, want %v", changed, want)
