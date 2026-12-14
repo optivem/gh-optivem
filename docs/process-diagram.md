@@ -1362,6 +1362,12 @@ flowchart TD
     GATE_COMMIT_STAGE_GREEN{Commit Stage Green?}
     MARK_DEVELOPMENT_DONE[[Mark DEVELOPMENT DONE]]
     FIX_COMMIT_STAGE[Fix the Red Commit Stage — see § fix-unexpected-failing-tests]
+    RESOLVE_COMMIT_STAGE_FIX_START[[Resolve System Start After the Fix]]
+    GATE_COMMIT_STAGE_FIX_START{Fix Changed the System?}
+    VERIFY_COMMIT_STAGE_FIX["Verify the Story's Tests Pass — see § verify-tests-pass<br/>suite = acceptance"]
+    START_SYSTEM_AFTER_COMMIT_STAGE_FIX[Start the System — see § start-system]
+    RESTART_SYSTEM_AFTER_COMMIT_STAGE_FIX[Restart the System — see § start-system-restart]
+    UNKNOWN_COMMIT_STAGE_FIX_START((⚡))
     COMMIT_COMMIT_STAGE_FIX["Commit the Commit Stage Fix — see § commit<br/>category = system-commit<br/>layer = COMMIT STAGE FIX"]
     COMMIT_STAGE_FIX_EXHAUSTED((⚡))
     HAND_COMMIT_STAGE_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the story's code is on trunk and its commit stage is still red after the fix. Fix trunk by hand or say how, then set the story to Development Done or back to Tests Approved, and remove the label.<br/>gate = Commit stage of the story's pushed code (the fixer's retry)"]
@@ -1373,15 +1379,23 @@ flowchart TD
     GATE_COMMIT_STAGE_GREEN -- Yes --> MARK_DEVELOPMENT_DONE
     GATE_COMMIT_STAGE_GREEN --> FIX_COMMIT_STAGE
     MARK_DEVELOPMENT_DONE --> PUSH_STORY_CODE_END
-    FIX_COMMIT_STAGE --> COMMIT_COMMIT_STAGE_FIX
+    FIX_COMMIT_STAGE --> RESOLVE_COMMIT_STAGE_FIX_START
+    RESOLVE_COMMIT_STAGE_FIX_START --> GATE_COMMIT_STAGE_FIX_START
+    GATE_COMMIT_STAGE_FIX_START -- None --> VERIFY_COMMIT_STAGE_FIX
+    GATE_COMMIT_STAGE_FIX_START -- Start --> START_SYSTEM_AFTER_COMMIT_STAGE_FIX
+    GATE_COMMIT_STAGE_FIX_START -- Restart --> RESTART_SYSTEM_AFTER_COMMIT_STAGE_FIX
+    GATE_COMMIT_STAGE_FIX_START --> UNKNOWN_COMMIT_STAGE_FIX_START
+    START_SYSTEM_AFTER_COMMIT_STAGE_FIX --> VERIFY_COMMIT_STAGE_FIX
+    RESTART_SYSTEM_AFTER_COMMIT_STAGE_FIX --> VERIFY_COMMIT_STAGE_FIX
+    VERIFY_COMMIT_STAGE_FIX --> COMMIT_COMMIT_STAGE_FIX
     COMMIT_COMMIT_STAGE_FIX --> PUSH_STORY_CODE_TO_TRUNK
     HAND_COMMIT_STAGE_TO_HUMAN --> COMMIT_STAGE_FIX_EXHAUSTED
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class MARK_DEVELOPMENT_DONE,PUSH_STORY_CODE_TO_TRUNK,WAIT_FOR_COMMIT_STAGE serviceNode
+    class MARK_DEVELOPMENT_DONE,PUSH_STORY_CODE_TO_TRUNK,RESOLVE_COMMIT_STAGE_FIX_START,WAIT_FOR_COMMIT_STAGE serviceNode
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
-    class COMMIT_STAGE_FIX_EXHAUSTED errorEndNode
+    class COMMIT_STAGE_FIX_EXHAUSTED,UNKNOWN_COMMIT_STAGE_FIX_START errorEndNode
 ```
 
 ## Push Story Tests

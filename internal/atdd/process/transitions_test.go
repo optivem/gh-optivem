@@ -1707,7 +1707,16 @@ func TestChangeSystemBehavior_CodeSideOnTrunk(t *testing.T) {
 	wantEdge(t, push, "GATE_STORY_CODE_PUSH", "PUSH_STORY_CODE_TO_TRUNK", "ticket-kind == story")
 	wantEdge(t, push, "PUSH_STORY_CODE_TO_TRUNK", "WAIT_FOR_COMMIT_STAGE", "")
 	wantEdge(t, push, "GATE_COMMIT_STAGE_GREEN", "MARK_DEVELOPMENT_DONE", "commit-stage-green == true")
-	wantEdge(t, push, "FIX_COMMIT_STAGE", "COMMIT_COMMIT_STAGE_FIX", "")
+	// The fix is verified (the story's own tests, after the system picks
+	// up the fix) before it is committed: the commit-is-verified invariant.
+	wantEdge(t, push, "FIX_COMMIT_STAGE", "RESOLVE_COMMIT_STAGE_FIX_START", "")
+	wantEdge(t, push, "GATE_COMMIT_STAGE_FIX_START", "VERIFY_COMMIT_STAGE_FIX", "fix-system-start == none")
+	wantEdge(t, push, "START_SYSTEM_AFTER_COMMIT_STAGE_FIX", "VERIFY_COMMIT_STAGE_FIX", "")
+	wantEdge(t, push, "VERIFY_COMMIT_STAGE_FIX", "COMMIT_COMMIT_STAGE_FIX", "")
+	verify := push.Nodes["VERIFY_COMMIT_STAGE_FIX"].Raw
+	if verify.Process != "verify-tests-pass" || verify.Params["suite"] != "acceptance" || verify.Params["test-names"] != "${test-names}" {
+		t.Errorf("VERIFY_COMMIT_STAGE_FIX = process %q params %v, want verify-tests-pass over the story's own tests", verify.Process, verify.Params)
+	}
 	wantEdge(t, push, "COMMIT_COMMIT_STAGE_FIX", "PUSH_STORY_CODE_TO_TRUNK", "")
 	for id, want := range map[string]string{"PUSH_STORY_CODE_TO_TRUNK": "push-story-code", "WAIT_FOR_COMMIT_STAGE": "wait-commit-stage", "MARK_DEVELOPMENT_DONE": "move-to-development-done"} {
 		if got := push.Nodes[id].Raw.Action; got != want {

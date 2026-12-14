@@ -2022,6 +2022,45 @@ processes:
         max-visits-state: fix-retries
         on-max-visits: HAND_COMMIT_STAGE_TO_HUMAN
 
+      # The fix is verified before it is committed (the commit-is-verified
+      # invariant): the system picks up a fix to its code first
+      # (resolve-fix-system-start, as verify-tests-pass does after its own
+      # fixer), then the story's own tests run, test-names only, as
+      # IMPLEMENT_AND_VERIFY_SYSTEM runs them: no full suite
+      # (optivem/gh-optivem#387). A failure there takes verify-tests-pass's
+      # own fix loop, capped by the same fix-retries, then a person.
+      - id: RESOLVE_COMMIT_STAGE_FIX_START
+        type: service-task
+        action: resolve-fix-system-start
+        name: "Resolve System Start After the Fix"
+
+      - id: GATE_COMMIT_STAGE_FIX_START
+        type: branch
+        binding: fix-system-start
+        name: "Fix Changed the System?"
+
+      - id: START_SYSTEM_AFTER_COMMIT_STAGE_FIX
+        type: sub-flow
+        process: start-system
+        name: "Start the System"
+
+      - id: RESTART_SYSTEM_AFTER_COMMIT_STAGE_FIX
+        type: sub-flow
+        process: start-system-restart
+        name: "Restart the System"
+
+      - id: UNKNOWN_COMMIT_STAGE_FIX_START
+        type: halt
+        name: "Unknown System Start After the Commit Stage Fix"
+
+      - id: VERIFY_COMMIT_STAGE_FIX
+        type: sub-flow
+        process: verify-tests-pass
+        name: "Verify the Story's Tests Pass"
+        params:
+          suite: acceptance
+          test-names: ${test-names}
+
       - id: COMMIT_COMMIT_STAGE_FIX
         type: sub-flow
         process: commit
@@ -2054,7 +2093,15 @@ processes:
       - {from: GATE_COMMIT_STAGE_GREEN,    to: MARK_DEVELOPMENT_DONE,      when: "commit-stage-green == true"}
       - {from: GATE_COMMIT_STAGE_GREEN,    to: FIX_COMMIT_STAGE}
       - {from: MARK_DEVELOPMENT_DONE,      to: PUSH_STORY_CODE_END}
-      - {from: FIX_COMMIT_STAGE,           to: COMMIT_COMMIT_STAGE_FIX}
+      - {from: FIX_COMMIT_STAGE,           to: RESOLVE_COMMIT_STAGE_FIX_START}
+      - {from: RESOLVE_COMMIT_STAGE_FIX_START, to: GATE_COMMIT_STAGE_FIX_START}
+      - {from: GATE_COMMIT_STAGE_FIX_START, to: VERIFY_COMMIT_STAGE_FIX,              when: "fix-system-start == none"}
+      - {from: GATE_COMMIT_STAGE_FIX_START, to: START_SYSTEM_AFTER_COMMIT_STAGE_FIX,   when: "fix-system-start == start"}
+      - {from: GATE_COMMIT_STAGE_FIX_START, to: RESTART_SYSTEM_AFTER_COMMIT_STAGE_FIX, when: "fix-system-start == restart"}
+      - {from: GATE_COMMIT_STAGE_FIX_START, to: UNKNOWN_COMMIT_STAGE_FIX_START}
+      - {from: START_SYSTEM_AFTER_COMMIT_STAGE_FIX,   to: VERIFY_COMMIT_STAGE_FIX}
+      - {from: RESTART_SYSTEM_AFTER_COMMIT_STAGE_FIX, to: VERIFY_COMMIT_STAGE_FIX}
+      - {from: VERIFY_COMMIT_STAGE_FIX,    to: COMMIT_COMMIT_STAGE_FIX}
       - {from: COMMIT_COMMIT_STAGE_FIX,    to: PUSH_STORY_CODE_TO_TRUNK}
       - {from: HAND_COMMIT_STAGE_TO_HUMAN, to: COMMIT_STAGE_FIX_EXHAUSTED}
 

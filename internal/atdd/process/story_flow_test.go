@@ -515,6 +515,8 @@ func TestStoryFlow_CommitStageRedIsFixedAndPushedAgain(t *testing.T) {
 		"action:push-story-code",
 		"action:wait-commit-stage",
 		"agent:unexpected-failing-tests-fixer",
+		"action:resolve-fix-system-start",
+		"cmd:run-tests",
 		"commit:COMMIT STAGE FIX",
 		"action:push-story-code",
 		"action:wait-commit-stage",
