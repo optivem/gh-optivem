@@ -179,7 +179,7 @@ func (a actions) pushStoryTests(ctx *statemachine.Context) statemachine.Outcome 
 	if err != nil {
 		return fail(err)
 	}
-	commit, err := a.pushToTrunk(ticket)
+	commit, _, err := a.pushToTrunk(ticket, nil)
 	if err != nil {
 		return fail(err)
 	}
@@ -240,22 +240,25 @@ func upsertStoryTests(c tracker.Commenter, handle, body string) error {
 }
 
 // pushToTrunk rebases the run's own unpushed commits onto origin's default
-// branch and pushes them there, returning the pushed commit. Each commit must
-// name story #ticket: a commit that does not is not the run's, and nothing is
-// pushed. A failed rebase (a conflict) is aborted and stops the run.
-func (a actions) pushToTrunk(ticket string) (string, error) {
+// branch and pushes them there, returning the pushed commit and the trunk
+// commit it was pushed onto. Each commit must name story #ticket: a commit
+// that does not is not the run's, and nothing is pushed. check, when set,
+// runs once the commits are known and before anything is rebased (the code
+// side's test side check, optivem/gh-optivem#393); its error stops the push.
+// A failed rebase (a conflict) is aborted and stops the run.
+func (a actions) pushToTrunk(ticket string, check func(remote string) error) (head, base string, err error) {
 	dir := a.deps.RepoPath
 	trunk, err := (prstep.GitRepo{Git: a.deps.Git, Dir: dir}).DefaultBranch()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	remote := "origin/" + trunk
 	if out, err := a.gitIn(dir, "fetch", "origin", "+refs/heads/"+trunk+":refs/remotes/"+remote); err != nil {
-		return "", fmt.Errorf("fetch %s: %w (%s)", remote, err, strings.TrimSpace(string(out)))
+		return "", "", fmt.Errorf("fetch %s: %w (%s)", remote, err, strings.TrimSpace(string(out)))
 	}
 	out, err := a.gitIn(dir, "log", "--format=%H%x00%B%x1e", remote+"..HEAD")
 	if err != nil {
-		return "", fmt.Errorf("list the commits to push: %w (%s)", err, strings.TrimSpace(string(out)))
+		return "", "", fmt.Errorf("list the commits to push: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	mention := tracker.MentionRE("#" + ticket)
 	n := 0
@@ -265,24 +268,38 @@ func (a actions) pushToTrunk(ticket string) (string, error) {
 			continue
 		}
 		if !mention.MatchString(msg) {
-			return "", fmt.Errorf("commit %s does not name story #%s (%q): only the story's own commits go to trunk, so nothing was pushed", sha, ticket, firstLine(msg))
+			return "", "", fmt.Errorf("commit %s does not name story #%s (%q): only the story's own commits go to trunk, so nothing was pushed", sha, ticket, firstLine(msg))
 		}
 		n++
+	}
+	if check != nil {
+		if err := check(remote); err != nil {
+			return "", "", err
+		}
 	}
 	if n > 0 {
 		if out, err := a.gitIn(dir, "rebase", remote); err != nil {
 			_, abortErr := a.gitIn(dir, "rebase", "--abort")
-			return "", errors.Join(fmt.Errorf("rebase the story's %d commit(s) onto %s failed (a conflict with trunk?): the rebase was aborted and nothing was pushed; rebase by hand and run again: %w (%s)", n, remote, err, strings.TrimSpace(string(out))), abortErr)
+			return "", "", errors.Join(fmt.Errorf("rebase the story's %d commit(s) onto %s failed (a conflict with trunk?): the rebase was aborted and nothing was pushed; rebase by hand and run again: %w (%s)", n, remote, err, strings.TrimSpace(string(out))), abortErr)
+		}
+		if check != nil {
+			// The trunk commit the story's commits now sit on: the
+			// commit stage fix diffs the pushed change against it.
+			out, err := a.gitIn(dir, "rev-parse", remote)
+			if err != nil {
+				return "", "", fmt.Errorf("read %s: %w (%s)", remote, err, strings.TrimSpace(string(out)))
+			}
+			base = strings.TrimSpace(string(out))
 		}
 		if out, err := a.gitIn(dir, "push", "origin", "HEAD:refs/heads/"+trunk); err != nil {
-			return "", fmt.Errorf("push the story's %d commit(s) to %s: %w (%s)", n, trunk, err, strings.TrimSpace(string(out)))
+			return "", "", fmt.Errorf("push the story's %d commit(s) to %s: %w (%s)", n, trunk, err, strings.TrimSpace(string(out)))
 		}
 	}
-	head, err := a.gitIn(dir, "rev-parse", "HEAD")
+	out, err = a.gitIn(dir, "rev-parse", "HEAD")
 	if err != nil {
-		return "", fmt.Errorf("read the pushed commit: %w", err)
+		return "", "", fmt.Errorf("read the pushed commit: %w", err)
 	}
-	return strings.TrimSpace(string(head)), nil
+	return strings.TrimSpace(string(out)), base, nil
 }
 
 func firstLine(s string) string {

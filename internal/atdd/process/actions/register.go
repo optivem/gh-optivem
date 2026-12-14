@@ -154,6 +154,10 @@ func RegisterAll(r *Registry, deps Deps) {
 	// stands (tests / code / done), from its PRs. See pr_step.go.
 	r.Register(ActionStoryStage, a.storyStage)
 	r.Register(ActionPushStoryTests, a.pushStoryTests)
+	// The code side on trunk (optivem/gh-optivem#393).
+	r.Register(ActionPushStoryCode, a.pushStoryCode)
+	r.Register(ActionWaitCommitStage, a.waitCommitStage)
+	r.Register(ActionMoveToDevelopmentDone, a.moveToDevelopmentDone)
 	// The story's trunk CI fix (optivem/gh-optivem#322): the reproduced
 	// failure and the merged change as the fixer's reason. See pr_step.go.
 	r.Register(ActionPrepareCIFix, a.prepareCIFix)

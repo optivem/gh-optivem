@@ -1468,7 +1468,7 @@ func TestChangeSystemBehavior_DisabledTestsAroundGreen(t *testing.T) {
 	wantEdge(t, csb, "WRITE_STORY_TEST_SIDE", "DISABLE_STORY_TESTS", "")
 	wantEdge(t, csb, "DISABLE_STORY_TESTS", "COMMIT_DISABLED_TESTS", "")
 	wantEdge(t, csb, "COMMIT_DISABLED_TESTS", "PUSH_STORY_TESTS", "")
-	wantEdge(t, csb, "PUSH_STORY_TESTS", "START_STORY_CODE_BRANCH", "")
+	wantEdge(t, csb, "PUSH_STORY_TESTS", "CLAIM_STORY_CODE", "")
 	// The tests go to trunk, not to a tests PR (optivem/gh-optivem#392).
 	if n := csb.Nodes["PUSH_STORY_TESTS"]; n.Raw.Process != "push-story-tests" {
 		t.Errorf("PUSH_STORY_TESTS process = %q, want push-story-tests", n.Raw.Process)
@@ -1476,7 +1476,7 @@ func TestChangeSystemBehavior_DisabledTestsAroundGreen(t *testing.T) {
 	if got := eng.Processes["push-story-tests"].Nodes["PUSH_STORY_TESTS_TO_TRUNK"].Raw.Action; got != "push-story-tests" {
 		t.Errorf("PUSH_STORY_TESTS_TO_TRUNK action = %q, want push-story-tests", got)
 	}
-	wantEdge(t, csb, "START_STORY_CODE_BRANCH", "ENABLE_STORY_TESTS", "")
+	wantEdge(t, csb, "CLAIM_STORY_CODE", "ENABLE_STORY_TESTS", "")
 	wantEdge(t, csb, "ENABLE_STORY_TESTS", "IMPLEMENT_AND_VERIFY_SYSTEM", "")
 	wantEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "GATE_STORY_AC_POLICY", "")
 	for id, want := range map[string]string{"DISABLE_STORY_TESTS": "disable-story-tests", "ENABLE_STORY_TESTS": "enable-story-tests"} {
@@ -1632,9 +1632,10 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		"verify-tests-pass: GATE_FIX_SYSTEM_START -> RUN_TESTS":    true,
 		"verify-tests-pass: START_SYSTEM_AFTER_FIX -> RUN_TESTS":   true,
 		"verify-tests-pass: RESTART_SYSTEM_AFTER_FIX -> RUN_TESTS": true,
-		// The story's one trunk CI fix (optivem/gh-optivem#322): bounded by
-		// FIX_TRUNK_CI's max-visits 1, the second arrival hands to a person.
-		"change-system-behavior: GATE_CI_FIX_TESTS -> FIX_TRUNK_CI": true,
+		// The story's red commit stage (optivem/gh-optivem#393): every lap
+		// passes FIX_COMMIT_STAGE, bounded by its max-visits (a story's
+		// fix-retries: 1), the next arrival hands to a person.
+		"push-story-code: COMMIT_COMMIT_STAGE_FIX -> PUSH_STORY_CODE_TO_TRUNK": true,
 		// Characterize's test-check fixers (optivem/gh-optivem#358): bounded
 		// by max-visits 1, the second arrival hands to a person.
 		"characterize-acceptance-tests: FIX_WEAK_ASSERTIONS -> VERIFY_TESTS_PASS_ACCEPTANCE": true,
@@ -1677,5 +1678,44 @@ func TestBackEdgesAreAudited(t *testing.T) {
 				t.Errorf("%s must stay acyclic, found %q", name, k)
 			}
 		}
+	}
+}
+
+// The code side goes to trunk (optivem/gh-optivem#393): claimed on the
+// current branch, pushed once its tests pass, then the commit stage decides:
+// green Development Done, red a fix and a new push, capped by the story's
+// fix-retries then a person. No code PR, no CI fix branch.
+func TestChangeSystemBehavior_CodeSideOnTrunk(t *testing.T) {
+	eng := loadSnapshot(t)
+	csb := eng.Processes["change-system-behavior"]
+	wantEdge(t, csb, "GATE_STORY_STAGE", "CLAIM_STORY_CODE", "story-stage == code")
+	wantEdge(t, csb, "GATE_STORY_STAGE", "CHANGE_SYSTEM_BEHAVIOR_END", "story-stage == done")
+	wantEdge(t, csb, "GATE_REFACTOR_SIGNAL", "PUSH_STORY_CODE", "refactor-signal == false")
+	wantEdge(t, csb, "REFACTOR_SYSTEM_STRUCTURE", "PUSH_STORY_CODE", "")
+	if p := csb.Nodes["CLAIM_STORY_CODE"].Raw.Process; p != "claim-story" {
+		t.Errorf("CLAIM_STORY_CODE process = %q, want claim-story", p)
+	}
+	if p := csb.Nodes["PUSH_STORY_CODE"].Raw.Process; p != "push-story-code" {
+		t.Errorf("PUSH_STORY_CODE process = %q, want push-story-code", p)
+	}
+	for _, gone := range []string{"START_STORY_CODE_BRANCH", "OPEN_CODE_PR", "START_STORY_CI_FIX_BRANCH", "OPEN_CI_FIX_PR", "MARK_AFTER_MERGE"} {
+		if _, ok := csb.Nodes[gone]; ok {
+			t.Errorf("change-system-behavior still has %s", gone)
+		}
+	}
+	push := eng.Processes["push-story-code"]
+	wantEdge(t, push, "GATE_STORY_CODE_PUSH", "PUSH_STORY_CODE_TO_TRUNK", "ticket-kind == story")
+	wantEdge(t, push, "PUSH_STORY_CODE_TO_TRUNK", "WAIT_FOR_COMMIT_STAGE", "")
+	wantEdge(t, push, "GATE_COMMIT_STAGE_GREEN", "MARK_DEVELOPMENT_DONE", "commit-stage-green == true")
+	wantEdge(t, push, "FIX_COMMIT_STAGE", "COMMIT_COMMIT_STAGE_FIX", "")
+	wantEdge(t, push, "COMMIT_COMMIT_STAGE_FIX", "PUSH_STORY_CODE_TO_TRUNK", "")
+	for id, want := range map[string]string{"PUSH_STORY_CODE_TO_TRUNK": "push-story-code", "WAIT_FOR_COMMIT_STAGE": "wait-commit-stage", "MARK_DEVELOPMENT_DONE": "move-to-development-done"} {
+		if got := push.Nodes[id].Raw.Action; got != want {
+			t.Errorf("%s action = %q, want %s", id, got, want)
+		}
+	}
+	fix := push.Nodes["FIX_COMMIT_STAGE"].Raw
+	if fix.MaxVisitsState != "fix-retries" || push.Nodes[fix.OnMaxVisits].Raw.Process != "hand-to-human" {
+		t.Errorf("FIX_COMMIT_STAGE max-visits-state %q on-max-visits %q, want fix-retries and a hand-to-human", fix.MaxVisitsState, fix.OnMaxVisits)
 	}
 }

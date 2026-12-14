@@ -579,20 +579,17 @@ processes:
     diagram-section-order: 4
     start: CHECK_STORY_STAGE
     nodes:
-      # Where does the story stand (any machine resumes it)? The test side
-      # follows the ticket's status (optivem/gh-optivem#392): tests: Ready,
-      # write the test side, or Tests In Progress with a Story tests comment,
-      # sent back: fix it with the comments since the last push as `feedback`
-      # (none: the run stops and asks for the reason); Tests In Review ends the
-      # run waiting for test review. From Tests Approved on, trunk (which
-      # holds the approved tests) is brought in and the code side reads its
-      # PRs (optivem/gh-optivem#318, until #393): code: write the system side
-      # on story/<issue>-code (or fix it); ci-fix: the code PR is merged but
-      # trunk CI is red, one fix attempt (optivem/gh-optivem#322); done: the
-      # code PR (or the CI fix PR) is merged and trunk CI read. An open code
-      # PR with no new comment ends the run waiting for review; one closed
-      # unmerged labels the ticket `human`. Bugs get `none` and take the
-      # single-branch path.
+      # Where does the story stand (any machine resumes it)? The story
+      # follows its ticket's status (optivem/gh-optivem#392, #393): tests:
+      # Ready, write the test side, or Tests In Progress with a Story tests
+      # comment, sent back: fix it with the comments since the last push as
+      # `feedback` (none: the run stops and asks for the reason); Tests In
+      # Review ends the run waiting for test review. code: Tests Approved,
+      # trunk (which holds the approved tests) is brought in and the system
+      # side is written on it, then pushed to trunk (PUSH_STORY_CODE). Code
+      # In Progress stops the run: another run holds the code side. done:
+      # Development Done or later, nothing to do. Bugs get `none` and take
+      # the single-branch path.
       - id: CHECK_STORY_STAGE
         type: service-task
         action: story-stage
@@ -674,14 +671,15 @@ processes:
         name: "Story: Push the Tests to Trunk and Wait for Test Review"
         tdd-stage: red
 
-      # Story only: the system side is written on story/<issue>-code, created
-      # from trunk once the tests are approved (optivem/gh-optivem#318, #392).
-      - id: START_STORY_CODE_BRANCH
+      # Story only: the run claims the code side (Tests Approved -> Code In
+      # Progress, optivem/gh-optivem#390) and writes it on the current
+      # branch, which story-stage brought up to trunk (it holds the approved
+      # tests): the code goes to trunk (PUSH_STORY_CODE,
+      # optivem/gh-optivem#393). Bugs pass straight through (claim-story).
+      - id: CLAIM_STORY_CODE
         type: sub-flow
-        process: start-story-branch
-        name: "Story: Start the Code Branch"
-        params:
-          pr-branch: "story/${ticket-id}-code"
+        process: claim-story
+        name: "Story: Claim the Code"
         tdd-stage: green
 
       # The system side runs the story's tests, so their disable annotations
@@ -793,153 +791,20 @@ processes:
         name: "Refactor System Structure"
         tdd-stage: refactor
 
-      # The code PR (optivem/gh-optivem#318): every touched channel is green,
-      # so the story's system side on story/<issue>-code goes to a PR labelled
-      # `code`; the run ends waiting for review. Review comments start a fix
-      # run on the same branch (CHECK_STORY_STAGE); bugs pass straight through.
-      - id: OPEN_CODE_PR
+      # The code goes to trunk with no review before Done
+      # (optivem/gh-optivem#393): the story's own tests pass locally on every
+      # touched channel, so its commits (each naming the story) are pushed to
+      # trunk once the test side check passes (no test-side change but the
+      # removal of the story's disable annotations), the run waits for the
+      # commit stage run of the pushed commit, and green sets Development
+      # Done; red is fixed and pushed again within the story's one retry,
+      # then the ticket is labelled `human`. The acceptance stage on trunk
+      # is the next check. Bugs pass straight through (push-story-code).
+      - id: PUSH_STORY_CODE
         type: sub-flow
-        process: review-story-pr
-        name: "Story: Open the Code PR and Wait for Its Merge"
-        params:
-          pr-branch: "story/${ticket-id}-code"
-          pr-label: code
-          pr-title: "#${ticket-id} ${issue-title}: code"
-          pr-body: "The system code of #${ticket-id}: its acceptance tests (merged in the tests PR) pass on every touched channel. Merge this PR to finish the story. Comment on it to have the run fix the code on this branch; close it unmerged to hand the ticket to a person."
-          message: "#${ticket-id} ${issue-title} - CODE"
+        process: push-story-code
+        name: "Story: Push the Code to Trunk and Wait for the Commit Stage"
         tdd-stage: refactor
-
-      # Story statuses (optivem/gh-optivem#346): the code PR is merged and
-      # CHECK_STORY_STAGE waited for CI on its merge commit; the ticket takes
-      # tracker.StatusAfterMerge: Done when trunk CI is green, Todo when red.
-      - id: MARK_AFTER_MERGE
-        type: service-task
-        action: move-after-merge
-        name: "Mark DONE (trunk CI green) or TODO (red)"
-
-      # CI red after the merge (optivem/gh-optivem#322), checked at the start
-      # of each run of the story (CHECK_STORY_STAGE; a red merge commit with a
-      # green default-branch head is green): one fix attempt on
-      # story/<issue>-ci-fix, offered as a PR labelled `code`, once the red
-      # reproduces locally. CI on that PR's merge commit (or the current
-      # head) decides: green, Done; red, the ticket is labelled human
-      # (GATE_TRUNK_CI_GREEN). Done is never set while trunk is red.
-      - id: START_STORY_CI_FIX_BRANCH
-        type: sub-flow
-        process: start-story-branch
-        name: "Story: Start the CI Fix Branch"
-        params:
-          pr-branch: "story/${ticket-id}-ci-fix"
-
-      # Reproduce the red trunk locally first: the acceptance suite on the CI
-      # fix branch. A local failure is the fixer's evidence; a green local
-      # suite cannot reproduce trunk's red, so the ticket goes to a person
-      # (never a blind fix PR).
-      - id: REPRODUCE_TRUNK_CI
-        type: sub-flow
-        process: run-tests
-        name: "Reproduce the Red Trunk Locally"
-        params:
-          suite: acceptance
-          test-names: ""
-
-      - id: GATE_TRUNK_CI_REPRODUCED
-        type: branch
-        binding: test-outcome
-        name: "Red Trunk Reproduced?"
-
-      # The reason: a regression on the default branch after the story's
-      # merge, the failed trunk runs, the merged change's files (the
-      # fixer's changed files) and the real local failure.
-      - id: PREPARE_CI_FIX
-        type: service-task
-        action: prepare-ci-fix
-        name: "Give the CI Fixer the Reproduced Failure"
-
-      - id: HAND_CI_NOT_REPRODUCED_TO_HUMAN
-        type: sub-flow
-        process: hand-to-human
-        name: "Hand the Ticket to a Person"
-        params:
-          gate: "Trunk CI fix (the red trunk does not reproduce locally)"
-          decision: "trunk CI went red after the story's merge, but the acceptance suite passes locally, so no fix was attempted. Is it a CI-only failure (environment, another suite, a flaky test)? Fix trunk by hand or say how, then remove the label."
-
-      - id: CI_NOT_REPRODUCED_EXHAUSTED
-        type: halt
-        name: "Red Trunk Not Reproduced — the acceptance suite passes locally (review the failed trunk runs; fix trunk by hand)"
-
-      # The one fix attempt (max-visits 1): the fixer gets the reproduced
-      # failure as its reason, then the acceptance suite re-verifies the fix
-      # locally. Still failing: the second arrival is capped and the ticket
-      # goes to a person; passing: the fix goes to the CI fix PR.
-      - id: FIX_TRUNK_CI
-        type: sub-flow
-        process: fix-unexpected-failing-tests
-        name: "Fix the Red Trunk CI (One Attempt)"
-        max-visits: 1
-        on-max-visits: HAND_CI_FIX_TO_HUMAN
-
-      - id: RUN_CI_FIX_TESTS
-        type: sub-flow
-        process: run-tests
-        name: "Re-Verify the CI Fix"
-        params:
-          suite: acceptance
-          test-names: ""
-
-      - id: GATE_CI_FIX_TESTS
-        type: branch
-        binding: test-outcome
-        name: "CI Fix Verified?"
-
-      - id: HAND_CI_FIX_TO_HUMAN
-        type: sub-flow
-        process: hand-to-human
-        name: "Hand the Ticket to a Person"
-        params:
-          gate: "Trunk CI fix (its one attempt still fails locally)"
-          decision: "trunk CI went red after the story's merge and the one fix attempt still fails the acceptance suite. Fix trunk by hand or say how, then remove the label."
-
-      - id: CI_FIX_EXHAUSTED
-        type: halt
-        name: "CI Fix Exhausted — the one fix attempt still fails (review the test output; fix trunk by hand)"
-
-      - id: CI_FIX_TESTS_INFRA_HALT
-        type: halt
-        name: "Test Runner Infra Failure"
-
-      - id: OPEN_CI_FIX_PR
-        type: sub-flow
-        process: review-story-pr
-        name: "Story: Open the CI Fix PR and Wait for Its Merge"
-        params:
-          pr-branch: "story/${ticket-id}-ci-fix"
-          pr-label: code
-          pr-title: "#${ticket-id} ${issue-title}: CI fix"
-          pr-body: "Trunk CI went red after the code PR of #${ticket-id} was merged; this is the story's one fix attempt. Merge this PR to finish the story: green CI on its merge commit sets Done, red hands the ticket to a person (label human). Close it unmerged to hand the ticket to a person now."
-          message: "#${ticket-id} ${issue-title} - CI FIX"
-
-      # The merged story's trunk CI after MARK_AFTER_MERGE (Done on green,
-      # Todo on red): red here means the one CI fix was spent (story-stage
-      # sends a first red to ci-fix), so the ticket goes to a person.
-      - id: GATE_TRUNK_CI_GREEN
-        type: branch
-        binding: trunk-ci-green
-        name: "Trunk CI Green?"
-
-      - id: HAND_TRUNK_CI_TO_HUMAN
-        type: sub-flow
-        process: hand-to-human
-        name: "Hand the Ticket to a Person"
-        params:
-          gate: "Trunk CI after the merge (the CI fix's retry)"
-          decision: "trunk CI is still red after the story's one CI fix was merged. Find what breaks on trunk (the failed runs above), fix it by hand or say how, then remove the label."
-
-      # Reached only when the hand-off could not label a ticket (none in
-      # State); a story always names one, so it ends at the hand-off.
-      - id: TRUNK_CI_FIX_EXHAUSTED
-        type: halt
-        name: "Trunk CI Still Red After the CI Fix (review the failed runs; fix trunk by hand)"
 
       - id: CHANGE_SYSTEM_BEHAVIOR_END
         type: end-event
@@ -947,35 +812,16 @@ processes:
 
     sequence-flows:
       - {from: CHECK_STORY_STAGE,                           to: GATE_STORY_STAGE}
-      - {from: GATE_STORY_STAGE,                            to: START_STORY_CODE_BRANCH,    when: "story-stage == code"}
-      - {from: GATE_STORY_STAGE,                            to: MARK_AFTER_MERGE,           when: "story-stage == done"}
-      - {from: GATE_STORY_STAGE,                            to: START_STORY_CI_FIX_BRANCH,  when: "story-stage == ci-fix"}
-      - {from: START_STORY_CI_FIX_BRANCH,                   to: REPRODUCE_TRUNK_CI}
-      - {from: REPRODUCE_TRUNK_CI,                          to: GATE_TRUNK_CI_REPRODUCED}
-      - {from: GATE_TRUNK_CI_REPRODUCED,                    to: PREPARE_CI_FIX,             when: "test-outcome == fail"}
-      - {from: GATE_TRUNK_CI_REPRODUCED,                    to: CI_FIX_TESTS_INFRA_HALT,    when: "test-outcome == infra"}
-      - {from: GATE_TRUNK_CI_REPRODUCED,                    to: HAND_CI_NOT_REPRODUCED_TO_HUMAN}
-      - {from: HAND_CI_NOT_REPRODUCED_TO_HUMAN,             to: CI_NOT_REPRODUCED_EXHAUSTED}
-      - {from: PREPARE_CI_FIX,                              to: FIX_TRUNK_CI}
-      - {from: FIX_TRUNK_CI,                                to: RUN_CI_FIX_TESTS}
-      - {from: RUN_CI_FIX_TESTS,                            to: GATE_CI_FIX_TESTS}
-      - {from: GATE_CI_FIX_TESTS,                           to: OPEN_CI_FIX_PR,             when: "test-outcome == pass"}
-      - {from: GATE_CI_FIX_TESTS,                           to: CI_FIX_TESTS_INFRA_HALT,    when: "test-outcome == infra"}
-      - {from: GATE_CI_FIX_TESTS,                           to: FIX_TRUNK_CI}
-      - {from: HAND_CI_FIX_TO_HUMAN,                        to: CI_FIX_EXHAUSTED}
-      - {from: OPEN_CI_FIX_PR,                              to: CHANGE_SYSTEM_BEHAVIOR_END}
-      - {from: MARK_AFTER_MERGE,                            to: GATE_TRUNK_CI_GREEN}
-      - {from: GATE_TRUNK_CI_GREEN,                         to: HAND_TRUNK_CI_TO_HUMAN,     when: "trunk-ci-green == false"}
-      - {from: GATE_TRUNK_CI_GREEN,                         to: CHANGE_SYSTEM_BEHAVIOR_END}
-      - {from: HAND_TRUNK_CI_TO_HUMAN,                      to: TRUNK_CI_FIX_EXHAUSTED}
+      - {from: GATE_STORY_STAGE,                            to: CLAIM_STORY_CODE,           when: "story-stage == code"}
+      - {from: GATE_STORY_STAGE,                            to: CHANGE_SYSTEM_BEHAVIOR_END, when: "story-stage == done"}
       - {from: GATE_STORY_STAGE,                            to: CLAIM_STORY_TESTS}
       - {from: CLAIM_STORY_TESTS,                           to: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED}
       - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,        to: WRITE_STORY_TEST_SIDE}
       - {from: WRITE_STORY_TEST_SIDE,                       to: DISABLE_STORY_TESTS}
       - {from: DISABLE_STORY_TESTS,                         to: COMMIT_DISABLED_TESTS}
       - {from: COMMIT_DISABLED_TESTS,                       to: PUSH_STORY_TESTS}
-      - {from: PUSH_STORY_TESTS,                            to: START_STORY_CODE_BRANCH}
-      - {from: START_STORY_CODE_BRANCH,                     to: ENABLE_STORY_TESTS}
+      - {from: PUSH_STORY_TESTS,                            to: CLAIM_STORY_CODE}
+      - {from: CLAIM_STORY_CODE,                            to: ENABLE_STORY_TESTS}
       - {from: ENABLE_STORY_TESTS,                          to: IMPLEMENT_AND_VERIFY_SYSTEM}
       - {from: IMPLEMENT_AND_VERIFY_SYSTEM,                 to: GATE_STORY_AC_POLICY}
       - {from: GATE_STORY_AC_POLICY,                        to: CHECK_STORY_CRITERIA_GREEN, when: "ticket-kind == story"}
@@ -987,9 +833,9 @@ processes:
       - {from: COMMIT_AC_POLICY,                            to: CHECK_REFACTOR_SIGNAL}
       - {from: CHECK_REFACTOR_SIGNAL,                       to: GATE_REFACTOR_SIGNAL}
       - {from: GATE_REFACTOR_SIGNAL,                        to: REFACTOR_SYSTEM_STRUCTURE,  when: "refactor-signal == true"}
-      - {from: GATE_REFACTOR_SIGNAL,                        to: OPEN_CODE_PR,               when: "refactor-signal == false"}
-      - {from: REFACTOR_SYSTEM_STRUCTURE,                   to: OPEN_CODE_PR}
-      - {from: OPEN_CODE_PR,                                to: CHANGE_SYSTEM_BEHAVIOR_END}
+      - {from: GATE_REFACTOR_SIGNAL,                        to: PUSH_STORY_CODE,            when: "refactor-signal == false"}
+      - {from: REFACTOR_SYSTEM_STRUCTURE,                   to: PUSH_STORY_CODE}
+      - {from: PUSH_STORY_CODE,                             to: CHANGE_SYSTEM_BEHAVIOR_END}
 
   # Legacy-coverage cycle. Operator specifies acceptance criteria only;
   # CT is a nested sub-process when the AT layer needs a stub/driver to
@@ -2113,11 +1959,12 @@ processes:
       - {from: MARK_STORY_IN_PROGRESS, to: START_REVIEW_BRANCH}
       - {from: START_REVIEW_BRANCH, to: START_STORY_BRANCH_END}
 
-  # A story's test side is claimed before any agent work
-  # (optivem/gh-optivem#390, #392): Ready -> Tests In Progress, or a "Picked up
-  # by" comment on a story sent back to Tests In Progress. It stays on the
-  # current branch: the tests go to trunk (push-story-tests). Any other ticket
-  # kind passes straight through.
+  # A story's side is claimed before any agent work (optivem/gh-optivem#390,
+  # #392, #393): the test side Ready -> Tests In Progress, or a "Picked up by"
+  # comment on a story sent back to Tests In Progress; the code side Tests
+  # Approved -> Code In Progress. It stays on the current branch: the work
+  # goes to trunk (push-story-tests, push-story-code). Any other ticket kind
+  # passes straight through.
   claim-story:
     name: "Claim Story"
     start: GATE_STORY_CLAIM
@@ -2130,7 +1977,7 @@ processes:
       - id: MARK_STORY_TESTS_IN_PROGRESS
         type: service-task
         action: move-to-in-progress
-        name: "Mark TESTS IN PROGRESS"
+        name: "Mark TESTS / CODE IN PROGRESS"
 
       - id: CLAIM_STORY_END
         type: end-event
@@ -2170,6 +2017,94 @@ processes:
       - {from: GATE_STORY_TESTS_PUSH,     to: PUSH_STORY_TESTS_TO_TRUNK, when: "ticket-kind == story"}
       - {from: GATE_STORY_TESTS_PUSH,     to: PUSH_STORY_TESTS_END}
       - {from: PUSH_STORY_TESTS_TO_TRUNK, to: PUSH_STORY_TESTS_END}
+
+  # A story's code goes to trunk (optivem/gh-optivem#393): push-story-code
+  # checks the test side (a test-side file may change only by losing exactly
+  # the story's disable annotations, found by the reason string; anything
+  # else refuses the push naming the file and line), rebases the run's own
+  # commits (each naming the story) onto trunk and pushes them; then
+  # wait-commit-stage waits for the commit stage run of the pushed commit, by
+  # SHA (stories.commit-stage-workflow, default commit-stage; no run within
+  # stories.commit-stage-timeout, default 10m, or runs that cannot be read
+  # fail the run naming the workflow and the SHA). Green: Development Done.
+  # Red: the story stays Code In Progress, the fixer gets the failed runs and
+  # their logs, the fix is committed and pushed again; the story's one retry
+  # (fix-retries) spent, the ticket is labelled `human`. Any other ticket kind
+  # passes straight through.
+  push-story-code:
+    name: "Push Story Code"
+    start: GATE_STORY_CODE_PUSH
+    nodes:
+      - id: GATE_STORY_CODE_PUSH
+        type: branch
+        binding: ticket-kind
+        name: "Story?"
+
+      - id: PUSH_STORY_CODE_TO_TRUNK
+        type: service-task
+        action: push-story-code
+        name: "Check the Test Side and Push the Code to Trunk"
+
+      - id: WAIT_FOR_COMMIT_STAGE
+        type: service-task
+        action: wait-commit-stage
+        name: "Wait for the Commit Stage of the Pushed Commit"
+
+      - id: GATE_COMMIT_STAGE_GREEN
+        type: branch
+        binding: commit-stage-green
+        name: "Commit Stage Green?"
+
+      - id: MARK_DEVELOPMENT_DONE
+        type: service-task
+        action: move-to-development-done
+        name: "Mark DEVELOPMENT DONE"
+
+      # One fix pass on a story (story-stage sets fix-retries: 1), then a
+      # person: the second arrival hands the ticket over.
+      - id: FIX_COMMIT_STAGE
+        type: sub-flow
+        process: fix-unexpected-failing-tests
+        name: "Fix the Red Commit Stage"
+        max-visits: 2
+        max-visits-state: fix-retries
+        on-max-visits: HAND_COMMIT_STAGE_TO_HUMAN
+
+      - id: COMMIT_COMMIT_STAGE_FIX
+        type: sub-flow
+        process: commit
+        name: "Commit the Commit Stage Fix"
+        params:
+          category: system-commit
+          layer: "COMMIT STAGE FIX"
+
+      - id: HAND_COMMIT_STAGE_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Commit stage of the story's pushed code (the fixer's retry)"
+          decision: "the story's code is on trunk and its commit stage is still red after the fix. Fix trunk by hand or say how, then set the story to Development Done or back to Tests Approved, and remove the label."
+
+      - id: COMMIT_STAGE_FIX_EXHAUSTED
+        type: halt
+        name: "Commit Stage Still Red After the Fix (review the failed runs; fix trunk by hand)"
+
+      - id: PUSH_STORY_CODE_END
+        type: end-event
+        name: "Development Done (or Not a Story)"
+
+    sequence-flows:
+      - {from: GATE_STORY_CODE_PUSH,       to: PUSH_STORY_CODE_TO_TRUNK,   when: "ticket-kind == story"}
+      - {from: GATE_STORY_CODE_PUSH,       to: PUSH_STORY_CODE_END}
+      - {from: PUSH_STORY_CODE_TO_TRUNK,   to: WAIT_FOR_COMMIT_STAGE}
+      - {from: WAIT_FOR_COMMIT_STAGE,      to: GATE_COMMIT_STAGE_GREEN}
+      - {from: GATE_COMMIT_STAGE_GREEN,    to: MARK_DEVELOPMENT_DONE,      when: "commit-stage-green == true"}
+      - {from: GATE_COMMIT_STAGE_GREEN,    to: FIX_COMMIT_STAGE}
+      - {from: MARK_DEVELOPMENT_DONE,      to: PUSH_STORY_CODE_END}
+      - {from: FIX_COMMIT_STAGE,           to: COMMIT_COMMIT_STAGE_FIX}
+      - {from: COMMIT_COMMIT_STAGE_FIX,    to: PUSH_STORY_CODE_TO_TRUNK}
+      - {from: HAND_COMMIT_STAGE_TO_HUMAN, to: COMMIT_STAGE_FIX_EXHAUSTED}
 
   review-story-pr:
     name: "Review Story PR"

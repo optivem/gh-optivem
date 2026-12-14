@@ -244,8 +244,8 @@ func RegisterAll(r *Registry, deps Deps) {
 	// criteria-deleted: apply-ac-policy stamps it; false when spec.yaml says
 	// criteriaAtGreen: keep, so there is nothing for COMMIT_AC_POLICY to commit.
 	// Story flow over two PRs (optivem/gh-optivem#318): story-stage is
-	// stamped by the story-stage action (tests / code / ci-fix / done; none
-	// for a non-story ticket).
+	// stamped by the story-stage action (tests / code / done; none for a
+	// non-story ticket; optivem/gh-optivem#393 retired ci-fix).
 	r.Register("story-stage", func(ctx *statemachine.Context) statemachine.Outcome {
 		if v := ctx.GetString("story-stage"); v != "" {
 			return statemachine.Outcome{Value: v}
@@ -260,6 +260,11 @@ func RegisterAll(r *Registry, deps Deps) {
 	// ticket to a person (optivem/gh-optivem#322).
 	r.Register("trunk-ci-green", func(ctx *statemachine.Context) statemachine.Outcome {
 		return boolStateGate(ctx, "trunk-ci-green")
+	})
+	// commit-stage-green: wait-commit-stage stamps it from the commit stage
+	// run of the story's pushed code (optivem/gh-optivem#393).
+	r.Register("commit-stage-green", func(ctx *statemachine.Context) statemachine.Outcome {
+		return boolStateGate(ctx, "commit-stage-green")
 	})
 	// refactor-signal: check-refactor-signal stamps it; true when a static
 	// signal fired on the story's changed system files, so the story's

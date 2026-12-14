@@ -113,22 +113,20 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 // stamps CtxKeyStoryStage. The test side follows the ticket's status
 // (optivem/gh-optivem#392, testSideStage): Ready writes the tests, Tests In
 // Progress with a Story tests comment fixes them (sent back), Tests In Review
-// ends the run waiting for test review. From Tests Approved on, trunk is
-// brought in and the code side's PRs are read (prstep.Step.CodeStage):
+// ends the run waiting for test review. From Tests Approved on, the code side
+// follows the status too (optivem/gh-optivem#393, codeSideStage):
 //
 //   - tests: write the test side (or fix it: sent back on the ticket);
-//   - code: the tests are approved, write the system side on
-//     story/<issue>-code (or fix it); test-names is re-derived from the
-//     tests disabled for the story (package disabledtests, by the exact
-//     reason string), since the test side ran in an earlier run;
-//   - ci-fix: the code PR is merged but trunk CI is red on its merge
-//     commit: the story's one fix attempt (optivem/gh-optivem#322);
-//   - done: the code PR (or the CI fix PR) is merged, trunk CI read;
+//   - code: Tests Approved, trunk (which holds the approved tests) is brought
+//     in and the system side is written on it, then pushed to trunk;
+//     test-names is re-derived from the tests disabled for the story
+//     (package disabledtests, by the exact reason string), since the test
+//     side ran in an earlier run;
+//   - done: Development Done or later, nothing to do;
 //   - none: not a story.
 //
-// A fix run's review comments go to State `feedback`, which the redone agents
-// render as ${feedback-section}. An open PR with no new comment ends the run
-// waiting for review; a PR closed unmerged labels the ticket `human`.
+// Code In Progress stops the run (tracker.ErrClaimLost): another run holds
+// the code side.
 const ActionStoryStage = "story-stage"
 
 // CtxKeyStoryStage is the story-stage binding.
@@ -170,47 +168,8 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 	if done, err := a.testSideStage(ctx, status); done {
 		return statemachine.Outcome{Err: err}
 	}
-	// Tests Approved and on: the code side, still over its PRs (until
-	// optivem/gh-optivem#393), from trunk, which holds the approved tests.
-	st, err := a.reviewStep().CodeStage(ticket)
-	if err != nil {
-		var waiting *statemachine.WaitingForReviewError
-		if errors.As(err, &waiting) {
-			// A story PR still waiting for review keeps the ticket with the
-			// person: its In review status is set again.
-			if serr := a.restoreInReview(ctx, waiting.Unit); serr != nil {
-				return statemachine.Outcome{Err: errors.Join(err, serr)}
-			}
-		}
-		return statemachine.Outcome{Err: err}
-	}
-	ctx.Set(CtxKeyStoryStage, st.Stage)
-	ctx.Set(CtxKeyStoryFixRun, len(st.Feedback) > 0)
-	if st.TrunkCI != nil {
-		ctx.Set(CtxKeyTrunkCIGreen, st.TrunkCI.Green)
-		if !st.TrunkCI.Green {
-			// The trunk context the CI fix and the hand-off carry: the
-			// runs that failed on trunk after the merge, and the commit
-			// they failed on (prepare-ci-fix diffs it).
-			ctx.Set(CtxKeyTrunkCIFailure, trunkCIFailure(st))
-			ctx.Set(CtxKeyTrunkCICommit, st.TrunkCI.Commit)
-			ctx.Set(CtxKeyTrunkCIRuns, trunkCIRuns(st.TrunkCI.FailedRuns()))
-		}
-	}
-	if len(st.Feedback) > 0 {
-		ctx.Set("feedback", "Review comments on the story's PR ("+st.Branch+") to address:\n\n- "+strings.Join(st.Feedback, "\n- "))
-	}
-	if st.Stage == prstep.StageCode {
-		names, err := a.storyDisabledTestNames(ticket)
-		if err != nil {
-			return statemachine.Outcome{Err: fmt.Errorf("%s: %w", ActionStoryStage, err)}
-		}
-		if len(names) > 0 {
-			ctx.Set("test-names", names)
-		}
-	}
-	fmt.Fprintf(a.deps.Out.Phase, "Story #%s: %s stage%s.\n", strings.TrimPrefix(ticket, "#"), st.Stage, map[bool]string{true: " (fix run: review comments)", false: ""}[len(st.Feedback) > 0])
-	return statemachine.Outcome{}
+	// Tests Approved and on: the code side, on trunk (optivem/gh-optivem#393).
+	return a.codeSideStage(ctx, ticket, status)
 }
 
 // CtxKeyFixRetries is the fix-pass cap the shared fix loops read through

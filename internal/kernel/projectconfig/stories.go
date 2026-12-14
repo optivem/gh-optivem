@@ -1,6 +1,9 @@
 package projectconfig
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // Defaults of the stories: block (optivem/gh-optivem#320).
 const (
@@ -9,6 +12,14 @@ const (
 	DefaultReviewLimit = 3
 	// DefaultReviewers is the number of people reviewing story PRs.
 	DefaultReviewers = 1
+	// DefaultCommitStageWorkflow is the workflow a story's code push waits
+	// for (optivem/gh-optivem#393): the scaffolded commit-stage.yml, named
+	// commit-stage (backend-commit-stage, frontend-commit-stage in a
+	// multitier repo).
+	DefaultCommitStageWorkflow = "commit-stage"
+	// DefaultCommitStageTimeout is how long a story's code push waits for
+	// a commit stage run to start on its commit.
+	DefaultCommitStageTimeout = 10 * time.Minute
 )
 
 // Stories configures how one `implement` run with no issue advances the
@@ -22,6 +33,38 @@ type Stories struct {
 	// Reviewers is the number of people reviewing story PRs (default
 	// DefaultReviewers).
 	Reviewers int `yaml:"reviewers,omitempty"`
+	// CommitStageWorkflow names the commit stage workflow a story's code
+	// push waits for (optivem/gh-optivem#393): a run matches when its
+	// workflow name is this or ends with "-" and this (default
+	// DefaultCommitStageWorkflow).
+	CommitStageWorkflow string `yaml:"commit-stage-workflow,omitempty"`
+	// CommitStageTimeout is how long the push waits for a commit stage run
+	// to start on its commit, as a Go duration ("10m"; default
+	// DefaultCommitStageTimeout). No run by then fails the story's run.
+	CommitStageTimeout string `yaml:"commit-stage-timeout,omitempty"`
+}
+
+// CommitStageWorkflowOrDefault returns CommitStageWorkflow, or
+// DefaultCommitStageWorkflow when unset.
+func (s Stories) CommitStageWorkflowOrDefault() string {
+	if s.CommitStageWorkflow == "" {
+		return DefaultCommitStageWorkflow
+	}
+	return s.CommitStageWorkflow
+}
+
+// CommitStageTimeoutOrDefault returns CommitStageTimeout, or
+// DefaultCommitStageTimeout when unset. An unparsable value is an error
+// (validateStories rejects it at load).
+func (s Stories) CommitStageTimeoutOrDefault() (time.Duration, error) {
+	if s.CommitStageTimeout == "" {
+		return DefaultCommitStageTimeout, nil
+	}
+	d, err := time.ParseDuration(s.CommitStageTimeout)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("config: stories.commit-stage-timeout must be a positive duration such as 10m (got %q); leave it out for the default %s", s.CommitStageTimeout, DefaultCommitStageTimeout)
+	}
+	return d, nil
 }
 
 // ReviewLimitOrDefault returns ReviewLimit, or DefaultReviewLimit when unset.
@@ -54,6 +97,9 @@ func (c *Config) validateStories() error {
 	}
 	if c.Stories.Reviewers < 0 {
 		return fmt.Errorf("config: stories.reviewers must be >= 1 (got %d); leave it out for the default %d", c.Stories.Reviewers, DefaultReviewers)
+	}
+	if _, err := c.Stories.CommitStageTimeoutOrDefault(); err != nil {
+		return err
 	}
 	return nil
 }

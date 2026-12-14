@@ -234,73 +234,37 @@ flowchart TD
 flowchart TD
     CHECK_STORY_STAGE[[Where Does the Story Stand?]]
     GATE_STORY_STAGE{Story Stage?}
-    START_STORY_CODE_BRANCH[Story: Start the Code Branch — see § start-story-branch]
-    MARK_AFTER_MERGE[["Mark DONE (trunk CI green) or TODO (red)"]]
-    START_STORY_CI_FIX_BRANCH[Story: Start the CI Fix Branch — see § start-story-branch]
+    CLAIM_STORY_CODE[Story: Claim the Code — see § claim-story]
+    CHANGE_SYSTEM_BEHAVIOR_END(( ))
     CLAIM_STORY_TESTS[Story: Claim the Tests — see § claim-story]
     ENABLE_STORY_TESTS[[Enable the Story's Disabled Tests]]
-    GATE_TRUNK_CI_GREEN{Trunk CI Green?}
-    REPRODUCE_TRUNK_CI["Reproduce the Red Trunk Locally — see § run-tests<br/>suite = acceptance<br/>test-names = "]
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED[Implement External Drivers If Needed]
     IMPLEMENT_AND_VERIFY_SYSTEM["Implement System — see § implement-and-verify-system<br/>action = implement-system<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-system"]
-    HAND_TRUNK_CI_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = trunk CI is still red after the story's one CI fix was merged. Find what breaks on trunk (the failed runs above), fix it by hand or say how, then remove the label.<br/>gate = Trunk CI after the merge (the CI fix's retry)"]
-    CHANGE_SYSTEM_BEHAVIOR_END(( ))
-    GATE_TRUNK_CI_REPRODUCED{Red Trunk Reproduced?}
     WRITE_STORY_TEST_SIDE["Write Failing Acceptance Tests — see § write-story-test-side<br/>expected-test-result = failure<br/>task-name = write-story-tests"]
     GATE_STORY_AC_POLICY{Story?}
-    TRUNK_CI_FIX_EXHAUSTED((⚡))
-    PREPARE_CI_FIX[[Give the CI Fixer the Reproduced Failure]]
-    CI_FIX_TESTS_INFRA_HALT((⚡))
-    HAND_CI_NOT_REPRODUCED_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = trunk CI went red after the story's merge, but the acceptance suite passes locally, so no fix was attempted. Is it a CI-only failure (environment, another suite, a flaky test)? Fix trunk by hand or say how, then remove the label.<br/>gate = Trunk CI fix (the red trunk does not reproduce locally)"]
     DISABLE_STORY_TESTS[[Disable the New Tests Until the Story's Code Is Done]]
     CHECK_STORY_CRITERIA_GREEN[[Check Story Criteria Verified]]
     CHECK_REFACTOR_SIGNAL[[Check Static Refactor Signal]]
-    FIX_TRUNK_CI["Fix the Red Trunk CI (One Attempt) — see § fix-unexpected-failing-tests"]
-    CI_NOT_REPRODUCED_EXHAUSTED((⚡))
     COMMIT_DISABLED_TESTS["Commit Disabled Tests — see § commit<br/>category = test-commit<br/>layer = DISABLED TESTS"]
     APPLY_AC_POLICY[[Delete Green Acceptance Criteria]]
     GATE_REFACTOR_SIGNAL{Refactor Signal Fired?}
-    RUN_CI_FIX_TESTS["Re-Verify the CI Fix — see § run-tests<br/>suite = acceptance<br/>test-names = "]
     PUSH_STORY_TESTS[Story: Push the Tests to Trunk and Wait for Test Review — see § push-story-tests]
     GATE_CRITERIA_DELETED{Criteria deleted?}
     REFACTOR_SYSTEM_STRUCTURE[Refactor System Structure]
-    OPEN_CODE_PR["Story: Open the Code PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
-    GATE_CI_FIX_TESTS{CI Fix Verified?}
+    PUSH_STORY_CODE[Story: Push the Code to Trunk and Wait for the Commit Stage — see § push-story-code]
     COMMIT_AC_POLICY["Commit Acceptance Criteria Deletion — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE CRITERIA DELETION"]
-    OPEN_CI_FIX_PR["Story: Open the CI Fix PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
-    CI_FIX_EXHAUSTED((⚡))
-    HAND_CI_FIX_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = trunk CI went red after the story's merge and the one fix attempt still fails the acceptance suite. Fix trunk by hand or say how, then remove the label.<br/>gate = Trunk CI fix (its one attempt still fails locally)"]
 
     CHECK_STORY_STAGE --> GATE_STORY_STAGE
-    GATE_STORY_STAGE -- Code --> START_STORY_CODE_BRANCH
-    GATE_STORY_STAGE -- Done --> MARK_AFTER_MERGE
-    GATE_STORY_STAGE -- Ci Fix --> START_STORY_CI_FIX_BRANCH
-    START_STORY_CI_FIX_BRANCH --> REPRODUCE_TRUNK_CI
-    REPRODUCE_TRUNK_CI --> GATE_TRUNK_CI_REPRODUCED
-    GATE_TRUNK_CI_REPRODUCED -- Fail --> PREPARE_CI_FIX
-    GATE_TRUNK_CI_REPRODUCED -- Infra --> CI_FIX_TESTS_INFRA_HALT
-    GATE_TRUNK_CI_REPRODUCED --> HAND_CI_NOT_REPRODUCED_TO_HUMAN
-    HAND_CI_NOT_REPRODUCED_TO_HUMAN --> CI_NOT_REPRODUCED_EXHAUSTED
-    PREPARE_CI_FIX --> FIX_TRUNK_CI
-    FIX_TRUNK_CI --> RUN_CI_FIX_TESTS
-    RUN_CI_FIX_TESTS --> GATE_CI_FIX_TESTS
-    GATE_CI_FIX_TESTS -- Pass --> OPEN_CI_FIX_PR
-    GATE_CI_FIX_TESTS -- Infra --> CI_FIX_TESTS_INFRA_HALT
-    GATE_CI_FIX_TESTS --> FIX_TRUNK_CI
-    HAND_CI_FIX_TO_HUMAN --> CI_FIX_EXHAUSTED
-    OPEN_CI_FIX_PR --> CHANGE_SYSTEM_BEHAVIOR_END
-    MARK_AFTER_MERGE --> GATE_TRUNK_CI_GREEN
-    GATE_TRUNK_CI_GREEN -- No --> HAND_TRUNK_CI_TO_HUMAN
-    GATE_TRUNK_CI_GREEN --> CHANGE_SYSTEM_BEHAVIOR_END
-    HAND_TRUNK_CI_TO_HUMAN --> TRUNK_CI_FIX_EXHAUSTED
+    GATE_STORY_STAGE -- Code --> CLAIM_STORY_CODE
+    GATE_STORY_STAGE -- Done --> CHANGE_SYSTEM_BEHAVIOR_END
     GATE_STORY_STAGE --> CLAIM_STORY_TESTS
     CLAIM_STORY_TESTS --> IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_STORY_TEST_SIDE
     WRITE_STORY_TEST_SIDE --> DISABLE_STORY_TESTS
     DISABLE_STORY_TESTS --> COMMIT_DISABLED_TESTS
     COMMIT_DISABLED_TESTS --> PUSH_STORY_TESTS
-    PUSH_STORY_TESTS --> START_STORY_CODE_BRANCH
-    START_STORY_CODE_BRANCH --> ENABLE_STORY_TESTS
+    PUSH_STORY_TESTS --> CLAIM_STORY_CODE
+    CLAIM_STORY_CODE --> ENABLE_STORY_TESTS
     ENABLE_STORY_TESTS --> IMPLEMENT_AND_VERIFY_SYSTEM
     IMPLEMENT_AND_VERIFY_SYSTEM --> GATE_STORY_AC_POLICY
     GATE_STORY_AC_POLICY -- Story --> CHECK_STORY_CRITERIA_GREEN
@@ -312,24 +276,21 @@ flowchart TD
     COMMIT_AC_POLICY --> CHECK_REFACTOR_SIGNAL
     CHECK_REFACTOR_SIGNAL --> GATE_REFACTOR_SIGNAL
     GATE_REFACTOR_SIGNAL -- Yes --> REFACTOR_SYSTEM_STRUCTURE
-    GATE_REFACTOR_SIGNAL -- No --> OPEN_CODE_PR
-    REFACTOR_SYSTEM_STRUCTURE --> OPEN_CODE_PR
-    OPEN_CODE_PR --> CHANGE_SYSTEM_BEHAVIOR_END
+    GATE_REFACTOR_SIGNAL -- No --> PUSH_STORY_CODE
+    REFACTOR_SYSTEM_STRUCTURE --> PUSH_STORY_CODE
+    PUSH_STORY_CODE --> CHANGE_SYSTEM_BEHAVIOR_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class APPLY_AC_POLICY,CHECK_REFACTOR_SIGNAL,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,DISABLE_STORY_TESTS,ENABLE_STORY_TESTS,MARK_AFTER_MERGE,PREPARE_CI_FIX serviceNode
-
-    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
-    class CI_FIX_EXHAUSTED,CI_FIX_TESTS_INFRA_HALT,CI_NOT_REPRODUCED_EXHAUSTED,TRUNK_CI_FIX_EXHAUSTED errorEndNode
+    class APPLY_AC_POLICY,CHECK_REFACTOR_SIGNAL,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,DISABLE_STORY_TESTS,ENABLE_STORY_TESTS serviceNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
     class CLAIM_STORY_TESTS,COMMIT_DISABLED_TESTS,DISABLE_STORY_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,PUSH_STORY_TESTS,WRITE_STORY_TEST_SIDE tddRedNode
 
     classDef tddGreenNode stroke:#28a745,stroke-width:3px
-    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,COMMIT_AC_POLICY,ENABLE_STORY_TESTS,IMPLEMENT_AND_VERIFY_SYSTEM,START_STORY_CODE_BRANCH tddGreenNode
+    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,CLAIM_STORY_CODE,COMMIT_AC_POLICY,ENABLE_STORY_TESTS,IMPLEMENT_AND_VERIFY_SYSTEM tddGreenNode
 
     classDef tddRefactorNode stroke:#007bff,stroke-width:3px
-    class CHECK_REFACTOR_SIGNAL,OPEN_CODE_PR,REFACTOR_SYSTEM_STRUCTURE tddRefactorNode
+    class CHECK_REFACTOR_SIGNAL,PUSH_STORY_CODE,REFACTOR_SYSTEM_STRUCTURE tddRefactorNode
 ```
 
 ## Cover System Behavior
@@ -1240,7 +1201,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     GATE_STORY_CLAIM{Story?}
-    MARK_STORY_TESTS_IN_PROGRESS[[Mark TESTS IN PROGRESS]]
+    MARK_STORY_TESTS_IN_PROGRESS[[Mark TESTS / CODE IN PROGRESS]]
     CLAIM_STORY_END(( ))
 
     GATE_STORY_CLAIM -- Story --> MARK_STORY_TESTS_IN_PROGRESS
@@ -1388,6 +1349,39 @@ flowchart TD
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
     class MERGE-USE-CASES_OUTPUTS outputNode
+```
+
+## Push Story Code
+
+```mermaid
+flowchart TD
+    GATE_STORY_CODE_PUSH{Story?}
+    PUSH_STORY_CODE_TO_TRUNK[[Check the Test Side and Push the Code to Trunk]]
+    PUSH_STORY_CODE_END(( ))
+    WAIT_FOR_COMMIT_STAGE[[Wait for the Commit Stage of the Pushed Commit]]
+    GATE_COMMIT_STAGE_GREEN{Commit Stage Green?}
+    MARK_DEVELOPMENT_DONE[[Mark DEVELOPMENT DONE]]
+    FIX_COMMIT_STAGE[Fix the Red Commit Stage — see § fix-unexpected-failing-tests]
+    COMMIT_COMMIT_STAGE_FIX["Commit the Commit Stage Fix — see § commit<br/>category = system-commit<br/>layer = COMMIT STAGE FIX"]
+    COMMIT_STAGE_FIX_EXHAUSTED((⚡))
+    HAND_COMMIT_STAGE_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the story's code is on trunk and its commit stage is still red after the fix. Fix trunk by hand or say how, then set the story to Development Done or back to Tests Approved, and remove the label.<br/>gate = Commit stage of the story's pushed code (the fixer's retry)"]
+
+    GATE_STORY_CODE_PUSH -- Story --> PUSH_STORY_CODE_TO_TRUNK
+    GATE_STORY_CODE_PUSH --> PUSH_STORY_CODE_END
+    PUSH_STORY_CODE_TO_TRUNK --> WAIT_FOR_COMMIT_STAGE
+    WAIT_FOR_COMMIT_STAGE --> GATE_COMMIT_STAGE_GREEN
+    GATE_COMMIT_STAGE_GREEN -- Yes --> MARK_DEVELOPMENT_DONE
+    GATE_COMMIT_STAGE_GREEN --> FIX_COMMIT_STAGE
+    MARK_DEVELOPMENT_DONE --> PUSH_STORY_CODE_END
+    FIX_COMMIT_STAGE --> COMMIT_COMMIT_STAGE_FIX
+    COMMIT_COMMIT_STAGE_FIX --> PUSH_STORY_CODE_TO_TRUNK
+    HAND_COMMIT_STAGE_TO_HUMAN --> COMMIT_STAGE_FIX_EXHAUSTED
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class MARK_DEVELOPMENT_DONE,PUSH_STORY_CODE_TO_TRUNK,WAIT_FOR_COMMIT_STAGE serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class COMMIT_STAGE_FIX_EXHAUSTED errorEndNode
 ```
 
 ## Push Story Tests

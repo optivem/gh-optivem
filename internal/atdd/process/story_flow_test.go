@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -124,8 +125,9 @@ type storyWalk struct {
 	// status is the story ticket's status, which its test side follows
 	// (optivem/gh-optivem#392); feedback is the people's comments on the
 	// ticket since the tests were last pushed.
-	status   string
-	feedback []string
+	status      string
+	feedback    []string
+	commitStage []bool
 }
 
 // runStory walks change-system-behavior for story #1 with the given PRs
@@ -153,6 +155,13 @@ type storyScript struct {
 	// feedback the comments since the last push (optivem/gh-optivem#392).
 	status   string
 	feedback []string
+	// commitStage is the commit stage result of each code push in turn
+	// (optivem/gh-optivem#393; the last one repeats, default green);
+	// commitStageMissing: no commit stage run is found for the pushed
+	// commit; testSideEdit: the push's test side check refuses it.
+	commitStage        []bool
+	commitStageMissing bool
+	testSideEdit       bool
 }
 
 func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[string]prstep.PR, setup func(*statemachine.Context), comments ...map[int][]string) *storyWalk {
@@ -168,6 +177,7 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[str
 		repo: &storyRepo{branch: "main", ahead: map[string]bool{}, remote: map[string]bool{}},
 	}
 	w.status, w.feedback = script.status, script.feedback
+	w.commitStage = script.commitStage
 	for k, v := range prs {
 		if k == prstep.StoryBranch("1", prstep.StoryTests) && v.State == "MERGED" {
 			// The tests are approved on the ticket, not by a merge.
@@ -244,20 +254,56 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[str
 				case tracker.StatusTestsInReview:
 					return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: prstep.StoryTests, PR: "1", Status: w.status}}
 				}
-				st, err := step.CodeStage(ctx.GetString("ticket-id"))
-				if err != nil {
+				// The code side follows the status too
+				// (optivem/gh-optivem#393, actions.TestCodeSideStage_*).
+				switch w.status {
+				case tracker.StatusTestsApproved:
+					w.repo.synced = append(w.repo.synced, "main")
+					ctx.Set("story-stage", prstep.StageCode)
+					return statemachine.Outcome{}
+				case tracker.StatusCodeInProgress:
+					return statemachine.Outcome{Err: tracker.ErrClaimLost}
+				}
+				ctx.Set("story-stage", prstep.StageDone)
+				return statemachine.Outcome{}
+			case "push-story-code":
+				// As the real action (actions.TestPushStoryCode_*): the
+				// test side check, then the push to trunk.
+				if err := b.record("action:" + name); err != nil {
 					return statemachine.Outcome{Err: err}
 				}
-				ctx.Set("story-stage", st.Stage)
-				if st.TrunkCI != nil {
-					ctx.Set("trunk-ci-green", st.TrunkCI.Green)
-					if !st.TrunkCI.Green {
-						ctx.Set("trunk-ci-failure", "trunk CI red: "+strings.Join(st.TrunkCI.Failed, ", "))
+				if script.testSideEdit {
+					return statemachine.Outcome{Err: errors.New("push-story-code: the story's code changes the test side beyond removing its own disable annotations, so nothing was pushed:\n  system-test/at/GiftWrapTest.java:12: changed")}
+				}
+				w.repo.pushed = append(w.repo.pushed, "main")
+				ctx.Set("story-code-commit", "sha"+strconv.Itoa(len(w.repo.pushed)))
+				return statemachine.Outcome{}
+			case "wait-commit-stage":
+				// As the real action (actions.TestWaitCommitStage_*).
+				if err := b.record("action:" + name); err != nil {
+					return statemachine.Outcome{Err: err}
+				}
+				sha := ctx.GetString("story-code-commit")
+				if script.commitStageMissing {
+					return statemachine.Outcome{Err: errors.New("wait-commit-stage: no run of the commit-stage workflow on commit " + sha + " started within 10m0s")}
+				}
+				green := true
+				if n := len(w.commitStage); n > 0 {
+					green = w.commitStage[0]
+					if n > 1 {
+						w.commitStage = w.commitStage[1:]
 					}
 				}
-				if len(st.Feedback) > 0 {
-					ctx.Set("feedback", strings.Join(st.Feedback, "\n"))
+				ctx.Set("commit-stage-green", green)
+				if !green {
+					ctx.Set("verify_failure_output", "The commit stage failed on "+sha)
 				}
+				return statemachine.Outcome{}
+			case "move-to-development-done":
+				if err := b.record("action:" + name); err != nil {
+					return statemachine.Outcome{Err: err}
+				}
+				w.status = tracker.StatusDevelopmentDone
 				return statemachine.Outcome{}
 			case "push-story-tests":
 				// As the real action (actions.TestPushStoryTests_*): the
@@ -460,16 +506,14 @@ func TestStoryFlow_BugOpensNoTestsPR(t *testing.T) {
 }
 
 // A run that starts after the story's tests were approved (Tests Approved,
-// optivem/gh-optivem#392) brings trunk in and continues the story on
-// story/<issue>-code: no test side, the system side on every channel, then a
-// PR labelled `code`; the run ends waiting for review (optivem/gh-optivem#318).
-func TestStoryFlow_ResumesAfterTestsApprovedAndOpensCodePR(t *testing.T) {
-	w := runStory(t, "story", map[string]prstep.PR{
-		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
-	}, nil)
-	var waiting *statemachine.WaitingForReviewError
-	if !errors.As(w.run.err, &waiting) || waiting.PR != "https://github.com/o/r/pull/story/1-code" {
-		t.Fatalf("run err = %v, want waiting for the code PR; trail %q", w.run.err, w.run.events)
+// optivem/gh-optivem#392) brings trunk in and writes the system side on it:
+// no test side, no story branch, no PR. Once every touched channel is green
+// the code is pushed to trunk, the run waits for the commit stage of the
+// pushed commit, and green sets Development Done (optivem/gh-optivem#393).
+func TestStoryFlow_TestsApprovedPushesTheCodeToDevelopmentDone(t *testing.T) {
+	w := runStoryScripted(t, storyScript{status: tracker.StatusTestsApproved}, "story", nil, nil)
+	if w.run.err != nil {
+		t.Fatalf("run err = %v; trail %q", w.run.err, w.run.events)
 	}
 	if !slices.Equal(w.repo.synced, []string{"main"}) {
 		t.Errorf("synced = %q, want trunk (the approved tests) brought in", w.repo.synced)
@@ -477,31 +521,93 @@ func TestStoryFlow_ResumesAfterTestsApprovedAndOpensCodePR(t *testing.T) {
 	w.run.wantInOrder(t,
 		"action:story-stage",
 		"action:move-to-in-progress",
-		"branch:story/1-code",
 		"action:enable-story-tests",
 		"agent:system-implementer",
-		"pr:code:story/1-code")
+		"action:push-story-code",
+		"action:wait-commit-stage",
+		"action:move-to-development-done")
+	if w.status != tracker.StatusDevelopmentDone || !slices.Equal(w.repo.pushed, []string{"main"}) {
+		t.Errorf("status %q, pushed %q: want Development Done after one push to trunk", w.status, w.repo.pushed)
+	}
 	if n := w.run.count("agent:story-test-writer"); n != 0 {
 		t.Errorf("story-test-writer ran %d times after the tests were approved", n)
 	}
-	if len(w.host.opened) != 1 || w.host.opened[0].Head != "story/1-code" || w.host.opened[0].Label != prstep.StoryCode {
-		t.Errorf("opened = %+v, want one PR on story/1-code labelled code", w.host.opened)
+	if len(w.host.opened) != 0 || len(eventsWithPrefix(w.run.events, "branch:")) != 0 || len(eventsWithPrefix(w.run.events, "pr:")) != 0 {
+		t.Errorf("the code side opened PRs %+v or branches; trail %q", w.host.opened, w.run.events)
 	}
 }
 
-// A run that starts after the code PR merged sets the ticket's status from
-// trunk CI (MARK_AFTER_MERGE) and ends; it writes nothing (optivem/gh-optivem#346).
-func TestStoryFlow_CodePRMergedSetsStatusAfterMerge(t *testing.T) {
-	w := runStory(t, "story", map[string]prstep.PR{
-		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
-		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
-	}, nil)
+// A story at Development Done (or later) has nothing left for a run: it ends
+// at once, no agent, no push (optivem/gh-optivem#393).
+func TestStoryFlow_DevelopmentDoneHasNothingToDo(t *testing.T) {
+	w := runStoryScripted(t, storyScript{status: tracker.StatusDevelopmentDone}, "story", nil, nil)
 	if w.run.err != nil {
 		t.Fatalf("run err = %v; trail %q", w.run.err, w.run.events)
 	}
-	w.run.wantInOrder(t, "action:story-stage", "action:move-after-merge")
-	if n := len(eventsWithPrefix(w.run.events, "agent:")) + len(eventsWithPrefix(w.run.events, "pr:")); n != 0 {
-		t.Errorf("a done story ran agents or PR steps: %q", w.run.events)
+	if n := len(eventsWithPrefix(w.run.events, "agent:")) + len(w.repo.pushed); n != 0 {
+		t.Errorf("a story at Development Done ran agents or pushed: %q", w.run.events)
+	}
+}
+
+// A red commit stage keeps the story Code In Progress: the fixer gets the
+// failure, the fix is committed and pushed again, and the green commit stage
+// of the second push sets Development Done (optivem/gh-optivem#393).
+func TestStoryFlow_CommitStageRedIsFixedAndPushedAgain(t *testing.T) {
+	w := runStoryScripted(t, storyScript{status: tracker.StatusTestsApproved, commitStage: []bool{false, true}}, "story", nil, nil)
+	if w.run.err != nil {
+		t.Fatalf("run err = %v; trail %q", w.run.err, w.run.events)
+	}
+	w.run.wantInOrder(t,
+		"action:push-story-code",
+		"action:wait-commit-stage",
+		"agent:unexpected-failing-tests-fixer",
+		"commit:COMMIT STAGE FIX",
+		"action:push-story-code",
+		"action:wait-commit-stage",
+		"action:move-to-development-done")
+	if n := w.run.count("action:move-to-development-done"); n != 1 || w.status != tracker.StatusDevelopmentDone {
+		t.Errorf("Development Done set %d times, status %q; want once, after the green push", n, w.status)
+	}
+	if len(w.repo.pushed) != 2 {
+		t.Errorf("pushed %q, want two pushes", w.repo.pushed)
+	}
+}
+
+// The commit stage still red after the story's one fix: the ticket goes to a
+// person and Development Done is never set (optivem/gh-optivem#393).
+func TestStoryFlow_CommitStageStillRedHandsToHuman(t *testing.T) {
+	w := runStoryScripted(t, storyScript{status: tracker.StatusTestsApproved, commitStage: []bool{false}}, "story", nil, nil)
+	var handed *statemachine.HandedToHumanError
+	if !errors.As(w.run.err, &handed) || handed.Ticket != "1" {
+		t.Fatalf("run err = %v, want handed to a person (ticket 1); trail %q", w.run.err, w.run.events)
+	}
+	if n := w.run.count("agent:unexpected-failing-tests-fixer"); n != 1 {
+		t.Errorf("fixer ran %d times, want 1 (one retry)", n)
+	}
+	if n := w.run.count("human:Commit stage of the story's pushed code (the fixer's retry)"); n != 1 {
+		t.Errorf("hand-off %d times, want 1; trail %q", n, w.run.events)
+	}
+	if w.status == tracker.StatusDevelopmentDone || w.run.count("action:move-to-development-done") != 0 {
+		t.Errorf("Development Done set on a red commit stage; trail %q", w.run.events)
+	}
+}
+
+// A push the test side check refuses, and a push with no commit stage run to
+// read, stop the run: no Development Done, no fix (optivem/gh-optivem#393).
+func TestStoryFlow_CodePushStops(t *testing.T) {
+	for name, sc := range map[string]storyScript{
+		"a test edited beyond the disable lines": {status: tracker.StatusTestsApproved, testSideEdit: true},
+		"no commit stage run":                    {status: tracker.StatusTestsApproved, commitStageMissing: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := runStoryScripted(t, sc, "story", nil, nil)
+			if w.run.err == nil {
+				t.Fatalf("run ended cleanly; trail %q", w.run.events)
+			}
+			if w.status == tracker.StatusDevelopmentDone || w.run.count("agent:unexpected-failing-tests-fixer") != 0 {
+				t.Errorf("status %q, trail %q: want the story left as it is, no fix", w.status, w.run.events)
+			}
+		})
 	}
 }
 
@@ -597,17 +703,16 @@ func TestStoryFlow_TestSideScopeListsNoSystemCode(t *testing.T) {
 }
 
 // The story's refactor step (optivem/gh-optivem#347): with no static signal
-// the code PR opens straight after the check, with no refactor, no menu and no
+// the code is pushed straight after the check, with no refactor, no menu and no
 // prompt.
 func TestStoryFlow_NoRefactorSignalSkipsTheRefactor(t *testing.T) {
 	w := runStory(t, "story", map[string]prstep.PR{
 		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
 	}, nil)
-	var waiting *statemachine.WaitingForReviewError
-	if !errors.As(w.run.err, &waiting) {
-		t.Fatalf("run err = %v, want waiting for the code PR; trail %q", w.run.err, w.run.events)
+	if w.run.err != nil {
+		t.Fatalf("run err = %v; trail %q", w.run.err, w.run.events)
 	}
-	w.run.wantInOrder(t, "agent:system-implementer", "action:check-refactor-signal", "pr:code:story/1-code")
+	w.run.wantInOrder(t, "agent:system-implementer", "action:check-refactor-signal", "action:push-story-code")
 	if n := w.run.count("agent:system-refactorer"); n != 0 {
 		t.Errorf("system-refactorer ran %d times with no static signal", n)
 	}
@@ -617,16 +722,15 @@ func TestStoryFlow_NoRefactorSignalSkipsTheRefactor(t *testing.T) {
 }
 
 // A static signal refactors the system code on the code branch before the
-// code PR opens; no other refactor cycle runs and nothing is asked.
+// code is pushed; no other refactor cycle runs and nothing is asked.
 func TestStoryFlow_RefactorSignalRefactorsSystemBeforeTheCodePR(t *testing.T) {
 	w := runStory(t, "story", map[string]prstep.PR{
 		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
 	}, func(ctx *statemachine.Context) { ctx.Set("refactor-signal", true) })
-	var waiting *statemachine.WaitingForReviewError
-	if !errors.As(w.run.err, &waiting) {
-		t.Fatalf("run err = %v, want waiting for the code PR; trail %q", w.run.err, w.run.events)
+	if w.run.err != nil {
+		t.Fatalf("run err = %v; trail %q", w.run.err, w.run.events)
 	}
-	w.run.wantInOrder(t, "branch:story/1-code", "agent:system-implementer", "action:check-refactor-signal", "agent:system-refactorer", "pr:code:story/1-code")
+	w.run.wantInOrder(t, "agent:system-implementer", "action:check-refactor-signal", "agent:system-refactorer", "action:push-story-code")
 	for _, agent := range []string{"agent:test-refactorer", "agent:code-architecture-reviewer"} {
 		if n := w.run.count(agent); n != 0 {
 			t.Errorf("%s ran %d times in a story", agent, n)
@@ -648,7 +752,7 @@ func TestStoryFlow_CodeOnlyChangeStartsTheSystemOnce(t *testing.T) {
 	if slices.Contains(after, "cmd:build-system") || slices.Contains(after, "cmd:start-system-restart") {
 		t.Errorf("code-only change ran a build or a restart; trail after the implementer:\n  %s", strings.Join(after, "\n  "))
 	}
-	w.run.wantInOrder(t, "agent:system-implementer", "action:resolve-system-start", "cmd:start-system", "pr:code:story/1-code")
+	w.run.wantInOrder(t, "agent:system-implementer", "action:resolve-system-start", "cmd:start-system", "action:push-story-code")
 }
 
 // A system change that touches a migration or stub mappings restarts the
@@ -661,7 +765,7 @@ func TestStoryFlow_MigrationOrStubChangeRestartsTheSystem(t *testing.T) {
 	if slices.Contains(after, "cmd:build-system") {
 		t.Errorf("restart path ran a separate build; trail after the implementer:\n  %s", strings.Join(after, "\n  "))
 	}
-	w.run.wantInOrder(t, "agent:system-implementer", "action:resolve-system-start", "cmd:start-system-restart", "pr:code:story/1-code")
+	w.run.wantInOrder(t, "agent:system-implementer", "action:resolve-system-start", "cmd:start-system-restart", "action:push-story-code")
 }
 
 // A fix pass that changes system code is re-tested against the rebuilt
@@ -701,7 +805,7 @@ func TestStoryFlow_SystemFixIsTestedAgainstTheRebuiltService(t *testing.T) {
 					t.Errorf("%s fix: unexpected %s before the re-run; between: %q", c.name, start, between)
 				}
 			}
-			w.run.wantInOrder(t, "agent:unexpected-failing-tests-fixer", "action:resolve-fix-system-start", "cmd:run-tests", "pr:code:story/1-code")
+			w.run.wantInOrder(t, "agent:unexpected-failing-tests-fixer", "action:resolve-fix-system-start", "cmd:run-tests", "action:push-story-code")
 		})
 	}
 }
@@ -944,127 +1048,6 @@ func TestStoryFlow_ScopeCheckTakesOneRetry(t *testing.T) {
 	}
 	if p := eng.Processes["execute-agent"].Nodes[fix.OnMaxVisits].Raw.Process; p != "hand-to-human" {
 		t.Errorf("execute-agent FIX on-max-visits calls %q, want hand-to-human", p)
-	}
-}
-
-// optivem/gh-optivem#322: the code PR merged and trunk CI went red. The run's
-// start check (story-stage) gives the story one fix attempt on
-// story/<issue>-ci-fix, offered as a code PR; Done is not set.
-func TestStoryFlow_TrunkCIRedGetsOneFixAttempt(t *testing.T) {
-	w := runStoryScripted(t, storyScript{
-		outcomes: map[string][]string{"acceptance": {"fail", "pass"}},
-		ci:       map[int]prstep.CIResult{4: {Green: false, Runs: 1, Failed: []string{"commit-stage (failure)"}}},
-	}, "story", map[string]prstep.PR{
-		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
-		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
-	}, nil)
-	var waiting *statemachine.WaitingForReviewError
-	if !errors.As(w.run.err, &waiting) {
-		t.Fatalf("run err = %v, want waiting for the CI fix PR; trail %q", w.run.err, w.run.events)
-	}
-	// The red reproduces locally first; the reproduced failure is the
-	// fixer's reason (prepare-ci-fix, actions.TestPrepareCIFix).
-	w.run.wantInOrder(t, "action:story-stage", "branch:story/1-ci-fix", "cmd:run-tests", "action:prepare-ci-fix", "agent:unexpected-failing-tests-fixer", "cmd:run-tests", "pr:code:story/1-ci-fix")
-	if n := w.run.count("agent:unexpected-failing-tests-fixer"); n != 1 {
-		t.Errorf("CI fixer ran %d times, want 1", n)
-	}
-	if n := w.run.count("action:move-after-merge"); n != 0 {
-		t.Errorf("move-after-merge ran %d times while trunk is red", n)
-	}
-}
-
-// The one CI fix attempt still fails the acceptance suite locally: no second
-// fix pass, the ticket goes to a person and no PR opens.
-func TestStoryFlow_CIFixFailingLocallyHandsToHuman(t *testing.T) {
-	w := runStoryScripted(t, storyScript{
-		outcomes: map[string][]string{"acceptance": {"fail", "fail"}},
-		ci:       map[int]prstep.CIResult{4: {Green: false, Runs: 1}},
-	}, "story", map[string]prstep.PR{
-		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
-		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
-	}, nil)
-	var handed *statemachine.HandedToHumanError
-	if !errors.As(w.run.err, &handed) {
-		t.Fatalf("run err = %v, want handed to a person; trail %q", w.run.err, w.run.events)
-	}
-	if n := w.run.count("agent:unexpected-failing-tests-fixer"); n != 1 {
-		t.Errorf("CI fixer ran %d times, want 1", n)
-	}
-	if len(w.host.opened) != 0 {
-		t.Errorf("opened %d PRs after a failing CI fix", len(w.host.opened))
-	}
-}
-
-// The CI fix PR merged: green CI on its merge commit sets the status after
-// merge (Done); still red, the ticket goes to a person and Done is never set
-// (move-after-merge moves a red trunk to Todo).
-func TestStoryFlow_TrunkCIAfterTheCIFix(t *testing.T) {
-	prs := map[string]prstep.PR{
-		"story/1-tests":  {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
-		"story/1-code":   {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
-		"story/1-ci-fix": {Number: 5, URL: "https://github.com/o/r/pull/5", State: "MERGED", Head: "story/1-ci-fix", Base: "main"},
-	}
-	red := prstep.CIResult{Green: false, Runs: 1, Failed: []string{"commit-stage (failure)"}}
-	t.Run("green", func(t *testing.T) {
-		w := runStoryScripted(t, storyScript{ci: map[int]prstep.CIResult{4: red}}, "story", prs, nil)
-		if w.run.err != nil {
-			t.Fatalf("run err = %v; trail %q", w.run.err, w.run.events)
-		}
-		w.run.wantInOrder(t, "action:story-stage", "action:move-after-merge")
-		if n := len(eventsWithPrefix(w.run.events, "human:")); n != 0 {
-			t.Errorf("handed to a person on green trunk: %q", w.run.events)
-		}
-	})
-	t.Run("still red", func(t *testing.T) {
-		w := runStoryScripted(t, storyScript{ci: map[int]prstep.CIResult{4: red, 5: red}}, "story", prs, nil)
-		var handed *statemachine.HandedToHumanError
-		if !errors.As(w.run.err, &handed) || handed.Ticket != "1" {
-			t.Fatalf("run err = %v, want handed to a person; trail %q", w.run.err, w.run.events)
-		}
-		w.run.wantInOrder(t, "action:story-stage", "action:move-after-merge", "human:Trunk CI after the merge (the CI fix's retry)")
-		if n := len(eventsWithPrefix(w.run.events, "agent:")); n != 0 {
-			t.Errorf("a spent CI fix ran agents again: %q", w.run.events)
-		}
-	})
-}
-
-// optivem/gh-optivem#322: trunk CI is red but the acceptance suite passes
-// locally: the red does not reproduce, so no fixer runs and no PR opens; the
-// ticket goes to a person with the failed trunk runs.
-func TestStoryFlow_TrunkCIRedNotReproducedHandsToHuman(t *testing.T) {
-	w := runStoryScripted(t, storyScript{ci: map[int]prstep.CIResult{4: {Green: false, Runs: 1, Failed: []string{"commit-stage (failure)"}}}}, "story", map[string]prstep.PR{
-		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
-		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
-	}, nil)
-	var handed *statemachine.HandedToHumanError
-	if !errors.As(w.run.err, &handed) || handed.Ticket != "1" {
-		t.Fatalf("run err = %v, want handed to a person; trail %q", w.run.err, w.run.events)
-	}
-	w.run.wantInOrder(t, "branch:story/1-ci-fix", "cmd:run-tests", "human:Trunk CI fix (the red trunk does not reproduce locally)")
-	if n := len(eventsWithPrefix(w.run.events, "agent:")); n != 0 {
-		t.Errorf("a fixer ran on an unreproduced red: %q", w.run.events)
-	}
-	if len(w.host.opened) != 0 {
-		t.Errorf("opened %d PRs on an unreproduced red", len(w.host.opened))
-	}
-}
-
-// optivem/gh-optivem#322: the code PR's merge commit is red but the default
-// branch's head is green (a person fixed trunk): trunk is green, Done.
-func TestStoryFlow_RedMergeCommitGreenHeadIsDone(t *testing.T) {
-	w := runStoryScripted(t, storyScript{
-		ci:   map[int]prstep.CIResult{4: {Green: false, Runs: 1, Commit: "m"}},
-		head: &prstep.CIResult{Green: true, Runs: 1, Commit: "h"},
-	}, "story", map[string]prstep.PR{
-		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
-		"story/1-code":  {Number: 4, URL: "https://github.com/o/r/pull/4", State: "MERGED", Head: "story/1-code", Base: "main"},
-	}, nil)
-	if w.run.err != nil {
-		t.Fatalf("run err = %v; trail %q", w.run.err, w.run.events)
-	}
-	w.run.wantInOrder(t, "action:story-stage", "action:move-after-merge")
-	if n := len(eventsWithPrefix(w.run.events, "human:")) + len(eventsWithPrefix(w.run.events, "agent:")); n != 0 {
-		t.Errorf("a green head ran a fix or a hand-off: %q", w.run.events)
 	}
 }
 

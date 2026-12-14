@@ -3,6 +3,7 @@ package projectconfig
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStories_ReviewWaitLimitDefaultsToThreePerReviewer(t *testing.T) {
@@ -18,7 +19,7 @@ func TestStories_ReviewWaitLimitDefaultsToThreePerReviewer(t *testing.T) {
 }
 
 func TestStories_ValidateRejectsNegatives(t *testing.T) {
-	for _, s := range []Stories{{ReviewLimit: -1}, {Reviewers: -1}} {
+	for _, s := range []Stories{{ReviewLimit: -1}, {Reviewers: -1}, {CommitStageTimeout: "soon"}, {CommitStageTimeout: "-1m"}} {
 		c := &Config{Stories: s}
 		err := c.validateStories()
 		if err == nil || !strings.Contains(err.Error(), "stories.") {
@@ -27,5 +28,19 @@ func TestStories_ValidateRejectsNegatives(t *testing.T) {
 	}
 	if err := (&Config{}).validateStories(); err != nil {
 		t.Errorf("absent stories: block: %v", err)
+	}
+}
+
+// The commit stage a story's code push waits for (optivem/gh-optivem#393):
+// the scaffolded commit-stage workflow and 10 minutes, unless configured.
+func TestStories_CommitStageDefaults(t *testing.T) {
+	if got := (Stories{}).CommitStageWorkflowOrDefault(); got != "commit-stage" {
+		t.Errorf("default workflow = %q, want commit-stage", got)
+	}
+	if d, err := (Stories{}).CommitStageTimeoutOrDefault(); err != nil || d != 10*time.Minute {
+		t.Errorf("default timeout = %v (%v), want 10m", d, err)
+	}
+	if d, err := (Stories{CommitStageTimeout: "90s"}).CommitStageTimeoutOrDefault(); err != nil || d != 90*time.Second {
+		t.Errorf("timeout 90s = %v (%v)", d, err)
 	}
 }

@@ -395,6 +395,8 @@ With no issue, `implement` reads the ready queue (status Todo, oldest first) and
 stories:
   review-limit: 3   # PRs waiting for review per reviewer (default 3)
   reviewers: 1      # people reviewing story PRs (default 1)
+  commit-stage-workflow: commit-stage  # the workflow a story's code push waits for, by the pushed SHA (default commit-stage; also matches backend-commit-stage and the like)
+  commit-stage-timeout: 10m            # how long to wait for that run to start; none by then fails the run (default 10m)
 ```
 
 `--auto`, `--confirm`, `--workspace`, `--reference`, `--keep-runs` and `--keep-run-history` pass on to each story run; `--target`, `--channel` and `--manual-agents` need an issue. With `--headless` the last stdout line is one JSON object: `result` (`failed` when a story failed, `needs-approval` when one waits on a person or a review or the review limit kept one from starting, otherwise `done`; exit codes as below), `review_limit`, and `stories` (per story `issue`, `use_case`, `result` — the story run's result or `not-started` — `reason` and `error`). Only the repository whose checkout runs the command gets a worktree per story: in a multi-repo project the other clones of the workspace are shared by the stories running at once.
