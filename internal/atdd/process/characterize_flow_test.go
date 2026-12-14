@@ -87,6 +87,11 @@ type charScenario struct {
 	// Use cases already specced before the call (an earlier spec PR specced
 	// them as a dependency, optivem/gh-optivem#340).
 	specced map[string]bool
+	// Use cases whose acceptance criteria are in their files at the start
+	// of the call although their tests PR deleted them: the revert of the
+	// merged tests PR restored them (optivem/gh-optivem#357).
+	// delete-use-case-criteria deletes them ("criteria-deleted:<id>").
+	restoredCriteria map[string]bool
 }
 
 // charRun is the observable trail of one walk.
@@ -278,7 +283,14 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		}
 	}
 	switch n {
-	case "record-start-commits", "delete-use-case-criteria",
+	case "delete-use-case-criteria":
+		if id := ctx.GetString("use-case-id"); b.sc.restoredCriteria[id] {
+			delete(b.sc.restoredCriteria, id)
+			if err := b.record("criteria-deleted:" + id); err != nil {
+				return statemachine.Outcome{Err: err}
+			}
+		}
+	case "record-start-commits",
 		"validate-channels-registered", "validate-external-systems-registered",
 		"snapshot-working-tree", "snapshot-stand-ins":
 	case "check-weak-assertions":
@@ -1840,6 +1852,51 @@ func TestCharacterize_RevertedUseCaseIsCharacterizedAgain(t *testing.T) {
 		"action:start-review-branch",
 		"agent:legacy-acceptance-test-writer",
 		"commit:ACCEPTANCE TESTS (UC-001)",
+		"pr:Characterize UC-001: tests")
+}
+
+// optivem/gh-optivem#357: the revert of the merged tests PR also restored the
+// use case's acceptance criteria, and its spec stayed. The redo keeps the
+// spec (the spec check passes: no spec writer, no spec PR) and deletes the
+// restored criteria in its tests unit, committed before the redo's tests PR.
+func TestCharacterize_RedoDeletesRestoredCriteriaAndKeepsSpec(t *testing.T) {
+	sc := happyScenario()
+	sc.specced = map[string]bool{"UC-001": true}
+	sc.redo = map[string]string{"UC-001": "redo-2"}
+	sc.restoredCriteria = map[string]bool{"UC-001": true}
+	sc.openPR = "Characterize UC-001: tests"
+	run, _ := runCharLater(t, sc, map[string]statemachine.ReviewStatus{
+		diagramUnit: statemachine.ReviewMerged, specUnit1: statemachine.ReviewMerged, testsUnit1: statemachine.ReviewMerged,
+	})
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(run.err, &waiting) {
+		t.Fatalf("err = %v, want WaitingForReviewError\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+	}
+	if want := testsUnit1 + "@redo-2"; waiting.Unit != want {
+		t.Errorf("waiting on unit %q, want the redo's tests unit %q", waiting.Unit, want)
+	}
+	// The spec is kept: the check passes, nothing writes or reviews it again.
+	if n := run.count("agent:legacy-use-case-spec-writer"); n != 0 {
+		t.Errorf("spec writer ran %d times; the existing spec is kept", n)
+	}
+	if n := run.count("pr:Characterize UC-001: spec"); n != 0 {
+		t.Errorf("spec PR opened %d times; the existing spec is kept", n)
+	}
+	// The restored criteria are deleted once, in the redo's tests unit.
+	if n := run.count("criteria-deleted:UC-001"); n != 1 {
+		t.Errorf("restored criteria deleted %d times, want 1\ntrail:\n  %s", n, strings.Join(run.events, "\n  "))
+	}
+	if len(sc.restoredCriteria) != 0 {
+		t.Errorf("criteria left after the redo: %v", sc.restoredCriteria)
+	}
+	run.wantInOrder(t,
+		"action:pick-next-use-case",
+		"action:check-use-case-specced",
+		"action:start-review-branch",
+		"agent:legacy-acceptance-test-writer",
+		"commit:ACCEPTANCE TESTS (UC-001)",
+		"criteria-deleted:UC-001",
+		"commit:CRITERIA DELETION (UC-001)",
 		"pr:Characterize UC-001: tests")
 }
 

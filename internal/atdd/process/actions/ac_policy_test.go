@@ -142,3 +142,48 @@ func TestApplyAcPolicy_DeleteSettingStampsDeleted(t *testing.T) {
 		t.Fatal("criteria-deleted must be true when deleting")
 	}
 }
+
+// optivem/gh-optivem#357: the revert of a merged tests PR restored the use
+// case's acceptance criteria and its spec stayed. The redo keeps the spec
+// (check-use-case-specced: committed and unchanged, so not specced again)
+// and deletes only the restored criteria; the narrative and the rules stay.
+func TestRedoAfterRevert_KeepsSpecDeletesRestoredCriteria(t *testing.T) {
+	root := useCaseRepo(t)
+	file := "docs/use-cases/UC-002-place-order/acceptance-criteria.md"
+	a := loopActions(root)
+	ctx := statemachine.NewContext()
+	ctx.Set("ticket-id", "characterize")
+	ctx.Set(CtxKeyUseCaseID, "UC-002")
+	// The tests PR deleted the criteria; its revert restored them.
+	if out := a.deleteUseCaseCriteria(ctx); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	commitAll(t, root, "tests PR: criteria deletion")
+	runGit(t, root, "revert", "--no-edit", "HEAD")
+	if got, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(file))); !strings.Contains(string(got), "UC-002.1") {
+		t.Fatalf("the revert must restore the criteria:\n%s", got)
+	}
+
+	if o := a.checkUseCaseSpecced(ctx); o.Err != nil {
+		t.Fatal(o.Err)
+	}
+	if specced, _ := ctx.Get(CtxKeyUseCaseSpecced).(bool); !specced {
+		t.Fatal("the spec stayed on the branch: want specced (kept, not written again)")
+	}
+	if out := a.deleteUseCaseCriteria(ctx); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(got)
+	if strings.Contains(s, "UC-002.1") {
+		t.Errorf("the restored criterion is still there:\n%s", s)
+	}
+	for _, keep := range []string{"title: Place Order", "## Narrative", "A customer places an order.", "The total includes tax."} {
+		if !strings.Contains(s, keep) {
+			t.Errorf("the spec lost %q:\n%s", keep, s)
+		}
+	}
+}
