@@ -32,6 +32,9 @@ func (a actions) moveToInRefinement(ctx *statemachine.Context) statemachine.Outc
 	if handle == "" {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: issue-handle not in Context")}
 	}
+	if err := a.guardRegression(handle, tracker.StatusBacklog); err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: %w", err)}
+	}
 	if err := a.deps.Tracker.Claim(context.Background(), handle, tracker.StatusBacklog, tracker.StatusInRefinement); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: %w", err)}
 	}
@@ -105,11 +108,33 @@ func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcom
 // claim moves the ticket from -> to with Tracker.Claim, failing (ticket
 // unchanged) when it no longer stands at from.
 func (a actions) claim(handle, from, to string) statemachine.Outcome {
+	if err := a.guardRegression(handle, from); err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w", err)}
+	}
 	if err := a.deps.Tracker.Claim(context.Background(), handle, from, to); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w", err)}
 	}
 	fmt.Fprintf(a.deps.Out.Phase, "Claimed the card: moved it from %s to %s.\n", from, to)
 	return statemachine.Outcome{}
+}
+
+// guardRegression refuses a claim that starts new story work (from Backlog or
+// Ready) while a regression bug is open (optivem/gh-optivem#395), before
+// anything moves. The regression bug itself, sent-back stories and Tests
+// Approved -> Code In Progress pass without a read. A tracker that cannot list
+// regressions, or a failed read, is an error, never "none open".
+func (a actions) guardRegression(handle, from string) error {
+	if from != tracker.StatusBacklog && from != tracker.StatusReady {
+		return nil
+	}
+	open, err := tracker.OpenRegressions(context.Background(), a.deps.Tracker)
+	if err != nil {
+		return err
+	}
+	if tracker.BlocksNewWork(from, handle, open) {
+		return tracker.RegressionBlockedError(open)
+	}
+	return nil
 }
 
 // isStory reports whether the picked ticket is a story: ticket-kind when it is

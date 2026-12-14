@@ -417,6 +417,44 @@ func (t *Tracker) ListByStatus(ctx context.Context, status string) ([]tracker.Is
 	return issues, nil
 }
 
+// OpenRegressions returns the open issues (never pull requests) carrying the
+// tracker.RegressionLabel, oldest first (optivem/gh-optivem#395). A failed or
+// unparseable listing is an error, never "none open".
+func (t *Tracker) OpenRegressions(ctx context.Context) ([]tracker.Issue, error) {
+	repo, err := t.resolveRepo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "--paginate",
+		"repos/"+repo+"/issues?state=open&labels="+tracker.RegressionLabel+"&sort=created&direction=asc&per_page=100", "--jq", ".[]")
+	if err != nil {
+		return nil, fmt.Errorf("github: list the open regression bugs of %s: %w", repo, err)
+	}
+	var issues []tracker.Issue
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		var li listedIssue
+		if err := json.Unmarshal([]byte(line), &li); err != nil {
+			return nil, fmt.Errorf("github: parse the open regression bugs of %s: %w", repo, err)
+		}
+		if len(li.PullRequest) > 0 && string(li.PullRequest) != "null" {
+			continue
+		}
+		if !li.hasLabel(tracker.RegressionLabel) {
+			continue
+		}
+		issues = append(issues, tracker.Issue{
+			ID:     strconv.Itoa(li.Number),
+			Title:  li.Title,
+			URL:    li.HTMLURL,
+			Handle: encodeHandle(repo, li.Number),
+		})
+	}
+	return issues, nil
+}
+
 // hasLabel reports whether the issue carries the label name.
 func (r restIssue) hasLabel(name string) bool {
 	for _, l := range r.Labels {

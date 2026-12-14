@@ -84,7 +84,7 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	if !ok {
 		fail(fmt.Errorf("the %s tracker cannot list its ready stories; pass an issue", cfg.Project.Provider))
 	}
-	stories, err := readyStories(ctx, tr, lister)
+	stories, err := readyStories(ctx, tr, lister, cmd.ErrOrStderr())
 	fail(err)
 	located, err := repolocator.Resolve(cfg, f.workspace, "")
 	fail(err)
@@ -119,8 +119,17 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 // readyStories reads the queue: the stories whose tests were sent back first
 // (optivem/gh-optivem#392, sentBackStories), then the ready ones (Ready),
 // each oldest first, with each story's use case from its body.
-func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister) ([]batch.Story, error) {
+//
+// While a regression bug is open (optivem/gh-optivem#395) the Ready stories are
+// skipped, with the reason written to out, and the sent-back stories stay; the
+// regression bug itself stays too. A failed read of the open regressions fails
+// the batch, never reads as "none open".
+func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister, out io.Writer) ([]batch.Story, error) {
 	issues, err := sentBackStories(ctx, tr, lister)
+	if err != nil {
+		return nil, err
+	}
+	open, err := tracker.OpenRegressions(ctx, tr)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +137,15 @@ func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.Status
 	if err != nil {
 		return nil, fmt.Errorf("read the ready stories: %w", err)
 	}
-	issues = append(issues, ready...)
+	var newWork []tracker.Issue
+	for _, i := range ready {
+		if tracker.BlocksNewWork(tracker.StatusReady, i.Handle, open) {
+			fmt.Fprintf(out, "Skipping #%s %s: %v\n", i.ID, i.Title, tracker.RegressionBlockedError(open))
+			continue
+		}
+		newWork = append(newWork, i)
+	}
+	issues = append(issues, newWork...)
 	stories := make([]batch.Story, 0, len(issues))
 	for _, i := range issues {
 		body, err := tr.ReadBody(ctx, i)

@@ -85,3 +85,36 @@ func TestListByStatus_UnknownStatus(t *testing.T) {
 		}
 	}
 }
+
+var regressionArgs = []string{"api", "-H", apiVersionHeader, "--paginate",
+	"repos/optivem/shop/issues?state=open&labels=regression&sort=created&direction=asc&per_page=100", "--jq", ".[]"}
+
+// Open regression bugs: the labelled open issues, never a pull request, none
+// when the listing is empty, and an error (never "none open") when it fails
+// (optivem/gh-optivem#395).
+func TestOpenRegressions(t *testing.T) {
+	out := `{"number":21,"title":"Regression: shouldA","html_url":"https://github.com/optivem/shop/issues/21","labels":[{"name":"regression"},{"name":"P0"}]}
+{"number":22,"title":"pr","html_url":"https://github.com/optivem/shop/pull/22","pull_request":{"url":"x"},"labels":[{"name":"regression"}]}
+`
+	f := newFakeRunner(t)
+	f.on(regressionArgs, []byte(out), nil)
+	tr, _ := New(repoURL, f)
+	got, err := tr.OpenRegressions(context.Background())
+	if err != nil || len(got) != 1 || got[0].Handle != "optivem/shop#21" || got[0].Title != "Regression: shouldA" {
+		t.Fatalf("OpenRegressions = %v, %v; want only optivem/shop#21", got, err)
+	}
+
+	f = newFakeRunner(t)
+	f.on(regressionArgs, nil, nil)
+	tr, _ = New(repoURL, f)
+	if got, err := tr.OpenRegressions(context.Background()); err != nil || len(got) != 0 {
+		t.Errorf("none open: got %v, %v", got, err)
+	}
+
+	f = newFakeRunner(t)
+	f.on(regressionArgs, nil, errors.New("HTTP 403"))
+	tr, _ = New(repoURL, f)
+	if _, err := tr.OpenRegressions(context.Background()); err == nil {
+		t.Error("a failed listing must be an error, not none open")
+	}
+}

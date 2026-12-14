@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	ghtracker "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
 	"github.com/optivem/gh-optivem/internal/devworkflow/ticketstatus"
 )
@@ -600,7 +601,7 @@ func sendBack(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, re
 
 const (
 	humanLabel      = "human"
-	regressionLabel = "regression"
+	regressionLabel = tracker.RegressionLabel
 	p0Label         = "P0"
 )
 

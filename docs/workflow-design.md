@@ -343,3 +343,12 @@ Deferred during design; not yet settled:
   handling both internally.
 - **`fix-*` inventory** — the closed set of failure kinds and their `fix-<kind>.md`
   prompts need enumerating; the convention assumes the prompt exists.
+
+**No new story work while a regression bug is open (optivem/gh-optivem#395).** Before a claim
+from Backlog or Ready (a named ticket or the batch picker) the run lists the open issues
+labelled `regression` and, if there is one, refuses naming them, changing nothing; the batch
+picker skips the Ready stories with that reason and keeps going. Still allowed: the regression
+bug itself, sent-back stories (Tests In Progress) and Tests Approved → Code In Progress
+(finishing an approved story is not new work). A failed read stops the run, never "none open".
+Only the GitHub tracker can list regressions; the markdown tracker has no labels, so claims
+from Backlog or Ready on it fail loudly as unsupported.

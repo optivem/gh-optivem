@@ -20,6 +20,13 @@ type statusTracker struct {
 	statuses []string
 	claimErr error
 	kind     string
+	// regressions are the open regression bugs; regErr fails the read.
+	regressions []tracker.Issue
+	regErr      error
+}
+
+func (s *statusTracker) OpenRegressions(context.Context) ([]tracker.Issue, error) {
+	return s.regressions, s.regErr
 }
 
 func (s *statusTracker) SetStatus(_ context.Context, handle, status string) error {
@@ -141,5 +148,77 @@ func TestMoveToRefinementReadyAcceptance_CanonicalStatuses(t *testing.T) {
 	want := []string{"claim o/r#1 " + tracker.StatusBacklog + " -> " + tracker.StatusInRefinement, "o/r#1 " + tracker.StatusReady, "o/r#1 " + tracker.StatusInAcceptance}
 	if !reflect.DeepEqual(tk.statuses, want) {
 		t.Errorf("statuses = %q, want %q", tk.statuses, want)
+	}
+}
+
+// While a regression bug is open no new story work starts
+// (optivem/gh-optivem#395): a claim from Backlog or Ready is refused, naming
+// the regression, with nothing moved. The regression bug itself, a story
+// already approved (Tests Approved -> Code In Progress) are still claimed.
+func TestClaims_OpenRegressionBlocksNewWork(t *testing.T) {
+	reg := []tracker.Issue{{ID: "9", Title: "Regression: shouldB", Handle: "o/r#9"}}
+	for _, tc := range []struct {
+		name, handle string
+		move         func(actions, *statemachine.Context) statemachine.Outcome
+		stage        string
+		blocked      bool
+	}{
+		{"refinement from Backlog", "o/r#1", actions.moveToInRefinement, "", true},
+		{"story tests side from Ready", "o/r#1", actions.moveToInProgress, "tests", true},
+		{"bug from Ready", "o/r#1", actions.moveToInProgress, "", true},
+		{"the regression bug itself", "o/r#9", actions.moveToInProgress, "", false},
+		{"story code side", "o/r#1", actions.moveToInProgress, "code", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tk := newStatusActions()
+			tk.kind = "bug"
+			tk.regressions = reg
+			ctx := statemachine.NewContext()
+			ctx.Set(CtxKeyIssueHandle, tc.handle)
+			ctx.Set("issue-url", "https://github.com/o/r/issues/1")
+			if tc.stage != "" {
+				ctx.Set(CtxKeyStoryStage, tc.stage)
+				ctx.Set(CtxKeyStoryFixRun, false)
+			}
+			out := tc.move(a, ctx)
+			if tc.blocked {
+				if out.Err == nil || !strings.Contains(out.Err.Error(), "regression bug is open") || !strings.Contains(out.Err.Error(), "#9") {
+					t.Fatalf("err = %v, want a refusal naming #9", out.Err)
+				}
+				if len(tk.statuses) != 0 {
+					t.Errorf("moves = %q, want none", tk.statuses)
+				}
+				return
+			}
+			if out.Err != nil || len(tk.statuses) != 1 {
+				t.Errorf("err = %v, moves = %q, want one claim", out.Err, tk.statuses)
+			}
+		})
+	}
+}
+
+// A failed read of the regressions, or a tracker that cannot list them, stops
+// the claim: never read as "none open".
+func TestClaims_RegressionReadFailureStopsTheClaim(t *testing.T) {
+	a, tk := newStatusActions()
+	tk.regErr = errors.New("HTTP 403")
+	ctx := statemachine.NewContext()
+	ctx.Set(CtxKeyIssueHandle, "o/r#1")
+	if out := a.moveToInRefinement(ctx); out.Err == nil || !strings.Contains(out.Err.Error(), "HTTP 403") || len(tk.statuses) != 0 {
+		t.Errorf("err = %v, moves = %q, want the read error and no move", out.Err, tk.statuses)
+	}
+	a = newActions(Deps{Tracker: &fakeTracker{}, Stdout: &bytes.Buffer{}})
+	if out := a.moveToInRefinement(ctx); out.Err == nil || !strings.Contains(out.Err.Error(), "cannot list open regression bugs") {
+		t.Errorf("err = %v, want an unsupported-tracker error", out.Err)
+	}
+}
+
+// With no regression open, new work is claimed as before.
+func TestClaims_NoRegressionClaims(t *testing.T) {
+	a, tk := newStatusActions()
+	ctx := statemachine.NewContext()
+	ctx.Set(CtxKeyIssueHandle, "o/r#1")
+	if out := a.moveToInRefinement(ctx); out.Err != nil || len(tk.statuses) != 1 {
+		t.Errorf("err = %v, moves = %q, want one claim", out.Err, tk.statuses)
 	}
 }

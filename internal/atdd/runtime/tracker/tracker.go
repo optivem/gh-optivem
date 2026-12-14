@@ -241,6 +241,60 @@ type LabelReader interface {
 	Labels(ctx context.Context, i Issue) ([]string, error)
 }
 
+// RegressionLabel is the label of a regression Bug: a failing acceptance test
+// that belongs to no story (optivem/gh-optivem#394). `tickets acceptance fail`
+// files it; while one is open no new story work starts (#395).
+const RegressionLabel = "regression"
+
+// RegressionLister is the optional capability of a backend that can tell which
+// issues are open regression bugs (the github adapter, by label). A backend
+// without it (markdown: no labels, and regression bugs are filed on GitHub
+// only) cannot guard against a regression.
+type RegressionLister interface {
+	OpenRegressions(ctx context.Context) ([]Issue, error)
+}
+
+// OpenRegressions lists the open regression bugs of tr. A tracker that cannot
+// list them, or a failed read, is an error: never read as "none open"
+// (optivem/gh-optivem#395).
+func OpenRegressions(ctx context.Context, tr any) ([]Issue, error) {
+	rl, ok := tr.(RegressionLister)
+	if !ok {
+		return nil, fmt.Errorf("this tracker cannot list open regression bugs (label %q), so new story work cannot be checked against them: use the github tracker", RegressionLabel)
+	}
+	issues, err := rl.OpenRegressions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the open regression bugs: %w", err)
+	}
+	return issues, nil
+}
+
+// RegressionBlockedError is the refusal of new story work while regressions are
+// open: it names them.
+func RegressionBlockedError(open []Issue) error {
+	var refs []string
+	for _, i := range open {
+		refs = append(refs, "#"+i.ID+" "+i.Title)
+	}
+	return fmt.Errorf("a regression bug is open, so no new story work starts until it is fixed: %s", strings.Join(refs, "; "))
+}
+
+// BlocksNewWork reports whether claiming the ticket handle, from the status
+// from, is refused while regressions are open: a claim from Backlog or Ready
+// starts new work, except for a regression bug itself. Tests Approved -> Code
+// In Progress (a story already approved) and sent-back stories are not new work.
+func BlocksNewWork(from, handle string, open []Issue) bool {
+	if from != StatusBacklog && from != StatusReady {
+		return false
+	}
+	for _, i := range open {
+		if i.Handle == handle {
+			return false
+		}
+	}
+	return len(open) > 0
+}
+
 // StatusLister is the optional capability of a backend that lists its open
 // tickets by status (optivem/gh-optivem#320): `implement` with no issue reads
 // the ready queue (StatusReady) and counts the stories waiting for review

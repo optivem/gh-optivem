@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -261,17 +262,58 @@ func TestReadyStories_SentBackBeforeReady(t *testing.T) {
 	if _, err := tr.AddComment(ctx, pickedUp, tracker.PickedUpBy("run-a")); err != nil {
 		t.Fatal(err)
 	}
-	stories, err := readyStories(ctx, tr, tr)
+	queue := func(rt *regressionTracker) ([]string, string, error) {
+		var out bytes.Buffer
+		stories, err := readyStories(ctx, rt, rt, &out)
+		var ids []string
+		for _, s := range stories {
+			ids = append(ids, s.ID)
+		}
+		return ids, out.String(), err
+	}
+	ids, _, err := queue(&regressionTracker{Tracker: tr})
 	if err != nil {
 		t.Fatal(err)
-	}
-	var ids []string
-	for _, s := range stories {
-		ids = append(ids, s.ID)
 	}
 	if want := []string{"002-sent-back", "001-ready"}; !slices.Equal(ids, want) {
 		t.Errorf("queue = %q, want %q", ids, want)
 	}
+
+	// An open regression bug skips the Ready stories, with the reason, and
+	// keeps the sent-back one (optivem/gh-optivem#395).
+	open := []tracker.Issue{{ID: "9", Title: "Regression: shouldB", Handle: "o/r#9"}}
+	ids, out, err := queue(&regressionTracker{Tracker: tr, open: open})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"002-sent-back"}; !slices.Equal(ids, want) {
+		t.Errorf("queue with a regression = %q, want %q", ids, want)
+	}
+	if !strings.Contains(out, "regression bug is open") || !strings.Contains(out, "#9") {
+		t.Errorf("skip reason = %q, want it to name the open regression", out)
+	}
+
+	// A failed read of the regressions fails the batch, never "none open".
+	if _, _, err := queue(&regressionTracker{Tracker: tr, err: errors.New("boom")}); err == nil {
+		t.Error("a failed regression read must fail readyStories")
+	}
+	// A tracker that cannot list regressions fails loudly too.
+	var out2 bytes.Buffer
+	if _, err := readyStories(ctx, tr, tr, &out2); err == nil {
+		t.Error("a tracker without regression support must fail readyStories")
+	}
+}
+
+// regressionTracker adds a fixed open-regression list (or a read error) to a
+// tracker.
+type regressionTracker struct {
+	*markdown.Tracker
+	open []tracker.Issue
+	err  error
+}
+
+func (r *regressionTracker) OpenRegressions(context.Context) ([]tracker.Issue, error) {
+	return r.open, r.err
 }
 
 // statusLister lists fixed issues per status.
