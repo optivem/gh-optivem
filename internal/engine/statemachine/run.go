@@ -14,6 +14,17 @@ const (
 	visitMaxKey   = "visit-max"
 )
 
+// LoopCapKey holds the visit cap of the last capped node whose cap fired
+// (routed to on-max-visits): the per-run cap from max-visits-state when set,
+// else max-visits.
+const LoopCapKey = "loop-cap"
+
+// HaltAttemptNounParam is the halt-node param naming what a loop cap counts
+// (e.g. "fix attempt"). A halt that sets it reports the cap in its runtime
+// message ("after 1 fix attempt", "after 2 fix attempts"), so its static name
+// carries no count the diagram cannot know.
+const HaltAttemptNounParam = "attempt-noun"
+
 // Bind wires NodeFn values into every Node by consulting the engine's
 // registries:
 //
@@ -309,6 +320,7 @@ func (e *Engine) runProcess(process *Process, ctx *Context) error {
 		// pass) is never spent. Layered under maxDispatchesPerProcess,
 		// which still catches non-progressing loops the cap doesn't govern.
 		if maxVisits := node.maxVisits(ctx); maxVisits > 0 && visits[cur] >= maxVisits {
+			ctx.Set(LoopCapKey, maxVisits)
 			cur = node.Raw.OnMaxVisits
 			continue
 		}
@@ -381,7 +393,7 @@ func (e *Engine) routeAfterNode(process *Process, cur string, node Node, ctx *Co
 		return "", nil
 	}
 	if node.Kind == Halt {
-		return "", fmt.Errorf("process %q reached error end event %q: %s", process.ID, cur, node.Raw.Name)
+		return "", fmt.Errorf("process %q reached error end event %q: %s", process.ID, cur, haltMessage(node, ctx))
 	}
 	next, err := e.nextEdge(process, cur, ctx)
 	if err != nil {
@@ -535,4 +547,21 @@ func coerceValueToString(v any) string {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// haltMessage is a halt node's runtime message: its name, plus the loop cap
+// that fired ("after N <noun>s") when the halt names an attempt noun.
+func haltMessage(node Node, ctx *Context) string {
+	noun := strings.TrimSpace(node.Raw.Params[HaltAttemptNounParam])
+	if noun == "" {
+		return node.Raw.Name
+	}
+	n, ok := ctx.Get(LoopCapKey).(int)
+	if !ok || n <= 0 {
+		return node.Raw.Name
+	}
+	if n != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%s: after %d %s", node.Raw.Name, n, noun)
 }

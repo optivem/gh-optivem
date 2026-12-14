@@ -3857,7 +3857,11 @@ processes:
       # headline (it doubles as the diagram workflow label).
       - id: FIX_LOOP_EXHAUSTED
         type: halt
-        name: "Fix Loop Exhausted — failing tests still red after 2 fix attempts (review the last test output; adjudicate system code vs. test)"
+        name: "Fix Loop Exhausted — failing tests still red (review the last test output; adjudicate system code vs. test)"
+        params:
+          # The cap that fired goes into the runtime halt message ("after 1
+          # fix attempt"), from fix-retries when set (optivem/gh-optivem#362).
+          attempt-noun: fix attempt
 
       # A rejected fixer dispatch is NOT a fix attempt. The fixer call-
       # activity is category:human; when the operator declines it (or any
@@ -3866,8 +3870,8 @@ processes:
       # EXECUTE_AGENT_REJECTED_END — approval-outcome is shared State, so it
       # is observable here. Without this branch the rejected (never-run)
       # dispatch would loop back to RUN_TESTS, count as a max-visits visit,
-      # and after two such laps fire a misleading FIX_LOOP_EXHAUSTED
-      # ("2 fix attempts" that never happened). Routing reject to its own
+      # and after the cap's laps fire a misleading FIX_LOOP_EXHAUSTED
+      # (fix attempts that never happened). Routing reject to its own
       # honest terminal keeps the count truthful. Same reasoning as the
       # `fix` process's FIX_REJECTED_END: reject must halt, not loop,
       # because the downstream (RUN_TESTS) is a re-run of the failing step.
@@ -4005,7 +4009,11 @@ processes:
       # from the attempt count + the must-fail-still-green framing.
       - id: FIX_LOOP_EXHAUSTED
         type: halt
-        name: "Fix Loop Exhausted — must-fail tests still green after 2 fix attempts (no failure output exists; adjudicate system behaviour vs. test expectation)"
+        name: "Fix Loop Exhausted — must-fail tests still green (no failure output exists; adjudicate system behaviour vs. test expectation)"
+        params:
+          # The cap that fired goes into the runtime halt message ("after 1
+          # fix attempt"), from fix-retries when set (optivem/gh-optivem#362).
+          attempt-noun: fix attempt
 
       # Mirror of the verify-tests-pass guard: a rejected fixer dispatch is
       # NOT a fix attempt. The fixer is category:human; a decline writes
@@ -5887,7 +5895,11 @@ processes:
       # is the automated-recovery-exhausted verdict.
       - id: AGENT_FIX_EXHAUSTED
         type: halt
-        name: "Agent Fix Exhausted — ${task-name} output still invalid after 2 fix attempts (widen scope or adjudicate)"
+        name: "Agent Fix Exhausted — ${task-name} output still invalid (widen scope or adjudicate)"
+        params:
+          # The cap that fired goes into the runtime halt message ("after 1
+          # fix attempt"), from fix-retries when set (optivem/gh-optivem#362).
+          attempt-noun: fix attempt
 
     sequence-flows:
       - {from: APPROVE_PRE,                   to: GATE_APPROVED_PRE}
@@ -6014,7 +6026,11 @@ processes:
       # the concise headline (doubles as the diagram workflow label).
       - id: COMMAND_FIX_EXHAUSTED
         type: halt
-        name: "Command Fix Exhausted — ${command} still failing after 2 fix attempts (likely out of fixer scope)"
+        name: "Command Fix Exhausted — ${command} still failing (likely out of fixer scope)"
+        params:
+          # The cap that fired goes into the runtime halt message ("after 1
+          # fix attempt"), from fix-retries when set (optivem/gh-optivem#362).
+          attempt-noun: fix attempt
 
     sequence-flows:
       - {from: APPROVE_PRE,            to: GATE_APPROVED_PRE}

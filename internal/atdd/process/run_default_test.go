@@ -1,6 +1,7 @@
 package process_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -390,14 +391,23 @@ func TestVerifyTests_FixLoopHaltsAtCap(t *testing.T) {
 		proc        string
 		testOutcome string
 		succeeded   bool
+		// fixRetries presets the fix-retries cap (max-visits-state); 0
+		// leaves the node's max-visits (2).
+		fixRetries int
+		attempts   int
+		wantMsg    string
 	}{
 		// verify-tests-pass routes to FIX when tests unexpectedly FAIL.
-		{proc: "verify-tests-pass", testOutcome: "fail", succeeded: false},
+		{proc: "verify-tests-pass", testOutcome: "fail", succeeded: false, attempts: 2, wantMsg: "after 2 fix attempts"},
 		// verify-tests-fail routes to FIX when must-fail tests unexpectedly PASS.
-		{proc: "verify-tests-fail", testOutcome: "pass", succeeded: true},
+		{proc: "verify-tests-fail", testOutcome: "pass", succeeded: true, attempts: 2, wantMsg: "after 2 fix attempts"},
+		// A story caps the loop at one pass (fix-retries: 1); the halt
+		// message reports that cap, not a fixed 2 (optivem/gh-optivem#362).
+		{proc: "verify-tests-pass", testOutcome: "fail", succeeded: false, fixRetries: 1, attempts: 1, wantMsg: "after 1 fix attempt"},
+		{proc: "verify-tests-pass", testOutcome: "fail", succeeded: false, fixRetries: 2, attempts: 2, wantMsg: "after 2 fix attempts"},
 	}
 	for _, c := range cases {
-		t.Run(c.proc, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/fix-retries=%d", c.proc, c.fixRetries), func(t *testing.T) {
 			eng, err := process.Load()
 			if err != nil {
 				t.Fatalf("Load: %v", err)
@@ -472,9 +482,15 @@ func TestVerifyTests_FixLoopHaltsAtCap(t *testing.T) {
 			ctx := statemachine.NewContext()
 			ctx.Params["suite"] = "acceptance"
 			ctx.Params["test-names"] = "synthetic-test"
+			if c.fixRetries > 0 {
+				ctx.Set("fix-retries", c.fixRetries)
+			}
 			err = eng.RunProcess(c.proc, ctx)
 			if err == nil {
 				t.Fatalf("RunProcess(%s) returned nil; want halt at FIX_LOOP_EXHAUSTED", c.proc)
+			}
+			if msg := err.Error(); !strings.HasSuffix(msg, c.wantMsg) || strings.Contains(msg, c.wantMsg+"s") {
+				t.Errorf("RunProcess(%s) error = %q; want the halt message to end %q", c.proc, msg, c.wantMsg)
 			}
 			if !strings.Contains(err.Error(), "FIX_LOOP_EXHAUSTED") {
 				t.Fatalf("RunProcess(%s) error = %q; want it to reference FIX_LOOP_EXHAUSTED", c.proc, err.Error())
@@ -482,10 +498,10 @@ func TestVerifyTests_FixLoopHaltsAtCap(t *testing.T) {
 			if strings.Contains(err.Error(), "exceeded") {
 				t.Errorf("RunProcess(%s) hit the maxDispatchesPerProcess backstop, not the max-visits cap: %q", c.proc, err.Error())
 			}
-			// N=2 fix attempts => RUN_TESTS runs on laps 1, 2, and 3 (the
-			// 3rd lap routes to the halt at the FIX arrival, before re-run).
-			if runCommandCalls != 3 {
-				t.Errorf("run-command fired %d time(s), want 3 (N+1) — the cap must halt after exactly 2 fix attempts", runCommandCalls)
+			// N fix attempts => RUN_TESTS runs on laps 1..N+1 (the last lap
+			// routes to the halt at the FIX arrival, before re-run).
+			if runCommandCalls != c.attempts+1 {
+				t.Errorf("run-command fired %d time(s), want %d (N+1) — the cap must halt after exactly %d fix attempt(s)", runCommandCalls, c.attempts+1, c.attempts)
 			}
 		})
 	}

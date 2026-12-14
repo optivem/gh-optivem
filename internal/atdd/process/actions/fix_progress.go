@@ -2,7 +2,7 @@
 //
 // The verify-tests-pass loop (RUN_TESTS → GATE_TESTS_OUTCOME → fail →
 // FIX_UNEXPECTED_FAILING_TESTS → RUN_TESTS) is bounded by a *count* cap
-// (max-visits: 2 → FIX_LOOP_EXHAUSTED). A count cap cannot distinguish a
+// (max-visits: 2, or fix-retries when set → FIX_LOOP_EXHAUSTED). A count cap cannot distinguish a
 // fixer that is making progress but not yet done from one that is
 // spinning — editing without changing the failure at all. This action
 // adds the behaviour-based half (plan 20260615-1845 Step 4): it
