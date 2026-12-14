@@ -24,9 +24,11 @@ const ActionCheckTestsLive = "check-tests-live"
 // checkTestsLive is the check-tests-live service task: each new test is run
 // with its expected value flipped (the flipped tests of one file in one run),
 // and the step fails naming each test that still passes (State
-// not-live-tests). The system is still running from the verify.
+// not-live-tests). The system is still running from the verify. On
+// characterize the finding goes to the tests-live gate instead
+// (gateTestCheck, optivem/gh-optivem#358).
 func (a actions) checkTestsLive(ctx *statemachine.Context) statemachine.Outcome {
-	return testcheck.LivenessNode(a.liveCheckInputs, liveTestRunner{a: a}, a.deps.Out.Phase)(ctx)
+	return gateTestCheck(ctx, testcheck.LivenessNode(a.liveCheckInputs, liveTestRunner{a: a}, a.deps.Out.Phase), testcheck.CtxKeyNotLiveTests, CtxKeyTestsLive)
 }
 
 // liveEnumLayers are the layers the liveness check also scans for enum

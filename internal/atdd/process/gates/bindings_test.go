@@ -95,6 +95,8 @@ func TestRegisterAll_AllBindingsRegistered(t *testing.T) {
 		"characterize",
 		"gated",
 		"stand-ins-changed",
+		"weak-assertions-ok",
+		"tests-live",
 		"criteria-deleted",
 		"refactor-signal",
 		"real-kind",

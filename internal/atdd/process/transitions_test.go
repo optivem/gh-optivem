@@ -89,6 +89,8 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		"write-legacy-acceptance-tests",
 		"fix-characterization-failing-tests",
 		"fix-characterization-passing-tests",
+		"fix-weak-assertions",
+		"fix-tests-not-live",
 		// MID — command tasks
 		"restart-external-systems",
 		"stop-system",
@@ -1577,6 +1579,10 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		// The story's one trunk CI fix (optivem/gh-optivem#322): bounded by
 		// FIX_TRUNK_CI's max-visits 1, the second arrival hands to a person.
 		"change-system-behavior: GATE_CI_FIX_TESTS -> FIX_TRUNK_CI": true,
+		// Characterize's test-check fixers (optivem/gh-optivem#358): bounded
+		// by max-visits 1, the second arrival hands to a person.
+		"characterize-acceptance-tests: FIX_WEAK_ASSERTIONS -> VERIFY_TESTS_PASS_ACCEPTANCE": true,
+		"characterize-acceptance-tests: FIX_TESTS_NOT_LIVE -> VERIFY_TESTS_PASS_ACCEPTANCE":  true,
 	}
 	got := map[string]bool{}
 	for name, p := range eng.Processes {

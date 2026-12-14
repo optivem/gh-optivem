@@ -226,6 +226,15 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("characterize", b.characterize)
 	r.Register("gated", b.gated)
 	r.Register("stand-ins-changed", b.standInsChanged)
+	// weak-assertions-ok / tests-live: on characterize, check-weak-assertions
+	// and check-tests-live stamp them; false routes to one fixer retry, then
+	// a person (optivem/gh-optivem#358).
+	r.Register("weak-assertions-ok", func(ctx *statemachine.Context) statemachine.Outcome {
+		return boolStateGate(ctx, "weak-assertions-ok")
+	})
+	r.Register("tests-live", func(ctx *statemachine.Context) statemachine.Outcome {
+		return boolStateGate(ctx, "tests-live")
+	})
 	// criteria-deleted: apply-ac-policy stamps it; false when spec.yaml says
 	// criteriaAtGreen: keep, so there is nothing for COMMIT_AC_POLICY to commit.
 	// Story flow over two PRs (optivem/gh-optivem#318): story-stage is

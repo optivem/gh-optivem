@@ -2229,20 +2229,77 @@ processes:
 
       # The new tests are green: each must assert the outcome the use case
       # produces, not only success / no error (optivem/gh-optivem#287). A weak
-      # test fails the step, naming it (State weak-assertion-tests).
+      # test (State weak-assertion-tests names it) goes to one fixer retry,
+      # then a person (optivem/gh-optivem#358).
       - id: CHECK_WEAK_ASSERTIONS
         type: service-task
         action: check-weak-assertions
         name: "Check New Tests Assert an Outcome"
 
+      - id: GATE_WEAK_ASSERTIONS_OK
+        type: branch
+        binding: weak-assertions-ok
+        name: "New Tests Assert an Outcome?"
+
+      # One retry (optivem/gh-optivem#358): the fixer strengthens the weak
+      # assertions to pin the outcome the system produces, never the system
+      # code; then the verify and the checks re-run.
+      - id: FIX_WEAK_ASSERTIONS
+        type: sub-flow
+        process: fix-weak-assertions
+        name: "Strengthen the Weak Assertions"
+        max-visits: 1
+        on-max-visits: HAND_WEAK_ASSERTIONS_TO_HUMAN
+
+      - id: HAND_WEAK_ASSERTIONS_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Check new tests assert an outcome (the fixer's retry)"
+          decision: "the listed tests still assert no outcome (or only success / no error) after the fixer's retry. Strengthen each assertion to pin the outcome the system produces today, or say what it must check, then remove the label."
+
       # The new tests are green here, which proves nothing about a test that
       # passes whatever it expects: each is run with its expected value
       # flipped and must fail (optivem/gh-optivem#310). A test that still
-      # passes fails the step, naming it (State not-live-tests).
+      # passes (State not-live-tests names it) goes to one fixer retry, then
+      # a person (optivem/gh-optivem#358).
       - id: CHECK_TESTS_LIVE
         type: service-task
         action: check-tests-live
         name: "Check New Tests Fail With Their Expectation Flipped"
+
+      - id: GATE_TESTS_LIVE
+        type: branch
+        binding: tests-live
+        name: "New Tests Fail With Their Expectation Flipped?"
+
+      # One retry (optivem/gh-optivem#358): the fixer makes each assertion
+      # observe the value the system produces, never the system code; then
+      # the verify and the checks re-run.
+      - id: FIX_TESTS_NOT_LIVE
+        type: sub-flow
+        process: fix-tests-not-live
+        name: "Make the Tests Assert What the System Produces"
+        max-visits: 1
+        on-max-visits: HAND_TESTS_NOT_LIVE_TO_HUMAN
+
+      - id: HAND_TESTS_NOT_LIVE_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Check new tests fail with their expectation flipped (the fixer's retry)"
+          decision: "the listed tests still pass with their expected value flipped after the fixer's retry, so they do not observe the system's outcome. Make each assertion check the value the system produces, or say what it must check, then remove the label."
+
+      # Without a ticket in State the hand-offs do nothing and these halt.
+      - id: WEAK_ASSERTIONS_EXHAUSTED
+        type: halt
+        name: "Weak Assertions — new tests still assert no outcome after the fixer's retry (strengthen the listed assertions)"
+
+      - id: TESTS_NOT_LIVE_EXHAUSTED
+        type: halt
+        name: "Tests Not Live — new tests still pass with their expectation flipped after the fixer's retry (make the listed assertions observe the system)"
 
       - id: COMMIT_ACCEPTANCE_TESTS
         type: sub-flow
@@ -2266,8 +2323,16 @@ processes:
       - {from: COMPILE_TESTS,                 to: START_SYSTEM}
       - {from: START_SYSTEM,                  to: VERIFY_TESTS_PASS_ACCEPTANCE}
       - {from: VERIFY_TESTS_PASS_ACCEPTANCE,  to: CHECK_WEAK_ASSERTIONS}
-      - {from: CHECK_WEAK_ASSERTIONS,         to: CHECK_TESTS_LIVE}
-      - {from: CHECK_TESTS_LIVE,              to: COMMIT_ACCEPTANCE_TESTS}
+      - {from: CHECK_WEAK_ASSERTIONS,         to: GATE_WEAK_ASSERTIONS_OK}
+      - {from: GATE_WEAK_ASSERTIONS_OK,       to: CHECK_TESTS_LIVE,              when: "weak-assertions-ok == true"}
+      - {from: GATE_WEAK_ASSERTIONS_OK,       to: FIX_WEAK_ASSERTIONS,           when: "weak-assertions-ok == false"}
+      - {from: FIX_WEAK_ASSERTIONS,           to: VERIFY_TESTS_PASS_ACCEPTANCE}
+      - {from: HAND_WEAK_ASSERTIONS_TO_HUMAN, to: WEAK_ASSERTIONS_EXHAUSTED}
+      - {from: CHECK_TESTS_LIVE,              to: GATE_TESTS_LIVE}
+      - {from: GATE_TESTS_LIVE,               to: COMMIT_ACCEPTANCE_TESTS,       when: "tests-live == true"}
+      - {from: GATE_TESTS_LIVE,               to: FIX_TESTS_NOT_LIVE,            when: "tests-live == false"}
+      - {from: FIX_TESTS_NOT_LIVE,            to: VERIFY_TESTS_PASS_ACCEPTANCE}
+      - {from: HAND_TESTS_NOT_LIVE_TO_HUMAN,  to: TESTS_NOT_LIVE_EXHAUSTED}
       - {from: COMMIT_ACCEPTANCE_TESTS,       to: VALIDATE_CHANNELS_REGISTERED}
       - {from: VALIDATE_CHANNELS_REGISTERED,  to: CHARACTERIZE_ACCEPTANCE_TESTS_END}
 
@@ -5098,6 +5163,58 @@ processes:
       - {from: GATE_STAND_INS_CHANGED,  to: RESTART_EXTERNAL_SYSTEMS, when: "stand-ins-changed == true"}
       - {from: GATE_STAND_INS_CHANGED,  to: FIX_CHAR_PASS_END,        when: "stand-ins-changed == false"}
       - {from: RESTART_EXTERNAL_SYSTEMS, to: FIX_CHAR_PASS_END}
+
+  # The test-check fixers of characterize (optivem/gh-optivem#358): the
+  # characterization test fixer, dispatched when a green test asserts no
+  # outcome (fix-weak-assertions) or still passes with its expected value
+  # flipped (fix-tests-not-live). verify_failure_output holds the check's
+  # finding. It may only strengthen the test's assertion to pin the observed
+  # outcome, never change system code: the write scope is the test side
+  # without the stand-ins (so no stand-in restart follows); it reads the
+  # system code.
+  fix-weak-assertions:
+    name: "Strengthen Weak Assertions"
+    start: EXECUTE_AGENT
+    nodes:
+      - id: EXECUTE_AGENT
+        type: sub-flow
+        process: execute-agent
+        name: "Dispatch the Agent"
+        params:
+          task-name: fix-weak-assertions
+          agent: characterization-test-fixer
+          category: test-agent
+        read:  [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, use-cases-path, system-path, common, common-domain]
+        write: [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter]
+
+      - id: FIX_WEAK_ASSERTIONS_END
+        type: end-event
+        name: "Weak Assertions Strengthened"
+
+    sequence-flows:
+      - {from: EXECUTE_AGENT, to: FIX_WEAK_ASSERTIONS_END}
+
+  fix-tests-not-live:
+    name: "Make Tests Assert What the System Produces"
+    start: EXECUTE_AGENT
+    nodes:
+      - id: EXECUTE_AGENT
+        type: sub-flow
+        process: execute-agent
+        name: "Dispatch the Agent"
+        params:
+          task-name: fix-tests-not-live
+          agent: characterization-test-fixer
+          category: test-agent
+        read:  [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, use-cases-path, system-path, common, common-domain]
+        write: [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter]
+
+      - id: FIX_TESTS_NOT_LIVE_END
+        type: end-event
+        name: "Tests Made Live"
+
+    sequence-flows:
+      - {from: EXECUTE_AGENT, to: FIX_TESTS_NOT_LIVE_END}
 
   # Characterize's stand-in restart (plan 20261110-1130, 2e): rebuilds and
   # recreates only the external-system stand-ins (the compose services built

@@ -9,6 +9,8 @@ You were dispatched as `${task-name}`:
 
 - `fix-characterization-failing-tests`: tests expected to pass failed (or the build broke).
 - `fix-characterization-passing-tests`: tests expected to fail passed. There is usually no failure output; re-run the single test from `Bash` if you need its runtime behaviour.
+- `fix-weak-assertions`: the tests pass, but `verify_failure_output` lists tests that assert no outcome, or only success / no error. Strengthen each listed test's assertion to pin the outcome the system produces today (the value it returns, the state it leaves), found in the system code or by running the test. Strengthen the assertion only, never change the system code.
+- `fix-tests-not-live`: the tests pass, but `verify_failure_output` lists tests that still pass with their expected value flipped, so the assertion does not observe the system's outcome. Make each listed test's assertion check the value the system produces. Strengthen the assertion only, never change the system code.
 
 ## Inputs
 
@@ -41,4 +43,5 @@ ${scope-block}
 
 - **Never change the system code**, even when it looks buggy. A suspected bug is characterized as-is: name it in your diagnosis.
 - **Never weaken or remove an assertion.** Changing an expected value to the system's real value is a fix; deleting an assertion, loosening it (exact to contains, a value to any value), catching the failure or disabling the test is not. Moving an assertion to another place is fine. Removed assertion lines halt the run at the next safety gate.
+- For `fix-weak-assertions` and `fix-tests-not-live`, the only fix is a stronger assertion: the test keeps its setup and input, and asserts the observed outcome exactly. Steps 3 and 4 apply as "the test is wrong".
 - For an unexpected pass, suspect the test first: it may not reach its assertion, or its input may not exercise the path it names. Tighten it until it observes the system's real behaviour. If it already does (the assertion runs on the right path) and it passes only because a layer it was expected to wait for already exists, the pass is correct: make no edits and say so.

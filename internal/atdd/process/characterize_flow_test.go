@@ -77,6 +77,13 @@ type charScenario struct {
 	// check-tests-live finds this test still passing with its expected
 	// value flipped (optivem/gh-optivem#310).
 	notLiveTest string
+	// check-weak-assertions finds this test weak, for the first weakChecks
+	// runs (optivem/gh-optivem#358); 0 with weakTest set: every run.
+	weakTest   string
+	weakChecks int
+	// check-tests-live finds notLiveTest for the first liveChecks runs; 0
+	// with notLiveTest set: every run.
+	liveChecks int
 	// Use cases already specced before the call (an earlier spec PR specced
 	// them as a dependency, optivem/gh-optivem#340).
 	specced map[string]bool
@@ -183,6 +190,8 @@ type charBinder struct {
 	systemChecks    int
 	assertionChecks int
 	progressChecks  int
+	weakRuns        int
+	liveRuns        int
 	// The verify expectation of the last at-verify-expectation gate, consumed
 	// by the next acceptance run (verify-tests-fail expects red).
 	lastExpectation string
@@ -271,7 +280,17 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	switch n {
 	case "record-start-commits", "delete-use-case-criteria",
 		"validate-channels-registered", "validate-external-systems-registered",
-		"snapshot-working-tree", "snapshot-stand-ins", "check-weak-assertions":
+		"snapshot-working-tree", "snapshot-stand-ins":
+	case "check-weak-assertions":
+		// As gateTestCheck on characterize: a finding stamps the gate false
+		// and becomes the failure output, it does not fail the step.
+		b.weakRuns++
+		weak := b.sc.weakTest != "" && (b.sc.weakChecks == 0 || b.weakRuns <= b.sc.weakChecks)
+		ctx.Set("weak-assertions-ok", !weak)
+		if weak {
+			ctx.Set("weak-assertion-tests", b.sc.weakTest)
+			ctx.Set("verify_failure_output", "check-weak-assertions: 1 new acceptance test(s) pass for any behaviour: "+b.sc.weakTest)
+		}
 	case "pick-next-use-case":
 		b.pickNextUseCase(ctx)
 	case "open-review-pr":
@@ -286,9 +305,12 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	case "start-review-branch":
 		ctx.Set("review-base", "main")
 	case "check-tests-live":
-		ctx.Set("not-live-tests", b.sc.notLiveTest)
-		if b.sc.notLiveTest != "" {
-			return statemachine.Outcome{Err: errors.New("check-tests-live: 1 new test(s) pass whatever they expect: " + b.sc.notLiveTest)}
+		b.liveRuns++
+		dead := b.sc.notLiveTest != "" && (b.sc.liveChecks == 0 || b.liveRuns <= b.sc.liveChecks)
+		ctx.Set("tests-live", !dead)
+		if dead {
+			ctx.Set("not-live-tests", b.sc.notLiveTest)
+			ctx.Set("verify_failure_output", "check-tests-live: 1 new test(s) pass whatever they expect: "+b.sc.notLiveTest)
 		}
 	case "open-use-case-ticket":
 		id := ctx.GetString("use-case-id")
@@ -975,8 +997,32 @@ func TestCharacterizeAcceptanceTests_OneAgent(t *testing.T) {
 	wantEdge(t, at, "COMPILE_TESTS", "START_SYSTEM", "")
 	wantEdge(t, at, "START_SYSTEM", "VERIFY_TESTS_PASS_ACCEPTANCE", "")
 	wantEdge(t, at, "VERIFY_TESTS_PASS_ACCEPTANCE", "CHECK_WEAK_ASSERTIONS", "")
-	wantEdge(t, at, "CHECK_WEAK_ASSERTIONS", "CHECK_TESTS_LIVE", "")
-	wantEdge(t, at, "CHECK_TESTS_LIVE", "COMMIT_ACCEPTANCE_TESTS", "")
+	wantEdge(t, at, "CHECK_WEAK_ASSERTIONS", "GATE_WEAK_ASSERTIONS_OK", "")
+	wantEdge(t, at, "GATE_WEAK_ASSERTIONS_OK", "CHECK_TESTS_LIVE", "weak-assertions-ok == true")
+	wantEdge(t, at, "GATE_WEAK_ASSERTIONS_OK", "FIX_WEAK_ASSERTIONS", "weak-assertions-ok == false")
+	wantEdge(t, at, "FIX_WEAK_ASSERTIONS", "VERIFY_TESTS_PASS_ACCEPTANCE", "")
+	wantEdge(t, at, "CHECK_TESTS_LIVE", "GATE_TESTS_LIVE", "")
+	wantEdge(t, at, "GATE_TESTS_LIVE", "COMMIT_ACCEPTANCE_TESTS", "tests-live == true")
+	wantEdge(t, at, "GATE_TESTS_LIVE", "FIX_TESTS_NOT_LIVE", "tests-live == false")
+	wantEdge(t, at, "FIX_TESTS_NOT_LIVE", "VERIFY_TESTS_PASS_ACCEPTANCE", "")
+	// One retry each, then a person (optivem/gh-optivem#358).
+	for fix, hand := range map[string]string{"FIX_WEAK_ASSERTIONS": "HAND_WEAK_ASSERTIONS_TO_HUMAN", "FIX_TESTS_NOT_LIVE": "HAND_TESTS_NOT_LIVE_TO_HUMAN"} {
+		raw := at.Nodes[fix].Raw
+		if raw.MaxVisits != 1 || raw.OnMaxVisits != hand {
+			t.Errorf("%s cap = (%d, %q), want (1, %s)", fix, raw.MaxVisits, raw.OnMaxVisits, hand)
+		}
+		if p := at.Nodes[hand].Raw.Process; p != "hand-to-human" {
+			t.Errorf("%s calls %q, want hand-to-human", hand, p)
+		}
+	}
+	for _, mid := range []string{"fix-weak-assertions", "fix-tests-not-live"} {
+		_, w, _ := eng.Scope(mid)
+		for _, k := range atdd.SystemImplementationPathKeys {
+			if slices.Contains(w, k) {
+				t.Errorf("%s may write %s; the fixer strengthens the assertion only, never the system code", mid, k)
+			}
+		}
+	}
 	wantEdge(t, at, "COMMIT_ACCEPTANCE_TESTS", "VALIDATE_CHANNELS_REGISTERED", "")
 	if p := at.Nodes["WRITE_LEGACY_ACCEPTANCE_TESTS"].Raw.Process; p != "write-legacy-acceptance-tests" {
 		t.Errorf("WRITE_LEGACY_ACCEPTANCE_TESTS calls %q", p)
@@ -1046,8 +1092,9 @@ func checkAcceptanceTestAgentScope(t *testing.T, eng *statemachine.Engine) {
 }
 
 // optivem/gh-optivem#310: once a use case's tests pass, the liveness check
-// runs before their commit; a test that passes whatever it expects fails the
-// step, naming it (nothing is committed).
+// runs before their commit. Without a ticket in State, a test that passes
+// whatever it expects gets one fixer retry, then the loop's halt names the
+// check (nothing is committed, optivem/gh-optivem#358).
 func TestCharacterizeAcceptanceTests_LivenessCheck(t *testing.T) {
 	setup := func(ctx *statemachine.Context) {
 		ctx.Set("characterize", true)
@@ -1062,12 +1109,85 @@ func TestCharacterizeAcceptanceTests_LivenessCheck(t *testing.T) {
 	run.wantInOrder(t, "cmd:run-tests", "action:check-tests-live", "commit:ACCEPTANCE TESTS (UC-001)")
 
 	run = runChar(t, "characterize-acceptance-tests", &charScenario{notLiveTest: "at_UC-001"}, setup)
-	if run.err == nil || !strings.Contains(run.err.Error(), "at_UC-001") {
-		t.Fatalf("err = %v, want the test that is not live named", run.err)
+	if run.err == nil || !strings.Contains(run.err.Error(), "TESTS_NOT_LIVE_EXHAUSTED") {
+		t.Fatalf("err = %v, want the TESTS_NOT_LIVE_EXHAUSTED halt", run.err)
 	}
 	if n := len(run.commits()); n != 0 {
 		t.Errorf("commits = %q, want none after a test that is not live", run.commits())
 	}
+}
+
+// optivem/gh-optivem#358: a weak-assertion or not-live finding dispatches the
+// characterization test fixer once (with the finding as its failure output),
+// then the verify and the checks re-run: a fixed test goes on to the commit;
+// a second finding hands the use case ticket to a person (the call ends,
+// nothing committed, no error halt).
+func TestCharacterize_TestChecksRetryOnceThenHuman(t *testing.T) {
+	for _, tc := range []struct {
+		name, check, task, gate string
+		sc                      func() *charScenario
+	}{
+		{"weak assertions", "action:check-weak-assertions", "fix-weak-assertions",
+			"human:Check new tests assert an outcome (the fixer's retry)",
+			func() *charScenario { return &charScenario{weakTest: "at_UC-001"} }},
+		{"not live", "action:check-tests-live", "fix-tests-not-live",
+			"human:Check new tests fail with their expectation flipped (the fixer's retry)",
+			func() *charScenario { return &charScenario{notLiveTest: "at_UC-001"} }},
+	} {
+		t.Run(tc.name+": pass after the fix", func(t *testing.T) {
+			sc := tc.sc()
+			sc.weakChecks, sc.liveChecks = 1, 1
+			sc.order = []string{"UC-001"}
+			sc.useCases = map[string]*charUseCase{"UC-001": {}}
+			run := runChar(t, "characterize", sc, nil)
+			if run.err != nil {
+				t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+			}
+			run.wantInOrder(t, tc.check, "agent:characterization-test-fixer", "cmd:run-tests", tc.check, "commit:ACCEPTANCE TESTS (UC-001)")
+			if n := run.count("agent:characterization-test-fixer"); n != 1 {
+				t.Errorf("fixer ran %d times, want 1", n)
+			}
+			fixer := fixerDispatch(run)
+			if got := fixer.params["task-name"]; got != tc.task {
+				t.Errorf("fixer task-name = %q, want %s", got, tc.task)
+			}
+		})
+		t.Run(tc.name+": hand-off", func(t *testing.T) {
+			sc := tc.sc()
+			sc.order = []string{"UC-001", "UC-002"}
+			sc.useCases = map[string]*charUseCase{"UC-001": {}, "UC-002": {}}
+			run := runChar(t, "characterize", sc, nil)
+			var handed *statemachine.HandedToHumanError
+			if !errors.As(run.err, &handed) {
+				t.Fatalf("err = %v, want HandedToHumanError\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+			}
+			if handed.Ticket != "https://github.com/o/r/issues/5-UC-001" {
+				t.Errorf("handed ticket %q, want UC-001's", handed.Ticket)
+			}
+			if n := run.count("agent:characterization-test-fixer"); n != 1 {
+				t.Errorf("fixer ran %d times, want 1 (one retry)", n)
+			}
+			if n := run.count(tc.check); n != 2 {
+				t.Errorf("%s ran %d times, want 2 (the check, then its re-run)", tc.check, n)
+			}
+			if last := run.events[len(run.events)-1]; last != tc.gate {
+				t.Errorf("the call must end at the hand-off %q; trail ends %q", tc.gate, last)
+			}
+			if n := run.count("commit:ACCEPTANCE TESTS (UC-001)"); n != 0 {
+				t.Errorf("tests committed %d times after the hand-off", n)
+			}
+		})
+	}
+}
+
+// fixerDispatch is the characterization test fixer's first dispatch.
+func fixerDispatch(run *charRun) agentDispatch {
+	for _, d := range run.agentParams {
+		if d.name == "characterization-test-fixer" {
+			return d
+		}
+	}
+	return agentDispatch{}
 }
 
 // A red acceptance run goes to the characterization test fixer (test code

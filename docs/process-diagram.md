@@ -1107,22 +1107,41 @@ flowchart TD
     START_SYSTEM["Start System<br/>system-suite = acceptance"]
     VERIFY_TESTS_PASS_ACCEPTANCE["Verify Acceptance Tests Pass — see § verify-tests-pass<br/>suite = acceptance"]
     CHECK_WEAK_ASSERTIONS[[Check New Tests Assert an Outcome]]
+    GATE_WEAK_ASSERTIONS_OK{New Tests Assert an Outcome?}
     CHECK_TESTS_LIVE[[Check New Tests Fail With Their Expectation Flipped]]
+    FIX_WEAK_ASSERTIONS[Strengthen the Weak Assertions — see § fix-weak-assertions]
+    GATE_TESTS_LIVE{New Tests Fail With Their Expectation Flipped?}
     COMMIT_ACCEPTANCE_TESTS["Commit Acceptance Tests, DSL and Drivers — see § commit<br/>category = test-commit"]
+    FIX_TESTS_NOT_LIVE[Make the Tests Assert What the System Produces — see § fix-tests-not-live]
     VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
     CHARACTERIZE_ACCEPTANCE_TESTS_END(( ))
+    HAND_TESTS_NOT_LIVE_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the listed tests still pass with their expected value flipped after the fixer's retry, so they do not observe the system's outcome. Make each assertion check the value the system produces, or say what it must check, then remove the label.<br/>gate = Check new tests fail with their expectation flipped (the fixer's retry)"]
+    HAND_WEAK_ASSERTIONS_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the listed tests still assert no outcome (or only success / no error) after the fixer's retry. Strengthen each assertion to pin the outcome the system produces today, or say what it must check, then remove the label.<br/>gate = Check new tests assert an outcome (the fixer's retry)"]
+    TESTS_NOT_LIVE_EXHAUSTED((⚡))
+    WEAK_ASSERTIONS_EXHAUSTED((⚡))
 
     WRITE_LEGACY_ACCEPTANCE_TESTS --> COMPILE_TESTS
     COMPILE_TESTS --> START_SYSTEM
     START_SYSTEM --> VERIFY_TESTS_PASS_ACCEPTANCE
     VERIFY_TESTS_PASS_ACCEPTANCE --> CHECK_WEAK_ASSERTIONS
-    CHECK_WEAK_ASSERTIONS --> CHECK_TESTS_LIVE
-    CHECK_TESTS_LIVE --> COMMIT_ACCEPTANCE_TESTS
+    CHECK_WEAK_ASSERTIONS --> GATE_WEAK_ASSERTIONS_OK
+    GATE_WEAK_ASSERTIONS_OK -- Yes --> CHECK_TESTS_LIVE
+    GATE_WEAK_ASSERTIONS_OK -- No --> FIX_WEAK_ASSERTIONS
+    FIX_WEAK_ASSERTIONS --> VERIFY_TESTS_PASS_ACCEPTANCE
+    HAND_WEAK_ASSERTIONS_TO_HUMAN --> WEAK_ASSERTIONS_EXHAUSTED
+    CHECK_TESTS_LIVE --> GATE_TESTS_LIVE
+    GATE_TESTS_LIVE -- Yes --> COMMIT_ACCEPTANCE_TESTS
+    GATE_TESTS_LIVE -- No --> FIX_TESTS_NOT_LIVE
+    FIX_TESTS_NOT_LIVE --> VERIFY_TESTS_PASS_ACCEPTANCE
+    HAND_TESTS_NOT_LIVE_TO_HUMAN --> TESTS_NOT_LIVE_EXHAUSTED
     COMMIT_ACCEPTANCE_TESTS --> VALIDATE_CHANNELS_REGISTERED
     VALIDATE_CHANNELS_REGISTERED --> CHARACTERIZE_ACCEPTANCE_TESTS_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class CHECK_TESTS_LIVE,CHECK_WEAK_ASSERTIONS,VALIDATE_CHANNELS_REGISTERED serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class TESTS_NOT_LIVE_EXHAUSTED,WEAK_ASSERTIONS_EXHAUSTED errorEndNode
 ```
 
 ## Characterize and Review Use Case Tests
@@ -1234,6 +1253,26 @@ flowchart TD
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class CHECK_STAND_INS_CHANGED,SNAPSHOT_STAND_INS serviceNode
+```
+
+## Make Tests Assert What the System Produces
+
+```mermaid
+flowchart TD
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = characterization-test-fixer<br/>category = test-agent<br/>task-name = fix-tests-not-live"]
+    FIX_TESTS_NOT_LIVE_END(( ))
+
+    EXECUTE_AGENT --> FIX_TESTS_NOT_LIVE_END
+```
+
+## Strengthen Weak Assertions
+
+```mermaid
+flowchart TD
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = characterization-test-fixer<br/>category = test-agent<br/>task-name = fix-weak-assertions"]
+    FIX_WEAK_ASSERTIONS_END(( ))
+
+    EXECUTE_AGENT --> FIX_WEAK_ASSERTIONS_END
 ```
 
 ## Hand to Human

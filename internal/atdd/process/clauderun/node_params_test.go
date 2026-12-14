@@ -310,11 +310,14 @@ func checkFixerParams(t *testing.T, fixers []agentDispatchSite) {
 			if s.params["verify-failure-output"] == "" {
 				t.Errorf("passing-tests fixer has no verify-failure-output node param on %v", s.path)
 			}
+		case "fix-weak-assertions", "fix-tests-not-live":
+			// The check's finding is verify_failure_output in State
+			// (optivem/gh-optivem#358).
 		default:
 			t.Errorf("characterization-test-fixer task-name = %q on %v", task, s.path)
 		}
 	}
-	for _, want := range []string{"fix-characterization-failing-tests", "fix-characterization-passing-tests"} {
+	for _, want := range []string{"fix-characterization-failing-tests", "fix-characterization-passing-tests", "fix-weak-assertions", "fix-tests-not-live"} {
 		if !tasks[want] {
 			t.Errorf("characterization-test-fixer never dispatched with task-name %s", want)
 		}
