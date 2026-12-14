@@ -59,20 +59,20 @@ actionlint -version
 
 ## Claude Code setup
 
-`gh optivem` ships Claude Code settings (`settings.json` permissions, hooks and env) and the `update-plan` slash command embedded in the binary; it does not manage `~/.claude/CLAUDE.md`. The generic skills (`/optivem:commit`, `/optivem:create-issue`, `/optivem:fix-bug`, `/optivem:solve-issues`, `/optivem:issue-triager`, ...) ship as the `optivem` Claude Code plugin: add the marketplace with `claude plugin marketplace add optivem/claude-skills`, then install it with `claude plugin install optivem@claude-skills`. `gh optivem claude setup` does the whole job; the pieces are also available individually.
+The Claude Code assets (skills, hooks, permission rules) ship as the `optivem` Claude Code plugin, not with `gh optivem`. Add the marketplace, install the plugin, then run `/optivem:setup` in Claude Code:
 
 ```bash
-gh optivem claude install     # copy the embedded slash commands (just update-plan) to ~/.claude/commands/
-gh optivem claude configure   # merge Optivem settings.json permissions, hooks and env into ~/.claude/ (does not touch ~/.claude/CLAUDE.md)
-gh optivem claude setup       # both of the above
-gh optivem claude check       # report drift without writing anything
+claude plugin marketplace add optivem/claude-skills
+claude plugin install optivem@claude-skills
 ```
 
-`install` skips files already up to date, overwrites changed ones, and prints a summary. `configure` is non-destructive — it never removes entries you added yourself. Re-run `setup` any time after upgrading the extension to pick up new or updated commands and settings.
+`gh optivem claude install`, `configure`, `setup` and `check` are deprecated: they write nothing, print where to go instead and exit 0. The next release removes them. If an earlier `gh optivem claude setup` ran on your machine, remove what it added:
 
-gh-optivem no longer reads or writes `~/.claude/CLAUDE.md` (it is yours to manage). If your `~/.claude/CLAUDE.md` mentions `/commit`, `/create-issue`, `/fix-bug`, `/solve-issues` or `/issue-triager`, rename them to the `/optivem:` form by hand.
+- the `Bash(*)` and `PowerShell(*)` allow rules in `~/.claude/settings.json` (they allow every shell command; `/optivem:setup` adds only the narrow rules it needs),
+- the PowerShell sound hooks (`Stop`, `Notification`) in `~/.claude/settings.json` (the plugin has its own),
+- `~/.claude/commands/update-plan.md`.
 
-`check` reports, for each embedded slash command, whether it is missing from `~/.claude/commands/`, differs in content, or is in sync; it also lists leftover copies in `~/.claude/commands/` of the commands the plugin replaced (`commit`, `create-issue`, `fix-bug`, `solve-issues`, `issue-triager`, `check-actions`, `coordinate-plans`, `create-plan`, `execute-plan`, `explain-plan`, `fix-sonar-warnings`, `refine-plan`, `review-plan`, `sync`) as "replaced by the optivem plugin: remove" and counts them as drift (`install` and `setup` never delete files; remove them yourself). Then it reports whether `settings.json` is missing any Optivem permissions or hooks. It exits non-zero when any drift is found, so it can gate CI.
+gh-optivem does not read or write `~/.claude/CLAUDE.md` (it is yours to manage). If your `~/.claude/CLAUDE.md` mentions `/commit`, `/create-issue`, `/fix-bug`, `/solve-issues` or `/issue-triager`, rename them to the `/optivem:` form by hand. Old copies of those commands in `~/.claude/commands/` (`commit`, `create-issue`, `fix-bug`, `solve-issues`, `issue-triager`, `check-actions`, `coordinate-plans`, `create-plan`, `execute-plan`, `explain-plan`, `fix-sonar-warnings`, `refine-plan`, `review-plan`, `sync`) duplicate the plugin skills; remove them by hand.
 
 ## Environment variables
 

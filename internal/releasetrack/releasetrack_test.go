@@ -14,7 +14,6 @@ func TestClassify(t *testing.T) {
 
 		{"internal/atdd/process/process-flow.yaml", ATDD},
 		{"internal/atdd/assets/runtime/agents/atdd/writer.md", ATDD},
-		{"internal/claude/assets/embed.go", ATDD},
 		{"implement_commands.go", ATDD},
 		{"characterize_commands_test.go", ATDD},
 		{"testdata/shop/gh-optivem-monolith-java.yaml", ATDD},
@@ -68,7 +67,7 @@ func TestDecide(t *testing.T) {
 	}{
 		{"atdd only", []string{"internal/atdd/a.go", "docs/x.md", "VERSION"}, Fast, false},
 		{"atdd plus scaffolding", []string{"internal/atdd/a.go", "internal/scaffolding/b.go"}, Full, true},
-		{"atdd plus shared", []string{"internal/claude/a.md", "go.sum"}, Full, true},
+		{"atdd plus shared", []string{"internal/atdd/a.md", "go.sum"}, Full, true},
 		{"atdd plus unlisted", []string{"internal/atdd/a.go", "newdir/x.go"}, Full, true},
 		{"workflow change", []string{".github/workflows/x.yml"}, Full, true},
 		{"only VERSION bump", []string{"VERSION"}, None, false},

@@ -56,7 +56,6 @@ var rules = []rule{
 	{"VERSION", Neutral},
 
 	{"internal/atdd/", ATDD},
-	{"internal/claude/", ATDD},
 	{"implement_commands.go", ATDD},
 	{"implement_commands_test.go", ATDD},
 	{"characterize_commands.go", ATDD},

@@ -25,7 +25,6 @@ One-time, before your first project: install `gh`, `gh-optivem` itself and your 
 ```bash
 gh extension install optivem/gh-optivem
 gh optivem environment setup
-gh optivem claude setup
 claude plugin marketplace add optivem/claude-skills
 claude plugin install optivem@claude-skills
 ```

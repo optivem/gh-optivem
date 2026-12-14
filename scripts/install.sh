@@ -56,11 +56,3 @@ gh extension install --force .
 
 log "verifying"
 gh optivem --version
-
-# Push the embedded Claude assets to ~/.claude/ using the binary we just built,
-# so the freshly-installed slash commands (execute-plan, create-plan, …) and
-# config (settings.json) match this working copy. setup = install
-# (commands → ~/.claude/commands/) then configure (non-destructive merge of
-# settings.json; ~/.claude/CLAUDE.md is not touched). Both steps are idempotent.
-log "gh optivem claude setup (install commands + merge config)"
-gh optivem claude setup

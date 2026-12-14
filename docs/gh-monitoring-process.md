@@ -6,7 +6,7 @@ The acceptance stage workflow is `gh-acceptance-stage.yml`. It always runs at `v
 
 The first job, **Pick Gate**, diffs the last `vX.Y.Z` release tag against HEAD and picks a track (path rules: `internal/releasetrack`):
 
-- **Fast:** only ATDD paths changed (`internal/atdd/`, `internal/claude/`, the `implement` / `characterize` commands, `testdata/`, `docs/`, `plans/`, `reports/`, `.claude/`, root `*.md`). Smoke and acceptance matrices are skipped. The RC is cut after the commit stage, which includes the `testdata/` fixture checks. The RC keeps the previous release's shop pin, so `init` output does not change.
+- **Fast:** only ATDD paths changed (`internal/atdd/`, the `implement` / `characterize` commands, `testdata/`, `docs/`, `plans/`, `reports/`, `.claude/`, root `*.md`). Smoke and acceptance matrices are skipped. The RC is cut after the commit stage, which includes the `testdata/` fixture checks. The RC keeps the previous release's shop pin, so `init` output does not change.
 - **Full:** a scaffolding path, a shared-core path (`config`, `kernel`, `spec`, `engine`, `build`, `.github/`, `go.mod`, `main.go`, ...) or any path no rule names changed. It also runs when there is no previous release tag, `force-full`, an explicit `shop-tag`, `debug-shop-head` or `debug-skip-tests` is set. The matrices run against the latest (or given) shop release, which moves the shop pin.
 - **None:** nothing but `VERSION` changed since the last release. All later jobs skip. Use `force-full` to release anyway.
 

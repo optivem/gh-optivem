@@ -112,14 +112,13 @@ See [the full reference](cli-reference.md#environment-variables) for the portabl
 Wire Claude Code up for the ATDD workflow:
 
 ```bash
-gh optivem claude setup
 claude plugin marketplace add optivem/claude-skills
 claude plugin install optivem@claude-skills
 ```
 
-`gh optivem claude setup` no longer installs the generic skills (`/optivem:commit`, `/optivem:fix-bug`, ...); they ship as the `optivem` Claude Code plugin, so the last two commands are needed too (the first adds the `claude-skills` marketplace, the second installs the plugin from it).
+The first command adds the `claude-skills` marketplace, the second installs the `optivem` Claude Code plugin from it. Then run `/optivem:setup` in Claude Code: it adds the permission rules and hooks the plugin needs to `~/.claude/settings.json`.
 
-Re-run it after each `gh extension upgrade optivem`. `gh optivem claude check` reports drift without writing anything. See [the full reference](cli-reference.md#claude-code-setup) for what `setup` actually does.
+`gh optivem claude setup` is deprecated and does nothing. If you ran it before, see [the full reference](cli-reference.md#claude-code-setup) for what to remove from `~/.claude/`.
 
 Once this passes, head back to the [README](../README.md) to create your project.
 

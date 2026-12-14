@@ -622,7 +622,8 @@ setup_environment_variables() {
 
 setup_claude_code_setup() {
     step 'Claude Code setup'
-    gh optivem claude setup
+    claude plugin marketplace add optivem/claude-skills
+    claude plugin install optivem@claude-skills
 }
 
 
