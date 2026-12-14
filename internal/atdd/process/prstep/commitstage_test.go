@@ -49,6 +49,24 @@ func TestGhHost_CommitStageCI(t *testing.T) {
 			t.Errorf("waits = %d, want %d (polls within the limit)", waits, want)
 		}
 	})
+	t.Run("every commit stage run skipped: an error, never green", func(t *testing.T) {
+		gh := &seqRunner{answers: map[string][]string{
+			list: {`[{"databaseId":5,"workflowName":"commit-stage","status":"completed","conclusion":"skipped"}]`},
+		}}
+		res, err := GhHost{Gh: gh, Wait: func(time.Duration) {}}.CommitStageCI("abc", "commit-stage", time.Minute)
+		if err == nil || res.Green || !strings.Contains(err.Error(), "ran its tests") {
+			t.Fatalf("CommitStageCI = %+v, %v, want an error: a skipped run tested nothing", res, err)
+		}
+	})
+	t.Run("a skipped run beside a passed one: green", func(t *testing.T) {
+		gh := &seqRunner{answers: map[string][]string{
+			list: {`[{"databaseId":5,"workflowName":"backend-commit-stage","status":"completed","conclusion":"success"},{"databaseId":6,"workflowName":"frontend-commit-stage","status":"completed","conclusion":"skipped"}]`},
+		}}
+		res, err := GhHost{Gh: gh, Wait: func(time.Duration) {}}.CommitStageCI("abc", "commit-stage", time.Minute)
+		if err != nil || !res.Green {
+			t.Fatalf("CommitStageCI = %+v, %v, want green", res, err)
+		}
+	})
 	t.Run("the runs cannot be read: an error, never a guess", func(t *testing.T) {
 		gh := errRunner{err: errors.New("HTTP 502")}
 		_, err := GhHost{Gh: gh, Wait: func(time.Duration) {}}.CommitStageCI("abc", "commit-stage", time.Minute)

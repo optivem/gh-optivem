@@ -103,15 +103,24 @@ func (h GhHost) CommitStageCI(sha, workflow string, appear time.Duration) (CIRes
 			continue
 		}
 		res := CIResult{Green: true, Runs: len(runs), Commit: sha}
+		passed := 0
 		for _, r := range runs {
 			res.Workflows = append(res.Workflows, CIRun{ID: r.DatabaseID, Workflow: r.WorkflowName, Conclusion: r.Conclusion})
 			switch strings.ToLower(r.Conclusion) {
-			case "success", "skipped", "neutral":
+			case "success":
+				passed++
+			case "skipped", "neutral":
+				// Ran no tests: no evidence either way.
 			default:
 				res.Green = false
 				res.Failed = append(res.Failed, r.WorkflowName+" ("+r.Conclusion+")")
 				res.FailedWorkflows = append(res.FailedWorkflows, r.WorkflowName)
 			}
+		}
+		if res.Green && passed == 0 {
+			// Every run was skipped or neutral: the commit stage tested
+			// nothing, so the story is neither green nor red.
+			return CIResult{}, fmt.Errorf("no run of the %s workflow on commit %s ran its tests (every run ended skipped or neutral): check the workflow's path filters and conditions", workflow, sha)
 		}
 		return res, nil
 	}

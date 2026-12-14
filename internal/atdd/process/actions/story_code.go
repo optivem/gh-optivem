@@ -54,6 +54,15 @@ func (a actions) pushStoryCode(ctx *statemachine.Context) statemachine.Outcome {
 		return fail(fmt.Errorf("ticket-id is required"))
 	}
 	commit, base, err := a.pushToTrunk(ticket, func(remote string) error {
+		// No commit of the story's own: HEAD is a trunk commit, and its
+		// commit stage would vouch for code the story never pushed.
+		out, err := a.gitIn(a.deps.RepoPath, "rev-list", "--count", remote+"..HEAD")
+		if err != nil {
+			return fmt.Errorf("count the story's commits: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+		if strings.TrimSpace(string(out)) == "0" {
+			return fmt.Errorf("story #%s has no commit to push: its code is not on this branch, so nothing was pushed", ticket)
+		}
 		return a.checkStoryCodeTestSide(remote, ticket)
 	})
 	if err != nil {

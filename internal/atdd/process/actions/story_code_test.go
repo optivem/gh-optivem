@@ -134,6 +134,25 @@ func TestPushStoryCode_PushesWhenOnlyTheStorysDisableLinesGo(t *testing.T) {
 	}
 }
 
+// No commit of the story's own: nothing is pushed and the run fails, so a
+// trunk commit's green commit stage never moves the story
+// (optivem/gh-optivem#393 review).
+func TestPushStoryCode_NoStoryCommitFails(t *testing.T) {
+	a, _, origin := codeSideRepo(t)
+	before := trunkHead(t, origin)
+	ctx := pushCtx()
+	out := a.pushStoryCode(ctx)
+	if out.Err == nil || !strings.Contains(out.Err.Error(), "has no commit to push") {
+		t.Fatalf("err = %v, want the missing story commit named", out.Err)
+	}
+	if got := trunkHead(t, origin); got != before {
+		t.Errorf("trunk moved to %s", got)
+	}
+	if ctx.GetString(CtxKeyStoryCodeCommit) != "" {
+		t.Errorf("a pushed commit was recorded: %q", ctx.GetString(CtxKeyStoryCodeCommit))
+	}
+}
+
 // Any other test-side change refuses the push, naming the file and line:
 // nothing reaches trunk (optivem/gh-optivem#393).
 func TestPushStoryCode_TestEditBeyondTheDisableLinesPushesNothing(t *testing.T) {
