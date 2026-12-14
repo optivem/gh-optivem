@@ -72,9 +72,17 @@ type WaitingForReviewError struct {
 	// so a caller can act on the PR existing, e.g. set its ticket In review
 	// only after the PR is open (optivem/gh-optivem#351).
 	Opened bool
+	// Status, when set, is the ticket status the run waits on instead of a
+	// PR (optivem/gh-optivem#392: a story's tests pushed to trunk wait in
+	// Tests In Review for the person's test review); PR then holds the
+	// ticket's URL or number.
+	Status string
 }
 
 func (e *WaitingForReviewError) Error() string {
+	if e.Status != "" {
+		return fmt.Sprintf("waiting for test review: ticket %s is %s", e.PR, e.Status)
+	}
 	if e.Opened {
 		return fmt.Sprintf("waiting for review: unit %s: opened pull request %s", e.Unit, e.PR)
 	}

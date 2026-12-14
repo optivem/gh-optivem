@@ -6,11 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/batch"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
 )
 
 func TestStoryWorktree_IsASiblingOfTheCheckout(t *testing.T) {
@@ -216,4 +220,56 @@ func toplevel(t *testing.T, dir string) string {
 		t.Fatalf("%s is not a git checkout: %v", dir, err)
 	}
 	return filepath.Clean(strings.TrimSpace(string(out)))
+}
+
+// The next run takes the stories whose tests were sent back before the ready
+// ones (optivem/gh-optivem#392): a Tests In Progress story with a Story tests
+// comment and no pick-up since; one with no Story tests comment (a run writes
+// it) or already picked up is left out.
+func TestReadyStories_SentBackBeforeReady(t *testing.T) {
+	board := t.TempDir()
+	for _, d := range markdown.StatusDirs() {
+		if err := os.MkdirAll(filepath.Join(board, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(dir, id string) string {
+		path := filepath.Join(board, dir, id+".md")
+		if err := os.WriteFile(path, []byte("---\ntype: story\n---\n# "+id+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("ready", "001-ready")
+	sentBack := write("tests-in-progress", "002-sent-back")
+	write("tests-in-progress", "003-being-written")
+	pickedUp := write("tests-in-progress", "004-picked-up")
+	tr, err := markdown.New(board, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, h := range []string{sentBack, pickedUp} {
+		if _, err := tr.AddComment(ctx, h, tracker.FormatStoryTests("#"+filepath.Base(h), "abc", []string{"shouldA"})); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+		if _, err := tr.AddComment(ctx, h, "rename shouldA"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tr.AddComment(ctx, pickedUp, tracker.PickedUpBy("run-a")); err != nil {
+		t.Fatal(err)
+	}
+	stories, err := readyStories(ctx, tr, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, s := range stories {
+		ids = append(ids, s.ID)
+	}
+	if want := []string{"002-sent-back", "001-ready"}; !slices.Equal(ids, want) {
+		t.Errorf("queue = %q, want %q", ids, want)
+	}
 }

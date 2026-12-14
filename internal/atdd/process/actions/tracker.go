@@ -62,8 +62,10 @@ func (a actions) moveToReady(ctx *statemachine.Context) statemachine.Outcome {
 //     is not known yet.
 //   - start-story-branch's MARK_STORY_IN_PROGRESS, after story-stage: the
 //     tests side claims Ready -> Tests In Progress, the code side Tests
-//     Approved -> Code In Progress. A fix run (review comments on the side's
-//     open PR) and the CI fix are not claims: they set the side's status with
+//     Approved -> Code In Progress. A story whose tests were sent back
+//     (Tests In Progress, optivem/gh-optivem#392) is picked up by a "Picked up
+//     by" comment (claimSentBack). A code fix run (review comments on the code
+//     PR) and the CI fix are not claims: they set the side's status with
 //     SetStatus, as before.
 //
 // A lost claim (tracker.ErrClaimLost) stops the run before any agent work,
@@ -90,6 +92,10 @@ func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcom
 	switch {
 	case stage == prstep.StoryTests && !fix:
 		return a.claim(handle, tracker.StatusReady, tracker.StatusTestsInProgress)
+	case stage == prstep.StoryTests:
+		// Sent back (optivem/gh-optivem#392): already Tests In
+		// Progress, picked up by a comment instead of a move.
+		return a.claimSentBack(ctx, handle)
 	case stage == prstep.StoryCode && !fix:
 		return a.claim(handle, tracker.StatusTestsApproved, tracker.StatusCodeInProgress)
 	}

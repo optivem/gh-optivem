@@ -1,0 +1,52 @@
+package markdown
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+)
+
+var _ tracker.Commenter = (*Tracker)(nil)
+var _ tracker.StatusReader = (*Tracker)(nil)
+
+// Comments live in a JSON file per ticket under the board's .comments folder
+// (optivem/gh-optivem#392): added oldest first, edited in place, kept across a
+// status move; Status reads the folder that holds the ticket.
+func TestComments_AddEditAndStatus(t *testing.T) {
+	root := newBoard(t, map[string]string{"ready/001-gift.md": "# Gift\n"})
+	tr, err := New(root, newFakeGit(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	h := filepath.Join(root, "ready", "001-gift.md")
+	if s, err := tr.Status(ctx, h); err != nil || s != tracker.StatusReady {
+		t.Fatalf("Status = %q, %v, want Ready", s, err)
+	}
+	first, err := tr.AddComment(ctx, h, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.AddComment(ctx, h, "two"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.EditComment(ctx, h, first.ID, "one, edited"); err != nil {
+		t.Fatal(err)
+	}
+	// Another status folder, same ticket: its comments follow it.
+	cs, err := tr.Comments(ctx, filepath.Join(root, "tests-in-review", "001-gift.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cs) != 2 || cs[0].Body != "one, edited" || cs[1].Body != "two" || cs[0].Updated.Before(cs[0].Created) {
+		t.Errorf("comments = %+v, want [one, edited; two]", cs)
+	}
+	if _, err := tr.EditComment(ctx, h, "9", "x"); err == nil {
+		t.Error("editing a missing comment: want an error")
+	}
+	if _, err := tr.Status(ctx, filepath.Join(root, "ready", "nope.md")); err == nil {
+		t.Error("a ticket in no status folder: want an error")
+	}
+}

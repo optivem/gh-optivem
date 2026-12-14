@@ -579,16 +579,20 @@ processes:
     diagram-section-order: 4
     start: CHECK_STORY_STAGE
     nodes:
-      # Story flow over two PRs (optivem/gh-optivem#317, #318). Where does the
-      # story stand, from its PRs alone (any machine resumes it)? tests: write
-      # the test side, or fix it when its open PR has review comments; code:
-      # the tests PR is merged, write the system side on story/<issue>-code
-      # (or fix it); ci-fix: the code PR is merged but trunk CI is red, one
-      # fix attempt (optivem/gh-optivem#322); done: the code PR (or the CI
-      # fix PR) is merged and trunk CI read. An open PR with no new
-      # comment ends the run waiting for review; one closed unmerged labels
-      # the ticket `human`. A fix run's comments become `feedback` for the
-      # redone agents. Bugs get `none` and take the single-branch path.
+      # Where does the story stand (any machine resumes it)? The test side
+      # follows the ticket's status (optivem/gh-optivem#392): tests: Ready,
+      # write the test side, or Tests In Progress with a Story tests comment,
+      # sent back: fix it with the comments since the last push as `feedback`
+      # (none: the run stops and asks for the reason); Tests In Review ends the
+      # run waiting for test review. From Tests Approved on, trunk (which
+      # holds the approved tests) is brought in and the code side reads its
+      # PRs (optivem/gh-optivem#318, until #393): code: write the system side
+      # on story/<issue>-code (or fix it); ci-fix: the code PR is merged but
+      # trunk CI is red, one fix attempt (optivem/gh-optivem#322); done: the
+      # code PR (or the CI fix PR) is merged and trunk CI read. An open code
+      # PR with no new comment ends the run waiting for review; one closed
+      # unmerged labels the ticket `human`. Bugs get `none` and take the
+      # single-branch path.
       - id: CHECK_STORY_STAGE
         type: service-task
         action: story-stage
@@ -599,16 +603,15 @@ processes:
         binding: story-stage
         name: "Story Stage?"
 
-      # Story only: the test side is written on its own branch,
-      # story/<issue>-tests, and offered as the tests PR once it is verified red
-      # (optivem/gh-optivem#317, the first human gate of a story). Bugs stay on
-      # the current branch (start-story-branch passes straight through).
-      - id: START_STORY_TESTS_BRANCH
+      # Story only: the run claims the test side (Ready -> Tests In
+      # Progress, or a "Picked up by" comment on a sent-back story,
+      # optivem/gh-optivem#392) and writes it on the current branch: it goes
+      # to trunk once it is verified red and disabled. Bugs pass straight
+      # through (claim-story).
+      - id: CLAIM_STORY_TESTS
         type: sub-flow
-        process: start-story-branch
-        name: "Story: Start the Tests Branch"
-        params:
-          pr-branch: "story/${ticket-id}-tests"
+        process: claim-story
+        name: "Story: Claim the Tests"
         tdd-stage: red
 
       - id: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
@@ -657,27 +660,22 @@ processes:
           layer: "DISABLED TESTS"
         tdd-stage: red
 
-      # The tests PR (optivem/gh-optivem#317): the verified-red test side,
-      # committed on story/<issue>-tests, goes to a PR labelled `tests`
-      # through open-review-pr; the run then ends "waiting for review" naming
-      # the PR, with no prompt. A PR closed unmerged labels the ticket `human`.
-      # Bugs pass straight through (review-story-pr).
-      - id: OPEN_TESTS_PR
+      # The test review on the ticket (optivem/gh-optivem#392): the
+      # verified-red, disabled test side (its commits each name the story)
+      # is rebased onto trunk and pushed there, its tests recorded in the
+      # ticket's Story tests comment, and the ticket set to Tests In Review;
+      # the run ends "waiting for test review", with no prompt. The person
+      # approves by setting Tests Approved, or comments and sets Tests In
+      # Progress to send the tests back. Bugs pass straight through
+      # (push-story-tests).
+      - id: PUSH_STORY_TESTS
         type: sub-flow
-        process: review-story-pr
-        name: "Story: Open the Tests PR and Wait for Its Merge"
-        params:
-          pr-branch: "story/${ticket-id}-tests"
-          pr-label: tests
-          # No pr-base: the story branch is checked out, so the PR step
-          # targets origin's default branch (prstep.Step.Run).
-          pr-title: "#${ticket-id} ${issue-title}: tests"
-          pr-body: "The acceptance tests of #${ticket-id}, verified red: they fail until the system code exists, so each is disabled with the story's ID as the reason. Merge this PR to approve them; the next run writes the system code in a code PR. Close it unmerged to hand the ticket to a person."
-          message: "#${ticket-id} ${issue-title} - TESTS"
+        process: push-story-tests
+        name: "Story: Push the Tests to Trunk and Wait for Test Review"
         tdd-stage: red
 
       # Story only: the system side is written on story/<issue>-code, created
-      # from the base once the tests PR is merged (optivem/gh-optivem#318).
+      # from trunk once the tests are approved (optivem/gh-optivem#318, #392).
       - id: START_STORY_CODE_BRANCH
         type: sub-flow
         process: start-story-branch
@@ -970,13 +968,13 @@ processes:
       - {from: GATE_TRUNK_CI_GREEN,                         to: HAND_TRUNK_CI_TO_HUMAN,     when: "trunk-ci-green == false"}
       - {from: GATE_TRUNK_CI_GREEN,                         to: CHANGE_SYSTEM_BEHAVIOR_END}
       - {from: HAND_TRUNK_CI_TO_HUMAN,                      to: TRUNK_CI_FIX_EXHAUSTED}
-      - {from: GATE_STORY_STAGE,                            to: START_STORY_TESTS_BRANCH}
-      - {from: START_STORY_TESTS_BRANCH,                    to: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED}
+      - {from: GATE_STORY_STAGE,                            to: CLAIM_STORY_TESTS}
+      - {from: CLAIM_STORY_TESTS,                           to: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED}
       - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,        to: WRITE_STORY_TEST_SIDE}
       - {from: WRITE_STORY_TEST_SIDE,                       to: DISABLE_STORY_TESTS}
       - {from: DISABLE_STORY_TESTS,                         to: COMMIT_DISABLED_TESTS}
-      - {from: COMMIT_DISABLED_TESTS,                       to: OPEN_TESTS_PR}
-      - {from: OPEN_TESTS_PR,                               to: START_STORY_CODE_BRANCH}
+      - {from: COMMIT_DISABLED_TESTS,                       to: PUSH_STORY_TESTS}
+      - {from: PUSH_STORY_TESTS,                            to: START_STORY_CODE_BRANCH}
       - {from: START_STORY_CODE_BRANCH,                     to: ENABLE_STORY_TESTS}
       - {from: ENABLE_STORY_TESTS,                          to: IMPLEMENT_AND_VERIFY_SYSTEM}
       - {from: IMPLEMENT_AND_VERIFY_SYSTEM,                 to: GATE_STORY_AC_POLICY}
@@ -2090,11 +2088,11 @@ processes:
         name: "Story?"
 
       # Story statuses (optivem/gh-optivem#346): an agent holds the story
-      # again. The claim (optivem/gh-optivem#390): the tests branch moves it
-      # Ready -> Tests In Progress, the code branch Tests Approved -> Code In
-      # Progress, each only from that status, else the run stops here before
-      # any agent work. A fix run and the CI fix branch set the side's status
-      # with SetStatus, no claim.
+      # again. The claim (optivem/gh-optivem#390): the code branch moves it
+      # Tests Approved -> Code In Progress, only from that status, else the
+      # run stops here before any agent work (the tests side claims in
+      # claim-story, optivem/gh-optivem#392). A code fix run and the CI fix
+      # branch set the side's status with SetStatus, no claim.
       - id: MARK_STORY_IN_PROGRESS
         type: service-task
         action: move-to-in-progress
@@ -2114,6 +2112,64 @@ processes:
       - {from: GATE_STORY_BRANCH,      to: START_STORY_BRANCH_END}
       - {from: MARK_STORY_IN_PROGRESS, to: START_REVIEW_BRANCH}
       - {from: START_REVIEW_BRANCH, to: START_STORY_BRANCH_END}
+
+  # A story's test side is claimed before any agent work
+  # (optivem/gh-optivem#390, #392): Ready -> Tests In Progress, or a "Picked up
+  # by" comment on a story sent back to Tests In Progress. It stays on the
+  # current branch: the tests go to trunk (push-story-tests). Any other ticket
+  # kind passes straight through.
+  claim-story:
+    name: "Claim Story"
+    start: GATE_STORY_CLAIM
+    nodes:
+      - id: GATE_STORY_CLAIM
+        type: branch
+        binding: ticket-kind
+        name: "Story?"
+
+      - id: MARK_STORY_TESTS_IN_PROGRESS
+        type: service-task
+        action: move-to-in-progress
+        name: "Mark TESTS IN PROGRESS"
+
+      - id: CLAIM_STORY_END
+        type: end-event
+        name: "Story Claimed (or Not a Story)"
+
+    sequence-flows:
+      - {from: GATE_STORY_CLAIM,             to: MARK_STORY_TESTS_IN_PROGRESS, when: "ticket-kind == story"}
+      - {from: GATE_STORY_CLAIM,             to: CLAIM_STORY_END}
+      - {from: MARK_STORY_TESTS_IN_PROGRESS, to: CLAIM_STORY_END}
+
+  # A story's tests go to trunk disabled and are reviewed on the ticket
+  # (optivem/gh-optivem#392): push-story-tests rebases the run's own commits
+  # (each naming the story) onto trunk and pushes them (a conflict stops the
+  # run, the rebase aborted), records the story's tests in one Story tests
+  # comment on the ticket (edited in place on each push), sets Tests In
+  # Review and ends the run waiting for test review. Any other ticket kind
+  # passes straight through.
+  push-story-tests:
+    name: "Push Story Tests"
+    start: GATE_STORY_TESTS_PUSH
+    nodes:
+      - id: GATE_STORY_TESTS_PUSH
+        type: branch
+        binding: ticket-kind
+        name: "Story?"
+
+      - id: PUSH_STORY_TESTS_TO_TRUNK
+        type: service-task
+        action: push-story-tests
+        name: "Push the Tests to Trunk and Set TESTS IN REVIEW"
+
+      - id: PUSH_STORY_TESTS_END
+        type: end-event
+        name: "Tests in Review (or Not a Story)"
+
+    sequence-flows:
+      - {from: GATE_STORY_TESTS_PUSH,     to: PUSH_STORY_TESTS_TO_TRUNK, when: "ticket-kind == story"}
+      - {from: GATE_STORY_TESTS_PUSH,     to: PUSH_STORY_TESTS_END}
+      - {from: PUSH_STORY_TESTS_TO_TRUNK, to: PUSH_STORY_TESTS_END}
 
   review-story-pr:
     name: "Review Story PR"

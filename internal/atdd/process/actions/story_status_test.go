@@ -112,8 +112,9 @@ func TestMoveAfterMerge_FollowsTrunkCI(t *testing.T) {
 // (optivem/gh-optivem#390): implement-ticket's MARK_IN_PROGRESS (no story-stage
 // yet) claims a bug or a task Ready -> Tests In Progress and leaves a story
 // alone; after story-stage the tests side claims Ready -> Tests In Progress,
-// the code side Tests Approved -> Code In Progress, and a fix run or the CI fix
-// sets the side's status with SetStatus, no claim.
+// the code side Tests Approved -> Code In Progress, and a code fix run or the
+// CI fix sets the side's status with SetStatus, no claim (a sent-back tests
+// fix run is picked up by a comment: TestClaimSentBack_*).
 func TestMoveToInProgress_ClaimsWhereTheSideIsKnown(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, stage string
@@ -126,7 +127,6 @@ func TestMoveToInProgress_ClaimsWhereTheSideIsKnown(t *testing.T) {
 		{"feature before story-stage", "Feature", "", false, nil},
 		{"story tests side", "story", "tests", false, []string{"claim o/r#1 Ready -> Tests In Progress"}},
 		{"story code side", "story", "code", false, []string{"claim o/r#1 Tests Approved -> Code In Progress"}},
-		{"story tests fix run", "story", "tests", true, []string{"o/r#1 Tests In Progress"}},
 		{"story code fix run", "story", "code", true, []string{"o/r#1 Code In Progress"}},
 		{"story CI fix", "story", "ci-fix", false, []string{"o/r#1 Code In Progress"}},
 	} {

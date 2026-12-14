@@ -1467,8 +1467,15 @@ func TestChangeSystemBehavior_DisabledTestsAroundGreen(t *testing.T) {
 
 	wantEdge(t, csb, "WRITE_STORY_TEST_SIDE", "DISABLE_STORY_TESTS", "")
 	wantEdge(t, csb, "DISABLE_STORY_TESTS", "COMMIT_DISABLED_TESTS", "")
-	wantEdge(t, csb, "COMMIT_DISABLED_TESTS", "OPEN_TESTS_PR", "")
-	wantEdge(t, csb, "OPEN_TESTS_PR", "START_STORY_CODE_BRANCH", "")
+	wantEdge(t, csb, "COMMIT_DISABLED_TESTS", "PUSH_STORY_TESTS", "")
+	wantEdge(t, csb, "PUSH_STORY_TESTS", "START_STORY_CODE_BRANCH", "")
+	// The tests go to trunk, not to a tests PR (optivem/gh-optivem#392).
+	if n := csb.Nodes["PUSH_STORY_TESTS"]; n.Raw.Process != "push-story-tests" {
+		t.Errorf("PUSH_STORY_TESTS process = %q, want push-story-tests", n.Raw.Process)
+	}
+	if got := eng.Processes["push-story-tests"].Nodes["PUSH_STORY_TESTS_TO_TRUNK"].Raw.Action; got != "push-story-tests" {
+		t.Errorf("PUSH_STORY_TESTS_TO_TRUNK action = %q, want push-story-tests", got)
+	}
 	wantEdge(t, csb, "START_STORY_CODE_BRANCH", "ENABLE_STORY_TESTS", "")
 	wantEdge(t, csb, "ENABLE_STORY_TESTS", "IMPLEMENT_AND_VERIFY_SYSTEM", "")
 	wantEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "GATE_STORY_AC_POLICY", "")

@@ -948,3 +948,87 @@ func ghWithRetry(args []string, sleep func(), do func() ([]byte, string, error))
 	}
 	return nil, fmt.Errorf("gh %s: %w", strings.Join(args, " "), err)
 }
+
+// Status reads the canonical status of the issue identified by handle
+// (tracker.StatusReader, optivem/gh-optivem#392): its one `status:` label, or
+// Backlog / Done from the native status, as Claim reads it.
+func (t *Tracker) Status(ctx context.Context, handle string) (string, error) {
+	repo, num, err := decodeHandle(handle)
+	if err != nil {
+		return "", err
+	}
+	return t.issueStatus(ctx, repo, num)
+}
+
+// restComment is a REST issue comment.
+type restComment struct {
+	ID        int64     `json:"id"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (c restComment) comment() tracker.Comment {
+	return tracker.Comment{ID: strconv.FormatInt(c.ID, 10), Body: c.Body, Created: c.CreatedAt, Updated: c.UpdatedAt}
+}
+
+// Comments returns the issue's comments, oldest first (tracker.Commenter,
+// optivem/gh-optivem#392). A failed or unparseable listing is an error, never
+// an empty list.
+func (t *Tracker) Comments(ctx context.Context, handle string) ([]tracker.Comment, error) {
+	repo, num, err := decodeHandle(handle)
+	if err != nil {
+		return nil, err
+	}
+	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "--paginate",
+		issuePath(repo, num)+"/comments?per_page=100", "--jq", ".[]")
+	if err != nil {
+		return nil, fmt.Errorf("github: list the comments of %s#%d: %w", repo, num, err)
+	}
+	var comments []tracker.Comment
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		var c restComment
+		if err := json.Unmarshal([]byte(line), &c); err != nil {
+			return nil, fmt.Errorf("github: parse the comments of %s#%d: %w", repo, num, err)
+		}
+		comments = append(comments, c.comment())
+	}
+	return comments, nil
+}
+
+// AddComment posts body on the issue and returns the new comment.
+func (t *Tracker) AddComment(ctx context.Context, handle, body string) (tracker.Comment, error) {
+	repo, num, err := decodeHandle(handle)
+	if err != nil {
+		return tracker.Comment{}, err
+	}
+	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "-X", "POST", issuePath(repo, num)+"/comments", "-f", "body="+body)
+	if err != nil {
+		return tracker.Comment{}, fmt.Errorf("github: comment on %s#%d: %w", repo, num, err)
+	}
+	var c restComment
+	if err := json.Unmarshal(out, &c); err != nil {
+		return tracker.Comment{}, fmt.Errorf("github: parse the new comment on %s#%d: %w", repo, num, err)
+	}
+	return c.comment(), nil
+}
+
+// EditComment replaces the body of the issue's comment id.
+func (t *Tracker) EditComment(ctx context.Context, handle, id, body string) (tracker.Comment, error) {
+	repo, _, err := decodeHandle(handle)
+	if err != nil {
+		return tracker.Comment{}, err
+	}
+	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "-X", "PATCH", "repos/"+repo+"/issues/comments/"+id, "-f", "body="+body)
+	if err != nil {
+		return tracker.Comment{}, fmt.Errorf("github: edit comment %s on %s: %w", id, repo, err)
+	}
+	var c restComment
+	if err := json.Unmarshal(out, &c); err != nil {
+		return tracker.Comment{}, fmt.Errorf("github: parse the edited comment %s on %s: %w", id, repo, err)
+	}
+	return c.comment(), nil
+}

@@ -138,11 +138,34 @@ type CommentSource interface {
 // unmerged a *statemachine.ReviewClosedError (the ticket labelled `human`); a
 // merged PR is brought into the current branch before the next stage.
 func (s Step) StoryStage(ticket string) (StoryStatus, error) {
+	return s.storyStage(ticket, StoryTests, StoryCode)
+}
+
+// CodeStage is StoryStage for a story whose tests are approved on its ticket
+// (optivem/gh-optivem#392): the tests were pushed to trunk, not offered in a
+// tests PR, so trunk is brought into the current checkout first (the code
+// branch starts from it) and only the code side's PRs are read.
+func (s Step) CodeStage(ticket string) (StoryStatus, error) {
+	if strings.TrimSpace(ticket) == "" {
+		return StoryStatus{}, fmt.Errorf("pr step: story stage: the ticket is required")
+	}
+	base, err := s.Repo.DefaultBranch()
+	if err != nil {
+		return StoryStatus{}, fmt.Errorf("pr step: %w", err)
+	}
+	if err := s.Repo.SyncBase(base); err != nil {
+		return StoryStatus{}, fmt.Errorf("pr step: bring in origin/%s, which holds the story's approved tests: %w", base, err)
+	}
+	s.logf("pr step: the tests of %s are approved; brought in origin/%s", ticket, base)
+	return s.storyStage(ticket, StoryCode)
+}
+
+func (s Step) storyStage(ticket string, sides ...string) (StoryStatus, error) {
 	if strings.TrimSpace(ticket) == "" {
 		return StoryStatus{}, fmt.Errorf("pr step: story stage: the ticket is required")
 	}
 	var codePR statemachine.Review
-	for _, side := range []string{StoryTests, StoryCode} {
+	for _, side := range sides {
 		branch := StoryBranch(ticket, side)
 		r, err := s.ReviewOn(branch)
 		if err != nil {

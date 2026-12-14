@@ -237,7 +237,7 @@ flowchart TD
     START_STORY_CODE_BRANCH[Story: Start the Code Branch — see § start-story-branch]
     MARK_AFTER_MERGE[["Mark DONE (trunk CI green) or TODO (red)"]]
     START_STORY_CI_FIX_BRANCH[Story: Start the CI Fix Branch — see § start-story-branch]
-    START_STORY_TESTS_BRANCH[Story: Start the Tests Branch — see § start-story-branch]
+    CLAIM_STORY_TESTS[Story: Claim the Tests — see § claim-story]
     ENABLE_STORY_TESTS[[Enable the Story's Disabled Tests]]
     GATE_TRUNK_CI_GREEN{Trunk CI Green?}
     REPRODUCE_TRUNK_CI["Reproduce the Red Trunk Locally — see § run-tests<br/>suite = acceptance<br/>test-names = "]
@@ -261,7 +261,7 @@ flowchart TD
     APPLY_AC_POLICY[[Delete Green Acceptance Criteria]]
     GATE_REFACTOR_SIGNAL{Refactor Signal Fired?}
     RUN_CI_FIX_TESTS["Re-Verify the CI Fix — see § run-tests<br/>suite = acceptance<br/>test-names = "]
-    OPEN_TESTS_PR["Story: Open the Tests PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = tests"]
+    PUSH_STORY_TESTS[Story: Push the Tests to Trunk and Wait for Test Review — see § push-story-tests]
     GATE_CRITERIA_DELETED{Criteria deleted?}
     REFACTOR_SYSTEM_STRUCTURE[Refactor System Structure]
     OPEN_CODE_PR["Story: Open the Code PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
@@ -293,13 +293,13 @@ flowchart TD
     GATE_TRUNK_CI_GREEN -- No --> HAND_TRUNK_CI_TO_HUMAN
     GATE_TRUNK_CI_GREEN --> CHANGE_SYSTEM_BEHAVIOR_END
     HAND_TRUNK_CI_TO_HUMAN --> TRUNK_CI_FIX_EXHAUSTED
-    GATE_STORY_STAGE --> START_STORY_TESTS_BRANCH
-    START_STORY_TESTS_BRANCH --> IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
+    GATE_STORY_STAGE --> CLAIM_STORY_TESTS
+    CLAIM_STORY_TESTS --> IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_STORY_TEST_SIDE
     WRITE_STORY_TEST_SIDE --> DISABLE_STORY_TESTS
     DISABLE_STORY_TESTS --> COMMIT_DISABLED_TESTS
-    COMMIT_DISABLED_TESTS --> OPEN_TESTS_PR
-    OPEN_TESTS_PR --> START_STORY_CODE_BRANCH
+    COMMIT_DISABLED_TESTS --> PUSH_STORY_TESTS
+    PUSH_STORY_TESTS --> START_STORY_CODE_BRANCH
     START_STORY_CODE_BRANCH --> ENABLE_STORY_TESTS
     ENABLE_STORY_TESTS --> IMPLEMENT_AND_VERIFY_SYSTEM
     IMPLEMENT_AND_VERIFY_SYSTEM --> GATE_STORY_AC_POLICY
@@ -323,7 +323,7 @@ flowchart TD
     class CI_FIX_EXHAUSTED,CI_FIX_TESTS_INFRA_HALT,CI_NOT_REPRODUCED_EXHAUSTED,TRUNK_CI_FIX_EXHAUSTED errorEndNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
-    class COMMIT_DISABLED_TESTS,DISABLE_STORY_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_STORY_TEST_SIDE tddRedNode
+    class CLAIM_STORY_TESTS,COMMIT_DISABLED_TESTS,DISABLE_STORY_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,PUSH_STORY_TESTS,WRITE_STORY_TEST_SIDE tddRedNode
 
     classDef tddGreenNode stroke:#28a745,stroke-width:3px
     class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,COMMIT_AC_POLICY,ENABLE_STORY_TESTS,IMPLEMENT_AND_VERIFY_SYSTEM,START_STORY_CODE_BRANCH tddGreenNode
@@ -1235,6 +1235,22 @@ flowchart TD
     class OPEN_USE_CASE_TICKET serviceNode
 ```
 
+## Claim Story
+
+```mermaid
+flowchart TD
+    GATE_STORY_CLAIM{Story?}
+    MARK_STORY_TESTS_IN_PROGRESS[[Mark TESTS IN PROGRESS]]
+    CLAIM_STORY_END(( ))
+
+    GATE_STORY_CLAIM -- Story --> MARK_STORY_TESTS_IN_PROGRESS
+    GATE_STORY_CLAIM --> CLAIM_STORY_END
+    MARK_STORY_TESTS_IN_PROGRESS --> CLAIM_STORY_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class MARK_STORY_TESTS_IN_PROGRESS serviceNode
+```
+
 ## Fix Failing Characterization Tests
 
 ```mermaid
@@ -1372,6 +1388,22 @@ flowchart TD
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
     class MERGE-USE-CASES_OUTPUTS outputNode
+```
+
+## Push Story Tests
+
+```mermaid
+flowchart TD
+    GATE_STORY_TESTS_PUSH{Story?}
+    PUSH_STORY_TESTS_TO_TRUNK[[Push the Tests to Trunk and Set TESTS IN REVIEW]]
+    PUSH_STORY_TESTS_END(( ))
+
+    GATE_STORY_TESTS_PUSH -- Story --> PUSH_STORY_TESTS_TO_TRUNK
+    GATE_STORY_TESTS_PUSH --> PUSH_STORY_TESTS_END
+    PUSH_STORY_TESTS_TO_TRUNK --> PUSH_STORY_TESTS_END
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class PUSH_STORY_TESTS_TO_TRUNK serviceNode
 ```
 
 ## Reconcile External Contract Producer

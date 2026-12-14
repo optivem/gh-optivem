@@ -116,13 +116,19 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	}
 }
 
-// readyStories reads the ready queue (Ready, oldest first) and each story's
-// use case from its body.
+// readyStories reads the queue: the stories whose tests were sent back first
+// (optivem/gh-optivem#392, sentBackStories), then the ready ones (Ready),
+// each oldest first, with each story's use case from its body.
 func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister) ([]batch.Story, error) {
-	issues, err := lister.ListByStatus(ctx, tracker.StatusReady)
+	issues, err := sentBackStories(ctx, tr, lister)
+	if err != nil {
+		return nil, err
+	}
+	ready, err := lister.ListByStatus(ctx, tracker.StatusReady)
 	if err != nil {
 		return nil, fmt.Errorf("read the ready stories: %w", err)
 	}
+	issues = append(issues, ready...)
 	stories := make([]batch.Story, 0, len(issues))
 	for _, i := range issues {
 		body, err := tr.ReadBody(ctx, i)
@@ -132,6 +138,33 @@ func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.Status
 		stories = append(stories, batch.Story{ID: i.ID, Title: i.Title, UseCase: actions.StoryUseCase(body)})
 	}
 	return stories, nil
+}
+
+// sentBackStories lists the stories whose tests a person sent back
+// (optivem/gh-optivem#392): in Tests In Progress, their tests pushed (a Story
+// tests comment) and nobody picked them up since. A story in Tests In Progress
+// with no Story tests comment is being written by a run and is left out. A
+// tracker without comments has no sent-back story.
+func sentBackStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister) ([]tracker.Issue, error) {
+	commenter, ok := tr.(tracker.Commenter)
+	if !ok {
+		return nil, nil
+	}
+	issues, err := lister.ListByStatus(ctx, tracker.StatusTestsInProgress)
+	if err != nil {
+		return nil, fmt.Errorf("read the stories in %s: %w", tracker.StatusTestsInProgress, err)
+	}
+	var out []tracker.Issue
+	for _, i := range issues {
+		comments, err := commenter.Comments(ctx, i.Handle)
+		if err != nil {
+			return nil, fmt.Errorf("read the comments of #%s: %w", i.ID, err)
+		}
+		if sb := tracker.ReadSentBack(comments); sb.Pushed && sb.PickedUp == "" {
+			out = append(out, i)
+		}
+	}
+	return out, nil
 }
 
 // waitingForReview counts the stories whose PR waits for review: the tickets

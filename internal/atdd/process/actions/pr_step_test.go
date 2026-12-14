@@ -121,7 +121,7 @@ func storyPRList(branch string) []string {
 }
 
 // story-stage (optivem/gh-optivem#318): a non-story is "none"; a story whose
-// tests PR merged is at "code", with test-names re-derived from the tests
+// tests are approved is at "code", with test-names re-derived from the tests
 // disabled for it (optivem/gh-optivem#391), not another story's.
 func TestStoryStage_Action(t *testing.T) {
 	a := newActions(Deps{Gh: newFakeRunner(t, "gh"), Git: newFakeRunner(t, "git"), Stdout: &bytes.Buffer{}})
@@ -137,15 +137,19 @@ func TestStoryStage_Action(t *testing.T) {
 	}
 	gh := newFakeRunner(t, "gh")
 	git := newFakeRunner(t, "git")
-	gh.on(storyPRList("story/42-tests"), []byte(`[{"number":3,"url":"https://github.com/o/r/pull/3","state":"MERGED","baseRefName":"main"}]`), nil)
+	// Tests Approved on the ticket (optivem/gh-optivem#392): trunk, which
+	// holds the tests, is brought in and only the code side's PR is read.
 	gh.on(storyPRList("story/42-code"), []byte("[]"), nil)
 	repo := pa.deps.RepoPath
+	git.on([]string{"-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"}, []byte("origin/main"), nil)
 	git.on([]string{"-C", repo, "fetch", "origin", "main"}, nil, nil)
 	git.on([]string{"-C", repo, "merge", "--ff-only", "FETCH_HEAD"}, nil, nil)
 	pa.deps.Gh, pa.deps.Git = gh, git
+	pa.deps.Tracker = &commentTracker{status: tracker.StatusTestsApproved}
 	ctx = statemachine.NewContext()
 	ctx.Set("ticket-kind", "story")
 	ctx.Set("ticket-id", "42")
+	ctx.Set(CtxKeyIssueHandle, "o/r#42")
 	if out := pa.storyStage(ctx); out.Err != nil {
 		t.Fatal(out.Err)
 	}

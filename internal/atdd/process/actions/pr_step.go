@@ -109,11 +109,15 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 }
 
 // ActionStoryStage is the story-stage service task (optivem/gh-optivem#318):
-// at the start of change-system-behavior it asks where a story stands from
-// its two PRs (prstep.Step.StoryStage) and stamps CtxKeyStoryStage:
+// at the start of change-system-behavior it asks where a story stands and
+// stamps CtxKeyStoryStage. The test side follows the ticket's status
+// (optivem/gh-optivem#392, testSideStage): Ready writes the tests, Tests In
+// Progress with a Story tests comment fixes them (sent back), Tests In Review
+// ends the run waiting for test review. From Tests Approved on, trunk is
+// brought in and the code side's PRs are read (prstep.Step.CodeStage):
 //
-//   - tests: write the test side (or fix it: its PR has review comments);
-//   - code: the tests PR is merged, write the system side on
+//   - tests: write the test side (or fix it: sent back on the ticket);
+//   - code: the tests are approved, write the system side on
 //     story/<issue>-code (or fix it); test-names is re-derived from the
 //     tests disabled for the story (package disabledtests, by the exact
 //     reason string), since the test side ran in an earlier run;
@@ -157,7 +161,18 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 		human = ticket
 	}
 	ctx.Set(CtxKeyHumanTicket, human)
-	st, err := a.reviewStep().StoryStage(ticket)
+	// The test side follows the ticket's status (optivem/gh-optivem#392):
+	// the tests go to trunk and are reviewed on the ticket, not in a PR.
+	status, err := a.storyTicketStatus(ctx)
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("%s: %w", ActionStoryStage, err)}
+	}
+	if done, err := a.testSideStage(ctx, status); done {
+		return statemachine.Outcome{Err: err}
+	}
+	// Tests Approved and on: the code side, still over its PRs (until
+	// optivem/gh-optivem#393), from trunk, which holds the approved tests.
+	st, err := a.reviewStep().CodeStage(ticket)
 	if err != nil {
 		var waiting *statemachine.WaitingForReviewError
 		if errors.As(err, &waiting) {

@@ -31,6 +31,7 @@ package markdown
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -39,6 +40,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/internal/parse"
@@ -689,4 +691,123 @@ func (g execGit) Run(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return out, nil
+}
+
+// Status reads the canonical status of the file identified by handle: the
+// status folder that holds it (tracker.StatusReader, optivem/gh-optivem#392).
+// A file in no status folder is an error.
+func (t *Tracker) Status(_ context.Context, handle string) (string, error) {
+	if handle == "" {
+		return "", fmt.Errorf("markdown: handle is required")
+	}
+	name := filepath.Base(handle)
+	for _, s := range tracker.Statuses {
+		if _, err := os.Stat(filepath.Join(t.boardDir, statusDirName(s), name)); err == nil {
+			return s, nil
+		}
+	}
+	return "", fmt.Errorf("markdown: %s is in no status folder of %s", strings.TrimSuffix(name, ".md"), t.boardDir)
+}
+
+// commentsDir holds one JSON file of comments per ticket
+// (tracker.Commenter, optivem/gh-optivem#392), named after the ticket's file,
+// so a status move keeps them. A dot folder: never read as a status folder.
+const commentsDir = ".comments"
+
+// fileComment is one comment as the markdown board stores it.
+type fileComment struct {
+	ID      string    `json:"id"`
+	Body    string    `json:"body"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+}
+
+func (t *Tracker) commentsPath(handle string) (string, error) {
+	if handle == "" {
+		return "", fmt.Errorf("markdown: handle is required")
+	}
+	return filepath.Join(t.boardDir, commentsDir, strings.TrimSuffix(filepath.Base(handle), ".md")+".json"), nil
+}
+
+func (t *Tracker) readComments(handle string) (string, []fileComment, error) {
+	path, err := t.commentsPath(handle)
+	if err != nil {
+		return "", nil, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return path, nil, nil
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("markdown: read comments %s: %w", path, err)
+	}
+	var cs []fileComment
+	if err := json.Unmarshal(data, &cs); err != nil {
+		return "", nil, fmt.Errorf("markdown: parse comments %s: %w", path, err)
+	}
+	return path, cs, nil
+}
+
+func writeComments(path string, cs []fileComment) error {
+	data, err := json.MarshalIndent(cs, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("markdown: mkdir %s: %w", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("markdown: write comments %s: %w", path, err)
+	}
+	return nil
+}
+
+func (c fileComment) comment() tracker.Comment {
+	return tracker.Comment{ID: c.ID, Body: c.Body, Created: c.Created, Updated: c.Updated}
+}
+
+// Comments returns the ticket's comments, oldest first.
+func (t *Tracker) Comments(_ context.Context, handle string) ([]tracker.Comment, error) {
+	_, cs, err := t.readComments(handle)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tracker.Comment, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, c.comment())
+	}
+	return out, nil
+}
+
+// AddComment appends body to the ticket's comments.
+func (t *Tracker) AddComment(_ context.Context, handle, body string) (tracker.Comment, error) {
+	path, cs, err := t.readComments(handle)
+	if err != nil {
+		return tracker.Comment{}, err
+	}
+	now := time.Now().UTC()
+	c := fileComment{ID: strconv.Itoa(len(cs) + 1), Body: body, Created: now, Updated: now}
+	if err := writeComments(path, append(cs, c)); err != nil {
+		return tracker.Comment{}, err
+	}
+	return c.comment(), nil
+}
+
+// EditComment replaces the body of the ticket's comment id.
+func (t *Tracker) EditComment(_ context.Context, handle, id, body string) (tracker.Comment, error) {
+	path, cs, err := t.readComments(handle)
+	if err != nil {
+		return tracker.Comment{}, err
+	}
+	for i := range cs {
+		if cs[i].ID == id {
+			cs[i].Body = body
+			cs[i].Updated = time.Now().UTC()
+			if err := writeComments(path, cs); err != nil {
+				return tracker.Comment{}, err
+			}
+			return cs[i].comment(), nil
+		}
+	}
+	return tracker.Comment{}, fmt.Errorf("markdown: %s has no comment %s", filepath.Base(path), id)
 }
