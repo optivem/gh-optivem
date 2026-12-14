@@ -37,6 +37,7 @@ ${coverage-gap-section}
 - Do not invent behaviour the code does not have. Dead code (unreachable from any entry point) is not a use case; list it in your final message instead.
 - Do not write a dependency diagram or a `dependencies.md`, and do not pick a single "most important" use case: the priorities are the order. Each use case's dependencies are written later, with its spec.
 - Use the same `UC-NNN` ids and titles in the diagram and the priorities table.
+- When the diagram already lists use cases (see "Already covered" above, when present), add only the use cases it misses: new entry point rows, new diagram nodes and links, new priority rows. Every existing line that names an existing use case stays byte for byte as it is (no reworded title, no renumbered priority, no reformatted row); a check after you fails the step otherwise.
 - Write only `${use-cases-path}/use-cases.md`. Do not edit `gh-optivem.yaml`, the system code, tests or any other file.
 
 ${feedback-section}

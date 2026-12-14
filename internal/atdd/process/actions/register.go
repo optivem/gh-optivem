@@ -238,6 +238,10 @@ func RegisterAll(r *Registry, deps Deps) {
 	// intended-change choice (optivem/gh-optivem#385,
 	// characterize_baseline_red.go).
 	r.Register(ActionCheckBaselineTests, a.checkBaselineTests)
+	// check-existing-coverage-unchanged: the diagram and spec writers add
+	// only the gap's use cases; existing diagram entries, specs and tests stay
+	// byte for byte (optivem/gh-optivem#384, cover_legacy_unchanged.go).
+	r.Register(ActionCheckExistingCoverageUnchanged, a.checkExistingCoverageUnchanged)
 	r.Register("pick-next-use-case", a.pickNextUseCase)
 	r.Register("next-unspecced-dependency", a.nextUnspeccedDependency)
 	// check-use-case-specced skips the spec unit of a use case an earlier

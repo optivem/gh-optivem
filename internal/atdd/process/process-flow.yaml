@@ -1807,6 +1807,14 @@ processes:
         process: write-legacy-use-case-diagram
         name: "Write the Use Case Diagram"
 
+      # The writer added only the gap's use cases: the existing diagram
+      # entries, specs and tests are byte for byte unchanged
+      # (optivem/gh-optivem#384).
+      - id: CHECK_EXISTING_COVERAGE_UNCHANGED
+        type: service-task
+        action: check-existing-coverage-unchanged
+        name: "Check Existing Coverage Is Unchanged"
+
       - id: SAFETY_GATE_USE_CASE_DIAGRAM
         type: sub-flow
         process: verify-system-unchanged
@@ -1822,7 +1830,8 @@ processes:
         name: "Use Case Diagram Confirmed"
 
     sequence-flows:
-      - {from: WRITE_USE_CASE_DIAGRAM,       to: SAFETY_GATE_USE_CASE_DIAGRAM}
+      - {from: WRITE_USE_CASE_DIAGRAM,       to: CHECK_EXISTING_COVERAGE_UNCHANGED}
+      - {from: CHECK_EXISTING_COVERAGE_UNCHANGED, to: SAFETY_GATE_USE_CASE_DIAGRAM}
       - {from: SAFETY_GATE_USE_CASE_DIAGRAM, to: OPEN_REVIEW_PR}
       - {from: OPEN_REVIEW_PR,               to: WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END}
 
@@ -1942,6 +1951,14 @@ processes:
         params:
           use-case-id: ${dependency-to-spec}
 
+      # The spec writer added only this use case's spec (and its dependency
+      # lines): other use cases' specs, the existing diagram entries and the
+      # tests are byte for byte unchanged (optivem/gh-optivem#384).
+      - id: CHECK_EXISTING_COVERAGE_UNCHANGED
+        type: service-task
+        action: check-existing-coverage-unchanged
+        name: "Check Existing Coverage Is Unchanged"
+
       - id: SAFETY_GATE_SPEC
         type: sub-flow
         process: verify-system-unchanged
@@ -1963,7 +1980,8 @@ processes:
       - {from: WRITE_SPEC,                to: NEXT_UNSPECCED_DEPENDENCY}
       - {from: NEXT_UNSPECCED_DEPENDENCY, to: GATE_DEPENDENCY_TO_SPEC}
       - {from: GATE_DEPENDENCY_TO_SPEC,   to: WRITE_DEPENDENCY_SPEC,     when: "dependency-to-spec-left == true"}
-      - {from: GATE_DEPENDENCY_TO_SPEC,   to: SAFETY_GATE_SPEC,          when: "dependency-to-spec-left == false"}
+      - {from: GATE_DEPENDENCY_TO_SPEC,   to: CHECK_EXISTING_COVERAGE_UNCHANGED, when: "dependency-to-spec-left == false"}
+      - {from: CHECK_EXISTING_COVERAGE_UNCHANGED, to: SAFETY_GATE_SPEC}
       - {from: WRITE_DEPENDENCY_SPEC,     to: NEXT_UNSPECCED_DEPENDENCY}
       - {from: SAFETY_GATE_SPEC,          to: OPEN_REVIEW_PR}
       - {from: OPEN_REVIEW_PR,   to: WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END}

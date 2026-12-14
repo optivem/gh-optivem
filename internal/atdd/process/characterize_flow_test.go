@@ -303,7 +303,8 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		ctx.Set("fix-system-start", "none")
 	case "record-start-commits",
 		"validate-channels-registered", "validate-external-systems-registered",
-		"snapshot-working-tree", "snapshot-stand-ins", "read-coverage-baseline":
+		"snapshot-working-tree", "snapshot-stand-ins", "read-coverage-baseline",
+		"check-existing-coverage-unchanged":
 	case "find-coverage-gap":
 		// A first run: the whole system is scanned (cover_legacy_gap_test.go
 		// covers the real scan).
@@ -1474,7 +1475,8 @@ func TestCharacterize_Wiring(t *testing.T) {
 		}
 	}
 	diag := eng.Processes["write-and-review-legacy-use-case-diagram"]
-	wantEdge(t, diag, "WRITE_USE_CASE_DIAGRAM", "SAFETY_GATE_USE_CASE_DIAGRAM", "")
+	wantEdge(t, diag, "WRITE_USE_CASE_DIAGRAM", "CHECK_EXISTING_COVERAGE_UNCHANGED", "")
+	wantEdge(t, diag, "CHECK_EXISTING_COVERAGE_UNCHANGED", "SAFETY_GATE_USE_CASE_DIAGRAM", "")
 	wantEdge(t, diag, "SAFETY_GATE_USE_CASE_DIAGRAM", "OPEN_REVIEW_PR", "")
 	if a := diag.Nodes["OPEN_REVIEW_PR"].Raw.Action; a != "open-review-pr" {
 		t.Errorf("OPEN_REVIEW_PR action = %q, want open-review-pr", a)
@@ -1534,7 +1536,8 @@ func checkUseCaseReviewWiring(t *testing.T, eng *statemachine.Engine) {
 	wantEdge(t, spec, "WRITE_SPEC", "NEXT_UNSPECCED_DEPENDENCY", "")
 	wantEdge(t, spec, "NEXT_UNSPECCED_DEPENDENCY", "GATE_DEPENDENCY_TO_SPEC", "")
 	wantEdge(t, spec, "GATE_DEPENDENCY_TO_SPEC", "WRITE_DEPENDENCY_SPEC", "dependency-to-spec-left == true")
-	wantEdge(t, spec, "GATE_DEPENDENCY_TO_SPEC", "SAFETY_GATE_SPEC", "dependency-to-spec-left == false")
+	wantEdge(t, spec, "GATE_DEPENDENCY_TO_SPEC", "CHECK_EXISTING_COVERAGE_UNCHANGED", "dependency-to-spec-left == false")
+	wantEdge(t, spec, "CHECK_EXISTING_COVERAGE_UNCHANGED", "SAFETY_GATE_SPEC", "")
 	wantEdge(t, spec, "WRITE_DEPENDENCY_SPEC", "NEXT_UNSPECCED_DEPENDENCY", "")
 	if p := spec.Nodes["WRITE_DEPENDENCY_SPEC"].Raw.Params["use-case-id"]; p != "${dependency-to-spec}" {
 		t.Errorf("WRITE_DEPENDENCY_SPEC use-case-id = %q, want ${dependency-to-spec}", p)

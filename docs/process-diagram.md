@@ -1790,16 +1790,18 @@ flowchart TD
 ```mermaid
 flowchart TD
     WRITE_USE_CASE_DIAGRAM[Write the Use Case Diagram — see § write-legacy-use-case-diagram]
+    CHECK_EXISTING_COVERAGE_UNCHANGED[[Check Existing Coverage Is Unchanged]]
     SAFETY_GATE_USE_CASE_DIAGRAM[Safety Gate — see § verify-system-unchanged]
     OPEN_REVIEW_PR[[Open the Diagram PR and Wait for Its Merge]]
     WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END(( ))
 
-    WRITE_USE_CASE_DIAGRAM --> SAFETY_GATE_USE_CASE_DIAGRAM
+    WRITE_USE_CASE_DIAGRAM --> CHECK_EXISTING_COVERAGE_UNCHANGED
+    CHECK_EXISTING_COVERAGE_UNCHANGED --> SAFETY_GATE_USE_CASE_DIAGRAM
     SAFETY_GATE_USE_CASE_DIAGRAM --> OPEN_REVIEW_PR
     OPEN_REVIEW_PR --> WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class OPEN_REVIEW_PR serviceNode
+    class CHECK_EXISTING_COVERAGE_UNCHANGED,OPEN_REVIEW_PR serviceNode
 ```
 
 ## Write and Review Legacy Use Case Spec
@@ -1813,6 +1815,7 @@ flowchart TD
     NEXT_UNSPECCED_DEPENDENCY[[Find a Dependency With No Spec Yet]]
     GATE_DEPENDENCY_TO_SPEC{Dependency to Spec?}
     WRITE_DEPENDENCY_SPEC[Write the Dependency's Spec — see § write-legacy-use-case-spec]
+    CHECK_EXISTING_COVERAGE_UNCHANGED[[Check Existing Coverage Is Unchanged]]
     SAFETY_GATE_SPEC[Safety Gate — see § verify-system-unchanged]
     OPEN_REVIEW_PR[[Open the Spec PR and Wait for Its Merge]]
 
@@ -1822,13 +1825,14 @@ flowchart TD
     WRITE_SPEC --> NEXT_UNSPECCED_DEPENDENCY
     NEXT_UNSPECCED_DEPENDENCY --> GATE_DEPENDENCY_TO_SPEC
     GATE_DEPENDENCY_TO_SPEC -- Yes --> WRITE_DEPENDENCY_SPEC
-    GATE_DEPENDENCY_TO_SPEC -- No --> SAFETY_GATE_SPEC
+    GATE_DEPENDENCY_TO_SPEC -- No --> CHECK_EXISTING_COVERAGE_UNCHANGED
+    CHECK_EXISTING_COVERAGE_UNCHANGED --> SAFETY_GATE_SPEC
     WRITE_DEPENDENCY_SPEC --> NEXT_UNSPECCED_DEPENDENCY
     SAFETY_GATE_SPEC --> OPEN_REVIEW_PR
     OPEN_REVIEW_PR --> WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class CHECK_USE_CASE_SPECCED,NEXT_UNSPECCED_DEPENDENCY,OPEN_REVIEW_PR serviceNode
+    class CHECK_EXISTING_COVERAGE_UNCHANGED,CHECK_USE_CASE_SPECCED,NEXT_UNSPECCED_DEPENDENCY,OPEN_REVIEW_PR serviceNode
 ```
 
 ## Write Legacy Acceptance Tests
