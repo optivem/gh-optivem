@@ -224,6 +224,11 @@ func RegisterAll(r *Registry, deps Deps) {
 	// (use_case_pick.go); next-unspecced-dependency picks a use case the
 	// current one depends on that has no spec yet, so its spec PR specs it
 	// too (optivem/gh-optivem#307, order_use_cases.go).
+	// read-coverage-baseline reads what is already covered (use case
+	// diagram, specs, tagged tests) into one coverage model before
+	// characterize proposes anything, moving a manual diagram into
+	// ${use-cases-path} first (optivem/gh-optivem#382, cover_legacy_baseline.go).
+	r.Register(ActionReadCoverageBaseline, a.readCoverageBaseline)
 	r.Register("pick-next-use-case", a.pickNextUseCase)
 	r.Register("next-unspecced-dependency", a.nextUnspeccedDependency)
 	// check-use-case-specced skips the spec unit of a use case an earlier

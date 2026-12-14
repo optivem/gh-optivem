@@ -172,6 +172,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     RECORD_START_COMMITS[[Record System Start Commits]]
+    READ_COVERAGE_BASELINE[[Read the Coverage Baseline]]
     START_SYSTEM[Start System Once — see § start-system]
     USE_CASE_DIAGRAM["Write the Use Case Diagram and Have It Confirmed in a PR — see § write-and-review-legacy-use-case-diagram<br/>pr-body = The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human; to have the diagram written again, close it and delete its branch, then run characterize again.<br/>pr-title = Characterize: use case diagram and priorities"]
     PICK_USE_CASE[[Pick the Highest-Priority Uncovered Use Case]]
@@ -181,7 +182,8 @@ flowchart TD
     STOP_SYSTEM[Stop System]
     CHARACTERIZE_END(( ))
 
-    RECORD_START_COMMITS --> START_SYSTEM
+    RECORD_START_COMMITS --> READ_COVERAGE_BASELINE
+    READ_COVERAGE_BASELINE --> START_SYSTEM
     START_SYSTEM --> USE_CASE_DIAGRAM
     USE_CASE_DIAGRAM --> PICK_USE_CASE
     PICK_USE_CASE --> GATE_USE_CASE_LEFT
@@ -192,7 +194,7 @@ flowchart TD
     STOP_SYSTEM --> CHARACTERIZE_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class PICK_USE_CASE,RECORD_START_COMMITS serviceNode
+    class PICK_USE_CASE,READ_COVERAGE_BASELINE,RECORD_START_COMMITS serviceNode
 ```
 
 ## Refine Backlog Item

@@ -1692,6 +1692,16 @@ processes:
         action: record-start-commits
         name: "Record System Start Commits"
 
+      # What is already covered (optivem/gh-optivem#382): the use case
+      # diagram, the specs and the tagged acceptance tests, read into one
+      # coverage model (State coverage-baseline) before anything is proposed.
+      # A manual use case diagram outside ${use-cases-path} is moved there
+      # with git mv first, as kickoff does.
+      - id: READ_COVERAGE_BASELINE
+        type: service-task
+        action: read-coverage-baseline
+        name: "Read the Coverage Baseline"
+
       # The only cold start of the run; every inner start-system is a no-op
       # health probe on the running system.
       - id: START_SYSTEM
@@ -1740,7 +1750,8 @@ processes:
         name: "Legacy System Characterized"
 
     sequence-flows:
-      - {from: RECORD_START_COMMITS, to: START_SYSTEM}
+      - {from: RECORD_START_COMMITS,   to: READ_COVERAGE_BASELINE}
+      - {from: READ_COVERAGE_BASELINE, to: START_SYSTEM}
       - {from: START_SYSTEM,         to: USE_CASE_DIAGRAM}
       - {from: USE_CASE_DIAGRAM,      to: PICK_USE_CASE}
       - {from: PICK_USE_CASE,         to: GATE_USE_CASE_LEFT}

@@ -295,7 +295,7 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		ctx.Set("fix-system-start", "none")
 	case "record-start-commits",
 		"validate-channels-registered", "validate-external-systems-registered",
-		"snapshot-working-tree", "snapshot-stand-ins":
+		"snapshot-working-tree", "snapshot-stand-ins", "read-coverage-baseline":
 	case "check-weak-assertions":
 		// As gateTestCheck on characterize: a finding stamps the gate false
 		// and becomes the failure output, it does not fail the step.

@@ -33,7 +33,11 @@ func newCharacterizeCmd() *cobra.Command {
 		Long: `Write a baseline of acceptance tests that pin how an existing system behaves
 today, without changing the system code. No ticket is needed.
 
-The run starts the system once, then:
+The run first reads what is already covered: the use case diagram, the
+use case specs and the acceptance tests tagged with their UC-NNN.M
+criteria, into one coverage model, and prints it. A hand-written use case
+diagram at docs/use-cases.md is moved into the use cases folder with git mv
+first (as kickoff does), with a message. Then it starts the system once, and:
 
   1. First run only: an agent writes the use case diagram (docs/use-cases by
      default, config key use-cases-path), every use case with a proposed
