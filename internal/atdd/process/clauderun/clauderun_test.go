@@ -272,6 +272,7 @@ func renderMatrixOptsExt(arch, surface, channel string, noExternal bool) Options
 		Placeholders:  ph,
 		NodeParams: map[string]string{
 			"channel":              channel,
+			"test-names":           "shouldDoX",
 			"common":               "true",
 			"external-system-name": "erp",
 			"test-category":        "contract",
@@ -519,6 +520,7 @@ func TestRenderPrompt_NoLegacyCommitGatingLeaksAcrossAgents(t *testing.T) {
 		//     external system by UnrollExternalSystems.
 		opts.NodeParams = map[string]string{
 			"touches-system-driver": "false",
+			"test-names":            "shouldDoX",
 			"channel":               "api",
 			"common":                "true",
 			"test-category":         "acceptance",
@@ -598,7 +600,7 @@ func TestRenderPrompt_TaskAgentArchitectureAndScopeBlock_ExplicitValues(t *testi
 	opts.Checklist = "- [ ] Refactor X"
 	// channel-aware implement-system: production binds these per channel via
 	// the UnrollSystemChannels caller; supply directly for the render test.
-	opts.NodeParams = map[string]string{"channel": "api", "common": "true"}
+	opts.NodeParams = map[string]string{"channel": "api", "common": "true", "test-names": "shouldDoX"}
 	// implement-system now inlines phase-doc placeholders
 	// in its body; without these the no-leftover-${...} assertion below
 	// would catch the inlined Family B path references. The full canonical
@@ -2474,7 +2476,7 @@ func TestDispatch_PreparedPromptBannerReflectsOptions(t *testing.T) {
 	opts.Checklist = "- [x] One done\n- [ ] Two pending"
 	// channel-aware implement-system: production binds these per channel via
 	// the UnrollSystemChannels caller; supply directly for the render test.
-	opts.NodeParams = map[string]string{"channel": "api", "common": "true"}
+	opts.NodeParams = map[string]string{"channel": "api", "common": "true", "test-names": "shouldDoX"}
 	opts.PromptLogPath = "/tmp/runs/001-system-implementer.prompt.md"
 	// implement-system's inlined phase-doc body now references the full
 	// CanonicalPathKeys set (driver-{port,adapter}, external-system-driver-

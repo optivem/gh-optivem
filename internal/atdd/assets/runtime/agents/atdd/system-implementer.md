@@ -37,7 +37,9 @@ ${inner-loop-section}
    1. Build, (re)start the system, then run **only** your channel's slice:
       - `gh optivem system build`
       - `gh optivem system start --restart`
-      - `gh optivem test run --suite=acceptance-${channel}`
+      - `gh optivem system-test run --suite acceptance-${channel} --test ${test-names}`
+
+      `${test-names}` is the story's new acceptance tests (comma-separated). They are on the expected-to-fail list until the system side is done, and a run without a test filter tolerates a listed test's failure; the `--test` filter makes the run report their real result, as the engine's own verify run does. Always run with it.
    2. Read the outcome and act on its kind — distinguish an **infra** failure from a **test** failure:
       - **Build or start failure (infra):** the system did not compile or did not come up (a bad migration, a broken wiring, a startup error). This is an error in your own production code or migration, **not** a test verdict — fix the cause and re-run from the build step.
       - **Test failure:** the slice ran and one or more scenarios are red (e.g. `Order line for SKU 'DELL-XPS' not found`). Read the failure, form a hypothesis about which production code path under the system surface (`${system-surface}`) is wrong or missing, fix it, and re-run the trio.

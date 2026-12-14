@@ -34,7 +34,7 @@ envelope (per `scope.md`) and exit.
 ## Compile your slice; don't invent API surface
 
 Before you exit, compile what you changed and fix every compile error you
-introduced — `gh optivem test compile` for test-tier code (testkit, DSL,
+introduced — `gh optivem system-test compile` for test-tier code (testkit, DSL,
 tests), `gh optivem system compile` for production code under
 `system-path`. Compiling is **not** running the suite: your output is
 always expected to compile (a compile gate runs right after you), and the
@@ -65,7 +65,7 @@ exception: compile-green is not its done-signal. After implementing, it
 is expected to build, (re)start the system, and run its own
 `acceptance-<channel>` slice via the existing
 `gh optivem system build` → `gh optivem system start --restart` →
-`gh optivem test run --suite=acceptance-<channel>` commands, then debug
+`gh optivem system-test run --suite acceptance-<channel> --test <the story's test names>` commands, then debug
 and re-run until that slice passes. For this role, running that slice is
 part of the job, not a downstream-only step — your own task body owns the
 loop and its stop rule. This carve-out is scoped to the

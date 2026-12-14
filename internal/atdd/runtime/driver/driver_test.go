@@ -644,6 +644,9 @@ func TestClaudeRunDispatch_ExpandsTemplatedNodeFields(t *testing.T) {
 		// caller in production; seed them so the channel-aware prompt renders.
 		"channel": "api",
 		"common":  "true",
+		// test-names is bound by the implement-system caller (the story's
+		// new tests); the prompt's acceptance run filters on it.
+		"test-names": "shouldDoX",
 	}
 
 	out := fn(ctx)
@@ -853,6 +856,7 @@ func TestEndToEnd_SubstitutionAndPromptLog(t *testing.T) {
 	// renders without an unfilled ${channel} / ${common}.
 	sCtx.Params["channel"] = "api"
 	sCtx.Params["common"] = "true"
+	sCtx.Params["test-names"] = "shouldDoX"
 	seedScopeState(sCtx, cfg)
 
 	rs := &runState{runTimestamp: "20260505-150000", repoPath: tmpRepo}
