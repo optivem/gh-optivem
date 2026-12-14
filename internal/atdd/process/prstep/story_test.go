@@ -3,6 +3,7 @@ package prstep
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -327,5 +328,53 @@ func TestGhHost_HeadCI(t *testing.T) {
 	res, err := GhHost{Gh: gh, Wait: func(time.Duration) {}}.HeadCI()
 	if err != nil || !res.Green || res.Commit != "h1" {
 		t.Fatalf("HeadCI = %+v, %v", res, err)
+	}
+}
+
+// optivem/gh-optivem#363: a green head counts only when every workflow that
+// failed on the merge commit has a successful, non-skipped run on it.
+func TestStoryStage_GreenHeadNeedsTheFailedWorkflows(t *testing.T) {
+	tests, code := StoryBranch("42", StoryTests), StoryBranch("42", StoryCode)
+	prs := map[string]PR{
+		tests: {Number: 3, URL: "u/3", State: "MERGED", Head: tests, Base: "main"},
+		code:  {Number: 7, URL: "u/7", State: "MERGED", Head: code, Base: "main"},
+	}
+	red := CIResult{Green: false, Runs: 1, Commit: "m", Failed: []string{"acceptance (failure)"}, FailedWorkflows: []string{"acceptance"}}
+	head := func(runs ...CIRun) CIResult {
+		return CIResult{Green: true, Runs: len(runs), Commit: "h", Workflows: runs}
+	}
+	cases := []struct {
+		name      string
+		red       CIResult
+		head      CIResult
+		wantGreen bool
+	}{
+		{"same workflow green on head", red, head(CIRun{ID: 1, Workflow: "acceptance", Conclusion: "success"}), true},
+		{"different workflow only", red, head(CIRun{ID: 1, Workflow: "commit", Conclusion: "success"}), false},
+		{"all skipped", red, head(CIRun{ID: 1, Workflow: "acceptance", Conclusion: "skipped"}, CIRun{ID: 2, Workflow: "commit", Conclusion: "skipped"}), false},
+		{"no failed names recorded", CIResult{Green: false, Runs: 1, Commit: "m"}, head(CIRun{ID: 1, Workflow: "commit", Conclusion: "skipped"}), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var log []string
+			host := &headCIHost{ciByPR: &ciByPR{fakeHost: &fakeHost{prs: prs}, ci: map[int]CIResult{7: c.red}}, head: c.head}
+			step := Step{Repo: &fakeRepo{branch: "main"}, Host: host, Logf: func(format string, args ...any) { log = append(log, fmt.Sprintf(format, args...)) }}
+			st, err := step.StoryStage("42")
+			if err != nil || st.TrunkCI == nil {
+				t.Fatalf("StoryStage = %+v, %v", st, err)
+			}
+			if c.wantGreen {
+				if st.Stage != StageDone || !st.TrunkCI.Green {
+					t.Fatalf("StoryStage = %+v; want done, green", st)
+				}
+				return
+			}
+			if st.Stage != StageCIFix || st.TrunkCI.Green {
+				t.Fatalf("StoryStage = %+v; want ci-fix, red", st)
+			}
+			if !slices.ContainsFunc(log, func(l string) bool { return strings.Contains(l, "acceptance failed on the merge commit") }) {
+				t.Errorf("log = %q, want a line naming the missing workflow", log)
+			}
+		})
 	}
 }

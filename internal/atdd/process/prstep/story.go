@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,11 +62,34 @@ type CIResult struct {
 	// started on the commit (nothing is red).
 	Green bool
 	// Runs counts the CI runs on the commit; Failed names the ones that did
-	// not pass.
+	// not pass, as "<workflow> (<conclusion>)" text.
 	Runs   int
 	Failed []string
+	// Workflows is each run on the commit with its workflow name and
+	// conclusion apart (optivem/gh-optivem#363); FailedWorkflows names the
+	// workflows of the runs in Failed, without the conclusion.
+	Workflows       []CIRun
+	FailedWorkflows []string
 	// Commit is the commit CI was read on.
 	Commit string
+}
+
+// CIRun is one CI run on a commit: its workflow name and how it ended.
+type CIRun struct {
+	ID         int64
+	Workflow   string
+	Conclusion string
+}
+
+// succeeded reports whether workflow has a successful, non-skipped run in
+// the result.
+func (r CIResult) succeeded(workflow string) bool {
+	for _, run := range r.Workflows {
+		if run.Workflow == workflow && strings.EqualFold(run.Conclusion, "success") {
+			return true
+		}
+	}
+	return false
 }
 
 // CISource is the optional Host side that reads trunk CI after a merge.
@@ -338,11 +362,13 @@ func (h GhHost) commitCI(oid, what string) (CIResult, error) {
 		}
 		res := CIResult{Green: true, Runs: len(runs), Commit: oid}
 		for _, r := range runs {
+			res.Workflows = append(res.Workflows, CIRun{ID: r.DatabaseID, Workflow: r.Name, Conclusion: r.Conclusion})
 			switch strings.ToLower(r.Conclusion) {
 			case "success", "skipped", "neutral":
 			default:
 				res.Green = false
 				res.Failed = append(res.Failed, r.Name+" ("+r.Conclusion+")")
+				res.FailedWorkflows = append(res.FailedWorkflows, r.Name)
 			}
 		}
 		return res, nil
@@ -354,7 +380,10 @@ func (h GhHost) commitCI(oid, what string) (CIResult, error) {
 // since, and a historic red commit must not hand the story off again. It
 // reports the head's result and whether it is green (a newer commit than the
 // red one); a Host without HeadCISource keeps the merge commit's red. A read
-// error is an error, never green.
+// error is an error, never green. When the red result names the workflows
+// that failed, each must have a successful, non-skipped run on the head
+// (optivem/gh-optivem#363): a head that ran only another workflow, or only
+// skipped runs, keeps trunk red, so the story goes to the CI fix.
 func (s Step) trunkGreenNow(red CIResult) (CIResult, bool, error) {
 	src, ok := s.Host.(HeadCISource)
 	if !ok {
@@ -366,6 +395,16 @@ func (s Step) trunkGreenNow(red CIResult) (CIResult, bool, error) {
 	}
 	if !now.Green || (now.Commit != "" && now.Commit == red.Commit) {
 		s.logf("pr step: trunk CI is red on the default branch's head too")
+		return red, false, nil
+	}
+	var missing []string
+	for _, wf := range red.FailedWorkflows {
+		if !now.succeeded(wf) && !slices.Contains(missing, wf) {
+			missing = append(missing, wf)
+		}
+	}
+	if len(missing) > 0 {
+		s.logf("pr step: trunk CI stays red: %s failed on the merge commit and has no successful run on the default branch's head %s", strings.Join(missing, ", "), now.Commit)
 		return red, false, nil
 	}
 	s.logf("pr step: trunk CI is green on the default branch's head %s (%d run(s)); trunk was fixed after the merge", now.Commit, now.Runs)
