@@ -352,7 +352,9 @@ func TestFixDispatch_LoopsBackToOriginatingStep(t *testing.T) {
 		{"execute-command", "FIX", "RUN_COMMAND"},
 		{"execute-agent", "FIX", "RUN_AGENT"},
 		{"verify-tests-pass", "FIX_UNEXPECTED_FAILING_TESTS", "GATE_FIX_FLOW_APPROVED"},
-		{"verify-tests-pass", "GATE_FIX_FLOW_APPROVED", "RUN_TESTS"},
+		{"verify-tests-pass", "GATE_FIX_FLOW_APPROVED", "RESOLVE_FIX_SYSTEM_START"},
+		{"verify-tests-pass", "START_SYSTEM_AFTER_FIX", "RUN_TESTS"},
+		{"verify-tests-pass", "RESTART_SYSTEM_AFTER_FIX", "RUN_TESTS"},
 		{"verify-tests-fail", "FIX_UNEXPECTED_PASSING_TESTS", "GATE_FIX_FLOW_APPROVED"},
 		{"verify-tests-fail", "GATE_FIX_FLOW_APPROVED", "RUN_TESTS"},
 	}
@@ -506,7 +508,7 @@ func TestVerifyTestsPass_NoProgressGuardWiring(t *testing.T) {
 	//    rejected dispatch diverts to FIX_FLOW_NOT_APPROVED so it is not
 	//    counted as a fix attempt. The count cap is untouched.
 	wantEdge(t, p, "FIX_UNEXPECTED_FAILING_TESTS", "GATE_FIX_FLOW_APPROVED", "")
-	wantEdge(t, p, "GATE_FIX_FLOW_APPROVED", "RUN_TESTS", "")
+	wantEdge(t, p, "GATE_FIX_FLOW_APPROVED", "RESOLVE_FIX_SYSTEM_START", "")
 	wantEdge(t, p, "GATE_FIX_FLOW_APPROVED", "FIX_FLOW_NOT_APPROVED", "approval-outcome == rejected")
 	if k := p.Nodes["FIX_FLOW_NOT_APPROVED"].Kind; k != statemachine.Halt {
 		t.Errorf("FIX_FLOW_NOT_APPROVED kind = %v, want statemachine.Halt", k)
@@ -517,6 +519,33 @@ func TestVerifyTestsPass_NoProgressGuardWiring(t *testing.T) {
 		t.Errorf("FIX_UNEXPECTED_FAILING_TESTS cap = (%d, %q), want (2, HAND_FAILING_FIX_TO_HUMAN)", fix.Raw.MaxVisits, fix.Raw.OnMaxVisits)
 	}
 	wantEdge(t, p, "HAND_FAILING_FIX_TO_HUMAN", "FIX_LOOP_EXHAUSTED", "")
+}
+
+// After an approved fix pass, verify-tests-pass starts the system before it
+// re-runs the tests when the fix changed system or stand-in files, so a fix to
+// system code is tested against the rebuilt service (optivem/gh-optivem#332).
+func TestVerifyTestsPass_StartsTheSystemAfterASystemFix(t *testing.T) {
+	eng := loadSnapshot(t)
+	p, ok := eng.Processes["verify-tests-pass"]
+	if !ok {
+		t.Fatalf("process verify-tests-pass missing")
+	}
+	if got := p.Nodes["RESOLVE_FIX_SYSTEM_START"].Raw.Action; got != "resolve-fix-system-start" {
+		t.Errorf("RESOLVE_FIX_SYSTEM_START action = %q, want resolve-fix-system-start", got)
+	}
+	if got := p.Nodes["GATE_FIX_SYSTEM_START"].Raw.Binding; got != "fix-system-start" {
+		t.Errorf("GATE_FIX_SYSTEM_START binding = %q, want fix-system-start", got)
+	}
+	wantEdge(t, p, "RESOLVE_FIX_SYSTEM_START", "GATE_FIX_SYSTEM_START", "")
+	wantEdge(t, p, "GATE_FIX_SYSTEM_START", "RUN_TESTS", "fix-system-start == none")
+	wantEdge(t, p, "GATE_FIX_SYSTEM_START", "START_SYSTEM_AFTER_FIX", "fix-system-start == start")
+	wantEdge(t, p, "GATE_FIX_SYSTEM_START", "RESTART_SYSTEM_AFTER_FIX", "fix-system-start == restart")
+	if got := p.Nodes["START_SYSTEM_AFTER_FIX"].Raw.Process; got != "start-system" {
+		t.Errorf("START_SYSTEM_AFTER_FIX process = %q, want start-system", got)
+	}
+	if got := p.Nodes["RESTART_SYSTEM_AFTER_FIX"].Raw.Process; got != "start-system-restart" {
+		t.Errorf("RESTART_SYSTEM_AFTER_FIX process = %q, want start-system-restart", got)
+	}
 }
 
 // TestVerifyLoops_RejectedFixDispatchNotCounted is the structural guarantee for
@@ -539,9 +568,12 @@ func TestVerifyLoops_RejectedFixDispatchNotCounted(t *testing.T) {
 	eng := loadSnapshot(t)
 	cases := []struct {
 		proc, fixer string
+		// next is where an approved fix continues: verify-tests-pass first
+		// starts the system when the fix changed it (optivem/gh-optivem#332).
+		next string
 	}{
-		{"verify-tests-pass", "FIX_UNEXPECTED_FAILING_TESTS"},
-		{"verify-tests-fail", "FIX_UNEXPECTED_PASSING_TESTS"},
+		{"verify-tests-pass", "FIX_UNEXPECTED_FAILING_TESTS", "RESOLVE_FIX_SYSTEM_START"},
+		{"verify-tests-fail", "FIX_UNEXPECTED_PASSING_TESTS", "RUN_TESTS"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.proc, func(t *testing.T) {
@@ -554,7 +586,7 @@ func TestVerifyLoops_RejectedFixDispatchNotCounted(t *testing.T) {
 			notEdge(t, p, tc.fixer, "RUN_TESTS")
 			// Reject diverts to the honest terminal; default continues the loop.
 			wantEdge(t, p, "GATE_FIX_FLOW_APPROVED", "FIX_FLOW_NOT_APPROVED", "approval-outcome == rejected")
-			wantEdge(t, p, "GATE_FIX_FLOW_APPROVED", "RUN_TESTS", "")
+			wantEdge(t, p, "GATE_FIX_FLOW_APPROVED", tc.next, "")
 			// The reject terminal is a halt with no outgoing edge — a rejected
 			// dispatch leaves the loop, so it never re-arrives at the fixer and
 			// is never counted toward max-visits.
@@ -1584,7 +1616,12 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		"verify-tests-fail: GATE_FIX_FLOW_APPROVED -> RUN_TESTS":          true,
 		// Characterize (plan 20261110-1130): the tests redo is capped by
 		// max-visits 3 on its approve node, then TESTS_APPROVAL_EXHAUSTED.
-		"verify-tests-pass: GATE_FIX_FLOW_APPROVED -> RUN_TESTS": true,
+		// The fix loop's re-run, straight or after the system start that
+		// picks up a system fix (optivem/gh-optivem#332): every lap passes
+		// FIX_UNEXPECTED_FAILING_TESTS, capped by its max-visits.
+		"verify-tests-pass: GATE_FIX_SYSTEM_START -> RUN_TESTS":    true,
+		"verify-tests-pass: START_SYSTEM_AFTER_FIX -> RUN_TESTS":   true,
+		"verify-tests-pass: RESTART_SYSTEM_AFTER_FIX -> RUN_TESTS": true,
 		// The story's one trunk CI fix (optivem/gh-optivem#322): bounded by
 		// FIX_TRUNK_CI's max-visits 1, the second arrival hands to a person.
 		"change-system-behavior: GATE_CI_FIX_TESTS -> FIX_TRUNK_CI": true,

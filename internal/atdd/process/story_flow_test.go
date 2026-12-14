@@ -6,6 +6,7 @@ package process_test
 // real prstep.Step over an in-memory git / GitHub.
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/atdd"
 	"github.com/optivem/gh-optivem/internal/atdd/process"
+	"github.com/optivem/gh-optivem/internal/atdd/process/actions"
 	"github.com/optivem/gh-optivem/internal/atdd/process/gates"
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/atdd/process/verify/testcheck"
@@ -133,6 +135,9 @@ type storyScript struct {
 	outcomes map[string][]string
 	ci       map[int]prstep.CIResult
 	head     *prstep.CIResult
+	// fixChanged is what the unexpected-failing-tests fixer edits (its
+	// phase-changed-files, newline-joined).
+	fixChanged string
 }
 
 func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[string]prstep.PR, setup func(*statemachine.Context), comments ...map[int][]string) *storyWalk {
@@ -160,9 +165,19 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[str
 	b := &charBinder{sc: sc, run: w.run, specced: map[string]bool{}}
 	realGates := gates.New()
 	gates.RegisterAll(realGates, gates.Deps{})
+	realActions := actions.New()
+	actionCfg := behaviourGuardConfig()
+	actionCfg.System.DbMigrationPath = "system/db/migrations"
+	actions.RegisterAll(realActions, actions.Deps{Config: actionCfg, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
 	eng.ActionFn = func(name string) statemachine.NodeFn {
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			switch name {
+			case "resolve-fix-system-start":
+				// The real check over the fixer's changed files.
+				if err := b.record("action:" + name); err != nil {
+					return statemachine.Outcome{Err: err}
+				}
+				return realActions.Lookup(name)(ctx)
 			case "start-review-branch":
 				if err := b.record("branch:" + ctx.Params["pr-branch"]); err != nil {
 					return statemachine.Outcome{Err: err}
@@ -266,6 +281,9 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[str
 	}
 	eng.AgentFn = func(name string) statemachine.NodeFn {
 		return func(ctx *statemachine.Context) statemachine.Outcome {
+			if name == "unexpected-failing-tests-fixer" && script.fixChanged != "" {
+				ctx.Set("phase-changed-files", script.fixChanged)
+			}
 			if name == "story-test-writer" {
 				// The story's test side is verified red right after the
 				// one dispatch (optivem/gh-optivem#283): its next
@@ -577,6 +595,48 @@ func TestStoryFlow_MigrationOrStubChangeRestartsTheSystem(t *testing.T) {
 		t.Errorf("restart path ran a separate build; trail after the implementer:\n  %s", strings.Join(after, "\n  "))
 	}
 	w.run.wantInOrder(t, "agent:system-implementer", "action:resolve-system-start", "cmd:start-system-restart", "pr:code:story/1-code")
+}
+
+// A fix pass that changes system code is re-tested against the rebuilt
+// service: the loop runs a plain system start between the fixer and the
+// re-run; a fix to test code only re-runs the tests (optivem/gh-optivem#332).
+func TestStoryFlow_SystemFixIsTestedAgainstTheRebuiltService(t *testing.T) {
+	merged := map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+	}
+	cases := []struct {
+		name    string
+		changed string
+		want    string
+	}{
+		{"system code", "system/monolith/src/Order.java", "cmd:start-system"},
+		{"migration", "system/monolith/src/Order.java\nsystem/db/migrations/V2__gift_wrap.sql", "cmd:start-system-restart"},
+		{"test code only", "system-test/at/GiftWrapTest.java", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := runStoryScripted(t, storyScript{outcomes: map[string][]string{"acceptance-api": {"fail", "pass"}}, fixChanged: c.changed}, "story", merged, nil)
+			fixer := w.run.index("agent:unexpected-failing-tests-fixer")
+			if fixer < 0 {
+				t.Fatalf("the fixer never ran; err %v, trail:\n  %s", w.run.err, strings.Join(w.run.events, "\n  "))
+			}
+			after := w.run.events[fixer+1:]
+			rerun := slices.Index(after, "cmd:run-tests")
+			if rerun < 0 {
+				t.Fatalf("no re-run after the fixer; trail:\n  %s", strings.Join(after, "\n  "))
+			}
+			between := after[:rerun]
+			if c.want != "" && !slices.Contains(between, c.want) {
+				t.Errorf("%s fix: no %s before the re-run; between: %q", c.name, c.want, between)
+			}
+			for _, start := range []string{"cmd:start-system", "cmd:start-system-restart"} {
+				if start != c.want && slices.Contains(between, start) {
+					t.Errorf("%s fix: unexpected %s before the re-run; between: %q", c.name, start, between)
+				}
+			}
+			w.run.wantInOrder(t, "agent:unexpected-failing-tests-fixer", "action:resolve-fix-system-start", "cmd:run-tests", "pr:code:story/1-code")
+		})
+	}
 }
 
 // eventsAfterImplementer is the trail after the system implementer's dispatch.

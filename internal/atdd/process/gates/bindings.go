@@ -299,6 +299,8 @@ func RegisterAll(r *Registry, deps Deps) {
 	// Plain `system start` or `--restart` after a system change;
 	// resolve-system-start stamps the bool.
 	r.Register("system-start-restart", b.systemStartRestart)
+	// none | start | restart after a fix pass; resolve-fix-system-start stamps it.
+	r.Register("fix-system-start", b.fixSystemStart)
 	r.Register("refactor-type-choice", b.refactorTypeChoice)
 	r.Register(stateApprovalOutcome, b.approvalOutcome)
 	r.Register("outputs-and-scopes-valid", b.outputsAndScopesValid)
@@ -845,6 +847,23 @@ func (b bindings) channelTouched(ctx *statemachine.Context) statemachine.Outcome
 // means resolve-system-start did not run before the gate.
 func (b bindings) systemStartRestart(ctx *statemachine.Context) statemachine.Outcome {
 	return boolStateGate(ctx, "system-start-restart")
+}
+
+// fixSystemStart is GATE_FIX_SYSTEM_START in verify-tests-pass: after a fix
+// pass it routes to a plain `system start`, a `--restart`, or straight back to
+// RUN_TESTS, on the value resolve-fix-system-start stamped. Strict — a missing
+// key or a value outside the closed enum halts rather than mis-routes.
+func (b bindings) fixSystemStart(ctx *statemachine.Context) statemachine.Outcome {
+	v, ok := ctx.State["fix-system-start"]
+	if !ok {
+		return statemachine.Outcome{Err: fmt.Errorf("fix-system-start: not set in Context — resolve-fix-system-start action must run before the gate")}
+	}
+	switch s, _ := v.(string); s {
+	case "none", "start", "restart":
+		return statemachine.Outcome{Value: s}
+	default:
+		return statemachine.Outcome{Err: fmt.Errorf("fix-system-start: unrecognised value %v (expected none | start | restart)", v)}
+	}
 }
 
 // innerLoopMode is GATE_INNER_LOOP: it routes implement-and-verify-system on

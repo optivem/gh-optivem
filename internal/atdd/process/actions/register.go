@@ -89,6 +89,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// Plain start or --restart after a system change, stamped for
 	// GATE_SYSTEM_RESTART: --restart only for a migration or stub-mapping change.
 	r.Register("resolve-system-start", a.resolveSystemStart)
+	// After a fix pass in verify-tests-pass: none | start | restart, stamped
+	// for GATE_FIX_SYSTEM_START so the re-run tests the fixed system.
+	r.Register("resolve-fix-system-start", a.resolveFixSystemStart)
 	// MARK_* state-transition service tasks (per plan
 	// 20260526-1220-fix-mark-ticket-state-transition-routing.md). Each
 	// dispatches Tracker.SetStatus against the ticketing-system column the

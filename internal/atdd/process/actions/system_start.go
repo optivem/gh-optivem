@@ -51,13 +51,76 @@ func systemStartNeedsRestart(cfg *projectconfig.Config, files []string) bool {
 	stubs, _ := cfg.ExternalRegistryPaths(projectconfig.ExternalStubPathKey)
 	roots = append(roots, stubs...)
 	for _, f := range files {
-		f = path.Clean(strings.ReplaceAll(f, "\\", "/"))
 		for _, root := range roots {
-			root = strings.TrimSuffix(path.Clean(strings.ReplaceAll(root, "\\", "/")), "/")
-			if f == root || strings.HasPrefix(f, root+"/") {
+			if underPath(f, root) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// CtxKeyFixSystemStart is the string resolveFixSystemStart stamps after a fix
+// pass in verify-tests-pass: "none" (the fix touched no system or stand-in
+// file, so the running system is current), "start" (a plain `system start`
+// rebuilds and recreates the changed services) or "restart" (the fix touched a
+// migration or stub mappings, which only a recreate picks up).
+// GATE_FIX_SYSTEM_START routes on it.
+const CtxKeyFixSystemStart = "fix-system-start"
+
+// resolveFixSystemStart runs after a fix pass, before verify-tests-pass loops
+// back to RUN_TESTS: without it a fix to system code would be re-tested
+// against the image built before the fix. The fix pass's own edits are
+// phase-changed-files (validate-outputs-and-scopes stamps them after every
+// dispatch). Unset means the edits are unknown, so the system is started:
+// a plain start on an unchanged stack is cheap.
+func (a actions) resolveFixSystemStart(ctx *statemachine.Context) statemachine.Outcome {
+	raw, ok := ctx.State["phase-changed-files"]
+	if !ok {
+		ctx.Set(CtxKeyFixSystemStart, "start")
+		return statemachine.Outcome{}
+	}
+	var files []string
+	for f := range strings.SplitSeq(fmt.Sprint(raw), "\n") {
+		if f = strings.TrimSpace(f); f != "" {
+			files = append(files, f)
+		}
+	}
+	ctx.Set(CtxKeyFixSystemStart, fixSystemStart(a.deps.Config, files))
+	return statemachine.Outcome{}
+}
+
+// fixSystemStart classifies a fix pass's changed files: "restart" for a
+// migration or stub-mapping change, "start" for any other change under the
+// system surface or a simulator, "none" otherwise.
+func fixSystemStart(cfg *projectconfig.Config, files []string) string {
+	if systemStartNeedsRestart(cfg, files) {
+		return "restart"
+	}
+	if cfg == nil {
+		// No config to tell system from test files: start, a plain start
+		// on an unchanged stack is cheap.
+		if len(files) > 0 {
+			return "start"
+		}
+		return "none"
+	}
+	roots, _ := cfg.SystemSurfacePaths("")
+	sims, _ := cfg.ExternalRegistryPaths(projectconfig.ExternalSimulatorPathKey)
+	roots = append(roots, sims...)
+	for _, f := range files {
+		for _, root := range roots {
+			if root != "" && underPath(f, root) {
+				return "start"
+			}
+		}
+	}
+	return "none"
+}
+
+// underPath reports whether file is root or lies under it (slash-normalised).
+func underPath(file, root string) bool {
+	f := path.Clean(strings.ReplaceAll(file, "\\", "/"))
+	r := strings.TrimSuffix(path.Clean(strings.ReplaceAll(root, "\\", "/")), "/")
+	return f == r || strings.HasPrefix(f, r+"/")
 }

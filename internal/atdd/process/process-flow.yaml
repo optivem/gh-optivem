@@ -3907,6 +3907,37 @@ processes:
         type: halt
         name: "Fixer Dispatch Not Approved — operator declined the fix; run halted (this is not a counted fix attempt)"
 
+      # The fixers are compile-only, so before the loop re-runs the tests the
+      # system must pick up a fix to its code, or the re-run tests the image
+      # built before the fix. resolve-fix-system-start reads the fix pass's
+      # changed files: none touched the system or a stand-in -> straight back
+      # to RUN_TESTS; system or simulator code -> a plain `system start`
+      # (rebuilds and recreates just the changed services); a migration or
+      # stub mappings -> `--restart` (a plain start misses both).
+      - id: RESOLVE_FIX_SYSTEM_START
+        type: service-task
+        action: resolve-fix-system-start
+        name: "Resolve System Start After the Fix"
+
+      - id: GATE_FIX_SYSTEM_START
+        type: branch
+        binding: fix-system-start
+        name: "Fix Changed the System?"
+
+      - id: START_SYSTEM_AFTER_FIX
+        type: sub-flow
+        process: start-system
+        name: "Start the System"
+
+      - id: RESTART_SYSTEM_AFTER_FIX
+        type: sub-flow
+        process: start-system-restart
+        name: "Restart the System"
+
+      - id: UNKNOWN_FIX_SYSTEM_START
+        type: halt
+        name: "Unknown System Start After the Fix"
+
     sequence-flows:
       - {from: RUN_TESTS,          to: GATE_TESTS_OUTCOME}
       - {from: GATE_TESTS_OUTCOME, to: CHECK_STORY_CRITERIA, when: "test-outcome == pass"}
@@ -3925,7 +3956,14 @@ processes:
       - {from: FIX_UNEXPECTED_FAILING_TESTS, to: GATE_FIX_FLOW_APPROVED}
       - {from: FIX_CHARACTERIZATION_FAILING_TESTS, to: GATE_FIX_FLOW_APPROVED}
       - {from: GATE_FIX_FLOW_APPROVED, to: FIX_FLOW_NOT_APPROVED, when: "approval-outcome == rejected"}
-      - {from: GATE_FIX_FLOW_APPROVED, to: RUN_TESTS}
+      - {from: GATE_FIX_FLOW_APPROVED, to: RESOLVE_FIX_SYSTEM_START}
+      - {from: RESOLVE_FIX_SYSTEM_START, to: GATE_FIX_SYSTEM_START}
+      - {from: GATE_FIX_SYSTEM_START,  to: RUN_TESTS,                when: "fix-system-start == none"}
+      - {from: GATE_FIX_SYSTEM_START,  to: START_SYSTEM_AFTER_FIX,   when: "fix-system-start == start"}
+      - {from: GATE_FIX_SYSTEM_START,  to: RESTART_SYSTEM_AFTER_FIX, when: "fix-system-start == restart"}
+      - {from: GATE_FIX_SYSTEM_START,  to: UNKNOWN_FIX_SYSTEM_START}
+      - {from: START_SYSTEM_AFTER_FIX,   to: RUN_TESTS}
+      - {from: RESTART_SYSTEM_AFTER_FIX, to: RUN_TESTS}
 
   # Inverted: run tests under suite/test-names; on PASS, dispatch
   # `fix-unexpected-passing-tests`. GATE_CHARACTERIZE mirrors
@@ -5407,6 +5445,10 @@ processes:
   #   - `refresh-external-producer` — `START_SYSTEM` after `BUILD_SYSTEM`
   #     (per-ticket branch), called by `reconcile-external-contract-producer`
   #     after the driver adapter, simulator and stub implements.
+  #   - `verify-tests-pass` — `RESTART_SYSTEM_AFTER_FIX`, chosen by
+  #     resolve-fix-system-start when a fix pass touched a migration or stub
+  #     mappings; a fix to other system code takes the plain
+  #     `START_SYSTEM_AFTER_FIX`, a test-only fix neither.
   #
   # A caller that knows the suite its next verify runs binds `system-suite`;
   # execute-command then appends it as `--suite=…` to `system start`, which

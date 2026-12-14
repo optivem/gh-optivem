@@ -290,6 +290,9 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 				return statemachine.Outcome{Err: err}
 			}
 		}
+	case "resolve-fix-system-start":
+		// The characterization fixer fixes the test side, never the system.
+		ctx.Set("fix-system-start", "none")
 	case "record-start-commits",
 		"validate-channels-registered", "validate-external-systems-registered",
 		"snapshot-working-tree", "snapshot-stand-ins":

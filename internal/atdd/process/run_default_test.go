@@ -430,6 +430,12 @@ func TestVerifyTests_FixLoopHaltsAtCap(t *testing.T) {
 						ctx.Set("outputs-and-scopes-valid", true)
 						return statemachine.Outcome{}
 					}
+				case "resolve-fix-system-start":
+					// The fixer here edits nothing: re-run without a start.
+					return func(ctx *statemachine.Context) statemachine.Outcome {
+						ctx.Set("fix-system-start", "none")
+						return statemachine.Outcome{}
+					}
 				case "check-fix-progress":
 					// verify-tests-pass's no-progress guard (plan 20260615-1845
 					// Step 4) sits on the fail branch before the fixer. This

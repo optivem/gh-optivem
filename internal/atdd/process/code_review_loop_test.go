@@ -93,6 +93,8 @@ func codeReviewActionFn(realActions *actions.Registry, run *codeReviewRun, realG
 				ctx.Set("inner-loop-mode", "none")
 			case "resolve-system-start":
 				ctx.Set("system-start-restart", false)
+			case "resolve-fix-system-start":
+				ctx.Set("fix-system-start", "none")
 			case "run-command":
 				recordRunCommand(ctx, run)
 			case "start-review-branch", "open-review-pr":
@@ -184,7 +186,7 @@ func codeReviewAgentFn(sc codeReviewScenario, run *codeReviewRun) func(string) s
 // RUN_AGENT (never taken: validation passes), REQUEST_REVISION -> RUN_AGENT
 // (never taken: no reviewer configured), execute-command FIX -> RUN_COMMAND
 // (never taken: every command succeeds), verify-tests-pass
-// GATE_FIX_FLOW_APPROVED -> RUN_TESTS (never taken: tests pass), and
+// GATE_FIX_SYSTEM_START -> RUN_TESTS (never taken: tests pass), and
 // COMMIT_GUIDELINES -> HUMAN_REVIEW (bounded by max-visits 3 on
 // UPDATE_GUIDELINES, then GUIDELINES_LOOP_EXHAUSTED). The walk is bounded for
 // any scenario.

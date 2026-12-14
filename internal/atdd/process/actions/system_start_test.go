@@ -53,3 +53,40 @@ func TestSystemStartNeedsRestart_NoMigrationSetOrStubs(t *testing.T) {
 		t.Error("nil config restarted")
 	}
 }
+
+func fixSystemStartConfig() *projectconfig.Config {
+	cfg := systemStartConfig()
+	cfg.System.Architecture = projectconfig.ArchMonolith
+	cfg.System.Path = "system/monolith"
+	return cfg
+}
+
+func TestResolveFixSystemStart(t *testing.T) {
+	cases := []struct {
+		name    string
+		changed any
+		want    string
+	}{
+		{"system code fix starts plain", "system/monolith/src/Order.java", "start"},
+		{"migration fix restarts", "system/monolith/src/Order.java\nsystem/db/migrations/V2__x.sql", "restart"},
+		{"stub mapping fix restarts", "external-systems/stubs/erp/mappings/p.json", "restart"},
+		{"test-only fix re-runs without a start", "system-test/at/GiftWrapTest.java", "none"},
+		{"no edits re-runs without a start", "", "none"},
+		{"unknown edits start", nil, "start"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newActions(Deps{Config: fixSystemStartConfig()})
+			ctx := statemachine.NewContext()
+			if tc.changed != nil {
+				ctx.Set("phase-changed-files", tc.changed)
+			}
+			if out := a.resolveFixSystemStart(ctx); out.Err != nil {
+				t.Fatalf("resolve-fix-system-start: %v", out.Err)
+			}
+			if got := ctx.State[CtxKeyFixSystemStart]; got != tc.want {
+				t.Errorf("fix-system-start = %v, want %q", got, tc.want)
+			}
+		})
+	}
+}
