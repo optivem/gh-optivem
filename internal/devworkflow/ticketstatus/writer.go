@@ -8,15 +8,18 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	ghtracker "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
 )
 
-// GitHub's native issue statuses (optivem/claude-skills#259): the flow is fixed,
-// Backlog -> Todo -> In progress -> In review -> Done, and needs no settings.
+// The tracker statuses `tickets acceptance` writes: the canonical ones of
+// internal/atdd/runtime/tracker, set through the GitHub adapter's mapping
+// (ghtracker.SetIssueStatus: native status plus one `status:` label,
+// optivem/gh-optivem#389).
 const (
-	StatusTodo     = "Todo"
-	StatusInReview = "In review"
-	StatusDone     = "Done"
+	StatusReady        = tracker.StatusReady
+	StatusInAcceptance = tracker.StatusInAcceptance
+	StatusDone         = tracker.StatusDone
 )
 
 // apiVersion is the REST API version that reads and writes the native status,
@@ -79,12 +82,14 @@ func GetIssue(ctx context.Context, gh ghtracker.GhRunner, ref Ref) (Issue, error
 	return iss, nil
 }
 
-// SetStatus sets the issue's native status.
+// SetStatus sets the issue to a canonical tracker status with the tracker's
+// own GitHub mapping (ghtracker.SetIssueStatus). A name that is not a
+// canonical status is tracker.ErrUnknownStatus.
 func SetStatus(ctx context.Context, gh ghtracker.GhRunner, ref Ref, name string) error {
-	if gh == nil {
-		gh = ghtracker.DefaultRunner()
-	}
-	if _, err := gh.Run(ctx, "api", "-H", apiVersion, "-X", "PATCH", issueAPIPath(ref), "-f", "status="+name); err != nil {
+	if err := ghtracker.SetIssueStatus(ctx, gh, ref.Owner+"/"+ref.Repo, ref.Number, name); err != nil {
+		if errors.Is(err, tracker.ErrUnknownStatus) {
+			return err
+		}
 		return notFoundOr(err, ref, fmt.Sprintf("ticketstatus: set %s to %q: %%w", ref, name))
 	}
 	return nil

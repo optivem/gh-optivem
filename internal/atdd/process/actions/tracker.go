@@ -22,7 +22,7 @@ const CtxKeyIssueHandle = "issue-handle"
 // State-transition actions (MARK_* service tasks)
 // ---------------------------------------------------------------------------
 
-// moveToInRefinement flips the picked issue's status to "In refinement"
+// moveToInRefinement flips the picked issue's status to In Refinement
 // via Tracker.SetStatus. Wired to the MARK_IN_REFINEMENT node at the
 // start of refine-ticket.
 func (a actions) moveToInRefinement(ctx *statemachine.Context) statemachine.Outcome {
@@ -30,10 +30,10 @@ func (a actions) moveToInRefinement(ctx *statemachine.Context) statemachine.Outc
 	if handle == "" {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: issue-handle not in Context")}
 	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, "In refinement"); err != nil {
+	if err := a.deps.Tracker.SetStatus(context.Background(), handle, tracker.StatusInRefinement); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: %w", err)}
 	}
-	fmt.Fprintln(a.deps.Out.Phase, "Moved card to In refinement.")
+	fmt.Fprintln(a.deps.Out.Phase, "Moved card to "+tracker.StatusInRefinement+".")
 	return statemachine.Outcome{}
 }
 
@@ -45,25 +45,32 @@ func (a actions) moveToReady(ctx *statemachine.Context) statemachine.Outcome {
 	if handle == "" {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-ready: issue-handle not in Context")}
 	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, "Ready"); err != nil {
+	if err := a.deps.Tracker.SetStatus(context.Background(), handle, tracker.StatusReady); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-ready: %w", err)}
 	}
 	fmt.Fprintln(a.deps.Out.Phase, "Moved card to Ready.")
 	return statemachine.Outcome{}
 }
 
-// moveToInProgress sets the picked issue's status to "In progress" via
-// Tracker.SetStatus. Reads issue-handle from Context — populated by the
-// driver's issue-lookup path (preResolveIssue).
+// moveToInProgress sets the picked issue's status to the In Progress of its
+// side via Tracker.SetStatus: Code In Progress once story-stage put a story
+// on its code side (code or ci-fix), Tests In Progress otherwise
+// (optivem/gh-optivem#389). Reads issue-handle from Context — populated by
+// the driver's issue-lookup path (preResolveIssue).
 func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcome {
 	handle := ctx.GetString(CtxKeyIssueHandle)
 	if handle == "" {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: issue-handle not in Context (requires explicit pre-resolution)")}
 	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, "In progress"); err != nil {
+	status := tracker.StatusTestsInProgress
+	switch ctx.GetString(CtxKeyStoryStage) {
+	case prstep.StoryCode, prstep.StoryCIFix:
+		status = tracker.StatusCodeInProgress
+	}
+	if err := a.deps.Tracker.SetStatus(context.Background(), handle, status); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w", err)}
 	}
-	fmt.Fprintln(a.deps.Out.Phase, "Moved card to In progress.")
+	fmt.Fprintf(a.deps.Out.Phase, "Moved card to %s.\n", status)
 	return statemachine.Outcome{}
 }
 
@@ -93,7 +100,7 @@ func (a actions) setStoryInReview(ctx *statemachine.Context, side string) error 
 // moveAfterMerge sets a story whose code PR is merged to
 // tracker.StatusAfterMerge(trunk-ci-green) (optivem/gh-optivem#346): Done
 // when CI on the merge commit is green, Todo when it is red (the ticket goes
-// back to the ready queue). Wired to change-system-behavior's
+// back to the ready queue, Ready). Wired to change-system-behavior's
 // MARK_AFTER_MERGE on the story-stage == done route.
 func (a actions) moveAfterMerge(ctx *statemachine.Context) statemachine.Outcome {
 	handle := ctx.GetString(CtxKeyIssueHandle)
@@ -113,19 +120,21 @@ func (a actions) moveAfterMerge(ctx *statemachine.Context) statemachine.Outcome 
 	return statemachine.Outcome{}
 }
 
-// inReviewStatus is the In review status of a story PR side (its pr-label:
-// tests or code).
+// inReviewStatus is the status of a story whose PR on side (its pr-label:
+// tests or code) waits for review: Tests In Review for the tests PR,
+// Development Done for the code PR (optivem/gh-optivem#389: the nearest
+// status until the code PR goes away, #387).
 func inReviewStatus(side string) (string, error) {
 	switch strings.TrimSpace(side) {
 	case prstep.StoryTests:
-		return tracker.StatusInReviewTests, nil
+		return tracker.StatusTestsInReview, nil
 	case prstep.StoryCode:
-		return tracker.StatusInReviewCode, nil
+		return tracker.StatusDevelopmentDone, nil
 	}
 	return "", fmt.Errorf("pr-label %q is not a story PR side (want %q or %q)", side, prstep.StoryTests, prstep.StoryCode)
 }
 
-// moveToInAcceptance sets the item status to "In acceptance" via
+// moveToInAcceptance sets the item status to In Acceptance via
 // Tracker.SetStatus. Errors out hard on failure — a missing Status
 // option or a permission failure on edit is a misconfiguration the
 // operator must fix before re-running.
@@ -134,10 +143,10 @@ func (a actions) moveToInAcceptance(ctx *statemachine.Context) statemachine.Outc
 	if handle == "" {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-acceptance: issue-handle not in Context")}
 	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, "In acceptance"); err != nil {
+	if err := a.deps.Tracker.SetStatus(context.Background(), handle, tracker.StatusInAcceptance); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-acceptance: %w", err)}
 	}
-	fmt.Fprintln(a.deps.Out.Phase, "Moved card to In acceptance.")
+	fmt.Fprintln(a.deps.Out.Phase, "Moved card to "+tracker.StatusInAcceptance+".")
 	return statemachine.Outcome{}
 }
 

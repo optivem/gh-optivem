@@ -219,7 +219,7 @@ func storyPRActions(t *testing.T, label string, createErr error) (actions, *stat
 // A story's PR opens, then the story is set In review for its side, and the
 // run ends waiting for review (optivem/gh-optivem#351).
 func TestOpenReviewPR_StoryInReviewOnlyOnceThePROpens(t *testing.T) {
-	for side, status := range map[string]string{"tests": tracker.StatusInReviewTests, "code": tracker.StatusInReviewCode} {
+	for side, status := range map[string]string{"tests": tracker.StatusTestsInReview, "code": tracker.StatusDevelopmentDone} {
 		a, tk, ctx := storyPRActions(t, side, nil)
 		out := a.openReviewPR(ctx)
 		var waiting *statemachine.WaitingForReviewError

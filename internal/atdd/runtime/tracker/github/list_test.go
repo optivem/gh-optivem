@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -11,14 +12,23 @@ import (
 var listArgs = []string{"api", "-H", apiVersionHeader, "--paginate",
 	"repos/optivem/shop/issues?state=open&sort=created&direction=asc&per_page=100", "--jq", ".[]"}
 
-const listOut = `{"number":3,"title":"a","html_url":"https://github.com/optivem/shop/issues/3","labels":[],"status":{"name":"Todo"}}
-{"number":4,"title":"pr","html_url":"https://github.com/optivem/shop/pull/4","pull_request":{"url":"x"},"labels":[],"status":{"name":"Todo"}}
-{"number":5,"title":"b","html_url":"https://github.com/optivem/shop/issues/5","labels":[{"name":"tests"}],"status":{"name":"In review"}}
-{"number":6,"title":"c","html_url":"https://github.com/optivem/shop/issues/6","labels":[{"name":"code"}],"status":{"name":"In review"}}
+// listOut has one open issue per labelled status (the label decides, whatever
+// the native status), a pull request, an issue in native Backlog with no
+// label and one with no status at all.
+const listOut = `{"number":3,"title":"a","html_url":"https://github.com/optivem/shop/issues/3","labels":[{"name":"status:ready"}],"status":{"name":"Todo"}}
+{"number":4,"title":"pr","html_url":"https://github.com/optivem/shop/pull/4","pull_request":{"url":"x"},"labels":[{"name":"status:ready"}],"status":{"name":"Todo"}}
+{"number":5,"title":"b","html_url":"https://github.com/optivem/shop/issues/5","labels":[{"name":"P1"},{"name":"status:tests-in-review"}],"status":{"name":"In review"}}
+{"number":6,"title":"c","html_url":"https://github.com/optivem/shop/issues/6","labels":[{"name":"status:development-done"}],"status":{"name":"In progress"}}
+{"number":8,"title":"e","html_url":"https://github.com/optivem/shop/issues/8","labels":[{"name":"status:in-refinement"}],"status":{"name":"In progress"}}
+{"number":9,"title":"f","html_url":"https://github.com/optivem/shop/issues/9","labels":[{"name":"status:tests-in-progress"}],"status":{"name":"In progress"}}
+{"number":10,"title":"g","html_url":"https://github.com/optivem/shop/issues/10","labels":[{"name":"status:tests-approved"}],"status":{"name":"Todo"}}
+{"number":11,"title":"h","html_url":"https://github.com/optivem/shop/issues/11","labels":[{"name":"status:code-in-progress"}],"status":{"name":"In progress"}}
+{"number":12,"title":"i","html_url":"https://github.com/optivem/shop/issues/12","labels":[{"name":"status:in-acceptance"}],"status":{"name":"In progress"}}
+{"number":13,"title":"j","html_url":"https://github.com/optivem/shop/issues/13","labels":[],"status":{"name":"Backlog"}}
 {"number":7,"title":"d","html_url":"https://github.com/optivem/shop/issues/7","labels":[]}
 `
 
-func TestListByStatus_FiltersByNativeStatusAndReviewLabel(t *testing.T) {
+func TestListByStatus_ReadsTheStatusLabel(t *testing.T) {
 	f := newFakeRunner(t)
 	f.on(listArgs, []byte(listOut), nil)
 	tr, err := New(repoURL, f)
@@ -26,10 +36,19 @@ func TestListByStatus_FiltersByNativeStatusAndReviewLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string][]string{
-		tracker.StatusTodo:          {"3"},
-		tracker.StatusInReviewTests: {"5"},
-		tracker.StatusInReviewCode:  {"6"},
-		tracker.StatusDone:          nil,
+		tracker.StatusBacklog:         {"13"},
+		tracker.StatusInRefinement:    {"8"},
+		tracker.StatusReady:           {"3"},
+		tracker.StatusTestsInProgress: {"9"},
+		tracker.StatusTestsInReview:   {"5"},
+		tracker.StatusTestsApproved:   {"10"},
+		tracker.StatusCodeInProgress:  {"11"},
+		tracker.StatusDevelopmentDone: {"6"},
+		tracker.StatusInAcceptance:    {"12"},
+		tracker.StatusDone:            nil,
+	}
+	if len(cases) != len(tracker.Statuses) {
+		t.Fatalf("test covers %d statuses, tracker has %d", len(cases), len(tracker.Statuses))
 	}
 	for status, want := range cases {
 		got, err := tr.ListByStatus(context.Background(), status)
@@ -40,11 +59,11 @@ func TestListByStatus_FiltersByNativeStatusAndReviewLabel(t *testing.T) {
 		for _, i := range got {
 			ids = append(ids, i.ID)
 		}
-		if len(ids) != len(want) || (len(want) > 0 && ids[0] != want[0]) {
+		if !slices.Equal(ids, want) {
 			t.Errorf("%s: got %v, want %v", status, ids, want)
 		}
 	}
-	if got, _ := tr.ListByStatus(context.Background(), tracker.StatusTodo); got[0].Handle != "optivem/shop#3" {
+	if got, _ := tr.ListByStatus(context.Background(), tracker.StatusReady); got[0].Handle != "optivem/shop#3" {
 		t.Errorf("handle = %q, want optivem/shop#3", got[0].Handle)
 	}
 }
@@ -53,14 +72,16 @@ func TestListByStatus_FailedListingIsAnError(t *testing.T) {
 	f := newFakeRunner(t)
 	f.on(listArgs, nil, errors.New("HTTP 403"))
 	tr, _ := New(repoURL, f)
-	if _, err := tr.ListByStatus(context.Background(), tracker.StatusTodo); err == nil {
+	if _, err := tr.ListByStatus(context.Background(), tracker.StatusReady); err == nil {
 		t.Fatal("want an error for a failed listing, got an empty queue")
 	}
 }
 
 func TestListByStatus_UnknownStatus(t *testing.T) {
 	tr, _ := New(repoURL, newFakeRunner(t))
-	if _, err := tr.ListByStatus(context.Background(), "Shipped"); !errors.Is(err, ErrUnknownStatus) {
-		t.Fatalf("err = %v, want ErrUnknownStatus", err)
+	for _, s := range []string{"Shipped", "Todo", "In review (tests)", "In review (code)"} {
+		if _, err := tr.ListByStatus(context.Background(), s); !errors.Is(err, ErrUnknownStatus) {
+			t.Fatalf("%q: err = %v, want ErrUnknownStatus", s, err)
+		}
 	}
 }

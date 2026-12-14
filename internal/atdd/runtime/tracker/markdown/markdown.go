@@ -86,23 +86,32 @@ var ErrBoardDirMissing = errors.New("markdown: board directory missing required 
 // Canonical statuses
 // ---------------------------------------------------------------------------
 
-// statusDirs are the six canonical status subdirectories Verify
-// requires to exist. Other status names are accepted by SetStatus
-// (the target dir is created on demand), but these six are the
-// minimum a markdown board declares up-front.
-var statusDirs = []string{"ready", "in-progress", "in-review-tests", "in-review-code", "in-acceptance", "done"}
+// StatusDirs returns the board's status directories, one per canonical
+// tracker status in flow order (optivem/gh-optivem#389): "backlog",
+// "in-refinement", "ready", ..., "done". Verify requires every one to exist.
+func StatusDirs() []string {
+	dirs := make([]string, len(tracker.Statuses))
+	for i, s := range tracker.Statuses {
+		dirs[i] = statusDirName(s)
+	}
+	return dirs
+}
 
-// statusDirName normalises a canonical status name ("Ready",
-// "In progress", "In acceptance", "Done") into its directory form
-// ("ready", "in-progress", "in-acceptance", "done"). The
-// normalisation is `lowercase, drop parentheses, spaces→hyphens` ("In
-// review (tests)" is "in-review-tests"); SetStatus
-// accepts any status the operator names and routes it through this
-// rule so adding a new column means creating a directory and nothing
-// else.
+// statusDir is the directory of a canonical tracker status (matched
+// case-insensitively); anything else, the retired names included, is
+// tracker.ErrUnknownStatus naming the canonical ones.
+func statusDir(status string) (string, error) {
+	c, err := tracker.Canonical(status)
+	if err != nil {
+		return "", fmt.Errorf("markdown: %w", err)
+	}
+	return statusDirName(c), nil
+}
+
+// statusDirName turns a canonical status name into its directory form:
+// lowercase, spaces to hyphens ("Tests In Review" is "tests-in-review").
 func statusDirName(status string) string {
-	s := strings.NewReplacer("(", "", ")", "").Replace(strings.ToLower(strings.TrimSpace(status)))
-	return strings.Join(strings.Fields(s), "-")
+	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(status))), "-")
 }
 
 // ---------------------------------------------------------------------------
@@ -187,12 +196,9 @@ func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	if handle == "" {
 		return fmt.Errorf("markdown: handle is required")
 	}
-	if status == "" {
-		return fmt.Errorf("markdown: status is required")
-	}
-	dir := statusDirName(status)
-	if dir == "" {
-		return fmt.Errorf("markdown: status %q normalises to empty directory name", status)
+	dir, err := statusDir(status)
+	if err != nil {
+		return err
 	}
 	src, err := filepath.Abs(handle)
 	if err != nil {
@@ -220,12 +226,12 @@ func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	return nil
 }
 
-// Verify checks that the board root contains the six canonical
-// status subdirectories. Each missing dir is reported with its full
+// Verify checks that the board root contains a directory for every
+// canonical status (StatusDirs). Each missing dir is reported with its full
 // path so the operator can mkdir the exact thing the adapter wants.
 func (t *Tracker) Verify(_ context.Context) error {
 	var missing []string
-	for _, d := range statusDirs {
+	for _, d := range StatusDirs() {
 		p := filepath.Join(t.boardDir, d)
 		info, err := os.Stat(p)
 		if err != nil || !info.IsDir() {
@@ -500,17 +506,14 @@ func (t *Tracker) boardFiles() ([]string, error) {
 }
 
 // ListByStatus returns the tickets in status's directory, ordered by file
-// name. Todo also reads the legacy ready/ directory, which Verify still
-// requires. A missing directory is an empty column.
+// name. A missing directory is an empty column; a status that is not
+// canonical is tracker.ErrUnknownStatus.
 func (t *Tracker) ListByStatus(_ context.Context, status string) ([]tracker.Issue, error) {
-	dir := statusDirName(status)
-	if dir == "" {
-		return nil, fmt.Errorf("markdown: status %q normalises to empty directory name", status)
+	dir, err := statusDir(status)
+	if err != nil {
+		return nil, err
 	}
 	dirs := []string{dir}
-	if dir == statusDirName(tracker.StatusTodo) {
-		dirs = append(dirs, "ready")
-	}
 	var issues []tracker.Issue
 	for _, d := range dirs {
 		entries, err := os.ReadDir(filepath.Join(t.boardDir, d))

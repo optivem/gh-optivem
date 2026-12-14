@@ -85,7 +85,7 @@ func TestOpenUseCaseTicket_NewTicket(t *testing.T) {
 	if got := ctx.GetString(CtxKeyUseCaseIssueURL); got != "https://github.com/o/r/issues/41" {
 		t.Errorf("%s = %q", CtxKeyUseCaseIssueURL, got)
 	}
-	if want := []string{"o/r#41=" + tracker.StatusInProgress}; !slices.Equal(tr.moves, want) {
+	if want := []string{"o/r#41=" + tracker.StatusTestsInProgress}; !slices.Equal(tr.moves, want) {
 		t.Errorf("moves = %q, want %q", tr.moves, want)
 	}
 }
@@ -102,7 +102,7 @@ func TestOpenUseCaseTicket_ReusesTheOpenTicket(t *testing.T) {
 	if got := ctx.GetString(CtxKeyUseCaseIssueHandle); got != "o/r#7" {
 		t.Errorf("%s = %q, want o/r#7", CtxKeyUseCaseIssueHandle, got)
 	}
-	if want := []string{"o/r#7=" + tracker.StatusInReviewTests}; !slices.Equal(tr.moves, want) {
+	if want := []string{"o/r#7=" + tracker.StatusTestsInReview}; !slices.Equal(tr.moves, want) {
 		t.Errorf("moves = %q, want %q", tr.moves, want)
 	}
 }

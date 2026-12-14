@@ -116,10 +116,10 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	}
 }
 
-// readyStories reads the ready queue (Todo, oldest first) and each story's
+// readyStories reads the ready queue (Ready, oldest first) and each story's
 // use case from its body.
 func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister) ([]batch.Story, error) {
-	issues, err := lister.ListByStatus(ctx, tracker.StatusTodo)
+	issues, err := lister.ListByStatus(ctx, tracker.StatusReady)
 	if err != nil {
 		return nil, fmt.Errorf("read the ready stories: %w", err)
 	}
@@ -135,10 +135,10 @@ func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.Status
 }
 
 // waitingForReview counts the stories whose PR waits for review: the tickets
-// In review (tests) or In review (code), one per open story PR.
+// in Tests In Review or Development Done (the code PR), one per open story PR.
 func waitingForReview(ctx context.Context, lister tracker.StatusLister) (int, error) {
 	n := 0
-	for _, status := range []string{tracker.StatusInReviewTests, tracker.StatusInReviewCode} {
+	for _, status := range []string{tracker.StatusTestsInReview, tracker.StatusDevelopmentDone} {
 		issues, err := lister.ListByStatus(ctx, status)
 		if err != nil {
 			return 0, err

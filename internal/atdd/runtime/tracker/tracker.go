@@ -25,34 +25,75 @@ package tracker
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"regexp"
+	"strconv"
+	"strings"
 )
 
-// The canonical ticket statuses (optivem/gh-optivem#290). A story moves
-// Backlog -> Todo -> In progress (test side) -> In review (tests PR) ->
-// In progress (system side) -> In review (code PR) -> Done once the code
-// PR is merged and CI is green; Done -> Todo when CI is red after the
-// merge (see StatusAfterMerge). There is no "In refinement" status: a
-// ticket stays in Backlog until refined. In progress means an agent holds
-// the ticket, In review means a person does; the two In review statuses
-// differ only in which PR the person reviews.
+// The canonical ticket statuses (optivem/gh-optivem#387, #389): one set,
+// whatever tracker sits behind it. A story moves Backlog -> In Refinement ->
+// Ready -> Tests In Progress -> Tests In Review -> Tests Approved -> Code In
+// Progress -> Development Done -> In Acceptance -> Done. Each adapter maps
+// them onto its own mechanics: GitHub a native status plus one `status:`
+// label (internal/atdd/runtime/tracker/github), markdown one folder per
+// status (internal/atdd/runtime/tracker/markdown).
 const (
-	StatusBacklog       = "Backlog"
-	StatusTodo          = "Todo"
-	StatusInProgress    = "In progress"
-	StatusInReviewTests = "In review (tests)"
-	StatusInReviewCode  = "In review (code)"
-	StatusDone          = "Done"
+	StatusBacklog         = "Backlog"
+	StatusInRefinement    = "In Refinement"
+	StatusReady           = "Ready"
+	StatusTestsInProgress = "Tests In Progress"
+	StatusTestsInReview   = "Tests In Review"
+	StatusTestsApproved   = "Tests Approved"
+	StatusCodeInProgress  = "Code In Progress"
+	StatusDevelopmentDone = "Development Done"
+	StatusInAcceptance    = "In Acceptance"
+	StatusDone            = "Done"
 )
+
+// Statuses lists every canonical status, in flow order.
+var Statuses = []string{
+	StatusBacklog, StatusInRefinement, StatusReady,
+	StatusTestsInProgress, StatusTestsInReview, StatusTestsApproved,
+	StatusCodeInProgress, StatusDevelopmentDone, StatusInAcceptance, StatusDone,
+}
+
+// ErrUnknownStatus is returned (wrapped) for a status name that is not one of
+// Statuses, the retired names (Todo, In progress, In review (tests),
+// In review (code)) included.
+var ErrUnknownStatus = errors.New("unknown status")
+
+// Canonical returns the canonical status named by status, matched
+// case-insensitively and ignoring surrounding space. Anything else, the
+// retired names included, is ErrUnknownStatus with an error naming every
+// canonical status.
+func Canonical(status string) (string, error) {
+	s := strings.TrimSpace(status)
+	for _, c := range Statuses {
+		if strings.EqualFold(s, c) {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("%w %q (want one of %s)", ErrUnknownStatus, status, strings.Join(quoted(Statuses), ", "))
+}
+
+func quoted(ss []string) []string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = strconv.Quote(s)
+	}
+	return out
+}
 
 // StatusAfterMerge returns the status a ticket takes once its code PR is
-// merged: StatusDone when CI on trunk is green, StatusTodo when it is red
+// merged: StatusDone when CI on trunk is green, StatusReady when it is red
 // (the ticket goes back to the ready queue).
 func StatusAfterMerge(ciGreen bool) string {
 	if ciGreen {
 		return StatusDone
 	}
-	return StatusTodo
+	return StatusReady
 }
 
 // Issue is the backend-agnostic representation of a tracker item. Every
@@ -118,11 +159,10 @@ type Tracker interface {
 	FindIssue(ctx context.Context, idOrURL string) (Issue, error)
 
 	// SetStatus moves the item identified by handle to the named
-	// status. Status names are the canonical statuses below
-	// (StatusBacklog ... StatusDone); adapters map them to
-	// backend-native mechanics (GitHub's native issue status plus a
-	// `tests` / `code` label for the two reviews, target directory for
-	// markdown).
+	// status. Status names are the canonical Statuses
+	// (StatusBacklog ... StatusDone, see Canonical); adapters map them to
+	// backend-native mechanics (GitHub's native issue status plus one
+	// `status:` label, one directory per status for markdown).
 	SetStatus(ctx context.Context, handle, status string) error
 
 	// Verify checks that the configured project / board exists and
@@ -188,8 +228,8 @@ type LabelReader interface {
 
 // StatusLister is the optional capability of a backend that lists its open
 // tickets by status (optivem/gh-optivem#320): `implement` with no issue reads
-// the ready queue (StatusTodo) and counts the stories waiting for review
-// (StatusInReviewTests, StatusInReviewCode). ListByStatus returns the tickets
+// the ready queue (StatusReady) and counts the stories waiting for review
+// (StatusTestsInReview, StatusDevelopmentDone). ListByStatus returns the tickets
 // whose status is status, in queue order (oldest first).
 type StatusLister interface {
 	ListByStatus(ctx context.Context, status string) ([]Issue, error)

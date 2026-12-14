@@ -2,6 +2,9 @@ package tracker_test
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -40,12 +43,42 @@ func TestTrackerInterfaceContract(t *testing.T) {
 }
 
 // TestStatusAfterMerge pins the post-merge rule: green CI on trunk is
-// Done, red CI sends the ticket back to Todo.
+// Done, red CI sends the ticket back to Ready.
 func TestStatusAfterMerge(t *testing.T) {
 	if got := tracker.StatusAfterMerge(true); got != tracker.StatusDone {
 		t.Errorf("StatusAfterMerge(true) = %q, want %q", got, tracker.StatusDone)
 	}
-	if got := tracker.StatusAfterMerge(false); got != tracker.StatusTodo {
-		t.Errorf("StatusAfterMerge(false) = %q, want %q", got, tracker.StatusTodo)
+	if got := tracker.StatusAfterMerge(false); got != tracker.StatusReady {
+		t.Errorf("StatusAfterMerge(false) = %q, want %q", got, tracker.StatusReady)
+	}
+}
+
+// TestCanonical pins the ten statuses (optivem/gh-optivem#389): each is
+// accepted in any case, and the retired names are rejected with an error that
+// names the canonical ones.
+func TestCanonical(t *testing.T) {
+	want := []string{"Backlog", "In Refinement", "Ready", "Tests In Progress", "Tests In Review",
+		"Tests Approved", "Code In Progress", "Development Done", "In Acceptance", "Done"}
+	if !slices.Equal(tracker.Statuses, want) {
+		t.Fatalf("Statuses = %q, want %q", tracker.Statuses, want)
+	}
+	for _, s := range want {
+		for _, in := range []string{s, strings.ToUpper(s), " " + strings.ToLower(s) + " "} {
+			if got, err := tracker.Canonical(in); err != nil || got != s {
+				t.Errorf("Canonical(%q) = %q, %v; want %q", in, got, err, s)
+			}
+		}
+	}
+	for _, old := range []string{"Todo", "In progress", "In review", "In review (tests)", "In review (code)", "tests", "code", ""} {
+		_, err := tracker.Canonical(old)
+		if !errors.Is(err, tracker.ErrUnknownStatus) {
+			t.Errorf("Canonical(%q): want ErrUnknownStatus, got %v", old, err)
+			continue
+		}
+		for _, s := range want {
+			if !strings.Contains(err.Error(), `"`+s+`"`) {
+				t.Errorf("Canonical(%q) error %q does not name %q", old, err, s)
+			}
+		}
 	}
 }

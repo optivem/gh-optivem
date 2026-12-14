@@ -77,16 +77,16 @@ func TestLinkBlocker_RecordsBlockedByOnce(t *testing.T) {
 	}
 }
 
-// The story's review statuses have their own directories (optivem/gh-optivem#346).
-func TestStatusDirName_StoryReviewStatuses(t *testing.T) {
-	for status, want := range map[string]string{
-		tracker.StatusInReviewTests: "in-review-tests",
-		tracker.StatusInReviewCode:  "in-review-code",
-		tracker.StatusInProgress:    "in-progress",
-		"In acceptance":             "in-acceptance",
-	} {
-		if got := statusDirName(status); got != want {
-			t.Errorf("statusDirName(%q) = %q, want %q", status, got, want)
+// Every canonical status has its own folder (optivem/gh-optivem#389).
+func TestStatusDirs_OnePerStatus(t *testing.T) {
+	want := []string{"backlog", "in-refinement", "ready", "tests-in-progress", "tests-in-review",
+		"tests-approved", "code-in-progress", "development-done", "in-acceptance", "done"}
+	if got := StatusDirs(); !reflect.DeepEqual(got, want) {
+		t.Errorf("StatusDirs() = %v, want %v", got, want)
+	}
+	for i, status := range tracker.Statuses {
+		if got, err := statusDir(status); err != nil || got != want[i] {
+			t.Errorf("statusDir(%q) = %q, %v; want %q", status, got, err, want[i])
 		}
 	}
 }

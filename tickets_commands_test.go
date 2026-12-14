@@ -77,16 +77,16 @@ func ticketsDeps(t *testing.T, msgs []string, gh *ticketsFakeGh) (*acceptanceDep
 
 const setStatus = "-X PATCH repos/o/r/issues/5 -f status="
 
-func TestAcceptanceStartSetsInReviewWithoutSettings(t *testing.T) {
+func TestAcceptanceStartSetsInAcceptanceWithoutSettings(t *testing.T) {
 	gh := &ticketsFakeGh{}
 	d, out := ticketsDeps(t, []string{"Fix (#5)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err != nil {
 		t.Fatal(err)
 	}
-	if !gh.called(setStatus+"In review") || gh.called("comments") || gh.called("state=") {
+	if !gh.called(setStatus+"In progress") || !gh.called("labels[]=status:in-acceptance") || gh.called("comments") || gh.called("state=") {
 		t.Errorf("calls: %v", gh.calls)
 	}
-	if !strings.Contains(out.String(), "o/r#5 -> In review") {
+	if !strings.Contains(out.String(), "o/r#5 -> In Acceptance") {
 		t.Errorf("out %q", out.String())
 	}
 }
@@ -124,13 +124,13 @@ func TestAcceptancePassOnClosedTicketDoesNotCloseAgain(t *testing.T) {
 	}
 }
 
-func TestAcceptanceFailReopensAndSetsTodo(t *testing.T) {
+func TestAcceptanceFailReopensAndSetsReady(t *testing.T) {
 	gh := &ticketsFakeGh{closed: map[int]bool{5: true}}
 	d, _ := ticketsDeps(t, []string{"Fix (#5)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/1"}); err != nil {
 		t.Fatal(err)
 	}
-	if !gh.called("-X PATCH repos/o/r/issues/5 -f state=open") || !gh.called(setStatus+"Todo") || !gh.called("body=Acceptance failed: http://run/1") {
+	if !gh.called("-X PATCH repos/o/r/issues/5 -f state=open") || !(gh.called(setStatus+"Todo") && gh.called("labels[]=status:ready")) || !gh.called("body=Acceptance failed: http://run/1") {
 		t.Errorf("calls: %v", gh.calls)
 	}
 
@@ -139,7 +139,7 @@ func TestAcceptanceFailReopensAndSetsTodo(t *testing.T) {
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "u"}); err != nil {
 		t.Fatal(err)
 	}
-	if gh.called("state=open") || !gh.called(setStatus+"Todo") {
+	if gh.called("state=open") || !(gh.called(setStatus+"Todo") && gh.called("labels[]=status:ready")) {
 		t.Errorf("an open ticket is not reopened: %v", gh.calls)
 	}
 }
@@ -150,7 +150,7 @@ func TestAcceptanceSkipsMissingIssueButFailsOnAuth(t *testing.T) {
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "o/r#123456 does not exist, skipped") || !gh.called(setStatus+"In review") {
+	if !strings.Contains(out.String(), "o/r#123456 does not exist, skipped") || !gh.called(setStatus+"In progress") {
 		t.Errorf("out %q calls %v", out.String(), gh.calls)
 	}
 

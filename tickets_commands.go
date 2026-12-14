@@ -62,7 +62,7 @@ func newTicketsAcceptanceCmd() *cobra.Command {
 	opts := &acceptanceOptions{}
 	cmd := &cobra.Command{
 		Use:   "acceptance <start|pass|fail>",
-		Short: "Move the tickets of the run's commits to In review, Done or back to Todo",
+		Short: "Move the tickets of the run's commits to In Acceptance, Done or back to Ready",
 		Long: `Move the tickets referenced by the acceptance run's commits.
 
 Ticket refs (owner/repo#N; a bare #N means the current repo) are read from the
@@ -70,14 +70,16 @@ commit messages in --since..HEAD. Without --since the range starts at the head
 of the previous successful run of --workflow (default $GITHUB_WORKFLOW); with
 no such run, or no workflow known, only HEAD is read.
 
-  start  set open tickets to In review; a closed ticket is skipped
+  start  set open tickets to In Acceptance; a closed ticket is skipped
   pass   set them to Done, comment "Acceptance passed: <run-url>" and close
          the open ones
-  fail   reopen the closed ones, set them to Todo and comment
+  fail   reopen the closed ones, set them to Ready and comment
          "Acceptance failed: <run-url>", so they go back into the queue
 
-The status is GitHub's native issue status (Backlog, Todo, In progress,
-In review, Done), the same one the optivem plugin uses; no settings are read.
+The status is one of the tracker's statuses, set with its GitHub mapping: the
+native issue status plus one status: label (In Acceptance is In progress plus
+status:in-acceptance, Ready is Todo plus status:ready, Done is Done with no
+label); no settings are read.
 
 A ref whose issue does not exist (e.g. a stray #123456 in a commit message) is
 reported as a warning and skipped. Auth failures, 5xx and any other unexpected
@@ -323,7 +325,7 @@ func applyAcceptance(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Re
 			fmt.Fprintf(d.out, "%s is closed, skipped\n", ref)
 			return nil
 		}
-		status = ticketstatus.StatusInReview
+		status = ticketstatus.StatusInAcceptance
 		if err := ticketstatus.SetStatus(ctx, d.gh, ref, status); err != nil {
 			return err
 		}
@@ -346,7 +348,7 @@ func applyAcceptance(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Re
 				return err
 			}
 		}
-		status = ticketstatus.StatusTodo
+		status = ticketstatus.StatusReady
 		if err := ticketstatus.SetStatus(ctx, d.gh, ref, status); err != nil {
 			return err
 		}

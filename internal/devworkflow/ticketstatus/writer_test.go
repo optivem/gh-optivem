@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 )
 
 type handler struct {
@@ -96,19 +98,48 @@ func TestGetIssueFailsLoud(t *testing.T) {
 	}
 }
 
+// SetStatus writes through the tracker's GitHub mapping (optivem/gh-optivem#389):
+// native status plus the one `status:` label, stale status labels removed.
 func TestSetStatus(t *testing.T) {
-	gh := &fakeGh{t: t}
-	gh.on("-X PATCH", "{}", nil)
-	if err := SetStatus(context.Background(), gh, testRef, StatusInReview); err != nil {
-		t.Fatal(err)
+	for _, c := range []struct {
+		status, native, add string
+	}{
+		{StatusInAcceptance, "In progress", "status:in-acceptance"},
+		{StatusReady, "Todo", "status:ready"},
+		{StatusDone, "Done", ""},
+	} {
+		gh := &fakeGh{t: t}
+		gh.on("-X PATCH", `{"labels":[{"name":"status:development-done"},{"name":"P1"}]}`, nil)
+		gh.on("-X POST", "{}", nil)
+		gh.on("-X DELETE", "{}", nil)
+		if err := SetStatus(context.Background(), gh, testRef, c.status); err != nil {
+			t.Fatal(err)
+		}
+		if !gh.called("api -H " + apiVersion + " -X PATCH repos/o/r/issues/5 -f status=" + c.native) {
+			t.Errorf("%s: calls: %v", c.status, gh.calls)
+		}
+		if c.add != "" && !gh.called("repos/o/r/issues/5/labels -f labels[]="+c.add) {
+			t.Errorf("%s: no add of %s in %v", c.status, c.add, gh.calls)
+		}
+		if !gh.called("-X DELETE repos/o/r/issues/5/labels/status:development-done") || gh.called("labels/P1") {
+			t.Errorf("%s: stale status label handling: %v", c.status, gh.calls)
+		}
 	}
-	if !gh.called("api -H " + apiVersion + " -X PATCH repos/o/r/issues/5 -f status=In review") {
-		t.Errorf("calls: %v", gh.calls)
+	gh := &fakeGh{t: t}
+	gh.on("-X PATCH", "", errors.New("gh api: HTTP 422: Validation Failed"))
+	if err := SetStatus(context.Background(), gh, testRef, StatusDone); err == nil || errors.Is(err, ErrIssueNotFound) || !strings.Contains(err.Error(), "HTTP 422") {
+		t.Fatalf("got %v", err)
 	}
 	gh = &fakeGh{t: t}
-	gh.on("-X PATCH", "", errors.New("gh api: HTTP 422: Validation Failed"))
-	if err := SetStatus(context.Background(), gh, testRef, "Nope"); err == nil || errors.Is(err, ErrIssueNotFound) || !strings.Contains(err.Error(), `"Nope"`) {
-		t.Fatalf("got %v", err)
+	gh.on("-X PATCH", "", errors.New("gh api: HTTP 404: Not Found"))
+	if err := SetStatus(context.Background(), gh, testRef, StatusDone); !errors.Is(err, ErrIssueNotFound) {
+		t.Fatalf("404: got %v", err)
+	}
+	for _, old := range []string{"Todo", "In review", "Nope"} {
+		err := SetStatus(context.Background(), &fakeGh{t: t}, testRef, old)
+		if !errors.Is(err, tracker.ErrUnknownStatus) || !strings.Contains(err.Error(), `"`+old+`"`) || !strings.Contains(err.Error(), StatusInAcceptance) {
+			t.Fatalf("%q: got %v", old, err)
+		}
 	}
 }
 

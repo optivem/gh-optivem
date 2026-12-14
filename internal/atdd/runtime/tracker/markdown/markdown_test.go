@@ -66,13 +66,13 @@ func (failGit) Run(_ context.Context, args ...string) ([]byte, error) {
 // Board fixture
 // ---------------------------------------------------------------------------
 
-// newBoard builds a board directory tree under t.TempDir() with the
-// four canonical status subdirs and the files declared in items.
+// newBoard builds a board directory tree under t.TempDir() with every
+// canonical status subdir and the files declared in items.
 // items maps relative paths (under boardDir) to file contents.
 func newBoard(t *testing.T, items map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
-	for _, d := range statusDirs {
+	for _, d := range StatusDirs() {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatalf("mkdir %s: %v", d, err)
 		}
@@ -208,7 +208,7 @@ func TestSetStatus_GitMvBetweenStatusDirs(t *testing.T) {
 	tr, _ := New(root, gg)
 
 	src := filepath.Join(root, "ready", "123.md")
-	if err := tr.SetStatus(context.Background(), src, "In progress"); err != nil {
+	if err := tr.SetStatus(context.Background(), src, tracker.StatusTestsInProgress); err != nil {
 		t.Fatalf("SetStatus: %v", err)
 	}
 	if len(gg.calls) != 1 {
@@ -216,41 +216,86 @@ func TestSetStatus_GitMvBetweenStatusDirs(t *testing.T) {
 	}
 	wantArgs := []string{"mv",
 		filepath.Join("ready", "123.md"),
-		filepath.Join("in-progress", "123.md"),
+		filepath.Join("tests-in-progress", "123.md"),
 	}
 	if strings.Join(gg.calls[0], "\x00") != strings.Join(wantArgs, "\x00") {
 		t.Errorf("git argv = %v\nwant %v", gg.calls[0], wantArgs)
 	}
 	// Side-effect: the file ended up where we asked.
-	if _, err := os.Stat(filepath.Join(root, "in-progress", "123.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "tests-in-progress", "123.md")); err != nil {
 		t.Errorf("file not at destination: %v", err)
 	}
 }
 
-func TestSetStatus_CreatesNewStatusDirOnDemand(t *testing.T) {
-	root := newBoard(t, map[string]string{
-		"ready/x.md": "# x\n",
-	})
+func TestSetStatus_CreatesStatusDirOnDemand(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "ready"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "ready", "x.md"), []byte("# x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	gg := newFakeGit(t, root)
 	tr, _ := New(root, gg)
 	src := filepath.Join(root, "ready", "x.md")
-	if err := tr.SetStatus(context.Background(), src, "In review"); err != nil {
+	if err := tr.SetStatus(context.Background(), src, tracker.StatusTestsInReview); err != nil {
 		t.Fatalf("SetStatus: %v", err)
 	}
-	dst := filepath.Join(root, "in-review", "x.md")
+	dst := filepath.Join(root, "tests-in-review", "x.md")
 	if _, err := os.Stat(dst); err != nil {
 		t.Errorf("expected file at %s: %v", dst, err)
 	}
 }
 
+// TestSetStatus_EveryStatus moves a ticket through every canonical status,
+// each into its own folder (optivem/gh-optivem#389).
+func TestSetStatus_EveryStatus(t *testing.T) {
+	root := newBoard(t, map[string]string{"backlog/x.md": "# x\n"})
+	tr, _ := New(root, newFakeGit(t, root))
+	cur := filepath.Join(root, "backlog", "x.md")
+	for _, status := range tracker.Statuses {
+		if err := tr.SetStatus(context.Background(), cur, status); err != nil {
+			t.Fatalf("SetStatus(%q): %v", status, err)
+		}
+		cur = filepath.Join(root, statusDirName(status), "x.md")
+		if _, err := os.Stat(cur); err != nil {
+			t.Fatalf("%s: file not in its folder: %v", status, err)
+		}
+		got, err := tr.ListByStatus(context.Background(), status)
+		if err != nil || len(got) != 1 || got[0].Handle != cur {
+			t.Fatalf("ListByStatus(%q) = %v, %v; want the moved ticket", status, got, err)
+		}
+	}
+}
+
+// TestSetStatus_RejectsRetiredNames: the old names are an error naming the
+// canonical statuses, and nothing moves.
+func TestSetStatus_RejectsRetiredNames(t *testing.T) {
+	root := newBoard(t, map[string]string{"ready/x.md": "# x\n"})
+	gg := newFakeGit(t, root)
+	tr, _ := New(root, gg)
+	for _, old := range []string{"Todo", "In progress", "In review", "In review (tests)", "In review (code)", "Shipped"} {
+		err := tr.SetStatus(context.Background(), filepath.Join(root, "ready", "x.md"), old)
+		if !errors.Is(err, tracker.ErrUnknownStatus) || !strings.Contains(err.Error(), `"Tests In Review"`) {
+			t.Errorf("SetStatus(%q): want ErrUnknownStatus naming the new statuses, got %v", old, err)
+		}
+		if _, err := tr.ListByStatus(context.Background(), old); !errors.Is(err, tracker.ErrUnknownStatus) {
+			t.Errorf("ListByStatus(%q): want ErrUnknownStatus, got %v", old, err)
+		}
+	}
+	if len(gg.calls) != 0 {
+		t.Errorf("git calls = %v, want none", gg.calls)
+	}
+}
+
 func TestSetStatus_NoopWhenAlreadyInTargetStatus(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"in-progress/y.md": "# y\n",
+		"code-in-progress/y.md": "# y\n",
 	})
 	gg := newFakeGit(t, root)
 	tr, _ := New(root, gg)
-	src := filepath.Join(root, "in-progress", "y.md")
-	if err := tr.SetStatus(context.Background(), src, "In progress"); err != nil {
+	src := filepath.Join(root, "code-in-progress", "y.md")
+	if err := tr.SetStatus(context.Background(), src, "code in progress"); err != nil {
 		t.Fatalf("SetStatus: %v", err)
 	}
 	if len(gg.calls) != 0 {
@@ -261,7 +306,7 @@ func TestSetStatus_NoopWhenAlreadyInTargetStatus(t *testing.T) {
 func TestSetStatus_RejectsEmptyInputs(t *testing.T) {
 	root := newBoard(t, map[string]string{"ready/x.md": "# x\n"})
 	tr, _ := New(root, newFakeGit(t, root))
-	if err := tr.SetStatus(context.Background(), "", "In progress"); err == nil {
+	if err := tr.SetStatus(context.Background(), "", tracker.StatusReady); err == nil {
 		t.Errorf("expected error for empty handle")
 	}
 	if err := tr.SetStatus(context.Background(), filepath.Join(root, "ready", "x.md"), ""); err == nil {
@@ -287,7 +332,7 @@ func TestSetStatus_GitFailureWraps(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestVerify_HappyPath(t *testing.T) {
-	root := newBoard(t, nil) // newBoard creates all four canonical dirs
+	root := newBoard(t, nil) // newBoard creates every canonical dir
 	tr, _ := New(root, newFakeGit(t, root))
 	if err := tr.Verify(context.Background()); err != nil {
 		t.Errorf("Verify: %v", err)
@@ -302,7 +347,8 @@ func TestVerify_ReportsMissingDirs(t *testing.T) {
 	if !errors.Is(err, ErrBoardDirMissing) {
 		t.Fatalf("expected ErrBoardDirMissing, got %v", err)
 	}
-	for _, want := range []string{"ready", "in-progress", "in-acceptance", "done"} {
+	for _, want := range []string{"backlog", "in-refinement", "ready", "tests-in-progress", "tests-in-review",
+		"tests-approved", "code-in-progress", "development-done", "in-acceptance", "done"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error did not name %q: %v", want, err)
 		}
@@ -432,8 +478,8 @@ func TestReadBody_ReturnsRawFileVerbatim(t *testing.T) {
 func TestStatusDirName(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"Ready", "ready"},
-		{"In progress", "in-progress"},
-		{"In acceptance", "in-acceptance"},
+		{"Tests In Progress", "tests-in-progress"},
+		{"In Acceptance", "in-acceptance"},
 		{"Done", "done"},
 		{"  Mixed CASE Name  ", "mixed-case-name"},
 	}

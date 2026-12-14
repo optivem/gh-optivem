@@ -4,10 +4,11 @@
 // statuses over REST (optivem/gh-optivem#290): Backlog, Todo, In progress,
 // In review, Done, read from `.status.name` and written with `status` on
 // PATCH, both with the header X-GitHub-Api-Version: 2026-03-10 (the same
-// calls the optivem plugin's board.sh makes). The two reviews of a story
-// are told apart by a `tests` or `code` label, set together with each In
-// review move and removed when the ticket leaves In review. No GitHub
-// Project (v2) is read or written, so no project-scoped token is needed.
+// calls the optivem plugin's board.sh makes). The ten canonical tracker
+// statuses (tracker.Statuses) map onto a native status plus one `status:`
+// label (optivem/gh-optivem#389, see StatusMapping); the label is the truth
+// ListByStatus reads. No GitHub Project (v2) is read or written, so no
+// project-scoped token is needed.
 //
 // Inspection (Classify / Subtypes / ReadBody) and WriteBody read and write
 // the issue itself. ReadBody returns the raw issue body; section extraction
@@ -46,14 +47,9 @@ const apiVersionHeader = "X-GitHub-Api-Version: 2026-03-10"
 // Tests swap it.
 var warnOut io.Writer = os.Stderr
 
-// The review labels: which PR an In review ticket waits on.
-const (
-	LabelTests = "tests"
-	LabelCode  = "code"
-)
-
-// reviewLabels lists every review label, in the order they are removed.
-var reviewLabels = []string{LabelTests, LabelCode}
+// StatusLabelPrefix starts every status label (`status:tests-in-review`): an
+// issue carries exactly one, set by SetIssueStatus.
+const StatusLabelPrefix = "status:"
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -78,9 +74,10 @@ type GhRunner interface {
 // Errors
 // ---------------------------------------------------------------------------
 
-// ErrUnknownStatus is returned when SetStatus gets a status name that is
-// neither a canonical tracker status nor one of its legacy aliases.
-var ErrUnknownStatus = errors.New("github: unknown status")
+// ErrUnknownStatus is returned (wrapped) when SetStatus or ListByStatus gets
+// a status name that is not a canonical tracker status; it is
+// tracker.ErrUnknownStatus.
+var ErrUnknownStatus = tracker.ErrUnknownStatus
 
 // ---------------------------------------------------------------------------
 // Constructor
@@ -182,37 +179,36 @@ func (t *Tracker) FindIssue(ctx context.Context, idOrURL string) (tracker.Issue,
 	}, nil
 }
 
-// SetStatus sets the issue's native status and its review label in one
-// step. handle must be the opaque string returned by FindIssue
-// ("owner/repo#N"). status is a canonical tracker status
-// (tracker.StatusBacklog ... tracker.StatusDone) or a legacy alias, matched
-// case-insensitively; ErrUnknownStatus is returned for anything else.
-//
-// tracker.StatusInReviewTests and tracker.StatusInReviewCode set the
-// native "In review" status plus the `tests` or `code` label; every move
-// removes the review label it does not want, so leaving In review drops it.
-//
-// The legacy "In refinement" status is a no-op: there is no such status,
-// and refinement must not move the ticket (it stays in Backlog until
-// refined, and a ticket already further along is left alone). SetStatus
-// then changes neither the status nor the labels and returns nil.
+// SetStatus moves the issue to a canonical tracker status (tracker.Statuses,
+// matched case-insensitively): handle must be the opaque string returned by
+// FindIssue ("owner/repo#N"). The native status and the `status:` label
+// change in one call; see SetIssueStatus. Anything else, the retired names
+// (Todo, In progress, In review (tests), In review (code)) included, is
+// ErrUnknownStatus.
 func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	repo, num, err := decodeHandle(handle)
 	if err != nil {
 		return err
 	}
-	if isLegacyRefinement(status) {
-		// No "In refinement" status (optivem/gh-optivem#290): refinement
-		// leaves the ticket where it is, so a Todo or In progress ticket
-		// is never demoted to Backlog.
-		return nil
-	}
-	native, label, err := nativeStatus(status)
+	return SetIssueStatus(ctx, t.gh, repo, num, status)
+}
+
+// SetIssueStatus sets issue num of repo ("owner/name") to a canonical tracker
+// status: it PATCHes the native status (StatusMapping), adds the status's
+// `status:` label when the issue lacks it and removes every other `status:`
+// label, so the issue carries exactly one (none for Backlog and Done). It is
+// the one writer of a ticket's status on GitHub: the tracker adapter and
+// `tickets acceptance` (internal/devworkflow/ticketstatus) both call it.
+func SetIssueStatus(ctx context.Context, gh GhRunner, repo string, num int, status string) error {
+	native, label, err := StatusMapping(status)
 	if err != nil {
 		return err
 	}
+	if gh == nil {
+		gh = DefaultRunner()
+	}
 	path := issuePath(repo, num)
-	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "-X", "PATCH", path, "-f", "status="+native)
+	out, err := gh.Run(ctx, "api", "-H", apiVersionHeader, "-X", "PATCH", path, "-f", "status="+native)
 	if err != nil {
 		return fmt.Errorf("github: set status of %s#%d to %q: %w", repo, num, native, err)
 	}
@@ -220,21 +216,17 @@ func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return fmt.Errorf("github: parse issue %s#%d after setting its status: %w", repo, num, err)
 	}
-	has := map[string]bool{}
-	for _, l := range resp.Labels {
-		has[l.Name] = true
-	}
-	if label != "" && !has[label] {
-		if _, err := t.gh.Run(ctx, "api", "-X", "POST", path+"/labels", "-f", "labels[]="+label); err != nil {
+	if label != "" && !resp.hasLabel(label) {
+		if _, err := gh.Run(ctx, "api", "-X", "POST", path+"/labels", "-f", "labels[]="+label); err != nil {
 			return fmt.Errorf("github: add label %q to %s#%d: %w", label, repo, num, err)
 		}
 	}
-	for _, l := range reviewLabels {
-		if l == label || !has[l] {
+	for _, l := range resp.Labels {
+		if l.Name == label || !strings.HasPrefix(l.Name, StatusLabelPrefix) {
 			continue
 		}
-		if _, err := t.gh.Run(ctx, "api", "-X", "DELETE", path+"/labels/"+l); err != nil {
-			return fmt.Errorf("github: remove label %q from %s#%d: %w", l, repo, num, err)
+		if _, err := gh.Run(ctx, "api", "-X", "DELETE", path+"/labels/"+l.Name); err != nil {
+			return fmt.Errorf("github: remove label %q from %s#%d: %w", l.Name, repo, num, err)
 		}
 	}
 	return nil
@@ -254,33 +246,34 @@ func (t *Tracker) Verify(ctx context.Context) error {
 	return nil
 }
 
-// nativeStatus maps a tracker status to GitHub's native status name and
-// the review label it carries ("" for none). The legacy names the
-// pipeline used with a Project v2 board map onto the native flow:
-// "Ready" is Todo, and "In acceptance" is the code review.
-func nativeStatus(status string) (native, label string, err error) {
-	s := strings.ToLower(strings.TrimSpace(status))
-	switch s {
-	case "backlog":
-		return "Backlog", "", nil
-	case "todo", "ready":
-		return "Todo", "", nil
-	case "in progress", "inprogress":
-		return "In progress", "", nil
-	case strings.ToLower(tracker.StatusInReviewTests):
-		return "In review", LabelTests, nil
-	case strings.ToLower(tracker.StatusInReviewCode), "in acceptance":
-		return "In review", LabelCode, nil
-	case "done":
-		return "Done", "", nil
+// statusMap is the GitHub mapping of each canonical status (optivem/gh-optivem#389):
+// the native status is the best fit for who has the next move (Todo: waiting
+// for an agent; In progress: an agent or the pipeline is on it; In review:
+// only when a person must act), and the `status:` label is the truth
+// gh-optivem reads. Backlog and Done carry no label.
+var statusMap = map[string]struct{ native, label string }{
+	tracker.StatusBacklog:         {"Backlog", ""},
+	tracker.StatusInRefinement:    {"In progress", StatusLabelPrefix + "in-refinement"},
+	tracker.StatusReady:           {"Todo", StatusLabelPrefix + "ready"},
+	tracker.StatusTestsInProgress: {"In progress", StatusLabelPrefix + "tests-in-progress"},
+	tracker.StatusTestsInReview:   {"In review", StatusLabelPrefix + "tests-in-review"},
+	tracker.StatusTestsApproved:   {"Todo", StatusLabelPrefix + "tests-approved"},
+	tracker.StatusCodeInProgress:  {"In progress", StatusLabelPrefix + "code-in-progress"},
+	tracker.StatusDevelopmentDone: {"In progress", StatusLabelPrefix + "development-done"},
+	tracker.StatusInAcceptance:    {"In progress", StatusLabelPrefix + "in-acceptance"},
+	tracker.StatusDone:            {"Done", ""},
+}
+
+// StatusMapping maps a canonical tracker status to GitHub's native status
+// name and its `status:` label ("" for Backlog and Done). Anything that is not
+// a canonical status is ErrUnknownStatus, naming the canonical ones.
+func StatusMapping(status string) (native, label string, err error) {
+	c, err := tracker.Canonical(status)
+	if err != nil {
+		return "", "", fmt.Errorf("github: %w", err)
 	}
-	if s == "in review" || s == "inreview" {
-		return "", "", fmt.Errorf("%w: %q needs its review, %q or %q", ErrUnknownStatus, status,
-			tracker.StatusInReviewTests, tracker.StatusInReviewCode)
-	}
-	return "", "", fmt.Errorf("%w: %q (want one of %q, %q, %q, %q, %q, %q)", ErrUnknownStatus, status,
-		tracker.StatusBacklog, tracker.StatusTodo, tracker.StatusInProgress,
-		tracker.StatusInReviewTests, tracker.StatusInReviewCode, tracker.StatusDone)
+	m := statusMap[c]
+	return m.native, m.label, nil
 }
 
 // listedIssue is one issue of the open-issue listing ListByStatus reads.
@@ -292,12 +285,12 @@ type listedIssue struct {
 }
 
 // ListByStatus returns the open issues (never pull requests) of the tracked
-// repository whose native status is status's, oldest first. For the two In
-// review statuses the issue must also carry that review's label (`tests` or
-// `code`). An unknown status is ErrUnknownStatus; a failed or unparseable
-// listing is an error, never an empty queue.
+// repository in status, oldest first. A status with a `status:` label is read
+// from the label; Backlog and Done, which carry none, from the native status.
+// An unknown status is ErrUnknownStatus; a failed or unparseable listing is an
+// error, never an empty queue.
 func (t *Tracker) ListByStatus(ctx context.Context, status string) ([]tracker.Issue, error) {
-	native, label, err := nativeStatus(status)
+	native, label, err := StatusMapping(status)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +315,10 @@ func (t *Tracker) ListByStatus(ctx context.Context, status string) ([]tracker.Is
 		if len(li.PullRequest) > 0 && string(li.PullRequest) != "null" {
 			continue
 		}
-		if li.Status == nil || !strings.EqualFold(li.Status.Name, native) || (label != "" && !li.hasLabel(label)) {
+		if label != "" && !li.hasLabel(label) {
+			continue
+		}
+		if label == "" && (li.Status == nil || !strings.EqualFold(li.Status.Name, native)) {
 			continue
 		}
 		issues = append(issues, tracker.Issue{
@@ -343,12 +339,6 @@ func (r restIssue) hasLabel(name string) bool {
 		}
 	}
 	return false
-}
-
-// isLegacyRefinement reports whether status is the legacy "In refinement",
-// which SetStatus treats as a no-op.
-func isLegacyRefinement(status string) bool {
-	return strings.EqualFold(strings.TrimSpace(status), "in refinement")
 }
 
 // issuePath is the REST path of issue num in repo ("owner/name").

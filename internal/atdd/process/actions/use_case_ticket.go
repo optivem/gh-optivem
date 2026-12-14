@@ -26,11 +26,11 @@ import (
 // unmerged (prstep.Request.Issue; the driver's review probe reads
 // CtxKeyUseCaseIssue).
 //
-// Status (the native statuses, tracker.Status*, over REST):
+// Status (the canonical tracker statuses, tracker.Status*):
 //
-//   - In progress while an agent works on the use case (its spec or its
-//     tests);
-//   - In review (tests) while its spec PR or its tests PR waits for a person
+//   - Tests In Progress while an agent works on the use case (its spec or
+//     its tests);
+//   - Tests In Review while its spec PR or its tests PR waits for a person
 //     (open-review-pr opened it, or the call found it open);
 //   - Done once its tests PR is merged: pick-next-use-case moves the open
 //     ticket of every covered use case (tests on the base branch, or tests PR
@@ -105,7 +105,7 @@ func findUseCaseTicket(tickets []UseCaseTicket, useCaseID string) (UseCaseTicket
 
 func useCaseTicketBody(useCaseID string) string {
 	return fmt.Sprintf("The characterization of use case **%s** (`gh optivem characterize`): its spec PR and its tests PR link here.\n\n"+
-		"The status follows the run: In progress while an agent works on the use case, In review (tests) while its spec PR or tests PR waits for a review, Done (and closed) once its tests PR is merged. "+
+		"The status follows the run: Tests In Progress while an agent works on the use case, Tests In Review while its spec PR or tests PR waits for a review, Done (and closed) once its tests PR is merged. "+
 		"The label `%s` means a person must decide something: a PR of the use case was closed unmerged, or a gate failed its one retry (the comment says what to decide); the run skips the use case until the label is removed.\n",
 		useCaseID, statemachine.HumanLabel)
 }
@@ -143,7 +143,7 @@ func (a actions) openUseCaseTicket(ctx *statemachine.Context) statemachine.Outco
 	// (optivem/gh-optivem#289).
 	ctx.Set(CtxKeyHumanTicket, t.URL)
 
-	status := tracker.StatusInProgress
+	status := tracker.StatusTestsInProgress
 	ticket := ctx.GetString("ticket-id")
 	for _, prefix := range []string{CharacterizeSpecUnitPrefix, CharacterizeTestsUnitPrefix} {
 		r, err := a.pickReview().UnitReview(ticket, UseCaseUnit(prefix, id, ctx.GetString(CtxKeyUseCaseRedo)))
@@ -151,7 +151,7 @@ func (a actions) openUseCaseTicket(ctx *statemachine.Context) statemachine.Outco
 			return fail(fmt.Errorf("use case %s: %w", id, err))
 		}
 		if r.Status == statemachine.ReviewOpen {
-			status = tracker.StatusInReviewTests
+			status = tracker.StatusTestsInReview
 		}
 	}
 	if err := a.setUseCaseStatus(ctx, status); err != nil {

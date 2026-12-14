@@ -278,47 +278,45 @@ func TestFindIssue_RejectsEmptyAndBadInput(t *testing.T) {
 // SetStatus
 // ---------------------------------------------------------------------------
 
-// TestSetStatus_Flow walks the story through every move of the approved
-// status flow and checks each sets the native status over REST, adds the
-// review label with each In review move and removes it on leaving.
-func TestSetStatus_Flow(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		status    string
-		before    []string // labels on the issue after the PATCH
-		native    string
-		wantCalls [][]string
-	}{
-		{name: "backlog", status: tracker.StatusBacklog, native: "Backlog"},
-		{name: "todo", status: tracker.StatusTodo, native: "Todo"},
-		{name: "in progress (test side)", status: tracker.StatusInProgress, native: "In progress"},
-		{name: "in review tests", status: tracker.StatusInReviewTests, native: "In review",
-			wantCalls: [][]string{addLabelArgs("tests")}},
-		{name: "in progress (system side) drops tests", status: tracker.StatusInProgress, before: []string{"tests", "P1"}, native: "In progress",
-			wantCalls: [][]string{removeLabelArgs("tests")}},
-		{name: "in review code", status: tracker.StatusInReviewCode, before: []string{"P1"}, native: "In review",
-			wantCalls: [][]string{addLabelArgs("code")}},
-		{name: "done drops code", status: tracker.StatusDone, before: []string{"code"}, native: "Done",
-			wantCalls: [][]string{removeLabelArgs("code")}},
-		{name: "done to todo on red CI", status: tracker.StatusAfterMerge(false), native: "Todo"},
-		{name: "in review code replaces stale tests label", status: tracker.StatusInReviewCode, before: []string{"tests"}, native: "In review",
-			wantCalls: [][]string{addLabelArgs("code"), removeLabelArgs("tests")}},
-		{name: "label already set", status: tracker.StatusInReviewTests, before: []string{"tests"}, native: "In review"},
-		{name: "legacy Ready is Todo", status: "Ready", native: "Todo"},
-		{name: "legacy In acceptance is the code review", status: "In acceptance", native: "In review",
-			wantCalls: [][]string{addLabelArgs("code")}},
-		{name: "case-insensitive", status: "IN PROGRESS", native: "In progress"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+// TestSetStatus_EveryStatus checks the GitHub mapping of every canonical
+// status (optivem/gh-optivem#389): the native status over REST, the status's
+// `status:` label added and every other `status:` label removed, other labels
+// left alone.
+func TestSetStatus_EveryStatus(t *testing.T) {
+	want := map[string][2]string{
+		tracker.StatusBacklog:         {"Backlog", ""},
+		tracker.StatusInRefinement:    {"In progress", "status:in-refinement"},
+		tracker.StatusReady:           {"Todo", "status:ready"},
+		tracker.StatusTestsInProgress: {"In progress", "status:tests-in-progress"},
+		tracker.StatusTestsInReview:   {"In review", "status:tests-in-review"},
+		tracker.StatusTestsApproved:   {"Todo", "status:tests-approved"},
+		tracker.StatusCodeInProgress:  {"In progress", "status:code-in-progress"},
+		tracker.StatusDevelopmentDone: {"In progress", "status:development-done"},
+		tracker.StatusInAcceptance:    {"In progress", "status:in-acceptance"},
+		tracker.StatusDone:            {"Done", ""},
+	}
+	if len(want) != len(tracker.Statuses) {
+		t.Fatalf("test covers %d statuses, tracker has %d", len(want), len(tracker.Statuses))
+	}
+	for _, status := range tracker.Statuses {
+		native, label := want[status][0], want[status][1]
+		t.Run(status, func(t *testing.T) {
 			gh := newFakeRunner(t)
-			gh.on(patchStatusArgs(tc.native), issueJSON(42, tc.before...), nil)
-			for _, c := range tc.wantCalls {
+			// The issue carries a stale status label, a foreign label and,
+			// for a labelled status, not yet its own.
+			gh.on(patchStatusArgs(native), issueJSON(42, "status:stale", "P1"), nil)
+			var calls [][]string
+			if label != "" {
+				calls = append(calls, addLabelArgs(label))
+			}
+			calls = append(calls, removeLabelArgs("status:stale"))
+			for _, c := range calls {
 				gh.on(c, []byte(`{}`), nil)
 			}
-			if err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", tc.status); err != nil {
-				t.Fatalf("SetStatus(%q): %v", tc.status, err)
+			if err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", strings.ToLower(status)); err != nil {
+				t.Fatalf("SetStatus(%q): %v", status, err)
 			}
-			want := append([][]string{patchStatusArgs(tc.native)}, tc.wantCalls...)
+			want := append([][]string{patchStatusArgs(native)}, calls...)
 			if len(gh.calls) != len(want) {
 				t.Fatalf("calls = %v, want %v", gh.calls, want)
 			}
@@ -332,20 +330,45 @@ func TestSetStatus_Flow(t *testing.T) {
 	}
 }
 
+// TestSetStatus_LabelAlreadySet: a status whose label is already on the issue
+// sets only the native status.
+func TestSetStatus_LabelAlreadySet(t *testing.T) {
+	gh := newFakeRunner(t)
+	gh.on(patchStatusArgs("In review"), issueJSON(42, "status:tests-in-review"), nil)
+	if err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", tracker.StatusTestsInReview); err != nil {
+		t.Fatal(err)
+	}
+	if len(gh.calls) != 1 {
+		t.Errorf("calls = %v, want only the PATCH", gh.calls)
+	}
+}
+
+// TestSetStatus_RejectsUnknownStatus: the retired names are rejected with an
+// error naming the canonical statuses, before any gh call.
 func TestSetStatus_RejectsUnknownStatus(t *testing.T) {
-	tr := mustNew(t, repoURL, newFakeRunner(t))
-	for _, s := range []string{"In review", "Shipped", ""} {
+	gh := newFakeRunner(t)
+	tr := mustNew(t, repoURL, gh)
+	for _, s := range []string{"Todo", "In progress", "In review", "In review (tests)", "In review (code)", "Shipped", ""} {
 		err := tr.SetStatus(context.Background(), "optivem/shop#42", s)
-		if !errors.Is(err, ErrUnknownStatus) {
+		if !errors.Is(err, ErrUnknownStatus) || !errors.Is(err, tracker.ErrUnknownStatus) {
 			t.Errorf("SetStatus(%q): want ErrUnknownStatus, got %v", s, err)
+			continue
 		}
+		for _, c := range tracker.Statuses {
+			if !strings.Contains(err.Error(), `"`+c+`"`) {
+				t.Errorf("SetStatus(%q) error %q does not name %q", s, err, c)
+			}
+		}
+	}
+	if len(gh.calls) != 0 {
+		t.Errorf("calls = %v, want none", gh.calls)
 	}
 }
 
 func TestSetStatus_RejectsMalformedHandle(t *testing.T) {
 	tr := mustNew(t, repoURL, newFakeRunner(t))
 	for _, h := range []string{"", "optivem/shop", "#42", "shop#42", "optivem/shop#x", "optivem/shop#0", "PVT_x:PVTI_y"} {
-		if err := tr.SetStatus(context.Background(), h, tracker.StatusTodo); err == nil {
+		if err := tr.SetStatus(context.Background(), h, tracker.StatusReady); err == nil {
 			t.Errorf("SetStatus(handle %q): want error, got nil", h)
 		}
 	}
@@ -363,9 +386,9 @@ func TestSetStatus_PatchErrorFailsLoudly(t *testing.T) {
 func TestSetStatus_LabelErrorFailsLoudly(t *testing.T) {
 	gh := newFakeRunner(t)
 	gh.on(patchStatusArgs("In review"), issueJSON(42), nil)
-	gh.on(addLabelArgs("tests"), nil, errors.New("gh: boom"))
-	err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", tracker.StatusInReviewTests)
-	if err == nil || !strings.Contains(err.Error(), `add label "tests"`) {
+	gh.on(addLabelArgs("status:tests-in-review"), nil, errors.New("gh: boom"))
+	err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", tracker.StatusTestsInReview)
+	if err == nil || !strings.Contains(err.Error(), `add label "status:tests-in-review"`) {
 		t.Fatalf("SetStatus: want label error, got %v", err)
 	}
 }
@@ -412,21 +435,6 @@ func TestVerify_LegacyProjectURLUnresolvableRepo(t *testing.T) {
 	err := mustNew(t, "https://github.com/orgs/optivem/projects/20", gh).Verify(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "project.url") {
 		t.Fatalf("Verify: want error naming project.url, got %v", err)
-	}
-}
-
-// TestSetStatus_InRefinementIsNoOp: there is no In refinement status, so
-// the legacy name must not demote a Todo / In progress ticket to Backlog
-// nor touch its labels — no gh call at all.
-func TestSetStatus_InRefinementIsNoOp(t *testing.T) {
-	gh := newFakeRunner(t)
-	for _, s := range []string{"In refinement", " in REFINEMENT "} {
-		if err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", s); err != nil {
-			t.Fatalf("SetStatus(%q): %v", s, err)
-		}
-	}
-	if len(gh.calls) != 0 {
-		t.Errorf("calls = %v, want none", gh.calls)
 	}
 }
 

@@ -98,7 +98,7 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 			// A characterize use case's PR waits for a person: its ticket
 			// shows it (optivem/gh-optivem#312). A failed move stops the run
 			// loudly; the PR is open, so the next run resumes at the wait.
-			if serr := a.setUseCaseStatus(ctx, tracker.StatusInReviewTests); serr != nil {
+			if serr := a.setUseCaseStatus(ctx, tracker.StatusTestsInReview); serr != nil {
 				return statemachine.Outcome{Err: fmt.Errorf("%s: the PR waits for review, but its ticket could not be set to In review: %w", ActionOpenReviewPR, serr)}
 			}
 		}

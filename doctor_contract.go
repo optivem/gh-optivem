@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
 	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/spec"
@@ -78,10 +79,10 @@ var taskSubtypeLabels = []string{
 	"subtype:system-implementation-refactoring",
 }
 
-// markdownBoardDirs are the canonical status directories of a markdown board
-// (internal/atdd/runtime/tracker/markdown). Optional: SetStatus creates a
-// missing one on first use.
-var markdownBoardDirs = []string{"ready", "in-progress", "in-review-tests", "in-review-code", "in-acceptance", "done"}
+// markdownBoardDirs are the status directories of a markdown board, one per
+// canonical tracker status (internal/atdd/runtime/tracker/markdown,
+// optivem/gh-optivem#389).
+var markdownBoardDirs = markdown.StatusDirs()
 
 // ghTimeout bounds each gh call the contract check makes, so an unreachable
 // GitHub cannot hang doctor.

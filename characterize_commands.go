@@ -48,8 +48,8 @@ The run starts the system once, then:
      title; the merge is the approval, there is no terminal prompt. Each
      use case has a ticket, an issue titled "Characterize <UC>" (labelled
      characterize; opened by the first run on it, reused while open),
-     linked from both PRs; its status follows the run: In progress while
-     an agent works, In review (tests) while a PR waits, Done (and
+     linked from both PRs; its status follows the run: Tests In Progress
+     while an agent works, Tests In Review while a PR waits, Done (and
      closed) once the tests PR is merged.
      - the spec PR: one agent writes the spec (narrative, business rules,
        acceptance criteria, dependencies, external systems, suspicious
