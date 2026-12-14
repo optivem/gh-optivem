@@ -591,8 +591,10 @@ flowchart TD
     RESOLVE_INNER_LOOP[[Resolve Inner Loop]]
     CHANNEL_SKIPPED(( ))
     RUN_ACTION["Run the Configured Agent — see § ${action}"]
-    BUILD_SYSTEM[Build the System — see § build-system]
-    START_SYSTEM[Start the System — see § start-system-restart]
+    RESOLVE_SYSTEM_START[[Resolve System Start]]
+    GATE_SYSTEM_RESTART{Migration or Stub Change?}
+    START_SYSTEM[Start the System — see § start-system]
+    RESTART_SYSTEM[Restart the System — see § start-system-restart]
     VERIFY_TESTS_PASS[Verify Tests Pass]
     GATE_INNER_LOOP{Inner Loop Mode?}
     COMMIT_SYSTEM["Commit System Changes — see § commit<br/>category = system-commit"]
@@ -604,9 +606,12 @@ flowchart TD
     GATE_CHANNEL_TOUCHED -- Yes --> RESOLVE_INNER_LOOP
     GATE_CHANNEL_TOUCHED -- No --> CHANNEL_SKIPPED
     RESOLVE_INNER_LOOP --> RUN_ACTION
-    RUN_ACTION --> BUILD_SYSTEM
-    BUILD_SYSTEM --> START_SYSTEM
+    RUN_ACTION --> RESOLVE_SYSTEM_START
+    RESOLVE_SYSTEM_START --> GATE_SYSTEM_RESTART
+    GATE_SYSTEM_RESTART -- No --> START_SYSTEM
+    GATE_SYSTEM_RESTART -- Yes --> RESTART_SYSTEM
     START_SYSTEM --> VERIFY_TESTS_PASS
+    RESTART_SYSTEM --> VERIFY_TESTS_PASS
     VERIFY_TESTS_PASS --> GATE_INNER_LOOP
     GATE_INNER_LOOP -- None --> COMMIT_SYSTEM
     GATE_INNER_LOOP -- Test After --> VERIFY_INNER_LOOP
@@ -615,7 +620,7 @@ flowchart TD
     COMMIT_SYSTEM --> IMPL_AND_VERIFY_SYSTEM_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class RESOLVE_CHANNEL,RESOLVE_INNER_LOOP serviceNode
+    class RESOLVE_CHANNEL,RESOLVE_INNER_LOOP,RESOLVE_SYSTEM_START serviceNode
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
     class INNER_LOOP_TDD_UNSUPPORTED errorEndNode
@@ -692,6 +697,11 @@ flowchart TD
     FIX_LOOP_NO_PROGRESS_EXHAUSTED((⚡))
     GATE_FIX_FLOW_APPROVED{Fixer Dispatch Approved?}
     FIX_FLOW_NOT_APPROVED((⚡))
+    RESOLVE_FIX_SYSTEM_START[[Resolve System Start After the Fix]]
+    GATE_FIX_SYSTEM_START{Fix Changed the System?}
+    START_SYSTEM_AFTER_FIX[Start the System — see § start-system]
+    RESTART_SYSTEM_AFTER_FIX[Restart the System — see § start-system-restart]
+    UNKNOWN_FIX_SYSTEM_START((⚡))
     FIX_LOOP_EXHAUSTED((⚡))
     HAND_FAILING_FIX_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the system code or the test wrong, or is the criterion wrong? Fix it by hand or say how, then remove the label.<br/>gate = Verify tests pass (the fixer's retry)"]
     HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label.<br/>gate = Verify tests pass (the characterization fixer's retry)"]
@@ -713,13 +723,20 @@ flowchart TD
     FIX_UNEXPECTED_FAILING_TESTS --> GATE_FIX_FLOW_APPROVED
     FIX_CHARACTERIZATION_FAILING_TESTS --> GATE_FIX_FLOW_APPROVED
     GATE_FIX_FLOW_APPROVED -- Rejected --> FIX_FLOW_NOT_APPROVED
-    GATE_FIX_FLOW_APPROVED --> RUN_TESTS
+    GATE_FIX_FLOW_APPROVED --> RESOLVE_FIX_SYSTEM_START
+    RESOLVE_FIX_SYSTEM_START --> GATE_FIX_SYSTEM_START
+    GATE_FIX_SYSTEM_START -- None --> RUN_TESTS
+    GATE_FIX_SYSTEM_START -- Start --> START_SYSTEM_AFTER_FIX
+    GATE_FIX_SYSTEM_START -- Restart --> RESTART_SYSTEM_AFTER_FIX
+    GATE_FIX_SYSTEM_START --> UNKNOWN_FIX_SYSTEM_START
+    START_SYSTEM_AFTER_FIX --> RUN_TESTS
+    RESTART_SYSTEM_AFTER_FIX --> RUN_TESTS
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class CHECK_FIX_PROGRESS,CHECK_STORY_CRITERIA serviceNode
+    class CHECK_FIX_PROGRESS,CHECK_STORY_CRITERIA,RESOLVE_FIX_SYSTEM_START serviceNode
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
-    class FIX_FLOW_NOT_APPROVED,FIX_LOOP_EXHAUSTED,FIX_LOOP_NO_PROGRESS_EXHAUSTED,TESTS_INFRA_HALT,UNKNOWN_TESTS_OUTCOME errorEndNode
+    class FIX_FLOW_NOT_APPROVED,FIX_LOOP_EXHAUSTED,FIX_LOOP_NO_PROGRESS_EXHAUSTED,TESTS_INFRA_HALT,UNKNOWN_FIX_SYSTEM_START,UNKNOWN_TESTS_OUTCOME errorEndNode
 ```
 
 ## Verify Tests Fail
