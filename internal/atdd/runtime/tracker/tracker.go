@@ -6,7 +6,7 @@
 // the runtime issues — resolving a ticket by ID/URL, moving it through
 // status columns, inspecting its body for classification and section
 // content, writing a body section back, and filing a ticket that blocks
-// another. Each backend implements the same nine methods; the runtime never
+// another. Each backend implements the same ten methods; the runtime never
 // branches on backend type.
 //
 // Construction goes through the sibling factory package
@@ -135,16 +135,28 @@ type NewIssue struct {
 	Key string
 }
 
+// ErrClaimLost is returned (wrapped) by Tracker.Claim when the ticket does not
+// stand at the status the claim expected, before the move or on the re-read
+// after it (optivem/gh-optivem#390): another run may have claimed it.
+var ErrClaimLost = errors.New("claim lost")
+
+// ClaimLostError is the error of a lost claim: ticket stands at found, the
+// claim expected want. Its text names all three, e.g. "US-142 is Tests In
+// Progress, expected Ready: another run may have claimed it".
+func ClaimLostError(ticket, found, want string) error {
+	return fmt.Errorf("%w: %s is %s, expected %s: another run may have claimed it", ErrClaimLost, ticket, found, want)
+}
+
 // MentionRE matches id (e.g. the use case UC-012) as a whole id in text:
 // UC-012 and its criteria UC-012.3, never UC-0123 or XUC-012.
 func MentionRE(id string) *regexp.Regexp {
 	return regexp.MustCompile(`(^|[^A-Za-z0-9])` + regexp.QuoteMeta(id) + `($|[^0-9])`)
 }
 
-// Tracker is the nine-method interface every backend implements. The
+// Tracker is the ten-method interface every backend implements. The
 // methods divide into three groups:
 //
-//   - Workflow:   FindIssue, SetStatus, Verify
+//   - Workflow:   FindIssue, SetStatus, Claim, Verify
 //   - Inspection: Classify, Subtypes, ReadBody
 //   - Update:     WriteBody, CreateIssue, LinkBlocker
 //
@@ -164,6 +176,19 @@ type Tracker interface {
 	// backend-native mechanics (GitHub's native issue status plus one
 	// `status:` label, one directory per status for markdown).
 	SetStatus(ctx context.Context, handle, status string) error
+
+	// Claim moves the item identified by handle from status from to status
+	// to, only if it stands at from (optivem/gh-optivem#390): an agent run
+	// claims a ticket by moving it, the status is the lock. A ticket at any
+	// other status is not moved and the call fails with ClaimLostError
+	// (ErrClaimLost) naming the ticket, from and the status found. The
+	// github adapter reads the `status:` label, sets status and label, then
+	// reads the issue again and fails if it is not at to (GitHub has no
+	// atomic compare-and-set, so the re-read narrows the race, a lost race
+	// fails loudly); the markdown adapter `git mv`s the file out of the
+	// from folder, failing when it is no longer there. Moves that are not
+	// claims use SetStatus.
+	Claim(ctx context.Context, handle, from, to string) error
 
 	// Verify checks that the configured project / board exists and
 	// is reachable. For github, this is a REST read of the tracked

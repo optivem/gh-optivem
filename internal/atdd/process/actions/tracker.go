@@ -22,18 +22,20 @@ const CtxKeyIssueHandle = "issue-handle"
 // State-transition actions (MARK_* service tasks)
 // ---------------------------------------------------------------------------
 
-// moveToInRefinement flips the picked issue's status to In Refinement
-// via Tracker.SetStatus. Wired to the MARK_IN_REFINEMENT node at the
-// start of refine-ticket.
+// moveToInRefinement claims the picked issue for refinement: Tracker.Claim
+// moves it Backlog -> In Refinement, failing when it is no longer in Backlog
+// (another run claimed it, optivem/gh-optivem#390). Wired to the
+// MARK_IN_REFINEMENT node at the start of refine-ticket, before any agent
+// work, so a lost claim stops the run with the ticket unchanged.
 func (a actions) moveToInRefinement(ctx *statemachine.Context) statemachine.Outcome {
 	handle := ctx.GetString(CtxKeyIssueHandle)
 	if handle == "" {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: issue-handle not in Context")}
 	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, tracker.StatusInRefinement); err != nil {
+	if err := a.deps.Tracker.Claim(context.Background(), handle, tracker.StatusBacklog, tracker.StatusInRefinement); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: %w", err)}
 	}
-	fmt.Fprintln(a.deps.Out.Phase, "Moved card to "+tracker.StatusInRefinement+".")
+	fmt.Fprintln(a.deps.Out.Phase, "Claimed the card: moved it from "+tracker.StatusBacklog+" to "+tracker.StatusInRefinement+".")
 	return statemachine.Outcome{}
 }
 
@@ -52,18 +54,47 @@ func (a actions) moveToReady(ctx *statemachine.Context) statemachine.Outcome {
 	return statemachine.Outcome{}
 }
 
-// moveToInProgress sets the picked issue's status to the In Progress of its
-// side via Tracker.SetStatus: Code In Progress once story-stage put a story
-// on its code side (code or ci-fix), Tests In Progress otherwise
-// (optivem/gh-optivem#389). Reads issue-handle from Context — populated by
+// moveToInProgress marks the picked issue in progress, claiming it where the
+// side is known (optivem/gh-optivem#390). It is wired to two nodes:
+//
+//   - implement-ticket's MARK_IN_PROGRESS, before story-stage: a bug or a task
+//     is claimed Ready -> Tests In Progress; a story is left alone, its side
+//     is not known yet.
+//   - start-story-branch's MARK_STORY_IN_PROGRESS, after story-stage: the
+//     tests side claims Ready -> Tests In Progress, the code side Tests
+//     Approved -> Code In Progress. A fix run (review comments on the side's
+//     open PR) and the CI fix are not claims: they set the side's status with
+//     SetStatus, as before.
+//
+// A lost claim (tracker.ErrClaimLost) stops the run before any agent work,
+// with the ticket unchanged. Reads issue-handle from Context, populated by
 // the driver's issue-lookup path (preResolveIssue).
 func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcome {
 	handle := ctx.GetString(CtxKeyIssueHandle)
 	if handle == "" {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: issue-handle not in Context (requires explicit pre-resolution)")}
 	}
+	stage := ctx.GetString(CtxKeyStoryStage)
+	if stage == "" || stage == "none" {
+		story, err := a.isStory(ctx)
+		if err != nil {
+			return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w", err)}
+		}
+		if story {
+			fmt.Fprintln(a.deps.Out.Phase, "A story: its claim waits until its side is known.")
+			return statemachine.Outcome{}
+		}
+		return a.claim(handle, tracker.StatusReady, tracker.StatusTestsInProgress)
+	}
+	fix, _ := ctx.Get(CtxKeyStoryFixRun).(bool)
+	switch {
+	case stage == prstep.StoryTests && !fix:
+		return a.claim(handle, tracker.StatusReady, tracker.StatusTestsInProgress)
+	case stage == prstep.StoryCode && !fix:
+		return a.claim(handle, tracker.StatusTestsApproved, tracker.StatusCodeInProgress)
+	}
 	status := tracker.StatusTestsInProgress
-	switch ctx.GetString(CtxKeyStoryStage) {
+	switch stage {
 	case prstep.StoryCode, prstep.StoryCIFix:
 		status = tracker.StatusCodeInProgress
 	}
@@ -72,6 +103,39 @@ func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcom
 	}
 	fmt.Fprintf(a.deps.Out.Phase, "Moved card to %s.\n", status)
 	return statemachine.Outcome{}
+}
+
+// claim moves the ticket from -> to with Tracker.Claim, failing (ticket
+// unchanged) when it no longer stands at from.
+func (a actions) claim(handle, from, to string) statemachine.Outcome {
+	if err := a.deps.Tracker.Claim(context.Background(), handle, from, to); err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w", err)}
+	}
+	fmt.Fprintf(a.deps.Out.Phase, "Claimed the card: moved it from %s to %s.\n", from, to)
+	return statemachine.Outcome{}
+}
+
+// isStory reports whether the picked ticket is a story: ticket-kind when it is
+// already in Context, else the tracker's classification (a Feature is a story,
+// as the ticket-kind binding reads it). A ticket with no type fails: whether
+// to claim it cannot be told.
+func (a actions) isStory(ctx *statemachine.Context) (bool, error) {
+	if kind := ctx.GetString("ticket-kind"); kind != "" {
+		return kind == "story", nil
+	}
+	issue, err := issueFromContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	kind, confident, err := a.deps.Tracker.Classify(context.Background(), issue)
+	if err != nil {
+		return false, fmt.Errorf("classify the ticket: %w", err)
+	}
+	if !confident || kind == "" {
+		return false, fmt.Errorf("issue %s has no ticket type (Feature, Bug or Task): set one and re-run", issue.ID)
+	}
+	kind = strings.ToLower(kind)
+	return kind == "story" || kind == "feature", nil
 }
 
 // setStoryInReview sets the story to In review for the PR side (`tests` or

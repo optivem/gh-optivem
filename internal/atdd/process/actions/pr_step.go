@@ -130,6 +130,11 @@ const ActionStoryStage = "story-stage"
 // CtxKeyStoryStage is the story-stage binding.
 const CtxKeyStoryStage = "story-stage"
 
+// CtxKeyStoryFixRun is true when story-stage found review comments on the
+// side's open PR: a fix run, which does not claim the story
+// (move-to-in-progress, optivem/gh-optivem#390).
+const CtxKeyStoryFixRun = "story-fix-run"
+
 // CtxKeyTrunkCIGreen holds whether CI on the code PR's merge commit is green,
 // stamped by story-stage once the code PR is merged (optivem/gh-optivem#346)
 // and read by move-after-merge.
@@ -156,8 +161,8 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 	if err != nil {
 		var waiting *statemachine.WaitingForReviewError
 		if errors.As(err, &waiting) {
-			// The run started by marking the ticket In progress; a story PR
-			// still waiting for review puts it back with the person.
+			// A story PR still waiting for review keeps the ticket with the
+			// person: its In review status is set again.
 			if serr := a.restoreInReview(ctx, waiting.Unit); serr != nil {
 				return statemachine.Outcome{Err: errors.Join(err, serr)}
 			}
@@ -165,6 +170,7 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 		return statemachine.Outcome{Err: err}
 	}
 	ctx.Set(CtxKeyStoryStage, st.Stage)
+	ctx.Set(CtxKeyStoryFixRun, len(st.Feedback) > 0)
 	if st.TrunkCI != nil {
 		ctx.Set(CtxKeyTrunkCIGreen, st.TrunkCI.Green)
 		if !st.TrunkCI.Green {

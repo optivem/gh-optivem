@@ -531,3 +531,57 @@ func TestWriteBody_MissingFileFailsLoudly(t *testing.T) {
 		t.Fatal("WriteBody on a missing file: want an error")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Claim (optivem/gh-optivem#390)
+// ---------------------------------------------------------------------------
+
+// A file in the from folder is `git mv`ed to the to folder.
+func TestClaim_GitMvFromTheFromFolder(t *testing.T) {
+	root := newBoard(t, map[string]string{"ready/142.md": "# story\n"})
+	gg := newFakeGit(t, root)
+	tr, _ := New(root, gg)
+	if err := tr.Claim(context.Background(), filepath.Join(root, "ready", "142.md"), tracker.StatusReady, tracker.StatusTestsInProgress); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"mv", filepath.Join("ready", "142.md"), filepath.Join("tests-in-progress", "142.md")}
+	if len(gg.calls) != 1 || strings.Join(gg.calls[0], "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("git calls = %v, want %v", gg.calls, want)
+	}
+}
+
+// A file no longer in the from folder is not moved: the error names the
+// ticket, the folder it is in and the status expected.
+func TestClaim_FileNotInFromFolderFails(t *testing.T) {
+	root := newBoard(t, map[string]string{"tests-in-progress/142.md": "# story\n"})
+	gg := newFakeGit(t, root)
+	tr, _ := New(root, gg)
+	// The handle still points where the run found the ticket.
+	err := tr.Claim(context.Background(), filepath.Join(root, "ready", "142.md"), tracker.StatusReady, tracker.StatusTestsInProgress)
+	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "142 is Tests In Progress, expected Ready: another run may have claimed it") {
+		t.Fatalf("err = %v, want the lost claim", err)
+	}
+	if len(gg.calls) != 0 {
+		t.Errorf("git calls = %v, want none", gg.calls)
+	}
+}
+
+// racingGit moves the file to another folder instead of the requested one, as
+// if another run won the race between the check and the move.
+type racingGit struct{ boardDir, elsewhere string }
+
+func (g racingGit) Run(_ context.Context, args ...string) ([]byte, error) {
+	src := filepath.Join(g.boardDir, args[1])
+	return nil, os.Rename(src, filepath.Join(g.boardDir, g.elsewhere, filepath.Base(src)))
+}
+
+// After the move the file must be in the to folder; the re-read catches a
+// race the check could not.
+func TestClaim_RaceCaughtOnTheReRead(t *testing.T) {
+	root := newBoard(t, map[string]string{"backlog/7.md": "# idea\n"})
+	tr, _ := New(root, racingGit{boardDir: root, elsewhere: "ready"})
+	err := tr.Claim(context.Background(), filepath.Join(root, "backlog", "7.md"), tracker.StatusBacklog, tracker.StatusInRefinement)
+	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "7 is Ready, expected In Refinement") {
+		t.Fatalf("err = %v, want the race caught on the re-read", err)
+	}
+}

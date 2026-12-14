@@ -2352,6 +2352,9 @@ func (f *fakeTracker) FindIssue(context.Context, string) (tracker.Issue, error) 
 func (f *fakeTracker) SetStatus(context.Context, string, string) error {
 	panic("fakeTracker.SetStatus: not implemented")
 }
+func (f *fakeTracker) Claim(context.Context, string, string, string) error {
+	panic("fakeTracker.Claim: not implemented")
+}
 func (f *fakeTracker) Verify(context.Context) error {
 	panic("fakeTracker.Verify: not implemented")
 }

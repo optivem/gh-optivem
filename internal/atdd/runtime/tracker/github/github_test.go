@@ -680,3 +680,98 @@ func TestWriteBody_GhFailureFailsLoudly(t *testing.T) {
 		t.Fatalf("err = %v, want the gh failure", err)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Claim (optivem/gh-optivem#390)
+// ---------------------------------------------------------------------------
+
+// claimRunner answers the issue reads of a claim in turn (reads[0] before
+// the move, reads[1] the re-read after it) and the move's PATCH and label
+// calls from canned responses.
+func claimRunner(t *testing.T, reads ...[]byte) *fakeRunner {
+	gh := newFakeRunner(t)
+	n := 0
+	get := joinArgs(getIssueArgs("optivem/shop", 42))
+	gh.fallback = func(args []string) ([]byte, error) {
+		if joinArgs(args) != get {
+			t.Fatalf("gh: unexpected invocation %v", args)
+		}
+		if n >= len(reads) {
+			t.Fatalf("gh: issue read %d, only %d expected", n+1, len(reads))
+		}
+		n++
+		return reads[n-1], nil
+	}
+	return gh
+}
+
+func nativeIssueJSON(native string) []byte {
+	return []byte(fmt.Sprintf(`{"number":42,"title":"t","html_url":"https://github.com/optivem/shop/issues/42","labels":[],"status":{"name":%q}}`, native))
+}
+
+// A ticket at from is read, moved (status and label) and read again at to.
+func TestClaim_MovesATicketAtFrom(t *testing.T) {
+	gh := claimRunner(t, issueJSON(42, "status:ready", "P1"), issueJSON(42, "status:tests-in-progress", "P1"))
+	gh.on(patchStatusArgs("In progress"), issueJSON(42, "status:ready", "P1"), nil)
+	gh.on(addLabelArgs("status:tests-in-progress"), []byte(`{}`), nil)
+	gh.on(removeLabelArgs("status:ready"), []byte(`{}`), nil)
+	if err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusReady, tracker.StatusTestsInProgress); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{getIssueArgs("optivem/shop", 42), patchStatusArgs("In progress"), addLabelArgs("status:tests-in-progress"), removeLabelArgs("status:ready"), getIssueArgs("optivem/shop", 42)}
+	if len(gh.calls) != len(want) {
+		t.Fatalf("calls = %v, want %v", gh.calls, want)
+	}
+	for i := range want {
+		if joinArgs(gh.calls[i]) != joinArgs(want[i]) {
+			t.Errorf("call %d = %v, want %v", i, gh.calls[i], want[i])
+		}
+	}
+}
+
+// Backlog carries no label: a claim from Backlog reads the native status.
+func TestClaim_FromBacklogReadsTheNativeStatus(t *testing.T) {
+	gh := claimRunner(t, nativeIssueJSON("Backlog"), issueJSON(42, "status:in-refinement"))
+	gh.on(patchStatusArgs("In progress"), nativeIssueJSON("Backlog"), nil)
+	gh.on(addLabelArgs("status:in-refinement"), []byte(`{}`), nil)
+	if err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusBacklog, tracker.StatusInRefinement); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A ticket not at from is not moved: the error names the ticket, the status
+// found and the status expected.
+func TestClaim_WrongStatusFailsWithoutMoving(t *testing.T) {
+	gh := claimRunner(t, issueJSON(42, "status:tests-in-progress"))
+	err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusReady, tracker.StatusTestsInProgress)
+	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "optivem/shop#42 is Tests In Progress, expected Ready: another run may have claimed it") {
+		t.Fatalf("err = %v, want the lost claim", err)
+	}
+	if len(gh.calls) != 1 {
+		t.Errorf("calls = %v, want only the read", gh.calls)
+	}
+}
+
+// Another run moved the ticket between the check and the move: the re-read
+// finds it not at to and the claim fails loudly.
+func TestClaim_RaceCaughtOnTheReRead(t *testing.T) {
+	gh := claimRunner(t, issueJSON(42, "status:tests-approved"), issueJSON(42, "status:development-done"))
+	gh.on(patchStatusArgs("In progress"), issueJSON(42, "status:tests-approved"), nil)
+	gh.on(addLabelArgs("status:code-in-progress"), []byte(`{}`), nil)
+	gh.on(removeLabelArgs("status:tests-approved"), []byte(`{}`), nil)
+	err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusTestsApproved, tracker.StatusCodeInProgress)
+	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "optivem/shop#42 is Development Done, expected Code In Progress") {
+		t.Fatalf("err = %v, want the race caught on the re-read", err)
+	}
+}
+
+// A status that cannot be told (two status labels, a native status needing a
+// label it lacks) fails the claim, never guesses.
+func TestClaim_UntellableStatusFails(t *testing.T) {
+	for _, read := range [][]byte{issueJSON(42, "status:ready", "status:tests-in-review"), nativeIssueJSON("In progress")} {
+		gh := claimRunner(t, read)
+		if err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusReady, tracker.StatusTestsInProgress); err == nil || errors.Is(err, tracker.ErrClaimLost) {
+			t.Errorf("read %s: err = %v, want a status-cannot-be-told error", read, err)
+		}
+	}
+}

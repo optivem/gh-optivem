@@ -293,6 +293,23 @@ status and the label always move in one `Tracker.SetStatus` call:
 
 Done is never set while trunk is red.
 
+**Claiming a story (optivem/gh-optivem#390).** An agent run claims a ticket by moving it:
+the status is the lock. `Tracker.Claim(handle, from, to)` moves the ticket only if it
+stands at `from`, else the step fails with the ticket, the status expected and the one
+found ("US-142 is Tests In Progress, expected Ready: another run may have claimed it"),
+before any agent work and with the ticket unchanged. Claims are made where the side is
+known: refine-ticket's `MARK_IN_REFINEMENT` (Backlog → In Refinement); implement-ticket's
+`MARK_IN_PROGRESS` for a bug or task (Ready → Tests In Progress; a story is left alone
+there, its side is not known yet); `MARK_STORY_IN_PROGRESS` after `story-stage`, the
+tests side Ready → Tests In Progress and the code side Tests Approved → Code In
+Progress. A fix run (review comments on the side's PR) and the CI fix are not claims and
+keep `SetStatus`, as do every other move. GitHub reads the `status:` label, checks it,
+sets status and label, then reads the issue again and fails if it is not at `to`:
+GitHub has no atomic compare-and-set, so the re-read narrows the race and a lost race
+fails loudly. Markdown `git mv`s the file out of the `from` folder; a file no longer
+there fails the claim. Refinement now moves the ticket on GitHub too (#290's
+"refinement must not move the ticket" is reversed).
+
 ### One retry per gate, then a person
 
 A story's gates (the test-side verify, the system-side verify and the agent output

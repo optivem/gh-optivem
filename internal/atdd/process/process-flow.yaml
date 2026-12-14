@@ -200,6 +200,9 @@ processes:
     diagram-section-order: 2
     start: MARK_IN_REFINEMENT
     nodes:
+      # The claim (optivem/gh-optivem#390): Backlog -> In Refinement only if
+      # the ticket is still in Backlog; otherwise the run stops here, before
+      # any agent work, with the ticket unchanged.
       - id: MARK_IN_REFINEMENT
         type: service-task
         action: move-to-in-refinement
@@ -308,6 +311,10 @@ processes:
         process: setup-tests
         name: "Setup Tests"
 
+      # The claim of a bug or task (optivem/gh-optivem#390): Ready -> Tests
+      # In Progress only if the ticket is still Ready, else the run stops here
+      # with the ticket unchanged. A story is left alone: its side is not
+      # known until story-stage; start-story-branch claims it.
       - id: MARK_IN_PROGRESS
         type: service-task
         action: move-to-in-progress
@@ -2083,8 +2090,11 @@ processes:
         name: "Story?"
 
       # Story statuses (optivem/gh-optivem#346): an agent holds the story
-      # again, so it is In progress and its review label is removed (one
-      # SetStatus call). On the code branch this is the tests PR's merge.
+      # again. The claim (optivem/gh-optivem#390): the tests branch moves it
+      # Ready -> Tests In Progress, the code branch Tests Approved -> Code In
+      # Progress, each only from that status, else the run stops here before
+      # any agent work. A fix run and the CI fix branch set the side's status
+      # with SetStatus, no claim.
       - id: MARK_STORY_IN_PROGRESS
         type: service-task
         action: move-to-in-progress

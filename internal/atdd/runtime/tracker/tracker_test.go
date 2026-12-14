@@ -18,8 +18,9 @@ type fakeTracker struct{}
 func (fakeTracker) FindIssue(context.Context, string) (tracker.Issue, error) {
 	return tracker.Issue{}, nil
 }
-func (fakeTracker) SetStatus(context.Context, string, string) error { return nil }
-func (fakeTracker) Verify(context.Context) error                    { return nil }
+func (fakeTracker) SetStatus(context.Context, string, string) error     { return nil }
+func (fakeTracker) Claim(context.Context, string, string, string) error { return nil }
+func (fakeTracker) Verify(context.Context) error                        { return nil }
 func (fakeTracker) Classify(context.Context, tracker.Issue) (string, bool, error) {
 	return "", false, nil
 }

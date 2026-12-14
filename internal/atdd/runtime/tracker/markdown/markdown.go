@@ -226,6 +226,53 @@ func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	return nil
 }
 
+// Claim moves the file identified by handle from the from folder to the to
+// folder, only if it is still in the from folder (optivem/gh-optivem#390): the
+// claim is a `git mv` out of from. A file no longer there (another run moved
+// it) is not moved and the call fails with tracker.ClaimLostError naming the
+// folder it is in now; after the move the file must be in the to folder.
+func (t *Tracker) Claim(ctx context.Context, handle, from, to string) error {
+	if handle == "" {
+		return fmt.Errorf("markdown: handle is required")
+	}
+	fromC, err := tracker.Canonical(from)
+	if err != nil {
+		return fmt.Errorf("markdown: claim from: %w", err)
+	}
+	toC, err := tracker.Canonical(to)
+	if err != nil {
+		return fmt.Errorf("markdown: claim to: %w", err)
+	}
+	abs, err := filepath.Abs(handle)
+	if err != nil {
+		return fmt.Errorf("markdown: resolve handle: %w", err)
+	}
+	name := filepath.Base(abs)
+	ticket := strings.TrimSuffix(name, ".md")
+	src := filepath.Join(t.boardDir, statusDirName(fromC), name)
+	if _, err := os.Stat(src); err != nil {
+		return tracker.ClaimLostError(ticket, t.statusOfFile(name), fromC)
+	}
+	if err := t.SetStatus(ctx, src, toC); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(t.boardDir, statusDirName(toC), name)); err != nil {
+		return tracker.ClaimLostError(ticket, t.statusOfFile(name), toC)
+	}
+	return nil
+}
+
+// statusOfFile is the canonical status whose folder holds the file name, or
+// "not on the board" when no status folder does.
+func (t *Tracker) statusOfFile(name string) string {
+	for _, s := range tracker.Statuses {
+		if _, err := os.Stat(filepath.Join(t.boardDir, statusDirName(s), name)); err == nil {
+			return s
+		}
+	}
+	return "not on the board"
+}
+
 // Verify checks that the board root contains a directory for every
 // canonical status (StatusDirs). Each missing dir is reported with its full
 // path so the operator can mkdir the exact thing the adapter wants.

@@ -239,8 +239,9 @@ func (b *bodyTracker) LinkBlocker(ctx context.Context, blocked, blocker string) 
 func (b *bodyTracker) FindIssue(context.Context, string) (tracker.Issue, error) {
 	return tracker.Issue{}, nil
 }
-func (b *bodyTracker) SetStatus(context.Context, string, string) error { return nil }
-func (b *bodyTracker) Verify(context.Context) error                    { return nil }
+func (b *bodyTracker) SetStatus(context.Context, string, string) error     { return nil }
+func (b *bodyTracker) Claim(context.Context, string, string, string) error { return nil }
+func (b *bodyTracker) Verify(context.Context) error                        { return nil }
 func (b *bodyTracker) Classify(context.Context, tracker.Issue) (string, bool, error) {
 	return "story", true, nil
 }

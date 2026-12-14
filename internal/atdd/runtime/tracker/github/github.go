@@ -232,6 +232,92 @@ func SetIssueStatus(ctx context.Context, gh GhRunner, repo string, num int, stat
 	return nil
 }
 
+// Claim moves the issue from status from to status to only if it stands at
+// from (optivem/gh-optivem#390): it reads the issue's `status:` label (the
+// native status for Backlog and Done, which carry none), checks it against
+// from, sets status and label in one SetIssueStatus call, then reads the issue
+// again and fails if it is not at to. GitHub has no atomic "change only if":
+// the re-read narrows the race but does not close it, so a lost race fails
+// loudly instead of silently doubling work. A ticket not at from is left
+// untouched; the error is tracker.ClaimLostError.
+func (t *Tracker) Claim(ctx context.Context, handle, from, to string) error {
+	repo, num, err := decodeHandle(handle)
+	if err != nil {
+		return err
+	}
+	from, err = tracker.Canonical(from)
+	if err != nil {
+		return fmt.Errorf("github: claim from: %w", err)
+	}
+	to, err = tracker.Canonical(to)
+	if err != nil {
+		return fmt.Errorf("github: claim to: %w", err)
+	}
+	ticket := encodeHandle(repo, num)
+	found, err := t.issueStatus(ctx, repo, num)
+	if err != nil {
+		return err
+	}
+	if found != from {
+		return tracker.ClaimLostError(ticket, found, from)
+	}
+	if err := SetIssueStatus(ctx, t.gh, repo, num, to); err != nil {
+		return err
+	}
+	after, err := t.issueStatus(ctx, repo, num)
+	if err != nil {
+		return fmt.Errorf("github: re-read %s after claiming it: %w", ticket, err)
+	}
+	if after != to {
+		return tracker.ClaimLostError(ticket, after, to)
+	}
+	return nil
+}
+
+// issueStatus reads the canonical status of issue num in repo: its one
+// `status:` label, or, with none, Backlog or Done from the native status (an
+// issue with no native status yet is Backlog). Two `status:` labels, an
+// unknown one, or a native status that needs a label but has none, is an
+// error: the status cannot be told, so a claim never guesses.
+func (t *Tracker) issueStatus(ctx context.Context, repo string, num int) (string, error) {
+	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, issuePath(repo, num))
+	if err != nil {
+		return "", fmt.Errorf("github: read issue %s#%d: %w", repo, num, err)
+	}
+	var li listedIssue
+	if err := json.Unmarshal(out, &li); err != nil {
+		return "", fmt.Errorf("github: parse issue %s#%d: %w", repo, num, err)
+	}
+	var labels []string
+	for _, l := range li.Labels {
+		if strings.HasPrefix(l.Name, StatusLabelPrefix) {
+			labels = append(labels, l.Name)
+		}
+	}
+	switch len(labels) {
+	case 1:
+		for status, m := range statusMap {
+			if m.label == labels[0] {
+				return status, nil
+			}
+		}
+		return "", fmt.Errorf("github: issue %s#%d has the unknown status label %q", repo, num, labels[0])
+	case 0:
+		native := ""
+		if li.Status != nil {
+			native = li.Status.Name
+		}
+		switch {
+		case native == "" || strings.EqualFold(native, statusMap[tracker.StatusBacklog].native):
+			return tracker.StatusBacklog, nil
+		case strings.EqualFold(native, statusMap[tracker.StatusDone].native):
+			return tracker.StatusDone, nil
+		}
+		return "", fmt.Errorf("github: issue %s#%d has the native status %q but no %s label, so its status cannot be told", repo, num, native, StatusLabelPrefix)
+	}
+	return "", fmt.Errorf("github: issue %s#%d has %d status labels (%s), want one", repo, num, len(labels), strings.Join(labels, ", "))
+}
+
 // Verify checks that the tracked repository (configured, or resolved from
 // the current directory for a legacy project URL) is reachable by the
 // authenticated `gh` CLI with one REST read.
