@@ -122,13 +122,16 @@ func HeadMarker(head string) string {
 	return "<!-- code-review-head: " + head + " -->"
 }
 
-// RecordedHead returns the head a review ticket's body records.
+// RecordedHead returns the head a review ticket's body records. The body puts
+// the AI first pass (text drawn from the diff) before the real marker, which
+// the command writes last, so the last marker wins: a marker echoed from the
+// diff can never move the tag.
 func RecordedHead(body string) (string, bool) {
-	m := headMarkerRE.FindStringSubmatch(body)
-	if m == nil {
+	all := headMarkerRE.FindAllStringSubmatch(body, -1)
+	if len(all) == 0 {
 		return "", false
 	}
-	return m[1], true
+	return all[len(all)-1][1], true
 }
 
 // Check reads the review state and acts on it:

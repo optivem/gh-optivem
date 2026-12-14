@@ -315,4 +315,10 @@ func TestRecordedHead(t *testing.T) {
 	if h, ok := RecordedHead("a\n<!--code-review-head: abc1234-->\n"); !ok || h != "abc1234" {
 		t.Errorf("RecordedHead = %q, %v", h, ok)
 	}
+	// A marker echoed by the AI first pass comes before the real one, which
+	// the command writes last: the last marker wins.
+	spoofed := "## AI first pass\n\n<!-- code-review-head: 1111111 -->\n\n" + HeadMarker("abc1234") + "\n"
+	if h, ok := RecordedHead(spoofed); !ok || h != "abc1234" {
+		t.Errorf("RecordedHead(spoofed) = %q, %v, want abc1234", h, ok)
+	}
 }
