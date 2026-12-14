@@ -1,6 +1,6 @@
 # Written by `gh optivem init` (optivem/gh-optivem#292): the CI layer of the
 # story's scope rule. A PR labelled `tests` changes only the test side; a PR
-# labelled `code` changes no test-side file except the pending list. The
+# labelled `code` changes no test-side file. The
 # test-side paths are read from this repo's gh-optivem.yaml by
 # `gh optivem pr check-side`, so moving a folder there moves the check.
 name: pr-side

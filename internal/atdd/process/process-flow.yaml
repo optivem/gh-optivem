@@ -627,23 +627,27 @@ processes:
           task-name: write-story-tests
         tdd-stage: red
 
-      # The test side is verified red: list its new tests as expected to fail
-      # (optivem/gh-optivem#288) in system-test/pending-tests.txt (test name,
-      # issue number, date added), outside the test files, so a full test run
-      # (CI, local) tolerates their failure until the system side is done.
-      - id: LIST_PENDING_TESTS
+      # The test side is verified red: disable its new tests with the
+      # language's own annotation, whose reason is the story's ID and nothing
+      # else (optivem/gh-optivem#391): Java @Disabled("#142"), C#
+      # [Fact(Skip = "#142")] / [Theory(Skip = "#142")], TypeScript
+      # test.skip(true, '#142'). Deterministic (package disabledtests), so a
+      # full test run (CI, local) skips them until the story's code is done.
+      # No date goes into the code: a story left waiting is flagged from its
+      # ticket's wait time.
+      - id: DISABLE_STORY_TESTS
         type: service-task
-        action: list-pending-tests
-        name: "List New Tests as Expected to Fail"
+        action: disable-story-tests
+        name: "Disable the New Tests Until the Story's Code Is Done"
         tdd-stage: red
 
-      - id: COMMIT_PENDING_TESTS
+      - id: COMMIT_DISABLED_TESTS
         type: sub-flow
         process: commit
-        name: "Commit Pending List"
+        name: "Commit Disabled Tests"
         params:
           category: test-commit
-          layer: "PENDING TESTS"
+          layer: "DISABLED TESTS"
         tdd-stage: red
 
       # The tests PR (optivem/gh-optivem#317): the verified-red test side,
@@ -661,7 +665,7 @@ processes:
           # No pr-base: the story branch is checked out, so the PR step
           # targets origin's default branch (prstep.Step.Run).
           pr-title: "#${ticket-id} ${issue-title}: tests"
-          pr-body: "The acceptance tests of #${ticket-id}, verified red: they fail until the system code exists, so they are listed as expected to fail in system-test/pending-tests.txt. Merge this PR to approve them; the next run writes the system code in a code PR. Close it unmerged to hand the ticket to a person."
+          pr-body: "The acceptance tests of #${ticket-id}, verified red: they fail until the system code exists, so each is disabled with the story's ID as the reason. Merge this PR to approve them; the next run writes the system code in a code PR. Close it unmerged to hand the ticket to a person."
           message: "#${ticket-id} ${issue-title} - TESTS"
         tdd-stage: red
 
@@ -673,6 +677,18 @@ processes:
         name: "Story: Start the Code Branch"
         params:
           pr-branch: "story/${ticket-id}-code"
+        tdd-stage: green
+
+      # The system side runs the story's tests, so their disable annotations
+      # (DISABLE_STORY_TESTS, optivem/gh-optivem#391) come off first: exactly
+      # the lines whose reason is the ticket's ID, found by package
+      # disabledtests, never by judgement. Tests disabled for another story
+      # stay disabled. The change rides in the first channel's system commit;
+      # a ticket with none changes nothing.
+      - id: ENABLE_STORY_TESTS
+        type: service-task
+        action: enable-story-tests
+        name: "Enable the Story's Disabled Tests"
         tdd-stage: green
 
       - id: IMPLEMENT_AND_VERIFY_SYSTEM
@@ -697,33 +713,9 @@ processes:
         name: "Implement System"
         tdd-stage: green
 
-      # Remove the ticket's entries from the expected-to-fail list
-      # (optivem/gh-optivem#288). Runs once, after the LAST channel's
-      # IMPLEMENT_AND_VERIFY_SYSTEM clone (every touched channel is green), for
-      # stories and bugs alike. remove-pending-tests drops exactly the tests in
-      # `test-names` (the AT writer's list; the contract excursion ran earlier,
-      # see IMPLEMENT_AND_VERIFY_SYSTEM) and any other entry of the ticket's
-      # issue from system-test/pending-tests.txt: the one test-side path the
-      # system side changes. A ticket with no entry leaves a clean tree, which
-      # `gh optivem commit` treats as a no-op.
-      - id: REMOVE_PENDING_TESTS
-        type: service-task
-        action: remove-pending-tests
-        name: "Remove Green Tests From the Pending List"
-        tdd-stage: green
-
-      - id: COMMIT_PENDING_TESTS_REMOVAL
-        type: sub-flow
-        process: commit
-        name: "Commit Pending List Removal"
-        params:
-          category: test-commit
-          layer: "PENDING TESTS REMOVAL"
-        tdd-stage: green
-
       # Story only: the acceptance-criteria policy (plan 20261109-1258). Once
       # the LAST channel's IMPLEMENT_AND_VERIFY_SYSTEM clone is green and its
-      # tests are off the pending list, the story's criteria (`merged-criteria`) are deleted
+      # tests are green, the story's criteria (`merged-criteria`) are deleted
       # from the use cases: the tagged acceptance tests are the spec from now
       # on, and `gh optivem spec generate` renders readable Gherkin from them.
       # The use case keeps its narrative and business rules. Deterministic Go,
@@ -808,7 +800,7 @@ processes:
           pr-branch: "story/${ticket-id}-code"
           pr-label: code
           pr-title: "#${ticket-id} ${issue-title}: code"
-          pr-body: "The system code of #${ticket-id}: its acceptance tests (merged in the tests PR) pass on every touched channel and are off the pending list. Merge this PR to finish the story. Comment on it to have the run fix the code on this branch; close it unmerged to hand the ticket to a person."
+          pr-body: "The system code of #${ticket-id}: its acceptance tests (merged in the tests PR) pass on every touched channel. Merge this PR to finish the story. Comment on it to have the run fix the code on this branch; close it unmerged to hand the ticket to a person."
           message: "#${ticket-id} ${issue-title} - CODE"
         tdd-stage: refactor
 
@@ -974,14 +966,13 @@ processes:
       - {from: GATE_STORY_STAGE,                            to: START_STORY_TESTS_BRANCH}
       - {from: START_STORY_TESTS_BRANCH,                    to: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED}
       - {from: IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,        to: WRITE_STORY_TEST_SIDE}
-      - {from: WRITE_STORY_TEST_SIDE,                       to: LIST_PENDING_TESTS}
-      - {from: LIST_PENDING_TESTS,                          to: COMMIT_PENDING_TESTS}
-      - {from: COMMIT_PENDING_TESTS,                        to: OPEN_TESTS_PR}
+      - {from: WRITE_STORY_TEST_SIDE,                       to: DISABLE_STORY_TESTS}
+      - {from: DISABLE_STORY_TESTS,                         to: COMMIT_DISABLED_TESTS}
+      - {from: COMMIT_DISABLED_TESTS,                       to: OPEN_TESTS_PR}
       - {from: OPEN_TESTS_PR,                               to: START_STORY_CODE_BRANCH}
-      - {from: START_STORY_CODE_BRANCH,                     to: IMPLEMENT_AND_VERIFY_SYSTEM}
-      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,                 to: REMOVE_PENDING_TESTS}
-      - {from: REMOVE_PENDING_TESTS,                        to: COMMIT_PENDING_TESTS_REMOVAL}
-      - {from: COMMIT_PENDING_TESTS_REMOVAL,                to: GATE_STORY_AC_POLICY}
+      - {from: START_STORY_CODE_BRANCH,                     to: ENABLE_STORY_TESTS}
+      - {from: ENABLE_STORY_TESTS,                          to: IMPLEMENT_AND_VERIFY_SYSTEM}
+      - {from: IMPLEMENT_AND_VERIFY_SYSTEM,                 to: GATE_STORY_AC_POLICY}
       - {from: GATE_STORY_AC_POLICY,                        to: CHECK_STORY_CRITERIA_GREEN, when: "ticket-kind == story"}
       - {from: CHECK_STORY_CRITERIA_GREEN,                  to: APPLY_AC_POLICY}
       - {from: GATE_STORY_AC_POLICY,                        to: CHECK_REFACTOR_SIGNAL}
@@ -3738,8 +3729,9 @@ processes:
   # dsl`. Branches on `expected-test-result` (success → verify-tests-pass;
   # failure → verify-tests-fail). Note that `commit` runs unconditionally —
   # the branch is on the verify shape, not on whether to commit. New
-  # acceptance tests carry no marker (they go on the expected-to-fail list,
-  # optivem/gh-optivem#288), so no enable/disable step is needed between layers.
+  # acceptance tests are disabled only once the whole test side is verified
+  # red (DISABLE_STORY_TESTS, optivem/gh-optivem#391), so no enable/disable
+  # step is needed between layers.
   implement-test-layer:
     name: "Implement Test Layer"
     start: RUN_ACTION

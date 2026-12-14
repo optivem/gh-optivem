@@ -1457,39 +1457,42 @@ func TestImplementTicket_StoryMergesIntoUseCasesFirst(t *testing.T) {
 	}
 }
 
-// Once the test side is verified red, its new tests are listed as expected to
-// fail and the list is committed; once every touched channel is green the
-// ticket's entries are removed and the removal committed, for stories and bugs
-// alike, before the story-only acceptance-criteria policy
-// (optivem/gh-optivem#288).
-func TestChangeSystemBehavior_PendingListAroundGreen(t *testing.T) {
+// Once the test side is verified red, its new tests are disabled with the
+// language's own annotation and committed; before the system side runs, the
+// ticket's annotations come off again (committed with the system side), for
+// stories and bugs alike (optivem/gh-optivem#391). No pending list is left.
+func TestChangeSystemBehavior_DisabledTestsAroundGreen(t *testing.T) {
 	eng := loadSnapshot(t)
 	csb := eng.Processes["change-system-behavior"]
 
-	wantEdge(t, csb, "WRITE_STORY_TEST_SIDE", "LIST_PENDING_TESTS", "")
-	wantEdge(t, csb, "LIST_PENDING_TESTS", "COMMIT_PENDING_TESTS", "")
-	wantEdge(t, csb, "COMMIT_PENDING_TESTS", "OPEN_TESTS_PR", "")
+	wantEdge(t, csb, "WRITE_STORY_TEST_SIDE", "DISABLE_STORY_TESTS", "")
+	wantEdge(t, csb, "DISABLE_STORY_TESTS", "COMMIT_DISABLED_TESTS", "")
+	wantEdge(t, csb, "COMMIT_DISABLED_TESTS", "OPEN_TESTS_PR", "")
 	wantEdge(t, csb, "OPEN_TESTS_PR", "START_STORY_CODE_BRANCH", "")
-	wantEdge(t, csb, "START_STORY_CODE_BRANCH", "IMPLEMENT_AND_VERIFY_SYSTEM", "")
-	wantEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "REMOVE_PENDING_TESTS", "")
-	wantEdge(t, csb, "REMOVE_PENDING_TESTS", "COMMIT_PENDING_TESTS_REMOVAL", "")
-	wantEdge(t, csb, "COMMIT_PENDING_TESTS_REMOVAL", "GATE_STORY_AC_POLICY", "")
-	for id, want := range map[string]string{"LIST_PENDING_TESTS": "list-pending-tests", "REMOVE_PENDING_TESTS": "remove-pending-tests"} {
+	wantEdge(t, csb, "START_STORY_CODE_BRANCH", "ENABLE_STORY_TESTS", "")
+	wantEdge(t, csb, "ENABLE_STORY_TESTS", "IMPLEMENT_AND_VERIFY_SYSTEM", "")
+	wantEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "GATE_STORY_AC_POLICY", "")
+	for id, want := range map[string]string{"DISABLE_STORY_TESTS": "disable-story-tests", "ENABLE_STORY_TESTS": "enable-story-tests"} {
 		if got := csb.Nodes[id].Raw.Action; got != want {
 			t.Errorf("%s action = %q, want %s", id, got, want)
 		}
 	}
-	for _, id := range []string{"COMMIT_PENDING_TESTS", "COMMIT_PENDING_TESTS_REMOVAL"} {
-		commit := csb.Nodes[id]
-		if commit.Raw.Process != "commit" || commit.Raw.Params["category"] != "test-commit" {
-			t.Errorf("%s = process %q category %q, want commit / test-commit", id, commit.Raw.Process, commit.Raw.Params["category"])
+	commit := csb.Nodes["COMMIT_DISABLED_TESTS"]
+	if commit.Raw.Process != "commit" || commit.Raw.Params["category"] != "test-commit" {
+		t.Errorf("COMMIT_DISABLED_TESTS = process %q category %q, want commit / test-commit", commit.Raw.Process, commit.Raw.Params["category"])
+	}
+	for pid, proc := range eng.Processes {
+		for id, n := range proc.Nodes {
+			if strings.Contains(id, "PENDING_TESTS") || strings.Contains(n.Raw.Action, "pending-tests") {
+				t.Errorf("%s/%s still carries the pending list", pid, id)
+			}
 		}
 	}
 }
 
-// Covered tests pass against the existing system: nothing is listed as
-// expected to fail, so the cover path ends right after its passing tests.
-func TestCoverSystemBehavior_NoPendingList(t *testing.T) {
+// Covered tests pass against the existing system: nothing is disabled, so
+// the cover path ends right after its passing tests.
+func TestCoverSystemBehavior_NoDisabledTests(t *testing.T) {
 	eng := loadSnapshot(t)
 	cover := eng.Processes["cover-system-behavior"]
 
@@ -1509,15 +1512,15 @@ func TestNoWipGateNodes(t *testing.T) {
 }
 
 // A story deletes its acceptance criteria from the use cases once, after the
-// system GREEN step (every channel clone green and committed) and the
-// pending-list removal, and before the refactor, then commits the deletion (plan
+// system GREEN step (every channel clone green and committed), and before the
+// refactor, then commits the deletion (plan
 // 20261109-1258). Bugs skip it: they carry no merged-criteria. The deletion is
 // a deterministic service task, not an agent or a command.
 func TestChangeSystemBehavior_StoryDeletesGreenCriteria(t *testing.T) {
 	eng := loadSnapshot(t)
 	csb := eng.Processes["change-system-behavior"]
 
-	wantEdge(t, csb, "COMMIT_PENDING_TESTS_REMOVAL", "GATE_STORY_AC_POLICY", "")
+	wantEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "GATE_STORY_AC_POLICY", "")
 	notEdge(t, csb, "IMPLEMENT_AND_VERIFY_SYSTEM", "CHECK_REFACTOR_SIGNAL")
 	wantEdge(t, csb, "GATE_STORY_AC_POLICY", "CHECK_STORY_CRITERIA_GREEN", "ticket-kind == story")
 	wantEdge(t, csb, "CHECK_STORY_CRITERIA_GREEN", "APPLY_AC_POLICY", "")

@@ -57,12 +57,12 @@ func TestUnrollSystemChannels_TwoChannels(t *testing.T) {
 		checkParam(t, n, "test-names", "${test-names}")
 	}
 
-	// Linear chain: code branch (story) → API → UI → pending list removal, no
+	// Linear chain: enable the story's tests → API → UI → story gate, no
 	// loopback. The story's acceptance criteria are deleted once, after the
 	// LAST channel is green.
-	assertSingleEdge(t, proc, "START_STORY_CODE_BRANCH", "IMPLEMENT_AND_VERIFY_SYSTEM_API")
+	assertSingleEdge(t, proc, "ENABLE_STORY_TESTS", "IMPLEMENT_AND_VERIFY_SYSTEM_API")
 	assertSingleEdge(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_API", "IMPLEMENT_AND_VERIFY_SYSTEM_UI")
-	assertSingleEdge(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_UI", "REMOVE_PENDING_TESTS")
+	assertSingleEdge(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_UI", "GATE_STORY_AC_POLICY")
 
 	// The unrolled graph still satisfies every invariant (the post-green
 	// commits stay gated behind the channel clones).
@@ -85,8 +85,8 @@ func TestUnrollSystemChannels_SingleChannel(t *testing.T) {
 	checkParam(t, api, "suite", "acceptance-api")
 
 	// The sole channel stitches straight from predecessor to successor.
-	assertSingleEdge(t, proc, "START_STORY_CODE_BRANCH", "IMPLEMENT_AND_VERIFY_SYSTEM_API")
-	assertSingleEdge(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_API", "REMOVE_PENDING_TESTS")
+	assertSingleEdge(t, proc, "ENABLE_STORY_TESTS", "IMPLEMENT_AND_VERIFY_SYSTEM_API")
+	assertSingleEdge(t, proc, "IMPLEMENT_AND_VERIFY_SYSTEM_API", "GATE_STORY_AC_POLICY")
 }
 
 func TestUnrollSystemChannels_Guards(t *testing.T) {

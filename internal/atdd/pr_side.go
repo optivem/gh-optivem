@@ -13,7 +13,7 @@ import (
 // the hook guards the agent's edits, check-phase-scope the step's commit, and
 // this check each PR, also catching work done outside the orchestrator. A
 // story's tests PR (label `tests`) changes only the test side; its code PR
-// (label `code`) changes no test-side file except the pending list. Every
+// (label `code`) changes no test-side file. Every
 // path comes from the repo's gh-optivem config, never a hard-coded layout.
 
 // PR labels the side check reads (prstep.StoryTests / prstep.StoryCode).
@@ -21,11 +21,6 @@ const (
 	PRSideTests = "tests"
 	PRSideCode  = "code"
 )
-
-// PendingTestsFile is the expected-to-fail list (runner.PendingTestsFile,
-// optivem/gh-optivem#288): the one test-side file a code PR changes, when the
-// story's tests go green.
-const PendingTestsFile = "system-test/pending-tests.txt"
 
 // TestSidePaths returns the repo-relative test-side folders from cfg: the
 // system-test tier's own folder (when it is a subfolder of the repo), every
@@ -67,9 +62,8 @@ func TestSidePaths(cfg *projectconfig.Config) []string {
 
 // PRSideViolations returns the changed files a PR labelled label may not
 // change: for `tests`, every file outside the test side, the use cases
-// folder (a story's criteria are merged into the use cases with its tests)
-// and the pending list (it may sit above the system-test tier's folder);
-// for `code`, every test-side file except the pending list. Any other label
+// folder (a story's criteria are merged into the use cases with its tests);
+// for `code`, every test-side file. Any other label
 // is not checked (nil). An error means the config gives no test side to
 // check against.
 func PRSideViolations(cfg *projectconfig.Config, label string, changed []string) ([]string, error) {
@@ -90,11 +84,11 @@ func PRSideViolations(cfg *projectconfig.Config, label string, changed []string)
 		testSide := under(f, side)
 		switch label {
 		case PRSideTests:
-			if !testSide && !under(f, useCases) && !isPendingList(f) {
+			if !testSide && !under(f, useCases) {
 				out = append(out, f)
 			}
 		case PRSideCode:
-			if testSide && !isPendingList(f) {
+			if testSide {
 				out = append(out, f)
 			}
 		}
@@ -109,8 +103,4 @@ func under(f string, dirs []string) bool {
 		}
 	}
 	return false
-}
-
-func isPendingList(f string) bool {
-	return f == PendingTestsFile || strings.HasSuffix(f, "/"+PendingTestsFile)
 }

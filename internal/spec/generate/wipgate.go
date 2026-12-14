@@ -7,7 +7,7 @@ import (
 )
 
 // StripWipGates removes the WIP gate (GH_OPTIVEM_RUN_WIP_TESTS) from one test
-// source, for the migration to the pending list (optivem/gh-optivem#348).
+// source, for the migration off the gate (optivem/gh-optivem#348, #391).
 // The gate is an annotation or attribute (Java `@EnabledIfEnvironmentVariable`,
 // C# `[...]`) or a statement in the test body (C# / TypeScript); the whole
 // annotation, attribute or statement is deleted, line by line. It returns the

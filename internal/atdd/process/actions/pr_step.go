@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
-	"github.com/optivem/gh-optivem/internal/build/runner"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
@@ -117,8 +115,8 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 //   - tests: write the test side (or fix it: its PR has review comments);
 //   - code: the tests PR is merged, write the system side on
 //     story/<issue>-code (or fix it); test-names is re-derived from the
-//     story's entries in the pending list, since the test side ran in an
-//     earlier run;
+//     tests disabled for the story (package disabledtests, by the exact
+//     reason string), since the test side ran in an earlier run;
 //   - ci-fix: the code PR is merged but trunk CI is red on its merge
 //     commit: the story's one fix attempt (optivem/gh-optivem#322);
 //   - done: the code PR (or the CI fix PR) is merged, trunk CI read;
@@ -182,7 +180,7 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 		ctx.Set("feedback", "Review comments on the story's PR ("+st.Branch+") to address:\n\n- "+strings.Join(st.Feedback, "\n- "))
 	}
 	if st.Stage == prstep.StageCode {
-		names, err := a.pendingTestNames(ticket)
+		names, err := a.storyDisabledTestNames(ticket)
 		if err != nil {
 			return statemachine.Outcome{Err: fmt.Errorf("%s: %w", ActionStoryStage, err)}
 		}
@@ -312,28 +310,4 @@ func (a actions) restoreInReview(ctx *statemachine.Context, branch string) error
 	}
 	fmt.Fprintf(a.deps.Out.Phase, "Moved card back to %s.\n", status)
 	return nil
-}
-
-// pendingTestNames returns the tests the pending list holds for the ticket.
-func (a actions) pendingTestNames(ticket string) ([]string, error) {
-	cfg := a.deps.Config
-	if cfg == nil {
-		return nil, nil
-	}
-	dir, err := a.repoDir(cfg, cfg.SystemTest.Repo)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := runner.ReadPendingTests(filepath.Join(dir, filepath.FromSlash(runner.PendingTestsFile)))
-	if err != nil {
-		return nil, err
-	}
-	issue := pendingIssue(ticket)
-	var names []string
-	for _, e := range entries {
-		if e.Issue == issue {
-			names = append(names, e.Name)
-		}
-	}
-	return names, nil
 }

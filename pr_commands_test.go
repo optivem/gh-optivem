@@ -113,9 +113,9 @@ func TestPrCheckSide_ShopFixture(t *testing.T) {
 	for _, c := range []struct {
 		name, label, changed, wantErr string
 	}{
-		{"clean tests PR", "tests", at + "\nsystem-test/pending-tests.txt\n", ""},
+		{"clean tests PR", "tests", at + "\n", ""},
 		{"tests PR changes system code", "tests", at + "\n" + sys + "\n", sys},
-		{"clean code PR", "code", sys + "\nsystem-test/pending-tests.txt\n", ""},
+		{"clean code PR", "code", sys + "\n", ""},
 		{"code PR changes a test", "code", sys + "\n" + at + "\n", at},
 	} {
 		t.Run(c.name, func(t *testing.T) {

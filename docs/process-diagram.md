@@ -238,37 +238,36 @@ flowchart TD
     MARK_AFTER_MERGE[["Mark DONE (trunk CI green) or TODO (red)"]]
     START_STORY_CI_FIX_BRANCH[Story: Start the CI Fix Branch — see § start-story-branch]
     START_STORY_TESTS_BRANCH[Story: Start the Tests Branch — see § start-story-branch]
-    IMPLEMENT_AND_VERIFY_SYSTEM["Implement System — see § implement-and-verify-system<br/>action = implement-system<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-system"]
+    ENABLE_STORY_TESTS[[Enable the Story's Disabled Tests]]
     GATE_TRUNK_CI_GREEN{Trunk CI Green?}
     REPRODUCE_TRUNK_CI["Reproduce the Red Trunk Locally — see § run-tests<br/>suite = acceptance<br/>test-names = "]
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED[Implement External Drivers If Needed]
-    REMOVE_PENDING_TESTS[[Remove Green Tests From the Pending List]]
+    IMPLEMENT_AND_VERIFY_SYSTEM["Implement System — see § implement-and-verify-system<br/>action = implement-system<br/>layer-suffix = <br/>suite = acceptance<br/>task-name = implement-system"]
     HAND_TRUNK_CI_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = trunk CI is still red after the story's one CI fix was merged. Find what breaks on trunk (the failed runs above), fix it by hand or say how, then remove the label.<br/>gate = Trunk CI after the merge (the CI fix's retry)"]
     CHANGE_SYSTEM_BEHAVIOR_END(( ))
     GATE_TRUNK_CI_REPRODUCED{Red Trunk Reproduced?}
     WRITE_STORY_TEST_SIDE["Write Failing Acceptance Tests — see § write-story-test-side<br/>expected-test-result = failure<br/>task-name = write-story-tests"]
-    COMMIT_PENDING_TESTS_REMOVAL["Commit Pending List Removal — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS REMOVAL"]
+    GATE_STORY_AC_POLICY{Story?}
     TRUNK_CI_FIX_EXHAUSTED((⚡))
     PREPARE_CI_FIX[[Give the CI Fixer the Reproduced Failure]]
     CI_FIX_TESTS_INFRA_HALT((⚡))
     HAND_CI_NOT_REPRODUCED_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = trunk CI went red after the story's merge, but the acceptance suite passes locally, so no fix was attempted. Is it a CI-only failure (environment, another suite, a flaky test)? Fix trunk by hand or say how, then remove the label.<br/>gate = Trunk CI fix (the red trunk does not reproduce locally)"]
-    LIST_PENDING_TESTS[[List New Tests as Expected to Fail]]
-    GATE_STORY_AC_POLICY{Story?}
-    FIX_TRUNK_CI["Fix the Red Trunk CI (One Attempt) — see § fix-unexpected-failing-tests"]
-    CI_NOT_REPRODUCED_EXHAUSTED((⚡))
-    COMMIT_PENDING_TESTS["Commit Pending List — see § commit<br/>category = test-commit<br/>layer = PENDING TESTS"]
+    DISABLE_STORY_TESTS[[Disable the New Tests Until the Story's Code Is Done]]
     CHECK_STORY_CRITERIA_GREEN[[Check Story Criteria Verified]]
     CHECK_REFACTOR_SIGNAL[[Check Static Refactor Signal]]
-    RUN_CI_FIX_TESTS["Re-Verify the CI Fix — see § run-tests<br/>suite = acceptance<br/>test-names = "]
-    OPEN_TESTS_PR["Story: Open the Tests PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = tests"]
+    FIX_TRUNK_CI["Fix the Red Trunk CI (One Attempt) — see § fix-unexpected-failing-tests"]
+    CI_NOT_REPRODUCED_EXHAUSTED((⚡))
+    COMMIT_DISABLED_TESTS["Commit Disabled Tests — see § commit<br/>category = test-commit<br/>layer = DISABLED TESTS"]
     APPLY_AC_POLICY[[Delete Green Acceptance Criteria]]
     GATE_REFACTOR_SIGNAL{Refactor Signal Fired?}
-    GATE_CI_FIX_TESTS{CI Fix Verified?}
+    RUN_CI_FIX_TESTS["Re-Verify the CI Fix — see § run-tests<br/>suite = acceptance<br/>test-names = "]
+    OPEN_TESTS_PR["Story: Open the Tests PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = tests"]
     GATE_CRITERIA_DELETED{Criteria deleted?}
     REFACTOR_SYSTEM_STRUCTURE[Refactor System Structure]
     OPEN_CODE_PR["Story: Open the Code PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
-    OPEN_CI_FIX_PR["Story: Open the CI Fix PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
+    GATE_CI_FIX_TESTS{CI Fix Verified?}
     COMMIT_AC_POLICY["Commit Acceptance Criteria Deletion — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE CRITERIA DELETION"]
+    OPEN_CI_FIX_PR["Story: Open the CI Fix PR and Wait for Its Merge — see § review-story-pr<br/>pr-label = code"]
     CI_FIX_EXHAUSTED((⚡))
     HAND_CI_FIX_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = trunk CI went red after the story's merge and the one fix attempt still fails the acceptance suite. Fix trunk by hand or say how, then remove the label.<br/>gate = Trunk CI fix (its one attempt still fails locally)"]
 
@@ -297,14 +296,13 @@ flowchart TD
     GATE_STORY_STAGE --> START_STORY_TESTS_BRANCH
     START_STORY_TESTS_BRANCH --> IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED
     IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED --> WRITE_STORY_TEST_SIDE
-    WRITE_STORY_TEST_SIDE --> LIST_PENDING_TESTS
-    LIST_PENDING_TESTS --> COMMIT_PENDING_TESTS
-    COMMIT_PENDING_TESTS --> OPEN_TESTS_PR
+    WRITE_STORY_TEST_SIDE --> DISABLE_STORY_TESTS
+    DISABLE_STORY_TESTS --> COMMIT_DISABLED_TESTS
+    COMMIT_DISABLED_TESTS --> OPEN_TESTS_PR
     OPEN_TESTS_PR --> START_STORY_CODE_BRANCH
-    START_STORY_CODE_BRANCH --> IMPLEMENT_AND_VERIFY_SYSTEM
-    IMPLEMENT_AND_VERIFY_SYSTEM --> REMOVE_PENDING_TESTS
-    REMOVE_PENDING_TESTS --> COMMIT_PENDING_TESTS_REMOVAL
-    COMMIT_PENDING_TESTS_REMOVAL --> GATE_STORY_AC_POLICY
+    START_STORY_CODE_BRANCH --> ENABLE_STORY_TESTS
+    ENABLE_STORY_TESTS --> IMPLEMENT_AND_VERIFY_SYSTEM
+    IMPLEMENT_AND_VERIFY_SYSTEM --> GATE_STORY_AC_POLICY
     GATE_STORY_AC_POLICY -- Story --> CHECK_STORY_CRITERIA_GREEN
     CHECK_STORY_CRITERIA_GREEN --> APPLY_AC_POLICY
     GATE_STORY_AC_POLICY --> CHECK_REFACTOR_SIGNAL
@@ -319,16 +317,16 @@ flowchart TD
     OPEN_CODE_PR --> CHANGE_SYSTEM_BEHAVIOR_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class APPLY_AC_POLICY,CHECK_REFACTOR_SIGNAL,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,LIST_PENDING_TESTS,MARK_AFTER_MERGE,PREPARE_CI_FIX,REMOVE_PENDING_TESTS serviceNode
+    class APPLY_AC_POLICY,CHECK_REFACTOR_SIGNAL,CHECK_STORY_CRITERIA_GREEN,CHECK_STORY_STAGE,DISABLE_STORY_TESTS,ENABLE_STORY_TESTS,MARK_AFTER_MERGE,PREPARE_CI_FIX serviceNode
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
     class CI_FIX_EXHAUSTED,CI_FIX_TESTS_INFRA_HALT,CI_NOT_REPRODUCED_EXHAUSTED,TRUNK_CI_FIX_EXHAUSTED errorEndNode
 
     classDef tddRedNode stroke:#dc3545,stroke-width:3px
-    class COMMIT_PENDING_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,LIST_PENDING_TESTS,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_STORY_TEST_SIDE tddRedNode
+    class COMMIT_DISABLED_TESTS,DISABLE_STORY_TESTS,IMPLEMENT_EXTERNAL_DRIVERS_IF_NEEDED,OPEN_TESTS_PR,START_STORY_TESTS_BRANCH,WRITE_STORY_TEST_SIDE tddRedNode
 
     classDef tddGreenNode stroke:#28a745,stroke-width:3px
-    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,COMMIT_AC_POLICY,COMMIT_PENDING_TESTS_REMOVAL,IMPLEMENT_AND_VERIFY_SYSTEM,REMOVE_PENDING_TESTS,START_STORY_CODE_BRANCH tddGreenNode
+    class APPLY_AC_POLICY,CHECK_STORY_CRITERIA_GREEN,COMMIT_AC_POLICY,ENABLE_STORY_TESTS,IMPLEMENT_AND_VERIFY_SYSTEM,START_STORY_CODE_BRANCH tddGreenNode
 
     classDef tddRefactorNode stroke:#007bff,stroke-width:3px
     class CHECK_REFACTOR_SIGNAL,OPEN_CODE_PR,REFACTOR_SYSTEM_STRUCTURE tddRefactorNode

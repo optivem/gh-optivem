@@ -37,7 +37,7 @@ func TestWritePRSideWorkflow(t *testing.T) {
 	if strings.Contains(body, "| gh optivem") {
 		t.Error("the diff must not be piped into the check: a failed diff would read as an empty, green list")
 	}
-	for _, hardCoded := range []string{"system-test/", "acceptance/", "pending-tests.txt", "src/"} {
+	for _, hardCoded := range []string{"system-test/", "acceptance/", "src/"} {
 		if strings.Contains(body, hardCoded) {
 			t.Errorf("workflow hard-codes the path %q; paths come from gh-optivem.yaml", hardCoded)
 		}

@@ -138,12 +138,12 @@ func RegisterAll(r *Registry, deps Deps) {
 	// CONTRADICTORY_TESTS_HALT) instead of the generic STOP_SCOPE_VIOLATION.
 	// See scope_exception.go.
 	r.Register("categorize-scope-exception", a.categorizeScopeException)
-	// Expected-to-fail list (optivem/gh-optivem#288). Lists the ticket's new
-	// acceptance tests in system-test/pending-tests.txt once the test side is
-	// verified red, and removes them once they pass on every touched channel.
-	// See pending_tests.go.
-	r.Register("list-pending-tests", a.listPendingTests)
-	r.Register("remove-pending-tests", a.removePendingTests)
+	// Waiting story tests (optivem/gh-optivem#391). Disables the story's new
+	// acceptance tests with the language's own annotation, the story's ID as
+	// the reason, once the test side is verified red, and enables them again
+	// before the system side runs. See disable_story_tests.go.
+	r.Register("disable-story-tests", a.disableStoryTests)
+	r.Register("enable-story-tests", a.enableStoryTests)
 	// Weak-assertion check on new acceptance tests once they pass
 	// (optivem/gh-optivem#287). See testcheck_weak.go.
 	r.Register(ActionCheckWeakAssertions, a.checkWeakAssertions)

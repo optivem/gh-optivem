@@ -1,7 +1,8 @@
 // migrate_commands.go wires `gh optivem migrate wip-tests`: it moves a
-// project generated before the pending list (optivem/gh-optivem#288) off the
-// GH_OPTIVEM_RUN_WIP_TESTS gate. Each WIP-gated acceptance test loses its gate
-// and is listed in system-test/pending-tests.txt (optivem/gh-optivem#348).
+// project off the retired GH_OPTIVEM_RUN_WIP_TESTS gate (optivem/gh-optivem#348).
+// Each WIP-gated acceptance test loses its gate and is disabled with the
+// language's own annotation, the story's ID as the reason
+// (optivem/gh-optivem#391).
 package main
 
 import (
@@ -13,18 +14,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/optivem/gh-optivem/internal/build/runner"
+	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
 	"github.com/optivem/gh-optivem/internal/spec/generate"
 )
 
 var migrateIssueRe = regexp.MustCompile(`^(?:[\w.-]+/[\w.-]+)?#\d+$`)
-
-// migrateNow is the clock a migrated entry is dated with; tests pin it.
-var migrateNow = time.Now
 
 type migrateWipTestsOptions struct {
 	Dir   string
@@ -45,15 +42,15 @@ func newMigrateWipTestsCmd() *cobra.Command {
 	opts := migrateWipTestsOptions{}
 	cmd := &cobra.Command{
 		Use:   "wip-tests",
-		Short: "Move WIP-gated acceptance tests to the pending list",
-		Long: `Projects generated before the pending list (optivem/gh-optivem#288) switch a
-test off with the GH_OPTIVEM_RUN_WIP_TESTS gate: a Java @EnabledIfEnvironmentVariable
-annotation, or a C# / TypeScript skip statement in the test body. The test runner no
-longer skips those tests, so they run and fail.
+		Short: "Move WIP-gated acceptance tests to the disable annotation",
+		Long: `Older projects switch a test off with the GH_OPTIVEM_RUN_WIP_TESTS gate: a
+Java @EnabledIfEnvironmentVariable annotation, or a C# / TypeScript skip statement
+in the test body. The test runner no longer skips those tests, so they run and fail.
 
-This command removes the gate from each such test (Java, C#, TypeScript) and
-lists the test in system-test/pending-tests.txt as <test-name> <issue> <date>,
-with --issue and today's date. A test already listed keeps its entry.
+This command removes the gate from each such test and disables it with the
+language's own annotation, whose reason is --issue and nothing else: Java
+@Disabled("#123"), C# [Fact(Skip = "#123")] / [Theory(Skip = "#123")],
+TypeScript test.skip(true, '#123'); as the first line of the test body.
 
 The tests are read from --tests (repeatable), or by default from
 system-test.paths.at-test in gh-optivem.yaml. Run it again and nothing changes;
@@ -66,9 +63,9 @@ a gate cannot be removed, no file is written.`,
 			return runMigrateWipTests(opts, cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().StringVar(&opts.Dir, "dir", ".", "Project root: holds gh-optivem.yaml and system-test/pending-tests.txt")
+	cmd.Flags().StringVar(&opts.Dir, "dir", ".", "Project root: holds gh-optivem.yaml")
 	cmd.Flags().StringSliceVar(&opts.Tests, "tests", nil, "Acceptance-test directory or file (repeatable); default: system-test.paths.at-test from gh-optivem.yaml")
-	cmd.Flags().StringVar(&opts.Issue, "issue", "", "Issue the migrated tests are listed under, `#N` or `owner/repo#N` (required)")
+	cmd.Flags().StringVar(&opts.Issue, "issue", "", "Story the migrated tests wait for, `#N` or `owner/repo#N`: the disable reason (required)")
 	_ = cmd.MarkFlagRequired("issue")
 	return cmd
 }
@@ -87,6 +84,7 @@ func runMigrateWipTests(opts migrateWipTestsOptions, out io.Writer) error {
 	if !migrateIssueRe.MatchString(issue) {
 		return fmt.Errorf("--issue %q: want `#<number>` or `<owner>/<repo>#<number>`", opts.Issue)
 	}
+	reason := disabledtests.Reason(issue)
 	dirs := opts.Tests
 	if len(dirs) == 0 {
 		var err error
@@ -139,6 +137,17 @@ func runMigrateWipTests(opts migrateWipTestsOptions, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("migrate wip-tests: nothing was written: %w", err)
 		}
+		lang, _ := disabledtests.LangOf(f)
+		for _, name := range n {
+			out, count, err := disabledtests.Disable(lang, f, stripped, name, reason)
+			if err != nil {
+				return fmt.Errorf("migrate wip-tests: nothing was written: %w", err)
+			}
+			if count == 0 {
+				return fmt.Errorf("migrate wip-tests: nothing was written: %s: cannot find test %s to disable", f, name)
+			}
+			stripped = out
+		}
 		if len(n) == 0 {
 			continue
 		}
@@ -158,31 +167,11 @@ func runMigrateWipTests(opts migrateWipTestsOptions, out io.Writer) error {
 		return nil
 	}
 
-	pendingPath := filepath.Join(opts.Dir, filepath.FromSlash(runner.PendingTestsFile))
-	entries, err := runner.ReadPendingTests(pendingPath)
-	if err != nil {
-		return err
-	}
-	today, _ := time.Parse("2006-01-02", migrateNow().Format("2006-01-02"))
-	var added []string
-	for _, n := range names {
-		if slices.ContainsFunc(entries, func(e runner.PendingTest) bool { return e.Name == n }) {
-			continue
-		}
-		entries = append(entries, runner.PendingTest{Name: n, Issue: issue, Added: today})
-		added = append(added, n)
-	}
 	for _, c := range changed {
 		if err := os.WriteFile(c.path, c.out, c.mode); err != nil {
 			return err
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(pendingPath), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(pendingPath, []byte(runner.FormatPendingTests(entries)), 0o644); err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "Removed the WIP gate from %d test(s) in %d file(s); listed %d in %s: %s\n", len(names), len(changed), len(added), runner.PendingTestsFile, strings.Join(added, ", "))
+	fmt.Fprintf(out, "Removed the WIP gate from %d test(s) in %d file(s) and disabled them for %s: %s\n", len(names), len(changed), reason, strings.Join(names, ", "))
 	return nil
 }

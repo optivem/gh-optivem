@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -122,8 +121,8 @@ func storyPRList(branch string) []string {
 }
 
 // story-stage (optivem/gh-optivem#318): a non-story is "none"; a story whose
-// tests PR merged is at "code", with test-names re-derived from its entries in
-// the pending list.
+// tests PR merged is at "code", with test-names re-derived from the tests
+// disabled for it (optivem/gh-optivem#391), not another story's.
 func TestStoryStage_Action(t *testing.T) {
 	a := newActions(Deps{Gh: newFakeRunner(t, "gh"), Git: newFakeRunner(t, "git"), Stdout: &bytes.Buffer{}})
 	ctx := statemachine.NewContext()
@@ -132,18 +131,15 @@ func TestStoryStage_Action(t *testing.T) {
 		t.Fatalf("bug: stage %q err %v", ctx.GetString(CtxKeyStoryStage), out.Err)
 	}
 
-	pa, list := pendingActions(t)
-	if err := os.MkdirAll(filepath.Dir(list), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(list, []byte("shouldA #42 2026-12-12\nshouldOther #7 2026-12-12\n"), 0o644); err != nil {
+	pa, file := storyTestsActions(t)
+	if err := os.WriteFile(file, []byte(strings.Replace(storyTestsJava, "    @Test\n    void shouldA()", "    @Test\n    @Disabled(\"#42\")\n    void shouldA()", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gh := newFakeRunner(t, "gh")
 	git := newFakeRunner(t, "git")
 	gh.on(storyPRList("story/42-tests"), []byte(`[{"number":3,"url":"https://github.com/o/r/pull/3","state":"MERGED","baseRefName":"main"}]`), nil)
 	gh.on(storyPRList("story/42-code"), []byte("[]"), nil)
-	repo := filepath.Dir(filepath.Dir(list))
+	repo := pa.deps.RepoPath
 	git.on([]string{"-C", repo, "fetch", "origin", "main"}, nil, nil)
 	git.on([]string{"-C", repo, "merge", "--ff-only", "FETCH_HEAD"}, nil, nil)
 	pa.deps.Gh, pa.deps.Git = gh, git

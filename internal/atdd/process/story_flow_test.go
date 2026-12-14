@@ -110,7 +110,7 @@ func (r *storyRepo) CheckoutBranch(b string) error {
 // storyScripted are the story-path actions the characterize harness does not
 // script: recorded, no effect.
 var storyScripted = map[string]bool{
-	"list-pending-tests": true, "remove-pending-tests": true, "apply-ac-policy": true, "resolve-inner-loop": true,
+	"disable-story-tests": true, "enable-story-tests": true, "apply-ac-policy": true, "resolve-inner-loop": true,
 	"resolve-system-start":  true,
 	"check-refactor-signal": true, "record-behaviour-base": true, "check-behaviour-unchanged": true,
 }
@@ -357,8 +357,8 @@ func TestStoryFlow_ReachesTheTestsPR(t *testing.T) {
 	w.run.wantInOrder(t,
 		"branch:story/1-tests",
 		"agent:story-test-writer",
-		"action:list-pending-tests",
-		"commit:PENDING TESTS",
+		"action:disable-story-tests",
+		"commit:DISABLED TESTS",
 		"pr:tests:story/1-tests")
 	// In review is set by the PR step once the PR exists, never before it
 	// (optivem/gh-optivem#351, actions.TestOpenReviewPR_Story*); no flow node
@@ -399,10 +399,11 @@ func TestStoryFlow_TestsPRClosedUnmergedLabelsTicketHuman(t *testing.T) {
 }
 
 // A bug keeps the single-branch flow: no story branch, no tests PR; after its
-// pending list commit it goes straight on to the system side.
+// disabled tests commit it enables them again and goes straight on to the
+// system side.
 func TestStoryFlow_BugOpensNoTestsPR(t *testing.T) {
 	w := runStory(t, "bug", nil, nil)
-	w.run.wantInOrder(t, "commit:PENDING TESTS", "action:resolve-channel")
+	w.run.wantInOrder(t, "commit:DISABLED TESTS", "action:enable-story-tests", "action:resolve-channel")
 	if prs := eventsWithPrefix(w.run.events, "pr:"); len(prs) != 0 {
 		t.Errorf("a bug opened PRs %q", prs)
 	}
@@ -432,9 +433,8 @@ func TestStoryFlow_ResumesAfterTestsPRMergedAndOpensCodePR(t *testing.T) {
 		"action:story-stage",
 		"action:move-to-in-progress",
 		"branch:story/1-code",
+		"action:enable-story-tests",
 		"agent:system-implementer",
-		"action:remove-pending-tests",
-		"commit:PENDING TESTS REMOVAL",
 		"pr:code:story/1-code")
 	if n := w.run.count("agent:story-test-writer"); n != 0 {
 		t.Errorf("story-test-writer ran %d times after the tests PR merged", n)
@@ -518,7 +518,7 @@ func TestStoryFlow_TestSideIsOneDispatch(t *testing.T) {
 	if acceptanceRuns != 1 {
 		t.Errorf("acceptance runs = %d, want one right-red verify; runs %+v", acceptanceRuns, w.run.testRuns)
 	}
-	w.run.wantInOrder(t, "agent:story-test-writer", "cmd:run-tests", "commit:ACCEPTANCE TESTS", "commit:PENDING TESTS")
+	w.run.wantInOrder(t, "agent:story-test-writer", "cmd:run-tests", "commit:ACCEPTANCE TESTS", "commit:DISABLED TESTS")
 }
 
 // The one dispatch's combined write scope covers every test-side layer and

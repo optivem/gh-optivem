@@ -160,19 +160,7 @@ func RunTests(sys *SystemConfig, tests *TestsConfig, systemCwd, testsCwd string,
 	// registered reads those reports after the runner exits, and an early
 	// abort leaves the isolated partitions' reports absent (plan 20260629-1726).
 
-	runStart := time.Now()
 	results = runSuites(suites, tests, testsCwd, opts, wantNames, &tally, results)
-
-	// A full run honours the expected-to-fail list (optivem/gh-optivem#288).
-	// Filtered runs (the orchestrator's named verifies, --sample, --use-case)
-	// report the raw result: a listed test that fails there is a red.
-	if !filteredRun(opts) {
-		if path := FindPendingTestsFile(testsCwd); path != "" {
-			if handled, err := reconcilePending(path, tests, testsCwd, suites, runStart, &tally); handled {
-				return err
-			}
-		}
-	}
 
 	return checkRunOutcome(tests, testsCwd, opts, &tally, wantNames)
 }
@@ -304,8 +292,6 @@ type suiteTally struct {
 	anyNamed      bool
 	executedNames map[string]bool
 	firstErr      error
-	// failedIDs are the suites whose command failed, in run order.
-	failedIDs []string
 }
 
 // record folds one suite's result into the tally. A failed suite only records
@@ -315,7 +301,6 @@ func (t *suiteTally) record(suite Suite, executed int, counted bool, names map[s
 		if t.firstErr == nil {
 			t.firstErr = fmt.Errorf("suite %s: %w", suite.Name, err)
 		}
-		t.failedIDs = append(t.failedIDs, suite.ID)
 		return
 	}
 	if counted {
@@ -485,8 +470,8 @@ func NamesExecutedIn(tests *TestsConfig, testsCwd string, suiteIDs, testNames []
 // Skipped testcases are excluded (see executedTestNames): a test skipped on a
 // channel did not execute there, so that channel reads as not touched. This is
 // the report-read counterpart of the run-side cross-channel skip net in
-// RunTests. Pending (expected-to-fail) tests stay counted: they carry no
-// annotation, so they execute (and fail) rather than skip.
+// RunTests. A story's waiting tests are disabled with the language's own
+// annotation (optivem/gh-optivem#391), so they skip and read as not run.
 //
 // Only suites the project actually declares AND that carry a TestCountPath
 // contribute names; an unknown id (or a TestCountPath-less suite) is skipped,

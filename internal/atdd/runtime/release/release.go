@@ -14,10 +14,10 @@
 // Note: this package used to also expose `RemoveDisabledMarkers` for
 // stripping `@Disabled` markers from test files at the end of the AT cycle.
 // The disable/enable apparatus (deterministic, then the test-disabler /
-// test-enabler agents) was removed entirely: a ticket's new acceptance tests
-// carry no marker and are listed as expected to fail in
-// system-test/pending-tests.txt until they are green (optivem/gh-optivem#288).
-// See actions.listPendingTests and runner.PendingTestsFile.
+// test-enabler agents) was removed: a story's waiting acceptance tests are
+// disabled with the language's own annotation, the story's ID as the reason
+// (optivem/gh-optivem#391). See package disabledtests and
+// actions.disableStoryTests.
 package release
 
 import (

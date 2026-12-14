@@ -31,9 +31,9 @@ func TestPRSideViolations_Fixture(t *testing.T) {
 		changed     []string
 		want        []string
 	}{
-		{"clean tests PR", PRSideTests, []string{"qa/system-test/tests/acceptance/GiftWrapTest.java", "qa/system-test/dsl/port/Given.java", "qa/system-test/pending-tests.txt", "docs/uc/UC-001.md"}, nil},
+		{"clean tests PR", PRSideTests, []string{"qa/system-test/tests/acceptance/GiftWrapTest.java", "qa/system-test/dsl/port/Given.java", "docs/uc/UC-001.md"}, nil},
 		{"tests PR changes system code", PRSideTests, []string{"qa/system-test/tests/acceptance/GiftWrapTest.java", "system/src/Order.java"}, []string{"system/src/Order.java"}},
-		{"clean code PR", PRSideCode, []string{"system/src/Order.java", "qa/system-test/pending-tests.txt", "docs/uc/UC-001.md"}, nil},
+		{"clean code PR", PRSideCode, []string{"system/src/Order.java", "docs/uc/UC-001.md"}, nil},
 		{"code PR changes a test", PRSideCode, []string{"system/src/Order.java", "qa/system-test/tests/acceptance/GiftWrapTest.java"}, []string{"qa/system-test/tests/acceptance/GiftWrapTest.java"}},
 		{"unlabelled PR is not checked", "", []string{"system/src/Order.java", "qa/system-test/tests/acceptance/GiftWrapTest.java"}, nil},
 	} {

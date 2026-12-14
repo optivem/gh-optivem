@@ -667,8 +667,8 @@ func TestCharacterize_HappyPath(t *testing.T) {
 		t.Errorf("check-system-unchanged ran %d times, want 5", got)
 	}
 	// Characterization tests pass against the unchanged system: nothing is
-	// listed as expected to fail, so nothing is removed (optivem/gh-optivem#288).
-	for _, a := range []string{"action:list-pending-tests", "action:remove-pending-tests"} {
+	// disabled, so nothing is enabled (optivem/gh-optivem#391).
+	for _, a := range []string{"action:disable-story-tests", "action:enable-story-tests"} {
 		if got := run.count(a); got != 0 {
 			t.Errorf("%s ran %d times on characterize, want 0", a, got)
 		}

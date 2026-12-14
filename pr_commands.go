@@ -111,7 +111,7 @@ func runPrMerge(opts prMergeOptions, args []string) error {
 // newPrCheckSideCmd builds `gh optivem pr check-side` (optivem/gh-optivem#292),
 // the CI check the scaffolded pr-side workflow runs on every PR: a PR
 // labelled `tests` changes only the test side, a PR labelled `code` changes
-// no test-side file except system-test/pending-tests.txt. The test-side paths
+// no test-side file. The test-side paths
 // come from the repo's gh-optivem.yaml; the changed files are read from stdin,
 // one per line (e.g. `git diff --name-only base...head`).
 func newPrCheckSideCmd() *cobra.Command {
@@ -119,7 +119,7 @@ func newPrCheckSideCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "check-side",
 		Short:   "Fail when a `tests` PR changes system files or a `code` PR changes test files",
-		Long:    `Reads the PR's changed files from stdin, one per line, and the test-side paths from gh-optivem.yaml (system-test.path, system-test.paths:, the external systems' stub and simulator folders). A PR labelled tests may change only the test side and the use cases folder; a PR labelled code may change no test-side file except system-test/pending-tests.txt. Any other label passes unchecked.`,
+		Long:    `Reads the PR's changed files from stdin, one per line, and the test-side paths from gh-optivem.yaml (system-test.path, system-test.paths:, the external systems' stub and simulator folders). A PR labelled tests may change only the test side and the use cases folder; a PR labelled code may change no test-side file. Any other label passes unchecked.`,
 		Example: `  git diff --name-only origin/main...HEAD | gh optivem pr check-side --label tests`,
 		Args:    cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
@@ -163,7 +163,7 @@ func runPrCheckSide(in io.Reader, out io.Writer, dir, label string) error {
 	if len(bad) > 0 {
 		rule := "a tests PR changes only the test side (" + strings.Join(atdd.TestSidePaths(cfg), ", ") + ") and the use cases"
 		if label == atdd.PRSideCode {
-			rule = "a code PR changes no test-side file (" + strings.Join(atdd.TestSidePaths(cfg), ", ") + ") except " + atdd.PendingTestsFile
+			rule = "a code PR changes no test-side file (" + strings.Join(atdd.TestSidePaths(cfg), ", ") + ")"
 		}
 		return fmt.Errorf("pr check-side: %s; this PR changes:\n  %s", rule, strings.Join(bad, "\n  "))
 	}

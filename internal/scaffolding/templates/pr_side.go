@@ -9,7 +9,7 @@ import (
 // PRSideWorkflowFile is the workflow `gh optivem init` writes into every
 // scaffolded repo (optivem/gh-optivem#292): it fails a PR labelled `tests`
 // that changes files outside the test side, and a PR labelled `code` that
-// changes test-side files other than the pending list. It hard-codes no
+// changes test-side files. It hard-codes no
 // path: `gh optivem pr check-side` reads them from the repo's gh-optivem.yaml.
 const PRSideWorkflowFile = "pr-side.yml"
 
