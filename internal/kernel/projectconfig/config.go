@@ -156,6 +156,11 @@ type Config struct {
 	// fires and the step is skipped.
 	RefactorSignal RefactorSignal `yaml:"refactor-signal,omitempty"`
 
+	// Stories configures how one `implement` run with no issue advances
+	// the ready stories (optivem/gh-optivem#320): the limit on PRs waiting
+	// for review. Optional: absent means 3 per reviewer, one reviewer.
+	Stories Stories `yaml:"stories,omitempty"`
+
 	// Component declares the single unit of code a kind: component
 	// project owns. Required (all four fields) when kind is component;
 	// rejected otherwise — it is the component-kind counterpart of the
@@ -898,6 +903,7 @@ func (c *Config) Validate() error {
 		c.validateInnerLoops,
 		c.validateAdapterChannelPlacement,
 		c.validateChannelRules,
+		c.validateStories,
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {

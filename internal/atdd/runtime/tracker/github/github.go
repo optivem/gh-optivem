@@ -283,6 +283,68 @@ func nativeStatus(status string) (native, label string, err error) {
 		tracker.StatusInReviewTests, tracker.StatusInReviewCode, tracker.StatusDone)
 }
 
+// listedIssue is one issue of the open-issue listing ListByStatus reads.
+type listedIssue struct {
+	restIssue
+	Status *struct {
+		Name string `json:"name"`
+	} `json:"status"`
+}
+
+// ListByStatus returns the open issues (never pull requests) of the tracked
+// repository whose native status is status's, oldest first. For the two In
+// review statuses the issue must also carry that review's label (`tests` or
+// `code`). An unknown status is ErrUnknownStatus; a failed or unparseable
+// listing is an error, never an empty queue.
+func (t *Tracker) ListByStatus(ctx context.Context, status string) ([]tracker.Issue, error) {
+	native, label, err := nativeStatus(status)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := t.resolveRepo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "--paginate",
+		"repos/"+repo+"/issues?state=open&sort=created&direction=asc&per_page=100", "--jq", ".[]")
+	if err != nil {
+		return nil, fmt.Errorf("github: list the open issues of %s: %w", repo, err)
+	}
+	var issues []tracker.Issue
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		var li listedIssue
+		if err := json.Unmarshal([]byte(line), &li); err != nil {
+			return nil, fmt.Errorf("github: parse the open issues of %s: %w", repo, err)
+		}
+		if len(li.PullRequest) > 0 && string(li.PullRequest) != "null" {
+			continue
+		}
+		if li.Status == nil || !strings.EqualFold(li.Status.Name, native) || (label != "" && !li.hasLabel(label)) {
+			continue
+		}
+		issues = append(issues, tracker.Issue{
+			ID:     strconv.Itoa(li.Number),
+			Title:  li.Title,
+			URL:    li.HTMLURL,
+			Handle: encodeHandle(repo, li.Number),
+		})
+	}
+	return issues, nil
+}
+
+// hasLabel reports whether the issue carries the label name.
+func (r restIssue) hasLabel(name string) bool {
+	for _, l := range r.Labels {
+		if l.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 // isLegacyRefinement reports whether status is the legacy "In refinement",
 // which SetStatus treats as a no-op.
 func isLegacyRefinement(status string) bool {

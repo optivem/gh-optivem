@@ -185,3 +185,12 @@ type Tracker interface {
 type LabelReader interface {
 	Labels(ctx context.Context, i Issue) ([]string, error)
 }
+
+// StatusLister is the optional capability of a backend that lists its open
+// tickets by status (optivem/gh-optivem#320): `implement` with no issue reads
+// the ready queue (StatusTodo) and counts the stories waiting for review
+// (StatusInReviewTests, StatusInReviewCode). ListByStatus returns the tickets
+// whose status is status, in queue order (oldest first).
+type StatusLister interface {
+	ListByStatus(ctx context.Context, status string) ([]Issue, error)
+}

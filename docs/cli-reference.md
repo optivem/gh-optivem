@@ -377,9 +377,26 @@ Once a scaffolded project carries a valid `gh-optivem.yaml` and the sibling repo
 
 ```bash
 gh optivem implement 42                                        # walk the pipeline for a specific issue
-gh optivem implement --issue 42                                # ...or the flag form (supply exactly one)
+gh optivem implement --issue 42                                # ...or the flag form (supply at most one)
 gh optivem implement --issue https://github.com/myorg/myrepo/issues/42
+gh optivem --auto implement                                    # no issue: advance several ready stories
 ```
+
+### Several stories in one run
+
+With no issue, `implement` reads the ready queue (status Todo, oldest first) and advances each story to its next PR or end state:
+
+- **Parallel by use case.** Stories that change different use cases (the `@UC-NNN` tag on their scenarios, set at refinement) run in parallel; stories that change the same use case run one after the other, in queue order. A story with no use case tag runs on its own. The run output says which stories run in parallel, which wait for another and why.
+- **Review limit.** No new story starts while the PRs waiting for review, plus the stories still running (each will open one), are at or above `stories.review-limit` per reviewer (default `3`) times `stories.reviewers` (default `1`). A PR waits for review while its ticket is In review (tests) or In review (code). A story kept back by the limit is reported as not started, with the count and the limit.
+- **Own branch and state.** Each story runs as a headless child `gh optivem implement <N>` in its own git worktree next to the checkout (`<repo>-story-<N>`), so it has its own branch, working tree, compose project and host ports ([One stack per checkout](#one-stack-per-checkout)). The worktree is kept, so the story's next run resumes there; its log is `.gh-optivem/implement-story.log` in the worktree. One story's failure does not stop the others.
+
+```yaml
+stories:
+  review-limit: 3   # PRs waiting for review per reviewer (default 3)
+  reviewers: 1      # people reviewing story PRs (default 1)
+```
+
+`--auto`, `--confirm`, `--workspace`, `--reference`, `--keep-runs` and `--keep-run-history` pass on to each story run; `--target`, `--channel` and `--manual-agents` need an issue. With `--headless` the last stdout line is one JSON object: `result` (`failed` when a story failed, `needs-approval` when one waits on a person or a review, otherwise `done`; exit codes as below), `review_limit`, and `stories` (per story `issue`, `use_case`, `result` — the story run's result or `not-started` — `reason` and `error`). Only the repository whose checkout runs the command gets a worktree per story: in a multi-repo project the other clones of the workspace are shared by the stories running at once.
 
 ### Team handoff (`--target` / `--channel`)
 

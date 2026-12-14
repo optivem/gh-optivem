@@ -274,6 +274,28 @@ func tagScenarios(body, useCase string) string {
 	return intake.ReplaceSection(body, intake.SectionAcceptanceCriteria, content)
 }
 
+// StoryUseCase returns the use case a story changes: the first `@UC-NNN` tag
+// in its Acceptance Criteria section, the tag CONFIRM_USE_CASE_AND_RELATED
+// puts on every scenario. "" when the story has no use case tag (a bug, a
+// task, or a story refined before #297). `implement` with no issue runs the
+// stories of one use case one after the other (optivem/gh-optivem#320).
+func StoryUseCase(body string) string {
+	ac := intake.ExtractSection(body, intake.SectionAcceptanceCriteria)
+	if !ac.Found {
+		return ""
+	}
+	for line := range strings.SplitSeq(ac.Body, "\n") {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "@") {
+			for _, f := range strings.Fields(t) {
+				if useCaseTagRE.MatchString(f) {
+					return strings.TrimPrefix(f, "@")
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // relatedRef is the ref of one `<ref> - <why>` proposal line.
 func relatedRef(line string) string {
 	line = strings.TrimLeft(strings.TrimSpace(line), "-* ")

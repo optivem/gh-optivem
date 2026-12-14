@@ -43,10 +43,11 @@ import (
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
-// newImplementCmd implements `gh optivem implement --issue N|URL`. The
+// newImplementCmd implements `gh optivem implement [--issue N|URL]`. The
 // driver pre-resolves the project item and walks the main process from
-// START, which dispatches to the implement-ticket sub-process. --issue is
-// required; the on-disk preflight runs before the driver starts.
+// START, which dispatches to the implement-ticket sub-process; the on-disk
+// preflight runs before the driver starts. With no issue the run advances
+// several ready stories (runImplementBatch, optivem/gh-optivem#320).
 func newImplementCmd() *cobra.Command {
 	var (
 		issueArg             string
@@ -66,9 +67,20 @@ is ATDD; future flows (TDD, DDD, or compositions) plug into the same
 command.
 
 Identify the issue with a positional argument or --issue (either a bare
-number or a full issue URL); supply exactly one. With no --target the
+number or a full issue URL); supply at most one. With no --target the
 command walks the WHOLE pipeline for that issue, start to end — the
 fullstack-developer default.
+
+Several stories (no issue): the run reads the ready queue (Todo, oldest
+first) and advances each story to its next PR or end state, each in its own
+git worktree next to the checkout (its own branch, state, compose project
+and host ports) as a headless child run. Stories that change different use
+cases (the @UC-NNN tag on their scenarios) run in parallel; stories on the
+same use case run one after the other. No new story starts while the PRs
+waiting for review, plus the stories still running, are at or above
+stories.review-limit (default 3) per stories.reviewers (default 1). One
+story's failure does not stop the others; the run output says why each
+story ran in parallel, waited, or did not start.
 
 Team handoff (--target): a ticket can instead be produced in slices that
 different teams own, handed off via commit. --target names a contiguous
@@ -109,7 +121,8 @@ Recovery from crashed runs: if a run is force-cancelled mid-dispatch
 child), orphan headless claude subprocesses may survive the parent's
 exit. Run 'gh optivem doctor --orphans' to list them and interactively
 kill them.`,
-		Example: `  gh optivem implement 42                              # full pipeline (positional issue)
+		Example: `  gh optivem --auto implement                          # several ready stories, in parallel by use case
+  gh optivem implement 42                              # full pipeline (positional issue)
   gh optivem implement --issue 42                      # full pipeline (flag form)
   gh optivem implement --issue https://github.com/myorg/myrepo/issues/42
   gh optivem -c ./optivem-multitier.yaml implement 42
@@ -146,6 +159,16 @@ kill them.`,
 					_ = driver.NewFailedReport(0, "arguments", err).Write(cmd.OutOrStdout())
 				}
 				exitOnError(err)
+			}
+			// No issue: advance several ready stories (optivem/gh-optivem#320).
+			// --target scopes one ticket's slice, so it needs the ticket.
+			if strings.TrimSpace(issueArg) == "" && len(args) == 0 {
+				if strings.TrimSpace(targetArg) != "" || strings.TrimSpace(channelArg) != "" {
+					exitArgs(errors.New("--target and --channel need an issue: provide it as a positional argument or --issue"))
+				}
+				exitArgs(f.validate())
+				runImplementBatch(cmd, &f)
+				return
 			}
 			issueSource, err := resolveIssueSource(issueArg, args)
 			exitArgs(err)

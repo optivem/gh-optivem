@@ -499,6 +499,41 @@ func (t *Tracker) boardFiles() ([]string, error) {
 	return files, nil
 }
 
+// ListByStatus returns the tickets in status's directory, ordered by file
+// name. Todo also reads the legacy ready/ directory, which Verify still
+// requires. A missing directory is an empty column.
+func (t *Tracker) ListByStatus(_ context.Context, status string) ([]tracker.Issue, error) {
+	dir := statusDirName(status)
+	if dir == "" {
+		return nil, fmt.Errorf("markdown: status %q normalises to empty directory name", status)
+	}
+	dirs := []string{dir}
+	if dir == statusDirName(tracker.StatusTodo) {
+		dirs = append(dirs, "ready")
+	}
+	var issues []tracker.Issue
+	for _, d := range dirs {
+		entries, err := os.ReadDir(filepath.Join(t.boardDir, d))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("markdown: read %s: %w", d, err)
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+				continue
+			}
+			i, err := t.issueFromFile(filepath.Join(t.boardDir, d, e.Name()))
+			if err != nil {
+				return nil, err
+			}
+			issues = append(issues, i)
+		}
+	}
+	return issues, nil
+}
+
 // issueFromFile builds a tracker.Issue from a file path. Title is the
 // first H1 in the file; on absence (or read error) the filename sans
 // .md is used so callers always see a non-empty title.
