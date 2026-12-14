@@ -86,36 +86,47 @@ func (a actions) resolveFixSystemStart(ctx *statemachine.Context) statemachine.O
 			files = append(files, f)
 		}
 	}
-	ctx.Set(CtxKeyFixSystemStart, fixSystemStart(a.deps.Config, files))
+	start, err := fixSystemStart(a.deps.Config, files)
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("resolve-fix-system-start: %w", err)}
+	}
+	ctx.Set(CtxKeyFixSystemStart, start)
 	return statemachine.Outcome{}
 }
 
 // fixSystemStart classifies a fix pass's changed files: "restart" for a
 // migration or stub-mapping change, "start" for any other change under the
-// system surface or a simulator, "none" otherwise.
-func fixSystemStart(cfg *projectconfig.Config, files []string) string {
+// system surface or a simulator, "none" otherwise. An architecture without a
+// known system surface is an error: classifying against no system paths would
+// call every system fix "none" and re-test the stale image.
+func fixSystemStart(cfg *projectconfig.Config, files []string) (string, error) {
 	if systemStartNeedsRestart(cfg, files) {
-		return "restart"
+		return "restart", nil
 	}
 	if cfg == nil {
 		// No config to tell system from test files: start, a plain start
 		// on an unchanged stack is cheap.
 		if len(files) > 0 {
-			return "start"
+			return "start", nil
 		}
-		return "none"
+		return "none", nil
 	}
-	roots, _ := cfg.SystemSurfacePaths("")
+	roots, ok := cfg.SystemSurfacePaths("")
+	if !ok {
+		return "", fmt.Errorf("no system paths for architecture %q, so a fix to system code cannot be told from a test fix; set system.architecture to monolith or multitier in gh-optivem.yaml", cfg.System.Architecture)
+	}
+	// ok is false only for an unknown key; an empty list means the project
+	// has no simulators, which is legitimate.
 	sims, _ := cfg.ExternalRegistryPaths(projectconfig.ExternalSimulatorPathKey)
 	roots = append(roots, sims...)
 	for _, f := range files {
 		for _, root := range roots {
 			if root != "" && underPath(f, root) {
-				return "start"
+				return "start", nil
 			}
 		}
 	}
-	return "none"
+	return "none", nil
 }
 
 // underPath reports whether file is root or lies under it (slash-normalised).

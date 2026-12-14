@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -88,5 +89,19 @@ func TestResolveFixSystemStart(t *testing.T) {
 				t.Errorf("fix-system-start = %v, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolveFixSystemStart_UnknownArchitectureFails(t *testing.T) {
+	cfg := systemStartConfig() // no system.architecture
+	a := newActions(Deps{Config: cfg})
+	ctx := statemachine.NewContext()
+	ctx.Set("phase-changed-files", "system/monolith/src/Order.java")
+	out := a.resolveFixSystemStart(ctx)
+	if out.Err == nil || !strings.Contains(out.Err.Error(), "architecture") {
+		t.Fatalf("err = %v, want an error naming the architecture", out.Err)
+	}
+	if _, ok := ctx.State[CtxKeyFixSystemStart]; ok {
+		t.Error("fix-system-start stamped despite the unknown architecture")
 	}
 }
