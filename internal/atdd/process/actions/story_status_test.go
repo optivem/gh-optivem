@@ -29,14 +29,13 @@ func newStatusActions() (actions, *statusTracker) {
 
 // Opening a story PR sets In review for its side: native In review plus the
 // `tests` / `code` label, in one SetStatus call.
-func TestMoveToInReview_SetsTheSideOfThePR(t *testing.T) {
+func TestSetStoryInReview_SetsTheSideOfThePR(t *testing.T) {
 	a, tk := newStatusActions()
 	for _, side := range []string{"tests", "code"} {
 		ctx := statemachine.NewContext()
 		ctx.Set(CtxKeyIssueHandle, "o/r#1")
-		ctx.Params[ParamPRLabel] = side
-		if out := a.moveToInReview(ctx); out.Err != nil {
-			t.Fatal(out.Err)
+		if err := a.setStoryInReview(ctx, side); err != nil {
+			t.Fatal(err)
 		}
 	}
 	want := []string{"o/r#1 " + tracker.StatusInReviewTests, "o/r#1 " + tracker.StatusInReviewCode}
@@ -45,9 +44,8 @@ func TestMoveToInReview_SetsTheSideOfThePR(t *testing.T) {
 	}
 	ctx := statemachine.NewContext()
 	ctx.Set(CtxKeyIssueHandle, "o/r#1")
-	ctx.Params[ParamPRLabel] = "spec"
-	if out := a.moveToInReview(ctx); out.Err == nil {
-		t.Error("a pr-label that is not a story side: want an error")
+	if err := a.setStoryInReview(ctx, "spec"); err == nil {
+		t.Error("a side that is not a story side: want an error")
 	}
 }
 

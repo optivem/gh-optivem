@@ -67,21 +67,10 @@ func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcom
 	return statemachine.Outcome{}
 }
 
-// moveToInReview sets a story's status to In review for its PR
-// (optivem/gh-optivem#346): "In review (tests)" or "In review (code)", from
-// the pr-label param, so the native In review status and the `tests` /
-// `code` label move in one Tracker.SetStatus call. The story flow no longer
-// wires it before its PR step: open-review-pr sets In review itself once the
-// PR exists (setStoryInReview, optivem/gh-optivem#351).
-func (a actions) moveToInReview(ctx *statemachine.Context) statemachine.Outcome {
-	if err := a.setStoryInReview(ctx, ctx.Params[ParamPRLabel]); err != nil {
-		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-review: %w", err)}
-	}
-	return statemachine.Outcome{}
-}
-
 // setStoryInReview sets the story to In review for the PR side (`tests` or
-// `code`) in one SetStatus call.
+// `code`) in one SetStatus call (optivem/gh-optivem#346): the native In review
+// status and the `tests` / `code` label move together. open-review-pr calls it
+// once the PR exists (optivem/gh-optivem#351).
 func (a actions) setStoryInReview(ctx *statemachine.Context, side string) error {
 	handle := ctx.GetString(CtxKeyIssueHandle)
 	if handle == "" {

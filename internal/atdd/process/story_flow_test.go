@@ -320,10 +320,8 @@ func TestStoryFlow_ReachesTheTestsPR(t *testing.T) {
 		"commit:PENDING TESTS",
 		"pr:tests:story/1-tests")
 	// In review is set by the PR step once the PR exists, never before it
-	// (optivem/gh-optivem#351, actions.TestOpenReviewPR_Story*).
-	if n := w.run.count("action:move-to-in-review"); n != 0 {
-		t.Errorf("move-to-in-review ran %d times before the PR step", n)
-	}
+	// (optivem/gh-optivem#351, actions.TestOpenReviewPR_Story*); no flow node
+	// sets it separately (TestNoFlowNodeMovesToInReview).
 	if last := w.run.events[len(w.run.events)-1]; last != "pr:tests:story/1-tests" {
 		t.Errorf("the run must end at the tests PR; trail ends %q", last)
 	}
@@ -370,10 +368,8 @@ func TestStoryFlow_BugOpensNoTestsPR(t *testing.T) {
 	if br := eventsWithPrefix(w.run.events, "branch:"); len(br) != 0 {
 		t.Errorf("a bug started branches %q", br)
 	}
-	for _, a := range []string{"action:move-to-in-review", "action:move-to-in-progress"} {
-		if n := w.run.count(a); n != 0 {
-			t.Errorf("a bug ran %s %d times; story statuses are for stories", a, n)
-		}
+	if n := w.run.count("action:move-to-in-progress"); n != 0 {
+		t.Errorf("a bug ran action:move-to-in-progress %d times; story statuses are for stories", n)
 	}
 }
 
@@ -839,5 +835,19 @@ func TestStoryFlow_RedMergeCommitGreenHeadIsDone(t *testing.T) {
 	w.run.wantInOrder(t, "action:story-stage", "action:move-after-merge")
 	if n := len(eventsWithPrefix(w.run.events, "human:")) + len(eventsWithPrefix(w.run.events, "agent:")); n != 0 {
 		t.Errorf("a green head ran a fix or a hand-off: %q", w.run.events)
+	}
+}
+
+// The story's In review status is set inside open-review-pr once the PR
+// exists (optivem/gh-optivem#351); the retired move-to-in-review action is not
+// registered, and no flow node may name it (optivem/gh-optivem#356).
+func TestNoFlowNodeMovesToInReview(t *testing.T) {
+	eng := loadSnapshot(t)
+	for pid, proc := range eng.Processes {
+		for id, n := range proc.Nodes {
+			if n.Raw.Action == "move-to-in-review" {
+				t.Errorf("%s/%s still uses the removed move-to-in-review action", pid, id)
+			}
+		}
 	}
 }
