@@ -590,6 +590,9 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	}
 
 	runErr = asReviewYield(eng.RunProcess(entryProcess, sCtx))
+	// Every early end of a characterize call stops the system it started,
+	// after saving its logs on an error or a halt (optivem/gh-optivem#359).
+	tearDownEarlyEnd(entryProcess, runState, runErr, newSystemTeardownFn(cfg, repoPath, opts.Out.Detail), runDir, opts.Out.Phase, opts.Stderr)
 	// A gate that failed its retry handed the ticket to a person
 	// (optivem/gh-optivem#289): a clean end (exit 0), not a failure; the next
 	// call moves on (characterize: the next use case). The report and the

@@ -5243,7 +5243,10 @@ processes:
       - {from: EXECUTE_COMMAND, to: RESTART_EXTERNAL_SYSTEMS_END}
 
   # Characterize's single system stop (plan 20261110-1130), after the final
-  # safety gate. On a halt the system is left running.
+  # safety gate. A call that ends early (a review wait, a hand-off to a
+  # person, an error or a halt) never reaches it: the driver's end handling
+  # stops the system then, after saving its container logs on an error or a
+  # halt (optivem/gh-optivem#359).
   stop-system:
     name: "Stop System"
     start: EXECUTE_COMMAND

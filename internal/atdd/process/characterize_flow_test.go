@@ -1304,7 +1304,9 @@ func TestVerifySystemUnchanged_Halts(t *testing.T) {
 }
 
 // Inside the full walk, a safety-gate halt stops the run where it fires: no fix
-// agent, no further layer, the system left running.
+// agent, no further layer, and no STOP_SYSTEM in the walk. The driver's end
+// handling then saves the system's container logs and stops it
+// (optivem/gh-optivem#359, driver TestTearDownEarlyEnd).
 func TestCharacterize_SafetyGateHaltStopsRun(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -1340,7 +1342,7 @@ func assertHaltedAtSafetyGate(t *testing.T, run *charRun) {
 		}
 	}
 	if run.count("cmd:stop-system") != 0 {
-		t.Error("stop-system ran after a halt (the system is left running on a halt)")
+		t.Error("stop-system ran in the walk after a halt; the driver's end handling stops the system, after saving its logs")
 	}
 }
 
