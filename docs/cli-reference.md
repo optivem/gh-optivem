@@ -776,6 +776,15 @@ The per-command `--yes` flag on `commit` skips the per-repo confirmation directl
 
 `tickets acceptance start|pass|fail` acts on the current repo only. It moves the tickets referenced (`owner/repo#N`, bare `#N` = this repo) by the commits in `--since..HEAD` (default: since the previous successful run of `--workflow`, default `$GITHUB_WORKFLOW`; else HEAD only): `start` sets open tickets to `In review` (a closed ticket is skipped); `pass` sets them to `Done`, comments "Acceptance passed: <run-url>" and closes the open ones; `fail` reopens the closed ones, sets them to `Todo` and comments "Acceptance failed: <run-url>", so they go back into the queue. The status is GitHub's native issue status (Backlog, Todo, In progress, In review, Done), the one the optivem plugin uses; no settings are read. A ref whose issue does not exist is a warning and is skipped; auth failures, 5xx and any other unexpected answer fail the run. `--run-url` defaults to the GitHub Actions run URL and is required for `pass` and `fail`.
 
+`code-review check` acts on the current repo only: the non-blocking code review after the fact (optivem/gh-optivem#396). Code gets no review before Done, so the review happens later, on a batch, and nothing waits for it. The check reads the `last-code-review` tag (on `origin`) and counts, since the tagged commit: the stories Done (closed issues of type Story with status Done, closed since the commit's date), the changed lines (added plus deleted, `git diff --numstat`) and the days. When any count reaches its threshold, or there is no tag yet, and no review ticket is open, it runs the AI first pass (the read-only `code-reviewer` agent, headless) and opens one issue labelled `code-review` naming the commit range and head. The first pass includes a test-gaming check: tests weakened or deleted, assertions removed, tests still disabled, test-only branches in production code, hard-coded expected values. The person handles the ticket and turns findings into refactor or bug tickets; when the latest review ticket is closed, the next `check` moves the tag to the head the ticket recorded and pushes it. While a review ticket is open, `check` does nothing. A failed git or GitHub read, or a failed AI first pass, fails the command: a count is never read as zero and no ticket is filed without its first pass. A CI checkout needs the history back to the tag (`fetch-depth: 0`). The thresholds (any one is enough) come from `gh-optivem.yaml`:
+
+```yaml
+code-review:
+  stories: 5   # stories Done since the tag (default 5)
+  lines: 500   # changed lines since the tag (default 500)
+  days: 14     # days since the tagged commit (default 14)
+```
+
 `commit` and `sync` pull each repo with `git fetch <remote> <branch>` then `git rebase <remote>/<branch>` (`--autostash` for a `--paths` commit next to other uncommitted changes), never through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-fetch) cannot make the pull fail with "Cannot rebase onto multiple branches". A conflict still fails the repo and the run. When a pull or push fails, `commit` checks the remote ref: a commit that is already on the remote branch counts as pushed, not as "NOT pushed"; `sync` prints the same note when its own pull or push fails. On `main` each repo's status line reads ``trunk-based (on `main`)``; on another branch it reads ``trunk-based with short-lived PRs (on `<branch>`)``.
 
 ```bash
@@ -794,6 +803,7 @@ gh optivem actions status                                               # latest
 gh optivem actions status --repo shop                                   # only that repo (<name> or <owner/repo>; implies --workspace)
 gh optivem rate-limit                                                   # current GitHub API rate limits and reset times
 gh optivem tickets acceptance pass --run-url <url> --since <sha>           # move the run's tickets to Done and close them
+gh optivem code-review check                                            # open a review ticket with an AI first pass when enough changed since last-code-review
 ```
 
 Each run prints a `Mode:` banner showing the resolved scope — `Mode: workspace (5 repos from page-turner.code-workspace)`, `Mode: project (3 repos from gh-optivem.yaml)`, or `Mode: single repo (shop)`.

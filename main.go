@@ -209,6 +209,7 @@ func newRootCmd() *cobra.Command {
 		withGroup(newActionsCmd(), groupCrossRepoOps),
 		withGroup(newRateLimitCmd(), groupCrossRepoOps),
 		withGroup(newTicketsCmd(), groupCrossRepoOps),
+		withGroup(newCodeReviewCmd(), groupCrossRepoOps),
 		withGroup(newWorkspaceCmd(), groupCrossRepoOps),
 		// Hidden TBD-discipline reports — same scope cascade, but Hidden
 		// at the root surface until their placement is decided. See

@@ -161,6 +161,11 @@ type Config struct {
 	// for review. Optional: absent means 3 per reviewer, one reviewer.
 	Stories Stories `yaml:"stories,omitempty"`
 
+	// CodeReview sets the thresholds at which `gh optivem code-review
+	// check` opens a review ticket (optivem/gh-optivem#396). Optional:
+	// absent means 5 stories Done, 500 changed lines or 14 days.
+	CodeReview CodeReview `yaml:"code-review,omitempty"`
+
 	// Component declares the single unit of code a kind: component
 	// project owns. Required (all four fields) when kind is component;
 	// rejected otherwise — it is the component-kind counterpart of the
@@ -904,6 +909,7 @@ func (c *Config) Validate() error {
 		c.validateAdapterChannelPlacement,
 		c.validateChannelRules,
 		c.validateStories,
+		c.validateCodeReview,
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
