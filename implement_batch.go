@@ -37,7 +37,8 @@ import (
 // batchResult is the headless result of a run with no issue: one line of
 // JSON, the last line of stdout. Result is the worst story outcome: failed
 // when a story failed (or the queue could not be read), needs-approval when a
-// story waits on a person or a review, otherwise done.
+// story waits on a person or a review, or the review limit kept it from
+// starting, otherwise done.
 type batchResult struct {
 	Result  string       `json:"result"`
 	Error   string       `json:"error,omitempty"`
@@ -157,7 +158,9 @@ func summarizeBatch(results []batch.Result, limit int) batchResult {
 		switch {
 		case r.Failed():
 			res.Result = driver.ResultFailed
-		case r.Outcome == driver.ResultNeedsApproval || r.Outcome == driver.ResultWaitingForReview:
+		// A story the review limit kept from starting waits on the
+		// reviewers: the run did not finish its work.
+		case !r.Started, r.Outcome == driver.ResultNeedsApproval, r.Outcome == driver.ResultWaitingForReview:
 			if res.Result == driver.ResultDone {
 				res.Result = driver.ResultNeedsApproval
 			}

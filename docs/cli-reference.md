@@ -396,7 +396,7 @@ stories:
   reviewers: 1      # people reviewing story PRs (default 1)
 ```
 
-`--auto`, `--confirm`, `--workspace`, `--reference`, `--keep-runs` and `--keep-run-history` pass on to each story run; `--target`, `--channel` and `--manual-agents` need an issue. With `--headless` the last stdout line is one JSON object: `result` (`failed` when a story failed, `needs-approval` when one waits on a person or a review, otherwise `done`; exit codes as below), `review_limit`, and `stories` (per story `issue`, `use_case`, `result` — the story run's result or `not-started` — `reason` and `error`). Only the repository whose checkout runs the command gets a worktree per story: in a multi-repo project the other clones of the workspace are shared by the stories running at once.
+`--auto`, `--confirm`, `--workspace`, `--reference`, `--keep-runs` and `--keep-run-history` pass on to each story run; `--target`, `--channel` and `--manual-agents` need an issue. With `--headless` the last stdout line is one JSON object: `result` (`failed` when a story failed, `needs-approval` when one waits on a person or a review or the review limit kept one from starting, otherwise `done`; exit codes as below), `review_limit`, and `stories` (per story `issue`, `use_case`, `result` — the story run's result or `not-started` — `reason` and `error`). Only the repository whose checkout runs the command gets a worktree per story: in a multi-repo project the other clones of the workspace are shared by the stories running at once.
 
 ### Team handoff (`--target` / `--channel`)
 

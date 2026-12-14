@@ -58,3 +58,20 @@ func TestSummarizeBatch_WorstOutcomeWins(t *testing.T) {
 		t.Errorf("a failed story must fail the run: %+v", res)
 	}
 }
+
+func TestSummarizeBatch_ReviewLimitIsNeedsApproval(t *testing.T) {
+	res := summarizeBatch([]batch.Result{
+		{Story: batch.Story{ID: "1"}, Reason: "3 PR(s) wait for review, at or above the limit of 3"},
+		{Story: batch.Story{ID: "2"}, Reason: "3 PR(s) wait for review, at or above the limit of 3"},
+	}, 3)
+	if res.Result != "needs-approval" {
+		t.Errorf("every story kept back by the review limit: result %q, want needs-approval", res.Result)
+	}
+	res = summarizeBatch([]batch.Result{
+		{Story: batch.Story{ID: "1"}, Started: true, Outcome: "done"},
+		{Story: batch.Story{ID: "2"}, Reason: "limit"},
+	}, 3)
+	if res.Result != "needs-approval" {
+		t.Errorf("one done, one kept back by the review limit: result %q, want needs-approval", res.Result)
+	}
+}
