@@ -81,6 +81,20 @@ type CIRun struct {
 	Conclusion string
 }
 
+// FailedRuns is the runs that did not pass (optivem/gh-optivem#361): their
+// ids read the failed logs for the CI fixer.
+func (r CIResult) FailedRuns() []CIRun {
+	var failed []CIRun
+	for _, run := range r.Workflows {
+		switch strings.ToLower(run.Conclusion) {
+		case "success", "skipped", "neutral":
+		default:
+			failed = append(failed, run)
+		}
+	}
+	return failed
+}
+
 // succeeded reports whether workflow has a successful, non-skipped run in
 // the result.
 func (r CIResult) succeeded(workflow string) bool {
@@ -409,6 +423,17 @@ func (s Step) trunkGreenNow(red CIResult) (CIResult, bool, error) {
 	}
 	s.logf("pr step: trunk CI is green on the default branch's head %s (%d run(s)); trunk was fixed after the merge", now.Commit, now.Runs)
 	return now, true, nil
+}
+
+// FailedLog reads the failed steps' log of CI run id (gh run view
+// --log-failed, optivem/gh-optivem#361), unmasked and whole: the caller masks
+// and bounds it before it goes into a prompt.
+func (h GhHost) FailedLog(id int64) (string, error) {
+	out, err := h.run("run", "view", strconv.FormatInt(id, 10), "--log-failed")
+	if err != nil {
+		return "", fmt.Errorf("read the failed log of CI run %d: %w", id, err)
+	}
+	return string(out), nil
 }
 
 func (s Step) reviewComments(number int) ([]string, error) {

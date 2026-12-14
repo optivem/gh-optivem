@@ -3,6 +3,7 @@ package actions
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -279,5 +280,52 @@ func TestPrepareCIFix(t *testing.T) {
 	}
 	if files := ctx.GetString("phase-changed-files"); files != "system/monolith/Gift.java" {
 		t.Errorf("phase-changed-files = %q, want the merged change's file", files)
+	}
+}
+
+// optivem/gh-optivem#361: the CI fixer's reason carries the failed log tail
+// of each failed trunk CI run, masked like a hand-off and capped at
+// handoffFailureMaxLines; a gh error reading a log falls back to the run
+// names already in the reason.
+func TestPrepareCIFix_FailedLogTails(t *testing.T) {
+	var long strings.Builder
+	for i := 0; i < handoffFailureMaxLines+20; i++ {
+		fmt.Fprintf(&long, "early line %d\n", i)
+	}
+	long.WriteString("acceptance\tRun tests\tAPI_TOKEN=abcdef123456\n")
+	long.WriteString("acceptance\tRun tests\tGiftTest.shouldWrap FAILED\n")
+	gh := newFakeRunner(t, "gh")
+	gh.on([]string{"run", "view", "11", "--log-failed"}, []byte(long.String()), nil)
+	gh.on([]string{"run", "view", "12", "--log-failed"}, nil, errors.New("HTTP 404"))
+	phase := &bytes.Buffer{}
+	a := newActions(Deps{Gh: gh, Stdout: phase})
+	ctx := statemachine.NewContext()
+	ctx.Set(CtxKeyTrunkCIFailure, "Trunk CI is red on the merge commit of the story's code PR: acceptance (failure), commit-stage (failure).")
+	ctx.Set(CtxKeyTrunkCIRuns, trunkCIRuns([]prstep.CIRun{{ID: 11, Workflow: "acceptance", Conclusion: "failure"}, {ID: 12, Workflow: "commit-stage", Conclusion: "failure"}}))
+	ctx.Set("verify_failure_output", "GiftTest.shouldWrap: expected wrapped but was plain")
+	if out := a.prepareCIFix(ctx); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	got := ctx.GetString("verify_failure_output")
+	for _, want := range []string{"failed log of trunk CI run 11 (acceptance)", "GiftTest.shouldWrap FAILED", "API_TOKEN=***", "commit-stage (failure)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason misses %q:\n%s", want, got)
+		}
+	}
+	for _, leak := range []string{"abcdef123456", "early line 0\n", "trunk CI run 12 ("} {
+		if strings.Contains(got, leak) {
+			t.Errorf("reason carries %q:\n%s", leak, got)
+		}
+	}
+	if !strings.Contains(phase.String(), "trunk CI run 12") {
+		t.Errorf("phase output = %q, want the unreadable log named", phase.String())
+	}
+}
+
+// Failed trunk runs keep their ids, so prepare-ci-fix can read their logs.
+func TestTrunkCIRuns(t *testing.T) {
+	res := prstep.CIResult{Workflows: []prstep.CIRun{{ID: 1, Workflow: "commit", Conclusion: "success"}, {ID: 2, Workflow: "acceptance", Conclusion: "failure"}, {ID: 3, Workflow: "lint", Conclusion: "skipped"}}}
+	if got := trunkCIRuns(res.FailedRuns()); got != "2\tacceptance" {
+		t.Errorf("trunkCIRuns = %q, want only the failed run", got)
 	}
 }

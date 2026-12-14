@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
@@ -174,6 +175,7 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 			// they failed on (prepare-ci-fix diffs it).
 			ctx.Set(CtxKeyTrunkCIFailure, trunkCIFailure(st))
 			ctx.Set(CtxKeyTrunkCICommit, st.TrunkCI.Commit)
+			ctx.Set(CtxKeyTrunkCIRuns, trunkCIRuns(st.TrunkCI.FailedRuns()))
 		}
 	}
 	if len(st.Feedback) > 0 {
@@ -211,11 +213,49 @@ func trunkCIFailure(st prstep.StoryStatus) string {
 
 // State keys of a story's red trunk (optivem/gh-optivem#322), stamped by
 // story-stage: the failed trunk runs (also a hand-off's failure when no
-// local output exists) and the commit CI was red on.
+// local output exists), the commit CI was red on, and the failed runs as
+// "<id>\t<workflow>" lines (optivem/gh-optivem#361: prepare-ci-fix reads
+// their failed logs).
 const (
 	CtxKeyTrunkCIFailure = "trunk-ci-failure"
 	CtxKeyTrunkCICommit  = "trunk-ci-commit"
+	CtxKeyTrunkCIRuns    = "trunk-ci-runs"
 )
+
+// trunkCIRuns renders failed runs as CtxKeyTrunkCIRuns lines.
+func trunkCIRuns(runs []prstep.CIRun) string {
+	lines := make([]string, 0, len(runs))
+	for _, r := range runs {
+		lines = append(lines, strconv.FormatInt(r.ID, 10)+"\t"+r.Workflow)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// trunkCIFailedLogs is the masked, bounded failed-log tail of each failed
+// trunk CI run in CtxKeyTrunkCIRuns (optivem/gh-optivem#361), masked like a
+// hand-off's failure text and capped at handoffFailureMaxLines. A run whose
+// log cannot be read is left out: the reason still names it.
+func (a actions) trunkCIFailedLogs(ctx *statemachine.Context) string {
+	var b strings.Builder
+	host := prstep.GhHost{Gh: a.deps.Gh, Dir: a.deps.RepoPath}
+	for _, line := range strings.Split(strings.TrimSpace(ctx.GetString(CtxKeyTrunkCIRuns)), "\n") {
+		idText, workflow, _ := strings.Cut(line, "\t")
+		id, err := strconv.ParseInt(strings.TrimSpace(idText), 10, 64)
+		if err != nil || id == 0 {
+			continue
+		}
+		log, err := host.FailedLog(id)
+		if err != nil {
+			fmt.Fprintf(a.deps.Out.Phase, "Could not read the failed log of trunk CI run %d (%v); the CI fixer gets the run names only.\n", id, err)
+			continue
+		}
+		if log = strings.TrimSpace(log); log == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "\n\nThe failed log of trunk CI run %d (%s), last lines:\n\n%s", id, workflow, maskFailure(log))
+	}
+	return b.String()
+}
 
 // ActionPrepareCIFix gives the story's one trunk CI fix its reason
 // (optivem/gh-optivem#322). It runs after the acceptance suite reproduced the
@@ -244,6 +284,7 @@ func (a actions) prepareCIFix(ctx *statemachine.Context) statemachine.Outcome {
 		}
 		fmt.Fprintf(&b, " The merged change is commit %s; its files are the changed files.", commit)
 	}
+	b.WriteString(a.trunkCIFailedLogs(ctx))
 	b.WriteString("\n\nThe same failure, reproduced locally by the acceptance suite on the CI fix branch:\n\n")
 	b.WriteString(local)
 	ctx.Set("verify_failure_output", b.String())
