@@ -228,6 +228,15 @@ func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	return nil
 }
 
+// OpenRegressions reports the open regression bugs of a markdown board: none,
+// definitively. A regression bug is filed only by `gh optivem tickets
+// acceptance fail`, which works on GitHub issues alone
+// (optivem/gh-optivem#394), so a markdown board never holds one; reporting
+// none keeps new story work open on markdown boards (optivem/gh-optivem#395).
+func (t *Tracker) OpenRegressions(_ context.Context) ([]tracker.Issue, error) {
+	return nil, nil
+}
+
 // Claim moves the file identified by handle from the from folder to the to
 // folder, only if it is still in the from folder (optivem/gh-optivem#390): the
 // claim is a `git mv` out of from. A file no longer there (another run moved

@@ -585,3 +585,17 @@ func TestClaim_RaceCaughtOnTheReRead(t *testing.T) {
 		t.Fatalf("err = %v, want the race caught on the re-read", err)
 	}
 }
+
+// A markdown board never holds a regression bug (they are filed on GitHub
+// only), so it reports none and new story work stays open
+// (optivem/gh-optivem#395).
+func TestOpenRegressions_MarkdownHasNone(t *testing.T) {
+	tr, err := New(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := tracker.OpenRegressions(context.Background(), tr)
+	if err != nil || len(open) != 0 {
+		t.Fatalf("OpenRegressions = %v, %v, want none", open, err)
+	}
+}

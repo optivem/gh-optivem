@@ -297,10 +297,11 @@ func TestReadyStories_SentBackBeforeReady(t *testing.T) {
 	if _, _, err := queue(&regressionTracker{Tracker: tr, err: errors.New("boom")}); err == nil {
 		t.Error("a failed regression read must fail readyStories")
 	}
-	// A tracker that cannot list regressions fails loudly too.
+	// A markdown board never holds a regression (they are filed on GitHub
+	// only): it reports none, so its Ready stories stay in the queue.
 	var out2 bytes.Buffer
-	if _, err := readyStories(ctx, tr, tr, &out2); err == nil {
-		t.Error("a tracker without regression support must fail readyStories")
+	if _, err := readyStories(ctx, tr, tr, &out2); err != nil {
+		t.Errorf("a markdown board must report no regression: %v", err)
 	}
 }
 

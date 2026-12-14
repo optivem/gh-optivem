@@ -350,5 +350,6 @@ labelled `regression` and, if there is one, refuses naming them, changing nothin
 picker skips the Ready stories with that reason and keeps going. Still allowed: the regression
 bug itself, sent-back stories (Tests In Progress) and Tests Approved → Code In Progress
 (finishing an approved story is not new work). A failed read stops the run, never "none open".
-Only the GitHub tracker can list regressions; the markdown tracker has no labels, so claims
-from Backlog or Ready on it fail loudly as unsupported.
+A markdown board reports none, definitively: regression bugs are filed only by `tickets
+acceptance fail`, which works on GitHub issues alone, so a markdown board never holds one. A
+tracker that can't answer at all fails the claim loudly.
