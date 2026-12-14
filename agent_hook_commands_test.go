@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -23,17 +25,31 @@ func TestAgentHookPreToolUse_CommandRefusesAndAllows(t *testing.T) {
 		return code, errw.String()
 	}
 
-	flags := []string{"--root", "/r", "--write", "system-test/at", "--deny-read", "system", "--allow-read", "system/api"}
-	if c, msg := run(`{"tool_name":"Edit","tool_input":{"file_path":"/r/system-test/at/A.java"}}`, flags...); c != 0 {
+	// Native absolute paths: on Windows "/r/..." has no volume, so it is not
+	// absolute there and would resolve against the root instead.
+	root := t.TempDir()
+	payload := func(tool string, elem ...string) string {
+		b, err := json.Marshal(map[string]any{
+			"tool_name":  tool,
+			"tool_input": map[string]string{"file_path": filepath.Join(append([]string{root}, elem...)...)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	flags := []string{"--root", root, "--write", "system-test/at", "--deny-read", "system", "--allow-read", "system/api"}
+	if c, msg := run(payload("Edit", "system-test", "at", "A.java"), flags...); c != 0 {
 		t.Errorf("allowed edit: exit %d (%s)", c, msg)
 	}
-	if c, msg := run(`{"tool_name":"Edit","tool_input":{"file_path":"/r/system/A.java"}}`, flags...); c != 2 || !strings.Contains(msg, "system-test/at") {
+	if c, msg := run(payload("Edit", "system", "A.java"), flags...); c != 2 || !strings.Contains(msg, "system-test/at") {
 		t.Errorf("refused edit: exit %d (%q)", c, msg)
 	}
-	if c, _ := run(`{"tool_name":"Read","tool_input":{"file_path":"/r/system/A.java"}}`, flags...); c != 2 {
+	if c, _ := run(payload("Read", "system", "A.java"), flags...); c != 2 {
 		t.Errorf("refused read: exit %d", c)
 	}
-	if c, _ := run(`{"tool_name":"Read","tool_input":{"file_path":"/r/system/api/routes.ts"}}`, flags...); c != 0 {
+	if c, _ := run(payload("Read", "system", "api", "routes.ts"), flags...); c != 0 {
 		t.Errorf("surface read: exit %d", c)
 	}
 	if c, _ := run(`not json`, flags...); c != 2 {
