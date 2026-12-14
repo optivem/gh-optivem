@@ -273,3 +273,23 @@ func TestReadyStories_SentBackBeforeReady(t *testing.T) {
 		t.Errorf("queue = %q, want %q", ids, want)
 	}
 }
+
+// statusLister lists fixed issues per status.
+type statusLister map[string][]tracker.Issue
+
+func (l statusLister) ListByStatus(_ context.Context, status string) ([]tracker.Issue, error) {
+	return l[status], nil
+}
+
+// The review limit counts the stories whose tests wait for review
+// (optivem/gh-optivem#397): Development Done is a finished code side with no
+// review, so it is not counted.
+func TestWaitingForReview_CountsTestsInReviewOnly(t *testing.T) {
+	l := statusLister{
+		tracker.StatusTestsInReview:   {{ID: "1"}, {ID: "2"}},
+		tracker.StatusDevelopmentDone: {{ID: "3"}},
+	}
+	if n, err := waitingForReview(context.Background(), l); err != nil || n != 2 {
+		t.Errorf("waitingForReview = %d, %v; want 2", n, err)
+	}
+}

@@ -35,7 +35,8 @@ func TestTidyAcceptanceTests_OptedInRunChangesThemThroughReviewedPR(t *testing.T
 	if !slices.Equal(run.agentTasks, []string{"tidy-tests"}) {
 		t.Errorf("agent tasks = %q, want one tidy-tests dispatch", run.agentTasks)
 	}
-	want := []string{"start-review-branch refactor/12-tests tests", "open-review-pr refactor/12-tests tests"}
+	// No `tests` label: the PR side labels are gone (optivem/gh-optivem#397).
+	want := []string{"start-review-branch refactor/12-tests ", "open-review-pr refactor/12-tests "}
 	if !slices.Equal(run.prSteps, want) {
 		t.Errorf("PR steps = %q, want %q", run.prSteps, want)
 	}

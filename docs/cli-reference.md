@@ -384,17 +384,17 @@ gh optivem --auto implement                                    # no issue: advan
 
 ### Several stories in one run
 
-With no issue, `implement` reads the ready queue (status Todo, oldest first) and advances each story to its next PR or end state:
+With no issue, `implement` reads the ready queue (status Todo, oldest first) and advances each story to its next review or end state:
 
 - **Parallel by use case.** Stories that change different use cases (the `@UC-NNN` tag on their scenarios, set at refinement) run in parallel; stories that change the same use case run one after the other, in queue order. A story with no use case tag runs on its own. The run output says which stories run in parallel, which wait for another and why.
-- **Review limit.** No new story starts while the PRs waiting for review, plus the stories still running (each will open one), are at or above `stories.review-limit` per reviewer (default `3`) times `stories.reviewers` (default `1`). A PR waits for review while its ticket is In review (tests) or In review (code). A story kept back by the limit is reported as not started, with the count and the limit.
+- **Review limit.** No new story starts while the stories whose tests wait for review (Tests In Review), plus the stories still running, are at or above `stories.review-limit` per reviewer (default `3`) times `stories.reviewers` (default `1`). Development Done is not counted: a story's code gets no review before Done. A story kept back by the limit is reported as not started, with the count and the limit.
 - **Own branch and state.** Each story runs as a headless child `gh optivem implement <N>` in its own git worktree next to the checkout (`<repo>-story-<N>`), so it has its own branch, working tree, compose project and host ports ([One stack per checkout](#one-stack-per-checkout)). The worktree is kept, so the story's next run resumes there; its log is `.gh-optivem/implement-story.log` in the worktree. One story's failure does not stop the others.
 - **One run per story.** A run claims its story by moving it (optivem/gh-optivem#390): `refine` from Backlog, `implement` from Ready (tests side, bugs and tasks) or Tests Approved (code side). A ticket that already left that status stops the run before any agent work, naming the status found ("another run may have claimed it"), and is not changed.
 
 ```yaml
 stories:
-  review-limit: 3   # PRs waiting for review per reviewer (default 3)
-  reviewers: 1      # people reviewing story PRs (default 1)
+  review-limit: 3   # stories whose tests wait for review, per reviewer (default 3)
+  reviewers: 1      # people reviewing story tests (default 1)
   commit-stage-workflow: commit-stage  # the workflow a story's code push waits for, by the pushed SHA (default commit-stage; also matches backend-commit-stage and the like)
   commit-stage-timeout: 10m            # how long to wait for that run to start; none by then fails the run (default 10m)
 ```
@@ -748,7 +748,7 @@ gh optivem --auto --confirm=system-agent implement 42    # narrower still: promp
 
 Default `--confirm` when `--auto` is set and `--confirm` is omitted: `human` — i.e. truly autonomous, everything below the human tier auto-yeses. Pass a lower tier to keep prompting on it and everything above it.
 
-A story run (a Feature ticket) never prompts below the `human` tier, with or without `--auto`: its two PRs (the tests PR, then the code PR) are the human gates, so the per-step approvals before and after each agent and command are skipped. The `human` tier (fix agents, refinement, workflow STOP nodes) still prompts, and every other ticket kind keeps its per-step prompts.
+A story run (a Feature ticket) never prompts below the `human` tier, with or without `--auto`: its test review (Tests In Review on the ticket) is the human gate, so the per-step approvals before and after each agent and command are skipped. The `human` tier (fix agents, refinement, workflow STOP nodes) still prompts, and every other ticket kind keeps its per-step prompts.
 
 > [!WARNING]
 > `--confirm` is a single tier, not a list: a comma-separated value (`--confirm=system-commit,human`) is rejected. An explicit empty `--confirm=` resolves the floor to the lowest tier, which makes *every* site prompt — the opposite of autonomous.
@@ -876,7 +876,7 @@ gh optivem branch refresh                      # fetch origin, rebase current br
 gh optivem pr merge                            # squash-merge a PR via `gh pr merge` (TBD-safe: never a merge commit)
 gh optivem pr merge 123 --rebase               # rebase-merge instead
 gh optivem pr merge --auto --squash --delete-branch
-git diff --name-only origin/main...HEAD | gh optivem pr check-side --label tests   # fail a tests PR that changes system files (a code PR: test files other than the pending list); paths from gh-optivem.yaml
+gh optivem push check-side --before <sha> --after <sha>   # on a push to trunk: fail a story's test-side push that changes system files, or its code-side push that changes test files beyond its disable annotations; paths from gh-optivem.yaml
 gh optivem hooks install                       # install a pre-push hook that refuses non-fast-forward pushes to main
 gh optivem lint-history                        # flag merge commits on main in every repo in scope (periodic audit)
 gh optivem stale-branches --age 24h            # list local branches older than the threshold in every repo in scope

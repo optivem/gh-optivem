@@ -225,6 +225,7 @@ func newRootCmd() *cobra.Command {
 		withGroup(newEnvironmentCmd(), groupOther),
 		withGroup(newBranchCmd(), groupOther),
 		withGroup(newPrCmd(), groupOther),
+		withGroup(newPushCmd(), groupOther),
 		withGroup(newHooksCmd(), groupOther),
 		withGroup(newVersionCmd(), groupOther),
 		withGroup(newCleanupCmd(), groupOther),

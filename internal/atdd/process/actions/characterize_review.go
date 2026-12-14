@@ -61,8 +61,8 @@ func (a actions) startReviewBranch(ctx *statemachine.Context) statemachine.Outco
 	var base string
 	var err error
 	if branch := strings.TrimSpace(ctx.Params[ParamPRBranch]); branch != "" {
-		// A named review branch (a story's story/<issue>-tests,
-		// optivem/gh-optivem#317) needs no resumable unit.
+		// A named review branch (characterize's tests branch) needs no
+		// resumable unit.
 		_, base, err = a.reviewStep().StartNamedBranch(branch, branch)
 	} else {
 		if ctx.Unit == "" {

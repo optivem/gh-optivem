@@ -87,7 +87,7 @@ func (a actions) testSideStage(ctx *statemachine.Context, status string) (done b
 		return true, nil
 	case tracker.StatusTestsInReview:
 		fmt.Fprintf(a.deps.Out.Phase, "Story #%s: its tests wait for review (%s).\n", strings.TrimPrefix(ctx.GetString("ticket-id"), "#"), status)
-		return true, &statemachine.WaitingForReviewError{Unit: prstep.StoryTests, PR: storyRef(ctx), Status: tracker.StatusTestsInReview}
+		return true, &statemachine.WaitingForReviewError{Unit: prstep.StageTests, PR: storyRef(ctx), Status: tracker.StatusTestsInReview}
 	}
 	return false, nil
 }
@@ -200,7 +200,7 @@ func (a actions) pushStoryTests(ctx *statemachine.Context) statemachine.Outcome 
 		return fail(fmt.Errorf("the tests are on trunk, but the story could not be set to %s: %w", tracker.StatusTestsInReview, err))
 	}
 	fmt.Fprintf(a.deps.Out.Phase, "Pushed the tests of story #%s to trunk (%s); moved card to %s.\n", ticket, commit, tracker.StatusTestsInReview)
-	return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: prstep.StoryTests, PR: storyRef(ctx), Status: tracker.StatusTestsInReview}}
+	return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: prstep.StageTests, PR: storyRef(ctx), Status: tracker.StatusTestsInReview}}
 }
 
 // stateList reads a State list ([]string, or a comma-separated string).

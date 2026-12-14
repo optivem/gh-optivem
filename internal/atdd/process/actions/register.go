@@ -104,7 +104,6 @@ func RegisterAll(r *Registry, deps Deps) {
 	// Story statuses (optivem/gh-optivem#346): In review (tests|code) as a
 	// story PR opens.
 	// ...and, once the code PR is merged, Done or Todo from trunk CI.
-	r.Register("move-after-merge", a.moveAfterMerge)
 	// PARSE_TICKET service task. Reads the raw body via Tracker.ReadBody and
 	// runs intake.Parse, which enforces the closed-section contract (only the
 	// canonical headings, no stray content) plus the shape rules (AC XOR
@@ -160,7 +159,6 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register(ActionMoveToDevelopmentDone, a.moveToDevelopmentDone)
 	// The story's trunk CI fix (optivem/gh-optivem#322): the reproduced
 	// failure and the merged change as the fixer's reason. See pr_step.go.
-	r.Register(ActionPrepareCIFix, a.prepareCIFix)
 	// Acceptance-criteria policy at Green (plan 20261109-1258). Deletes the
 	// story's merged-criteria from the use cases once its acceptance tests are
 	// green; the tagged tests are the spec from then on. See ac_policy.go.

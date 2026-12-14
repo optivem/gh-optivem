@@ -60,13 +60,11 @@ func (a actions) moveToReady(ctx *statemachine.Context) statemachine.Outcome {
 //   - implement-ticket's MARK_IN_PROGRESS, before story-stage: a bug or a task
 //     is claimed Ready -> Tests In Progress; a story is left alone, its side
 //     is not known yet.
-//   - start-story-branch's MARK_STORY_IN_PROGRESS, after story-stage: the
+//   - claim-story's MARK_STORY_TESTS_IN_PROGRESS, after story-stage: the
 //     tests side claims Ready -> Tests In Progress, the code side Tests
 //     Approved -> Code In Progress. A story whose tests were sent back
 //     (Tests In Progress, optivem/gh-optivem#392) is picked up by a "Picked up
-//     by" comment (claimSentBack). A code fix run (review comments on the code
-//     PR) and the CI fix are not claims: they set the side's status with
-//     SetStatus, as before.
+//     by" comment (claimSentBack).
 //
 // A lost claim (tracker.ErrClaimLost) stops the run before any agent work,
 // with the ticket unchanged. Reads issue-handle from Context, populated by
@@ -90,25 +88,18 @@ func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcom
 	}
 	fix, _ := ctx.Get(CtxKeyStoryFixRun).(bool)
 	switch {
-	case stage == prstep.StoryTests && !fix:
+	case stage == prstep.StageTests && !fix:
 		return a.claim(handle, tracker.StatusReady, tracker.StatusTestsInProgress)
-	case stage == prstep.StoryTests:
+	case stage == prstep.StageTests:
 		// Sent back (optivem/gh-optivem#392): already Tests In
 		// Progress, picked up by a comment instead of a move.
 		return a.claimSentBack(ctx, handle)
-	case stage == prstep.StoryCode && !fix:
+	case stage == prstep.StageCode && !fix:
 		return a.claim(handle, tracker.StatusTestsApproved, tracker.StatusCodeInProgress)
 	}
-	status := tracker.StatusTestsInProgress
-	switch stage {
-	case prstep.StoryCode, prstep.StoryCIFix:
-		status = tracker.StatusCodeInProgress
-	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, status); err != nil {
-		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w", err)}
-	}
-	fmt.Fprintf(a.deps.Out.Phase, "Moved card to %s.\n", status)
-	return statemachine.Outcome{}
+	// The code side has no fix run of its own (optivem/gh-optivem#393, #397:
+	// no code PR, no CI fix PR), and done has nothing to claim.
+	return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: story stage %q (fix run %v) has nothing to claim", stage, fix)}
 }
 
 // claim moves the ticket from -> to with Tracker.Claim, failing (ticket
@@ -142,66 +133,6 @@ func (a actions) isStory(ctx *statemachine.Context) (bool, error) {
 	}
 	kind = strings.ToLower(kind)
 	return kind == "story" || kind == "feature", nil
-}
-
-// setStoryInReview sets the story to In review for the PR side (`tests` or
-// `code`) in one SetStatus call (optivem/gh-optivem#346): the native In review
-// status and the `tests` / `code` label move together. open-review-pr calls it
-// once the PR exists (optivem/gh-optivem#351).
-func (a actions) setStoryInReview(ctx *statemachine.Context, side string) error {
-	handle := ctx.GetString(CtxKeyIssueHandle)
-	if handle == "" {
-		return fmt.Errorf("issue-handle not in Context")
-	}
-	status, err := inReviewStatus(side)
-	if err != nil {
-		return err
-	}
-	if a.deps.Tracker == nil {
-		return fmt.Errorf("no tracker to set the story to %q", status)
-	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, status); err != nil {
-		return err
-	}
-	fmt.Fprintf(a.deps.Out.Phase, "Moved card to %s.\n", status)
-	return nil
-}
-
-// moveAfterMerge sets a story whose code PR is merged to
-// tracker.StatusAfterMerge(trunk-ci-green) (optivem/gh-optivem#346): Done
-// when CI on the merge commit is green, Todo when it is red (the ticket goes
-// back to the ready queue, Ready). Wired to change-system-behavior's
-// MARK_AFTER_MERGE on the story-stage == done route.
-func (a actions) moveAfterMerge(ctx *statemachine.Context) statemachine.Outcome {
-	handle := ctx.GetString(CtxKeyIssueHandle)
-	if handle == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("move-after-merge: issue-handle not in Context")}
-	}
-	green, ok := ctx.Get(CtxKeyTrunkCIGreen).(bool)
-	if !ok {
-		return statemachine.Outcome{Err: fmt.Errorf("move-after-merge: %s not in Context (story-stage reads trunk CI once the code PR is merged)", CtxKeyTrunkCIGreen)}
-	}
-	status := tracker.StatusAfterMerge(green)
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, status); err != nil {
-		return statemachine.Outcome{Err: fmt.Errorf("move-after-merge: %w", err)}
-	}
-	ci := map[bool]string{true: "green", false: "red"}[green]
-	fmt.Fprintf(a.deps.Out.Phase, "Trunk CI is %s after the code PR merged; moved card to %s.\n", ci, status)
-	return statemachine.Outcome{}
-}
-
-// inReviewStatus is the status of a story whose PR on side (its pr-label:
-// tests or code) waits for review: Tests In Review for the tests PR,
-// Development Done for the code PR (optivem/gh-optivem#389: the nearest
-// status until the code PR goes away, #387).
-func inReviewStatus(side string) (string, error) {
-	switch strings.TrimSpace(side) {
-	case prstep.StoryTests:
-		return tracker.StatusTestsInReview, nil
-	case prstep.StoryCode:
-		return tracker.StatusDevelopmentDone, nil
-	}
-	return "", fmt.Errorf("pr-label %q is not a story PR side (want %q or %q)", side, prstep.StoryTests, prstep.StoryCode)
 }
 
 // moveToInAcceptance sets the item status to In Acceptance via

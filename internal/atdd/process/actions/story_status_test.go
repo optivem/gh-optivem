@@ -45,76 +45,14 @@ func newStatusActions() (actions, *statusTracker) {
 	return a, tk
 }
 
-// Opening a story PR sets the status of its side in one SetStatus call: Tests
-// In Review for the tests PR, Development Done for the code PR
-// (optivem/gh-optivem#389).
-func TestSetStoryInReview_SetsTheSideOfThePR(t *testing.T) {
-	a, tk := newStatusActions()
-	for _, side := range []string{"tests", "code"} {
-		ctx := statemachine.NewContext()
-		ctx.Set(CtxKeyIssueHandle, "o/r#1")
-		if err := a.setStoryInReview(ctx, side); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := []string{"o/r#1 " + tracker.StatusTestsInReview, "o/r#1 " + tracker.StatusDevelopmentDone}
-	if !reflect.DeepEqual(tk.statuses, want) {
-		t.Errorf("statuses = %q, want %q", tk.statuses, want)
-	}
-	ctx := statemachine.NewContext()
-	ctx.Set(CtxKeyIssueHandle, "o/r#1")
-	if err := a.setStoryInReview(ctx, "spec"); err == nil {
-		t.Error("a side that is not a story side: want an error")
-	}
-}
-
-// A run that finds the story's PR still waiting puts the ticket back In
-// review for that PR's side (the run began by marking it In progress).
-func TestRestoreInReview_FollowsTheWaitingBranch(t *testing.T) {
-	a, tk := newStatusActions()
-	ctx := statemachine.NewContext()
-	ctx.Set(CtxKeyIssueHandle, "o/r#1")
-	for _, branch := range []string{"story/1-tests", "story/1-code"} {
-		if err := a.restoreInReview(ctx, branch); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := []string{"o/r#1 " + tracker.StatusTestsInReview, "o/r#1 " + tracker.StatusDevelopmentDone}
-	if !reflect.DeepEqual(tk.statuses, want) {
-		t.Errorf("statuses = %q, want %q", tk.statuses, want)
-	}
-}
-
-// The code PR merged: the ticket takes StatusAfterMerge(trunk CI): Done on
-// green, Ready on red; without the CI reading it fails, never guesses.
-func TestMoveAfterMerge_FollowsTrunkCI(t *testing.T) {
-	a, tk := newStatusActions()
-	for _, green := range []bool{true, false} {
-		ctx := statemachine.NewContext()
-		ctx.Set(CtxKeyIssueHandle, "o/r#1")
-		ctx.Set(CtxKeyTrunkCIGreen, green)
-		if out := a.moveAfterMerge(ctx); out.Err != nil {
-			t.Fatal(out.Err)
-		}
-	}
-	want := []string{"o/r#1 " + tracker.StatusDone, "o/r#1 " + tracker.StatusReady}
-	if !reflect.DeepEqual(tk.statuses, want) {
-		t.Errorf("statuses = %q, want %q", tk.statuses, want)
-	}
-	ctx := statemachine.NewContext()
-	ctx.Set(CtxKeyIssueHandle, "o/r#1")
-	if out := a.moveAfterMerge(ctx); out.Err == nil {
-		t.Error("no trunk CI reading: want an error")
-	}
-}
-
 // Marking a ticket in progress claims it where the side is known
 // (optivem/gh-optivem#390): implement-ticket's MARK_IN_PROGRESS (no story-stage
 // yet) claims a bug or a task Ready -> Tests In Progress and leaves a story
 // alone; after story-stage the tests side claims Ready -> Tests In Progress,
-// the code side Tests Approved -> Code In Progress, and a code fix run or the
-// CI fix sets the side's status with SetStatus, no claim (a sent-back tests
-// fix run is picked up by a comment: TestClaimSentBack_*).
+// the code side Tests Approved -> Code In Progress (a sent-back tests fix run
+// is picked up by a comment: TestClaimSentBack_*). The code side has no fix
+// run or CI fix of its own (optivem/gh-optivem#397): such a stage is an error,
+// with nothing moved.
 func TestMoveToInProgress_ClaimsWhereTheSideIsKnown(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, stage string
@@ -127,8 +65,6 @@ func TestMoveToInProgress_ClaimsWhereTheSideIsKnown(t *testing.T) {
 		{"feature before story-stage", "Feature", "", false, nil},
 		{"story tests side", "story", "tests", false, []string{"claim o/r#1 Ready -> Tests In Progress"}},
 		{"story code side", "story", "code", false, []string{"claim o/r#1 Tests Approved -> Code In Progress"}},
-		{"story code fix run", "story", "code", true, []string{"o/r#1 Code In Progress"}},
-		{"story CI fix", "story", "ci-fix", false, []string{"o/r#1 Code In Progress"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tk := newStatusActions()

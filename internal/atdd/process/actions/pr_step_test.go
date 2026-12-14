@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -115,11 +114,6 @@ func TestOpenReviewPR_NamedBranchNeedsNoUnit(t *testing.T) {
 	}
 }
 
-func storyPRList(branch string) []string {
-	return []string{"pr", "list", "--head", branch, "--state", "all", "--limit", "1",
-		"--json", "number,url,state,headRefName,baseRefName,labels"}
-}
-
 // story-stage (optivem/gh-optivem#318): a non-story is "none"; a story whose
 // tests are approved is at "code", with test-names re-derived from the tests
 // disabled for it (optivem/gh-optivem#391), not another story's.
@@ -138,8 +132,7 @@ func TestStoryStage_Action(t *testing.T) {
 	gh := newFakeRunner(t, "gh")
 	git := newFakeRunner(t, "git")
 	// Tests Approved on the ticket (optivem/gh-optivem#392): trunk, which
-	// holds the tests, is brought in and only the code side's PR is read.
-	gh.on(storyPRList("story/42-code"), []byte("[]"), nil)
+	// holds the tests, is brought in; no PR is read (optivem/gh-optivem#397).
 	repo := pa.deps.RepoPath
 	git.on([]string{"-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"}, []byte("origin/main"), nil)
 	git.on([]string{"-C", repo, "fetch", "origin", "main"}, nil, nil)
@@ -169,125 +162,11 @@ func TestStoryStage_Action(t *testing.T) {
 	}
 }
 
-// The reason a red trunk carries to the CI fix and the hand-off names the
-// failed runs and whether the one fix was spent (optivem/gh-optivem#322).
-func TestTrunkCIFailure(t *testing.T) {
-	st := prstep.StoryStatus{TrunkCI: &prstep.CIResult{Failed: []string{"commit-stage (failure)"}}}
-	if got := trunkCIFailure(st); !strings.Contains(got, "commit-stage (failure)") || !strings.Contains(got, "code PR") {
-		t.Errorf("trunkCIFailure = %q", got)
-	}
-	st.CIFixSpent = true
-	if got := trunkCIFailure(st); !strings.Contains(got, "CI fix PR") {
-		t.Errorf("spent: trunkCIFailure = %q", got)
-	}
-}
-
-// storyPRActions scripts a story's PR step: the PR create returns createErr.
-func storyPRActions(t *testing.T, label string, createErr error) (actions, *statusTracker, *statemachine.Context) {
-	t.Helper()
-	gh := newFakeRunner(t, "gh")
-	git := newFakeRunner(t, "git")
-	gh.on(prListArgs(), []byte("[]"), nil)
-	git.on([]string{"rev-parse", "--abbrev-ref", "HEAD"}, []byte("main\n"), nil)
-	git.on([]string{"status", "--porcelain"}, []byte("?? at.cs\n"), nil)
-	git.on([]string{"rev-parse", "--verify", "--quiet", "refs/heads/" + prBranch}, nil, errors.New("exit 1"))
-	git.on([]string{"switch", "-c", prBranch}, nil, nil)
-	git.on([]string{"add", "--all"}, nil, nil)
-	ctx := prStepCtx()
-	ctx.Set("ticket-kind", "story")
-	ctx.Set(CtxKeyIssueHandle, "o/r#42")
-	ctx.Params[ParamPRLabel] = label
-	eng := &statemachine.Engine{}
-	trailers, err := eng.CommitTrailers(ctx)
-	if err != nil {
-		t.Fatalf("CommitTrailers: %v", err)
-	}
-	git.on([]string{"commit", "--message", "Spec for UC-1\n\n" + strings.Join(trailers, "\n")}, nil, nil)
-	git.on([]string{"push", "--set-upstream", "origin", prBranch}, nil, nil)
-	git.on([]string{"switch", "main"}, nil, nil)
-	gh.on([]string{"label", "create", label}, nil, nil)
-	out := []byte("https://github.com/o/r/pull/9\n")
-	if createErr != nil {
-		out = nil
-	}
-	gh.on([]string{"pr", "create", "--head", prBranch, "--base", "main", "--title", "Spec for UC-1",
-		"--body", "Please review", "--label", label}, out, createErr)
-	tk := &statusTracker{}
-	return newActions(Deps{Gh: gh, Git: git, Engine: eng, Tracker: tk, Stdout: &bytes.Buffer{}}), tk, ctx
-}
-
-// A story's PR opens, then the story is set In review for its side, and the
-// run ends waiting for review (optivem/gh-optivem#351).
-func TestOpenReviewPR_StoryInReviewOnlyOnceThePROpens(t *testing.T) {
-	for side, status := range map[string]string{"tests": tracker.StatusTestsInReview, "code": tracker.StatusDevelopmentDone} {
-		a, tk, ctx := storyPRActions(t, side, nil)
-		out := a.openReviewPR(ctx)
-		var waiting *statemachine.WaitingForReviewError
-		if !errors.As(out.Err, &waiting) || !waiting.Opened {
-			t.Fatalf("%s: Err = %v, want waiting for review on a PR this run opened", side, out.Err)
-		}
-		if want := []string{"o/r#42 " + status}; !reflect.DeepEqual(tk.statuses, want) {
-			t.Errorf("%s: statuses = %q, want %q", side, tk.statuses, want)
-		}
-	}
-}
-
-// A story's PR that fails to open fails the step and leaves the story where
-// the run put it (In progress): never In review with no PR.
-func TestOpenReviewPR_StoryFailedOpenStaysInProgress(t *testing.T) {
-	a, tk, ctx := storyPRActions(t, "tests", errors.New("gh: HTTP 502"))
-	out := a.openReviewPR(ctx)
-	if out.Err == nil {
-		t.Fatal("a failed PR open: want an error")
-	}
-	var waiting *statemachine.WaitingForReviewError
-	if errors.As(out.Err, &waiting) {
-		t.Fatalf("a failed PR open must not wait for review: %v", out.Err)
-	}
-	if len(tk.statuses) != 0 {
-		t.Errorf("statuses = %q, want none (the story stays In progress)", tk.statuses)
-	}
-}
-
-// optivem/gh-optivem#322: the CI fixer's reason is the trunk context (a
-// regression on the default branch after the merge, the failed trunk runs)
-// followed by the real local failure, and its changed files are the merged
-// change's files; without a local failure it is an error, never a blind fix.
-func TestPrepareCIFix(t *testing.T) {
-	root := gitRepo(t, baseRepoFiles)
-	writeRepoFile(t, root, "system/monolith/Gift.java", "class Gift {}\n")
-	commitAll(t, root, "the merged story")
-	commit := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
-	a := newActions(Deps{RepoPath: root, Stdout: &bytes.Buffer{}})
-	ctx := statemachine.NewContext()
-	ctx.Set(CtxKeyTrunkCIFailure, "Trunk CI is red on the merge commit of the story's code PR: commit-stage (failure).")
-	ctx.Set(CtxKeyTrunkCICommit, commit)
-	if out := a.prepareCIFix(ctx); out.Err == nil {
-		t.Fatal("no local failure: want an error")
-	}
-	ctx.Set("verify_failure_output", "GiftTest.shouldWrap: expected wrapped but was plain")
-	if out := a.prepareCIFix(ctx); out.Err != nil {
-		t.Fatal(out.Err)
-	}
-	got := ctx.GetString("verify_failure_output")
-	for _, want := range []string{"regression on the default branch", "commit-stage (failure)", commit, "GiftTest.shouldWrap: expected wrapped but was plain"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("reason misses %q:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "gh run") {
-		t.Errorf("reason tells the fixer to run gh:\n%s", got)
-	}
-	if files := ctx.GetString("phase-changed-files"); files != "system/monolith/Gift.java" {
-		t.Errorf("phase-changed-files = %q, want the merged change's file", files)
-	}
-}
-
-// optivem/gh-optivem#361: the CI fixer's reason carries the failed log tail
-// of each failed trunk CI run, masked like a hand-off and capped at
+// optivem/gh-optivem#361: a red commit stage's fix reason carries the failed
+// log tail of each failed run, masked like a hand-off and capped at
 // handoffFailureMaxLines; a gh error reading a log falls back to the run
 // names already in the reason.
-func TestPrepareCIFix_FailedLogTails(t *testing.T) {
+func TestTrunkCIFailedLogs(t *testing.T) {
 	var long strings.Builder
 	for i := 0; i < handoffFailureMaxLines+20; i++ {
 		fmt.Fprintf(&long, "early line %d\n", i)
@@ -300,14 +179,9 @@ func TestPrepareCIFix_FailedLogTails(t *testing.T) {
 	phase := &bytes.Buffer{}
 	a := newActions(Deps{Gh: gh, Stdout: phase})
 	ctx := statemachine.NewContext()
-	ctx.Set(CtxKeyTrunkCIFailure, "Trunk CI is red on the merge commit of the story's code PR: acceptance (failure), commit-stage (failure).")
 	ctx.Set(CtxKeyTrunkCIRuns, trunkCIRuns([]prstep.CIRun{{ID: 11, Workflow: "acceptance", Conclusion: "failure"}, {ID: 12, Workflow: "commit-stage", Conclusion: "failure"}}))
-	ctx.Set("verify_failure_output", "GiftTest.shouldWrap: expected wrapped but was plain")
-	if out := a.prepareCIFix(ctx); out.Err != nil {
-		t.Fatal(out.Err)
-	}
-	got := ctx.GetString("verify_failure_output")
-	for _, want := range []string{"failed log of trunk CI run 11 (acceptance)", "GiftTest.shouldWrap FAILED", "API_TOKEN=***", "commit-stage (failure)"} {
+	got := a.trunkCIFailedLogs(ctx)
+	for _, want := range []string{"failed log of trunk CI run 11 (acceptance)", "GiftTest.shouldWrap FAILED", "API_TOKEN=***"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("reason misses %q:\n%s", want, got)
 		}
@@ -322,7 +196,7 @@ func TestPrepareCIFix_FailedLogTails(t *testing.T) {
 	}
 }
 
-// Failed trunk runs keep their ids, so prepare-ci-fix can read their logs.
+// Failed runs keep their ids, so the fix can read their logs.
 func TestTrunkCIRuns(t *testing.T) {
 	res := prstep.CIResult{Workflows: []prstep.CIRun{{ID: 1, Workflow: "commit", Conclusion: "success"}, {ID: 2, Workflow: "acceptance", Conclusion: "failure"}, {ID: 3, Workflow: "lint", Conclusion: "skipped"}}}
 	if got := trunkCIRuns(res.FailedRuns()); got != "2\tacceptance" {

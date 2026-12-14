@@ -76,8 +76,9 @@ first) and advances each story to its next PR or end state, each in its own
 git worktree next to the checkout (its own branch, state, compose project
 and host ports) as a headless child run. Stories that change different use
 cases (the @UC-NNN tag on their scenarios) run in parallel; stories on the
-same use case run one after the other. No new story starts while the PRs
-waiting for review, plus the stories still running, are at or above
+same use case run one after the other. No new story starts while the
+stories whose tests wait for review (Tests In Review), plus the stories still
+running, are at or above
 stories.review-limit (default 3) per stories.reviewers (default 1). One
 story's failure does not stop the others; the run output says why each
 story ran in parallel, waited, or did not start.

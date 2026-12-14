@@ -91,7 +91,7 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 		"_acceptance-stage-docker-compose.yml", "_acceptance-stage.yml", "_deploy-stage.yml",
 		"_prod-stage.yml", "_qa-stage.yml",
 		"acceptance-stage-docker-compose.yml", "acceptance-stage.yml",
-		"bump-patch-version.yml", "cleanup.yml", "pr-side.yml", "prod-stage.yml", "qa-signoff.yml", "qa-stage.yml",
+		"bump-patch-version.yml", "cleanup.yml", "prod-stage.yml", "push-side.yml", "qa-signoff.yml", "qa-stage.yml",
 	}
 	if !cfg.NoLegacy {
 		want = append(want, "acceptance-stage-docker-compose-legacy.yml")

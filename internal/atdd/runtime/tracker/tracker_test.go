@@ -43,17 +43,6 @@ func TestTrackerInterfaceContract(t *testing.T) {
 	var _ tracker.Tracker = fakeTracker{}
 }
 
-// TestStatusAfterMerge pins the post-merge rule: green CI on trunk is
-// Done, red CI sends the ticket back to Ready.
-func TestStatusAfterMerge(t *testing.T) {
-	if got := tracker.StatusAfterMerge(true); got != tracker.StatusDone {
-		t.Errorf("StatusAfterMerge(true) = %q, want %q", got, tracker.StatusDone)
-	}
-	if got := tracker.StatusAfterMerge(false); got != tracker.StatusReady {
-		t.Errorf("StatusAfterMerge(false) = %q, want %q", got, tracker.StatusReady)
-	}
-}
-
 // TestCanonical pins the ten statuses (optivem/gh-optivem#389): each is
 // accepted in any case, and the retired names are rejected with an error that
 // names the canonical ones.

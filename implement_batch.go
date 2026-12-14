@@ -1,9 +1,9 @@
 // implement_batch.go is `gh optivem implement` with no issue
 // (optivem/gh-optivem#320): one run advances several ready stories, each to
-// its next PR or end state. Stories that change different use cases run in
-// parallel, stories that change the same use case one after the other, and no
-// new story starts while the PRs waiting for review are at or above the
-// stories.review-limit setting (per reviewer). The scheduling lives in
+// its next review or end state. Stories that change different use cases run
+// in parallel, stories that change the same use case one after the other, and
+// no new story starts while the stories whose tests wait for review are at or
+// above the stories.review-limit setting (per reviewer). The scheduling lives in
 // internal/atdd/runtime/batch; this file wires the tracker, the per-story
 // checkouts and the child runs into it.
 package main
@@ -167,18 +167,15 @@ func sentBackStories(ctx context.Context, tr tracker.Tracker, lister tracker.Sta
 	return out, nil
 }
 
-// waitingForReview counts the stories whose PR waits for review: the tickets
-// in Tests In Review or Development Done (the code PR), one per open story PR.
+// waitingForReview counts the stories whose tests wait for review: the
+// tickets in Tests In Review. Development Done is a finished code side with no
+// review (optivem/gh-optivem#393, #397), so it is not counted.
 func waitingForReview(ctx context.Context, lister tracker.StatusLister) (int, error) {
-	n := 0
-	for _, status := range []string{tracker.StatusTestsInReview, tracker.StatusDevelopmentDone} {
-		issues, err := lister.ListByStatus(ctx, status)
-		if err != nil {
-			return 0, err
-		}
-		n += len(issues)
+	issues, err := lister.ListByStatus(ctx, tracker.StatusTestsInReview)
+	if err != nil {
+		return 0, err
 	}
-	return n, nil
+	return len(issues), nil
 }
 
 // summarizeBatch turns the story results into the batch result.

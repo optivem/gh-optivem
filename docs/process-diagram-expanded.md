@@ -1351,7 +1351,7 @@ flowchart TD
     REVIEW_CODE_AND_ARCHITECTURE__EXECUTE_TEST_PLAN__RECORD_BEHAVIOUR_BASE[[Record Behaviour Base]]
     REVIEW_CODE_AND_ARCHITECTURE__EXECUTE_TEST_PLAN__RESOLVE_TEST_USE_CASES[[Resolve Use Cases to Verify]]
     REVIEW_CODE_AND_ARCHITECTURE__EXECUTE_TEST_PLAN__GATE_TIDY_ACCEPTANCE_TESTS{"Tidy Acceptance Tests (Opted In)?"}
-    REVIEW_CODE_AND_ARCHITECTURE__EXECUTE_TEST_PLAN__TIDY_AND_REVIEW_TESTS["Tidy Tests and Open the Tests PR — see § tidy-and-review-tests<br/>pr-label = tests<br/>task-name = tidy-tests"]
+    REVIEW_CODE_AND_ARCHITECTURE__EXECUTE_TEST_PLAN__TIDY_AND_REVIEW_TESTS["Tidy Tests and Open the Tests PR — see § tidy-and-review-tests<br/>task-name = tidy-tests"]
     REVIEW_CODE_AND_ARCHITECTURE__EXECUTE_TEST_PLAN__REFACTOR_AND_VERIFY_TESTS["Refactor and Verify Tests — see § refactor-and-verify-tests<br/>task-name = refactor-tests"]
     REVIEW_CODE_AND_ARCHITECTURE__EXECUTE_TEST_PLAN__CHECK_BEHAVIOUR_UNCHANGED[[Check Acceptance Tests and DSL Interface Unchanged]]
     REVIEW_CODE_AND_ARCHITECTURE__EXECUTE_TEST_PLAN__GATE_BEHAVIOUR_UNCHANGED{Behaviour Unchanged?}

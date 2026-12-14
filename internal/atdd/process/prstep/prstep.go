@@ -32,22 +32,6 @@ import (
 // BranchPrefix starts every review branch the step derives from a unit id.
 const BranchPrefix = "atdd/"
 
-// StoryBranchPrefix starts the branches of a story's two PRs
-// (optivem/gh-optivem#317): story/<issue>-tests and story/<issue>-code.
-const StoryBranchPrefix = "story/"
-
-// Story PR sides: the PR label and the branch suffix of each of a story's PRs.
-const (
-	StoryTests = "tests"
-	StoryCode  = "code"
-)
-
-// StoryBranch is the branch of one side (StoryTests or StoryCode) of a
-// story's PRs: story/<issue>-<side>.
-func StoryBranch(ticket, side string) string {
-	return StoryBranchPrefix + strings.Trim(unsafeRef.ReplaceAllString(strings.TrimPrefix(ticket, "#"), "-"), "-.") + "-" + side
-}
-
 // PR is a pull request as the Host reports it.
 type PR struct {
 	Number int
@@ -111,7 +95,7 @@ type Repo interface {
 type Request struct {
 	Ticket string // the ticket (issue) number
 	Unit   string // the engine's unit id, the stable key of the step
-	// Branch, when set, is the review branch (e.g. StoryBranch); else it is
+	// Branch, when set, is the review branch (e.g. characterize's named tests branch); else it is
 	// derived from Ticket and Unit (BranchName). With Branch set, Unit may
 	// be empty: the branch is then the step's key.
 	Branch string

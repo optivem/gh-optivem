@@ -226,13 +226,13 @@ func TestMaskFailure_MasksBeforeTheTail(t *testing.T) {
 
 // optivem/gh-optivem#322: a story changes the system code by design, so its
 // hand-off skips the characterize safety checks, parks every changed file of
-// the story's branch on a parking branch and goes back to the base.
+// the story (worked on the current branch, optivem/gh-optivem#397: no story
+// branch) on a parking branch and stays on the base.
 func TestHandToHuman_StoryParksItsWork(t *testing.T) {
 	root, base, _, h, a, ctx := handoffRepo(t)
 	ctx.Set("ticket-kind", "story")
 	ctx.Set("ticket-id", "42")
 	ctx.Set(CtxKeyUseCaseID, "")
-	runGit(t, root, "switch", "-q", "-c", prstep.StoryBranch("42", prstep.StoryCode))
 	writeRepoFile(t, root, "system/monolith/App.java", "class App { int gift; }\n")
 	o := a.handToHuman(ctx)
 	var handed *statemachine.HandedToHumanError

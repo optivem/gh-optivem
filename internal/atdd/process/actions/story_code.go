@@ -1,13 +1,11 @@
 package actions
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd"
-	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -74,76 +72,29 @@ func (a actions) pushStoryCode(ctx *statemachine.Context) statemachine.Outcome {
 	return statemachine.Outcome{}
 }
 
-// checkStoryCodeTestSide is the per-push side check of the code side
-// (optivem/gh-optivem#393): every test-side file (the paths the PR side
-// check reads from gh-optivem.yaml, atdd.TestSidePaths) the story's commits
-// change since they left remote must be the old file with exactly the
-// story's disable annotations removed (disabledtests.Enable, by the reason
-// string, never by judgement). A file added, deleted or changed any other
-// way fails the push, naming the file and the first line that differs.
+// checkStoryCodeTestSide is the side check of the code push
+// (optivem/gh-optivem#393), before anything is pushed: every test-side file
+// the story's commits change since they left remote must be the old file with
+// exactly the story's disable annotations removed. The rule is
+// atdd.StoryCodeTestSideViolations, the one `gh optivem push check-side` runs
+// on each push to trunk (optivem/gh-optivem#397).
 func (a actions) checkStoryCodeTestSide(remote, ticket string) error {
-	side := atdd.TestSidePaths(a.deps.Config)
-	if len(side) == 0 {
-		return fmt.Errorf("gh-optivem.yaml names no test-side path (system-test.path / system-test.paths:); the code push's test side check has nothing to check against")
-	}
 	dir := a.deps.RepoPath
 	out, err := a.gitIn(dir, "merge-base", remote, "HEAD")
 	if err != nil {
 		return fmt.Errorf("find where the story's commits left %s: %w (%s)", remote, err, strings.TrimSpace(string(out)))
 	}
 	base := strings.TrimSpace(string(out))
-	out, err = a.gitIn(dir, append([]string{"diff", "--name-status", "--no-renames", "-z", base, "HEAD", "--"}, side...)...)
+	bad, err := atdd.StoryCodeTestSideViolations(a.deps.Config, func(args ...string) ([]byte, error) {
+		return a.gitIn(dir, args...)
+	}, base, "HEAD", ticket)
 	if err != nil {
-		return fmt.Errorf("list the test-side files the story's commits change: %w (%s)", err, strings.TrimSpace(string(out)))
-	}
-	reason := disabledtests.Reason(ticket)
-	fields := strings.Split(strings.TrimRight(string(out), "\x00"), "\x00")
-	var bad []string
-	for i := 0; i+1 < len(fields); i += 2 {
-		status, file := strings.TrimSpace(fields[i]), fields[i+1]
-		switch {
-		case strings.HasPrefix(status, "A"):
-			bad = append(bad, file+":1: a new test-side file")
-			continue
-		case strings.HasPrefix(status, "D"):
-			bad = append(bad, file+": a test-side file deleted")
-			continue
-		}
-		old, err := a.gitIn(dir, "show", base+":"+file)
-		if err != nil {
-			return fmt.Errorf("read %s before the story's commits: %w", file, err)
-		}
-		now, err := a.gitIn(dir, "show", "HEAD:"+file)
-		if err != nil {
-			return fmt.Errorf("read %s at the story's last commit: %w", file, err)
-		}
-		want := old
-		if lang, ok := disabledtests.LangOf(file); ok {
-			if want, _, err = disabledtests.Enable(lang, file, old, reason); err != nil {
-				return fmt.Errorf("find the disable annotations for %s in %s: %w", reason, file, err)
-			}
-		}
-		if bytes.Equal(want, now) {
-			continue
-		}
-		bad = append(bad, fmt.Sprintf("%s:%d: changed beyond removing the disable annotations for %s", file, firstDiffLine(want, now), reason))
+		return err
 	}
 	if len(bad) > 0 {
 		return fmt.Errorf("%s, so nothing was pushed (the test side is reviewed with the tests, optivem/gh-optivem#392):\n  %s", storyCodeTestSideCheckHeading, strings.Join(bad, "\n  "))
 	}
 	return nil
-}
-
-// firstDiffLine is the 1-based line of now where it first differs from want.
-func firstDiffLine(want, now []byte) int {
-	w := strings.Split(strings.ReplaceAll(string(want), "\r\n", "\n"), "\n")
-	n := strings.Split(strings.ReplaceAll(string(now), "\r\n", "\n"), "\n")
-	for i := range n {
-		if i >= len(w) || w[i] != n[i] {
-			return i + 1
-		}
-	}
-	return len(n)
 }
 
 // waitCommitStage waits for the commit stage run of the pushed commit

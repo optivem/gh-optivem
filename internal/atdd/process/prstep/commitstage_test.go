@@ -90,3 +90,24 @@ func TestIsCommitStageWorkflow(t *testing.T) {
 type errRunner struct{ err error }
 
 func (r errRunner) Run(context.Context, ...string) ([]byte, error) { return nil, r.err }
+
+// seqRunner answers each exact argv with its next canned output (the last one
+// repeats) and records the calls.
+type seqRunner struct {
+	answers map[string][]string
+	calls   []string
+}
+
+func (r *seqRunner) Run(_ context.Context, args ...string) ([]byte, error) {
+	line := strings.Join(args, " ")
+	r.calls = append(r.calls, line)
+	outs := r.answers[line]
+	if len(outs) == 0 {
+		return nil, nil
+	}
+	out := outs[0]
+	if len(outs) > 1 {
+		r.answers[line] = outs[1:]
+	}
+	return []byte(out), nil
+}

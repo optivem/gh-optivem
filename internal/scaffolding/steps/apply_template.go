@@ -364,11 +364,12 @@ func ApplyTemplate(cfg *config.Config) {
 
 	EnsureWorkflowDir(cfg.RepoDir)
 
-	// The PR side check (optivem/gh-optivem#292): a `tests` PR changes only
-	// the test side, a `code` PR only the system side; paths from gh-optivem.yaml.
-	log.Info("Writing PR side workflow...")
-	if err := templates.WritePRSideWorkflow(cfg.RepoDir); err != nil {
-		log.Warnf("could not write the PR side workflow: %v", err)
+	// The side check on each push to trunk (optivem/gh-optivem#292, #397): a
+	// story's test-side push changes only the test side, its code-side push no
+	// test-side file beyond its disable annotations; paths from gh-optivem.yaml.
+	log.Info("Writing push side workflow...")
+	if err := templates.WritePushSideWorkflow(cfg.RepoDir); err != nil {
+		log.Warnf("could not write the push side workflow: %v", err)
 	}
 
 	// Copy architecture-independent workflows

@@ -86,16 +86,6 @@ func quoted(ss []string) []string {
 	return out
 }
 
-// StatusAfterMerge returns the status a ticket takes once its code PR is
-// merged: StatusDone when CI on trunk is green, StatusReady when it is red
-// (the ticket goes back to the ready queue).
-func StatusAfterMerge(ciGreen bool) string {
-	if ciGreen {
-		return StatusDone
-	}
-	return StatusReady
-}
-
 // Issue is the backend-agnostic representation of a tracker item. Every
 // adapter populates ID and Title; URL is populated when the backend
 // addresses items by URL (GitHub, Jira) and is empty for the markdown

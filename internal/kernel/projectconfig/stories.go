@@ -7,10 +7,10 @@ import (
 
 // Defaults of the stories: block (optivem/gh-optivem#320).
 const (
-	// DefaultReviewLimit is the number of PRs that may wait for one
-	// reviewer before `implement` starts no new story.
+	// DefaultReviewLimit is the number of stories whose tests may wait for
+	// one reviewer (Tests In Review) before `implement` starts no new story.
 	DefaultReviewLimit = 3
-	// DefaultReviewers is the number of people reviewing story PRs.
+	// DefaultReviewers is the number of people reviewing story tests.
 	DefaultReviewers = 1
 	// DefaultCommitStageWorkflow is the workflow a story's code push waits
 	// for (optivem/gh-optivem#393): the scaffolded commit-stage.yml, named
@@ -24,13 +24,13 @@ const (
 
 // Stories configures how one `implement` run with no issue advances the
 // ready stories. Stories on different use cases run in parallel, stories on
-// the same use case one after the other; no new story starts while the PRs
-// waiting for review are at or above ReviewWaitLimit.
+// the same use case one after the other; no new story starts while the
+// stories whose tests wait for review are at or above ReviewWaitLimit.
 type Stories struct {
-	// ReviewLimit is the number of PRs waiting for review per reviewer
-	// (default DefaultReviewLimit).
+	// ReviewLimit is the number of stories whose tests wait for review per
+	// reviewer (default DefaultReviewLimit).
 	ReviewLimit int `yaml:"review-limit,omitempty"`
-	// Reviewers is the number of people reviewing story PRs (default
+	// Reviewers is the number of people reviewing story tests (default
 	// DefaultReviewers).
 	Reviewers int `yaml:"reviewers,omitempty"`
 	// CommitStageWorkflow names the commit stage workflow a story's code

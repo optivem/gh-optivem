@@ -1,7 +1,6 @@
 package actions
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -24,9 +23,13 @@ import (
 //   - pr-title (required), pr-body, pr-label: the PR to open;
 //   - message: the commit message (pr-title when empty);
 //   - pr-base: the PR's base branch (the current branch when empty);
-//   - pr-branch: the review branch (e.g. a story's story/<issue>-tests,
-//     optivem/gh-optivem#317); derived from the unit id when empty. With it
-//     the step needs no resumable unit.
+//   - pr-branch: the review branch (e.g. characterize's named tests
+//     branch); derived from the unit id when empty. With it the step needs
+//     no resumable unit.
+//
+// A story never opens a PR (optivem/gh-optivem#392, #393, #397): its tests
+// and code go to trunk. The step stays for characterize and the diagram
+// regeneration.
 const ActionOpenReviewPR = "open-review-pr"
 
 // Param names of the open-review-pr action.
@@ -83,16 +86,6 @@ func (a actions) openReviewPR(ctx *statemachine.Context) statemachine.Outcome {
 	if err != nil {
 		var waiting *statemachine.WaitingForReviewError
 		if errors.As(err, &waiting) {
-			// A story's PR exists now (opened, or still open after a fix
-			// run): only then is the story In review for its side
-			// (optivem/gh-optivem#351). A PR that failed to open never
-			// gets here, so the ticket stays In progress. A failed move
-			// stops the run loudly; the next run resumes at the wait.
-			if ctx.GetString("ticket-kind") == "story" {
-				if serr := a.setStoryInReview(ctx, req.Label); serr != nil {
-					return statemachine.Outcome{Err: fmt.Errorf("%s: pull request %s waits for review, but the story could not be set to In review: %w", ActionOpenReviewPR, waiting.PR, serr)}
-				}
-			}
 			// A characterize use case's PR waits for a person: its ticket
 			// shows it (optivem/gh-optivem#312). A failed move stops the run
 			// loudly; the PR is open, so the next run resumes at the wait.
@@ -132,15 +125,10 @@ const ActionStoryStage = "story-stage"
 // CtxKeyStoryStage is the story-stage binding.
 const CtxKeyStoryStage = "story-stage"
 
-// CtxKeyStoryFixRun is true when story-stage found review comments on the
-// side's open PR: a fix run, which does not claim the story
-// (move-to-in-progress, optivem/gh-optivem#390).
+// CtxKeyStoryFixRun is true when story-stage found the story's tests sent
+// back (optivem/gh-optivem#392): a fix run, picked up by a comment instead of
+// a claim (move-to-in-progress, optivem/gh-optivem#390).
 const CtxKeyStoryFixRun = "story-fix-run"
-
-// CtxKeyTrunkCIGreen holds whether CI on the code PR's merge commit is green,
-// stamped by story-stage once the code PR is merged (optivem/gh-optivem#346)
-// and read by move-after-merge.
-const CtxKeyTrunkCIGreen = "trunk-ci-green"
 
 func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 	if ctx.GetString("ticket-kind") != "story" {
@@ -176,27 +164,12 @@ func (a actions) storyStage(ctx *statemachine.Context) statemachine.Outcome {
 // max-visits-state (characterize presets it; a story sets it in story-stage).
 const CtxKeyFixRetries = "fix-retries"
 
-// trunkCIFailure says which CI runs are red on trunk after the story's merge.
-func trunkCIFailure(st prstep.StoryStatus) string {
-	what := "the merge commit of the story's code PR"
-	if st.CIFixSpent {
-		what = "the merge commit of the story's CI fix PR (its one fix attempt)"
-	}
-	failed := "(no failed run named)"
-	if len(st.TrunkCI.Failed) > 0 {
-		failed = strings.Join(st.TrunkCI.Failed, ", ")
-	}
-	return fmt.Sprintf("Trunk CI is red on %s: %s.", what, failed)
-}
-
-// State keys of a story's red trunk (optivem/gh-optivem#322), stamped by
-// story-stage: the failed trunk runs (also a hand-off's failure when no
-// local output exists), the commit CI was red on, and the failed runs as
-// "<id>\t<workflow>" lines (optivem/gh-optivem#361: prepare-ci-fix reads
-// their failed logs).
+// State keys of a story's red commit stage (optivem/gh-optivem#393), stamped
+// by wait-commit-stage: the failed runs as text (also a hand-off's failure
+// when no local output exists), and the failed runs as "<id>\t<workflow>"
+// lines whose failed logs the fix reads (optivem/gh-optivem#361).
 const (
 	CtxKeyTrunkCIFailure = "trunk-ci-failure"
-	CtxKeyTrunkCICommit  = "trunk-ci-commit"
 	CtxKeyTrunkCIRuns    = "trunk-ci-runs"
 )
 
@@ -233,61 +206,4 @@ func (a actions) trunkCIFailedLogs(ctx *statemachine.Context) string {
 		fmt.Fprintf(&b, "\n\nThe failed log of trunk CI run %d (%s), last lines:\n\n%s", id, workflow, maskFailure(log))
 	}
 	return b.String()
-}
-
-// ActionPrepareCIFix gives the story's one trunk CI fix its reason
-// (optivem/gh-optivem#322). It runs after the acceptance suite reproduced the
-// red trunk locally on story/<issue>-ci-fix: verify_failure_output becomes
-// the trunk context (a regression on the default branch after the story's
-// merge, the failed trunk runs) followed by the real local failure, and
-// phase-changed-files the merged change's files (the red commit's diff), so
-// the fixer can tie the failure to a line of that diff.
-const ActionPrepareCIFix = "prepare-ci-fix"
-
-func (a actions) prepareCIFix(ctx *statemachine.Context) statemachine.Outcome {
-	local := strings.TrimSpace(ctx.GetString("verify_failure_output"))
-	if local == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("%s: no local failure output: the acceptance suite must reproduce the red trunk first", ActionPrepareCIFix)}
-	}
-	var b strings.Builder
-	b.WriteString("Trunk CI went red after this story's change was merged: a regression on the default branch, introduced by the merged change listed under changed files, not a test the story is still writing. ")
-	b.WriteString(ctx.GetString(CtxKeyTrunkCIFailure))
-	if commit := strings.TrimSpace(ctx.GetString(CtxKeyTrunkCICommit)); commit != "" {
-		out, err := a.gitIn(a.deps.RepoPath, "diff", "--name-only", commit+"^1", commit)
-		if err != nil {
-			return statemachine.Outcome{Err: fmt.Errorf("%s: list the files of the merged change %s: %w (%s)", ActionPrepareCIFix, commit, err, strings.TrimSpace(string(out)))}
-		}
-		if files := strings.TrimSpace(string(out)); files != "" {
-			ctx.Set("phase-changed-files", files)
-		}
-		fmt.Fprintf(&b, " The merged change is commit %s; its files are the changed files.", commit)
-	}
-	b.WriteString(a.trunkCIFailedLogs(ctx))
-	b.WriteString("\n\nThe same failure, reproduced locally by the acceptance suite on the CI fix branch:\n\n")
-	b.WriteString(local)
-	ctx.Set("verify_failure_output", b.String())
-	fmt.Fprintln(a.deps.Out.Phase, "Trunk CI's red reproduced locally; the CI fixer gets the local failure and the merged change.")
-	return statemachine.Outcome{}
-}
-
-// restoreInReview sets the story back to In review for the side whose PR
-// (on branch) waits for review (optivem/gh-optivem#346).
-func (a actions) restoreInReview(ctx *statemachine.Context, branch string) error {
-	handle := ctx.GetString(CtxKeyIssueHandle)
-	if handle == "" || a.deps.Tracker == nil {
-		return nil
-	}
-	side := prstep.StoryTests
-	if strings.HasSuffix(branch, "-"+prstep.StoryCode) || strings.HasSuffix(branch, "-"+prstep.StoryCIFix) {
-		side = prstep.StoryCode
-	}
-	status, err := inReviewStatus(side)
-	if err != nil {
-		return err
-	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, status); err != nil {
-		return fmt.Errorf("%s: %w", ActionStoryStage, err)
-	}
-	fmt.Fprintf(a.deps.Out.Phase, "Moved card back to %s.\n", status)
-	return nil
 }

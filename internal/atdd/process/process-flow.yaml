@@ -314,7 +314,7 @@ processes:
       # The claim of a bug or task (optivem/gh-optivem#390): Ready -> Tests
       # In Progress only if the ticket is still Ready, else the run stops here
       # with the ticket unchanged. A story is left alone: its side is not
-      # known until story-stage; start-story-branch claims it.
+      # known until story-stage; claim-story claims it.
       - id: MARK_IN_PROGRESS
         type: service-task
         action: move-to-in-progress
@@ -1436,7 +1436,6 @@ processes:
           task-name: tidy-tests
           test-use-cases: ${refactor-test-use-cases}
           pr-branch: "refactor/${ticket-id}-tests"
-          pr-label: tests
           pr-title: "#${ticket-id} ${issue-title}: tests"
           pr-body: "The test refactor of #${ticket-id}, opted in with the tidy-acceptance-tests label: it may rename or tidy the acceptance tests and the DSL interface, so a person reviews it. The tests pass. Merge this PR to approve it; close it unmerged to hand the ticket to a person."
           message: "#${ticket-id} ${issue-title} - TESTS"
@@ -1912,53 +1911,6 @@ processes:
     sequence-flows:
       - {from: HAND_TO_HUMAN, to: HAND_TO_HUMAN_END}
 
-  # The engine PR step as a call (optivem/gh-optivem#296), so its pr-title /
-  # pr-body / pr-base / message params are expanded when it is reached, from
-  # the State the unit's earlier steps wrote. It runs in the caller's unit.
-  # A story's PR (optivem/gh-optivem#317, #318): a story offers its work on
-  # its named branch (pr-branch) through open-review-pr and waits for the
-  # merge; any other ticket kind passes straight through. A sub-flow so the
-  # caller keeps a single path into its next node.
-  # A story's branch (optivem/gh-optivem#317, #318): a story checks out its
-  # named branch (pr-branch, created from the current HEAD when missing) so
-  # its commits land there, and stamps review-base; any other ticket kind
-  # stays on the current branch. Reuses the ticket-kind binding stamped by
-  # implement-ticket.
-  start-story-branch:
-    name: "Start Story Branch"
-    start: GATE_STORY_BRANCH
-    nodes:
-      - id: GATE_STORY_BRANCH
-        type: branch
-        binding: ticket-kind
-        name: "Story?"
-
-      # Story statuses (optivem/gh-optivem#346): an agent holds the story
-      # again. The claim (optivem/gh-optivem#390): the code branch moves it
-      # Tests Approved -> Code In Progress, only from that status, else the
-      # run stops here before any agent work (the tests side claims in
-      # claim-story, optivem/gh-optivem#392). A code fix run and the CI fix
-      # branch set the side's status with SetStatus, no claim.
-      - id: MARK_STORY_IN_PROGRESS
-        type: service-task
-        action: move-to-in-progress
-        name: "Mark IN PROGRESS"
-
-      - id: START_REVIEW_BRANCH
-        type: service-task
-        action: start-review-branch
-        name: "Check Out the Story Branch"
-
-      - id: START_STORY_BRANCH_END
-        type: end-event
-        name: "On the Story Branch (or Not a Story)"
-
-    sequence-flows:
-      - {from: GATE_STORY_BRANCH,      to: MARK_STORY_IN_PROGRESS, when: "ticket-kind == story"}
-      - {from: GATE_STORY_BRANCH,      to: START_STORY_BRANCH_END}
-      - {from: MARK_STORY_IN_PROGRESS, to: START_REVIEW_BRANCH}
-      - {from: START_REVIEW_BRANCH, to: START_STORY_BRANCH_END}
-
   # A story's side is claimed before any agent work (optivem/gh-optivem#390,
   # #392, #393): the test side Ready -> Tests In Progress, or a "Picked up by"
   # comment on a story sent back to Tests In Progress; the code side Tests
@@ -2106,35 +2058,11 @@ processes:
       - {from: COMMIT_COMMIT_STAGE_FIX,    to: PUSH_STORY_CODE_TO_TRUNK}
       - {from: HAND_COMMIT_STAGE_TO_HUMAN, to: COMMIT_STAGE_FIX_EXHAUSTED}
 
-  review-story-pr:
-    name: "Review Story PR"
-    start: GATE_STORY_PR
-    nodes:
-      - id: GATE_STORY_PR
-        type: branch
-        binding: ticket-kind
-        name: "Story?"
-
-      # Story statuses (optivem/gh-optivem#346, #351): a person holds the
-      # story while its PR waits: native In review plus the PR's side as a
-      # label (`tests` or `code`, the caller's pr-label), set in one SetStatus
-      # call by open-review-pr once the PR exists, right before it ends the
-      # run waiting for review. A PR that fails to open leaves the story In
-      # progress.
-      - id: OPEN_STORY_PR
-        type: service-task
-        action: open-review-pr
-        name: "Open the PR and Wait for Its Merge"
-
-      - id: REVIEW_STORY_PR_END
-        type: end-event
-        name: "PR Merged (or Not a Story)"
-
-    sequence-flows:
-      - {from: GATE_STORY_PR,  to: OPEN_STORY_PR,       when: "ticket-kind == story"}
-      - {from: GATE_STORY_PR,  to: REVIEW_STORY_PR_END}
-      - {from: OPEN_STORY_PR, to: REVIEW_STORY_PR_END}
-
+  # The engine PR step as a call (optivem/gh-optivem#296), so its pr-title /
+  # pr-body / pr-base / message params are expanded when it is reached, from
+  # the State the unit's earlier steps wrote. It runs in the caller's unit.
+  # A story opens no PR (optivem/gh-optivem#397); characterize and the
+  # diagram regeneration still do.
   review-pr:
     name: "Review PR"
     start: OPEN_REVIEW_PR

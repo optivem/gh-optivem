@@ -376,7 +376,7 @@ flowchart TD
     RECORD_BEHAVIOUR_BASE[[Record Behaviour Base]]
     RESOLVE_TEST_USE_CASES[[Resolve Use Cases to Verify]]
     GATE_TIDY_ACCEPTANCE_TESTS{"Tidy Acceptance Tests (Opted In)?"}
-    TIDY_AND_REVIEW_TESTS["Tidy Tests and Open the Tests PR — see § tidy-and-review-tests<br/>pr-label = tests<br/>task-name = tidy-tests"]
+    TIDY_AND_REVIEW_TESTS["Tidy Tests and Open the Tests PR — see § tidy-and-review-tests<br/>task-name = tidy-tests"]
     REFACTOR_AND_VERIFY_TESTS["Refactor and Verify Tests<br/>task-name = refactor-tests"]
     CHECK_BEHAVIOUR_UNCHANGED[[Check Acceptance Tests and DSL Interface Unchanged]]
     GATE_BEHAVIOUR_UNCHANGED{Behaviour Unchanged?}
@@ -1640,22 +1640,6 @@ flowchart TD
     class OPEN_REVIEW_PR serviceNode
 ```
 
-## Review Story PR
-
-```mermaid
-flowchart TD
-    GATE_STORY_PR{Story?}
-    OPEN_STORY_PR[[Open the PR and Wait for Its Merge]]
-    REVIEW_STORY_PR_END(( ))
-
-    GATE_STORY_PR -- Story --> OPEN_STORY_PR
-    GATE_STORY_PR --> REVIEW_STORY_PR_END
-    OPEN_STORY_PR --> REVIEW_STORY_PR_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class OPEN_STORY_PR serviceNode
-```
-
 ## Setup Tests
 
 ```mermaid
@@ -1664,24 +1648,6 @@ flowchart TD
     SETUP_TESTS_END(( ))
 
     EXECUTE_COMMAND --> SETUP_TESTS_END
-```
-
-## Start Story Branch
-
-```mermaid
-flowchart TD
-    GATE_STORY_BRANCH{Story?}
-    MARK_STORY_IN_PROGRESS[[Mark IN PROGRESS]]
-    START_STORY_BRANCH_END(( ))
-    START_REVIEW_BRANCH[[Check Out the Story Branch]]
-
-    GATE_STORY_BRANCH -- Story --> MARK_STORY_IN_PROGRESS
-    GATE_STORY_BRANCH --> START_STORY_BRANCH_END
-    MARK_STORY_IN_PROGRESS --> START_REVIEW_BRANCH
-    START_REVIEW_BRANCH --> START_STORY_BRANCH_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class MARK_STORY_IN_PROGRESS,START_REVIEW_BRANCH serviceNode
 ```
 
 ## Start System (Restart)

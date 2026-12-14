@@ -148,7 +148,7 @@ func (a actions) parkWork(ctx *statemachine.Context, gate string) (string, error
 		return "", err
 	}
 	base := current
-	if strings.HasPrefix(current, prstep.BranchPrefix) || strings.HasPrefix(current, prstep.StoryBranchPrefix) {
+	if strings.HasPrefix(current, prstep.BranchPrefix) {
 		if base = strings.TrimSpace(ctx.GetString(CtxKeyReviewBase)); base == "" {
 			if base, err = repo.DefaultBranch(); err != nil {
 				return "", err

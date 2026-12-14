@@ -255,12 +255,6 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("criteria-deleted", func(ctx *statemachine.Context) statemachine.Outcome {
 		return boolStateGate(ctx, "criteria-deleted")
 	})
-	// trunk-ci-green: story-stage stamps it once the story's code PR (or
-	// its one CI fix PR) is merged; false after move-after-merge hands the
-	// ticket to a person (optivem/gh-optivem#322).
-	r.Register("trunk-ci-green", func(ctx *statemachine.Context) statemachine.Outcome {
-		return boolStateGate(ctx, "trunk-ci-green")
-	})
 	// commit-stage-green: wait-commit-stage stamps it from the commit stage
 	// run of the story's pushed code (optivem/gh-optivem#393).
 	r.Register("commit-stage-green", func(ctx *statemachine.Context) statemachine.Outcome {
