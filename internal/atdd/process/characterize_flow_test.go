@@ -296,6 +296,12 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 	case "record-start-commits",
 		"validate-channels-registered", "validate-external-systems-registered",
 		"snapshot-working-tree", "snapshot-stand-ins", "read-coverage-baseline":
+	case "find-coverage-gap":
+		// A first run: the whole system is scanned (cover_legacy_gap_test.go
+		// covers the real scan).
+		if _, ok := ctx.State["coverage-gap-left"]; !ok {
+			ctx.Set("coverage-gap-left", true)
+		}
 	case "check-weak-assertions":
 		// As gateTestCheck on characterize: a finding stamps the gate false
 		// and becomes the failure output, it does not fail the step.
@@ -1432,7 +1438,9 @@ func TestCharacterize_AllCoveredCall(t *testing.T) {
 func TestCharacterize_Wiring(t *testing.T) {
 	eng := loadSnapshot(t)
 	ch := eng.Processes["characterize"]
-	wantEdge(t, ch, "START_SYSTEM", "USE_CASE_DIAGRAM", "")
+	wantEdge(t, ch, "START_SYSTEM", "FIND_COVERAGE_GAP", "")
+	wantEdge(t, ch, "GATE_COVERAGE_GAP_LEFT", "USE_CASE_DIAGRAM", "coverage-gap-left == true")
+	wantEdge(t, ch, "GATE_COVERAGE_GAP_LEFT", "PICK_USE_CASE", "coverage-gap-left == false")
 	// One use case per call, picked in code (optivem/gh-optivem#306).
 	wantEdge(t, ch, "USE_CASE_DIAGRAM", "PICK_USE_CASE", "")
 	wantEdge(t, ch, "PICK_USE_CASE", "GATE_USE_CASE_LEFT", "")

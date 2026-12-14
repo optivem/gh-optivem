@@ -1709,8 +1709,24 @@ processes:
         process: start-system
         name: "Start System Once"
 
+      # What to scan for use cases the baseline misses (optivem/gh-optivem#383):
+      # the system files changed since the last #characterize commit, or the
+      # whole system when there is none. A rerun with no change skips the
+      # diagram; a rerun with changes is a new diagram round (its own PR)
+      # whose writer adds only the new use cases (State coverage-gap).
+      - id: FIND_COVERAGE_GAP
+        type: service-task
+        action: find-coverage-gap
+        name: "Find the Coverage Gap"
+
+      - id: GATE_COVERAGE_GAP_LEFT
+        type: branch
+        binding: coverage-gap-left
+        name: "Anything to Scan for New Use Cases?"
+
       # A resumable unit (driver resumableUnits) whose review PR the driver's
-      # review probe checks before it runs (characterize only).
+      # review probe checks before it runs (characterize only). A gap round
+      # adds coverage-gap-round to its unit id (driver resumeUnitKeyState).
       - id: USE_CASE_DIAGRAM
         type: sub-flow
         process: write-and-review-legacy-use-case-diagram
@@ -1752,7 +1768,10 @@ processes:
     sequence-flows:
       - {from: RECORD_START_COMMITS,   to: READ_COVERAGE_BASELINE}
       - {from: READ_COVERAGE_BASELINE, to: START_SYSTEM}
-      - {from: START_SYSTEM,         to: USE_CASE_DIAGRAM}
+      - {from: START_SYSTEM,         to: FIND_COVERAGE_GAP}
+      - {from: FIND_COVERAGE_GAP,    to: GATE_COVERAGE_GAP_LEFT}
+      - {from: GATE_COVERAGE_GAP_LEFT, to: USE_CASE_DIAGRAM, when: "coverage-gap-left == true"}
+      - {from: GATE_COVERAGE_GAP_LEFT, to: PICK_USE_CASE,    when: "coverage-gap-left == false"}
       - {from: USE_CASE_DIAGRAM,      to: PICK_USE_CASE}
       - {from: PICK_USE_CASE,         to: GATE_USE_CASE_LEFT}
       - {from: GATE_USE_CASE_LEFT,    to: CHARACTERIZE_USE_CASE, when: "use-case-left == true"}

@@ -1744,6 +1744,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			ReviewFindings:      ctx.GetString("review-revision-findings"),
 			RefinementFeedback:  ctx.GetString("refinement-feedback"),
 			Feedback:            ctx.GetString(stateFeedback),
+			CoverageGap:         ctx.GetString(actions.CtxKeyCoverageGap),
 			ParsedConcepts:      ctx.GetString("parsed_concepts"),
 			VerifyFailureOutput: ctx.GetString("verify_failure_output"),
 			ChangedFiles:        fixChangedFiles(ctx, agentName, opts.RepoPath),

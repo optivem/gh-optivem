@@ -174,6 +174,8 @@ flowchart TD
     RECORD_START_COMMITS[[Record System Start Commits]]
     READ_COVERAGE_BASELINE[[Read the Coverage Baseline]]
     START_SYSTEM[Start System Once — see § start-system]
+    FIND_COVERAGE_GAP[[Find the Coverage Gap]]
+    GATE_COVERAGE_GAP_LEFT{Anything to Scan for New Use Cases?}
     USE_CASE_DIAGRAM["Write the Use Case Diagram and Have It Confirmed in a PR — see § write-and-review-legacy-use-case-diagram<br/>pr-body = The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human; to have the diagram written again, close it and delete its branch, then run characterize again.<br/>pr-title = Characterize: use case diagram and priorities"]
     PICK_USE_CASE[[Pick the Highest-Priority Uncovered Use Case]]
     GATE_USE_CASE_LEFT{Use Case Left?}
@@ -184,7 +186,10 @@ flowchart TD
 
     RECORD_START_COMMITS --> READ_COVERAGE_BASELINE
     READ_COVERAGE_BASELINE --> START_SYSTEM
-    START_SYSTEM --> USE_CASE_DIAGRAM
+    START_SYSTEM --> FIND_COVERAGE_GAP
+    FIND_COVERAGE_GAP --> GATE_COVERAGE_GAP_LEFT
+    GATE_COVERAGE_GAP_LEFT -- Yes --> USE_CASE_DIAGRAM
+    GATE_COVERAGE_GAP_LEFT -- No --> PICK_USE_CASE
     USE_CASE_DIAGRAM --> PICK_USE_CASE
     PICK_USE_CASE --> GATE_USE_CASE_LEFT
     GATE_USE_CASE_LEFT -- Yes --> CHARACTERIZE_USE_CASE
@@ -194,7 +199,7 @@ flowchart TD
     STOP_SYSTEM --> CHARACTERIZE_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class PICK_USE_CASE,READ_COVERAGE_BASELINE,RECORD_START_COMMITS serviceNode
+    class FIND_COVERAGE_GAP,PICK_USE_CASE,READ_COVERAGE_BASELINE,RECORD_START_COMMITS serviceNode
 ```
 
 ## Refine Backlog Item

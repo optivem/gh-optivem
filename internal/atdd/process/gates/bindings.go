@@ -211,6 +211,12 @@ func RegisterAll(r *Registry, deps Deps) {
 	// refactor-test-structure to its branch, wider-scoped agent and reviewed PR.
 	r.Register("tidy-acceptance-tests", b.tidyAcceptanceTests)
 	r.Register("use-case-left", b.useCaseLeft)
+	// coverage-gap-left: find-coverage-gap found something to scan for new
+	// use cases (a first run, or system changes since the last #characterize
+	// commit; optivem/gh-optivem#383). It always stamps it.
+	r.Register("coverage-gap-left", func(ctx *statemachine.Context) statemachine.Outcome {
+		return boolStateGate(ctx, "coverage-gap-left")
+	})
 	// dependency-to-spec-left: next-unspecced-dependency found a use case the
 	// current one depends on with no spec yet (optivem/gh-optivem#307).
 	r.Register("dependency-to-spec-left", b.dependencyToSpecLeft)

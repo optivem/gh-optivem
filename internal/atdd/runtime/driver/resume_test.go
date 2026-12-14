@@ -115,11 +115,26 @@ func TestGitResumeProbe_HistoryReadErrorPropagates(t *testing.T) {
 // TestNewResumeConfig_ScopesUnitsToUseCase: characterize runs its layer units
 // once per use case, so the unit id carries use-case-id, then the use case's
 // redo suffix (optivem/gh-optivem#352; empty on a first pass, so the id is
-// unchanged).
+// unchanged), then the use case diagram's gap round (optivem/gh-optivem#383;
+// empty on the first diagram and cleared before any use case unit).
 func TestNewResumeConfig_ScopesUnitsToUseCase(t *testing.T) {
 	cfg := newResumeConfig(t.TempDir(), nil)
-	if len(cfg.UnitKeyState) != 2 || cfg.UnitKeyState[0] != "use-case-id" || cfg.UnitKeyState[1] != "use-case-redo" {
-		t.Errorf("UnitKeyState = %q, want [use-case-id use-case-redo]", cfg.UnitKeyState)
+	if len(cfg.UnitKeyState) != 3 || cfg.UnitKeyState[0] != "use-case-id" || cfg.UnitKeyState[1] != "use-case-redo" || cfg.UnitKeyState[2] != "coverage-gap-round" {
+		t.Errorf("UnitKeyState = %q, want [use-case-id use-case-redo coverage-gap-round]", cfg.UnitKeyState)
+	}
+}
+
+// A gap round's diagram unit opens a review PR like the first diagram
+// (optivem/gh-optivem#383).
+func TestIsCharacterizeReviewUnit_GapRound(t *testing.T) {
+	for unit, want := range map[string]bool{
+		"characterize@USE_CASE_DIAGRAM":                  true,
+		"characterize@USE_CASE_DIAGRAM@gap-0123456789ab": true,
+		"characterize@USE_CASE_DIAGRAMS":                 false,
+	} {
+		if got := isCharacterizeReviewUnit(unit); got != want {
+			t.Errorf("isCharacterizeReviewUnit(%q) = %v, want %v", unit, got, want)
+		}
 	}
 }
 

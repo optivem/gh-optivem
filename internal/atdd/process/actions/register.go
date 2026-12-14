@@ -229,6 +229,10 @@ func RegisterAll(r *Registry, deps Deps) {
 	// characterize proposes anything, moving a manual diagram into
 	// ${use-cases-path} first (optivem/gh-optivem#382, cover_legacy_baseline.go).
 	r.Register(ActionReadCoverageBaseline, a.readCoverageBaseline)
+	// find-coverage-gap decides what the diagram writer scans for new use
+	// cases: the diff since the last #characterize commit, or the whole
+	// system when there is none (optivem/gh-optivem#383, cover_legacy_gap.go).
+	r.Register(ActionFindCoverageGap, a.findCoverageGap)
 	r.Register("pick-next-use-case", a.pickNextUseCase)
 	r.Register("next-unspecced-dependency", a.nextUnspeccedDependency)
 	// check-use-case-specced skips the spec unit of a use case an earlier

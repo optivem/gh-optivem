@@ -44,7 +44,12 @@ var resumeExcludeParams = []string{"external-system-name"}
 // unchanged). A use case characterized again after its merged tests were
 // reverted adds its redo suffix (optivem/gh-optivem#352), so its units get
 // new ids and a new review branch; empty on a first pass.
-var resumeUnitKeyState = []string{actions.CtxKeyUseCaseID, actions.CtxKeyUseCaseRedo}
+//
+// The use case diagram's gap round (optivem/gh-optivem#383): a rerun with
+// system changes since the last #characterize commit writes the diagram
+// again under its own unit id, so a merged earlier diagram does not skip it;
+// pick-next-use-case clears it before any use case unit.
+var resumeUnitKeyState = []string{actions.CtxKeyUseCaseID, actions.CtxKeyUseCaseRedo, actions.CtxKeyCoverageGapRound}
 
 // resumeExtraStateKeys are derived state keys (not declared agent outputs)
 // that later steps read and a skipped unit must therefore restore.
@@ -83,6 +88,7 @@ func newResumeConfig(repoPath string, log io.Writer) *statemachine.ResumeConfig 
 // (optivem/gh-optivem#296, unit ids end in the use case id).
 func isCharacterizeReviewUnit(unit string) bool {
 	return unit == "characterize@USE_CASE_DIAGRAM" ||
+		strings.HasPrefix(unit, "characterize@USE_CASE_DIAGRAM@") ||
 		strings.HasPrefix(unit, actions.CharacterizeSpecUnitPrefix) ||
 		strings.HasPrefix(unit, actions.CharacterizeTestsUnitPrefix)
 }

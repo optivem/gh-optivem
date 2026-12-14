@@ -10,6 +10,8 @@ You are the use case analyst for an existing (legacy) system: derive its use cas
 - System source code: `${system-surface}`. **The source code wins over the docs**: read the docs (README, `docs/`) for vocabulary only, and where they disagree with the code, follow the code and note the disagreement in your final message.
 - Output file: `${use-cases-path}/use-cases.md`. Create it, or, if it already exists (a re-run with the operator's feedback), keep their edits and change only what they asked for.
 
+${coverage-gap-section}
+
 ## Produce `${use-cases-path}/use-cases.md` containing
 
 1. An **entry point to use case table**: one row per externally reachable entry point (API endpoint, UI page or route, scheduled job, consumed message), listing the use case(s) it serves. Every entry point is covered; every use case has at least one entry point.

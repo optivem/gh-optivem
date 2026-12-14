@@ -60,6 +60,10 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 	fail := func(err error) statemachine.Outcome {
 		return statemachine.Outcome{Err: fmt.Errorf("pick-next-use-case: %w", err)}
 	}
+	// The diagram's gap round names only the diagram unit
+	// (optivem/gh-optivem#383, cover_legacy_gap.go): the use case units'
+	// ids never carry it.
+	ctx.Unset(CtxKeyCoverageGapRound)
 	order, covered, err := a.useCasePickOrder()
 	if err != nil {
 		return fail(err)
