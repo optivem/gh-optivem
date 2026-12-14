@@ -296,6 +296,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	// Inner-loop mode fork (none | test-after | tdd) for the component a
 	// system dispatch targets; resolve-inner-loop stamps the value.
 	r.Register("inner-loop-mode", b.innerLoopMode)
+	// Plain `system start` or `--restart` after a system change;
+	// resolve-system-start stamps the bool.
+	r.Register("system-start-restart", b.systemStartRestart)
 	r.Register("refactor-type-choice", b.refactorTypeChoice)
 	r.Register(stateApprovalOutcome, b.approvalOutcome)
 	r.Register("outputs-and-scopes-valid", b.outputsAndScopesValid)
@@ -834,6 +837,14 @@ func (b bindings) externalSystemTouched(ctx *statemachine.Context) statemachine.
 // externalSystemTouched.
 func (b bindings) channelTouched(ctx *statemachine.Context) statemachine.Outcome {
 	return boolStateGate(ctx, "channel-touched")
+}
+
+// systemStartRestart is GATE_SYSTEM_RESTART: it routes implement-and-verify-
+// system to `system start --restart` (true: the change touches a migration or
+// stub mappings) or a plain `system start` (false). Strict — a missing key
+// means resolve-system-start did not run before the gate.
+func (b bindings) systemStartRestart(ctx *statemachine.Context) statemachine.Outcome {
+	return boolStateGate(ctx, "system-start-restart")
 }
 
 // innerLoopMode is GATE_INNER_LOOP: it routes implement-and-verify-system on

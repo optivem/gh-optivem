@@ -91,6 +91,8 @@ func codeReviewActionFn(realActions *actions.Registry, run *codeReviewRun, realG
 				ctx.Set("channel-touched", true)
 			case "resolve-inner-loop":
 				ctx.Set("inner-loop-mode", "none")
+			case "resolve-system-start":
+				ctx.Set("system-start-restart", false)
 			case "run-command":
 				recordRunCommand(ctx, run)
 			case "start-review-branch", "open-review-pr":

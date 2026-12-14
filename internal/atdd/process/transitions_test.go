@@ -1059,6 +1059,15 @@ func TestChannelTouchedGuard_Wiring(t *testing.T) {
 	if got := sys.Nodes["GATE_INNER_LOOP"].Raw.Binding; got != "inner-loop-mode" {
 		t.Errorf("GATE_INNER_LOOP binding = %q, want inner-loop-mode", got)
 	}
+	wantEdge(t, sys, "RUN_ACTION", "RESOLVE_SYSTEM_START", "")
+	wantEdge(t, sys, "RESOLVE_SYSTEM_START", "GATE_SYSTEM_RESTART", "")
+	wantEdge(t, sys, "GATE_SYSTEM_RESTART", "START_SYSTEM", "system-start-restart == false")
+	wantEdge(t, sys, "GATE_SYSTEM_RESTART", "RESTART_SYSTEM", "system-start-restart == true")
+	wantEdge(t, sys, "START_SYSTEM", "VERIFY_TESTS_PASS", "")
+	wantEdge(t, sys, "RESTART_SYSTEM", "VERIFY_TESTS_PASS", "")
+	if _, ok := sys.Nodes["BUILD_SYSTEM"]; ok {
+		t.Error("implement-and-verify-system still has BUILD_SYSTEM: system start builds the changed images itself")
+	}
 	wantEdge(t, sys, "VERIFY_TESTS_PASS", "GATE_INNER_LOOP", "")
 	wantEdge(t, sys, "GATE_INNER_LOOP", "COMMIT_SYSTEM", "inner-loop-mode == none")
 	wantEdge(t, sys, "GATE_INNER_LOOP", "VERIFY_INNER_LOOP", "inner-loop-mode == test-after")

@@ -86,6 +86,9 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("resolve-channel", a.resolveChannel)
 	// Inner-loop mode of the dispatch's component, stamped for GATE_INNER_LOOP.
 	r.Register("resolve-inner-loop", a.resolveInnerLoop)
+	// Plain start or --restart after a system change, stamped for
+	// GATE_SYSTEM_RESTART: --restart only for a migration or stub-mapping change.
+	r.Register("resolve-system-start", a.resolveSystemStart)
 	// MARK_* state-transition service tasks (per plan
 	// 20260526-1220-fix-mark-ticket-state-transition-routing.md). Each
 	// dispatches Tracker.SetStatus against the ticketing-system column the

@@ -62,9 +62,9 @@ your imports and remove every one your code no longer references.
 Compiling is the **floor** for author agents — the stateless ones that
 write code and exit. The `system-implementer` role is the deliberate
 exception: compile-green is not its done-signal. After implementing, it
-is expected to build, (re)start the system, and run its own
+is expected to start the system and run its own
 `acceptance-<channel>` slice via the existing
-`gh optivem system build` → `gh optivem system start --restart` →
+`gh optivem system start` (`--restart` after a migration or stub-mapping change) →
 `gh optivem system-test run --suite acceptance-<channel> --test <the story's test names>` commands, then debug
 and re-run until that slice passes. For this role, running that slice is
 part of the job, not a downstream-only step — your own task body owns the

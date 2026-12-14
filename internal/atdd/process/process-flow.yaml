@@ -3332,12 +3332,11 @@ processes:
   #
   # Independent-verdict contract (plan 20260622-1123): when `action` is
   # `implement-system`, the system-implementer now self-verifies inside its
-  # own dispatch — it runs the same build → start --restart →
-  # acceptance-${channel} trio and converges its slice to green before
-  # exiting. The post-implement BUILD_SYSTEM → START_SYSTEM →
-  # VERIFY_TESTS_PASS below is deliberately KEPT as an independent
-  # *confirmation* of that self-report (never trusted on faith) — same trio,
-  # run fresh by the engine. It is no longer expected to be where a
+  # own dispatch — it runs the same system start → acceptance-${channel}
+  # pair and converges its slice to green before exiting. The post-implement
+  # START_SYSTEM (or RESTART_SYSTEM) → VERIFY_TESTS_PASS below is deliberately
+  # KEPT as an independent *confirmation* of that self-report (never trusted
+  # on faith) — same pair, run fresh by the engine. It is no longer expected to be where a
   # compile-only miss is first discovered; on a converged dispatch it
   # confirms green on the first run. It still owns the authoritative verdict
   # and the bounded escalation: only when the agent exits not-green (its
@@ -3399,15 +3398,31 @@ processes:
         process: ${action}
         name: "Run the Configured Agent"
 
-      - id: BUILD_SYSTEM
-        type: sub-flow
-        process: build-system
-        name: "Build the System"
+      # One start after the system change, no separate build: a plain
+      # `system start` runs `up -d --build`, which rebuilds and recreates just
+      # the services whose image changed. resolve-system-start picks
+      # `--restart` only when the change touches what that misses: a
+      # migration (Flyway re-runs only on a recreate) or bind-mounted stub
+      # mappings (WireMock reloads them only on a recreate).
+      - id: RESOLVE_SYSTEM_START
+        type: service-task
+        action: resolve-system-start
+        name: "Resolve System Start"
+
+      - id: GATE_SYSTEM_RESTART
+        type: branch
+        binding: system-start-restart
+        name: "Migration or Stub Change?"
 
       - id: START_SYSTEM
         type: sub-flow
-        process: start-system-restart
+        process: start-system
         name: "Start the System"
+
+      - id: RESTART_SYSTEM
+        type: sub-flow
+        process: start-system-restart
+        name: "Restart the System"
 
       - id: VERIFY_TESTS_PASS
         type: sub-flow
@@ -3465,9 +3480,12 @@ processes:
       - {from: GATE_CHANNEL_TOUCHED, to: RESOLVE_INNER_LOOP, when: "channel-touched == true"}
       - {from: GATE_CHANNEL_TOUCHED, to: CHANNEL_SKIPPED, when: "channel-touched == false"}
       - {from: RESOLVE_INNER_LOOP, to: RUN_ACTION}
-      - {from: RUN_ACTION, to: BUILD_SYSTEM}
-      - {from: BUILD_SYSTEM,      to: START_SYSTEM}
-      - {from: START_SYSTEM,      to: VERIFY_TESTS_PASS}
+      - {from: RUN_ACTION,           to: RESOLVE_SYSTEM_START}
+      - {from: RESOLVE_SYSTEM_START, to: GATE_SYSTEM_RESTART}
+      - {from: GATE_SYSTEM_RESTART,  to: START_SYSTEM,   when: "system-start-restart == false"}
+      - {from: GATE_SYSTEM_RESTART,  to: RESTART_SYSTEM, when: "system-start-restart == true"}
+      - {from: START_SYSTEM,         to: VERIFY_TESTS_PASS}
+      - {from: RESTART_SYSTEM,       to: VERIFY_TESTS_PASS}
       - {from: VERIFY_TESTS_PASS, to: GATE_INNER_LOOP}
       - {from: GATE_INNER_LOOP,   to: COMMIT_SYSTEM,              when: "inner-loop-mode == none"}
       - {from: GATE_INNER_LOOP,   to: VERIFY_INNER_LOOP,          when: "inner-loop-mode == test-after"}
@@ -5365,26 +5383,27 @@ processes:
   # a parameterised flag — the workflow engine has no per-param defaulting, so
   # the "do I restart?" decision lives in the process name.
   #
-  # `start-system` — `runner.Up` short-circuits with the "already running,
-  # skipping restart" optimisation when the system is healthy
-  # (`internal/runner/system.go:131`). Correct for callers that run *before*
-  # a system build (RED-side test-write phases, pre-verify safety calls).
+  # `start-system` — `runner.Up` runs `up -d --build` (internal/build/runner/
+  # system.go): a healthy stack gets no `down`, and Compose rebuilds and
+  # recreates just the services whose image changed, so new app code is
+  # picked up without a separate `system build`. A stack that is not healthy
+  # is torn down first. What it misses is what lives outside an image: a
+  # service whose image did not change is not recreated, so bind-mounted
+  # WireMock stub mappings are not reloaded and the Flyway sidecar does not
+  # re-run a new migration.
   #
-  # `start-system-restart` — callers that run *after* `build-system` MUST
-  # use this variant so `runner.Up` recreates the changed services from the
-  # freshly-built image. `--restart` is *incremental*: it rebuilds and
-  # force-recreates every non-persistent service in place
-  # (`up -d --build --force-recreate --no-deps`) while leaving postgres and its
-  # data volume running — no full down/up — so new app code, changed stubs and
-  # new migrations are all picked up cheaply. Without `--restart`, `Up`
-  # short-circuits on the already-healthy stack, the new image is never
-  # instantiated, and the verify step runs against stale code — every test then
-  # exercises pre-build code and the orchestrator mis-routes the resulting
-  # failures to `fix-unexpected-failing-tests`.
+  # `start-system-restart` — `--restart` rebuilds and force-recreates every
+  # non-persistent service in place (`up -d --build --force-recreate
+  # --no-deps`) while leaving postgres and its data volume running — no full
+  # down/up — so changed stubs and new migrations are picked up too. It costs
+  # more (every service is recreated), so a caller uses it only when the
+  # change needs it.
   #
-  # Current restart-required callers (all dispatch `start-system-restart`):
+  # Current callers of `start-system-restart`:
   #
-  #   - `implement-and-verify-system` — `START_SYSTEM` after `BUILD_SYSTEM`.
+  #   - `implement-and-verify-system` — `RESTART_SYSTEM`, chosen by
+  #     resolve-system-start only when the system change touches a migration
+  #     or stub mappings; a code-only change takes the plain `START_SYSTEM`.
   #   - `refresh-external-producer` — `START_SYSTEM` after `BUILD_SYSTEM`
   #     (per-ticket branch), called by `reconcile-external-contract-producer`
   #     after the driver adapter, simulator and stub implements.

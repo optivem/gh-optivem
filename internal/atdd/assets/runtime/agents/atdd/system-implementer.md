@@ -34,15 +34,14 @@ ${inner-loop-section}
 3. When the AT asserts persisted state (a column read/written, an audit-log entry, a soft-delete tombstone, etc.) **and** `common: true` **and** the project has a migration set (your scope block lists a `system-db-migration-path` entry), also add a schema migration under that shared migration set — a single timestamped SQL file in the Flyway naming convention (`V{YYYYMMDDHHMMSS}__{description}.sql`, forward-only, no undo). The migration belongs to the common layer, so it is authored once on the first channel and not repeated on later channels. Read the existing migrations first to see the current schema; do not redeclare columns that already exist. Author a single timestamped file in the migration set. If the scope block lists no `system-db-migration-path`, the project has no migration set: do not create one.
 4. **Self-verify by running your `${channel}` acceptance slice — the run is the gate, not your own judgment.** Compile-green is not done; a passing `acceptance-${channel}` run is. After implementing, converge your slice to green against a real test run:
 
-   1. Build, (re)start the system, then run **only** your channel's slice:
-      - `gh optivem system build`
-      - `gh optivem system start --restart`
+   1. Start the system, then run **only** your channel's slice:
+      - `gh optivem system start` — it rebuilds and recreates just the services whose code changed, so no separate build is needed. Use `gh optivem system start --restart` instead when you added or changed a migration or stub mappings: a plain start does not re-run migrations or reload the mounted stub mappings.
       - `gh optivem system-test run --suite acceptance-${channel} --test ${test-names}`
 
       `${test-names}` is the story's new acceptance tests (comma-separated). They are on the expected-to-fail list until the system side is done, and a run without a test filter tolerates a listed test's failure; the `--test` filter makes the run report their real result, as the engine's own verify run does. Always run with it.
    2. Read the outcome and act on its kind — distinguish an **infra** failure from a **test** failure:
-      - **Build or start failure (infra):** the system did not compile or did not come up (a bad migration, a broken wiring, a startup error). This is an error in your own production code or migration, **not** a test verdict — fix the cause and re-run from the build step.
-      - **Test failure:** the slice ran and one or more scenarios are red (e.g. `Order line for SKU 'DELL-XPS' not found`). Read the failure, form a hypothesis about which production code path under the system surface (`${system-surface}`) is wrong or missing, fix it, and re-run the trio.
+      - **Build or start failure (infra):** the system did not compile or did not come up (a bad migration, a broken wiring, a startup error). This is an error in your own production code or migration, **not** a test verdict — fix the cause and re-run from the start step.
+      - **Test failure:** the slice ran and one or more scenarios are red (e.g. `Order line for SKU 'DELL-XPS' not found`). Read the failure, form a hypothesis about which production code path under the system surface (`${system-surface}`) is wrong or missing, fix it, and re-run the start and the slice.
       - **All green:** the `${channel}` slice passes — you are done; exit cleanly.
    3. Repeat until the slice is green or the stop rule below fires.
 

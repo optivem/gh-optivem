@@ -109,6 +109,7 @@ func (r *storyRepo) CheckoutBranch(b string) error {
 // script: recorded, no effect.
 var storyScripted = map[string]bool{
 	"list-pending-tests": true, "remove-pending-tests": true, "apply-ac-policy": true, "resolve-inner-loop": true,
+	"resolve-system-start":  true,
 	"check-refactor-signal": true, "record-behaviour-base": true, "check-behaviour-unchanged": true,
 }
 
@@ -229,6 +230,13 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[str
 			switch name {
 			case "resolve-inner-loop":
 				ctx.Set("inner-loop-mode", "none")
+			case "resolve-system-start":
+				// A code-only change unless the test's setup preset a
+				// migration or stub-mapping change (system_start_test.go
+				// covers the real check).
+				if _, ok := ctx.State["system-start-restart"]; !ok {
+					ctx.Set("system-start-restart", false)
+				}
 			case "apply-ac-policy":
 				ctx.Set("criteria-deleted", false)
 			case "resolve-test-use-cases":
@@ -542,6 +550,43 @@ func TestStoryFlow_RefactorSignalRefactorsSystemBeforeTheCodePR(t *testing.T) {
 	if approvals := eventsWithPrefix(w.run.events, "approve:"); len(approvals) != 0 {
 		t.Errorf("approvals = %q, want none", approvals)
 	}
+}
+
+// After the system side is written, a code-only change starts the system once
+// with a plain `system start`: no separate build and no --restart
+// (optivem/gh-optivem#331).
+func TestStoryFlow_CodeOnlyChangeStartsTheSystemOnce(t *testing.T) {
+	w := runStory(t, "story", map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+	}, nil)
+	after := eventsAfterImplementer(t, w.run)
+	if slices.Contains(after, "cmd:build-system") || slices.Contains(after, "cmd:start-system-restart") {
+		t.Errorf("code-only change ran a build or a restart; trail after the implementer:\n  %s", strings.Join(after, "\n  "))
+	}
+	w.run.wantInOrder(t, "agent:system-implementer", "action:resolve-system-start", "cmd:start-system", "pr:code:story/1-code")
+}
+
+// A system change that touches a migration or stub mappings restarts the
+// system instead: a plain start would miss both (optivem/gh-optivem#331).
+func TestStoryFlow_MigrationOrStubChangeRestartsTheSystem(t *testing.T) {
+	w := runStory(t, "story", map[string]prstep.PR{
+		"story/1-tests": {Number: 3, URL: "https://github.com/o/r/pull/3", State: "MERGED", Head: "story/1-tests", Base: "main"},
+	}, func(ctx *statemachine.Context) { ctx.Set("system-start-restart", true) })
+	after := eventsAfterImplementer(t, w.run)
+	if slices.Contains(after, "cmd:build-system") {
+		t.Errorf("restart path ran a separate build; trail after the implementer:\n  %s", strings.Join(after, "\n  "))
+	}
+	w.run.wantInOrder(t, "agent:system-implementer", "action:resolve-system-start", "cmd:start-system-restart", "pr:code:story/1-code")
+}
+
+// eventsAfterImplementer is the trail after the system implementer's dispatch.
+func eventsAfterImplementer(t *testing.T, run *charRun) []string {
+	t.Helper()
+	i := run.index("agent:system-implementer")
+	if i < 0 {
+		t.Fatalf("system-implementer never ran; err %v, trail:\n  %s", run.err, strings.Join(run.events, "\n  "))
+	}
+	return run.events[i+1:]
 }
 
 // No story path reaches the refactor menu or a cycle a story must not run
