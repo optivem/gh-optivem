@@ -1,0 +1,90 @@
+package ticketstatus
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+)
+
+func TestStoryStatus(t *testing.T) {
+	if s, err := StoryStatus([]string{"bug", "status:development-done"}); err != nil || s != StatusDevelopmentDone {
+		t.Fatalf("got %q, %v", s, err)
+	}
+	if s, err := StoryStatus([]string{"bug"}); err != nil || s != "" {
+		t.Fatalf("no status label: got %q, %v", s, err)
+	}
+	if _, err := StoryStatus([]string{"status:nope"}); err == nil {
+		t.Fatal("unknown label must fail")
+	}
+	if _, err := StoryStatus([]string{"status:ready", "status:in-acceptance"}); err == nil {
+		t.Fatal("two labels must fail")
+	}
+}
+
+func TestRecordedTestsAndCountAcceptanceFailed(t *testing.T) {
+	cs := []tracker.Comment{
+		{Body: "Acceptance failed: http://run/1"},
+		{Body: tracker.FormatStoryTests("#5", "abc", []string{"shouldA", "shouldB"})},
+		{Body: "  Acceptance failed: http://run/2\n\nThis story's acceptance tests failed"},
+		{Body: "nice"},
+	}
+	names, ok := RecordedTests(cs)
+	if !ok || len(names) != 2 || names[1] != "shouldB" {
+		t.Fatalf("got %v %v", names, ok)
+	}
+	if n := CountAcceptanceFailed(cs); n != 2 {
+		t.Fatalf("count %d", n)
+	}
+	if _, ok := RecordedTests(cs[:1]); ok {
+		t.Fatal("no Story tests comment")
+	}
+}
+
+func TestEnsureLabel(t *testing.T) {
+	gh := &fakeGh{t: t}
+	gh.on("repos/o/r/labels/P0", "{}", nil)
+	if err := EnsureLabel(context.Background(), gh, "o/r", "P0", "b60205", "d"); err != nil || gh.called("-X POST") {
+		t.Fatalf("existing label: %v %v", err, gh.calls)
+	}
+	gh = &fakeGh{t: t}
+	gh.on("-X POST repos/o/r/labels", "{}", nil)
+	gh.on("repos/o/r/labels/regression", "", errors.New("gh api: HTTP 404: Not Found"))
+	if err := EnsureLabel(context.Background(), gh, "o/r", "regression", "b60205", "d"); err != nil || !gh.called("-X POST repos/o/r/labels -f name=regression") {
+		t.Fatalf("missing label: %v %v", err, gh.calls)
+	}
+	gh = &fakeGh{t: t}
+	gh.on("repos/o/r/labels/x", "", errors.New("gh api: HTTP 403"))
+	if err := EnsureLabel(context.Background(), gh, "o/r", "x", "b60205", "d"); err == nil {
+		t.Fatal("403 must fail")
+	}
+}
+
+func TestCreateIssue(t *testing.T) {
+	gh := &fakeGh{t: t}
+	gh.on("-X POST repos/o/r/issues", `{"number":42}`, nil)
+	ref, err := CreateIssue(context.Background(), gh, "o/r", NewIssue{Title: "T", Body: "B", Type: "Bug", Labels: []string{"regression", "P0"}})
+	if err != nil || ref != (Ref{"o", "r", 42}) || !gh.called("-f type=Bug -f labels[]=regression -f labels[]=P0") {
+		t.Fatalf("got %v %v %v", ref, err, gh.calls)
+	}
+	gh = &fakeGh{t: t}
+	gh.on("-X POST repos/o/r/issues", `{}`, nil)
+	if _, err := CreateIssue(context.Background(), gh, "o/r", NewIssue{Title: "T"}); err == nil {
+		t.Fatal("no number must fail")
+	}
+}
+
+func TestListOpenInStatusFailsLoudly(t *testing.T) {
+	gh := &fakeGh{t: t}
+	gh.on("issues?state=open", "", errors.New("gh api: HTTP 502"))
+	if _, err := ListOpenInStatus(context.Background(), gh, "o/r", StatusInAcceptance); err == nil {
+		t.Fatal("a failed listing is never an empty list")
+	}
+	gh = &fakeGh{t: t}
+	gh.on("issues?state=open", `{"number":3,"labels":[{"name":"status:in-acceptance"}]}`+"\n"+`{"number":4,"labels":[{"name":"status:ready"}]}`, nil)
+	refs, err := ListOpenInStatus(context.Background(), gh, "o/r", StatusInAcceptance)
+	if err != nil || len(refs) != 1 || refs[0] != (Ref{"o", "r", 3}) {
+		t.Fatalf("got %v %v", refs, err)
+	}
+}

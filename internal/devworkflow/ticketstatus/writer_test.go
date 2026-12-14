@@ -3,6 +3,7 @@ package ticketstatus
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -58,13 +59,14 @@ func TestGetIssue(t *testing.T) {
 		"open with status":  {`{"number":5,"state":"open","status":{"name":"In progress"}}`, Issue{Status: "In progress"}},
 		"closed, no status": {`{"number":5,"state":"closed","status":null}`, Issue{Closed: true}},
 		"pull request":      {`{"number":5,"state":"open","pull_request":{"url":"x"}}`, Issue{PullRequest: true}},
+		"labels":            {`{"number":5,"state":"open","labels":[{"name":"status:in-acceptance"},{"name":"story"}]}`, Issue{Labels: []string{"status:in-acceptance", "story"}}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			gh := &fakeGh{t: t}
 			gh.on("issues/5", c.out, nil)
 			got, err := GetIssue(context.Background(), gh, testRef)
-			if err != nil || got != c.want {
+			if err != nil || !reflect.DeepEqual(got, c.want) {
 				t.Fatalf("got %+v, %v", got, err)
 			}
 			if !gh.called("-H " + apiVersion + " repos/o/r/issues/5") {

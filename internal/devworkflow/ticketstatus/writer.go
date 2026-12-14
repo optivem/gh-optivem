@@ -17,9 +17,11 @@ import (
 // (ghtracker.SetIssueStatus: native status plus one `status:` label,
 // optivem/gh-optivem#389).
 const (
-	StatusReady        = tracker.StatusReady
-	StatusInAcceptance = tracker.StatusInAcceptance
-	StatusDone         = tracker.StatusDone
+	StatusReady           = tracker.StatusReady
+	StatusCodeInProgress  = tracker.StatusCodeInProgress
+	StatusDevelopmentDone = tracker.StatusDevelopmentDone
+	StatusInAcceptance    = tracker.StatusInAcceptance
+	StatusDone            = tracker.StatusDone
 )
 
 // apiVersion is the REST API version that reads and writes the native status,
@@ -47,6 +49,7 @@ type Issue struct {
 	PullRequest bool   // the number is a pull request, not an issue
 	Closed      bool   // state is "closed"
 	Status      string // native status name, "" when none is set
+	Labels      []string
 }
 
 // GetIssue reads the ref over REST. A missing issue is ErrIssueNotFound; any
@@ -65,6 +68,9 @@ func GetIssue(ctx context.Context, gh ghtracker.GhRunner, ref Ref) (Issue, error
 		Status      *struct {
 			Name string `json:"name"`
 		} `json:"status"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return Issue{}, fmt.Errorf("ticketstatus: parse %s: %w", ref, err)
@@ -78,6 +84,9 @@ func GetIssue(ctx context.Context, gh ghtracker.GhRunner, ref Ref) (Issue, error
 	}
 	if resp.Status != nil {
 		iss.Status = resp.Status.Name
+	}
+	for _, l := range resp.Labels {
+		iss.Labels = append(iss.Labels, l.Name)
 	}
 	return iss, nil
 }

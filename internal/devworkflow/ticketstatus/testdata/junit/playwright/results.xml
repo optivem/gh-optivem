@@ -1,0 +1,18 @@
+<testsuites id="" name="" tests="3" failures="1" skipped="1" errors="0" time="4.211">
+<testsuite name="orders.spec.ts" timestamp="2026-12-14T09:00:00.000Z" hostname="chromium" tests="3" failures="1" skipped="1" time="3.9" errors="0">
+<testcase name="Orders › should place an order (guest)" classname="orders.spec.ts" time="2.1">
+<failure message="orders.spec.ts:12:7 should place an order (guest)" type="FAILURE">
+<![CDATA[  [chromium] › orders.spec.ts:12:7 › Orders › should place an order (guest)
+
+    Error: expect(received).toBe(expected)
+]]>
+</failure>
+</testcase>
+<testcase name="Orders › should cancel an order" classname="orders.spec.ts" time="1.8">
+</testcase>
+<testcase name="Orders › should ship an order" classname="orders.spec.ts" time="0">
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+</testsuites>

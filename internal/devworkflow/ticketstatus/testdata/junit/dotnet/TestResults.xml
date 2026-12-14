@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="Shop.AcceptanceTests.dll" tests="4" skipped="1" failures="2" errors="0" time="1.93" timestamp="2026-12-14T09:00:00" hostname="runner" id="0" package="Shop.AcceptanceTests.dll">
+    <properties />
+    <testcase classname="Shop.AcceptanceTests.OrderTests" name="Shop.AcceptanceTests.OrderTests.ShouldApplyDiscount(sku: &quot;ABC&quot;, quantity: 2)" time="0.412">
+      <failure type="failure" message="Assert.Equal() Failure: Values differ">   at Shop.AcceptanceTests.OrderTests.ShouldApplyDiscount(String sku, Int32 quantity) in OrderTests.cs:line 31</failure>
+    </testcase>
+    <testcase classname="Shop.AcceptanceTests.OrderTests" name="Shop.AcceptanceTests.OrderTests.ShouldRefundOrder" time="0.201">
+      <failure type="failure" message="Assert.True() Failure">   at Shop.AcceptanceTests.OrderTests.ShouldRefundOrder() in OrderTests.cs:line 52</failure>
+    </testcase>
+    <testcase classname="Shop.AcceptanceTests.OrderTests" name="Shop.AcceptanceTests.OrderTests.ShouldShipOrder" time="0.300" />
+    <testcase classname="Shop.AcceptanceTests.OrderTests" name="Shop.AcceptanceTests.OrderTests.ShouldPayOrder" time="0">
+      <skipped message="#142" />
+    </testcase>
+    <system-out></system-out>
+    <system-err></system-err>
+  </testsuite>
+</testsuites>

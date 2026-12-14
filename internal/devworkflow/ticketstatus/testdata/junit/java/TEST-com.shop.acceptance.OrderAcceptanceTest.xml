@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd" version="3.0" name="com.shop.acceptance.OrderAcceptanceTest" time="2.41" tests="4" errors="1" skipped="1" failures="1">
+  <properties>
+    <property name="java.version" value="21.0.2"/>
+  </properties>
+  <testcase name="shouldPlaceOrder" classname="com.shop.acceptance.OrderAcceptanceTest" time="0.812">
+    <failure message="expected: &lt;201&gt; but was: &lt;500&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: expected: <201> but was: <500>
+	at com.shop.acceptance.OrderAcceptanceTest.shouldPlaceOrder(OrderAcceptanceTest.java:42)]]></failure>
+    <system-out><![CDATA[POST /api/orders -> 500]]></system-out>
+  </testcase>
+  <testcase name="shouldRejectInvalidQuantity(String)[2]" classname="com.shop.acceptance.OrderAcceptanceTest" time="0.104">
+    <error message="Connection refused" type="java.net.ConnectException"><![CDATA[java.net.ConnectException: Connection refused]]></error>
+  </testcase>
+  <testcase name="shouldCancelOrder()" classname="com.shop.acceptance.OrderAcceptanceTest" time="0.201"/>
+  <testcase name="shouldShipOrder" classname="com.shop.acceptance.OrderAcceptanceTest" time="0">
+    <skipped message="#142"/>
+  </testcase>
+</testsuite>

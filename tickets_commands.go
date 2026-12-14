@@ -1,8 +1,10 @@
 // tickets_commands.go wires `gh optivem tickets acceptance start|pass|fail`:
 // the acceptance pipeline moves the tickets referenced by the run's commits
-// through GitHub's native issue statuses (optivem/gh-optivem#194, #274). The logic
-// lives in internal/devworkflow/ticketstatus; this file resolves the current
-// repo, the commit range and the run URL, then applies the action per ticket.
+// through the tracker statuses (optivem/gh-optivem#194, #274). Stories move in
+// batches (optivem/gh-optivem#394): Development Done -> In Acceptance -> Done,
+// and a failed run sends back only the stories whose recorded tests failed.
+// The logic lives in internal/devworkflow/ticketstatus; this file resolves the
+// current repo, the commit range and the run URL, then applies the action.
 package main
 
 import (
@@ -13,6 +15,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -27,6 +30,7 @@ type acceptanceOptions struct {
 	RunURL   string
 	Since    string
 	Workflow string
+	Results  string // fail: the directory of the run's JUnit XML reports
 }
 
 // acceptanceDeps are the environment lookups, injected so tests need no git
@@ -62,24 +66,42 @@ func newTicketsAcceptanceCmd() *cobra.Command {
 	opts := &acceptanceOptions{}
 	cmd := &cobra.Command{
 		Use:   "acceptance <start|pass|fail>",
-		Short: "Move the tickets of the run's commits to In Acceptance, Done or back to Ready",
-		Long: `Move the tickets referenced by the acceptance run's commits.
+		Short: "Move the run's stories to In Acceptance, Done or back to Code In Progress",
+		Long: `Move the tickets of the acceptance run: the ones referenced by its commits,
+plus every open story of the current repo still In Acceptance (a story is Done
+only when a whole run passes, so it stays in the range of the next run).
 
 Ticket refs (owner/repo#N; a bare #N means the current repo) are read from the
 commit messages in --since..HEAD. Without --since the range starts at the head
 of the previous successful run of --workflow (default $GITHUB_WORKFLOW); with
 no such run, or no workflow known, only HEAD is read.
 
-  start  set open tickets to In Acceptance; a closed ticket is skipped
-  pass   set them to Done, comment "Acceptance passed: <run-url>" and close
-         the open ones
-  fail   reopen the closed ones, set them to Ready and comment
-         "Acceptance failed: <run-url>", so they go back into the queue
+A story (a ticket with a status: label):
+
+  start  Development Done -> In Acceptance; a story in any other status is
+         skipped
+  pass   In Acceptance -> Done, comment "Acceptance passed: <run-url>", close
+  fail   read the JUnit XML reports under --results; a story one of whose
+         recorded tests (its "Story tests" comment) failed goes back to Code
+         In Progress with a comment naming the tests and the run, and gets
+         the human label when it is sent back a second time; every other
+         story stays In Acceptance. Failing tests on no story's list file one
+         Bug "Regression: <tests>" (labels regression and P0, status Ready).
+
+A ticket with no story status is handled as before: start sets an open one to
+In Acceptance (a closed one is skipped), pass sets it to Done, comments and
+closes it, fail reopens it, sets it to Ready and comments "Acceptance failed".
+
+A testcase matches a recorded test name when the name equals it, or equals it
+once its parameters ("(...)", "[n]"), its class prefix ("Ns.Class.") or its
+Playwright describe prefix ("Describe › ") are dropped.
 
 The status is one of the tracker's statuses, set with its GitHub mapping: the
-native issue status plus one status: label (In Acceptance is In progress plus
-status:in-acceptance, Ready is Todo plus status:ready, Done is Done with no
-label); no settings are read.
+native issue status plus one status: label; no settings are read.
+
+fail with no --results, results that cannot be read, or reports with no
+failing test stops with an error naming the directory, before any ticket
+moves.
 
 A ref whose issue does not exist (e.g. a stray #123456 in a commit message) is
 reported as a warning and skipped. Auth failures, 5xx and any other unexpected
@@ -87,7 +109,7 @@ answer fail the run. --run-url defaults to the GitHub Actions run URL from the
 environment.`,
 		Example: `  gh optivem tickets acceptance start
   gh optivem tickets acceptance pass --run-url https://github.com/o/r/actions/runs/123 --since abc1234
-  gh optivem tickets acceptance fail --run-url https://github.com/o/r/actions/runs/123`,
+  gh optivem tickets acceptance fail --run-url https://github.com/o/r/actions/runs/123 --results test-results`,
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			opts.Action = args[0]
@@ -97,6 +119,7 @@ environment.`,
 	cmd.Flags().StringVar(&opts.RunURL, "run-url", "", "URL of the acceptance run, named in the comment (default: from the GitHub Actions environment; required for pass and fail)")
 	cmd.Flags().StringVar(&opts.Since, "since", "", "Read commit messages in <sha>..HEAD (default: since the previous successful run of --workflow, else HEAD only)")
 	cmd.Flags().StringVar(&opts.Workflow, "workflow", "", "Workflow whose previous successful run bounds the range (default $GITHUB_WORKFLOW)")
+	cmd.Flags().StringVar(&opts.Results, "results", "", "fail: directory of the run's JUnit XML reports, read recursively (required for fail)")
 	return cmd
 }
 
@@ -230,6 +253,13 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 	if opts.Action != "start" && opts.RunURL == "" {
 		return fmt.Errorf("tickets acceptance %s: --run-url is required (not in a GitHub Actions run?)", opts.Action)
 	}
+	var failed []ticketstatus.FailedTest
+	if opts.Action == "fail" {
+		var err error
+		if failed, err = readFailedTests(d, opts.Results); err != nil {
+			return err
+		}
+	}
 	since, err := acceptanceSince(d, opts)
 	if err != nil {
 		return err
@@ -242,23 +272,80 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 	if err != nil {
 		return err
 	}
-	if len(refs) == 0 {
-		fmt.Fprintln(d.out, "No ticket refs in the commit messages: nothing to do.")
+	refs, err = withOpenInAcceptance(ctx, d, refs)
+	if err != nil {
+		return err
+	}
+	if len(refs) == 0 && opts.Action != "fail" {
+		fmt.Fprintln(d.out, "No ticket refs in the commit messages and no story In Acceptance: nothing to do.")
 		return nil
 	}
+	var stories []acceptanceStory
 	for _, ref := range refs {
-		if err := applyAcceptanceRef(ctx, d, ref, opts); err != nil {
+		if err := applyAcceptanceRef(ctx, d, ref, opts, &stories); err != nil {
 			return err
 		}
 	}
+	if opts.Action == "fail" {
+		return failStories(ctx, d, opts, failed, stories)
+	}
 	return nil
+}
+
+// readFailedTests reads the failing tests of a failed run from its JUnit
+// reports. No directory, unreadable reports, or no failing test in them is an
+// error naming the directory: a failed run is never blamed on a guess.
+func readFailedTests(d *acceptanceDeps, dir string) ([]ticketstatus.FailedTest, error) {
+	if dir == "" {
+		return nil, errors.New("tickets acceptance fail: --results is required: the directory of the run's JUnit XML reports, to tell whose test failed")
+	}
+	res, err := ticketstatus.ReadJUnitResults(dir)
+	if err != nil {
+		return nil, fmt.Errorf("tickets acceptance fail: %w", err)
+	}
+	for _, f := range res.Skipped {
+		fmt.Fprintf(d.out, "%s is not a JUnit report, skipped\n", f)
+	}
+	if len(res.Failed) == 0 {
+		return nil, fmt.Errorf("tickets acceptance fail: the JUnit reports in %s (%d reports, %d tests) have no failing test, so it cannot tell whose test failed; point --results at the failed run's reports", dir, res.Reports, res.Tests)
+	}
+	return res.Failed, nil
+}
+
+// withOpenInAcceptance adds the current repo's open stories In Acceptance to
+// refs: a story is Done only when a whole run passes, so one left In
+// Acceptance by a failed run is in the next run's range even when its commits
+// are older than --since. A failed listing fails the run.
+func withOpenInAcceptance(ctx context.Context, d *acceptanceDeps, refs []ticketstatus.Ref) ([]ticketstatus.Ref, error) {
+	open, err := ticketstatus.ListOpenInStatus(ctx, d.gh, d.repo, ticketstatus.StatusInAcceptance)
+	if err != nil {
+		return nil, fmt.Errorf("tickets acceptance: %w", err)
+	}
+	seen := map[ticketstatus.Ref]bool{}
+	for _, r := range refs {
+		seen[r] = true
+	}
+	for _, r := range open {
+		if !seen[r] {
+			seen[r] = true
+			refs = append(refs, r)
+			fmt.Fprintf(d.out, "%s is still In Acceptance from an earlier run: in this run's range\n", r)
+		}
+	}
+	return refs, nil
+}
+
+// acceptanceStory is a story In Acceptance that a failed run judges.
+type acceptanceStory struct {
+	ref    ticketstatus.Ref
+	closed bool
 }
 
 // applyAcceptanceRef applies the acceptance action to one ref. A ref that does
 // not exist in this repo is skipped with a warning; in another repo it fails
 // the run, since the token may just not see it.
-func applyAcceptanceRef(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, opts acceptanceOptions) error {
-	err := applyAcceptance(ctx, d, ref, opts)
+func applyAcceptanceRef(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, opts acceptanceOptions, stories *[]acceptanceStory) error {
+	err := applyAcceptance(ctx, d, ref, opts, stories)
 	if !errors.Is(err, ticketstatus.ErrIssueNotFound) {
 		return err
 	}
@@ -309,7 +396,7 @@ func missingHistoryHint(d *acceptanceDeps) string {
 	return "fetch the missing history"
 }
 
-func applyAcceptance(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, opts acceptanceOptions) error {
+func applyAcceptance(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, opts acceptanceOptions, stories *[]acceptanceStory) error {
 	iss, err := ticketstatus.GetIssue(ctx, d.gh, ref)
 	if err != nil {
 		return err
@@ -318,6 +405,70 @@ func applyAcceptance(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Re
 		fmt.Fprintf(d.out, "warning: %s is a pull request, not an issue, skipped\n", ref)
 		return nil
 	}
+	story, err := ticketstatus.StoryStatus(iss.Labels)
+	if err != nil {
+		return fmt.Errorf("tickets acceptance: %s: %w", ref, err)
+	}
+	if story == "" {
+		return applyPlainTicket(ctx, d, ref, iss, opts)
+	}
+	return applyStory(ctx, d, ref, iss, story, opts, stories)
+}
+
+// applyStory moves a story by its status: start takes Development Done,
+// pass and fail take In Acceptance; a story in any other status (e.g. its
+// tests' commit in the range while they are in review) is skipped. fail only
+// collects the stories: failStories judges them.
+func applyStory(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, iss ticketstatus.Issue, story string, opts acceptanceOptions, stories *[]acceptanceStory) error {
+	want := ticketstatus.StatusInAcceptance
+	if opts.Action == "start" {
+		want = ticketstatus.StatusDevelopmentDone
+		if story == ticketstatus.StatusInAcceptance {
+			fmt.Fprintf(d.out, "%s is already In Acceptance\n", ref)
+			return nil
+		}
+	}
+	if story != want {
+		fmt.Fprintf(d.out, "%s is %s, not %s: skipped\n", ref, story, want)
+		return nil
+	}
+	switch opts.Action {
+	case "start":
+		if iss.Closed {
+			fmt.Fprintf(d.out, "%s is closed, skipped\n", ref)
+			return nil
+		}
+		if err := ticketstatus.SetStatus(ctx, d.gh, ref, ticketstatus.StatusInAcceptance); err != nil {
+			return err
+		}
+		fmt.Fprintf(d.out, "%s -> %s\n", ref, ticketstatus.StatusInAcceptance)
+	case "pass":
+		if err := passTicket(ctx, d, ref, iss, opts); err != nil {
+			return err
+		}
+		fmt.Fprintf(d.out, "%s -> %s\n", ref, ticketstatus.StatusDone)
+	case "fail":
+		*stories = append(*stories, acceptanceStory{ref: ref, closed: iss.Closed})
+	}
+	return nil
+}
+
+// passTicket sets the ticket to Done, comments the run and closes it.
+func passTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, iss ticketstatus.Issue, opts acceptanceOptions) error {
+	if err := ticketstatus.SetStatus(ctx, d.gh, ref, ticketstatus.StatusDone); err != nil {
+		return err
+	}
+	if err := ticketstatus.Comment(ctx, d.gh, ref, "Acceptance passed: "+opts.RunURL); err != nil {
+		return err
+	}
+	if !iss.Closed {
+		return ticketstatus.Close(ctx, d.gh, ref)
+	}
+	return nil
+}
+
+// applyPlainTicket handles a ticket with no story status as before #394.
+func applyPlainTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, iss ticketstatus.Issue, opts acceptanceOptions) error {
 	var status string
 	switch opts.Action {
 	case "start":
@@ -331,16 +482,8 @@ func applyAcceptance(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Re
 		}
 	case "pass":
 		status = ticketstatus.StatusDone
-		if err := ticketstatus.SetStatus(ctx, d.gh, ref, status); err != nil {
+		if err := passTicket(ctx, d, ref, iss, opts); err != nil {
 			return err
-		}
-		if err := ticketstatus.Comment(ctx, d.gh, ref, "Acceptance passed: "+opts.RunURL); err != nil {
-			return err
-		}
-		if !iss.Closed {
-			if err := ticketstatus.Close(ctx, d.gh, ref); err != nil {
-				return err
-			}
 		}
 	case "fail":
 		if iss.Closed {
@@ -352,10 +495,162 @@ func applyAcceptance(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Re
 		if err := ticketstatus.SetStatus(ctx, d.gh, ref, status); err != nil {
 			return err
 		}
-		if err := ticketstatus.Comment(ctx, d.gh, ref, "Acceptance failed: "+opts.RunURL); err != nil {
+		if err := ticketstatus.Comment(ctx, d.gh, ref, ticketstatus.AcceptanceFailedPrefix+": "+opts.RunURL); err != nil {
 			return err
 		}
 	}
 	fmt.Fprintf(d.out, "%s -> %s\n", ref, status)
 	return nil
+}
+
+// failStories judges the stories In Acceptance of a failed run: each failing
+// test is matched against every story's recorded tests (its Story tests
+// comment). A story with a failing test goes back to Code In Progress; the
+// others stay In Acceptance; failing tests on no story's list file one
+// regression Bug. Every comment is read before any story moves.
+func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, failed []ticketstatus.FailedTest, stories []acceptanceStory) error {
+	type judged struct {
+		acceptanceStory
+		sendBacks int // earlier "Acceptance failed" comments
+		tests     []string
+	}
+	var all []*judged
+	for _, s := range stories {
+		comments, err := ticketstatus.Comments(ctx, d.gh, s.ref)
+		if err != nil {
+			return err
+		}
+		names, ok := ticketstatus.RecordedTests(comments)
+		if !ok {
+			fmt.Fprintf(d.out, "warning: %s has no Story tests comment, so no failing test can be its own\n", s.ref)
+		}
+		j := &judged{acceptanceStory: s, sendBacks: ticketstatus.CountAcceptanceFailed(comments)}
+		for _, f := range failed {
+			for _, n := range names {
+				if ticketstatus.TestMatches(f.Name, n) {
+					j.tests = append(j.tests, f.String())
+					break
+				}
+			}
+		}
+		all = append(all, j)
+	}
+	var unmatched []ticketstatus.FailedTest
+	for _, f := range failed {
+		mine := false
+		for _, j := range all {
+			if slices.Contains(j.tests, f.String()) {
+				mine = true
+				break
+			}
+		}
+		if !mine {
+			unmatched = append(unmatched, f)
+		}
+	}
+	for _, j := range all {
+		if len(j.tests) == 0 {
+			fmt.Fprintf(d.out, "%s stays In Acceptance: none of its tests failed\n", j.ref)
+			continue
+		}
+		if err := sendBack(ctx, d, opts, j.ref, j.closed, j.tests, j.sendBacks+1); err != nil {
+			return err
+		}
+	}
+	if len(unmatched) > 0 {
+		return fileRegression(ctx, d, opts, unmatched)
+	}
+	return nil
+}
+
+// sendBack moves a story whose tests failed back to Code In Progress with a
+// comment naming them and the run; the second send-back adds the human label.
+func sendBack(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, ref ticketstatus.Ref, closed bool, tests []string, count int) error {
+	if closed {
+		if err := ticketstatus.Reopen(ctx, d.gh, ref); err != nil {
+			return err
+		}
+	}
+	if err := ticketstatus.SetStatus(ctx, d.gh, ref, ticketstatus.StatusCodeInProgress); err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %s\n\nThis story's acceptance tests failed:\n\n", ticketstatus.AcceptanceFailedPrefix, opts.RunURL)
+	for _, t := range tests {
+		fmt.Fprintf(&b, "- `%s`\n", t)
+	}
+	fmt.Fprintf(&b, "\nBack to %s (send-back %d).\n", ticketstatus.StatusCodeInProgress, count)
+	if err := ticketstatus.Comment(ctx, d.gh, ref, b.String()); err != nil {
+		return err
+	}
+	fmt.Fprintf(d.out, "%s -> %s (failed: %s)\n", ref, ticketstatus.StatusCodeInProgress, strings.Join(tests, ", "))
+	if count < 2 {
+		return nil
+	}
+	repo := ref.Owner + "/" + ref.Repo
+	if err := ticketstatus.EnsureLabel(ctx, d.gh, repo, humanLabel, "d93f0b", "A person must act"); err != nil {
+		return err
+	}
+	if err := ticketstatus.AddLabel(ctx, d.gh, ref, humanLabel); err != nil {
+		return err
+	}
+	fmt.Fprintf(d.out, "%s sent back %d times: labelled %s\n", ref, count, humanLabel)
+	return nil
+}
+
+const (
+	humanLabel      = "human"
+	regressionLabel = "regression"
+	p0Label         = "P0"
+)
+
+// fileRegression files one Bug for the failing tests no story owns.
+func fileRegression(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, tests []ticketstatus.FailedTest) error {
+	if err := ticketstatus.EnsureLabel(ctx, d.gh, d.repo, regressionLabel, "b60205", "A test that passed before fails"); err != nil {
+		return err
+	}
+	if err := ticketstatus.EnsureLabel(ctx, d.gh, d.repo, p0Label, "b60205", "Priority 0: fix first"); err != nil {
+		return err
+	}
+	names := make([]string, len(tests))
+	for i, t := range tests {
+		names[i] = t.String()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "The acceptance run %s failed on tests no story in it owns:\n\n", opts.RunURL)
+	for _, n := range names {
+		fmt.Fprintf(&b, "- `%s`\n", n)
+	}
+	b.WriteString("\nThey are on no story's Story tests list, so a change broke behaviour that worked before.\n")
+	ref, err := ticketstatus.CreateIssue(ctx, d.gh, d.repo, ticketstatus.NewIssue{
+		Title:  regressionTitle(names),
+		Body:   b.String(),
+		Type:   "Bug",
+		Labels: []string{regressionLabel, p0Label},
+	})
+	if err != nil {
+		return err
+	}
+	if err := ticketstatus.SetStatus(ctx, d.gh, ref, ticketstatus.StatusReady); err != nil {
+		return err
+	}
+	fmt.Fprintf(d.out, "%s filed: regression in %s -> %s\n", ref, strings.Join(names, ", "), ticketstatus.StatusReady)
+	return nil
+}
+
+// regressionTitle is "Regression: <tests>", the first three named and the
+// rest counted, within GitHub's 256-character title limit.
+func regressionTitle(names []string) string {
+	shown := names
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	t := "Regression: " + strings.Join(shown, ", ")
+	if n := len(names) - len(shown); n > 0 {
+		t += fmt.Sprintf(" and %d more", n)
+	}
+	if r := []rune(t); len(r) > 250 {
+		t = string(r[:249]) + "…"
+	}
+	return t
 }

@@ -83,7 +83,7 @@ func TestAcceptanceStartSetsInAcceptanceWithoutSettings(t *testing.T) {
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err != nil {
 		t.Fatal(err)
 	}
-	if !gh.called(setStatus+"In progress") || !gh.called("labels[]=status:in-acceptance") || gh.called("comments") || gh.called("state=") {
+	if !gh.called(setStatus+"In progress") || !gh.called("labels[]=status:in-acceptance") || gh.called("comments") || gh.called("-f state=") {
 		t.Errorf("calls: %v", gh.calls)
 	}
 	if !strings.Contains(out.String(), "o/r#5 -> In Acceptance") {
@@ -124,26 +124,6 @@ func TestAcceptancePassOnClosedTicketDoesNotCloseAgain(t *testing.T) {
 	}
 }
 
-func TestAcceptanceFailReopensAndSetsReady(t *testing.T) {
-	gh := &ticketsFakeGh{closed: map[int]bool{5: true}}
-	d, _ := ticketsDeps(t, []string{"Fix (#5)"}, gh)
-	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/1"}); err != nil {
-		t.Fatal(err)
-	}
-	if !gh.called("-X PATCH repos/o/r/issues/5 -f state=open") || !(gh.called(setStatus+"Todo") && gh.called("labels[]=status:ready")) || !gh.called("body=Acceptance failed: http://run/1") {
-		t.Errorf("calls: %v", gh.calls)
-	}
-
-	gh = &ticketsFakeGh{}
-	d, _ = ticketsDeps(t, []string{"Fix (#5)"}, gh)
-	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "u"}); err != nil {
-		t.Fatal(err)
-	}
-	if gh.called("state=open") || !(gh.called(setStatus+"Todo") && gh.called("labels[]=status:ready")) {
-		t.Errorf("an open ticket is not reopened: %v", gh.calls)
-	}
-}
-
 func TestAcceptanceSkipsMissingIssueButFailsOnAuth(t *testing.T) {
 	gh := &ticketsFakeGh{notFound: map[string]bool{"issues/123456": true}}
 	d, out := ticketsDeps(t, []string{"color #123456 and (#5)"}, gh)
@@ -165,9 +145,10 @@ func TestAcceptanceErrors(t *testing.T) {
 	gh := &ticketsFakeGh{}
 	d, _ := ticketsDeps(t, []string{"(#5)"}, gh)
 	for name, o := range map[string]acceptanceOptions{
-		"bad action":       {Action: "nope"},
-		"pass without url": {Action: "pass"},
-		"fail without url": {Action: "fail"},
+		"bad action":           {Action: "nope"},
+		"pass without url":     {Action: "pass"},
+		"fail without url":     {Action: "fail"},
+		"fail without results": {Action: "fail", RunURL: "u"},
 	} {
 		if err := acceptanceRun(context.Background(), d, o); err == nil {
 			t.Errorf("%s: want error", name)
@@ -189,7 +170,7 @@ func TestAcceptanceNoRefsAndSinceResolution(t *testing.T) {
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start", Workflow: "acc"}); err != nil {
 		t.Fatal(err)
 	}
-	if gotSince != "abc123" || len(gh.calls) != 0 || !strings.Contains(out.String(), "nothing to do") {
+	if gotSince != "abc123" || gh.called("-X") || !strings.Contains(out.String(), "nothing to do") {
 		t.Errorf("since %q calls %v out %q", gotSince, gh.calls, out.String())
 	}
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start", Since: "def"}); err != nil || gotSince != "def" {

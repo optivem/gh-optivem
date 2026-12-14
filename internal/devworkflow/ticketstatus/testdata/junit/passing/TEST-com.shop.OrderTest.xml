@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.shop.OrderTest" tests="1" failures="0" errors="0" skipped="0">
+  <testcase name="shouldPlaceOrder" classname="com.shop.OrderTest" time="0.5"/>
+</testsuite>
