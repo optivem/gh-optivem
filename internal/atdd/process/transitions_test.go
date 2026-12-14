@@ -1629,6 +1629,9 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		// by max-visits 1, the second arrival hands to a person.
 		"characterize-acceptance-tests: FIX_WEAK_ASSERTIONS -> VERIFY_TESTS_PASS_ACCEPTANCE": true,
 		"characterize-acceptance-tests: FIX_TESTS_NOT_LIVE -> VERIFY_TESTS_PASS_ACCEPTANCE":  true,
+		// One weak-assertion fix on the story (max-visits 1, then a person;
+		// optivem/gh-optivem#369).
+		"write-story-test-side: FIX_WEAK_ASSERTIONS -> COMPILE_TESTS": true,
 	}
 	got := map[string]bool{}
 	for name, p := range eng.Processes {

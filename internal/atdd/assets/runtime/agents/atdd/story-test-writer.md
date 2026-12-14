@@ -21,6 +21,8 @@ ${reference-section}
 
 ${feedback-section}
 
+${test-check-section}
+
 ### What you may read
 
 You see the criteria and the test side's contract (the DSL, the driver ports, the existing adapters), never the system's code. A read the run does not allow is refused with the paths you may read; take that answer and work from the criteria and the existing test side. The system driver port is the contract the system side implements next: design it from the criteria, the same way its existing methods are shaped.

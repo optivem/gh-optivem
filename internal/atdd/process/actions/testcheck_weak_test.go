@@ -32,7 +32,7 @@ func weakCheckRepo(t *testing.T, body string) actions {
 
 // optivem/gh-optivem#287: check-weak-assertions resolves the new tests from
 // test-names and the at-test root under the repo; a strong test passes, a
-// test with no assertion and a success-only test fail the step, naming it.
+// test with no assertion and a success-only test are a finding naming it.
 func TestCheckWeakAssertionsAction(t *testing.T) {
 	cases := []struct {
 		name, body string
@@ -53,8 +53,11 @@ func TestCheckWeakAssertionsAction(t *testing.T) {
 				}
 				return
 			}
-			if o.Err == nil || !strings.Contains(o.Err.Error(), "shouldPlaceOrder") {
-				t.Errorf("err = %v, want the test named", o.Err)
+			if o.Err != nil {
+				t.Errorf("a finding: err = %v, want none (the gate routes it)", o.Err)
+			}
+			if got := ctx.GetString("verify_failure_output"); !strings.Contains(got, "shouldPlaceOrder") {
+				t.Errorf("verify_failure_output = %q, want the test named", got)
 			}
 			if got := ctx.GetString("weak-assertion-tests"); got != "shouldPlaceOrder" {
 				t.Errorf("weak-assertion-tests = %q", got)
@@ -71,17 +74,16 @@ func TestCheckWeakAssertionsAction_NoTestNames(t *testing.T) {
 	}
 }
 
-// optivem/gh-optivem#358: on characterize a finding does not fail the step:
-// weak-assertions-ok is false and the finding is the failure output (the
-// fixer's input, the hand-off's failure); a pass stamps it true. An error
-// that is not a finding still fails the step.
-func TestCheckWeakAssertionsAction_CharacterizeGates(t *testing.T) {
+// optivem/gh-optivem#358, #369: in every flow (characterize and the story) a
+// finding does not fail the step: weak-assertions-ok is false and the finding
+// is the failure output (the fixer's input, the hand-off's failure); a pass
+// stamps it true. An error that is not a finding still fails the step.
+func TestCheckWeakAssertionsAction_Gates(t *testing.T) {
 	ctx := statemachine.NewContext()
-	ctx.Set("characterize", true)
 	ctx.Set("test-names", "shouldPlaceOrder")
 	o := weakCheckRepo(t, `        scenario.when().placeOrder().then().shouldSucceed();`).checkWeakAssertions(ctx)
 	if o.Err != nil {
-		t.Fatalf("characterize finding: err = %v, want none (the gate routes it)", o.Err)
+		t.Fatalf("finding: err = %v, want none (the gate routes it)", o.Err)
 	}
 	if ok, set := ctx.Get(CtxKeyWeakAssertionsOK).(bool); !set || ok {
 		t.Errorf("weak-assertions-ok = %v (set %v), want false", ok, set)
@@ -91,19 +93,17 @@ func TestCheckWeakAssertionsAction_CharacterizeGates(t *testing.T) {
 	}
 
 	ctx = statemachine.NewContext()
-	ctx.Set("characterize", true)
 	ctx.Set("test-names", "shouldPlaceOrder")
 	o = weakCheckRepo(t, `        scenario.when().placeOrder().then().order().hasTotal("100.00");`).checkWeakAssertions(ctx)
 	if o.Err != nil {
-		t.Fatalf("characterize pass: %v", o.Err)
+		t.Fatalf("pass: %v", o.Err)
 	}
 	if ok, _ := ctx.Get(CtxKeyWeakAssertionsOK).(bool); !ok {
 		t.Errorf("weak-assertions-ok = false after a pass, want true")
 	}
 
 	ctx = statemachine.NewContext()
-	ctx.Set("characterize", true)
 	if o := weakCheckRepo(t, `        x();`).checkWeakAssertions(ctx); o.Err == nil {
-		t.Errorf("characterize, no test-names: want an error, not a finding")
+		t.Errorf("no test-names: want an error, not a finding")
 	}
 }

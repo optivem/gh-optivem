@@ -138,6 +138,9 @@ type storyScript struct {
 	// fixChanged is what the unexpected-failing-tests fixer edits (its
 	// phase-changed-files, newline-joined).
 	fixChanged string
+	// onWeakFix runs when the story's test writer is re-dispatched as
+	// fix-story-weak-assertions (optivem/gh-optivem#369).
+	onWeakFix func(ctx *statemachine.Context)
 }
 
 func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[string]prstep.PR, setup func(*statemachine.Context), comments ...map[int][]string) *storyWalk {
@@ -237,9 +240,18 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[str
 					if err := b.record("action:" + name); err != nil {
 						return statemachine.Outcome{Err: err}
 					}
-					return testcheck.WeakAssertionsNode(func(c *statemachine.Context) (testcheck.Inputs, error) {
+					out := testcheck.WeakAssertionsNode(func(c *statemachine.Context) (testcheck.Inputs, error) {
 						return testcheck.Inputs{Lang: projectconfig.LangDotnet, Roots: []string{root}, Names: splitNames(c.GetString("test-names"))}, nil
 					}, nil)(ctx)
+					// As the action's gate (gateTestCheck): a finding
+					// stamps the gate false and becomes the failure
+					// output, it does not fail the step.
+					ctx.Set("weak-assertions-ok", out.Err == nil)
+					if out.Err != nil && ctx.GetString(testcheck.CtxKeyWeakAssertionTests) != "" {
+						ctx.Set("verify_failure_output", out.Err.Error())
+						return statemachine.Outcome{}
+					}
+					return out
 				}
 			}
 			switch name {
@@ -283,6 +295,9 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, prs map[str
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			if name == "unexpected-failing-tests-fixer" && script.fixChanged != "" {
 				ctx.Set("phase-changed-files", script.fixChanged)
+			}
+			if name == "story-test-writer" && ctx.Params["task-name"] == "fix-story-weak-assertions" && script.onWeakFix != nil {
+				script.onWeakFix(ctx)
 			}
 			if name == "story-test-writer" {
 				// The story's test side is verified red right after the
@@ -729,11 +744,23 @@ public class GiftWrapTest : BaseAcceptanceTest
 // real weak-assertion check over storyWeakSrc.
 func runStoryWithTests(t *testing.T, names ...string) *storyWalk {
 	t.Helper()
+	return runStoryWithTestsScripted(t, nil, names...)
+}
+
+// runStoryWithTestsScripted is runStoryWithTests with a hook on the
+// weak-assertion fixer's dispatch; it gets the test source's path.
+func runStoryWithTestsScripted(t *testing.T, onWeakFix func(file string), names ...string) *storyWalk {
+	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "GiftWrapTest.cs"), []byte(storyWeakSrc), 0o644); err != nil {
+	file := filepath.Join(dir, "GiftWrapTest.cs")
+	if err := os.WriteFile(file, []byte(storyWeakSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return runStory(t, "story", nil, func(ctx *statemachine.Context) {
+	script := storyScript{}
+	if onWeakFix != nil {
+		script.onWeakFix = func(*statemachine.Context) { onWeakFix(file) }
+	}
+	return runStoryScripted(t, script, "story", nil, func(ctx *statemachine.Context) {
 		ctx.Set(storyWeakRootKey, dir)
 		ctx.Set("test-names", strings.Join(names, ","))
 	})
@@ -749,18 +776,65 @@ func TestStoryFlow_StrongTestPassesTheWeakAssertionCheck(t *testing.T) {
 		t.Fatalf("run err = %v, want waiting for review; trail %q", w.run.err, w.run.events)
 	}
 	w.run.wantInOrder(t, "agent:story-test-writer", "cmd:run-tests", "action:check-weak-assertions", "commit:ACCEPTANCE TESTS", "pr:tests:story/1-tests")
+	if n := w.run.count("agent:story-test-writer"); n != 1 {
+		t.Errorf("story-test-writer ran %d times, want once (no fix)", n)
+	}
 }
 
-// A new test that only asserts success fails the step, naming the test, and
-// nothing is committed or offered as a tests PR.
-func TestStoryFlow_WeakTestFailsBeforeTheTestsCommit(t *testing.T) {
-	w := runStoryWithTests(t, "StrongTest", "SuccessOnlyTest")
-	if w.run.err == nil {
-		t.Fatalf("run passed; want the weak-assertion check to fail; trail %q", w.run.events)
+// optivem/gh-optivem#369: a weak test dispatches the story's test writer once
+// as fix-story-weak-assertions with the finding, then compile, the red verify
+// and the check re-run; a fixed test goes on to the commit and the tests PR.
+func TestStoryFlow_WeakTestGetsOneFixThenPasses(t *testing.T) {
+	w := runStoryWithTestsScripted(t, func(file string) {
+		fixed := strings.Replace(storyWeakSrc, ".Then().ShouldSucceed();", ".Then().ShouldSucceed()\n            .And().Order()\n            .HasGiftWrapPrice(5.00m);", 1)
+		if err := os.WriteFile(file, []byte(fixed), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}, "StrongTest", "SuccessOnlyTest")
+	var waiting *statemachine.WaitingForReviewError
+	if !errors.As(w.run.err, &waiting) {
+		t.Fatalf("run err = %v, want waiting for review; trail %q", w.run.err, w.run.events)
 	}
-	msg := w.run.err.Error()
-	if !strings.Contains(msg, "SuccessOnlyTest") || strings.Contains(msg, "StrongTest (") {
-		t.Errorf("err = %q, want it to name SuccessOnlyTest only", msg)
+	w.run.wantInOrder(t,
+		"agent:story-test-writer",
+		"action:check-weak-assertions",
+		"agent:story-test-writer",
+		"cmd:run-tests",
+		"action:check-weak-assertions",
+		"commit:ACCEPTANCE TESTS",
+		"pr:tests:story/1-tests",
+	)
+	if n := w.run.count("agent:story-test-writer"); n != 2 {
+		t.Errorf("story-test-writer ran %d times, want 2 (the writer, then one fix)", n)
+	}
+	var fix agentDispatch
+	for _, d := range w.run.agentParams {
+		if d.name == "story-test-writer" && d.params["task-name"] == "fix-story-weak-assertions" {
+			fix = d
+		}
+	}
+	if fix.name == "" {
+		t.Fatalf("no fix-story-weak-assertions dispatch; trail %q", w.run.events)
+	}
+}
+
+// optivem/gh-optivem#369: a test still weak after the fix hands the story's
+// ticket to a person (HandedToHumanError), never fails the step with an
+// error; nothing is committed or offered as a tests PR.
+func TestStoryFlow_WeakTestAfterTheFixHandsToHuman(t *testing.T) {
+	w := runStoryWithTests(t, "StrongTest", "SuccessOnlyTest")
+	var handed *statemachine.HandedToHumanError
+	if !errors.As(w.run.err, &handed) || handed.Ticket != "1" {
+		t.Fatalf("run err = %v, want handed to a person (ticket 1); trail %q", w.run.err, w.run.events)
+	}
+	if n := w.run.count("agent:story-test-writer"); n != 2 {
+		t.Errorf("story-test-writer ran %d times, want 2 (the writer, then one fix)", n)
+	}
+	if n := w.run.count("action:check-weak-assertions"); n != 2 {
+		t.Errorf("check-weak-assertions ran %d times, want 2 (the check, then its re-run)", n)
+	}
+	if n := w.run.count("human:Check new tests assert an outcome (the fixer's retry)"); n != 1 {
+		t.Errorf("hand-off %d times, want 1; trail %q", n, w.run.events)
 	}
 	if n := w.run.count("commit:ACCEPTANCE TESTS"); n != 0 {
 		t.Errorf("tests committed %d times after a weak test", n)
@@ -768,7 +842,6 @@ func TestStoryFlow_WeakTestFailsBeforeTheTestsCommit(t *testing.T) {
 	if len(w.host.opened) != 0 {
 		t.Errorf("opened %d PRs after a weak test", len(w.host.opened))
 	}
-	w.run.wantInOrder(t, "agent:story-test-writer", "cmd:run-tests", "action:check-weak-assertions")
 }
 
 // optivem/gh-optivem#322: each story gate retries once with the reason, then

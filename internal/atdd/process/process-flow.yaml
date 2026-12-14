@@ -2712,13 +2712,44 @@ processes:
       # The new tests are verified: each must assert the outcome the story
       # asks for, not only success / no error, before the tests commit
       # (optivem/gh-optivem#350, the check characterize runs since
-      # optivem/gh-optivem#287). A weak test fails the step, naming it (State
-      # weak-assertion-tests). The check reads the test source only, so the
-      # red verify above is enough.
+      # optivem/gh-optivem#287). The check reads the test source only, so the
+      # red verify above is enough. A weak test (State weak-assertion-tests
+      # names it) goes to one fixer retry, then a person
+      # (optivem/gh-optivem#369, as characterize since optivem/gh-optivem#358).
       - id: CHECK_WEAK_ASSERTIONS
         type: service-task
         action: check-weak-assertions
         name: "Check New Tests Assert an Outcome"
+
+      - id: GATE_WEAK_ASSERTIONS_OK
+        type: branch
+        binding: weak-assertions-ok
+        name: "New Tests Assert an Outcome?"
+
+      # One retry: the story's test writer strengthens the listed assertions
+      # to pin the outcome the criteria ask for; then compile, the red verify
+      # and the check re-run.
+      - id: FIX_WEAK_ASSERTIONS
+        type: sub-flow
+        process: fix-story-weak-assertions
+        name: "Strengthen the Weak Assertions"
+        params:
+          acceptance-criteria: ${acceptance-criteria}
+        max-visits: 1
+        on-max-visits: HAND_WEAK_ASSERTIONS_TO_HUMAN
+
+      - id: HAND_WEAK_ASSERTIONS_TO_HUMAN
+        type: sub-flow
+        process: hand-to-human
+        name: "Hand the Ticket to a Person"
+        params:
+          gate: "Check new tests assert an outcome (the fixer's retry)"
+          decision: "the listed tests still assert no outcome (or only success / no error) after the fixer's retry. Strengthen each assertion to pin the outcome the acceptance criteria ask for, or say what it must check, then remove the label."
+
+      # Without a ticket in State the hand-off does nothing and this halts.
+      - id: WEAK_ASSERTIONS_EXHAUSTED
+        type: halt
+        name: "Weak Assertions — new tests still assert no outcome after the fixer's retry (strengthen the listed assertions)"
 
       - id: COMMIT_TEST_SIDE
         type: sub-flow
@@ -2744,7 +2775,11 @@ processes:
       - {from: COMPILE_TESTS,                to: START_SYSTEM}
       - {from: START_SYSTEM,                 to: VERIFY_TESTS_FAIL_ACCEPTANCE}
       - {from: VERIFY_TESTS_FAIL_ACCEPTANCE, to: CHECK_WEAK_ASSERTIONS}
-      - {from: CHECK_WEAK_ASSERTIONS,        to: COMMIT_TEST_SIDE}
+      - {from: CHECK_WEAK_ASSERTIONS,        to: GATE_WEAK_ASSERTIONS_OK}
+      - {from: GATE_WEAK_ASSERTIONS_OK,      to: COMMIT_TEST_SIDE,        when: "weak-assertions-ok == true"}
+      - {from: GATE_WEAK_ASSERTIONS_OK,      to: FIX_WEAK_ASSERTIONS,     when: "weak-assertions-ok == false"}
+      - {from: FIX_WEAK_ASSERTIONS,          to: COMPILE_TESTS}
+      - {from: HAND_WEAK_ASSERTIONS_TO_HUMAN, to: WEAK_ASSERTIONS_EXHAUSTED}
       - {from: COMMIT_TEST_SIDE,             to: VALIDATE_CHANNELS_REGISTERED}
       - {from: VALIDATE_CHANNELS_REGISTERED, to: WRITE_STORY_TEST_SIDE_END}
 
@@ -4201,6 +4236,42 @@ processes:
 
     sequence-flows:
       - {from: EXECUTE_AGENT, to: WRITE_STORY_TESTS_END}
+
+  # The story's weak-assertion fixer (optivem/gh-optivem#369): the story's
+  # test writer, re-dispatched as fix-story-weak-assertions with the check's
+  # finding (verify_failure_output). It strengthens the listed assertions to
+  # pin the outcome the criteria ask for. Same scope as write-story-tests: the
+  # test side only, never the system code.
+  fix-story-weak-assertions:
+    name: "Strengthen the Story's Weak Assertions"
+    start: EXECUTE_AGENT
+    outputs:
+      - key: test-names
+        type: string-list
+    nodes:
+      - id: EXECUTE_AGENT
+        type: sub-flow
+        process: execute-agent
+        name: "Dispatch the Agent"
+        params:
+          task-name: fix-story-weak-assertions
+          agent: story-test-writer
+          category: test-agent
+          reviewer: ""
+          approver-role: "QA and/or Developers"
+        read:  [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, system-driver-adapter-shared, external-system-driver-port, common, common-domain]
+        write: [at-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, system-driver-adapter-shared, common, common-domain]
+        scope-rationale: |
+          The story's test writer strengthens its own tests' assertions, so it
+          has the same scope as write-story-tests: the test side, never the
+          system's code.
+
+      - id: FIX_STORY_WEAK_ASSERTIONS_END
+        type: end-event
+        name: "Weak Assertions Strengthened"
+
+    sequence-flows:
+      - {from: EXECUTE_AGENT, to: FIX_STORY_WEAK_ASSERTIONS_END}
 
   write-contract-tests:
     name: "Write External System Contract Tests"

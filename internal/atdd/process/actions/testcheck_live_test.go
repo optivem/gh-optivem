@@ -37,8 +37,11 @@ func TestCheckTestsLiveAction(t *testing.T) {
 	ctx := statemachine.NewContext()
 	ctx.Set("test-names", []string{"shouldPlaceOrder"})
 	o := a.checkTestsLive(ctx)
-	if o.Err == nil || !strings.Contains(o.Err.Error(), "shouldPlaceOrder") {
-		t.Errorf("a test that passes whatever it expects: err = %v, want it named", o.Err)
+	if o.Err != nil {
+		t.Errorf("a finding: err = %v, want none (the gate routes it)", o.Err)
+	}
+	if got := ctx.GetString("verify_failure_output"); !strings.Contains(got, "shouldPlaceOrder") {
+		t.Errorf("a test that passes whatever it expects: verify_failure_output = %q, want it named", got)
 	}
 	if got := ctx.GetString("not-live-tests"); got != "shouldPlaceOrder" {
 		t.Errorf("not-live-tests = %q", got)

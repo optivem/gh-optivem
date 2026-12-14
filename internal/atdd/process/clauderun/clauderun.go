@@ -1055,6 +1055,10 @@ func renderPrompt(opts Options) (string, error) {
 	// Always registered: empty (renders nothing) unless the operator answered
 	// "no" at a redo gate and said what should change (plan 20261110-1130).
 	params["feedback-section"] = renderFeedbackSection(opts.Feedback)
+	// Always registered: empty (renders nothing) unless the story's test
+	// writer is re-dispatched as fix-story-weak-assertions with the check's
+	// finding (optivem/gh-optivem#369).
+	params["test-check-section"] = renderTestCheckSection(opts.NodeParams["task-name"], opts.VerifyFailureOutput)
 	// Always registered: empty (renders nothing) unless the operator pointed
 	// the run at a reference implementation with --reference.
 	params["reference-section"] = renderReferenceSection(opts.ReferenceDir)
@@ -1555,6 +1559,21 @@ func renderFeedbackSection(feedback string) string {
 	return "### Operator feedback\n\n" +
 		"You are redoing this step: the operator reviewed your previous output and asked for changes. Your previous output is already committed. Apply this feedback and change nothing else.\n\n" +
 		strings.TrimSpace(feedback) + "\n"
+}
+
+// renderTestCheckSection renders the weak-assertion finding the story's test
+// writer fixes when it is dispatched as fix-story-weak-assertions, or "" on
+// any other task.
+func renderTestCheckSection(task, finding string) string {
+	if task != "fix-story-weak-assertions" {
+		return ""
+	}
+	if strings.TrimSpace(finding) == "" {
+		finding = "(the check's finding was not recorded; re-read your tests' assertions)"
+	}
+	return "### Weak assertions to fix\n\n" +
+		"Your tests are in the working tree, but the weak-assertion check found tests that assert no outcome, or only success / no error. Strengthen each listed test's assertion to pin the outcome its acceptance criterion asks for (the value, the state, the message). Keep its setup and input, never weaken or remove an assertion, and change nothing else. Report the same `test-names` as before.\n\n" +
+		strings.TrimSpace(finding) + "\n"
 }
 
 // renderReviewFindingsSection renders the blocking findings a reviewer raised

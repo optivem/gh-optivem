@@ -1272,6 +1272,21 @@ flowchart TD
     class CHECK_STAND_INS_CHANGED,SNAPSHOT_STAND_INS serviceNode
 ```
 
+## Strengthen the Story's Weak Assertions
+
+```mermaid
+flowchart TD
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = story-test-writer<br/>approver-role = QA and/or Developers<br/>category = test-agent<br/>reviewer = <br/>task-name = fix-story-weak-assertions"]
+    FIX_STORY_WEAK_ASSERTIONS_END(( ))
+
+    EXECUTE_AGENT --> FIX_STORY_WEAK_ASSERTIONS_END
+    FIX-STORY-WEAK-ASSERTIONS_OUTPUTS[/test-names: string-list/]
+    FIX_STORY_WEAK_ASSERTIONS_END -. produces .-> FIX-STORY-WEAK-ASSERTIONS_OUTPUTS
+
+    classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
+    class FIX-STORY-WEAK-ASSERTIONS_OUTPUTS outputNode
+```
+
 ## Make Tests Assert What the System Produces
 
 ```mermaid
@@ -1851,20 +1866,31 @@ flowchart TD
     START_SYSTEM["Start System<br/>system-suite = acceptance"]
     VERIFY_TESTS_FAIL_ACCEPTANCE["Verify Acceptance Tests Fail — see § verify-tests-fail<br/>suite = acceptance"]
     CHECK_WEAK_ASSERTIONS[[Check New Tests Assert an Outcome]]
+    GATE_WEAK_ASSERTIONS_OK{New Tests Assert an Outcome?}
     COMMIT_TEST_SIDE["Commit Acceptance Tests, DSL and Drivers — see § commit<br/>category = test-commit<br/>layer = ACCEPTANCE TESTS"]
+    FIX_WEAK_ASSERTIONS[Strengthen the Weak Assertions — see § fix-story-weak-assertions]
     VALIDATE_CHANNELS_REGISTERED[[Validate Touched Channels Are Configured]]
     WRITE_STORY_TEST_SIDE_END(( ))
+    HAND_WEAK_ASSERTIONS_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the listed tests still assert no outcome (or only success / no error) after the fixer's retry. Strengthen each assertion to pin the outcome the acceptance criteria ask for, or say what it must check, then remove the label.<br/>gate = Check new tests assert an outcome (the fixer's retry)"]
+    WEAK_ASSERTIONS_EXHAUSTED((⚡))
 
     WRITE_STORY_TESTS --> COMPILE_TESTS
     COMPILE_TESTS --> START_SYSTEM
     START_SYSTEM --> VERIFY_TESTS_FAIL_ACCEPTANCE
     VERIFY_TESTS_FAIL_ACCEPTANCE --> CHECK_WEAK_ASSERTIONS
-    CHECK_WEAK_ASSERTIONS --> COMMIT_TEST_SIDE
+    CHECK_WEAK_ASSERTIONS --> GATE_WEAK_ASSERTIONS_OK
+    GATE_WEAK_ASSERTIONS_OK -- Yes --> COMMIT_TEST_SIDE
+    GATE_WEAK_ASSERTIONS_OK -- No --> FIX_WEAK_ASSERTIONS
+    FIX_WEAK_ASSERTIONS --> COMPILE_TESTS
+    HAND_WEAK_ASSERTIONS_TO_HUMAN --> WEAK_ASSERTIONS_EXHAUSTED
     COMMIT_TEST_SIDE --> VALIDATE_CHANNELS_REGISTERED
     VALIDATE_CHANNELS_REGISTERED --> WRITE_STORY_TEST_SIDE_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
     class CHECK_WEAK_ASSERTIONS,VALIDATE_CHANNELS_REGISTERED serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class WEAK_ASSERTIONS_EXHAUSTED errorEndNode
 ```
 
 ## Write the Story's Test Side
