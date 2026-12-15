@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -14,7 +15,8 @@ type ticketsFakeGh struct {
 	calls    []string
 	notFound map[string]bool // substring of argv -> answer HTTP 404
 	fail     map[string]error
-	closed   map[int]bool // issue numbers whose state is closed
+	closed   map[int]bool     // issue numbers whose state is closed
+	comments map[int][]string // issue number -> existing comment bodies
 }
 
 func (f *ticketsFakeGh) Run(_ context.Context, args ...string) ([]byte, error) {
@@ -30,8 +32,20 @@ func (f *ticketsFakeGh) Run(_ context.Context, args ...string) ([]byte, error) {
 			return nil, errors.New("gh api: HTTP 404: Not Found")
 		}
 	}
+	if strings.Contains(line, "-X POST repos/o/r/issues ") {
+		return []byte(`{"number":99}`), nil
+	}
 	if strings.Contains(line, "-X") {
 		return []byte(`{}`), nil
+	}
+	if j := strings.Index(line, "/issues/"); j >= 0 && strings.Contains(line, "/comments") {
+		num, _ := strconv.Atoi(strings.SplitN(line[j+len("/issues/"):], "/", 2)[0])
+		var out []string
+		for i, c := range f.comments[num] {
+			b, _ := json.Marshal(map[string]any{"id": i + 1, "body": c, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"})
+			out = append(out, string(b))
+		}
+		return []byte(strings.Join(out, "\n")), nil
 	}
 	i := strings.LastIndex(line, "/issues/")
 	if i < 0 {
@@ -244,4 +258,62 @@ func TestPickPreviousSHAAndDefaultWorkflow(t *testing.T) {
 	if got := defaultWorkflow("", "Acceptance"); got != "Acceptance" {
 		t.Fatalf("got %q", got)
 	}
+}
+
+func plainFail(t *testing.T, gh *ticketsFakeGh, run string) *bytes.Buffer {
+	t.Helper()
+	d, out := ticketsDeps(t, []string{"Fix (#5)"}, gh)
+	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: run, Results: junitDir("java")}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestAcceptanceFailReopensAndCommentsOnce(t *testing.T) {
+	gh := &ticketsFakeGh{closed: map[int]bool{5: true}}
+	plainFail(t, gh, "http://run/1")
+	if !gh.called("state=open") || !gh.called("body=Acceptance failed: http://run/1") {
+		t.Errorf("calls: %v", gh.calls)
+	}
+}
+
+func TestAcceptanceFailSkipsTicketAlreadyFailed(t *testing.T) {
+	gh := &ticketsFakeGh{comments: map[int][]string{5: {"Acceptance failed: http://run/1"}}}
+	out := plainFail(t, gh, "http://run/2")
+	if touched5(gh) || !strings.Contains(out.String(), "already carries a failed verdict") {
+		t.Errorf("out %q calls %v", out.String(), gh.calls)
+	}
+}
+
+func TestAcceptanceFailDoesNotReopenVerifiedTicket(t *testing.T) {
+	gh := &ticketsFakeGh{closed: map[int]bool{5: true}, comments: map[int][]string{5: {"Acceptance passed: http://run/0"}}}
+	out := plainFail(t, gh, "http://run/2")
+	if touched5(gh) || !strings.Contains(out.String(), "verified by an earlier successful run") {
+		t.Errorf("out %q calls %v", out.String(), gh.calls)
+	}
+}
+
+func TestAcceptancePassDoesNotCommentOnClosedOrAlreadyPassed(t *testing.T) {
+	for name, gh := range map[string]*ticketsFakeGh{
+		"closed":         {closed: map[int]bool{5: true}},
+		"already passed": {comments: map[int][]string{5: {"Acceptance passed: http://run/0"}}},
+	} {
+		d, _ := ticketsDeps(t, []string{"Fix (#5)"}, gh)
+		if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "pass", RunURL: "u"}); err != nil {
+			t.Fatal(name, err)
+		}
+		if gh.called("-f body=") || gh.called("body=Acceptance") {
+			t.Errorf("%s: commented: %v", name, gh.calls)
+		}
+	}
+}
+
+// touched5 reports whether the fake saw a write on issue 5.
+func touched5(gh *ticketsFakeGh) bool {
+	for _, c := range gh.calls {
+		if strings.Contains(c, "-X") && strings.Contains(c, "issues/5") {
+			return true
+		}
+	}
+	return false
 }

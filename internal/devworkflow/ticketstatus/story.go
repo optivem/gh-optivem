@@ -23,6 +23,10 @@ import (
 // on a ticket; a story's send-backs are counted from them.
 const AcceptanceFailedPrefix = "Acceptance failed"
 
+// AcceptancePassedPrefix starts every comment a passed acceptance run posts
+// on a ticket.
+const AcceptancePassedPrefix = "Acceptance passed"
+
 // StoryStatus returns the canonical status a ticket's labels carry: the one
 // `status:` label, mapped back with the tracker's GitHub mapping. "" means the
 // ticket has no story status (no `status:` label): `tickets acceptance`
@@ -125,6 +129,23 @@ func AcceptanceFailedRuns(comments []tracker.Comment) []string {
 		}
 	}
 	return runs
+}
+
+// AcceptanceVerdicts reports whether the comments carry an "Acceptance
+// passed" comment (a successful run verified the ticket) and which verdict
+// came last: AcceptancePassedPrefix, AcceptanceFailedPrefix or "" for none
+// (optivem/gh-optivem#377).
+func AcceptanceVerdicts(comments []tracker.Comment) (passed bool, last string) {
+	for _, c := range comments {
+		body := strings.TrimSpace(c.Body)
+		switch {
+		case strings.HasPrefix(body, AcceptancePassedPrefix):
+			passed, last = true, AcceptancePassedPrefix
+		case strings.HasPrefix(body, AcceptanceFailedPrefix):
+			last = AcceptanceFailedPrefix
+		}
+	}
+	return passed, last
 }
 
 // AcceptanceFailedFor reports whether the comments already record a failure

@@ -467,8 +467,18 @@ func passTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, is
 	if err := ticketstatus.SetStatus(ctx, d.gh, ref, ticketstatus.StatusDone); err != nil {
 		return err
 	}
-	if err := ticketstatus.Comment(ctx, d.gh, ref, "Acceptance passed: "+opts.RunURL); err != nil {
-		return err
+	// A closed ticket, or one that already carries a pass verdict, gets no
+	// second comment (optivem/gh-optivem#377).
+	if !iss.Closed {
+		comments, err := ticketstatus.Comments(ctx, d.gh, ref)
+		if err != nil {
+			return err
+		}
+		if _, last := ticketstatus.AcceptanceVerdicts(comments); last != ticketstatus.AcceptancePassedPrefix {
+			if err := ticketstatus.Comment(ctx, d.gh, ref, ticketstatus.AcceptancePassedPrefix+": "+opts.RunURL); err != nil {
+				return err
+			}
+		}
 	}
 	if !iss.Closed {
 		return ticketstatus.Close(ctx, d.gh, ref)
@@ -495,6 +505,19 @@ func applyPlainTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.R
 			return err
 		}
 	case "fail":
+		comments, err := ticketstatus.Comments(ctx, d.gh, ref)
+		if err != nil {
+			return err
+		}
+		passed, last := ticketstatus.AcceptanceVerdicts(comments)
+		if passed {
+			fmt.Fprintf(d.out, "%s was verified by an earlier successful run: not reopened\n", ref)
+			return nil
+		}
+		if last == ticketstatus.AcceptanceFailedPrefix {
+			fmt.Fprintf(d.out, "%s already carries a failed verdict: skipped\n", ref)
+			return nil
+		}
 		if iss.Closed {
 			if err := ticketstatus.Reopen(ctx, d.gh, ref); err != nil {
 				return err
