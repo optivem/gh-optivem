@@ -107,7 +107,7 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	// worktree with its own copy of it: point the children at the main board
 	// so every story's moves land there (optivem/gh-optivem#373).
 	runner.env = append(runner.env, boardEnv(tr)...)
-	runner.inFlight, err = openPredecessors(ctx, tr, lister)
+	runner.inFlight, err = openPredecessors(ctx, tr, lister, stories)
 	fail(err)
 
 	runner.pruneDone(ctx, storyDone(tr), cmd.ErrOrStderr())
@@ -279,8 +279,9 @@ type storyRunner struct {
 	// once it is merged (optivem/gh-optivem#372).
 	pending map[string]string
 	pendMu  sync.Mutex
-	// inFlight maps a use case to the stories of earlier runs whose review PR
-	// is open (Tests In Review): a story on that use case does not start.
+	// inFlight maps a use case to the stories of earlier runs not merged yet
+	// (Tests In Review up to In Acceptance): a story on that use case does not
+	// start.
 	inFlight map[string][]string
 }
 
@@ -546,7 +547,7 @@ func (r *storyRunner) waitForPredecessor(ctx context.Context, s batch.Story) err
 	r.pendMu.Unlock()
 	if pr == "" {
 		if open := r.inFlight[s.UseCase]; len(open) > 0 {
-			return batch.Deferred(fmt.Sprintf("waits for the open review PR of #%s (Tests In Review, an earlier run) on %s to merge", strings.Join(open, ", #"), s.UseCase))
+			return batch.Deferred(fmt.Sprintf("waits for #%s, earlier work on %s that is not merged yet, to merge", strings.Join(open, ", #"), s.UseCase))
 		}
 		return nil
 	}
@@ -563,22 +564,41 @@ func (r *storyRunner) waitForPredecessor(ctx context.Context, s batch.Story) err
 	return nil
 }
 
-// openPredecessors lists, per use case, the stories of earlier runs whose
-// review PR is still open: those in Tests In Review (optivem/gh-optivem#372).
-// A failed read fails the batch, never reads as "none open".
-func openPredecessors(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister) (map[string][]string, error) {
-	issues, err := lister.ListByStatus(ctx, tracker.StatusTestsInReview)
-	if err != nil {
-		return nil, fmt.Errorf("read the stories in %s: %w", tracker.StatusTestsInReview, err)
+// openPredecessorStatuses are the statuses of a story whose work is not yet
+// merged into the default branch: from its tests' review up to, not
+// including, Done.
+var openPredecessorStatuses = []string{
+	tracker.StatusTestsInReview, tracker.StatusTestsApproved, tracker.StatusCodeInProgress,
+	tracker.StatusDevelopmentDone, tracker.StatusInAcceptance,
+}
+
+// openPredecessors lists, per use case, the stories of earlier runs that are
+// not merged yet (openPredecessorStatuses), as "<id> (<status>)"; the stories
+// of this batch's own queue are left out, since their lane runs them in order
+// (optivem/gh-optivem#372). A failed read fails the batch, never reads as
+// "none open".
+func openPredecessors(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister, queue []batch.Story) (map[string][]string, error) {
+	inQueue := map[string]bool{}
+	for _, s := range queue {
+		inQueue[s.ID] = true
 	}
 	out := map[string][]string{}
-	for _, i := range issues {
-		body, err := tr.ReadBody(ctx, i)
+	for _, status := range openPredecessorStatuses {
+		issues, err := lister.ListByStatus(ctx, status)
 		if err != nil {
-			return nil, fmt.Errorf("read the body of #%s: %w", i.ID, err)
+			return nil, fmt.Errorf("read the stories in %s: %w", status, err)
 		}
-		if uc := actions.StoryUseCase(body); uc != "" {
-			out[uc] = append(out[uc], i.ID)
+		for _, i := range issues {
+			if inQueue[i.ID] {
+				continue
+			}
+			body, err := tr.ReadBody(ctx, i)
+			if err != nil {
+				return nil, fmt.Errorf("read the body of #%s: %w", i.ID, err)
+			}
+			if uc := actions.StoryUseCase(body); uc != "" {
+				out[uc] = append(out[uc], fmt.Sprintf("%s (%s)", i.ID, status))
+			}
 		}
 	}
 	return out, nil

@@ -653,21 +653,28 @@ func TestWaitForPredecessor_EarlierRunsOpenPR(t *testing.T) {
 		}
 	}
 	body := "---\ntype: story\n---\n# 001\n\n## Acceptance Criteria\n\n@UC-7\nScenario: x\n"
-	if err := os.WriteFile(filepath.Join(board, "tests-in-review", "001-a.md"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
+	for dir, id := range map[string]string{"tests-in-review": "001-a", "development-done": "002-b"} {
+		if err := os.WriteFile(filepath.Join(board, dir, id+".md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tr, err := markdown.New(board, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	open, err := openPredecessors(context.Background(), tr, tr)
+	open, err := openPredecessors(context.Background(), tr, tr, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := &storyRunner{pending: map[string]string{}, inFlight: open}
 	var d *batch.DeferredError
-	if err := r.waitForPredecessor(context.Background(), batch.Story{ID: "2", UseCase: "UC-7"}); !errors.As(err, &d) || !strings.Contains(d.Reason, "#001-a") {
+	if err := r.waitForPredecessor(context.Background(), batch.Story{ID: "2", UseCase: "UC-7"}); !errors.As(err, &d) || !strings.Contains(d.Reason, "001-a (Tests In Review)") || !strings.Contains(d.Reason, "002-b (Development Done)") {
 		t.Errorf("open earlier PR: err = %v (inFlight %v), want a deferral naming #001-a", err, open)
+	}
+	// Stories of this batch's own queue are not "earlier runs".
+	queued, err := openPredecessors(context.Background(), tr, tr, []batch.Story{{ID: "001-a"}, {ID: "002-b"}})
+	if err != nil || len(queued) != 0 {
+		t.Errorf("queued stories: %v, %v; want none", queued, err)
 	}
 	if err := r.waitForPredecessor(context.Background(), batch.Story{ID: "3", UseCase: "UC-8"}); err != nil {
 		t.Errorf("another use case must start: %v", err)
