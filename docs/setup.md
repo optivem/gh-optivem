@@ -118,7 +118,7 @@ claude plugin install optivem@claude-skills
 
 The first command adds the `claude-skills` marketplace, the second installs the `optivem` Claude Code plugin from it. Then run `/optivem:setup` in Claude Code: it adds the permission rules and hooks the plugin needs to `~/.claude/settings.json`.
 
-`gh optivem claude setup` is deprecated and does nothing. If you ran it before, see [the full reference](cli-reference.md#claude-code-setup) for what to remove from `~/.claude/`.
+The old `gh optivem claude setup` command is gone. If you ran it before, see [the full reference](cli-reference.md#claude-code-setup) for what to remove from `~/.claude/`.
 
 Once this passes, head back to the [README](../README.md) to create your project.
 

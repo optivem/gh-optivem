@@ -66,7 +66,7 @@ claude plugin marketplace add optivem/claude-skills
 claude plugin install optivem@claude-skills
 ```
 
-`gh optivem claude install`, `configure`, `setup` and `check` are deprecated: they write nothing, print where to go instead and exit 0. The next release removes them. If an earlier `gh optivem claude setup` ran on your machine, remove what it added:
+If an earlier `gh optivem claude setup` ran on your machine, remove what it added:
 
 - the `Bash(*)` and `PowerShell(*)` allow rules in `~/.claude/settings.json` (they allow every shell command; `/optivem:setup` adds only the narrow rules it needs),
 - the PowerShell sound hooks (`Stop`, `Notification`) in `~/.claude/settings.json` (the plugin has its own),
