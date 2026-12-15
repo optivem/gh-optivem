@@ -776,8 +776,10 @@ func (r *storyRunner) pruneDone(ctx context.Context, isDone func(ctx context.Con
 				fmt.Fprintf(out, "Not removing %s: it is not a git worktree of %s\n", c.worktree, c.clone)
 				continue
 			}
-			if o, err := gitOut(ctx, c.clone, "worktree", "remove", "--force", c.worktree); err != nil {
-				fmt.Fprintf(out, "Not removing %s: %v\n%s\n", c.worktree, err, o)
+			// No --force: git refuses a worktree with uncommitted or untracked
+			// files, so a Done story's unsaved work is reported, never discarded.
+			if o, err := gitOut(ctx, c.clone, "worktree", "remove", c.worktree); err != nil {
+				fmt.Fprintf(out, "Not removing %s (commit or remove its changes first): %v\n%s\n", c.worktree, err, o)
 				continue
 			}
 			fmt.Fprintf(out, "Removed the worktree %s: story %s is Done.\n", c.worktree, id)
