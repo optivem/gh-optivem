@@ -88,7 +88,7 @@ func TestPushCheckSide_ShopFixture(t *testing.T) {
 
 	check := func(before, after string) (string, error) {
 		var out bytes.Buffer
-		err := runPushCheckSide(&out, r.dir, before, after)
+		err := runPushCheckSide(&out, r.dir, "", before, after)
 		return out.String(), err
 	}
 	if out, err := check(base, tests); err != nil || !strings.Contains(out, "story #7's tests-side push") {
@@ -138,5 +138,32 @@ func TestPushCheckSide_ShopFixture(t *testing.T) {
 	}
 	if _, err := check("", base); err == nil {
 		t.Error("a missing before commit must be an error")
+	}
+}
+
+// A repo with per-variant configs and no gh-optivem.yaml (shop,
+// optivem/shop#525): the check reads the config --config names, and with none
+// named it fails saying how to name one.
+func TestPushCheckSide_ExplicitConfig(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "shop", "gh-optivem-monolith-java.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	initTestRepo(t, dir)
+	r := &pushSideRepo{t: t, dir: dir}
+	variant := "gh-optivem-monolith-java.yaml"
+	base := r.commit("Add the variant config", map[string]string{variant: string(data)})
+	tests := r.commit("Gift wrap: acceptance tests (#7)", map[string]string{pushAT: atSource("#7")})
+
+	var out bytes.Buffer
+	if err := runPushCheckSide(&out, dir, filepath.Join(dir, variant), base, tests); err != nil || !strings.Contains(out.String(), "story #7's tests-side push") {
+		t.Errorf("explicit config: out %q err %v, want green on the tests side", out.String(), err)
+	}
+	if err := runPushCheckSide(&out, dir, "", base, tests); err == nil || !strings.Contains(err.Error(), "--config") {
+		t.Errorf("no config: err %v, want an error naming --config", err)
+	}
+	if err := runPushCheckSide(&out, dir, filepath.Join(dir, "missing.yaml"), base, tests); err == nil {
+		t.Error("a named config that does not exist must be an error")
 	}
 }
