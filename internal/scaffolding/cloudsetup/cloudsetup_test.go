@@ -13,6 +13,7 @@ func TestFiles(t *testing.T) {
 	want := []Entry{
 		{Path: "setup-gcp.sh"},
 		{Path: "teardown-gcp.sh"},
+		{Path: "check-prereqs.sh"},
 		{Path: "setup-custom-domains.sh", MultitierOnly: true},
 		{Path: "terraform", Dir: true},
 	}
@@ -22,16 +23,16 @@ func TestFiles(t *testing.T) {
 }
 
 func TestFilesFor(t *testing.T) {
-	if got := len(FilesFor("monolith")); got != 3 {
-		t.Errorf("monolith entries = %d, want 3 (no custom domains)", got)
+	if got := len(FilesFor("monolith")); got != 4 {
+		t.Errorf("monolith entries = %d, want 4 (no custom domains)", got)
 	}
-	if got := len(FilesFor("multitier")); got != 4 {
-		t.Errorf("multitier entries = %d, want 4", got)
+	if got := len(FilesFor("multitier")); got != 5 {
+		t.Errorf("multitier entries = %d, want 5", got)
 	}
 }
 
 func TestScripts(t *testing.T) {
-	want := []string{"setup-gcp.sh", "teardown-gcp.sh", "setup-custom-domains.sh"}
+	want := []string{"setup-gcp.sh", "teardown-gcp.sh", "check-prereqs.sh", "setup-custom-domains.sh"}
 	if got := Scripts(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Scripts() = %q, want %q", got, want)
 	}
@@ -59,7 +60,7 @@ func TestBundleScript(t *testing.T) {
 	script, _ := filepath.Abs(filepath.Join("..", "..", "..", "scripts", "bundle-cloud-setup.sh"))
 	shop := t.TempDir()
 	for _, p := range []string{
-		"setup-gcp.sh", "teardown-gcp.sh", "setup-custom-domains.sh",
+		"setup-gcp.sh", "teardown-gcp.sh", "check-prereqs.sh", "setup-custom-domains.sh",
 		"terraform/main.tf", "terraform/neon.sh",
 		"terraform/terraform.tfstate", "terraform/.terraform/x", "terraform/tfplan",
 		"terraform/terraform.tfvars", "terraform/.build/k.zip", "other.txt",
@@ -71,7 +72,7 @@ func TestBundleScript(t *testing.T) {
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bundle script: %v\n%s", err, b)
 	}
-	for _, p := range []string{"setup-gcp.sh", "teardown-gcp.sh", "setup-custom-domains.sh", "terraform/main.tf", "terraform/neon.sh"} {
+	for _, p := range []string{"setup-gcp.sh", "teardown-gcp.sh", "check-prereqs.sh", "setup-custom-domains.sh", "terraform/main.tf", "terraform/neon.sh"} {
 		if _, err := os.Stat(filepath.Join(out, p)); err != nil {
 			t.Errorf("missing %s", p)
 		}
