@@ -291,3 +291,34 @@ func TestInDirs(t *testing.T) {
 		t.Fatal("want error on a missing test dir")
 	}
 }
+
+// Each found Java / C# test carries its fully qualified class
+// (optivem/gh-optivem#401), so two classes with the same method name stay
+// apart; TypeScript has none (its file names it).
+func TestFindRecordsTheClass(t *testing.T) {
+	java := "package com.shop.acceptance;\n\nclass CartTest {\n    @Disabled(\"#7\")\n    @Test\n    void place() {}\n}\n\n@Disabled(\"#7\")\nclass OrderTest {\n    @Test\n    void place() {}\n}\n"
+	got, err := FindJava("CartTest.java", []byte(java), "#7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Class != "com.shop.acceptance.CartTest" || got[0].Name != "place" ||
+		got[1].Class != "com.shop.acceptance.OrderTest" || got[1].Name != "OrderTest" {
+		t.Errorf("java = %+v", got)
+	}
+	cs := "namespace Shop.Tests;\n\npublic class CartTests\n{\n    [Fact(Skip = \"#7\")]\n    public void Place() {}\n}\n"
+	got, err = FindCSharp("CartTests.cs", []byte(cs), "#7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Class != "Shop.Tests.CartTests" || got[0].Name != "Place" {
+		t.Errorf("csharp = %+v", got)
+	}
+	ts := "test('adds an item', async () => {\n  test.skip(true, '#7');\n});\n"
+	got, err = FindTypeScript("cart.spec.ts", []byte(ts), "#7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Class != "" || got[0].Name != "adds an item" {
+		t.Errorf("typescript = %+v", got)
+	}
+}

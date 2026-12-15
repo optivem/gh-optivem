@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -183,7 +186,7 @@ func (a actions) pushStoryTests(ctx *statemachine.Context) statemachine.Outcome 
 	if err != nil {
 		return fail(err)
 	}
-	names, err := a.storyDisabledTestNames(ticket)
+	names, err := a.storyRecordedTests(ticket)
 	if err != nil {
 		return fail(err)
 	}
@@ -201,6 +204,48 @@ func (a actions) pushStoryTests(ctx *statemachine.Context) statemachine.Outcome 
 	}
 	fmt.Fprintf(a.deps.Out.Phase, "Pushed the tests of story #%s to trunk (%s); moved card to %s.\n", ticket, commit, tracker.StatusTestsInReview)
 	return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: prstep.StageTests, PR: storyRef(ctx), Status: tracker.StatusTestsInReview}}
+}
+
+// storyRecordedTests returns the Story tests lines of the tests disabled for
+// the story (optivem/gh-optivem#401): each with its class (Java / C#: the
+// fully qualified class) or file (Playwright: the path under the acceptance
+// test path, slash-separated), so acceptance matches a failing test on class
+// and name, never on a method name two classes share.
+func (a actions) storyRecordedTests(ticket string) ([]string, error) {
+	if a.deps.Config == nil {
+		return nil, nil
+	}
+	dir, err := a.atTestDir()
+	if err != nil {
+		return nil, err
+	}
+	found, err := disabledtests.FindInDirs([]string{dir}, disabledtests.Reason(ticket))
+	if err != nil {
+		return nil, err
+	}
+	return recordedTests(dir, found), nil
+}
+
+// recordedTests turns the tests found under dir into distinct Story tests
+// lines, in order.
+func recordedTests(dir string, found []disabledtests.Test) []string {
+	var out []string
+	for _, t := range found {
+		if t.Name == "" {
+			continue
+		}
+		st := tracker.StoryTest{Class: t.Class, Name: t.Name}
+		if lang, _ := disabledtests.LangOf(t.File); lang == disabledtests.TypeScript {
+			st.Class = filepath.ToSlash(t.File)
+			if rel, err := filepath.Rel(dir, t.File); err == nil && !strings.HasPrefix(rel, "..") {
+				st.Class = filepath.ToSlash(rel)
+			}
+		}
+		if line := st.String(); !slices.Contains(out, line) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // stateList reads a State list ([]string, or a comma-separated string).

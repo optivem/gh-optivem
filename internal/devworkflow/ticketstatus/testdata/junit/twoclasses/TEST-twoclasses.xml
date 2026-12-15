@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="com.shop.acceptance.CartTest" tests="1" failures="1">
+    <testcase name="place" classname="com.shop.acceptance.CartTest">
+      <failure message="boom">boom</failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="com.shop.acceptance.OrderTest" tests="2" failures="1">
+    <testcase name="place()" classname="com.shop.acceptance.OrderTest">
+      <failure message="boom">boom</failure>
+    </testcase>
+    <testcase name="cancel" classname="com.shop.acceptance.OrderTest"/>
+  </testsuite>
+</testsuites>

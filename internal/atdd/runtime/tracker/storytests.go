@@ -61,9 +61,46 @@ func PickedUpBy(run string) string {
 	return PickedUpByPrefix + run
 }
 
+// StoryTestSeparator joins a recorded test's class (or file) and its name on
+// a Story tests line (optivem/gh-optivem#401): `com.shop.CartTest#place`,
+// `Shop.Tests.CartTest#Place`, `tests/cart.spec.ts#adds an item`.
+const StoryTestSeparator = "#"
+
+// StoryTest names one recorded test: Class is the Java / C# fully qualified
+// class or the Playwright test file (slash-separated), "" for a bare name (a
+// comment written before optivem/gh-optivem#401); Name is the method or the
+// Playwright title.
+type StoryTest struct {
+	Class string
+	Name  string
+}
+
+// String is the test's Story tests line: Class#Name, or Name alone when the
+// class is unknown.
+func (t StoryTest) String() string {
+	if t.Class == "" {
+		return t.Name
+	}
+	return t.Class + StoryTestSeparator + t.Name
+}
+
+// ParseStoryTest reads one Story tests line. It is qualified when it holds
+// StoryTestSeparator and the part before the first one is non-empty with no
+// whitespace (a class or a file path); anything else, e.g. an old bare name
+// or a Playwright title such as "order #1", is a bare name.
+func ParseStoryTest(line string) StoryTest {
+	line = strings.TrimSpace(line)
+	i := strings.Index(line, StoryTestSeparator)
+	if i <= 0 || strings.ContainsAny(line[:i], " \t") || strings.TrimSpace(line[i+1:]) == "" {
+		return StoryTest{Name: line}
+	}
+	return StoryTest{Class: line[:i], Name: strings.TrimSpace(line[i+1:])}
+}
+
 // FormatStoryTests is the Story tests comment of story ticket: the tests
-// pushed to trunk disabled at commit, names one per line in the fenced block
-// ParseStoryTests reads, and what the person does next.
+// pushed to trunk disabled at commit, one per line in the fenced block
+// ParseStoryTests reads (each a StoryTest line: class or file, then name),
+// and what the person does next.
 func FormatStoryTests(ticket, commit string, names []string) string {
 	var b strings.Builder
 	b.WriteString(StoryTestsHeading + "\n\n")

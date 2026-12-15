@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 )
 
 // FailedTest is one failing <testcase> of a JUnit XML report: it has a
@@ -195,4 +197,71 @@ func nameForms(n string) []string {
 		forms = append(forms, strings.TrimSpace(n[i+len(" › "):]))
 	}
 	return forms
+}
+
+// MatchRecorded returns the failing tests a Story tests line names
+// (optivem/gh-optivem#401), in report order. A qualified line
+// (tracker.StoryTest with a Class) matches a failing test on both its class
+// (ClassMatches) and its name (TestMatches); a line whose name is its class's
+// own simple name (a class-level disable) matches every failing test of that
+// class. A bare line (a comment written before #401) matches on the name
+// alone, and when its matches span more than one class it is an error naming
+// them: which class is the story's is never guessed.
+func MatchRecorded(failed []FailedTest, recorded string) ([]FailedTest, error) {
+	st := tracker.ParseStoryTest(recorded)
+	if st.Name == "" {
+		return nil, nil
+	}
+	wholeClass := st.Class != "" && lastSegment(st.Class) == st.Name
+	var out []FailedTest
+	classes := map[string]bool{}
+	for _, f := range failed {
+		if st.Class != "" {
+			if !ClassMatches(f.Classname, st.Class) || (!wholeClass && !TestMatches(f.Name, st.Name)) {
+				continue
+			}
+		} else if !TestMatches(f.Name, st.Name) {
+			continue
+		}
+		out = append(out, f)
+		classes[f.Classname] = true
+	}
+	if st.Class == "" && len(classes) > 1 {
+		names := make([]string, 0, len(classes))
+		for c := range classes {
+			names = append(names, c)
+		}
+		sort.Strings(names)
+		return nil, fmt.Errorf("ticketstatus: the recorded test %q has no class (a Story tests comment from before optivem/gh-optivem#401) and matches failing tests in more than one class: %s; push the story's tests again to record their classes, or judge the failure by hand", st.Name, strings.Join(names, ", "))
+	}
+	return out, nil
+}
+
+// ClassMatches reports whether a JUnit testcase classname is the recorded
+// class or file: equal (slashes normalized), or one ends with the other at a
+// `.`, `$` or `/` boundary (a Playwright file path relative to another
+// folder, a nested Java class `Outer$Inner`, a short class name).
+func ClassMatches(classname, recorded string) bool {
+	c := strings.ReplaceAll(strings.TrimSpace(classname), `\`, "/")
+	r := strings.ReplaceAll(strings.TrimSpace(recorded), `\`, "/")
+	if c == "" || r == "" {
+		return false
+	}
+	if c == r {
+		return true
+	}
+	for _, sep := range []string{".", "$", "/"} {
+		if strings.HasSuffix(c, sep+r) || strings.HasSuffix(r, sep+c) {
+			return true
+		}
+	}
+	return false
+}
+
+// lastSegment is the part of a class or path after its last `.`, `$` or `/`.
+func lastSegment(s string) string {
+	if i := strings.LastIndexAny(s, ".$/"); i >= 0 {
+		return s[i+1:]
+	}
+	return s
 }

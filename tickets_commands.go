@@ -506,7 +506,7 @@ func applyPlainTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.R
 
 // failStories judges the stories In Acceptance of a failed run: each failing
 // test is matched against every story's recorded tests (its Story tests
-// comment). A story with a failing test goes back to Code In Progress; the
+// comment, on class and name: ticketstatus.MatchRecorded). A story with a failing test goes back to Code In Progress; the
 // others stay In Acceptance; failing tests on no story's list file one
 // regression Bug. Every comment is read before any story moves.
 func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, failed []ticketstatus.FailedTest, stories []acceptanceStory) error {
@@ -526,12 +526,19 @@ func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions,
 			fmt.Fprintf(d.out, "warning: %s has no Story tests comment, so no failing test can be its own\n", s.ref)
 		}
 		j := &judged{acceptanceStory: s, sendBacks: ticketstatus.CountAcceptanceFailed(comments)}
+		mine := map[string]bool{}
+		for _, n := range names {
+			matched, err := ticketstatus.MatchRecorded(failed, n)
+			if err != nil {
+				return fmt.Errorf("%s: %w", s.ref, err)
+			}
+			for _, f := range matched {
+				mine[f.String()] = true
+			}
+		}
 		for _, f := range failed {
-			for _, n := range names {
-				if ticketstatus.TestMatches(f.Name, n) {
-					j.tests = append(j.tests, f.String())
-					break
-				}
+			if mine[f.String()] && !slices.Contains(j.tests, f.String()) {
+				j.tests = append(j.tests, f.String())
 			}
 		}
 		all = append(all, j)

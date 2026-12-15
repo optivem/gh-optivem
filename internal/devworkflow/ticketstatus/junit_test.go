@@ -78,3 +78,58 @@ func TestTestMatches(t *testing.T) {
 		}
 	}
 }
+
+// Two classes share a method name (optivem/gh-optivem#401): a recorded test
+// with its class matches only that class; a bare one that matches both is an
+// error naming them, never a guess.
+func TestMatchRecorded_TwoClassesSameMethod(t *testing.T) {
+	res, err := ReadJUnitResults(filepath.Join("testdata", "junit", "twoclasses"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := MatchRecorded(res.Failed, "com.shop.acceptance.OrderTest#place")
+	if err != nil || len(got) != 1 || got[0].Classname != "com.shop.acceptance.OrderTest" {
+		t.Errorf("qualified OrderTest#place = %+v, %v; want only OrderTest", got, err)
+	}
+	got, err = MatchRecorded(res.Failed, "com.shop.acceptance.CartTest#place")
+	if err != nil || len(got) != 1 || got[0].Classname != "com.shop.acceptance.CartTest" {
+		t.Errorf("qualified CartTest#place = %+v, %v; want only CartTest", got, err)
+	}
+	// A class-level disable records the class as its own name: every failing
+	// test of that class is the story's.
+	got, err = MatchRecorded(res.Failed, "com.shop.acceptance.OrderTest#OrderTest")
+	if err != nil || len(got) != 1 || got[0].Classname != "com.shop.acceptance.OrderTest" {
+		t.Errorf("class-level OrderTest = %+v, %v", got, err)
+	}
+	_, err = MatchRecorded(res.Failed, "place")
+	if err == nil || !strings.Contains(err.Error(), "com.shop.acceptance.CartTest") || !strings.Contains(err.Error(), "com.shop.acceptance.OrderTest") {
+		t.Errorf("bare place over two classes: err = %v, want one naming both classes", err)
+	}
+	// A bare name that matches one class only still matches (an old comment).
+	got, err = MatchRecorded(res.Failed[:1], "place")
+	if err != nil || len(got) != 1 {
+		t.Errorf("bare place over one class = %+v, %v", got, err)
+	}
+}
+
+func TestClassMatches(t *testing.T) {
+	cases := []struct {
+		classname, recorded string
+		want                bool
+	}{
+		{"com.shop.CartTest", "com.shop.CartTest", true},
+		{"com.shop.CartTest", "com.shop.OrderTest", false},
+		{"com.shop.Outer$CartTest", "CartTest", true},
+		{"com.other.CartTest", "com.shop.CartTest", false},
+		{"Shop.Tests.CartTests", "Shop.Tests.CartTests", true},
+		{"cart.spec.ts", "tests/cart.spec.ts", true},
+		{`tests\cart.spec.ts`, "tests/cart.spec.ts", true},
+		{"order.spec.ts", "tests/cart.spec.ts", false},
+		{"", "x", false},
+	}
+	for _, c := range cases {
+		if got := ClassMatches(c.classname, c.recorded); got != c.want {
+			t.Errorf("ClassMatches(%q, %q) = %v, want %v", c.classname, c.recorded, got, c.want)
+		}
+	}
+}

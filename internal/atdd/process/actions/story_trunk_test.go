@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
@@ -246,8 +248,9 @@ func TestPushStoryTests_PushesToTrunkAndRecordsTheTests(t *testing.T) {
 		t.Fatalf("comments %d, edits %d: want one Story tests comment, edited on the second push", len(tk.comments), tk.edits)
 	}
 	names, ok := tracker.ParseStoryTests(tk.comments[0].Body)
-	if !ok || !reflect.DeepEqual(names, []string{"shouldA", "shouldB"}) || !strings.Contains(tk.comments[0].Body, "ccc") {
-		t.Errorf("Story tests comment = %q, want shouldA, shouldB at ccc", tk.comments[0].Body)
+	// Each test with its fully qualified class (optivem/gh-optivem#401).
+	if !ok || !reflect.DeepEqual(names, []string{"acceptance.GiftWrapTest#shouldA", "acceptance.GiftWrapTest#shouldB"}) || !strings.Contains(tk.comments[0].Body, "ccc") {
+		t.Errorf("Story tests comment = %q, want acceptance.GiftWrapTest#shouldA, #shouldB at ccc", tk.comments[0].Body)
 	}
 	want := []string{"o/r#42 " + tracker.StatusTestsInReview, "o/r#42 " + tracker.StatusTestsInReview}
 	if !reflect.DeepEqual(tk.statuses, want) {
@@ -303,5 +306,24 @@ func TestPushStoryTests_NotAStory(t *testing.T) {
 	ctx.Set("ticket-kind", "bug")
 	if out := newActions(Deps{Stdout: &bytes.Buffer{}}).pushStoryTests(ctx); out.Err != nil {
 		t.Fatal(out.Err)
+	}
+}
+
+// The Story tests lines carry each test's class or file
+// (optivem/gh-optivem#401): Java / C# the fully qualified class, Playwright
+// the file under the acceptance test path; a test found twice is one line.
+func TestRecordedTests_ClassOrFile(t *testing.T) {
+	dir := filepath.Join("at", "tests")
+	found := []disabledtests.Test{
+		{File: filepath.Join(dir, "CartTest.java"), Name: "place", Class: "com.shop.CartTest"},
+		{File: filepath.Join(dir, "OrderTest.java"), Name: "place", Class: "com.shop.OrderTest"},
+		{File: filepath.Join(dir, "OrderTest.java"), Name: "place", Class: "com.shop.OrderTest"},
+		{File: filepath.Join(dir, "web", "cart.spec.ts"), Name: "adds an item"},
+		{File: filepath.Join(dir, "Old.java"), Name: "bare"},
+		{File: filepath.Join(dir, "Unnamed.java")},
+	}
+	want := []string{"com.shop.CartTest#place", "com.shop.OrderTest#place", "web/cart.spec.ts#adds an item", "bare"}
+	if got := recordedTests(dir, found); !slices.Equal(got, want) {
+		t.Errorf("recordedTests = %q, want %q", got, want)
 	}
 }

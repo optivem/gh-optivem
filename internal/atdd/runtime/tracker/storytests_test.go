@@ -44,3 +44,32 @@ func TestReadSentBack(t *testing.T) {
 		t.Errorf("no Story tests comment: %+v, want not pushed", sb)
 	}
 }
+
+// A Story tests line records the test's class or file (optivem/gh-optivem#401)
+// and the parser still reads an old bare name.
+func TestStoryTest_FormatAndParse(t *testing.T) {
+	cases := []struct {
+		line string
+		want StoryTest
+	}{
+		{"com.shop.CartTest#place", StoryTest{Class: "com.shop.CartTest", Name: "place"}},
+		{"Shop.Tests.CartTests#ShouldPlace", StoryTest{Class: "Shop.Tests.CartTests", Name: "ShouldPlace"}},
+		{"tests/cart.spec.ts#adds an item #1", StoryTest{Class: "tests/cart.spec.ts", Name: "adds an item #1"}},
+		{"shouldA", StoryTest{Name: "shouldA"}},
+		{"GiftWrapTest.shouldB", StoryTest{Name: "GiftWrapTest.shouldB"}},
+		{"order #1 is placed", StoryTest{Name: "order #1 is placed"}},
+		{"#1", StoryTest{Name: "#1"}},
+	}
+	for _, c := range cases {
+		if got := ParseStoryTest(c.line); got != c.want {
+			t.Errorf("ParseStoryTest(%q) = %+v, want %+v", c.line, got, c.want)
+		}
+	}
+	for _, st := range []StoryTest{cases[0].want, cases[2].want, {Name: "shouldA"}} {
+		body := FormatStoryTests("#1", "abc", []string{st.String()})
+		names, ok := ParseStoryTests(body)
+		if !ok || len(names) != 1 || ParseStoryTest(names[0]) != st {
+			t.Errorf("round trip of %+v: %q, %v", st, names, ok)
+		}
+	}
+}

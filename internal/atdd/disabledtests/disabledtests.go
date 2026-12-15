@@ -85,12 +85,23 @@ type Test struct {
 	// Name is the test the annotation disables: the Java / C# method name
 	// (or class name, for a class-level annotation) or the TypeScript title.
 	Name string
+	// Class is the Java / C# class the test is declared in, fully qualified
+	// with its package or namespace (optivem/gh-optivem#401): the nearest
+	// class declared above the annotation, or the class it annotates. "" for
+	// TypeScript, whose tests are named by their file.
+	Class string
 }
 
 var (
 	javaDisabledRE = regexp.MustCompile(`^\s*@(?:org\.junit\.jupiter\.api\.)?Disabled\s*\(\s*(?:value\s*=\s*)?"([^"]*)"\s*\)\s*$`)
 	javaMethodRE   = regexp.MustCompile(`^\s*(?:(?:public|protected|private|static|final|abstract|synchronized)\s+)*(?:<[^>]*>\s*)?[\w<>\[\],.? ]*?\bvoid\s+(\w+)\s*\(`)
 	javaClassRE    = regexp.MustCompile(`\b(?:class|interface|record)\s+(\w+)`)
+	javaPackageRE  = regexp.MustCompile(`^\s*package\s+([\w.]+)\s*;`)
+
+	// classDeclRE is a class declaration a test method belongs to, and
+	// csNamespaceRE a C# namespace (block or file-scoped).
+	classDeclRE   = regexp.MustCompile(`\b(?:class|record)\s+(\w+)`)
+	csNamespaceRE = regexp.MustCompile(`^\s*namespace\s+([\w.]+)`)
 
 	csAttrRE   = regexp.MustCompile(`^(\s*\[\s*(?:[\w.]*\.)?\w*(?:Fact|Theory)\w*)\s*(?:\((.*)\))?\s*\]\s*$`)
 	csSkipRE   = regexp.MustCompile(`\bSkip\s*=\s*"([^"]*)"`)
@@ -161,9 +172,64 @@ func findJava(file string, ls []string, reason string) []Test {
 		if m == nil || m[1] != reason {
 			continue
 		}
-		out = append(out, Test{File: file, Line: i + 1, Annotation: strings.TrimSpace(l), Name: javaTarget(ls, i+1)})
+		name := javaTarget(ls, i+1)
+		cls := enclosingClass(ls, i)
+		if d := nextDecl(ls, i+1); name != "" && !javaMethodRE.MatchString(d) && javaClassRE.MatchString(d) {
+			cls = name // a class-level annotation: the class it annotates
+		}
+		out = append(out, Test{File: file, Line: i + 1, Annotation: strings.TrimSpace(l), Name: name, Class: qualify(firstMatch(ls, javaPackageRE), cls)})
 	}
 	return out
+}
+
+// nextDecl is the first line from from on that is not blank, a comment or an
+// annotation: the declaration an annotation block belongs to.
+func nextDecl(ls []string, from int) string {
+	for j := from; j < len(ls); j++ {
+		t := strings.TrimSpace(ls[j])
+		if t == "" || strings.HasPrefix(t, "@") || strings.HasPrefix(t, "[") || strings.HasPrefix(t, "//") || strings.HasPrefix(t, "*") || strings.HasPrefix(t, "/*") || strings.HasPrefix(t, ")") || strings.HasPrefix(t, "\"") {
+			continue
+		}
+		return ls[j]
+	}
+	return ""
+}
+
+// enclosingClass is the name of the nearest class declared above line i,
+// comment lines skipped; "" for none.
+func enclosingClass(ls []string, i int) string {
+	for j := i - 1; j >= 0; j-- {
+		t := strings.TrimSpace(ls[j])
+		if strings.HasPrefix(t, "//") || strings.HasPrefix(t, "*") || strings.HasPrefix(t, "/*") {
+			continue
+		}
+		if m := classDeclRE.FindStringSubmatch(t); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// firstMatch is the first submatch of re in ls, "" for none.
+func firstMatch(ls []string, re *regexp.Regexp) string {
+	for _, l := range ls {
+		if m := re.FindStringSubmatch(l); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// qualify joins a package or namespace and a class name; "" when the class is
+// unknown.
+func qualify(pkg, cls string) string {
+	if cls == "" {
+		return ""
+	}
+	if pkg == "" {
+		return cls
+	}
+	return pkg + "." + cls
 }
 
 // javaTarget names the method (or class) the annotation block at from belongs
@@ -210,7 +276,7 @@ func findCSharp(file string, ls []string, reason string) []Test {
 			}
 			break
 		}
-		out = append(out, Test{File: file, Line: i + 1, Annotation: strings.TrimSpace(l), Name: name})
+		out = append(out, Test{File: file, Line: i + 1, Annotation: strings.TrimSpace(l), Name: name, Class: qualify(firstMatch(ls, csNamespaceRE), enclosingClass(ls, i))})
 	}
 	return out
 }

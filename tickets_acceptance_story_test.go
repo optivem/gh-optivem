@@ -359,3 +359,37 @@ func TestRegressionTitle(t *testing.T) {
 		t.Errorf("len %d", len([]rune(got)))
 	}
 }
+
+// Two classes share a method name (optivem/gh-optivem#401): the story that
+// recorded OrderTest#place goes back for OrderTest only, and the failing
+// CartTest.place, on no story's list, files a regression. A story whose old
+// comment records the bare name "place" stops the run naming both classes,
+// with nothing moved.
+func TestAcceptanceFailMatchesOnClassAndName(t *testing.T) {
+	gh := &storyGh{issues: map[int]*fakeStory{
+		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("com.shop.acceptance.OrderTest#place")}},
+	}, repoLabels: map[string]bool{"P0": true}}
+	d, _ := storyDeps([]string{"Code (#1)"}, gh)
+	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/9", Results: junitDir("twoclasses")}); err != nil {
+		t.Fatal(err)
+	}
+	last := gh.issues[1].comments[len(gh.issues[1].comments)-1]
+	if gh.status(t, 1) != "status:code-in-progress" || !strings.Contains(last, "OrderTest") || strings.Contains(last, "CartTest") {
+		t.Errorf("#1 status %q comment %q", gh.status(t, 1), last)
+	}
+	if len(gh.created) != 1 || !strings.Contains(gh.created[0], "com.shop.acceptance.CartTest") || strings.Contains(gh.created[0], "OrderTest") {
+		t.Errorf("want one regression for CartTest.place, got %v", gh.created)
+	}
+
+	old := &storyGh{issues: map[int]*fakeStory{
+		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("place")}},
+	}}
+	d, _ = storyDeps([]string{"Code (#1)"}, old)
+	err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/9", Results: junitDir("twoclasses")})
+	if err == nil || !strings.Contains(err.Error(), "com.shop.acceptance.CartTest") || !strings.Contains(err.Error(), "com.shop.acceptance.OrderTest") {
+		t.Errorf("bare place over two classes: err = %v, want one naming both", err)
+	}
+	if old.status(t, 1) != "status:in-acceptance" || len(old.issues[1].comments) != 1 || len(old.created) != 0 {
+		t.Errorf("nothing may move on an ambiguous match: %+v created %v", old.issues[1], old.created)
+	}
+}
