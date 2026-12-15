@@ -2,6 +2,9 @@ package factory_test
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -74,5 +77,61 @@ func TestOpen_UnknownProviderNamesValue(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `"jira"`) {
 		t.Errorf("error should name the bad value, got: %v", err)
+	}
+}
+
+// A story child of a batch run runs in a worktree with its own copy of a
+// markdown board; with the board env set, both children's moves land on the
+// main board and the worktree copies stay untouched
+// (optivem/gh-optivem#373).
+func TestOpen_MarkdownBoardEnvPointsChildrenAtTheMainBoard(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	root := t.TempDir()
+	statuses := []string{"ready", "tests-in-progress", "backlog", "in-refinement", "tests-in-review", "tests-approved", "code-in-progress", "development-done", "in-acceptance", "done"}
+	makeBoard := func(dir string) {
+		for _, s := range statuses {
+			if err := os.MkdirAll(filepath.Join(dir, s), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, id := range []string{"001-a", "002-b"} {
+			if err := os.WriteFile(filepath.Join(dir, "ready", id+".md"), []byte("# "+id+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "board"}} {
+			if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+	}
+	mainBoard, worktreeCopy := filepath.Join(root, "main-board"), filepath.Join(root, "story-worktree-board")
+	makeBoard(mainBoard)
+	makeBoard(worktreeCopy)
+	t.Setenv(factory.EnvBoardDir, mainBoard)
+	for _, id := range []string{"001-a", "002-b"} {
+		// Each child opens its tracker from project.url, which names the
+		// worktree's copy.
+		tr, err := factory.Open(context.Background(), projectconfig.Project{Provider: projectconfig.ProviderMarkdown, URL: worktreeCopy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		i, err := tr.FindIssue(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.SetStatus(context.Background(), i.Handle, "Tests In Progress"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"001-a", "002-b"} {
+		if _, err := os.Stat(filepath.Join(mainBoard, "tests-in-progress", id+".md")); err != nil {
+			t.Errorf("%s did not move on the main board: %v", id, err)
+		}
+		if _, err := os.Stat(filepath.Join(worktreeCopy, "ready", id+".md")); err != nil {
+			t.Errorf("%s moved on the worktree's copy: %v", id, err)
+		}
 	}
 }

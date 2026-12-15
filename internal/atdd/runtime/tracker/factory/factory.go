@@ -19,12 +19,20 @@ package factory
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
+
+// EnvBoardDir names the board directory of a markdown board, overriding
+// project.url (optivem/gh-optivem#373). The batch run of `implement` sets it
+// for its story children, which run in git worktrees whose copy of the board
+// files is not the main checkout's, so every story's moves land on the
+// main board.
+const EnvBoardDir = "GH_OPTIVEM_BOARD_DIR"
 
 // Open returns the Tracker adapter named by cfg.Provider, bound to
 // cfg.URL. The github adapter parses cfg.URL as the tracked repository URL (a
@@ -38,7 +46,11 @@ func Open(_ context.Context, cfg projectconfig.Project) (tracker.Tracker, error)
 	case projectconfig.ProviderGitHub:
 		return github.New(cfg.URL, nil)
 	case projectconfig.ProviderMarkdown:
-		return markdown.New(cfg.URL, nil)
+		url := cfg.URL
+		if dir := os.Getenv(EnvBoardDir); dir != "" {
+			url = dir
+		}
+		return markdown.New(url, nil)
 	case "":
 		return nil, fmt.Errorf("tracker: project.provider is required (one of %q, %q); run `gh optivem config migrate` to add it from an existing project.url",
 			projectconfig.ProviderGitHub, projectconfig.ProviderMarkdown)

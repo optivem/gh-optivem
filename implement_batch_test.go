@@ -15,6 +15,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/batch"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/factory"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
 )
 
@@ -531,5 +532,22 @@ func TestNotePending_KeepsTheReviewPR(t *testing.T) {
 	r.notePending(s, "done", []byte(`{"result":"done"}`))
 	if len(r.pending) != 0 {
 		t.Errorf("a story that finished leaves nothing pending: %v", r.pending)
+	}
+}
+
+// The story children of a markdown board run point at the main board; any
+// other tracker needs nothing (optivem/gh-optivem#373).
+func TestBoardEnv(t *testing.T) {
+	board := t.TempDir()
+	tr, err := markdown.New(board, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := boardEnv(tr)
+	if len(got) != 1 || !strings.HasPrefix(got[0], factory.EnvBoardDir+"=") || !strings.HasSuffix(got[0], filepath.Base(board)) {
+		t.Errorf("boardEnv = %v", got)
+	}
+	if got := boardEnv(nil); got != nil {
+		t.Errorf("no markdown tracker: boardEnv = %v", got)
 	}
 }

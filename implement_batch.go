@@ -32,6 +32,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/repolocator"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/factory"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
 	"github.com/optivem/gh-optivem/internal/devworkflow/ticketstatus"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
@@ -94,6 +95,10 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	fail(err)
 	runner, err := newStoryRunner(resolvedConfigPath, f, cmdctx.Approval(cmd), located.Local, cfg.RepoStrategy == projectconfig.RepoStrategyMonoRepo)
 	fail(err)
+	// A markdown board lives in the checkout, and each story child runs in a
+	// worktree with its own copy of it: point the children at the main board
+	// so every story's moves land there (optivem/gh-optivem#373).
+	runner.env = append(runner.env, boardEnv(tr)...)
 
 	runner.pruneDone(ctx, storyDone(tr), cmd.ErrOrStderr())
 
@@ -313,6 +318,15 @@ func childFlags(f *driverRunFlags) []string {
 		}
 	}
 	return args
+}
+
+// boardEnv points a story child at the main checkout's board when the
+// tracker is a markdown board; any other tracker needs nothing.
+func boardEnv(tr tracker.Tracker) []string {
+	if mt, ok := tr.(*markdown.Tracker); ok {
+		return []string{factory.EnvBoardDir + "=" + mt.BoardDir()}
+	}
+	return nil
 }
 
 // approvalEnv passes the parent's approval policy to a child run.

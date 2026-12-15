@@ -284,6 +284,9 @@ func (t *Tracker) statusOfFile(name string) string {
 	return "not on the board"
 }
 
+// BoardDir is the absolute board root.
+func (t *Tracker) BoardDir() string { return t.boardDir }
+
 // Verify checks that the board root contains a directory for every
 // canonical status (StatusDirs). Each missing dir is reported with its full
 // path so the operator can mkdir the exact thing the adapter wants.
