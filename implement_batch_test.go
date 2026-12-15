@@ -551,3 +551,94 @@ func TestBoardEnv(t *testing.T) {
 		t.Errorf("no markdown tracker: boardEnv = %v", got)
 	}
 }
+
+// A story's earlier log is kept: the next run appends (optivem/gh-optivem#375).
+func TestOpenStoryLog_AppendsToTheEarlierRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".gh-optivem", "implement-story.log")
+	for _, line := range []string{"first run output\n", "second run output\n"} {
+		f, err := openStoryLog(path, "12")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(line); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	if !strings.Contains(got, "first run output") || !strings.Contains(got, "second run output") || strings.Count(got, "=== story 12: run started") != 2 {
+		t.Errorf("log = %q: want both runs, each under its header", got)
+	}
+}
+
+// TestHelperChild is the story child of TestRunChild_*: it is not a test of
+// its own. It prints a headless result, or, as the sleeper, waits to be
+// stopped.
+func TestHelperChild(t *testing.T) {
+	switch os.Getenv("GH_OPTIVEM_TEST_CHILD") {
+	case "":
+		return
+	case "sleep":
+		time.Sleep(time.Minute)
+	case "done":
+		os.Stdout.WriteString(`{"result":"done"}` + "\n")
+	}
+	os.Exit(0)
+}
+
+func helperChild(ctx context.Context, mode string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperChild$")
+	cmd.Env = append(os.Environ(), "GH_OPTIVEM_TEST_CHILD="+mode)
+	return cmd
+}
+
+// Ctrl-C of the batch stops the running child and reports it as interrupted,
+// not failed (optivem/gh-optivem#375).
+func TestRunChild_CancelStopsTheChildAndReportsInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var log bytes.Buffer
+	type res struct {
+		outcome string
+		err     error
+	}
+	done := make(chan res, 1)
+	go func() {
+		o, _, err := runChild(ctx, helperChild(ctx, "sleep"), &log, "story.log")
+		done <- res{o, err}
+	}()
+	time.Sleep(500 * time.Millisecond)
+	cancel()
+	select {
+	case r := <-done:
+		if r.err != nil || r.outcome != resultInterrupted {
+			t.Errorf("outcome = %q, %v; want %q", r.outcome, r.err, resultInterrupted)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the child was not stopped by the cancel")
+	}
+	if !strings.Contains(log.String(), "interrupted") {
+		t.Errorf("log = %q", log.String())
+	}
+}
+
+func TestRunChild_ReadsTheResultOfAChildThatFinishes(t *testing.T) {
+	var log bytes.Buffer
+	o, _, err := runChild(context.Background(), helperChild(context.Background(), "done"), &log, "story.log")
+	if err != nil || o != "done" {
+		t.Errorf("outcome = %q, %v", o, err)
+	}
+}
+
+func TestSummarizeBatch_InterruptedStoryFailsTheRun(t *testing.T) {
+	res := summarizeBatch([]batch.Result{
+		{Story: batch.Story{ID: "1"}, Started: true, Outcome: resultInterrupted},
+		{Story: batch.Story{ID: "2"}, Err: context.Canceled, Reason: "the run was cancelled"},
+	}, 3)
+	if res.Result != "failed" || res.Stories[0].Result != resultInterrupted {
+		t.Errorf("summary = %+v", res)
+	}
+}

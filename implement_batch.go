@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -64,6 +65,10 @@ type batchStory struct {
 // resultNotStarted is the batch result of a story the run did not start.
 const resultNotStarted = "not-started"
 
+// resultInterrupted is the batch result of a story whose child run was
+// cancelled with the batch (Ctrl-C).
+const resultInterrupted = "interrupted"
+
 // runImplementBatch runs `implement` with no issue.
 func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	stdout := cmd.OutOrStdout()
@@ -80,7 +85,10 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	exportConfigForShellOuts(resolvedConfigPath)
 	cfg, err := runImplementPreflight(resolvedConfigPath, f.workspace, false)
 	fail(err)
-	ctx := context.Background()
+	// Ctrl-C (SIGINT) cancels the run: every running story child is stopped
+	// and reported as interrupted (optivem/gh-optivem#375).
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stopSignals()
 	tr, err := factory.Open(ctx, cfg.Project)
 	fail(err)
 	lister, ok := tr.(tracker.StatusLister)
@@ -113,6 +121,7 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 		Out:      cmd.ErrOrStderr(),
 	})
 	res := summarizeBatch(results, limit)
+	stopSignals()
 	if f.headless {
 		if err := json.NewEncoder(stdout).Encode(res); err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "gh optivem: write headless result: %v\n", err)
@@ -229,7 +238,7 @@ func summarizeBatch(results []batch.Result, limit int) batchResult {
 			s.Error = r.Err.Error()
 		}
 		switch {
-		case r.Failed():
+		case r.Failed(), r.Outcome == resultInterrupted:
 			res.Result = driver.ResultFailed
 		// A story the review limit kept from starting waits on the
 		// reviewers: the run did not finish its work.
@@ -440,24 +449,61 @@ func (r *storyRunner) run(ctx context.Context, s batch.Story) (string, error) {
 	}
 	wt := layout.dir
 	logPath := filepath.Join(wt, ".gh-optivem", "implement-story.log")
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
-		return "", err
-	}
-	logFile, err := os.Create(logPath)
+	logFile, err := openStoryLog(logPath, s.ID)
 	if err != nil {
 		return "", err
 	}
 	defer logFile.Close()
-	var stdout bytes.Buffer
 	cmd := exec.CommandContext(ctx, r.exe, append([]string{"implement", s.ID}, layout.childArgs(r.args)...)...)
 	cmd.Dir = wt
 	cmd.Env = append(append(os.Environ(), "GH_OPTIVEM_CONFIG="+childConfigPath(r.root, r.configPath, wt)), r.env...)
+	outcome, stdout, err := runChild(ctx, cmd, logFile, logPath)
+	r.notePending(s, outcome, stdout)
+	return outcome, err
+}
+
+// openStoryLog opens the story's log for appending, so an earlier run's log
+// is kept (optivem/gh-optivem#375), and starts this run's section with a
+// header line.
+func openStoryLog(path, id string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(f, "=== story %s: run started %s ===\n", id, time.Now().Format(time.RFC3339))
+	return f, nil
+}
+
+// childStopGrace is how long a cancelled child gets to stop after the
+// interrupt before it is killed.
+const childStopGrace = 30 * time.Second
+
+// runChild runs the story child (cmd was made with exec.CommandContext(ctx))
+// and returns its outcome and stdout. When ctx is cancelled (Ctrl-C of the
+// batch) the child is interrupted, then killed after childStopGrace (an
+// interrupt is not supported on Windows: it is killed at once), and the
+// outcome is resultInterrupted with no error.
+func runChild(ctx context.Context, cmd *exec.Cmd, logFile io.Writer, logPath string) (string, []byte, error) {
+	var stdout bytes.Buffer
 	cmd.Stdout = io.MultiWriter(&stdout, logFile)
 	cmd.Stderr = logFile
+	cmd.Cancel = func() error {
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = childStopGrace
 	runErr := cmd.Run()
+	if ctx.Err() != nil {
+		fmt.Fprintf(logFile, "=== interrupted: the batch run was cancelled ===\n")
+		return resultInterrupted, stdout.Bytes(), nil
+	}
 	outcome, err := childOutcome(stdout.Bytes(), runErr, logPath)
-	r.notePending(s, outcome, stdout.Bytes())
-	return outcome, err
+	return outcome, stdout.Bytes(), err
 }
 
 // notePending remembers the review PR a story run left open on its use case,
