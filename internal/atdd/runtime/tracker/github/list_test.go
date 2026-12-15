@@ -118,3 +118,32 @@ func TestOpenRegressions(t *testing.T) {
 		t.Error("a failed listing must be an error, not none open")
 	}
 }
+
+// TestListByStatus_OrdersByPriorityThenOldest: P0 first, an unlabelled issue
+// counts as P2, and within a priority the listing's oldest-first order stays.
+func TestListByStatus_OrdersByPriorityThenOldest(t *testing.T) {
+	const out = `{"number":1,"title":"a","html_url":"u/1","labels":[{"name":"P3"},{"name":"status:ready"}]}
+{"number":2,"title":"b","html_url":"u/2","labels":[{"name":"status:ready"}]}
+{"number":3,"title":"c","html_url":"u/3","labels":[{"name":"status:ready"},{"name":"P0"}]}
+{"number":4,"title":"d","html_url":"u/4","labels":[{"name":"P2"},{"name":"status:ready"}]}
+{"number":5,"title":"e","html_url":"u/5","labels":[{"name":"P1"},{"name":"status:ready"}]}
+{"number":6,"title":"f","html_url":"u/6","labels":[{"name":"P0"},{"name":"status:ready"}]}
+`
+	f := newFakeRunner(t)
+	f.on(listArgs, []byte(out), nil)
+	tr, err := New(repoURL, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := tr.ListByStatus(context.Background(), tracker.StatusReady)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, i := range got {
+		ids = append(ids, i.ID)
+	}
+	if want := []string{"3", "6", "5", "2", "4", "1"}; !slices.Equal(ids, want) {
+		t.Errorf("order = %v, want %v", ids, want)
+	}
+}

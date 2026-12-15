@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -371,7 +372,8 @@ type listedIssue struct {
 }
 
 // ListByStatus returns the open issues (never pull requests) of the tracked
-// repository in status, oldest first. A status with a `status:` label is read
+// repository in status, by priority label (P0 first; an issue with none counts
+// as P2), then oldest first. A status with a `status:` label is read
 // from the label; Backlog and Done, which carry none, from the native status.
 // An unknown status is ErrUnknownStatus; a failed or unparseable listing is an
 // error, never an empty queue.
@@ -389,7 +391,11 @@ func (t *Tracker) ListByStatus(ctx context.Context, status string) ([]tracker.Is
 	if err != nil {
 		return nil, fmt.Errorf("github: list the open issues of %s: %w", repo, err)
 	}
-	var issues []tracker.Issue
+	type ranked struct {
+		issue tracker.Issue
+		rank  int
+	}
+	var found []ranked
 	for line := range strings.SplitSeq(string(out), "\n") {
 		if line = strings.TrimSpace(line); line == "" {
 			continue
@@ -407,14 +413,40 @@ func (t *Tracker) ListByStatus(ctx context.Context, status string) ([]tracker.Is
 		if label == "" && (li.Status == nil || !strings.EqualFold(li.Status.Name, native)) {
 			continue
 		}
-		issues = append(issues, tracker.Issue{
+		found = append(found, ranked{rank: li.priorityRank(), issue: tracker.Issue{
 			ID:     strconv.Itoa(li.Number),
 			Title:  li.Title,
 			URL:    li.HTMLURL,
 			Handle: encodeHandle(repo, li.Number),
-		})
+		}})
+	}
+	// The listing is oldest first; a stable sort keeps that within a priority.
+	sort.SliceStable(found, func(i, j int) bool { return found[i].rank < found[j].rank })
+	var issues []tracker.Issue
+	for _, f := range found {
+		issues = append(issues, f.issue)
 	}
 	return issues, nil
+}
+
+// defaultPriority is the rank of an issue with no priority label: P2.
+const defaultPriority = 2
+
+// priorityRank is the issue's priority label as a number (P0 is 0, the most
+// urgent); an issue with no P0 to P3 label ranks as P2, the default.
+func (r restIssue) priorityRank() int {
+	best := -1
+	for _, l := range r.Labels {
+		if len(l.Name) == 2 && l.Name[0] == 'P' && l.Name[1] >= '0' && l.Name[1] <= '3' {
+			if n := int(l.Name[1] - '0'); best < 0 || n < best {
+				best = n
+			}
+		}
+	}
+	if best < 0 {
+		return defaultPriority
+	}
+	return best
 }
 
 // OpenRegressions returns the open issues (never pull requests) carrying the
