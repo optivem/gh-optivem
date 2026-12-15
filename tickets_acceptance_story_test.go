@@ -23,6 +23,7 @@ type fakeStory struct {
 	labels   []string
 	closed   bool
 	comments []string
+	body     string
 }
 
 type storyGh struct {
@@ -53,7 +54,7 @@ func (f *storyGh) json(n int, s *fakeStory) []byte {
 	if s.closed {
 		state = "closed"
 	}
-	b, _ := json.Marshal(map[string]any{"number": n, "title": "t", "state": state, "labels": labels})
+	b, _ := json.Marshal(map[string]any{"number": n, "title": "t", "state": state, "labels": labels, "body": s.body})
 	return b
 }
 
@@ -87,7 +88,7 @@ func (f *storyGh) Run(_ context.Context, args ...string) ([]byte, error) {
 	case post && strings.HasSuffix(args[3], "/issues"):
 		f.created = append(f.created, line)
 		n := 100 + len(f.created)
-		f.issues[n] = &fakeStory{}
+		f.issues[n] = &fakeStory{body: argValue(args, "body=")}
 		for _, a := range args {
 			if l, ok := strings.CutPrefix(a, "labels[]="); ok {
 				f.issues[n].labels = append(f.issues[n].labels, l)
@@ -391,5 +392,53 @@ func TestAcceptanceFailMatchesOnClassAndName(t *testing.T) {
 	}
 	if old.status(t, 1) != "status:in-acceptance" || len(old.issues[1].comments) != 1 || len(old.created) != 0 {
 		t.Errorf("nothing may move on an ambiguous match: %+v created %v", old.issues[1], old.created)
+	}
+}
+
+// A re-run of the same workflow run (optivem/gh-optivem#400) keeps its run
+// URL: the second fail moves nothing more, posts no second comment, adds no
+// human label and files no second regression Bug.
+func TestAcceptanceFailRerunOfTheSameRunChangesNothing(t *testing.T) {
+	gh := &storyGh{issues: map[int]*fakeStory{
+		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("ShouldApplyDiscount")}},
+	}, repoLabels: map[string]bool{"P0": true}}
+	for i, run := range []string{"https://github.com/o/r/actions/runs/7", "https://github.com/o/r/actions/runs/7/attempts/2"} {
+		d, out := storyDeps([]string{"Code (#1)"}, gh)
+		if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: run, Results: junitDir("dotnet")}); err != nil {
+			t.Fatalf("attempt %d: %v", i+1, err)
+		}
+		if i == 1 && (!strings.Contains(out.String(), "already records this run's failure") || !strings.Contains(out.String(), "already filed for this run")) {
+			t.Errorf("re-run out: %s", out.String())
+		}
+	}
+	failedComments := 0
+	for _, c := range gh.issues[1].comments {
+		if strings.HasPrefix(c, "Acceptance failed") {
+			failedComments++
+		}
+	}
+	if failedComments != 1 || gh.hasLabel(1, "human") || gh.status(t, 1) != "status:code-in-progress" {
+		t.Errorf("#1 after a re-run: %d Acceptance failed comments, labels %v; want one, no human label, Code In Progress", failedComments, gh.issues[1].labels)
+	}
+	if len(gh.created) != 1 {
+		t.Errorf("regression bugs filed: %d, want one", len(gh.created))
+	}
+}
+
+// The send-back count counts distinct run URLs (optivem/gh-optivem#400): two
+// comments of one run are one send-back, so a second real failure is what
+// adds the human label.
+func TestAcceptanceFailCountsDistinctRuns(t *testing.T) {
+	failed := "Acceptance failed: http://run/1\n\nThis story's acceptance tests failed"
+	gh := &storyGh{issues: map[int]*fakeStory{
+		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("shouldPlaceOrder", "shouldRejectInvalidQuantity"), failed, failed}},
+	}}
+	d, out := storyDeps(nil, gh)
+	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/2", Results: junitDir("java")}); err != nil {
+		t.Fatal(err)
+	}
+	last := gh.issues[1].comments[len(gh.issues[1].comments)-1]
+	if !strings.Contains(last, "send-back 2") || !gh.hasLabel(1, "human") || !strings.Contains(out.String(), "sent back 2 times") {
+		t.Errorf("#1: last comment %q labels %v out %s; want send-back 2 with the human label", last, gh.issues[1].labels, out.String())
 	}
 }

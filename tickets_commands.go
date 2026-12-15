@@ -340,6 +340,10 @@ func withOpenInAcceptance(ctx context.Context, d *acceptanceDeps, refs []tickets
 type acceptanceStory struct {
 	ref    ticketstatus.Ref
 	closed bool
+	// status is the story's status; fail also collects the stories not In
+	// Acceptance, so a re-run of the same run recognises the ones it already
+	// sent back (optivem/gh-optivem#400).
+	status string
 }
 
 // applyAcceptanceRef applies the acceptance action to one ref. A ref that does
@@ -429,6 +433,10 @@ func applyStory(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, is
 			return nil
 		}
 	}
+	if story != want && opts.Action == "fail" {
+		*stories = append(*stories, acceptanceStory{ref: ref, closed: iss.Closed, status: story})
+		return nil
+	}
 	if story != want {
 		fmt.Fprintf(d.out, "%s is %s, not %s: skipped\n", ref, story, want)
 		return nil
@@ -449,7 +457,7 @@ func applyStory(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, is
 		}
 		fmt.Fprintf(d.out, "%s -> %s\n", ref, ticketstatus.StatusDone)
 	case "fail":
-		*stories = append(*stories, acceptanceStory{ref: ref, closed: iss.Closed})
+		*stories = append(*stories, acceptanceStory{ref: ref, closed: iss.Closed, status: story})
 	}
 	return nil
 }
@@ -509,10 +517,18 @@ func applyPlainTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.R
 // comment, on class and name: ticketstatus.MatchRecorded). A story with a failing test goes back to Code In Progress; the
 // others stay In Acceptance; failing tests on no story's list file one
 // regression Bug. Every comment is read before any story moves.
+//
+// A re-run of the same workflow run (same run URL) changes nothing twice
+// (optivem/gh-optivem#400): a story whose comments already record this run's
+// failure keeps its failing tests (so they file no regression) but is not
+// moved or commented again, and a regression Bug already open for this run is
+// not filed again. A story not In Acceptance with no such comment is skipped
+// as before.
 func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, failed []ticketstatus.FailedTest, stories []acceptanceStory) error {
 	type judged struct {
 		acceptanceStory
-		sendBacks int // earlier "Acceptance failed" comments
+		sendBacks int  // earlier failed runs (distinct "Acceptance failed" run URLs)
+		recorded  bool // this run's failure is already on the story
 		tests     []string
 	}
 	var all []*judged
@@ -521,11 +537,16 @@ func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions,
 		if err != nil {
 			return err
 		}
+		recorded := ticketstatus.AcceptanceFailedFor(comments, opts.RunURL)
+		if s.status != ticketstatus.StatusInAcceptance && !recorded {
+			fmt.Fprintf(d.out, "%s is %s, not %s: skipped\n", s.ref, s.status, ticketstatus.StatusInAcceptance)
+			continue
+		}
 		names, ok := ticketstatus.RecordedTests(comments)
 		if !ok {
 			fmt.Fprintf(d.out, "warning: %s has no Story tests comment, so no failing test can be its own\n", s.ref)
 		}
-		j := &judged{acceptanceStory: s, sendBacks: ticketstatus.CountAcceptanceFailed(comments)}
+		j := &judged{acceptanceStory: s, sendBacks: ticketstatus.CountAcceptanceFailed(comments), recorded: recorded}
 		mine := map[string]bool{}
 		for _, n := range names {
 			matched, err := ticketstatus.MatchRecorded(failed, n)
@@ -557,6 +578,10 @@ func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions,
 		}
 	}
 	for _, j := range all {
+		if j.recorded {
+			fmt.Fprintf(d.out, "%s already records this run's failure (%s): nothing more to do\n", j.ref, opts.RunURL)
+			continue
+		}
 		if len(j.tests) == 0 {
 			fmt.Fprintf(d.out, "%s stays In Acceptance: none of its tests failed\n", j.ref)
 			continue
@@ -613,7 +638,15 @@ const (
 )
 
 // fileRegression files one Bug for the failing tests no story owns.
+// A regression Bug already open for this run (a re-run of the same workflow
+// run, optivem/gh-optivem#400) is not filed again.
 func fileRegression(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, tests []ticketstatus.FailedTest) error {
+	if ref, found, err := ticketstatus.OpenRegressionForRun(ctx, d.gh, d.repo, opts.RunURL); err != nil {
+		return err
+	} else if found {
+		fmt.Fprintf(d.out, "%s is already filed for this run (%s): no second regression bug\n", ref, opts.RunURL)
+		return nil
+	}
 	if err := ticketstatus.EnsureLabel(ctx, d.gh, d.repo, regressionLabel, "b60205", "A test that passed before fails"); err != nil {
 		return err
 	}
@@ -625,7 +658,7 @@ func fileRegression(ctx context.Context, d *acceptanceDeps, opts acceptanceOptio
 		names[i] = t.String()
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "The acceptance run %s failed on tests no story in it owns:\n\n", opts.RunURL)
+	fmt.Fprintf(&b, "%s%s failed on tests no story in it owns:\n\n", ticketstatus.RegressionRunPrefix, opts.RunURL)
 	for _, n := range names {
 		fmt.Fprintf(&b, "- `%s`\n", n)
 	}

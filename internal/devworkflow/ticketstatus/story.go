@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -104,15 +105,114 @@ func RecordedTests(comments []tracker.Comment) (names []string, ok bool) {
 	return tracker.ParseStoryTests(c.Body)
 }
 
-// CountAcceptanceFailed counts the comments a failed acceptance run posted.
+// CountAcceptanceFailed counts the failed acceptance runs that sent the story
+// back: the distinct run URLs of its "Acceptance failed: <run-url>" comments
+// (optivem/gh-optivem#400), so a re-run of the same workflow run, which keeps
+// its run URL, never counts twice.
 func CountAcceptanceFailed(comments []tracker.Comment) int {
-	n := 0
+	return len(AcceptanceFailedRuns(comments))
+}
+
+// AcceptanceFailedRuns returns the distinct run URLs (NormalizeRunURL) of the
+// story's "Acceptance failed" comments, oldest first; a comment with no URL
+// counts as the run "".
+func AcceptanceFailedRuns(comments []tracker.Comment) []string {
+	var runs []string
 	for _, c := range comments {
-		if strings.HasPrefix(strings.TrimSpace(c.Body), AcceptanceFailedPrefix) {
-			n++
+		run, ok := acceptanceFailedRun(c.Body)
+		if ok && !slices.Contains(runs, run) {
+			runs = append(runs, run)
 		}
 	}
-	return n
+	return runs
+}
+
+// AcceptanceFailedFor reports whether the comments already record a failure
+// of runURL (optivem/gh-optivem#400): a re-run of that workflow run changes
+// nothing more on the story.
+func AcceptanceFailedFor(comments []tracker.Comment, runURL string) bool {
+	return slices.Contains(AcceptanceFailedRuns(comments), NormalizeRunURL(runURL))
+}
+
+// acceptanceFailedRun reads the run URL of an "Acceptance failed: <run-url>"
+// comment; ok is false for any other comment.
+func acceptanceFailedRun(body string) (string, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(body), AcceptanceFailedPrefix)
+	if !ok {
+		return "", false
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), ":"))
+	if f := strings.Fields(line); len(f) > 0 {
+		return NormalizeRunURL(f[0]), true
+	}
+	return "", true
+}
+
+// NormalizeRunURL is the run URL a failure is recorded under: a re-run
+// attempt (`.../actions/runs/<id>/attempts/<n>`) and a trailing slash are the
+// same run.
+func NormalizeRunURL(u string) string {
+	u = strings.TrimRight(strings.TrimSpace(u), "/")
+	if i := strings.LastIndex(u, "/attempts/"); i > 0 {
+		if _, err := strconv.Atoi(u[i+len("/attempts/"):]); err == nil {
+			u = u[:i]
+		}
+	}
+	return u
+}
+
+// RegressionRunPrefix starts the body of a regression Bug that `tickets
+// acceptance fail` files; the run URL follows it.
+const RegressionRunPrefix = "The acceptance run "
+
+// labelName is one label of a listed issue.
+type labelName struct {
+	Name string `json:"name"`
+}
+
+// OpenRegressionForRun finds the open regression Bug of repo ("owner/name")
+// already filed for runURL (optivem/gh-optivem#400): its body starts with
+// RegressionRunPrefix and that run's URL. found is false when there is none; a
+// failed or unparseable listing is an error, never "none".
+func OpenRegressionForRun(ctx context.Context, gh ghtracker.GhRunner, repo, runURL string) (ref Ref, found bool, err error) {
+	owner, name, ok := splitRepo(repo)
+	if !ok {
+		return Ref{}, false, fmt.Errorf("ticketstatus: list the regression bugs: repo must be owner/repo, got %q", repo)
+	}
+	if gh == nil {
+		gh = ghtracker.DefaultRunner()
+	}
+	out, err := gh.Run(ctx, "api", "--paginate", "repos/"+repo+"/issues?state=open&labels="+tracker.RegressionLabel+"&per_page=100", "--jq", ".[]")
+	if err != nil {
+		return Ref{}, false, fmt.Errorf("ticketstatus: list the open regression bugs of %s: %w", repo, err)
+	}
+	want := NormalizeRunURL(runURL)
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		var iss struct {
+			Number      int             `json:"number"`
+			Body        string          `json:"body"`
+			PullRequest json.RawMessage `json:"pull_request"`
+			Labels      []labelName     `json:"labels"`
+		}
+		if err := json.Unmarshal([]byte(line), &iss); err != nil {
+			return Ref{}, false, fmt.Errorf("ticketstatus: parse the open regression bugs of %s: %w", repo, err)
+		}
+		if len(iss.PullRequest) > 0 && string(iss.PullRequest) != "null" {
+			continue
+		}
+		if !slices.Contains(iss.Labels, labelName{Name: tracker.RegressionLabel}) {
+			continue
+		}
+		rest, ok := strings.CutPrefix(strings.TrimSpace(iss.Body), RegressionRunPrefix)
+		if f := strings.Fields(rest); ok && len(f) > 0 && NormalizeRunURL(f[0]) == want {
+			return Ref{Owner: owner, Repo: name, Number: iss.Number}, true, nil
+		}
+	}
+	return Ref{}, false, nil
 }
 
 // AddLabel adds a label to the issue.

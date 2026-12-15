@@ -88,3 +88,44 @@ func TestListOpenInStatusFailsLoudly(t *testing.T) {
 		t.Fatalf("got %v %v", refs, err)
 	}
 }
+
+// A re-run attempt keeps its run (optivem/gh-optivem#400): failures count by
+// distinct run URL, attempts and a trailing slash aside.
+func TestAcceptanceFailedRuns_DistinctRunURLs(t *testing.T) {
+	cs := []tracker.Comment{
+		{Body: "Acceptance failed: https://github.com/o/r/actions/runs/7\n\nfailed"},
+		{Body: "Acceptance failed: https://github.com/o/r/actions/runs/7/attempts/2"},
+		{Body: "Acceptance failed: https://github.com/o/r/actions/runs/7/"},
+		{Body: "Acceptance failed: https://github.com/o/r/actions/runs/8"},
+		{Body: "Acceptance passed: https://github.com/o/r/actions/runs/9"},
+	}
+	if n := CountAcceptanceFailed(cs); n != 2 {
+		t.Errorf("count = %d, want 2 distinct runs", n)
+	}
+	if !AcceptanceFailedFor(cs, "https://github.com/o/r/actions/runs/7/attempts/3") || AcceptanceFailedFor(cs, "https://github.com/o/r/actions/runs/9") {
+		t.Error("AcceptanceFailedFor: want run 7 recorded (any attempt), run 9 not")
+	}
+}
+
+// The regression Bug already open for a run is found by its body's run URL
+// (optivem/gh-optivem#400); a pull request, an unlabelled issue or another
+// run's Bug is not it, and a failed listing is an error, never "none".
+func TestOpenRegressionForRun(t *testing.T) {
+	gh := &fakeGh{t: t}
+	gh.on("issues?state=open", `{"number":3,"labels":[{"name":"regression"}],"body":"The acceptance run http://run/6 failed on tests"}`+"\n"+
+		`{"number":4,"labels":[{"name":"regression"}],"pull_request":{},"body":"The acceptance run http://run/7 failed"}`+"\n"+
+		`{"number":5,"labels":[{"name":"bug"}],"body":"The acceptance run http://run/7 failed"}`+"\n"+
+		`{"number":6,"labels":[{"name":"regression"}],"body":"The acceptance run http://run/7 failed on tests"}`, nil)
+	ref, found, err := OpenRegressionForRun(context.Background(), gh, "o/r", "http://run/7/attempts/2")
+	if err != nil || !found || ref != (Ref{"o", "r", 6}) {
+		t.Errorf("run 7 = %v %v %v, want o/r#6", ref, found, err)
+	}
+	if _, found, err := OpenRegressionForRun(context.Background(), gh, "o/r", "http://run/8"); err != nil || found {
+		t.Errorf("run 8 = %v %v, want none", found, err)
+	}
+	gh = &fakeGh{t: t}
+	gh.on("issues?state=open", "", errors.New("gh api: HTTP 502"))
+	if _, _, err := OpenRegressionForRun(context.Background(), gh, "o/r", "http://run/7"); err == nil {
+		t.Error("a failed listing must be an error")
+	}
+}
