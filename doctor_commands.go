@@ -32,6 +32,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+	"github.com/optivem/gh-optivem/internal/scaffolding/templates"
 )
 
 type doctorOptions struct {
@@ -68,6 +69,9 @@ func newDoctorCmd() *cobra.Command {
     this: Y". Doctor exits 1 when a required item is missing (✗) or an
     item could not be checked (e.g. gh unreachable); a missing optional
     item is a warning and leaves the exit code at 0.
+  - the old .github/workflows/pr-side.yml of a repo scaffolded before
+    1.8.0: it calls the removed 'gh optivem pr check-side', so doctor
+    exits 1 and points at 'gh optivem migrate push-side'.
   - ANTHROPIC_API_KEY: when it is set, warns that 'implement' steps will
     bill the Anthropic API instead of your Claude subscription.
   - orphan claude subprocesses left behind by crashed 'implement' runs
@@ -132,6 +136,17 @@ func runDoctor(opts doctorOptions) error {
 	}
 
 	contractMissing := runRepoContract(doctorContractRemote)
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = "."
+	}
+	line, bad := sideWorkflowFinding(cwd)
+	if line != "" {
+		fmt.Println(line)
+	}
+	if bad {
+		contractMissing++
+	}
 	warnAPIKeyBilling(os.Stdout, os.Getenv)
 
 	fmt.Println()
@@ -153,6 +168,21 @@ func runDoctor(opts doctorOptions) error {
 	fmt.Println("  All required git config keys are set.")
 	fmt.Println(separator)
 	return nil
+}
+
+// sideWorkflowFinding reports a repo still on the old pr-side.yml
+// (optivem/gh-optivem#402): it calls the removed `gh optivem pr check-side`,
+// so doctor fails and points at `gh optivem migrate push-side`. A repo
+// without it prints nothing; a read error is a failure, never "absent".
+func sideWorkflowFinding(repoDir string) (line string, bad bool) {
+	has, err := templates.HasLegacyPRSideWorkflow(repoDir)
+	if err != nil {
+		return fmt.Sprintf("  ✗ could not check .github/workflows/%s: %v", templates.LegacyPRSideWorkflowFile, err), true
+	}
+	if !has {
+		return "", false
+	}
+	return fmt.Sprintf("  ✗ .github/workflows/%s calls the removed `gh optivem pr check-side`, so its checks go red; swap it for %s like this: `gh optivem migrate push-side`", templates.LegacyPRSideWorkflowFile, templates.PushSideWorkflowFile), true
 }
 
 // doctorContractRemote is the GitHub reader the repo-contract check uses.

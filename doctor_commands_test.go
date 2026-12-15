@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -67,5 +68,25 @@ func TestRunDoctor_WrongValue_ReportedAsWrong(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "wrong") {
 		t.Errorf("error did not name wrong setting: %v", err)
+	}
+}
+
+// Doctor reports a repo still on the old pr-side.yml and points at the
+// migrate step (optivem/gh-optivem#402); a migrated repo prints nothing.
+func TestSideWorkflowFinding(t *testing.T) {
+	dir := t.TempDir()
+	if line, bad := sideWorkflowFinding(dir); line != "" || bad {
+		t.Errorf("no workflows: %q, %v; want nothing", line, bad)
+	}
+	wf := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(wf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wf, "pr-side.yml"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	line, bad := sideWorkflowFinding(dir)
+	if !bad || !strings.Contains(line, "pr-side.yml") || !strings.Contains(line, "gh optivem migrate push-side") {
+		t.Errorf("old file: %q, %v; want a failing line pointing at migrate push-side", line, bad)
 	}
 }

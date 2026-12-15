@@ -1,5 +1,7 @@
 // migrate_commands.go wires `gh optivem migrate wip-tests`: it moves a
-// project off the retired GH_OPTIVEM_RUN_WIP_TESTS gate (optivem/gh-optivem#348).
+// project off the retired GH_OPTIVEM_RUN_WIP_TESTS gate (optivem/gh-optivem#348),
+// and `gh optivem migrate push-side`: it swaps a scaffolded repo's old
+// pr-side.yml for push-side.yml (optivem/gh-optivem#402).
 // Each WIP-gated acceptance test loses its gate and is disabled with the
 // language's own annotation, the story's ID as the reason
 // (optivem/gh-optivem#391).
@@ -18,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
+	"github.com/optivem/gh-optivem/internal/scaffolding/templates"
 	"github.com/optivem/gh-optivem/internal/spec/generate"
 )
 
@@ -35,7 +38,53 @@ func newMigrateCmd() *cobra.Command {
 		Short: "Migrate a generated project to a newer convention",
 	}
 	cmd.AddCommand(newMigrateWipTestsCmd())
+	cmd.AddCommand(newMigratePushSideCmd())
 	return cmd
+}
+
+func newMigratePushSideCmd() *cobra.Command {
+	dir := "."
+	cmd := &cobra.Command{
+		Use:   "push-side",
+		Short: "Swap the old pr-side.yml workflow for push-side.yml",
+		Long: `Repos scaffolded before gh-optivem 1.8.0 carry .github/workflows/pr-side.yml,
+which calls the removed 'gh optivem pr check-side', so their PR checks go red.
+The scaffolder now writes .github/workflows/push-side.yml instead: on each push
+to the default branch it runs 'gh optivem push check-side'.
+
+This command writes push-side.yml (when missing) and deletes pr-side.yml in the
+repo at --dir. Run it again and nothing changes. A push-side.yml that differs
+from the template is a local edit and is never overwritten: while pr-side.yml
+is still there that is an error and nothing is changed. Commit the result.`,
+		Example: `  gh optivem migrate push-side
+  gh optivem migrate push-side --dir ../shop-backend`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runMigratePushSide(dir, cmd.OutOrStdout())
+		},
+	}
+	cmd.Flags().StringVar(&dir, "dir", dir, "Repo root: holds .github/workflows")
+	return cmd
+}
+
+func runMigratePushSide(dir string, out io.Writer) error {
+	res, err := templates.MigratePushSideWorkflow(dir)
+	if err != nil {
+		return fmt.Errorf("migrate push-side: %w", err)
+	}
+	wf := filepath.Join(dir, ".github", "workflows")
+	switch {
+	case !res.Wrote && !res.Removed:
+		fmt.Fprintf(out, "Already migrated: %s has no %s; nothing changed.\n", wf, templates.LegacyPRSideWorkflowFile)
+		return nil
+	case res.Wrote:
+		fmt.Fprintf(out, "Wrote %s.\n", filepath.Join(wf, templates.PushSideWorkflowFile))
+	}
+	if res.Removed {
+		fmt.Fprintf(out, "Removed %s.\n", filepath.Join(wf, templates.LegacyPRSideWorkflowFile))
+	}
+	fmt.Fprintln(out, "Commit the change to the default branch.")
+	return nil
 }
 
 func newMigrateWipTestsCmd() *cobra.Command {

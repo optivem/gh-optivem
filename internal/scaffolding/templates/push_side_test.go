@@ -44,3 +44,88 @@ func TestWritePushSideWorkflow(t *testing.T) {
 		}
 	}
 }
+
+// A repo scaffolded before optivem/gh-optivem#397 moves from pr-side.yml to
+// push-side.yml (optivem/gh-optivem#402); run again, nothing changes; an
+// already migrated repo is left alone; a locally edited push-side.yml is never
+// overwritten.
+func TestMigratePushSideWorkflow(t *testing.T) {
+	wf := func(dir string) string { return filepath.Join(dir, ".github", "workflows") }
+	writeOld := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.MkdirAll(wf(dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wf(dir), LegacyPRSideWorkflowFile), []byte("run: gh optivem pr check-side\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
+
+	t.Run("old file", func(t *testing.T) {
+		dir := t.TempDir()
+		writeOld(t, dir)
+		if has, err := HasLegacyPRSideWorkflow(dir); err != nil || !has {
+			t.Fatalf("HasLegacyPRSideWorkflow = %v, %v; want true", has, err)
+		}
+		res, err := MigratePushSideWorkflow(dir)
+		if err != nil || !res.Wrote || !res.Removed {
+			t.Fatalf("migrate = %+v, %v; want wrote and removed", res, err)
+		}
+		if exists(filepath.Join(wf(dir), LegacyPRSideWorkflowFile)) || !exists(filepath.Join(wf(dir), PushSideWorkflowFile)) {
+			t.Error("want pr-side.yml gone and push-side.yml written")
+		}
+		res, err = MigratePushSideWorkflow(dir)
+		if err != nil || res.Wrote || res.Removed {
+			t.Errorf("second run = %+v, %v; want nothing changed", res, err)
+		}
+	})
+
+	t.Run("already migrated", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := WritePushSideWorkflow(dir); err != nil {
+			t.Fatal(err)
+		}
+		// A CRLF checkout of the template is the template, not an edit.
+		p := filepath.Join(wf(dir), PushSideWorkflowFile)
+		data, _ := os.ReadFile(p)
+		if err := os.WriteFile(p, []byte(strings.ReplaceAll(string(data), "\n", "\r\n")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		writeOld(t, dir)
+		res, err := MigratePushSideWorkflow(dir)
+		if err != nil || res.Wrote || !res.Removed {
+			t.Fatalf("migrate with the template in place = %+v, %v; want only pr-side.yml removed", res, err)
+		}
+		if has, err := HasLegacyPRSideWorkflow(dir); err != nil || has {
+			t.Errorf("HasLegacyPRSideWorkflow after = %v, %v", has, err)
+		}
+		res, err = MigratePushSideWorkflow(dir)
+		if err != nil || res.Wrote || res.Removed {
+			t.Errorf("migrated repo = %+v, %v; want nothing changed", res, err)
+		}
+	})
+
+	t.Run("edited push-side.yml", func(t *testing.T) {
+		dir := t.TempDir()
+		writeOld(t, dir)
+		p := filepath.Join(wf(dir), PushSideWorkflowFile)
+		if err := os.WriteFile(p, []byte("# mine\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := MigratePushSideWorkflow(dir)
+		if err == nil || !strings.Contains(err.Error(), "edited locally") {
+			t.Fatalf("err = %v, want edited locally", err)
+		}
+		if got, _ := os.ReadFile(p); string(got) != "# mine\n" || !exists(filepath.Join(wf(dir), LegacyPRSideWorkflowFile)) {
+			t.Error("nothing may change when push-side.yml is edited")
+		}
+		// Once pr-side.yml is gone, the edited file is the repo's own: migrated.
+		if err := os.Remove(filepath.Join(wf(dir), LegacyPRSideWorkflowFile)); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := MigratePushSideWorkflow(dir); err != nil || res.Wrote || res.Removed {
+			t.Errorf("edited file, no pr-side.yml = %+v, %v; want nothing changed", res, err)
+		}
+	})
+}

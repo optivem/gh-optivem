@@ -92,3 +92,30 @@ func TestMigrateWipTestsRejectsBadIssue(t *testing.T) {
 		t.Fatal("want an error for a bad --issue")
 	}
 }
+
+// `gh optivem migrate push-side` swaps the old pr-side.yml for push-side.yml
+// (optivem/gh-optivem#402) and reports a migrated repo as such on a second run.
+func TestMigratePushSide(t *testing.T) {
+	dir := t.TempDir()
+	wf := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(wf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wf, "pr-side.yml"), []byte("run: gh optivem pr check-side\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runMigratePushSide(dir, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Wrote") || !strings.Contains(out.String(), "Removed") {
+		t.Errorf("first run out = %q", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(wf, "push-side.yml")); err != nil {
+		t.Errorf("push-side.yml: %v", err)
+	}
+	out.Reset()
+	if err := runMigratePushSide(dir, &out); err != nil || !strings.Contains(out.String(), "Already migrated") {
+		t.Errorf("second run = %q, %v; want already migrated", out.String(), err)
+	}
+}
