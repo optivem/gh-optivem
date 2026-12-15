@@ -223,11 +223,12 @@ func toplevel(t *testing.T, dir string) string {
 	return filepath.Clean(strings.TrimSpace(string(out)))
 }
 
-// The next run takes the stories whose tests were sent back before the ready
-// ones (optivem/gh-optivem#392): a Tests In Progress story with a Story tests
-// comment and no pick-up since; one with no Story tests comment (a run writes
-// it) or already picked up is left out.
-func TestReadyStories_SentBackBeforeReady(t *testing.T) {
+// The next run takes the stories whose tests were approved first
+// (optivem/gh-optivem#399), then the ones whose tests were sent back before the
+// ready ones (optivem/gh-optivem#392): a Tests In Progress story with a Story
+// tests comment and no pick-up since; one with no Story tests comment (a run
+// writes it) or already picked up is left out.
+func TestReadyStories_ApprovedThenSentBackThenReady(t *testing.T) {
 	board := t.TempDir()
 	for _, d := range markdown.StatusDirs() {
 		if err := os.MkdirAll(filepath.Join(board, d), 0o755); err != nil {
@@ -245,6 +246,7 @@ func TestReadyStories_SentBackBeforeReady(t *testing.T) {
 	sentBack := write("tests-in-progress", "002-sent-back")
 	write("tests-in-progress", "003-being-written")
 	pickedUp := write("tests-in-progress", "004-picked-up")
+	write("tests-approved", "005-approved")
 	tr, err := markdown.New(board, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -275,18 +277,18 @@ func TestReadyStories_SentBackBeforeReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"002-sent-back", "001-ready"}; !slices.Equal(ids, want) {
+	if want := []string{"005-approved", "002-sent-back", "001-ready"}; !slices.Equal(ids, want) {
 		t.Errorf("queue = %q, want %q", ids, want)
 	}
 
 	// An open regression bug skips the Ready stories, with the reason, and
-	// keeps the sent-back one (optivem/gh-optivem#395).
+	// keeps the approved and sent-back ones (optivem/gh-optivem#395).
 	open := []tracker.Issue{{ID: "9", Title: "Regression: shouldB", Handle: "o/r#9"}}
 	ids, out, err := queue(&regressionTracker{Tracker: tr, open: open})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"002-sent-back"}; !slices.Equal(ids, want) {
+	if want := []string{"005-approved", "002-sent-back"}; !slices.Equal(ids, want) {
 		t.Errorf("queue with a regression = %q, want %q", ids, want)
 	}
 	if !strings.Contains(out, "regression bug is open") || !strings.Contains(out, "#9") {

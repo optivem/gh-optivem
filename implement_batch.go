@@ -116,19 +116,28 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	}
 }
 
-// readyStories reads the queue: the stories whose tests were sent back first
-// (optivem/gh-optivem#392, sentBackStories), then the ready ones (Ready),
-// each oldest first, with each story's use case from its body.
+// readyStories reads the queue: the stories whose tests were approved first
+// (Tests Approved, optivem/gh-optivem#399: their code side; finishing a
+// reviewed story lowers work in progress before new test work starts), then
+// the ones whose tests were sent back (optivem/gh-optivem#392,
+// sentBackStories), then the ready ones (Ready), each oldest first, with each
+// story's use case from its body. The run of a Tests Approved story claims it
+// (Tests Approved -> Code In Progress), as when it is named.
 //
 // While a regression bug is open (optivem/gh-optivem#395) the Ready stories are
-// skipped, with the reason written to out, and the sent-back stories stay; the
-// regression bug itself stays too. A failed read of the open regressions fails
-// the batch, never reads as "none open".
+// skipped, with the reason written to out, and the approved and sent-back
+// stories stay; the regression bug itself stays too. A failed read of the open
+// regressions fails the batch, never reads as "none open".
 func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister, out io.Writer) ([]batch.Story, error) {
-	issues, err := sentBackStories(ctx, tr, lister)
+	issues, err := lister.ListByStatus(ctx, tracker.StatusTestsApproved)
+	if err != nil {
+		return nil, fmt.Errorf("read the stories in %s: %w", tracker.StatusTestsApproved, err)
+	}
+	sentBack, err := sentBackStories(ctx, tr, lister)
 	if err != nil {
 		return nil, err
 	}
+	issues = append(issues, sentBack...)
 	open, err := tracker.OpenRegressions(ctx, tr)
 	if err != nil {
 		return nil, err
