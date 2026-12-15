@@ -33,8 +33,8 @@ import (
 
 // pkgApproval holds the resolved auto-approve policy for the whole
 // configinit package. main.go's PersistentPreRunE calls SetApproval once
-// at startup; askProjectURL reads it back when gating the "Do you have an
-// existing GitHub Project?" question.
+// at startup; askProjectURL reads it back when gating the "Track issues in
+// another repository?" question.
 //
 // A package-level slot (rather than threading approval.Resolved through
 // every entry point's signature) keeps the interactive recovery path's

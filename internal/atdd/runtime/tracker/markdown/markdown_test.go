@@ -105,6 +105,75 @@ func TestNew_RejectsMissingDir(t *testing.T) {
 	}
 }
 
+func TestNew_MigratesLegacyStatusDirs(t *testing.T) {
+	root := t.TempDir()
+	var out strings.Builder
+	prev := migrateOut
+	migrateOut = &out
+	t.Cleanup(func() { migrateOut = prev })
+
+	write := func(rel string) {
+		t.Helper()
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("# x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("todo/001-a.md")                // canonical dir absent: renamed
+	write("in-progress/002-b.md")         // renamed
+	write("in-review-tests/003-c.md")     // renamed
+	write("in-review-code/004-d.md")      // canonical dir exists: items moved
+	write("development-done/005-e.md")
+	write("done/006-f.md") // untouched
+
+	if _, err := New(root, newFakeGit(t, root)); err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for _, want := range []string{
+		"ready/001-a.md", "tests-in-progress/002-b.md", "tests-in-review/003-c.md",
+		"development-done/004-d.md", "development-done/005-e.md", "done/006-f.md",
+	} {
+		if _, err := os.Stat(filepath.Join(root, want)); err != nil {
+			t.Errorf("after migration %s: %v", want, err)
+		}
+	}
+	for _, gone := range []string{"todo", "in-progress", "in-review-tests", "in-review-code"} {
+		if _, err := os.Stat(filepath.Join(root, gone)); err == nil {
+			t.Errorf("legacy directory %s/ still exists", gone)
+		}
+	}
+	if msg := out.String(); !strings.Contains(msg, "todo/ to ready/") || !strings.Contains(msg, "in-review-code/ into development-done/") {
+		t.Errorf("migration message missing:\n%s", msg)
+	}
+
+	// Second construction is a no-op: nothing left to move, nothing said.
+	out.Reset()
+	if _, err := New(root, newFakeGit(t, root)); err != nil {
+		t.Fatalf("second New: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("second New must be silent, got %q", out.String())
+	}
+}
+
+func TestNew_MigrationRefusesNameClash(t *testing.T) {
+	root := t.TempDir()
+	for _, p := range []string{"in-review-code/a.md", "development-done/a.md"} {
+		full := filepath.Join(root, p)
+		_ = os.MkdirAll(filepath.Dir(full), 0o755)
+		_ = os.WriteFile(full, []byte("x"), 0o644)
+	}
+	prev := migrateOut
+	migrateOut = &strings.Builder{}
+	t.Cleanup(func() { migrateOut = prev })
+	if _, err := New(root, newFakeGit(t, root)); err == nil || !strings.Contains(err.Error(), "exists in both") {
+		t.Fatalf("want a name-clash error, got %v", err)
+	}
+}
+
 func TestNew_RejectsFile(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "not-a-dir.md")
 	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
@@ -137,7 +206,7 @@ func TestNew_AcceptsRelativePath(t *testing.T) {
 
 func TestFindIssue_ByID(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"in-progress/SHOP-7.md": "# Shop seven\n",
+		"tests-in-progress/SHOP-7.md": "# Shop seven\n",
 	})
 	tr, _ := New(root, newFakeGit(t, root))
 	got, err := tr.FindIssue(context.Background(), "SHOP-7")

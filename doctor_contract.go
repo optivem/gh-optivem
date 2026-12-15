@@ -21,11 +21,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
+	"regexp"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -57,19 +56,9 @@ type contractItem struct {
 // contractRemote reads the GitHub side of the contract. Function fields so
 // tests inject fakes; nil skips that check.
 type contractRemote struct {
-	// StatusOptions returns the option names of the board's Status field.
-	StatusOptions func(projectURL string) ([]string, error)
 	// Labels returns the label names of the GitHub repo owner/name.
 	Labels func(repo string) ([]string, error)
 }
-
-// requiredBoardStatuses are the Status options the ATDD runtime reads and
-// writes (internal/atdd/runtime/tracker). optionalBoardStatuses are expected by
-// the board workflow (the QA hand-off) but never read by the runtime.
-var (
-	requiredBoardStatuses = []string{"Ready", "In Progress", "In Acceptance"}
-	optionalBoardStatuses = []string{"In QA"}
-)
 
 // taskSubtypeLabels are the labels a Task ticket must carry exactly one of
 // (internal/atdd/process/gates; seeded by `init`).
@@ -90,7 +79,6 @@ const ghTimeout = 15 * time.Second
 
 // defaultContractRemote shells out to the gh CLI.
 var defaultContractRemote = contractRemote{
-	StatusOptions: ghBoardStatusOptions,
 	Labels:        ghRepoLabels,
 }
 
@@ -321,22 +309,19 @@ func checkUseCases(base, specDir string) contractItem {
 	return it
 }
 
-// checkBoard checks the board `implement` works from: a GitHub Project with
-// the ATDD Status options plus the subtype:* labels, or a markdown board
-// directory with its status folders.
+// checkBoard checks the board `implement` works from: the repository whose
+// issues are tracked (native issue statuses) plus the subtype:* labels, or a
+// markdown board directory with its status folders.
 func checkBoard(cfg *projectconfig.Config, base string, remote contractRemote) []contractItem {
 	if cfg.Project.Provider == projectconfig.ProviderMarkdown {
 		return checkMarkdownBoard(cfg, base)
 	}
 	if cfg.Project.URL == "" {
 		return []contractItem{{Name: "project.url", Required: true,
-			Problem: "missing project.url in gh-optivem.yaml (the GitHub Project board `implement` works from, unless you pass --project-url)",
-			Fix:     "`project:\\n  provider: github\\n  url: https://github.com/users/<owner>/projects/<n>`"}}
+			Problem: "missing project.url in gh-optivem.yaml (the repository URL whose issues `implement` works from, unless you pass --project-url)",
+			Fix:     "`project:\\n  provider: github\\n  url: https://github.com/<owner>/<repo>`"}}
 	}
-	items := []contractItem{{Name: "project.url " + cfg.Project.URL, Required: true, OK: true}}
-	if remote.StatusOptions != nil {
-		items = append(items, checkBoardStatuses(cfg.Project.URL, remote.StatusOptions)...)
-	}
+	items := []contractItem{checkTrackerURL(cfg.Project.URL)}
 	if remote.Labels != nil {
 		repos := cfg.Repos()
 		if len(repos) == 0 {
@@ -423,26 +408,29 @@ func checkMarkdownBoard(cfg *projectconfig.Config, base string) []contractItem {
 	return []contractItem{it, folders}
 }
 
-func checkBoardStatuses(projectURL string, list func(string) ([]string, error)) []contractItem {
-	have, err := list(projectURL)
-	if err != nil {
-		return []contractItem{{Name: "board Status options", Required: true, Unchecked: true, Problem: err.Error()}}
+// checkTrackerURL checks project.url names the tracked repository,
+// https://github.com/<owner>/<repo>. A legacy Projects v2 URL still works
+// (the tracker resolves the current directory's repository) but is reported
+// as a non-required item to replace.
+func checkTrackerURL(u string) contractItem {
+	it := contractItem{Name: "project.url " + u, Required: true}
+	if repoTrackerURLRe.MatchString(u) {
+		it.OK = true
+		return it
 	}
-	fix := "add the option to the board's Status field in the GitHub UI, or re-run `gh optivem init` against the board"
-	var items []contractItem
-	for _, group := range []struct {
-		names    []string
-		required bool
-	}{{requiredBoardStatuses, true}, {optionalBoardStatuses, false}} {
-		for _, m := range missingOptionNames(have, group.names) {
-			items = append(items, contractItem{Name: "board Status " + m, Required: group.required, Problem: fmt.Sprintf("missing board Status option %q", m), Fix: fix})
-		}
+	it.Problem = fmt.Sprintf("project.url %q is not a repository URL (https://github.com/<owner>/<repo>)", u)
+	it.Fix = "`project:\\n  provider: github\\n  url: https://github.com/<owner>/<repo>`"
+	if legacyTrackerURLRe.MatchString(u) {
+		it.Required = false
+		it.Problem = fmt.Sprintf("project.url %q is a legacy Projects v2 URL (the project is not used; issues of the current directory's repository are tracked)", u)
 	}
-	if len(items) == 0 {
-		items = append(items, contractItem{Name: "board Status options (" + strings.Join(append(append([]string{}, requiredBoardStatuses...), optionalBoardStatuses...), ", ") + ")", Required: true, OK: true})
-	}
-	return items
+	return it
 }
+
+var (
+	legacyTrackerURLRe = regexp.MustCompile(`^https://github\.com/(orgs|users)/[A-Za-z0-9][A-Za-z0-9-]*/projects/\d+/?$`)
+	repoTrackerURLRe   = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?$`)
+)
 
 func checkSubtypeLabels(repo string, list func(string) ([]string, error)) contractItem {
 	it := contractItem{Name: "subtype:* labels in " + repo}
@@ -480,58 +468,6 @@ func missingOptionNames(have, want []string) []string {
 		}
 	}
 	return missing
-}
-
-// parseBoardURL extracts owner and number from a GitHub Project (v2) URL:
-// https://github.com/{users|orgs}/<owner>/projects/<n>.
-func parseBoardURL(s string) (string, int, error) {
-	u, err := url.Parse(s)
-	if err != nil || u.Host != "github.com" {
-		return "", 0, fmt.Errorf("project.url %q is not a GitHub Project URL", s)
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) != 4 || (parts[0] != "users" && parts[0] != "orgs") || parts[2] != "projects" {
-		return "", 0, fmt.Errorf("project.url %q is not of the form https://github.com/{users|orgs}/<owner>/projects/<n>", s)
-	}
-	n, err := strconv.Atoi(parts[3])
-	if err != nil || n <= 0 {
-		return "", 0, fmt.Errorf("project.url %q has no valid project number", s)
-	}
-	return parts[1], n, nil
-}
-
-func ghBoardStatusOptions(projectURL string) ([]string, error) {
-	owner, number, err := parseBoardURL(projectURL)
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "gh", "project", "field-list", strconv.Itoa(number), "--owner", owner, "--format", "json", "--limit", "200").Output()
-	if err != nil {
-		return nil, fmt.Errorf("gh project field-list: %w", err)
-	}
-	var resp struct {
-		Fields []struct {
-			Name    string `json:"name"`
-			Options []struct {
-				Name string `json:"name"`
-			} `json:"options"`
-		} `json:"fields"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("parse gh project field-list: %w", err)
-	}
-	for _, f := range resp.Fields {
-		if f.Name == "Status" {
-			names := make([]string, len(f.Options))
-			for i, o := range f.Options {
-				names[i] = o.Name
-			}
-			return names, nil
-		}
-	}
-	return nil, nil
 }
 
 func ghRepoLabels(repo string) ([]string, error) {

@@ -68,8 +68,7 @@ non-scaffolded repo, or re-validating after a hand edit).`,
 // Validations run before the file is written, in two phases: (1) format
 // (owner naming rules, license key, arch/repo-strategy enums, project
 // URL shape) and (2) existence (owner resolves as a real GitHub user or
-// org; project URL — when supplied — resolves to a real Project v2 the
-// caller can read). The interactive prompt path shares the same
+// org; the project URL, a repository URL, needs no existence check). The interactive prompt path shares the same
 // validators, so flag-driven and interactive `config init` produce the
 // same accept/reject decisions on every field.
 //
@@ -115,7 +114,7 @@ silent overwrite would be a foot-gun.`,
 		Example: `  # Monolith, Java
   gh optivem config init --owner acme --repo page-turner \
       --repo-strategy monorepo --arch monolith --monolith-lang java \
-      --project-url https://github.com/orgs/acme/projects/1
+      --project-url https://github.com/acme/page-turner
 
   # Write to a non-default filename (for repos with a multi-combination matrix)
   gh optivem -c ./gh-optivem.monolith-java.yaml config init --owner acme ...

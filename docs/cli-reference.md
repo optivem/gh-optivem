@@ -5,7 +5,7 @@ A GitHub CLI extension that scaffolds a full delivery pipeline and then drives t
 Two commands carry the workflow:
 
 ```bash
-gh optivem init              # scaffold the project: repos, pipelines, SonarCloud, project board
+gh optivem init              # scaffold the project: repos, pipelines, SonarCloud
 gh optivem implement 42      # walk ticket #42 through the ATDD pipeline, agent by agent
 ```
 
@@ -139,7 +139,7 @@ Project-stable values — prompted on first run and written to `gh-optivem.yaml`
   - `--backend-lang` — backend language when `--arch multitier`: `java`, `dotnet`, or `typescript`.
   - `--frontend-lang` — frontend language when `--arch multitier` (currently only `typescript`).
 - `--test-lang` — system-test language: `java`, `dotnet`, or `typescript`. Independent of the system language(s).
-- `--project-url` — URL of the GitHub Project board to attach. When omitted, `init` auto-creates the board and writes the URL back into `gh-optivem.yaml`.
+- `--project-url` — repository URL whose issues are tracked (native issue statuses), `https://github.com/<owner>/<repo>`. When omitted, `init` writes the scaffolded repository's URL into `gh-optivem.yaml`. `init` creates no Projects board.
 - `--license` — GitHub license key (not an SPDX id): `0bsd`, `agpl-3.0`, `apache-2.0`, `bsd-2-clause`, `bsd-3-clause`, `bsl-1.0`, `cc0-1.0`, `epl-2.0`, `gpl-2.0`, `gpl-3.0`, `lgpl-2.1`, `lgpl-3.0`, `mit` (default), `mit-0`, `mpl-2.0`, or `unlicense`. That is every key the GitHub licenses API offers, plus `mit-0` and `0bsd`. Drives the scaffolded `LICENSE` file, the README badge, and the `license` field of every scaffolded `package.json`. The texts are bundled with the extension, so generation needs no network access.
 - `--copyright-holder` — name written into the `LICENSE` copyright notice (optional; defaults to `--owner`). Applies only to the licenses whose notice is inline (`mit`, `mit-0`, `bsd-2-clause`, `bsd-3-clause`, `0bsd`); every other license (Apache, the GNU family, MPL, EPL, BSL, CC0, the Unlicense) ships verbatim.
 - Tier paths — `--system-path`, `--system-test-path`, `--backend-path`, `--frontend-path`. Repo-relative paths to the corresponding tier. Pass these only to point the YAML at a non-flat existing repo; the flat scaffold layout `init` itself produces is the default.
@@ -150,7 +150,7 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 - `--no-legacy` — exclude legacy from runs (local tests, acceptance stage) and from the scaffolded output: no `gh-optivem.legacy.yaml`, no `system-test/tests.legacy.yaml` or legacy test sources, no `acceptance-stage-docker-compose-legacy.yml` workflow or README badge.
 - `--no-local-tests` — skip the local-test verification step.
 - `--no-local-sonar` — skip the local SonarCloud scan step.
-- `--no-project` — skip the `Ensure project board` step entirely (no auto-create, no status-ensure on a supplied `--project-url`).
+- `--no-project` — no-op retained for backward compatibility; `init` no longer creates a Projects board.
 - `--no-atdd` — no-op retained for backward compatibility; ATDD assets ship embedded in the binary (see [Methodology assets](#methodology-assets)), not installed per-repo.
 - `--shop-ref` — pin `optivem/shop` to a specific ref (tag, SHA, or branch). Default: latest `meta-v*` release.
 - `--workdir` — working directory for local clones (default: temp dir).
@@ -235,7 +235,7 @@ gh optivem config migrate    # upgrade the file to the current schema-version (i
 ```bash
 gh optivem config init --owner acme --repo page-turner \
     --repo-strategy monorepo --arch monolith --monolith-lang java \
-    --test-lang java --project-url https://github.com/orgs/acme/projects/1
+    --test-lang java --project-url https://github.com/acme/page-turner
 gh optivem -c ./gh-optivem.myrepo.yaml config validate
 gh optivem config preflight --workspace /abs/path/to/workspace
 ```
@@ -272,7 +272,7 @@ schema-version: 1
 kind: system
 project:
   provider: github
-  url: https://github.com/orgs/optivem/projects/1
+  url: https://github.com/optivem/shop
 repo-strategy: mono-repo
 system:
   architecture: multitier

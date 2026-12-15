@@ -100,7 +100,7 @@ func TestEnsureExistsOrBuild_MissingNonTTY(t *testing.T) {
 // This is the seam that lets the scaffold dir become the sole on-disk
 // materialization for default-path init runs.
 func TestEnsureExistsOrBuild_MissingTTYBuildsInMemory(t *testing.T) {
-	stubExistenceChecks(t, nil, nil)
+	stubExistenceChecks(t, nil)
 	dir := t.TempDir()
 	path := filepath.Join(dir, projectconfig.Path)
 	in := script(monolithAnswers())
@@ -136,7 +136,7 @@ func TestEnsureExistsOrBuild_MissingTTYBuildsInMemory(t *testing.T) {
 // review-banner prepended) and runs the .gitignore side-effect that
 // comes with Run.
 func TestEnsureExists_MissingTTYValidPrompt(t *testing.T) {
-	stubExistenceChecks(t, nil, nil)
+	stubExistenceChecks(t, nil)
 	dir := t.TempDir()
 	path := filepath.Join(dir, projectconfig.Path)
 	in := script(monolithAnswers())

@@ -263,12 +263,13 @@ file drops into the same interactive prompt as ` + "`gh optivem config init`" + 
 file is written in place before scaffolding continues. The init command
 itself only takes per-invocation flags — verify-level, workdir, etc.
 
-If project.url is empty, init will auto-create the project board and write
-the URL back into gh-optivem.yaml.
+If project.url is empty, init tracks the scaffolded repository's issues
+(native issue statuses) and writes its URL into gh-optivem.yaml. No GitHub
+Projects board is created.
 
 By default init fails if any target repository already exists. To adopt
 existing repositories, pass --overwrite: it opts in to reusing existing
-repos and remote resources (environments, labels, variables, project board,
+repos and remote resources (environments, labels, variables,
 SonarCloud projects), adding NEW files and replacing files that clash with
 the scaffold. init then prints a preview (NEW / OVERWRITE / KEPT files and
 remote create/reuse/differs) and asks for confirmation before anything is
@@ -470,7 +471,6 @@ func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, 
 
 		// PHASE: SETUP REPOSITORY — remote infra for this repo
 		{name: "Create repositories", phase: phaseSetupRepo, fn: func() { steps.CreateRepos(cfg, gh) }},
-		{name: "Ensure project board", phase: phaseSetupRepo, fn: func() { steps.EnsureProjectBoard(cfg, gh) }},
 		{name: "Setup environments", phase: phaseSetupRepo, fn: func() { steps.SetupEnvironments(cfg, gh) }},
 		{name: "Seed subtype labels", phase: phaseSetupRepo, fn: func() { steps.SeedSubtypeLabels(cfg, gh) }},
 		{name: "Setup variables and secrets", phase: phaseSetupRepo, fn: func() { steps.SetupVariablesAndSecrets(cfg, gh) }},
@@ -569,7 +569,6 @@ func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, 
 // behind the Preview phase so nothing remote is written before the operator
 // has seen (and confirmed) what will change.
 var remoteWriteSteps = map[string]bool{
-	"Ensure project board":        true,
 	"Setup environments":          true,
 	"Seed subtype labels":         true,
 	"Setup variables and secrets": true,
@@ -578,7 +577,7 @@ var remoteWriteSteps = map[string]bool{
 
 // withPreview inserts preview before the Push scaffold phase and moves the
 // remote-write steps behind it (as phaseSetupRemote), followed by rewrite, which
-// re-renders gh-optivem.yaml now that the project board URL is known. It also
+// re-renders gh-optivem.yaml in its final form. It also
 // adds the step that captures each existing repository's content right after
 // cloning, which is what makes the preview exact.
 func withPreview(cfg *config.Config, in []stepDef, preview, rewrite stepDef) []stepDef {
@@ -1317,7 +1316,6 @@ func printBanner(cfg *config.Config, pc *projectconfig.Config) {
 	log.Infof("--no-legacy:         %v%s", cfg.NoLegacy, tag("no-legacy"))
 	log.Infof("--no-local-tests:    %v%s", cfg.NoLocalTests, tag("no-local-tests"))
 	log.Infof("--no-local-sonar:    %v%s", cfg.NoLocalSonar, tag("no-local-sonar"))
-	log.Infof("--no-project:        %v%s", cfg.NoProject, tag("no-project"))
 	log.Infof("--shop-ref:        %s%s", cfg.Raw.ShopRef, tag("shop-ref"))
 	log.Infof("--keep-local:      %v%s", cfg.Raw.KeepLocal, tag("keep-local"))
 	log.Infof("--report-bug:      %v%s", cfg.BugReport, tag("report-bug"))
@@ -1366,14 +1364,6 @@ func printBanner(cfg *config.Config, pc *projectconfig.Config) {
 	log.Infof("Environments:    acceptance, qa, production")
 	log.Infof("Variables:       DOCKERHUB_USERNAME")
 	log.Infof("Secrets:         %s", strings.Join(willCreateSecrets(), ", "))
-	if !cfg.NoProject {
-		switch {
-		case cfg.ProjectURL == "":
-			log.Infof("Project board:   auto-create with canonical status set")
-		default:
-			log.Infof("Project board:   verify required statuses on supplied URL — may add missing options")
-		}
-	}
 
 	fmt.Println()
 	fmt.Println("  Local clones")

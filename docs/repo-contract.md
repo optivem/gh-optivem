@@ -30,14 +30,12 @@ Relative paths resolve against the working directory you run the commands from (
 
 | Item | Required? | Read by | Checked by `doctor` |
 | --- | --- | --- | --- |
-| `project.url`: the GitHub Project (`https://github.com/{users,orgs}/<owner>/projects/<n>`) or, with `provider: markdown`, the board directory | Required for `implement` (or pass `--project-url`) | `implement` (`internal/atdd/runtime/tracker`) | yes |
-| GitHub board Status options `Ready`, `In Progress`, `In Acceptance` | Required for `implement` | `implement` moves tickets through them | yes, through `gh project field-list` |
-| GitHub board Status option `In QA` | Optional, because the ATDD runtime never reads or writes it; only the QA hand-off lane of the board workflow uses it | the board workflow | yes, as optional |
+| `project.url`: the repository whose issues are tracked (`https://github.com/<owner>/<repo>`; native issue statuses) or, with `provider: markdown`, the board directory | Required for `implement` (or pass `--project-url`) | `implement` (`internal/atdd/runtime/tracker`) | yes |
 | labels `subtype:system-interface-redesign`, `subtype:external-system-interface-redesign`, `subtype:system-implementation-refactoring` | Optional; required before you implement a Task ticket (a Task needs exactly one) | `implement` (`internal/atdd/process/gates`) | yes, through `gh label list -R <repo>` for each repo named in `gh-optivem.yaml` (or the `origin` remote when none is), as optional |
 | markdown board directory (`project.url` with `provider: markdown`) | Required for `implement` with `provider: markdown` | `implement` (`internal/atdd/runtime/tracker/markdown`) | yes |
-| markdown board folders `ready/`, `in-progress/`, `in-review-tests/`, `in-review-code/`, `in-acceptance/`, `done/` | Required: `implement`'s preflight (the tracker's `Verify`) refuses the board if any is missing | `implement` (`internal/atdd/runtime/tracker/markdown`) | yes |
+| markdown board folders `backlog/`, `in-refinement/`, `ready/`, `tests-in-progress/`, `tests-in-review/`, `tests-approved/`, `code-in-progress/`, `development-done/`, `in-acceptance/`, `done/` (the canonical statuses; folders of the retired names are moved once, with a message) | Required: `implement`'s preflight (the tracker's `Verify`) refuses the board if any is missing | `implement` (`internal/atdd/runtime/tracker/markdown`) | yes |
 
-When `gh` cannot read the board or the labels within 15 seconds (not logged in, offline), `doctor` prints the item as `not checked` and exits 1.
+When `gh` cannot read the labels within 15 seconds (not logged in, offline), `doctor` prints the item as `not checked` and exits 1.
 
 ## Minimal example
 
@@ -46,7 +44,7 @@ When `gh` cannot read the board or the labels within 15 seconds (not logged in, 
 schema-version: 1
 project:
   provider: github
-  url: https://github.com/users/<owner>/projects/<n>
+  url: https://github.com/<owner>/<repo>
 system:
   architecture: monolith   # plus the keys it unlocks, see the table
   config: systems.yaml

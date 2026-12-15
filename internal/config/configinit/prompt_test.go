@@ -10,25 +10,18 @@ import (
 	"github.com/optivem/gh-optivem/internal/config"
 )
 
-// stubExistenceChecks replaces config.CheckOwnerExistsFn and
-// config.CheckProjectExistsFn with the supplied functions for the
-// duration of the test. Defaults that pass everything are used when nil
-// is passed. Returned restore func reverses the swap on t.Cleanup.
-func stubExistenceChecks(t *testing.T, owner, project func(string) error) {
+// stubExistenceChecks replaces config.CheckOwnerExistsFn
+// with the supplied function for the duration of the test. The default
+// that passes everything is used when nil is passed. Returned restore func reverses the swap on t.Cleanup.
+func stubExistenceChecks(t *testing.T, owner func(string) error) {
 	t.Helper()
 	prevOwner := config.CheckOwnerExistsFn
-	prevProject := config.CheckProjectExistsFn
 	if owner == nil {
 		owner = func(string) error { return nil }
 	}
-	if project == nil {
-		project = func(string) error { return nil }
-	}
 	config.CheckOwnerExistsFn = owner
-	config.CheckProjectExistsFn = project
 	t.Cleanup(func() {
 		config.CheckOwnerExistsFn = prevOwner
-		config.CheckProjectExistsFn = prevProject
 	})
 }
 
@@ -48,7 +41,7 @@ func monolithAnswers() []string {
 		"1",           // monolith-lang → java
 		"3",           // test-lang → typescript
 		"y",           // project-url gate → yes
-		"https://github.com/orgs/acme/projects/1", // project-url
+		"https://github.com/acme/shop", // project-url
 		"", // license → ENTER = mit (keys are sorted; mit is not [1])
 	}
 }
@@ -63,7 +56,7 @@ func multitierAnswers() []string {
 		"2",           // backend-lang → dotnet
 		"1",           // test-lang → java
 		"y",           // project-url gate → yes
-		"https://github.com/orgs/acme/projects/2", // project-url
+		"https://github.com/acme/other", // project-url
 		"", // license → ENTER = mit (keys are sorted; mit is not [1])
 	}
 }
@@ -75,7 +68,7 @@ func script(lines []string) io.Reader {
 }
 
 func TestPrompt_MonolithHappyPath(t *testing.T) {
-	stubExistenceChecks(t, nil, nil)
+	stubExistenceChecks(t, nil)
 	var out bytes.Buffer
 	f, err := Prompt(script(monolithAnswers()), &out)
 	if err != nil {
@@ -98,13 +91,13 @@ func TestPrompt_MonolithHappyPath(t *testing.T) {
 		t.Errorf("path fields should be empty post-Prompt; got system=%q system-test=%q",
 			f.SystemPath, f.SystemTestPath)
 	}
-	if f.ProjectURL != "https://github.com/orgs/acme/projects/1" {
+	if f.ProjectURL != "https://github.com/acme/shop" {
 		t.Errorf("ProjectURL: got %q", f.ProjectURL)
 	}
 }
 
 func TestPrompt_MultitierHappyPath(t *testing.T) {
-	stubExistenceChecks(t, nil, nil)
+	stubExistenceChecks(t, nil)
 	var out bytes.Buffer
 	f, err := Prompt(script(multitierAnswers()), &out)
 	if err != nil {
@@ -127,7 +120,7 @@ func TestPrompt_MultitierHappyPath(t *testing.T) {
 	if f.BackendPath != "" || f.FrontendPath != "" {
 		t.Errorf("multitier path fields should be empty post-Prompt; got backend=%q frontend=%q", f.BackendPath, f.FrontendPath)
 	}
-	if f.ProjectURL != "https://github.com/orgs/acme/projects/2" {
+	if f.ProjectURL != "https://github.com/acme/other" {
 		t.Errorf("ProjectURL: got %q", f.ProjectURL)
 	}
 }
@@ -135,7 +128,7 @@ func TestPrompt_MultitierHappyPath(t *testing.T) {
 // TestPrompt_ReAsksOnBadOwner — invalid owner format is rejected and the
 // prompt re-asks for that field.
 func TestPrompt_ReAsksOnBadOwner(t *testing.T) {
-	stubExistenceChecks(t, nil, nil)
+	stubExistenceChecks(t, nil)
 	// Prepend "-bad" before the valid owner; everything else is the
 	// happy-path script.
 	lines := append([]string{"-bad"}, monolithAnswers()...)
@@ -164,7 +157,6 @@ func TestPrompt_ReAsksOnMissingOwner(t *testing.T) {
 			}
 			return nil
 		},
-		nil,
 	)
 	lines := append([]string{"ghost"}, monolithAnswers()...)
 	var out bytes.Buffer
@@ -185,7 +177,7 @@ func TestPrompt_ReAsksOnMissingOwner(t *testing.T) {
 // branch downstream. Arch sits at index 3 in the script (after owner,
 // repo, system-name).
 func TestPrompt_ReAsksOnBadArch(t *testing.T) {
-	stubExistenceChecks(t, nil, nil)
+	stubExistenceChecks(t, nil)
 	answers := monolithAnswers()
 	const archPos = 3
 	lines := append([]string{}, answers[:archPos]...)
@@ -206,27 +198,18 @@ func TestPrompt_ReAsksOnBadArch(t *testing.T) {
 }
 
 // TestPrompt_ReAsksOnBadProjectURL — after the y/n gate is answered
-// "yes", a non-https://github.com URL is rejected by
-// ValidateProjectURLFormat; a syntactically-valid URL that fails the
-// existence check is rejected by CheckProjectExists; both cases re-ask
-// just the project-url field. The URL sits at index 8 (after owner,
-// repo, system-name, arch, repo-strategy, lang, test-lang, gate).
+// "yes", a non-https://github.com URL and a github.com URL that is not a
+// repository URL are rejected by ValidateProjectURLFormat; both cases
+// re-ask just the project-url field. The URL sits at index 8 (after
+// owner, repo, system-name, arch, repo-strategy, lang, test-lang, gate).
 func TestPrompt_ReAsksOnBadProjectURL(t *testing.T) {
-	stubExistenceChecks(t,
-		nil,
-		func(u string) error {
-			if u == "https://github.com/orgs/acme/projects/999" {
-				return fmt.Errorf("project acme/999 not found or not accessible")
-			}
-			return nil
-		},
-	)
+	stubExistenceChecks(t, nil)
 	answers := monolithAnswers()
 	const urlPos = 8
 	lines := append([]string{}, answers[:urlPos]...)
 	lines = append(lines,
-		"https://gitlab.com/orgs/acme/projects/1",   // wrong host → format error
-		"https://github.com/orgs/acme/projects/999", // format OK, existence fails via stub
+		"https://gitlab.com/acme/shop", // wrong host → format error
+		"https://github.com/acme",      // not a repository URL → format error
 	)
 	lines = append(lines, answers[urlPos:]...)
 	var out bytes.Buffer
@@ -234,30 +217,22 @@ func TestPrompt_ReAsksOnBadProjectURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
-	if f.ProjectURL != "https://github.com/orgs/acme/projects/1" {
+	if f.ProjectURL != "https://github.com/acme/shop" {
 		t.Errorf("ProjectURL: got %q (should have re-asked past the bad values)", f.ProjectURL)
 	}
 	body := out.String()
 	if !strings.Contains(body, "must be a https://github.com/") {
 		t.Errorf("output should reject non-github URL, got:\n%s", body)
 	}
-	if !strings.Contains(body, "project acme/999 not found") {
-		t.Errorf("output should reject non-existent project, got:\n%s", body)
+	if !strings.Contains(body, "must be the repository URL") {
+		t.Errorf("output should reject a non-repository URL, got:\n%s", body)
 	}
 }
 
 // TestPrompt_SkipsURLOnNo — answering "no" to the project-URL gate
-// leaves ProjectURL empty in RawFlags, does NOT prompt for a URL, and
-// does NOT call CheckProjectExists.
+// leaves ProjectURL empty in RawFlags and does NOT prompt for a URL.
 func TestPrompt_SkipsURLOnNo(t *testing.T) {
-	checkProjectCalls := 0
-	stubExistenceChecks(t,
-		nil,
-		func(u string) error {
-			checkProjectCalls++
-			return fmt.Errorf("stub should not have been called: %q", u)
-		},
-	)
+	stubExistenceChecks(t, nil)
 	answers := monolithAnswers()
 	const gatePos = 7
 	const licensePos = 9
@@ -272,10 +247,7 @@ func TestPrompt_SkipsURLOnNo(t *testing.T) {
 	if f.ProjectURL != "" {
 		t.Errorf("ProjectURL: got %q, want empty (gate=no path)", f.ProjectURL)
 	}
-	if checkProjectCalls != 0 {
-		t.Errorf("CheckProjectExists should not have been called when gate=no; got %d call(s)", checkProjectCalls)
-	}
-	if strings.Contains(out.String(), "GitHub Project URL,") {
+	if strings.Contains(out.String(), "Repository URL,") {
 		t.Errorf("URL prompt should not appear when gate=no, got:\n%s", out.String())
 	}
 }
@@ -284,7 +256,7 @@ func TestPrompt_SkipsURLOnNo(t *testing.T) {
 // surfaces the EOF rather than spinning. EnsureExists's caller treats
 // this as "fall back to the terse error".
 func TestPrompt_EOFReturnsError(t *testing.T) {
-	stubExistenceChecks(t, nil, nil)
+	stubExistenceChecks(t, nil)
 	// Only a partial script: owner + repo, then EOF.
 	partial := strings.Join([]string{"acme", "page-turner"}, "\n") + "\n"
 	var out bytes.Buffer

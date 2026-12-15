@@ -14,7 +14,7 @@ import (
 // back through the tracker (title, kind) and parses through intake (body).
 func TestFrontmatterTicket_TrackerAndIntake(t *testing.T) {
 	board := t.TempDir()
-	dir := filepath.Join(board, "todo")
+	dir := filepath.Join(board, "ready")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

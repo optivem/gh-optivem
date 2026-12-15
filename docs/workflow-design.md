@@ -330,8 +330,12 @@ halt, parks the unfinished work on a branch and ends the story's run cleanly
 name no ticket and keep their caps of 2, then halt as before. The reviewer's
 revision cap (2, then the human approves) is unchanged.
 
-The markdown tracker keeps each status as a directory: `in-review-tests/` and
-`in-review-code/` next to `ready/`, `in-progress/`, `in-acceptance/` and `done/`.
+The markdown tracker keeps each status as a directory: one directory per
+canonical status (`backlog/`, `in-refinement/`, `ready/`, `tests-in-progress/`,
+`tests-in-review/`, `tests-approved/`, `code-in-progress/`, `development-done/`,
+`in-acceptance/`, `done/`). Directories of the retired names (`todo/`,
+`in-progress/`, `in-review-tests/`, `in-review-code/`) are moved once, with a
+message, when the tracker starts.
 
 Other ticket kinds are unchanged: gh-optivem ends at IN ACCEPTANCE; manual QA (quick functional,
 exploratory and usability testing) happens outside it, and a human sets DONE.

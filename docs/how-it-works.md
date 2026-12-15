@@ -34,7 +34,6 @@ Steps are grouped into phases; `executeSteps` prints a header each time the phas
 |---|---|---|
 | Prepare | Clone shop template | Clones `optivem/shop` at the pinned `meta-v*` release (or `--shop-ref`) |
 | Setup repository | Create repositories | Creates the GitHub repo(s) via `gh` |
-| Setup repository | Ensure project board | Auto-creates the Project board when `--project-url` is omitted; ensures statuses on a supplied one. Skipped entirely with `--no-project` |
 | Setup repository | Setup environments | Configures GitHub deployment environments |
 | Setup repository | Seed subtype labels | Creates the `subtype:*` ticket labels the ATDD pipeline reads |
 | Setup repository | Setup variables and secrets | Sets repo secrets and variables from the local environment |

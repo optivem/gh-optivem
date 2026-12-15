@@ -15,7 +15,7 @@
 //     `path` join cleanly with its host repo's local clone.
 //  3. Remote (optional). When the corresponding Options field is non-nil,
 //     also verify that every repo slug exists on GitHub, every declared
-//     sonar org + project key exists on SonarCloud, and the project board
+//     sonar org + project key exists on SonarCloud, and the tracker
 //     URL resolves. nil fields mean "skip that class" — tests inject
 //     fakes; production wires real clients in the cobra layer.
 //
@@ -120,7 +120,7 @@ type Options struct {
 }
 
 // Run validates cfg's declared layout (local FS) and optionally its
-// remote setup (GitHub repos, SonarCloud org + projects, project board
+// remote setup (GitHub repos, SonarCloud org + projects, tracker
 // URL). Returns nil when everything checks out. Otherwise returns a
 // single error whose Error() lists every failure on its own line,
 // prefixed with "  - ". Callers print it directly to stderr and exit

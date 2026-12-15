@@ -361,10 +361,10 @@ func (p MarkdownPublisher) scan(dirs []string) ([]Created, error) {
 
 // Existing lists every kickoff story on the board, in any column.
 func (p MarkdownPublisher) Existing(context.Context) ([]Created, error) {
-	return p.scan([]string{"ready", "in-progress", "in-acceptance", "done"})
+	return p.scan([]string{"backlog", "in-refinement", "ready", "tests-in-progress", "tests-in-review", "tests-approved", "code-in-progress", "development-done", "in-acceptance", "done"})
 }
 
 // Open lists the kickoff stories not yet in the done column.
 func (p MarkdownPublisher) Open(context.Context) ([]Created, error) {
-	return p.scan([]string{"ready", "in-progress", "in-acceptance"})
+	return p.scan([]string{"backlog", "in-refinement", "ready", "tests-in-progress", "tests-in-review", "tests-approved", "code-in-progress", "development-done", "in-acceptance"})
 }

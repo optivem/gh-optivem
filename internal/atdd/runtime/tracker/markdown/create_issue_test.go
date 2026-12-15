@@ -21,7 +21,7 @@ func TestCreateIssue_FilesInBacklogWithNextNumber(t *testing.T) {
 		"ready/007-story.md":    "# Story\n",
 		"done/012-old-cover.md": "---\nsubtype: legacy-coverage\n---\n# Cover UC-012\n",
 		"ready/003-other-uc.md": "---\nsubtype: legacy-coverage\n---\n# Cover UC-0123\n",
-		"in-progress/notes.md":  "# notes\n",
+		"tests-in-progress/notes.md":  "# notes\n",
 	})
 	git := newFakeGit(t, board)
 	tr, err := New(board, git)

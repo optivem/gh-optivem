@@ -22,10 +22,9 @@
 //
 // Each answer is validated against the same validator the `config init`
 // flag path runs (see interactive-validation-parity feedback): format
-// validators are the shared internal/config functions, and owner +
-// project-URL existence are checked via config.CheckOwnerExists /
-// config.CheckProjectExists. A bad value re-asks just that field rather
-// than discarding the whole session.
+// validators are the shared internal/config functions, and owner
+// existence is checked via config.CheckOwnerExists. A bad value re-asks
+// just that field rather than discarding the whole session.
 package configinit
 
 import (
@@ -253,27 +252,24 @@ func askTestLang(r *bufio.Reader, out io.Writer, f *config.RawFlags) error {
 	})
 }
 
-// askProjectURL gates the GitHub Project URL behind a y/n question via
+// askProjectURL gates the tracker repository URL behind a y/n question via
 // promptio.ConfirmYN (the project-wide y/n helper, no Enter-default).
 // "no" leaves f.ProjectURL empty so the flag-path semantics for an
-// unset --project-url still apply. "yes" asks for the URL with full
-// format + existence validation, re-asking just the URL on a bad value
-// rather than discarding the whole session.
+// unset --project-url still apply (the scaffolded repository is tracked).
+// "yes" asks for the repository URL with format validation, re-asking
+// just the URL on a bad value rather than discarding the whole session.
 func askProjectURL(r *bufio.Reader, out io.Writer, f *config.RawFlags) error {
 	// CategoryHuman by design: this asks for data, not approval, so --auto must never answer it.
-	has, err := approval.Confirm(pkgApproval, approval.CategoryHuman, r, out, "  Do you have an existing GitHub Project?")
+	has, err := approval.Confirm(pkgApproval, approval.CategoryHuman, r, out, "  Track issues in a repository other than the scaffolded one?")
 	if err != nil {
 		return fmt.Errorf("read project URL gate: %w", err)
 	}
 	if !has {
 		return nil
 	}
-	return ask(r, out, "GitHub Project URL, e.g. https://github.com/orgs/acme/projects/1", func(v string) (string, error) {
+	return ask(r, out, "Repository URL, e.g. https://github.com/acme/shop", func(v string) (string, error) {
 		if msg := config.ValidateProjectURLFormat(v); msg != "" {
 			return "", fmt.Errorf("%s", msg)
-		}
-		if err := config.CheckProjectExists(v); err != nil {
-			return "", err
 		}
 		f.ProjectURL = v
 		return v, nil

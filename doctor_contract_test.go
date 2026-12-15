@@ -23,7 +23,7 @@ func writeContractFile(t *testing.T, dir, rel, content string) {
 const contractCfg = `schema-version: 1
 project:
   provider: github
-  url: https://github.com/users/acme/projects/3
+  url: https://github.com/acme/shop
 repo-strategy: mono-repo
 sonar:
   organization: acme
@@ -69,9 +69,6 @@ func fullContractRepo(t *testing.T) string {
 
 func okRemote() contractRemote {
 	return contractRemote{
-		StatusOptions: func(string) ([]string, error) {
-			return []string{"Backlog", "Ready", "In progress", "In acceptance", "In QA", "Done"}, nil
-		},
 		Labels: func(string) ([]string, error) { return taskSubtypeLabels, nil },
 	}
 }
@@ -213,11 +210,10 @@ func TestCheckRepoContract_SpecOptional(t *testing.T) {
 	}
 }
 
-func TestCheckRepoContract_BoardStatusesAndLabels(t *testing.T) {
+func TestCheckRepoContract_Labels(t *testing.T) {
 	dir := fullContractRepo(t)
 	// contractCfg's system-test.repo makes cfg.Repos() name the label repo.
 	remote := contractRemote{
-		StatusOptions: func(string) ([]string, error) { return []string{"Todo", "Ready", "Done"}, nil },
 		Labels: func(repo string) ([]string, error) {
 			if repo != "acme/shop" {
 				t.Errorf("labels read from %q, want acme/shop (from gh-optivem.yaml)", repo)
@@ -226,14 +222,8 @@ func TestCheckRepoContract_BoardStatusesAndLabels(t *testing.T) {
 		},
 	}
 	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, remote)
-	got := strings.Join(requiredMissing(items), "\n")
-	for _, want := range []string{`missing board Status option "In Progress"`, `missing board Status option "In Acceptance"`} {
-		if !strings.Contains(got, want) {
-			t.Errorf("required output lacks %q:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "In QA") || strings.Contains(got, "subtype:") {
-		t.Errorf("In QA and subtype labels must be optional:\n%s", got)
+	if got := strings.Join(requiredMissing(items), "\n"); strings.Contains(got, "subtype:") {
+		t.Errorf("subtype labels must be optional:\n%s", got)
 	}
 	var all []string
 	for _, it := range items {
@@ -245,10 +235,24 @@ func TestCheckRepoContract_BoardStatusesAndLabels(t *testing.T) {
 	}
 }
 
+func TestCheckTrackerURL(t *testing.T) {
+	if it := checkTrackerURL("https://github.com/acme/shop"); !it.OK {
+		t.Errorf("a repository URL must pass: %+v", it)
+	}
+	legacy := checkTrackerURL("https://github.com/users/acme/projects/3")
+	if legacy.OK || legacy.Required || !strings.Contains(legacy.Problem, "legacy Projects v2") {
+		t.Errorf("a legacy project URL is an optional problem: %+v", legacy)
+	}
+	bad := checkTrackerURL("https://example.com/x")
+	if bad.OK || !bad.Required {
+		t.Errorf("a non-GitHub URL is a required problem: %+v", bad)
+	}
+}
+
 func TestCheckRepoContract_RemoteError_Unchecked(t *testing.T) {
 	dir := fullContractRepo(t)
 	remote := contractRemote{
-		StatusOptions: func(string) ([]string, error) { return nil, errors.New("gh: not logged in") },
+		Labels: func(string) ([]string, error) { return nil, errors.New("gh: not logged in") },
 	}
 	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, remote)
 	if got := requiredMissing(items); len(got) != 0 {
@@ -268,7 +272,7 @@ func TestCheckRepoContract_RemoteError_Unchecked(t *testing.T) {
 func TestCheckRepoContract_MarkdownBoard(t *testing.T) {
 	dir := fullContractRepo(t)
 	writeContractFile(t, dir, "gh-optivem.yaml", strings.Replace(contractCfg,
-		"  provider: github\n  url: https://github.com/users/acme/projects/3\n", "  provider: markdown\n  url: board\n", 1))
+		"  provider: github\n  url: https://github.com/acme/shop\n", "  provider: markdown\n  url: board\n", 1))
 	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, contractRemote{})
 	if got := strings.Join(requiredMissing(items), "\n"); !strings.Contains(got, "missing markdown board directory board") {
 		t.Errorf("missing board dir must be required:\n%s", got)
@@ -300,7 +304,7 @@ func TestRunDoctor_RequiredContractMissing_ExitsOne(t *testing.T) {
 	dir := fullContractRepo(t)
 	// project.url is required; drop it.
 	writeContractFile(t, dir, "gh-optivem.yaml", strings.Replace(contractCfg,
-		"  url: https://github.com/users/acme/projects/3\n", "", 1))
+		"  url: https://github.com/acme/shop\n", "", 1))
 	t.Setenv("GH_OPTIVEM_CONFIG", filepath.Join(dir, "gh-optivem.yaml"))
 	withContractRemote(t, okRemote())
 
@@ -338,7 +342,7 @@ func TestRunDoctor_ContractNotChecked_ExitsOne(t *testing.T) {
 	dir := fullContractRepo(t)
 	t.Setenv("GH_OPTIVEM_CONFIG", filepath.Join(dir, "gh-optivem.yaml"))
 	remote := okRemote()
-	remote.StatusOptions = func(string) ([]string, error) { return nil, errors.New("gh unreachable") }
+	remote.Labels = func(string) ([]string, error) { return nil, errors.New("gh unreachable") }
 	withContractRemote(t, remote)
 
 	if err := runDoctor(doctorOptions{}); err == nil {
@@ -348,7 +352,7 @@ func TestRunDoctor_ContractNotChecked_ExitsOne(t *testing.T) {
 
 func TestCheckRepoContract_MissingArchitecture_Required(t *testing.T) {
 	dir := fullContractRepo(t)
-	writeContractFile(t, dir, "gh-optivem.yaml", "schema-version: 1\nproject:\n  provider: github\n  url: https://github.com/users/acme/projects/3\n")
+	writeContractFile(t, dir, "gh-optivem.yaml", "schema-version: 1\nproject:\n  provider: github\n  url: https://github.com/acme/shop\n")
 	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, okRemote())
 	got := strings.Join(requiredMissing(items), "\n")
 	if !strings.Contains(got, "missing system.architecture") || !strings.Contains(got, "add it like this") {
@@ -376,12 +380,3 @@ func TestParseGitHubRemote(t *testing.T) {
 	}
 }
 
-func TestParseBoardURL(t *testing.T) {
-	owner, n, err := parseBoardURL("https://github.com/orgs/acme/projects/12")
-	if err != nil || owner != "acme" || n != 12 {
-		t.Fatalf("got %q %d %v", owner, n, err)
-	}
-	if _, _, err := parseBoardURL("https://example.com/x"); err == nil {
-		t.Error("want error for a non-GitHub URL")
-	}
-}

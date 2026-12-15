@@ -137,11 +137,8 @@ REPO="readme-steps-$(date +%Y%m%d-%H%M%S)"
 SOURCE_TICKET_REPO='optivem/shop'
 SOURCE_TICKET=72
 
-# The copy's number in the generated repo, set by copy_source_ticket, and the
-# board it is filed on, set by add_ticket_to_project_board. Both feed the
-# cleanup reminder at the end.
+# The copy's number in the generated repo, set by copy_source_ticket.
 ticket_number=''
-project_url=''
 
 
 # Helpers =====================================================================
@@ -650,7 +647,7 @@ readme_clone_project_repository() {
 # Implement a ticket ==========================================================
 #
 # The README's own instructions, followed literally: "create a ticket in your
-# repository and add it to the GitHub Project board `init` created ... copy
+# repository ... copy
 # optivem/shop#72 as a worked example of the shape the agents expect."
 #
 # By a wide margin the longest step in this file: a full RED-to-GREEN ATDD walk
@@ -661,7 +658,6 @@ readme_clone_project_repository() {
 readme_implement_a_ticket() {
     step 'Implement a ticket'
     copy_source_ticket
-    add_ticket_to_project_board
 
     # The README shows the plain form first, then the unattended one:
     #
@@ -706,37 +702,6 @@ copy_source_ticket() {
     echo "implement: created $OWNER/$REPO#$ticket_number - $title"
 }
 
-# `implement` looks the issue up among the board's items and fails with
-# "issue #N not found on project" if it is not there, so this is not optional.
-add_ticket_to_project_board() {
-    local owner number
-
-    # init created the board and wrote it back into gh-optivem.yaml, which is a
-    # better answer than matching a board title in `gh project list` - two
-    # boards may share the title, and only one of them is the one init used.
-    #
-    # Scoped to the top-level `project:` block so no other `url:` in the file
-    # can answer by accident. Read from the repo root, which the script is
-    # already sitting in: readme_clone_project_repository cd'd there.
-    project_url="$(awk '
-        /^project:/     { in_project = 1; next }
-        /^[^[:space:]]/ { in_project = 0 }
-        in_project && $1 == "url:" { print $2; exit }
-    ' gh-optivem.yaml)"
-
-    # https://github.com/users/<login>/projects/<n>, or /orgs/ for an org.
-    owner="$( printf '%s\n' "$project_url" | sed -nE 's#^https://github\.com/(users|orgs)/([^/]+)/projects/[0-9]+/?$#\2#p')"
-    number="$(printf '%s\n' "$project_url" | sed -nE 's#^https://github\.com/(users|orgs)/[^/]+/projects/([0-9]+)/?$#\2#p')"
-    if [[ -z "$owner" || -z "$number" ]]; then
-        echo "implement: no usable project URL under 'project:' in gh-optivem.yaml (read '$project_url'). init writes it there when it creates the board." >&2
-        exit 1
-    fi
-
-    echo "implement: adding issue #$ticket_number to project $owner/$number"
-    gh project item-add "$number" --owner "$owner" \
-        --url "https://github.com/$OWNER/$REPO/issues/$ticket_number"
-}
-
 
 # Upgrade, Uninstall ==========================================================
 #
@@ -776,13 +741,7 @@ readme_clone_project_repository
 readme_implement_a_ticket
 
 # The trap prints the verdict and the log path; this is the part it cannot know.
-# The board is named after the system rather than the repo, so init REUSES it
-# across runs instead of making a new one - every run leaves another item on the
-# same board, and deleting the repo does not clear them.
 echo "readme-steps: remember to delete $OWNER/$REPO"
-if [[ -n "$project_url" ]]; then
-    echo "readme-steps: and to remove this run's item from $project_url"
-fi
 
 # The only assignment of `completed` in the file, and it has to stay last: it is
 # what tells the EXIT trap this run reached the end under its own power rather

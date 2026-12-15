@@ -16,13 +16,12 @@ import (
 // init replaces the GitHub-side existence checks with pass-everything
 // stubs for the duration of the test binary. ValidateAndDeriveForYAML
 // — the path every configinit.Run test below reaches — calls
-// CheckOwnerExists + CheckProjectExists in production; without these
+// CheckOwnerExists in production; without these
 // stubs every test would shell out to `gh` and fail offline. Tests that
 // want to exercise the failure path can re-override the Fn vars
 // per-test.
 func init() {
 	config.CheckOwnerExistsFn = func(string) error { return nil }
-	config.CheckProjectExistsFn = func(string) error { return nil }
 }
 
 // offlinePreflightOpts returns a preflight.Options factory that wires

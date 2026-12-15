@@ -6,17 +6,26 @@
 // Layout:
 //
 //	<boardDir>/
+//	  backlog/
+//	  in-refinement/
 //	  ready/
-//	  in-progress/
-//	  in-review-tests/
-//	  in-review-code/
+//	  tests-in-progress/
+//	  tests-in-review/
+//	  tests-approved/
+//	  code-in-progress/
+//	  development-done/
 //	  in-acceptance/
 //	  done/
+//
+// The directories are the canonical tracker statuses (the same
+// vocabulary as the GitHub tracker), lowercased with hyphens.
+// Directories named after the retired vocabulary are moved once, with a
+// message, when the tracker is constructed (see migrateLegacyDirs).
 //
 // The status column an item sits in is determined by its directory.
 // SetStatus performs a `git mv` between status dirs; reorderings
 // happen in the user's editor by renaming files. Verify checks the
-// six canonical dirs exist; other dirs are created on demand.
+// canonical dirs exist; other dirs are created on demand.
 //
 // Issue.ID is the filename without `.md`. Issue.Title is the file's
 // first `# H1` heading with a filename fallback. Issue.URL is "" —
@@ -34,6 +43,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,9 +87,7 @@ type GitRunner interface {
 // ---------------------------------------------------------------------------
 
 // ErrBoardDirMissing is returned by Verify when one of the canonical
-// status subdirectories (ready/, in-progress/, in-review-tests/,
-// in-review-code/, in-acceptance/, done/)
-// is absent. Surfaced by preflight so the operator sees "create the
+// status subdirectories (see StatusDirs) is absent. Surfaced by preflight so the operator sees "create the
 // board dirs first" rather than a downstream "no such file" deep in
 // the pipeline.
 var ErrBoardDirMissing = errors.New("markdown: board directory missing required subdir")
@@ -140,10 +148,66 @@ func New(boardDir string, git GitRunner) (*Tracker, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("markdown: boardDir %q is not a directory", abs)
 	}
+	if err := migrateLegacyDirs(abs, migrateOut); err != nil {
+		return nil, err
+	}
 	if git == nil {
 		git = execGit{dir: abs}
 	}
 	return &Tracker{boardDir: abs, git: git}, nil
+}
+
+// migrateOut receives the message printed when legacy status directories
+// are moved.
+var migrateOut io.Writer = os.Stderr
+
+// legacyStatusDirs maps the retired status directory names to the
+// canonical directory their items move to.
+var legacyStatusDirs = []struct{ legacy, canonical string }{
+	{"todo", "ready"},
+	{"in-progress", "tests-in-progress"},
+	{"in-review-tests", "tests-in-review"},
+	{"in-review-code", "development-done"},
+}
+
+// migrateLegacyDirs moves the items of each retired status directory
+// into its canonical directory, once, and removes the emptied legacy
+// directory. Each move is announced on out. An item whose name already
+// exists in the canonical directory is an error (nothing is overwritten).
+func migrateLegacyDirs(boardDir string, out io.Writer) error {
+	for _, m := range legacyStatusDirs {
+		src := filepath.Join(boardDir, m.legacy)
+		if info, err := os.Stat(src); err != nil || !info.IsDir() {
+			continue
+		}
+		dst := filepath.Join(boardDir, m.canonical)
+		if _, err := os.Stat(dst); err != nil {
+			if err := os.Rename(src, dst); err != nil {
+				return fmt.Errorf("markdown: migrate %s/ to %s/: %w", m.legacy, m.canonical, err)
+			}
+			fmt.Fprintf(out, "markdown board: renamed status directory %s/ to %s/ (canonical status names)\n", m.legacy, m.canonical)
+			continue
+		}
+		entries, err := os.ReadDir(src)
+		if err != nil {
+			return fmt.Errorf("markdown: migrate %s/: %w", m.legacy, err)
+		}
+		for _, e := range entries {
+			if _, err := os.Stat(filepath.Join(dst, e.Name())); err == nil {
+				return fmt.Errorf("markdown: migrate %s/ to %s/: %s exists in both; move it by hand", m.legacy, m.canonical, e.Name())
+			}
+		}
+		for _, e := range entries {
+			if err := os.Rename(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+				return fmt.Errorf("markdown: migrate %s/%s: %w", m.legacy, e.Name(), err)
+			}
+		}
+		if err := os.Remove(src); err != nil {
+			return fmt.Errorf("markdown: remove emptied %s/: %w", m.legacy, err)
+		}
+		fmt.Fprintf(out, "markdown board: moved %d item(s) from status directory %s/ into %s/ (canonical status names)\n", len(entries), m.legacy, m.canonical)
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

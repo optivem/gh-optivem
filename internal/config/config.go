@@ -3,11 +3,10 @@ package config
 
 import (
 	"fmt"
-	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	"regexp"
 	"strings"
 	"time"
 
@@ -86,11 +85,10 @@ type Config struct {
 	// zero-config flow.
 	CopyrightHolder string
 
-	// ProjectURL is the GitHub Project URL written into gh-optivem.yaml at the
-	// "Write gh-optivem.yaml" step. Empty is allowed — the file is still
-	// generated, just with project.url absent. If left empty here, the
-	// operator must set it before running the ATDD pipeline (the runtime
-	// has no discovery fallback).
+	// ProjectURL is the repository URL whose issues are tracked, written
+	// into gh-optivem.yaml as project.url at the "Write gh-optivem.yaml"
+	// step. Defaults to the scaffolded repository when --project-url is
+	// not given.
 	ProjectURL string
 
 	// SourceConfigPath is the absolute path of an on-disk gh-optivem.yaml
@@ -115,7 +113,6 @@ type Config struct {
 	NoLocalTests bool   // skip the "Verify local testing" step (runner package over system-test/)
 	NoLocalSonar bool   // skip the "Verify local SonarCloud scan" step (per-component run-sonar.sh)
 	NoAtdd       bool   // skip the "Install ATDD assets" step (skip copying agents/commands/prompts from shop)
-	NoProject    bool   // skip the "Ensure project board" step entirely (no auto-create, no status-ensure on supplied URL)
 	KeepLocal    bool   // keep the local scaffolded clone dir after a successful run (default: delete it)
 	BugReport    bool   // opt in to auto-creating a GitHub issue on failure (default: off)
 	Verbose      bool   // enable debug output
@@ -501,23 +498,38 @@ func ValidateBackendLang(lang string) string {
 }
 
 // ValidateProjectURLFormat checks --project-url / interactive project-url
-// input for canonical https://github.com/{orgs,users}/<owner>/projects/<n>
-// shape. Empty is treated as valid: the flag path documents empty as
-// "let `gh optivem init` Path A auto-create a board", and the interactive
-// prompt mirrors that. Existence is a separate concern — see
-// CheckProjectExists.
+// input: the repository URL https://github.com/<owner>/<repo> whose issues
+// are tracked. A legacy Projects v2 URL
+// (https://github.com/{orgs,users}/<owner>/projects/<n>) is still accepted
+// so existing configs keep working; the tracker never reads the project.
+// Empty is valid: init then tracks the scaffolded repository itself.
 func ValidateProjectURLFormat(url string) string {
 	if url == "" {
 		return ""
 	}
 	if !strings.HasPrefix(url, "https://github.com/") {
-		return "must be a https://github.com/... URL (e.g. https://github.com/orgs/acme/projects/1)"
+		return "must be a https://github.com/... URL (e.g. https://github.com/acme/shop)"
 	}
-	if _, _, _, err := parseProjectURL(url); err != nil {
-		return "must match https://github.com/orgs/<org>/projects/<n> or https://github.com/users/<user>/projects/<n>"
+	if legacyProjectURLRe.MatchString(url) || repoURLRe.MatchString(url) {
+		return ""
 	}
-	return ""
+	return "must be the repository URL https://github.com/<owner>/<repo>"
 }
+
+// defaultProjectURL returns url, or the repository URL
+// https://github.com/<owner>/<repo> when url is empty (and both parts are
+// known).
+func defaultProjectURL(url, owner, repo string) string {
+	if url != "" || owner == "" || repo == "" {
+		return url
+	}
+	return "https://github.com/" + owner + "/" + repo
+}
+
+var (
+	legacyProjectURLRe = regexp.MustCompile(`^https://github\.com/(orgs|users)/[A-Za-z0-9][A-Za-z0-9-]*/projects/\d+/?$`)
+	repoURLRe          = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?$`)
+)
 
 // RawFlags holds the unparsed CLI flag values for `init`. Flags bind directly
 // to these fields on the Cobra command via BindInitFlags; ParseAndValidate then
@@ -562,7 +574,6 @@ type RawFlags struct {
 	NoLocalTests bool
 	NoLocalSonar bool
 	NoAtdd       bool
-	NoProject    bool
 	BugReport    bool
 	Verbose      bool
 	Quiet        bool
@@ -593,7 +604,7 @@ func bindYAMLAffectingFlags(fs *pflag.FlagSet, f *RawFlags) {
 	fs.StringVar(&f.FrontendLang, "frontend-lang", "", "Frontend language: typescript (multitier)")
 	fs.StringVar(&f.License, "license", "mit", "License: "+projectconfig.LicenseKeyList())
 	fs.StringVar(&f.CopyrightHolder, "copyright-holder", "", "Copyright holder named in the LICENSE notice (optional; defaults to --owner)")
-	fs.StringVar(&f.ProjectURL, "project-url", "", "GitHub Project URL to bake into gh-optivem.yaml (optional — init auto-creates a board and writes the URL back when omitted; e.g. https://github.com/orgs/<org>/projects/<n>)")
+	fs.StringVar(&f.ProjectURL, "project-url", "", "Repository URL whose issues are tracked, baked into gh-optivem.yaml as project.url (optional — defaults to the scaffolded repository; e.g. https://github.com/<owner>/<repo>)")
 	// Tier paths default to the flat scaffold layout — the same layout
 	// `gh optivem init` itself produces. Pass these flags only to point
 	// the YAML at a non-flat existing repo.
@@ -629,7 +640,7 @@ func BindInitFlags(cmd *cobra.Command, f *RawFlags) {
 	fs.BoolVar(&f.NoLocalTests, "no-local-tests", false, "Skip the 'Verify local testing' step (runner package over system-test/)")
 	fs.BoolVar(&f.NoLocalSonar, "no-local-sonar", false, "Skip the 'Verify local SonarCloud scan' step (per-component run-sonar.sh against the SonarCloud project)")
 	fs.BoolVar(&f.NoAtdd, "no-atdd", false, "No-op, retained for backward compatibility: ATDD assets ship embedded in the binary and are never installed per-repo")
-	fs.BoolVar(&f.NoProject, "no-project", false, "Skip the 'Ensure project board' step entirely (no auto-create, no status-ensure on a supplied --project-url). For CI smoke tests of the scaffolder, or to manage the board out-of-band.")
+	fs.Bool("no-project", false, "No-op, retained for backward compatibility: init no longer creates a GitHub Project board (issue statuses are native to the repository)")
 	fs.BoolVar(&f.BugReport, "report-bug", false, "On failure, auto-create a GitHub issue in optivem/gh-optivem with scaffold config. Off by default — file one yourself if the failure is worth reporting.")
 	fs.StringVar(&f.WorkDir, "workdir", "", "Working directory for cloning (default: temp dir)")
 	fs.StringVar(&f.ShopRef, "shop-ref", "", "Pin optivem/shop to this ref (tag, SHA, or branch — e.g. meta-v1.2.3, main, a1b2c3d). Overrides build-time pin. Default: latest meta-v* release.")
@@ -948,8 +959,8 @@ func computeOwnerPascal(owner string) string {
 // success. 4xx/5xx still produce non-zero exit codes, which is what we key on.
 const ghAPISilent = "--silent"
 
-// CheckOwnerExistsFn and CheckProjectExistsFn are the network-validation
-// seams shared by ValidateAndDeriveForYAML (flag-driven `gh optivem config
+// CheckOwnerExistsFn is the network-validation
+// seam shared by ValidateAndDeriveForYAML (flag-driven `gh optivem config
 // init` + `gh optivem init`) and configinit.Prompt (interactive recovery
 // + interactive `config init`). Tests override these to keep the unit
 // surface offline; production wires both to the real `gh` subshell
@@ -959,8 +970,7 @@ const ghAPISilent = "--silent"
 // configinit is a sibling package — see interactive-validation-parity
 // feedback: prompts and flags must call the same validators.
 var (
-	CheckOwnerExistsFn   = realCheckOwnerExists
-	CheckProjectExistsFn = realCheckProjectExists
+	CheckOwnerExistsFn = realCheckOwnerExists
 )
 
 // CheckOwnerExists verifies the owner resolves as a GitHub user or
@@ -972,18 +982,6 @@ func CheckOwnerExists(owner string) error {
 		return nil
 	}
 	return CheckOwnerExistsFn(owner)
-}
-
-// CheckProjectExists verifies the project URL resolves to a real GitHub
-// Project (v2) the operator can read. Returns nil on success or when url
-// is empty (empty is intentionally allowed — `gh optivem init` Path A
-// auto-creates a board on first run; see ValidateAndDeriveForYAML).
-// Returns an error describing the miss otherwise.
-func CheckProjectExists(url string) error {
-	if url == "" {
-		return nil
-	}
-	return CheckProjectExistsFn(url)
 }
 
 // realCheckOwnerExists is the production CheckOwnerExistsFn. Hits
@@ -1047,85 +1045,6 @@ func ghOwnerProbeUndecided(owner, path, stderr string, runErr error) error {
 		"This is not a \"no such owner\" answer; %q may well exist.\n    "+
 		"Check: gh auth status   (and unset a stale GH_TOKEN / GITHUB_TOKEN — an env token overrides `gh auth login`)",
 		owner, path, detail, owner)
-}
-
-// projectExistsQuery is the minimal GraphQL query for project existence.
-// Replaces `gh project view`, whose internal query expands every projectV2
-// field-value-type variant and has been hitting upstream resolver bugs on
-// the projectV2 path. We only need to know that the project resolves — we
-// ask for the smallest possible scalar (id). %s dispatches to "organization"
-// or "user" based on parseProjectURL's ownerKind: querying both branches
-// in one request produces a partial NOT_FOUND for the wrong type that gh
-// treats as fatal.
-//
-// Duplicated from internal/atdd/runtime/tracker/github's projectMetaQuery
-// rather than imported, for the same reason parseProjectURL is duplicated below.
-const projectExistsQuery = `query($login:String!,$number:Int!){%s(login:$login){projectV2(number:$number){id}}}`
-
-// realCheckProjectExists is the production CheckProjectExistsFn. Parses
-// the URL into (ownerKind, owner, number) and probes the project via a
-// minimal GraphQL query. GitHub answers NOT_FOUND both for a missing
-// project and for one the caller can't read, so those two stay one
-// message. Any other failure (auth, missing token scope, network, 5xx)
-// is not an answer about the project and is reported with gh's output.
-func realCheckProjectExists(url string) error {
-	ownerKind, owner, number, err := parseProjectURL(url)
-	if err != nil {
-		return fmt.Errorf("project URL %q: %w", url, err)
-	}
-	query := fmt.Sprintf(projectExistsQuery, ownerKind)
-	cmd := exec.Command("gh", "api", "graphql",
-		"-F", "login="+owner,
-		"-F", "number="+strconv.Itoa(number),
-		"-f", "query="+query)
-	out, runErr := cmd.CombinedOutput()
-	return classifyProjectProbe(owner, number, string(out), runErr)
-}
-
-// classifyProjectProbe turns the gh GraphQL probe result into the
-// CheckProjectExistsFn verdict. Split out of realCheckProjectExists so the
-// classification is unit-testable without shelling out to gh.
-func classifyProjectProbe(owner string, number int, out string, runErr error) error {
-	if runErr == nil {
-		return nil
-	}
-	if strings.Contains(out, "NOT_FOUND") || strings.Contains(out, "Could not resolve to") {
-		return fmt.Errorf("project %s/%d not found or not accessible", owner, number)
-	}
-	return fmt.Errorf("could not check project %s/%d (%v): %s\nIf this is a token scope error, run: gh auth refresh -s read:project",
-		owner, number, runErr, strings.TrimSpace(out))
-}
-
-// parseProjectURL splits a GitHub Project (v2) URL into ownerKind
-// ("organization" | "user"), owner login, and project number. ownerKind
-// is used by realCheckProjectExists to issue a targeted GraphQL query
-// (querying both branches in a single request produces a partial
-// NOT_FOUND for the wrong type, which gh treats as fatal).
-//
-// Duplicated from internal/steps/project.go and internal/atdd/runtime/tracker/github
-// rather than imported to keep internal/config dependency-free of the
-// runtime-side packages it underpins.
-func parseProjectURL(s string) (ownerKind, owner string, number int, err error) {
-	u, perr := neturl.Parse(s)
-	if perr != nil {
-		return "", "", 0, fmt.Errorf("malformed URL: %w", perr)
-	}
-	if u.Host != "github.com" {
-		return "", "", 0, fmt.Errorf("expected host github.com, got %q", u.Host)
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) != 4 || (parts[0] != "users" && parts[0] != "orgs") || parts[2] != "projects" {
-		return "", "", 0, fmt.Errorf("expected URL of form https://github.com/{users|orgs}/<owner>/projects/<n>")
-	}
-	n, cerr := strconv.Atoi(parts[3])
-	if cerr != nil || n <= 0 {
-		return "", "", 0, fmt.Errorf("project number must be a positive integer: %s", parts[3])
-	}
-	kind := "organization"
-	if parts[0] == "users" {
-		kind = "user"
-	}
-	return kind, parts[1], n, nil
 }
 
 // confirmReposExist probes every repo in fullRepos ("<owner>/<name>") and
@@ -1270,13 +1189,6 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 	}); len(failures) > 0 {
 		log.FatalExit("--owner: " + failures[0].err.Error())
 	}
-	if f.ProjectURL != "" {
-		if failures := runChecks([]check{
-			{"Project", func() error { return CheckProjectExists(f.ProjectURL) }, f.ProjectURL + " — exists"},
-		}); len(failures) > 0 {
-			log.FatalExit("--project-url: " + failures[0].err.Error())
-		}
-	}
 	preExisting := confirmReposExist([]string{
 		f.Owner + "/" + repoName,
 		mr.backendFullRepo,
@@ -1340,7 +1252,7 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 
 		License:         f.License,
 		CopyrightHolder: f.CopyrightHolder,
-		ProjectURL:      f.ProjectURL,
+		ProjectURL:      defaultProjectURL(f.ProjectURL, f.Owner, f.Repo),
 		SystemPath:      f.SystemPath,
 		SystemTestPath:  f.SystemTestPath,
 		BackendPath:     f.BackendPath,
@@ -1350,7 +1262,6 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 		NoLocalTests:    f.NoLocalTests,
 		NoLocalSonar:    f.NoLocalSonar,
 		NoAtdd:          f.NoAtdd,
-		NoProject:       f.NoProject,
 		KeepLocal:       f.KeepLocal,
 		BugReport:       f.BugReport,
 		Verbose:         f.Verbose,
@@ -1539,23 +1450,16 @@ func ValidateAndDeriveForYAML(f *RawFlags) (*Config, error) {
 	if err := resolvePathFlagsForYAML(f); err != nil {
 		return nil, err
 	}
-	// --project-url may be omitted: the resulting gh-optivem.yaml has
-	// project.url empty, and `gh optivem init` Path A (EnsureProjectBoard
-	// → findOrCreateProject in internal/steps/project.go) auto-creates a
-	// GitHub Project named SystemName under Owner on first run, then
-	// rewrites the yaml with the resulting URL. Pass --project-url
-	// explicitly to bind the scaffold to an existing board (Path B,
-	// status-set verification instead of creation).
+	// --project-url may be omitted: project.url then defaults to the
+	// scaffolded repository (https://github.com/<owner>/<repo>), whose
+	// native issue statuses are the board. Pass it to track issues in
+	// another repository.
 	//
-	// Existence checks: owner must resolve as a GitHub user/org; project
-	// URL (when supplied) must resolve to a real Project (v2) the operator
-	// can read. Both go through the package-level CheckOwnerExistsFn /
-	// CheckProjectExistsFn seams so test surfaces stay offline.
+	// Existence check: the owner must resolve as a GitHub user/org,
+	// through the package-level CheckOwnerExistsFn seam so test surfaces
+	// stay offline.
 	if err := CheckOwnerExists(f.Owner); err != nil {
 		return nil, fmt.Errorf("--owner: %s", err.Error())
-	}
-	if err := CheckProjectExists(f.ProjectURL); err != nil {
-		return nil, fmt.Errorf("--project-url: %s", err.Error())
 	}
 	mr := deriveMultirepoNames(f.RepoStrategy, f.Arch, f.Owner, f.Repo)
 	return &Config{
@@ -1571,7 +1475,7 @@ func ValidateAndDeriveForYAML(f *RawFlags) (*Config, error) {
 		TestLang:         lc.testLang,
 		License:          f.License,
 		CopyrightHolder:  f.CopyrightHolder,
-		ProjectURL:       f.ProjectURL,
+		ProjectURL:       defaultProjectURL(f.ProjectURL, f.Owner, f.Repo),
 		SystemPath:       f.SystemPath,
 		SystemTestPath:   f.SystemTestPath,
 		BackendPath:      f.BackendPath,

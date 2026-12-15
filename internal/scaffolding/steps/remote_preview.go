@@ -104,12 +104,6 @@ func ProbeRemote(cfg *config.Config, targets RemoteTargets) ([]RemoteEntry, erro
 		out = append(out, entries...)
 	}
 
-	board, err := probeProjectBoard(cfg)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, board...)
-
 	sonar, err := probeSonar(targets)
 	if err != nil {
 		return nil, err
@@ -223,47 +217,6 @@ func probeSettings(cfg *config.Config, plan settingsPlan) ([]RemoteEntry, error)
 		out = append(out, e)
 	}
 	return out, nil
-}
-
-func probeProjectBoard(cfg *config.Config) ([]RemoteEntry, error) {
-	if cfg.NoProject {
-		return nil, nil
-	}
-	var pr *ghProject
-	required := canonicalStatusOptions
-	name := cfg.SystemName
-	if cfg.ProjectURL == "" {
-		found, err := findProjectByTitle(cfg.Owner, cfg.SystemName)
-		if err != nil {
-			return nil, probeError("project board", cfg.SystemName, err)
-		}
-		if found == nil {
-			return []RemoteEntry{{Kind: "project-board", Name: name, Class: RemoteCreate}}, nil
-		}
-		pr = found
-	} else {
-		owner, number, err := parseProjectURL(cfg.ProjectURL)
-		if err != nil {
-			return nil, fmt.Errorf("--project-url %q: %v", cfg.ProjectURL, err)
-		}
-		pr = &ghProject{Owner: owner, Number: number, URL: cfg.ProjectURL}
-		required = atddRequiredStatusOptions
-		name = cfg.ProjectURL
-	}
-	field, err := loadStatusField(pr)
-	if err != nil {
-		return nil, probeError("project board", name, err)
-	}
-	current := make([]string, 0, len(field.Options))
-	for _, o := range field.Options {
-		current = append(current, o.Name)
-	}
-	e := RemoteEntry{Kind: "project-board", Name: name, Class: RemoteReuse}
-	if missing := missingOptions(current, required); len(missing) > 0 {
-		e.Class = RemoteDiffers
-		e.Detail = "Status options to add: " + strings.Join(missing, ", ")
-	}
-	return []RemoteEntry{e}, nil
 }
 
 func probeSonar(t RemoteTargets) ([]RemoteEntry, error) {

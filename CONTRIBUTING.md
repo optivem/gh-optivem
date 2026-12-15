@@ -384,7 +384,7 @@ Run it **before** `vm-checkpoint-restore.ps1`. The revert discards the guest's c
 
 The one command allowed to fail is the first `environment verify`, because `docs/setup.md` runs it *before* the tools it checks are installed, precisely so it reports everything missing in one pass. The re-run under "Environment variables" is the one that must pass.
 
-Two README steps are commented rather than executed, with the reason inline: `implement` needs an issue with Gherkin acceptance criteria on the Project board, which a freshly scaffolded repo has none of; `upgrade`/`uninstall` would undo the install above.
+Two README steps are commented rather than executed, with the reason inline: `implement` needs an issue with Gherkin acceptance criteria in the repository, which a freshly scaffolded repo has none of; `upgrade`/`uninstall` would undo the install above.
 
 The script holds a *copy* of the two docs' commands, not an extract, and nothing enforces that they agree — compare the script to its source doc by eye when you touch either. It will never be a literal transcript: its Machine setup section collects the install and sign-in commands `docs/setup.md` only links out to, and the steps above are commented rather than run. Expect it to track the two docs at roughly 95%.
 
@@ -545,7 +545,7 @@ gh optivem --version
 gh optivem config init --owner valentinajemuovic --repo page-turner \
     --system-name "Page Turner" --repo-strategy multirepo --arch multitier \
     --backend-lang dotnet --frontend-lang typescript --test-lang typescript \
-    --project-url https://github.com/orgs/valentinajemuovic/projects/N \
+    --project-url https://github.com/valentinajemuovic/page-turner \
     --backend-path backend --frontend-path frontend \
     --system-test-path system-test
 

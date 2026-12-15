@@ -56,9 +56,7 @@ var ghAuthRetrySleep = time.Sleep
 // requiredGhScopes are the OAuth scopes gh-optivem's own commands need on the
 // `gh` token, asserted by verifyGhAuth before `init` creates anything:
 //
-//   - project — `gh project list/create/link` and updateProjectV2Field during
-//     init's Ensure-project-board step, and `implement`'s GitHub board tracker
-//     (internal/atdd/runtime/tracker/github). Not requested by a bare
+//   - project — `gh project item-add` during kickoff's board writes. Not requested by a bare
 //     `gh auth login`, which is the bug this set exists to catch.
 //   - workflow — pushing .github/workflows/* during init's Push scaffold;
 //     GitHub rejects a push touching workflow files without it.
@@ -230,7 +228,7 @@ func verifyGhInstalled() error {
 //
 // Exit code alone is not enough: it is 0 for any authenticated token whatever
 // its scopes, which is how a token without `project` used to reach init and
-// die at the Ensure-project-board step — one step after Create repositories,
+// die at a later project step — one step after Create repositories,
 // leaving a half-scaffolded repo on GitHub. The scope line is already in the
 // output captured above, so asserting it here costs no extra call and moves
 // the failure to before the first side effect.

@@ -51,7 +51,7 @@ func findEntry(t *testing.T, es []RemoteEntry, kind, name string) RemoteEntry {
 func existingCfg() *config.Config {
 	return &config.Config{
 		Owner: "acme", FullRepo: "acme/shop", SystemName: "Shop",
-		RepoStrategy: "monorepo", Arch: "monolith", NoProject: true,
+		RepoStrategy: "monorepo", Arch: "monolith",
 		DockerHubUsername: "dh", DockerHubToken: "SECRET-VALUE",
 		PreExistingRepos: map[string]bool{"acme/shop": true},
 	}
@@ -150,69 +150,6 @@ func TestProbeRemote_MalformedRowFailsHard(t *testing.T) {
 	if _, err := ProbeRemote(existingCfg(), RemoteTargets{}); err == nil {
 		t.Fatal("malformed label row must fail, not be treated as absent")
 	}
-}
-
-func TestProbeRemote_ProjectBoard(t *testing.T) {
-	base := map[string]string{
-		"/environments": "", "gh label list": "", "/actions/variables": "", "/actions/secrets": "",
-	}
-	t.Run("absent -> create", func(t *testing.T) {
-		installRemoteStub(t, base, nil)
-		stub := newStubRunner(t)
-		stub.captureResp["project list"] = `{"projects":[]}`
-		stub.install()
-		cfg := existingCfg()
-		cfg.NoProject = false
-		got, err := ProbeRemote(cfg, RemoteTargets{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if e := findEntry(t, got, "project-board", "Shop"); e.Class != RemoteCreate {
-			t.Errorf("got %s", e.Class)
-		}
-		if n := len(stub.calledViaContaining("RunCapture", "project create")); n != 0 {
-			t.Errorf("probe must not create, got %d create calls", n)
-		}
-	})
-	t.Run("present missing statuses -> differs", func(t *testing.T) {
-		installRemoteStub(t, base, nil)
-		stub := newStubRunner(t)
-		stub.captureResp["project list"] = `{"projects":[{"id":"P","number":3,"title":"Shop","url":"https://github.com/users/acme/projects/3"}]}`
-		stub.captureResp["project field-list"] = `{"fields":[{"id":"F","name":"Status","options":[{"id":"1","name":"Ready"}]}]}`
-		stub.install()
-		cfg := existingCfg()
-		cfg.NoProject = false
-		got, err := ProbeRemote(cfg, RemoteTargets{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if e := findEntry(t, got, "project-board", "Shop"); e.Class != RemoteDiffers || !strings.Contains(e.Detail, "Backlog") {
-			t.Errorf("got %+v", e)
-		}
-	})
-	t.Run("list auth failure -> error", func(t *testing.T) {
-		installRemoteStub(t, base, nil)
-		stub := newStubRunner(t)
-		stub.captureResp["project list"] = ""
-		stub.captureErr["project list"] = errors.New("exit status 1: gh: missing required scopes [read:project] (HTTP 403)")
-		stub.install()
-		cfg := existingCfg()
-		cfg.NoProject = false
-		if _, err := ProbeRemote(cfg, RemoteTargets{}); err == nil || !strings.Contains(err.Error(), "project board") {
-			t.Fatalf("expected project board probe error, got %v", err)
-		}
-	})
-	t.Run("malformed list -> error", func(t *testing.T) {
-		installRemoteStub(t, base, nil)
-		stub := newStubRunner(t)
-		stub.captureResp["project list"] = "<html>"
-		stub.install()
-		cfg := existingCfg()
-		cfg.NoProject = false
-		if _, err := ProbeRemote(cfg, RemoteTargets{}); err == nil {
-			t.Fatal("malformed response must fail")
-		}
-	})
 }
 
 type fakeSonar struct {

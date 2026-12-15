@@ -117,7 +117,7 @@ const CurrentSchemaVersion = 1
 
 // Config mirrors the YAML schema. Top-level keys:
 //   - schema-version:   integer schema version (see CurrentSchemaVersion).
-//   - project:          GitHub identity (currently just board URL).
+//   - project:          tracker identity (the issue repository URL or markdown board).
 //   - repo-strategy:    mono-repo | multi-repo (top-level scalar, not a
 //     property of the project board).
 //   - system:           the system being built — polymorphic by architecture.
@@ -863,11 +863,10 @@ func lastPathSegment(s string) string {
 // Validate enforces the enum and cross-field rules. Empty values are
 // accepted — only non-empty invalid values are errors when scope is not
 // set; when scope (system.architecture) IS set, the architecture-specific
-// shape is required. project.url may also be empty: `gh optivem init`'s
-// EnsureProjectBoard step auto-creates a board and writes the URL back
-// into gh-optivem.yaml (Path A in internal/steps/project.go), so an empty
-// project.url is a valid intermediate state between `config init` and
-// the first `init` run. The ATDD runtime still requires a non-empty
+// shape is required. project.url may also be empty: `gh optivem init`
+// then writes the scaffolded repository's URL into gh-optivem.yaml, so an
+// empty project.url is a valid intermediate state between `config init`
+// and the first `init` run. The ATDD runtime still requires a non-empty
 // project.url (board.ResolveProjectURL), which is enforced there.
 func (c *Config) Validate() error {
 	if c == nil {
@@ -1115,8 +1114,8 @@ func (c *Config) validateRepoStrategyConsistency() error {
 
 func (c *Config) validateOverrides() error {
 	// Rule 9 (formerly project.url required): empty project.url is now
-	// accepted at validate-time. `gh optivem init` Path A auto-creates a
-	// board and persists the URL on its first run; the ATDD runtime
+	// accepted at validate-time. `gh optivem init` writes the repository URL
+	// on its first run; the ATDD runtime
 	// re-checks presence at board-resolution time, so an empty value here
 	// is not silently absorbed downstream.
 
@@ -1218,8 +1217,8 @@ func (c *Config) validateProviderURL() error {
 	// Rule 20: provider/url shape consistency. A github provider paired
 	// with a non-github URL (or a markdown provider paired with an
 	// HTTP URL) is operator confusion — name both fields so the fix is
-	// unambiguous. Empty URL is accepted (init Path A populates it on
-	// first run; runtime re-checks at board-resolution time).
+	// unambiguous. Empty URL is accepted (init populates it with the
+	// repository URL; runtime re-checks at board-resolution time).
 	if c.Project.URL != "" {
 		switch c.Project.Provider {
 		case ProviderGitHub:

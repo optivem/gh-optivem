@@ -96,12 +96,9 @@ func TestLoadProjectConfigForInit_DefaultPathPreExistingFileLoaded(t *testing.T)
 func stubExistenceChecks(t *testing.T) {
 	t.Helper()
 	prevOwner := config.CheckOwnerExistsFn
-	prevProject := config.CheckProjectExistsFn
 	config.CheckOwnerExistsFn = func(string) error { return nil }
-	config.CheckProjectExistsFn = func(string) error { return nil }
 	t.Cleanup(func() {
 		config.CheckOwnerExistsFn = prevOwner
-		config.CheckProjectExistsFn = prevProject
 	})
 }
 
@@ -127,7 +124,6 @@ func TestWithPreview_ReordersRemoteWritesBehindPreview(t *testing.T) {
 	in := []stepDef{
 		mk("Clone shop template", phasePrepare),
 		mk("Create repositories", phaseSetupRepo),
-		mk("Ensure project board", phaseSetupRepo),
 		mk("Setup environments", phaseSetupRepo),
 		mk("Clone repos", phaseApplyTemplate),
 		mk("Apply template", phaseApplyTemplate),
@@ -145,13 +141,13 @@ func TestWithPreview_ReordersRemoteWritesBehindPreview(t *testing.T) {
 	want := []string{
 		"Clone shop template", "Create repositories", "Clone repos",
 		"Capture existing repository content", "Apply template",
-		"Preview changes", "Ensure project board", "Setup environments",
+		"Preview changes", "Setup environments",
 		"Create SonarCloud projects", "Rewrite gh-optivem.yaml", "Commit and push",
 	}
 	if strings.Join(names, "|") != strings.Join(want, "|") {
 		t.Fatalf("order:\n got %v\nwant %v", names, want)
 	}
-	for _, n := range []string{"Ensure project board", "Setup environments", "Create SonarCloud projects"} {
+	for _, n := range []string{"Setup environments", "Create SonarCloud projects"} {
 		if phases[n] != phaseSetupRemote {
 			t.Errorf("%s phase = %q, want %q", n, phases[n], phaseSetupRemote)
 		}

@@ -34,7 +34,7 @@ func monolithRawFlags() *config.RawFlags {
 func TestBuildConfig_HappyPath(t *testing.T) {
 	// Not parallel: stubExistenceChecks swaps package-level globals, and a
 	// parallel sibling's Cleanup would restore the real gh probe mid-run.
-	stubExistenceChecks(t, nil, nil)
+	stubExistenceChecks(t, nil)
 	pc, err := BuildConfig(monolithRawFlags())
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
@@ -67,7 +67,7 @@ func TestBuildConfig_HappyPath(t *testing.T) {
 // partial config.
 func TestBuildConfig_ValidationError(t *testing.T) {
 	// Not parallel: see TestBuildConfig_HappyPath.
-	stubExistenceChecks(t, nil, nil)
+	stubExistenceChecks(t, nil)
 	f := monolithRawFlags()
 	f.Arch = "" // required
 	pc, err := BuildConfig(f)

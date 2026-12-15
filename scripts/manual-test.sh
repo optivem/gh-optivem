@@ -27,7 +27,7 @@ set -euo pipefail
 # Usage:
 #   bash scripts/manual-test.sh --owner <user> --system-name "Page Turner" \
 #       --repo-strategy monorepo --arch monolith --monolith-lang java \
-#       --project-url https://github.com/orgs/<user>/projects/N
+#       --project-url https://github.com/<user>/<repo>
 #
 #   bash scripts/manual-test.sh --no-cleanup --owner <user> ...
 #
