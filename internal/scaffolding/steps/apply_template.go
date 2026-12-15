@@ -156,6 +156,8 @@ func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string,
 		copyDir(src, filepath.Join(dockerDst, "keycloak"))
 	}
 
+	copySharedCompose(shop, dockerDst)
+
 	templates.CopyVersion(shop, repoDir, arch, systemLang)
 
 	// Spec-coverage gate inputs (spec.yaml, spec-<testLang>.yaml and the use-case
@@ -168,6 +170,42 @@ func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string,
 	// the same source BuildOptivemYAML writes into gh-optivem.yaml's channels:.
 	templates.WriteChannelType(testDst, testLang, projectconfig.DefaultChannels())
 	return testDst
+}
+
+// shopSharedComposeInclude is how shop's per-language compose files reach the
+// shared compose file (docker/<lang>/<arch>/ -> docker/shared/); the scaffold
+// flattens them to docker/, so it is ./shared/compose.yml there.
+const (
+	shopSharedComposeInclude = "../../shared/compose.yml"
+	scaffoldSharedComposeRef = "./shared/compose.yml"
+	sharedComposeDir         = "shared"
+	sharedComposeFile        = "compose.yml"
+)
+
+// sharedComposeReplacements rewrites the paths in shop's docker/shared/compose.yml
+// that leave docker/shared/ for the scaffold layout: shop reaches the Flyway
+// migrations via ../../system/db/migrations, the scaffold keeps them at the repo
+// root (db/migrations). The Keycloak realm (../keycloak/) and the external-systems
+// mounts (../../external-systems/) resolve the same in both layouts.
+func sharedComposeReplacements() [][2]string {
+	return [][2]string{{"../../system/db/migrations", "../../db/migrations"}}
+}
+
+// copySharedCompose carries shop's docker/shared/ (the services every stack
+// includes: postgres, db-migrate, keycloak with its realm mount, wiremock) to
+// dockerDst/shared/ and points the flattened compose files' include: at it. A
+// shop ref that predates the shared file has no docker/shared/ and is left alone.
+func copySharedCompose(shop, dockerDst string) {
+	src := filepath.Join(shop, "docker", sharedComposeDir)
+	if !dirExists(src) {
+		return
+	}
+	dst := filepath.Join(dockerDst, sharedComposeDir)
+	copyDir(src, dst)
+	for _, r := range sharedComposeReplacements() {
+		files.ReplaceInFile(filepath.Join(dst, sharedComposeFile), r[0], r[1])
+	}
+	templates.FixupDockerComposeContent(dockerDst, [][2]string{{shopSharedComposeInclude, scaffoldSharedComposeRef}})
 }
 
 // specTestLangs are the shop system-test/<lang>/ dirs spec.yaml's results

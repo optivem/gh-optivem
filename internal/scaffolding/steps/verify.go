@@ -163,8 +163,21 @@ func scaffoldRepoDirs(cfg *config.Config) []string {
 // against the compose file that carries it.
 var keycloakRealmMountPattern = regexp.MustCompile(`-\s*['"]?([^\s:'"]+):/opt/keycloak/data/import/`)
 
-// VerifyKeycloakRealmMounts checks that every Keycloak realm bind mount in the
-// scaffolded docker-compose files resolves to a file that exists in the
+// composeIncludePattern matches an include: entry or an extends file: that
+// names another compose file by a relative path, capturing the path so it can
+// be resolved against the compose file that carries it. Shop's per-language
+// compose files include docker/shared/compose.yml this way.
+var composeIncludePattern = regexp.MustCompile(`(?m)^\s*(?:-\s*|file:\s*)['"]?(\.{1,2}/[^\s'"]*compose[^\s'"]*\.ya?ml)`)
+
+// isScaffoldComposeFile reports whether a file name is a compose file the
+// scaffold carries: docker-compose*.yml, or shop's shared compose.yml.
+func isScaffoldComposeFile(name string) bool {
+	return strings.HasPrefix(name, "docker-compose") && filepath.Ext(name) == ".yml" || name == sharedComposeFile
+}
+
+// VerifyKeycloakRealmMounts checks that every Keycloak realm bind mount, and
+// every compose include, in the scaffolded compose files (the per-stack
+// docker-compose files and docker/shared/compose.yml) resolves to a file that exists in the
 // generated repo.
 //
 // This is a drift guard on keycloakRealmPathReplacements and the
@@ -187,7 +200,7 @@ func VerifyKeycloakRealmMounts(cfg *config.Config) {
 			continue
 		}
 		for _, v := range violations {
-			log.Errorf("Keycloak realm mount %q in %s resolves to %s, which does not exist", v.Literal, v.File, v.Resolved)
+			log.Errorf("Keycloak realm mount or compose include %q in %s resolves to %s, which does not exist", v.Literal, v.File, v.Resolved)
 		}
 		log.Errorf("  expected: %s", filepath.Join(repoDir, dockerDir_name, "keycloak", "shop-realm.json"))
 		log.Fatalf("Scaffolded Keycloak realm mount does not resolve to a file in the repo -- " +
@@ -218,12 +231,22 @@ func findKeycloakRealmMountViolations(repoDir string) ([]keycloakMountViolation,
 			}
 			return nil
 		}
-		if !strings.HasPrefix(d.Name(), "docker-compose") || filepath.Ext(p) != ".yml" {
+		if !isScaffoldComposeFile(d.Name()) {
 			return nil
 		}
 		data, readErr := os.ReadFile(p)
 		if readErr != nil {
 			return fmt.Errorf("cannot read %s: %w", p, readErr)
+		}
+		for _, m := range composeIncludePattern.FindAllStringSubmatch(string(data), -1) {
+			got, absErr := filepath.Abs(filepath.Join(filepath.Dir(p), filepath.FromSlash(m[1])))
+			if absErr != nil {
+				return fmt.Errorf("cannot resolve %q from %s: %w", m[1], p, absErr)
+			}
+			if info, statErr := os.Stat(got); statErr == nil && !info.IsDir() {
+				continue
+			}
+			violations = append(violations, keycloakMountViolation{File: p, Literal: m[1], Resolved: got})
 		}
 		for _, m := range keycloakRealmMountPattern.FindAllStringSubmatch(string(data), -1) {
 			got, absErr := filepath.Abs(filepath.Join(filepath.Dir(p), filepath.FromSlash(m[1])))
