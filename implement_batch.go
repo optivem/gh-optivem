@@ -107,6 +107,8 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	// worktree with its own copy of it: point the children at the main board
 	// so every story's moves land there (optivem/gh-optivem#373).
 	runner.env = append(runner.env, boardEnv(tr)...)
+	runner.inFlight, err = openPredecessors(ctx, tr, lister)
+	fail(err)
 
 	runner.pruneDone(ctx, storyDone(tr), cmd.ErrOrStderr())
 
@@ -277,6 +279,9 @@ type storyRunner struct {
 	// once it is merged (optivem/gh-optivem#372).
 	pending map[string]string
 	pendMu  sync.Mutex
+	// inFlight maps a use case to the stories of earlier runs whose review PR
+	// is open (Tests In Review): a story on that use case does not start.
+	inFlight map[string][]string
 }
 
 func newStoryRunner(configPath string, f *driverRunFlags, r approval.Resolved, local map[string]string, monoRepo bool) (*storyRunner, error) {
@@ -540,6 +545,9 @@ func (r *storyRunner) waitForPredecessor(ctx context.Context, s batch.Story) err
 	pr := r.pending[s.UseCase]
 	r.pendMu.Unlock()
 	if pr == "" {
+		if open := r.inFlight[s.UseCase]; len(open) > 0 {
+			return batch.Deferred(fmt.Sprintf("waits for the open review PR of #%s (Tests In Review, an earlier run) on %s to merge", strings.Join(open, ", #"), s.UseCase))
+		}
 		return nil
 	}
 	merged, err := r.prMerged(ctx, pr)
@@ -553,6 +561,27 @@ func (r *storyRunner) waitForPredecessor(ctx context.Context, s batch.Story) err
 	delete(r.pending, s.UseCase)
 	r.pendMu.Unlock()
 	return nil
+}
+
+// openPredecessors lists, per use case, the stories of earlier runs whose
+// review PR is still open: those in Tests In Review (optivem/gh-optivem#372).
+// A failed read fails the batch, never reads as "none open".
+func openPredecessors(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister) (map[string][]string, error) {
+	issues, err := lister.ListByStatus(ctx, tracker.StatusTestsInReview)
+	if err != nil {
+		return nil, fmt.Errorf("read the stories in %s: %w", tracker.StatusTestsInReview, err)
+	}
+	out := map[string][]string{}
+	for _, i := range issues {
+		body, err := tr.ReadBody(ctx, i)
+		if err != nil {
+			return nil, fmt.Errorf("read the body of #%s: %w", i.ID, err)
+		}
+		if uc := actions.StoryUseCase(body); uc != "" {
+			out[uc] = append(out[uc], i.ID)
+		}
+	}
+	return out, nil
 }
 
 // ghPRMerged asks gh whether the pull request is merged.

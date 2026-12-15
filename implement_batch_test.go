@@ -642,3 +642,34 @@ func TestSummarizeBatch_InterruptedStoryFailsTheRun(t *testing.T) {
 		t.Errorf("summary = %+v", res)
 	}
 }
+
+// A story whose use-case predecessor from an EARLIER run still has its review
+// PR open (Tests In Review) is not started, loudly (optivem/gh-optivem#372).
+func TestWaitForPredecessor_EarlierRunsOpenPR(t *testing.T) {
+	board := t.TempDir()
+	for _, d := range markdown.StatusDirs() {
+		if err := os.MkdirAll(filepath.Join(board, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := "---\ntype: story\n---\n# 001\n\n## Acceptance Criteria\n\n@UC-7\nScenario: x\n"
+	if err := os.WriteFile(filepath.Join(board, "tests-in-review", "001-a.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tr, err := markdown.New(board, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := openPredecessors(context.Background(), tr, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &storyRunner{pending: map[string]string{}, inFlight: open}
+	var d *batch.DeferredError
+	if err := r.waitForPredecessor(context.Background(), batch.Story{ID: "2", UseCase: "UC-7"}); !errors.As(err, &d) || !strings.Contains(d.Reason, "#001-a") {
+		t.Errorf("open earlier PR: err = %v (inFlight %v), want a deferral naming #001-a", err, open)
+	}
+	if err := r.waitForPredecessor(context.Background(), batch.Story{ID: "3", UseCase: "UC-8"}); err != nil {
+		t.Errorf("another use case must start: %v", err)
+	}
+}
