@@ -1,7 +1,9 @@
 package tracker
 
 import (
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -36,11 +38,11 @@ func TestReadSentBack(t *testing.T) {
 		{ID: "5", Body: PickedUpBy("run-a"), Created: at(7), Updated: at(7)},
 		{ID: "6", Body: PickedUpBy("run-b"), Created: at(8), Updated: at(8)},
 	}
-	sb := ReadSentBack(comments)
+	sb := ReadSentBack(comments, at(30), 2*time.Hour)
 	if !sb.Pushed || !sb.Since.Equal(at(5)) || sb.PickedUp != "run-a" || len(sb.Feedback) != 1 || sb.Feedback[0].ID != "4" {
 		t.Errorf("ReadSentBack = %+v, want pushed at 9:05, feedback [4], picked up by run-a", sb)
 	}
-	if sb := ReadSentBack(comments[:1]); sb.Pushed {
+	if sb := ReadSentBack(comments[:1], at(30), 2*time.Hour); sb.Pushed {
 		t.Errorf("no Story tests comment: %+v, want not pushed", sb)
 	}
 }
@@ -70,6 +72,40 @@ func TestStoryTest_FormatAndParse(t *testing.T) {
 		names, ok := ParseStoryTests(body)
 		if !ok || len(names) != 1 || ParseStoryTest(names[0]) != st {
 			t.Errorf("round trip of %+v: %q, %v", st, names, ok)
+		}
+	}
+}
+
+// A crashed run's pick-up (optivem/gh-optivem#398): older than the stale limit
+// with no push after it, it counts as released, so the story is free again
+// and the next pick-up holds it; a live one is named, with how to release it.
+func TestReadSentBack_StalePickUpIsReleased(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 14, h, m, 0, 0, time.UTC) }
+	comments := []Comment{
+		{ID: "2", Body: FormatStoryTests("#1", "abc", []string{"shouldA"}), Created: at(9, 0), Updated: at(9, 0)},
+		{ID: "4", Body: "rename shouldA", Created: at(9, 1), Updated: at(9, 1)},
+		{ID: "5", Body: PickedUpBy("crashed-run"), Created: at(9, 2), Updated: at(9, 2)},
+	}
+	if sb := ReadSentBack(comments, at(10, 0), 2*time.Hour); sb.PickedUp != "crashed-run" || len(sb.Stale) != 0 {
+		t.Errorf("an hour later: %+v, want still held by crashed-run", sb)
+	}
+	sb := ReadSentBack(comments, at(11, 3), 2*time.Hour)
+	if sb.PickedUp != "" || len(sb.Stale) != 1 || sb.Stale[0].ID != "5" || len(sb.Feedback) != 1 {
+		t.Errorf("over two hours later: %+v, want released, the feedback kept", sb)
+	}
+	if sb := ReadSentBack(comments, at(23, 0), 0); sb.PickedUp != "crashed-run" {
+		t.Errorf("no stale limit: %+v, want held", sb)
+	}
+	comments = append(comments, Comment{ID: "6", Body: PickedUpBy("run-b"), Created: at(11, 4), Updated: at(11, 4)})
+	if sb := ReadSentBack(comments, at(11, 5), 2*time.Hour); sb.PickedUp != "run-b" || sb.PickUp.ID != "6" {
+		t.Errorf("a new pick-up after the stale one: %+v, want run-b", sb)
+	}
+
+	held := ReadSentBack(comments[:3], at(10, 0), 2*time.Hour)
+	err := held.PickUpHeldError("o/r#1", 2*time.Hour)
+	for _, want := range []string{"Picked up by crashed-run", "comment 5", "2026-12-14T09:02:00Z", "delete the comment", "2026-12-14T11:02:00Z", "stories.pick-up-stale-after"} {
+		if !errors.Is(err, ErrClaimLost) || !strings.Contains(err.Error(), want) {
+			t.Errorf("PickUpHeldError = %v, want ErrClaimLost saying %q", err, want)
 		}
 	}
 }

@@ -266,7 +266,7 @@ func TestReadyStories_ApprovedThenSentBackThenReady(t *testing.T) {
 	}
 	queue := func(rt *regressionTracker) ([]string, string, error) {
 		var out bytes.Buffer
-		stories, err := readyStories(ctx, rt, rt, &out)
+		stories, err := readyStories(ctx, rt, rt, 2*time.Hour, &out)
 		var ids []string
 		for _, s := range stories {
 			ids = append(ids, s.ID)
@@ -279,6 +279,20 @@ func TestReadyStories_ApprovedThenSentBackThenReady(t *testing.T) {
 	}
 	if want := []string{"005-approved", "002-sent-back", "001-ready"}; !slices.Equal(ids, want) {
 		t.Errorf("queue = %q, want %q", ids, want)
+	}
+
+	// A pick-up older than the stale limit with no push after it is a crashed
+	// run's (optivem/gh-optivem#398): the story is sent back again.
+	got, err := sentBackStories(ctx, tr, tr, time.Now().Add(3*time.Hour), 2*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotIDs []string
+	for _, i := range got {
+		gotIDs = append(gotIDs, i.ID)
+	}
+	if want := []string{"002-sent-back", "004-picked-up"}; !slices.Equal(gotIDs, want) {
+		t.Errorf("sent back three hours later = %q, want %q", gotIDs, want)
 	}
 
 	// An open regression bug skips the Ready stories, with the reason, and
@@ -302,7 +316,7 @@ func TestReadyStories_ApprovedThenSentBackThenReady(t *testing.T) {
 	// A markdown board never holds a regression (they are filed on GitHub
 	// only): it reports none, so its Ready stories stay in the queue.
 	var out2 bytes.Buffer
-	if _, err := readyStories(ctx, tr, tr, &out2); err != nil {
+	if _, err := readyStories(ctx, tr, tr, 2*time.Hour, &out2); err != nil {
 		t.Errorf("a markdown board must report no regression: %v", err)
 	}
 }

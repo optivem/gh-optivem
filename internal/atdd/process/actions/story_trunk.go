@@ -14,6 +14,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // A story's tests on trunk (optivem/gh-optivem#392): the verified-red test
@@ -108,13 +109,17 @@ func (a actions) sentBack(ctx *statemachine.Context) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the story's comments: %w", err)
 	}
-	sb := tracker.ReadSentBack(comments)
+	staleAfter, err := a.pickUpStaleAfter()
+	if err != nil {
+		return nil, err
+	}
+	sb := tracker.ReadSentBack(comments, storyNow(), staleAfter)
 	ticket := storyRef(ctx)
 	switch {
 	case !sb.Pushed:
 		return nil, fmt.Errorf("%w: %s is %s and its tests were never pushed (no Story tests comment): another run is writing them", tracker.ErrClaimLost, ticket, tracker.StatusTestsInProgress)
 	case sb.PickedUp != "":
-		return nil, fmt.Errorf("%w: %s was sent back and already picked up by %s", tracker.ErrClaimLost, ticket, sb.PickedUp)
+		return nil, sb.PickUpHeldError(ticket, staleAfter)
 	case len(sb.Feedback) == 0:
 		return nil, fmt.Errorf("%w: %s is back in %s with no comment since its tests were pushed (%s): comment on the ticket what to change in the tests, then run again", tracker.ErrNoRejectionReason, ticket, tracker.StatusTestsInProgress, sb.Since.Format(time.RFC3339))
 	}
@@ -123,6 +128,19 @@ func (a actions) sentBack(ctx *statemachine.Context) ([]string, error) {
 		out = append(out, strings.TrimSpace(c.Body))
 	}
 	return out, nil
+}
+
+// storyNow is the clock the pick-up staleness is read against; tests set it.
+var storyNow = time.Now
+
+// pickUpStaleAfter is stories.pick-up-stale-after (optivem/gh-optivem#398):
+// how old a pick-up with no push after it gets before it counts as released.
+// No config wired: the default.
+func (a actions) pickUpStaleAfter() (time.Duration, error) {
+	if a.deps.Config == nil {
+		return projectconfig.DefaultPickUpStaleAfter, nil
+	}
+	return a.deps.Config.Stories.PickUpStaleAfterOrDefault()
 }
 
 // storyRunName names this run in its "Picked up by" comment: the machine, the
@@ -138,23 +156,38 @@ var storyRunName = func() string {
 // claimSentBack picks up a sent-back story (optivem/gh-optivem#392): it sits
 // in Tests In Progress, which no claim move starts from, so the run comments
 // "Picked up by <run>" and reads the comments again. The first pick-up after
-// the last push wins; a run whose comment is not the first stops
-// (tracker.ErrClaimLost), the same race tolerance as the claim move.
+// the last push wins (a stale one, stories.pick-up-stale-after, counts as
+// released: optivem/gh-optivem#398); a run whose comment is not the first
+// stops (tracker.ErrClaimLost), the same race tolerance as the claim move.
 func (a actions) claimSentBack(ctx *statemachine.Context, handle string) statemachine.Outcome {
 	commenter, err := a.storyCommenter()
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w", err)}
 	}
+	staleAfter, err := a.pickUpStaleAfter()
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w", err)}
+	}
 	run := storyRunName()
-	if _, err := commenter.AddComment(context.Background(), handle, tracker.PickedUpBy(run)); err != nil {
+	posted, err := commenter.AddComment(context.Background(), handle, tracker.PickedUpBy(run))
+	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: pick up the sent-back story: %w", err)}
 	}
 	comments, err := commenter.Comments(context.Background(), handle)
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: re-read the story's comments after picking it up: %w", err)}
 	}
-	if first := tracker.ReadSentBack(comments).PickedUp; first != run {
-		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w: %s was picked up by %s first: another run holds it", tracker.ErrClaimLost, storyRef(ctx), first)}
+	// Staleness is judged at this run's own comment's time, the tracker's
+	// clock, so a skewed local clock never makes the run's own pick-up stale.
+	now := posted.Created
+	if now.IsZero() {
+		now = storyNow()
+	}
+	switch sb := tracker.ReadSentBack(comments, now, staleAfter); {
+	case sb.PickedUp == "":
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: %w: %s: this run's pick-up comment %q is not among the story's comments after its last push", tracker.ErrClaimLost, storyRef(ctx), tracker.PickedUpBy(run))}
+	case sb.PickedUp != run:
+		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-progress: another run picked it up first: %w", sb.PickUpHeldError(storyRef(ctx), staleAfter))}
 	}
 	fmt.Fprintf(a.deps.Out.Phase, "Picked up the sent-back story as %s.\n", run)
 	return statemachine.Outcome{}

@@ -169,13 +169,23 @@ type SentBack struct {
 	Since  time.Time
 	// Feedback is the people's comments after the last push, oldest first.
 	Feedback []Comment
-	// PickedUp is the run of the first pick-up comment after the last push,
-	// "" for none: the run that holds the sent-back story.
+	// PickedUp is the run of the first live pick-up comment after the last
+	// push, "" for none: the run that holds the sent-back story. PickUp is
+	// that comment.
 	PickedUp string
+	PickUp   Comment
+	// Stale is the pick-up comments after the last push that are older than
+	// the stale limit (optivem/gh-optivem#398): their run crashed or stopped
+	// without pushing, so they count as released and hold nothing.
+	Stale []Comment
 }
 
-// ReadSentBack reads a story's review from its comments (oldest first).
-func ReadSentBack(comments []Comment) SentBack {
+// ReadSentBack reads a story's review from its comments (oldest first) at
+// now. A pick-up comment created more than staleAfter before now, with no
+// push after it, counts as released (optivem/gh-optivem#398): runs leave no
+// other liveness trace on the ticket, so a run that posted it and crashed no
+// longer holds the story for good. staleAfter <= 0 keeps every pick-up live.
+func ReadSentBack(comments []Comment, now time.Time, staleAfter time.Duration) SentBack {
 	st, ok := FindStoryTests(comments)
 	if !ok {
 		return SentBack{}
@@ -187,8 +197,12 @@ func ReadSentBack(comments []Comment) SentBack {
 		}
 		body := strings.TrimSpace(c.Body)
 		if strings.HasPrefix(body, PickedUpByPrefix) {
-			if sb.PickedUp == "" {
+			switch {
+			case staleAfter > 0 && now.Sub(c.Created) > staleAfter:
+				sb.Stale = append(sb.Stale, c)
+			case sb.PickedUp == "":
 				sb.PickedUp = strings.TrimSpace(strings.TrimPrefix(body, PickedUpByPrefix))
+				sb.PickUp = c
 			}
 			continue
 		}
@@ -198,6 +212,32 @@ func ReadSentBack(comments []Comment) SentBack {
 		sb.Feedback = append(sb.Feedback, c)
 	}
 	return sb
+}
+
+// PickUpHeldError is the claim-lost text for a story a live pick-up holds
+// (optivem/gh-optivem#398): it names the blocking comment and how to release
+// it, by deleting it or waiting until it counts as stale.
+func (sb SentBack) PickUpHeldError(ticket string, staleAfter time.Duration) error {
+	release := "delete that comment to release the story"
+	if staleAfter > 0 {
+		release = fmt.Sprintf("if that run is gone, delete the comment to release the story now, or run again after %s, when it counts as released (stories.pick-up-stale-after %s)",
+			sb.PickUp.Created.Add(staleAfter).UTC().Format(time.RFC3339), staleAfter)
+	}
+	id := ""
+	if sb.PickUp.ID != "" {
+		id = " (comment " + sb.PickUp.ID + ")"
+	}
+	return fmt.Errorf("%w: %s was sent back and is held by the comment %q%s posted %s: %s",
+		ErrClaimLost, ticket, firstLineOf(sb.PickUp.Body), id, sb.PickUp.Created.UTC().Format(time.RFC3339), release)
+}
+
+// firstLineOf is the first line of s, trimmed.
+func firstLineOf(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
 }
 
 // ErrNoRejectionReason is returned (wrapped) for a story sent back to Tests In

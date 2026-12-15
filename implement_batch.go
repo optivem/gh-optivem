@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -84,7 +85,9 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	if !ok {
 		fail(fmt.Errorf("the %s tracker cannot list its ready stories; pass an issue", cfg.Project.Provider))
 	}
-	stories, err := readyStories(ctx, tr, lister, cmd.ErrOrStderr())
+	staleAfter, err := cfg.Stories.PickUpStaleAfterOrDefault()
+	fail(err)
+	stories, err := readyStories(ctx, tr, lister, staleAfter, cmd.ErrOrStderr())
 	fail(err)
 	located, err := repolocator.Resolve(cfg, f.workspace, "")
 	fail(err)
@@ -128,12 +131,12 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 // skipped, with the reason written to out, and the approved and sent-back
 // stories stay; the regression bug itself stays too. A failed read of the open
 // regressions fails the batch, never reads as "none open".
-func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister, out io.Writer) ([]batch.Story, error) {
+func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister, staleAfter time.Duration, out io.Writer) ([]batch.Story, error) {
 	issues, err := lister.ListByStatus(ctx, tracker.StatusTestsApproved)
 	if err != nil {
 		return nil, fmt.Errorf("read the stories in %s: %w", tracker.StatusTestsApproved, err)
 	}
-	sentBack, err := sentBackStories(ctx, tr, lister)
+	sentBack, err := sentBackStories(ctx, tr, lister, time.Now(), staleAfter)
 	if err != nil {
 		return nil, err
 	}
@@ -168,10 +171,12 @@ func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.Status
 
 // sentBackStories lists the stories whose tests a person sent back
 // (optivem/gh-optivem#392): in Tests In Progress, their tests pushed (a Story
-// tests comment) and nobody picked them up since. A story in Tests In Progress
-// with no Story tests comment is being written by a run and is left out. A
-// tracker without comments has no sent-back story.
-func sentBackStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister) ([]tracker.Issue, error) {
+// tests comment) and nobody picked them up since, or only by a pick-up older
+// than staleAfter (stories.pick-up-stale-after, optivem/gh-optivem#398: its run
+// crashed, so it counts as released). A story in Tests In Progress with no
+// Story tests comment is being written by a run and is left out. A tracker
+// without comments has no sent-back story.
+func sentBackStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister, now time.Time, staleAfter time.Duration) ([]tracker.Issue, error) {
 	commenter, ok := tr.(tracker.Commenter)
 	if !ok {
 		return nil, nil
@@ -186,7 +191,7 @@ func sentBackStories(ctx context.Context, tr tracker.Tracker, lister tracker.Sta
 		if err != nil {
 			return nil, fmt.Errorf("read the comments of #%s: %w", i.ID, err)
 		}
-		if sb := tracker.ReadSentBack(comments); sb.Pushed && sb.PickedUp == "" {
+		if sb := tracker.ReadSentBack(comments, now, staleAfter); sb.Pushed && sb.PickedUp == "" {
 			out = append(out, i)
 		}
 	}

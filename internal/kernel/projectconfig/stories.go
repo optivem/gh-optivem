@@ -20,6 +20,10 @@ const (
 	// DefaultCommitStageTimeout is how long a story's code push waits for
 	// a commit stage run to start on its commit.
 	DefaultCommitStageTimeout = 10 * time.Minute
+	// DefaultPickUpStaleAfter is how old a sent-back story's "Picked up by"
+	// comment, with no push after it, gets before it counts as released
+	// (optivem/gh-optivem#398): the run that posted it crashed or stopped.
+	DefaultPickUpStaleAfter = 2 * time.Hour
 )
 
 // Stories configures how one `implement` run with no issue advances the
@@ -42,6 +46,26 @@ type Stories struct {
 	// to start on its commit, as a Go duration ("10m"; default
 	// DefaultCommitStageTimeout). No run by then fails the story's run.
 	CommitStageTimeout string `yaml:"commit-stage-timeout,omitempty"`
+	// PickUpStaleAfter is how old a sent-back story's "Picked up by"
+	// comment, with no push after it, gets before the next run takes the
+	// story anyway (optivem/gh-optivem#398), as a Go duration ("2h"; default
+	// DefaultPickUpStaleAfter). Runs leave no other liveness trace on the
+	// ticket, so set it above the longest test-side run.
+	PickUpStaleAfter string `yaml:"pick-up-stale-after,omitempty"`
+}
+
+// PickUpStaleAfterOrDefault returns PickUpStaleAfter, or
+// DefaultPickUpStaleAfter when unset. An unparsable value is an error
+// (validateStories rejects it at load).
+func (s Stories) PickUpStaleAfterOrDefault() (time.Duration, error) {
+	if s.PickUpStaleAfter == "" {
+		return DefaultPickUpStaleAfter, nil
+	}
+	d, err := time.ParseDuration(s.PickUpStaleAfter)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("config: stories.pick-up-stale-after must be a positive duration such as 2h (got %q); leave it out for the default %s", s.PickUpStaleAfter, DefaultPickUpStaleAfter)
+	}
+	return d, nil
 }
 
 // CommitStageWorkflowOrDefault returns CommitStageWorkflow, or
@@ -99,6 +123,9 @@ func (c *Config) validateStories() error {
 		return fmt.Errorf("config: stories.reviewers must be >= 1 (got %d); leave it out for the default %d", c.Stories.Reviewers, DefaultReviewers)
 	}
 	if _, err := c.Stories.CommitStageTimeoutOrDefault(); err != nil {
+		return err
+	}
+	if _, err := c.Stories.PickUpStaleAfterOrDefault(); err != nil {
 		return err
 	}
 	return nil

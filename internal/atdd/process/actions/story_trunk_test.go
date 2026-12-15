@@ -16,6 +16,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // commentTracker is a tracker with a status and comments
@@ -65,10 +66,22 @@ func (c *commentTracker) say(body string) tracker.Comment {
 	return cm
 }
 
+// sentBackClock is when sentBackTracker's comments start, a minute apart.
+var sentBackClock = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+
+// fixedStoryNow sets the clock pick-ups are judged against
+// (optivem/gh-optivem#398) for the test.
+func fixedStoryNow(t *testing.T, now time.Time) {
+	t.Helper()
+	old := storyNow
+	storyNow = func() time.Time { return now }
+	t.Cleanup(func() { storyNow = old })
+}
+
 // sentBackTracker is a story whose tests were pushed (its Story tests comment)
 // and then commented on with comments, in Tests In Progress.
 func sentBackTracker(comments ...string) *commentTracker {
-	tk := &commentTracker{status: tracker.StatusTestsInProgress, clock: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)}
+	tk := &commentTracker{status: tracker.StatusTestsInProgress, clock: sentBackClock}
 	tk.say("an early question, before the push")
 	tk.say(tracker.FormatStoryTests("#1", "abc123", []string{"shouldA"}))
 	for _, c := range comments {
@@ -92,6 +105,7 @@ func storyCtx() *statemachine.Context {
 // as feedback. Sent back with no comment, never pushed, or already picked up
 // stops the run with the ticket as it is.
 func TestStoryStage_FollowsTheTicketStatus(t *testing.T) {
+	fixedStoryNow(t, sentBackClock.Add(30*time.Minute))
 	t.Run("ready", func(t *testing.T) {
 		tk := &commentTracker{status: tracker.StatusReady}
 		ctx := storyCtx()
@@ -131,7 +145,7 @@ func TestStoryStage_FollowsTheTicketStatus(t *testing.T) {
 	}{
 		"sent back with no comment": {sentBackTracker(), tracker.ErrNoRejectionReason, "comment on the ticket what to change"},
 		"never pushed":              {&commentTracker{status: tracker.StatusTestsInProgress}, tracker.ErrClaimLost, "never pushed"},
-		"already picked up":         {sentBackTracker("rename shouldA", tracker.PickedUpBy("run-a")), tracker.ErrClaimLost, "picked up by run-a"},
+		"already picked up":         {sentBackTracker("rename shouldA", tracker.PickedUpBy("run-a")), tracker.ErrClaimLost, "Picked up by run-a"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := len(tc.tk.comments)
@@ -169,6 +183,7 @@ func TestClaimSentBack_FirstPickupWins(t *testing.T) {
 // holds it, the other stops on the re-read, whether its comment came second
 // or another run commented between its check and its own comment.
 func TestClaimSentBack_RacingRunsOneWins(t *testing.T) {
+	fixedStoryNow(t, sentBackClock.Add(30*time.Minute))
 	tk := sentBackTracker("rename shouldA")
 	runs := []string{"run-a", "run-b"}
 	defer func(f func() string) { storyRunName = f }(storyRunName)
@@ -183,7 +198,7 @@ func TestClaimSentBack_RacingRunsOneWins(t *testing.T) {
 	if outs[0] != nil {
 		t.Fatalf("run-a: %v, want it to hold the story", outs[0])
 	}
-	if !errors.Is(outs[1], tracker.ErrClaimLost) || !strings.Contains(outs[1].Error(), "picked up by run-a first") {
+	if !errors.Is(outs[1], tracker.ErrClaimLost) || !strings.Contains(outs[1].Error(), "Picked up by run-a") {
 		t.Fatalf("run-b: %v, want the lost pick-up naming run-a", outs[1])
 	}
 
@@ -325,5 +340,48 @@ func TestRecordedTests_ClassOrFile(t *testing.T) {
 	want := []string{"com.shop.CartTest#place", "com.shop.OrderTest#place", "web/cart.spec.ts#adds an item", "bare"}
 	if got := recordedTests(dir, found); !slices.Equal(got, want) {
 		t.Errorf("recordedTests = %q, want %q", got, want)
+	}
+}
+
+// A crashed run's pick-up (optivem/gh-optivem#398): more than
+// stories.pick-up-stale-after (default 2h) old with no push after it, it
+// counts as released, so the next run reads the story as sent back and its
+// own pick-up holds it; a live pick-up stops the run naming the blocking
+// comment and how to release it.
+func TestSentBack_CrashedRunsPickUpIsReleased(t *testing.T) {
+	newStale := func() *commentTracker {
+		return sentBackTracker("rename shouldA", tracker.PickedUpBy("crashed-run"))
+	}
+	fixedStoryNow(t, sentBackClock.Add(3*time.Hour))
+	ctx := storyCtx()
+	if out := newActions(Deps{Tracker: newStale()}).storyStage(ctx); out.Err != nil {
+		t.Fatalf("stage over a stale pick-up: %v, want a fix run", out.Err)
+	}
+	if ctx.Get(CtxKeyStoryFixRun) != true || !strings.Contains(ctx.GetString("feedback"), "rename shouldA") {
+		t.Errorf("fix %v feedback %q, want a fix run with the comment", ctx.Get(CtxKeyStoryFixRun), ctx.GetString("feedback"))
+	}
+
+	defer func(f func() string) { storyRunName = f }(storyRunName)
+	storyRunName = func() string { return "run-b" }
+	ctx = storyCtx()
+	ctx.Set(CtxKeyStoryStage, "tests")
+	ctx.Set(CtxKeyStoryFixRun, true)
+	tk := newStale()
+	tk.clock = sentBackClock.Add(3 * time.Hour) // this run comments three hours on
+	if out := newActions(Deps{Tracker: tk}).moveToInProgress(ctx); out.Err != nil {
+		t.Fatalf("pick-up over a stale one: %v, want this run to hold the story", out.Err)
+	}
+
+	// A configured limit longer than the age keeps the pick-up live, and the
+	// claim-lost error names it and how to release it.
+	cfg := &projectconfig.Config{Stories: projectconfig.Stories{PickUpStaleAfter: "4h"}}
+	out := newActions(Deps{Tracker: newStale(), Config: cfg}).storyStage(storyCtx())
+	if !errors.Is(out.Err, tracker.ErrClaimLost) {
+		t.Fatalf("live pick-up: %v, want claim lost", out.Err)
+	}
+	for _, want := range []string{"Picked up by crashed-run", "comment 4", "delete the comment", "stories.pick-up-stale-after"} {
+		if !strings.Contains(out.Err.Error(), want) {
+			t.Errorf("claim-lost error %q, want it to say %q", out.Err, want)
+		}
 	}
 }
