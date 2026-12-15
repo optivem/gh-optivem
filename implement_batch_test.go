@@ -352,3 +352,184 @@ func TestWaitingForReview_CountsTestsInReviewOnly(t *testing.T) {
 		t.Errorf("waitingForReview = %d, %v; want 2", n, err)
 	}
 }
+
+// gitRun runs git in dir and fails the test on error; it returns the output.
+func gitRun(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// originAndClone makes a bare origin with one commit on main and a clone of
+// it; it returns both.
+func originAndClone(t *testing.T) (origin, clone string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	base := t.TempDir()
+	seed := filepath.Join(base, "seed")
+	origin = filepath.Join(base, "origin.git")
+	clone = filepath.Join(base, "shop")
+	if err := os.MkdirAll(seed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, seed, "init", "-q", "-b", "main")
+	gitRun(t, seed, "commit", "-q", "--allow-empty", "-m", "one")
+	gitRun(t, base, "clone", "-q", "--bare", seed, origin)
+	gitRun(t, base, "clone", "-q", origin, clone)
+	return origin, clone
+}
+
+// pushCommit adds a commit to origin's main through a scratch clone.
+func pushCommit(t *testing.T, origin, msg string) string {
+	t.Helper()
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	gitRun(t, filepath.Dir(scratch), "clone", "-q", origin, scratch)
+	gitRun(t, scratch, "commit", "-q", "--allow-empty", "-m", msg)
+	gitRun(t, scratch, "push", "-q", "origin", "main")
+	return gitRun(t, scratch, "rev-parse", "HEAD")
+}
+
+// A new story worktree starts from the default branch's latest commit
+// (fetched now), not from the clone's current HEAD (optivem/gh-optivem#372).
+func TestEnsureWorktrees_NewWorktreeStartsFromTheLatestDefaultBranch(t *testing.T) {
+	origin, clone := originAndClone(t)
+	gitRun(t, clone, "switch", "-q", "-c", "feature")
+	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "unmerged feature work")
+	latest := pushCommit(t, origin, "two")
+	r := &storyRunner{root: clone, clones: []string{clone}, monoRepo: true}
+	l, err := storyCheckouts(r.root, "", r.clones, "5", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ensureWorktrees(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitRun(t, l.dir, "rev-parse", "HEAD"); got != latest {
+		t.Errorf("worktree starts at %s, want the default branch's latest %s", got, latest)
+	}
+}
+
+// An existing story worktree is checked to belong to its clone and, when it
+// is a clean detached checkout, brought up to date; anything else fails loudly.
+func TestEnsureWorktrees_ReuseIsCheckedAndUpdated(t *testing.T) {
+	origin, clone := originAndClone(t)
+	r := &storyRunner{root: clone, clones: []string{clone}, monoRepo: true}
+	l, _ := storyCheckouts(r.root, "", r.clones, "5", true)
+	ctx := context.Background()
+	if err := r.ensureWorktrees(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	latest := pushCommit(t, origin, "two")
+	if err := r.ensureWorktrees(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitRun(t, l.dir, "rev-parse", "HEAD"); got != latest {
+		t.Errorf("a stale worktree must move to %s, is at %s", latest, got)
+	}
+
+	// A story on its own branch resumes as it is.
+	gitRun(t, l.dir, "switch", "-q", "-c", "story-5")
+	gitRun(t, l.dir, "commit", "-q", "--allow-empty", "-m", "story work")
+	head := gitRun(t, l.dir, "rev-parse", "HEAD")
+	pushCommit(t, origin, "three")
+	if err := r.ensureWorktrees(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitRun(t, l.dir, "rev-parse", "HEAD"); got != head {
+		t.Errorf("a worktree on a branch must be left alone")
+	}
+
+	// A plain folder is not a worktree of this repo.
+	l6, _ := storyCheckouts(r.root, "", r.clones, "6", true)
+	if err := os.MkdirAll(l6.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ensureWorktrees(ctx, l6); err == nil || !strings.Contains(err.Error(), "not a git worktree") {
+		t.Errorf("a plain folder: err = %v", err)
+	}
+
+	// A checkout of another repo is not one either.
+	l7, _ := storyCheckouts(r.root, "", r.clones, "7", true)
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, other, "init", "-q")
+	if err := os.Rename(other, l7.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ensureWorktrees(ctx, l7); err == nil || !strings.Contains(err.Error(), "not a git worktree") {
+		t.Errorf("another repo's checkout: err = %v", err)
+	}
+}
+
+// The worktrees of Done stories are removed at the start of a run; the
+// others stay (optivem/gh-optivem#372).
+func TestPruneDone_RemovesOnlyDoneStoryWorktrees(t *testing.T) {
+	_, clone := originAndClone(t)
+	r := &storyRunner{root: clone, clones: []string{clone}, monoRepo: true}
+	ctx := context.Background()
+	for _, id := range []string{"1", "2"} {
+		l, _ := storyCheckouts(r.root, "", r.clones, id, true)
+		if err := r.ensureWorktrees(ctx, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	r.pruneDone(ctx, func(_ context.Context, id string) (bool, error) { return id == "1", nil }, &out)
+	if _, err := os.Stat(storyWorktree(clone, "1")); !os.IsNotExist(err) {
+		t.Errorf("the Done story's worktree must be removed: %v", err)
+	}
+	if _, err := os.Stat(storyWorktree(clone, "2")); err != nil {
+		t.Errorf("the open story's worktree must stay: %v", err)
+	}
+	if !strings.Contains(out.String(), "story 1 is Done") {
+		t.Errorf("out = %q", out.String())
+	}
+	if wts := gitRun(t, clone, "worktree", "list"); strings.Contains(wts, "-story-1") {
+		t.Errorf("git still lists the removed worktree:\n%s", wts)
+	}
+}
+
+// A story on a use case waits for the PR of the story before it: not started
+// while that PR is open, started once it is merged (optivem/gh-optivem#372).
+func TestWaitForPredecessor(t *testing.T) {
+	merged := false
+	r := &storyRunner{
+		pending:  map[string]string{"UC-1": "https://example.com/pr/9"},
+		prMerged: func(context.Context, string) (bool, error) { return merged, nil },
+	}
+	next := batch.Story{ID: "2", UseCase: "UC-1"}
+	var d *batch.DeferredError
+	if err := r.waitForPredecessor(context.Background(), next); !errors.As(err, &d) || !strings.Contains(d.Reason, "pr/9") {
+		t.Errorf("open predecessor PR: err = %v, want a deferral naming the PR", err)
+	}
+	if err := r.waitForPredecessor(context.Background(), batch.Story{ID: "3", UseCase: "UC-2"}); err != nil {
+		t.Errorf("another use case must not wait: %v", err)
+	}
+	merged = true
+	if err := r.waitForPredecessor(context.Background(), next); err != nil {
+		t.Errorf("merged predecessor PR: %v", err)
+	}
+	if len(r.pending) != 0 {
+		t.Errorf("the merged PR must stop being pending: %v", r.pending)
+	}
+}
+
+func TestNotePending_KeepsTheReviewPR(t *testing.T) {
+	r := &storyRunner{pending: map[string]string{}}
+	s := batch.Story{ID: "1", UseCase: "UC-1"}
+	r.notePending(s, "waiting-for-review", []byte("noise\n"+`{"result":"waiting-for-review","pr":"https://example.com/pr/4"}`+"\n"))
+	if r.pending["UC-1"] != "https://example.com/pr/4" {
+		t.Errorf("pending = %v", r.pending)
+	}
+	r.notePending(s, "done", []byte(`{"result":"done"}`))
+	if len(r.pending) != 0 {
+		t.Errorf("a story that finished leaves nothing pending: %v", r.pending)
+	}
+}

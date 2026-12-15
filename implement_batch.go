@@ -32,6 +32,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/repolocator"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/factory"
+	"github.com/optivem/gh-optivem/internal/devworkflow/ticketstatus"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -93,6 +94,8 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	fail(err)
 	runner, err := newStoryRunner(resolvedConfigPath, f, cmdctx.Approval(cmd), located.Local, cfg.RepoStrategy == projectconfig.RepoStrategyMonoRepo)
 	fail(err)
+
+	runner.pruneDone(ctx, storyDone(tr), cmd.ErrOrStderr())
 
 	limit := cfg.Stories.ReviewWaitLimit()
 	results := batch.Run(ctx, batch.Options{
@@ -251,6 +254,15 @@ type storyRunner struct {
 	args       []string // flags passed on to every child run
 	env        []string
 	mu         sync.Mutex // serializes `git worktree add`
+
+	// prMerged tells whether a story's review PR is merged (gh pr view by
+	// default; tests swap it).
+	prMerged func(ctx context.Context, pr string) (bool, error)
+	// pending maps a use case to the open review PR of the story that last
+	// ran on it in this batch: the next story on that use case starts only
+	// once it is merged (optivem/gh-optivem#372).
+	pending map[string]string
+	pendMu  sync.Mutex
 }
 
 func newStoryRunner(configPath string, f *driverRunFlags, r approval.Resolved, local map[string]string, monoRepo bool) (*storyRunner, error) {
@@ -286,6 +298,8 @@ func newStoryRunner(configPath string, f *driverRunFlags, r approval.Resolved, l
 		exe:        exe,
 		args:       childFlags(f),
 		env:        approvalEnv(r),
+		prMerged:   ghPRMerged,
+		pending:    map[string]string{},
 	}, nil
 }
 
@@ -400,6 +414,9 @@ func childConfigPath(root, configPath, worktree string) string {
 }
 
 func (r *storyRunner) run(ctx context.Context, s batch.Story) (string, error) {
+	if err := r.waitForPredecessor(ctx, s); err != nil {
+		return "", err
+	}
 	layout, err := storyCheckouts(r.root, r.workspace, r.clones, s.ID, r.monoRepo)
 	if err != nil {
 		return "", err
@@ -424,26 +441,266 @@ func (r *storyRunner) run(ctx context.Context, s batch.Story) (string, error) {
 	cmd.Stdout = io.MultiWriter(&stdout, logFile)
 	cmd.Stderr = logFile
 	runErr := cmd.Run()
-	return childOutcome(stdout.Bytes(), runErr, logPath)
+	outcome, err := childOutcome(stdout.Bytes(), runErr, logPath)
+	r.notePending(s, outcome, stdout.Bytes())
+	return outcome, err
 }
 
-// ensureWorktrees adds each missing worktree of the story, detached at its
-// clone's HEAD; one that exists is kept (the story resumes from it).
+// notePending remembers the review PR a story run left open on its use case,
+// so the next story on that use case waits for the merge; a story whose run
+// ended any other way leaves nothing pending.
+func (r *storyRunner) notePending(s batch.Story, outcome string, stdout []byte) {
+	if s.UseCase == "" {
+		return
+	}
+	r.pendMu.Lock()
+	defer r.pendMu.Unlock()
+	delete(r.pending, s.UseCase)
+	if outcome != driver.ResultWaitingForReview {
+		return
+	}
+	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
+	var rep driver.RunReport
+	if json.Unmarshal([]byte(strings.TrimSpace(lines[len(lines)-1])), &rep) == nil && rep.PR != "" {
+		r.pending[s.UseCase] = rep.PR
+	}
+}
+
+// waitForPredecessor keeps a story from starting while the review PR of the
+// story before it on the same use case is open: stacking on the unmerged
+// branch would make this story's PR carry the predecessor's diff, so it
+// starts from the default branch once that PR is merged
+// (optivem/gh-optivem#372). Until then it is not started in this run
+// (batch.Deferred); a later run takes it.
+func (r *storyRunner) waitForPredecessor(ctx context.Context, s batch.Story) error {
+	if s.UseCase == "" {
+		return nil
+	}
+	r.pendMu.Lock()
+	pr := r.pending[s.UseCase]
+	r.pendMu.Unlock()
+	if pr == "" {
+		return nil
+	}
+	merged, err := r.prMerged(ctx, pr)
+	if err != nil {
+		return fmt.Errorf("check whether %s, the PR of the story before %s on %s, is merged: %w", pr, s.Ref(), s.UseCase, err)
+	}
+	if !merged {
+		return batch.Deferred(fmt.Sprintf("waits for %s, the PR of the story before it on %s, to merge", pr, s.UseCase))
+	}
+	r.pendMu.Lock()
+	delete(r.pending, s.UseCase)
+	r.pendMu.Unlock()
+	return nil
+}
+
+// ghPRMerged asks gh whether the pull request is merged.
+func ghPRMerged(ctx context.Context, pr string) (bool, error) {
+	out, err := exec.CommandContext(ctx, "gh", "pr", "view", pr, "--json", "state", "--jq", ".state").CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("gh pr view %s: %w\n%s", pr, err, out)
+	}
+	return strings.TrimSpace(string(out)) == "MERGED", nil
+}
+
+// ensureWorktrees adds each missing worktree of the story, detached at the
+// latest commit of the clone's default branch (optivem/gh-optivem#372). One
+// that exists must be a worktree of its clone, else the run fails: it is
+// brought up to date when it is a clean detached checkout behind the default
+// branch, and kept when it is on a branch (the story resumes its own work).
 func (r *storyRunner) ensureWorktrees(ctx context.Context, l storyLayout) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, c := range l.checkouts {
+		base, err := defaultBase(ctx, c.clone)
+		if err != nil {
+			return err
+		}
 		if _, err := os.Stat(c.worktree); err == nil {
+			if err := refreshWorktree(ctx, c, base); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(c.worktree), 0o755); err != nil {
 			return err
 		}
-		if out, err := exec.CommandContext(ctx, "git", "-C", c.clone, "worktree", "add", "--detach", c.worktree).CombinedOutput(); err != nil {
-			return fmt.Errorf("git worktree add %s (from %s): %w\n%s", c.worktree, c.clone, err, out)
+		if out, err := exec.CommandContext(ctx, "git", "-C", c.clone, "worktree", "add", "--detach", c.worktree, base).CombinedOutput(); err != nil {
+			return fmt.Errorf("git worktree add %s (from %s at %s): %w\n%s", c.worktree, c.clone, base, err, out)
 		}
 	}
 	return nil
+}
+
+// gitOut runs git in dir and returns its trimmed output.
+func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// defaultBase is the ref of the latest commit of the clone's default branch:
+// origin's, fetched now, when the clone has an origin; else the local main or
+// master. A clone whose default branch cannot be told is an error.
+func defaultBase(ctx context.Context, clone string) (string, error) {
+	if ref, err := gitOut(ctx, clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil && strings.HasPrefix(ref, "origin/") {
+		return fetchBase(ctx, clone, ref)
+	}
+	for _, b := range []string{"main", "master"} {
+		if _, err := gitOut(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+b); err == nil {
+			return fetchBase(ctx, clone, "origin/"+b)
+		}
+	}
+	for _, b := range []string{"main", "master"} {
+		if _, err := gitOut(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+b); err == nil {
+			return b, nil
+		}
+	}
+	return "", fmt.Errorf("cannot tell the default branch of %s (no origin/HEAD, main or master): set it with `git remote set-head origin -a`", clone)
+}
+
+// fetchBase fetches origin's branch of ref ("origin/<branch>") and returns ref.
+func fetchBase(ctx context.Context, clone, ref string) (string, error) {
+	if out, err := gitOut(ctx, clone, "fetch", "--quiet", "origin", strings.TrimPrefix(ref, "origin/")); err != nil {
+		return "", fmt.Errorf("git fetch origin %s in %s: %w\n%s", strings.TrimPrefix(ref, "origin/"), clone, err, out)
+	}
+	return ref, nil
+}
+
+// sameDir reports whether a and b are the same folder, symlinks resolved.
+func sameDir(a, b string) bool {
+	if ra, err := filepath.EvalSymlinks(a); err == nil {
+		a = ra
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	return samePath(filepath.Clean(a), filepath.Clean(b))
+}
+
+// isWorktreeOf reports whether dir is a checkout root linked to clone's
+// repository.
+func isWorktreeOf(ctx context.Context, dir, clone string) bool {
+	top, err := gitOut(ctx, dir, "rev-parse", "--path-format=absolute", "--show-toplevel")
+	if err != nil || !sameDir(top, dir) {
+		return false
+	}
+	common, err := gitOut(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return false
+	}
+	want, err := gitOut(ctx, clone, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return err == nil && sameDir(common, want)
+}
+
+// refreshWorktree checks that the existing worktree c belongs to its clone
+// and brings a detached, clean one forward to base.
+func refreshWorktree(ctx context.Context, c storyCheckout, base string) error {
+	if !isWorktreeOf(ctx, c.worktree, c.clone) {
+		return fmt.Errorf("%s exists but is not a git worktree of %s: remove or rename it, then run again", c.worktree, c.clone)
+	}
+	if _, err := gitOut(ctx, c.worktree, "symbolic-ref", "-q", "HEAD"); err == nil {
+		return nil // on a branch: the story's own work resumes
+	}
+	if st, err := gitOut(ctx, c.worktree, "status", "--porcelain"); err != nil || st != "" {
+		return fmt.Errorf("the story worktree %s is detached with uncommitted changes (%v), so it cannot be moved to %s: commit or discard them, or remove the worktree", c.worktree, err, base)
+	}
+	if _, err := gitOut(ctx, c.worktree, "merge-base", "--is-ancestor", "HEAD", base); err != nil {
+		return fmt.Errorf("the story worktree %s is detached at commits that are not on %s: push or discard them, or remove the worktree", c.worktree, base)
+	}
+	if out, err := gitOut(ctx, c.worktree, "checkout", "--quiet", "--detach", base); err != nil {
+		return fmt.Errorf("move the story worktree %s to %s: %w\n%s", c.worktree, base, err, out)
+	}
+	return nil
+}
+
+// storyIDs lists the ids of the story checkouts that exist next to the main
+// checkout: <root>-story-<id> and <workspace>-story-<id>.
+func (r *storyRunner) storyIDs() []string {
+	seen := map[string]bool{}
+	var ids []string
+	add := func(base string) {
+		matches, _ := filepath.Glob(base + "-story-*")
+		for _, m := range matches {
+			if id := strings.TrimPrefix(filepath.Base(m), filepath.Base(base)+"-story-"); id != "" && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	add(r.root)
+	ws := r.workspace
+	if ws == "" {
+		ws = filepath.Dir(r.root)
+	}
+	add(ws)
+	sort.Strings(ids)
+	return ids
+}
+
+// pruneDone removes the worktrees of the stories that are Done, at the start
+// of a batch run (optivem/gh-optivem#372). A story whose state cannot be read,
+// or a worktree that cannot be removed, is reported on out and left; neither
+// stops the run.
+func (r *storyRunner) pruneDone(ctx context.Context, isDone func(ctx context.Context, id string) (bool, error), out io.Writer) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, id := range r.storyIDs() {
+		l, err := storyCheckouts(r.root, r.workspace, r.clones, id, r.monoRepo)
+		if err != nil {
+			fmt.Fprintf(out, "Not pruning the worktrees of story %s: %v\n", id, err)
+			continue
+		}
+		done, err := isDone(ctx, id)
+		if err != nil {
+			fmt.Fprintf(out, "Not pruning the worktrees of story %s: its status cannot be read: %v\n", id, err)
+			continue
+		}
+		if !done {
+			continue
+		}
+		for _, c := range l.checkouts {
+			if _, err := os.Stat(c.worktree); err != nil {
+				continue
+			}
+			if !isWorktreeOf(ctx, c.worktree, c.clone) {
+				fmt.Fprintf(out, "Not removing %s: it is not a git worktree of %s\n", c.worktree, c.clone)
+				continue
+			}
+			if o, err := gitOut(ctx, c.clone, "worktree", "remove", "--force", c.worktree); err != nil {
+				fmt.Fprintf(out, "Not removing %s: %v\n%s\n", c.worktree, err, o)
+				continue
+			}
+			fmt.Fprintf(out, "Removed the worktree %s: story %s is Done.\n", c.worktree, id)
+		}
+		if l.workspace != "" {
+			_ = os.Remove(l.workspace) // only when empty
+		}
+	}
+}
+
+// storyDone returns the check pruneDone uses: whether the story is Done.
+// GitHub: its issue is closed or its native status is Done; markdown: its
+// file is in the done folder.
+func storyDone(tr tracker.Tracker) func(ctx context.Context, id string) (bool, error) {
+	return func(ctx context.Context, id string) (bool, error) {
+		i, err := tr.FindIssue(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if owner, rest, ok := strings.Cut(i.Handle, "/"); ok {
+			repo, num, ok := strings.Cut(rest, "#")
+			n, convErr := strconv.Atoi(num)
+			if ok && convErr == nil {
+				iss, err := ticketstatus.GetIssue(ctx, nil, ticketstatus.Ref{Owner: owner, Repo: repo, Number: n})
+				if err != nil {
+					return false, err
+				}
+				return iss.Closed || iss.Status == tracker.StatusDone, nil
+			}
+		}
+		return filepath.Base(filepath.Dir(i.Handle)) == "done", nil
+	}
 }
 
 // childOutcome reads a story run's result from the last line of its stdout

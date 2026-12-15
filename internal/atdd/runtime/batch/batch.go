@@ -15,6 +15,7 @@ package batch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -84,6 +85,17 @@ type Result struct {
 // Failed reports whether the story failed, or could not start on an error.
 func (r Result) Failed() bool { return r.Err != nil || r.Outcome == OutcomeFailed }
 
+// DeferredError is what RunStory returns for a story it did not start
+// because it must wait (e.g. for the merge of the PR of the story before it
+// on the same use case): the story is recorded as not started with Reason,
+// never as failed.
+type DeferredError struct{ Reason string }
+
+func (e *DeferredError) Error() string { return "deferred: " + e.Reason }
+
+// Deferred returns a DeferredError with the reason.
+func Deferred(reason string) error { return &DeferredError{Reason: reason} }
+
 // OutcomeFailed is the outcome of a story run that failed.
 const OutcomeFailed = "failed"
 
@@ -151,6 +163,12 @@ func Run(ctx context.Context, opts Options) []Result {
 				outcome, err := runStory(ctx, opts.RunStory, s)
 				g.release()
 				if err != nil {
+					var deferred *DeferredError
+					if errors.As(err, &deferred) {
+						out.printf("Not starting %s: %s.\n", s.Ref(), deferred.Reason)
+						record(Result{Story: s, Reason: deferred.Reason})
+						continue
+					}
 					out.printf("%s failed: %v (the other stories go on).\n", s.Ref(), err)
 					record(Result{Story: s, Started: true, Outcome: OutcomeFailed, Err: err})
 					continue

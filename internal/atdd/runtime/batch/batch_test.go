@@ -183,3 +183,27 @@ func TestPlan_GroupsByUseCaseInQueueOrder(t *testing.T) {
 		t.Errorf("lanes = %v, want %s", got, want)
 	}
 }
+
+// A story the runner defers is recorded as not started with its reason, never
+// as failed, and the other stories go on.
+func TestRun_DeferredStoryIsNotStartedNotFailed(t *testing.T) {
+	var out bytes.Buffer
+	results := Run(context.Background(), Options{
+		Stories: []Story{{ID: "1", UseCase: "UC-1"}, {ID: "2", UseCase: "UC-1"}, {ID: "3"}},
+		Limit:   10,
+		Waiting: func(context.Context) (int, error) { return 0, nil },
+		RunStory: func(_ context.Context, s Story) (string, error) {
+			if s.ID == "2" {
+				return "", Deferred("waits for the PR of #1 to merge")
+			}
+			return "done", nil
+		},
+		Out: &out,
+	})
+	if r := results[1]; r.Started || r.Failed() || r.Reason != "waits for the PR of #1 to merge" {
+		t.Errorf("deferred story = %+v", r)
+	}
+	if !results[0].Started || !results[2].Started {
+		t.Errorf("the other stories must run: %+v", results)
+	}
+}
