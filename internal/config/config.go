@@ -111,7 +111,7 @@ type Config struct {
 	VerifyLevel  string // "none", "local", "commit", "acceptance", "qa", "release"
 	NoLegacy     bool   // exclude legacy from runs (local tests, acceptance stage) and from the scaffolded output
 	NoLocalTests bool   // skip the "Verify local testing" step (runner package over system-test/)
-	NoLocalSonar bool   // skip the "Verify local SonarCloud scan" step (per-component run-sonar.sh)
+	NoLocalSonar bool   // skip the "Verify local SonarCloud scan" step (per-component `gh optivem sonar` analysis)
 	NoAtdd       bool   // skip the "Install ATDD assets" step (skip copying agents/commands/prompts from shop)
 	KeepLocal    bool   // keep the local scaffolded clone dir after a successful run (default: delete it)
 	BugReport    bool   // opt in to auto-creating a GitHub issue on failure (default: off)
@@ -638,7 +638,7 @@ func BindInitFlags(cmd *cobra.Command, f *RawFlags) {
 	fs.StringVar(&f.VerifyLevel, "verify-level", "release", "Verification level: none, local, commit, acceptance, qa, release. qa and release verify the QA/production stages only when the repo has the GCP variables from setup-gcp.sh; otherwise they stop after the Docker acceptance gates")
 	fs.BoolVar(&f.NoLegacy, "no-legacy", false, "Exclude legacy from runs (local tests, acceptance stage) and from the scaffolded output (gh-optivem.legacy.yaml, legacy tests, acceptance-stage-docker-compose-legacy workflow + badge)")
 	fs.BoolVar(&f.NoLocalTests, "no-local-tests", false, "Skip the 'Verify local testing' step (runner package over system-test/)")
-	fs.BoolVar(&f.NoLocalSonar, "no-local-sonar", false, "Skip the 'Verify local SonarCloud scan' step (per-component run-sonar.sh against the SonarCloud project)")
+	fs.BoolVar(&f.NoLocalSonar, "no-local-sonar", false, "Skip the 'Verify local SonarCloud scan' step (per-component `gh optivem sonar` analysis against the SonarCloud project)")
 	fs.BoolVar(&f.NoAtdd, "no-atdd", false, "No-op, retained for backward compatibility: ATDD assets ship embedded in the binary and are never installed per-repo")
 	fs.Bool("no-project", false, "No-op, retained for backward compatibility: init no longer creates a GitHub Project board (issue statuses are native to the repository)")
 	fs.BoolVar(&f.BugReport, "report-bug", false, "On failure, auto-create a GitHub issue in optivem/gh-optivem with scaffold config. Off by default — file one yourself if the failure is worth reporting.")

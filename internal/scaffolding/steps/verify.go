@@ -1,8 +1,10 @@
 package steps
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -17,9 +19,11 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/build/compiler"
 	"github.com/optivem/gh-optivem/internal/build/runner"
+	"github.com/optivem/gh-optivem/internal/build/sonar"
 	"github.com/optivem/gh-optivem/internal/build/stacklock"
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/kernel/shell"
 	"github.com/optivem/gh-optivem/internal/userstate"
 	"gopkg.in/yaml.v3"
@@ -959,63 +963,66 @@ func isWindowsPrivilegeError(err error) bool {
 	return errors.As(err, &errno) && errno == 1314
 }
 
-// VerifyLocalSonar runs the per-component run-sonar.sh script against each
-// scaffolded component, pushing analysis to the SonarCloud project created
-// earlier in the same run. The token is picked up from $SONAR_TOKEN by each
-// script (already validated and set on the parent process env). Requires bash
-// on PATH (Git Bash on Windows). Skipped entirely when --no-local-sonar is set
-// (the gate lives in main.go). Each scan retries transient SonarCloud faults
-// (5xx, timeouts, JRE / CDN 403s) up to 3 attempts; hard-fail classes (bad
-// token, missing project key) fail on the first attempt. See runSonarScan.
-func VerifyLocalSonar(cfg *config.Config) {
+// VerifyLocalSonar runs `gh optivem sonar`'s analysis (in process, the
+// internal/build/sonar package) against each scaffolded component, pushing
+// analysis to the SonarCloud project created earlier in the same run. The
+// language, project key, organization and extra scanner settings come from
+// the project config pc; the token is cfg.SonarToken (else $SONAR_TOKEN).
+// The scaffold needs no run-sonar.sh. Skipped entirely when --no-local-sonar
+// is set (the gate lives in main.go). A SonarCloud step retries transient
+// faults; when every attempt ends on an HTTP 5xx (an outage) the component
+// is skipped with a warning; any other failure is fatal. See runSonarScan.
+func VerifyLocalSonar(cfg *config.Config, pc *projectconfig.Config) {
 	log.Info("Running local SonarCloud scans...")
 
-	if _, err := exec.LookPath("bash"); err != nil {
-		log.Fatalf("bash not found on PATH (required to run run-sonar.sh). Install Git Bash on Windows: https://git-scm.com/download/win")
+	token := cfg.SonarToken
+	if token == "" {
+		token = os.Getenv("SONAR_TOKEN")
 	}
-
+	org := pc.Sonar.Organization
+	tier := func(t projectconfig.TierSpec, role string) sonar.Project {
+		return sonar.Project{Path: t.Path, Lang: t.Lang, Key: t.SonarProject, Organization: org, Role: role, Properties: t.SonarProperties}
+	}
 	if cfg.Arch == "monolith" {
-		sonarComponent("system source", systemDir(cfg))
+		s := pc.System
+		sonarComponent("system source", systemDir(cfg), token, sonar.Project{Path: s.Path, Lang: s.Lang, Key: s.SonarProject, Organization: org, Role: sonar.RoleSystem, Properties: s.SonarProperties})
 	} else {
-		sonarComponent("backend", backendDir(cfg))
-		sonarComponent("frontend", frontendDir(cfg))
+		sonarComponent("backend", backendDir(cfg), token, tier(pc.System.Backend, sonar.RoleSystem))
+		sonarComponent("frontend", frontendDir(cfg), token, tier(pc.System.Frontend, sonar.RoleSystem))
 	}
-	sonarComponent("system tests", systemTestDir(cfg))
+	sonarComponent("system tests", systemTestDir(cfg), token, tier(pc.SystemTest, sonar.RoleSystemTest))
 }
 
-// sonarScanSchedule is the retry schedule for the scanner subprocess. Each
-// attempt re-runs a full scan (about 1-2 minutes), so the canonical 4-attempt
-// schedule would add up to three extra scans per component on a persistent
-// SonarCloud outage. Three attempts with a longer first backoff ride out a
-// brief endpoint fault without tripling the cost of a real failure.
+// sonarExec and sonarSleep are the seams for the scanner subprocess and the
+// retry backoff; tests substitute them.
 var (
-	sonarScanAttempts = 3
-	sonarScanDelays   = []time.Duration{15 * time.Second, 45 * time.Second}
+	sonarExec  sonar.Exec = sonar.ExecStep
+	sonarSleep            = time.Sleep
 )
 
-// sonarRunFn is the seam for the scanner subprocess; tests substitute it.
-var sonarRunFn = shell.Run
-
-// runSonarScan runs run-sonar.sh in dir, retrying transient SonarCloud faults.
-// Classification reads failure message lines only (JVM stack frames such as
-// failIfUnauthorized are identifiers, not auth failures) and honours the
-// shared force-retry list (SonarCloud JRE / CDN 403s). A definitive failure
-// (401, missing project key) is returned on the first attempt. The final
-// error and the full scanner output are returned unchanged on exhaustion.
-func runSonarScan(dir string) (string, error) {
-	return shell.RetryWithPolicy(
-		shell.RetryTransient(), shell.RetryHardFail(), "sonar-scan",
-		func() (string, error) { return sonarRunFn("bash ./run-sonar.sh", true, dir) },
-		shell.WithSchedule(sonarScanAttempts, sonarScanDelays...),
-		shell.WithForceRetry(shell.RetryForceRetry()),
-		shell.WithMessageLines(),
-	)
+// runSonarScan runs p's SonarCloud analysis in dir, the same steps, retries
+// and outage handling as `gh optivem sonar`, with the scanner output to out.
+func runSonarScan(p sonar.Project, dir, token string, out io.Writer) (sonar.Result, error) {
+	switch {
+	case p.Key == "":
+		return sonar.Result{}, fmt.Errorf("no sonar-project key in the project config")
+	case p.Organization == "":
+		return sonar.Result{}, fmt.Errorf("no sonar.organization in the project config")
+	case token == "":
+		return sonar.Result{}, fmt.Errorf("SONAR_TOKEN is not set")
+	}
+	return sonar.Scan(p, dir, token, sonar.Runner{Exec: sonarExec, Sleep: sonarSleep, Out: out})
 }
 
-func sonarComponent(label, dir string) {
-	out, err := runSonarScan(dir)
+func sonarComponent(label, dir, token string, p sonar.Project) {
+	var out bytes.Buffer
+	res, err := runSonarScan(p, dir, token, &out)
 	if err != nil {
-		log.Fatalf("SonarCloud scan failed for %s in %s: %v\n%s", label, dir, err, out)
+		log.Fatalf("SonarCloud scan failed for %s in %s: %v\n%s", label, dir, err, out.String())
+	}
+	if res.Skipped {
+		log.Warnf("SonarCloud scan skipped for %s: %s", label, res.Warning)
+		return
 	}
 	log.Successf("SonarCloud scanned %s", label)
 }

@@ -330,8 +330,7 @@ func stageCommitAndPush(repoDir, fullRepo, commitMsg string, preExisting bool) (
 
 func fixExecBits(repoDir, fullRepo string) error {
 	execNames := map[string]bool{
-		"gradlew":      true,
-		"run-sonar.sh": true,
+		"gradlew": true,
 	}
 	out, err := shell.RunCapture("git ls-files", repoDir)
 	if err != nil {

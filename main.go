@@ -549,7 +549,7 @@ func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, 
 		fn:       func() { steps.VerifyScaffoldWorkflows(cfg) },
 	})
 
-	allSteps = append(allSteps, buildVerifySteps(cfg, gh)...)
+	allSteps = append(allSteps, buildVerifySteps(cfg, pc, gh)...)
 
 	allSteps = append(allSteps,
 		stepDef{name: "Print project registration", phase: phaseFinalize, fn: func() { steps.PrintRegistration(cfg) }},
@@ -667,7 +667,7 @@ var verifyLevelOrder = map[string]int{
 // Each step is gated by --verify-level; local tests and local sonar can
 // additionally be skipped with --no-local-tests / --no-local-sonar, and legacy
 // is dropped everywhere via --no-legacy.
-func buildVerifySteps(cfg *config.Config, gh *shell.GitHub) []stepDef {
+func buildVerifySteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub) []stepDef {
 	level := verifyLevelOrder[cfg.VerifyLevel]
 	if level == 0 {
 		log.Infof("Skipping workflow verification (--verify-level none)")
@@ -691,11 +691,12 @@ func buildVerifySteps(cfg *config.Config, gh *shell.GitHub) []stepDef {
 		s = append(s, localLifecycleSteps(cfg)...)
 	}
 
-	// Step 3: Local SonarCloud scan — per-component run-sonar.sh against the
-	// SonarCloud project created in the apply-template phase.
+	// Step 3: Local SonarCloud scan — `gh optivem sonar`'s analysis of each
+	// component against the SonarCloud project created in the apply-template
+	// phase.
 	if !cfg.NoLocalSonar {
 		s = append(s,
-			stepDef{name: "Verify local SonarCloud scan", phase: phaseVerifyLocal, fn: func() { steps.VerifyLocalSonar(cfg) }},
+			stepDef{name: "Verify local SonarCloud scan", phase: phaseVerifyLocal, fn: func() { steps.VerifyLocalSonar(cfg, pc) }},
 		)
 	}
 

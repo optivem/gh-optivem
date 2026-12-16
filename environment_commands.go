@@ -122,8 +122,8 @@ the CLI consumes is present and accepted by its provider.
 
   gh CLI auth         — gh CLI installed and ` + "`gh auth status`" + ` succeeds
   actionlint          — actionlint binary on PATH
-  bash                — bash binary on PATH (run-sonar.sh, and every shell
-                        command the system / test runners issue)
+  bash                — bash binary on PATH (every shell command the
+                        system / test runners issue)
   docker              — docker binary on PATH (the local system runs on
                         ` + "`docker compose`" + `, whatever you deploy to)
   claude              — claude binary on PATH (every ATDD agent runs as a

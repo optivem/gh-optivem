@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -89,13 +87,8 @@ func runSonar(project string, properties []string, out io.Writer) error {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return fmt.Errorf("project directory %s not found", dir)
 	}
-	steps, err := sonar.Plan(p, dir, token, solutionFiles(dir))
-	if err != nil {
-		return err
-	}
 	fmt.Fprintf(out, "Running SonarCloud analysis of %s (%s, %s)...\n", p.Path, p.Lang, p.Key)
-	r := sonar.Runner{Exec: execSonarStep, Sleep: time.Sleep, Out: out}
-	res, err := r.Run(dir, steps)
+	res, err := sonar.Scan(p, dir, token, sonar.Runner{Exec: sonar.ExecStep, Sleep: time.Sleep, Out: out})
 	if werr := sonar.WriteOutput(res); werr != nil && err == nil {
 		err = werr
 	}
@@ -125,25 +118,4 @@ func mergeProperties(config map[string]string, flags []string) (map[string]strin
 		out[strings.TrimSpace(k)] = v
 	}
 	return out, nil
-}
-
-// solutionFiles lists the .sln and .slnx files in dir, sorted.
-func solutionFiles(dir string) []string {
-	var out []string
-	for _, pat := range []string{"*.sln", "*.slnx"} {
-		m, _ := filepath.Glob(filepath.Join(dir, pat))
-		for _, f := range m {
-			out = append(out, filepath.Base(f))
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// execSonarStep runs argv in dir with its combined output to out.
-func execSonarStep(dir string, argv []string, out io.Writer) error {
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = out, out
-	return cmd.Run()
 }

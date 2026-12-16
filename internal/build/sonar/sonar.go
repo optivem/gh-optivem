@@ -7,6 +7,8 @@ package sonar
 
 import (
 	"fmt"
+	"io"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -108,6 +110,39 @@ func Resolve(cfg *projectconfig.Config, projectPath string) (Project, error) {
 
 func cleanPath(p string) string {
 	return strings.TrimPrefix(path.Clean(filepath.ToSlash(strings.TrimSpace(p))), "./")
+}
+
+// Scan plans p's analysis in dir (with the .sln/.slnx files found there) and
+// runs it with r. It is the whole of `gh optivem sonar` after the project is
+// resolved, shared with the scaffolder's local verification.
+func Scan(p Project, dir, token string, r Runner) (Result, error) {
+	steps, err := Plan(p, dir, token, SolutionFiles(dir))
+	if err != nil {
+		return Result{}, err
+	}
+	return r.Run(dir, steps)
+}
+
+// SolutionFiles lists the .sln and .slnx files in dir, sorted.
+func SolutionFiles(dir string) []string {
+	var out []string
+	for _, pat := range []string{"*.sln", "*.slnx"} {
+		m, _ := filepath.Glob(filepath.Join(dir, pat))
+		for _, f := range m {
+			out = append(out, filepath.Base(f))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ExecStep runs argv in dir with its combined output to out: the Exec of a
+// real scan.
+func ExecStep(dir string, argv []string, out io.Writer) error {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = out, out
+	return cmd.Run()
 }
 
 // Step is one command of a scan.

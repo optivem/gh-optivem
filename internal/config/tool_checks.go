@@ -4,7 +4,7 @@
 // creation, secret/variable setting, label management, workflow dispatch,
 // run-watching — see internal/shell/github.go), `actionlint` (for static
 // workflow validation before any push — see internal/steps/verify.go),
-// `bash` (run-sonar.sh and the scaffolded shell scripts) and `docker` (the
+// `bash` (the scaffolded shell scripts) and `docker` (the
 // local-verify lifecycle's `docker compose`). All are local-environment
 // preconditions; without them, scaffolding fails partway through with errors
 // that don't obviously point back at the missing tool. `environment verify`
@@ -312,19 +312,16 @@ func verifyActionlint() error {
 	return nil
 }
 
-// verifyBash checks that the bash binary is on PATH. Two direct, unconditional
-// uses:
+// verifyBash checks that the bash binary is on PATH. A direct, unconditional
+// use:
 //
-//   - sonarComponent (internal/scaffolding/steps/verify.go) runs the literal
-//     command `bash ./run-sonar.sh` per component during init.
 //   - realShell.Run (internal/atdd/process/actions/runners.go) routes every
 //     shell command through $SHELL, defaulting to "bash" when unset — so
 //     `system start`, `system-test run` and the whole `implement` pipeline
 //     go through it, with no skip flag.
 //
-// verify.go does its own LookPath and Fatalfs, but only once init is already
-// mid-flight. Checking here means a Windows user with no Git Bash learns
-// before any repo is created rather than after.
+// Checking here means a Windows user with no Git Bash learns before any repo
+// is created rather than partway through init.
 func verifyBash() error {
 	if _, err := exec.LookPath("bash"); err != nil {
 		return errors.New("bash not found on PATH.\n    " +

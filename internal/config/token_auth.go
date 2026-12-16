@@ -430,7 +430,7 @@ func expiryWarning(resp *http.Response, name string) string {
 //
 //   - Local-tool presence (gh CLI auth, actionlint, bash, docker) — see
 //     tool_checks.go. bash and docker are unconditional: every scaffold
-//     shells out to run-sonar.sh and runs its system locally through
+//     runs shell commands and runs its system locally through
 //     `docker compose`, whatever it deploys to.
 //   - Per-language compiler presence (npm / dotnet / java) — gated on
 //     `langs`; nil/empty `langs` skips this class entirely, which is the

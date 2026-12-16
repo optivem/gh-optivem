@@ -3,7 +3,9 @@ package sonar
 import (
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -163,6 +165,18 @@ func TestProjects_Properties(t *testing.T) {
 	p, err := Resolve(cfg, "system/multitier/backend-dotnet")
 	if err != nil || p.Properties["sonar.exclusions"] != "**/wwwroot/lib/**" {
 		t.Errorf("backend = %+v, %v", p, err)
+	}
+}
+
+func TestSolutionFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"b.slnx", "a.sln", "x.csproj"} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := SolutionFiles(dir); !reflect.DeepEqual(got, []string{"a.sln", "b.slnx"}) {
+		t.Errorf("SolutionFiles = %v", got)
 	}
 }
 

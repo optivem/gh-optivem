@@ -2,7 +2,6 @@ package main
 
 import (
 	"io"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -16,18 +15,6 @@ func TestSonarCmd_Registered(t *testing.T) {
 	c, _, err := newRootCmd().Find([]string{"sonar"})
 	if err != nil || c.Name() != "sonar" || c.Flags().Lookup("project") == nil || c.Flags().Lookup("property") == nil {
 		t.Fatalf("sonar --project not registered: %v", err)
-	}
-}
-
-func TestSolutionFiles(t *testing.T) {
-	dir := t.TempDir()
-	for _, f := range []string{"b.slnx", "a.sln", "x.csproj"} {
-		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := solutionFiles(dir); !reflect.DeepEqual(got, []string{"a.sln", "b.slnx"}) {
-		t.Errorf("solutionFiles = %v", got)
 	}
 }
 

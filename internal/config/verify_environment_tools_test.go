@@ -444,8 +444,8 @@ func TestVerifyEnvironment_DockerMissing(t *testing.T) {
 }
 
 // TestVerifyEnvironment_BashMissing pins the bash check as unconditional and
-// as part of the no-flags surface. VerifyLocalSonar shells out to
-// run-sonar.sh, so a Windows user with no Git Bash would otherwise pass
+// as part of the no-flags surface. The system and test runners shell out
+// through bash, so a Windows user with no Git Bash would otherwise pass
 // verification and then die partway through `init` — after the repos have
 // already been created.
 func TestVerifyEnvironment_BashMissing(t *testing.T) {
