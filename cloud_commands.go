@@ -1,14 +1,16 @@
-// cloud_commands.go wires `gh optivem cloud setup|teardown|domains`: the GCP
-// setup and teardown of the current repo, run from the cloud setup files the
-// binary bundles (internal/scaffolding/cloudsetup), so a repo carries no copy
-// of them.
+// cloud_commands.go wires `gh optivem cloud setup|teardown|domains|settings`:
+// the GCP setup and teardown of the current repo, and the cloud.yaml reader
+// the pipelines use, run from the cloud setup files the binary bundles
+// (internal/scaffolding/cloudsetup), so a repo carries no copy of them.
 package main
 
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -31,15 +33,84 @@ nothing is kept locally.
   setup     setup-gcp.sh: create the GCP project, Neon databases and repo variables
   teardown  teardown-gcp.sh: remove what setup created
   domains   setup-custom-domains.sh: map custom domains (multitier)
+  settings  print one environment's cloud.yaml settings (for the pipelines)
 
-Arguments after the command go to the script unchanged (e.g. --yes, --env qa),
+Arguments after setup, teardown and domains go to the script unchanged (e.g. --yes, --env qa),
 and the environment is passed on (SYSTEM_NAME, FLAVORS, ACC_DOMAIN, ...).
 See docs/cloud-setup.md.`,
 	}
 	for _, name := range cloudsetup.Commands() {
 		cmd.AddCommand(newCloudScriptCmd(name))
 	}
+	cmd.AddCommand(newCloudSettingsCmd())
 	return cmd
+}
+
+// newCloudSettingsCmd builds `gh optivem cloud settings`: the repo's
+// cloud.yaml read for one environment by the bundled reader setup uses, as
+// name=value lines, also appended to $GITHUB_OUTPUT in a workflow step.
+func newCloudSettingsCmd() *cobra.Command {
+	var env, path string
+	cmd := &cobra.Command{
+		Use:   "settings",
+		Short: "Print one environment's cloud.yaml settings (also as GitHub step outputs)",
+		Long: `Read the repo's cloud.yaml for one environment, with the same reader,
+defaults and errors as gh optivem cloud setup, and print one name=value line
+per setting. In a GitHub Actions step (GITHUB_OUTPUT set) the same lines are
+appended to the step's outputs. Without cloud.yaml every setting is its
+default. An invalid file exits non-zero with the reason.
+
+Settings: ` + cloudSettingNames() + `.`,
+		Example: "  gh optivem cloud settings --env qa\n  gh optivem cloud settings --env acceptance --path checkout",
+		Args:    cobra.NoArgs,
+		Run: func(c *cobra.Command, _ []string) {
+			os.Exit(cloudExitCode(runCloudSettings(env, path, os.Stdout, os.Getenv("GITHUB_OUTPUT"))))
+		},
+	}
+	cmd.Flags().StringVar(&env, "env", "", "environment whose section to read over defaults (acceptance, qa, production, ...); empty: defaults only")
+	cmd.Flags().StringVar(&path, "path", ".", "repo root holding cloud.yaml")
+	return cmd
+}
+
+// cloudSettingNames lists the names cloud settings prints.
+func cloudSettingNames() string {
+	names := make([]string, 0, len(cloudsetup.SettingKeys))
+	for _, k := range cloudsetup.SettingKeys {
+		names = append(names, k[0])
+	}
+	return strings.Join(names, ", ")
+}
+
+// runCloudSettings reads the settings of env in the repo at path and writes
+// them to out, and to the file githubOutput when it is not "".
+func runCloudSettings(env, path string, out io.Writer, githubOutput string) error {
+	bundle, ok := cloudsetup.Bundle()
+	if !ok {
+		return cloudsetup.ErrNotBundled
+	}
+	settings, err := cloudsetup.Settings(bundle, cloudsetup.SettingsOptions{RepoDir: path, Environment: env, Stderr: os.Stderr})
+	if err != nil {
+		return err
+	}
+	var lines strings.Builder
+	for _, s := range settings {
+		fmt.Fprintf(&lines, "%s=%s\n", s.Key, s.Value)
+	}
+	if _, err := io.WriteString(out, lines.String()); err != nil {
+		return err
+	}
+	if githubOutput == "" {
+		return nil
+	}
+	f, err := os.OpenFile(githubOutput, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("write the step outputs to GITHUB_OUTPUT: %w", err)
+	}
+	if _, err := f.WriteString(lines.String()); err != nil {
+		f.Close()
+		return fmt.Errorf("write the step outputs to GITHUB_OUTPUT: %w", err)
+	}
+	return f.Close()
 }
 
 // newCloudScriptCmd builds one `gh optivem cloud <name>` command. Flag

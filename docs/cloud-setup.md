@@ -16,6 +16,7 @@ The setup is scripted, and gh-optivem carries the scripts: your repo holds no co
 - `gh optivem cloud setup` runs `setup-gcp.sh`, which creates everything below.
 - `gh optivem cloud teardown` runs `teardown-gcp.sh`, which removes it all again.
 - `gh optivem cloud domains` runs `setup-custom-domains.sh`, multitier flavors only (see [Custom domains](#custom-domains-optional-multitier-only)).
+- `gh optivem cloud settings --env <environment>` prints that environment's `cloud.yaml` settings; the pipelines read them through it (see [cli-reference.md](cli-reference.md#cloud-setup-cloud)).
 
 Arguments after the command go to the script (`gh optivem cloud setup --yes`), and so do environment variables (`SYSTEM_NAME=bookshop gh optivem cloud setup`). The scripts use Terraform configuration and helper scripts (`terraform/`); shop's [`terraform/README.md`](https://github.com/optivem/shop/blob/main/terraform/README.md) is the deep reference for naming, state, cost and troubleshooting.
 

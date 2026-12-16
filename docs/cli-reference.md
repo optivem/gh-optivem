@@ -186,6 +186,13 @@ gh optivem cloud teardown
 
 Each run extracts the bundle to a fresh temp folder, runs the script with the current repo as working directory and `CLOUD_REPO_ROOT` (so it reads the repo's `cloud.yaml` and local hooks), and deletes the folder; Terraform state is remote. With a `gh-optivem.yaml`, its architecture and language name the repo's Cloud Run services in the scripts' hints and in `domains`. A plain `go build` bundles nothing: install a release, or build with `scripts/install.sh`, which bundles the files from the latest `meta-v*` tag of optivem/shop. The step-by-step guide is [cloud-setup.md](cloud-setup.md).
 
+`gh optivem cloud settings` is the `cloud.yaml` reader the pipelines use (the repo's `cloud-settings` and `detect-keycloak` actions): it reads one environment's settings with the same reader, defaults and errors as `cloud setup`, and prints one `name=value` line per setting (`system`, `file-present`, `database-provider`, `database-region`, `auth-provider`, `auth-domain`, `has-keycloak`, `kill-switch-amount`, `gcp-region`, `memory`, `cpu`, `min-instances`). In a GitHub Actions step the same lines are appended to `$GITHUB_OUTPUT`, so they are the step's outputs. Without `cloud.yaml` every setting is its default; an invalid file exits non-zero with the reason.
+
+```bash
+gh optivem cloud settings --env qa                       # the qa section over defaults
+gh optivem cloud settings --env acceptance --path app    # cloud.yaml in another checkout
+```
+
 ## Your own product (`kickoff`)
 
 `init` leaves a repo that runs green on the shop sample. `gh optivem kickoff` is the next step for a user building their own product: description, clickable mockups, use cases, then the first stories, all before any code. It is one command that you run repeatedly; it reads what is already done and continues at the next phase, and each phase ends at a checkpoint where you review and approve.

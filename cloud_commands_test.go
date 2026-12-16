@@ -3,7 +3,9 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -11,6 +13,9 @@ import (
 
 func TestCloudCmd_Subcommands(t *testing.T) {
 	cmd := newCloudCmd()
+	if sub, _, err := cmd.Find([]string{"settings"}); err != nil || sub.Name() != "settings" || sub.Flags().Lookup("env") == nil {
+		t.Errorf("cloud settings not registered with --env: %v", err)
+	}
 	for _, name := range []string{"setup", "teardown", "domains"} {
 		sub, _, err := cmd.Find([]string{name})
 		if err != nil || sub.Name() != name {
@@ -63,5 +68,30 @@ func TestCloudExitCode(t *testing.T) {
 	}
 	if got := cloudExitCode(errors.New("boom")); got != 1 {
 		t.Errorf("start failure: %d", got)
+	}
+}
+
+func TestRunCloudSettings_WritesStepOutputs(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not on PATH")
+	}
+	repo := t.TempDir()
+	ghOut := filepath.Join(t.TempDir(), "github_output")
+	if err := os.WriteFile(ghOut, []byte("earlier=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := runCloudSettings("qa", repo, &out, ghOut); err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	if !strings.Contains(out.String(), "memory=1Gi\n") || !strings.Contains(out.String(), "database-provider=neon\n") {
+		t.Errorf("printed settings lack the defaults:\n%s", out.String())
+	}
+	data, err := os.ReadFile(ghOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "earlier=1\n"+out.String() {
+		t.Errorf("GITHUB_OUTPUT: want the earlier line plus the printed settings, got:\n%s", data)
 	}
 }
