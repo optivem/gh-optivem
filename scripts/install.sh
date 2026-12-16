@@ -42,17 +42,6 @@ if ! git diff --quiet 2>/dev/null || ! git diff --cached --quiet 2>/dev/null; th
 fi
 DEV_VERSION="dev-${SHA}"
 
-# Bundle shop's GCP setup files (internal/scaffolding/cloudsetup/files.txt) from
-# the latest meta-v* release of optivem/shop, so `gh optivem cloud setup|teardown|domains`
-# works from this build. A failure only warns: the rest of the CLI works without them.
-SHOP_TAG=$(gh release list -R optivem/shop --limit 100 --json tagName -q '.[].tagName' 2>/dev/null | grep '^meta-v' | head -n 1 || true)
-if [[ -n "$SHOP_TAG" ]]; then
-  log "bundle cloud setup files from optivem/shop ${SHOP_TAG}"
-  bash scripts/bundle-cloud-setup.sh --ref "$SHOP_TAG" >/dev/null \
-    || echo "${C_RED}[install] WARNING:${C_RESET} cloud setup files not bundled; gh optivem cloud will not run" >&2
-else
-  echo "${C_RED}[install] WARNING:${C_RESET} no meta-v* release of optivem/shop found; gh optivem cloud will not run" >&2
-fi
 # No .exe suffix, even on Windows: `gh` runs <repo>/gh-optivem on every OS (via sh on Windows).
 log "go build -o gh-optivem . (version=${DEV_VERSION})"
 go build -ldflags "-X github.com/optivem/gh-optivem/internal/kernel/version.Version=${DEV_VERSION}" -o gh-optivem .

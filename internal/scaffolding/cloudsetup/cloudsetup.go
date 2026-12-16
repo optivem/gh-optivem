@@ -1,7 +1,6 @@
-// Package cloudsetup names shop's GCP setup files that gh-optivem shares, in
-// one list (files.txt), embeds the copy of them bundled at build time
-// (bundle/, filled by scripts/bundle-cloud-setup.sh from optivem/shop), and
-// runs them for `gh optivem cloud` (run.go).
+// Package cloudsetup names the GCP setup files gh-optivem owns, in one list
+// (files.txt), embeds them (bundle/), and runs them for `gh optivem cloud`
+// (run.go).
 package cloudsetup
 
 import (
@@ -60,8 +59,8 @@ func Scripts() []string {
 	return out
 }
 
-// Bundle returns the files bundled at build time, rooted at the shop repo
-// root, and whether the build bundled any (a plain go build bundles none).
+// Bundle returns the embedded setup files, rooted at the bundle directory,
+// and whether it holds any.
 func Bundle() (fs.FS, bool) {
 	sub, err := fs.Sub(bundleFS, "bundle")
 	if err != nil {
