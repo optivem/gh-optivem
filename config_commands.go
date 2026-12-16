@@ -313,6 +313,7 @@ func runConfigValidate(yamlPath string) (string, error) {
 // this config" — and is expected to fail in that intermediate state.
 func newConfigPreflightCmd() *cobra.Command {
 	var workspace string
+	var allConfigs bool
 	cmd := &cobra.Command{
 		Use:   "preflight",
 		Short: "Validate gh-optivem.yaml and check its declared paths exist on disk",
@@ -326,11 +327,18 @@ Exits 0 when both schema and on-disk layout check out, non-zero with one
 multi-line error block listing every failure otherwise.`,
 		Example: `  gh optivem config preflight
   gh optivem config preflight --workspace /abs/path/to/workspace
-  gh optivem -c ./gh-optivem.myrepo-monolith.yaml config preflight`,
+  gh optivem -c ./gh-optivem.myrepo-monolith.yaml config preflight
+  gh optivem config preflight --all-configs`,
 		Run: func(cmd *cobra.Command, args []string) {
-			path, _ := projectconfig.ResolvePath(projectConfigPath)
 			cwd, err := os.Getwd()
 			exitOnError(err)
+			if allConfigs {
+				exitOnError(runConfigPreflightAll(os.Stdout, ".", func(cfg *projectconfig.Config) (preflight.Options, error) {
+					return defaultPreflightOptions(cfg, workspace, cwd)
+				}))
+				return
+			}
+			path, _ := projectconfig.ResolvePath(projectConfigPath)
 			validated, err := runConfigPreflight(path, func(cfg *projectconfig.Config) (preflight.Options, error) {
 				return defaultPreflightOptions(cfg, workspace, cwd)
 			})
@@ -339,7 +347,21 @@ multi-line error block listing every failure otherwise.`,
 		},
 	}
 	cmd.Flags().StringVar(&workspace, "workspace", "", "Workspace root containing one clone per repo (default: parent directory of CWD). Each clone dir must be named after the repo-name component of its slug; symlink outliers into place.")
+	cmd.Flags().BoolVar(&allConfigs, "all-configs", false, allConfigsFlagUsage)
 	return cmd
+}
+
+// runConfigPreflightAll runs runConfigPreflight over every gh-optivem-*.yaml
+// in dir (legacy variants included), prints one summary and returns an error
+// when any config fails.
+func runConfigPreflightAll(out io.Writer, dir string, optsFor func(*projectconfig.Config) (preflight.Options, error)) error {
+	return runConfigForAll(out, dir, "config preflight", func(path string) error {
+		validated, err := runConfigPreflight(path, optsFor)
+		if err == nil {
+			fmt.Fprintf(out, "%s passes preflight\n", validated)
+		}
+		return err
+	})
 }
 
 // newConfigMigrateCmd implements `gh optivem config migrate`. It upgrades

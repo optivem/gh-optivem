@@ -144,3 +144,36 @@ func TestRunConfigForAll_Validate(t *testing.T) {
 		t.Errorf("summary lacks the failure:\n%s", out.String())
 	}
 }
+
+func TestRunConfigPreflightAll_ReportsEveryFailingConfig(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := configinit.Run(monolithMonorepoFlags(), filepath.Join(dir, "gh-optivem-monolith-java.yaml"), false); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "gh-optivem-broken.yaml"), []byte("repo-strategy: bogus\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prev := projectConfigPath
+	t.Cleanup(func() { projectConfigPath = prev })
+	projectConfigPath = ""
+	var out bytes.Buffer
+	// The seeded config's tier directories do not exist, so it fails preflight too.
+	err := runConfigPreflightAll(&out, dir, offlinePreflightOpts(dir, dir))
+	if err == nil || !strings.Contains(err.Error(), "2 of 2 config(s) failed") ||
+		!strings.Contains(err.Error(), "gh-optivem-broken.yaml") || !strings.Contains(err.Error(), "gh-optivem-monolith-java.yaml") {
+		t.Errorf("preflight --all-configs error = %v", err)
+	}
+	if !strings.Contains(out.String(), "SUMMARY: config preflight") {
+		t.Errorf("no summary:\n%s", out.String())
+	}
+}
+
+func TestRunConfigPreflightAll_NoConfig_Errors(t *testing.T) {
+	prev := projectConfigPath
+	t.Cleanup(func() { projectConfigPath = prev })
+	projectConfigPath = ""
+	dir := t.TempDir()
+	if err := runConfigPreflightAll(&bytes.Buffer{}, dir, offlinePreflightOpts(dir, dir)); err == nil {
+		t.Fatal("expected an error with no config")
+	}
+}

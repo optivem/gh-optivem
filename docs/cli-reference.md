@@ -249,7 +249,7 @@ A repo of many variants keeps one `gh-optivem-<variant>.yaml` per variant. `conf
 
 `config init` accepts the same YAML-affecting flags as `gh optivem init` (`--owner`, `--repo`, `--system-name`, `--arch`, `--repo-strategy`, `--monolith-lang` / `--backend-lang` / `--frontend-lang`, `--test-lang`, `--project-url`, `--license`, plus the `--system-path` / `--system-test-path` / `--backend-path` / `--frontend-path` tier-path overrides). On a TTY with no required flags set, it drops into the same interactive prompt the `init` command uses. Extra flags: `--force` (overwrite an existing file) and `--dir <dir>` (target directory; ignored when `--config` is set).
 
-`config preflight` accepts `--workspace <dir>` to point at a non-default workspace root (default: parent directory of CWD). `config validate` and `config migrate` take no flags beyond the root-level `--config`.
+`config preflight` accepts `--workspace <dir>` to point at a non-default workspace root (default: parent directory of CWD), and `--all-configs` to run over every `gh-optivem-*.yaml` in the current directory (one summary, non-zero exit when any fails). `config validate` and `config migrate` take no flags beyond the root-level `--config`.
 
 ```bash
 gh optivem config init --owner acme --repo page-turner \
@@ -257,6 +257,7 @@ gh optivem config init --owner acme --repo page-turner \
     --test-lang java --project-url https://github.com/acme/page-turner
 gh optivem -c ./gh-optivem.myrepo.yaml config validate
 gh optivem config preflight --workspace /abs/path/to/workspace
+gh optivem config preflight --all-configs
 ```
 
 ## Project kind (`kind:`)
