@@ -295,7 +295,7 @@ func TestResolveUseCaseSelectionRejectsTestCombo(t *testing.T) {
 // a missing spec dir is an error.
 func TestLoadSpecUseCasesReadsSpecDir(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("specDir: specs\nresults: \"**/*.xml\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("specDir: specs\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := loadSpecUseCases(root); err == nil {
@@ -333,11 +333,12 @@ func TestSpecResultFilesListsSpecResults(t *testing.T) {
 		t.Fatal("no spec.yaml must disable the merge")
 	}
 	for p, body := range map[string]string{
-		"spec.yaml":           "results: \"results/*.xml\"\nexclude: \"results/skip.xml\"\n",
-		"results/a.xml":       "<testsuite/>",
-		"results/skip.xml":    "<testsuite/>",
-		"results/sub/b.xml":   "<testsuite/>",
-		"elsewhere/other.xml": "<testsuite/>",
+		"spec.yaml":                       "exclude: \"results/junit-results/skip.xml\"\n",
+		"gh-optivem.yaml":                 "system-test:\n  path: results\n  lang: typescript\n",
+		"results/junit-results/a.xml":     "<testsuite/>",
+		"results/junit-results/skip.xml":  "<testsuite/>",
+		"results/junit-results/sub/b.xml": "<testsuite/>",
+		"elsewhere/other.xml":             "<testsuite/>",
 	} {
 		full := filepath.Join(dir, p)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -355,7 +356,7 @@ func TestSpecResultFilesListsSpecResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{filepath.Join(dir, "results", "a.xml")}; !reflect.DeepEqual(got, want) {
+	if want := []string{filepath.Join(dir, "results", "junit-results", "a.xml")}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }

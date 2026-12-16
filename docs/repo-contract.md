@@ -70,9 +70,8 @@ suites:
 ```
 
 ```yaml
-# spec.yaml (optional)
+# spec.yaml (optional; the results path comes from gh-optivem.yaml's system-test lang and path)
 specDir: docs/use-cases
-results: "**/test-results/**/*.xml"
 ```
 
 Run `gh optivem doctor` to see what your repo still misses.

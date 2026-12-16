@@ -37,7 +37,8 @@ func writeSpecFixture(t *testing.T, uc string) string {
 	must(os.MkdirAll(filepath.Join(dir, "build", "test-results"), 0o755))
 	must(os.WriteFile(filepath.Join(dir, "docs", "use-cases", "uc1.md"), []byte(uc), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "build", "test-results", "a.xml"), []byte(specTestXML), 0o644))
-	must(os.WriteFile(filepath.Join(dir, "spec.yaml"), []byte("results: \"**/test-results/*.xml\"\n"), 0o644))
+	must(os.WriteFile(filepath.Join(dir, "spec.yaml"), []byte("threshold: 100\n"), 0o644))
+	must(os.WriteFile(filepath.Join(dir, "gh-optivem.yaml"), []byte("system-test:\n  path: .\n  lang: java\n"), 0o644))
 	return filepath.Join(dir, "spec.yaml")
 }
 
@@ -120,5 +121,18 @@ func TestSpecValidate(t *testing.T) {
 	code, err = runSpecValidate(specOptions{Config: writeSpecFixture(t, bad)}, &out)
 	if err != nil || code != spec.ExitGateFailed {
 		t.Fatalf("duplicate id: code=%d err=%v", code, err)
+	}
+}
+
+// spec check derives its results path from gh-optivem.yaml next to spec.yaml;
+// without it there is no results path, which is a configuration error.
+func TestSpecCheck_NoProjectConfigIsAnError(t *testing.T) {
+	cfg := writeSpecFixture(t, specTestUseCase)
+	if err := os.Remove(filepath.Join(filepath.Dir(cfg), "gh-optivem.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if _, err := runSpecCheck(specOptions{Config: cfg, Mode: spec.ModeLenient}, nil, &out, true); err == nil || !strings.Contains(err.Error(), "gh-optivem.yaml") {
+		t.Fatalf("want an error naming gh-optivem.yaml, got %v", err)
 	}
 }

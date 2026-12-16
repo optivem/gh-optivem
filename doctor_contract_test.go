@@ -62,7 +62,7 @@ func fullContractRepo(t *testing.T) string {
 	writeContractFile(t, dir, "systems.yaml", "systems:\n  - label: real\n    composeFile: docker-compose.yml\n")
 	writeContractFile(t, dir, "docker-compose.yml", "services: {}\n")
 	writeContractFile(t, dir, "tests.yaml", "suites:\n  - id: acceptance-api\n    name: Acceptance\n    command: npm test\n")
-	writeContractFile(t, dir, "spec.yaml", "specDir: docs/use-cases\nresults: \"**/*.xml\"\n")
+	writeContractFile(t, dir, "spec.yaml", "specDir: docs/use-cases\n")
 	writeContractFile(t, dir, "docs/use-cases/uc-001.md", "---\nid: UC-001\n---\n# Place order\n\n- UC-001.1: an order is placed\n")
 	return dir
 }

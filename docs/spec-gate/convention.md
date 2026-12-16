@@ -169,12 +169,13 @@ The report also lists:
 
 ## 8. `spec.yaml`
 
-Located at the repository root.
+Located at the repository root, next to `gh-optivem.yaml`. One `spec.yaml` holds the criteria settings; there is no per-language spec file.
+
+The JUnit XML results path is not set here: it is derived from `gh-optivem.yaml`'s `system-test` `lang` and `path` (java: `<path>/build/test-results/**/*.xml`, dotnet: `<path>/SystemTests/TestResults/junit/*.xml`, typescript: `<path>/junit-results/*.xml`). A `results` key is a configuration error; `gh optivem migrate spec` removes it and merges any `spec-<lang>.yaml` files into `spec.yaml`.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `specDir` | string | `docs/use-cases` | Directory of use-case markdown files |
-| `results` | string (glob) or list | none (required) | JUnit XML result files, for example `**/build/test-results/**/*.xml` |
 | `threshold` | number 0-100 | `100` | Minimum spec coverage in strict mode |
 | `waivers` | list | `[]` | Waiver entries (section 6) |
 | `exclude` | list of globs | `[]` | Result files to ignore, for example `**/legacy/**` |
@@ -304,7 +305,7 @@ The criteria are checked while a story is implemented, not by a permanent gate. 
 - After the acceptance tests are written and must fail: each of the story's criteria is In progress or Failing. Planned (no test yet) or Verified (already passing) fails the step.
 - After the system is implemented and the tests must pass: each is Verified. For a channelled system the per-channel verify runs skip the check (one channel's JUnit results cover only that channel), so it runs once more over the whole acceptance suite after the last channel is green (`CHECK_STORY_CRITERIA_GREEN`).
 
-A mismatch fails the run and names each criterion with its state; there is no loopback. The check is skipped, with a printed notice, when `spec.yaml` is absent or has no `results`. It reads the same inputs as `gh optivem spec check` (the use cases, `spec.yaml` and the JUnit XML).
+A mismatch fails the run and names each criterion with its state; there is no loopback. The check is skipped, with a printed notice, when `spec.yaml` is absent or no results path can be derived (no `gh-optivem.yaml` or no `system-test` lang). It reads the same inputs as `gh optivem spec check` (the use cases, `spec.yaml` and the JUnit XML).
 
 When the whole-suite check passes, `APPLY_AC_POLICY` deletes the story's criteria from the use cases, and `COMMIT_AC_POLICY` commits that deletion as its own commit (not part of the cycle's other commits). From then on the tagged tests are the spec: `gh optivem spec generate` (section 12) renders them as readable Gherkin, and `spec check` / `spec status` keep reporting a deleted criterion as delivered.
 

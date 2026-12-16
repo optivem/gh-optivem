@@ -186,15 +186,16 @@ func loadSpecInputs(configFile string, needResults bool) (specInputs, error) {
 	if !needResults {
 		return in, nil
 	}
-	if err := cfg.RequireResults(); err != nil {
+	results, err := spec.ResultsFromProject(base)
+	if err != nil {
 		return specInputs{}, err
 	}
-	files, err := expandResultGlobs(base, cfg.Results, cfg.Exclude)
+	files, err := expandResultGlobs(base, results, cfg.Exclude)
 	if err != nil {
 		return specInputs{}, err
 	}
 	if len(files) == 0 {
-		return specInputs{}, fmt.Errorf("no JUnit XML files matched results %v (excluding %v) under %s; run the tests first or fix spec.yaml", []string(cfg.Results), []string(cfg.Exclude), base)
+		return specInputs{}, fmt.Errorf("no JUnit XML files matched results %v (derived from %s's system-test; excluding %v) under %s; run the tests first", results, spec.ProjectConfigFile, []string(cfg.Exclude), base)
 	}
 	in.tests, err = spec.ReadJUnitFiles(files)
 	if err != nil {
@@ -313,7 +314,7 @@ func runSpecValidate(opts specOptions, out io.Writer) (int, error) {
 	return spec.ExitGateFailed, nil
 }
 
-// expandResultGlobs resolves the spec.yaml results globs under base; see
+// expandResultGlobs resolves the results globs under base; see
 // spec.ExpandResultGlobs.
 func expandResultGlobs(base string, patterns, excludes []string) ([]string, error) {
 	return spec.ExpandResultGlobs(base, patterns, excludes)

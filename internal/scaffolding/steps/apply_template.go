@@ -1,10 +1,8 @@
 package steps
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/config"
@@ -160,10 +158,10 @@ func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string,
 
 	templates.CopyVersion(shop, repoDir, arch, systemLang)
 
-	// Spec-coverage gate inputs (spec.yaml, spec-<testLang>.yaml and the use-case
-	// markdown) land at the repo root: the acceptance gate's spec-gate step reads
-	// ./spec-<test-language>.yaml and ATDD's `gh optivem spec generate` ./spec.yaml.
-	copySpec(shop, repoDir, testLang)
+	// Spec-coverage gate inputs (one spec.yaml and the use-case markdown) land at
+	// the repo root, where `gh optivem spec check` and `spec generate` read
+	// ./spec.yaml; the results path comes from gh-optivem.yaml's system-test.
+	copySpec(shop, repoDir)
 
 	// Regenerate ChannelType from the declared channel set (the SSoT), replacing
 	// the verbatim copy. DefaultChannels() is the scaffold-authoritative set —
@@ -224,66 +222,21 @@ func specResultsReplacements() [][2]string {
 	return out
 }
 
-// specResultsGlobs is spec.yaml's results glob per non-Java test language, in
-// the scaffold's flat system-test/ layout. Shop's spec.yaml only names the
-// Java Gradle JUnit XML, so for the other languages the glob is replaced with
-// where that language's runner (per shop's system-test/<lang>/tests.yaml)
-// writes JUnit XML, the format internal/spec reads:
-//   - dotnet: `dotnet test --logger 'junit;LogFilePath=TestResults/junit/<suite>.xml'`
-//     run in SystemTests/ (JunitXml.TestLogger writes xUnit traits as
-//     testcase properties).
-//   - typescript: Playwright's junit reporter writes
-//     junit-results/<PLAYWRIGHT_JUNIT_OUTPUT_NAME> (annotations become
-//     testcase properties).
-var specResultsGlobs = map[string]string{
-	"dotnet":     Names.TargetSystemTestDir + "/SystemTests/TestResults/junit/*.xml",
-	"typescript": Names.TargetSystemTestDir + "/junit-results/*.xml",
-}
-
-// specResultsKeyRe / specResultsItemRe match spec.yaml's results key and the YAML list items
-// that may follow it.
-var (
-	specResultsKeyRe  = regexp.MustCompile(`^results:`)
-	specResultsItemRe = regexp.MustCompile(`^\s+-\s`)
-)
-
-// setSpecResults replaces spec.yaml's results value (scalar or block list)
-// with the single glob, leaving every other key untouched.
-func setSpecResults(content, glob string) string {
-	lines := strings.Split(content, "\n")
-	out := make([]string, 0, len(lines))
-	for i := 0; i < len(lines); i++ {
-		if !specResultsKeyRe.MatchString(lines[i]) {
-			out = append(out, lines[i])
-			continue
-		}
-		out = append(out, fmt.Sprintf("results: %q", glob))
-		for i+1 < len(lines) && specResultsItemRe.MatchString(lines[i+1]) {
-			i++
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
 // copySpec copies shop's spec-coverage gate config and use-case markdown into
 // repoDir:
-//   - spec.yaml, the shared settings (`spec validate`, ATDD's `spec generate`).
-//     Its results globs, when shop still has them, are flattened to the
-//     system-test/ layout and, for a non-Java test language, replaced with that
-//     language's result output (specResultsGlobs).
-//   - spec-<testLang>.yaml, the per-language gate config the acceptance stage's
-//     spec-gate step reads (`spec check --config spec-<test-language>.yaml`).
-//     Shop's file already names that language's results, so only the
-//     system-test/<lang>/ paths are flattened.
+//   - one spec.yaml with the criteria settings only (specDir, exclude,
+//     threshold, ...). A results key shop may still carry is dropped: the
+//     results path is derived from gh-optivem.yaml's system-test lang and path.
+//     Shop's per-language spec-<lang>.yaml files are not copied.
 //   - the use cases, from the specDir shop's spec.yaml names, so a shop move of
 //     that folder is followed rather than silently dropped.
 //
-// Each copy is skipped when the shop ref predates it, but a specDir that shop
-// names and does not have is fatal: the gate would ship with no use cases.
+// The copy is skipped when the shop ref predates spec.yaml, but a specDir that
+// shop names and does not have is fatal: the gate would ship with no use cases.
 // System-name placeholders are rewritten later by ReplaceSystemName, like every
-// other scaffolded text file. Legacy results are already kept out by the
-// configs' exclude (**/legacy/**), so --no-legacy needs no special handling.
-func copySpec(shop, repoDir, testLang string) {
+// other scaffolded text file. Legacy results are kept out by the config's
+// exclude (**/legacy/**), so --no-legacy needs no special handling.
+func copySpec(shop, repoDir string) {
 	src := filepath.Join(shop, Names.ShopSpecFile)
 	data, err := os.ReadFile(src)
 	if os.IsNotExist(err) {
@@ -292,20 +245,10 @@ func copySpec(shop, repoDir, testLang string) {
 	if err != nil {
 		log.Fatalf("Read %s: %v", src, err)
 	}
-	content := flattenSpecResults(string(data))
-	if glob, ok := specResultsGlobs[testLang]; ok {
-		content = setSpecResults(content, glob)
-	}
+	content := flattenSpecResults(spec.StripResults(string(data)))
 	writeSpecFile(repoDir, Names.ShopSpecFile, content)
 
-	langFile := specLangFile(testLang)
-	if langData, err := os.ReadFile(filepath.Join(shop, langFile)); err == nil {
-		writeSpecFile(repoDir, langFile, flattenSpecResults(string(langData)))
-	} else if !os.IsNotExist(err) {
-		log.Fatalf("Read %s: %v", filepath.Join(shop, langFile), err)
-	}
-
-	cfg, err := spec.ParseConfig(data)
+	cfg, err := spec.ParseConfig([]byte(content))
 	if err != nil {
 		log.Fatalf("Parse %s: %v", src, err)
 	}
@@ -319,13 +262,8 @@ func copySpec(shop, repoDir, testLang string) {
 	copyDir(ucSrc, filepath.Join(repoDir, filepath.FromSlash(cfg.SpecDir)))
 }
 
-// specLangFile is shop's per-language spec gate config for testLang.
-func specLangFile(testLang string) string {
-	return "spec-" + testLang + ".yaml"
-}
-
-// flattenSpecResults rewrites shop's system-test/<lang>/ paths to the flat
-// system-test/ layout.
+// flattenSpecResults rewrites shop's system-test/<lang>/ paths (e.g. in
+// exclude) to the flat system-test/ layout.
 func flattenSpecResults(content string) string {
 	for _, r := range specResultsReplacements() {
 		content = strings.ReplaceAll(content, r[0], r[1])

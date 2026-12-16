@@ -255,9 +255,11 @@ var criterionIDPattern = regexp.MustCompile(`^UC-\d+\.\d+$`)
 
 // storySpecReport builds the spec report from spec.yaml, the use cases and
 // the JUnit results it points at, the same inputs as `gh optivem spec check`.
-// spec.yaml is optional: when it is absent or has no results:, the check cannot
-// run and skip carries the reason for the caller's notice. An unreadable or
-// malformed spec.yaml, or a results glob that matches nothing, is an error.
+// The results path is derived from gh-optivem.yaml's system-test. spec.yaml is
+// optional: when it is absent, or no results path can be derived, the check
+// cannot run and skip carries the reason for the caller's notice. An
+// unreadable or malformed spec.yaml, or a results glob that matches nothing,
+// is an error.
 //
 // files are the JUnit files the report was built from.
 func (a actions) storySpecReport() (rep spec.Report, files []string, skip string, err error) {
@@ -273,19 +275,23 @@ func (a actions) storySpecReport() (rep spec.Report, files []string, skip string
 		}
 		return rep, nil, "", err
 	}
-	if len(cfg.Results) == 0 {
-		return rep, nil, cfgFile + " has no results: (the spec gate is not configured)", nil
+	results, rerr := spec.ResultsFromProject(root)
+	if rerr != nil {
+		if errors.Is(rerr, fs.ErrNotExist) || errors.Is(rerr, spec.ErrNoSystemTest) {
+			return rep, nil, "no results path: " + rerr.Error() + " (the spec gate is not configured)", nil
+		}
+		return rep, nil, "", rerr
 	}
 	ucs, _, err := a.loadUseCases()
 	if err != nil {
 		return rep, nil, "", err
 	}
-	files, err = spec.ExpandResultGlobs(root, cfg.Results, cfg.Exclude)
+	files, err = spec.ExpandResultGlobs(root, results, cfg.Exclude)
 	if err != nil {
 		return rep, nil, "", err
 	}
 	if len(files) == 0 {
-		return rep, nil, "", fmt.Errorf("no JUnit XML files matched results %v (excluding %v) under %s; the acceptance run writes them", []string(cfg.Results), []string(cfg.Exclude), root)
+		return rep, nil, "", fmt.Errorf("no JUnit XML files matched results %v (excluding %v) under %s; the acceptance run writes them", results, []string(cfg.Exclude), root)
 	}
 	tests, err := spec.ReadJUnitFiles(files)
 	if err != nil {

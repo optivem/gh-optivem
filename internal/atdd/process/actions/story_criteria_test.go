@@ -11,15 +11,25 @@ import (
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
+// writeCriteriaProjectConfig writes a gh-optivem.yaml whose typescript
+// system-test at results/ puts the JUnit results under results/junit-results/.
+func writeCriteriaProjectConfig(t *testing.T, root string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "gh-optivem.yaml"), []byte("system-test:\n  path: results\n  lang: typescript\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // criteriaRepo builds a repo with the two-criterion use case, a spec.yaml and a
 // JUnit file with the given <testcase> elements.
 func criteriaRepo(t *testing.T, cases string) string {
 	t.Helper()
 	root := mergeRepo(t, mergeTestUseCase)
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("results:\n  - results/*.xml\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("threshold: 100\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "results")
+	writeCriteriaProjectConfig(t, root)
+	dir := filepath.Join(root, "results", "junit-results")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +232,7 @@ func TestCheckStoryCriteria_UnconfiguredSkipsWithNotice(t *testing.T) {
 
 func TestCheckStoryCriteria_RealFailuresAreErrors(t *testing.T) {
 	root := mergeRepo(t, mergeTestUseCase)
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("results: [unterminated\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("exclude: [unterminated\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a := newActions(Deps{RepoPath: root})
@@ -230,9 +240,10 @@ func TestCheckStoryCriteria_RealFailuresAreErrors(t *testing.T) {
 		t.Error("malformed spec.yaml must error")
 	}
 	root = mergeRepo(t, mergeTestUseCase)
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("results:\n  - nothing/*.xml\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("threshold: 100\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeCriteriaProjectConfig(t, root)
 	a = newActions(Deps{RepoPath: root})
 	assertCriteriaOutcome(t, a.checkStoryCriteriaVerified(criteriaCtx("acceptance", "UC-001.1")), "no JUnit XML files matched")
 }

@@ -107,7 +107,7 @@ func scaffoldedUseCasesPath(shop string) string {
 	if err != nil {
 		log.Fatalf("Read %s: %v", src, err)
 	}
-	sc, err := spec.ParseConfig(data)
+	sc, err := spec.ParseConfig([]byte(spec.StripResults(string(data))))
 	if err != nil {
 		log.Fatalf("Parse %s: %v", src, err)
 	}

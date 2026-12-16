@@ -274,7 +274,7 @@ func checkTests(cfg *projectconfig.Config, base string) contractItem {
 // checkSpec checks spec.yaml and the use cases it points at. Both are optional
 // for `implement` (it falls back to docs/use-cases); `gh optivem spec` needs them.
 func checkSpec(base string) []contractItem {
-	const fix = "`specDir: docs/use-cases` and `results: \"**/test-results/**/*.xml\"` in spec.yaml"
+	const fix = "`specDir: docs/use-cases` in spec.yaml (the results path comes from gh-optivem.yaml's system-test)"
 	cfg, err := spec.LoadConfig(filepath.Join(base, specConfigFile))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -284,8 +284,8 @@ func checkSpec(base string) []contractItem {
 		return []contractItem{{Name: specConfigFile, Problem: fmt.Sprintf("spec.yaml is invalid (%v)", err), Fix: fix}}
 	}
 	items := []contractItem{}
-	if rerr := cfg.RequireResults(); rerr != nil {
-		items = append(items, contractItem{Name: "spec.yaml results", Problem: "missing results in spec.yaml (JUnit XML glob, needed by `gh optivem spec`)", Fix: "`results: \"**/test-results/**/*.xml\"`"})
+	if _, rerr := spec.ResultsFromProject(base); rerr != nil {
+		items = append(items, contractItem{Name: "spec results path", Problem: fmt.Sprintf("no JUnit results path for `gh optivem spec` (%v)", rerr), Fix: "`system-test:` with `lang:` and `path:` in gh-optivem.yaml"})
 	} else {
 		items = append(items, contractItem{Name: specConfigFile, OK: true})
 	}

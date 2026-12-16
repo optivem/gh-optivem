@@ -194,18 +194,22 @@ still exist in the tests tree (a renamed or deleted class's file stays gone).
 	return cmd
 }
 
-// specResultFiles returns a lister for the JUnit XML result files spec.yaml
-// (in root) names under `results`, minus `exclude` — the files `spec status`
-// reads. It returns nil when there is no spec.yaml or it names no results, so
-// a filtered run has nothing to merge.
+// specResultFiles returns a lister for the JUnit XML result files `spec
+// status` reads: the results path derived from root's gh-optivem.yaml
+// system-test, minus spec.yaml's `exclude`. It returns nil when there is no
+// spec.yaml or no results path can be derived, so a filtered run has nothing
+// to merge.
 func specResultFiles(root string) func() ([]string, error) {
-	cfgPath := filepath.Join(root, defaultSpecConfig)
-	cfg, err := spec.LoadConfig(cfgPath)
-	if err != nil || len(cfg.Results) == 0 {
+	cfg, err := spec.LoadConfig(filepath.Join(root, defaultSpecConfig))
+	if err != nil {
+		return nil
+	}
+	results, err := spec.ResultsFromProject(root)
+	if err != nil {
 		return nil
 	}
 	return func() ([]string, error) {
-		return expandResultGlobs(filepath.Dir(cfgPath), cfg.Results, cfg.Exclude)
+		return expandResultGlobs(root, results, cfg.Exclude)
 	}
 }
 

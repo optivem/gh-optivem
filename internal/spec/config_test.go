@@ -1,6 +1,8 @@
 package spec
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +12,6 @@ import (
 
 func TestParseConfigFull(t *testing.T) {
 	c, err := ParseConfig([]byte(`specDir: specs
-results: "**/build/test-results/**/*.xml"
 threshold: 90
 exclude: ["**/legacy/**"]
 flags: [dark]
@@ -23,7 +24,7 @@ waivers:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.SpecDir != "specs" || len(c.Results) != 1 || c.ThresholdValue() != 90 {
+	if c.SpecDir != "specs" || c.ThresholdValue() != 90 {
 		t.Fatalf("%+v", c)
 	}
 	if len(c.Waivers) != 1 || c.Waivers[0].Until != "2026-12-31" || len(c.Exclude) != 1 || c.Flags[0] != "dark" {
@@ -32,16 +33,15 @@ waivers:
 }
 
 func TestParseConfigDefaultsAndList(t *testing.T) {
-	c, err := ParseConfig([]byte("results: [a.xml, b.xml]\n"))
+	c, err := ParseConfig([]byte("exclude: [a.xml, b.xml]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.SpecDir != DefaultSpecDir || c.ThresholdValue() != 100 || len(c.Results) != 2 || c.RequireResults() != nil {
+	if c.SpecDir != DefaultSpecDir || c.ThresholdValue() != 100 || len(c.Exclude) != 2 {
 		t.Fatalf("%+v", c)
 	}
-	empty, err := ParseConfig(nil)
-	if err != nil || empty.RequireResults() == nil {
-		t.Fatalf("empty: %+v %v", empty, err)
+	if _, err := ParseConfig(nil); err != nil {
+		t.Fatalf("empty: %v", err)
 	}
 }
 
@@ -52,7 +52,7 @@ func TestParseConfigErrors(t *testing.T) {
 		"missing field": "waivers:\n  - id: UC-001.1\n    reason: r\n    until: 2026-01-01\n",
 		"bad date":      "waivers:\n  - id: UC-001.1\n    reason: r\n    approver: a\n    until: soon\n",
 		"duplicate":     "waivers:\n  - {id: UC-001.1, reason: r, approver: a, until: 2026-01-01}\n  - {id: UC-001.1, reason: r, approver: a, until: 2026-01-01}\n",
-		"bad results":   "results: {a: b}\n",
+		"bad exclude":   "exclude: {a: b}\n",
 	}
 	for name, in := range cases {
 		if _, err := ParseConfig([]byte(in)); err == nil {
@@ -63,7 +63,7 @@ func TestParseConfigErrors(t *testing.T) {
 
 func TestLoadConfig(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "spec.yaml")
-	if err := os.WriteFile(p, []byte("results: x.xml\n"), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte("threshold: 90\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadConfig(p); err != nil {
@@ -86,9 +86,9 @@ func TestWaiverExpired(t *testing.T) {
 
 func TestParseConfigCriteriaAtGreen(t *testing.T) {
 	for in, want := range map[string]string{
-		"results: a.xml\n":                          CriteriaDelete,
-		"results: a.xml\ncriteriaAtGreen: delete\n": CriteriaDelete,
-		"results: a.xml\ncriteriaAtGreen: keep\n":   CriteriaKeep,
+		"specDir: s\n":                          CriteriaDelete,
+		"specDir: s\ncriteriaAtGreen: delete\n": CriteriaDelete,
+		"specDir: s\ncriteriaAtGreen: keep\n":   CriteriaKeep,
 	} {
 		c, err := ParseConfig([]byte(in))
 		if err != nil || c.CriteriaAtGreen != want {
@@ -98,5 +98,62 @@ func TestParseConfigCriteriaAtGreen(t *testing.T) {
 	_, err := ParseConfig([]byte("criteriaAtGreen: remove\n"))
 	if err == nil || !strings.Contains(err.Error(), "criteriaAtGreen") || !strings.Contains(err.Error(), "delete") || !strings.Contains(err.Error(), "keep") {
 		t.Errorf("invalid value error = %v", err)
+	}
+}
+
+func TestParseConfigRejectsResultsWithMigrateHint(t *testing.T) {
+	_, err := ParseConfig([]byte("specDir: s\nresults: \"**/*.xml\"\n"))
+	if err == nil || !strings.Contains(err.Error(), "gh-optivem.yaml") || !strings.Contains(err.Error(), "migrate spec") {
+		t.Fatalf("want a results error naming gh-optivem.yaml and migrate spec, got %v", err)
+	}
+}
+
+func TestResultsGlobsPerLang(t *testing.T) {
+	for _, tc := range []struct{ lang, dir, want string }{
+		{"java", "system-test", "system-test/build/test-results/**/*.xml"},
+		{"dotnet", "./system-test/dotnet/", "system-test/dotnet/SystemTests/TestResults/junit/*.xml"},
+		{"typescript", ".", "junit-results/*.xml"},
+		{"typescript", "", "junit-results/*.xml"},
+	} {
+		got, err := ResultsGlobs(tc.lang, tc.dir)
+		if err != nil || len(got) != 1 || got[0] != tc.want {
+			t.Errorf("ResultsGlobs(%q, %q) = %v, %v; want %q", tc.lang, tc.dir, got, err, tc.want)
+		}
+	}
+	if _, err := ResultsGlobs("php", "x"); err == nil {
+		t.Error("unknown lang: want an error")
+	}
+}
+
+func TestResultsFromProject(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := ResultsFromProject(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing gh-optivem.yaml: want fs.ErrNotExist, got %v", err)
+	}
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, ProjectConfigFile), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("system:\n  lang: java\n")
+	if _, err := ResultsFromProject(dir); !errors.Is(err, ErrNoSystemTest) {
+		t.Fatalf("no system-test: want ErrNoSystemTest, got %v", err)
+	}
+	write("schema-version: 3\nsystem-test:\n  path: system-test\n  lang: java\n  repo: acme/shop\n")
+	got, err := ResultsFromProject(dir)
+	if err != nil || len(got) != 1 || got[0] != "system-test/build/test-results/**/*.xml" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func TestStripResults(t *testing.T) {
+	in := "# gate\nspecDir: s\nresults:\n  - a/*.xml\n  - b/*.xml\nexclude:\n  - \"**/legacy/**\"\nresults2: keep\nthreshold: 90\n"
+	want := "# gate\nspecDir: s\nexclude:\n  - \"**/legacy/**\"\nresults2: keep\nthreshold: 90\n"
+	if got := StripResults(in); got != want {
+		t.Errorf("StripResults block list:\n%q\nwant\n%q", got, want)
+	}
+	if got := StripResults("results: \"x/*.xml\"\nthreshold: 90\n"); got != "threshold: 90\n" {
+		t.Errorf("StripResults scalar = %q", got)
 	}
 }
