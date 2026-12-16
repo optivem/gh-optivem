@@ -9,6 +9,10 @@ on:
         default: ''
         type: string
 
+concurrency:
+  group: gh-release-stage
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
