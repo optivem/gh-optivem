@@ -149,3 +149,47 @@ func commandsFor(lang string) ([]string, error) {
 			lang, projectconfig.LangDotnet, projectconfig.LangJava, projectconfig.LangTypescript)
 	}
 }
+
+// lintCommandsFor returns the lint / format-check sequence for lang, the one
+// the repos' own pre-commit scripts run after compiling: checkstyle for java,
+// the project's lint script for typescript (skipped when package.json has
+// none), `dotnet format --verify-no-changes` for dotnet.
+func lintCommandsFor(lang string) ([]string, error) {
+	switch lang {
+	case projectconfig.LangDotnet:
+		return []string{"dotnet format --verify-no-changes --verbosity quiet"}, nil
+	case projectconfig.LangJava:
+		return []string{`.\gradlew.bat checkstyleMain`}, nil
+	case projectconfig.LangTypescript:
+		return []string{"npm run lint --if-present --silent"}, nil
+	default:
+		return nil, fmt.Errorf("lint: unsupported lang %q (want one of %q, %q, %q)",
+			lang, projectconfig.LangDotnet, projectconfig.LangJava, projectconfig.LangTypescript)
+	}
+}
+
+// Lint runs the per-language lint / format check for tier inside repoRoot,
+// after the same sentinel check as Compile. The first non-zero exit halts the
+// rest.
+func Lint(tier projectconfig.TierSpec, repoRoot string) error {
+	cwd := filepath.Join(repoRoot, tier.Path)
+	if err := checkTierLayout(tier.Lang, cwd); err != nil {
+		return err
+	}
+	return LintWith(tier, repoRoot, passthroughShell{})
+}
+
+// LintWith is the testable variant of Lint.
+func LintWith(tier projectconfig.TierSpec, repoRoot string, sh Runner) error {
+	cwd := filepath.Join(repoRoot, tier.Path)
+	cmds, err := lintCommandsFor(tier.Lang)
+	if err != nil {
+		return err
+	}
+	for _, c := range cmds {
+		if err := sh.Run(c, cwd); err != nil {
+			return fmt.Errorf("lint (%s) %q in %s: %w", tier.Lang, c, cwd, err)
+		}
+	}
+	return nil
+}

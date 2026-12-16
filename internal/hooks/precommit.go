@@ -2,7 +2,7 @@
 //
 // The pre-commit hook (`gh optivem hooks install --pre-commit`) reads the
 // projects declared in gh-optivem.yaml, picks the ones whose files are staged
-// (Affected), and runs each one's compile command (Run). Any failure blocks the commit.
+// (Affected), and runs each one's compile and lint commands (Run). Any failure blocks the commit.
 package hooks
 
 import (
@@ -101,14 +101,14 @@ type Compiler func(p Project) error
 func Run(projects []Project, compile Compiler, out io.Writer) error {
 	var failed []string
 	for _, p := range projects {
-		fmt.Fprintf(out, "gh-optivem pre-commit: compiling %s (%s) in %s\n", p.Name, p.Lang, displayPath(p.Path))
+		fmt.Fprintf(out, "gh-optivem pre-commit: checking %s (%s) in %s\n", p.Name, p.Lang, displayPath(p.Path))
 		if err := compile(p); err != nil {
 			fmt.Fprintf(out, "gh-optivem pre-commit: %s failed: %v\n", p.Name, err)
 			failed = append(failed, p.Name)
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("pre-commit: compile failed for %s; commit blocked", strings.Join(failed, ", "))
+		return fmt.Errorf("pre-commit: check failed for %s; commit blocked", strings.Join(failed, ", "))
 	}
 	return nil
 }

@@ -114,3 +114,43 @@ func TestStagedPaths_KeepsNonASCIIPathsUnquoted(t *testing.T) {
 		t.Errorf("stagedPaths = %q, want [%q]", got, name)
 	}
 }
+
+func TestPreCommitConfigs_NoDefaultConfig_FindsEveryVariantConfig(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"gh-optivem-b.yaml", "gh-optivem-a.yaml", "gh-optivem-a-legacy.yaml", "other.yaml"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := preCommitConfigs(dir, "")
+	if err != nil {
+		t.Fatalf("preCommitConfigs: %v", err)
+	}
+	var base []string
+	for _, p := range got {
+		base = append(base, filepath.Base(p))
+	}
+	want := []string{"gh-optivem-a-legacy.yaml", "gh-optivem-a.yaml", "gh-optivem-b.yaml"}
+	if !reflect.DeepEqual(base, want) {
+		t.Errorf("configs = %v, want %v", base, want)
+	}
+}
+
+func TestPreCommitConfigs_DefaultConfigComesFirst(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"gh-optivem.yaml", "gh-optivem-a.yaml"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := preCommitConfigs(dir, "")
+	if err != nil || len(got) != 2 || filepath.Base(got[0]) != "gh-optivem.yaml" {
+		t.Errorf("got %v, %v; want gh-optivem.yaml first of two", got, err)
+	}
+}
+
+func TestPreCommitConfigs_NoConfig_Errors(t *testing.T) {
+	if _, err := preCommitConfigs(t.TempDir(), ""); err == nil {
+		t.Fatal("expected an error with no config")
+	}
+}

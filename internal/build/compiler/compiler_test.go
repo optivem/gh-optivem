@@ -173,3 +173,25 @@ func TestHasRecipe(t *testing.T) {
 		}
 	}
 }
+
+func TestLintWith_DispatchesPerLanguage(t *testing.T) {
+	for lang, want := range map[string]string{
+		projectconfig.LangJava:       `.\gradlew.bat checkstyleMain`,
+		projectconfig.LangTypescript: "npm run lint --if-present --silent",
+		projectconfig.LangDotnet:     "dotnet format --verify-no-changes --verbosity quiet",
+	} {
+		sh := &fakeShell{}
+		if err := LintWith(projectconfig.TierSpec{Path: "x", Lang: lang}, ".", sh); err != nil {
+			t.Fatalf("%s: %v", lang, err)
+		}
+		if len(sh.calls) != 1 || sh.calls[0].cmd != want {
+			t.Errorf("%s: calls %+v, want [%s]", lang, sh.calls, want)
+		}
+	}
+}
+
+func TestLintWith_RejectsUnsupportedLang(t *testing.T) {
+	if err := LintWith(projectconfig.TierSpec{Lang: "cobol"}, ".", &fakeShell{}); err == nil {
+		t.Fatal("expected an error")
+	}
+}

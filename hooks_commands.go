@@ -66,7 +66,7 @@ exit 0
 func newHooksCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hooks",
-		Short: "Install git hooks: no force-push to main (pre-push), compile the staged projects (pre-commit)",
+		Short: "Install git hooks: no force-push to main (pre-push), compile and lint the staged projects (pre-commit)",
 	}
 	cmd.AddCommand(newHooksInstallCmd())
 	cmd.AddCommand(newHooksPreCommitCmd())
@@ -85,15 +85,17 @@ that would rewrite history (force-push or force-with-lease). Defense-in-depth
 for the "never force-push main" rule in docs/tbd.md.
 
 --pre-commit: ` + "`.git/hooks/pre-commit`" + `. The hook runs ` + "`gh optivem hooks pre-commit`" + `,
-which maps the staged paths to the projects declared in gh-optivem.yaml
-(system, backend, frontend, backend services, system-test, component) and
-runs each affected project's compile command. A failing project blocks the
-commit.
+which maps the staged paths to the projects declared in every
+gh-optivem.yaml and gh-optivem-*.yaml of the repo (system, backend,
+frontend, backend services, system-test, component; no gh-optivem.yaml is
+needed) and runs each affected project's compile and lint / format check
+(checkstyle, the npm lint script, dotnet format). A failing project blocks
+the commit.
 
 Idempotent: re-runs replace a previously installed hook. A pre-existing
 hook without this command's marker is left in place and the install fails.`,
 		Example: `  gh optivem hooks install               # pre-push hook
-  gh optivem hooks install --pre-commit  # pre-commit hook from gh-optivem.yaml`,
+  gh optivem hooks install --pre-commit  # pre-commit hook over every gh-optivem*.yaml`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			if preCommit {
@@ -103,7 +105,7 @@ hook without this command's marker is left in place and the install fails.`,
 			exitOnError(runHooksInstall())
 		},
 	}
-	cmd.Flags().BoolVar(&preCommit, "pre-commit", false, "Install the pre-commit hook that compiles the staged projects from gh-optivem.yaml")
+	cmd.Flags().BoolVar(&preCommit, "pre-commit", false, "Install the pre-commit hook that compiles and lints the staged projects of every gh-optivem*.yaml")
 	return cmd
 }
 
