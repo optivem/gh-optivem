@@ -87,8 +87,14 @@ Use the noun-scoped forms to narrow to one tier:
 		Args: cobra.NoArgs,
 		Run: func(c *cobra.Command, args []string) {
 			if allConfigs {
-				// Legacy variants share system.config and system.path with
-				// their non-legacy sibling: compiling them is duplicate work.
+				// First the coverage check, over every config (a legacy one
+				// declares coverage too). Then the compile: legacy variants
+				// share system.config and system.path with their non-legacy
+				// sibling, so compiling them is duplicate work.
+				exitOnError(checkAllConfigsFlag())
+				all, err := discoverAllConfigs(".", true)
+				exitOnError(err)
+				exitOnError(checkConfigCoverage(".", all))
 				exitOnError(runAllConfigs("compile", false, []string{"compile"}))
 				return
 			}

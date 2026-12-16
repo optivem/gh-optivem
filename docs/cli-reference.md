@@ -565,6 +565,8 @@ gh optivem compile                        # shortcut: system + component-test + 
 
 `compile --all-configs` compiles every `gh-optivem-*.yaml` in the current directory, each in its own `gh optivem -c <config> compile`, continues past a failure, prints one summary and exits non-zero when any config failed. `*-legacy.yaml` variants are skipped: they compile the same code as their non-legacy sibling.
 
+Before compiling, `compile --all-configs` checks coverage, so no project is silently left out: every project directory (a directory under `system/monolith/`, `system/multitier/`, `system-test/` or `external-systems/` holding a `build.gradle*`, `package.json`, `*.csproj`, `*.sln` or `*.slnx`) must be named by some config, legacy ones included, and every `system/...`, `system-test/...` or `external-systems/...` path a config names must exist. A project with no system under test registers through its own `kind: component` config. Any mismatch stops the run before it compiles anything.
+
 `compile` is the source-level build — distinct from `system build` (`docker compose build` / container image build). The two must not be conflated.
 
 ### Build system
