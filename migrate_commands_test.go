@@ -119,3 +119,26 @@ func TestMigratePushSide(t *testing.T) {
 		t.Errorf("second run = %q, %v; want already migrated", out.String(), err)
 	}
 }
+
+func TestRunMigrateSpec_MergesThenReportsAlreadyMigrated(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"spec.yaml":      "specDir: docs/use-cases\n",
+		"spec-java.yaml": "results: \"system-test/build/test-results/**/*.xml\"\nthreshold: 90\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	if err := runMigrateSpec(dir, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Removed") || !strings.Contains(out.String(), "spec-java.yaml") {
+		t.Errorf("output = %q", out.String())
+	}
+	out.Reset()
+	if err := runMigrateSpec(dir, &out); err != nil || !strings.Contains(out.String(), "Already migrated") {
+		t.Errorf("second run: %q, %v", out.String(), err)
+	}
+}

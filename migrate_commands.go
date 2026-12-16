@@ -1,7 +1,9 @@
 // migrate_commands.go wires `gh optivem migrate wip-tests`: it moves a
 // project off the retired GH_OPTIVEM_RUN_WIP_TESTS gate (optivem/gh-optivem#348),
-// and `gh optivem migrate push-side`: it swaps a scaffolded repo's old
-// pr-side.yml for push-side.yml (optivem/gh-optivem#402).
+// `gh optivem migrate push-side`: it swaps a scaffolded repo's old
+// pr-side.yml for push-side.yml (optivem/gh-optivem#402), and `gh optivem
+// migrate spec`: it merges per-language spec files into one spec.yaml with no
+// results (optivem/gh-optivem#426).
 // Each WIP-gated acceptance test loses its gate and is disabled with the
 // language's own annotation, the story's ID as the reason
 // (optivem/gh-optivem#391).
@@ -21,6 +23,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
 	"github.com/optivem/gh-optivem/internal/scaffolding/templates"
+	"github.com/optivem/gh-optivem/internal/spec"
 	"github.com/optivem/gh-optivem/internal/spec/generate"
 )
 
@@ -39,7 +42,53 @@ func newMigrateCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newMigrateWipTestsCmd())
 	cmd.AddCommand(newMigratePushSideCmd())
+	cmd.AddCommand(newMigrateSpecCmd())
 	return cmd
+}
+
+func newMigrateSpecCmd() *cobra.Command {
+	dir := "."
+	cmd := &cobra.Command{
+		Use:   "spec",
+		Short: "Merge the per-language spec files into one spec.yaml with no results",
+		Long: `Older projects keep a spec.yaml plus one spec-<lang>.yaml per test language,
+each with a results path. The spec gate now reads one spec.yaml that holds only
+the criteria settings; the JUnit results path is derived from gh-optivem.yaml's
+system-test lang and path.
+
+This command merges spec-java.yaml, spec-dotnet.yaml and spec-typescript.yaml in
+--dir into spec.yaml, drops the results key and deletes the per-language files.
+A key spec.yaml sets wins; excludes, flags and waivers are combined and the
+highest threshold is kept. Differing specDir or criteriaAtGreen values are an
+error and nothing is changed. Run it again and nothing changes. Commit the
+result, and point any workflow that runs 'spec check --config spec-<lang>.yaml'
+at the default spec.yaml.`,
+		Example: `  gh optivem migrate spec
+  gh optivem migrate spec --dir ../shop`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runMigrateSpec(dir, cmd.OutOrStdout())
+		},
+	}
+	cmd.Flags().StringVar(&dir, "dir", dir, "Repo root: holds spec.yaml")
+	return cmd
+}
+
+func runMigrateSpec(dir string, out io.Writer) error {
+	res, err := spec.MigrateDir(dir)
+	if err != nil {
+		return fmt.Errorf("migrate spec: %w", err)
+	}
+	if !res.Wrote && len(res.Removed) == 0 {
+		fmt.Fprintf(out, "Already migrated: %s has one %s with no results; nothing changed.\n", dir, spec.ConfigFile)
+		return nil
+	}
+	fmt.Fprintf(out, "Wrote %s.\n", filepath.Join(dir, spec.ConfigFile))
+	for _, f := range res.Removed {
+		fmt.Fprintf(out, "Removed %s.\n", f)
+	}
+	fmt.Fprintln(out, "Commit the change.")
+	return nil
 }
 
 func newMigratePushSideCmd() *cobra.Command {
