@@ -541,7 +541,7 @@ func printOutstanding(r *installer, manual []installTool, skipClaude bool, verif
 	var scopeErr error
 	if verifyGhInstalled() == nil {
 		if verifyGhAuth(&scopes, &scopeErr) != nil {
-			item("GitHub: run `gh auth login -s project,workflow`")
+			item("GitHub: run `gh auth login -s workflow`")
 		} else if scopeErr != nil {
 			item("GitHub: %s", strings.ReplaceAll(scopeErr.Error(), "\n    ", " "))
 		}

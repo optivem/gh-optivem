@@ -23,18 +23,18 @@ One-time, before you can create your first project. See the [README](../README.m
   gh auth status
   ```
 
-  `gh auth status` tells you which of the next two you need. It prints a `Token scopes:` line — `project` and `workflow` both have to appear in it.
+  `gh auth status` tells you which of the next two you need. It prints a `Token scopes:` line — `workflow` has to appear in it.
 
   Not logged in yet:
 
   ```bash
-  gh auth login -s project,workflow
+  gh auth login -s workflow
   ```
 
   Logged in, but missing scopes:
 
   ```bash
-  gh auth refresh -s project,workflow
+  gh auth refresh -s workflow
   ```
 
 ## Install

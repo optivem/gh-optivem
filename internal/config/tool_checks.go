@@ -22,7 +22,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -57,10 +56,9 @@ var ghAuthRetrySleep = time.Sleep
 // requiredGhScopes are the OAuth scopes gh-optivem's own commands need on the
 // `gh` token, asserted by verifyGhAuth before `init` creates anything:
 //
-//   - project — `gh project item-add` during kickoff's board writes. Not requested by a bare
-//     `gh auth login`, which is the bug this set exists to catch.
 //   - workflow — pushing .github/workflows/* during init's Push scaffold;
-//     GitHub rejects a push touching workflow files without it.
+//     GitHub rejects a push touching workflow files without it. Not requested
+//     by a bare `gh auth login`, which is the bug this set exists to catch.
 //   - repo — repo creation, environments, secrets, variables, labels.
 //
 // read:org is deliberately absent: `gh auth login --help` documents repo,
@@ -68,8 +66,9 @@ var ghAuthRetrySleep = time.Sleep
 // read:org could never fail and would only add noise. repo is in that minimum
 // too but is kept — it is the one scope whose absence breaks nearly every
 // step, and it costs nothing to assert against a hand-built or downgraded
-// token.
-var requiredGhScopes = []string{"repo", "workflow", "project"}
+// token. project is not required: no command reads or writes a Projects v2
+// board (stories and tickets use native issue statuses).
+var requiredGhScopes = []string{"repo", "workflow"}
 
 // activeAccountScopeLine returns the text following `Token scopes:` for the
 // account gh marks active, falling back to the first account when gh marks
@@ -191,20 +190,18 @@ type scopeStatus struct {
 	granted bool
 }
 
-// ghNotFoundErr is shared verbatim by verifyGhInstalled, verifyGhAuth, and
-// verifyGhVersion: all three independently LookPath "gh" (see
-// dockerNotFoundErr below for the same pattern on docker), so an entirely
-// absent binary fails all three siblings with the same message rather than
-// one of them guessing.
+// ghNotFoundErr is shared verbatim by verifyGhInstalled and verifyGhAuth:
+// both independently LookPath "gh" (see dockerNotFoundErr below for the same
+// pattern on docker), so an entirely absent binary fails both siblings with
+// the same message rather than one of them guessing.
 func ghNotFoundErr() error {
 	return errors.New("gh CLI not found on PATH.\n    " +
 		"Install: " + ghInstallURL)
 }
 
 // verifyGhInstalled checks that the gh binary is on PATH. Sibling of
-// verifyGhAuth and verifyGhVersion (rather than folded into either) so
-// "gh isn't installed", "installed but not authenticated", and "installed
-// but too old" are three distinguishable lines in the aggregated
+// verifyGhAuth (rather than folded into it) so "gh isn't installed" and
+// "installed but not authenticated" are two distinguishable lines in the aggregated
 // `environment verify` output — same reasoning as verifyDockerInstalled /
 // verifyDockerRunning below.
 func verifyGhInstalled() error {
@@ -228,8 +225,8 @@ func verifyGhInstalled() error {
 // unauthenticated token still fails both attempts and surfaces the error.
 //
 // Exit code alone is not enough: it is 0 for any authenticated token whatever
-// its scopes, which is how a token without `project` used to reach init and
-// die at a later project step — one step after Create repositories,
+// its scopes, which is how a token without a needed scope used to reach init
+// and die at a later step — one step after Create repositories,
 // leaving a half-scaffolded repo on GitHub. The scope line is already in the
 // output captured above, so asserting it here costs no extra call and moves
 // the failure to before the first side effect.
@@ -240,7 +237,7 @@ func verifyGhInstalled() error {
 // report, so a verdict here would be a guess, and rejecting one would be a
 // false negative against a perfectly valid token. The check reports what it
 // can prove and puts the requirement in the message; if the permission really
-// is absent, the project step downstream still fails loudly.
+// is absent, the step that needs it downstream still fails loudly.
 //
 // scopes collects one scopeStatus per required scope, in requiredGhScopes
 // order, for the caller to print as its own "Scopes:" section — this
@@ -298,81 +295,6 @@ func verifyGhAuth(scopes *[]scopeStatus, scopeErr *error) error {
 		*scopeErr = fmt.Errorf("gh token is missing required scope(s): %s.\n    "+
 			"Grant them: gh auth refresh -s %s",
 			strings.Join(missing, ", "), strings.Join(missing, ","))
-	}
-	return nil
-}
-
-// ghVersionFloor is the minimum gh CLI version gh-optivem depends on:
-// `gh project link` — called by linkRepoToProject
-// (internal/scaffolding/steps/project.go) to attach a scaffolded repo to its
-// GitHub project board — shipped in gh v2.45.0 (cli/cli PR #8595, merged
-// 2024-02-29, released 2024-03-04). Older gh rejects the call with "unknown
-// flag: --owner", which project.go's `check=false` used to swallow entirely
-// (issue #59) so the failure never even reached this check. Every other `gh
-// project` subcommand gh-optivem calls (list/create/field-list) predates
-// this floor, so v2.45.0 is the binding requirement — bump it here, with the
-// same provenance format, if a future gh call needs something newer.
-var ghVersionFloor = [3]int{2, 45, 0}
-
-// ghVersionPattern matches the version line `gh --version` prints, e.g.
-// "gh version 2.45.0 (2024-03-04)".
-var ghVersionPattern = regexp.MustCompile(`gh version (\d+)\.(\d+)\.(\d+)`)
-
-// parseGhVersion extracts the (major, minor, patch) triple from `gh
-// --version` output. The bool reports whether a version line was found and
-// fully parsed.
-func parseGhVersion(output string) ([3]int, bool) {
-	m := ghVersionPattern.FindStringSubmatch(output)
-	if m == nil {
-		return [3]int{}, false
-	}
-	var v [3]int
-	for i := range v {
-		n, err := strconv.Atoi(m[i+1])
-		if err != nil {
-			return [3]int{}, false
-		}
-		v[i] = n
-	}
-	return v, true
-}
-
-// compareVersions returns <0, 0, >0 as a is less than, equal to, or greater
-// than b, comparing major, then minor, then patch.
-func compareVersions(a, b [3]int) int {
-	for i := range a {
-		if a[i] != b[i] {
-			return a[i] - b[i]
-		}
-	}
-	return 0
-}
-
-func formatVersion(v [3]int) string {
-	return fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2])
-}
-
-// verifyGhVersion checks that the gh CLI on PATH meets ghVersionFloor.
-// Registered as a sibling of verifyGhInstalled/verifyGhAuth (rather than
-// folded into either) so a too-old gh and an auth failure are
-// distinguishable in the aggregated `environment verify` output.
-func verifyGhVersion() error {
-	if _, err := exec.LookPath("gh"); err != nil {
-		return ghNotFoundErr()
-	}
-	out, err := exec.Command("gh", "--version").CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("gh --version failed.\n    Output:\n%s", strings.TrimSpace(string(out)))
-	}
-	version, ok := parseGhVersion(string(out))
-	if !ok {
-		return fmt.Errorf("could not parse gh version from output:\n%s", strings.TrimSpace(string(out)))
-	}
-	if compareVersions(version, ghVersionFloor) < 0 {
-		return fmt.Errorf("gh CLI %s is older than the required v%s.\n    "+
-			"Upgrade: https://cli.github.com/ (or your package manager's gh upgrade command)\n    "+
-			"Required for: gh project link (used to attach a scaffolded repo to its GitHub project board).",
-			formatVersion(version), formatVersion(ghVersionFloor))
 	}
 	return nil
 }
@@ -573,7 +495,7 @@ func dockerNotFoundErr() error {
 // verifyDockerRunning (rather than folded into it) so "docker isn't
 // installed" and "docker is installed but the daemon/Compose isn't usable"
 // are distinguishable in the aggregated `environment verify` output — same
-// reasoning as verifyGhAuth/verifyGhVersion above.
+// reasoning as verifyGhInstalled/verifyGhAuth above.
 func verifyDockerInstalled() error {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return dockerNotFoundErr()

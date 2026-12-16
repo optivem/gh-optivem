@@ -557,27 +557,36 @@ func (f *fakeGH) Run(_ context.Context, stdin string, args ...string) ([]byte, e
 
 func TestGitHubPublisher(t *testing.T) {
 	gh := &fakeGH{out: map[string]string{
-		"api --method":     `{"number": 7, "html_url": "https://github.com/o/r/issues/7"}`,
-		"issue list":       `[{"number":9,"title":"b","url":"u9"},{"number":7,"title":"a","url":"u7"}]`,
-		"label create":     "",
-		"project item-add": "",
+		"api --method": `{"number": 7, "html_url": "https://github.com/o/r/issues/7"}`,
+		"api -H":       `{"number": 7, "labels": []}`,
+		"api -X":       "",
+		"issue list":   `[{"number":9,"title":"b","url":"u9"},{"number":7,"title":"a","url":"u7"}]`,
+		"label create": "",
 	}}
-	p := GitHubPublisher{GH: gh, Repo: "o/r", ProjectURL: "https://github.com/orgs/o/projects/3"}
+	p := GitHubPublisher{GH: gh, Repo: "o/r"}
 	created, err := p.Publish(context.Background(), []StoryDraft{{Title: "a", Body: "b"}})
 	if err != nil || len(created) != 1 || created[0].ID != "7" {
 		t.Fatalf("created=%v err=%v", created, err)
 	}
-	last := strings.Join(gh.calls[len(gh.calls)-1], " ")
-	if !strings.Contains(last, "project item-add 3 --owner o --url https://github.com/o/r/issues/7") {
-		t.Fatalf("board add call = %q", last)
+	var all []string
+	for _, c := range gh.calls {
+		all = append(all, strings.Join(c, " "))
+	}
+	joined := strings.Join(all, "\n")
+	if !strings.Contains(joined, "-X PATCH repos/o/r/issues/7 -f status=") {
+		t.Fatalf("no native status set on the story; calls:\n%s", joined)
+	}
+	if !strings.Contains(joined, "repos/o/r/issues/7/labels -f labels[]=status:ready") {
+		t.Fatalf("no status:ready label on the story; calls:\n%s", joined)
+	}
+	for _, c := range all {
+		if strings.HasPrefix(c, "project ") {
+			t.Fatalf("kickoff must make no gh project call: %q", c)
+		}
 	}
 	ex, _ := p.Existing(context.Background())
 	if len(ex) != 2 || ex[0].ID != "7" {
 		t.Fatalf("existing must be ordered by number: %v", ex)
-	}
-	bad := GitHubPublisher{GH: gh, Repo: "o/r", ProjectURL: "nope"}
-	if _, err := bad.Publish(context.Background(), nil); err == nil {
-		t.Fatal("bad project url must fail")
 	}
 }
 

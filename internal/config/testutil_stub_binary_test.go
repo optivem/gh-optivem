@@ -67,10 +67,8 @@ func checkShSyntax(t *testing.T, body string) {
 	}
 }
 
-// ghVersionLine is what every `gh` stub in this package must answer for
-// `gh --version` — otherwise verifyGhVersion (the gh CLI version-floor
-// check) fails to parse a version out of an unrelated stub's output and
-// every existing gh-stub test breaks on a check it isn't testing. No
+// ghVersionLine is what every `gh` stub in this package answers for
+// `gh --version`, so a check that reads the version gets a real one. No
 // parens: cmd.exe treats an unescaped `)` inside an `if (...)` block as
 // closing the block early, truncating anything after it.
 const ghVersionLine = "gh version 2.45.0 2024-03-04"
@@ -88,8 +86,8 @@ func ghVersionGuard(versionLine string) string {
 
 // writeGhStub writes a `gh` stub that answers `gh --version` with
 // ghVersionLine and runs authBody for every other invocation — the `gh`
-// equivalent of writeStub, for tests that exercise verifyGhAuth /
-// verifyGhVersion together via verifyEnvironmentWithClient. authBody must be
+// equivalent of writeStub, for tests that exercise verifyGhAuth via
+// verifyEnvironmentWithClient. authBody must be
 // portable POSIX-sh (same contract as writeStub); the OS-specific version
 // guard is spliced in ahead of it.
 func writeGhStub(t *testing.T, dir, authBody string) {

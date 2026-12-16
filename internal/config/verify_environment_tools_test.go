@@ -182,32 +182,43 @@ func TestVerifyEnvironment_GhScopesPresent(t *testing.T) {
 }
 
 // TestVerifyEnvironment_GhScopeMissing is the regression this check exists
-// for (issue #58): `gh auth status` exits 0 for a token without `project`, so
-// exit-code-only verification passed and `init` went on to create the repo,
-// then died one step later at Ensure project board. Verification must now
-// fail here — before any GitHub side effect — naming the scope and the
-// command that grants it.
+// for (issue #58): `gh auth status` exits 0 for a token missing a needed
+// scope, so exit-code-only verification passed and `init` went on to create
+// the repo, then died one step later. Verification must now fail here —
+// before any GitHub side effect — naming the scope and the command that
+// grants it.
 func TestVerifyEnvironment_GhScopeMissing(t *testing.T) {
+	dir := mkPathDir(t)
+	writeGhStub(t, dir, ghAuthStubBody(
+		"  - Token scopes: 'gist', 'read:org', 'repo'"))
+	plantHappyToolStubs(t, dir)
+	setAllEnvTokens(t)
+
+	err := verifyEnvironmentWithClient(nil, happyAuthClient())
+	if err == nil {
+		t.Fatal("expected error when the gh token lacks the workflow scope, got nil")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "gh auth refresh -s workflow") {
+		t.Errorf("error did not name the missing scope and the refresh command. Got:\n%s", msg)
+	}
+	// The scopes the token DOES carry must not be reported as missing.
+	if strings.Contains(msg, "repo,") || strings.Contains(msg, "missing required scope(s): repo") {
+		t.Errorf("error named a scope the token already has. Got:\n%s", msg)
+	}
+}
+
+// TestVerifyEnvironment_ProjectScopeNotRequired pins that a token without
+// `project` passes: no command touches a Projects v2 board any more.
+func TestVerifyEnvironment_ProjectScopeNotRequired(t *testing.T) {
 	dir := mkPathDir(t)
 	writeGhStub(t, dir, ghAuthStubBody(
 		"  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'"))
 	plantHappyToolStubs(t, dir)
 	setAllEnvTokens(t)
 
-	err := verifyEnvironmentWithClient(nil, happyAuthClient())
-	if err == nil {
-		t.Fatal("expected error when the gh token lacks the project scope, got nil")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "project") {
-		t.Errorf("error did not name the missing scope. Got:\n%s", msg)
-	}
-	if !strings.Contains(msg, "gh auth refresh -s project") {
-		t.Errorf("error did not include the refresh command. Got:\n%s", msg)
-	}
-	// The scopes the token DOES carry must not be reported as missing.
-	if strings.Contains(msg, "repo, project") || strings.Contains(msg, "workflow") {
-		t.Errorf("error named a scope the token already has. Got:\n%s", msg)
+	if err := verifyEnvironmentWithClient(nil, happyAuthClient()); err != nil {
+		t.Fatalf("expected nil for a token without the project scope, got:\n%s", err)
 	}
 }
 
@@ -309,13 +320,14 @@ func TestMissingGhScopes(t *testing.T) {
 		want []string
 	}{
 		{name: "all present", have: []string{"repo", "workflow", "project", "gist"}, want: nil},
-		{name: "project absent", have: []string{"repo", "workflow"}, want: []string{"project"}},
-		{name: "none present", have: []string{"gist"}, want: []string{"repo", "workflow", "project"}},
+		{name: "project not required", have: []string{"repo", "workflow"}, want: nil},
+		{name: "workflow absent", have: []string{"repo", "project"}, want: []string{"workflow"}},
+		{name: "none present", have: []string{"gist"}, want: []string{"repo", "workflow"}},
 		{
 			// read:org is in gh's documented login minimum and is deliberately
-			// not asserted — a token carrying only the required three passes.
+			// not asserted — a token carrying only the required two passes.
 			name: "read:org not required",
-			have: []string{"repo", "workflow", "project"},
+			have: []string{"repo", "workflow"},
 			want: nil,
 		},
 	}
@@ -671,12 +683,10 @@ func TestVerifyEnvironment_DockerComposeMissing(t *testing.T) {
 	}
 }
 
-// TestVerifyEnvironment_GhVersionBelowFloor is the regression guard for the
-// other half of issue #59: gh 2.42.0 (the reporter's actual version)
-// predates `gh project link` entirely, so a run with that CLI must fail
-// preflight with an upgrade hint rather than surface much later as
-// `unknown flag: --owner`.
-func TestVerifyEnvironment_GhVersionBelowFloor(t *testing.T) {
+// TestVerifyEnvironment_OldGhPasses pins that no gh version floor is checked:
+// the floor existed only for `gh project link`, and no command calls
+// `gh project` any more, so a gh older than v2.45.0 passes.
+func TestVerifyEnvironment_OldGhPasses(t *testing.T) {
 	dir := mkPathDir(t)
 	writeStubOSSpecific(t, dir, "gh",
 		ghVersionGuard("gh version 2.42.0 2024-01-01")+"echo Logged in to github.com\nexit 0")
@@ -686,18 +696,7 @@ func TestVerifyEnvironment_GhVersionBelowFloor(t *testing.T) {
 	writeStub(t, dir, "claude", "exit 0")
 	setAllEnvTokens(t)
 
-	err := verifyEnvironmentWithClient(nil, happyAuthClient())
-	if err == nil {
-		t.Fatal("expected error when gh is older than the version floor, got nil")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "gh CLI 2.42.0 is older than the required v2.45.0") {
-		t.Errorf("error did not name the installed and required versions. Got:\n%s", msg)
-	}
-	if !strings.Contains(msg, "cli.github.com") {
-		t.Errorf("error did not include the gh upgrade URL. Got:\n%s", msg)
-	}
-	if !strings.Contains(msg, "gh project link") {
-		t.Errorf("error did not name the feature the floor exists for. Got:\n%s", msg)
+	if err := verifyEnvironmentWithClient(nil, happyAuthClient()); err != nil && strings.Contains(err.Error(), "older than the required") {
+		t.Fatalf("an old gh must not fail a version floor any more. Got:\n%s", err)
 	}
 }

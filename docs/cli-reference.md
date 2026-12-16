@@ -196,7 +196,7 @@ Each run extracts the bundle to a fresh temp folder, runs the script with the cu
 | `use-case-diagram` | From the approved mockups: a screen to use case table and the use case diagram, with the external systems as secondary actors. | `use-cases.md` in `use-cases-path` (default `docs/use-cases/use-cases.md`) |
 | `use-cases` | From the approved diagram: one narrative per use case with `UC-NNN.M` criteria, validated with `gh optivem spec validate`. The sample `UC-001-place-order.md` is deleted first. | `docs/use-cases/UC-NNN-<slug>.md` |
 | `remove-sample` | Deterministic code deletes the shop examples and keeps the test architecture. Not implemented yet: this phase fails loud (`shop removal is not implemented yet`) because it waits on an empty variant of the shop template, so kickoff does not currently run end to end. | none |
-| `stories` | One ticket per use case slice (main scenario, each extension), in ATDD intake format, referencing the `UC-NNN.M` ids it covers; drafts are validated with the intake parser and every criterion must be covered. | tracker issues labelled `kickoff` (GitHub: type Story, added to the board) |
+| `stories` | One ticket per use case slice (main scenario, each extension), in ATDD intake format, referencing the `UC-NNN.M` ids it covers; drafts are validated with the intake parser and every criterion must be covered. | tracker issues labelled `kickoff` (GitHub: type Story, native status Ready) |
 
 Your own mockups: `gh optivem kickoff --description-file idea.txt --mockups ./mockups` copies the folder (images: png, jpg, gif, webp, svg; or HTML) to `docs/mockups/` before the first phase. The `mockup` phase still runs, but builds on those mockups (reproducing each screen, then adding the linked screens and the edge and empty states they lack), and the `use-case-diagram` agent reads them too. The copy is committed with the repo, so later runs (feedback, `--redo`) use it without the flag. Passing `--mockups` when `docs/mockups/` already exists is refused: edit that folder directly. The folder must exist and hold at least one image or HTML file. The phase used to be called `prototype` and write `docs/prototype/`: `--redo prototype` still works, and a repo part-way through kickoff has `docs/prototype/` moved to `docs/mockups/` (and its approval kept) on the next run.
 
@@ -222,7 +222,7 @@ gh optivem kickoff --status             # show progress from the local files
 
 The path is `init` → describe → mockup → use cases → stories; the README summarises it in [Build your own product](../README.md#build-your-own-product-kickoff). Each story names the `UC-NNN.M` criteria it covers with a `@UC-NNN.M` tag on its scenarios, so `implement` skips the story-merge approval for it (see [Stories and the merge step](#stories-and-the-merge-step)).
 
-Stories are created in the `system-test` repo (the repo `implement` works in) and, for the markdown provider, in the board's `ready/` column as `story-kickoff-NNN-<slug>.md`.
+Stories are created in the `system-test` repo (the repo `implement` works in) with the native issue status Ready (no Projects v2 board) and, for the markdown provider, in the board's `ready/` column as `story-kickoff-NNN-<slug>.md`.
 
 ## Managing `gh-optivem.yaml`
 

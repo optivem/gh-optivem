@@ -215,7 +215,7 @@ func kickoffPublisher(cfg *projectconfig.Config, root string) (kickoff.Publisher
 			}
 			repo = repos[0]
 		}
-		return kickoff.GitHubPublisher{GH: kickoff.ExecGH{}, Repo: repo, ProjectURL: cfg.Project.URL}, nil
+		return kickoff.GitHubPublisher{GH: kickoff.ExecGH{}, Repo: repo}, nil
 	case projectconfig.ProviderMarkdown:
 		board := cfg.Project.URL
 		if !filepath.IsAbs(board) {

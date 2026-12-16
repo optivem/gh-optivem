@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+	trackergithub "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
@@ -241,22 +243,27 @@ func (ExecGH) Run(ctx context.Context, stdin string, args ...string) ([]byte, er
 	return out, nil
 }
 
-var projectURLRe = regexp.MustCompile(`^https://github\.com/(?:users|orgs)/([^/]+)/projects/(\d+)/?$`)
-
-// GitHubPublisher creates GitHub issues of type Story in Repo and adds them to
-// the project board.
+// GitHubPublisher creates GitHub issues of type Story in Repo, each with the
+// native issue status of PublishStatus (the markdown board's ready/ column).
+// No Projects v2 board is read or written.
 type GitHubPublisher struct {
-	GH         GHRunner
-	Repo       string // owner/name
-	ProjectURL string
+	GH   GHRunner
+	Repo string // owner/name
 }
 
-// Publish creates the label, then one issue per draft, and adds each to the board.
+// PublishStatus is the tracker status a published story starts in.
+const PublishStatus = tracker.StatusReady
+
+// trackerGH adapts a GHRunner to the tracker adapter's runner (no stdin).
+type trackerGH struct{ gh GHRunner }
+
+func (t trackerGH) Run(ctx context.Context, args ...string) ([]byte, error) {
+	return t.gh.Run(ctx, "", args...)
+}
+
+// Publish creates the label, then one issue per draft, and sets each one's
+// native status (and its status label) to PublishStatus.
 func (p GitHubPublisher) Publish(ctx context.Context, drafts []StoryDraft) ([]Created, error) {
-	m := projectURLRe.FindStringSubmatch(p.ProjectURL)
-	if m == nil {
-		return nil, fmt.Errorf("project.url %q is not a GitHub project URL (https://github.com/<users|orgs>/<owner>/projects/<n>)", p.ProjectURL)
-	}
 	if _, err := p.GH.Run(ctx, "", "label", "create", StoryLabel, "--repo", p.Repo, "--force", "--description", "Created by gh optivem kickoff"); err != nil {
 		return nil, err
 	}
@@ -279,8 +286,8 @@ func (p GitHubPublisher) Publish(ctx context.Context, drafts []StoryDraft) ([]Cr
 		}
 		c := Created{ID: fmt.Sprint(issue.Number), Title: d.Title, URL: issue.HTMLURL}
 		created = append(created, c)
-		if _, err := p.GH.Run(ctx, "", "project", "item-add", m[2], "--owner", m[1], "--url", c.URL); err != nil {
-			return created, fmt.Errorf("add %s to the project board: %w (if this says missing scopes, run: gh auth refresh -s project)", c.URL, err)
+		if err := trackergithub.SetIssueStatus(ctx, trackerGH{p.GH}, p.Repo, issue.Number, PublishStatus); err != nil {
+			return created, fmt.Errorf("set the status of story %q: %w", d.Title, err)
 		}
 	}
 	return created, nil

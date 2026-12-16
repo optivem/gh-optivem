@@ -495,13 +495,12 @@ func verifyEnvironmentWithClient(langs []string, client *http.Client) error {
 	var scopeResults []scopeStatus
 	var scopeErr error
 	toolChecks := []check{
-		// installed / authenticated / valid version are siblings (like
-		// docker's installed/running below) so a missing binary, a bad
-		// auth, and a too-old version are three distinguishable lines
-		// instead of one check's error message trying to cover all three.
+		// installed / authenticated are siblings (like docker's
+		// installed/running below) so a missing binary and a bad auth are
+		// two distinguishable lines instead of one check's error message
+		// trying to cover both.
 		{ghCLILabel, verifyGhInstalled, "installed"},
 		{ghCLILabel, func() error { return verifyGhAuth(&scopeResults, &scopeErr) }, "authenticated"},
-		{ghCLILabel, verifyGhVersion, "valid version"},
 		{"actionlint", verifyActionlint, "installed"},
 		{"bash", verifyBash, "installed"},
 		// docker is unconditional, not deploy-target-gated: every scaffold
