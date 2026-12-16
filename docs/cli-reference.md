@@ -112,13 +112,13 @@ gh optivem environment show
 To live-check each token is also accepted by its provider before scaffolding:
 
 ```bash
-gh optivem environment verify
-gh optivem environment verify --lang typescript,dotnet,java  # also check compilers for the listed languages
+gh optivem environment verify                                # in a repo: also the toolchains its configs' languages need
+gh optivem environment verify --lang typescript,dotnet,java  # check the toolchains of exactly these languages
 ```
 
 Always checked: the gh CLI (installed and authenticated), `actionlint`, `bash`, `docker`, `claude`, `DOCKERHUB_USERNAME`, and the five tokens. `bash` and `docker` are unconditional rather than gated on the deploy target — every scaffold shells out through bash and runs its system on `docker compose`, whatever the project deploys to. `claude` is presence-only (the CLI exposes no non-interactive sign-in probe) and is the one check with an opt-out: set `GH_OPTIVEM_SKIP_CLAUDE_CHECK=1` on GitHub-hosted runners, which scaffold but never reach `implement`. The skip is logged, so a green verify never hides a silently dropped check.
 
-`--lang` (comma-separated or repeated; values: `java`, `dotnet`, `typescript`) opts in to per-language compiler-presence checks. It is opt-in so a CI preflight job can pin one matrix combo without coupling this command to the project-config schema.
+The per-language toolchain checks (`npm` for typescript, `dotnet`, `java`) follow the languages of the repo's configs: the one `-c` (or `$GH_OPTIVEM_CONFIG`) names, else every `gh-optivem.yaml` and `gh-optivem-*.yaml` in the current directory (every tier's `lang`, and a component config's). `--lang` (comma-separated or repeated; values: `java`, `dotnet`, `typescript`) overrides them, so a CI preflight job can pin one matrix combo. Outside a repo with configs and without `--lang`, only the language-agnostic tools are checked.
 
 ## Scaffolding (`init`)
 

@@ -24,11 +24,14 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // langFlagUsage is the --lang help shared by verify and setup.
@@ -92,11 +95,12 @@ so editing it takes effect on the next run with no terminal restart.`,
 // Exits 0 on full success; exits 1 with an aggregated error listing every
 // missing or rejected value.
 //
-// The --lang flag opts in to per-language compiler-presence checks
-// (npm / dotnet / java). It's opt-in (not auto-detected from gh-optivem.yaml)
-// so a CI preflight job can pin one matrix combo without coupling this
-// command to the project-config schema or cwd state. Without --lang, only
-// the language-agnostic tools (gh, actionlint) and tokens are checked.
+// The per-language compiler-presence checks (npm / dotnet / java) follow the
+// languages of the repo's configs (verifyConfigLangs): -c / $GH_OPTIVEM_CONFIG
+// names one, else every gh-optivem.yaml / gh-optivem-*.yaml in the current
+// directory. --lang overrides that, so a CI preflight job can pin one matrix
+// combo. Outside a repo with configs and without --lang, only the
+// language-agnostic tools (gh, actionlint) and tokens are checked.
 //
 // The bash and docker checks are NOT gated on anything: every scaffold shells
 // out through bash and runs its system locally through `docker compose`,
@@ -133,17 +137,20 @@ the CLI consumes is present and accepted by its provider.
                         then the real ghcr.io OCI token exchange
   WORKFLOW_TOKEN      — GET api.github.com/user (and repo + workflow scopes)
   REPO_TOKEN          — GET api.github.com/user (and repo scope)
-  npm                 — required when --lang includes typescript
-  dotnet              — required when --lang includes dotnet
-  java                — required when --lang includes java
+  npm                 — required when a config (or --lang) uses typescript
+  dotnet              — required when a config (or --lang) uses dotnet
+  java                — required when a config (or --lang) uses java
 
 All checks run in parallel; on any failure the command prints every broken
 check and exits non-zero, so the user fixes them in one pass instead of
 fix-one-retry-discover-next.
 
-The npm / dotnet / java compiler checks only run when --lang is passed. Omit
-it to check just the language-agnostic tools and tokens.`,
-		Example: `  gh optivem environment verify
+The npm / dotnet / java checks follow the languages of the repo's configs:
+the one -c (or $GH_OPTIVEM_CONFIG) names, else every gh-optivem.yaml and
+gh-optivem-*.yaml in the current directory. --lang overrides them. Without
+configs and without --lang, only the language-agnostic tools and tokens are
+checked.`,
+		Example: `  gh optivem environment verify                    # languages from the repo's configs
   gh optivem environment verify --lang typescript
   gh optivem environment verify --lang typescript,dotnet,java`,
 		Args: cobra.NoArgs,
@@ -164,6 +171,14 @@ it to check just the language-agnostic tools and tokens.`,
 			if err := config.ValidateVerifyFlags(langs); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
+			}
+			if !cmd.Flags().Changed("lang") {
+				derived, err := verifyConfigLangs(".")
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+				langs = derived
 			}
 
 			if err := config.VerifyEnvironment(langs); err != nil {
@@ -227,4 +242,32 @@ Open a new shell afterwards so every program sees the updated PATH.`,
 	}
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, langFlagUsage)
 	return cmd
+}
+
+// verifyConfigLangs returns the languages `environment verify` checks
+// toolchains for when --lang is not passed: those of the config -c or
+// $GH_OPTIVEM_CONFIG names, else of every gh-optivem.yaml and
+// gh-optivem-*.yaml in dir. No config means no languages.
+func verifyConfigLangs(dir string) ([]string, error) {
+	var paths []string
+	if p, explicit := projectconfig.ResolvePath(projectConfigPath); explicit {
+		paths = []string{p}
+	} else {
+		if _, err := os.Stat(filepath.Join(dir, projectconfig.Path)); err == nil {
+			paths = append(paths, filepath.Join(dir, projectconfig.Path))
+		}
+		more, _ := filepath.Glob(filepath.Join(dir, allConfigsGlob))
+		paths = append(paths, more...)
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	langs, err := config.LangsFromConfigs(paths)
+	if err != nil {
+		return nil, err
+	}
+	if len(langs) > 0 {
+		log.Infof("Languages from %d config(s): %s", len(paths), strings.Join(langs, ", "))
+	}
+	return langs, nil
 }
