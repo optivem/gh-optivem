@@ -909,6 +909,7 @@ gh optivem pr merge 123 --rebase               # rebase-merge instead
 gh optivem pr merge --auto --squash --delete-branch
 gh optivem push check-side --before <sha> --after <sha>   # on a push to trunk: fail a story's test-side push that changes system files, or its code-side push that changes test files beyond its disable annotations; paths from gh-optivem.yaml
 gh optivem hooks install                       # install a pre-push hook that refuses non-fast-forward pushes to main
+gh optivem hooks install --pre-commit          # install a pre-commit hook that compiles the staged projects from gh-optivem.yaml
 gh optivem lint-history                        # flag merge commits on main in every repo in scope (periodic audit)
 gh optivem stale-branches --age 24h            # list local branches older than the threshold in every repo in scope
 ```

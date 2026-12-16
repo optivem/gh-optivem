@@ -1,6 +1,7 @@
-// hooks_commands.go wires the `gh optivem hooks` subtree. Today the only
-// child is `install`, which drops a pre-push hook into the current repo that
-// refuses non-fast-forward pushes to `main`. Belt-and-suspenders for the
+// hooks_commands.go wires the `gh optivem hooks` subtree. `install` drops a
+// pre-push hook into the current repo that refuses non-fast-forward pushes to
+// `main` (or, with --pre-commit, a pre-commit hook that compiles the staged
+// projects from gh-optivem.yaml; see hooks_precommit.go). Belt-and-suspenders for the
 // "never force-push main" rule (docs/tbd.md) — the in-tool guard in
 // workspace_commands.go covers tool-mediated pushes; the hook covers raw
 // `git push --force` invocations the tool never sees.
@@ -65,62 +66,97 @@ exit 0
 func newHooksCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "hooks",
-		Short: "Install git hooks that enforce docs/tbd.md invariants locally",
+		Short: "Install git hooks: no force-push to main (pre-push), compile the staged projects (pre-commit)",
 	}
 	cmd.AddCommand(newHooksInstallCmd())
+	cmd.AddCommand(newHooksPreCommitCmd())
 	return cmd
 }
 
 func newHooksInstallCmd() *cobra.Command {
-	return &cobra.Command{
+	var preCommit bool
+	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Install a pre-push hook that refuses non-fast-forward pushes to main",
-		Long: `Installs ` + "`.git/hooks/pre-push`" + ` in the current repo. The hook refuses any
-push to refs/heads/main that would rewrite history (force-push or
-force-with-lease). Defense-in-depth for the "never force-push main" rule in
-docs/tbd.md.
+		Short: "Install a git hook: pre-push (default) or pre-commit (--pre-commit)",
+		Long: `Installs a git hook in the current repo.
+
+Default: ` + "`.git/hooks/pre-push`" + `. The hook refuses any push to refs/heads/main
+that would rewrite history (force-push or force-with-lease). Defense-in-depth
+for the "never force-push main" rule in docs/tbd.md.
+
+--pre-commit: ` + "`.git/hooks/pre-commit`" + `. The hook runs ` + "`gh optivem hooks pre-commit`" + `,
+which maps the staged paths to the projects declared in gh-optivem.yaml
+(system, backend, frontend, backend services, system-test, component) and
+runs each affected project's compile command. A failing project blocks the
+commit.
 
 Idempotent: re-runs replace a previously installed hook. A pre-existing
 hook without this command's marker is left in place and the install fails.`,
-		Example: `  gh optivem hooks install`,
-		Args:    cobra.NoArgs,
+		Example: `  gh optivem hooks install               # pre-push hook
+  gh optivem hooks install --pre-commit  # pre-commit hook from gh-optivem.yaml`,
+		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
+			if preCommit {
+				exitOnError(runHooksInstallPreCommit())
+				return
+			}
 			exitOnError(runHooksInstall())
 		},
 	}
+	cmd.Flags().BoolVar(&preCommit, "pre-commit", false, "Install the pre-commit hook that compiles the staged projects from gh-optivem.yaml")
+	return cmd
 }
 
 func runHooksInstall() error {
-	hooksDir, err := gitHooksDir()
+	target, err := installHook("pre-push", prePushMarker, prePushHook)
 	if err != nil {
 		return err
 	}
+	fmt.Printf("Installed pre-push hook at %s\n", target)
+	fmt.Println("Refuses non-fast-forward pushes to refs/heads/main.")
+	return nil
+}
+
+func runHooksInstallPreCommit() error {
+	target, err := installHook("pre-commit", preCommitMarker, preCommitHook)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Installed pre-commit hook at %s\n", target)
+	fmt.Println("Compiles each staged project from gh-optivem.yaml; a failure blocks the commit.")
+	return nil
+}
+
+// installHook writes body to <hooks dir>/<name>, replacing a hook that carries
+// marker and refusing any other existing hook. Returns the written path.
+func installHook(name, marker, body string) (string, error) {
+	hooksDir, err := gitHooksDir()
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-		return fmt.Errorf("create hooks dir %s: %w", hooksDir, err)
+		return "", fmt.Errorf("create hooks dir %s: %w", hooksDir, err)
 	}
 
-	target := filepath.Join(hooksDir, "pre-push")
+	target := filepath.Join(hooksDir, name)
 	if existing, err := os.ReadFile(target); err == nil {
-		if !strings.Contains(string(existing), prePushMarker) {
-			return fmt.Errorf("refusing to overwrite existing pre-push hook at %s.\n       Inspect it and remove it manually if you want gh-optivem to manage this hook.", target)
+		if !strings.Contains(string(existing), marker) {
+			return "", fmt.Errorf("refusing to overwrite existing %s hook at %s.\n       Inspect it and remove it manually if you want gh-optivem to manage this hook.", name, target)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", target, err)
+		return "", fmt.Errorf("read %s: %w", target, err)
 	}
 
-	if err := os.WriteFile(target, []byte(prePushHook), 0o700); err != nil {
-		return fmt.Errorf("write %s: %w", target, err)
+	if err := os.WriteFile(target, []byte(body), 0o700); err != nil {
+		return "", fmt.Errorf("write %s: %w", target, err)
 	}
 	// Belt for non-Windows platforms where WriteFile's perm bits may be masked.
 	if runtime.GOOS != "windows" {
 		if err := os.Chmod(target, 0o700); err != nil {
-			return fmt.Errorf("chmod %s: %w", target, err)
+			return "", fmt.Errorf("chmod %s: %w", target, err)
 		}
 	}
-
-	fmt.Printf("Installed pre-push hook at %s\n", target)
-	fmt.Println("Refuses non-fast-forward pushes to refs/heads/main.")
-	return nil
+	return target, nil
 }
 
 // gitHooksDir resolves the absolute path to the current repo's hooks dir via
