@@ -14,7 +14,11 @@ package main
 import (
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -88,6 +92,7 @@ func newSystemStartCmd() *cobra.Command {
 		upTimeout    time.Duration
 		wait         bool
 		takeOver     bool
+		uiDev        bool
 		systems      []string
 		suites       []string
 	)
@@ -131,8 +136,16 @@ checkout or config owns and that is still running is refused; pass --take-over
 to replace the owner. A record whose project has no running containers is
 reclaimed silently. system-test run only warns about a different owner.
 
+--ui-dev (multitier only) is the hot-reload UI mode for development: the
+stack starts in Docker without its frontend service (the compose service named
+frontend), then the frontend's dev server (npm run dev, after npm install when
+node_modules is missing) runs in the foreground in system.frontend.path, so UI
+edits reload in the browser. Ctrl-C stops the dev server; the Docker stack keeps
+running until gh optivem system stop. See gh optivem system logs for its logs.
+
 ` + stackLockHelp,
-		Example: `  gh optivem system start --restart
+		Example: `  gh optivem system start --ui-dev
+  gh optivem system start --restart
   gh optivem system start --system stub
   gh optivem system start --restart --suite acceptance
   gh optivem system start --restart --external-only`,
@@ -146,6 +159,17 @@ reclaimed silently. system-test run only warns about a different owner.
 				opts.StandInBaseDir = baseDir
 			}
 			exitOnError(opts.Validate())
+			var frontendDir string
+			if uiDev {
+				exitOnError(validateUIDevFlags(externalOnly))
+				cfg, cfgPath, err := loadProjectConfigForRunner()
+				exitOnError(err)
+				frontendDir, err = uiDevFrontendDir(cfg, filepath.Dir(cfgPath))
+				exitOnError(err)
+				opts.ExcludeServices = []string{uiDevFrontendService}
+				// Fail before the slow Docker build when :5173 is taken.
+				exitOnError(checkUIDevPortFree())
+			}
 			resolved, err := resolveSystemPath()
 			exitOnError(err)
 			sys, err := runner.LoadSystem(resolved)
@@ -153,6 +177,15 @@ reclaimed silently. system-test run only warns about a different owner.
 			sys, err = limitSystems(sys, systems, suites)
 			exitOnError(err)
 			exitOnError(runner.ApplyCheckout(sys, cwdForPath(resolved)))
+			// After the --system/--suite limit and ApplyCheckout (which adds a
+			// linked checkout's port offset to the component URLs), so the dev
+			// server is pointed at the stack that actually starts.
+			var devEnv []string
+			if uiDev {
+				devEnv, err = uiDevEnv(sys)
+				exitOnError(err)
+				sys = withoutFrontendComponent(sys)
+			}
 			release, err := lockStack(sys, cwdForPath(resolved), wait)
 			exitOnError(err)
 			defer release()
@@ -165,8 +198,12 @@ reclaimed silently. system-test run only warns about a different owner.
 				exitOnError(recordOwner(sys, resolved))
 			}
 			printStartedURLs(os.Stdout, sys)
+			if uiDev {
+				exitOnError(runUIDevServer(frontendDir, devEnv))
+			}
 		},
 	}
+	cmd.Flags().BoolVar(&uiDev, "ui-dev", false, "Hot-reload UI mode (multitier): start the stack in Docker without the frontend service, then run the frontend dev server (npm run dev) in system.frontend.path in the foreground")
 	cmd.Flags().BoolVar(&restart, "restart", false, "Also force-recreate every non-persistent service (reloads stub mappings, re-runs migrations) even when no image changed; keeps the database running")
 	cmd.Flags().BoolVar(&externalOnly, "external-only", false, "With --restart: rebuild and recreate only the external-system stand-ins (simulators/stubs under the external-systems: registry paths); the system under test keeps running")
 	cmd.Flags().IntVar(&logLines, "log-lines", 50, "Lines of compose logs to dump on health-probe failure")
@@ -176,6 +213,180 @@ reclaimed silently. system-test run only warns about a different owner.
 	cmd.Flags().StringSliceVar(&systems, "system", nil, "Start only the systems[] entries with this label (repeatable or comma-separated); default every system")
 	cmd.Flags().StringSliceVar(&suites, "suite", nil, "Start only the systems these test suites run against (each suite's system: field in tests.yaml; group aliases expand); falls back to every system when a suite declares none")
 	return cmd
+}
+
+// uiDevFrontendService is the compose service (and the systems.yaml component
+// name) of the frontend that --ui-dev replaces with the host dev server.
+const uiDevFrontendService = "frontend"
+
+// validateUIDevFlags rejects flag combinations --ui-dev does not support.
+func validateUIDevFlags(externalOnly bool) error {
+	if externalOnly {
+		return fmt.Errorf("--ui-dev cannot be combined with --external-only (it recreates only the stand-ins, there is no frontend to replace)")
+	}
+	return nil
+}
+
+// uiDevFrontendDir returns the absolute directory of the frontend tier for
+// --ui-dev, relative to baseDir (the directory holding gh-optivem.yaml). It is
+// an error unless the project is multitier with system.frontend.path set.
+func uiDevFrontendDir(cfg *projectconfig.Config, baseDir string) (string, error) {
+	if cfg.System.Architecture != projectconfig.ArchMultitier {
+		return "", fmt.Errorf("--ui-dev needs system.architecture: multitier in gh-optivem.yaml (got %q): a monolith serves its UI from the same service, so there is no separate frontend to hot-reload", cfg.System.Architecture)
+	}
+	if cfg.System.Frontend.Path == "" {
+		return "", fmt.Errorf("--ui-dev: system.frontend.path is not set in gh-optivem.yaml")
+	}
+	p := cfg.System.Frontend.Path
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(baseDir, p)
+	}
+	return p, nil
+}
+
+// withoutFrontendComponent returns a copy of sys whose entries drop the
+// frontend component, so the health wait and the URL list skip the service
+// the dev server replaces.
+func withoutFrontendComponent(sys *runner.SystemConfig) *runner.SystemConfig {
+	out := &runner.SystemConfig{}
+	for _, e := range sys.Systems {
+		var kept []runner.Component
+		for _, c := range e.Components {
+			if !strings.EqualFold(c.Name, uiDevFrontendService) {
+				kept = append(kept, c)
+			}
+		}
+		e.Components = kept
+		out.Systems = append(out.Systems, e)
+	}
+	return out
+}
+
+// uiDevPort is the port the frontend dev server must own: the stack's backend
+// (CORS) and Keycloak only accept the :5173 origin.
+const uiDevPort = 5173
+
+// Seams over the host side effects of --ui-dev, so they are unit-testable
+// without a server or npm.
+var (
+	// uiDevPortInUse reports whether something answers on localhost:port.
+	uiDevPortInUse = func(port int) bool {
+		client := &http.Client{Timeout: 2 * time.Second}
+		resp, err := client.Get(fmt.Sprintf("http://localhost:%d", port))
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return true
+	}
+	// uiDevExec runs a command in dir with extra env entries on top of the
+	// current environment, wired to the terminal.
+	uiDevExec = func(dir string, env []string, name string, args ...string) error {
+		c := exec.Command(name, args...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), env...)
+		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return c.Run()
+	}
+	uiDevNodeModulesPresent = func(dir string) bool {
+		_, err := os.Stat(filepath.Join(dir, "node_modules"))
+		return err == nil
+	}
+)
+
+// uiDevDevArgs are the npm arguments of the dev server. --strictPort makes it
+// fail when :5173 is taken instead of moving to another port, where the
+// backend (CORS) and Keycloak would refuse it.
+var uiDevDevArgs = []string{"run", "dev", "--", "--strictPort"}
+
+// checkUIDevPortFree fails when something already answers on the dev port.
+func checkUIDevPortFree() error {
+	if uiDevPortInUse(uiDevPort) {
+		return fmt.Errorf("--ui-dev: port %d is already in use (probably an earlier Vite dev server): the backend and Keycloak only accept the http://localhost:%d origin. Stop it (Ctrl+C in its terminal, or end its node process), then run gh optivem system start --ui-dev again", uiDevPort, uiDevPort)
+	}
+	return nil
+}
+
+// originOf returns scheme://host:port of a component URL.
+func originOf(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("cannot read a host from URL %q", raw)
+	}
+	return u.Scheme + "://" + net.JoinHostPort(u.Hostname(), u.Port()), nil
+}
+
+// uiDevEnv derives the dev server's environment from the components of the one
+// selected system (call it after --system/--suite limiting and ApplyCheckout,
+// so a linked checkout's port offset is already in the URLs). Several selected
+// systems are an error: pick one with --system <label>. The components are: BACKEND_API_URL from the component whose
+// containerName is backend (always required), VITE_KEYCLOAK_URL from the one
+// whose containerName is keycloak (only when the system has one). The host
+// ports come from the config, so a linked checkout's port offset applies.
+func uiDevEnv(sys *runner.SystemConfig) ([]string, error) {
+	if len(sys.Systems) == 0 {
+		return nil, fmt.Errorf("--ui-dev: no system selected")
+	}
+	if len(sys.Systems) > 1 {
+		var labels []string
+		for _, e := range sys.Systems {
+			labels = append(labels, e.Label)
+		}
+		return nil, fmt.Errorf("--ui-dev runs against one system but %d are selected (%s): pick one with --system <label>, e.g. --system %s", len(sys.Systems), strings.Join(labels, ", "), labels[0])
+	}
+	entry := sys.Systems[0]
+	var env []string
+	var haveBackend bool
+	for _, c := range entry.Components {
+		var key string
+		switch strings.ToLower(c.ContainerName) {
+		case "backend":
+			key = "BACKEND_API_URL"
+			haveBackend = true
+		case "keycloak":
+			key = "VITE_KEYCLOAK_URL"
+		default:
+			continue
+		}
+		origin, err := originOf(c.URL)
+		if err != nil {
+			return nil, fmt.Errorf("--ui-dev: system %q component %q: %w", entry.Label, c.Name, err)
+		}
+		env = append(env, key+"="+origin)
+	}
+	if !haveBackend {
+		return nil, fmt.Errorf("--ui-dev: system %q has no component with containerName: backend and a url in systems.yaml, so the dev server cannot be pointed at the backend", entry.Label)
+	}
+	return env, nil
+}
+
+// runUIDevServer runs the frontend dev server in dir in the foreground:
+// npm install first when node_modules is missing, then npm run dev -- --strictPort
+// with env. It returns when the server exits (Ctrl-C included).
+func runUIDevServer(dir string, env []string) error {
+	npm, err := exec.LookPath("npm")
+	if err != nil {
+		return fmt.Errorf("--ui-dev needs npm on PATH to run the frontend dev server: %w", err)
+	}
+	return runUIDevWith(npm, dir, env)
+}
+
+// runUIDevWith is runUIDevServer once npm is located.
+func runUIDevWith(npm, dir string, env []string) error {
+	if !uiDevNodeModulesPresent(dir) {
+		fmt.Fprintf(os.Stdout, "\nInstalling frontend dependencies in %s\n", dir)
+		if err := uiDevExec(dir, nil, npm, "install"); err != nil {
+			return fmt.Errorf("npm install in %s: %w", dir, err)
+		}
+	}
+	fmt.Fprintf(os.Stdout, "\nStarting the frontend dev server in %s on http://localhost:%d (Ctrl-C stops it; the Docker stack keeps running until `gh optivem system stop`)\n", dir, uiDevPort)
+	if err := uiDevExec(dir, env, npm, uiDevDevArgs...); err != nil {
+		if runner.Interrupted() != nil {
+			return nil
+		}
+		return fmt.Errorf("npm run dev in %s: %w", dir, err)
+	}
+	return nil
 }
 
 // limitSystems narrows sys to the --system labels plus the systems the --suite

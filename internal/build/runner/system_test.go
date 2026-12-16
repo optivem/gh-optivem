@@ -351,3 +351,13 @@ func TestDownRunsAfterInterrupt(t *testing.T) {
 		t.Fatalf("Clean after interrupt: %v ran %v", err, ran)
 	}
 }
+
+func TestWithoutServices(t *testing.T) {
+	got, err := withoutServices([]string{"postgres", "backend", "frontend"}, []string{"frontend"})
+	if err != nil || strings.Join(got, ",") != "postgres,backend" {
+		t.Errorf("got %v, %v", got, err)
+	}
+	if _, err := withoutServices([]string{"backend"}, []string{"frontend"}); err == nil {
+		t.Error("an excluded service missing from the stack must be an error")
+	}
+}

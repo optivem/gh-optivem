@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -215,5 +216,160 @@ func TestPrintStartedURLs(t *testing.T) {
 	printStartedURLs(&b, &runner.SystemConfig{})
 	if b.Len() != 0 {
 		t.Errorf("no URLs: want no output, got %q", b.String())
+	}
+}
+
+func TestUIDevFrontendDir(t *testing.T) {
+	t.Parallel()
+	multi := &projectconfig.Config{}
+	multi.System.Architecture = projectconfig.ArchMultitier
+	multi.System.Frontend.Path = "system/multitier/frontend"
+	got, err := uiDevFrontendDir(multi, "/proj")
+	if err != nil || filepath.ToSlash(got) != "/proj/system/multitier/frontend" {
+		t.Errorf("multitier: got %q, %v", got, err)
+	}
+	noPath := &projectconfig.Config{}
+	noPath.System.Architecture = projectconfig.ArchMultitier
+	if _, err := uiDevFrontendDir(noPath, "/proj"); err == nil || !strings.Contains(err.Error(), "frontend.path") {
+		t.Errorf("missing path: got %v", err)
+	}
+	mono := &projectconfig.Config{}
+	mono.System.Architecture = projectconfig.ArchMonolith
+	if _, err := uiDevFrontendDir(mono, "/proj"); err == nil || !strings.Contains(err.Error(), "multitier") {
+		t.Errorf("monolith: got %v", err)
+	}
+}
+
+func TestWithoutFrontendComponent(t *testing.T) {
+	t.Parallel()
+	sys := &runner.SystemConfig{Systems: []runner.SystemEntry{{
+		Label:      "real",
+		Components: []runner.Component{{Name: "frontend", URL: "http://x:3000"}, {Name: "backend", URL: "http://x:8080"}},
+	}}}
+	got := withoutFrontendComponent(sys)
+	if len(got.Systems[0].Components) != 1 || got.Systems[0].Components[0].Name != "backend" {
+		t.Errorf("got %+v", got.Systems[0].Components)
+	}
+	if len(sys.Systems[0].Components) != 2 {
+		t.Errorf("input mutated: %+v", sys.Systems[0].Components)
+	}
+}
+
+func TestValidateUIDevFlags(t *testing.T) {
+	t.Parallel()
+	if err := validateUIDevFlags(true); err == nil {
+		t.Error("--ui-dev with --external-only must be rejected")
+	}
+	if err := validateUIDevFlags(false); err != nil {
+		t.Errorf("unexpected: %v", err)
+	}
+}
+
+func TestUIDevEnv(t *testing.T) {
+	t.Parallel()
+	sys := &runner.SystemConfig{Systems: []runner.SystemEntry{{
+		Label: "real",
+		Components: []runner.Component{
+			{Name: "Frontend", URL: "http://localhost:3311", ContainerName: "frontend"},
+			{Name: "Backend API", URL: "http://localhost:8311/health", ContainerName: "backend"},
+			{Name: "Keycloak", URL: "http://localhost:8391/realms/shop", ContainerName: "keycloak"},
+		},
+	}}}
+	got, err := uiDevEnv(sys)
+	want := "BACKEND_API_URL=http://localhost:8311 VITE_KEYCLOAK_URL=http://localhost:8391"
+	if err != nil || strings.Join(got, " ") != want {
+		t.Errorf("got %v, %v; want %s", got, err, want)
+	}
+	// No Keycloak: only the backend URL.
+	sys.Systems[0].Components = sys.Systems[0].Components[:2]
+	got, err = uiDevEnv(sys)
+	if err != nil || strings.Join(got, " ") != "BACKEND_API_URL=http://localhost:8311" {
+		t.Errorf("no keycloak: got %v, %v", got, err)
+	}
+	// No backend: error.
+	sys.Systems[0].Components = sys.Systems[0].Components[:1]
+	if _, err := uiDevEnv(sys); err == nil {
+		t.Error("missing backend component must be an error")
+	}
+}
+
+func TestCheckUIDevPortFree(t *testing.T) {
+	old := uiDevPortInUse
+	t.Cleanup(func() { uiDevPortInUse = old })
+	uiDevPortInUse = func(port int) bool { return port == 5173 }
+	err := checkUIDevPortFree()
+	if err == nil || !strings.Contains(err.Error(), "5173") || !strings.Contains(err.Error(), "Stop it") {
+		t.Errorf("taken port: got %v", err)
+	}
+	uiDevPortInUse = func(int) bool { return false }
+	if err := checkUIDevPortFree(); err != nil {
+		t.Errorf("free port: got %v", err)
+	}
+}
+
+func TestRunUIDevWith_ArgsAndEnv(t *testing.T) {
+	oldExec, oldNM := uiDevExec, uiDevNodeModulesPresent
+	t.Cleanup(func() { uiDevExec, uiDevNodeModulesPresent = oldExec, oldNM })
+	type call struct {
+		dir  string
+		env  []string
+		args []string
+	}
+	var calls []call
+	uiDevExec = func(dir string, env []string, name string, args ...string) error {
+		calls = append(calls, call{dir, env, args})
+		return nil
+	}
+	uiDevNodeModulesPresent = func(string) bool { return false }
+	env := []string{"BACKEND_API_URL=http://localhost:8311"}
+	if err := runUIDevWith("npm", "/fe", env); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 2 || strings.Join(calls[0].args, " ") != "install" {
+		t.Fatalf("calls: %+v", calls)
+	}
+	if got := strings.Join(calls[1].args, " "); got != "run dev -- --strictPort" {
+		t.Errorf("dev args: %q", got)
+	}
+	if len(calls[1].env) != 1 || calls[1].env[0] != env[0] || calls[1].dir != "/fe" {
+		t.Errorf("dev call: %+v", calls[1])
+	}
+}
+
+func TestUIDevEnv_SeveralSystemsNeedSystemFlag(t *testing.T) {
+	t.Parallel()
+	comps := func(port string) []runner.Component {
+		return []runner.Component{{Name: "Backend API", URL: "http://localhost:" + port + "/health", ContainerName: "backend"}}
+	}
+	sys := &runner.SystemConfig{Systems: []runner.SystemEntry{
+		{Label: "stub", Components: comps("8112")},
+		{Label: "real", Components: comps("8111")},
+	}}
+	_, err := uiDevEnv(sys)
+	if err == nil || !strings.Contains(err.Error(), "--system") || !strings.Contains(err.Error(), "stub, real") {
+		t.Fatalf("several systems: got %v", err)
+	}
+	limited, err := sys.Limit([]string{"real"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := uiDevEnv(limited)
+	if err != nil || strings.Join(got, " ") != "BACKEND_API_URL=http://localhost:8111" {
+		t.Errorf("--system real: got %v, %v", got, err)
+	}
+}
+
+// A linked checkout's offset is already in the component URLs when uiDevEnv
+// runs (ApplyCheckout rewrites them), so the env carries the offset ports.
+func TestUIDevEnv_UsesOffsetURLs(t *testing.T) {
+	t.Parallel()
+	sys := &runner.SystemConfig{Systems: []runner.SystemEntry{{
+		Label:      "real",
+		PortOffset: 1000,
+		Components: []runner.Component{{Name: "Backend API", URL: "http://localhost:9311/health", ContainerName: "backend"}},
+	}}}
+	got, err := uiDevEnv(sys)
+	if err != nil || strings.Join(got, " ") != "BACKEND_API_URL=http://localhost:9311" {
+		t.Errorf("got %v, %v", got, err)
 	}
 }

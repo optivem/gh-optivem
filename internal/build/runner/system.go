@@ -52,6 +52,10 @@ type SystemOptions struct {
 	// StandInBaseDir is the absolute directory relative StandInPaths resolve
 	// against (the directory holding gh-optivem.yaml).
 	StandInBaseDir string
+	// ExcludeServices names compose services left out of the start (and out of
+	// the health wait): `system start --ui-dev` excludes the frontend, which the
+	// hot-reloading dev server replaces on the host. Ignored with ExternalOnly.
+	ExcludeServices []string
 }
 
 // Validate rejects inconsistent option combinations before any docker call.
@@ -396,6 +400,17 @@ func upComposeArgs(s SystemEntry, cwd string, opts SystemOptions, healthy bool) 
 				fmt.Fprintf(os.Stderr, "warn: down %s: %v\n", s.Label, err)
 			}
 		}
+		if len(opts.ExcludeServices) > 0 {
+			services, err := composeServices(s.ComposeFile, cwd)
+			if err != nil {
+				return nil, err
+			}
+			kept, err := withoutServices(services, opts.ExcludeServices)
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, kept...)
+		}
 		return args, nil
 	}
 	if opts.ExternalOnly {
@@ -405,11 +420,40 @@ func upComposeArgs(s SystemEntry, cwd string, opts SystemOptions, healthy bool) 
 	if err != nil {
 		return nil, err
 	}
+	if len(opts.ExcludeServices) > 0 {
+		if services, err = withoutServices(services, opts.ExcludeServices); err != nil {
+			return nil, err
+		}
+	}
 	running, err := composeRunningServices(s.ComposeFile, cwd)
 	if err != nil {
 		return nil, err
 	}
 	return buildUpArgs(s.ComposeFile, services, running), nil
+}
+
+// withoutServices returns services minus exclude, in order. It is an error when
+// an excluded name is not a service of the stack.
+func withoutServices(services, exclude []string) ([]string, error) {
+	skip := map[string]bool{}
+	for _, e := range exclude {
+		skip[e] = true
+	}
+	var kept []string
+	found := map[string]bool{}
+	for _, svc := range services {
+		if skip[svc] {
+			found[svc] = true
+			continue
+		}
+		kept = append(kept, svc)
+	}
+	for _, e := range exclude {
+		if !found[e] {
+			return nil, fmt.Errorf("compose service %q is not defined in the stack (services: %s)", e, strings.Join(services, ", "))
+		}
+	}
+	return kept, nil
 }
 
 // externalOnlyUpArgs selects the stack's stand-in services from its resolved
