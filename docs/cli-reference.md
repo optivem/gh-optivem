@@ -628,6 +628,7 @@ gh optivem system start --restart         # also force-recreate every non-persis
 gh optivem system start --restart --external-only   # recreate only the external-system stubs/simulators; the system under test keeps running
 gh optivem system start --system stub     # start only the systems.yaml entries with this label (repeatable or comma-separated); other stacks are left as they are
 gh optivem system start --suite acceptance   # start only the systems these suites run against (each suite's `system:` in tests.yaml); also with --restart
+gh optivem system start --system real --ui-dev   # multitier hot-reload UI: the stack in Docker without the frontend, then the frontend dev server in the foreground (Ctrl-C stops it; the stack keeps running until system stop)
 gh optivem system start --log-lines 200   # lines of compose logs to dump on health-probe failure (default 50)
 gh optivem system start --up-timeout 10m  # per-attempt timeout for `docker compose up -d` (default 5m)
 gh optivem system start --take-over        # start even though another checkout/systems config owns the running stack (the owner record is kept until system stop / clean; a record with nothing running is reclaimed silently; system-test run only warns)
@@ -642,6 +643,8 @@ gh optivem system stop --reclaim-memory   # Windows/WSL2: after compose down run
 Before `docker compose up`, `system start` checks every host port the stack publishes (`docker compose config`) against the host side of the published ports of every running container (one `docker ps` call). A port held by a container of another compose project (read from its `com.docker.compose.project` label), for example a second agent's stack on the same docker host, fails the start right away: `host port 8192 is held by container shop-b-backend-1 (compose project shop-b)`. Free ports and ports held by the stack's own project pass, and when docker cannot be queried the check is skipped (compose then reports the conflict itself).
 
 `system start` builds every stack from the working copy (`docker compose up -d --build`), waits until it answers and ends with each component's URL and the stop command, so it replaces a hand-written "build and start locally" script: `gh optivem system start --system real` starts only the real stack, and `--restart` also recreates services whose image did not change.
+
+`--ui-dev` (multitier only) is the hot-reload UI mode: it starts the stack without the frontend (the compose service and `systems.yaml` component named `frontend`), then runs `npm install` (only when `node_modules` is missing) and `npm run dev -- --strictPort` in `system.frontend.path` in the foreground. The dev server gets `BACKEND_API_URL`, and `VITE_KEYCLOAK_URL` when the system has a `keycloak` component, from the started system's component URLs (a linked checkout's port offset included), so its `/api` proxy and sign-in reach the stack in Docker. It needs exactly one system: with several in `systems.yaml`, pass `--system <label>`. Port 5173 is the stack's allowed origin, so the start fails before the Docker build when something already answers there. Ctrl-C stops the dev server; the stack keeps running until `system stop`. It is refused with `--external-only`.
 
 ### One stack per checkout
 
