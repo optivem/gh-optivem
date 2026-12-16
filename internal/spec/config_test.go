@@ -170,6 +170,22 @@ func TestResultsFromProject(t *testing.T) {
 	}
 }
 
+// ResultsFromProjectFile reads the named config, not root's gh-optivem.yaml:
+// a repo of several configs passes the one picked with -c / GH_OPTIVEM_CONFIG.
+func TestResultsFromProjectFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "gh-optivem-monolith-dotnet.yaml")
+	if _, err := ResultsFromProjectFile(file); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing config: want fs.ErrNotExist, got %v", err)
+	}
+	if err := os.WriteFile(file, []byte("system-test:\n  path: system-test/dotnet\n  lang: dotnet\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Config{}.ResolveResultsFrom(filepath.Dir(file), file, nil)
+	if err != nil || len(got) != 1 || got[0] != "system-test/dotnet/SystemTests/TestResults/junit/*.xml" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
 func TestStripResults(t *testing.T) {
 	in := "# gate\nspecDir: s\nresults:\n  - a/*.xml\n  - b/*.xml\nexclude:\n  - \"**/legacy/**\"\nresults2: keep\nthreshold: 90\n"
 	want := "# gate\nspecDir: s\nexclude:\n  - \"**/legacy/**\"\nresults2: keep\nthreshold: 90\n"

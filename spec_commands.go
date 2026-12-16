@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
@@ -27,13 +28,17 @@ const specFlagUsage = "Feature flag considered on (repeatable); adds to flags: i
 const defaultSpecConfig = "spec.yaml"
 
 type specOptions struct {
-	Config    string
-	Mode      string
-	Threshold float64
-	JSON      bool
-	HTML      string
-	PRComment bool
-	Flags     []string
+	Config string
+	// ProjectConfig is the gh-optivem config the results path comes from:
+	// the one named with -c or GH_OPTIVEM_CONFIG, or "" for the
+	// gh-optivem.yaml next to spec.yaml.
+	ProjectConfig string
+	Mode          string
+	Threshold     float64
+	JSON          bool
+	HTML          string
+	PRComment     bool
+	Flags         []string
 }
 
 func newSpecCmd() *cobra.Command {
@@ -67,14 +72,32 @@ func addSpecConfigFlag(cmd *cobra.Command, opts *specOptions) {
 	cmd.Flags().StringVar(&opts.Config, "config", defaultSpecConfig, "Path to spec.yaml")
 }
 
+// specProjectConfigFlag is the hidden long name of the spec report
+// commands' -c: their --config names spec.yaml, which hides the global
+// -c/--config, so -c is bound to the gh-optivem config here.
+const specProjectConfigFlag = "gh-optivem-config"
+
 func addSpecReportFlags(cmd *cobra.Command, opts *specOptions) {
 	addSpecConfigFlag(cmd, opts)
+	cmd.Flags().StringVarP(&projectConfigPath, specProjectConfigFlag, "c", "", "Path to the gh-optivem config the results path comes from (default: $GH_OPTIVEM_CONFIG or gh-optivem.yaml next to spec.yaml)")
+	_ = cmd.Flags().MarkHidden(specProjectConfigFlag)
 	cmd.Flags().StringVar(&opts.Mode, "mode", spec.ModeLenient, "Gate mode: lenient (blocks on validation errors and Failing) or strict (also blocks on unverified in-scope criteria and coverage below the threshold)")
 	cmd.Flags().Float64Var(&opts.Threshold, "threshold", 0, "Minimum spec coverage percent (0-100) for strict mode; overrides spec.yaml (default 100)")
 	cmd.Flags().BoolVar(&opts.JSON, "json", false, "Print the JSON report (schema v1) instead of the terminal report")
 	cmd.Flags().StringVar(&opts.HTML, "html", "", "Also write a self-contained HTML report to this path")
 	cmd.Flags().BoolVar(&opts.PRComment, "pr-comment", false, "Print the sticky pull-request comment markdown instead of the terminal report (printed, never posted)")
 	cmd.Flags().StringSliceVar(&opts.Flags, "flag", nil, specFlagUsage)
+}
+
+// specProjectConfig returns the gh-optivem config named with -c or
+// GH_OPTIVEM_CONFIG, or "" when neither is set (the gh-optivem.yaml next to
+// spec.yaml is then used).
+func specProjectConfig() string {
+	path, explicit := projectconfig.ResolvePath(projectConfigPath)
+	if !explicit {
+		return ""
+	}
+	return path
 }
 
 // runSpecCmd turns a run function's result into the process exit code:
@@ -103,13 +126,20 @@ that environment variable is set. With --pr-comment the sticky pull-request
 comment body (marker <!-- gh-optivem-spec -->) is printed instead of the
 terminal report; posting it is left to the workflow.
 
+The results path comes from the gh-optivem config's system-test (lang and
+path): the gh-optivem.yaml next to spec.yaml, or in a repo of several configs
+the one named with -c <config> or GH_OPTIVEM_CONFIG, so each config's run
+gates its own results against the one spec.yaml. --config names spec.yaml.
+
 Exit codes: 0 pass, 1 gate failed, 2 usage or configuration error.`,
 		Example: `  gh optivem spec check
+  gh optivem spec check -c gh-optivem-monolith-java.yaml --mode strict
   gh optivem spec check --mode strict --threshold 95
   gh optivem spec check --json > spec-report.json
   gh optivem spec check --pr-comment --html spec-report.html`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
+			opts.ProjectConfig = specProjectConfig()
 			runSpecCmd(func() (int, error) { return runSpecCheck(opts, cmd, cmd.OutOrStdout(), true) })
 		},
 	}
@@ -124,11 +154,14 @@ func newSpecStatusCmd() *cobra.Command {
 		Short: "Show criterion states and coverage without failing on the gate verdict",
 		Long: `Same report as 'check', but the exit code only reflects usage or
 configuration errors (2). A failing gate verdict is shown, not enforced, so
-this is safe for local use and dashboards.`,
+this is safe for local use and dashboards. Like 'check', the results path
+comes from the gh-optivem config: -c <config> or GH_OPTIVEM_CONFIG, else the
+gh-optivem.yaml next to spec.yaml.`,
 		Example: `  gh optivem spec status
   gh optivem spec status --mode strict --html spec-report.html`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
+			opts.ProjectConfig = specProjectConfig()
 			runSpecCmd(func() (int, error) { return runSpecCheck(opts, cmd, cmd.OutOrStdout(), false) })
 		},
 	}
@@ -172,7 +205,11 @@ func resolveUnder(base, p string) string {
 	return filepath.Join(base, p)
 }
 
-func loadSpecInputs(configFile string, needResults bool) (specInputs, error) {
+// loadSpecInputs loads spec.yaml (configFile), its use cases and, with
+// needResults, the JUnit results whose path comes from projectFile (the
+// gh-optivem config named with -c / GH_OPTIVEM_CONFIG; "" is the
+// gh-optivem.yaml next to spec.yaml).
+func loadSpecInputs(configFile, projectFile string, needResults bool) (specInputs, error) {
 	cfg, err := spec.LoadConfig(configFile)
 	if err != nil {
 		return specInputs{}, err
@@ -186,7 +223,7 @@ func loadSpecInputs(configFile string, needResults bool) (specInputs, error) {
 	if !needResults {
 		return in, nil
 	}
-	results, err := cfg.ResolveResults(base, os.Stderr)
+	results, err := cfg.ResolveResultsFrom(base, projectFile, os.Stderr)
 	if err != nil {
 		return specInputs{}, err
 	}
@@ -228,7 +265,7 @@ func runSpecCheck(opts specOptions, cmd *cobra.Command, out io.Writer, enforce b
 	if opts.JSON && opts.PRComment {
 		return 0, errors.New("--json and --pr-comment are mutually exclusive")
 	}
-	in, err := loadSpecInputs(opts.Config, true)
+	in, err := loadSpecInputs(opts.Config, opts.ProjectConfig, true)
 	if err != nil {
 		return 0, err
 	}
@@ -283,7 +320,7 @@ func appendStepSummary(rep spec.Report) error {
 }
 
 func runSpecValidate(opts specOptions, out io.Writer) (int, error) {
-	in, err := loadSpecInputs(opts.Config, false)
+	in, err := loadSpecInputs(opts.Config, "", false)
 	if err != nil {
 		return 0, err
 	}

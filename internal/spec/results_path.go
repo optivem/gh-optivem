@@ -48,15 +48,21 @@ func ResultsGlobs(lang, dir string) ([]string, error) {
 }
 
 // ResultsFromProject derives the results globs from root's gh-optivem.yaml:
-// its system-test lang and path. A missing gh-optivem.yaml is an error that
-// wraps fs.ErrNotExist; one with no system-test lang wraps ErrNoSystemTest.
-// Only the system-test block is read; the rest of the file is not validated
-// here.
+// its system-test lang and path. See ResultsFromProjectFile.
 func ResultsFromProject(root string) ([]string, error) {
-	file := filepath.Join(root, ProjectConfigFile)
+	return ResultsFromProjectFile(filepath.Join(root, ProjectConfigFile))
+}
+
+// ResultsFromProjectFile derives the results globs from the gh-optivem config
+// file (gh-optivem.yaml, or the config named with -c / GH_OPTIVEM_CONFIG in a
+// repo of several configs): its system-test lang and path. A missing file is
+// an error that wraps fs.ErrNotExist; one with no system-test lang wraps
+// ErrNoSystemTest. Only the system-test block is read; the rest of the file
+// is not validated here.
+func ResultsFromProjectFile(file string) ([]string, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return nil, fmt.Errorf("spec: the results path comes from %s's system-test: %w", ProjectConfigFile, err)
+		return nil, fmt.Errorf("spec: the results path comes from %s's system-test: %w", filepath.Base(file), err)
 	}
 	var cfg struct {
 		SystemTest struct {
@@ -90,6 +96,16 @@ func (c Config) ResolveResults(root string, warn io.Writer) ([]string, error) {
 		return c.Results, nil
 	}
 	return ResultsFromProject(root)
+}
+
+// ResolveResultsFrom is ResolveResults with the gh-optivem config file named:
+// projectFile (the -c / GH_OPTIVEM_CONFIG config) instead of root's
+// gh-optivem.yaml. An empty projectFile is ResolveResults(root, warn).
+func (c Config) ResolveResultsFrom(root, projectFile string, warn io.Writer) ([]string, error) {
+	if projectFile == "" || len(c.Results) > 0 {
+		return c.ResolveResults(root, warn)
+	}
+	return ResultsFromProjectFile(projectFile)
 }
 
 // StripResults removes the retired top-level results key (a scalar or a block

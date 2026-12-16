@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
@@ -153,5 +156,75 @@ func TestSpecCheck_LegacyResultsKeyStillWorks(t *testing.T) {
 	code, err := runSpecCheck(specOptions{Config: legacy, Mode: spec.ModeLenient}, nil, &out, true)
 	if err != nil || code != spec.ExitPass {
 		t.Fatalf("legacy results: code=%d err=%v out=%s", code, err, out.String())
+	}
+}
+
+// A repo of several per-language configs and one spec.yaml, with no
+// gh-optivem.yaml: spec check run with each config (-c or GH_OPTIVEM_CONFIG)
+// reads that config's results, so the gate stays per language.
+func TestSpecCheck_PerLanguageConfigReadsItsOwnResults(t *testing.T) {
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	failingXML := `<testsuite name="s"><testcase name="shouldPlace" classname="c">
+<properties><property name="tag" value="UC-001.1"/></properties><failure message="boom"/></testcase></testsuite>`
+	must(os.MkdirAll(filepath.Join(dir, "docs", "use-cases"), 0o755))
+	must(os.WriteFile(filepath.Join(dir, "docs", "use-cases", "uc1.md"), []byte(specTestUseCase), 0o644))
+	must(os.WriteFile(filepath.Join(dir, "spec.yaml"), []byte("threshold: 100\n"), 0o644))
+	javaResults := filepath.Join(dir, "system-test", "java", "build", "test-results")
+	dotnetResults := filepath.Join(dir, "system-test", "dotnet", "SystemTests", "TestResults", "junit")
+	must(os.MkdirAll(javaResults, 0o755))
+	must(os.MkdirAll(dotnetResults, 0o755))
+	must(os.WriteFile(filepath.Join(javaResults, "a.xml"), []byte(specTestXML), 0o644))
+	must(os.WriteFile(filepath.Join(dotnetResults, "a.xml"), []byte(failingXML), 0o644))
+	javaCfg := filepath.Join(dir, "gh-optivem-monolith-java.yaml")
+	dotnetCfg := filepath.Join(dir, "gh-optivem-monolith-dotnet.yaml")
+	must(os.WriteFile(javaCfg, []byte("system-test:\n  path: system-test/java\n  lang: java\n"), 0o644))
+	must(os.WriteFile(dotnetCfg, []byte("system-test:\n  path: system-test/dotnet\n  lang: dotnet\n"), 0o644))
+	specCfg := filepath.Join(dir, "spec.yaml")
+
+	saved := projectConfigPath
+	t.Cleanup(func() { projectConfigPath = saved })
+
+	// -c names the java config: its results pass the lenient gate.
+	projectConfigPath = javaCfg
+	t.Setenv(projectconfig.EnvVar, "")
+	var out bytes.Buffer
+	code, err := runSpecCheck(specOptions{Config: specCfg, ProjectConfig: specProjectConfig(), Mode: spec.ModeLenient}, nil, &out, true)
+	if err != nil || code != spec.ExitPass {
+		t.Fatalf("-c java: code=%d err=%v out=%s", code, err, out.String())
+	}
+
+	// GH_OPTIVEM_CONFIG names the dotnet config: its failing result fails it.
+	projectConfigPath = ""
+	t.Setenv(projectconfig.EnvVar, dotnetCfg)
+	out.Reset()
+	code, err = runSpecCheck(specOptions{Config: specCfg, ProjectConfig: specProjectConfig(), Mode: spec.ModeLenient}, nil, &out, true)
+	if err != nil || code != spec.ExitGateFailed {
+		t.Fatalf("GH_OPTIVEM_CONFIG dotnet: code=%d err=%v out=%s", code, err, out.String())
+	}
+
+	// Neither set: no gh-optivem.yaml next to spec.yaml is a configuration error.
+	t.Setenv(projectconfig.EnvVar, "")
+	if _, err := runSpecCheck(specOptions{Config: specCfg, ProjectConfig: specProjectConfig(), Mode: spec.ModeLenient}, nil, &out, true); err == nil || !strings.Contains(err.Error(), "gh-optivem.yaml") {
+		t.Fatalf("no config: want an error naming gh-optivem.yaml, got %v", err)
+	}
+}
+
+// spec check and status take -c, bound to the gh-optivem config, while their
+// --config keeps naming spec.yaml.
+func TestSpecReportCommands_TakeShortC(t *testing.T) {
+	for _, cmd := range []*cobra.Command{newSpecCheckCmd(), newSpecStatusCmd()} {
+		f := cmd.Flags().ShorthandLookup("c")
+		if f == nil || f.Name != specProjectConfigFlag {
+			t.Errorf("%s: want -c bound to --%s, got %v", cmd.Name(), specProjectConfigFlag, f)
+		}
+		if c := cmd.Flags().Lookup("config"); c == nil || c.DefValue != defaultSpecConfig {
+			t.Errorf("%s: --config must keep naming spec.yaml, got %v", cmd.Name(), c)
+		}
 	}
 }
