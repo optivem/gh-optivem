@@ -39,6 +39,10 @@ type Project struct {
 	Organization string
 	// Role is RoleSystem or RoleSystemTest.
 	Role string
+	// Properties are extra scanner settings (sonar-properties in the
+	// config, or --property flags), property name to value: issue ignore
+	// rules, exclusions and the like.
+	Properties map[string]string
 }
 
 // Name is the SonarCloud project name: the key without its "<org>_" prefix.
@@ -52,16 +56,16 @@ func (p Project) Name() string {
 func Projects(cfg *projectconfig.Config) []Project {
 	org := cfg.Sonar.Organization
 	var out []Project
-	add := func(p, lang, key, role string) {
+	add := func(p, lang, key, role string, props map[string]string) {
 		if p == "" {
 			return
 		}
-		out = append(out, Project{Path: cleanPath(p), Lang: lang, Key: key, Organization: org, Role: role})
+		out = append(out, Project{Path: cleanPath(p), Lang: lang, Key: key, Organization: org, Role: role, Properties: props})
 	}
 	s := cfg.System
-	add(s.Path, s.Lang, s.SonarProject, RoleSystem)
-	add(s.Backend.Path, s.Backend.Lang, s.Backend.SonarProject, RoleSystem)
-	add(s.Frontend.Path, s.Frontend.Lang, s.Frontend.SonarProject, RoleSystem)
+	add(s.Path, s.Lang, s.SonarProject, RoleSystem, s.SonarProperties)
+	add(s.Backend.Path, s.Backend.Lang, s.Backend.SonarProject, RoleSystem, s.Backend.SonarProperties)
+	add(s.Frontend.Path, s.Frontend.Lang, s.Frontend.SonarProject, RoleSystem, s.Frontend.SonarProperties)
 	names := make([]string, 0, len(s.BackendServices))
 	for n := range s.BackendServices {
 		names = append(names, n)
@@ -69,9 +73,9 @@ func Projects(cfg *projectconfig.Config) []Project {
 	sort.Strings(names)
 	for _, n := range names {
 		t := s.BackendServices[n]
-		add(t.Path, t.Lang, t.SonarProject, RoleSystem)
+		add(t.Path, t.Lang, t.SonarProject, RoleSystem, t.SonarProperties)
 	}
-	add(cfg.SystemTest.Path, cfg.SystemTest.Lang, cfg.SystemTest.SonarProject, RoleSystemTest)
+	add(cfg.SystemTest.Path, cfg.SystemTest.Lang, cfg.SystemTest.SonarProject, RoleSystemTest, cfg.SystemTest.SonarProperties)
 	return out
 }
 
@@ -122,22 +126,29 @@ type Step struct {
 // Plan returns the steps that scan p in dir with token. solutions lists the
 // .sln/.slnx files in dir (only read for dotnet).
 func Plan(p Project, dir, token string, solutions []string) ([]Step, error) {
+	if err := checkProperties(p); err != nil {
+		return nil, err
+	}
 	switch p.Lang {
 	case "java":
-		return []Step{{Label: "Code analysis", Argv: javaArgv(p, dir, token), Sonar: true}}, nil
+		return []Step{{Label: "Code analysis", Argv: append(javaArgv(p, dir, token), propertyArgs(p, "-D")...), Sonar: true}}, nil
 	case "typescript":
 		sources := "src"
 		if p.Role == RoleSystemTest {
 			sources = "src,tests"
 		}
-		return []Step{{Label: "Code analysis", Sonar: true, Argv: []string{"npx", "-y", "sonarqube-scanner",
+		if v, ok := p.Properties["sonar.sources"]; ok {
+			sources = v
+		}
+		argv := []string{"npx", "-y", "sonarqube-scanner",
 			"-Dsonar.projectKey=" + p.Key,
 			"-Dsonar.projectName=" + p.Name(),
 			"-Dsonar.organization=" + p.Organization,
 			"-Dsonar.host.url=" + HostURL,
 			"-Dsonar.token=" + token,
 			"-Dsonar.sources=" + sources,
-		}}}, nil
+		}
+		return []Step{{Label: "Code analysis", Sonar: true, Argv: append(argv, propertyArgs(p, "-D", "sonar.sources")...)}}, nil
 	case "dotnet":
 		build := []string{"dotnet", "build"}
 		switch len(solutions) {
@@ -148,20 +159,69 @@ func Plan(p Project, dir, token string, solutions []string) ([]Step, error) {
 			return nil, fmt.Errorf("project %s has %d solution files (%s); keep one", p.Path, len(solutions), strings.Join(solutions, ", "))
 		}
 		build = append(build, "--no-incremental")
+		begin := []string{"dotnet", "sonarscanner", "begin",
+			"/k:" + p.Key,
+			"/n:" + p.Name(),
+			"/o:" + p.Organization,
+			"/d:sonar.host.url=" + HostURL,
+			"/d:sonar.token=" + token,
+		}
 		return []Step{
 			{Label: "Install dotnet-sonarscanner", Argv: []string{"dotnet", "tool", "install", "--global", "dotnet-sonarscanner"}, Tolerant: true},
-			{Label: "Begin Sonar Analysis", Sonar: true, Argv: []string{"dotnet", "sonarscanner", "begin",
-				"/k:" + p.Key,
-				"/n:" + p.Name(),
-				"/o:" + p.Organization,
-				"/d:sonar.host.url=" + HostURL,
-				"/d:sonar.token=" + token,
-			}},
+			{Label: "Begin Sonar Analysis", Sonar: true, Argv: append(begin, propertyArgs(p, "/d:")...)},
 			{Label: "Build", Argv: build},
 			{Label: "End Sonar Analysis", Sonar: true, Argv: []string{"dotnet", "sonarscanner", "end", "/d:sonar.token=" + token}},
 		}, nil
 	}
 	return nil, fmt.Errorf("project %s: no SonarCloud scanner for language %q (want java, dotnet or typescript)", p.Path, p.Lang)
+}
+
+// reservedProperties are the settings the command sets itself from the
+// config and SONAR_TOKEN; a project's extra properties may not override them.
+var reservedProperties = map[string]bool{
+	"sonar.projectKey":   true,
+	"sonar.projectName":  true,
+	"sonar.organization": true,
+	"sonar.host.url":     true,
+	"sonar.token":        true,
+	"sonar.login":        true,
+}
+
+// checkProperties rejects an extra property with no name or one the command
+// sets itself.
+func checkProperties(p Project) error {
+	for k := range p.Properties {
+		switch {
+		case strings.TrimSpace(k) == "":
+			return fmt.Errorf("project %s: a sonar property has no name", p.Path)
+		case reservedProperties[k]:
+			return fmt.Errorf("project %s: sonar property %s is set from the config and SONAR_TOKEN; remove it", p.Path, k)
+		}
+	}
+	return nil
+}
+
+// propertyArgs renders p's extra properties as scanner arguments, prefix
+// then name=value ("-D" for Gradle and the npm scanner, "/d:" for the
+// dotnet scanner), sorted by name so a scan is reproducible. Names in skip
+// are left out (the caller passes them itself).
+func propertyArgs(p Project, prefix string, skip ...string) []string {
+	keys := make([]string, 0, len(p.Properties))
+	for k := range p.Properties {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []string
+	for _, k := range keys {
+		skipped := false
+		for _, s := range skip {
+			skipped = skipped || k == s
+		}
+		if !skipped {
+			out = append(out, prefix+k+"="+p.Properties[k])
+		}
+	}
+	return out
 }
 
 // javaArgv runs the Gradle wrapper's sonar task: after a full build for the

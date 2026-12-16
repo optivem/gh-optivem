@@ -14,7 +14,7 @@ import (
 
 func TestSonarCmd_Registered(t *testing.T) {
 	c, _, err := newRootCmd().Find([]string{"sonar"})
-	if err != nil || c.Name() != "sonar" || c.Flags().Lookup("project") == nil {
+	if err != nil || c.Name() != "sonar" || c.Flags().Lookup("project") == nil || c.Flags().Lookup("property") == nil {
 		t.Fatalf("sonar --project not registered: %v", err)
 	}
 }
@@ -42,11 +42,31 @@ func TestRunSonar_NeedsToken(t *testing.T) {
 	t.Cleanup(func() { projectConfigPath = prev })
 	projectConfigPath = path
 	t.Setenv("SONAR_TOKEN", "")
-	err := runSonar("system/monolith/java", io.Discard)
+	err := runSonar("system/monolith/java", nil, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "SONAR_TOKEN") {
 		t.Errorf("want a SONAR_TOKEN error, got %v", err)
 	}
-	if err := runSonar("nope", io.Discard); err == nil || !strings.Contains(err.Error(), "no project") {
+	if err := runSonar("nope", nil, io.Discard); err == nil || !strings.Contains(err.Error(), "no project") {
 		t.Errorf("want an unknown-project error, got %v", err)
+	}
+}
+
+func TestMergeProperties(t *testing.T) {
+	config := map[string]string{"sonar.exclusions": "**/a/**", "sonar.cpd.exclusions": "x"}
+	got, err := mergeProperties(config, []string{"sonar.exclusions=**/Legacy/**", "sonar.issue.ignore.multicriteria=e1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"sonar.exclusions": "**/Legacy/**", "sonar.cpd.exclusions": "x", "sonar.issue.ignore.multicriteria": "e1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("mergeProperties = %v, want %v", got, want)
+	}
+	if config["sonar.exclusions"] != "**/a/**" {
+		t.Error("the config's map was changed")
+	}
+	for _, bad := range []string{"novalue", "=v"} {
+		if _, err := mergeProperties(nil, []string{bad}); err == nil {
+			t.Errorf("--property %q accepted", bad)
+		}
 	}
 }

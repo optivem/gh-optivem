@@ -587,6 +587,24 @@ gh optivem sonar --project system-test/typescript
 | dotnet | `dotnet sonarscanner begin`, `dotnet build <the one .sln/.slnx>`, `dotnet sonarscanner end` |
 | typescript | `npx sonarqube-scanner` (sources `src`; system tests `src,tests`) |
 
+Extra scanner settings, such as issue ignore rules and exclusions, go in the tier's `sonar-properties` map in the config (property name to value), or as `--property name=value` flags (repeatable; a flag wins over the config). They are passed as `-D` arguments (Gradle, the npm scanner) or `/d:` arguments to `dotnet sonarscanner begin`. `sonar.sources` replaces the TypeScript default. The key, name, organization, host and token come from the config and `SONAR_TOKEN` and can't be set this way.
+
+```yaml
+system-test:
+  path: system-test/dotnet
+  lang: dotnet
+  sonar-project: acme_shop-tests-dotnet
+  sonar-properties:
+    sonar.exclusions: "**/Legacy/**"
+    sonar.issue.ignore.multicriteria: e1
+    sonar.issue.ignore.multicriteria.e1.ruleKey: csharpsquid:S2699
+    sonar.issue.ignore.multicriteria.e1.resourceKey: "Tests/**"
+```
+
+```bash
+gh optivem sonar --project system-test/dotnet --property 'sonar.exclusions=**/Legacy/**'
+```
+
 A SonarCloud step is retried up to 4 times on a transient failure (5s, 15s, 45s apart). When every attempt ends on an HTTP 5xx, SonarCloud is down: the command warns (a GitHub Actions annotation and job summary in CI) and exits 0, with no analysis for that commit. Any other failure (auth, a missing project, a build or scanner error, a failed quality gate) exits non-zero at once; nothing is skipped silently. In CI it writes `skipped=true|false` to `$GITHUB_OUTPUT`.
 
 ### Build system

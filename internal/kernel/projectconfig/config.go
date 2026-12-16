@@ -362,6 +362,9 @@ type System struct {
 	Repo         string `yaml:"repo,omitempty"`
 	Lang         string `yaml:"lang,omitempty"`
 	SonarProject string `yaml:"sonar-project,omitempty"`
+	// SonarProperties are extra scanner settings for the monolith's
+	// SonarCloud analysis (see TierSpec.SonarProperties).
+	SonarProperties map[string]string `yaml:"sonar-properties,omitempty"`
 
 	// InnerLoop is the monolith's optional inner-loop declaration (sibling of
 	// Path/Repo/Lang); absent means none. Multitier and microservices declare
@@ -448,6 +451,13 @@ type TierSpec struct {
 	Config       string            `yaml:"config,omitempty"`
 	SonarProject string            `yaml:"sonar-project,omitempty"`
 	Paths        map[string]string `yaml:"paths,omitempty"`
+
+	// SonarProperties are extra scanner settings `gh optivem sonar` passes
+	// to the tier's SonarCloud analysis, property name to value (e.g.
+	// sonar.exclusions, sonar.issue.ignore.multicriteria and its
+	// e<N>.ruleKey/e<N>.resourceKey pairs). Optional, any tier with a
+	// sonar-project.
+	SonarProperties map[string]string `yaml:"sonar-properties,omitempty"`
 
 	// InnerLoop is the optional inner-loop declaration for a backend/frontend
 	// tier or microservice; absent means none. Rejected on system-test.

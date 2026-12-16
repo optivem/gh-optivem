@@ -115,6 +115,57 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestPlan_Properties(t *testing.T) {
+	props := map[string]string{
+		"sonar.exclusions":                                "**/Legacy/**",
+		"sonar.issue.ignore.multicriteria":                "e1",
+		"sonar.issue.ignore.multicriteria.e1.ruleKey":     "csharpsquid:S2699",
+		"sonar.issue.ignore.multicriteria.e1.resourceKey": "Tests/**",
+	}
+	dn := Project{Path: "p", Lang: "dotnet", Key: "o_k", Organization: "o", Role: RoleSystem, Properties: props}
+	steps, err := Plan(dn, "dir", "tok", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	begin := strings.Join(steps[1].Argv, " ")
+	if !strings.HasSuffix(begin, "/d:sonar.token=tok /d:sonar.exclusions=**/Legacy/** /d:sonar.issue.ignore.multicriteria=e1 "+
+		"/d:sonar.issue.ignore.multicriteria.e1.resourceKey=Tests/** /d:sonar.issue.ignore.multicriteria.e1.ruleKey=csharpsquid:S2699") {
+		t.Errorf("dotnet begin: %s", begin)
+	}
+	if end := strings.Join(steps[3].Argv, " "); strings.Contains(end, "exclusions") {
+		t.Errorf("dotnet end carries properties: %s", end)
+	}
+
+	java := Project{Path: "p", Lang: "java", Key: "o_k", Organization: "o", Role: RoleSystem, Properties: map[string]string{"sonar.exclusions": "x/**"}}
+	steps, _ = Plan(java, "dir", "tok", nil)
+	if argv := strings.Join(steps[0].Argv, " "); !strings.HasSuffix(argv, " -Dsonar.exclusions=x/**") {
+		t.Errorf("java argv: %s", argv)
+	}
+
+	ts := Project{Path: "p", Lang: "typescript", Key: "o_k", Organization: "o", Role: RoleSystem, Properties: map[string]string{"sonar.sources": "lib", "sonar.exclusions": "y"}}
+	steps, _ = Plan(ts, "dir", "tok", nil)
+	argv := strings.Join(steps[0].Argv, " ")
+	if strings.Count(argv, "sonar.sources") != 1 || !strings.Contains(argv, "-Dsonar.sources=lib") || !strings.HasSuffix(argv, " -Dsonar.exclusions=y") {
+		t.Errorf("typescript argv: %s", argv)
+	}
+
+	for _, bad := range []string{"sonar.token", "sonar.projectKey", " "} {
+		dn.Properties = map[string]string{bad: "x"}
+		if _, err := Plan(dn, "dir", "tok", nil); err == nil {
+			t.Errorf("property %q accepted", bad)
+		}
+	}
+}
+
+func TestProjects_Properties(t *testing.T) {
+	cfg := multitierConfig()
+	cfg.System.Backend.SonarProperties = map[string]string{"sonar.exclusions": "**/wwwroot/lib/**"}
+	p, err := Resolve(cfg, "system/multitier/backend-dotnet")
+	if err != nil || p.Properties["sonar.exclusions"] != "**/wwwroot/lib/**" {
+		t.Errorf("backend = %+v, %v", p, err)
+	}
+}
+
 func TestClassify(t *testing.T) {
 	for out, want := range map[string]Verdict{
 		"ERROR: Error 503 on https://sonarcloud.io/api/x":                           Transient,
