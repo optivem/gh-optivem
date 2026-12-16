@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -234,6 +235,7 @@ func noComponentInitFlagsSet(c configinit.ComponentFlags) bool {
 // Surfaces the existing-but-otherwise-unreachable Validate capability so
 // anyone hand-editing the YAML can check it before running implement-ticket.
 func newConfigValidateCmd() *cobra.Command {
+	var allConfigs bool
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Validate gh-optivem.yaml in the current repo",
@@ -251,14 +253,26 @@ DeriveSonarProjects but the values may be hand-edited afterwards (e.g.
 multi-stack reference repos that need per-variant SonarCloud projects
 the single-stack deriver cannot express).`,
 		Example: `  gh optivem config validate
-  gh optivem -c ./gh-optivem.myrepo-monolith.yaml config validate`,
+  gh optivem -c ./gh-optivem.myrepo-monolith.yaml config validate
+  gh optivem config validate --all-configs`,
 		Run: func(cmd *cobra.Command, args []string) {
+			if allConfigs {
+				exitOnError(runConfigForAll(os.Stdout, ".", "config validate", func(path string) error {
+					_, err := runConfigValidate(path)
+					if err == nil {
+						fmt.Printf("%s is valid\n", path)
+					}
+					return err
+				}))
+				return
+			}
 			path, _ := projectconfig.ResolvePath(projectConfigPath)
 			validated, err := runConfigValidate(path)
 			exitOnError(err)
 			fmt.Printf("%s is valid\n", validated)
 		},
 	}
+	cmd.Flags().BoolVar(&allConfigs, "all-configs", false, allConfigsFlagUsage)
 	return cmd
 }
 
@@ -339,6 +353,7 @@ multi-line error block listing every failure otherwise.`,
 // existing comments and key ordering survive — operators who hand-edited
 // their gh-optivem.yaml don't lose context on re-run.
 func newConfigMigrateCmd() *cobra.Command {
+	var allConfigs bool
 	cmd := &cobra.Command{
 		Use:   "migrate",
 		Short: "Upgrade gh-optivem.yaml to the current schema-version",
@@ -369,19 +384,46 @@ than this gh-optivem is refused — upgrade gh-optivem instead.
 Existing comments and key ordering are preserved so hand-edited files
 keep their context.`,
 		Example: `  gh optivem config migrate
-  gh optivem -c ./gh-optivem.myrepo.yaml config migrate`,
+  gh optivem -c ./gh-optivem.myrepo.yaml config migrate
+  gh optivem config migrate --all-configs`,
 		Run: func(cmd *cobra.Command, args []string) {
-			path, _ := projectconfig.ResolvePath(projectConfigPath)
-			changed, err := runConfigMigrate(path)
-			exitOnError(err)
-			if changed {
-				fmt.Printf("%s migrated to schema-version %d\n", path, projectconfig.CurrentSchemaVersion)
-			} else {
-				fmt.Printf("%s already up to date\n", path)
+			if allConfigs {
+				exitOnError(runConfigForAll(os.Stdout, ".", "config migrate", migrateAndReport))
+				return
 			}
+			path, _ := projectconfig.ResolvePath(projectConfigPath)
+			exitOnError(migrateAndReport(path))
 		},
 	}
+	cmd.Flags().BoolVar(&allConfigs, "all-configs", false, allConfigsFlagUsage)
 	return cmd
+}
+
+// migrateAndReport migrates one config and says whether it changed.
+func migrateAndReport(path string) error {
+	changed, err := runConfigMigrate(path)
+	if err != nil {
+		return err
+	}
+	if changed {
+		fmt.Printf("%s migrated to schema-version %d\n", path, projectconfig.CurrentSchemaVersion)
+	} else {
+		fmt.Printf("%s already up to date\n", path)
+	}
+	return nil
+}
+
+// runConfigForAll runs one config verb over every config in dir (legacy
+// variants included) in this process, and prints the summary.
+func runConfigForAll(out io.Writer, dir, verb string, run func(path string) error) error {
+	if err := checkAllConfigsFlag(); err != nil {
+		return err
+	}
+	configs, err := discoverAllConfigs(dir, true)
+	if err != nil {
+		return err
+	}
+	return printConfigSummary(out, verb, fanOutConfigs(out, configs, run))
 }
 
 // configMigrationStep upgrades the document from schema-version `from` to

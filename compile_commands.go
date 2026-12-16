@@ -50,6 +50,7 @@ const (
 // system-test compile` — are sibling commands registered under their respective
 // parents, not children of this verb.
 func newCompileCmd() *cobra.Command {
+	var allConfigs bool
 	cmd := &cobra.Command{
 		Use:   "compile",
 		Short: "Compile a scaffolded project's source code (all tiers: system + component-test + system-test)",
@@ -81,9 +82,16 @@ Use the noun-scoped forms to narrow to one tier:
 		Example: `  gh optivem compile                 # compile every tier
   gh optivem system compile          # narrow to system tier
   gh optivem component-test compile  # narrow to component-test tier
-  gh optivem system-test compile     # narrow to system-test tier`,
+  gh optivem system-test compile     # narrow to system-test tier
+  gh optivem compile --all-configs   # every gh-optivem-*.yaml (legacy variants skipped)`,
 		Args: cobra.NoArgs,
 		Run: func(c *cobra.Command, args []string) {
+			if allConfigs {
+				// Legacy variants share system.config and system.path with
+				// their non-legacy sibling: compiling them is duplicate work.
+				exitOnError(runAllConfigs("compile", false, []string{"compile"}))
+				return
+			}
 			cfg := loadProjectConfigOrExit()
 			sum := newCompileSummary()
 
@@ -119,6 +127,7 @@ Use the noun-scoped forms to narrow to one tier:
 			exitOnError(err)
 		},
 	}
+	cmd.Flags().BoolVar(&allConfigs, "all-configs", false, allConfigsFlagUsage+" (legacy variants skipped: they compile the same code as their sibling)")
 	return cmd
 }
 

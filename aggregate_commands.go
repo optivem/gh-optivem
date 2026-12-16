@@ -30,7 +30,7 @@ import (
 // help), this bare verb has a Run that walks every test level in pyramid order.
 func newTestAggregateCmd() *cobra.Command {
 	var assumeRunning bool
-	var wait, takeOver bool
+	var wait, takeOver, restart, allConfigs bool
 	cmd := &cobra.Command{
 		Use:   "test",
 		Short: "Run every test level in pyramid order (component-test suites → system tests)",
@@ -53,9 +53,14 @@ Use the level nouns to narrow to one level:
   gh optivem component-test run   # component-test level only
   gh optivem system-test run      # system-test level only (against a running system)`,
 		Example: `  gh optivem test
-  gh optivem test --assume-running   # CI: system already started/stopped externally`,
+  gh optivem test --assume-running   # CI: system already started/stopped externally
+  gh optivem test --all-configs --restart   # every gh-optivem-*.yaml, legacy included, one start/stop each`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
+			if allConfigs {
+				exitOnError(runAllConfigs("test", true, testAllConfigsArgs(assumeRunning, wait, takeOver, restart)))
+				return
+			}
 			cfg := loadProjectConfigOrExit()
 
 			// Total phase count drives the "N/total" headers: 4 with lifecycle
@@ -112,7 +117,7 @@ Use the level nouns to narrow to one level:
 			if !assumeRunning {
 				next("Start system")
 				exitOnError(startOwner(sys, resolvedSystem, takeOver))
-				exitOnSystemError(runner.Up(sys, cwdForPath(resolvedSystem), runner.SystemOptions{}))
+				exitOnSystemError(runner.Up(sys, cwdForPath(resolvedSystem), runner.SystemOptions{Restart: restart}))
 				exitOnError(recordOwner(sys, resolvedSystem))
 			} else {
 				warnOwner(sys, resolvedSystem)
@@ -144,6 +149,23 @@ Use the level nouns to narrow to one level:
 	cmd.Flags().BoolVar(&assumeRunning, "assume-running", false,
 		"Skip the system start/stop — assume the system is already running (CI starts/stops it explicitly around the acceptance stage)")
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
+	cmd.Flags().BoolVar(&restart, "restart", false, "Start the system as 'system start --restart' does: force-recreate every non-persistent service even when no image changed")
+	cmd.Flags().BoolVar(&allConfigs, "all-configs", false, allConfigsFlagUsage+" (legacy variants included; one system start/stop per config)")
 	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Start the stack even though another checkout or systems config owns it and it is still running (its owner record is replaced)")
 	return cmd
+}
+
+// testAllConfigsArgs is the per-config `test` command line of
+// `test --all-configs`: the lifecycle flags are passed on to every config.
+func testAllConfigsArgs(assumeRunning, wait, takeOver, restart bool) []string {
+	args := []string{"test"}
+	for _, f := range []struct {
+		on   bool
+		flag string
+	}{{assumeRunning, "--assume-running"}, {wait, "--wait"}, {takeOver, "--take-over"}, {restart, "--restart"}} {
+		if f.on {
+			args = append(args, f.flag)
+		}
+	}
+	return args
 }

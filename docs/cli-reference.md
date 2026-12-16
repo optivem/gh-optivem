@@ -235,6 +235,8 @@ gh optivem config preflight  # validate + check every declared repo and tier pat
 gh optivem config migrate    # upgrade the file to the current schema-version (idempotent)
 ```
 
+A repo of many variants keeps one `gh-optivem-<variant>.yaml` per variant. `config validate --all-configs` and `config migrate --all-configs` run over every `gh-optivem-*.yaml` in the current directory (legacy variants included), print one summary and exit non-zero when any config fails. Without the flag they work on the one config `-c` (or `$GH_OPTIVEM_CONFIG`, or `./gh-optivem.yaml`) names; `--all-configs` with `-c` is refused.
+
 ### Schema version (`schema-version:`)
 
 `gh-optivem.yaml` starts with `schema-version: 1`, the schema the file was written for. `init` and `config init` write the current version. A file without the key is version 0.
@@ -561,6 +563,8 @@ gh optivem system compile                 # system tier only
 gh optivem compile                        # shortcut: system + component-test + system-test tiers (halts on first failure)
 ```
 
+`compile --all-configs` compiles every `gh-optivem-*.yaml` in the current directory, each in its own `gh optivem -c <config> compile`, continues past a failure, prints one summary and exits non-zero when any config failed. `*-legacy.yaml` variants are skipped: they compile the same code as their non-legacy sibling.
+
 `compile` is the source-level build — distinct from `system build` (`docker compose build` / container image build). The two must not be conflated.
 
 ### Build system
@@ -663,7 +667,11 @@ On a `kind: component` project the `component-test` level works unchanged, the `
 ```bash
 gh optivem test                           # component-test suites → system start → system-test run → system stop
 gh optivem test --assume-running          # CI: skip the start/stop, the caller owns the system lifecycle
+gh optivem test --restart                 # start the system as `system start --restart` does
+gh optivem test --all-configs --restart   # every gh-optivem-*.yaml, legacy included: one start/stop each, one summary
 ```
+
+`test --all-configs` runs `gh optivem -c <config> test` for every `gh-optivem-*.yaml` in the current directory, legacy variants included, so each config gets its own system start and stop. `--restart`, `--wait`, `--take-over` and `--assume-running` are passed on to every config. It continues past a failure, prints one summary and exits non-zero when any config failed.
 
 `test` manages the system lifecycle itself by default. CI already starts and stops the system explicitly around its acceptance stage, so it passes `--assume-running` to avoid double-managing it. While it drives the stack it holds the per-stack lock like `system start`; `--wait` queues behind another holder instead of failing.
 
