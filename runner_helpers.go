@@ -110,8 +110,42 @@ func resolveSystemPath() (string, error) {
 	return cfg.System.Config, nil
 }
 
+// systemTestSuite is the system-test suite picked with --suite (`test`,
+// `system-test setup`, `system-test run`): a key of system-test.suites:.
+// Empty is the latest suite.
+var systemTestSuite string
+
+// systemTestSuiteFlagUsage is the --suite help of `test` and
+// `system-test setup`.
+const systemTestSuiteFlagUsage = "System-test suite to use, a key of system-test.suites: in the config (e.g. legacy); default latest (system-test.config)"
+
+// pickSuiteSelector takes the --suite values of `system-test run` that name a
+// suite of system-test.suites: (its tests config) out of the suite ids
+// passed to the runner. Only a config with a suites: map has selectors, so
+// a config without one keeps every value as a suite id. More than one
+// selector is an error.
+func pickSuiteSelector(tier projectconfig.TierSpec, values []string) (string, []string, error) {
+	if len(tier.Suites) == 0 {
+		return "", values, nil
+	}
+	var picked string
+	var rest []string
+	for _, v := range values {
+		if !tier.HasSuite(v) {
+			rest = append(rest, v)
+			continue
+		}
+		if picked != "" && picked != v {
+			return "", nil, fmt.Errorf("--suite: pick one system-test suite of system-test.suites:, not %s and %s", picked, v)
+		}
+		picked = v
+	}
+	return picked, rest, nil
+}
+
 // resolveTestsPath mirrors resolveSystemPath for system-test.config:. A config
-// with a system-test.suites: map resolves the latest suite (its config:).
+// with a system-test.suites: map resolves the suite picked with --suite
+// (systemTestSuite), the latest one (its config:) by default.
 func resolveTestsPath() (string, error) {
 	cfg, path, err := loadProjectConfigForRunner()
 	if err != nil {
@@ -120,7 +154,7 @@ func resolveTestsPath() (string, error) {
 	if cfg.SystemTest.Config == "" {
 		return "", fmt.Errorf("%s: system-test.config: not set; add it (path to your tests.yaml/.json) or pass --config <path> to a gh-optivem.yaml that has it", path)
 	}
-	tests, err := cfg.SystemTest.TestsConfig(projectconfig.SuiteLatest)
+	tests, err := cfg.SystemTest.TestsConfig(systemTestSuite)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", path, err)
 	}

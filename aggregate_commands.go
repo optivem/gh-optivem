@@ -17,6 +17,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/testselect"
@@ -54,10 +56,14 @@ Use the level nouns to narrow to one level:
   gh optivem system-test run      # system-test level only (against a running system)`,
 		Example: `  gh optivem test
   gh optivem test --assume-running   # CI: system already started/stopped externally
-  gh optivem test --all-configs --restart   # every gh-optivem-*.yaml, legacy included, one start/stop each`,
+  gh optivem test --suite legacy             # the legacy suite of system-test.suites:
+  gh optivem test --all-configs --restart   # every gh-optivem-*.yaml and every suite, legacy included, one start/stop each`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			if allConfigs {
+				if systemTestSuite != "" {
+					exitOnError(fmt.Errorf("--all-configs runs every suite of every config; drop --suite"))
+				}
 				exitOnError(runAllConfigs("test", true, testAllConfigsArgs(assumeRunning, wait, takeOver, restart)))
 				return
 			}
@@ -150,7 +156,8 @@ Use the level nouns to narrow to one level:
 		"Skip the system start/stop — assume the system is already running (CI starts/stops it explicitly around the acceptance stage)")
 	cmd.Flags().BoolVar(&wait, "wait", false, waitFlagUsage)
 	cmd.Flags().BoolVar(&restart, "restart", false, "Start the system as 'system start --restart' does: force-recreate every non-persistent service even when no image changed")
-	cmd.Flags().BoolVar(&allConfigs, "all-configs", false, allConfigsFlagUsage+" (legacy variants included; one system start/stop per config)")
+	cmd.Flags().BoolVar(&allConfigs, "all-configs", false, allConfigsFlagUsage+" (legacy variants and every system-test.suites: suite included; one system start/stop per config and suite)")
+	cmd.Flags().StringVar(&systemTestSuite, "suite", "", systemTestSuiteFlagUsage)
 	cmd.Flags().BoolVar(&takeOver, "take-over", false, "Start the stack even though another checkout or systems config owns it and it is still running (its owner record is replaced)")
 	return cmd
 }

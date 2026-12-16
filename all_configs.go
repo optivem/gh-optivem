@@ -11,9 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // allConfigsGlob names the configs --all-configs discovers, in the current
@@ -121,8 +125,33 @@ var runSelfForConfig = func(cfg string, args []string) error {
 	return cmd.Run()
 }
 
+// configSuiteSep joins a config and one of its non-default system-test
+// suites into one --all-configs run (and its summary row).
+const configSuiteSep = " --suite "
+
+// expandConfigSuites adds one run per non-default system-test.suites: entry
+// after each config, so a config naming latest and legacy runs both. A config
+// that does not load runs once; its own run reports the error.
+func expandConfigSuites(configs []string) []string {
+	var out []string
+	for _, cfg := range configs {
+		out = append(out, cfg)
+		pc, err := configcheck.LoadFromPathAnySchemaVersion(cfg)
+		if err != nil {
+			continue
+		}
+		for _, s := range pc.SystemTest.SuiteNames() {
+			if s != projectconfig.SuiteLatest {
+				out = append(out, cfg+configSuiteSep+s)
+			}
+		}
+	}
+	return out
+}
+
 // runAllConfigs fans args out over the configs in the current directory,
-// each in its own gh-optivem process, and prints the summary.
+// each in its own gh-optivem process, and prints the summary. With
+// includeLegacy every system-test suite of a config runs too.
 func runAllConfigs(verb string, includeLegacy bool, args []string) error {
 	if err := checkAllConfigsFlag(); err != nil {
 		return err
@@ -131,8 +160,14 @@ func runAllConfigs(verb string, includeLegacy bool, args []string) error {
 	if err != nil {
 		return err
 	}
-	outcomes := fanOutConfigs(os.Stdout, configs, func(cfg string) error {
-		return runSelfForConfig(cfg, args)
+	if includeLegacy {
+		configs = expandConfigSuites(configs)
+	}
+	outcomes := fanOutConfigs(os.Stdout, configs, func(run string) error {
+		if cfg, suite, ok := strings.Cut(run, configSuiteSep); ok {
+			return runSelfForConfig(cfg, slices.Concat(args, []string{"--suite", suite}))
+		}
+		return runSelfForConfig(run, args)
 	})
 	return printConfigSummary(os.Stdout, verb, outcomes)
 }

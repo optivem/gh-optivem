@@ -100,6 +100,9 @@ What a --test token matches depends on the language:
 execute somewhere, or the run fails with "requested test(s) never executed".
 A "|" inside (), [] or {} stays part of a regex (place(Order|Cart) is one
 token, matched as a regex). --suite restricts the run to the selected suites.
+When the config has a system-test.suites: map, a --suite value naming one of
+its entries (latest, legacy) picks that tests config instead (latest by
+default): --suite legacy --suite smoke runs the smoke suite of the legacy one.
 
 A filtered run (--test, --sample, --use-case) merges its results into the
 earlier ones that spec status reads (the JUnit XML files spec.yaml names under
@@ -116,9 +119,17 @@ still exist in the tests tree (a renamed or deleted class's file stays gone).
   gh optivem system-test run --suite smoke --test T1 --test T2
   gh optivem system-test run --suite smoke --test T1,T2
   gh optivem system-test run --suite acceptance --use-case UC-001,UC-003.2
+  gh optivem system-test run --suite legacy
   gh optivem system-test run --list`,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem system-test run", "there is no system under test to drive")
+			// A --suite value naming a system-test.suites: entry (e.g.
+			// legacy) picks the tests config; the rest are suite ids in it.
+			if pc, _, loadErr := loadProjectConfigForRunner(); loadErr == nil {
+				picked, rest, err := pickSuiteSelector(pc.SystemTest, suites)
+				exitOnError(err)
+				systemTestSuite, suites = picked, rest
+			}
 			resolvedTests, err := resolveTestsPath()
 			exitOnError(err)
 			tests, err := runner.LoadTests(resolvedTests)
@@ -204,7 +215,7 @@ func specResultFiles(root string) func() ([]string, error) {
 // Split out from `system-test run` so each lifecycle phase has its own verb; CI
 // workflows call it once per job, not per suite.
 func newTestSetupCmd() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "setup",
 		Short: "Run setupCommands from tests.yaml (prepare the test harness)",
 		Long: `Run setupCommands from tests.yaml (prepare the test harness).
@@ -214,7 +225,8 @@ takes a lock for that directory (in the user-level gh-optivem state dir, under
 setup/, holding pid and start time): a second setup waits
 for the first and fails after 15 minutes naming the holder; a lock whose
 process is gone is replaced with a one-line notice.`,
-		Example: `  gh optivem system-test setup`,
+		Example: `  gh optivem system-test setup
+  gh optivem system-test setup --suite legacy`,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem system-test setup", "there is no system-test tier to prepare")
 			resolvedTests, err := resolveTestsPath()
@@ -224,6 +236,8 @@ process is gone is replaced with a one-line notice.`,
 			exitOnError(runner.RunSetup(tests, cwdForPath(resolvedTests)))
 		},
 	}
+	cmd.Flags().StringVar(&systemTestSuite, "suite", "", systemTestSuiteFlagUsage)
+	return cmd
 }
 
 // newTestCompileCmd implements `gh optivem system-test compile`. Compiles only

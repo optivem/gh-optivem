@@ -672,10 +672,11 @@ On a `kind: component` project the `component-test` level works unchanged, the `
 gh optivem test                           # component-test suites → system start → system-test run → system stop
 gh optivem test --assume-running          # CI: skip the start/stop, the caller owns the system lifecycle
 gh optivem test --restart                 # start the system as `system start --restart` does
+gh optivem test --suite legacy            # the legacy suite of system-test.suites: (latest by default)
 gh optivem test --all-configs --restart   # every gh-optivem-*.yaml, legacy included: one start/stop each, one summary
 ```
 
-`test --all-configs` runs `gh optivem -c <config> test` for every `gh-optivem-*.yaml` in the current directory, legacy variants included, so each config gets its own system start and stop. `--restart`, `--wait`, `--take-over` and `--assume-running` are passed on to every config. It continues past a failure, prints one summary and exits non-zero when any config failed.
+`test --all-configs` runs `gh optivem -c <config> test` for every `gh-optivem-*.yaml` in the current directory, legacy variants included, so each config gets its own system start and stop. A config whose `system-test.suites:` map names more suites than `latest` also runs once per other suite (`-c <config> test --suite legacy`). `--restart`, `--wait`, `--take-over` and `--assume-running` are passed on to every config. It continues past a failure, prints one summary and exits non-zero when any config failed.
 
 `test` manages the system lifecycle itself by default. CI already starts and stops the system explicitly around its acceptance stage, so it passes `--assume-running` to avoid double-managing it. While it drives the stack it holds the per-stack lock like `system start`; `--wait` queues behind another holder instead of failing.
 
