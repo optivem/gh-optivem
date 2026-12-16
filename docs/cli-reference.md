@@ -237,6 +237,8 @@ gh optivem config migrate    # upgrade the file to the current schema-version (i
 
 A repo of many variants keeps one `gh-optivem-<variant>.yaml` per variant. `config validate --all-configs` and `config migrate --all-configs` run over every `gh-optivem-*.yaml` in the current directory (legacy variants included), print one summary and exit non-zero when any config fails. Without the flag they work on the one config `-c` (or `$GH_OPTIVEM_CONFIG`, or `./gh-optivem.yaml`) names; `--all-configs` with `-c` is refused.
 
+`config migrate` merges a latest/legacy pair (`gh-optivem-<x>.yaml` and `gh-optivem-<x>-legacy.yaml`, differing only in `system-test.config`) into the latest file as `system-test.suites` (`latest`, `legacy`) and removes the legacy file; run the legacy suite with `--suite legacy`. A pair that differs anywhere else is refused.
+
 ### Schema version (`schema-version:`)
 
 `gh-optivem.yaml` starts with `schema-version: 1`, the schema the file was written for. `init` and `config init` write the current version. A file without the key is version 0.

@@ -381,6 +381,12 @@ The command is idempotent: a file already at the current version is left
 untouched and reported as up to date. A file whose schema-version is newer
 than this gh-optivem is refused — upgrade gh-optivem instead.
 
+A latest/legacy config pair (gh-optivem-<x>.yaml and gh-optivem-<x>-legacy.yaml,
+which differ only in system-test.config) is merged into the latest file: it
+gains system-test.suites (latest, legacy) and the legacy file is removed; run
+the legacy suite with ` + "`-c gh-optivem-<x>.yaml ... --suite legacy`" + `. A pair
+that differs anywhere else is refused, naming the differing keys.
+
 Existing comments and key ordering are preserved so hand-edited files
 keep their context.`,
 		Example: `  gh optivem config migrate
@@ -399,8 +405,14 @@ keep their context.`,
 	return cmd
 }
 
-// migrateAndReport migrates one config and says whether it changed.
+// migrateAndReport migrates one config and says whether it changed. A
+// latest/legacy config pair is first merged into the latest file
+// (mergeLegacyPair).
 func migrateAndReport(path string) error {
+	path, err := mergeLegacyPair(os.Stdout, path)
+	if err != nil || path == "" {
+		return err
+	}
 	changed, err := runConfigMigrate(path)
 	if err != nil {
 		return err
