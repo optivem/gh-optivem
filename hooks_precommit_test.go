@@ -86,3 +86,31 @@ func TestStagedPaths_ListsStagedFilesRelativeToDir(t *testing.T) {
 		t.Errorf("stagedPaths = %v, want [frontend/a.ts]", got)
 	}
 }
+
+// TestStagedPaths_KeepsNonASCIIPathsUnquoted guards against git's quoting: with
+// core.quotepath on, a plain --name-only prints "frontend/caf\303\251.ts" (in
+// quotes), which matches no project and lets the file skip its compile.
+func TestStagedPaths_KeepsNonASCIIPathsUnquoted(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "quoted")
+	initTestRepo(t, repo)
+	if out, err := exec.Command("git", "-C", repo, "config", "core.quotepath", "true").CombinedOutput(); err != nil {
+		t.Fatalf("git config: %v\n%s", err, out)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "frontend"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "frontend/caf\u00e9 menu.ts"
+	if err := os.WriteFile(filepath.Join(repo, filepath.FromSlash(name)), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "add", "--", name).CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	got, err := stagedPaths(repo)
+	if err != nil {
+		t.Fatalf("stagedPaths: %v", err)
+	}
+	if !reflect.DeepEqual(got, []string{name}) {
+		t.Errorf("stagedPaths = %q, want [%q]", got, name)
+	}
+}

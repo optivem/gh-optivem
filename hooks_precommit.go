@@ -65,16 +65,18 @@ func runHooksPreCommit() error {
 }
 
 // stagedPaths lists the staged paths (added, changed, renamed or deleted)
-// relative to dir; paths outside dir are left out.
+// relative to dir; paths outside dir are left out. The list is read
+// NUL-separated (-z) so git never quotes a path with non-ASCII or special
+// characters, which would match no project and skip its compile.
 func stagedPaths(dir string) ([]string, error) {
-	out, err := exec.Command("git", "-C", dir, "diff", "--cached", "--name-only", "--relative").Output()
+	out, err := exec.Command("git", "-C", dir, "diff", "--cached", "--name-only", "--relative", "-z").Output()
 	if err != nil {
 		return nil, fmt.Errorf("pre-commit: list staged files: %w", err)
 	}
 	var paths []string
-	for _, line := range strings.Split(string(out), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			paths = append(paths, line)
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			paths = append(paths, p)
 		}
 	}
 	return paths, nil
