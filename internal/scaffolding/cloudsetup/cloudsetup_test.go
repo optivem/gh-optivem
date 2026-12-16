@@ -2,6 +2,7 @@ package cloudsetup
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -144,7 +145,14 @@ func writeFake(t *testing.T, dir, name, body string) {
 // runTeardownAll runs teardown-everything.sh against fake gcloud and neonctl
 // that log every call to a file, so no real account is ever touched. It
 // returns the output and the logged calls.
-func runTeardownAll(t *testing.T, stdin string, args ...string) (string, string) {
+// teardownAllFailing is the same run with one listing command failing.
+func teardownAllFailing(t *testing.T, fail string) (string, string, error) {
+	t.Helper()
+	t.Setenv("FAKE_FAIL", fail)
+	return runTeardownAll(t, "delete everything\n", "--execute")
+}
+
+func runTeardownAll(t *testing.T, stdin string, args ...string) (string, string, error) {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -158,12 +166,14 @@ func runTeardownAll(t *testing.T, stdin string, args ...string) (string, string)
 	t.Setenv("FAKE_CALLS", filepath.ToSlash(calls))
 	t.Setenv("ASK_TTY", filepath.ToSlash(filepath.Join(fakes, "no-tty")))
 	writeFake(t, fakes, "gcloud", `echo "gcloud $*" >> "$FAKE_CALLS"
+[[ "$FAKE_FAIL" == "gcloud projects list" && "$*" == "projects list"* ]] && exit 1
 case "$*" in
   "auth list"*) echo me@example.com ;;
   "projects list"*"--format=value(projectId)"*) echo proj-a; echo proj-b ;;
   "projects list"*) echo "proj-a  A"; echo "proj-b  B" ;;
 esac`)
 	writeFake(t, fakes, "neonctl", `echo "neonctl $*" >> "$FAKE_CALLS"
+[[ "$FAKE_FAIL" == "neonctl $1 $2" ]] && exit 1
 case "$1 $2" in
   "me "*) echo '{"email":"me@example.com"}' ;;
   "orgs list") echo '[{"id":"org-1"}]' ;;
@@ -171,17 +181,24 @@ case "$1 $2" in
 esac`)
 	t.Setenv("PATH", fakes+string(os.PathListSeparator)+os.Getenv("PATH"))
 	var out bytes.Buffer
-	err = Run(mustBundle(t), RunOptions{Command: "teardown-all", RepoDir: t.TempDir(), Args: args, Bash: bash,
+	runErr := Run(mustBundle(t), RunOptions{Command: "teardown-all", RepoDir: t.TempDir(), Args: args, Bash: bash,
 		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &out})
-	if err != nil {
-		t.Fatalf("teardown-all: %v\n%s", err, out.String())
-	}
 	logged, _ := os.ReadFile(calls)
-	return out.String(), string(logged)
+	return out.String(), string(logged), runErr
+}
+
+// teardownAll is runTeardownAll for a run that must succeed.
+func teardownAll(t *testing.T, stdin string, args ...string) (string, string) {
+	t.Helper()
+	out, calls, err := runTeardownAll(t, stdin, args...)
+	if err != nil {
+		t.Fatalf("teardown-all: %v\n%s", err, out)
+	}
+	return out, calls
 }
 
 func TestTeardownAll_DryRunDeletesNothing(t *testing.T) {
-	out, calls := runTeardownAll(t, "delete everything\n")
+	out, calls := teardownAll(t, "delete everything\n")
 	for _, want := range []string{"DRY RUN", "proj-a", "proj-b", "neon-1  shopdb", "DRY RUN complete"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -193,7 +210,7 @@ func TestTeardownAll_DryRunDeletesNothing(t *testing.T) {
 }
 
 func TestTeardownAll_ExecuteNeedsTypedConfirmation(t *testing.T) {
-	out, calls := runTeardownAll(t, "yes\n", "--execute")
+	out, calls := teardownAll(t, "yes\n", "--execute")
 	if !strings.Contains(out, "Aborted.") {
 		t.Errorf("wrong answer did not abort:\n%s", out)
 	}
@@ -203,7 +220,7 @@ func TestTeardownAll_ExecuteNeedsTypedConfirmation(t *testing.T) {
 }
 
 func TestTeardownAll_ExecuteDeletesEveryProject(t *testing.T) {
-	out, calls := runTeardownAll(t, "delete everything\n", "--execute")
+	out, calls := teardownAll(t, "delete everything\n", "--execute")
 	for _, want := range []string{"neonctl projects delete neon-1", "gcloud projects delete proj-a --quiet", "gcloud projects delete proj-b --quiet"} {
 		if !strings.Contains(calls, want) {
 			t.Errorf("calls lack %q:\n%s", want, calls)
@@ -211,5 +228,28 @@ func TestTeardownAll_ExecuteDeletesEveryProject(t *testing.T) {
 	}
 	if !strings.Contains(out, "Teardown Complete!") {
 		t.Errorf("no completion line:\n%s", out)
+	}
+}
+
+func TestTeardownAll_FailsLoudlyWhenAListingFails(t *testing.T) {
+	for fail, want := range map[string]string{
+		"gcloud projects list":  "Could not list the GCP projects",
+		"neonctl orgs list":     "Could not list the Neon organizations",
+		"neonctl projects list": "Could not list the Neon projects",
+	} {
+		out, calls, err := teardownAllFailing(t, fail)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Errorf("%s fails: want exit 1, got %v\n%s", fail, err, out)
+		}
+		if !strings.Contains(out, want) {
+			t.Errorf("%s fails: output lacks %q:\n%s", fail, want, out)
+		}
+		if strings.Contains(out, "Nothing to delete") || strings.Contains(out, "to delete:") {
+			t.Errorf("%s fails: a preview or 'nothing to delete' was printed:\n%s", fail, out)
+		}
+		if strings.Contains(calls, "delete") {
+			t.Errorf("%s fails: a delete was called:\n%s", fail, calls)
+		}
 	}
 }

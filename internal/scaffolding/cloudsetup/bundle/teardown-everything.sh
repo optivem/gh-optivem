@@ -38,17 +38,28 @@ echo ""
 
 # GCP projects
 step_start "Listing the GCP and Neon projects"
-GCP_PROJECTS=$(gcloud projects list --filter="lifecycleState:ACTIVE" --format="value(projectId)" | sort)
+if ! GCP_PROJECTS=$(gcloud projects list --filter="lifecycleState:ACTIVE" --format="value(projectId)" < /dev/null 2> /dev/null); then
+  echo "❌ Could not list the GCP projects. Nothing was deleted. Check: gcloud auth list, and gcloud projects list."
+  exit 1
+fi
+GCP_PROJECTS=$(sort <<< "$GCP_PROJECTS")
 
 # Neon projects: every organization, or the personal account when there are none (with orgs, an org-less
 # 'projects list' prompts for one instead of printing JSON; stdin is closed so neonctl never waits)
 NEON_PROJECTS="[]"
-org_ids=$(neon_cli orgs list -o json < /dev/null 2> /dev/null | neon_items organizations | jq -r '.[].id') || org_ids=""
+if ! orgs=$(neon_cli orgs list -o json < /dev/null 2> /dev/null); then
+  echo "❌ Could not list the Neon organizations. Nothing was deleted. Check: npx -y neonctl@${NEONCTL_VERSION} orgs list"
+  exit 1
+fi
+org_ids=$(neon_items organizations <<< "${orgs:-[]}" | jq -r '.[].id')
 for org in ${org_ids:-""}; do
   args=()
   [[ -n "$org" ]] && args=(--org-id "$org")
-  found=$(neon_cli projects list ${args[@]+"${args[@]}"} -o json < /dev/null 2> /dev/null | neon_items projects) || found="[]"
-  NEON_PROJECTS=$(jq -c -s 'add | unique_by(.id)' <<< "$NEON_PROJECTS $found")
+  if ! found=$(neon_cli projects list ${args[@]+"${args[@]}"} -o json < /dev/null 2> /dev/null); then
+    echo "❌ Could not list the Neon projects${org:+ of organization $org}. Nothing was deleted. Check: npx -y neonctl@${NEONCTL_VERSION} projects list${org:+ --org-id $org}"
+    exit 1
+  fi
+  NEON_PROJECTS=$(jq -c -s 'add | unique_by(.id)' <<< "$NEON_PROJECTS $(neon_items projects <<< "$found")")
 done
 
 $EXECUTE || echo "DRY RUN — nothing will be deleted (pass --execute to delete)"
