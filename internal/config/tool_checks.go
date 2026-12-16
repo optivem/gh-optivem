@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -473,7 +474,7 @@ func claudeCheckSkipped() (bool, error) {
 func verifyNpm() error {
 	if _, err := exec.LookPath("npm"); err != nil {
 		return errors.New("npm not found on PATH.\n    " +
-			"Install Node.js (bundles npm): " + npmInstallURL)
+			toolInstallHint(runtime.GOOS, "Node.js (bundles npm)", wingetNode, "node", npmInstallURL))
 	}
 	return nil
 }
@@ -483,7 +484,7 @@ func verifyNpm() error {
 func verifyDotnet() error {
 	if _, err := exec.LookPath("dotnet"); err != nil {
 		return errors.New("dotnet not found on PATH.\n    " +
-			"Install the .NET SDK: " + dotnetInstallURL)
+			toolInstallHint(runtime.GOOS, "the .NET SDK", wingetDotnet, "--cask dotnet-sdk", dotnetInstallURL))
 	}
 	return nil
 }
@@ -494,9 +495,32 @@ func verifyDotnet() error {
 func verifyJava() error {
 	if _, err := exec.LookPath("java"); err != nil {
 		return errors.New("java not found on PATH.\n    " +
-			"Install a JDK (Temurin recommended): " + javaInstallURL)
+			toolInstallHint(runtime.GOOS, "a JDK (Temurin recommended)", wingetJava, "--cask temurin", javaInstallURL))
 	}
 	return nil
+}
+
+// The winget packages of the language toolchains: the same ones
+// `environment setup` installs, so a hint and setup never disagree.
+const (
+	wingetNode   = "OpenJS.NodeJS.22"
+	wingetDotnet = "Microsoft.DotNet.SDK.8"
+	wingetJava   = "EclipseAdoptium.Temurin.21.JDK"
+)
+
+// toolInstallHint is the install line for a missing toolchain on goos:
+// winget on Windows (or `gh optivem environment setup`, which runs it),
+// Homebrew on macOS, the download page everywhere (the only line elsewhere).
+func toolInstallHint(goos, what, winget, brew, url string) string {
+	switch goos {
+	case "windows":
+		return "Install " + what + ": winget install --id " + winget + " -e   (or run 'gh optivem environment setup'; then restart the terminal)\n    " +
+			"Download: " + url
+	case "darwin":
+		return "Install " + what + ": brew install " + brew + "\n    " +
+			"Download: " + url
+	}
+	return "Install " + what + ": " + url
 }
 
 // compilerChecksFor returns the local-tool checks required for the given

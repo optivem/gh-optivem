@@ -152,13 +152,13 @@ func installTable(langs []string) []installTool {
 		switch l {
 		case projectconfig.LangTypescript:
 			tools = append(tools, installTool{label: "Node.js", probe: []string{"npm", versionFlag}, tier: tierAuto,
-				kind: installWinget, winget: "OpenJS.NodeJS.22", docURL: npmInstallURL})
+				kind: installWinget, winget: wingetNode, docURL: npmInstallURL})
 		case projectconfig.LangDotnet:
 			tools = append(tools, installTool{label: ".NET SDK", probe: []string{"dotnet", versionFlag}, tier: tierAuto,
-				kind: installWinget, winget: "Microsoft.DotNet.SDK.8", docURL: dotnetInstallURL})
+				kind: installWinget, winget: wingetDotnet, docURL: dotnetInstallURL})
 		case projectconfig.LangJava:
 			tools = append(tools, installTool{label: "Java JDK", probe: []string{"java", "-version"}, tier: tierAuto,
-				kind: installWinget, winget: "EclipseAdoptium.Temurin.21.JDK", docURL: javaInstallURL})
+				kind: installWinget, winget: wingetJava, docURL: javaInstallURL})
 		}
 	}
 	return tools
