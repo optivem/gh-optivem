@@ -186,7 +186,7 @@ func loadSpecInputs(configFile string, needResults bool) (specInputs, error) {
 	if !needResults {
 		return in, nil
 	}
-	results, err := spec.ResultsFromProject(base)
+	results, err := cfg.ResolveResults(base, os.Stderr)
 	if err != nil {
 		return specInputs{}, err
 	}
@@ -195,7 +195,7 @@ func loadSpecInputs(configFile string, needResults bool) (specInputs, error) {
 		return specInputs{}, err
 	}
 	if len(files) == 0 {
-		return specInputs{}, fmt.Errorf("no JUnit XML files matched results %v (derived from %s's system-test; excluding %v) under %s; run the tests first", results, spec.ProjectConfigFile, []string(cfg.Exclude), base)
+		return specInputs{}, fmt.Errorf("no JUnit XML files matched results %v (excluding %v) under %s; run the tests first", results, []string(cfg.Exclude), base)
 	}
 	in.tests, err = spec.ReadJUnitFiles(files)
 	if err != nil {

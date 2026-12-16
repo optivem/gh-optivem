@@ -70,11 +70,13 @@ func (w Waiver) Expired(now time.Time) bool {
 	return today.After(until)
 }
 
-// Config is the content of spec.yaml: the criteria settings only. The JUnit
-// results path is not set here; it is derived from the gh-optivem config's
-// system-test lang and path (ResultsFromProject).
+// Config is the content of spec.yaml: the criteria settings. The JUnit
+// results path is derived from the gh-optivem config's system-test lang and
+// path (ResolveResults); the Results key is deprecated and, when still set,
+// is honoured with a warning.
 type Config struct {
 	SpecDir   string     `yaml:"specDir"`
+	Results   StringList `yaml:"results"`
 	Threshold *float64   `yaml:"threshold"`
 	Waivers   []Waiver   `yaml:"waivers"`
 	Exclude   StringList `yaml:"exclude"`
@@ -95,9 +97,6 @@ func (c Config) ThresholdValue() float64 {
 // ParseConfig parses spec.yaml content, applies defaults and validates it.
 // Unknown keys are rejected so that typos are not silently ignored.
 func ParseConfig(data []byte) (Config, error) {
-	if hasResultsKey(data) {
-		return Config{}, errors.New("spec.yaml: results is no longer set in spec.yaml; it is derived from gh-optivem.yaml's system-test (run `gh optivem migrate spec` to merge per-language spec files and drop results)")
-	}
 	var c Config
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -153,15 +152,4 @@ func LoadConfig(file string) (Config, error) {
 		return Config{}, fmt.Errorf("read %s: %w", file, err)
 	}
 	return ParseConfig(data)
-}
-
-// hasResultsKey reports whether spec.yaml content still sets the retired
-// top-level results key.
-func hasResultsKey(data []byte) bool {
-	var raw map[string]any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return false
-	}
-	_, ok := raw["results"]
-	return ok
 }

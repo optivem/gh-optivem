@@ -284,7 +284,7 @@ func checkSpec(base string) []contractItem {
 		return []contractItem{{Name: specConfigFile, Problem: fmt.Sprintf("spec.yaml is invalid (%v)", err), Fix: fix}}
 	}
 	items := []contractItem{}
-	if _, rerr := spec.ResultsFromProject(base); rerr != nil {
+	if _, rerr := cfg.ResolveResults(base, nil); rerr != nil {
 		items = append(items, contractItem{Name: "spec results path", Problem: fmt.Sprintf("no JUnit results path for `gh optivem spec` (%v)", rerr), Fix: "`system-test:` with `lang:` and `path:` in gh-optivem.yaml"})
 	} else {
 		items = append(items, contractItem{Name: specConfigFile, OK: true})

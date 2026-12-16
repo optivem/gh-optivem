@@ -204,7 +204,7 @@ func specResultFiles(root string) func() ([]string, error) {
 	if err != nil {
 		return nil
 	}
-	results, err := spec.ResultsFromProject(root)
+	results, err := cfg.ResolveResults(root, os.Stderr)
 	if err != nil {
 		return nil
 	}

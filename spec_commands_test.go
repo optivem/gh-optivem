@@ -136,3 +136,22 @@ func TestSpecCheck_NoProjectConfigIsAnError(t *testing.T) {
 		t.Fatalf("want an error naming gh-optivem.yaml, got %v", err)
 	}
 }
+
+// A legacy spec config (e.g. spec-java.yaml with results:, read through
+// --config) keeps working without a gh-optivem.yaml.
+func TestSpecCheck_LegacyResultsKeyStillWorks(t *testing.T) {
+	cfg := writeSpecFixture(t, specTestUseCase)
+	dir := filepath.Dir(cfg)
+	if err := os.Remove(filepath.Join(dir, "gh-optivem.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(dir, "spec-java.yaml")
+	if err := os.WriteFile(legacy, []byte("results: \"**/test-results/*.xml\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code, err := runSpecCheck(specOptions{Config: legacy, Mode: spec.ModeLenient}, nil, &out, true)
+	if err != nil || code != spec.ExitPass {
+		t.Fatalf("legacy results: code=%d err=%v out=%s", code, err, out.String())
+	}
+}

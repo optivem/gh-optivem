@@ -101,10 +101,33 @@ func TestParseConfigCriteriaAtGreen(t *testing.T) {
 	}
 }
 
-func TestParseConfigRejectsResultsWithMigrateHint(t *testing.T) {
-	_, err := ParseConfig([]byte("specDir: s\nresults: \"**/*.xml\"\n"))
-	if err == nil || !strings.Contains(err.Error(), "gh-optivem.yaml") || !strings.Contains(err.Error(), "migrate spec") {
-		t.Fatalf("want a results error naming gh-optivem.yaml and migrate spec, got %v", err)
+func TestResolveResults_LegacyKeyHonouredWithWarning(t *testing.T) {
+	c, err := ParseConfig([]byte("specDir: s\nresults: [\"a/*.xml\", \"b/*.xml\"]\n"))
+	if err != nil {
+		t.Fatalf("the deprecated results key must still parse: %v", err)
+	}
+	var warn strings.Builder
+	got, err := c.ResolveResults(t.TempDir(), &warn)
+	if err != nil || strings.Join(got, ",") != "a/*.xml,b/*.xml" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if w := warn.String(); strings.Count(w, "\n") != 1 || !strings.Contains(w, "deprecated") || !strings.Contains(w, "gh optivem migrate spec") {
+		t.Errorf("want one deprecation warning naming migrate spec, got %q", w)
+	}
+}
+
+func TestResolveResults_AbsentKeyDerivedWithoutWarning(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ProjectConfigFile), []byte("system-test:\n  path: st\n  lang: typescript\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var warn strings.Builder
+	got, err := Config{}.ResolveResults(dir, &warn)
+	if err != nil || len(got) != 1 || got[0] != "st/junit-results/*.xml" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if warn.Len() != 0 {
+		t.Errorf("no warning expected, got %q", warn.String())
 	}
 }
 

@@ -171,7 +171,7 @@ The report also lists:
 
 Located at the repository root, next to `gh-optivem.yaml`. One `spec.yaml` holds the criteria settings; there is no per-language spec file.
 
-The JUnit XML results path is not set here: it is derived from `gh-optivem.yaml`'s `system-test` `lang` and `path` (java: `<path>/build/test-results/**/*.xml`, dotnet: `<path>/SystemTests/TestResults/junit/*.xml`, typescript: `<path>/junit-results/*.xml`). A `results` key is a configuration error; `gh optivem migrate spec` removes it and merges any `spec-<lang>.yaml` files into `spec.yaml`.
+The JUnit XML results path is not set here: it is derived from `gh-optivem.yaml`'s `system-test` `lang` and `path` (java: `<path>/build/test-results/**/*.xml`, dotnet: `<path>/SystemTests/TestResults/junit/*.xml`, typescript: `<path>/junit-results/*.xml`). A `results` key (string glob or list), and per-language `spec-<lang>.yaml` files read with `spec check --config`, are deprecated: they still work, with one warning, and `results` then wins over the derived path. `gh optivem migrate spec` removes the key and merges any `spec-<lang>.yaml` files into `spec.yaml`.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

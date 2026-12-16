@@ -54,7 +54,8 @@ func newMigrateSpecCmd() *cobra.Command {
 		Long: `Older projects keep a spec.yaml plus one spec-<lang>.yaml per test language,
 each with a results path. The spec gate now reads one spec.yaml that holds only
 the criteria settings; the JUnit results path is derived from gh-optivem.yaml's
-system-test lang and path.
+system-test lang and path. The old layout still works, with a deprecation
+warning.
 
 This command merges spec-java.yaml, spec-dotnet.yaml and spec-typescript.yaml in
 --dir into spec.yaml, drops the results key and deletes the per-language files.

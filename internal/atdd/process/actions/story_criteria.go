@@ -275,7 +275,7 @@ func (a actions) storySpecReport() (rep spec.Report, files []string, skip string
 		}
 		return rep, nil, "", err
 	}
-	results, rerr := spec.ResultsFromProject(root)
+	results, rerr := cfg.ResolveResults(root, os.Stderr)
 	if rerr != nil {
 		if errors.Is(rerr, fs.ErrNotExist) || errors.Is(rerr, spec.ErrNoSystemTest) {
 			return rep, nil, "no results path: " + rerr.Error() + " (the spec gate is not configured)", nil

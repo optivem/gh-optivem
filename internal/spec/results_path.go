@@ -3,6 +3,7 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -70,6 +71,25 @@ func ResultsFromProject(root string) ([]string, error) {
 		return nil, fmt.Errorf("%s: %w, so spec has no results path", file, ErrNoSystemTest)
 	}
 	return ResultsGlobs(cfg.SystemTest.Lang, cfg.SystemTest.Path)
+}
+
+// ResultsDeprecation is the warning printed when a spec config still sets the
+// deprecated results key.
+const ResultsDeprecation = "warning: the results key in spec.yaml (and the per-language spec-<lang>.yaml files) is deprecated; the results path is derived from gh-optivem.yaml's system-test. Run `gh optivem migrate spec` to move to one spec.yaml with no results."
+
+// ResolveResults returns the results globs for the spec config c, whose file
+// sits in root. A config that still sets the deprecated results key keeps
+// working: its globs are returned and ResultsDeprecation is written to warn
+// (when not nil). Otherwise the path is derived from root's gh-optivem.yaml
+// (ResultsFromProject).
+func (c Config) ResolveResults(root string, warn io.Writer) ([]string, error) {
+	if len(c.Results) > 0 {
+		if warn != nil {
+			fmt.Fprintln(warn, ResultsDeprecation)
+		}
+		return c.Results, nil
+	}
+	return ResultsFromProject(root)
 }
 
 // StripResults removes the retired top-level results key (a scalar or a block
