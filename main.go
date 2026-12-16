@@ -195,6 +195,7 @@ func newRootCmd() *cobra.Command {
 		withGroup(newSystemTestCmd(), groupProjectOps),
 		withGroup(newComponentTestCmd(), groupProjectOps),
 		withGroup(newCompileCmd(), groupProjectOps),
+		withGroup(newSonarCmd(), groupProjectOps),
 		withGroup(newTestAggregateCmd(), groupProjectOps),
 		withGroup(newDoctorCmd(), groupProjectOps),
 		withGroup(newSpecCmd(), groupProjectOps),

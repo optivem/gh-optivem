@@ -571,6 +571,23 @@ Before compiling, `compile --all-configs` checks coverage, so no project is sile
 
 `compile` is the source-level build — distinct from `system build` (`docker compose build` / container image build). The two must not be conflated.
 
+### SonarCloud analysis (`sonar`)
+
+Runs the SonarCloud analysis of one project of the config, locally or from a workflow in one line, so a repo needs no per-project `run-sonar.sh` and no local `sonar-scan` action. `--project` is the path of a tier in the config (`system.path`, a backend, frontend or backend-service path, or `system-test.path`); its `lang` picks the scanner and its `sonar-project` the key, with the config's `sonar.organization`. The token is `SONAR_TOKEN`.
+
+```bash
+gh optivem sonar -c gh-optivem-monolith-java.yaml --project system/monolith/java
+gh optivem sonar --project system-test/typescript
+```
+
+| lang | scanner |
+|---|---|
+| java | `./gradlew build sonar` (system tests: `classes testClasses sonar`) |
+| dotnet | `dotnet sonarscanner begin`, `dotnet build <the one .sln/.slnx>`, `dotnet sonarscanner end` |
+| typescript | `npx sonarqube-scanner` (sources `src`; system tests `src,tests`) |
+
+A SonarCloud step is retried up to 4 times on a transient failure (5s, 15s, 45s apart). When every attempt ends on an HTTP 5xx, SonarCloud is down: the command warns (a GitHub Actions annotation and job summary in CI) and exits 0, with no analysis for that commit. Any other failure (auth, a missing project, a build or scanner error, a failed quality gate) exits non-zero at once; nothing is skipped silently. In CI it writes `skipped=true|false` to `$GITHUB_OUTPUT`.
+
 ### Build system
 
 `docker compose build` for every entry in `systems.yaml`.
