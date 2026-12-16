@@ -16,7 +16,7 @@ import (
 // TestScaffoldAgainstShopCheckout runs ApplyTemplate against a real shop
 // checkout (GH_OPTIVEM_SHOP_PATH, e.g. a clone of shop main) for every
 // monolith / multitier flavor and both repo strategies, with and without
-// --no-legacy, then checks the scaffolded workflow set, the leftover-template
+// and without --include-legacy, then checks the scaffolded workflow set, the leftover-template
 // guard over .github/ and (when actionlint is on PATH) actionlint. Skipped without the env
 // var: it needs the network-free checkout but not GitHub.
 func TestScaffoldAgainstShopCheckout(t *testing.T) {
@@ -57,7 +57,7 @@ func shopScaffoldConfig(t *testing.T, shop, arch, lang, testLang, strategy strin
 	cfg := &config.Config{
 		Arch: arch, RepoStrategy: strategy, TestLang: testLang,
 		Owner: "acme", Repo: "shopx", FullRepo: "acme/shopx", SystemName: "shopx",
-		NoLegacy: noLegacy, ShopPath: shop,
+		IncludeLegacy: !noLegacy, ShopPath: shop,
 		RepoDir: filepath.Join(root, "shopx"),
 	}
 	if arch == "monolith" {
@@ -93,7 +93,7 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 		"acceptance-stage-docker-compose.yml", "acceptance-stage.yml",
 		"bump-patch-version.yml", "cleanup.yml", "prod-stage.yml", "push-side.yml", "qa-signoff.yml", "qa-stage.yml",
 	}
-	if !cfg.NoLegacy {
+	if cfg.IncludeLegacy {
 		want = append(want, "acceptance-stage-docker-compose-legacy.yml")
 	}
 	if cfg.RepoStrategy == "monorepo" {

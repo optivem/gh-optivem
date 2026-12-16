@@ -22,7 +22,7 @@ func TestWriteBadges_Unfiltered(t *testing.T) {
 
 func TestPipelineBadges_RecurringStagesOnly(t *testing.T) {
 	t.Parallel()
-	got := pipelineBadges("base", &config.Config{})
+	got := pipelineBadges("base", &config.Config{IncludeLegacy: true})
 	if len(got) != 2 {
 		t.Fatalf("got %d badges, want 2: %v", len(got), got)
 	}

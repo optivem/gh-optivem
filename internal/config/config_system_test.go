@@ -60,8 +60,8 @@ func verifyFlags() []string {
 	if level := os.Getenv("TEST_VERIFY_LEVEL"); level != "" {
 		flags = append(flags, "--verify-level", level)
 	}
-	if os.Getenv("TEST_NO_LEGACY") == "true" {
-		flags = append(flags, "--no-legacy")
+	if os.Getenv("TEST_NO_LEGACY") != "true" {
+		flags = append(flags, "--include-legacy")
 	}
 	if os.Getenv("TEST_NO_LOCAL_TESTS") == "true" {
 		flags = append(flags, "--no-local-tests")

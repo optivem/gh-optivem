@@ -534,14 +534,14 @@ func VerifyCommitStage(cfg *config.Config, gh *shell.GitHub) {
 }
 
 // VerifyAcceptanceStages triggers the latest and legacy Docker Compose
-// acceptance gates and watches both runs in parallel. Legacy is skipped when
-// --no-legacy is set. The cloud acceptance stage (acceptance-stage.yml) is not
+// acceptance gates and watches both runs in parallel. Legacy runs only when
+// --include-legacy is set. The cloud acceptance stage (acceptance-stage.yml) is not
 // run: it needs GCP set up. Downstream stages (QA, prod) resolve the latest RC
 // internally when dispatched with an empty version, so no RC lookup is needed
 // here.
 func VerifyAcceptanceStages(cfg *config.Config, gh *shell.GitHub) {
 	gh = scopeToThisRun(gh)
-	includeLegacy := !cfg.NoLegacy
+	includeLegacy := cfg.IncludeLegacy
 
 	if includeLegacy {
 		log.Info("Triggering acceptance stage (latest + legacy in parallel)...")
@@ -841,7 +841,7 @@ func VerifyStartSystem(cfg *config.Config) {
 
 // VerifyRunTests runs the suites declared in testsFile against the already-
 // running system. Used twice in the pipeline: once with "tests.yaml" (latest)
-// and once with "tests.legacy.yaml" (legacy, when --no-legacy is unset).
+// and once with "tests.legacy.yaml" (legacy, when --include-legacy is set).
 func VerifyRunTests(cfg *config.Config, testsFile string) {
 	label := "Run tests (" + strings.TrimSuffix(testsFile, ".yaml") + ")"
 	log.Infof("%s...", label)

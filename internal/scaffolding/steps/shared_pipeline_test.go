@@ -267,14 +267,14 @@ func TestScheduleLegacyGate(t *testing.T) {
 	if strings.Contains(s, "prerelease pipeline") {
 		t.Errorf("shop-only comment kept:\n%s", s)
 	}
-	// --no-legacy: no file, no-op.
+	// default (no --include-legacy): no file, no-op.
 	scheduleLegacyGate(t.TempDir())
 }
 
 func TestPipelineSection(t *testing.T) {
 	t.Parallel()
-	with := pipelineSection(&config.Config{})
-	without := pipelineSection(&config.Config{NoLegacy: true})
+	with := pipelineSection(&config.Config{IncludeLegacy: true})
+	without := pipelineSection(&config.Config{})
 	for _, s := range []string{with, without} {
 		for _, want := range []string{"Works out of the box", "acceptance-stage-docker-compose.yml", "Needs GCP set up first",
 			"[Cloud setup](#cloud-setup)", "### Cloud setup", "_qa-stage.yml", "_prod-stage.yml",
@@ -291,6 +291,6 @@ func TestPipelineSection(t *testing.T) {
 		t.Error("Cloud setup subsection is still a placeholder")
 	}
 	if strings.Contains(without, "legacy") {
-		t.Error("--no-legacy: legacy gate mentioned")
+		t.Error("default: legacy gate mentioned")
 	}
 }

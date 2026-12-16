@@ -666,7 +666,7 @@ var verifyLevelOrder = map[string]int{
 // → cleanup (dry-run, schedule-only workflows only fire when init runs).
 // Each step is gated by --verify-level; local tests and local sonar can
 // additionally be skipped with --no-local-tests / --no-local-sonar, and legacy
-// is dropped everywhere via --no-legacy.
+// is dropped everywhere unless --include-legacy is set.
 func buildVerifySteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub) []stepDef {
 	level := verifyLevelOrder[cfg.VerifyLevel]
 	if level == 0 {
@@ -759,7 +759,7 @@ func buildVerifySteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.Gi
 
 // localLifecycleSteps returns the Step 2 local system lifecycle steps of
 // buildVerifySteps (build → setup tests → start → run tests latest, then
-// legacy unless --no-legacy → stop → clean). The caller gates on
+// legacy only with --include-legacy → stop → clean). The caller gates on
 // --no-local-tests.
 func localLifecycleSteps(cfg *config.Config) []stepDef {
 	s := []stepDef{
@@ -768,7 +768,7 @@ func localLifecycleSteps(cfg *config.Config) []stepDef {
 		{name: "Start system", phase: phaseVerifyLocal, fn: func() { steps.VerifyStartSystem(cfg) }},
 		{name: "Run tests (latest)", phase: phaseVerifyLocal, fn: func() { steps.VerifyRunTests(cfg, "tests.yaml") }},
 	}
-	if !cfg.NoLegacy {
+	if cfg.IncludeLegacy {
 		s = append(s,
 			stepDef{name: "Run tests (legacy)", phase: phaseVerifyLocal, fn: func() { steps.VerifyRunTests(cfg, "tests.legacy.yaml") }},
 		)
@@ -1316,7 +1316,7 @@ func printBanner(cfg *config.Config, pc *projectconfig.Config) {
 		return " (default)"
 	}
 	log.Infof("--verify-level:      %s%s", cfg.Raw.VerifyLevel, tag("verify-level"))
-	log.Infof("--no-legacy:         %v%s", cfg.NoLegacy, tag("no-legacy"))
+	log.Infof("--include-legacy:    %v%s", cfg.IncludeLegacy, tag("include-legacy"))
 	log.Infof("--no-local-tests:    %v%s", cfg.NoLocalTests, tag("no-local-tests"))
 	log.Infof("--no-local-sonar:    %v%s", cfg.NoLocalSonar, tag("no-local-sonar"))
 	log.Infof("--shop-ref:        %s%s", cfg.Raw.ShopRef, tag("shop-ref"))

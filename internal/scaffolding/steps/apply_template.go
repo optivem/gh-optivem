@@ -127,7 +127,7 @@ func copyIssueTemplates(shop, repoDir string) {
 // or "multi" (multitier). systemLang identifies the per-system VERSION file
 // to copy from shop (cfg.Lang for monolith, cfg.BackendLang for multitier);
 // the file at shop/system/<arch>/<systemLang>/VERSION becomes repoDir/VERSION.
-// noLegacy (--no-legacy) strips the legacy suites config and sources from the
+// noLegacy (the default, without --include-legacy) strips the legacy suites config and sources from the
 // copied system-test tree (see removeLegacyTests).
 func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string, noLegacy bool) string {
 	arch := "monolith"
@@ -235,7 +235,7 @@ func specResultsReplacements() [][2]string {
 // shop names and does not have is fatal: the gate would ship with no use cases.
 // System-name placeholders are rewritten later by ReplaceSystemName, like every
 // other scaffolded text file. Legacy results are kept out by the config's
-// exclude (**/legacy/**), so --no-legacy needs no special handling.
+// exclude (**/legacy/**), so the default needs no special handling.
 func copySpec(shop, repoDir string) {
 	src := filepath.Join(shop, Names.ShopSpecFile)
 	data, err := os.ReadFile(src)
@@ -323,13 +323,13 @@ func multitierPipelineWorkflows(vars map[string]string) map[string]string {
 }
 
 // addLegacyWorkflow adds the legacy Docker Compose acceptance gate
-// (acceptance-stage-docker-compose-legacy.yml). --no-legacy omits it from the
+// (acceptance-stage-docker-compose-legacy.yml). Without --include-legacy, the scaffold omits it from the
 // scaffolded output entirely, and with it the legacy suite-set branch of
 // _acceptance-stage-docker-compose.yml is simply never called. (Shop's
 // _prerelease-pipeline.yml, which dispatches the legacy gate there, is never
 // scaffolded: copySharedPipeline copies only what the callers reference.)
 func addLegacyWorkflow(wfMap map[string]string, srcTmpl string, vars map[string]string, cfg *config.Config) {
-	if !cfg.NoLegacy {
+	if cfg.IncludeLegacy {
 		wfMap[Expand(srcTmpl, vars)] = Names.DestLegacyAcceptWf
 	}
 }
@@ -421,7 +421,7 @@ func applyMonolithMonorepo(cfg *config.Config) {
 	copyDbImage(shop, repoDir)
 
 	log.Info(infoCopyingSystemTests)
-	copySystemTests(shop, repoDir, testLang, "single", lang, cfg.NoLegacy)
+	copySystemTests(shop, repoDir, testLang, "single", lang, !cfg.IncludeLegacy)
 
 	// Fix workflow content: paths, image names, workflow names
 	log.Info("Fixing up workflow and docker-compose content...")
@@ -480,7 +480,7 @@ func applyMonolithMultirepo(cfg *config.Config) {
 	copyDbImage(shop, repoDir)
 
 	log.Info(infoCopyingSystemTests)
-	copySystemTests(shop, repoDir, testLang, "single", lang, cfg.NoLegacy)
+	copySystemTests(shop, repoDir, testLang, "single", lang, !cfg.IncludeLegacy)
 
 	// Fix root repo workflow content
 	log.Info("Fixing up root repo workflow and docker-compose content...")
@@ -614,7 +614,7 @@ func applyMultitierMonorepo(cfg *config.Config) {
 	copyContracts(shop, repoDir)
 
 	log.Info(infoCopyingSystemTests)
-	copySystemTests(shop, repoDir, testLang, "multi", backendLang, cfg.NoLegacy)
+	copySystemTests(shop, repoDir, testLang, "multi", backendLang, !cfg.IncludeLegacy)
 
 	// Fix workflow content: paths and image names
 	log.Info("Fixing up workflow and docker-compose content...")
@@ -691,7 +691,7 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	copyDbImage(shop, repoDir)
 
 	log.Info(infoCopyingSystemTests)
-	copySystemTests(shop, repoDir, testLang, "multi", backendLang, cfg.NoLegacy)
+	copySystemTests(shop, repoDir, testLang, "multi", backendLang, !cfg.IncludeLegacy)
 
 	// Fix root repo workflow content
 	log.Info("Fixing up root repo workflow and docker-compose content...")

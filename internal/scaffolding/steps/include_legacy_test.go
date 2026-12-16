@@ -8,24 +8,24 @@ import (
 	"github.com/optivem/gh-optivem/internal/config"
 )
 
-// --no-legacy must strip every legacy artifact from the scaffolded output;
-// without it the legacy artifacts are scaffolded exactly as before.
+// By default (no --include-legacy) every legacy artifact is stripped from the
+// scaffolded output; with --include-legacy they are scaffolded.
 
-func TestAddLegacyWorkflow_NoLegacy(t *testing.T) {
+func TestAddLegacyWorkflow_IncludeLegacy(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name     string
-		noLegacy bool
-		want     bool
+		name    string
+		include bool
+		want    bool
 	}{
-		{"legacy kept", false, true},
-		{"--no-legacy", true, false},
+		{"--include-legacy", true, true},
+		{"default", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			wfMap := map[string]string{}
-			cfg := &config.Config{NoLegacy: tc.noLegacy}
+			cfg := &config.Config{IncludeLegacy: tc.include}
 			addLegacyWorkflow(wfMap, Names.MonolithLegacyAcceptWf, map[string]string{"testLang": "java"}, cfg)
 			dst, got := wfMap["monolith-java-acceptance-stage-docker-compose-legacy.yml"]
 			if got != tc.want {
@@ -38,7 +38,7 @@ func TestAddLegacyWorkflow_NoLegacy(t *testing.T) {
 	}
 }
 
-func TestPipelineBadges_NoLegacy(t *testing.T) {
+func TestPipelineBadges_IncludeLegacy(t *testing.T) {
 	t.Parallel()
 	hasLegacy := func(cfg *config.Config) bool {
 		for _, b := range pipelineBadges("base", cfg) {
@@ -48,11 +48,11 @@ func TestPipelineBadges_NoLegacy(t *testing.T) {
 		}
 		return false
 	}
-	if !hasLegacy(&config.Config{}) {
-		t.Error("without --no-legacy: legacy badge missing")
+	if !hasLegacy(&config.Config{IncludeLegacy: true}) {
+		t.Error("with --include-legacy: legacy badge missing")
 	}
-	if hasLegacy(&config.Config{NoLegacy: true}) {
-		t.Error("with --no-legacy: legacy badge present")
+	if hasLegacy(&config.Config{}) {
+		t.Error("by default: legacy badge present")
 	}
 }
 
@@ -90,9 +90,9 @@ func TestRemoveLegacyTests(t *testing.T) {
 	}
 }
 
-func TestWriteOptivemYAML_NoLegacy(t *testing.T) {
+func TestWriteOptivemYAML_IncludeLegacy(t *testing.T) {
 	t.Parallel()
-	for _, noLegacy := range []bool{false, true} {
+	for _, include := range []bool{false, true} {
 		dir := t.TempDir()
 		cfg := &config.Config{
 			Arch:           "monolith",
@@ -106,15 +106,15 @@ func TestWriteOptivemYAML_NoLegacy(t *testing.T) {
 			SystemPath:     "system",
 			SystemTestPath: "system-test",
 			RepoDir:        dir,
-			NoLegacy:       noLegacy,
+			IncludeLegacy:  include,
 		}
 		WriteOptivemYAML(cfg)
 		if _, err := os.Stat(filepath.Join(dir, "gh-optivem.yaml")); err != nil {
-			t.Errorf("noLegacy=%v: gh-optivem.yaml missing: %v", noLegacy, err)
+			t.Errorf("include=%v: gh-optivem.yaml missing: %v", include, err)
 		}
 		_, err := os.Stat(filepath.Join(dir, scaffoldedConfigFilenameLegacy))
-		if present := err == nil; present == noLegacy {
-			t.Errorf("noLegacy=%v: gh-optivem.legacy.yaml present = %v", noLegacy, present)
+		if present := err == nil; present != include {
+			t.Errorf("include=%v: gh-optivem.legacy.yaml present = %v", include, present)
 		}
 	}
 }

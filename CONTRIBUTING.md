@@ -257,7 +257,7 @@ bash scripts/manual-test.sh --owner valentinajemuovic --system-name "Page Turner
     --shop-ref main
 ```
 
-Skip slow steps with `--no-local-tests --no-local-sonar --no-legacy`. Keep the scaffold dir on success with `--keep-local`. See [docs/cli-reference.md](docs/cli-reference.md#scaffolding-init) for the full flag set.
+Skip slow steps with `--no-local-tests --no-local-sonar` (legacy suites are off by default; add `--include-legacy` to scaffold and run them). Keep the scaffold dir on success with `--keep-local`. See [docs/cli-reference.md](docs/cli-reference.md#scaffolding-init) for the full flag set.
 
 ## Init flags for development and CI
 

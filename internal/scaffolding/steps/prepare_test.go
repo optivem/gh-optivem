@@ -29,7 +29,7 @@ func TestCheckShopWorkflowLayout_RejectsOldLayout(t *testing.T) {
 	writeShopWorkflow(t, shop, "monolith-java-acceptance-stage-legacy.yml", "jobs:\n  run:\n    runs-on: ubuntu-latest\n")
 
 	for _, noLegacy := range []bool{false, true} {
-		cfg := &config.Config{Arch: "monolith", Lang: "java", TestLang: "java", ShopPath: shop, NoLegacy: noLegacy}
+		cfg := &config.Config{Arch: "monolith", Lang: "java", TestLang: "java", ShopPath: shop, IncludeLegacy: !noLegacy}
 		err := checkShopWorkflowLayout(cfg)
 		if err == nil {
 			t.Fatalf("noLegacy=%v: want error for the old layout, got nil", noLegacy)

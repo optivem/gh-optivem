@@ -45,6 +45,7 @@ func TestWriteOptivemYAML_UseCasesPath(t *testing.T) {
 				SystemTestPath: "system-test",
 				RepoDir:        dir,
 				ShopPath:       shop,
+				IncludeLegacy:  true,
 			}
 			WriteOptivemYAML(cfg)
 			for _, name := range []string{projectconfig.Path, scaffoldedConfigFilenameLegacy} {

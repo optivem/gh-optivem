@@ -46,11 +46,11 @@ const (
 // defaults are `./systems.yaml` / `./tests.yaml` in the working directory,
 // which don't resolve from the scaffolded repo root.
 //
-// --no-legacy omits gh-optivem.legacy.yaml (its tests.legacy.yaml target and
+// Without --include-legacy, the scaffold omits gh-optivem.legacy.yaml (its tests.legacy.yaml target and
 // the acceptance-stage-legacy workflow that consumes it are omitted too).
 func WriteOptivemYAML(cfg *config.Config) {
 	label := projectconfig.Path + " + " + scaffoldedConfigFilenameLegacy
-	if cfg.NoLegacy {
+	if !cfg.IncludeLegacy {
 		label = projectconfig.Path
 	}
 	log.Infof("Writing %s...", label)
@@ -70,7 +70,7 @@ func WriteOptivemYAML(cfg *config.Config) {
 
 	writePair := func(dir string) {
 		writeOptivemYAMLToDirIfNotSource(cfg, dir, pc)
-		if !cfg.NoLegacy {
+		if cfg.IncludeLegacy {
 			writeLegacyOptivemYAMLToDir(dir, pcLegacy)
 		}
 	}

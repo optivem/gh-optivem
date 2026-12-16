@@ -50,7 +50,7 @@ func readmeFooter(licenseName, owner string) string {
 // heading, since the text above and init's cloud-gate warning link to it.
 func pipelineSection(cfg *config.Config) string {
 	gates := "`" + acceptanceStage + ".yml`"
-	if !cfg.NoLegacy {
+	if cfg.IncludeLegacy {
 		gates += " and `" + acceptanceStageLegacy + ".yml`"
 	}
 	return "## Pipeline\n\n" +
@@ -85,12 +85,12 @@ func docsSection(cfg *config.Config) string {
 // pipelineBadges returns badge [url, label] pairs for the shared pipeline stages.
 // Only stages with a recurring trigger get a badge; dispatch-only stages (cloud
 // acceptance, QA, prod) are left out. The legacy Docker Compose gate badge tracks addLegacyWorkflow:
-// never under --no-legacy (the workflow is not scaffolded then).
+// never without --include-legacy (the workflow is not scaffolded then).
 func pipelineBadges(base string, cfg *config.Config) [][2]string {
 	badges := [][2]string{
 		{base + "/" + acceptanceStage + ".yml", acceptanceStage},
 	}
-	if !cfg.NoLegacy {
+	if cfg.IncludeLegacy {
 		badges = append(badges, [2]string{base + "/" + acceptanceStageLegacy + ".yml", acceptanceStageLegacy})
 	}
 	return badges
