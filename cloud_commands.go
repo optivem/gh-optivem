@@ -1,4 +1,4 @@
-// cloud_commands.go wires `gh optivem cloud setup|teardown|domains|view-all|settings`:
+// cloud_commands.go wires `gh optivem cloud setup|teardown|domains|view-all|teardown-all|settings`:
 // the GCP setup and teardown of the current repo, and the cloud.yaml reader
 // the pipelines use, run from the cloud setup files the binary bundles
 // (internal/scaffolding/cloudsetup), so a repo carries no copy of them.
@@ -34,9 +34,10 @@ nothing is kept locally.
   teardown  teardown-gcp.sh: remove what setup created
   domains   setup-custom-domains.sh: map custom domains (multitier)
   view-all  view-everything.sh: list every GCP project and Neon project of the account (read-only)
+  teardown-all  teardown-everything.sh: delete every GCP project and Neon project of the account (dry run unless --execute)
   settings  print one environment's cloud.yaml settings (for the pipelines)
 
-Arguments after setup, teardown, domains and view-all go to the script unchanged (e.g. --yes, --env qa),
+Arguments after setup, teardown, domains, view-all and teardown-all go to the script unchanged (e.g. --yes, --env qa),
 and the environment is passed on (SYSTEM_NAME, FLAVORS, ACC_DOMAIN, ...).
 See docs/cloud-setup.md.`,
 	}

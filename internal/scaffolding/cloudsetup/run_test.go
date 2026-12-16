@@ -34,10 +34,10 @@ func fakeBundle() fstest.MapFS {
 }
 
 func TestCommands(t *testing.T) {
-	if got := strings.Join(Commands(), ","); got != "domains,setup,teardown,view-all" {
+	if got := strings.Join(Commands(), ","); got != "domains,setup,teardown,teardown-all,view-all" {
 		t.Errorf("Commands() = %s", got)
 	}
-	for cmd, want := range map[string]string{"setup": "setup-gcp.sh", "teardown": "teardown-gcp.sh", "domains": "setup-custom-domains.sh", "view-all": "view-everything.sh"} {
+	for cmd, want := range map[string]string{"setup": "setup-gcp.sh", "teardown": "teardown-gcp.sh", "domains": "setup-custom-domains.sh", "view-all": "view-everything.sh", "teardown-all": "teardown-everything.sh"} {
 		if got, ok := ScriptFor(cmd); !ok || got != want {
 			t.Errorf("ScriptFor(%q) = %q, %v", cmd, got, ok)
 		}

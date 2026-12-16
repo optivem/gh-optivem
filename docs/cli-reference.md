@@ -182,6 +182,7 @@ SYSTEM_NAME=bookshop gh optivem cloud setup     # environment variables reach th
 gh optivem cloud setup --env qa                 # arguments after the command go to the script
 ACC_DOMAIN=bookshop-acc.example.com gh optivem cloud domains
 gh optivem cloud teardown
+gh optivem cloud teardown-all                   # dry run: every GCP and Neon project of the account that --execute would delete
 gh optivem cloud view-all                       # read-only: every GCP and Neon project of the account
 ```
 
