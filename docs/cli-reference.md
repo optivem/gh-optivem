@@ -603,6 +603,8 @@ gh optivem system stop --reclaim-memory   # Windows/WSL2: after compose down run
 
 Before `docker compose up`, `system start` checks every host port the stack publishes (`docker compose config`) against the host side of the published ports of every running container (one `docker ps` call). A port held by a container of another compose project (read from its `com.docker.compose.project` label), for example a second agent's stack on the same docker host, fails the start right away: `host port 8192 is held by container shop-b-backend-1 (compose project shop-b)`. Free ports and ports held by the stack's own project pass, and when docker cannot be queried the check is skipped (compose then reports the conflict itself).
 
+`system start` builds every stack from the working copy (`docker compose up -d --build`), waits until it answers and ends with each component's URL and the stop command, so it replaces a hand-written "build and start locally" script: `gh optivem system start --system real` starts only the real stack, and `--restart` also recreates services whose image did not change.
+
 ### One stack per checkout
 
 Two checkouts of one project (for example a story worktree each) run their stacks side by side. The main checkout keeps the compose project names and host ports of its compose files. A linked git worktree (`git worktree add`) gets its own, derived from the checkout's path, so they are the same on every run:

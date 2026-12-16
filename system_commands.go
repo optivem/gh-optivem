@@ -164,6 +164,7 @@ reclaimed silently. system-test run only warns about a different owner.
 			if !externalOnly {
 				exitOnError(recordOwner(sys, resolved))
 			}
+			printStartedURLs(os.Stdout, sys)
 		},
 	}
 	cmd.Flags().BoolVar(&restart, "restart", false, "Also force-recreate every non-persistent service (reloads stub mappings, re-runs migrations) even when no image changed; keeps the database running")
@@ -351,4 +352,25 @@ func newSystemCompileCmd() *cobra.Command {
 			exitOnError(err)
 		},
 	}
+}
+
+// printStartedURLs lists where each started system answers, so a start from
+// the working copy ends with the URLs to open, then how to stop it.
+func printStartedURLs(w io.Writer, sys *runner.SystemConfig) {
+	var lines []string
+	for _, e := range sys.Systems {
+		for _, c := range e.Components {
+			if c.URL != "" {
+				lines = append(lines, fmt.Sprintf("  %s %s: %s", e.Label, c.Name, c.URL))
+			}
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nUp:")
+	for _, l := range lines {
+		fmt.Fprintln(w, l)
+	}
+	fmt.Fprintln(w, "Stop with: gh optivem system stop")
 }

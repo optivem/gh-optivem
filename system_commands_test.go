@@ -194,3 +194,26 @@ func TestSystemStartCmd_HasLimitFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintStartedURLs(t *testing.T) {
+	sys := &runner.SystemConfig{Systems: []runner.SystemEntry{
+		{Label: "real", Components: []runner.Component{{Name: "frontend", URL: "http://localhost:3001"}, {Name: "db"}}},
+		{Label: "stub", Components: []runner.Component{{Name: "backend", URL: "http://localhost:8082/health"}}},
+	}}
+	var b strings.Builder
+	printStartedURLs(&b, sys)
+	got := b.String()
+	for _, want := range []string{"Up:", "  real frontend: http://localhost:3001", "  stub backend: http://localhost:8082/health", "Stop with: gh optivem system stop"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "db") {
+		t.Errorf("a component without a URL is listed:\n%s", got)
+	}
+	b.Reset()
+	printStartedURLs(&b, &runner.SystemConfig{})
+	if b.Len() != 0 {
+		t.Errorf("no URLs: want no output, got %q", b.String())
+	}
+}
