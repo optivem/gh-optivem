@@ -477,6 +477,13 @@ type TierSpec struct {
 	// the members 1:1 to channels:. system-test-only — rejected on
 	// backend/frontend tiers (mirroring Paths).
 	SystemDriverAdapterChannels map[string]string `yaml:"system-driver-adapter-channels,omitempty"`
+
+	// Suites names the system-test suites one config runs (suite name →
+	// tests config path), e.g. latest: tests.yaml, legacy: tests.legacy.yaml.
+	// Optional: absent means the single suite named by Config. `latest` is
+	// the default and, when absent, is Config. system-test-only. See
+	// suites.go.
+	Suites map[string]string `yaml:"suites,omitempty"`
 }
 
 // ExternalSystems is a name-keyed map of the third-party dependencies the
@@ -906,6 +913,7 @@ func (c *Config) Validate() error {
 		c.validateTierPathRestrictions,
 		c.validateInnerLoops,
 		c.validateAdapterChannelPlacement,
+		c.validateSuites,
 		c.validateChannelRules,
 		c.validateStories,
 		c.validateCodeReview,
@@ -1472,7 +1480,7 @@ func (c *Config) validateKindShape() error {
 			!c.System.Backend.IsEmpty() || !c.System.Frontend.IsEmpty() || len(c.System.BackendServices) > 0 ||
 			c.System.Path != "" || c.System.Repo != "" || c.System.Lang != "" || c.System.SonarProject != ""},
 		{"system-test", !c.SystemTest.IsEmpty() || len(c.SystemTest.Paths) > 0 ||
-			len(c.SystemTest.SystemDriverAdapterChannels) > 0 || c.SystemTest.Config != "" || c.SystemTest.SonarProject != ""},
+			len(c.SystemTest.SystemDriverAdapterChannels) > 0 || len(c.SystemTest.Suites) > 0 || c.SystemTest.Config != "" || c.SystemTest.SonarProject != ""},
 		{"channels", len(c.Channels) > 0},
 		{"external-systems", len(c.ExternalSystems) > 0},
 	} {

@@ -110,7 +110,8 @@ func resolveSystemPath() (string, error) {
 	return cfg.System.Config, nil
 }
 
-// resolveTestsPath mirrors resolveSystemPath for system-test.config:.
+// resolveTestsPath mirrors resolveSystemPath for system-test.config:. A config
+// with a system-test.suites: map resolves the latest suite (its config:).
 func resolveTestsPath() (string, error) {
 	cfg, path, err := loadProjectConfigForRunner()
 	if err != nil {
@@ -119,7 +120,11 @@ func resolveTestsPath() (string, error) {
 	if cfg.SystemTest.Config == "" {
 		return "", fmt.Errorf("%s: system-test.config: not set; add it (path to your tests.yaml/.json) or pass --config <path> to a gh-optivem.yaml that has it", path)
 	}
-	return cfg.SystemTest.Config, nil
+	tests, err := cfg.SystemTest.TestsConfig(projectconfig.SuiteLatest)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	return tests, nil
 }
 
 // loadProjectConfigForRunner reads gh-optivem.yaml via the persistent
