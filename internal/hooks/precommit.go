@@ -1,8 +1,8 @@
 // Package hooks holds the logic behind the git hooks gh optivem installs.
 //
 // The pre-commit hook (`gh optivem hooks install --pre-commit`) reads the
-// projects declared in gh-optivem.yaml, picks the ones whose files are staged,
-// and runs each one's compile command. Any failure blocks the commit.
+// projects declared in gh-optivem.yaml, picks the ones whose files are staged
+// (Affected), and runs each one's compile command (Run). Any failure blocks the commit.
 package hooks
 
 import (
@@ -52,6 +52,44 @@ func Projects(cfg *projectconfig.Config) []Project {
 	}
 	add("system-test", cfg.SystemTest)
 	return out
+}
+
+// Affected returns the projects that own at least one staged path, in the
+// order of projects. staged holds paths relative to the directory holding
+// gh-optivem.yaml (as `git diff --cached --name-only --relative` prints them
+// there). Each path belongs to the project with the longest path that contains
+// it, so a file under system-test/ maps to system-test and not to a monolith
+// system declared at the root. A path no project contains maps to none.
+func Affected(projects []Project, staged []string) []Project {
+	hit := make(map[int]bool)
+	for _, f := range staged {
+		f = cleanPath(f)
+		if f == "" {
+			continue
+		}
+		best := -1
+		for i, p := range projects {
+			if contains(p.Path, f) && (best < 0 || len(p.Path) > len(projects[best].Path)) {
+				best = i
+			}
+		}
+		if best >= 0 {
+			hit[best] = true
+		}
+	}
+	var out []Project
+	for i, p := range projects {
+		if hit[i] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// contains reports whether file lies under dir, segment by segment; dir ""
+// (the config directory) contains every file.
+func contains(dir, file string) bool {
+	return dir == "" || file == dir || strings.HasPrefix(file, dir+"/")
 }
 
 // Compiler runs one project's compile command and reports its failure.

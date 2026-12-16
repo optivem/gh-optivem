@@ -1,14 +1,16 @@
 // hooks_precommit.go holds the pre-commit hook that `gh optivem hooks install
 // --pre-commit` writes, and the hidden `gh optivem hooks pre-commit` command
-// the hook runs. The command reads gh-optivem.yaml and runs each project's
-// compile command (internal/hooks); a failure exits non-zero, which makes git
-// refuse the commit.
+// the hook runs. The command maps the staged paths to the projects declared in
+// gh-optivem.yaml and runs each affected project's compile command
+// (internal/hooks); a failure exits non-zero, which makes git refuse the commit.
 package main
 
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -36,7 +38,7 @@ exec gh optivem hooks pre-commit
 func newHooksPreCommitCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:    "pre-commit",
-		Short:  "Run the pre-commit check: compile the projects from gh-optivem.yaml (run by the installed hook)",
+		Short:  "Run the pre-commit check: compile the staged projects from gh-optivem.yaml (run by the installed hook)",
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
@@ -54,13 +56,40 @@ func runHooksPreCommit() error {
 	if err != nil {
 		return err
 	}
-	return preCommitCheck(cfg, filepath.Dir(path), compileProject)
+	configDir := filepath.Dir(path)
+	staged, err := stagedPaths(configDir)
+	if err != nil {
+		return err
+	}
+	return preCommitCheck(cfg, configDir, staged, compileProject)
 }
 
-// preCommitCheck runs compile for the projects of cfg. configDir is the
-// directory holding gh-optivem.yaml, which the project paths are relative to.
-func preCommitCheck(cfg *projectconfig.Config, configDir string, compile func(configDir string, p hooks.Project) error) error {
-	return hooks.Run(hooks.Projects(cfg), func(p hooks.Project) error {
+// stagedPaths lists the staged paths (added, changed, renamed or deleted)
+// relative to dir; paths outside dir are left out.
+func stagedPaths(dir string) ([]string, error) {
+	out, err := exec.Command("git", "-C", dir, "diff", "--cached", "--name-only", "--relative").Output()
+	if err != nil {
+		return nil, fmt.Errorf("pre-commit: list staged files: %w", err)
+	}
+	var paths []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			paths = append(paths, line)
+		}
+	}
+	return paths, nil
+}
+
+// preCommitCheck runs compile for each project of cfg that owns a staged path.
+// configDir is the directory holding gh-optivem.yaml; the project paths and
+// the staged paths are relative to it.
+func preCommitCheck(cfg *projectconfig.Config, configDir string, staged []string, compile func(configDir string, p hooks.Project) error) error {
+	affected := hooks.Affected(hooks.Projects(cfg), staged)
+	if len(affected) == 0 {
+		fmt.Fprintln(os.Stderr, "gh-optivem pre-commit: no staged project; nothing to compile")
+		return nil
+	}
+	return hooks.Run(affected, func(p hooks.Project) error {
 		return compile(configDir, p)
 	}, os.Stderr)
 }

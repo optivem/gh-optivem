@@ -72,3 +72,49 @@ func TestRun_AllPassReturnsNil(t *testing.T) {
 		t.Errorf("Run = %v, want nil", err)
 	}
 }
+
+func names(ps []Project) []string {
+	var out []string
+	for _, p := range ps {
+		out = append(out, p.Name)
+	}
+	return out
+}
+
+func TestAffected_MapsStagedPathsToOwningProjects(t *testing.T) {
+	projects := Projects(multitierConfig())
+	cases := []struct {
+		name   string
+		staged []string
+		want   []string
+	}{
+		{"one project", []string{"frontend/src/app.ts"}, []string{"frontend"}},
+		{"two projects, project order", []string{"system-test/java/A.java", "backend/build.gradle"}, []string{"backend", "system-test"}},
+		{"outside every project", []string{"README.md", "docs/x.md"}, nil},
+		{"prefix is not a parent dir", []string{"backend-old/x.java", "frontendx"}, nil},
+		{"windows separators", []string{"backend\\src\\Main.java"}, []string{"backend"}},
+		{"nested project path", []string{"system-test/java/x", "system-test/README.md"}, []string{"system-test"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := names(Affected(projects, tc.staged)); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Affected(%v) = %v, want %v", tc.staged, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAffected_LongestPathWinsOverRootProject(t *testing.T) {
+	cfg := &projectconfig.Config{}
+	cfg.System.Path = "."
+	cfg.System.Lang = projectconfig.LangDotnet
+	cfg.SystemTest = projectconfig.TierSpec{Path: "system-test", Lang: projectconfig.LangJava}
+	projects := Projects(cfg)
+
+	if got := names(Affected(projects, []string{"system-test/A.java"})); !reflect.DeepEqual(got, []string{"system-test"}) {
+		t.Errorf("system-test file: got %v", got)
+	}
+	if got := names(Affected(projects, []string{"src/Program.cs", "system-test/A.java"})); !reflect.DeepEqual(got, []string{"system", "system-test"}) {
+		t.Errorf("root and system-test files: got %v", got)
+	}
+}
