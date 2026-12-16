@@ -15,6 +15,7 @@ The setup is scripted, and gh-optivem carries the scripts: your repo holds no co
 
 - `gh optivem cloud setup` runs `setup-gcp.sh`, which creates everything below.
 - `gh optivem cloud teardown` runs `teardown-gcp.sh`, which removes it all again.
+- `gh optivem cloud view-all` runs `view-everything.sh`, which lists every GCP project (with its Cloud Run services, Artifact Registry repositories, secret names and buckets), the GCP projects awaiting deletion, and every Neon project with its branches and databases, for the whole account, not only this repo's. It is read-only and exits non-zero when a section could not be read.
 - `gh optivem cloud domains` runs `setup-custom-domains.sh`, multitier flavors only (see [Custom domains](#custom-domains-optional-multitier-only)).
 - `gh optivem cloud settings --env <environment>` prints that environment's `cloud.yaml` settings; the pipelines read them through it (see [cli-reference.md](cli-reference.md#cloud-setup-cloud)).
 

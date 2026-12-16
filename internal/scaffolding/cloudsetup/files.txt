@@ -6,6 +6,7 @@
 # "multitier" after the path marks a multitier-only script.
 setup-gcp.sh
 teardown-gcp.sh
+view-everything.sh
 check-prereqs.sh
 setup-custom-domains.sh multitier
 terraform/

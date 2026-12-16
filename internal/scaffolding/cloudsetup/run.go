@@ -30,6 +30,7 @@ var ErrNotBundled = errors.New("this gh-optivem build bundles no cloud setup fil
 var commandScripts = map[string]string{
 	"setup":    "setup-gcp.sh",
 	"teardown": "teardown-gcp.sh",
+	"view-all": "view-everything.sh",
 	"domains":  "setup-custom-domains.sh",
 }
 
@@ -183,7 +184,7 @@ func isWSLBash(path string) bool {
 
 // RunOptions is one `gh optivem cloud` run.
 type RunOptions struct {
-	// Command is setup, teardown or domains.
+	// Command is setup, teardown, domains or view-all.
 	Command string
 	// RepoDir is the repo the script works on: its working directory and
 	// CLOUD_REPO_ROOT.

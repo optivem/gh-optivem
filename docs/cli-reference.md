@@ -182,6 +182,7 @@ SYSTEM_NAME=bookshop gh optivem cloud setup     # environment variables reach th
 gh optivem cloud setup --env qa                 # arguments after the command go to the script
 ACC_DOMAIN=bookshop-acc.example.com gh optivem cloud domains
 gh optivem cloud teardown
+gh optivem cloud view-all                       # read-only: every GCP and Neon project of the account
 ```
 
 Each run extracts the bundle to a fresh temp folder, runs the script with the current repo as working directory and `CLOUD_REPO_ROOT` (so it reads the repo's `cloud.yaml` and local hooks), and deletes the folder; Terraform state is remote. With a `gh-optivem.yaml`, its architecture and language name the repo's Cloud Run services in the scripts' hints and in `domains`. A plain `go build` bundles nothing: install a release, or build with `scripts/install.sh`, which bundles the files from the latest `meta-v*` tag of optivem/shop. The step-by-step guide is [cloud-setup.md](cloud-setup.md).

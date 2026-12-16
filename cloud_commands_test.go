@@ -16,7 +16,7 @@ func TestCloudCmd_Subcommands(t *testing.T) {
 	if sub, _, err := cmd.Find([]string{"settings"}); err != nil || sub.Name() != "settings" || sub.Flags().Lookup("env") == nil {
 		t.Errorf("cloud settings not registered with --env: %v", err)
 	}
-	for _, name := range []string{"setup", "teardown", "domains"} {
+	for _, name := range []string{"setup", "teardown", "domains", "view-all"} {
 		sub, _, err := cmd.Find([]string{name})
 		if err != nil || sub.Name() != name {
 			t.Errorf("cloud %s not registered: %v", name, err)
