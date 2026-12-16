@@ -124,4 +124,4 @@ Once this passes, head back to the [README](../README.md) to create your project
 
 ## Cloud setup (after `init`, optional)
 
-Nothing above sets up Google Cloud. The scaffolded repo's cloud acceptance, QA and production stages deploy to Cloud Run and need a GCP billing account, a Neon account and one run of `./setup-gcp.sh` in the new repo. See [cloud-setup.md](cloud-setup.md).
+Nothing above sets up Google Cloud. The scaffolded repo's cloud acceptance, QA and production stages deploy to Cloud Run and need a GCP billing account, a Neon account and one run of `gh optivem cloud setup` in the new repo. See [cloud-setup.md](cloud-setup.md).

@@ -223,6 +223,7 @@ func newRootCmd() *cobra.Command {
 		withGroup(newProcessCmd(), groupOther),
 		withGroup(newArchitectureCmd(), groupOther),
 		withGroup(newEnvironmentCmd(), groupOther),
+		withGroup(newCloudCmd(), groupOther),
 		withGroup(newBranchCmd(), groupOther),
 		withGroup(newPrCmd(), groupOther),
 		withGroup(newPushCmd(), groupOther),

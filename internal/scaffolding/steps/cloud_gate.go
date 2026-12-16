@@ -10,7 +10,7 @@ import (
 
 // CloudVars are the repo-level Actions variables the scaffolded cloud stages
 // (acceptance-stage.yml, qa-stage.yml, prod-stage.yml) need to deploy to
-// Google Cloud Run. `init` does not set them; the user's setup-gcp.sh run does
+// Google Cloud Run. `init` does not set them; the user's `gh optivem cloud setup` run does
 // (see gh-optivem docs/cloud-setup.md, linked from the scaffolded README's
 // "Cloud setup" section).
 var CloudVars = []string{
@@ -40,7 +40,7 @@ func MissingCloudVars(present []string) []string {
 // CloudGate decides, once per init run, whether the cloud-deploying stages
 // (QA, QA signoff, production) can be verified. A fresh scaffold has no GCP
 // configuration, so verification stops after the Docker acceptance gates; a
-// repo that already ran setup-gcp.sh keeps the full QA/prod verification.
+// repo that already ran `gh optivem cloud setup` keeps the full QA/prod verification.
 type CloudGate struct {
 	gh       *shell.GitHub
 	once     sync.Once
@@ -72,7 +72,7 @@ func (c *CloudGate) Ready() bool {
 		log.Warn("Skipping QA stage, QA signoff, production stage and cloud acceptance (acceptance-stage.yml): they deploy to Google Cloud Run and need cloud setup, which init does not do.")
 		log.Warnf("  Missing repo variables on %s: %s", c.gh.Repo, strings.Join(missing, " "))
 		log.Warnf("  See the cloud setup guide: %s", cloudSetupGuideURL)
-		log.Warnf("  After setup-gcp.sh has run, dispatch acceptance-stage.yml, qa-stage.yml and prod-stage.yml yourself.")
+		log.Warnf("  After `gh optivem cloud setup` has run, dispatch acceptance-stage.yml, qa-stage.yml and prod-stage.yml yourself.")
 	})
 	return c.ready
 }

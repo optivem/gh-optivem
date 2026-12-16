@@ -1,6 +1,7 @@
 // Package cloudsetup names shop's GCP setup files that gh-optivem shares, in
-// one list (files.txt), and embeds the copy of them bundled at build time
-// (bundle/, filled by scripts/bundle-cloud-setup.sh from optivem/shop).
+// one list (files.txt), embeds the copy of them bundled at build time
+// (bundle/, filled by scripts/bundle-cloud-setup.sh from optivem/shop), and
+// runs them for `gh optivem cloud` (run.go).
 package cloudsetup
 
 import (

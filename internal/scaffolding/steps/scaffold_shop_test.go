@@ -135,18 +135,11 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 		return nil
 	})
 
-	// Cloud setup files, unconditionally (setup-gcp.sh sources terraform/*.sh).
-	cloudFiles := []string{"setup-gcp.sh", "teardown-gcp.sh", "terraform/neon.sh", "terraform/state-backend.sh", "terraform/main.tf"}
-	if cfg.Arch == "multitier" {
-		cloudFiles = append(cloudFiles, "setup-custom-domains.sh")
-	}
-	for _, f := range cloudFiles {
-		if !fileExists(filepath.Join(cfg.RepoDir, f)) {
-			t.Errorf("cloud setup file %s not scaffolded", f)
+	// No cloud setup files: `gh optivem cloud` runs the bundled copy.
+	for _, f := range []string{"setup-gcp.sh", "teardown-gcp.sh", "check-prereqs.sh", "setup-custom-domains.sh", "terraform"} {
+		if _, err := os.Stat(filepath.Join(cfg.RepoDir, f)); err == nil {
+			t.Errorf("cloud setup file %s scaffolded; gh optivem cloud runs the bundled copy", f)
 		}
-	}
-	if cfg.Arch == "monolith" && fileExists(filepath.Join(cfg.RepoDir, "setup-custom-domains.sh")) {
-		t.Errorf("setup-custom-domains.sh scaffolded for monolith")
 	}
 
 	// forbiddenTemplateRefs names literal shop paths (docker/java/, ...). Shop's

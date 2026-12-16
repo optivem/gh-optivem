@@ -507,9 +507,6 @@ func applyMonolithMonorepo(cfg *config.Config) {
 	// TS: rewrite the integration spec's MIGRATIONS_DIR (4→3 up).
 	templates.FixupSourceFiles(repoDir, tsMigrationsPathReplacements())
 
-	log.Info(infoCopyingCloudSetup)
-	copyCloudSetup(shop, repoDir, "monolith", lang)
-
 	scheduleLegacyGate(repoDir)
 
 	log.Info(infoCopyingDocs)
@@ -559,9 +556,6 @@ func applyMonolithMultirepo(cfg *config.Config) {
 	log.Info("Fixing up SonarCloud keys in root repo...")
 	templates.FixupAllTextFiles(repoDir, monolithSonarKeyReplacements(lang))
 	templates.FixupAllTextFiles(repoDir, systemTestSonarKeyReplacements())
-
-	log.Info(infoCopyingCloudSetup)
-	copyCloudSetup(shop, repoDir, "monolith", lang)
 
 	log.Info(infoCopyingDocs)
 	copyDocs(shop, repoDir, "monolith")
@@ -721,9 +715,6 @@ func applyMultitierMonorepo(cfg *config.Config) {
 	// .NET backend provider verification: deeper path, .cs-scoped (7→5 `../`).
 	templates.FixupDotnetSourceFiles(repoDir, dotnetContractsPathReplacements())
 
-	log.Info(infoCopyingCloudSetup)
-	copyCloudSetup(shop, repoDir, "multitier", backendLang)
-
 	scheduleLegacyGate(repoDir)
 
 	log.Info(infoCopyingDocs)
@@ -782,9 +773,6 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	log.Info("Fixing up SonarCloud keys in root repo...")
 	templates.FixupAllTextFiles(repoDir, multitierSonarKeyReplacements(backendLang, frontendLang))
 	templates.FixupAllTextFiles(repoDir, systemTestSonarKeyReplacements())
-
-	log.Info(infoCopyingCloudSetup)
-	copyCloudSetup(shop, repoDir, "multitier", backendLang)
 
 	log.Info(infoCopyingDocs)
 	copyDocs(shop, repoDir, "multitier")
@@ -1430,12 +1418,7 @@ func multitierForbiddenRefs(backendLang, frontendLang, testLang string) []string
 func checkNoTemplateRefs(repoDir string, refs []string) {
 	var failed bool
 	for _, needle := range refs {
-		var hits []string
-		for _, h := range files.FindInTree(repoDir, needle) {
-			if !isCloudSetupPath(h) {
-				hits = append(hits, h)
-			}
-		}
+		hits := files.FindInTree(repoDir, needle)
 		if len(hits) == 0 {
 			continue
 		}

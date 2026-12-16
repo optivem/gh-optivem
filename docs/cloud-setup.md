@@ -11,12 +11,13 @@ A repo scaffolded by `gh optivem init` runs its commit stage and Docker Compose 
 
 Until you finish this guide, those stages fail at their first GCP step, and `init` skips verifying them (see [Troubleshooting](#troubleshooting)).
 
-The setup is scripted. `init` copies the scripts and their Terraform into your repo:
+The setup is scripted, and gh-optivem carries the scripts: your repo holds no copy of them. Each command runs the script gh-optivem bundles from a fresh temp folder, against the repo you run it in (its `cloud.yaml` and local hooks). Terraform state is remote, so nothing is kept locally:
 
-- `setup-gcp.sh`, which creates everything below.
-- `teardown-gcp.sh`, which removes it all again.
-- `terraform/`, the Terraform configuration plus helper scripts (`neon.sh`, `state-backend.sh`) that both scripts source. Its `terraform/README.md` is the deep reference for naming, state, cost and troubleshooting.
-- `setup-custom-domains.sh`, multitier flavors only (see [Custom domains](#custom-domains-optional-multitier-only)).
+- `gh optivem cloud setup` runs `setup-gcp.sh`, which creates everything below.
+- `gh optivem cloud teardown` runs `teardown-gcp.sh`, which removes it all again.
+- `gh optivem cloud domains` runs `setup-custom-domains.sh`, multitier flavors only (see [Custom domains](#custom-domains-optional-multitier-only)).
+
+Arguments after the command go to the script (`gh optivem cloud setup --yes`), and so do environment variables (`SYSTEM_NAME=bookshop gh optivem cloud setup`). The scripts use Terraform configuration and helper scripts (`terraform/`); shop's [`terraform/README.md`](https://github.com/optivem/shop/blob/main/terraform/README.md) is the deep reference for naming, state, cost and troubleshooting.
 
 Run every command below from the root of the repo that holds `acceptance-stage.yml`.
 
@@ -51,7 +52,7 @@ Everything the script creates is named after a **system name**. That includes th
 By default, the name comes from the **GitHub repo name**, not from `init --system-name`. The repo name is lowercased, every character other than `a-z`, `0-9` and `-` becomes `-`, and the result is cut to 14 characters. To override it, pass `SYSTEM_NAME` (4–14 characters: lowercase letters, digits and hyphens, starting with a letter and not ending with a hyphen):
 
 ```bash
-SYSTEM_NAME=bookshop ./setup-gcp.sh
+SYSTEM_NAME=bookshop gh optivem cloud setup
 ```
 
 **Keep it short.** Cloud Run limits service names to 49 characters, and the longest name is the production frontend:
@@ -64,12 +65,12 @@ SYSTEM_NAME=bookshop ./setup-gcp.sh
 
 `init` warns when the name derived from your repo is over 8 characters. Terraform also warns at plan time. Neither is an error: the first deploy that hits the limit fails with the offending service name (see [Troubleshooting](#troubleshooting)).
 
-**Choose the name once.** Re-runs of `setup-gcp.sh` must use the same name. If you overrode it, pass it again on every re-run, for example `SYSTEM_NAME=$(gh variable get SYSTEM_NAME) ./setup-gcp.sh`. Otherwise Terraform plans to replace the project. Changing the name later means a teardown and a fresh setup (see [Troubleshooting](#troubleshooting)).
+**Choose the name once.** Re-runs of `setup-gcp.sh` must use the same name. If you overrode it, pass it again on every re-run, for example `SYSTEM_NAME=$(gh variable get SYSTEM_NAME) gh optivem cloud setup`. Otherwise Terraform plans to replace the project. Changing the name later means a teardown and a fresh setup (see [Troubleshooting](#troubleshooting)).
 
-## 3. Run `./setup-gcp.sh`
+## 3. Run `gh optivem cloud setup`
 
 ```bash
-./setup-gcp.sh            # add --yes to apply plans that change or delete resources without asking
+gh optivem cloud setup            # add --yes to apply plans that change or delete resources without asking
 ```
 
 Optional environment variables:
@@ -155,10 +156,10 @@ Open `<keycloak-url>/admin/`, log in as `admin`, switch to the **shop-prod** rea
 
 - **About $0 a month in normal use.** Every service scales to zero (min instances 0, max 1–2). Every cloud stage is manual, and the cloud acceptance cron in `acceptance-stage.yml` is commented out. Images are pulled from public GHCR, so nothing is stored in Artifact Registry except the kill-switch's own build image. Neon is billed separately, on its free plan.
 - **The kill-switch** caps the worst case. A budget on the project, set at `BILLING_KILL_SWITCH_AMOUNT` (default `1`, in your billing account's currency), triggers a Cloud Function that **unlinks the project from billing** once the month's cost passes the budget. Budget data lags usage by hours, so the cost can overshoot by a few cents. After that, Cloud Run stops serving and the cloud stages fail until billing is restored.
-- **To restore billing**, re-run `./setup-gcp.sh` and confirm the billing change (or pass `--yes`). Raise the limit first (`BILLING_KILL_SWITCH_AMOUNT=5 ./setup-gcp.sh`) or wait for the next month. Otherwise the next budget notification unlinks billing again.
+- **To restore billing**, re-run `gh optivem cloud setup` and confirm the billing change (or pass `--yes`). Raise the limit first (`BILLING_KILL_SWITCH_AMOUNT=5 gh optivem cloud setup`) or wait for the next month. Otherwise the next budget notification unlinks billing again.
 - **What would start costing money:** uncommenting the hourly cron in `acceptance-stage.yml` (it uses up the Cloud Run free tier within days, and then the kill-switch fires), `min-instances ≥ 1`, or "CPU always allocated" billing.
 
-Details are in the Cost section of `terraform/README.md` (also on [GitHub](https://github.com/optivem/shop/blob/main/terraform/README.md#cost)).
+Details are in the Cost section of shop's [`terraform/README.md`](https://github.com/optivem/shop/blob/main/terraform/README.md#cost).
 
 ## 8. Alternative: QA and production on Docker Compose
 
@@ -184,11 +185,11 @@ By default, every URL is a Cloud Run URL: `https://<service>-<project-number>.<r
 4. **Map the domains.** Run the script below. It uses `gcloud beta`, which may prompt you to install the beta component.
 
    ```bash
-   ACC_DOMAIN=bookshop-acc.example.com E2E_DOMAIN=bookshop-e2e.example.com ./setup-custom-domains.sh
+   ACC_DOMAIN=bookshop-acc.example.com E2E_DOMAIN=bookshop-e2e.example.com gh optivem cloud domains
    ```
 
    It maps `<system>-multitier-<language>-stub-frontend` and `-real-frontend` to the domains. It sets the repo variables `ACC_DOMAIN` and `E2E_DOMAIN` only once each mapping is Ready, meaning its certificate has been issued, usually 15–60 minutes after the CNAME resolves. Re-run it with the same variables until both report ready.
-   - You can also pass `ACC_DOMAIN`/`E2E_DOMAIN` to `./setup-gcp.sh`, which calls this script. Before the first acceptance run, though, the services don't exist yet, so step 4 is still needed.
+   - You can also pass `ACC_DOMAIN`/`E2E_DOMAIN` to `gh optivem cloud setup`, which calls this script. Before the first acceptance run, though, the services don't exist yet, so step 4 is still needed.
 5. **Check the caller passes the domains.** `.github/workflows/acceptance-stage.yml` must pass the domains to `_acceptance-stage.yml`, under `with:`:
 
    ```yaml
@@ -198,12 +199,12 @@ By default, every URL is a Cloud Run URL: `https://<service>-<project-number>.<r
 
    Shop's multitier-java caller has these lines. Its multitier-dotnet and multitier-typescript callers don't yet, so add them if they're missing. From the next run, the UI tests use `https://<domain>`, and the domain is added to the backend's allowed origins and to the Keycloak `shop` realm's redirect URIs.
 
-`teardown-gcp.sh` removes the mappings (they go with the GCP project) and the two variables. Remove the CNAME records yourself.
+`gh optivem cloud teardown` removes the mappings (they go with the GCP project) and the two variables. Remove the CNAME records yourself.
 
 ## 9. Tear it all down
 
 ```bash
-./teardown-gcp.sh
+gh optivem cloud teardown
 ```
 
 It finds the GCP project through the remote Terraform state, so it works from any clone. Before deleting anything it shows what it will remove and asks you to type the GCP project ID. It then deletes:
@@ -214,25 +215,25 @@ It finds the GCP project through the remote Terraform state, so it works from an
 
 It's safe to re-run: when nothing is left, it prints "Nothing to tear down — already clean." The shared Terraform state project is kept. GHCR packages and the GitHub environments are not touched.
 
-Use `./teardown-gcp.sh`, not a bare `terraform destroy`. A bare destroy removes only the GCP side and leaves the Neon project and the variables behind.
+Use `gh optivem cloud teardown`, not a bare `terraform destroy`. A bare destroy removes only the GCP side and leaves the Neon project and the variables behind.
 
 ## Troubleshooting
 
-**`init` says it skipped QA, QA sign-off, production and cloud acceptance.** `init` (with `--verify-level qa` or `release`) checks for the five variables `setup-gcp.sh` sets. If any is missing, it logs a warning naming them and stops verifying after the Docker acceptance gates. That's expected on a fresh scaffold. Run `./setup-gcp.sh`, then dispatch the stages yourself (steps 4–5). Missing variables in a workflow run mean the same thing: setup hasn't run, or teardown removed them.
+**`init` says it skipped QA, QA sign-off, production and cloud acceptance.** `init` (with `--verify-level qa` or `release`) checks for the five variables `setup-gcp.sh` sets. If any is missing, it logs a warning naming them and stops verifying after the Docker acceptance gates. That's expected on a fresh scaffold. Run `gh optivem cloud setup`, then dispatch the stages yourself (steps 4–5). Missing variables in a workflow run mean the same thing: setup hasn't run, or teardown removed them.
 
-**`Cloud Run service name '<name>' is N characters (max 49). Use a shorter SYSTEM_NAME`.** Your system name is too long for your flavor (see [step 2](#2-choose-the-system-name)). Run `./teardown-gcp.sh`, then `SYSTEM_NAME=<shorter> ./setup-gcp.sh`, and re-run the stages from cloud acceptance.
+**`Cloud Run service name '<name>' is N characters (max 49). Use a shorter SYSTEM_NAME`.** Your system name is too long for your flavor (see [step 2](#2-choose-the-system-name)). Run `gh optivem cloud teardown`, then `SYSTEM_NAME=<shorter> gh optivem cloud setup`, and re-run the stages from cloud acceptance.
 
-**Changing `SYSTEM_NAME` after the first deploy.** Don't change it in place. The Keycloak realms are imported once, with redirect URIs built from the service names, and an imported realm is never updated. So a new name needs a fresh Keycloak database as well as new services. The clean way is `./teardown-gcp.sh`, then `SYSTEM_NAME=<new> ./setup-gcp.sh`, which creates a new GCP project and a new Neon project, and with it a new Keycloak database. Run teardown *first*: the Neon project is found by name, so after a rename the old one would be left behind.
+**Changing `SYSTEM_NAME` after the first deploy.** Don't change it in place. The Keycloak realms are imported once, with redirect URIs built from the service names, and an imported realm is never updated. So a new name needs a fresh Keycloak database as well as new services. The clean way is `gh optivem cloud teardown`, then `SYSTEM_NAME=<new> gh optivem cloud setup`, which creates a new GCP project and a new Neon project, and with it a new Keycloak database. Run teardown *first*: the Neon project is found by name, so after a rename the old one would be left behind.
 
-**Workflows fail to authenticate to GCP after you renamed or transferred the repo.** Workload Identity Federation only trusts the exact `<owner>/<repo>` the setup ran for. The Terraform state is also stored under that `<owner>/<repo>` prefix, so running `./setup-gcp.sh` after a rename would find no state and create a *second* project. Safest order:
+**Workflows fail to authenticate to GCP after you renamed or transferred the repo.** Workload Identity Federation only trusts the exact `<owner>/<repo>` the setup ran for. The Terraform state is also stored under that `<owner>/<repo>` prefix, so running `gh optivem cloud setup` after a rename would find no state and create a *second* project. Safest order:
 
 1. Rename the repo back, or run teardown before you rename.
-2. Run `./teardown-gcp.sh`.
+2. Run `gh optivem cloud teardown`.
 3. Rename or transfer the repo.
-4. Run `./setup-gcp.sh` again.
+4. Run `gh optivem cloud setup` again.
 5. Make the new GHCR packages public and run the stages again.
 
-*(Unverified alternative: copy the state objects in `gs://<state-project>-tfstate/<old-owner>/<old-repo>/` to the new prefix, then re-run `./setup-gcp.sh` with the old `SYSTEM_NAME`. Terraform should then update the WIF binding in place.)*
+*(Unverified alternative: copy the state objects in `gs://<state-project>-tfstate/<old-owner>/<old-repo>/` to the new prefix, then re-run `gh optivem cloud setup` with the old `SYSTEM_NAME`. Terraform should then update the WIF binding in place.)*
 
 **`No active billing account found`.** Set one up at <https://console.cloud.google.com/billing> and re-run.
 
@@ -240,9 +241,9 @@ Use `./teardown-gcp.sh`, not a bare `terraform destroy`. A bare destroy removes 
 
 **`Not authenticated to Neon` / `several organizations`.** Run `npx -y neonctl login` or export `NEON_API_KEY`, then set `NEON_ORG_ID` as the script tells you.
 
-**`gcloud` asks you to log in again every day.** That's a Google Workspace session policy. The fix is in the Troubleshooting section of `terraform/README.md`.
+**`gcloud` asks you to log in again every day.** That's a Google Workspace session policy. The fix is in the Troubleshooting section of shop's [`terraform/README.md`](https://github.com/optivem/shop/blob/main/terraform/README.md#troubleshooting).
 
 ## Reference
 
-- `terraform/README.md` in your repo (also on [GitHub](https://github.com/optivem/shop/blob/main/terraform/README.md)) covers naming, variables, remote state, the full cost model, the kill-switch and troubleshooting.
+- Shop's [`terraform/README.md`](https://github.com/optivem/shop/blob/main/terraform/README.md) covers naming, variables, remote state, the full cost model, the kill-switch and troubleshooting.
 - Shop's docs on [environments](https://github.com/optivem/shop/blob/main/docs/environments.md), the [acceptance stage](https://github.com/optivem/shop/blob/main/docs/pipeline/acceptance-stage.md), and the [QA and production stages](https://github.com/optivem/shop/blob/main/docs/pipeline/qa-and-prod-stages.md).

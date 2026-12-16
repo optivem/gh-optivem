@@ -278,7 +278,7 @@ func TestPipelineSection(t *testing.T) {
 	for _, s := range []string{with, without} {
 		for _, want := range []string{"Works out of the box", "acceptance-stage-docker-compose.yml", "Needs GCP set up first",
 			"[Cloud setup](#cloud-setup)", "### Cloud setup", "_qa-stage.yml", "_prod-stage.yml",
-			"(https://github.com/optivem/gh-optivem/blob/main/docs/cloud-setup.md)", "./setup-gcp.sh"} {
+			"(https://github.com/optivem/gh-optivem/blob/main/docs/cloud-setup.md)", "gh optivem cloud setup"} {
 			if !strings.Contains(s, want) {
 				t.Errorf("missing %q in:\n%s", want, s)
 			}

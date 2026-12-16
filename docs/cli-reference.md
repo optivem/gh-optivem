@@ -17,6 +17,7 @@ gh optivem implement 42      # walk ticket #42 through the ATDD pipeline, agent 
 - [Claude Code setup](#claude-code-setup)
 - [Environment variables](#environment-variables)
 - [Scaffolding (`init`)](#scaffolding-init)
+- [Cloud setup (`cloud`)](#cloud-setup-cloud)
 - [Your own product (`kickoff`)](#your-own-product-kickoff)
 - [Managing `gh-optivem.yaml`](#managing-gh-optivemyaml)
 - [Project kind (`kind:`)](#project-kind-kind)
@@ -169,6 +170,20 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 - **Default path** (no `--config`, no `$GH_OPTIVEM_CONFIG`): `gh optivem init` writes `gh-optivem.yaml` only inside the scaffolded repo on GitHub. Nothing is materialized in the current working directory.
 - **Explicit path** (`--config /some/path.yaml` or `$GH_OPTIVEM_CONFIG=/some/path.yaml`): `init` writes/updates the YAML at the path you named, and the scaffolded repo still gets its own copy (rendered with the auto-created Project URL).
 - **Pre-existing `<CWD>/gh-optivem.yaml`**: respected as operator-authored input. Loaded and used as-is; the scaffolded repo still gets its own rendered copy.
+
+## Cloud setup (`cloud`)
+
+`gh optivem cloud setup`, `cloud teardown` and `cloud domains` set up and remove the Google Cloud environment (Cloud Run, Neon, the repo's GCP variables) the cloud acceptance, QA and production stages deploy to. They run shop's `setup-gcp.sh`, `teardown-gcp.sh` and `setup-custom-domains.sh`, which gh-optivem bundles, so a scaffold carries no copy of them (`init` writes no cloud scripts and no `terraform/`).
+
+```bash
+gh optivem cloud setup                          # in the repo; add --yes to apply changing plans without asking
+SYSTEM_NAME=bookshop gh optivem cloud setup     # environment variables reach the script
+gh optivem cloud setup --env qa                 # arguments after the command go to the script
+ACC_DOMAIN=bookshop-acc.example.com gh optivem cloud domains
+gh optivem cloud teardown
+```
+
+Each run extracts the bundle to a fresh temp folder, runs the script with the current repo as working directory and `CLOUD_REPO_ROOT` (so it reads the repo's `cloud.yaml` and local hooks), and deletes the folder; Terraform state is remote. With a `gh-optivem.yaml`, its architecture and language name the repo's Cloud Run services in the scripts' hints and in `domains`. A plain `go build` bundles nothing: install a release, or build with `scripts/install.sh`, which bundles the files from the latest `meta-v*` tag of optivem/shop. The step-by-step guide is [cloud-setup.md](cloud-setup.md).
 
 ## Your own product (`kickoff`)
 

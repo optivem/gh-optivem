@@ -62,7 +62,7 @@ func pipelineSection(cfg *config.Config) string {
 		"`.github/workflows/_qa-stage.yml` and `_prod-stage.yml`.\n\n" +
 		"### Cloud setup\n\n" +
 		"Follow the [cloud setup guide](" + cloudSetupGuideURL + ") to take this repo to a green cloud acceptance run, QA and production " +
-		"on your own Google Cloud project and Neon account, using `./setup-gcp.sh` (and `./teardown-gcp.sh` to remove it all again). " +
+		"on your own Google Cloud project and Neon account, using `gh optivem cloud setup` (and `gh optivem cloud teardown` to remove it all again). " +
 		"Until then, the cloud stages fail at their first GCP step.\n\n"
 }
 

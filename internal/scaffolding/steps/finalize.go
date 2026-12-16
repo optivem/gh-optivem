@@ -333,9 +333,6 @@ func fixExecBits(repoDir, fullRepo string) error {
 		"gradlew":      true,
 		"run-sonar.sh": true,
 	}
-	for _, s := range cloudSetupExecScripts {
-		execNames[s] = true
-	}
 	out, err := shell.RunCapture("git ls-files", repoDir)
 	if err != nil {
 		return fmt.Errorf("git ls-files failed in %s: %w", fullRepo, err)
