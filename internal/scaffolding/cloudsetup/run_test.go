@@ -163,3 +163,62 @@ func TestRun_RemovesTempDir(t *testing.T) {
 		}
 	}
 }
+
+func TestExtract_RewriteMatchingNothingFails(t *testing.T) {
+	rewrites := append(Rewrites("multitier", "java"), [2]string{"no-such-line-in-any-script", "x"})
+	err := Extract(fakeBundle(), t.TempDir(), rewrites)
+	if err == nil {
+		t.Fatal("a rewrite that matches nothing must fail")
+	}
+	for _, want := range []string{`"no-such-line-in-any-script"`, "setup-custom-domains.sh", "setup-gcp.sh"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+	// Every real rewrite matches the reference scripts.
+	if err := Extract(fakeBundle(), t.TempDir(), Rewrites("multitier", "java")); err != nil {
+		t.Errorf("matching rewrites: %v", err)
+	}
+}
+
+// stubBashLookup swaps the bash lookup seams for one test.
+func stubBashLookup(t *testing.T, osName string, paths map[string]string, files map[string]bool) {
+	t.Helper()
+	prevLook, prevOS, prevEnv, prevFile := lookPath, goos, getenv, isFile
+	t.Cleanup(func() { lookPath, goos, getenv, isFile = prevLook, prevOS, prevEnv, prevFile })
+	goos = osName
+	lookPath = func(name string) (string, error) {
+		if p, ok := paths[name]; ok {
+			return p, nil
+		}
+		return "", errors.New("not found")
+	}
+	getenv = func(string) string { return "" }
+	isFile = func(p string) bool { return files[p] }
+}
+
+func TestFindBash(t *testing.T) {
+	wsl := `C:\Windows\System32\bash.exe`
+	git := filepath.Join("C:", "Git", "cmd", "git.exe")
+	gitBash := filepath.Join("C:", "Git", "bin", "bash.exe")
+
+	stubBashLookup(t, "linux", map[string]string{"bash": "/usr/bin/bash"}, nil)
+	if got, err := findBash(); err != nil || got != "/usr/bin/bash" {
+		t.Errorf("linux: %q, %v", got, err)
+	}
+
+	stubBashLookup(t, "windows", map[string]string{"bash": wsl, "git": git}, map[string]bool{gitBash: true})
+	if got, err := findBash(); err != nil || got != gitBash {
+		t.Errorf("windows WSL bash with Git Bash: %q, %v; want %q", got, err, gitBash)
+	}
+
+	stubBashLookup(t, "windows", map[string]string{"bash": wsl}, nil)
+	if _, err := findBash(); err == nil || !strings.Contains(err.Error(), "WSL") {
+		t.Errorf("windows WSL bash only: err = %v; want a WSL error", err)
+	}
+
+	stubBashLookup(t, "windows", map[string]string{"bash": gitBash}, nil)
+	if got, err := findBash(); err != nil || got != gitBash {
+		t.Errorf("windows Git Bash on PATH: %q, %v", got, err)
+	}
+}

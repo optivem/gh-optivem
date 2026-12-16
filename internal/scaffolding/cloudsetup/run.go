@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -82,9 +83,13 @@ func Rewrites(arch, lang string) [][2]string {
 // Extract writes every bundled file except the bundle README into dir, with
 // rewrites applied to the scripts (*.sh). Scripts are written executable,
 // because setup-gcp.sh runs check-prereqs.sh and the terraform/ helpers
-// directly.
+// directly. A rewrite that matches in no script is an error naming the
+// pattern and the scripts searched: the bundled scripts changed, and running
+// them unrewritten would point the user at the reference variant.
 func Extract(bundle fs.FS, dir string, rewrites [][2]string) error {
-	return fs.WalkDir(bundle, ".", func(p string, d fs.DirEntry, err error) error {
+	matched := make([]bool, len(rewrites))
+	var scripts []string
+	err := fs.WalkDir(bundle, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -105,14 +110,75 @@ func Extract(bundle fs.FS, dir string, rewrites [][2]string) error {
 		mode := os.FileMode(0o644)
 		if path.Ext(p) == ".sh" {
 			mode = 0o755
+			scripts = append(scripts, p)
 			s := string(data)
-			for _, r := range rewrites {
-				s = strings.ReplaceAll(s, r[0], r[1])
+			for i, r := range rewrites {
+				if strings.Contains(s, r[0]) {
+					matched[i] = true
+					s = strings.ReplaceAll(s, r[0], r[1])
+				}
 			}
 			data = []byte(s)
 		}
 		return os.WriteFile(target, data, mode)
 	})
+	if err != nil {
+		return err
+	}
+	for i, ok := range matched {
+		if !ok {
+			return fmt.Errorf("cloud bundle rewrite %q matched nothing in the bundled scripts (%s): the scripts changed, so this gh-optivem cannot point them at this repo; upgrade gh-optivem",
+				rewrites[i][0], strings.Join(scripts, ", "))
+		}
+	}
+	return nil
+}
+
+// System32 bash on Windows is WSL's launcher: it runs the script inside WSL,
+// where a C:/ path does not exist. findBash prefers Git Bash there.
+var (
+	lookPath = exec.LookPath
+	goos     = runtime.GOOS
+	getenv   = os.Getenv
+	isFile   = func(p string) bool { info, err := os.Stat(p); return err == nil && !info.IsDir() }
+)
+
+// findBash returns the bash to run the scripts with. On Windows a bash in
+// %SystemRoot%\System32 (WSL) is skipped for Git Bash (next to git on PATH,
+// or under %ProgramFiles%\Git); with none found it is an error.
+func findBash() (string, error) {
+	bash, err := lookPath("bash")
+	if err != nil {
+		return "", fmt.Errorf("bash not found on PATH (the cloud scripts are bash scripts): %w", err)
+	}
+	if goos != "windows" || !isWSLBash(bash) {
+		return bash, nil
+	}
+	var candidates []string
+	if git, err := lookPath("git"); err == nil {
+		root := filepath.Dir(filepath.Dir(git)) // <Git>\cmd\git.exe or <Git>\bin\git.exe
+		candidates = append(candidates, filepath.Join(root, "bin", "bash.exe"), filepath.Join(root, "usr", "bin", "bash.exe"))
+	}
+	for _, env := range []string{"ProgramFiles", "ProgramW6432"} {
+		if pf := getenv(env); pf != "" {
+			candidates = append(candidates, filepath.Join(pf, "Git", "bin", "bash.exe"))
+		}
+	}
+	for _, c := range candidates {
+		if isFile(c) {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("the bash on PATH (%s) is WSL's, which cannot run the extracted scripts' C:/ paths; install Git for Windows (Git Bash) or put its bin folder first on PATH", bash)
+}
+
+// isWSLBash reports whether path is the WSL bash launcher in System32.
+func isWSLBash(path string) bool {
+	p := strings.ToLower(filepath.Clean(path))
+	if root := getenv("SystemRoot"); root != "" && strings.HasPrefix(p, strings.ToLower(filepath.Join(root, "System32"))+string(filepath.Separator)) {
+		return true
+	}
+	return strings.Contains(p, `\windows\system32\`)
 }
 
 // RunOptions is one `gh optivem cloud` run.
@@ -149,8 +215,8 @@ func Run(bundle fs.FS, o RunOptions) error {
 	bash := o.Bash
 	if bash == "" {
 		var err error
-		if bash, err = exec.LookPath("bash"); err != nil {
-			return fmt.Errorf("bash not found on PATH (the cloud scripts are bash scripts): %w", err)
+		if bash, err = findBash(); err != nil {
+			return err
 		}
 	}
 	repo, err := filepath.Abs(o.RepoDir)
