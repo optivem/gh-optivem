@@ -81,7 +81,9 @@ func runSonar(project string, out io.Writer) error {
 	fmt.Fprintf(out, "Running SonarCloud analysis of %s (%s, %s)...\n", p.Path, p.Lang, p.Key)
 	r := sonar.Runner{Exec: execSonarStep, Sleep: time.Sleep, Out: out}
 	res, err := r.Run(dir, steps)
-	sonar.WriteOutput(res)
+	if werr := sonar.WriteOutput(res); werr != nil && err == nil {
+		err = werr
+	}
 	if err != nil {
 		return err
 	}

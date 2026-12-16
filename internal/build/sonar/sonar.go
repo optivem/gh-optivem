@@ -167,7 +167,9 @@ func Plan(p Project, dir, token string, solutions []string) ([]Step, error) {
 // javaArgv runs the Gradle wrapper's sonar task: after a full build for the
 // system, after compiling main and test classes for the system tests.
 func javaArgv(p Project, dir, token string) []string {
-	gradlew := filepath.Join(dir, "gradlew")
+	// The step runs with cmd.Dir = dir, where a relative argv[0] would be
+	// resolved again against dir: run the wrapper as ./gradlew from there.
+	gradlew := "." + string(filepath.Separator) + "gradlew"
 	if runtime.GOOS == "windows" {
 		gradlew += ".bat"
 	}

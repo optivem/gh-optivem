@@ -3,6 +3,8 @@ package sonar
 import (
 	"errors"
 	"io"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -205,5 +207,30 @@ func TestRun_BuildAndTolerantSteps(t *testing.T) {
 	f := &fakeExec{outs: []string{"already installed", "Error 503 on https://x"}}
 	if _, err := runner(f, &slept).Run("d", steps); err == nil || len(f.calls) != 2 {
 		t.Errorf("a failed build step must fail once, not retry: err=%v calls=%d", err, len(f.calls))
+	}
+}
+
+// The Java step runs with cmd.Dir = dir, so the wrapper must be named
+// relative to that dir, never joined with dir again (a relative -c path
+// would make it <dir>/<dir>/gradlew).
+func TestPlan_JavaWrapperIsRelativeToStepDir(t *testing.T) {
+	java := Project{Path: "p", Lang: "java", Key: "o_k", Organization: "o", Role: RoleSystem}
+	steps, err := Plan(java, filepath.Join("system", "monolith", "java"), "tok", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "." + string(filepath.Separator) + "gradlew"
+	if runtime.GOOS == "windows" {
+		want += ".bat"
+	}
+	if got := steps[0].Argv[0]; got != want {
+		t.Errorf("argv[0] = %q, want %q", got, want)
+	}
+}
+
+func TestWriteOutput_FailsWhenOutputFileCannotBeOpened(t *testing.T) {
+	t.Setenv("GITHUB_OUTPUT", filepath.Join(t.TempDir(), "missing-dir", "out"))
+	if err := WriteOutput(Result{}); err == nil {
+		t.Error("WriteOutput returned nil for an unwritable GITHUB_OUTPUT")
 	}
 }

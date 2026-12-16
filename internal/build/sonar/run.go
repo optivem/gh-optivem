@@ -149,17 +149,23 @@ func firstLineWith(s, m string) string {
 
 // WriteOutput records skipped=true|false in $GITHUB_OUTPUT when set, so a
 // workflow step can read whether the analysis ran.
-func WriteOutput(res Result) {
+func WriteOutput(res Result) error {
 	p := os.Getenv("GITHUB_OUTPUT")
 	if p == "" {
-		return
+		return nil
 	}
 	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return
+		return fmt.Errorf("sonar: cannot open GITHUB_OUTPUT %s: %w", p, err)
 	}
-	defer f.Close()
-	fmt.Fprintf(f, "skipped=%t\n", res.Skipped)
+	if _, err := fmt.Fprintf(f, "skipped=%t\n", res.Skipped); err != nil {
+		f.Close()
+		return fmt.Errorf("sonar: cannot write GITHUB_OUTPUT %s: %w", p, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("sonar: cannot write GITHUB_OUTPUT %s: %w", p, err)
+	}
+	return nil
 }
 
 // ReportSkip prints the outage warning as a GitHub Actions annotation (in
