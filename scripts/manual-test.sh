@@ -90,7 +90,7 @@ while [[ $# -gt 0 ]]; do
     --system-path|--system-test-path|--backend-path|--frontend-path)
                          CONFIG_INIT_FLAGS+=("$1" "$2"); shift 2 ;;
     # Per-invocation flags → init
-    --verbose|-v|--quiet|-q|--yes|-y|--no-legacy|--no-local-tests|--no-local-sonar|--no-atdd|--no-project|--report-bug|--keep-local)
+    --verbose|-v|--quiet|-q|--yes|-y|--include-legacy|--no-legacy|--no-local-tests|--no-local-sonar|--no-atdd|--no-project|--report-bug|--keep-local)
                          INIT_FLAGS+=("$1"); shift ;;
     --verify-level|--workdir|--shop-ref|--log-file) INIT_FLAGS+=("$1" "$2"); shift 2 ;;
     *) echo "ERROR: unknown flag $1" >&2; exit 2 ;;

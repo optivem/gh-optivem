@@ -59,7 +59,7 @@ on:
         type: boolean
         default: false
       no-legacy:
-        description: 'Drop legacy runs from the acceptance matrix (CLI --no-legacy). Applies to both smoke and run jobs.'
+        description: 'Drop the legacy suites from the acceptance matrix, which otherwise run with --include-legacy. Applies to both smoke and run jobs.'
         required: false
         type: boolean
         default: false
