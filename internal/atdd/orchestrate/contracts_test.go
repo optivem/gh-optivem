@@ -65,6 +65,8 @@ type contractRig struct {
 	// red lists the test runs that fail, by "suite names", consumed in order.
 	red     map[string]int
 	reports map[string]Report
+	// usage is the tokens and cost of every agent run.
+	usage Usage
 }
 
 func (c *contractRig) exec(_ context.Context, _, name string, args ...string) ([]byte, error) {
@@ -81,7 +83,9 @@ func (c *contractRig) exec(_ context.Context, _, name string, args ...string) ([
 
 func (c *contractRig) launch(_ context.Context, job Job) (Report, error) {
 	c.calls = append(c.calls, "agent "+job.Setting.Instructions+" "+job.Params["external-system-name"])
-	return c.reports[job.Setting.Instructions], nil
+	rep := c.reports[job.Setting.Instructions]
+	rep.Usage = c.usage
+	return rep, nil
 }
 
 const esccBody = "## Acceptance Criteria\n- x\n\n## External System Contract Criteria\n\nExternal System: ERP\n\n- returns the price\n"
@@ -171,5 +175,49 @@ func TestAgentOptions_TheContractCyclesPromptsRender(t *testing.T) {
 		if !reflect.DeepEqual(opts.ScopeWrite, a.write) {
 			t.Errorf("%s: write scope %v", name, opts.ScopeWrite)
 		}
+	}
+}
+
+// Every agent run of the contract cycle counts in the ticket's tokens and
+// cost, a failed cycle's too (Control 48).
+func TestExternalContracts_EachAgentRunCountsInTheTicketsUsage(t *testing.T) {
+	c := &contractRig{
+		red: map[string]int{"--suite contract-real": 1},
+		reports: map[string]Report{
+			agentContractTestWriter: {Outputs: map[string][]string{OutputTestNames: {"shouldPrice"}}},
+		},
+		usage: Usage{InputTokens: 10, OutputTokens: 2, CostUSD: 0.25},
+	}
+	job := &Job{Ticket: Ticket{ID: "2"}}
+	if err := contractReal(c, projectconfig.RealKindSimulator, esccBody).externalContracts(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	// contract-test-writer, stub-fidelity-test-writer, the driver adapters, the simulator.
+	if want := (Usage{InputTokens: 40, OutputTokens: 8, CostUSD: 1}); job.StepUsage != want {
+		t.Errorf("step usage = %+v, want %+v", job.StepUsage, want)
+	}
+	c.reports = map[string]Report{}
+	job = &Job{Ticket: Ticket{ID: "3"}}
+	if err := contractReal(c, projectconfig.RealKindSimulator, esccBody).externalContracts(context.Background(), job); err == nil {
+		t.Fatal("a contract test writer that names no test fails the cycle")
+	}
+	if job.StepUsage.CostUSD != 0.25 {
+		t.Errorf("a failed cycle's agent counts too: %+v", job.StepUsage)
+	}
+}
+
+// The ticket's usage adds the agents its steps launched to its own agent's.
+func TestRun_TheStepsOwnAgentsCountInTheTicketsUsage(t *testing.T) {
+	r := newRig(newTracker(at("6", tracker.StatusAcceptanceCriteriaApproved)))
+	r.fail[ActionExternalContracts] = func(job *Job) error {
+		job.StepUsage.add(Usage{InputTokens: 100, OutputTokens: 20, CostUSD: 2})
+		return nil
+	}
+	res, err := r.loop(Options{}).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := res.Tickets[0].Usage, (Usage{InputTokens: 110, OutputTokens: 22, CostUSD: 2.5}); got != want {
+		t.Errorf("usage = %+v, want %+v", got, want)
 	}
 }

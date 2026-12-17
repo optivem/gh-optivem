@@ -225,7 +225,8 @@ func (r *Real) contractRun(ctx context.Context, system, suite string, names []st
 }
 
 // contractAgent runs one agent of the cycle with its own scope, on the
-// ticket's paths; it reports failure like the step's own agent does.
+// ticket's paths; it reports failure like the step's own agent does. Its
+// tokens and cost are counted in the ticket's (Job.StepUsage).
 func (r *Real) contractAgent(ctx context.Context, job *Job, name string, params map[string]string) (Report, error) {
 	sub := *job
 	sub.Setting.Agent, sub.Setting.Instructions = name, name
@@ -235,6 +236,7 @@ func (r *Real) contractAgent(ctx context.Context, job *Job, name string, params 
 		launch = r.Launch
 	}
 	rep, err := launch(ctx, sub)
+	job.StepUsage.add(rep.Usage)
 	if err != nil {
 		return rep, fmt.Errorf("launch the %s: %w", name, err)
 	}

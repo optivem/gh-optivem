@@ -133,6 +133,10 @@ type Job struct {
 	// Params are added to the prompt of a step's own agent (an external
 	// system's name and contract criteria for the contract cycle).
 	Params map[string]string
+	// StepUsage is the tokens and cost of the agents the steps launched
+	// themselves (the contract cycle's, the tidy-up's): counted in the
+	// ticket's usage with the step's own agent.
+	StepUsage Usage
 }
 
 // The Values the loop reads: an action that commits sets ValueCommitted to
@@ -556,8 +560,12 @@ func (l *Loop) retries(s Setting) int {
 func (l *Loop) work(ctx context.Context, s Setting, t Ticket, resume bool) (TicketResult, error) {
 	start := l.deps.Now()
 	tr := TicketResult{Ticket: t.Ref(), Agent: s.Agent, From: s.TakesFrom}
+	var job *Job
 	done := func(outcome, to string, err error) (TicketResult, error) {
 		tr.Outcome, tr.To, tr.Duration = outcome, to, l.deps.Now().Sub(start)
+		if job != nil {
+			tr.Usage.add(job.StepUsage)
+		}
 		return tr, err
 	}
 	if err := l.deps.Workspace.Ready(ctx); err != nil {
@@ -593,7 +601,7 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket, resume bool) (Tick
 	} else {
 		fmt.Fprintf(l.deps.Out, "%s: %s -> %s (%s).\n", t.Ref(), s.TakesFrom, s.InProgress, s.Agent)
 	}
-	job := &Job{Setting: s, Ticket: t, Attempts: 1 + l.retries(s), MayChange: paths, Values: map[string]string{}}
+	job = &Job{Setting: s, Ticket: t, Attempts: 1 + l.retries(s), MayChange: paths, Values: map[string]string{}}
 	// stop ends the run on cause. The cleanup runs on a fresh context, so an
 	// interrupt (Ctrl-C) still parks the work and moves the ticket. Work that
 	// was pushed is on trunk: the ticket is never set back to its queue then

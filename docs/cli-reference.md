@@ -576,7 +576,7 @@ Each agent is a setting of the one loop:
 | `--retries` | 1 | Fix attempts after a failed first attempt, for every agent |
 | `--wip-limit` | review limit | Tickets waiting for review before the acceptance tests writer takes another |
 | `--parallel` | 1 | Most tickets worked at once, each in its own checkout (a worktree per repo next to the main one, as `implement`'s batch), containers and ports; tickets on one use case run one after the other, and one ticket's failure never stops the others |
-| `--json` | off | Print the result (each ticket's outcome, attempts, time, tokens and cost) as JSON |
+| `--json` | off | Print the result (each ticket's outcome, attempts, time, tokens and cost, the contract cycle's and the tidy-up's agents included) as JSON |
 | `--workspace` | parent of CWD | Workspace root with one clone per repo |
 
 ## Developer Session (`session developer`)

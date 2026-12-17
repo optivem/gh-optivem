@@ -1183,6 +1183,7 @@ func (r *Real) tidyUp(ctx context.Context, job *Job) error {
 		launch = r.Launch
 	}
 	rep, err := launch(ctx, tidy)
+	job.StepUsage.add(rep.Usage)
 	if err != nil {
 		return fmt.Errorf("launch the tidy-up: %w", err)
 	}
