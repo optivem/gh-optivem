@@ -251,3 +251,69 @@ func TestFindBash(t *testing.T) {
 		t.Errorf("windows Git Bash on PATH: %q, %v", got, err)
 	}
 }
+
+func TestCopyLocalTerraform(t *testing.T) {
+	repo := t.TempDir()
+	tf := filepath.Join(repo, "terraform")
+	if err := os.MkdirAll(tf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"secrets.local.tf": "# secret\n", "other.tf": "# not local\n"} {
+		if err := os.WriteFile(filepath.Join(tf, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	if err := Extract(fakeBundle(), dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyLocalTerraform(fakeBundle(), repo, dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "terraform", "secrets.local.tf"))
+	if err != nil || string(got) != "# secret\n" {
+		t.Errorf("secrets.local.tf not copied: %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "terraform", "other.tf")); err == nil {
+		t.Error("a file that is not *.local.tf was copied")
+	}
+}
+
+func TestCopyLocalTerraform_RefusesBundledFile(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "terraform"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "terraform", "shop.local.tf"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bundle := fakeBundle()
+	bundle["terraform/shop.local.tf"] = &fstest.MapFile{Data: []byte("bundled")}
+	err := CopyLocalTerraform(bundle, repo, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "terraform/shop.local.tf") {
+		t.Errorf("want a refusal naming terraform/shop.local.tf, got %v", err)
+	}
+}
+
+func TestRun_IncludesLocalTerraform(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, "terraform"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "terraform", "app.local.tf"), []byte("# app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bundle := fakeBundle()
+	bundle["setup-gcp.sh"] = &fstest.MapFile{Data: []byte("cat \"$(dirname \"$0\")/terraform/app.local.tf\"\n")}
+	var out bytes.Buffer
+	if err := Run(bundle, RunOptions{Command: "setup", RepoDir: repo, Bash: bash, Stdout: &out, Stderr: &out}); err != nil {
+		t.Fatalf("%v: %s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "# app") {
+		t.Errorf("the script did not see the repo's app.local.tf: %q", out.String())
+	}
+}

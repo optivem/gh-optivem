@@ -15,7 +15,8 @@ import (
 )
 
 // RepoRootEnv is the variable the bundled scripts read the repo from: its
-// cloud.yaml, local hooks (setup-gcp.local.sh, teardown-gcp.local.sh), the
+// cloud.yaml, local hooks (setup-gcp.local.sh, teardown-gcp.local.sh; the
+// terraform/*.local.tf files are copied in, CopyLocalTerraform), the
 // Keycloak Dockerfile check and .tmp/logs. Without it they use their own
 // folder, which is the temp dir a run extracts them to.
 const RepoRootEnv = "CLOUD_REPO_ROOT"
@@ -136,6 +137,44 @@ func Extract(bundle fs.FS, dir string, rewrites [][2]string) error {
 	return nil
 }
 
+// localTerraformDir is where a repo keeps its own Terraform files, and where
+// the bundle's Terraform lives.
+const localTerraformDir = "terraform"
+
+// CopyLocalTerraform copies the repo's terraform/*.local.tf files into the
+// extracted bundle's terraform/ folder, so the setup and teardown plan and
+// destroy them with the bundled resources (app secrets, extra services). A
+// repo file the bundle also ships is refused by name, never overwritten.
+// A repo without terraform/*.local.tf copies nothing.
+func CopyLocalTerraform(bundle fs.FS, repoDir, dir string) error {
+	files, err := filepath.Glob(filepath.Join(repoDir, localTerraformDir, "*.local.tf"))
+	if err != nil {
+		return err
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		name := filepath.Base(f)
+		if info, err := os.Stat(f); err != nil || info.IsDir() {
+			continue
+		}
+		if _, err := fs.Stat(bundle, path.Join(localTerraformDir, name)); err == nil {
+			return fmt.Errorf("%s/%s in the repo would overwrite the bundled %s/%s: rename it (any other *.local.tf name is copied)", localTerraformDir, name, localTerraformDir, name)
+		}
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dir, localTerraformDir)
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(target, name), data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // System32 bash on Windows is WSL's launcher: it runs the script inside WSL,
 // where a C:/ path does not exist. findBash prefers Git Bash there.
 var (
@@ -232,6 +271,11 @@ func Run(bundle fs.FS, o RunOptions) error {
 	defer os.RemoveAll(tmp)
 	if err := Extract(bundle, tmp, o.Rewrites); err != nil {
 		return fmt.Errorf("extract the cloud setup files: %w", err)
+	}
+	if script == "setup-gcp.sh" || script == "teardown-gcp.sh" {
+		if err := CopyLocalTerraform(bundle, repo, tmp); err != nil {
+			return err
+		}
 	}
 	cmd := exec.Command(bash, append([]string{filepath.ToSlash(filepath.Join(tmp, script))}, o.Args...)...)
 	cmd.Dir = repo

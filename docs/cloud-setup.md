@@ -220,6 +220,35 @@ It's safe to re-run: when nothing is left, it prints "Nothing to tear down — a
 
 Use `gh optivem cloud teardown`, not a bare `terraform destroy`. A bare destroy removes only the GCP side and leaves the Neon project and the variables behind.
 
+## Add an app secret (your own `terraform/*.local.tf`)
+
+`gh optivem cloud setup` and `cloud teardown` copy every `terraform/*.local.tf` file of your repo into the Terraform run, next to the bundled files, so your own resources are planned, applied and destroyed with the rest. A file that has the name of a bundled Terraform file is refused with a message naming it: rename it. To give the app a secret (for example an email provider's API key):
+
+1. **Declare it** in `terraform/secrets.local.tf`: the secret, and an accessor grant for the runtime service account.
+
+   ```hcl
+   resource "google_secret_manager_secret" "app" {
+     project   = google_project.this.project_id
+     secret_id = "${local.system_name}-email-api-key"
+     replication {
+       auto {}
+     }
+     depends_on = [google_project_service.required_apis]
+   }
+
+   resource "google_secret_manager_secret_iam_member" "app_accessor" {
+     project   = google_project.this.project_id
+     secret_id = google_secret_manager_secret.app.secret_id
+     role      = "roles/secretmanager.secretAccessor"
+     member    = "serviceAccount:${google_service_account.runtime.email}"
+   }
+   ```
+
+2. **Run** `gh optivem cloud setup`, then **set the value** once, outside git and the Terraform state: `printf '%s' "$VALUE" | gcloud secrets versions add <system>-email-api-key --data-file=- --project <project>`. Add it before the first deploy that reads it: a Cloud Run service whose secret has no version does not start.
+3. **Read it in the deploy**: the service's `gcloud run deploy` passes `--set-secrets EMAIL_API_KEY=<system>-email-api-key:latest --service-account runtime@<project>.iam.gserviceaccount.com`, for example in the `local-deploy` action.
+
+`gh optivem cloud teardown` deletes the secret with the project.
+
 ## Troubleshooting
 
 **`init` says it skipped QA, QA sign-off, production and cloud acceptance.** `init` (with `--verify-level qa` or `release`) checks for the five variables `setup-gcp.sh` sets. If any is missing, it logs a warning naming them and stops verifying after the Docker acceptance gates. That's expected on a fresh scaffold. Run `gh optivem cloud setup`, then dispatch the stages yourself (steps 4–5). Missing variables in a workflow run mean the same thing: setup hasn't run, or teardown removed them.
