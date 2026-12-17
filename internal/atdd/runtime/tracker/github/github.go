@@ -4,7 +4,7 @@
 // statuses over REST (optivem/gh-optivem#290): Backlog, Todo, In progress,
 // In review, Done, read from `.status.name` and written with `status` on
 // PATCH, both with the header X-GitHub-Api-Version: 2026-03-10 (the same
-// calls the optivem plugin's board.sh makes). The ten canonical tracker
+// calls the optivem plugin's board.sh makes). The canonical tracker
 // statuses (tracker.Statuses) map onto a native status plus one `status:`
 // label (optivem/gh-optivem#389, see StatusMapping); the label is the truth
 // ListByStatus reads. No GitHub Project (v2) is read or written, so no
@@ -302,6 +302,9 @@ func (t *Tracker) issueStatus(ctx context.Context, repo string, num int) (string
 				return status, nil
 			}
 		}
+		if _, ok := renamedLabel(labels[0]); ok {
+			return "", fmt.Errorf("github: issue %s#%d has the status label %q of a renamed status: run `gh optivem migrate statuses`", repo, num, labels[0])
+		}
 		return "", fmt.Errorf("github: issue %s#%d has the unknown status label %q", repo, num, labels[0])
 	case 0:
 		native := ""
@@ -333,22 +336,100 @@ func (t *Tracker) Verify(ctx context.Context) error {
 	return nil
 }
 
-// statusMap is the GitHub mapping of each canonical status (optivem/gh-optivem#389):
-// the native status is the best fit for who has the next move (Todo: waiting
-// for an agent; In progress: an agent or the pipeline is on it; In review:
-// only when a person must act), and the `status:` label is the truth
-// gh-optivem reads. Backlog and Done carry no label.
-var statusMap = map[string]struct{ native, label string }{
-	tracker.StatusBacklog:         {"Backlog", ""},
-	tracker.StatusInRefinement:    {"In progress", StatusLabelPrefix + "in-refinement"},
-	tracker.StatusReady:           {"Todo", StatusLabelPrefix + "ready"},
-	tracker.StatusTestsInProgress: {"In progress", StatusLabelPrefix + "tests-in-progress"},
-	tracker.StatusTestsInReview:   {"In review", StatusLabelPrefix + "tests-in-review"},
-	tracker.StatusTestsApproved:   {"Todo", StatusLabelPrefix + "tests-approved"},
-	tracker.StatusCodeInProgress:  {"In progress", StatusLabelPrefix + "code-in-progress"},
-	tracker.StatusDevelopmentDone: {"In progress", StatusLabelPrefix + "development-done"},
-	tracker.StatusInAcceptance:    {"In progress", StatusLabelPrefix + "in-acceptance"},
-	tracker.StatusDone:            {"Done", ""},
+// statusMap is the GitHub mapping of each canonical status (optivem/gh-optivem#389,
+// #468): the native status is the best fit for who has the next move (Todo:
+// waiting for an agent; In progress: an agent or the pipeline is on it; In
+// review: only when a person must act), and the `status:` label (the status's
+// tracker.Slug) is the truth gh-optivem reads. Backlog and Done carry no label.
+var statusMap = func() map[string]struct{ native, label string } {
+	native := map[string]string{
+		tracker.StatusBacklog:                      "Backlog",
+		tracker.StatusSelectionInReview:            "In review",
+		tracker.StatusSelected:                     "Todo",
+		tracker.StatusAcceptanceCriteriaInProgress: "In progress",
+		tracker.StatusAcceptanceCriteriaDrafted:    "In review",
+		tracker.StatusAcceptanceCriteriaInReview:   "In review",
+		tracker.StatusAcceptanceCriteriaApproved:   "Todo",
+		tracker.StatusAcceptanceTestsInProgress:    "In progress",
+		tracker.StatusAcceptanceTestsDrafted:       "In review",
+		tracker.StatusAcceptanceTestsInReview:      "In review",
+		tracker.StatusAcceptanceTestsBlocked:       "Todo",
+		tracker.StatusAcceptanceTestsFixInProgress: "In progress",
+		tracker.StatusAcceptanceTestsApproved:      "Todo",
+		tracker.StatusCodeInProgress:               "In progress",
+		tracker.StatusCodeBlocked:                  "Todo",
+		tracker.StatusCodeFixInProgress:            "In progress",
+		tracker.StatusDevelopmentDone:              "In progress",
+		tracker.StatusInAcceptanceStage:            "In progress",
+		tracker.StatusAcceptanceStagePassed:        "In progress",
+		tracker.StatusInQAStage:                    "In progress",
+		tracker.StatusQAStagePassed:                "In progress",
+		tracker.StatusInProductionStage:            "In progress",
+		tracker.StatusDone:                         "Done",
+	}
+	m := make(map[string]struct{ native, label string }, len(native))
+	for _, s := range tracker.Statuses {
+		label := StatusLabelPrefix + tracker.Slug(s)
+		if s == tracker.StatusBacklog || s == tracker.StatusDone {
+			label = ""
+		}
+		m[s] = struct{ native, label string }{native[s], label}
+	}
+	return m
+}()
+
+// renamedLabel is the `status:` label of a status renamed by
+// tracker.RenamedStatuses ("status:ready"), mapped to the new status.
+func renamedLabel(label string) (string, bool) {
+	for _, r := range tracker.RenamedStatuses {
+		if label == StatusLabelPrefix+tracker.Slug(r.Old) {
+			return r.New, true
+		}
+	}
+	return "", false
+}
+
+// MigrateStatuses moves every open issue of the tracked repository that
+// carries the `status:` label of a renamed status (tracker.RenamedStatuses,
+// e.g. `status:ready`) to the new status (`status:acceptance-criteria-approved`)
+// with SetIssueStatus, which also drops the old label. Each move is announced
+// on out; the count of moved issues is returned. A second run moves none.
+func (t *Tracker) MigrateStatuses(ctx context.Context, out io.Writer) (int, error) {
+	repo, err := t.resolveRepo(ctx)
+	if err != nil {
+		return 0, err
+	}
+	raw, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, "--paginate",
+		"repos/"+repo+"/issues?state=open&sort=created&direction=asc&per_page=100", "--jq", ".[]")
+	if err != nil {
+		return 0, fmt.Errorf("github: list the open issues of %s: %w", repo, err)
+	}
+	moved := 0
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		var li listedIssue
+		if err := json.Unmarshal([]byte(line), &li); err != nil {
+			return moved, fmt.Errorf("github: parse the open issues of %s: %w", repo, err)
+		}
+		if len(li.PullRequest) > 0 && string(li.PullRequest) != "null" {
+			continue
+		}
+		for _, l := range li.Labels {
+			to, ok := renamedLabel(l.Name)
+			if !ok {
+				continue
+			}
+			if err := SetIssueStatus(ctx, t.gh, repo, li.Number, to); err != nil {
+				return moved, err
+			}
+			fmt.Fprintf(out, "%s#%d: %s -> %s\n", repo, li.Number, l.Name, to)
+			moved++
+			break
+		}
+	}
+	return moved, nil
 }
 
 // StatusMapping maps a canonical tracker status to GitHub's native status

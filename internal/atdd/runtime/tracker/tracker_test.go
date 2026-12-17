@@ -43,12 +43,22 @@ func TestTrackerInterfaceContract(t *testing.T) {
 	var _ tracker.Tracker = fakeTracker{}
 }
 
-// TestCanonical pins the ten statuses (optivem/gh-optivem#389): each is
-// accepted in any case, and the retired names are rejected with an error that
-// names the canonical ones.
+// TestCanonical pins the statuses of the story flow (optivem/gh-optivem#468):
+// each is accepted in any case, and the retired and renamed names are rejected
+// with an error that names the canonical ones.
 func TestCanonical(t *testing.T) {
-	want := []string{"Backlog", "In Refinement", "Ready", "Tests In Progress", "Tests In Review",
-		"Tests Approved", "Code In Progress", "Development Done", "In Acceptance", "Done"}
+	want := []string{
+		// queues and the statuses that hold a ticket between them
+		"Backlog", "Selection In Review", "Selected",
+		"Acceptance Criteria In Progress", "Acceptance Criteria Drafted",
+		"Acceptance Criteria In Review", "Acceptance Criteria Approved",
+		"Acceptance Tests In Progress", "Acceptance Tests Drafted",
+		"Acceptance Tests In Review", "Acceptance Tests Blocked",
+		"Acceptance Tests Fix In Progress", "Acceptance Tests Approved",
+		"Code In Progress", "Code Blocked", "Code Fix In Progress",
+		"Development Done", "In Acceptance Stage", "Acceptance Stage Passed",
+		"In QA Stage", "QA Stage Passed", "In Production Stage", "Done",
+	}
 	if !slices.Equal(tracker.Statuses, want) {
 		t.Fatalf("Statuses = %q, want %q", tracker.Statuses, want)
 	}
@@ -59,7 +69,8 @@ func TestCanonical(t *testing.T) {
 			}
 		}
 	}
-	for _, old := range []string{"Todo", "In progress", "In review", "In review (tests)", "In review (code)", "tests", "code", ""} {
+	for _, old := range []string{"Todo", "In progress", "In review", "In review (tests)", "In review (code)", "tests", "code", "",
+		"Ready", "In Refinement", "Tests In Progress", "Tests In Review", "Tests Approved", "In Acceptance"} {
 		_, err := tracker.Canonical(old)
 		if !errors.Is(err, tracker.ErrUnknownStatus) {
 			t.Errorf("Canonical(%q): want ErrUnknownStatus, got %v", old, err)
@@ -70,5 +81,36 @@ func TestCanonical(t *testing.T) {
 				t.Errorf("Canonical(%q) error %q does not name %q", old, err, s)
 			}
 		}
+	}
+}
+
+// TestRenamedStatuses pins the migration of an older board's statuses
+// (optivem/gh-optivem#468): each old name maps to a canonical status, and the
+// names the story flow keeps are not renamed.
+func TestRenamedStatuses(t *testing.T) {
+	want := map[string]string{
+		"Ready":             "Acceptance Criteria Approved",
+		"Tests In Progress": "Acceptance Tests In Progress",
+		"Tests In Review":   "Acceptance Tests In Review",
+		"Tests Approved":    "Acceptance Tests Approved",
+		"In Acceptance":     "In Acceptance Stage",
+		"In Refinement":     "Acceptance Criteria In Progress",
+	}
+	if len(tracker.RenamedStatuses) != len(want) {
+		t.Fatalf("RenamedStatuses has %d entries, want %d", len(tracker.RenamedStatuses), len(want))
+	}
+	for _, r := range tracker.RenamedStatuses {
+		if want[r.Old] != r.New {
+			t.Errorf("%q -> %q, want %q", r.Old, r.New, want[r.Old])
+		}
+		if c, err := tracker.Canonical(r.New); err != nil || c != r.New {
+			t.Errorf("%q is not canonical: %v", r.New, err)
+		}
+	}
+}
+
+func TestSlug(t *testing.T) {
+	if got := tracker.Slug(" Acceptance Tests Fix In Progress "); got != "acceptance-tests-fix-in-progress" {
+		t.Errorf("Slug = %q", got)
 	}
 }

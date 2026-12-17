@@ -322,7 +322,8 @@ func (p GitHubPublisher) Existing(ctx context.Context) ([]Created, error) { retu
 // Open lists the kickoff issues that are not closed yet.
 func (p GitHubPublisher) Open(ctx context.Context) ([]Created, error) { return p.list(ctx, "open") }
 
-// MarkdownPublisher writes the stories into a markdown board's ready/ column.
+// MarkdownPublisher writes the stories into a markdown board's PublishStatus
+// column (acceptance-criteria-approved/).
 // Files are named story-kickoff-NNN-<slug>.md so the board classifies them as
 // stories by filename.
 type MarkdownPublisher struct{ BoardDir string }
@@ -331,7 +332,7 @@ const markdownPrefix = "story-kickoff-"
 
 // Publish writes one file per draft; an existing file is never overwritten.
 func (p MarkdownPublisher) Publish(_ context.Context, drafts []StoryDraft) ([]Created, error) {
-	ready := filepath.Join(p.BoardDir, "ready")
+	ready := filepath.Join(p.BoardDir, tracker.Slug(PublishStatus))
 	if err := os.MkdirAll(ready, 0o755); err != nil {
 		return nil, err
 	}
@@ -368,10 +369,22 @@ func (p MarkdownPublisher) scan(dirs []string) ([]Created, error) {
 
 // Existing lists every kickoff story on the board, in any column.
 func (p MarkdownPublisher) Existing(context.Context) ([]Created, error) {
-	return p.scan([]string{"backlog", "in-refinement", "ready", "tests-in-progress", "tests-in-review", "tests-approved", "code-in-progress", "development-done", "in-acceptance", "done"})
+	return p.scan(statusDirs(true))
 }
 
 // Open lists the kickoff stories not yet in the done column.
 func (p MarkdownPublisher) Open(context.Context) ([]Created, error) {
-	return p.scan([]string{"backlog", "in-refinement", "ready", "tests-in-progress", "tests-in-review", "tests-approved", "code-in-progress", "development-done", "in-acceptance"})
+	return p.scan(statusDirs(false))
+}
+
+// statusDirs is the board's status folders, every canonical status in flow
+// order, the done folder only with withDone.
+func statusDirs(withDone bool) []string {
+	var dirs []string
+	for _, s := range tracker.Statuses {
+		if s != tracker.StatusDone || withDone {
+			dirs = append(dirs, tracker.Slug(s))
+		}
+	}
+	return dirs
 }

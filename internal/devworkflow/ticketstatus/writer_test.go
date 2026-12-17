@@ -59,7 +59,7 @@ func TestGetIssue(t *testing.T) {
 		"open with status":  {`{"number":5,"state":"open","status":{"name":"In progress"}}`, Issue{Status: "In progress"}},
 		"closed, no status": {`{"number":5,"state":"closed","status":null}`, Issue{Closed: true}},
 		"pull request":      {`{"number":5,"state":"open","pull_request":{"url":"x"}}`, Issue{PullRequest: true}},
-		"labels":            {`{"number":5,"state":"open","labels":[{"name":"status:in-acceptance"},{"name":"story"}]}`, Issue{Labels: []string{"status:in-acceptance", "story"}}},
+		"labels":            {`{"number":5,"state":"open","labels":[{"name":"status:in-acceptance-stage"},{"name":"story"}]}`, Issue{Labels: []string{"status:in-acceptance-stage", "story"}}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -106,8 +106,8 @@ func TestSetStatus(t *testing.T) {
 	for _, c := range []struct {
 		status, native, add string
 	}{
-		{StatusInAcceptance, "In progress", "status:in-acceptance"},
-		{StatusReady, "Todo", "status:ready"},
+		{StatusInAcceptance, "In progress", "status:in-acceptance-stage"},
+		{StatusReady, "Todo", "status:acceptance-criteria-approved"},
 		{StatusDone, "Done", ""},
 	} {
 		gh := &fakeGh{t: t}

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
 )
 
 // writeContractFile writes content to dir/rel, creating parent dirs.
@@ -278,15 +280,20 @@ func TestCheckRepoContract_MarkdownBoard(t *testing.T) {
 		t.Errorf("missing board dir must be required:\n%s", got)
 	}
 
-	writeContractFile(t, dir, "board/ready/.keep", "")
+	writeContractFile(t, dir, "board/acceptance-criteria-approved/.keep", "")
 	items, _ = checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, contractRemote{})
 	// implement's preflight runs the tracker's Verify, which refuses a board
 	// missing any status folder, so the folders are required.
-	if got := strings.Join(requiredMissing(items), "\n"); !strings.Contains(got, "missing backlog/, in-refinement/, tests-in-progress/, tests-in-review/, tests-approved/, code-in-progress/, development-done/, in-acceptance/, done/ in markdown board board") {
+	var missing []string
+	for _, d := range markdown.StatusDirs() {
+		if d != "acceptance-criteria-approved" {
+			missing = append(missing, d+"/")
+		}
+	}
+	if got := strings.Join(requiredMissing(items), "\n"); !strings.Contains(got, "missing "+strings.Join(missing, ", ")+" in markdown board board") {
 		t.Errorf("missing status folders must be required:\n%s", got)
 	}
-	for _, d := range []string{"backlog", "in-refinement", "tests-in-progress", "tests-in-review", "tests-approved",
-		"code-in-progress", "development-done", "in-acceptance", "done"} {
+	for _, d := range markdown.StatusDirs() {
 		writeContractFile(t, dir, "board/"+d+"/.keep", "")
 	}
 	items, _ = checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, contractRemote{})

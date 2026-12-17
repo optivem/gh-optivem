@@ -15,15 +15,15 @@ var _ tracker.StatusReader = (*Tracker)(nil)
 // (optivem/gh-optivem#392): added oldest first, edited in place, kept across a
 // status move; Status reads the folder that holds the ticket.
 func TestComments_AddEditAndStatus(t *testing.T) {
-	root := newBoard(t, map[string]string{"ready/001-gift.md": "# Gift\n"})
+	root := newBoard(t, map[string]string{"acceptance-criteria-approved/001-gift.md": "# Gift\n"})
 	tr, err := New(root, newFakeGit(t, root))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	h := filepath.Join(root, "ready", "001-gift.md")
+	h := filepath.Join(root, "acceptance-criteria-approved", "001-gift.md")
 	if s, err := tr.Status(ctx, h); err != nil || s != tracker.StatusReady {
-		t.Fatalf("Status = %q, %v, want Ready", s, err)
+		t.Fatalf("Status = %q, %v, want Acceptance Criteria Approved", s, err)
 	}
 	first, err := tr.AddComment(ctx, h, "one")
 	if err != nil {
@@ -36,7 +36,7 @@ func TestComments_AddEditAndStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Another status folder, same ticket: its comments follow it.
-	cs, err := tr.Comments(ctx, filepath.Join(root, "tests-in-review", "001-gift.md"))
+	cs, err := tr.Comments(ctx, filepath.Join(root, "acceptance-tests-in-review", "001-gift.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestComments_AddEditAndStatus(t *testing.T) {
 	if _, err := tr.EditComment(ctx, h, "9", "x"); err == nil {
 		t.Error("editing a missing comment: want an error")
 	}
-	if _, err := tr.Status(ctx, filepath.Join(root, "ready", "nope.md")); err == nil {
+	if _, err := tr.Status(ctx, filepath.Join(root, "acceptance-criteria-approved", "nope.md")); err == nil {
 		t.Error("a ticket in no status folder: want an error")
 	}
 }

@@ -18,7 +18,7 @@ func TestStoryStatus(t *testing.T) {
 	if _, err := StoryStatus([]string{"status:nope"}); err == nil {
 		t.Fatal("unknown label must fail")
 	}
-	if _, err := StoryStatus([]string{"status:ready", "status:in-acceptance"}); err == nil {
+	if _, err := StoryStatus([]string{"status:acceptance-criteria-approved", "status:in-acceptance-stage"}); err == nil {
 		t.Fatal("two labels must fail")
 	}
 }
@@ -82,7 +82,7 @@ func TestListOpenInStatusFailsLoudly(t *testing.T) {
 		t.Fatal("a failed listing is never an empty list")
 	}
 	gh = &fakeGh{t: t}
-	gh.on("issues?state=open", `{"number":3,"labels":[{"name":"status:in-acceptance"}]}`+"\n"+`{"number":4,"labels":[{"name":"status:ready"}]}`, nil)
+	gh.on("issues?state=open", `{"number":3,"labels":[{"name":"status:in-acceptance-stage"}]}`+"\n"+`{"number":4,"labels":[{"name":"status:acceptance-criteria-approved"}]}`, nil)
 	refs, err := ListOpenInStatus(context.Background(), gh, "o/r", StatusInAcceptance)
 	if err != nil || len(refs) != 1 || refs[0] != (Ref{"o", "r", 3}) {
 		t.Fatalf("got %v %v", refs, err)

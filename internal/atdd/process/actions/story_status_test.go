@@ -66,12 +66,12 @@ func TestMoveToInProgress_ClaimsWhereTheSideIsKnown(t *testing.T) {
 		fix               bool
 		want              []string
 	}{
-		{"bug before story-stage", "bug", "", false, []string{"claim o/r#1 Ready -> Tests In Progress"}},
-		{"task, story-stage none", "task", "none", false, []string{"claim o/r#1 Ready -> Tests In Progress"}},
+		{"bug before story-stage", "bug", "", false, []string{"claim o/r#1 Acceptance Criteria Approved -> Acceptance Tests In Progress"}},
+		{"task, story-stage none", "task", "none", false, []string{"claim o/r#1 Acceptance Criteria Approved -> Acceptance Tests In Progress"}},
 		{"story before story-stage", "story", "", false, nil},
 		{"feature before story-stage", "Feature", "", false, nil},
-		{"story tests side", "story", "tests", false, []string{"claim o/r#1 Ready -> Tests In Progress"}},
-		{"story code side", "story", "code", false, []string{"claim o/r#1 Tests Approved -> Code In Progress"}},
+		{"story tests side", "story", "tests", false, []string{"claim o/r#1 Acceptance Criteria Approved -> Acceptance Tests In Progress"}},
+		{"story code side", "story", "code", false, []string{"claim o/r#1 Acceptance Tests Approved -> Code In Progress"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tk := newStatusActions()
@@ -124,7 +124,7 @@ func TestClaims_LostClaimStopsTheRun(t *testing.T) {
 			ctx.Set(CtxKeyIssueHandle, "o/r#1")
 			ctx.Set("issue-url", "https://github.com/o/r/issues/1")
 			out := move(a, ctx)
-			if !errors.Is(out.Err, tracker.ErrClaimLost) || !strings.Contains(out.Err.Error(), "o/r#1 is Tests In Progress, expected Ready") {
+			if !errors.Is(out.Err, tracker.ErrClaimLost) || !strings.Contains(out.Err.Error(), "o/r#1 is Acceptance Tests In Progress, expected Acceptance Criteria Approved") {
 				t.Fatalf("err = %v, want the lost claim", out.Err)
 			}
 			if len(tk.statuses) != 0 {

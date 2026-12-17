@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/factory"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -89,7 +90,7 @@ func TestOpen_MarkdownBoardEnvPointsChildrenAtTheMainBoard(t *testing.T) {
 		t.Skip("git not on PATH")
 	}
 	root := t.TempDir()
-	statuses := []string{"ready", "tests-in-progress", "backlog", "in-refinement", "tests-in-review", "tests-approved", "code-in-progress", "development-done", "in-acceptance", "done"}
+	statuses := markdown.StatusDirs()
 	makeBoard := func(dir string) {
 		for _, s := range statuses {
 			if err := os.MkdirAll(filepath.Join(dir, s), 0o755); err != nil {
@@ -97,7 +98,7 @@ func TestOpen_MarkdownBoardEnvPointsChildrenAtTheMainBoard(t *testing.T) {
 			}
 		}
 		for _, id := range []string{"001-a", "002-b"} {
-			if err := os.WriteFile(filepath.Join(dir, "ready", id+".md"), []byte("# "+id+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "acceptance-criteria-approved", id+".md"), []byte("# "+id+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -122,15 +123,15 @@ func TestOpen_MarkdownBoardEnvPointsChildrenAtTheMainBoard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := tr.SetStatus(context.Background(), i.Handle, "Tests In Progress"); err != nil {
+		if err := tr.SetStatus(context.Background(), i.Handle, "Acceptance Tests In Progress"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, id := range []string{"001-a", "002-b"} {
-		if _, err := os.Stat(filepath.Join(mainBoard, "tests-in-progress", id+".md")); err != nil {
+		if _, err := os.Stat(filepath.Join(mainBoard, "acceptance-tests-in-progress", id+".md")); err != nil {
 			t.Errorf("%s did not move on the main board: %v", id, err)
 		}
-		if _, err := os.Stat(filepath.Join(worktreeCopy, "ready", id+".md")); err != nil {
+		if _, err := os.Stat(filepath.Join(worktreeCopy, "acceptance-criteria-approved", id+".md")); err != nil {
 			t.Errorf("%s moved on the worktree's copy: %v", id, err)
 		}
 	}

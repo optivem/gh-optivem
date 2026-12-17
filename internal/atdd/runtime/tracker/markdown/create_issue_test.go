@@ -18,10 +18,10 @@ var coverTask = tracker.NewIssue{
 
 func TestCreateIssue_FilesInBacklogWithNextNumber(t *testing.T) {
 	board := newBoard(t, map[string]string{
-		"ready/007-story.md":    "# Story\n",
-		"done/012-old-cover.md": "---\nsubtype: legacy-coverage\n---\n# Cover UC-012\n",
-		"ready/003-other-uc.md": "---\nsubtype: legacy-coverage\n---\n# Cover UC-0123\n",
-		"tests-in-progress/notes.md":  "# notes\n",
+		"acceptance-criteria-approved/007-story.md":    "# Story\n",
+		"done/012-old-cover.md":                        "---\nsubtype: legacy-coverage\n---\n# Cover UC-012\n",
+		"acceptance-criteria-approved/003-other-uc.md": "---\nsubtype: legacy-coverage\n---\n# Cover UC-0123\n",
+		"acceptance-tests-in-progress/notes.md":        "# notes\n",
 	})
 	git := newFakeGit(t, board)
 	tr, err := New(board, git)
@@ -52,14 +52,14 @@ func TestCreateIssue_FilesInBacklogWithNextNumber(t *testing.T) {
 
 func TestLinkBlocker_RecordsBlockedByOnce(t *testing.T) {
 	board := newBoard(t, map[string]string{
-		"ready/001-story.md":   "# Story\n\n## Description\n\nx\n",
-		"ready/002-typed.md":   "---\ntype: story\nblocked-by: 009-x\n---\n# Typed\n",
-		"backlog/005-cover.md": "# Cover\n",
+		"acceptance-criteria-approved/001-story.md": "# Story\n\n## Description\n\nx\n",
+		"acceptance-criteria-approved/002-typed.md": "---\ntype: story\nblocked-by: 009-x\n---\n# Typed\n",
+		"backlog/005-cover.md":                      "# Cover\n",
 	})
 	tr, _ := New(board, newFakeGit(t, board))
 	blocker := filepath.Join(board, "backlog", "005-cover.md")
-	story := filepath.Join(board, "ready", "001-story.md")
-	typed := filepath.Join(board, "ready", "002-typed.md")
+	story := filepath.Join(board, "acceptance-criteria-approved", "001-story.md")
+	typed := filepath.Join(board, "acceptance-criteria-approved", "002-typed.md")
 	for range 2 {
 		for _, h := range []string{story, typed} {
 			if err := tr.LinkBlocker(context.Background(), h, blocker); err != nil {
@@ -77,10 +77,17 @@ func TestLinkBlocker_RecordsBlockedByOnce(t *testing.T) {
 	}
 }
 
-// Every canonical status has its own folder (optivem/gh-optivem#389).
+// Every canonical status has its own folder (optivem/gh-optivem#389, #468).
 func TestStatusDirs_OnePerStatus(t *testing.T) {
-	want := []string{"backlog", "in-refinement", "ready", "tests-in-progress", "tests-in-review",
-		"tests-approved", "code-in-progress", "development-done", "in-acceptance", "done"}
+	want := []string{"backlog", "selection-in-review", "selected",
+		"acceptance-criteria-in-progress", "acceptance-criteria-drafted",
+		"acceptance-criteria-in-review", "acceptance-criteria-approved",
+		"acceptance-tests-in-progress", "acceptance-tests-drafted",
+		"acceptance-tests-in-review", "acceptance-tests-blocked",
+		"acceptance-tests-fix-in-progress", "acceptance-tests-approved",
+		"code-in-progress", "code-blocked", "code-fix-in-progress",
+		"development-done", "in-acceptance-stage", "acceptance-stage-passed",
+		"in-qa-stage", "qa-stage-passed", "in-production-stage", "done"}
 	if got := StatusDirs(); !reflect.DeepEqual(got, want) {
 		t.Errorf("StatusDirs() = %v, want %v", got, want)
 	}

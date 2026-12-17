@@ -576,8 +576,8 @@ func TestGitHubPublisher(t *testing.T) {
 	if !strings.Contains(joined, "-X PATCH repos/o/r/issues/7 -f status=") {
 		t.Fatalf("no native status set on the story; calls:\n%s", joined)
 	}
-	if !strings.Contains(joined, "repos/o/r/issues/7/labels -f labels[]=status:ready") {
-		t.Fatalf("no status:ready label on the story; calls:\n%s", joined)
+	if !strings.Contains(joined, "repos/o/r/issues/7/labels -f labels[]=status:acceptance-criteria-approved") {
+		t.Fatalf("no status:acceptance-criteria-approved label on the story; calls:\n%s", joined)
 	}
 	for _, c := range all {
 		if strings.HasPrefix(c, "project ") {
@@ -604,9 +604,9 @@ func TestMarkdownPublisher(t *testing.T) {
 	if len(open) != 1 {
 		t.Fatalf("open = %v", open)
 	}
-	os.Rename(filepath.Join(board, "ready", "story-kickoff-001-book.md"), filepath.Join(board, "ready", "x.md"))
+	os.Rename(filepath.Join(board, "acceptance-criteria-approved", "story-kickoff-001-book.md"), filepath.Join(board, "acceptance-criteria-approved", "x.md"))
 	os.MkdirAll(filepath.Join(board, "done"), 0o755)
-	os.Rename(filepath.Join(board, "ready", "x.md"), filepath.Join(board, "done", "story-kickoff-001-book.md"))
+	os.Rename(filepath.Join(board, "acceptance-criteria-approved", "x.md"), filepath.Join(board, "done", "story-kickoff-001-book.md"))
 	open, _ = p.Open(context.Background())
 	ex, _ := p.Existing(context.Background())
 	if len(open) != 0 || len(ex) != 1 {

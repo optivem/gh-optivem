@@ -122,30 +122,38 @@ func TestNew_MigratesLegacyStatusDirs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("todo/001-a.md")                // canonical dir absent: renamed
-	write("in-progress/002-b.md")         // renamed
-	write("in-review-tests/003-c.md")     // renamed
-	write("in-review-code/004-d.md")      // canonical dir exists: items moved
+	write("todo/001-a.md")            // canonical dir absent: renamed
+	write("in-progress/002-b.md")     // renamed
+	write("in-review-tests/003-c.md") // renamed
+	write("in-review-code/004-d.md")  // canonical dir exists: items moved
 	write("development-done/005-e.md")
 	write("done/006-f.md") // untouched
+	// The statuses the story flow renamed (optivem/gh-optivem#468).
+	write("in-refinement/007-g.md")
+	write("ready/008-h.md") // todo/ was renamed to its canonical dir: items moved
+	write("tests-approved/009-i.md")
+	write("in-acceptance/010-j.md")
 
 	if _, err := New(root, newFakeGit(t, root)); err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	for _, want := range []string{
-		"ready/001-a.md", "tests-in-progress/002-b.md", "tests-in-review/003-c.md",
-		"development-done/004-d.md", "development-done/005-e.md", "done/006-f.md",
+		"acceptance-criteria-approved/001-a.md", "acceptance-tests-in-progress/002-b.md",
+		"acceptance-tests-in-review/003-c.md", "development-done/004-d.md",
+		"development-done/005-e.md", "done/006-f.md",
+		"acceptance-criteria-in-progress/007-g.md", "acceptance-criteria-approved/008-h.md",
+		"acceptance-tests-approved/009-i.md", "in-acceptance-stage/010-j.md",
 	} {
 		if _, err := os.Stat(filepath.Join(root, want)); err != nil {
 			t.Errorf("after migration %s: %v", want, err)
 		}
 	}
-	for _, gone := range []string{"todo", "in-progress", "in-review-tests", "in-review-code"} {
+	for _, gone := range []string{"todo", "in-progress", "in-review-tests", "in-review-code", "in-refinement", "ready", "tests-approved", "in-acceptance"} {
 		if _, err := os.Stat(filepath.Join(root, gone)); err == nil {
 			t.Errorf("legacy directory %s/ still exists", gone)
 		}
 	}
-	if msg := out.String(); !strings.Contains(msg, "todo/ to ready/") || !strings.Contains(msg, "in-review-code/ into development-done/") {
+	if msg := out.String(); !strings.Contains(msg, "todo/ to acceptance-criteria-approved/") || !strings.Contains(msg, "ready/ into acceptance-criteria-approved/") || !strings.Contains(msg, "in-review-code/ into development-done/") {
 		t.Errorf("migration message missing:\n%s", msg)
 	}
 
@@ -156,6 +164,40 @@ func TestNew_MigratesLegacyStatusDirs(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("second New must be silent, got %q", out.String())
+	}
+}
+
+// MigrateStatuses moves a board's tickets off the renamed statuses
+// (optivem/gh-optivem#468), counts them and moves nothing on a second run.
+func TestMigrateStatuses_MovesRenamedStatusFolders(t *testing.T) {
+	root := newBoard(t, map[string]string{
+		"tests-in-progress/001-a.md": "# a\n",
+		"tests-in-review/002-b.md":   "# b\n",
+		"tests-in-review/003-c.md":   "# c\n",
+		"code-in-progress/004-d.md":  "# d\n",
+	})
+	var out strings.Builder
+	n, err := MigrateStatuses(root, &out)
+	if err != nil || n != 3 {
+		t.Fatalf("MigrateStatuses = %d, %v; want 3 moved", n, err)
+	}
+	for _, want := range []string{"acceptance-tests-in-progress/001-a.md", "acceptance-tests-in-review/002-b.md", "acceptance-tests-in-review/003-c.md", "code-in-progress/004-d.md"} {
+		if _, err := os.Stat(filepath.Join(root, want)); err != nil {
+			t.Errorf("after migration %s: %v", want, err)
+		}
+	}
+	if !strings.Contains(out.String(), "tests-in-review/ into acceptance-tests-in-review/") {
+		t.Errorf("migration message missing:\n%s", out.String())
+	}
+	if n, err := MigrateStatuses(root, &out); err != nil || n != 0 {
+		t.Errorf("second MigrateStatuses = %d, %v; want 0 moved", n, err)
+	}
+	tr, err := New(root, newFakeGit(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := tr.Status(context.Background(), filepath.Join(root, "acceptance-tests-in-review", "002-b.md")); err != nil || s != tracker.StatusAcceptanceTestsInReview {
+		t.Errorf("Status = %q, %v; want %q", s, err, tracker.StatusAcceptanceTestsInReview)
 	}
 }
 
@@ -206,7 +248,7 @@ func TestNew_AcceptsRelativePath(t *testing.T) {
 
 func TestFindIssue_ByID(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"tests-in-progress/SHOP-7.md": "# Shop seven\n",
+		"acceptance-tests-in-progress/SHOP-7.md": "# Shop seven\n",
 	})
 	tr, _ := New(root, newFakeGit(t, root))
 	got, err := tr.FindIssue(context.Background(), "SHOP-7")
@@ -220,10 +262,10 @@ func TestFindIssue_ByID(t *testing.T) {
 
 func TestFindIssue_ByRelPath(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"ready/001-x.md": "# X\n",
+		"acceptance-criteria-approved/001-x.md": "# X\n",
 	})
 	tr, _ := New(root, newFakeGit(t, root))
-	got, err := tr.FindIssue(context.Background(), filepath.Join("ready", "001-x.md"))
+	got, err := tr.FindIssue(context.Background(), filepath.Join("acceptance-criteria-approved", "001-x.md"))
 	if err != nil {
 		t.Fatalf("FindIssue: %v", err)
 	}
@@ -234,10 +276,10 @@ func TestFindIssue_ByRelPath(t *testing.T) {
 
 func TestFindIssue_ByAbsolutePath(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"ready/abc.md": "# Abc\n",
+		"acceptance-criteria-approved/abc.md": "# Abc\n",
 	})
 	tr, _ := New(root, newFakeGit(t, root))
-	abs := filepath.Join(root, "ready", "abc.md")
+	abs := filepath.Join(root, "acceptance-criteria-approved", "abc.md")
 	got, err := tr.FindIssue(context.Background(), abs)
 	if err != nil {
 		t.Fatalf("FindIssue: %v", err)
@@ -249,7 +291,7 @@ func TestFindIssue_ByAbsolutePath(t *testing.T) {
 
 func TestFindIssue_NotFound(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"ready/exists.md": "# x\n",
+		"acceptance-criteria-approved/exists.md": "# x\n",
 	})
 	tr, _ := New(root, newFakeGit(t, root))
 	if _, err := tr.FindIssue(context.Background(), "nope"); err == nil {
@@ -271,12 +313,12 @@ func TestFindIssue_RejectsEmptyInput(t *testing.T) {
 
 func TestSetStatus_GitMvBetweenStatusDirs(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"ready/123.md": "# story\n",
+		"acceptance-criteria-approved/123.md": "# story\n",
 	})
 	gg := newFakeGit(t, root)
 	tr, _ := New(root, gg)
 
-	src := filepath.Join(root, "ready", "123.md")
+	src := filepath.Join(root, "acceptance-criteria-approved", "123.md")
 	if err := tr.SetStatus(context.Background(), src, tracker.StatusTestsInProgress); err != nil {
 		t.Fatalf("SetStatus: %v", err)
 	}
@@ -284,33 +326,33 @@ func TestSetStatus_GitMvBetweenStatusDirs(t *testing.T) {
 		t.Fatalf("expected 1 git call, got %d: %v", len(gg.calls), gg.calls)
 	}
 	wantArgs := []string{"mv",
-		filepath.Join("ready", "123.md"),
-		filepath.Join("tests-in-progress", "123.md"),
+		filepath.Join("acceptance-criteria-approved", "123.md"),
+		filepath.Join("acceptance-tests-in-progress", "123.md"),
 	}
 	if strings.Join(gg.calls[0], "\x00") != strings.Join(wantArgs, "\x00") {
 		t.Errorf("git argv = %v\nwant %v", gg.calls[0], wantArgs)
 	}
 	// Side-effect: the file ended up where we asked.
-	if _, err := os.Stat(filepath.Join(root, "tests-in-progress", "123.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "acceptance-tests-in-progress", "123.md")); err != nil {
 		t.Errorf("file not at destination: %v", err)
 	}
 }
 
 func TestSetStatus_CreatesStatusDirOnDemand(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "ready"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "acceptance-criteria-approved"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "ready", "x.md"), []byte("# x\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "acceptance-criteria-approved", "x.md"), []byte("# x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gg := newFakeGit(t, root)
 	tr, _ := New(root, gg)
-	src := filepath.Join(root, "ready", "x.md")
+	src := filepath.Join(root, "acceptance-criteria-approved", "x.md")
 	if err := tr.SetStatus(context.Background(), src, tracker.StatusTestsInReview); err != nil {
 		t.Fatalf("SetStatus: %v", err)
 	}
-	dst := filepath.Join(root, "tests-in-review", "x.md")
+	dst := filepath.Join(root, "acceptance-tests-in-review", "x.md")
 	if _, err := os.Stat(dst); err != nil {
 		t.Errorf("expected file at %s: %v", dst, err)
 	}
@@ -340,12 +382,12 @@ func TestSetStatus_EveryStatus(t *testing.T) {
 // TestSetStatus_RejectsRetiredNames: the old names are an error naming the
 // canonical statuses, and nothing moves.
 func TestSetStatus_RejectsRetiredNames(t *testing.T) {
-	root := newBoard(t, map[string]string{"ready/x.md": "# x\n"})
+	root := newBoard(t, map[string]string{"acceptance-criteria-approved/x.md": "# x\n"})
 	gg := newFakeGit(t, root)
 	tr, _ := New(root, gg)
 	for _, old := range []string{"Todo", "In progress", "In review", "In review (tests)", "In review (code)", "Shipped"} {
-		err := tr.SetStatus(context.Background(), filepath.Join(root, "ready", "x.md"), old)
-		if !errors.Is(err, tracker.ErrUnknownStatus) || !strings.Contains(err.Error(), `"Tests In Review"`) {
+		err := tr.SetStatus(context.Background(), filepath.Join(root, "acceptance-criteria-approved", "x.md"), old)
+		if !errors.Is(err, tracker.ErrUnknownStatus) || !strings.Contains(err.Error(), `"Acceptance Tests In Review"`) {
 			t.Errorf("SetStatus(%q): want ErrUnknownStatus naming the new statuses, got %v", old, err)
 		}
 		if _, err := tr.ListByStatus(context.Background(), old); !errors.Is(err, tracker.ErrUnknownStatus) {
@@ -373,21 +415,21 @@ func TestSetStatus_NoopWhenAlreadyInTargetStatus(t *testing.T) {
 }
 
 func TestSetStatus_RejectsEmptyInputs(t *testing.T) {
-	root := newBoard(t, map[string]string{"ready/x.md": "# x\n"})
+	root := newBoard(t, map[string]string{"acceptance-criteria-approved/x.md": "# x\n"})
 	tr, _ := New(root, newFakeGit(t, root))
 	if err := tr.SetStatus(context.Background(), "", tracker.StatusReady); err == nil {
 		t.Errorf("expected error for empty handle")
 	}
-	if err := tr.SetStatus(context.Background(), filepath.Join(root, "ready", "x.md"), ""); err == nil {
+	if err := tr.SetStatus(context.Background(), filepath.Join(root, "acceptance-criteria-approved", "x.md"), ""); err == nil {
 		t.Errorf("expected error for empty status")
 	}
 }
 
 func TestSetStatus_GitFailureWraps(t *testing.T) {
-	root := newBoard(t, map[string]string{"ready/x.md": "# x\n"})
+	root := newBoard(t, map[string]string{"acceptance-criteria-approved/x.md": "# x\n"})
 	tr, _ := New(root, failGit{})
 	err := tr.SetStatus(context.Background(),
-		filepath.Join(root, "ready", "x.md"), "Done")
+		filepath.Join(root, "acceptance-criteria-approved", "x.md"), "Done")
 	if err == nil {
 		t.Fatalf("expected wrapped git error")
 	}
@@ -416,8 +458,7 @@ func TestVerify_ReportsMissingDirs(t *testing.T) {
 	if !errors.Is(err, ErrBoardDirMissing) {
 		t.Fatalf("expected ErrBoardDirMissing, got %v", err)
 	}
-	for _, want := range []string{"backlog", "in-refinement", "ready", "tests-in-progress", "tests-in-review",
-		"tests-approved", "code-in-progress", "development-done", "in-acceptance", "done"} {
+	for _, want := range StatusDirs() {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error did not name %q: %v", want, err)
 		}
@@ -430,7 +471,7 @@ func TestVerify_ReportsMissingDirs(t *testing.T) {
 
 func TestClassify_FrontmatterTypeWins(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"ready/x.md": "---\ntype: bug\nowner: alice\n---\n\n# Title\n",
+		"acceptance-criteria-approved/x.md": "---\ntype: bug\nowner: alice\n---\n\n# Title\n",
 	})
 	tr, _ := New(root, newFakeGit(t, root))
 	got, err := tr.FindIssue(context.Background(), "x")
@@ -448,9 +489,9 @@ func TestClassify_FrontmatterTypeWins(t *testing.T) {
 
 func TestClassify_FilenameHeuristic(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"ready/feature-add-cart.md": "# Add cart\n",
-		"ready/bug-login.md":        "# Login\n",
-		"ready/random-thing.md":     "# Random\n",
+		"acceptance-criteria-approved/feature-add-cart.md": "# Add cart\n",
+		"acceptance-criteria-approved/bug-login.md":        "# Login\n",
+		"acceptance-criteria-approved/random-thing.md":     "# Random\n",
 	})
 	tr, _ := New(root, newFakeGit(t, root))
 	cases := []struct {
@@ -485,7 +526,7 @@ func TestClassify_FilenameHeuristic(t *testing.T) {
 
 func TestSubtypes_FrontmatterPresent(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"ready/x.md": "---\ntype: task\nsubtype: system-interface-redesign\n---\n\n# Title\n",
+		"acceptance-criteria-approved/x.md": "---\ntype: task\nsubtype: system-interface-redesign\n---\n\n# Title\n",
 	})
 	tr, _ := New(root, newFakeGit(t, root))
 	issue, err := tr.FindIssue(context.Background(), "x")
@@ -503,7 +544,7 @@ func TestSubtypes_FrontmatterPresent(t *testing.T) {
 
 func TestSubtypes_FrontmatterAbsent(t *testing.T) {
 	root := newBoard(t, map[string]string{
-		"ready/x.md": "---\ntype: task\n---\n\n# Title\n",
+		"acceptance-criteria-approved/x.md": "---\ntype: task\n---\n\n# Title\n",
 	})
 	tr, _ := New(root, newFakeGit(t, root))
 	issue, err := tr.FindIssue(context.Background(), "x")
@@ -525,7 +566,7 @@ func TestSubtypes_FrontmatterAbsent(t *testing.T) {
 
 func TestReadBody_ReturnsRawFileVerbatim(t *testing.T) {
 	body := "# Title\n\n## Description\n\nthe description\n\n## Checklist\n\n- [ ] step\n"
-	root := newBoard(t, map[string]string{"ready/x.md": body})
+	root := newBoard(t, map[string]string{"acceptance-criteria-approved/x.md": body})
 	tr, _ := New(root, newFakeGit(t, root))
 	issue, err := tr.FindIssue(context.Background(), "x")
 	if err != nil {
@@ -546,9 +587,9 @@ func TestReadBody_ReturnsRawFileVerbatim(t *testing.T) {
 
 func TestStatusDirName(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"Ready", "ready"},
-		{"Tests In Progress", "tests-in-progress"},
-		{"In Acceptance", "in-acceptance"},
+		{"Acceptance Criteria Approved", "acceptance-criteria-approved"},
+		{"Acceptance Tests Fix In Progress", "acceptance-tests-fix-in-progress"},
+		{"In QA Stage", "in-qa-stage"},
 		{"Done", "done"},
 		{"  Mixed CASE Name  ", "mixed-case-name"},
 	}
@@ -577,7 +618,7 @@ func TestFrontmatterType(t *testing.T) {
 }
 
 func TestWriteBody_RewritesFile(t *testing.T) {
-	root := newBoard(t, map[string]string{"ready/x.md": "# Title\n\n## Description\n\nd\n"})
+	root := newBoard(t, map[string]string{"acceptance-criteria-approved/x.md": "# Title\n\n## Description\n\nd\n"})
 	tr, _ := New(root, newFakeGit(t, root))
 	issue, err := tr.FindIssue(context.Background(), "x")
 	if err != nil {
@@ -596,7 +637,7 @@ func TestWriteBody_RewritesFile(t *testing.T) {
 func TestWriteBody_MissingFileFailsLoudly(t *testing.T) {
 	root := newBoard(t, map[string]string{})
 	tr, _ := New(root, newFakeGit(t, root))
-	if err := tr.WriteBody(context.Background(), tracker.Issue{Handle: root + "/ready/missing.md"}, "x"); err == nil {
+	if err := tr.WriteBody(context.Background(), tracker.Issue{Handle: root + "/acceptance-criteria-approved/missing.md"}, "x"); err == nil {
 		t.Fatal("WriteBody on a missing file: want an error")
 	}
 }
@@ -607,13 +648,13 @@ func TestWriteBody_MissingFileFailsLoudly(t *testing.T) {
 
 // A file in the from folder is `git mv`ed to the to folder.
 func TestClaim_GitMvFromTheFromFolder(t *testing.T) {
-	root := newBoard(t, map[string]string{"ready/142.md": "# story\n"})
+	root := newBoard(t, map[string]string{"acceptance-criteria-approved/142.md": "# story\n"})
 	gg := newFakeGit(t, root)
 	tr, _ := New(root, gg)
-	if err := tr.Claim(context.Background(), filepath.Join(root, "ready", "142.md"), tracker.StatusReady, tracker.StatusTestsInProgress); err != nil {
+	if err := tr.Claim(context.Background(), filepath.Join(root, "acceptance-criteria-approved", "142.md"), tracker.StatusReady, tracker.StatusTestsInProgress); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"mv", filepath.Join("ready", "142.md"), filepath.Join("tests-in-progress", "142.md")}
+	want := []string{"mv", filepath.Join("acceptance-criteria-approved", "142.md"), filepath.Join("acceptance-tests-in-progress", "142.md")}
 	if len(gg.calls) != 1 || strings.Join(gg.calls[0], "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("git calls = %v, want %v", gg.calls, want)
 	}
@@ -622,12 +663,12 @@ func TestClaim_GitMvFromTheFromFolder(t *testing.T) {
 // A file no longer in the from folder is not moved: the error names the
 // ticket, the folder it is in and the status expected.
 func TestClaim_FileNotInFromFolderFails(t *testing.T) {
-	root := newBoard(t, map[string]string{"tests-in-progress/142.md": "# story\n"})
+	root := newBoard(t, map[string]string{"acceptance-tests-in-progress/142.md": "# story\n"})
 	gg := newFakeGit(t, root)
 	tr, _ := New(root, gg)
 	// The handle still points where the run found the ticket.
-	err := tr.Claim(context.Background(), filepath.Join(root, "ready", "142.md"), tracker.StatusReady, tracker.StatusTestsInProgress)
-	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "142 is Tests In Progress, expected Ready: another run may have claimed it") {
+	err := tr.Claim(context.Background(), filepath.Join(root, "acceptance-criteria-approved", "142.md"), tracker.StatusReady, tracker.StatusTestsInProgress)
+	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "142 is Acceptance Tests In Progress, expected Acceptance Criteria Approved: another run may have claimed it") {
 		t.Fatalf("err = %v, want the lost claim", err)
 	}
 	if len(gg.calls) != 0 {
@@ -648,9 +689,9 @@ func (g racingGit) Run(_ context.Context, args ...string) ([]byte, error) {
 // race the check could not.
 func TestClaim_RaceCaughtOnTheReRead(t *testing.T) {
 	root := newBoard(t, map[string]string{"backlog/7.md": "# idea\n"})
-	tr, _ := New(root, racingGit{boardDir: root, elsewhere: "ready"})
+	tr, _ := New(root, racingGit{boardDir: root, elsewhere: "acceptance-criteria-approved"})
 	err := tr.Claim(context.Background(), filepath.Join(root, "backlog", "7.md"), tracker.StatusBacklog, tracker.StatusInRefinement)
-	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "7 is Ready, expected In Refinement") {
+	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "7 is Acceptance Criteria Approved, expected Acceptance Criteria In Progress") {
 		t.Fatalf("err = %v, want the race caught on the re-read", err)
 	}
 }

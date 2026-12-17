@@ -243,11 +243,11 @@ func TestReadyStories_ApprovedThenSentBackThenReady(t *testing.T) {
 		}
 		return path
 	}
-	write("ready", "001-ready")
-	sentBack := write("tests-in-progress", "002-sent-back")
-	write("tests-in-progress", "003-being-written")
-	pickedUp := write("tests-in-progress", "004-picked-up")
-	write("tests-approved", "005-approved")
+	write("acceptance-criteria-approved", "001-ready")
+	sentBack := write("acceptance-tests-in-progress", "002-sent-back")
+	write("acceptance-tests-in-progress", "003-being-written")
+	pickedUp := write("acceptance-tests-in-progress", "004-picked-up")
+	write("acceptance-tests-approved", "005-approved")
 	tr, err := markdown.New(board, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -653,7 +653,7 @@ func TestWaitForPredecessor_EarlierRunsOpenPR(t *testing.T) {
 		}
 	}
 	body := "---\ntype: story\n---\n# 001\n\n## Acceptance Criteria\n\n@UC-7\nScenario: x\n"
-	for dir, id := range map[string]string{"tests-in-review": "001-a", "development-done": "002-b"} {
+	for dir, id := range map[string]string{"acceptance-tests-in-review": "001-a", "development-done": "002-b"} {
 		if err := os.WriteFile(filepath.Join(board, dir, id+".md"), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -668,7 +668,7 @@ func TestWaitForPredecessor_EarlierRunsOpenPR(t *testing.T) {
 	}
 	r := &storyRunner{pending: map[string]string{}, inFlight: open}
 	var d *batch.DeferredError
-	if err := r.waitForPredecessor(context.Background(), batch.Story{ID: "2", UseCase: "UC-7"}); !errors.As(err, &d) || !strings.Contains(d.Reason, "001-a (Tests In Review)") || !strings.Contains(d.Reason, "002-b (Development Done)") {
+	if err := r.waitForPredecessor(context.Background(), batch.Story{ID: "2", UseCase: "UC-7"}); !errors.As(err, &d) || !strings.Contains(d.Reason, "001-a (Acceptance Tests In Review)") || !strings.Contains(d.Reason, "002-b (Development Done)") {
 		t.Errorf("open earlier PR: err = %v (inFlight %v), want a deferral naming #001-a", err, open)
 	}
 	// Stories of this batch's own queue are not "earlier runs".

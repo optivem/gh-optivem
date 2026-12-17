@@ -3,13 +3,16 @@
 // `gh optivem migrate push-side`: it swaps a scaffolded repo's old
 // pr-side.yml for push-side.yml (optivem/gh-optivem#402), and `gh optivem
 // migrate spec`: it merges per-language spec files into one spec.yaml with no
-// results (optivem/gh-optivem#426).
+// results (optivem/gh-optivem#426), and `gh optivem migrate statuses`: it moves
+// an existing board's tickets off the statuses the story flow renamed
+// (optivem/gh-optivem#468).
 // Each WIP-gated acceptance test loses its gate and is disabled with the
 // language's own annotation, the story's ID as the reason
 // (optivem/gh-optivem#391).
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -22,6 +25,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/factory"
+	trackergithub "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/scaffolding/templates"
 	"github.com/optivem/gh-optivem/internal/spec"
 	"github.com/optivem/gh-optivem/internal/spec/generate"
@@ -43,7 +51,87 @@ func newMigrateCmd() *cobra.Command {
 	cmd.AddCommand(newMigrateWipTestsCmd())
 	cmd.AddCommand(newMigratePushSideCmd())
 	cmd.AddCommand(newMigrateSpecCmd())
+	cmd.AddCommand(newMigrateStatusesCmd())
 	return cmd
+}
+
+func newMigrateStatusesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "statuses",
+		Short: "Move a board's tickets off the statuses the story flow renamed",
+		Long: `The story flow renamed six ticket statuses: Ready is Acceptance Criteria
+Approved, Tests In Progress is Acceptance Tests In Progress, Tests In Review is
+Acceptance Tests In Review, Tests Approved is Acceptance Tests Approved, In
+Acceptance is In Acceptance Stage and In Refinement is Acceptance Criteria In
+Progress. Backlog, Code In Progress, Development Done and Done keep their names.
+
+This command moves every ticket of the project's board (project in
+gh-optivem.yaml) that still stands at an old status to its new one: on GitHub
+each open issue's status: label (status:ready becomes
+status:acceptance-criteria-approved, with its native status), on a markdown
+board each old status folder's files (ready/ into
+acceptance-criteria-approved/). Each move is printed. Run it again and nothing
+changes. Commit a markdown board's change.`,
+		Example: `  gh optivem migrate statuses
+  gh optivem migrate statuses -c gh-optivem-shop.yaml`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path, _ := projectconfig.ResolvePath(projectConfigPath)
+			cfg, err := projectconfig.LoadFromPath(path)
+			if err != nil {
+				return fmt.Errorf("migrate statuses: %w", err)
+			}
+			return runMigrateStatuses(cmd.Context(), cfg.Project, nil, cmd.OutOrStdout())
+		},
+	}
+}
+
+// runMigrateStatuses moves the tickets of project's board off the renamed
+// statuses (tracker.RenamedStatuses). gh reaches GitHub (nil: the real gh CLI);
+// a markdown board is migrated on disk.
+func runMigrateStatuses(ctx context.Context, project projectconfig.Project, gh trackergithub.GhRunner, out io.Writer) error {
+	var (
+		moved int
+		err   error
+	)
+	switch project.Provider {
+	case projectconfig.ProviderGitHub:
+		var tr *trackergithub.Tracker
+		if tr, err = trackergithub.New(project.URL, gh); err == nil {
+			moved, err = tr.MigrateStatuses(ctx, out)
+		}
+	case projectconfig.ProviderMarkdown:
+		dir := project.URL
+		if env := os.Getenv(factory.EnvBoardDir); env != "" {
+			dir = env
+		}
+		if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+			return fmt.Errorf("migrate statuses: markdown board %q is not a directory", dir)
+		}
+		moved, err = markdown.MigrateStatuses(dir, out)
+	default:
+		_, err = factory.Open(ctx, project)
+		if err == nil {
+			err = fmt.Errorf("the %s tracker cannot migrate its statuses", project.Provider)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("migrate statuses: %w", err)
+	}
+	if moved == 0 {
+		fmt.Fprintf(out, "Already migrated: no ticket stands at a renamed status (%s); nothing changed.\n", renamedStatusNames())
+		return nil
+	}
+	fmt.Fprintf(out, "Moved %d ticket(s) to the new statuses.\n", moved)
+	return nil
+}
+
+func renamedStatusNames() string {
+	var names []string
+	for _, r := range tracker.RenamedStatuses {
+		names = append(names, r.Old)
+	}
+	return strings.Join(names, ", ")
 }
 
 func newMigrateSpecCmd() *cobra.Command {

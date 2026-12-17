@@ -278,6 +278,29 @@ time. Current state per stage:
 
 ### Story statuses
 
+**The statuses (optivem/gh-optivem#456, #468).** The tracker knows the statuses of
+the story flow, on GitHub and markdown alike. A queue status is a ticket waiting for
+the next worker; between two queues, whoever works on the ticket holds it in an In
+Progress, In Review or In Stage status, so nobody else takes it. Only `gh optivem`
+sets a status, after its checks. A human review has no failure status, and there is
+no Acceptance Criteria Blocked.
+
+| Kind | Statuses |
+|---|---|
+| Queues | Backlog, Selected, Acceptance Criteria Drafted, Acceptance Criteria Approved, Acceptance Tests Drafted, Acceptance Tests Blocked, Acceptance Tests Approved, Code Blocked, Development Done, Acceptance Stage Passed, QA Stage Passed, Done (in production) |
+| Held | Selection In Review, Acceptance Criteria In Progress, Acceptance Criteria In Review, Acceptance Tests In Progress, Acceptance Tests In Review, Acceptance Tests Fix In Progress, Code In Progress, Code Fix In Progress, In Acceptance Stage, In QA Stage, In Production Stage |
+
+Six statuses of the earlier flow were renamed: Ready is Acceptance Criteria Approved,
+In Refinement is Acceptance Criteria In Progress, Tests In Progress / Tests In Review /
+Tests Approved are Acceptance Tests In Progress / In Review / Approved, and In
+Acceptance is In Acceptance Stage. Backlog, Code In Progress, Development Done and Done
+keep their names. The story workflow below (process-flow.yaml) still uses the old
+names, each meaning its new status, until it is removed after the trial.
+`gh optivem migrate statuses` moves an existing board's tickets to the new names
+(GitHub: the `status:` label and native status of each open issue; markdown: the
+status folders); a GitHub ticket still at an old label fails a claim with a pointer to
+the command.
+
 A story's status says who holds it and which side it is on (optivem/gh-optivem#346,
 #389): Tests / Code In Progress, an agent; Tests In Review, a person. It moves in one
 `Tracker.SetStatus` (or `Tracker.Claim`) call; there is no story PR and no `tests` /
@@ -296,7 +319,7 @@ Development Done is never set without a green commit stage of the story's pushed
 **Claiming a story (optivem/gh-optivem#390).** An agent run claims a ticket by moving it:
 the status is the lock. `Tracker.Claim(handle, from, to)` moves the ticket only if it
 stands at `from`, else the step fails with the ticket, the status expected and the one
-found ("US-142 is Tests In Progress, expected Ready: another run may have claimed it"),
+found ("US-142 is Acceptance Tests In Progress, expected Acceptance Criteria Approved: another run may have claimed it"),
 before any agent work and with the ticket unchanged. Claims are made where the side is
 known: refine-ticket's `MARK_IN_REFINEMENT` (Backlog → In Refinement); implement-ticket's
 `MARK_IN_PROGRESS` for a bug or task (Ready → Tests In Progress; a story is left alone
@@ -331,11 +354,13 @@ name no ticket and keep their caps of 2, then halt as before. The reviewer's
 revision cap (2, then the human approves) is unchanged.
 
 The markdown tracker keeps each status as a directory: one directory per
-canonical status (`backlog/`, `in-refinement/`, `ready/`, `tests-in-progress/`,
-`tests-in-review/`, `tests-approved/`, `code-in-progress/`, `development-done/`,
-`in-acceptance/`, `done/`). Directories of the retired names (`todo/`,
-`in-progress/`, `in-review-tests/`, `in-review-code/`) are moved once, with a
-message, when the tracker starts.
+canonical status, named lowercase with hyphens (`backlog/`, `selection-in-review/`,
+`selected/`, `acceptance-criteria-in-progress/`, ..., `in-production-stage/`,
+`done/`). Directories of the retired and renamed names (`todo/`, `in-progress/`,
+`in-review-tests/`, `in-review-code/`, `in-refinement/`, `ready/`,
+`tests-in-progress/`, `tests-in-review/`, `tests-approved/`, `in-acceptance/`) are
+moved once, with a message, when the tracker starts or `gh optivem migrate statuses`
+runs.
 
 Other ticket kinds are unchanged: gh-optivem ends at IN ACCEPTANCE; manual QA (quick functional,
 exploratory and usability testing) happens outside it, and a human sets DONE.

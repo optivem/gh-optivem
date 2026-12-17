@@ -284,16 +284,29 @@ func TestFindIssue_RejectsEmptyAndBadInput(t *testing.T) {
 // left alone.
 func TestSetStatus_EveryStatus(t *testing.T) {
 	want := map[string][2]string{
-		tracker.StatusBacklog:         {"Backlog", ""},
-		tracker.StatusInRefinement:    {"In progress", "status:in-refinement"},
-		tracker.StatusReady:           {"Todo", "status:ready"},
-		tracker.StatusTestsInProgress: {"In progress", "status:tests-in-progress"},
-		tracker.StatusTestsInReview:   {"In review", "status:tests-in-review"},
-		tracker.StatusTestsApproved:   {"Todo", "status:tests-approved"},
-		tracker.StatusCodeInProgress:  {"In progress", "status:code-in-progress"},
-		tracker.StatusDevelopmentDone: {"In progress", "status:development-done"},
-		tracker.StatusInAcceptance:    {"In progress", "status:in-acceptance"},
-		tracker.StatusDone:            {"Done", ""},
+		tracker.StatusBacklog:                      {"Backlog", ""},
+		tracker.StatusSelectionInReview:            {"In review", "status:selection-in-review"},
+		tracker.StatusSelected:                     {"Todo", "status:selected"},
+		tracker.StatusAcceptanceCriteriaInProgress: {"In progress", "status:acceptance-criteria-in-progress"},
+		tracker.StatusAcceptanceCriteriaDrafted:    {"In review", "status:acceptance-criteria-drafted"},
+		tracker.StatusAcceptanceCriteriaInReview:   {"In review", "status:acceptance-criteria-in-review"},
+		tracker.StatusAcceptanceCriteriaApproved:   {"Todo", "status:acceptance-criteria-approved"},
+		tracker.StatusAcceptanceTestsInProgress:    {"In progress", "status:acceptance-tests-in-progress"},
+		tracker.StatusAcceptanceTestsDrafted:       {"In review", "status:acceptance-tests-drafted"},
+		tracker.StatusAcceptanceTestsInReview:      {"In review", "status:acceptance-tests-in-review"},
+		tracker.StatusAcceptanceTestsBlocked:       {"Todo", "status:acceptance-tests-blocked"},
+		tracker.StatusAcceptanceTestsFixInProgress: {"In progress", "status:acceptance-tests-fix-in-progress"},
+		tracker.StatusAcceptanceTestsApproved:      {"Todo", "status:acceptance-tests-approved"},
+		tracker.StatusCodeInProgress:               {"In progress", "status:code-in-progress"},
+		tracker.StatusCodeBlocked:                  {"Todo", "status:code-blocked"},
+		tracker.StatusCodeFixInProgress:            {"In progress", "status:code-fix-in-progress"},
+		tracker.StatusDevelopmentDone:              {"In progress", "status:development-done"},
+		tracker.StatusInAcceptanceStage:            {"In progress", "status:in-acceptance-stage"},
+		tracker.StatusAcceptanceStagePassed:        {"In progress", "status:acceptance-stage-passed"},
+		tracker.StatusInQAStage:                    {"In progress", "status:in-qa-stage"},
+		tracker.StatusQAStagePassed:                {"In progress", "status:qa-stage-passed"},
+		tracker.StatusInProductionStage:            {"In progress", "status:in-production-stage"},
+		tracker.StatusDone:                         {"Done", ""},
 	}
 	if len(want) != len(tracker.Statuses) {
 		t.Fatalf("test covers %d statuses, tracker has %d", len(want), len(tracker.Statuses))
@@ -334,7 +347,7 @@ func TestSetStatus_EveryStatus(t *testing.T) {
 // sets only the native status.
 func TestSetStatus_LabelAlreadySet(t *testing.T) {
 	gh := newFakeRunner(t)
-	gh.on(patchStatusArgs("In review"), issueJSON(42, "status:tests-in-review"), nil)
+	gh.on(patchStatusArgs("In review"), issueJSON(42, "status:acceptance-tests-in-review"), nil)
 	if err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", tracker.StatusTestsInReview); err != nil {
 		t.Fatal(err)
 	}
@@ -386,9 +399,9 @@ func TestSetStatus_PatchErrorFailsLoudly(t *testing.T) {
 func TestSetStatus_LabelErrorFailsLoudly(t *testing.T) {
 	gh := newFakeRunner(t)
 	gh.on(patchStatusArgs("In review"), issueJSON(42), nil)
-	gh.on(addLabelArgs("status:tests-in-review"), nil, errors.New("gh: boom"))
+	gh.on(addLabelArgs("status:acceptance-tests-in-review"), nil, errors.New("gh: boom"))
 	err := mustNew(t, repoURL, gh).SetStatus(context.Background(), "optivem/shop#42", tracker.StatusTestsInReview)
-	if err == nil || !strings.Contains(err.Error(), `add label "status:tests-in-review"`) {
+	if err == nil || !strings.Contains(err.Error(), `add label "status:acceptance-tests-in-review"`) {
 		t.Fatalf("SetStatus: want label error, got %v", err)
 	}
 }
@@ -711,14 +724,14 @@ func nativeIssueJSON(native string) []byte {
 
 // A ticket at from is read, moved (status and label) and read again at to.
 func TestClaim_MovesATicketAtFrom(t *testing.T) {
-	gh := claimRunner(t, issueJSON(42, "status:ready", "P1"), issueJSON(42, "status:tests-in-progress", "P1"))
-	gh.on(patchStatusArgs("In progress"), issueJSON(42, "status:ready", "P1"), nil)
-	gh.on(addLabelArgs("status:tests-in-progress"), []byte(`{}`), nil)
-	gh.on(removeLabelArgs("status:ready"), []byte(`{}`), nil)
+	gh := claimRunner(t, issueJSON(42, "status:acceptance-criteria-approved", "P1"), issueJSON(42, "status:acceptance-tests-in-progress", "P1"))
+	gh.on(patchStatusArgs("In progress"), issueJSON(42, "status:acceptance-criteria-approved", "P1"), nil)
+	gh.on(addLabelArgs("status:acceptance-tests-in-progress"), []byte(`{}`), nil)
+	gh.on(removeLabelArgs("status:acceptance-criteria-approved"), []byte(`{}`), nil)
 	if err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusReady, tracker.StatusTestsInProgress); err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{getIssueArgs("optivem/shop", 42), patchStatusArgs("In progress"), addLabelArgs("status:tests-in-progress"), removeLabelArgs("status:ready"), getIssueArgs("optivem/shop", 42)}
+	want := [][]string{getIssueArgs("optivem/shop", 42), patchStatusArgs("In progress"), addLabelArgs("status:acceptance-tests-in-progress"), removeLabelArgs("status:acceptance-criteria-approved"), getIssueArgs("optivem/shop", 42)}
 	if len(gh.calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", gh.calls, want)
 	}
@@ -731,9 +744,9 @@ func TestClaim_MovesATicketAtFrom(t *testing.T) {
 
 // Backlog carries no label: a claim from Backlog reads the native status.
 func TestClaim_FromBacklogReadsTheNativeStatus(t *testing.T) {
-	gh := claimRunner(t, nativeIssueJSON("Backlog"), issueJSON(42, "status:in-refinement"))
+	gh := claimRunner(t, nativeIssueJSON("Backlog"), issueJSON(42, "status:acceptance-criteria-in-progress"))
 	gh.on(patchStatusArgs("In progress"), nativeIssueJSON("Backlog"), nil)
-	gh.on(addLabelArgs("status:in-refinement"), []byte(`{}`), nil)
+	gh.on(addLabelArgs("status:acceptance-criteria-in-progress"), []byte(`{}`), nil)
 	if err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusBacklog, tracker.StatusInRefinement); err != nil {
 		t.Fatal(err)
 	}
@@ -742,9 +755,9 @@ func TestClaim_FromBacklogReadsTheNativeStatus(t *testing.T) {
 // A ticket not at from is not moved: the error names the ticket, the status
 // found and the status expected.
 func TestClaim_WrongStatusFailsWithoutMoving(t *testing.T) {
-	gh := claimRunner(t, issueJSON(42, "status:tests-in-progress"))
+	gh := claimRunner(t, issueJSON(42, "status:acceptance-tests-in-progress"))
 	err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusReady, tracker.StatusTestsInProgress)
-	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "optivem/shop#42 is Tests In Progress, expected Ready: another run may have claimed it") {
+	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "optivem/shop#42 is Acceptance Tests In Progress, expected Acceptance Criteria Approved: another run may have claimed it") {
 		t.Fatalf("err = %v, want the lost claim", err)
 	}
 	if len(gh.calls) != 1 {
@@ -755,10 +768,10 @@ func TestClaim_WrongStatusFailsWithoutMoving(t *testing.T) {
 // Another run moved the ticket between the check and the move: the re-read
 // finds it not at to and the claim fails loudly.
 func TestClaim_RaceCaughtOnTheReRead(t *testing.T) {
-	gh := claimRunner(t, issueJSON(42, "status:tests-approved"), issueJSON(42, "status:development-done"))
-	gh.on(patchStatusArgs("In progress"), issueJSON(42, "status:tests-approved"), nil)
+	gh := claimRunner(t, issueJSON(42, "status:acceptance-tests-approved"), issueJSON(42, "status:development-done"))
+	gh.on(patchStatusArgs("In progress"), issueJSON(42, "status:acceptance-tests-approved"), nil)
 	gh.on(addLabelArgs("status:code-in-progress"), []byte(`{}`), nil)
-	gh.on(removeLabelArgs("status:tests-approved"), []byte(`{}`), nil)
+	gh.on(removeLabelArgs("status:acceptance-tests-approved"), []byte(`{}`), nil)
 	err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusTestsApproved, tracker.StatusCodeInProgress)
 	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "optivem/shop#42 is Development Done, expected Code In Progress") {
 		t.Fatalf("err = %v, want the race caught on the re-read", err)
@@ -768,7 +781,7 @@ func TestClaim_RaceCaughtOnTheReRead(t *testing.T) {
 // A status that cannot be told (two status labels, a native status needing a
 // label it lacks) fails the claim, never guesses.
 func TestClaim_UntellableStatusFails(t *testing.T) {
-	for _, read := range [][]byte{issueJSON(42, "status:ready", "status:tests-in-review"), nativeIssueJSON("In progress")} {
+	for _, read := range [][]byte{issueJSON(42, "status:acceptance-criteria-approved", "status:acceptance-tests-in-review"), nativeIssueJSON("In progress")} {
 		gh := claimRunner(t, read)
 		if err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusReady, tracker.StatusTestsInProgress); err == nil || errors.Is(err, tracker.ErrClaimLost) {
 			t.Errorf("read %s: err = %v, want a status-cannot-be-told error", read, err)

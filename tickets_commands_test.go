@@ -97,7 +97,7 @@ func TestAcceptanceStartSetsInAcceptanceWithoutSettings(t *testing.T) {
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err != nil {
 		t.Fatal(err)
 	}
-	if !gh.called(setStatus+"In progress") || !gh.called("labels[]=status:in-acceptance") || gh.called("comments") || gh.called("-f state=") {
+	if !gh.called(setStatus+"In progress") || !gh.called("labels[]=status:in-acceptance-stage") || gh.called("comments") || gh.called("-f state=") {
 		t.Errorf("calls: %v", gh.calls)
 	}
 	if !strings.Contains(out.String(), "o/r#5 -> In Acceptance") {

@@ -15,7 +15,7 @@ import (
 // board, links it as blocking the story, and a re-run files nothing new.
 func TestEnsureCoverLegacyBlocker_MarkdownTracker(t *testing.T) {
 	board := t.TempDir()
-	story := filepath.Join(board, "ready", "001-story.md")
+	story := filepath.Join(board, "acceptance-criteria-approved", "001-story.md")
 	if err := os.MkdirAll(filepath.Dir(story), 0o755); err != nil {
 		t.Fatal(err)
 	}

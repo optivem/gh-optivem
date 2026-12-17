@@ -15,15 +15,15 @@ var listArgs = []string{"api", "-H", apiVersionHeader, "--paginate",
 // listOut has one open issue per labelled status (the label decides, whatever
 // the native status), a pull request, an issue in native Backlog with no
 // label and one with no status at all.
-const listOut = `{"number":3,"title":"a","html_url":"https://github.com/optivem/shop/issues/3","labels":[{"name":"status:ready"}],"status":{"name":"Todo"}}
-{"number":4,"title":"pr","html_url":"https://github.com/optivem/shop/pull/4","pull_request":{"url":"x"},"labels":[{"name":"status:ready"}],"status":{"name":"Todo"}}
-{"number":5,"title":"b","html_url":"https://github.com/optivem/shop/issues/5","labels":[{"name":"P1"},{"name":"status:tests-in-review"}],"status":{"name":"In review"}}
+const listOut = `{"number":3,"title":"a","html_url":"https://github.com/optivem/shop/issues/3","labels":[{"name":"status:acceptance-criteria-approved"}],"status":{"name":"Todo"}}
+{"number":4,"title":"pr","html_url":"https://github.com/optivem/shop/pull/4","pull_request":{"url":"x"},"labels":[{"name":"status:acceptance-criteria-approved"}],"status":{"name":"Todo"}}
+{"number":5,"title":"b","html_url":"https://github.com/optivem/shop/issues/5","labels":[{"name":"P1"},{"name":"status:acceptance-tests-in-review"}],"status":{"name":"In review"}}
 {"number":6,"title":"c","html_url":"https://github.com/optivem/shop/issues/6","labels":[{"name":"status:development-done"}],"status":{"name":"In progress"}}
-{"number":8,"title":"e","html_url":"https://github.com/optivem/shop/issues/8","labels":[{"name":"status:in-refinement"}],"status":{"name":"In progress"}}
-{"number":9,"title":"f","html_url":"https://github.com/optivem/shop/issues/9","labels":[{"name":"status:tests-in-progress"}],"status":{"name":"In progress"}}
-{"number":10,"title":"g","html_url":"https://github.com/optivem/shop/issues/10","labels":[{"name":"status:tests-approved"}],"status":{"name":"Todo"}}
+{"number":8,"title":"e","html_url":"https://github.com/optivem/shop/issues/8","labels":[{"name":"status:acceptance-criteria-in-progress"}],"status":{"name":"In progress"}}
+{"number":9,"title":"f","html_url":"https://github.com/optivem/shop/issues/9","labels":[{"name":"status:acceptance-tests-in-progress"}],"status":{"name":"In progress"}}
+{"number":10,"title":"g","html_url":"https://github.com/optivem/shop/issues/10","labels":[{"name":"status:acceptance-tests-approved"}],"status":{"name":"Todo"}}
 {"number":11,"title":"h","html_url":"https://github.com/optivem/shop/issues/11","labels":[{"name":"status:code-in-progress"}],"status":{"name":"In progress"}}
-{"number":12,"title":"i","html_url":"https://github.com/optivem/shop/issues/12","labels":[{"name":"status:in-acceptance"}],"status":{"name":"In progress"}}
+{"number":12,"title":"i","html_url":"https://github.com/optivem/shop/issues/12","labels":[{"name":"status:in-acceptance-stage"}],"status":{"name":"In progress"}}
 {"number":13,"title":"j","html_url":"https://github.com/optivem/shop/issues/13","labels":[],"status":{"name":"Backlog"}}
 {"number":7,"title":"d","html_url":"https://github.com/optivem/shop/issues/7","labels":[]}
 `
@@ -47,10 +47,9 @@ func TestListByStatus_ReadsTheStatusLabel(t *testing.T) {
 		tracker.StatusInAcceptance:    {"12"},
 		tracker.StatusDone:            nil,
 	}
-	if len(cases) != len(tracker.Statuses) {
-		t.Fatalf("test covers %d statuses, tracker has %d", len(cases), len(tracker.Statuses))
-	}
-	for status, want := range cases {
+	// Every other status lists nothing.
+	for _, status := range tracker.Statuses {
+		want := cases[status]
 		got, err := tr.ListByStatus(context.Background(), status)
 		if err != nil {
 			t.Fatalf("%s: %v", status, err)
@@ -122,12 +121,12 @@ func TestOpenRegressions(t *testing.T) {
 // TestListByStatus_OrdersByPriorityThenOldest: P0 first, an unlabelled issue
 // counts as P2, and within a priority the listing's oldest-first order stays.
 func TestListByStatus_OrdersByPriorityThenOldest(t *testing.T) {
-	const out = `{"number":1,"title":"a","html_url":"u/1","labels":[{"name":"P3"},{"name":"status:ready"}]}
-{"number":2,"title":"b","html_url":"u/2","labels":[{"name":"status:ready"}]}
-{"number":3,"title":"c","html_url":"u/3","labels":[{"name":"status:ready"},{"name":"P0"}]}
-{"number":4,"title":"d","html_url":"u/4","labels":[{"name":"P2"},{"name":"status:ready"}]}
-{"number":5,"title":"e","html_url":"u/5","labels":[{"name":"P1"},{"name":"status:ready"}]}
-{"number":6,"title":"f","html_url":"u/6","labels":[{"name":"P0"},{"name":"status:ready"}]}
+	const out = `{"number":1,"title":"a","html_url":"u/1","labels":[{"name":"P3"},{"name":"status:acceptance-criteria-approved"}]}
+{"number":2,"title":"b","html_url":"u/2","labels":[{"name":"status:acceptance-criteria-approved"}]}
+{"number":3,"title":"c","html_url":"u/3","labels":[{"name":"status:acceptance-criteria-approved"},{"name":"P0"}]}
+{"number":4,"title":"d","html_url":"u/4","labels":[{"name":"P2"},{"name":"status:acceptance-criteria-approved"}]}
+{"number":5,"title":"e","html_url":"u/5","labels":[{"name":"P1"},{"name":"status:acceptance-criteria-approved"}]}
+{"number":6,"title":"f","html_url":"u/6","labels":[{"name":"P0"},{"name":"status:acceptance-criteria-approved"}]}
 `
 	f := newFakeRunner(t)
 	f.on(listArgs, []byte(out), nil)

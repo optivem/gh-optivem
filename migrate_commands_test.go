@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 func writeMigrateFixture(t *testing.T, root, rel, fixture string) {
@@ -140,5 +142,47 @@ func TestRunMigrateSpec_MergesThenReportsAlreadyMigrated(t *testing.T) {
 	out.Reset()
 	if err := runMigrateSpec(dir, &out); err != nil || !strings.Contains(out.String(), "Already migrated") {
 		t.Errorf("second run: %q, %v", out.String(), err)
+	}
+}
+
+// `migrate statuses` moves a markdown board's tickets off the statuses the
+// story flow renamed (optivem/gh-optivem#468); a second run changes nothing.
+func TestMigrateStatuses_MarkdownBoard(t *testing.T) {
+	board := t.TempDir()
+	for _, rel := range []string{"ready/001-a.md", "in-acceptance/002-b.md", "code-in-progress/003-c.md"} {
+		p := filepath.Join(board, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("# x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := projectconfig.Project{Provider: projectconfig.ProviderMarkdown, URL: board}
+	var out bytes.Buffer
+	if err := runMigrateStatuses(context.Background(), project, nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"acceptance-criteria-approved/001-a.md", "in-acceptance-stage/002-b.md", "code-in-progress/003-c.md"} {
+		if _, err := os.Stat(filepath.Join(board, rel)); err != nil {
+			t.Errorf("after migration %s: %v", rel, err)
+		}
+	}
+	if !strings.Contains(out.String(), "Moved 2 ticket(s)") {
+		t.Errorf("output = %q", out.String())
+	}
+	out.Reset()
+	if err := runMigrateStatuses(context.Background(), project, nil, &out); err != nil || !strings.Contains(out.String(), "Already migrated") {
+		t.Errorf("second run = %v, %q; want already migrated", err, out.String())
+	}
+}
+
+func TestMigrateStatuses_RefusesAMissingBoardAndNoProvider(t *testing.T) {
+	missing := projectconfig.Project{Provider: projectconfig.ProviderMarkdown, URL: filepath.Join(t.TempDir(), "nope")}
+	if err := runMigrateStatuses(context.Background(), missing, nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("missing board: err = %v", err)
+	}
+	if err := runMigrateStatuses(context.Background(), projectconfig.Project{}, nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "project.provider is required") {
+		t.Errorf("no provider: err = %v", err)
 	}
 }

@@ -20,7 +20,7 @@ func TestComments_ListAddEdit(t *testing.T) {
 		[]byte(`{"id":8,"body":"Picked up by run-a","created_at":"2026-12-14T09:02:00Z","updated_at":"2026-12-14T09:02:00Z"}`), nil)
 	gh.on([]string{"api", "-H", apiVersionHeader, "-X", "PATCH", "repos/optivem/shop/issues/comments/7", "-f", "body=edited"},
 		[]byte(`{"id":7,"body":"edited","created_at":"2026-12-14T09:00:00Z","updated_at":"2026-12-14T09:03:00Z"}`), nil)
-	gh.on(getIssueArgs("optivem/shop", 42), issueJSON(42, "status:tests-in-review"), nil)
+	gh.on(getIssueArgs("optivem/shop", 42), issueJSON(42, "status:acceptance-tests-in-review"), nil)
 	tr := mustNew(t, repoURL, gh)
 	ctx := context.Background()
 	cs, err := tr.Comments(ctx, "optivem/shop#42")

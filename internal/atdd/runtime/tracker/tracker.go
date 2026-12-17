@@ -32,36 +32,92 @@ import (
 	"strings"
 )
 
-// The canonical ticket statuses (optivem/gh-optivem#387, #389): one set,
-// whatever tracker sits behind it. A story moves Backlog -> In Refinement ->
-// Ready -> Tests In Progress -> Tests In Review -> Tests Approved -> Code In
-// Progress -> Development Done -> In Acceptance -> Done. Each adapter maps
-// them onto its own mechanics: GitHub a native status plus one `status:`
-// label (internal/atdd/runtime/tracker/github), markdown one folder per
-// status (internal/atdd/runtime/tracker/markdown).
+// The canonical ticket statuses of the story flow (optivem/gh-optivem#456,
+// #468): one set, whatever tracker sits behind it. A queue status is a ticket
+// waiting for the next worker; between two queues, whoever works on the
+// ticket holds it in an In Progress, In Review or In Stage status, so nobody
+// else takes it. Done means in production. Each adapter maps them onto its own
+// mechanics: GitHub a native status plus one `status:` label
+// (internal/atdd/runtime/tracker/github), markdown one folder per status
+// (internal/atdd/runtime/tracker/markdown).
 const (
-	StatusBacklog         = "Backlog"
-	StatusInRefinement    = "In Refinement"
-	StatusReady           = "Ready"
-	StatusTestsInProgress = "Tests In Progress"
-	StatusTestsInReview   = "Tests In Review"
-	StatusTestsApproved   = "Tests Approved"
-	StatusCodeInProgress  = "Code In Progress"
-	StatusDevelopmentDone = "Development Done"
-	StatusInAcceptance    = "In Acceptance"
-	StatusDone            = "Done"
+	StatusBacklog                      = "Backlog"
+	StatusSelectionInReview            = "Selection In Review"
+	StatusSelected                     = "Selected"
+	StatusAcceptanceCriteriaInProgress = "Acceptance Criteria In Progress"
+	StatusAcceptanceCriteriaDrafted    = "Acceptance Criteria Drafted"
+	StatusAcceptanceCriteriaInReview   = "Acceptance Criteria In Review"
+	StatusAcceptanceCriteriaApproved   = "Acceptance Criteria Approved"
+	StatusAcceptanceTestsInProgress    = "Acceptance Tests In Progress"
+	StatusAcceptanceTestsDrafted       = "Acceptance Tests Drafted"
+	StatusAcceptanceTestsInReview      = "Acceptance Tests In Review"
+	StatusAcceptanceTestsBlocked       = "Acceptance Tests Blocked"
+	StatusAcceptanceTestsFixInProgress = "Acceptance Tests Fix In Progress"
+	StatusAcceptanceTestsApproved      = "Acceptance Tests Approved"
+	StatusCodeInProgress               = "Code In Progress"
+	StatusCodeBlocked                  = "Code Blocked"
+	StatusCodeFixInProgress            = "Code Fix In Progress"
+	StatusDevelopmentDone              = "Development Done"
+	StatusInAcceptanceStage            = "In Acceptance Stage"
+	StatusAcceptanceStagePassed        = "Acceptance Stage Passed"
+	StatusInQAStage                    = "In QA Stage"
+	StatusQAStagePassed                = "QA Stage Passed"
+	StatusInProductionStage            = "In Production Stage"
+	StatusDone                         = "Done"
+)
+
+// The names the story workflow (process-flow.yaml) still uses, each the new
+// status of the same meaning. They go when that workflow is removed.
+const (
+	StatusInRefinement    = StatusAcceptanceCriteriaInProgress
+	StatusReady           = StatusAcceptanceCriteriaApproved
+	StatusTestsInProgress = StatusAcceptanceTestsInProgress
+	StatusTestsInReview   = StatusAcceptanceTestsInReview
+	StatusTestsApproved   = StatusAcceptanceTestsApproved
+	StatusInAcceptance    = StatusInAcceptanceStage
 )
 
 // Statuses lists every canonical status, in flow order.
 var Statuses = []string{
-	StatusBacklog, StatusInRefinement, StatusReady,
-	StatusTestsInProgress, StatusTestsInReview, StatusTestsApproved,
-	StatusCodeInProgress, StatusDevelopmentDone, StatusInAcceptance, StatusDone,
+	StatusBacklog, StatusSelectionInReview, StatusSelected,
+	StatusAcceptanceCriteriaInProgress, StatusAcceptanceCriteriaDrafted,
+	StatusAcceptanceCriteriaInReview, StatusAcceptanceCriteriaApproved,
+	StatusAcceptanceTestsInProgress, StatusAcceptanceTestsDrafted,
+	StatusAcceptanceTestsInReview, StatusAcceptanceTestsBlocked,
+	StatusAcceptanceTestsFixInProgress, StatusAcceptanceTestsApproved,
+	StatusCodeInProgress, StatusCodeBlocked, StatusCodeFixInProgress,
+	StatusDevelopmentDone, StatusInAcceptanceStage, StatusAcceptanceStagePassed,
+	StatusInQAStage, StatusQAStagePassed, StatusInProductionStage, StatusDone,
+}
+
+// StatusRename is one status of an older board and the canonical status it
+// becomes.
+type StatusRename struct{ Old, New string }
+
+// RenamedStatuses maps the statuses of a board made before the story flow
+// (optivem/gh-optivem#468) to the new ones. Code In Progress, Development
+// Done, Backlog and Done keep their names. `gh optivem migrate statuses`
+// moves an existing board's tickets with it.
+var RenamedStatuses = []StatusRename{
+	{"In Refinement", StatusAcceptanceCriteriaInProgress},
+	{"Ready", StatusAcceptanceCriteriaApproved},
+	{"Tests In Progress", StatusAcceptanceTestsInProgress},
+	{"Tests In Review", StatusAcceptanceTestsInReview},
+	{"Tests Approved", StatusAcceptanceTestsApproved},
+	{"In Acceptance", StatusInAcceptanceStage},
+}
+
+// Slug is the lowercase, hyphenated form of a status name ("Tests In Review"
+// is "tests-in-review"): a markdown board's folder, the GitHub label after
+// `status:`.
+func Slug(status string) string {
+	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(status))), "-")
 }
 
 // ErrUnknownStatus is returned (wrapped) for a status name that is not one of
 // Statuses, the retired names (Todo, In progress, In review (tests),
-// In review (code)) included.
+// In review (code)) and the RenamedStatuses (Ready, Tests In Review, ...)
+// included.
 var ErrUnknownStatus = errors.New("unknown status")
 
 // Canonical returns the canonical status named by status, matched
@@ -131,8 +187,9 @@ type NewIssue struct {
 var ErrClaimLost = errors.New("claim lost")
 
 // ClaimLostError is the error of a lost claim: ticket stands at found, the
-// claim expected want. Its text names all three, e.g. "US-142 is Tests In
-// Progress, expected Ready: another run may have claimed it".
+// claim expected want. Its text names all three, e.g. "US-142 is Acceptance
+// Tests In Progress, expected Acceptance Criteria Approved: another run may
+// have claimed it".
 func ClaimLostError(ticket, found, want string) error {
 	return fmt.Errorf("%w: %s is %s, expected %s: another run may have claimed it", ErrClaimLost, ticket, found, want)
 }

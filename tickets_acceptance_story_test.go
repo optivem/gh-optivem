@@ -174,20 +174,20 @@ func junitDir(name string) string {
 func TestAcceptanceStartMovesDevelopmentDoneStoriesOnly(t *testing.T) {
 	gh := &storyGh{issues: map[int]*fakeStory{
 		1: {labels: []string{"status:development-done"}},
-		2: {labels: []string{"status:tests-in-review"}}, // its tests' commit is in the range
-		3: {labels: []string{"status:in-acceptance"}},   // from an earlier run, commit older than --since
-		4: {},                                           // a plain ticket: as before
+		2: {labels: []string{"status:acceptance-tests-in-review"}}, // its tests' commit is in the range
+		3: {labels: []string{"status:in-acceptance-stage"}},        // from an earlier run, commit older than --since
+		4: {},                                                      // a plain ticket: as before
 	}}
 	d, out := storyDeps([]string{"Code (#1)", "Tests (#2)", "Fix (#4)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "start"}); err != nil {
 		t.Fatal(err)
 	}
-	for n, want := range map[int]string{1: "status:in-acceptance", 2: "status:tests-in-review", 3: "status:in-acceptance", 4: "status:in-acceptance"} {
+	for n, want := range map[int]string{1: "status:in-acceptance-stage", 2: "status:acceptance-tests-in-review", 3: "status:in-acceptance-stage", 4: "status:in-acceptance-stage"} {
 		if got := gh.status(t, n); got != want {
 			t.Errorf("#%d: %q, want %q", n, got, want)
 		}
 	}
-	for _, want := range []string{"o/r#1 -> In Acceptance", "o/r#2 is Tests In Review, not Development Done: skipped", "o/r#3 is still In Acceptance from an earlier run", "o/r#3 is already In Acceptance", "o/r#4 -> In Acceptance"} {
+	for _, want := range []string{"o/r#1 -> In Acceptance", "o/r#2 is Acceptance Tests In Review, not Development Done: skipped", "o/r#3 is still In Acceptance from an earlier run", "o/r#3 is already In Acceptance", "o/r#4 -> In Acceptance"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("out lacks %q:\n%s", want, out.String())
 		}
@@ -196,9 +196,9 @@ func TestAcceptanceStartMovesDevelopmentDoneStoriesOnly(t *testing.T) {
 
 func TestAcceptancePassMovesInAcceptanceStoriesToDone(t *testing.T) {
 	gh := &storyGh{issues: map[int]*fakeStory{
-		1: {labels: []string{"status:in-acceptance"}},
+		1: {labels: []string{"status:in-acceptance-stage"}},
 		2: {labels: []string{"status:code-in-progress"}},
-		3: {labels: []string{"status:in-acceptance"}}, // older than --since
+		3: {labels: []string{"status:in-acceptance-stage"}}, // older than --since
 	}}
 	d, _ := storyDeps([]string{"Code (#1)", "(#2)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "pass", RunURL: "http://run/9"}); err != nil {
@@ -223,13 +223,13 @@ func TestAcceptanceFailSendsBackOnlyTheStoryWhoseTestFailed(t *testing.T) {
 	} {
 		t.Run(lang.dir, func(t *testing.T) {
 			gh := &storyGh{issues: map[int]*fakeStory{
-				1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests(lang.failing, "other")}},
-				2: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests(lang.passing)}},
+				1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests(lang.failing, "other")}},
+				2: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests(lang.passing)}},
 			}}
 			// Every other failing test in the fixture is on a story's list, so no regression.
 			others := map[string][]string{"java": {"shouldPlaceOrder"}, "dotnet": {"ShouldRefundOrder"}}[lang.dir]
 			if others != nil {
-				gh.issues[3] = &fakeStory{labels: []string{"status:in-acceptance"}, comments: []string{storyTests(others...)}}
+				gh.issues[3] = &fakeStory{labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests(others...)}}
 			}
 			d, out := storyDeps([]string{"Code (#1)", "Code (#2)"}, gh)
 			if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/7", Results: junitDir(lang.dir)}); err != nil {
@@ -242,7 +242,7 @@ func TestAcceptanceFailSendsBackOnlyTheStoryWhoseTestFailed(t *testing.T) {
 			if !strings.HasPrefix(last, "Acceptance failed: http://run/7") || !strings.Contains(last, lang.failing) || gh.hasLabel(1, "human") {
 				t.Errorf("#1 comment %q labels %v", last, gh.issues[1].labels)
 			}
-			if gh.status(t, 2) != "status:in-acceptance" || len(gh.issues[2].comments) != 1 {
+			if gh.status(t, 2) != "status:in-acceptance-stage" || len(gh.issues[2].comments) != 1 {
 				t.Errorf("#2 must stay In Acceptance: %+v", gh.issues[2])
 			}
 			if len(gh.created) != 0 {
@@ -257,7 +257,7 @@ func TestAcceptanceFailSendsBackOnlyTheStoryWhoseTestFailed(t *testing.T) {
 
 func TestAcceptanceFailSecondSendBackGetsHumanLabel(t *testing.T) {
 	gh := &storyGh{issues: map[int]*fakeStory{
-		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("shouldPlaceOrder", "shouldRejectInvalidQuantity"), "Acceptance failed: http://run/1\n\nThis story's acceptance tests failed"}},
+		1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("shouldPlaceOrder", "shouldRejectInvalidQuantity"), "Acceptance failed: http://run/1\n\nThis story's acceptance tests failed"}},
 	}}
 	d, _ := storyDeps(nil, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/2", Results: junitDir("java")}); err != nil {
@@ -270,7 +270,7 @@ func TestAcceptanceFailSecondSendBackGetsHumanLabel(t *testing.T) {
 
 func TestAcceptanceFailFilesOneRegressionForUnownedTests(t *testing.T) {
 	gh := &storyGh{issues: map[int]*fakeStory{
-		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("ShouldApplyDiscount")}},
+		1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("ShouldApplyDiscount")}},
 	}, repoLabels: map[string]bool{"P0": true}}
 	d, out := storyDeps([]string{"(#1)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/3", Results: junitDir("dotnet")}); err != nil {
@@ -284,7 +284,7 @@ func TestAcceptanceFailFilesOneRegressionForUnownedTests(t *testing.T) {
 		!strings.Contains(c, "labels[]=regression") || !strings.Contains(c, "labels[]=P0") || !strings.Contains(c, "http://run/3") || strings.Contains(c, "ShouldApplyDiscount") {
 		t.Errorf("filed %q", c)
 	}
-	if !gh.repoLabels["regression"] || gh.status(t, 101) != "status:ready" {
+	if !gh.repoLabels["regression"] || gh.status(t, 101) != "status:acceptance-criteria-approved" {
 		t.Errorf("label created %v, bug status %q", gh.repoLabels, gh.status(t, 101))
 	}
 	if gh.status(t, 1) != "status:code-in-progress" || !strings.Contains(out.String(), "o/r#101 filed") {
@@ -310,7 +310,7 @@ func TestAcceptanceFailPlainTicketAsBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := gh.issues[5]
-	if s.closed || gh.status(t, 5) != "status:ready" || !slices.Contains(s.comments, "Acceptance failed: http://run/1") {
+	if s.closed || gh.status(t, 5) != "status:acceptance-criteria-approved" || !slices.Contains(s.comments, "Acceptance failed: http://run/1") {
 		t.Errorf("#5: %+v", s)
 	}
 }
@@ -323,7 +323,7 @@ func TestAcceptanceFailNeverGuesses(t *testing.T) {
 		"missing":      junitDir("nope"),
 		"none failing": junitDir("passing"),
 	} {
-		gh := &storyGh{issues: map[int]*fakeStory{1: {labels: []string{"status:in-acceptance"}}}}
+		gh := &storyGh{issues: map[int]*fakeStory{1: {labels: []string{"status:in-acceptance-stage"}}}}
 		d, _ := storyDeps([]string{"(#1)"}, gh)
 		err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "u", Results: dir})
 		if err == nil || (dir != "" && !strings.Contains(err.Error(), dir)) || (dir == "" && !strings.Contains(err.Error(), "--results")) {
@@ -338,14 +338,14 @@ func TestAcceptanceFailNeverGuesses(t *testing.T) {
 func TestAcceptanceGitHubFailuresStopTheRun(t *testing.T) {
 	for _, sub := range []string{"issues?state=open", "/comments?per_page", "repos/o/r/labels/regression", "-X POST repos/o/r/issues -f title"} {
 		gh := &storyGh{issues: map[int]*fakeStory{
-			1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("nothing")}},
+			1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("nothing")}},
 		}, fail: map[string]error{sub: errors.New("gh api: HTTP 502")}}
 		d, _ := storyDeps([]string{"(#1)"}, gh)
 		if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "u", Results: junitDir("java")}); err == nil {
 			t.Errorf("%s: a 502 must fail the run", sub)
 		}
 	}
-	gh := &storyGh{issues: map[int]*fakeStory{1: {labels: []string{"status:in-acceptance", "status:ready"}}}}
+	gh := &storyGh{issues: map[int]*fakeStory{1: {labels: []string{"status:in-acceptance-stage", "status:acceptance-criteria-approved"}}}}
 	d, _ := storyDeps([]string{"(#1)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "pass", RunURL: "u"}); err == nil {
 		t.Error("two status labels must fail: the status cannot be told")
@@ -368,7 +368,7 @@ func TestRegressionTitle(t *testing.T) {
 // with nothing moved.
 func TestAcceptanceFailMatchesOnClassAndName(t *testing.T) {
 	gh := &storyGh{issues: map[int]*fakeStory{
-		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("com.shop.acceptance.OrderTest#place")}},
+		1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("com.shop.acceptance.OrderTest#place")}},
 	}, repoLabels: map[string]bool{"P0": true}}
 	d, _ := storyDeps([]string{"Code (#1)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/9", Results: junitDir("twoclasses")}); err != nil {
@@ -383,14 +383,14 @@ func TestAcceptanceFailMatchesOnClassAndName(t *testing.T) {
 	}
 
 	old := &storyGh{issues: map[int]*fakeStory{
-		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("place")}},
+		1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("place")}},
 	}}
 	d, _ = storyDeps([]string{"Code (#1)"}, old)
 	err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/9", Results: junitDir("twoclasses")})
 	if err == nil || !strings.Contains(err.Error(), "com.shop.acceptance.CartTest") || !strings.Contains(err.Error(), "com.shop.acceptance.OrderTest") {
 		t.Errorf("bare place over two classes: err = %v, want one naming both", err)
 	}
-	if old.status(t, 1) != "status:in-acceptance" || len(old.issues[1].comments) != 1 || len(old.created) != 0 {
+	if old.status(t, 1) != "status:in-acceptance-stage" || len(old.issues[1].comments) != 1 || len(old.created) != 0 {
 		t.Errorf("nothing may move on an ambiguous match: %+v created %v", old.issues[1], old.created)
 	}
 }
@@ -400,7 +400,7 @@ func TestAcceptanceFailMatchesOnClassAndName(t *testing.T) {
 // human label and files no second regression Bug.
 func TestAcceptanceFailRerunOfTheSameRunChangesNothing(t *testing.T) {
 	gh := &storyGh{issues: map[int]*fakeStory{
-		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("ShouldApplyDiscount")}},
+		1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("ShouldApplyDiscount")}},
 	}, repoLabels: map[string]bool{"P0": true}}
 	for i, run := range []string{"https://github.com/o/r/actions/runs/7", "https://github.com/o/r/actions/runs/7/attempts/2"} {
 		d, out := storyDeps([]string{"Code (#1)"}, gh)
@@ -431,7 +431,7 @@ func TestAcceptanceFailRerunOfTheSameRunChangesNothing(t *testing.T) {
 func TestAcceptanceFailCountsDistinctRuns(t *testing.T) {
 	failed := "Acceptance failed: http://run/1\n\nThis story's acceptance tests failed"
 	gh := &storyGh{issues: map[int]*fakeStory{
-		1: {labels: []string{"status:in-acceptance"}, comments: []string{storyTests("shouldPlaceOrder", "shouldRejectInvalidQuantity"), failed, failed}},
+		1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("shouldPlaceOrder", "shouldRejectInvalidQuantity"), failed, failed}},
 	}}
 	d, out := storyDeps(nil, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/2", Results: junitDir("java")}); err != nil {
