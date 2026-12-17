@@ -201,6 +201,54 @@ func TestMigrateStatuses_MovesRenamedStatusFolders(t *testing.T) {
 	}
 }
 
+// oldBoard is a board holding only the given folders.
+func oldBoard(t *testing.T, dirs ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, d := range dirs {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// An old-layout board (only the first layout's folders) gets every missing
+// canonical status folder from MigrateStatuses and from New, so Verify passes
+// and a second run creates nothing (optivem/gh-optivem#468).
+func TestMigrateStatuses_CreatesMissingStatusFolders(t *testing.T) {
+	root := oldBoard(t, "backlog", "todo", "in-progress", "in-review-tests", "in-review-code", "done")
+	var out strings.Builder
+	if _, err := MigrateStatuses(root, &out); err != nil {
+		t.Fatal(err)
+	}
+	tr, err := New(root, newFakeGit(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Verify(context.Background()); err != nil {
+		t.Fatalf("Verify after MigrateStatuses = %v", err)
+	}
+	if !strings.Contains(out.String(), "created status directory selected/") {
+		t.Errorf("creation not announced:\n%s", out.String())
+	}
+	var again strings.Builder
+	if _, err := MigrateStatuses(root, &again); err != nil || again.Len() != 0 {
+		t.Errorf("second run = %v, %q; want silent", err, again.String())
+	}
+}
+
+func TestNew_CreatesMissingStatusFoldersOnAnOldBoard(t *testing.T) {
+	root := oldBoard(t, "backlog", "todo")
+	tr, err := New(root, newFakeGit(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Verify(context.Background()); err != nil {
+		t.Fatalf("Verify after New = %v", err)
+	}
+}
+
 func TestNew_MigrationRefusesNameClash(t *testing.T) {
 	root := t.TempDir()
 	for _, p := range []string{"in-review-code/a.md", "development-done/a.md"} {
@@ -451,9 +499,10 @@ func TestVerify_HappyPath(t *testing.T) {
 }
 
 func TestVerify_ReportsMissingDirs(t *testing.T) {
-	// Bare empty dir — none of the canonical subdirs exist.
+	// Bare empty dir — none of the canonical subdirs exist. New would create
+	// them, so the tracker is built directly.
 	root := t.TempDir()
-	tr, _ := New(root, newFakeGit(t, root))
+	tr := &Tracker{boardDir: root, git: newFakeGit(t, root)}
 	err := tr.Verify(context.Background())
 	if !errors.Is(err, ErrBoardDirMissing) {
 		t.Fatalf("expected ErrBoardDirMissing, got %v", err)

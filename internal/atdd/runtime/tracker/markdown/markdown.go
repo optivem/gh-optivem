@@ -148,7 +148,7 @@ func New(boardDir string, git GitRunner) (*Tracker, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("markdown: boardDir %q is not a directory", abs)
 	}
-	if _, err := migrateLegacyDirs(abs, migrateOut); err != nil {
+	if _, err := migrateBoard(abs, migrateOut); err != nil {
 		return nil, err
 	}
 	if git == nil {
@@ -185,7 +185,38 @@ var legacyStatusDirs = func() []struct{ legacy, canonical string } {
 // opened; a second run moves nothing. An item whose name already exists in
 // the canonical directory is an error (nothing is overwritten).
 func MigrateStatuses(boardDir string, out io.Writer) (int, error) {
-	return migrateLegacyDirs(boardDir, out)
+	return migrateBoard(boardDir, out)
+}
+
+// migrateBoard moves the retired status directories into their canonical
+// ones, then creates every canonical status directory still missing (each
+// with a .gitkeep so git keeps it), so an old board passes Verify.
+func migrateBoard(boardDir string, out io.Writer) (int, error) {
+	moved, err := migrateLegacyDirs(boardDir, out)
+	if err != nil {
+		return moved, err
+	}
+	return moved, ensureStatusDirs(boardDir, out)
+}
+
+// ensureStatusDirs creates each canonical status directory (StatusDirs) that
+// is absent, with a .gitkeep placeholder, and announces it on out. A board
+// that already has them all is left untouched.
+func ensureStatusDirs(boardDir string, out io.Writer) error {
+	for _, d := range StatusDirs() {
+		p := filepath.Join(boardDir, d)
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			continue
+		}
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			return fmt.Errorf("markdown: create status directory %s/: %w", d, err)
+		}
+		if err := os.WriteFile(filepath.Join(p, ".gitkeep"), nil, 0o644); err != nil {
+			return fmt.Errorf("markdown: create %s/.gitkeep: %w", d, err)
+		}
+		fmt.Fprintf(out, "markdown board: created status directory %s/\n", d)
+	}
+	return nil
 }
 
 // migrateLegacyDirs moves the items of each retired status directory
