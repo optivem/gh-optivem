@@ -1273,8 +1273,10 @@ func (r *Real) commit(ctx context.Context, job *Job) error {
 	return nil
 }
 
-// ValueCommitBase is the commit the ticket's first commit was made on: a
-// failure action undoes the ticket's local commits back to it.
+// ValueCommitBase is the commit the ticket's unpushed commits sit on: the
+// commit its first commit was made on, moved by push to the trunk it rebased
+// onto and then to the pushed commit. A failure action undoes the commits
+// after it, the ones that were not pushed.
 const ValueCommitBase = "commit-base"
 
 // ticketCommit tells whether a commit subject is one of ticket id's commits
@@ -1350,14 +1352,19 @@ func (r *Real) push(ctx context.Context, job *Job) error {
 	if err != nil {
 		return err
 	}
-	if _, err := r.git(ctx, "push", "origin", "HEAD:refs/heads/"+trunk); err != nil {
-		return err
-	}
 	head, err := r.git(ctx, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
+	// The rebase moved the ticket's commits onto the newer trunk: a failed
+	// push undoes them back to that trunk, never to the old base (that
+	// would revert every upstream change in the checkout).
+	job.Values[ValueCommitBase], job.Values[ValueCommitted] = strings.TrimSpace(base), strings.TrimSpace(head)
+	if _, err := r.git(ctx, "push", "origin", "HEAD:refs/heads/"+trunk); err != nil {
+		return err
+	}
 	job.Values[ValuePushed] = strings.TrimSpace(head)
+	job.Values[ValueCommitBase] = strings.TrimSpace(head)
 	job.Values["pushed-onto"] = strings.TrimSpace(base)
 	fmt.Fprintf(r.Out, "#%s: pushed %s to %s.\n", job.Ticket.ID, short(job.Values["pushed"]), trunk)
 	return nil
@@ -1520,12 +1527,14 @@ func (r *Real) park(ctx context.Context, job *Job) error {
 // pushed to.
 func BlockedBranch(id string) string { return "blocked/" + id }
 
-// undoLocalCommits undoes the ticket's commits that were not pushed, keeping
-// their changes in the checkout, so the failure action keeps them with the
-// rest of the unfinished work and the checkout is back at its base.
+// undoLocalCommits undoes the ticket's commits after the last one pushed
+// (all of them when none was), keeping their changes in the checkout, so the
+// failure action keeps them with the rest of the unfinished work and the
+// checkout is back at its base: the last pushed commit, or the commit the
+// first one was made on.
 func (r *Real) undoLocalCommits(ctx context.Context, job *Job) error {
-	base := job.Values[ValueCommitBase]
-	if job.Values[ValueCommitted] == "" || job.Values[ValuePushed] != "" || base == "" {
+	base, committed := job.Values[ValueCommitBase], job.Values[ValueCommitted]
+	if committed == "" || committed == job.Values[ValuePushed] || base == "" {
 		return nil
 	}
 	if _, err := r.git(ctx, "reset", "--mixed", "-q", base); err != nil {

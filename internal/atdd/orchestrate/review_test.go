@@ -3,6 +3,9 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -226,5 +229,74 @@ func TestCheckPushable(t *testing.T) {
 	}
 	if ticketCommit("Code for #40 x", "4") || !ticketCommit("Acceptance tests for #4", "4") {
 		t.Error("ticketCommit matches the ticket number exactly")
+	}
+}
+
+// A push that rebased and then failed is undone back to the trunk it rebased
+// onto, so no upstream change turns into a revert in the checkout.
+func TestPark_AFailedPushIsUndoneOntoTheTrunkItRebasedOnto(t *testing.T) {
+	r := gitRepo(t)
+	bare := withOrigin(t, r)
+	ctx := context.Background()
+	for _, args := range [][]string{{"branch", "-M", "main"}, {"push", "-q", "origin", "main"}, {"remote", "set-head", "origin", "main"}} {
+		if _, err := r.git(ctx, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Someone else pushes upstream.json to trunk.
+	other := t.TempDir()
+	for _, args := range [][]string{{"clone", "-q", bare, other}, {"-C", other, "config", "user.email", "o@example.com"}, {"-C", other, "config", "user.name", "o"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	write(t, other, "upstream.json", "theirs")
+	for _, args := range [][]string{{"add", "."}, {"commit", "-q", "-m", "upstream"}, {"push", "-q", "origin", "HEAD:main"}} {
+		if out, err := exec.Command("git", append([]string{"-C", other}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	write(t, r.Dir, "system/App.java", "code")
+	job := &Job{Setting: Setting{Agent: AcceptanceTestsWriter}, Ticket: Ticket{ID: "4"}, MayChange: []string{"system"}, Values: map[string]string{}}
+	if err := r.commit(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	// The push is refused after the rebase (a hook stands in for a race).
+	hook := filepath.Join(bare, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.push(ctx, job); err == nil {
+		t.Fatal("the push is refused")
+	}
+	if err := r.undoLocalCommits(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := r.dirty(ctx)
+	if len(files) != 1 || files[0] != "system/App.java" {
+		t.Errorf("only the ticket's change is left to park, no upstream revert: %v", files)
+	}
+}
+
+// After a pushed attempt, a later attempt's commit that was not pushed is
+// undone back to the pushed commit and parked with the rest.
+func TestPark_UndoesTheCommitsAfterTheLastPush(t *testing.T) {
+	r := gitRepo(t)
+	ctx := context.Background()
+	pushed, _ := r.git(ctx, "rev-parse", "HEAD")
+	job := &Job{Setting: Setting{Agent: CodeWriter}, Ticket: Ticket{ID: "4"}, MayChange: []string{"system"},
+		Values: map[string]string{ValuePushed: strings.TrimSpace(pushed), ValueCommitted: strings.TrimSpace(pushed), ValueCommitBase: strings.TrimSpace(pushed)}}
+	write(t, r.Dir, "system/App.java", "fix")
+	if err := r.commit(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.undoLocalCommits(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if head, _ := r.git(ctx, "rev-parse", "HEAD"); head != pushed {
+		t.Errorf("HEAD = %s, want back at the pushed %s", head, pushed)
+	}
+	if files, _ := r.dirty(ctx); len(files) != 1 {
+		t.Errorf("the second attempt's change is kept to park: %v", files)
 	}
 }
