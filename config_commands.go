@@ -408,7 +408,9 @@ A latest/legacy config pair (gh-optivem-<x>.yaml and gh-optivem-<x>-legacy.yaml,
 which differ only in system-test.config) is merged into the latest file: it
 gains system-test.suites (latest, legacy) and the legacy file is removed; run
 the legacy suite with ` + "`-c gh-optivem-<x>.yaml ... --suite legacy`" + `. A pair
-that differs anywhere else is refused, naming the differing keys.
+that differs anywhere else (for example a legacy suite with its own dsl-core
+path) is kept apart on purpose: both files stay, each is migrated as a config
+of its own, and the output names the differing keys.
 
 Existing comments and key ordering are preserved so hand-edited files
 keep their context.`,

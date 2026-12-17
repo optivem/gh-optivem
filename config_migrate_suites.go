@@ -2,7 +2,9 @@
 // latest/legacy config pair (gh-optivem-<x>.yaml and gh-optivem-<x>-legacy.yaml,
 // which differ only in system-test.config) into the one config: the latest
 // file gains system-test.suites (latest, legacy) and the legacy file is
-// removed.
+// removed. A pair that differs anywhere else is kept apart on purpose (a whole
+// parallel test setup, e.g. its own dsl-core path): both files stay and each
+// is migrated as a config of its own.
 package main
 
 import (
@@ -59,6 +61,12 @@ func mergeLegacyPair(out io.Writer, path string) (string, error) {
 		return path, nil
 	}
 	latestCfg, legacyCfg, err := comparePair(latest, legacy)
+	var kept *keptPairError
+	if errors.As(err, &kept) {
+		fmt.Fprintf(out, "%s kept apart from %s: they differ beyond system-test.config (in %s), so it stays a config of its own\n",
+			path, otherOf(path, latest, legacy), strings.Join(kept.keys, ", "))
+		return path, nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -89,9 +97,28 @@ func comparePair(latest, legacy string) (string, string, error) {
 		return "", "", fmt.Errorf("config migrate: cannot merge %s into %s: both need system-test.config", legacy, latest)
 	}
 	if !reflect.DeepEqual(a, b) {
-		return "", "", fmt.Errorf("config migrate: cannot merge %s into %s: they differ beyond system-test.config (in %s); make them equal or keep both", legacy, latest, strings.Join(differingKeys(a, b), ", "))
+		return "", "", &keptPairError{latest: latest, legacy: legacy, keys: differingKeys(a, b)}
 	}
 	return aCfg, bCfg, nil
+}
+
+// keptPairError says a latest/legacy pair differs beyond system-test.config,
+// so it is kept as two configs instead of merged.
+type keptPairError struct {
+	latest, legacy string
+	keys           []string
+}
+
+func (e *keptPairError) Error() string {
+	return fmt.Sprintf("config migrate: %s and %s differ beyond system-test.config (in %s), so they stay separate configs", e.latest, e.legacy, strings.Join(e.keys, ", "))
+}
+
+// otherOf returns the file of the pair that is not path.
+func otherOf(path, latest, legacy string) string {
+	if path == legacy {
+		return latest
+	}
+	return legacy
 }
 
 // pairContent reads a config as plain data without schema-version and

@@ -74,21 +74,41 @@ func TestMergeLegacyPair_FromLatestOrLegacy(t *testing.T) {
 	}
 }
 
-func TestMergeLegacyPair_RefusesPairThatDiffers(t *testing.T) {
-	dir := t.TempDir()
-	latest, legacy := seedLegacyPair(t, dir, "monolith-java")
+// seedKeptPair writes a latest/legacy pair that differs beyond
+// system-test.config, so it is kept apart on purpose.
+func seedKeptPair(t *testing.T, dir, name string) (string, string) {
+	t.Helper()
+	latest, legacy := seedLegacyPair(t, dir, name)
 	raw, _ := os.ReadFile(legacy)
 	if err := os.WriteFile(legacy, append(raw, []byte("\nlegacy-note: kept apart\n")...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.ReadFile(latest)
-	_, err := mergeLegacyPair(&bytes.Buffer{}, latest)
-	if err == nil || !strings.Contains(err.Error(), "differ beyond system-test.config") || !strings.Contains(err.Error(), "legacy-note") {
-		t.Errorf("err = %v; want a refusal naming legacy-note", err)
-	}
-	after, _ := os.ReadFile(latest)
-	if !bytes.Equal(before, after) || !fileExists(legacy) {
-		t.Error("a refused merge must leave both files untouched")
+	return latest, legacy
+}
+
+func TestMergeLegacyPair_KeepsPairThatDiffers(t *testing.T) {
+	for _, from := range []string{"latest", "legacy"} {
+		dir := t.TempDir()
+		latest, legacy := seedKeptPair(t, dir, "monolith-java")
+		path := latest
+		if from == "legacy" {
+			path = legacy
+		}
+		beforeLatest, _ := os.ReadFile(latest)
+		beforeLegacy, _ := os.ReadFile(legacy)
+		var out bytes.Buffer
+		got, err := mergeLegacyPair(&out, path)
+		if err != nil || got != path {
+			t.Fatalf("from %s: mergeLegacyPair = %q, %v; want %q, nil", from, got, err, path)
+		}
+		if !strings.Contains(out.String(), "kept apart") || !strings.Contains(out.String(), "legacy-note") {
+			t.Errorf("from %s: output %q names no kept pair and its differing key", from, out.String())
+		}
+		afterLatest, _ := os.ReadFile(latest)
+		afterLegacy, _ := os.ReadFile(legacy)
+		if !bytes.Equal(beforeLatest, afterLatest) || !bytes.Equal(beforeLegacy, afterLegacy) {
+			t.Errorf("from %s: a kept pair must leave both files untouched", from)
+		}
 	}
 }
 
@@ -120,4 +140,31 @@ func TestConfigMigrateAllConfigs_MergesPairs(t *testing.T) {
 	}
 	assertMerged(t, aLatest, aLegacy)
 	assertMerged(t, bLatest, bLegacy)
+}
+
+func TestConfigMigrateAllConfigs_KeepsPairThatDiffersAndMergesTheRest(t *testing.T) {
+	dir := t.TempDir()
+	keptLatest, keptLegacy := seedKeptPair(t, dir, "monolith-dotnet")
+	aLatest, aLegacy := seedLegacyPair(t, dir, "monolith-java")
+	for _, p := range []string{keptLatest, keptLegacy} {
+		if _, err := runConfigMigrate(p); err != nil {
+			t.Fatalf("pre-migrate %s: %v", p, err)
+		}
+	}
+	beforeLatest, _ := os.ReadFile(keptLatest)
+	beforeLegacy, _ := os.ReadFile(keptLegacy)
+	t.Chdir(dir)
+	prev := projectConfigPath
+	t.Cleanup(func() { projectConfigPath = prev })
+	projectConfigPath = ""
+	var out bytes.Buffer
+	if err := runConfigForAll(&out, dir, "config migrate", migrateAndReport); err != nil {
+		t.Fatalf("migrate --all-configs: %v\n%s", err, out.String())
+	}
+	assertMerged(t, aLatest, aLegacy)
+	afterLatest, _ := os.ReadFile(keptLatest)
+	afterLegacy, _ := os.ReadFile(keptLegacy)
+	if !bytes.Equal(beforeLatest, afterLatest) || !bytes.Equal(beforeLegacy, afterLegacy) {
+		t.Error("--all-configs must leave a kept pair untouched")
+	}
 }
