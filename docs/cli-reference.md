@@ -553,8 +553,8 @@ Each agent is a setting of the one loop:
 | Success | Acceptance Tests Drafted | Development Done |
 | Failure | Acceptance Tests Blocked | Code Blocked |
 | May change | the test paths | the system paths, the use cases and business rules |
-| Checks | the tests compile, fail for the right reason, check an outcome; every criterion the ticket names (UC-NNN.M) has a failing test | the story's tests (enabled first) pass, the approved tests are unchanged |
-| Success action | disable the tests with the ticket number, commit, push, write their names on the ticket | commit, push, the commit stage of that commit is green |
+| Checks | the tests compile, fail for the right reason, check an outcome; every criterion the ticket names (UC-NNN.M) has a failing test | the story's tests (enabled first) pass, channel by channel, API before UI; the component tests and the mutation gate pass where the repo turns its inner loop on (`inner-loop.mode: test-after`); the approved tests are unchanged |
+| Success action | disable the tests with the ticket number, commit, push, write their names on the ticket | tidy-up when the repo's own signal (`refactor-signal.command`) fires on the changed system files (a refactorer, then the story's tests again), commit (with the enabled tests), push, the commit stage of that commit is green |
 | Retries | `--retries`, default 1 | `--retries`, default 1 |
 
 - Only the checks declare success; the agent can only report failure (`gh optivem output write failure=<reason>`). Agents never commit and never set a status. Every agent is first checked for changes outside its paths; the path hook blocks forbidden reads and edits while it works (the acceptance tests writer cannot read the system's code). An agent may run only the commands its step needs (`gh optivem system-test compile`, `system-test run`, `system start`, `output write`: never git, a status or the cloud), and the user's personal Claude settings do not apply to it (`--setting-sources project,local`). The acceptance tests writer works in a checkout without the system's implementation code: a sparse checkout while it runs, put back before the checks (a crashed run's is put back by the next run; a checkout that is sparse already is left as it is).
@@ -564,6 +564,7 @@ Each agent is a setting of the one loop:
 - A P0 ticket (label `P0`) is taken first; otherwise the code writer first (closest to Done), oldest first. No ticket is claimed while the pipeline is red: a regression bug is open, or the newest commit stage run on trunk failed.
 - The acceptance tests writer takes no ticket while `stories.review-limit` x `stories.reviewers` tickets wait in Acceptance Tests Drafted or In Review (`--wip-limit` overrides it).
 - Stories and bugs only: a task is skipped (it still runs through `implement`), an unknown ticket type is refused.
+- The system is started before each test run and recreated (`system start --restart`) only when a migration or a stub changed.
 - With `--parallel`, the queues read each ticket's use case; a ticket that stops the run (a broken environment) lets the running ones end, and no new ticket starts. The WIP limit counts the tests being written too.
 - The checkout must be clean. The session commits and pushes to trunk; each agent's prompt and outputs are kept under the system temp folder (`gh-optivem/orchestrate/<time>`).
 

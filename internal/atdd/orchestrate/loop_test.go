@@ -210,10 +210,10 @@ func (r *rig) step(name string) Step {
 
 func (r *rig) loop(opts Options) *Loop {
 	checks, actions := map[string]Step{}, map[string]Step{}
-	for _, n := range []string{CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing, CheckStoryTestsPass, CheckApprovedTestsUnchanged} {
+	for _, n := range []string{CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing, CheckStoryTestsPass, CheckApprovedTestsUnchanged, CheckInnerLoop} {
 		checks[n] = r.step(n)
 	}
-	for _, n := range []string{ActionEnableTests, ActionDisableTests, ActionCommit, ActionPush, ActionCommitStageGreen, ActionPark, ActionRecordTests, ActionResume} {
+	for _, n := range []string{ActionEnableTests, ActionDisableTests, ActionCommit, ActionPush, ActionCommitStageGreen, ActionPark, ActionRecordTests, ActionResume, ActionTidyUp} {
 		actions[n] = r.step(n)
 	}
 	return New(Deps{Tracker: r.tr, Pipeline: r.pipe, Launcher: r.agent, Workspace: r.ws, Checks: checks, Actions: actions, Out: &r.out}, opts)
@@ -250,8 +250,8 @@ func TestSettings_TheAutonomousSessionTable(t *testing.T) {
 		code.Success != tracker.StatusDevelopmentDone || code.Failure != tracker.StatusCodeBlocked {
 		t.Errorf("code writer statuses = %+v", code)
 	}
-	if !reflect.DeepEqual(code.MayChange, []string{PathsSystem, PathsUseCases}) || !reflect.DeepEqual(code.Checks, []string{CheckStoryTestsPass, CheckApprovedTestsUnchanged}) ||
-		!reflect.DeepEqual(code.SuccessAction, []string{ActionCommit, ActionPush, ActionCommitStageGreen}) {
+	if !reflect.DeepEqual(code.MayChange, []string{PathsSystem, PathsUseCases}) || !reflect.DeepEqual(code.Checks, []string{CheckStoryTestsPass, CheckInnerLoop, CheckApprovedTestsUnchanged}) ||
+		!reflect.DeepEqual(code.SuccessAction, []string{ActionTidyUp, ActionCommit, ActionPush, ActionCommitStageGreen}) {
 		t.Errorf("code writer = %+v", code)
 	}
 	for _, s := range Settings() {
@@ -302,7 +302,7 @@ func TestRun_CodeWriterSuccess(t *testing.T) {
 	if got := r.tr.status["h2"]; got != tracker.StatusDevelopmentDone {
 		t.Fatalf("status = %q", got)
 	}
-	want := []string{"enable-tests#2@0", "story-tests-pass#2@1", "approved-tests-unchanged#2@1", "commit#2@1", "push#2@1", "commit-stage-green#2@1"}
+	want := []string{"enable-tests#2@0", "story-tests-pass#2@1", "component-tests-and-mutation#2@1", "approved-tests-unchanged#2@1", "tidy-up#2@1", "commit#2@1", "push#2@1", "commit-stage-green#2@1"}
 	if !reflect.DeepEqual(r.steps, want) {
 		t.Errorf("steps = %v", r.steps)
 	}

@@ -130,6 +130,7 @@ func (r *Real) Deps() (Deps, error) {
 			CheckEveryCriterionHasFailing: r.everyCriterionHasFailing,
 			CheckStoryTestsPass:           r.storyTestsPass,
 			CheckApprovedTestsUnchanged:   r.approvedTestsUnchanged,
+			CheckInnerLoop:                r.innerLoop,
 		},
 		Actions: map[string]Step{
 			ActionEnableTests:      r.enableTests,
@@ -140,6 +141,7 @@ func (r *Real) Deps() (Deps, error) {
 			ActionPark:             r.park,
 			ActionRecordTests:      r.recordTests,
 			ActionResume:           r.resume,
+			ActionTidyUp:           r.tidyUp,
 		},
 		Out: r.Out,
 	}, nil
@@ -725,7 +727,7 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 		return clauderun.Options{}, fmt.Errorf("read #%s: %w", job.Ticket.ID, err)
 	}
 	read, write := testsWriterRead, testsWriterWrite
-	if job.Setting.Agent == CodeWriter {
+	if job.Setting.Agent != AcceptanceTestsWriter {
 		read, write = codeWriterRead, codeWriterWrite
 	}
 	placeholders := r.Cfg.PlaceholderMap()
@@ -745,8 +747,12 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 	}
 	base := filepath.Join(logs, fmt.Sprintf("%s-%s-%d", job.Ticket.ID, job.Setting.Agent, job.Attempt))
 	num, _ := strconv.Atoi(job.Ticket.ID)
-	changed := ""
-	if job.Failure != "" {
+	changed, failure, checklist := "", job.Failure, ""
+	if job.Setting.Agent == ActionTidyUp {
+		// The tidy-up's to-do is the repo's findings, not a failure.
+		failure, checklist = "", job.Failure
+	}
+	if failure != "" {
 		changed = "(see the failure above)"
 	}
 	return clauderun.Options{
@@ -762,12 +768,13 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 		SystemImplementationPaths: r.Cfg.SystemImplementationPaths(),
 		HasExternalSystems:        r.Cfg.HasExternalSystems(),
 		AcceptanceCriteria:        body,
-		VerifyFailureOutput:       job.Failure,
+		VerifyFailureOutput:       failure,
 		ChangedFiles:              changed,
 		Language:                  r.Cfg.SystemTest.Lang,
 		NodeParams: map[string]string{
 			"channel":    strings.Join(r.Cfg.Channels, ", "),
 			"test-names": job.Values[OutputTestNames],
+			"checklist":  checklist,
 		},
 		Placeholders:    placeholders,
 		OverrideText:    agentRules,
@@ -832,10 +839,45 @@ func (r *Real) runStoryTests(ctx context.Context, job *Job, check string) (out s
 	if len(names) == 0 {
 		return "", Fail(check, "the agent named no test (gh optivem output write test-names=...), so no test can be run")
 	}
-	if out, err := r.self(ctx, "system", "start"); err != nil {
-		return "", Broken("the system does not start:\n" + tail(out, 30))
+	if err := r.startSystem(ctx); err != nil {
+		return "", err
 	}
 	return r.self(ctx, "system-test", "run", "--suite", "acceptance", "--test", strings.Join(names, "|"), "--membership-probe")
+}
+
+// startSystem starts the system; it is recreated (--restart) only when a
+// migration or a stub changed in the checkout (#456 Control 32), else a plain
+// start rebuilds just the services whose code changed.
+func (r *Real) startSystem(ctx context.Context) error {
+	files, err := r.dirty(ctx)
+	if err != nil {
+		return err
+	}
+	args := []string{"system", "start"}
+	if actions.SystemStartNeedsRestart(r.Cfg, files) {
+		args = append(args, "--restart")
+	}
+	if out, err := r.self(ctx, args...); err != nil {
+		return Broken("the system does not start:\n" + tail(out, 30))
+	}
+	return nil
+}
+
+// channelOrder is the channels to verify, API before UI (#456 Control 30):
+// api first, ui last, the others between in their configured order.
+func channelOrder(channels []string) []string {
+	rank := func(c string) int {
+		switch strings.ToLower(c) {
+		case "api":
+			return 0
+		case "ui":
+			return 2
+		}
+		return 1
+	}
+	out := slices.Clone(channels)
+	slices.SortStableFunc(out, func(a, b string) int { return rank(a) - rank(b) })
+	return out
 }
 
 // testsFailForRightReason: the new tests run and fail, for a test-level
@@ -918,21 +960,107 @@ func (r *Real) everyCriterionHasFailing(ctx context.Context, job *Job) error {
 	return nil
 }
 
-// storyTestsPass: the story's tests, enabled by enable-tests, pass.
+// storyTestsPass: the story's tests, enabled by enable-tests, pass, channel
+// by channel, API before UI; the first channel that fails is the failure.
+// A repo with no channels runs them over the whole acceptance suite.
 func (r *Real) storyTestsPass(ctx context.Context, job *Job) error {
-	out, err := r.runStoryTests(ctx, job, CheckStoryTestsPass)
-	var f *Failure
-	if errors.As(err, &f) || errors.Is(err, ErrBrokenEnvironment) {
+	names := testNames(job)
+	if len(names) == 0 {
+		return Fail(CheckStoryTestsPass, "no test of the story is enabled, so none can be run")
+	}
+	if err := r.startSystem(ctx); err != nil {
 		return err
 	}
-	passed, _, broken := actions.ClassifyTestRun(out, err)
-	switch {
-	case passed:
-		return nil
-	case broken != "":
-		return Broken(broken + "\n" + tail(out, 30))
+	suites := []string{"acceptance"}
+	if chs := channelOrder(r.Cfg.Channels); len(chs) > 0 {
+		suites = suites[:0]
+		for _, c := range chs {
+			suites = append(suites, "acceptance-"+c)
+		}
 	}
-	return Fail(CheckStoryTestsPass, "the story's tests fail:\n"+tail(out, 60))
+	for _, suite := range suites {
+		out, err := r.self(ctx, "system-test", "run", "--suite", suite, "--test", strings.Join(names, "|"), "--membership-probe")
+		passed, _, broken := actions.ClassifyTestRun(out, err)
+		switch {
+		case passed:
+			continue
+		case broken != "":
+			return Broken(broken + "\n" + tail(out, 30))
+		}
+		return Fail(CheckStoryTestsPass, fmt.Sprintf("the story's tests fail on %s:\n%s", suite, tail(out, 60)))
+	}
+	return nil
+}
+
+// innerLoop: the component tests and the mutation gate pass for every
+// component whose inner loop the repo turns on (inner-loop.mode test-after,
+// #456 Control 31), as the story workflow's verify-inner-loop runs them.
+func (r *Real) innerLoop(ctx context.Context, job *Job) error {
+	channels := r.Cfg.Channels
+	if len(channels) == 0 {
+		channels = []string{""}
+	}
+	seen := map[string]bool{}
+	for _, ch := range channelOrder(channels) {
+		il, component := r.Cfg.InnerLoopForChannel(ch)
+		if component == "" || seen[component] {
+			continue
+		}
+		seen[component] = true
+		switch il.EffectiveMode() {
+		case projectconfig.InnerLoopNone:
+			continue
+		case projectconfig.InnerLoopTDD:
+			return fmt.Errorf("the %s component's inner loop is tdd, which the autonomous session does not run: set inner-loop.mode to test-after or none", component)
+		}
+		if out, err := r.self(ctx, "component-test", "run", "--component", component, "--suite", "component"); err != nil {
+			return Fail(CheckInnerLoop, fmt.Sprintf("the %s component tests fail:\n%s", component, tail(out, 60)))
+		}
+		if out, err := r.self(ctx, "component-test", "mutation", "--component", component); err != nil {
+			return Fail(CheckInnerLoop, fmt.Sprintf("the %s mutation gate fails:\n%s", component, tail(out, 60)))
+		}
+	}
+	return nil
+}
+
+// tidyUp runs the repo's own tidy-up signal over the changed system files;
+// when it fires, a refactorer (system-refactorer, the code writer's scope)
+// resolves the findings without changing behaviour, then it may have changed
+// only the code writer's paths and the story's tests must still pass.
+func (r *Real) tidyUp(ctx context.Context, job *Job) error {
+	fired, checklist, err := actions.RefactorSignal(r.Cfg, r.Dir, r.Out)
+	if err != nil || !fired {
+		return err
+	}
+	snap, err := r.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	tidy := *job
+	tidy.Setting.Agent, tidy.Setting.Instructions = ActionTidyUp, "system-refactorer"
+	tidy.Failure = checklist
+	rep, err := r.Launch(ctx, tidy)
+	if err != nil {
+		return fmt.Errorf("launch the tidy-up: %w", err)
+	}
+	if rep.Failed {
+		return Fail(ActionTidyUp, rep.Reason)
+	}
+	changed, err := r.Changed(ctx, snap)
+	if err != nil {
+		return err
+	}
+	if out := outside(changed, job.MayChange); len(out) > 0 {
+		return Fail(ActionTidyUp, "the tidy-up changed files outside the code writer's paths: "+strings.Join(out, ", "))
+	}
+	if err := r.storyTestsPass(ctx, job); err != nil {
+		var f *Failure
+		if errors.As(err, &f) {
+			return Fail(ActionTidyUp, "the story's tests fail after the tidy-up: "+f.Reason)
+		}
+		return err
+	}
+	return nil
 }
 
 // approvedTestsUnchanged: the test side differs from the last commit only by

@@ -358,7 +358,14 @@ stage wait. Only the checks declare success; the agent can only report failure. 
 the retries (one by default) the ticket goes to its Blocked status with the failure on
 it; a fix that changed nothing about the failure stops early, and a broken test
 environment stops the run. A P0 is taken first, and no ticket is claimed while the
-pipeline is red. Hooks only block an agent's forbidden reads and edits.
+pipeline is red. Hooks only block an agent's forbidden reads and edits. The code step
+also keeps this workflow's channel order (API before UI), its inner loop (component
+tests and mutation where turned on), its restart-on-migration-or-stub rule and its
+tidy-up on the repo's own signal. A crashed run's ticket is resumed from its pick-up
+comments and its pushed commit; tickets run in parallel (`--parallel`) in the batch's
+per-story checkouts, one use case at a time; agents run only their step's commands,
+without personal settings, and the tests writer's checkout is sparse (no system
+code). A Blocked ticket's unfinished work is pushed to `blocked/<number>`.
 
 ### One retry per gate, then a person
 

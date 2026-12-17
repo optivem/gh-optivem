@@ -40,6 +40,7 @@ const (
 	CheckEveryCriterionHasFailing = "every-criterion-has-a-failing-test"
 	CheckStoryTestsPass           = "story-tests-pass"
 	CheckApprovedTestsUnchanged   = "approved-tests-unchanged"
+	CheckInnerLoop                = "component-tests-and-mutation"
 )
 
 // The actions: Prepare runs once after the claim, before the first agent;
@@ -54,6 +55,10 @@ const (
 	ActionCommitStageGreen = "commit-stage-green"
 	ActionPark             = "park"
 	ActionRecordTests      = "record-tests"
+	// ActionTidyUp runs the repo's own tidy-up signal over the changed
+	// system files; when it fires, a refactorer tidies them and the story's
+	// tests must still pass (#456 Control 34).
+	ActionTidyUp = "tidy-up"
 	// ActionResume is run first on a ticket a crashed run left in its In
 	// Progress status (#456 Control 46, restart): it finds the steps that
 	// run finished and committed, restores their results into the job and
@@ -119,8 +124,8 @@ func Settings() []Setting {
 			Failure:       tracker.StatusCodeBlocked,
 			MayChange:     []string{PathsSystem, PathsUseCases},
 			Prepare:       []string{ActionEnableTests},
-			Checks:        []string{CheckStoryTestsPass, CheckApprovedTestsUnchanged},
-			SuccessAction: []string{ActionCommit, ActionPush, ActionCommitStageGreen},
+			Checks:        []string{CheckStoryTestsPass, CheckInnerLoop, CheckApprovedTestsUnchanged},
+			SuccessAction: []string{ActionTidyUp, ActionCommit, ActionPush, ActionCommitStageGreen},
 			FailureAction: []string{ActionPark},
 			Resume:        ActionResume,
 			Retries:       DefaultRetries,

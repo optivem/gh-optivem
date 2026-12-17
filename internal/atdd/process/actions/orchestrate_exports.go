@@ -2,9 +2,12 @@ package actions
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/outlog"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
@@ -62,4 +65,27 @@ func StoryCriteriaFailing(repoPath string, ids []string) (skip string, problems 
 		}
 	}
 	return "", problems, nil
+}
+
+// SystemStartNeedsRestart tells whether a change to files needs the system
+// recreated (`gh optivem system start --restart`): a migration or a
+// registered external system's stub mappings changed. Any other change is
+// picked up by a plain `system start`.
+func SystemStartNeedsRestart(cfg *projectconfig.Config, files []string) bool {
+	return systemStartNeedsRestart(cfg, files)
+}
+
+// RefactorSignal runs the repo's own tidy-up signal (refactor-signal.command)
+// over the system files changed in repoPath since it left trunk, as the story
+// workflow's refactor step does: fired when the findings pass
+// refactor-signal.max-findings, with the refactorer's checklist. No command
+// configured, or no system file changed, never fires.
+func RefactorSignal(cfg *projectconfig.Config, repoPath string, out io.Writer) (fired bool, checklist string, err error) {
+	a := actions{deps: Deps{Config: cfg, RepoPath: repoPath, Out: outlog.Default(out)}.withDefaults()}
+	ctx := statemachine.NewContext()
+	if o := a.checkRefactorSignal(ctx); o.Err != nil {
+		return false, "", o.Err
+	}
+	fired, _ = ctx.State[CtxKeyRefactorSignal].(bool)
+	return fired, ctx.GetString("checklist"), nil
 }
