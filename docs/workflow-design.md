@@ -340,6 +340,26 @@ fails loudly. Markdown `git mv`s the file out of the `from` folder; a file no lo
 there fails the claim. Refinement now moves the ticket on GitHub too (#290's
 "refinement must not move the ticket" is reversed).
 
+### The autonomous session
+
+**`gh optivem orchestrate` (optivem/gh-optivem#456, #469).** The story flow's
+replacement for the story part of this workflow, beside it until the trial: a small
+program plus hooks, not hooks alone. The program (`internal/atdd/orchestrate`) runs one
+loop: look up the next ticket (again each turn), claim it into its In Progress status,
+launch a fresh agent, run the checks, do the success action, set the next status. The
+agents are settings of that loop, a table in code (`orchestrate.Settings`): the queue
+each takes from, its In Progress, success and failure statuses, the path lists it may
+change, its checks, its success action and its retries. The acceptance tests writer
+takes Acceptance Criteria Approved to Acceptance Tests Drafted (or Blocked); the code
+writer takes Acceptance Tests Approved to Development Done (or Code Blocked). The
+checks are this workflow's own rules, called directly: the right-red classification,
+the weak-assertion check, the criteria spec gate, the push side check and the commit
+stage wait. Only the checks declare success; the agent can only report failure. After
+the retries (one by default) the ticket goes to its Blocked status with the failure on
+it; a fix that changed nothing about the failure stops early, and a broken test
+environment stops the run. A P0 is taken first, and no ticket is claimed while the
+pipeline is red. Hooks only block an agent's forbidden reads and edits.
+
 ### One retry per gate, then a person
 
 A story's gates (the test-side verify, the system-side verify and the agent output

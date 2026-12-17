@@ -22,6 +22,7 @@ gh optivem implement 42      # walk ticket #42 through the ATDD pipeline, agent 
 - [Managing `gh-optivem.yaml`](#managing-gh-optivemyaml)
 - [Project kind (`kind:`)](#project-kind-kind)
 - [Implement a ticket](#implement-a-ticket)
+- [Autonomous session (`orchestrate`)](#autonomous-session-orchestrate)
 - [Legacy baseline (`characterize`)](#legacy-baseline-characterize)
 - [System verbs](#system-verbs)
 - [Tests](#tests)
@@ -532,6 +533,44 @@ Per verb:
 `kickoff --autopilot` reports `needs-approval` (exit 2) when it stops at a checkpoint nobody approved (e.g. the mockups), where an attended `kickoff` exits 0 with a review hint, because a caller must not read an unfinished run as done. It reports `failed` (exit 1) for setup errors too (config, tracker).
 
 Project-stable overrides (`process_flow:, `task_prompts:`, `node_extras:`, `node_replacements:`) live in `gh-optivem.yaml` and are read at startup.
+
+## Autonomous session (`orchestrate`)
+
+`gh optivem orchestrate` is the autonomous session of the story flow (optivem/gh-optivem#456, #469), beside `implement`. A program, not an agent, takes the next ticket, holds it in its In Progress status, launches a fresh agent for the step, checks the result and sets the next status. It looks the next ticket up again each turn, until no ticket waits.
+
+```bash
+gh optivem orchestrate                    # work every waiting story and bug
+gh optivem orchestrate --max-tickets 1    # one ticket, then stop
+gh optivem orchestrate --retries 2 --json # two fixes per ticket, the result as JSON
+```
+
+Each agent is a setting of the one loop:
+
+| Setting | Acceptance tests writer | Code writer |
+|---|---|---|
+| Takes from | Acceptance Criteria Approved | Acceptance Tests Approved |
+| In progress | Acceptance Tests In Progress | Code In Progress |
+| Success | Acceptance Tests Drafted | Development Done |
+| Failure | Acceptance Tests Blocked | Code Blocked |
+| May change | the test paths | the system paths, the use cases and business rules |
+| Checks | the tests compile, fail for the right reason, check an outcome; every criterion the ticket names (UC-NNN.M) has a failing test | the story's tests (enabled first) pass, the approved tests are unchanged |
+| Success action | disable the tests with the ticket number, commit, push, write their names on the ticket | commit, push, the commit stage of that commit is green |
+| Retries | `--retries`, default 1 | `--retries`, default 1 |
+
+- Only the checks declare success; the agent can only report failure (`gh optivem output write failure=<reason>`). Agents never commit and never set a status. Every agent is first checked for changes outside its paths; the path hook blocks forbidden reads and edits while it works (the acceptance tests writer cannot read the system's code).
+- A failed attempt gets a fix with the failure; a fix that changed nothing about the failure stops early. Then the ticket goes to its failure status with the failure as a comment, and the unfinished work is kept in a git stash named after the ticket. A broken test environment (the system does not start, a browser cannot launch) stops the run, never sent to a fixer: the ticket goes back to its queue.
+- A P0 ticket (label `P0`) is taken first; otherwise the code writer first (closest to Done), oldest first. No ticket is claimed while the pipeline is red: a regression bug is open, or the newest commit stage run on trunk failed.
+- The acceptance tests writer takes no ticket while `stories.review-limit` x `stories.reviewers` tickets wait in Acceptance Tests Drafted or In Review (`--wip-limit` overrides it).
+- Stories and bugs only: a task is skipped (it still runs through `implement`), an unknown ticket type is refused.
+- The checkout must be clean. The session commits and pushes to trunk; each agent's prompt and outputs are kept under the system temp folder (`gh-optivem/orchestrate/<time>`).
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--max-tickets` | 0 | End the run after this many tickets (0: until no ticket waits) |
+| `--retries` | 1 | Fix attempts after a failed first attempt, for every agent |
+| `--wip-limit` | review limit | Tickets waiting for review before the acceptance tests writer takes another |
+| `--json` | off | Print the result (each ticket's outcome, attempts, time, tokens and cost) as JSON |
+| `--workspace` | parent of CWD | Workspace root with one clone per repo |
 
 ## Legacy baseline (`characterize`)
 
