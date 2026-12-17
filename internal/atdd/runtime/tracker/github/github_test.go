@@ -453,6 +453,31 @@ func TestVerify_LegacyProjectURLUnresolvableRepo(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // Classify / ReadBody
+// The autonomous session passes only the handle (optivem/gh-optivem#471).
+func TestReadBody_AddressesByHandleWithoutURL(t *testing.T) {
+	gh := newFakeRunner(t)
+	gh.on(
+		[]string{"issue", "view", "72", "--json", "body", "--repo", "optivem/shop"},
+		[]byte(`{"body":"## Description\n"}`),
+		nil,
+	)
+	tr := mustNew(t, "https://github.com/optivem/shop", gh)
+	got, err := tr.ReadBody(context.Background(), tracker.Issue{ID: "72", Handle: "optivem/shop#72"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "## Description\n" {
+		t.Errorf("ReadBody: got %q", got)
+	}
+}
+
+func TestReadBody_NoURLNoHandleFails(t *testing.T) {
+	tr := mustNew(t, "https://github.com/optivem/shop", newFakeRunner(t))
+	if _, err := tr.ReadBody(context.Background(), tracker.Issue{ID: "72"}); err == nil {
+		t.Fatal("want an error with neither URL nor handle")
+	}
+}
+
 // ---------------------------------------------------------------------------
 
 func TestClassify_NativeIssueType(t *testing.T) {

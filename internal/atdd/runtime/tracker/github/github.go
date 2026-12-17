@@ -621,7 +621,7 @@ type issueTypeNode struct {
 // carried `issueType` for some time and is the only portable way to
 // read it from the CLI today.
 func (t *Tracker) Classify(ctx context.Context, i tracker.Issue) (string, bool, error) {
-	owner, repo, num, err := parseIssueURL(i.URL)
+	owner, repo, num, err := issueAddress(i)
 	if err != nil {
 		return "", false, err
 	}
@@ -670,7 +670,7 @@ func (t *Tracker) Subtypes(ctx context.Context, i tracker.Issue) ([]string, erro
 // them (tracker.LabelReader). Reads via `gh issue view <num> --json labels
 // --repo <owner>/<repo>`.
 func (t *Tracker) Labels(ctx context.Context, i tracker.Issue) ([]string, error) {
-	owner, repo, num, err := parseIssueURL(i.URL)
+	owner, repo, num, err := issueAddress(i)
 	if err != nil {
 		return nil, err
 	}
@@ -701,7 +701,7 @@ func (t *Tracker) Labels(ctx context.Context, i tracker.Issue) ([]string, error)
 // issue body carries no H1 title (the title is separate metadata), so the body
 // is the section content directly.
 func (t *Tracker) ReadBody(ctx context.Context, i tracker.Issue) (string, error) {
-	owner, repo, num, err := parseIssueURL(i.URL)
+	owner, repo, num, err := issueAddress(i)
 	if err != nil {
 		return "", err
 	}
@@ -713,7 +713,7 @@ func (t *Tracker) ReadBody(ctx context.Context, i tracker.Issue) (string, error)
 // --body so a long body never hits the OS argv limit and no shell quoting is
 // involved.
 func (t *Tracker) WriteBody(ctx context.Context, i tracker.Issue, body string) error {
-	owner, repo, num, err := parseIssueURL(i.URL)
+	owner, repo, num, err := issueAddress(i)
 	if err != nil {
 		return err
 	}
@@ -893,6 +893,25 @@ const issueTypeQuery = `query($owner: String!, $name: String!, $number: Int!) { 
 // ---------------------------------------------------------------------------
 // Issue URL parsing
 // ---------------------------------------------------------------------------
+
+// issueAddress addresses an issue by its URL, or by its handle
+// ("owner/name#N") when the caller has no URL: the autonomous and Developer
+// sessions carry only the handle the tracker gave them. Neither set is an
+// error naming both.
+func issueAddress(i tracker.Issue) (owner, repo string, num int, err error) {
+	if i.URL != "" {
+		return parseIssueURL(i.URL)
+	}
+	if i.Handle == "" {
+		return "", "", 0, fmt.Errorf("github: tracker.Issue.URL or Handle is required for body operations")
+	}
+	full, n, err := decodeHandle(i.Handle)
+	if err != nil {
+		return "", "", 0, err
+	}
+	owner, repo, _ = strings.Cut(full, "/")
+	return owner, repo, n, nil
+}
 
 // parseIssueURL splits a canonical github issue URL into (owner, repo,
 // number). Used by Classify / ReadBody to address the issue
