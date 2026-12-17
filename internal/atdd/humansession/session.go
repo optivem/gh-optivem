@@ -378,7 +378,12 @@ func (s *Session) work(ctx context.Context, r Review, t orchestrate.Ticket, left
 			if ctx.Err() != nil {
 				return tr, err
 			}
-			fmt.Fprintf(out, "%s: not approved, a check failed, so it stays in %s:\n%v\n", t.Ref(), r.Held, err)
+			why := "the approve failed"
+			var f *orchestrate.Failure
+			if errors.As(err, &f) {
+				why = "a check failed"
+			}
+			fmt.Fprintf(out, "%s: not approved, %s, so it stays in %s:\n%v\n", t.Ref(), why, r.Held, err)
 			job.Failure = err.Error()
 			open = false
 		case "not finished":

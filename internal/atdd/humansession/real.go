@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -18,7 +19,6 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
 	"github.com/optivem/gh-optivem/internal/atdd/orchestrate"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
-	"github.com/optivem/gh-optivem/internal/expand"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -49,13 +49,13 @@ func NewTracker(t tracker.Tracker, person string) (Tracker, error) {
 }
 
 func (r *realTracker) Claim(ctx context.Context, t orchestrate.Ticket, from, to string) error {
-	if err := r.t.Claim(ctx, t.Handle, from, to); err != nil {
-		return err
-	}
+	// The pick-up first: a ticket held with no pick-up would be offered to
+	// nobody. A pick-up left on a ticket whose claim was lost is harmless:
+	// only a held ticket is offered, by its newest pick-up.
 	if _, err := r.comment.AddComment(ctx, t.Handle, tracker.PickedUpBy(PickUp(r.person))); err != nil {
 		return fmt.Errorf("write the pick-up on %s: %w", t.Ref(), err)
 	}
-	return nil
+	return r.t.Claim(ctx, t.Handle, from, to)
 }
 
 func (r *realTracker) PickedUp(ctx context.Context, t orchestrate.Ticket) (string, error) {
@@ -252,7 +252,7 @@ func (w *RealWork) Approve(ctx context.Context, r Review, job *orchestrate.Job) 
 
 // checkTests enables the tests disabled with the ticket number, runs the
 // checks, and puts the files back as they were: disabled.
-func (w *RealWork) checkTests(ctx context.Context, r Review, job *orchestrate.Job) error {
+func (w *RealWork) checkTests(ctx context.Context, r Review, job *orchestrate.Job) (err error) {
 	reason := disabledtests.Reason(job.Ticket.ID)
 	found, err := disabledtests.FindInDirs(w.testDirs(), reason)
 	if err != nil {
@@ -277,8 +277,17 @@ func (w *RealWork) checkTests(ctx context.Context, r Review, job *orchestrate.Jo
 		saved[p] = b
 	}
 	defer func() {
+		// The tests must be disabled again before anything is committed: a
+		// file not put back fails the approve, so nothing is committed or
+		// moved.
+		var bad []error
 		for p, b := range saved {
-			_ = os.WriteFile(p, b, 0o644)
+			if werr := writeFile(p, b, 0o644); werr != nil {
+				bad = append(bad, werr)
+			}
+		}
+		if len(bad) > 0 {
+			err = errors.Join(append([]error{err, fmt.Errorf("put the story's tests back to disabled with %q (fix the files by hand before approving again)", reason)}, bad...)...)
 		}
 	}()
 	if _, err := disabledtests.EnableInDirs(w.testDirs(), reason); err != nil {
@@ -377,16 +386,40 @@ func inside(changed, paths []string) []string {
 // Launcher: the interactive Claude session
 // ---------------------------------------------------------------------------
 
+// writeFile writes a test file back; a variable, so a test can make it fail.
+var writeFile = os.WriteFile
+
 // skillsDir holds the review skills' prompts.
 const skillsDir = "runtime/agents/session"
 
-// DeniedTools are the commands a review session may never run: every command
-// that sets a ticket's status or edits the tracker, and git commit and push.
-// gh optivem sets the status itself after the person approves, and commits
-// and pushes after its checks (#456: the review skill has no way to set a
+// AllowedTools are the only tools a review session may use (with
+// --permission-mode dontAsk, anything else is refused without asking): its
+// file work, the test and system commands of the step, the read-only git and
+// the ticket's view. Never a status, the tracker, a commit or a push: gh
+// optivem sets the status itself after the person approves, and commits and
+// pushes after its checks (#456: the review skill has no way to set a
 // status).
+var AllowedTools = []string{
+	"Read", "Glob", "Grep", "Edit", "Write",
+	"Bash(gh optivem system-test compile*)",
+	"Bash(gh optivem system-test run *)",
+	"Bash(gh optivem system start*)",
+	"Bash(gh optivem compile*)",
+	"Bash(git diff*)",
+	"Bash(git log*)",
+	"Bash(git status*)",
+	"Bash(git show *)",
+	"Bash(git fetch origin blocked/*)",
+	"Bash(git checkout FETCH_HEAD -- *)",
+	"Bash(gh issue view *)",
+}
+
+// DeniedTools are denied on top of the allowlist: every command that sets a
+// ticket's status or edits the tracker, and git commit and push.
 var DeniedTools = []string{
 	"Bash(gh optivem tickets *)",
+	"Bash(gh optivem migrate *)",
+	"Bash(gh-optivem *)",
 	"Bash(gh optivem session *)",
 	"Bash(gh optivem orchestrate *)",
 	"Bash(gh optivem orchestrate)",
@@ -399,6 +432,51 @@ var DeniedTools = []string{
 	"Bash(gh api *)",
 	"Bash(git commit *)",
 	"Bash(git push *)",
+	"Bash(git push)",
+	"Bash(git -C *)",
+	"Bash(git -c *)",
+}
+
+// droppedEnv are the tokens the review session never gets, so no script it
+// runs can write to the tracker with them.
+var droppedEnv = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+
+// SessionEnv is environ without the tracker tokens, with extra added.
+func SessionEnv(environ, extra []string) []string {
+	var out []string
+	for _, kv := range append(append([]string{}, environ...), extra...) {
+		name, _, _ := strings.Cut(kv, "=")
+		if slices.ContainsFunc(droppedEnv, func(d string) bool { return strings.EqualFold(d, name) }) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// placeholder is a ${name} of a review skill.
+var placeholder = regexp.MustCompile(`\$\{([A-Za-z0-9_-]+)\}`)
+
+// fill substitutes the template's placeholders in one pass, so a value
+// holding ${...} (a check's output, a test name) is never expanded again; a
+// placeholder with no value is an error.
+func fill(template string, params map[string]string) (string, error) {
+	var missing []string
+	text := placeholder.ReplaceAllStringFunc(template, func(m string) string {
+		name := placeholder.FindStringSubmatch(m)[1]
+		v, ok := params[name]
+		if !ok {
+			if !slices.Contains(missing, name) {
+				missing = append(missing, name)
+			}
+			return m
+		}
+		return v
+	})
+	if len(missing) > 0 {
+		return "", fmt.Errorf("unfilled placeholders: %s", strings.Join(missing, ", "))
+	}
+	return text, nil
 }
 
 // sessionSettingSources leaves the person's own Claude settings out of the
@@ -424,7 +502,7 @@ func RenderSkill(r Review, job *orchestrate.Job, person string) (string, error) 
 	if status == "" {
 		status = r.Held
 	}
-	text := expand.Apply(string(data), map[string]string{
+	text, err := fill(string(data), map[string]string{
 		"person":         person,
 		"ticket":         job.Ticket.Ref(),
 		"status":         status,
@@ -434,17 +512,22 @@ func RenderSkill(r Review, job *orchestrate.Job, person string) (string, error) 
 		"blocked-branch": orchestrate.BlockedBranch(job.Ticket.ID),
 		"failure":        failure,
 	})
-	if unfilled := expand.FindUnfilled(text); len(unfilled) > 0 {
-		return "", fmt.Errorf("review skill %s has unfilled placeholders: %s", r.Skill, strings.Join(unfilled, ", "))
+	if err != nil {
+		return "", fmt.Errorf("review skill %s: %w", r.Skill, err)
 	}
 	return text, nil
 }
 
 // ClaudeArgs are the arguments of the interactive `claude` run of a review:
-// the repo's settings only, the status moves denied, the prompt last.
+// the repo's settings only, no MCP server (none of the person's tracker
+// tools), only the allowed tools (anything else refused without asking), the
+// status moves denied on top, the prompt last.
 func ClaudeArgs(prompt string) []string {
 	return []string{
 		"--setting-sources", sessionSettingSources,
+		"--strict-mcp-config",
+		"--permission-mode", "dontAsk",
+		"--allowedTools=" + strings.Join(AllowedTools, ","),
 		"--disallowedTools=" + strings.Join(DeniedTools, ","),
 		prompt,
 	}
@@ -476,7 +559,7 @@ func (l *ClaudeLauncher) Open(_ context.Context, r Review, job *orchestrate.Job)
 	// person ends the session by exiting Claude.
 	cmd := exec.Command(bin, ClaudeArgs(prompt)...)
 	cmd.Dir = l.Dir
-	cmd.Env = append(os.Environ(), l.Env...)
+	cmd.Env = SessionEnv(os.Environ(), l.Env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = l.Stdin, l.Stdout, l.Stderr
 	return cmd.Run()
 }

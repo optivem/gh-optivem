@@ -2,11 +2,16 @@ package humansession
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/orchestrate"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 func TestRenderSkill_EveryReviewFillsItsPlaceholders(t *testing.T) {
@@ -81,5 +86,85 @@ func TestTerminalPrompter(t *testing.T) {
 func TestPickedUpBy(t *testing.T) {
 	if !pickedUpBy(PickUp("ann"), "ann") || pickedUpBy(PickUp("anna"), "ann") || pickedUpBy("gh optivem orchestrate on host", "ann") || pickedUpBy(PickUp("ann"), "") {
 		t.Error("pickedUpBy matches only the person's own pick-up")
+	}
+}
+
+// A value holding ${...} (a check's output, a test name) is kept as it is,
+// never expanded again nor taken for an unfilled placeholder.
+func TestRenderSkill_ValuesWithPlaceholdersAreKept(t *testing.T) {
+	job := &orchestrate.Job{Ticket: orchestrate.Ticket{ID: "12", Title: "Total is ${ticket}"},
+		Values: map[string]string{orchestrate.OutputTestNames: "a.${x}"}, Failure: "expected ${price} but was ${person}"}
+	text, err := RenderSkill(Reviews()[0], job, "ann")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	for _, want := range []string{"#12 Total is ${ticket}", "a.${x}", "expected ${price} but was ${person}"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("prompt misses %q", want)
+		}
+	}
+	if _, err := fill("${known} ${unknown}", map[string]string{"known": "k"}); err == nil || !strings.Contains(err.Error(), "unknown") {
+		t.Errorf("a template placeholder with no value is an error: %v", err)
+	}
+}
+
+// The tests enabled for the checks must be put back; when they cannot be,
+// the approve fails, so nothing is committed.
+func TestCheckTests_RestoreFailureFailsTheApprove(t *testing.T) {
+	dir := t.TempDir()
+	src := "package a;\n\nclass CartTest {\n    @Disabled(\"#7\")\n    @Test\n    void place() {}\n}\n"
+	if err := os.MkdirAll(filepath.Join(dir, "st"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "st", "CartTest.java")
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checked := false
+	w := &RealWork{cfg: &projectconfig.Config{SystemTest: projectconfig.TierSpec{Path: "st"}}, dir: dir,
+		deps: orchestrate.Deps{Checks: map[string]orchestrate.Step{"c": func(context.Context, *orchestrate.Job) error {
+			b, _ := os.ReadFile(file)
+			checked = !strings.Contains(string(b), "@Disabled")
+			return nil
+		}}}}
+	job := &orchestrate.Job{Ticket: orchestrate.Ticket{ID: "7"}, Values: map[string]string{}, Outputs: map[string][]string{}}
+	r := Review{Name: AcceptanceTestsReview, Checks: []string{"c"}}
+
+	if err := w.checkTests(context.Background(), r, job); err != nil || !checked {
+		t.Fatalf("checks run with the tests enabled: %v, enabled %v", err, checked)
+	}
+	if b, _ := os.ReadFile(file); string(b) != src {
+		t.Fatalf("the tests are put back disabled:\n%s", b)
+	}
+
+	writeFile = func(string, []byte, os.FileMode) error { return errors.New("disk full") }
+	defer func() { writeFile = os.WriteFile }()
+	err := w.checkTests(context.Background(), r, job)
+	if err == nil || !strings.Contains(err.Error(), "disk full") || !strings.Contains(err.Error(), "back to disabled") {
+		t.Errorf("a failed restore fails the approve: %v", err)
+	}
+}
+
+func TestClaudeArgs_AllowlistOnlyNoMCP(t *testing.T) {
+	args := ClaudeArgs("p")
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"--strict-mcp-config", "--permission-mode dontAsk", "--allowedTools=Read,", "Bash(gh optivem system-test run *)", "Bash(git diff*)", "Bash(gh-optivem *)", "Bash(git -C *)", "Bash(git push)", "Bash(gh optivem migrate *)"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args miss %q: %v", want, args)
+		}
+	}
+	for _, a := range AllowedTools {
+		for _, bad := range []string{"tickets", "gh api", "gh project", "git commit", "git push", "issue edit"} {
+			if strings.Contains(a, bad) {
+				t.Errorf("allowed tool %q lets the session reach %q", a, bad)
+			}
+		}
+	}
+}
+
+func TestSessionEnv_DropsTrackerTokens(t *testing.T) {
+	env := SessionEnv([]string{"PATH=/bin", "GH_TOKEN=a", "GITHUB_TOKEN=b", "GH_ENTERPRISE_TOKEN=c", "HOME=/h"}, []string{"GITHUB_ENTERPRISE_TOKEN=d", "X=1"})
+	if !slices.Equal(env, []string{"PATH=/bin", "HOME=/h", "X=1"}) {
+		t.Errorf("env %v", env)
 	}
 }
