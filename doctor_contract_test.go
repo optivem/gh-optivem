@@ -405,3 +405,17 @@ func TestCheckRepoContract_SuiteTestsConfig(t *testing.T) {
 		t.Fatalf("want no required failure once the legacy config exists, got:\n%s", strings.Join(got, "\n"))
 	}
 }
+
+func TestCheckRepoContract_SpecResultsFromNamedConfig(t *testing.T) {
+	dir := fullContractRepo(t)
+	if err := os.Remove(filepath.Join(dir, "gh-optivem.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	writeContractFile(t, dir, "gh-optivem-monolith-typescript.yaml", contractCfg)
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem-monolith-typescript.yaml"), dir, okRemote())
+	for _, it := range items {
+		if it.Name == "spec results path" {
+			t.Errorf("the results path must come from the named config, got: %s", formatContractItem(it))
+		}
+	}
+}

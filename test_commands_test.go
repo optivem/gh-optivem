@@ -329,7 +329,7 @@ func TestNewTestRunCmdMembershipProbeFlagIsHidden(t *testing.T) {
 // results/exclude globs, and is nil without a spec.yaml.
 func TestSpecResultFilesListsSpecResults(t *testing.T) {
 	dir := t.TempDir()
-	if specResultFiles(dir) != nil {
+	if specResultFiles(dir, "") != nil {
 		t.Fatal("no spec.yaml must disable the merge")
 	}
 	for p, body := range map[string]string{
@@ -348,7 +348,7 @@ func TestSpecResultFilesListsSpecResults(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	list := specResultFiles(dir)
+	list := specResultFiles(dir, "")
 	if list == nil {
 		t.Fatal("want a lister")
 	}
@@ -358,5 +358,73 @@ func TestSpecResultFilesListsSpecResults(t *testing.T) {
 	}
 	if want := []string{filepath.Join(dir, "results", "junit-results", "a.xml")}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// specRunRepo writes a repo with two gh-optivem configs (java under
+// system-test/java, dotnet under system-test/dotnet), no root
+// gh-optivem.yaml, a spec.yaml and one JUnit result file per config.
+func specRunRepo(t *testing.T) (root, javaCfg, dotnetCfg string) {
+	t.Helper()
+	root = t.TempDir()
+	files := map[string]string{
+		"gh-optivem-monolith-java.yaml":                          "system-test:\n  path: system-test/java\n  lang: java\n",
+		"gh-optivem-monolith-dotnet.yaml":                        "system-test:\n  path: system-test/dotnet\n  lang: dotnet\n",
+		"spec.yaml":                                              "specDir: docs/use-cases\n",
+		"system-test/java/build/test-results/test/java.xml":      "<testsuite/>",
+		"system-test/dotnet/SystemTests/TestResults/junit/a.xml": "<testsuite/>",
+	}
+	for rel, content := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root, filepath.Join(root, "gh-optivem-monolith-java.yaml"), filepath.Join(root, "gh-optivem-monolith-dotnet.yaml")
+}
+
+// listSpecResults runs the filtered run's result lister for root and returns
+// the base names of the files it lists.
+func listSpecResults(t *testing.T, root string) []string {
+	t.Helper()
+	list := specResultFiles(root, specProjectConfig())
+	if list == nil {
+		t.Fatal("specResultFiles = nil: the run would merge no spec results")
+	}
+	files, err := list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range files {
+		names = append(names, filepath.Base(f))
+	}
+	return names
+}
+
+func TestSpecResultFiles_ConfigFlag_ReadsThatConfigsResults(t *testing.T) {
+	root, javaCfg, _ := specRunRepo(t)
+	prev := projectConfigPath
+	t.Cleanup(func() { projectConfigPath = prev })
+	t.Setenv(projectconfig.EnvVar, "")
+	projectConfigPath = javaCfg
+
+	if got := listSpecResults(t, root); !reflect.DeepEqual(got, []string{"java.xml"}) {
+		t.Errorf("-c %s: results = %v, want [java.xml]", filepath.Base(javaCfg), got)
+	}
+}
+
+func TestSpecResultFiles_EnvConfig_ReadsThatConfigsResults(t *testing.T) {
+	root, _, dotnetCfg := specRunRepo(t)
+	prev := projectConfigPath
+	t.Cleanup(func() { projectConfigPath = prev })
+	projectConfigPath = ""
+	t.Setenv(projectconfig.EnvVar, dotnetCfg)
+
+	if got := listSpecResults(t, root); !reflect.DeepEqual(got, []string{"a.xml"}) {
+		t.Errorf("GH_OPTIVEM_CONFIG=%s: results = %v, want [a.xml]", filepath.Base(dotnetCfg), got)
 	}
 }

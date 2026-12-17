@@ -255,7 +255,9 @@ var criterionIDPattern = regexp.MustCompile(`^UC-\d+\.\d+$`)
 
 // storySpecReport builds the spec report from spec.yaml, the use cases and
 // the JUnit results it points at, the same inputs as `gh optivem spec check`.
-// The results path is derived from gh-optivem.yaml's system-test. spec.yaml is
+// The results path is derived from the system-test of the gh-optivem config
+// the run was given (deps.Config: -c / GH_OPTIVEM_CONFIG), or of root's
+// gh-optivem.yaml when no config is wired. spec.yaml is
 // optional: when it is absent, or no results path can be derived, the check
 // cannot run and skip carries the reason for the caller's notice. An
 // unreadable or malformed spec.yaml, or a results glob that matches nothing,
@@ -275,7 +277,7 @@ func (a actions) storySpecReport() (rep spec.Report, files []string, skip string
 		}
 		return rep, nil, "", err
 	}
-	results, rerr := cfg.ResolveResults(root, os.Stderr)
+	results, rerr := a.specResults(cfg, root)
 	if rerr != nil {
 		if errors.Is(rerr, fs.ErrNotExist) || errors.Is(rerr, spec.ErrNoSystemTest) {
 			return rep, nil, "no results path: " + rerr.Error() + " (the spec gate is not configured)", nil
@@ -298,4 +300,19 @@ func (a actions) storySpecReport() (rep spec.Report, files []string, skip string
 		return rep, nil, "", err
 	}
 	return spec.BuildReport(ucs, tests, cfg, spec.Options{Mode: spec.ModeLenient, Now: time.Now()}), files, "", nil
+}
+
+// specResults returns the JUnit results globs for the spec gate. A spec.yaml
+// that still sets the deprecated results key, or no wired config, resolves
+// through root's gh-optivem.yaml (spec.Config.ResolveResults); otherwise the
+// path comes from deps.Config's system-test, the config the run was given.
+func (a actions) specResults(cfg spec.Config, root string) ([]string, error) {
+	pc := a.deps.Config
+	if pc == nil || len(cfg.Results) > 0 {
+		return cfg.ResolveResults(root, os.Stderr)
+	}
+	if pc.SystemTest.Lang == "" {
+		return nil, fmt.Errorf("the run's gh-optivem config: %w, so spec has no results path", spec.ErrNoSystemTest)
+	}
+	return spec.ResultsGlobs(pc.SystemTest.Lang, pc.SystemTest.Path)
 }

@@ -162,7 +162,7 @@ still exist in the tests tree (a renamed or deleted class's file stays gone).
 				Test:        test,
 				Sample:      sample,
 				UseCase:     useCaseSel,
-				ResultFiles: specResultFiles("."),
+				ResultFiles: specResultFiles(".", specProjectConfig()),
 			}
 			release, err := lockStack(sys, cwdForPath(resolvedSystem), wait)
 			exitOnError(err)
@@ -195,16 +195,17 @@ still exist in the tests tree (a renamed or deleted class's file stays gone).
 }
 
 // specResultFiles returns a lister for the JUnit XML result files `spec
-// status` reads: the results path derived from root's gh-optivem.yaml
-// system-test, minus spec.yaml's `exclude`. It returns nil when there is no
-// spec.yaml or no results path can be derived, so a filtered run has nothing
-// to merge.
-func specResultFiles(root string) func() ([]string, error) {
+// status` reads: the results path derived from the system-test of
+// projectFile (the -c / GH_OPTIVEM_CONFIG config; "" is root's
+// gh-optivem.yaml), minus spec.yaml's `exclude`. It returns nil when there is
+// no spec.yaml or no results path can be derived, so a filtered run has
+// nothing to merge.
+func specResultFiles(root, projectFile string) func() ([]string, error) {
 	cfg, err := spec.LoadConfig(filepath.Join(root, defaultSpecConfig))
 	if err != nil {
 		return nil
 	}
-	results, err := cfg.ResolveResults(root, os.Stderr)
+	results, err := cfg.ResolveResultsFrom(root, projectFile, os.Stderr)
 	if err != nil {
 		return nil
 	}

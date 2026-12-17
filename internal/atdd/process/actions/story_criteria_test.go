@@ -9,6 +9,8 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/outlog"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // writeCriteriaProjectConfig writes a gh-optivem.yaml whose typescript
@@ -270,5 +272,17 @@ func assertCriteriaOutcome(t *testing.T, out statemachine.Outcome, wantErr strin
 	}
 	if out.Err == nil || !strings.Contains(out.Err.Error(), wantErr) {
 		t.Fatalf("want error containing %q, got %v", wantErr, out.Err)
+	}
+}
+
+func TestSpecResults_FromTheRunsConfig(t *testing.T) {
+	root := t.TempDir() // no gh-optivem.yaml at the root
+	pc := &projectconfig.Config{}
+	pc.SystemTest.Lang = "typescript"
+	pc.SystemTest.Path = "results"
+	a := actions{deps: Deps{Config: pc}}
+	got, err := a.specResults(spec.Config{}, root)
+	if err != nil || len(got) != 1 || got[0] != "results/junit-results/*.xml" {
+		t.Fatalf("specResults = %v, %v; want the run's config's results glob", got, err)
 	}
 }

@@ -185,7 +185,7 @@ func checkRepoContract(cfgPath, base string, remote contractRemote) (items []con
 	items = append(items, checkSystems(cfg, base)...)
 	items = append(items, checkTests(cfg, base))
 	items = append(items, checkSuiteTests(cfg, base)...)
-	items = append(items, checkSpec(base)...)
+	items = append(items, checkSpec(base, abs)...)
 	items = append(items, checkBoard(cfg, base, remote)...)
 	return items, true
 }
@@ -321,7 +321,9 @@ func checkSuiteTests(cfg *projectconfig.Config, base string) []contractItem {
 
 // checkSpec checks spec.yaml and the use cases it points at. Both are optional
 // for `implement` (it falls back to docs/use-cases); `gh optivem spec` needs them.
-func checkSpec(base string) []contractItem {
+// The results path comes from projectFile, the gh-optivem config doctor checks
+// (-c / GH_OPTIVEM_CONFIG, or base's gh-optivem.yaml).
+func checkSpec(base, projectFile string) []contractItem {
 	const fix = "`specDir: docs/use-cases` in spec.yaml (the results path comes from gh-optivem.yaml's system-test)"
 	cfg, err := spec.LoadConfig(filepath.Join(base, specConfigFile))
 	switch {
@@ -332,7 +334,7 @@ func checkSpec(base string) []contractItem {
 		return []contractItem{{Name: specConfigFile, Problem: fmt.Sprintf("spec.yaml is invalid (%v)", err), Fix: fix}}
 	}
 	items := []contractItem{}
-	if _, rerr := cfg.ResolveResults(base, nil); rerr != nil {
+	if _, rerr := cfg.ResolveResultsFrom(base, projectFile, nil); rerr != nil {
 		items = append(items, contractItem{Name: "spec results path", Problem: fmt.Sprintf("no JUnit results path for `gh optivem spec` (%v)", rerr), Fix: "`system-test:` with `lang:` and `path:` in gh-optivem.yaml"})
 	} else {
 		items = append(items, contractItem{Name: specConfigFile, OK: true})
