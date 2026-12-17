@@ -1788,3 +1788,76 @@ func TestRefuseGenericMessage(t *testing.T) {
 		}
 	}
 }
+
+// writePushHold writes the plugin's push-hold file in repo's git dir.
+func writePushHold(t *testing.T, repo, who string) {
+	t.Helper()
+	writeFile(t, filepath.Join(repo, ".git", pushHoldFile), who+"\n")
+}
+
+func TestCommitAndSyncRepo_PushHold_CommitsWithoutPullOrPush(t *testing.T) {
+	origin, a := initBareAndClone(t)
+	writePushHold(t, a, "implement run o/r#1")
+	writeFile(t, filepath.Join(a, "mine.txt"), "mine\n")
+	opts := pathsCommitOpts(a, "mine.txt")
+
+	var c commitCounts
+	out := captureStdout(t, func() {
+		if err := commitAndSyncRepo(a, "feat: mine", opts, &c); err != nil {
+			t.Fatalf("commitAndSyncRepo: %v", err)
+		}
+	})
+	if c.committed != 1 || c.pushed != 0 || c.localOnly != 1 {
+		t.Fatalf("want committed=1 pushed=0 localOnly=1, got %+v", c)
+	}
+	if !strings.Contains(out, "pull held by implement run o/r#1") {
+		t.Errorf("want the holder named, got:\n%s", out)
+	}
+	b := cloneOf(t, origin, "b")
+	if log := captureGitOut(t, b, "log", "--pretty=%s", "HEAD"); strings.Contains(log, "feat: mine") {
+		t.Errorf("a held clone must not push, origin log:\n%s", log)
+	}
+}
+
+func TestSyncHeldOrOne_PushHold_RefusesPullAndPush(t *testing.T) {
+	_, a := initBareAndClone(t)
+	writePushHold(t, a, "implement run o/r#2")
+	called := false
+	step := func(string) error { called = true; return nil }
+	var got syncOutcome
+	out := captureStdout(t, func() { got = syncHeldOrOne(a, step, step) })
+	if got != syncHeld || called {
+		t.Fatalf("want syncHeld with no pull or push, got %v called=%v", got, called)
+	}
+	if !strings.Contains(out, "pull held by implement run o/r#2") {
+		t.Errorf("want the holder named, got:\n%s", out)
+	}
+}
+
+func TestSyncHeldOrOne_NoHold_Syncs(t *testing.T) {
+	_, a := initBareAndClone(t)
+	ok := func(string) error { return nil }
+	var got syncOutcome
+	captureStdout(t, func() { got = syncHeldOrOne(a, ok, ok) })
+	if got != syncDone {
+		t.Fatalf("want syncDone, got %v", got)
+	}
+}
+
+// captureStdout runs fn with os.Stdout redirected and returns what it printed.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	done := make(chan []byte)
+	go func() { b, _ := io.ReadAll(r); done <- b }()
+	defer func() { os.Stdout = old }()
+	fn()
+	os.Stdout = old
+	w.Close()
+	return string(<-done)
+}

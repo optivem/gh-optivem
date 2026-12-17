@@ -283,6 +283,10 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 	}
 	didPush := false
 	if hasUp && (didCommit || workingClean) {
+		if holder, path, held := pushHold(repo); held {
+			recordHeldOutcome(c, didCommit, holder, path)
+			return nil
+		}
 		if !pullAndPushRepo(repo, didCommit, autostash, c) {
 			return nil
 		}
@@ -318,6 +322,50 @@ func recordCommitOutcome(c *commitCounts, opts commitOptions, didCommit, didPush
 		// we refuse to stash it away under the operator.
 		c.declined++
 	}
+}
+
+// pushHoldFile is the file the optivem plugin's `sync.sh --hold "<who>"`
+// writes in a clone's common git dir while an implement run holds it: its
+// first line names the holder. While it exists nothing may pull or push the
+// clone, so the run's unreviewed local commits are neither pushed nor rebased.
+const pushHoldFile = "optivem-push-hold"
+
+// pushHold reports whether repo's common git dir holds pushHoldFile, with the
+// holder (the file's first line) and the file's path.
+func pushHold(repo string) (holder, path string, held bool) {
+	out, err := exec.Command("git", "-C", repo, gitSubRevParse, "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		return "", "", false
+	}
+	path = filepath.Join(strings.TrimSpace(string(out)), pushHoldFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", false
+	}
+	holder, _, _ = strings.Cut(string(data), "\n")
+	holder = strings.TrimSpace(holder)
+	if holder == "" {
+		holder = "another run"
+	}
+	return holder, path, true
+}
+
+// pushHoldLine is the shared wording for a clone whose pushes are held.
+func pushHoldLine(holder, path string) string {
+	return fmt.Sprintf("not pulled or pushed: pull held by %s (%s; that run integrates with sync.sh --release)", holder, path)
+}
+
+// recordHeldOutcome counts and prints a repo whose pull and push were refused
+// because its clone is held: a commit that landed stays local.
+func recordHeldOutcome(c *commitCounts, didCommit bool, holder, path string) {
+	if didCommit {
+		c.committed++
+		c.localOnly++
+		fmt.Printf("  ✓ Committed, %s\n", pushHoldLine(holder, path))
+		return
+	}
+	c.idle++
+	fmt.Printf("  ✓ Clean, %s\n", pushHoldLine(holder, path))
 }
 
 // pullAndPushRepo pulls (rebase) then pushes repo. On failure it records the
@@ -957,6 +1005,27 @@ func syncOneRepo(repo string, pull, push func(string) error) bool {
 	return true
 }
 
+type syncOutcome int
+
+const (
+	syncDone syncOutcome = iota
+	syncFailed
+	syncHeld
+)
+
+// syncHeldOrOne refuses to pull or push a held clone (see pushHold), naming
+// the holder; otherwise it syncs the repo with syncOneRepo.
+func syncHeldOrOne(repo string, pull, push func(string) error) syncOutcome {
+	if holder, path, held := pushHold(repo); held {
+		fmt.Printf("  ⚠ %s\n", pushHoldLine(holder, path))
+		return syncHeld
+	}
+	if syncOneRepo(repo, pull, push) {
+		return syncDone
+	}
+	return syncFailed
+}
+
 func runSync() error {
 	scope, err := workspace.Resolve(workspaceFlagValue)
 	if err != nil {
@@ -977,16 +1046,19 @@ func runSync() error {
 		fmt.Println()
 		fmt.Printf("--- %s ---\n", relOrSelf(repo))
 		fmt.Printf("  %s\n", tbdModeBanner(repo))
-		if syncOneRepo(repo, pullRebaseUpstream, pushWithRebaseRetry) {
+		switch syncHeldOrOne(repo, pullRebaseUpstream, pushWithRebaseRetry) {
+		case syncHeld:
+			skipped++
+		case syncDone:
 			synced++
-		} else {
+		default:
 			failed++
 		}
 	}
 
 	fmt.Println()
 	fmt.Println(workspaceSeparator)
-	fmt.Printf("  Done. %d synced, %d skipped (no remote), %d failed.\n", synced, skipped, failed)
+	fmt.Printf("  Done. %d synced, %d skipped (no remote or held), %d failed.\n", synced, skipped, failed)
 	fmt.Println(workspaceSeparator)
 	if failed > 0 {
 		return fmt.Errorf("%d repo(s) failed to sync — see the per-repo warnings above", failed)
