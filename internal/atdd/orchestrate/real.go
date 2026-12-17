@@ -986,8 +986,12 @@ func (g ghRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 // park keeps the unfinished work of a ticket that leaves the session without
-// success in a stash named after it, so the next ticket starts from a clean
-// checkout and the work can be picked up by whoever fixes it.
+// success on a branch of the remote, blocked/<ticket number> (never trunk),
+// so whoever fixes the Blocked ticket finds it from any machine; the branch
+// is named in the failure comment. The checkout is then back at its base, so
+// the next ticket starts clean. A branch of that name that holds other work
+// is kept: the work goes to blocked/<number>-<time> instead. When no push
+// works, the work stays in a local stash, and the comment says so.
 func (r *Real) park(ctx context.Context, job *Job) error {
 	if err := r.undoLocalCommits(ctx, job); err != nil {
 		return err
@@ -996,13 +1000,52 @@ func (r *Real) park(ctx context.Context, job *Job) error {
 	if err != nil || len(files) == 0 {
 		return err
 	}
-	msg := fmt.Sprintf("gh optivem orchestrate: #%s %s, attempt %d", job.Ticket.ID, job.Setting.Agent, job.Attempt)
-	if _, err := r.git(ctx, "stash", "push", "--include-untracked", "-m", msg); err != nil {
+	base, err := r.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
 		return err
 	}
-	fmt.Fprintf(r.Out, "#%s: the unfinished work is in the stash %q.\n", job.Ticket.ID, msg)
+	base = strings.TrimSpace(base)
+	msg := fmt.Sprintf("Unfinished work of #%s %s (%s, attempt %d)", job.Ticket.ID, job.Ticket.Title, job.Setting.Agent, job.Attempt)
+	if _, err := r.git(ctx, "add", "-A"); err != nil {
+		return err
+	}
+	if _, err := r.git(ctx, "commit", "--no-verify", "-q", "-m", msg); err != nil {
+		return err
+	}
+	sha, err := r.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	sha = strings.TrimSpace(sha)
+	branch := BlockedBranch(job.Ticket.ID)
+	_, pushErr := r.git(ctx, "push", "origin", "HEAD:refs/heads/"+branch)
+	if pushErr != nil {
+		branch = fmt.Sprintf("%s-%s", BlockedBranch(job.Ticket.ID), time.Now().UTC().Format("20060102-150405"))
+		_, pushErr = r.git(ctx, "push", "origin", "HEAD:refs/heads/"+branch)
+	}
+	if pushErr != nil {
+		if _, err := r.git(ctx, "reset", "--mixed", "-q", base); err != nil {
+			return errors.Join(pushErr, err)
+		}
+		if _, err := r.git(ctx, "stash", "push", "--include-untracked", "-m", "gh optivem orchestrate: "+msg); err != nil {
+			return errors.Join(pushErr, err)
+		}
+		host, _ := os.Hostname()
+		job.Values[ValueParked] = fmt.Sprintf("in a local git stash %q in %s on %s (the push to %s failed: %v)", "gh optivem orchestrate: "+msg, r.Dir, host, BlockedBranch(job.Ticket.ID), pushErr)
+		fmt.Fprintf(r.Out, "#%s: the unfinished work is %s.\n", job.Ticket.ID, job.Values[ValueParked])
+		return nil
+	}
+	if _, err := r.git(ctx, "reset", "--hard", "-q", base); err != nil {
+		return err
+	}
+	job.Values[ValueParked] = fmt.Sprintf("on the branch `%s` (commit %s): `git fetch origin %s && git checkout %s`", branch, short(sha), branch, branch)
+	fmt.Fprintf(r.Out, "#%s: the unfinished work is on the branch %s.\n", job.Ticket.ID, branch)
 	return nil
 }
+
+// BlockedBranch is the remote branch a Blocked ticket's unfinished work is
+// pushed to.
+func BlockedBranch(id string) string { return "blocked/" + id }
 
 // undoLocalCommits undoes the ticket's commits that were not pushed, keeping
 // their changes in the checkout, so the failure action keeps them with the

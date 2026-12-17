@@ -58,7 +58,8 @@ and the commit stage of that commit must be green.
 Only the checks declare success: the agent can only report failure. A failed
 attempt gets a fix (--retries, default 1); a fix that changed nothing about the
 failure stops early. Then the ticket goes to its failure status with the
-failure on it, and its unfinished work is kept in a git stash named after it.
+failure on it, and its unfinished work is pushed to the branch blocked/<number>
+(named in the comment), never to trunk.
 A broken test environment stops the run and is never sent to a fixer: the
 ticket goes back to its queue.
 

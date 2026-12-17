@@ -227,15 +227,68 @@ func TestWorkspace_ChangedSinceTheSnapshot(t *testing.T) {
 	if !reflect.DeepEqual(got, []string{"dir/new.txt", "tracked.txt"}) {
 		t.Errorf("changed = %v (before.txt was dirty before and is unchanged)", got)
 	}
-	if err := r.park(ctx, &Job{Ticket: Ticket{ID: "5"}, Setting: Setting{Agent: CodeWriter}, Attempt: 1}); err != nil {
+}
+
+// withOrigin gives the repo a bare origin.
+func withOrigin(t *testing.T, r *Real) string {
+	t.Helper()
+	bare := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "--bare", bare).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if _, err := r.git(context.Background(), "remote", "add", "origin", bare); err != nil {
+		t.Fatal(err)
+	}
+	return bare
+}
+
+func TestPark_PushesTheUnfinishedWorkToItsBlockedBranch(t *testing.T) {
+	r := gitRepo(t)
+	bare := withOrigin(t, r)
+	ctx := context.Background()
+	park := func(body string) *Job {
+		write(t, r.Dir, "tracked.txt", body)
+		write(t, r.Dir, "dir/new.txt", body)
+		job := &Job{Ticket: Ticket{ID: "5", Title: "Pay"}, Setting: Setting{Agent: CodeWriter}, Attempt: 2, Values: map[string]string{}}
+		if err := r.park(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Ready(ctx); err != nil {
+			t.Errorf("parking leaves a clean checkout: %v", err)
+		}
+		return job
+	}
+	job := park("wip")
+	if !strings.Contains(job.Values[ValueParked], "`blocked/5`") {
+		t.Errorf("parked = %q", job.Values[ValueParked])
+	}
+	out, err := exec.Command("git", "-C", bare, "show", "blocked/5:dir/new.txt").CombinedOutput()
+	if err != nil || string(out) != "wip" {
+		t.Errorf("the branch holds the work: %s %v", out, err)
+	}
+	if b, _ := r.git(ctx, "branch", "--show-current"); strings.TrimSpace(b) == "blocked/5" {
+		t.Error("the checkout stays where it was")
+	}
+	job = park("other")
+	if !strings.Contains(job.Values[ValueParked], "blocked/5-") {
+		t.Errorf("a blocked branch with other work is kept, the work goes next to it: %q", job.Values[ValueParked])
+	}
+}
+
+func TestPark_KeepsTheWorkInAStashWhenNoPushWorks(t *testing.T) {
+	r := gitRepo(t)
+	ctx := context.Background()
+	write(t, r.Dir, "tracked.txt", "wip")
+	job := &Job{Ticket: Ticket{ID: "5"}, Setting: Setting{Agent: CodeWriter}, Attempt: 1, Values: map[string]string{}}
+	if err := r.park(ctx, job); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Ready(ctx); err != nil {
-		t.Errorf("parking leaves a clean checkout: %v", err)
+		t.Errorf("clean checkout: %v", err)
 	}
 	out, _ := r.git(ctx, "stash", "list")
-	if !strings.Contains(out, "#5 code-writer") {
-		t.Errorf("stash list = %q", out)
+	if !strings.Contains(out, "#5") || !strings.Contains(job.Values[ValueParked], "local git stash") {
+		t.Errorf("stash list = %q, parked = %q", out, job.Values[ValueParked])
 	}
 }
 
