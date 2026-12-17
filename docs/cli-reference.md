@@ -23,6 +23,7 @@ gh optivem implement 42      # walk ticket #42 through the ATDD pipeline, agent 
 - [Project kind (`kind:`)](#project-kind-kind)
 - [Implement a ticket](#implement-a-ticket)
 - [Autonomous session (`orchestrate`)](#autonomous-session-orchestrate)
+- [Developer Session (`session developer`)](#developer-session-session-developer)
 - [Legacy baseline (`characterize`)](#legacy-baseline-characterize)
 - [System verbs](#system-verbs)
 - [Tests](#tests)
@@ -576,6 +577,34 @@ Each agent is a setting of the one loop:
 | `--wip-limit` | review limit | Tickets waiting for review before the acceptance tests writer takes another |
 | `--parallel` | 1 | Most tickets worked at once, each in its own checkout (a worktree per repo next to the main one, as `implement`'s batch), containers and ports; tickets on one use case run one after the other, and one ticket's failure never stops the others |
 | `--json` | off | Print the result (each ticket's outcome, attempts, time, tokens and cost) as JSON |
+| `--workspace` | parent of CWD | Workspace root with one clone per repo |
+
+## Developer Session (`session developer`)
+
+`gh optivem session developer` is the Developer Session of the story flow (optivem/gh-optivem#456, #470), the human session beside the autonomous one: one per role, as in the AI SDLC article (the Three Amigos Session comes later). It hands you the ticket closest to Done, one at a time, opens one interactive Claude session per ticket with the review skill for its status, and sets the status itself after asking you: AI never sets a status.
+
+```bash
+gh optivem session developer                  # work the waiting tickets, one at a time
+gh optivem session developer --max-tickets 1  # one ticket, then stop
+```
+
+| Review | Takes from | Held in | Review skill | Approved |
+|---|---|---|---|---|
+| blocked code fix | Code Blocked | Code Fix In Progress | `/fix-blocked-code` | Development Done |
+| acceptance tests review | Acceptance Tests Drafted | Acceptance Tests In Review | `/review-acceptance-tests` | Acceptance Tests Approved |
+| blocked tests fix | Acceptance Tests Blocked | Acceptance Tests Fix In Progress | `/fix-blocked-acceptance-tests` | Acceptance Tests Drafted |
+
+- Order: a ticket your last session left in its held status first (the window closed before the approval question; its `Picked up by <you> in the Developer Session` comment names you; no time-out), then a P0, then the reviews in the table's order, oldest first. A ticket you leave not finished, or that someone else took first, is not offered again in the same session.
+- Per ticket: the held status and your pick-up are set, then an interactive `claude` opens with the review skill (gh-optivem's own prompt, with the ticket, its tests, the paths you may change and, for a Blocked ticket, its `blocked/<number>` branch). The skill cannot set a status: the session denies `gh optivem tickets`, `session`, `orchestrate`, `implement`, `gh project`, `gh issue edit|close|reopen`, `gh api`, `git commit` and `git push`, and leaves your personal Claude settings out (`--setting-sources project,local`).
+- When you exit Claude it asks: approve, or not finished (or reopen Claude). Approve checks that only the review's paths changed, then runs the autonomous session's checks: for the tests, they compile, fail for the right reason, check an outcome and stay disabled with the ticket number (they are enabled for the checks and put back); for the code, the story's tests pass (component tests and mutation where turned on) and the approved tests are unchanged. Then any change is committed and pushed to trunk (the code's commit stage must be green) and the next status is set. A failed check keeps the ticket held and asks again.
+- Not finished asks for a comment, pushes the unfinished work to `blocked/<number>`, writes both on the ticket and returns it to the queue it came from. Nothing is sent back to an agent.
+- Who you are: `--as`, else your `gh` login, else your git `user.name`. The checkout must be clean before a new ticket.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--max-tickets` | 0 | End the session after this many tickets (0: until no ticket waits or you stop) |
+| `--as` | gh login | Who works the session, written in each pick-up |
+| `--json` | off | Print the result (each ticket's review, outcome and status) as JSON |
 | `--workspace` | parent of CWD | Workspace root with one clone per repo |
 
 ## Legacy baseline (`characterize`)

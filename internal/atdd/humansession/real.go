@@ -1,0 +1,506 @@
+package humansession
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/optivem/gh-optivem/internal/atdd"
+	"github.com/optivem/gh-optivem/internal/atdd/assets"
+	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
+	"github.com/optivem/gh-optivem/internal/atdd/orchestrate"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+	"github.com/optivem/gh-optivem/internal/expand"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+)
+
+// ---------------------------------------------------------------------------
+// Tracker
+// ---------------------------------------------------------------------------
+
+type realTracker struct {
+	orchestrate.Tracker
+	t       tracker.Tracker
+	comment tracker.Commenter
+	person  string
+}
+
+// NewTracker adapts a tracker backend to the session: the queues as the
+// autonomous session reads them (oldest first, P0 read from the labels), the
+// claims written with the person's pick-up.
+func NewTracker(t tracker.Tracker, person string) (Tracker, error) {
+	ot, err := orchestrate.NewTracker(t)
+	if err != nil {
+		return nil, err
+	}
+	c, ok := t.(tracker.Commenter)
+	if !ok {
+		return nil, errors.New("this tracker cannot comment on a ticket, so the human session cannot write its pick-up")
+	}
+	return &realTracker{Tracker: ot, t: t, comment: c, person: person}, nil
+}
+
+func (r *realTracker) Claim(ctx context.Context, t orchestrate.Ticket, from, to string) error {
+	if err := r.t.Claim(ctx, t.Handle, from, to); err != nil {
+		return err
+	}
+	if _, err := r.comment.AddComment(ctx, t.Handle, tracker.PickedUpBy(PickUp(r.person))); err != nil {
+		return fmt.Errorf("write the pick-up on %s: %w", t.Ref(), err)
+	}
+	return nil
+}
+
+func (r *realTracker) PickedUp(ctx context.Context, t orchestrate.Ticket) (string, error) {
+	cs, err := r.comment.Comments(ctx, t.Handle)
+	if err != nil {
+		return "", fmt.Errorf("read the comments of %s: %w", t.Ref(), err)
+	}
+	who := ""
+	for _, c := range cs {
+		if b := strings.TrimSpace(c.Body); strings.HasPrefix(b, tracker.PickedUpByPrefix) {
+			who = strings.TrimSpace(strings.TrimPrefix(b, tracker.PickedUpByPrefix))
+		}
+	}
+	return who, nil
+}
+
+// ---------------------------------------------------------------------------
+// Work: the autonomous session's checks and actions, run on approve
+// ---------------------------------------------------------------------------
+
+// The job values the session adds.
+const (
+	valueBase         = "base"
+	valuePendingPush  = "human-pending-push"
+	valueTicketStatus = "human-status"
+)
+
+// RealWork runs the reviews' checks and actions in the checkout: the same
+// steps the autonomous session runs (orchestrate.Real), called by name.
+type RealWork struct {
+	cfg     *projectconfig.Config
+	dir     string
+	tracker tracker.Tracker
+	exec    orchestrate.Exec
+	deps    orchestrate.Deps
+}
+
+// NewWork wires the session's work to the autonomous session's checks and
+// actions in o's checkout.
+func NewWork(o *orchestrate.Real) (*RealWork, error) {
+	d, err := o.Deps()
+	if err != nil {
+		return nil, err
+	}
+	return &RealWork{cfg: o.Cfg, dir: o.Dir, tracker: o.Tracker, exec: o.Exec, deps: d}, nil
+}
+
+func (w *RealWork) Ready(ctx context.Context) error { return w.deps.Workspace.Ready(ctx) }
+
+func (w *RealWork) git(ctx context.Context, args ...string) (string, error) {
+	out, err := w.exec(ctx, w.dir, "git", args...)
+	if err != nil {
+		return string(out), fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+func (w *RealWork) testDirs() []string {
+	var dirs []string
+	for _, p := range atdd.TestSidePaths(w.cfg) {
+		dirs = append(dirs, filepath.Join(w.dir, filepath.FromSlash(p)))
+	}
+	return dirs
+}
+
+func setting(agent string) (orchestrate.Setting, error) {
+	for _, s := range orchestrate.Settings() {
+		if s.Agent == agent {
+			return s, nil
+		}
+	}
+	return orchestrate.Setting{}, fmt.Errorf("no agent %q in the autonomous session", agent)
+}
+
+// Prepare builds the job. For the blocked code fix the story's tests are
+// enabled (those still disabled with its number; else those named in its
+// Story tests comment), as for the code writer; for the tests the job names
+// the tests disabled with the ticket number.
+func (w *RealWork) Prepare(ctx context.Context, r Review, t orchestrate.Ticket) (*orchestrate.Job, error) {
+	s, err := setting(r.Agent)
+	if err != nil {
+		return nil, err
+	}
+	paths, err := w.deps.Workspace.Paths(s.MayChange)
+	if err != nil {
+		return nil, err
+	}
+	head, err := w.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	job := &orchestrate.Job{Setting: s, Ticket: t, Attempt: 1, Attempts: 1, MayChange: paths,
+		Outputs: map[string][]string{}, Values: map[string]string{valueBase: strings.TrimSpace(head), valueTicketStatus: r.Held}}
+	reason := disabledtests.Reason(t.ID)
+	if r.Agent != orchestrate.CodeWriter {
+		found, err := disabledtests.FindInDirs(w.testDirs(), reason)
+		if err != nil {
+			return nil, err
+		}
+		job.Values[orchestrate.OutputTestNames] = strings.Join(disabledtests.Names(found), ",")
+		return job, nil
+	}
+	found, err := disabledtests.EnableInDirs(w.testDirs(), reason)
+	if err != nil {
+		return nil, err
+	}
+	names := disabledtests.Names(found)
+	if len(names) == 0 {
+		if names, err = w.recordedTests(ctx, t); err != nil {
+			return nil, err
+		}
+	}
+	job.Values[orchestrate.OutputTestNames] = strings.Join(names, ",")
+	var files []string
+	for _, f := range found {
+		rel := f.File
+		if filepath.IsAbs(rel) {
+			if rel, err = filepath.Rel(w.dir, f.File); err != nil {
+				return nil, err
+			}
+		}
+		if rel = filepath.ToSlash(rel); !slices.Contains(files, rel) {
+			files = append(files, rel)
+		}
+	}
+	job.Values[orchestrate.ValueEnabledFiles] = strings.Join(files, "\n")
+	return job, nil
+}
+
+// recordedTests are the names in the ticket's Story tests comment.
+func (w *RealWork) recordedTests(ctx context.Context, t orchestrate.Ticket) ([]string, error) {
+	c, ok := w.tracker.(tracker.Commenter)
+	if !ok {
+		return nil, nil
+	}
+	cs, err := c.Comments(ctx, t.Handle)
+	if err != nil {
+		return nil, fmt.Errorf("read the comments of %s: %w", t.Ref(), err)
+	}
+	st, ok := tracker.FindStoryTests(cs)
+	if !ok {
+		return nil, nil
+	}
+	names, _ := tracker.ParseStoryTests(st.Body)
+	return names, nil
+}
+
+// changed are the files changed in the checkout since its last commit.
+func (w *RealWork) changed(ctx context.Context) ([]string, error) {
+	return w.deps.Workspace.Changed(ctx, orchestrate.Snapshot{})
+}
+
+// Approve checks the person changed only the review's paths, runs its checks
+// and then its success actions. The tests are checked enabled and committed
+// disabled with the ticket number; a review that changed nothing commits
+// nothing.
+func (w *RealWork) Approve(ctx context.Context, r Review, job *orchestrate.Job) error {
+	changed, err := w.changed(ctx)
+	if err != nil {
+		return err
+	}
+	allowed := append([]string{}, job.MayChange...)
+	if r.Agent == orchestrate.CodeWriter && job.Values[orchestrate.ValueEnabledFiles] == "" {
+		// A ticket a previous session left held has its tests enabled
+		// already: the changed test files are the enabled ones, and the
+		// approved-tests check makes sure enabling is all that changed.
+		if tests := inside(changed, atdd.TestSidePaths(w.cfg)); len(tests) > 0 {
+			job.Values[orchestrate.ValueEnabledFiles] = strings.Join(tests, "\n")
+		}
+	}
+	if v := job.Values[orchestrate.ValueEnabledFiles]; v != "" {
+		allowed = append(allowed, strings.Split(v, "\n")...)
+	}
+	if out := outside(changed, allowed); len(out) > 0 {
+		return orchestrate.Fail(CheckChangedFiles, "files outside the "+r.Name+"'s paths changed: "+strings.Join(out, ", "))
+	}
+	if r.Agent == orchestrate.CodeWriter {
+		if err := w.run(ctx, w.deps.Checks, r.Checks, job); err != nil {
+			return err
+		}
+		return w.succeed(ctx, r, job)
+	}
+	if err := w.checkTests(ctx, r, job); err != nil {
+		return err
+	}
+	if changed, err = w.changed(ctx); err != nil {
+		return err
+	}
+	if len(changed) == 0 && job.Values[valuePendingPush] == "" {
+		return nil
+	}
+	return w.succeed(ctx, r, job)
+}
+
+// checkTests enables the tests disabled with the ticket number, runs the
+// checks, and puts the files back as they were: disabled.
+func (w *RealWork) checkTests(ctx context.Context, r Review, job *orchestrate.Job) error {
+	reason := disabledtests.Reason(job.Ticket.ID)
+	found, err := disabledtests.FindInDirs(w.testDirs(), reason)
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return orchestrate.Fail(CheckDisabledWithIssue, fmt.Sprintf("no test is disabled with %q: the story's tests must be on this checkout, disabled with its number until the code is written", reason))
+	}
+	saved := map[string][]byte{}
+	for _, f := range found {
+		p := f.File
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(w.dir, filepath.FromSlash(p))
+		}
+		if _, ok := saved[p]; ok {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		saved[p] = b
+	}
+	defer func() {
+		for p, b := range saved {
+			_ = os.WriteFile(p, b, 0o644)
+		}
+	}()
+	if _, err := disabledtests.EnableInDirs(w.testDirs(), reason); err != nil {
+		return err
+	}
+	job.Values[orchestrate.OutputTestNames] = strings.Join(disabledtests.Names(found), ",")
+	job.Outputs[orchestrate.OutputTestNames] = disabledtests.Names(found)
+	return w.run(ctx, w.deps.Checks, r.Checks, job)
+}
+
+// succeed runs the success actions; a commit that was made but not pushed
+// (a push that failed) is not made again.
+func (w *RealWork) succeed(ctx context.Context, r Review, job *orchestrate.Job) error {
+	for _, name := range r.SuccessAction {
+		if name == orchestrate.ActionCommit && job.Values[valuePendingPush] != "" {
+			continue
+		}
+		if err := w.run(ctx, w.deps.Actions, []string{name}, job); err != nil {
+			return err
+		}
+		switch name {
+		case orchestrate.ActionCommit:
+			job.Values[valuePendingPush] = "yes"
+		case orchestrate.ActionPush:
+			delete(job.Values, valuePendingPush)
+		}
+	}
+	return nil
+}
+
+func (w *RealWork) run(ctx context.Context, steps map[string]orchestrate.Step, names []string, job *orchestrate.Job) error {
+	for _, n := range names {
+		step, ok := steps[n]
+		if !ok {
+			return fmt.Errorf("no check or action %q in the autonomous session", n)
+		}
+		if err := step(ctx, job); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Keep pushes the unfinished work to the ticket's blocked/<number> branch
+// (the autonomous session's park) and returns where it is.
+func (w *RealWork) Keep(ctx context.Context, _ Review, job *orchestrate.Job) (string, error) {
+	changed, err := w.changed(ctx)
+	if err != nil || len(changed) == 0 {
+		return "", err
+	}
+	park, ok := w.deps.Actions[orchestrate.ActionPark]
+	if !ok {
+		return "", errors.New("no park action in the autonomous session")
+	}
+	delete(job.Values, orchestrate.ValueParked)
+	if err := park(ctx, job); err != nil {
+		return "", err
+	}
+	return job.Values[orchestrate.ValueParked], nil
+}
+
+// under tells whether the file is one of the paths or under one.
+func under(file string, paths []string) bool {
+	for _, p := range paths {
+		p = strings.TrimSuffix(filepath.ToSlash(p), "/")
+		if p != "" && (file == p || strings.HasPrefix(file, p+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// outside returns the changed files under none of the allowed paths.
+func outside(changed, allowed []string) []string {
+	var out []string
+	for _, c := range changed {
+		if !under(c, allowed) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// inside returns the changed files under one of the paths.
+func inside(changed, paths []string) []string {
+	var out []string
+	for _, c := range changed {
+		if under(c, paths) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// Launcher: the interactive Claude session
+// ---------------------------------------------------------------------------
+
+// skillsDir holds the review skills' prompts.
+const skillsDir = "runtime/agents/session"
+
+// DeniedTools are the commands a review session may never run: every command
+// that sets a ticket's status or edits the tracker, and git commit and push.
+// gh optivem sets the status itself after the person approves, and commits
+// and pushes after its checks (#456: the review skill has no way to set a
+// status).
+var DeniedTools = []string{
+	"Bash(gh optivem tickets *)",
+	"Bash(gh optivem session *)",
+	"Bash(gh optivem orchestrate *)",
+	"Bash(gh optivem orchestrate)",
+	"Bash(gh optivem implement *)",
+	"Bash(gh optivem implement)",
+	"Bash(gh project *)",
+	"Bash(gh issue edit *)",
+	"Bash(gh issue close *)",
+	"Bash(gh issue reopen *)",
+	"Bash(gh api *)",
+	"Bash(git commit *)",
+	"Bash(git push *)",
+}
+
+// sessionSettingSources leaves the person's own Claude settings out of the
+// review session, so no personal allow rule lets a status move through: only
+// the repo's settings apply.
+const sessionSettingSources = "project,local"
+
+// RenderSkill returns the review skill's prompt for the job.
+func RenderSkill(r Review, job *orchestrate.Job, person string) (string, error) {
+	data, err := fs.ReadFile(assets.FS, skillsDir+"/"+r.Skill+".md")
+	if err != nil {
+		return "", fmt.Errorf("no review skill %q: %w", r.Skill, err)
+	}
+	names := job.Values[orchestrate.OutputTestNames]
+	if names == "" {
+		names = "(none found)"
+	}
+	failure := ""
+	if job.Failure != "" {
+		failure = "- The last check gh optivem ran on approve failed:\n\n```\n" + job.Failure + "\n```\n"
+	}
+	status := job.Values[valueTicketStatus]
+	if status == "" {
+		status = r.Held
+	}
+	text := expand.Apply(string(data), map[string]string{
+		"person":         person,
+		"ticket":         job.Ticket.Ref(),
+		"status":         status,
+		"reason":         disabledtests.Reason(job.Ticket.ID),
+		"test-names":     strings.ReplaceAll(names, ",", ", "),
+		"may-change":     strings.Join(job.MayChange, ", "),
+		"blocked-branch": orchestrate.BlockedBranch(job.Ticket.ID),
+		"failure":        failure,
+	})
+	if unfilled := expand.FindUnfilled(text); len(unfilled) > 0 {
+		return "", fmt.Errorf("review skill %s has unfilled placeholders: %s", r.Skill, strings.Join(unfilled, ", "))
+	}
+	return text, nil
+}
+
+// ClaudeArgs are the arguments of the interactive `claude` run of a review:
+// the repo's settings only, the status moves denied, the prompt last.
+func ClaudeArgs(prompt string) []string {
+	return []string{
+		"--setting-sources", sessionSettingSources,
+		"--disallowedTools=" + strings.Join(DeniedTools, ","),
+		prompt,
+	}
+}
+
+// ClaudeLauncher opens an interactive `claude` session in Dir on the
+// terminal.
+type ClaudeLauncher struct {
+	Dir    string
+	Env    []string
+	Person string
+	// Binary is the claude CLI ("claude" when empty).
+	Binary string
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+func (l *ClaudeLauncher) Open(_ context.Context, r Review, job *orchestrate.Job) error {
+	prompt, err := RenderSkill(r, job, l.Person)
+	if err != nil {
+		return err
+	}
+	bin := l.Binary
+	if bin == "" {
+		bin = "claude"
+	}
+	// Not bound to ctx: an interrupt meant for Claude must not kill it; the
+	// person ends the session by exiting Claude.
+	cmd := exec.Command(bin, ClaudeArgs(prompt)...)
+	cmd.Dir = l.Dir
+	cmd.Env = append(os.Environ(), l.Env...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = l.Stdin, l.Stdout, l.Stderr
+	return cmd.Run()
+}
+
+// ---------------------------------------------------------------------------
+// Prompter: the terminal
+// ---------------------------------------------------------------------------
+
+// TerminalPrompter asks on Out and reads one line of In.
+type TerminalPrompter struct {
+	in  *bufio.Reader
+	out io.Writer
+}
+
+// NewTerminalPrompter reads answers from in and writes questions to out.
+func NewTerminalPrompter(in io.Reader, out io.Writer) *TerminalPrompter {
+	return &TerminalPrompter{in: bufio.NewReader(in), out: out}
+}
+
+func (p *TerminalPrompter) Ask(question string) (string, error) {
+	fmt.Fprintf(p.out, "%s: ", question)
+	line, err := p.in.ReadString('\n')
+	if err != nil && !(errors.Is(err, io.EOF) && line != "") {
+		return "", fmt.Errorf("read the answer: %w", err)
+	}
+	return strings.TrimSpace(line), nil
+}

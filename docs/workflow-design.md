@@ -367,6 +367,23 @@ per-story checkouts, one use case at a time; agents run only their step's comman
 without personal settings, and the tests writer's checkout is sparse (no system
 code). A Blocked ticket's unfinished work is pushed to `blocked/<number>`.
 
+### The human session
+
+**`gh optivem session developer` (optivem/gh-optivem#456, #470).** The Developer
+Session, the human side of the story flow: one loop (`internal/atdd/humansession`)
+whose reviews are a table in code (`humansession.Reviews`), the blocked code fix, the
+acceptance tests review and the blocked tests fix, in that order, a P0 first. It holds
+the ticket in its In Review (or Fix In Progress) status, opens one interactive Claude
+session with the review skill (a gh-optivem prompt asset under
+`runtime/agents/session`), and asks the approval itself when the person exits, so AI
+is never in between: the session's denied tools leave the skill no way to set a
+status. Approve runs the autonomous session's own checks and actions by name (the
+tests' checks, or the code's checks, commit, push and commit stage); not finished
+returns the ticket to its queue with the person's comment and parks the unfinished
+work on `blocked/<number>`. A ticket a session left held is offered first to the
+person its pick-up names. The prompter and the Claude launcher are interfaces, so the
+loop is tested with fakes.
+
 ### One retry per gate, then a person
 
 A story's gates (the test-side verify, the system-side verify and the agent output
