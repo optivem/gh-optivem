@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/orchestrate"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -80,6 +81,25 @@ func TestTerminalPrompter(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "approve?: ") {
 		t.Errorf("question not written: %q", out.String())
+	}
+}
+
+// Two people race for one ticket: the loser's pick-up lands last, its claim
+// is lost and it releases the pick-up, so the winner holds the ticket.
+func TestHolder_ALostClaimsReleasedPickUpHoldsNothing(t *testing.T) {
+	cs := []tracker.Comment{
+		{Body: tracker.PickedUpBy(PickUp("ann"))},
+		{Body: tracker.PickedUpBy(PickUp("bob"))},
+		{Body: releasedByPrefix + PickUp("bob")},
+	}
+	if got := holder(cs); got != PickUp("ann") {
+		t.Errorf("holder = %q, want ann's pick-up", got)
+	}
+	if got := holder(cs[:2]); got != PickUp("bob") {
+		t.Errorf("without the release the newest pick-up holds: %q", got)
+	}
+	if got := holder(cs[1:]); got != "" {
+		t.Errorf("a released pick-up holds nothing: %q", got)
 	}
 }
 

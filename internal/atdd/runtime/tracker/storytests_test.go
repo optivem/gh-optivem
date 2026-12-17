@@ -109,3 +109,14 @@ func TestReadSentBack_StalePickUpIsReleased(t *testing.T) {
 		}
 	}
 }
+
+// A release of a pick-up is the run's own comment, never a person's review
+// feedback on a sent-back story.
+func TestIsRunComment_AReleaseIsTheRunsOwn(t *testing.T) {
+	if !isRunComment(Comment{Body: ReleasedByPrefix + "ann in the Developer Session"}) {
+		t.Error("a release is read as a person's comment")
+	}
+	if isRunComment(Comment{Body: "Released the build by hand"}) {
+		t.Error("a person's comment is read as a release")
+	}
+}

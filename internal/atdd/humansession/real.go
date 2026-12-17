@@ -55,21 +55,53 @@ func (r *realTracker) Claim(ctx context.Context, t orchestrate.Ticket, from, to 
 	if _, err := r.comment.AddComment(ctx, t.Handle, tracker.PickedUpBy(PickUp(r.person))); err != nil {
 		return fmt.Errorf("write the pick-up on %s: %w", t.Ref(), err)
 	}
-	return r.t.Claim(ctx, t.Handle, from, to)
+	err := r.t.Claim(ctx, t.Handle, from, to)
+	if errors.Is(err, tracker.ErrClaimLost) {
+		// Another person's claim won, but this pick-up may be the newest:
+		// release it, so the ticket is never offered to this person as theirs.
+		// A failed release is returned alone, not as a lost claim, so the
+		// session stops on it instead of moving on as if nothing happened.
+		if _, rerr := r.comment.AddComment(ctx, t.Handle, releasedByPrefix+PickUp(r.person)); rerr != nil {
+			return fmt.Errorf("%s was claimed by someone else, and its pick-up for %s could not be released, so it may be offered to %s as theirs; delete that pick-up comment by hand: %w", t.Ref(), r.person, r.person, rerr)
+		}
+	}
+	return err
 }
 
+const releasedByPrefix = tracker.ReleasedByPrefix
+
+// PickedUp is the newest pick-up on t that no release withdrew.
 func (r *realTracker) PickedUp(ctx context.Context, t orchestrate.Ticket) (string, error) {
 	cs, err := r.comment.Comments(ctx, t.Handle)
 	if err != nil {
 		return "", fmt.Errorf("read the comments of %s: %w", t.Ref(), err)
 	}
-	who := ""
+	return holder(cs), nil
+}
+
+// holder reads the pick-ups and releases of comments, in order: a release
+// withdraws the newest pick-up with the same text.
+func holder(cs []tracker.Comment) string {
+	var picks []string
 	for _, c := range cs {
-		if b := strings.TrimSpace(c.Body); strings.HasPrefix(b, tracker.PickedUpByPrefix) {
-			who = strings.TrimSpace(strings.TrimPrefix(b, tracker.PickedUpByPrefix))
+		b := strings.TrimSpace(c.Body)
+		switch {
+		case strings.HasPrefix(b, tracker.PickedUpByPrefix):
+			picks = append(picks, strings.TrimSpace(strings.TrimPrefix(b, tracker.PickedUpByPrefix)))
+		case strings.HasPrefix(b, releasedByPrefix):
+			who := strings.TrimSpace(strings.TrimPrefix(b, releasedByPrefix))
+			for i := len(picks) - 1; i >= 0; i-- {
+				if picks[i] == who {
+					picks = append(picks[:i], picks[i+1:]...)
+					break
+				}
+			}
 		}
 	}
-	return who, nil
+	if len(picks) == 0 {
+		return ""
+	}
+	return picks[len(picks)-1]
 }
 
 // ---------------------------------------------------------------------------

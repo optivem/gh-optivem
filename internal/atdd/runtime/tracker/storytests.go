@@ -151,13 +151,18 @@ func FindStoryTests(comments []Comment) (Comment, bool) {
 	return Comment{}, false
 }
 
+// ReleasedByPrefix starts the comment that withdraws a pick-up whose claim
+// was lost: "Released by <pick-up text>".
+const ReleasedByPrefix = "Released by "
+
 // isRunComment reports whether c was written by a run, not a person: the
-// Story tests comment or a pick-up.
+// Story tests comment, a pick-up or a release of one.
 func isRunComment(c Comment) bool {
 	if _, ok := ParseStoryTests(c.Body); ok {
 		return true
 	}
-	return strings.HasPrefix(strings.TrimSpace(c.Body), PickedUpByPrefix)
+	b := strings.TrimSpace(c.Body)
+	return strings.HasPrefix(b, PickedUpByPrefix) || strings.HasPrefix(b, ReleasedByPrefix)
 }
 
 // SentBack is a story's review on the ticket since its last push (the last
