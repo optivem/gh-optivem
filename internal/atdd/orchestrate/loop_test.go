@@ -210,7 +210,7 @@ func (r *rig) step(name string) Step {
 
 func (r *rig) loop(opts Options) *Loop {
 	checks, actions := map[string]Step{}, map[string]Step{}
-	for _, n := range []string{CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing, CheckStoryTestsPass, CheckApprovedTestsUnchanged, CheckInnerLoop} {
+	for _, n := range []string{CheckExternalSystemsConfigured, CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing, CheckStoryTestsPass, CheckApprovedTestsUnchanged, CheckInnerLoop} {
 		checks[n] = r.step(n)
 	}
 	for _, n := range []string{ActionEnableTests, ActionDisableTests, ActionCommit, ActionPush, ActionCommitStageGreen, ActionPark, ActionRecordTests, ActionResume, ActionTidyUp} {
@@ -242,7 +242,7 @@ func TestSettings_TheAutonomousSessionTable(t *testing.T) {
 	if !reflect.DeepEqual(tests.MayChange, []string{PathsTests}) || !reflect.DeepEqual(tests.SuccessAction, []string{ActionDisableTests, ActionCommit, ActionPush, ActionRecordTests}) {
 		t.Errorf("acceptance tests writer may change %v, success action %v", tests.MayChange, tests.SuccessAction)
 	}
-	if !reflect.DeepEqual(tests.Checks, []string{CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing}) {
+	if !reflect.DeepEqual(tests.Checks, []string{CheckExternalSystemsConfigured, CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing}) {
 		t.Errorf("acceptance tests writer checks = %v", tests.Checks)
 	}
 	code := got[CodeWriter]
@@ -282,7 +282,7 @@ func TestRun_TestsWriterSuccess(t *testing.T) {
 	if !reflect.DeepEqual(r.tr.moves, wantMoves) {
 		t.Errorf("moves = %v", r.tr.moves)
 	}
-	wantSteps := []string{"tests-compile#1@1", "tests-fail-for-right-reason#1@1", "tests-check-outcome#1@1", "every-criterion-has-a-failing-test#1@1", "disable-tests#1@1", "commit#1@1", "push#1@1", "record-tests#1@1"}
+	wantSteps := []string{"external-systems-configured#1@1", "tests-compile#1@1", "tests-fail-for-right-reason#1@1", "tests-check-outcome#1@1", "every-criterion-has-a-failing-test#1@1", "disable-tests#1@1", "commit#1@1", "push#1@1", "record-tests#1@1"}
 	if !reflect.DeepEqual(r.steps, wantSteps) {
 		t.Errorf("steps = %v", r.steps)
 	}

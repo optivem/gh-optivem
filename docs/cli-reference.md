@@ -553,7 +553,7 @@ Each agent is a setting of the one loop:
 | Success | Acceptance Tests Drafted | Development Done |
 | Failure | Acceptance Tests Blocked | Code Blocked |
 | May change | the test paths | the system paths, the use cases and business rules |
-| Checks | the tests compile, fail for the right reason, check an outcome; every criterion the ticket names (UC-NNN.M) has a failing test | the story's tests (enabled first) pass, channel by channel, API before UI; the component tests and the mutation gate pass where the repo turns its inner loop on (`inner-loop.mode: test-after`); the approved tests are unchanged |
+| Checks | every external system the ticket declares (`External System: <name>`) is registered in `external-systems:`; the tests compile, fail for the right reason, check an outcome; every criterion the ticket names (UC-NNN.M) has a failing test | the story's tests (enabled first) pass, channel by channel, API before UI; the component tests and the mutation gate pass where the repo turns its inner loop on (`inner-loop.mode: test-after`); the approved tests are unchanged |
 | Success action | disable the tests with the ticket number, commit, push, write their names on the ticket | tidy-up when the repo's own signal (`refactor-signal.command`) fires on the changed system files (a refactorer, then the story's tests again), commit (with the enabled tests), push, the commit stage of that commit is green |
 | Retries | `--retries`, default 1 | `--retries`, default 1 |
 

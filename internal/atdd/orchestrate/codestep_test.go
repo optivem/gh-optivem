@@ -115,3 +115,22 @@ func TestAgentOptions_TheTidyUpPromptRenders(t *testing.T) {
 		t.Errorf("the tidy-up has the code writer's scope: %v", opts.ScopeWrite)
 	}
 }
+
+func TestExternalSystemsConfigured_TheTicketsExternalSystemsAreRegistered(t *testing.T) {
+	body := "## Acceptance Criteria\n- x\n\n## External System Contract Criteria\n\nExternal System: Payments\n\n- returns a receipt\n"
+	cfg := &projectconfig.Config{ExternalSystems: projectconfig.ExternalSystems{"erp": {}}}
+	r := &Real{Cfg: cfg, Tracker: &boardStub{body: body}}
+	err := r.externalSystemsConfigured(context.Background(), &Job{Ticket: Ticket{ID: "3"}})
+	var f *Failure
+	if !errors.As(err, &f) || !strings.Contains(f.Reason, "Payments") {
+		t.Fatalf("err = %v", err)
+	}
+	cfg.ExternalSystems["payments"] = projectconfig.ExternalSystem{}
+	if err := r.externalSystemsConfigured(context.Background(), &Job{Ticket: Ticket{ID: "3"}}); err != nil {
+		t.Errorf("registered: %v", err)
+	}
+	r.Tracker = &boardStub{body: "## Acceptance Criteria\n- x\n"}
+	if err := r.externalSystemsConfigured(context.Background(), &Job{Ticket: Ticket{ID: "3"}}); err != nil {
+		t.Errorf("no external system declared: %v", err)
+	}
+}

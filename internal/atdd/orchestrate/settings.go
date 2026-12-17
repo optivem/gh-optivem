@@ -33,14 +33,15 @@ const (
 // The checks. CheckChangedFiles runs first for every agent, built into the
 // loop: the agent changed only the paths of its step.
 const (
-	CheckChangedFiles             = "changed-files"
-	CheckTestsCompile             = "tests-compile"
-	CheckTestsFailForRightReason  = "tests-fail-for-right-reason"
-	CheckTestsCheckOutcome        = "tests-check-outcome"
-	CheckEveryCriterionHasFailing = "every-criterion-has-a-failing-test"
-	CheckStoryTestsPass           = "story-tests-pass"
-	CheckApprovedTestsUnchanged   = "approved-tests-unchanged"
-	CheckInnerLoop                = "component-tests-and-mutation"
+	CheckChangedFiles              = "changed-files"
+	CheckTestsCompile              = "tests-compile"
+	CheckTestsFailForRightReason   = "tests-fail-for-right-reason"
+	CheckTestsCheckOutcome         = "tests-check-outcome"
+	CheckEveryCriterionHasFailing  = "every-criterion-has-a-failing-test"
+	CheckStoryTestsPass            = "story-tests-pass"
+	CheckApprovedTestsUnchanged    = "approved-tests-unchanged"
+	CheckInnerLoop                 = "component-tests-and-mutation"
+	CheckExternalSystemsConfigured = "external-systems-configured"
 )
 
 // The actions: Prepare runs once after the claim, before the first agent;
@@ -138,7 +139,7 @@ func Settings() []Setting {
 			Success:       tracker.StatusAcceptanceTestsDrafted,
 			Failure:       tracker.StatusAcceptanceTestsBlocked,
 			MayChange:     []string{PathsTests},
-			Checks:        []string{CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing},
+			Checks:        []string{CheckExternalSystemsConfigured, CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing},
 			SuccessAction: []string{ActionDisableTests, ActionCommit, ActionPush, ActionRecordTests},
 			FailureAction: []string{ActionPark},
 			Resume:        ActionResume,

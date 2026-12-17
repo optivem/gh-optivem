@@ -26,6 +26,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/atdd/process/verify/testcheck"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/agents"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -124,13 +125,14 @@ func (r *Real) Deps() (Deps, error) {
 		Launcher:  r,
 		Workspace: r,
 		Checks: map[string]Step{
-			CheckTestsCompile:             r.testsCompile,
-			CheckTestsFailForRightReason:  r.testsFailForRightReason,
-			CheckTestsCheckOutcome:        r.testsCheckOutcome,
-			CheckEveryCriterionHasFailing: r.everyCriterionHasFailing,
-			CheckStoryTestsPass:           r.storyTestsPass,
-			CheckApprovedTestsUnchanged:   r.approvedTestsUnchanged,
-			CheckInnerLoop:                r.innerLoop,
+			CheckTestsCompile:              r.testsCompile,
+			CheckTestsFailForRightReason:   r.testsFailForRightReason,
+			CheckTestsCheckOutcome:         r.testsCheckOutcome,
+			CheckEveryCriterionHasFailing:  r.everyCriterionHasFailing,
+			CheckStoryTestsPass:            r.storyTestsPass,
+			CheckApprovedTestsUnchanged:    r.approvedTestsUnchanged,
+			CheckInnerLoop:                 r.innerLoop,
+			CheckExternalSystemsConfigured: r.externalSystemsConfigured,
 		},
 		Actions: map[string]Step{
 			ActionEnableTests:      r.enableTests,
@@ -878,6 +880,34 @@ func channelOrder(channels []string) []string {
 	out := slices.Clone(channels)
 	slices.SortStableFunc(out, func(a, b string) int { return rank(a) - rank(b) })
 	return out
+}
+
+// externalSystemsConfigured: every external system the ticket declares (its
+// External System Contract Criteria, `External System: <name>`) is
+// registered in gh-optivem.yaml (#456 Control 25), as the story workflow's
+// validate-external-systems-registered requires before any contract test.
+func (r *Real) externalSystemsConfigured(ctx context.Context, job *Job) error {
+	body, err := r.Tracker.ReadBody(ctx, tracker.Issue{ID: job.Ticket.ID, Handle: job.Ticket.Handle})
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, name := range intake.ExtractESCC(body).Systems {
+		found := false
+		for known := range r.Cfg.ExternalSystems {
+			if strings.EqualFold(strings.TrimSpace(known), strings.TrimSpace(name)) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return Fail(CheckExternalSystemsConfigured, fmt.Sprintf("#%s declares the external system(s) %s, which are not registered in gh-optivem.yaml external-systems: onboard them (with their real-kind) before their contract tests are written", job.Ticket.ID, strings.Join(missing, ", ")))
+	}
+	return nil
 }
 
 // testsFailForRightReason: the new tests run and fail, for a test-level
