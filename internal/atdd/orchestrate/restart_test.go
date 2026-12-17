@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,7 @@ func TestResume_RestoresThePushedCommitFromTrunk(t *testing.T) {
 		}
 	}
 	head, _ := r.git(ctx, "rev-parse", "HEAD")
+	r.Tracker = pickUps(time.Now().Add(-time.Hour), time.Now())
 	job := &Job{Setting: Setting{Agent: CodeWriter}, Ticket: Ticket{ID: "4"}, Values: map[string]string{}}
 	if err := r.resume(ctx, job); err != nil {
 		t.Fatal(err)
@@ -123,5 +125,85 @@ func TestResume_RestoresThePushedCommitFromTrunk(t *testing.T) {
 	other := &Job{Setting: Setting{Agent: CodeWriter}, Ticket: Ticket{ID: "40"}, Values: map[string]string{}}
 	if err := r.resume(ctx, other); err != nil || other.Values[ValueResumedAfter] != "" {
 		t.Errorf("#40 has no commit: %v %v", other.Values, err)
+	}
+}
+
+// pickUps is a board whose ticket has a pick-up comment at each time: the
+// last one is the resuming run's own.
+func pickUps(at ...time.Time) *boardStub {
+	b := &boardStub{}
+	for i, t := range at {
+		b.timed = append(b.timed, tracker.Comment{ID: string(rune('a' + i)), Body: tracker.PickedUpBy("run"), Created: t})
+	}
+	return b
+}
+
+func trunkRepo(t *testing.T) *Real {
+	t.Helper()
+	r := gitRepo(t)
+	withOrigin(t, r)
+	for _, args := range [][]string{{"branch", "-M", "main"}, {"push", "-q", "origin", "main"}, {"remote", "set-head", "origin", "main"}} {
+		if _, err := r.git(context.Background(), args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r
+}
+
+// A commit of an earlier claim (the ticket went back to its queue, or was
+// Blocked and fixed) is not the stopped run's work.
+func TestResume_ACommitOfAnEarlierClaimIsNotResumed(t *testing.T) {
+	r := trunkRepo(t)
+	ctx := context.Background()
+	write(t, r.Dir, "system/App.java", "code")
+	for _, args := range [][]string{{"add", "."}, {"commit", "-q", "-m", "Code for #4 Pay"}, {"push", "-q", "origin", "main"}} {
+		if _, err := r.git(ctx, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.Tracker = pickUps(time.Now().Add(-3*time.Hour), time.Now().Add(time.Hour), time.Now().Add(2*time.Hour))
+	job := &Job{Setting: Setting{Agent: CodeWriter}, Ticket: Ticket{ID: "4"}, Values: map[string]string{}}
+	if err := r.resume(ctx, job); err != nil || job.Values[ValueResumedAfter] != "" {
+		t.Errorf("an older commit is resumed: %v %v", job.Values, err)
+	}
+	r.Tracker = pickUps(time.Now())
+	if err := r.resume(ctx, job); err != nil || job.Values[ValueResumedAfter] != "" {
+		t.Errorf("no pick-up of a stopped run: %v %v", job.Values, err)
+	}
+}
+
+// The tests writer's names are read from the pushed commit, which the
+// checkout may not have.
+func TestResume_TheTestsAreReadFromThePushedCommit(t *testing.T) {
+	r := trunkRepo(t)
+	ctx := context.Background()
+	other := t.TempDir()
+	bare, _ := r.git(ctx, "remote", "get-url", "origin")
+	for _, args := range [][]string{{"clone", "-q", strings.TrimSpace(bare), other}, {"-C", other, "config", "user.email", "o@example.com"}, {"-C", other, "config", "user.name", "o"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	write(t, other, "system-test/PayTest.java", "class PayTest {\n    @Disabled(\"#4\")\n    @Test\n    void shouldPay() {\n    }\n}\n")
+	for _, args := range [][]string{{"add", "."}, {"commit", "-q", "-m", "Acceptance tests for #4 Pay"}, {"push", "-q", "origin", "HEAD:main"}} {
+		if out, err := exec.Command("git", append([]string{"-C", other}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	r.Tracker = pickUps(time.Now().Add(-time.Hour), time.Now())
+	job := &Job{Setting: Setting{Agent: AcceptanceTestsWriter}, Ticket: Ticket{ID: "4"}, Values: map[string]string{}}
+	if err := r.resume(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Values[OutputTestNames] != "shouldPay" {
+		t.Errorf("names = %q", job.Values[OutputTestNames])
+	}
+}
+
+func TestRecordTests_NoNameIsAnError(t *testing.T) {
+	b := &boardStub{}
+	r := &Real{Tracker: b}
+	if err := r.recordTests(context.Background(), &Job{Ticket: Ticket{ID: "4"}, Values: map[string]string{}}); err == nil || len(b.comments) != 0 {
+		t.Errorf("err %v, comments %v", err, b.comments)
 	}
 }

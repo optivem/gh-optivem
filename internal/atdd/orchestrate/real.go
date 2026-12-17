@@ -1385,7 +1385,15 @@ func (r *Real) recordTests(ctx context.Context, job *Job) error {
 	if _, ok := tracker.FindStoryTests(cs); ok {
 		return nil
 	}
-	names := strings.Split(job.Values[OutputTestNames], ",")
+	var names []string
+	for _, n := range strings.Split(job.Values[OutputTestNames], ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("no test name of #%s to record on it (pushed as %s)", job.Ticket.ID, short(job.Values[ValuePushed]))
+	}
 	if _, err := c.AddComment(ctx, job.Ticket.Handle, tracker.FormatStoryTests(job.Ticket.ID, job.Values[ValuePushed], names)); err != nil {
 		return fmt.Errorf("record the story's tests on #%s: %w", job.Ticket.ID, err)
 	}
@@ -1393,11 +1401,18 @@ func (r *Real) recordTests(ctx context.Context, job *Job) error {
 }
 
 // resume finds what a crashed run of the job's agent finished: its commit on
-// trunk ("Acceptance tests for #N" or "Code for #N") means the checks passed
-// and the work was pushed, so the steps up to the push are skipped and the
-// pushed commit (and, for the tests, their names) are restored. No such
-// commit: the ticket is worked from the start.
+// trunk ("Acceptance tests for #N" or "Code for #N"), made after that run
+// claimed the ticket, means the checks passed and the work was pushed, so
+// the steps up to the push are skipped and the pushed commit (and, for the
+// tests, their names, read from that commit) are restored. A commit of an
+// earlier claim (the ticket went back to its queue, or was Blocked and fixed)
+// is not this claim's work. No such commit, or no known claim time: the
+// ticket is worked from the start.
 func (r *Real) resume(ctx context.Context, job *Job) error {
+	claimed, ok, err := r.crashedClaim(ctx, job)
+	if err != nil || !ok {
+		return err
+	}
 	trunk, err := r.trunk(ctx)
 	if err != nil {
 		return err
@@ -1406,7 +1421,7 @@ func (r *Real) resume(ctx context.Context, job *Job) error {
 	if _, err := r.git(ctx, "fetch", "origin", "+refs/heads/"+trunk+":refs/remotes/"+remote); err != nil {
 		return err
 	}
-	out, err := r.git(ctx, "log", remote, "-n", "500", "--fixed-strings", "--grep", "for #"+job.Ticket.ID, "--format=%H%x09%s")
+	out, err := r.git(ctx, "log", remote, "-n", "500", "--fixed-strings", "--grep", "for #"+job.Ticket.ID, "--format=%H%x09%cI%x09%s")
 	if err != nil {
 		return err
 	}
@@ -1415,23 +1430,90 @@ func (r *Real) resume(ctx context.Context, job *Job) error {
 		what = "Code"
 	}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		sha, subj, ok := strings.Cut(line, "\t")
-		if !ok || !ticketCommit(subj, job.Ticket.ID) || !strings.HasPrefix(subj, what+" for #") {
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) != 3 || !ticketCommit(parts[2], job.Ticket.ID) || !strings.HasPrefix(parts[2], what+" for #") {
 			continue
+		}
+		sha := parts[0]
+		at, err := time.Parse(time.RFC3339, parts[1])
+		if err != nil || at.Before(claimed.Add(-claimClockSkew)) {
+			// The newest such commit is older than the claim: not its work.
+			return nil
 		}
 		job.Values[ValuePushed], job.Values[ValueCommitted] = sha, sha
 		job.Values[ValueResumedAfter] = ActionPush
 		if job.Setting.Agent == AcceptanceTestsWriter {
-			found, err := disabledtests.FindInDirs(r.testDirs(), disabledtests.Reason(job.Ticket.ID))
+			names, err := r.disabledInCommit(ctx, sha, job.Ticket.ID)
 			if err != nil {
 				return err
 			}
-			job.Values[OutputTestNames] = strings.Join(disabledtests.Names(found), ",")
+			if len(names) == 0 {
+				return fmt.Errorf("the pushed commit %s of #%s disables no test with the reason %s, so its tests cannot be recorded", short(sha), job.Ticket.ID, disabledtests.Reason(job.Ticket.ID))
+			}
+			job.Values[OutputTestNames] = strings.Join(names, ",")
 		}
 		fmt.Fprintf(r.Out, "#%s: its %s commit %s is on %s.\n", job.Ticket.ID, strings.ToLower(what), short(sha), trunk)
 		return nil
 	}
 	return nil
+}
+
+// claimClockSkew is how much older than the claim's pick-up comment (the
+// tracker's clock) a commit (the committing machine's clock) may look and
+// still be that claim's work.
+const claimClockSkew = time.Minute
+
+// crashedClaim is when the crashed run claimed the ticket: its pick-up, the
+// newest one before the pick-up this run's resume wrote. ok is false when
+// there is none, or the tracker gives no time.
+func (r *Real) crashedClaim(ctx context.Context, job *Job) (time.Time, bool, error) {
+	c, ok := r.Tracker.(tracker.Commenter)
+	if !ok {
+		return time.Time{}, false, nil
+	}
+	cs, err := c.Comments(ctx, job.Ticket.Handle)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read the comments of #%s: %w", job.Ticket.ID, err)
+	}
+	var picks []time.Time
+	for _, c := range cs {
+		if strings.HasPrefix(strings.TrimSpace(c.Body), tracker.PickedUpByPrefix) {
+			picks = append(picks, c.Created)
+		}
+	}
+	slices.SortFunc(picks, func(a, b time.Time) int { return a.Compare(b) })
+	if len(picks) < 2 || picks[len(picks)-2].IsZero() {
+		fmt.Fprintf(r.Out, "#%s: no pick-up of the stopped run with a time, so its work is not resumed.\n", job.Ticket.ID)
+		return time.Time{}, false, nil
+	}
+	return picks[len(picks)-2], true, nil
+}
+
+// disabledInCommit are the tests of ticket id that commit sha disables, read
+// from the commit's own files (the checkout may not have it).
+func (r *Real) disabledInCommit(ctx context.Context, sha, id string) ([]string, error) {
+	out, err := r.git(ctx, "diff-tree", "--no-commit-id", "--name-only", "-r", sha)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, f := range strings.Split(strings.TrimSpace(out), "\n") {
+		f = strings.TrimSpace(f)
+		lang, ok := disabledtests.LangOf(f)
+		if f == "" || !ok {
+			continue
+		}
+		src, err := r.git(ctx, "show", sha+":"+f)
+		if err != nil {
+			continue // deleted by the commit
+		}
+		found, err := disabledtests.Find(lang, f, []byte(src), disabledtests.Reason(id))
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, disabledtests.Names(found)...)
+	}
+	return names, nil
 }
 
 // commitStageGreen waits for the commit stage run of the pushed commit: red
