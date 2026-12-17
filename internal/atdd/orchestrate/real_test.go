@@ -257,7 +257,7 @@ func TestPark_PushesTheUnfinishedWorkToItsBlockedBranch(t *testing.T) {
 	park := func(body string) *Job {
 		write(t, r.Dir, "tracked.txt", body)
 		write(t, r.Dir, "dir/new.txt", body)
-		job := &Job{Ticket: Ticket{ID: "5", Title: "Pay"}, Setting: Setting{Agent: CodeWriter}, Attempt: 2, Values: map[string]string{}}
+		job := &Job{Ticket: Ticket{ID: "5", Title: "Pay"}, Setting: Setting{Agent: CodeWriter}, Attempt: 2, MayChange: []string{"tracked.txt", "dir"}, Values: map[string]string{}}
 		if err := r.park(ctx, job); err != nil {
 			t.Fatal(err)
 		}
@@ -287,7 +287,7 @@ func TestPark_KeepsTheWorkInAStashWhenNoPushWorks(t *testing.T) {
 	r := gitRepo(t)
 	ctx := context.Background()
 	write(t, r.Dir, "tracked.txt", "wip")
-	job := &Job{Ticket: Ticket{ID: "5"}, Setting: Setting{Agent: CodeWriter}, Attempt: 1, Values: map[string]string{}}
+	job := &Job{Ticket: Ticket{ID: "5"}, Setting: Setting{Agent: CodeWriter}, Attempt: 1, MayChange: []string{"tracked.txt"}, Values: map[string]string{}}
 	if err := r.park(ctx, job); err != nil {
 		t.Fatal(err)
 	}

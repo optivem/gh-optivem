@@ -68,7 +68,9 @@ type Tracker interface {
 
 // Refresher is a Tracker whose pick-ups go stale: a run working a ticket
 // refreshes its pick-up every RefreshEvery, so another run never takes a
-// ticket that is still being worked for an orphan.
+// ticket that is still being worked for an orphan. A refresh that finds
+// another run took the ticket over (this one stalled longer than the stale
+// limit) returns an error wrapping tracker.ErrClaimLost.
 type Refresher interface {
 	RefreshEvery() time.Duration
 	Refresh(ctx context.Context, t Ticket) error
@@ -76,8 +78,9 @@ type Refresher interface {
 
 // keepPickUp refreshes the pick-up on t until the returned stop is called. A
 // failed refresh is reported: the ticket may then look like an orphan to
-// another run.
-func (l *Loop) keepPickUp(ctx context.Context, rf Refresher, t Ticket) (stop func()) {
+// another run. A refresh that finds the claim lost calls lost with it and
+// refreshes no more.
+func (l *Loop) keepPickUp(ctx context.Context, rf Refresher, t Ticket, lost func(error)) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -89,7 +92,14 @@ func (l *Loop) keepPickUp(ctx context.Context, rf Refresher, t Ticket) (stop fun
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				if err := rf.Refresh(ctx, t); err != nil && ctx.Err() == nil {
+				err := rf.Refresh(ctx, t)
+				switch {
+				case err == nil || ctx.Err() != nil:
+				case errors.Is(err, tracker.ErrClaimLost):
+					fmt.Fprintf(l.deps.Out, "%s: %v; this run stops working it.\n", t.Ref(), err)
+					lost(err)
+					return
+				default:
 					fmt.Fprintf(l.deps.Out, "%s: WARNING: %v; another run may take it for an orphan.\n", t.Ref(), err)
 				}
 			}
@@ -569,8 +579,14 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket, resume bool) (Tick
 		}
 		return done(OutcomeStopped, "", fmt.Errorf("claim %s: %w", t.Ref(), err))
 	}
+	// The ticket's work runs on a context the pick-up refresh cancels when
+	// another run took the ticket over; that run owns it then, so this one
+	// keeps its work (the failure action) and leaves the ticket alone.
+	ctx, lose := context.WithCancelCause(ctx)
+	defer lose(nil)
+	lost := func() bool { return errors.Is(context.Cause(ctx), tracker.ErrClaimLost) }
 	if rf, ok := l.deps.Tracker.(Refresher); ok && rf.RefreshEvery() > 0 {
-		defer l.keepPickUp(ctx, rf, t)()
+		defer l.keepPickUp(ctx, rf, t, lose)()
 	}
 	if resume {
 		fmt.Fprintf(l.deps.Out, "%s: resumed in %s (%s), its run stopped before it ended.\n", t.Ref(), s.InProgress, s.Agent)
@@ -585,7 +601,19 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket, resume bool) (Tick
 	// Progress status for the restart to finish. A local commit that was not
 	// pushed is undone by the failure action, so the work goes back to the
 	// queue with the ticket.
+	giveUp := func() (TicketResult, error) {
+		tr.Failure = context.Cause(ctx).Error()
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		if err := l.runActions(cctx, s.FailureAction, job); err != nil {
+			fmt.Fprintf(l.deps.Out, "%s: %v\n", t.Ref(), err)
+		}
+		return done(OutcomeLost, "", nil)
+	}
 	stop := func(cause error) (TicketResult, error) {
+		if lost() {
+			return giveUp()
+		}
 		tr.Failure = cause.Error()
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
@@ -640,6 +668,9 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket, resume bool) (Tick
 				cause = l.verify(ctx, job, snap)
 			}
 		}
+		if lost() {
+			return giveUp()
+		}
 		if cause == nil {
 			if err := l.deps.Tracker.SetStatus(ctx, t, s.Success); err != nil {
 				return done(OutcomeStopped, "", fmt.Errorf("the checks passed and the success action ran, but %s could not be set to %s: %w", t.Ref(), s.Success, err))
@@ -663,6 +694,9 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket, resume bool) (Tick
 				return stop(err)
 			}
 		}
+	}
+	if lost() {
+		return giveUp()
 	}
 	tr.Failure = failure.Error()
 	if err := l.runActions(ctx, s.FailureAction, job); err != nil {

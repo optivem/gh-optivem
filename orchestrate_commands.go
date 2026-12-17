@@ -190,6 +190,18 @@ func orchestrateCheckouts(cfg *projectconfig.Config, workspace, configPath strin
 		}
 	}
 	sr := &storyRunner{root: filepath.Clean(strings.TrimSpace(string(out))), clones: clones, workspace: ws, monoRepo: cfg.RepoStrategy == projectconfig.RepoStrategyMonoRepo}
+	return ticketCheckouts(context.Background(), sr, storyDone(real.Tracker), configPath, real), nil
+}
+
+// ticketCheckouts first removes the checkouts of the tickets that are Done,
+// as a batch run does (pruneDone), then gives each ticket its checkout:
+// added from trunk, or an existing one brought up to trunk (ensureWorktrees).
+func ticketCheckouts(ctx context.Context, sr *storyRunner, isDone func(context.Context, string) (bool, error), configPath string, real *orchestrate.Real) func(context.Context, orchestrate.Ticket) (orchestrate.TicketDeps, error) {
+	out := real.Out
+	if out == nil {
+		out = io.Discard
+	}
+	sr.pruneDone(ctx, isDone, out)
 	return func(ctx context.Context, t orchestrate.Ticket) (orchestrate.TicketDeps, error) {
 		layout, err := storyCheckouts(sr.root, sr.workspace, sr.clones, t.ID, sr.monoRepo)
 		if err != nil {
@@ -201,7 +213,7 @@ func orchestrateCheckouts(cfg *projectconfig.Config, workspace, configPath strin
 		dir := filepath.Join(layout.dir, mustRel(sr.root, real.Dir))
 		env := []string{"GH_OPTIVEM_CONFIG=" + childConfigPath(sr.root, configPath, layout.dir)}
 		return real.In(dir, env)
-	}, nil
+	}
 }
 
 // mustRel is dir relative to root, "." when dir is not under it.

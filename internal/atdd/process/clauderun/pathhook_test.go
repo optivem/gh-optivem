@@ -88,6 +88,23 @@ func TestPathHook_RefusesWriteEscapingTheRepo(t *testing.T) {
 	}
 }
 
+// The git folder is never written, whatever the write scope: a hook written
+// there would run on the session's next git command.
+func TestPathHook_RefusesWritesInTheGitFolder(t *testing.T) {
+	p := testPolicy(t)
+	p.WriteAny = true
+	for _, f := range []string{".git/hooks/pre-push", ".git/config"} {
+		code, msg := runHook(t, p, hookPayload(t, p.Root, "Write", map[string]any{"file_path": filepath.Join(p.Root, filepath.FromSlash(f))}))
+		if code != 2 || !strings.Contains(msg, "git folder") {
+			t.Errorf("Write %s: exit %d (%q), want 2", f, code, msg)
+		}
+	}
+	code, _ := runHook(t, p, hookPayload(t, p.Root, "Write", map[string]any{"file_path": filepath.Join(p.Root, ".github", "x.yml")}))
+	if code != 0 {
+		t.Errorf("a folder only starting with .git: exit %d, want 0", code)
+	}
+}
+
 func TestPathHook_EmptyWriteListRefusesEveryEdit(t *testing.T) {
 	p := PathPolicy{Root: t.TempDir()}
 	code, msg := runHook(t, p, hookPayload(t, p.Root, "Edit", map[string]any{"file_path": filepath.Join(p.Root, "a.go")}))

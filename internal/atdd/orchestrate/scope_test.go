@@ -8,17 +8,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
-func TestAgentOptions_OnlyTheStepsCommandsAndNoPersonalSettings(t *testing.T) {
+func TestAgentOptions_OnlyTheStepsCommandsAndNoSettingsFile(t *testing.T) {
 	r := &Real{Cfg: shopConfig(t), Dir: t.TempDir(), LogDir: t.TempDir(), Tracker: &boardStub{}}
 	for _, s := range Settings() {
 		opts, err := r.agentOptions(context.Background(), Job{Setting: s, Ticket: Ticket{ID: "7"}, Attempt: 1, Attempts: 1, Values: map[string]string{}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if opts.SettingSources != "project,local" {
+		if opts.SettingSources != clauderun.SettingSourcesNone {
 			t.Errorf("%s: setting sources = %q", s.Agent, opts.SettingSources)
 		}
 		for _, tool := range opts.AllowedTools {

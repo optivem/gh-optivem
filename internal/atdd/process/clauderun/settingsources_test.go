@@ -14,6 +14,10 @@ func TestClaudeTuningArgs_SettingSources(t *testing.T) {
 	if slices.Contains(claudeTuningArgs(RunOpts{}), "--setting-sources") {
 		t.Error("no setting sources: no flag")
 	}
+	args = claudeTuningArgs(RunOpts{SettingSources: SettingSourcesNone})
+	if i := slices.Index(args, "--setting-sources"); i < 0 || i+1 >= len(args) || args[i+1] != "" {
+		t.Errorf("none: args = %v, want --setting-sources with an empty value", args)
+	}
 }
 
 // The dispatch's own Env (a per-ticket checkout's GH_OPTIVEM_CONFIG) reaches

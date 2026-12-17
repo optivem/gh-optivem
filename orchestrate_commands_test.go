@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -50,5 +52,27 @@ func TestPrintOrchestrateResult(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+// A parallel run removes the checkouts of the tickets that are Done before
+// it starts; the others stay for their tickets' next steps.
+func TestTicketCheckouts_RemovesTheCheckoutsOfDoneTickets(t *testing.T) {
+	_, clone := originAndClone(t)
+	sr := &storyRunner{root: clone, clones: []string{clone}, monoRepo: true}
+	ctx := context.Background()
+	for _, id := range []string{"1", "2"} {
+		l, _ := storyCheckouts(sr.root, "", sr.clones, id, true)
+		if err := sr.ensureWorktrees(ctx, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	ticketCheckouts(ctx, sr, func(_ context.Context, id string) (bool, error) { return id == "1", nil }, "", &orchestrate.Real{Out: &out})
+	if _, err := os.Stat(storyWorktree(clone, "1")); !os.IsNotExist(err) {
+		t.Errorf("the Done ticket's checkout must be removed: %v", err)
+	}
+	if _, err := os.Stat(storyWorktree(clone, "2")); err != nil {
+		t.Errorf("the open ticket's checkout must stay: %v", err)
 	}
 }

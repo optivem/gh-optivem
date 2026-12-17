@@ -149,7 +149,7 @@ func (c *countingRefresher) Refresh(context.Context, Ticket) error {
 func TestKeepPickUp_RefreshesUntilStopped(t *testing.T) {
 	l := &Loop{deps: Deps{Out: io.Discard}}
 	rf := &countingRefresher{}
-	stop := l.keepPickUp(context.Background(), rf, Ticket{ID: "1"})
+	stop := l.keepPickUp(context.Background(), rf, Ticket{ID: "1"}, func(error) { t.Error("the claim is not lost") })
 	time.Sleep(30 * time.Millisecond)
 	stop()
 	rf.mu.Lock()

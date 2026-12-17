@@ -437,7 +437,8 @@ type Options struct {
 	AllowedTools []string
 
 	// SettingSources, when non-empty, becomes `--setting-sources` (e.g.
-	// "project,local": the user's personal Claude settings do not apply).
+	// "project,local": the user's personal Claude settings do not apply);
+	// SettingSourcesNone loads no settings file at all.
 	SettingSources string
 
 	// Env is added to the environment of the headless claude child (and so
@@ -2363,7 +2364,11 @@ func claudeTuningArgs(opts RunOpts) []string {
 	if opts.settingsPath != "" {
 		args = append(args, "--settings", opts.settingsPath)
 	}
-	if opts.SettingSources != "" {
+	switch opts.SettingSources {
+	case "":
+	case SettingSourcesNone:
+		args = append(args, "--setting-sources", "")
+	default:
 		args = append(args, "--setting-sources", opts.SettingSources)
 	}
 	if opts.ReferenceDir != "" {
@@ -2373,6 +2378,11 @@ func claudeTuningArgs(opts RunOpts) []string {
 	}
 	return args
 }
+
+// SettingSourcesNone, as Options.SettingSources, loads no Claude settings
+// file (`--setting-sources ""`): neither the user's nor the repo's, so no
+// setting can widen the dispatch's allowlist or add hooks.
+const SettingSourcesNone = "none"
 
 // DefaultHeadlessAllowedTools is the least-privilege permission allowlist
 // passed as `--allowedTools` to every headless `claude -p` child. Without

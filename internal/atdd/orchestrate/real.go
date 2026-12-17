@@ -94,9 +94,13 @@ type Real struct {
 	// each ticket's use case, so tickets on one use case run one after the
 	// other.
 	Parallel int
-	// launchAgent launches a step's own agent (the contract cycle's); Launch
+	// launchAgent launches a step's own agent (the contract cycle's, the
+	// tidy-up's); Launch
 	// when nil.
 	launchAgent func(ctx context.Context, job Job) (Report, error)
+	// refactorSignal is the repo's tidy-up signal; actions.RefactorSignal
+	// when nil.
+	refactorSignal func(cfg *projectconfig.Config, repoPath string, out io.Writer) (bool, string, error)
 	// CommitStageWait is how long the code writer waits for the commit stage
 	// run of its push to start; the stories.commit-stage-timeout setting when 0.
 	CommitStageWait time.Duration
@@ -316,10 +320,20 @@ func (r *realTracker) RefreshEvery() time.Duration {
 	return r.staleAfter / 3
 }
 
-// Refresh writes a fresh pick-up for this run on a ticket it is working.
+// Refresh writes a fresh pick-up for this run on a ticket it is working and
+// reads the comments again, as Reclaim does: when the oldest live pick-up is
+// another run's, that run took the ticket over while this one stalled longer
+// than stories.pick-up-stale-after, and the error wraps tracker.ErrClaimLost.
 func (r *realTracker) Refresh(ctx context.Context, t Ticket) error {
 	if _, err := r.comment.AddComment(ctx, t.Handle, tracker.PickedUpBy(r.run)+pickUpRefresh); err != nil {
 		return fmt.Errorf("refresh the pick-up on %s: %w", t.Ref(), err)
+	}
+	live, err := r.livePickUps(ctx, t)
+	if err != nil {
+		return err
+	}
+	if len(live) > 0 && !strings.HasPrefix(strings.TrimSpace(live[0].Body), tracker.PickedUpBy(r.run)) {
+		return fmt.Errorf("%w: %s was taken over by another run while this one stalled (%q)", tracker.ErrClaimLost, t.Ref(), strings.TrimSpace(live[0].Body))
 	}
 	return nil
 }
@@ -682,9 +696,24 @@ var stepTools = []string{
 	"Bash(gh optivem output write *)",
 }
 
-// agentSettingSources leaves the user's personal Claude settings out of an
-// agent's run: only the repo's own settings apply.
-const agentSettingSources = "project,local"
+// testsWriterTools are the acceptance tests writer's: no test run and no
+// system start, as its checkout does not hold the system's code to build
+// (hideSystemCode); the session runs its tests after it.
+var testsWriterTools = slices.DeleteFunc(slices.Clone(stepTools), func(t string) bool {
+	return t == "Bash(gh optivem system-test run *)" || t == "Bash(gh optivem system start*)"
+})
+
+// testsWriterRules is added to the acceptance tests writer's instructions.
+const testsWriterRules = `
+
+## Your checkout holds no system code
+
+Do not run your tests or start the system: the system's code is not in your checkout, so it cannot be built. Compile the test side with ` + "`gh optivem system-test compile`" + ` and fix every error; the session then runs your tests and checks that each fails for the right reason.`
+
+// agentSettingSources loads no Claude settings file into an agent's run,
+// the user's or the repo's: a repo setting could widen the allowlist (e.g.
+// allow git) or add hooks. Only the dispatch's own flags apply.
+const agentSettingSources = clauderun.SettingSourcesNone
 
 // The outputs an agent may write.
 const (
@@ -808,6 +837,10 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 	for k, v := range job.Params {
 		params[k] = v
 	}
+	rules, tools := agentRules, stepTools
+	if job.Setting.Agent == AcceptanceTestsWriter {
+		rules, tools = agentRules+testsWriterRules, testsWriterTools
+	}
 	return clauderun.Options{
 		Agent:                     job.Setting.Instructions,
 		AgentSet:                  set,
@@ -826,11 +859,11 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 		Language:                  r.Cfg.SystemTest.Lang,
 		NodeParams:                params,
 		Placeholders:              placeholders,
-		OverrideText:              agentRules,
+		OverrideText:              rules,
 		Headless:                  true,
 		Model:                     tuning.Model,
 		Effort:                    tuning.Effort,
-		AllowedTools:              stepTools,
+		AllowedTools:              tools,
 		SettingSources:            agentSettingSources,
 		PromptLogPath:             base + ".prompt.md",
 		OutputFilePath:            base + ".outputs.jsonl",
@@ -1127,9 +1160,14 @@ func (r *Real) innerLoop(ctx context.Context, job *Job) error {
 // tidyUp runs the repo's own tidy-up signal over the changed system files;
 // when it fires, a refactorer (system-refactorer, the code writer's scope)
 // resolves the findings without changing behaviour, then it may have changed
-// only the code writer's paths and the story's tests must still pass.
+// only the code writer's paths, and the story's tests, the component tests
+// and the mutation gate must still pass.
 func (r *Real) tidyUp(ctx context.Context, job *Job) error {
-	fired, checklist, err := actions.RefactorSignal(r.Cfg, r.Dir, r.Out)
+	signal := r.refactorSignal
+	if signal == nil {
+		signal = actions.RefactorSignal
+	}
+	fired, checklist, err := signal(r.Cfg, r.Dir, r.Out)
 	if err != nil || !fired {
 		return err
 	}
@@ -1140,7 +1178,11 @@ func (r *Real) tidyUp(ctx context.Context, job *Job) error {
 	tidy := *job
 	tidy.Setting.Agent, tidy.Setting.Instructions = ActionTidyUp, "system-refactorer"
 	tidy.Failure = checklist
-	rep, err := r.Launch(ctx, tidy)
+	launch := r.launchAgent
+	if launch == nil {
+		launch = r.Launch
+	}
+	rep, err := launch(ctx, tidy)
 	if err != nil {
 		return fmt.Errorf("launch the tidy-up: %w", err)
 	}
@@ -1158,6 +1200,15 @@ func (r *Real) tidyUp(ctx context.Context, job *Job) error {
 		var f *Failure
 		if errors.As(err, &f) {
 			return Fail(ActionTidyUp, "the story's tests fail after the tidy-up: "+f.Reason)
+		}
+		return err
+	}
+	// The component tests and the mutation gate passed before the tidy-up
+	// (Control 31); a refactoring may break them too.
+	if err := r.innerLoop(ctx, job); err != nil {
+		var f *Failure
+		if errors.As(err, &f) {
+			return Fail(ActionTidyUp, "after the tidy-up, "+f.Reason)
 		}
 		return err
 	}
@@ -1266,11 +1317,7 @@ func (r *Real) commit(ctx context.Context, job *Job) error {
 	if err != nil {
 		return err
 	}
-	args := append([]string{"add", "-A", "--"}, job.MayChange...)
-	if v := job.Values[ValueEnabledFiles]; v != "" {
-		args = append(args, strings.Split(v, "\n")...)
-	}
-	if _, err := r.git(ctx, args...); err != nil {
+	if _, err := r.git(ctx, append([]string{"add", "-A", "--"}, ticketPaths(job)...)...); err != nil {
 		return err
 	}
 	out, err := r.git(ctx, "diff", "--cached", "--name-only")
@@ -1598,15 +1645,35 @@ func (r *Real) park(ctx context.Context, job *Job) error {
 	if err != nil || len(files) == 0 {
 		return err
 	}
+	msg := fmt.Sprintf("Unfinished work of #%s %s (%s, attempt %d)", job.Ticket.ID, job.Ticket.Title, job.Setting.Agent, job.Attempt)
+	var aside string
+	if others := outside(files, ticketPaths(job)); len(others) > 0 {
+		// Files outside the ticket's paths never go on its branch: they are
+		// put aside in a local stash, so the checkout is clean for the next
+		// ticket and nothing is lost.
+		args := append([]string{"stash", "push", "--include-untracked", "-m", "gh optivem orchestrate: outside the paths of " + msg, "--"}, others...)
+		if _, err := r.git(ctx, args...); err != nil {
+			return err
+		}
+		aside = fmt.Sprintf("; the files outside its paths (%s) are in a local git stash %q in %s", strings.Join(others, ", "), "gh optivem orchestrate: outside the paths of "+msg, r.Dir)
+		if files, err = r.dirty(ctx); err != nil || len(files) == 0 {
+			if err == nil {
+				job.Values[ValueParked] = strings.TrimPrefix(aside, "; ")
+			}
+			return err
+		}
+	}
 	base, err := r.git(ctx, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
 	base = strings.TrimSpace(base)
-	msg := fmt.Sprintf("Unfinished work of #%s %s (%s, attempt %d)", job.Ticket.ID, job.Ticket.Title, job.Setting.Agent, job.Attempt)
-	if _, err := r.git(ctx, "add", "-A"); err != nil {
+	if _, err := r.git(ctx, append([]string{"add", "-A", "--"}, files...)...); err != nil {
 		return err
 	}
+	// --no-verify: the work is unfinished by definition, and the repo's
+	// pre-commit hook (compile and lint the staged projects) would refuse it,
+	// leaving it where no other machine can find it.
 	if _, err := r.git(ctx, "commit", "--no-verify", "-q", "-m", msg); err != nil {
 		return err
 	}
@@ -1629,16 +1696,26 @@ func (r *Real) park(ctx context.Context, job *Job) error {
 			return errors.Join(pushErr, err)
 		}
 		host, _ := os.Hostname()
-		job.Values[ValueParked] = fmt.Sprintf("in a local git stash %q in %s on %s (the push to %s failed: %v)", "gh optivem orchestrate: "+msg, r.Dir, host, BlockedBranch(job.Ticket.ID), pushErr)
+		job.Values[ValueParked] = fmt.Sprintf("in a local git stash %q in %s on %s (the push to %s failed: %v)%s", "gh optivem orchestrate: "+msg, r.Dir, host, BlockedBranch(job.Ticket.ID), pushErr, aside)
 		fmt.Fprintf(r.Out, "#%s: the unfinished work is %s.\n", job.Ticket.ID, job.Values[ValueParked])
 		return nil
 	}
 	if _, err := r.git(ctx, "reset", "--hard", "-q", base); err != nil {
 		return err
 	}
-	job.Values[ValueParked] = fmt.Sprintf("on the branch `%s` (commit %s): `git fetch origin %s && git checkout %s`", branch, short(sha), branch, branch)
+	job.Values[ValueParked] = fmt.Sprintf("on the branch `%s` (commit %s): `git fetch origin %s && git checkout %s`%s", branch, short(sha), branch, branch, aside)
 	fmt.Fprintf(r.Out, "#%s: the unfinished work is on the branch %s.\n", job.Ticket.ID, branch)
 	return nil
+}
+
+// ticketPaths are the paths a ticket's work may be in: the paths its agent
+// may change and the test files enable-tests changed.
+func ticketPaths(job *Job) []string {
+	paths := slices.Clone(job.MayChange)
+	if v := job.Values[ValueEnabledFiles]; v != "" {
+		paths = append(paths, strings.Split(v, "\n")...)
+	}
+	return paths
 }
 
 // BlockedBranch is the remote branch a Blocked ticket's unfinished work is

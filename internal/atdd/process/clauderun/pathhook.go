@@ -176,6 +176,9 @@ func (p PathPolicy) decideWrite(in hookInput, key string) (bool, string) {
 		return false, fmt.Sprintf("gh-optivem path hook: %s refused for %s: it is outside the repository (%s). This step may modify only: %s.",
 			in.ToolName, target, p.Root, p.writeList())
 	}
+	if gitDir(rel) {
+		return false, fmt.Sprintf("gh-optivem path hook: %s refused for %s: the git folder (its hooks and config) is never written by an agent.", in.ToolName, rel)
+	}
 	if p.WriteAny || matchAny(rel, p.Write) {
 		return true, ""
 	}
@@ -259,6 +262,13 @@ func (p PathPolicy) relToRoot(target string) (string, bool) {
 		return rel, false
 	}
 	return rel, true
+}
+
+// gitDir reports whether the repo-relative rel is the git folder or under
+// it (.git/hooks, .git/config): a hook written there runs on the next git
+// command, so no write scope covers it.
+func gitDir(rel string) bool {
+	return rel == ".git" || strings.HasPrefix(rel, ".git/")
 }
 
 // evalExisting resolves symlinks in the longest existing prefix of p (a Write
