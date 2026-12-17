@@ -53,7 +53,18 @@ const (
 	ActionPush             = "push"
 	ActionCommitStageGreen = "commit-stage-green"
 	ActionPark             = "park"
+	ActionRecordTests      = "record-tests"
+	// ActionResume is run first on a ticket a crashed run left in its In
+	// Progress status (#456 Control 46, restart): it finds the steps that
+	// run finished and committed, restores their results into the job and
+	// names the last one in ValueResumedAfter. Nothing found: the ticket is
+	// worked from the start.
+	ActionResume = "resume"
 )
+
+// ValueResumedAfter is the last success action a crashed run finished, set
+// by ActionResume: the loop runs only the success actions after it.
+const ValueResumedAfter = "resumed-after"
 
 // DefaultRetries is the number of fix attempts after the first one
 // (#456, Decisions: one by default, as a setting).
@@ -84,6 +95,9 @@ type Setting struct {
 	// FailureAction are run before the ticket leaves its In Progress status
 	// without success.
 	FailureAction []string
+	// Resume is the action that restores a ticket a crashed run left in
+	// InProgress ("" : such a ticket is worked from the start).
+	Resume string
 	// Retries is the number of fix attempts after the first.
 	Retries int
 	// WIPStatuses are the statuses whose tickets count against the WIP limit:
@@ -108,6 +122,7 @@ func Settings() []Setting {
 			Checks:        []string{CheckStoryTestsPass, CheckApprovedTestsUnchanged},
 			SuccessAction: []string{ActionCommit, ActionPush, ActionCommitStageGreen},
 			FailureAction: []string{ActionPark},
+			Resume:        ActionResume,
 			Retries:       DefaultRetries,
 		},
 		{
@@ -119,8 +134,9 @@ func Settings() []Setting {
 			Failure:       tracker.StatusAcceptanceTestsBlocked,
 			MayChange:     []string{PathsTests},
 			Checks:        []string{CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing},
-			SuccessAction: []string{ActionDisableTests, ActionCommit, ActionPush},
+			SuccessAction: []string{ActionDisableTests, ActionCommit, ActionPush, ActionRecordTests},
 			FailureAction: []string{ActionPark},
+			Resume:        ActionResume,
 			Retries:       DefaultRetries,
 			WIPStatuses:   []string{tracker.StatusAcceptanceTestsDrafted, tracker.StatusAcceptanceTestsInReview},
 		},

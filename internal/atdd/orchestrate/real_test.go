@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -24,6 +26,10 @@ type boardStub struct {
 	labels   map[string][]string
 	body     string
 	comments []string
+	// timed are the comments Comments returns; AddComment adds to them,
+	// written at at.
+	timed []tracker.Comment
+	at    time.Time
 }
 
 func (b *boardStub) ListByStatus(_ context.Context, status string) ([]tracker.Issue, error) {
@@ -38,11 +44,13 @@ func (b *boardStub) Labels(_ context.Context, i tracker.Issue) ([]string, error)
 }
 func (b *boardStub) ReadBody(context.Context, tracker.Issue) (string, error) { return b.body, nil }
 func (b *boardStub) Comments(context.Context, string) ([]tracker.Comment, error) {
-	return nil, nil
+	return b.timed, nil
 }
 func (b *boardStub) AddComment(_ context.Context, _, body string) (tracker.Comment, error) {
 	b.comments = append(b.comments, body)
-	return tracker.Comment{}, nil
+	c := tracker.Comment{ID: fmt.Sprintf("new%d", len(b.timed)), Body: body, Created: b.at}
+	b.timed = append(b.timed, c)
+	return c, nil
 }
 func (b *boardStub) EditComment(context.Context, string, string, string) (tracker.Comment, error) {
 	return tracker.Comment{}, nil

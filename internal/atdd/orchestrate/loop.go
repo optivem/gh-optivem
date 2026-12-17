@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,6 +42,12 @@ type Tracker interface {
 	// Claim moves t from from to to only if it stands at from; a ticket at
 	// another status fails with an error wrapping tracker.ErrClaimLost.
 	Claim(ctx context.Context, t Ticket, from, to string) error
+	// Orphans returns the tickets at status (an In Progress status) that no
+	// live run holds: the run that claimed them crashed or stopped.
+	Orphans(ctx context.Context, status string) ([]Ticket, error)
+	// Reclaim takes over an orphan at status for this run; another run that
+	// took it first fails it with an error wrapping tracker.ErrClaimLost.
+	Reclaim(ctx context.Context, t Ticket, status string) error
 	SetStatus(ctx context.Context, t Ticket, status string) error
 	Comment(ctx context.Context, t Ticket, body string) error
 }
@@ -256,7 +263,7 @@ func (l *Loop) Run(ctx context.Context) (Result, error) {
 			fmt.Fprintln(l.deps.Out, res.Stopped)
 			return res, nil
 		}
-		s, t, ok, err := l.next(ctx, skipped, &res)
+		s, t, resume, ok, err := l.next(ctx, skipped, &res)
 		if err != nil {
 			res.Stopped = "could not read the queues"
 			return res, err
@@ -266,7 +273,7 @@ func (l *Loop) Run(ctx context.Context) (Result, error) {
 			fmt.Fprintln(l.deps.Out, "No ticket waits for the autonomous session.")
 			return res, nil
 		}
-		tr, err := l.work(ctx, s, t)
+		tr, err := l.work(ctx, s, t, resume)
 		res.Tickets = append(res.Tickets, tr)
 		if tr.Outcome == OutcomeLost {
 			skipped[t.Handle] = true
@@ -285,14 +292,27 @@ func (l *Loop) Run(ctx context.Context) (Result, error) {
 // setting whose WIP statuses hold WIPLimit tickets takes none. A ticket that
 // is neither a story nor a bug is skipped: tasks still run through `gh
 // optivem implement`, and an unknown type is refused.
-func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (Setting, Ticket, bool, error) {
+func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (Setting, Ticket, bool, bool, error) {
+	// A ticket a crashed run left in its In Progress status is resumed
+	// first: it is the closest to done and nobody else takes it.
+	for _, s := range l.opts.Settings {
+		orphans, err := l.deps.Tracker.Orphans(ctx, s.InProgress)
+		if err != nil {
+			return Setting{}, Ticket{}, false, false, fmt.Errorf("read the tickets left in %s: %w", s.InProgress, err)
+		}
+		for _, t := range orphans {
+			if !skipped[t.Handle] && kindRefusal(t.Kind) == "" {
+				return s, t, true, true, nil
+			}
+		}
+	}
 	var first *Setting
 	var firstT Ticket
 	for _, s := range l.opts.Settings {
 		if l.opts.WIPLimit > 0 && len(s.WIPStatuses) > 0 {
 			n, err := l.deps.Tracker.Count(ctx, s.WIPStatuses)
 			if err != nil {
-				return Setting{}, Ticket{}, false, fmt.Errorf("count the tickets in %s: %w", strings.Join(s.WIPStatuses, ", "), err)
+				return Setting{}, Ticket{}, false, false, fmt.Errorf("count the tickets in %s: %w", strings.Join(s.WIPStatuses, ", "), err)
 			}
 			if n >= l.opts.WIPLimit {
 				fmt.Fprintf(l.deps.Out, "The %s takes no ticket: %d wait in %s (WIP limit %d).\n", s.Agent, n, strings.Join(s.WIPStatuses, ", "), l.opts.WIPLimit)
@@ -301,7 +321,7 @@ func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (
 		}
 		queue, err := l.deps.Tracker.Queue(ctx, s.TakesFrom)
 		if err != nil {
-			return Setting{}, Ticket{}, false, fmt.Errorf("read the tickets in %s: %w", s.TakesFrom, err)
+			return Setting{}, Ticket{}, false, false, fmt.Errorf("read the tickets in %s: %w", s.TakesFrom, err)
 		}
 		for _, t := range queue {
 			if skipped[t.Handle] {
@@ -314,7 +334,7 @@ func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (
 				continue
 			}
 			if t.P0 {
-				return s, t, true, nil
+				return s, t, false, true, nil
 			}
 			if first == nil {
 				s := s
@@ -323,9 +343,9 @@ func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (
 		}
 	}
 	if first == nil {
-		return Setting{}, Ticket{}, false, nil
+		return Setting{}, Ticket{}, false, false, nil
 	}
-	return *first, firstT, true, nil
+	return *first, firstT, false, true, nil
 }
 
 func kindRefusal(kind string) string {
@@ -351,7 +371,7 @@ func (l *Loop) retries(s Setting) int {
 // runs, each followed by the checks; the success action and the success
 // status when they pass, else the failure status with the failure on the
 // ticket. An error stops the run: the ticket goes back to its queue.
-func (l *Loop) work(ctx context.Context, s Setting, t Ticket) (TicketResult, error) {
+func (l *Loop) work(ctx context.Context, s Setting, t Ticket, resume bool) (TicketResult, error) {
 	start := l.deps.Now()
 	tr := TicketResult{Ticket: t.Ref(), Agent: s.Agent, From: s.TakesFrom}
 	done := func(outcome, to string, err error) (TicketResult, error) {
@@ -365,14 +385,23 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket) (TicketResult, err
 	if err != nil {
 		return done(OutcomeStopped, "", fmt.Errorf("resolve the paths the %s may change: %w", s.Agent, err))
 	}
-	if err := l.deps.Tracker.Claim(ctx, t, s.TakesFrom, s.InProgress); err != nil {
+	claim := func() error { return l.deps.Tracker.Claim(ctx, t, s.TakesFrom, s.InProgress) }
+	if resume {
+		tr.From = s.InProgress
+		claim = func() error { return l.deps.Tracker.Reclaim(ctx, t, s.InProgress) }
+	}
+	if err := claim(); err != nil {
 		if errors.Is(err, tracker.ErrClaimLost) {
 			fmt.Fprintf(l.deps.Out, "%s: %v\n", t.Ref(), err)
 			return done(OutcomeLost, "", nil)
 		}
 		return done(OutcomeStopped, "", fmt.Errorf("claim %s: %w", t.Ref(), err))
 	}
-	fmt.Fprintf(l.deps.Out, "%s: %s -> %s (%s).\n", t.Ref(), s.TakesFrom, s.InProgress, s.Agent)
+	if resume {
+		fmt.Fprintf(l.deps.Out, "%s: resumed in %s (%s), its run stopped before it ended.\n", t.Ref(), s.InProgress, s.Agent)
+	} else {
+		fmt.Fprintf(l.deps.Out, "%s: %s -> %s (%s).\n", t.Ref(), s.TakesFrom, s.InProgress, s.Agent)
+	}
 	job := &Job{Setting: s, Ticket: t, Attempts: 1 + l.retries(s), MayChange: paths, Values: map[string]string{}}
 	// stop ends the run on cause. The cleanup runs on a fresh context, so an
 	// interrupt (Ctrl-C) still parks the work and moves the ticket. Work that
@@ -398,6 +427,14 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket) (TicketResult, err
 		}
 		fmt.Fprintf(l.deps.Out, "%s: back to %s, the run stops: %v\n", t.Ref(), s.TakesFrom, cause)
 		return done(OutcomeStopped, s.TakesFrom, cause)
+	}
+	if resume && s.Resume != "" {
+		if err := l.runActions(ctx, []string{s.Resume}, job); err != nil {
+			return stop(err)
+		}
+		if after := job.Values[ValueResumedAfter]; after != "" {
+			return l.finish(ctx, s, t, job, &tr, after, stop, done)
+		}
 	}
 	if err := l.runActions(ctx, s.Prepare, job); err != nil {
 		return stop(err)
@@ -462,6 +499,44 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket) (TicketResult, err
 	}
 	fmt.Fprintf(l.deps.Out, "%s: %s -> %s.\n", t.Ref(), s.InProgress, s.Failure)
 	return done(OutcomeFailure, s.Failure, nil)
+}
+
+// finish ends a resumed ticket whose crashed run finished its steps up to
+// the success action after: the success actions after it run, then the
+// success status is set. The checks passed before that run committed, so
+// they are not run again; a failed success action (a red commit stage) sends
+// the ticket to its failure status with the failure, without a fixer, as the
+// agent's work is already on trunk.
+func (l *Loop) finish(ctx context.Context, s Setting, t Ticket, job *Job, tr *TicketResult, after string,
+	stop func(error) (TicketResult, error), done func(string, string, error) (TicketResult, error)) (TicketResult, error) {
+	i := slices.Index(s.SuccessAction, after)
+	if i < 0 {
+		return stop(fmt.Errorf("the resume of %s names the step %q, not one of the success actions %v", t.Ref(), after, s.SuccessAction))
+	}
+	fmt.Fprintf(l.deps.Out, "%s: its run finished %s, so the steps up to it are skipped.\n", t.Ref(), strings.Join(s.SuccessAction[:i+1], ", "))
+	job.Attempt = 1
+	tr.Attempts = 0
+	err := l.runActions(ctx, s.SuccessAction[i+1:], job)
+	var failure *Failure
+	if err != nil && !errors.As(err, &failure) {
+		return stop(err)
+	}
+	if failure != nil {
+		tr.Failure = failure.Error()
+		if err := l.deps.Tracker.Comment(ctx, t, failureComment(s, 1, failure, job.Values[ValueParked])); err != nil {
+			return done(OutcomeStopped, "", fmt.Errorf("write the failure on %s: %w", t.Ref(), err))
+		}
+		if err := l.deps.Tracker.SetStatus(ctx, t, s.Failure); err != nil {
+			return done(OutcomeStopped, "", fmt.Errorf("set %s to %s: %w", t.Ref(), s.Failure, err))
+		}
+		fmt.Fprintf(l.deps.Out, "%s: %s -> %s.\n", t.Ref(), s.InProgress, s.Failure)
+		return done(OutcomeFailure, s.Failure, nil)
+	}
+	if err := l.deps.Tracker.SetStatus(ctx, t, s.Success); err != nil {
+		return done(OutcomeStopped, "", fmt.Errorf("set %s to %s: %w", t.Ref(), s.Success, err))
+	}
+	fmt.Fprintf(l.deps.Out, "%s: %s -> %s.\n", t.Ref(), s.InProgress, s.Success)
+	return done(OutcomeSuccess, s.Success, nil)
 }
 
 // verify runs the built-in changed-files check, the setting's checks and its

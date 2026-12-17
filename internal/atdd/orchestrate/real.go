@@ -77,6 +77,13 @@ func (r *Real) Deps() (Deps, error) {
 	if err != nil {
 		return Deps{}, err
 	}
+	if r.Cfg != nil {
+		stale, err := r.Cfg.Stories.PickUpStaleAfterOrDefault()
+		if err != nil {
+			return Deps{}, err
+		}
+		tr.(*realTracker).staleAfter = stale
+	}
 	return Deps{
 		Tracker:   tr,
 		Pipeline:  r,
@@ -97,6 +104,8 @@ func (r *Real) Deps() (Deps, error) {
 			ActionPush:             r.push,
 			ActionCommitStageGreen: r.commitStageGreen,
 			ActionPark:             r.park,
+			ActionRecordTests:      r.recordTests,
+			ActionResume:           r.resume,
 		},
 		Out: r.Out,
 	}, nil
@@ -118,6 +127,12 @@ type realTracker struct {
 	t       tracker.Tracker
 	lister  tracker.StatusLister
 	comment tracker.Commenter
+	// run names this run in its pick-up comments; staleAfter is how old a
+	// pick-up gets before its run counts as gone
+	// (stories.pick-up-stale-after).
+	run        string
+	staleAfter time.Duration
+	now        func() time.Time
 }
 
 // NewTracker adapts a tracker backend to the loop. It needs a backend that
@@ -131,7 +146,9 @@ func NewTracker(t tracker.Tracker) (Tracker, error) {
 	if !ok {
 		return nil, errors.New("this tracker cannot comment on a ticket, so the autonomous session cannot write a failure on it")
 	}
-	return &realTracker{t: t, lister: lister, comment: c}, nil
+	host, _ := os.Hostname()
+	run := fmt.Sprintf("gh optivem orchestrate on %s (pid %d, %s)", host, os.Getpid(), time.Now().UTC().Format(time.RFC3339))
+	return &realTracker{t: t, lister: lister, comment: c, run: run, staleAfter: projectconfig.DefaultPickUpStaleAfter, now: time.Now}, nil
 }
 
 func (r *realTracker) Queue(ctx context.Context, status string) ([]Ticket, error) {
@@ -181,8 +198,69 @@ func (r *realTracker) Count(ctx context.Context, statuses []string) (int, error)
 	return n, nil
 }
 
+// Claim moves the ticket and writes this run's pick-up comment on it: the
+// trace the restart reads to tell a live run from a crashed one.
 func (r *realTracker) Claim(ctx context.Context, t Ticket, from, to string) error {
-	return r.t.Claim(ctx, t.Handle, from, to)
+	if err := r.t.Claim(ctx, t.Handle, from, to); err != nil {
+		return err
+	}
+	if _, err := r.comment.AddComment(ctx, t.Handle, tracker.PickedUpBy(r.run)); err != nil {
+		return fmt.Errorf("write the pick-up on %s: %w", t.Ref(), err)
+	}
+	return nil
+}
+
+// livePickUps are the pick-up comments younger than the stale limit, oldest
+// first.
+func (r *realTracker) livePickUps(ctx context.Context, t Ticket) ([]tracker.Comment, error) {
+	cs, err := r.comment.Comments(ctx, t.Handle)
+	if err != nil {
+		return nil, fmt.Errorf("read the comments of %s: %w", t.Ref(), err)
+	}
+	var live []tracker.Comment
+	for _, c := range cs {
+		if strings.HasPrefix(strings.TrimSpace(c.Body), tracker.PickedUpByPrefix) && (r.staleAfter <= 0 || r.now().Sub(c.Created) <= r.staleAfter) {
+			live = append(live, c)
+		}
+	}
+	return live, nil
+}
+
+// Orphans are the tickets at status with no live pick-up: their run wrote
+// its pick-up longer ago than stories.pick-up-stale-after, or none.
+func (r *realTracker) Orphans(ctx context.Context, status string) ([]Ticket, error) {
+	all, err := r.Queue(ctx, status)
+	if err != nil {
+		return nil, err
+	}
+	var out []Ticket
+	for _, t := range all {
+		live, err := r.livePickUps(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		if len(live) == 0 {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+// Reclaim writes this run's pick-up and reads the comments again: the oldest
+// live pick-up wins, so of two runs that resume one ticket only one goes on.
+func (r *realTracker) Reclaim(ctx context.Context, t Ticket, status string) error {
+	mine, err := r.comment.AddComment(ctx, t.Handle, tracker.PickedUpBy(r.run))
+	if err != nil {
+		return fmt.Errorf("write the pick-up on %s: %w", t.Ref(), err)
+	}
+	live, err := r.livePickUps(ctx, t)
+	if err != nil {
+		return err
+	}
+	if len(live) > 0 && live[0].ID != mine.ID {
+		return fmt.Errorf("%w: %s in %s was resumed first by another run (%q)", tracker.ErrClaimLost, t.Ref(), status, strings.TrimSpace(live[0].Body))
+	}
+	return nil
 }
 
 func (r *realTracker) SetStatus(ctx context.Context, t Ticket, status string) error {
@@ -939,17 +1017,69 @@ func (r *Real) push(ctx context.Context, job *Job) error {
 	job.Values[ValuePushed] = strings.TrimSpace(head)
 	job.Values["pushed-onto"] = strings.TrimSpace(base)
 	fmt.Fprintf(r.Out, "#%s: pushed %s to %s.\n", job.Ticket.ID, short(job.Values["pushed"]), trunk)
-	if job.Setting.Agent == AcceptanceTestsWriter {
-		// The disabled tests' names go on the ticket, for the review and
-		// for the code writer.
-		names := strings.Split(job.Values[OutputTestNames], ",")
-		c, ok := r.Tracker.(tracker.Commenter)
-		if !ok {
-			return errors.New("this tracker cannot comment, so the story's tests cannot be recorded on it")
+	return nil
+}
+
+// recordTests writes the disabled tests' names on the ticket, for the review
+// and for the code writer, once: a Story tests comment that is there already
+// (a resumed ticket) is kept.
+func (r *Real) recordTests(ctx context.Context, job *Job) error {
+	c, ok := r.Tracker.(tracker.Commenter)
+	if !ok {
+		return errors.New("this tracker cannot comment, so the story's tests cannot be recorded on it")
+	}
+	cs, err := c.Comments(ctx, job.Ticket.Handle)
+	if err != nil {
+		return fmt.Errorf("read the comments of #%s: %w", job.Ticket.ID, err)
+	}
+	if _, ok := tracker.FindStoryTests(cs); ok {
+		return nil
+	}
+	names := strings.Split(job.Values[OutputTestNames], ",")
+	if _, err := c.AddComment(ctx, job.Ticket.Handle, tracker.FormatStoryTests(job.Ticket.ID, job.Values[ValuePushed], names)); err != nil {
+		return fmt.Errorf("record the story's tests on #%s: %w", job.Ticket.ID, err)
+	}
+	return nil
+}
+
+// resume finds what a crashed run of the job's agent finished: its commit on
+// trunk ("Acceptance tests for #N" or "Code for #N") means the checks passed
+// and the work was pushed, so the steps up to the push are skipped and the
+// pushed commit (and, for the tests, their names) are restored. No such
+// commit: the ticket is worked from the start.
+func (r *Real) resume(ctx context.Context, job *Job) error {
+	trunk, err := r.trunk(ctx)
+	if err != nil {
+		return err
+	}
+	remote := "origin/" + trunk
+	if _, err := r.git(ctx, "fetch", "origin", "+refs/heads/"+trunk+":refs/remotes/"+remote); err != nil {
+		return err
+	}
+	out, err := r.git(ctx, "log", remote, "-n", "500", "--fixed-strings", "--grep", "for #"+job.Ticket.ID, "--format=%H%x09%s")
+	if err != nil {
+		return err
+	}
+	what := "Acceptance tests"
+	if job.Setting.Agent == CodeWriter {
+		what = "Code"
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		sha, subj, ok := strings.Cut(line, "\t")
+		if !ok || !ticketCommit(subj, job.Ticket.ID) || !strings.HasPrefix(subj, what+" for #") {
+			continue
 		}
-		if _, err := c.AddComment(ctx, job.Ticket.Handle, tracker.FormatStoryTests(job.Ticket.ID, job.Values["pushed"], names)); err != nil {
-			return fmt.Errorf("record the story's tests on #%s: %w", job.Ticket.ID, err)
+		job.Values[ValuePushed], job.Values[ValueCommitted] = sha, sha
+		job.Values[ValueResumedAfter] = ActionPush
+		if job.Setting.Agent == AcceptanceTestsWriter {
+			found, err := disabledtests.FindInDirs(r.testDirs(), disabledtests.Reason(job.Ticket.ID))
+			if err != nil {
+				return err
+			}
+			job.Values[OutputTestNames] = strings.Join(disabledtests.Names(found), ",")
 		}
+		fmt.Fprintf(r.Out, "#%s: its %s commit %s is on %s.\n", job.Ticket.ID, strings.ToLower(what), short(sha), trunk)
+		return nil
 	}
 	return nil
 }

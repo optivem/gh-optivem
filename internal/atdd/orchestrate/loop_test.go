@@ -21,13 +21,17 @@ type fakeTracker struct {
 	// onQueue runs on every Queue read (to add tickets between turns).
 	onQueue  func(f *fakeTracker)
 	stealing map[string]bool
+	// orphan marks the tickets no live run holds; reclaimed records each
+	// reclaim.
+	orphan    map[string]bool
+	reclaimed []string
 }
 
 func newTracker(ts ...struct {
 	t      Ticket
 	status string
 }) *fakeTracker {
-	f := &fakeTracker{status: map[string]string{}, comments: map[string][]string{}, stealing: map[string]bool{}}
+	f := &fakeTracker{status: map[string]string{}, comments: map[string][]string{}, stealing: map[string]bool{}, orphan: map[string]bool{}}
 	for _, x := range ts {
 		f.add(x.t, x.status)
 	}
@@ -80,6 +84,25 @@ func (f *fakeTracker) Claim(_ context.Context, t Ticket, from, to string) error 
 	}
 	f.status[t.Handle] = to
 	f.moves = append(f.moves, t.ID+": "+to)
+	return nil
+}
+
+func (f *fakeTracker) Orphans(_ context.Context, status string) ([]Ticket, error) {
+	var out []Ticket
+	for _, t := range f.tickets {
+		if f.status[t.Handle] == status && f.orphan[t.Handle] {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeTracker) Reclaim(_ context.Context, t Ticket, status string) error {
+	if f.status[t.Handle] != status || f.stealing[t.Handle] {
+		return tracker.ClaimLostError("#"+t.ID, f.status[t.Handle], status)
+	}
+	f.orphan[t.Handle] = false
+	f.reclaimed = append(f.reclaimed, t.ID)
 	return nil
 }
 
@@ -167,7 +190,7 @@ func (r *rig) loop(opts Options) *Loop {
 	for _, n := range []string{CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing, CheckStoryTestsPass, CheckApprovedTestsUnchanged} {
 		checks[n] = r.step(n)
 	}
-	for _, n := range []string{ActionEnableTests, ActionDisableTests, ActionCommit, ActionPush, ActionCommitStageGreen, ActionPark} {
+	for _, n := range []string{ActionEnableTests, ActionDisableTests, ActionCommit, ActionPush, ActionCommitStageGreen, ActionPark, ActionRecordTests, ActionResume} {
 		actions[n] = r.step(n)
 	}
 	return New(Deps{Tracker: r.tr, Pipeline: r.pipe, Launcher: r.agent, Workspace: r.ws, Checks: checks, Actions: actions, Out: &r.out}, opts)
@@ -193,7 +216,7 @@ func TestSettings_TheAutonomousSessionTable(t *testing.T) {
 		tests.Success != tracker.StatusAcceptanceTestsDrafted || tests.Failure != tracker.StatusAcceptanceTestsBlocked {
 		t.Errorf("acceptance tests writer statuses = %+v", tests)
 	}
-	if !reflect.DeepEqual(tests.MayChange, []string{PathsTests}) || !reflect.DeepEqual(tests.SuccessAction, []string{ActionDisableTests, ActionCommit, ActionPush}) {
+	if !reflect.DeepEqual(tests.MayChange, []string{PathsTests}) || !reflect.DeepEqual(tests.SuccessAction, []string{ActionDisableTests, ActionCommit, ActionPush, ActionRecordTests}) {
 		t.Errorf("acceptance tests writer may change %v, success action %v", tests.MayChange, tests.SuccessAction)
 	}
 	if !reflect.DeepEqual(tests.Checks, []string{CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing}) {
@@ -236,7 +259,7 @@ func TestRun_TestsWriterSuccess(t *testing.T) {
 	if !reflect.DeepEqual(r.tr.moves, wantMoves) {
 		t.Errorf("moves = %v", r.tr.moves)
 	}
-	wantSteps := []string{"tests-compile#1@1", "tests-fail-for-right-reason#1@1", "tests-check-outcome#1@1", "every-criterion-has-a-failing-test#1@1", "disable-tests#1@1", "commit#1@1", "push#1@1"}
+	wantSteps := []string{"tests-compile#1@1", "tests-fail-for-right-reason#1@1", "tests-check-outcome#1@1", "every-criterion-has-a-failing-test#1@1", "disable-tests#1@1", "commit#1@1", "push#1@1", "record-tests#1@1"}
 	if !reflect.DeepEqual(r.steps, wantSteps) {
 		t.Errorf("steps = %v", r.steps)
 	}
