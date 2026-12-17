@@ -1834,6 +1834,62 @@ func TestSyncHeldOrOne_PushHold_RefusesPullAndPush(t *testing.T) {
 	}
 }
 
+// writeUnreadablePushHold puts a directory where the hold file belongs, so
+// reading the hold fails for a reason other than its absence.
+func writeUnreadablePushHold(t *testing.T, repo string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(repo, ".git", pushHoldFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPushHold_UnreadableOrNoGitDir_IsAnError(t *testing.T) {
+	_, a := initBareAndClone(t)
+	writeUnreadablePushHold(t, a)
+	if _, _, held, err := pushHold(a); err == nil || held {
+		t.Errorf("unreadable hold: want an error, got held=%v err=%v", held, err)
+	}
+	if _, _, held, err := pushHold(t.TempDir()); err == nil || held {
+		t.Errorf("no git dir: want an error, got held=%v err=%v", held, err)
+	}
+}
+
+func TestCommitAndSyncRepo_UnreadablePushHold_FailsWithoutPullOrPush(t *testing.T) {
+	origin, a := initBareAndClone(t)
+	writeUnreadablePushHold(t, a)
+	writeFile(t, filepath.Join(a, "mine.txt"), "mine\n")
+	opts := pathsCommitOpts(a, "mine.txt")
+
+	var c commitCounts
+	out := captureStdout(t, func() {
+		if err := commitAndSyncRepo(a, "feat: mine", opts, &c); err != nil {
+			t.Fatalf("commitAndSyncRepo: %v", err)
+		}
+	})
+	if c.committed != 1 || c.pushed != 0 || c.committedNotPushed != 1 {
+		t.Fatalf("want committed=1 pushed=0 committedNotPushed=1, got %+v", c)
+	}
+	if !strings.Contains(out, "push hold could not be checked") {
+		t.Errorf("want the failed hold check named, got:\n%s", out)
+	}
+	b := cloneOf(t, origin, "b")
+	if log := captureGitOut(t, b, "log", "--pretty=%s", "HEAD"); strings.Contains(log, "feat: mine") {
+		t.Errorf("an unreadable hold must not push, origin log:\n%s", log)
+	}
+}
+
+func TestSyncHeldOrOne_UnreadablePushHold_Fails(t *testing.T) {
+	_, a := initBareAndClone(t)
+	writeUnreadablePushHold(t, a)
+	called := false
+	step := func(string) error { called = true; return nil }
+	var got syncOutcome
+	captureStdout(t, func() { got = syncHeldOrOne(a, step, step) })
+	if got != syncFailed || called {
+		t.Fatalf("want syncFailed with no pull or push, got %v called=%v", got, called)
+	}
+}
+
 func TestSyncHeldOrOne_NoHold_Syncs(t *testing.T) {
 	_, a := initBareAndClone(t)
 	ok := func(string) error { return nil }

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -283,7 +284,12 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 	}
 	didPush := false
 	if hasUp && (didCommit || workingClean) {
-		if holder, path, held := pushHold(repo); held {
+		holder, path, held, err := pushHold(repo)
+		if err != nil {
+			recordHoldCheckFailure(c, didCommit, err)
+			return nil
+		}
+		if held {
 			recordHeldOutcome(c, didCommit, holder, path)
 			return nil
 		}
@@ -331,23 +337,28 @@ func recordCommitOutcome(c *commitCounts, opts commitOptions, didCommit, didPush
 const pushHoldFile = "optivem-push-hold"
 
 // pushHold reports whether repo's common git dir holds pushHoldFile, with the
-// holder (the file's first line) and the file's path.
-func pushHold(repo string) (holder, path string, held bool) {
+// holder (the file's first line) and the file's path. Only an absent file
+// means "not held": a common git dir that cannot be found or a hold file that
+// cannot be read is an error, so the caller neither pulls nor pushes.
+func pushHold(repo string) (holder, path string, held bool, err error) {
 	out, err := exec.Command("git", "-C", repo, gitSubRevParse, "--path-format=absolute", "--git-common-dir").Output()
 	if err != nil {
-		return "", "", false
+		return "", "", false, fmt.Errorf("find the git dir of %s to check its push hold: %w", repo, err)
 	}
 	path = filepath.Join(strings.TrimSpace(string(out)), pushHoldFile)
 	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", path, false, nil
+	}
 	if err != nil {
-		return "", "", false
+		return "", path, false, fmt.Errorf("read the push hold %s: %w", path, err)
 	}
 	holder, _, _ = strings.Cut(string(data), "\n")
 	holder = strings.TrimSpace(holder)
 	if holder == "" {
 		holder = "another run"
 	}
-	return holder, path, true
+	return holder, path, true, nil
 }
 
 // pushHoldLine is the shared wording for a clone whose pushes are held.
@@ -366,6 +377,19 @@ func recordHeldOutcome(c *commitCounts, didCommit bool, holder, path string) {
 	}
 	c.idle++
 	fmt.Printf("  ✓ Clean, %s\n", pushHoldLine(holder, path))
+}
+
+// recordHoldCheckFailure counts and prints a repo whose push hold could not be
+// checked: it is a failure, and nothing is pulled or pushed.
+func recordHoldCheckFailure(c *commitCounts, didCommit bool, err error) {
+	if didCommit {
+		c.committed++
+		c.committedNotPushed++
+		fmt.Printf("  ⚠ Committed but NOT pulled or pushed — the push hold could not be checked: %v\n", err)
+		return
+	}
+	c.syncFailed++
+	fmt.Printf("  ⚠ Not synced — the push hold could not be checked: %v\n", err)
 }
 
 // pullAndPushRepo pulls (rebase) then pushes repo. On failure it records the
@@ -1016,7 +1040,12 @@ const (
 // syncHeldOrOne refuses to pull or push a held clone (see pushHold), naming
 // the holder; otherwise it syncs the repo with syncOneRepo.
 func syncHeldOrOne(repo string, pull, push func(string) error) syncOutcome {
-	if holder, path, held := pushHold(repo); held {
+	holder, path, held, err := pushHold(repo)
+	if err != nil {
+		fmt.Printf("  ⚠ Not synced — the push hold could not be checked: %v\n", err)
+		return syncFailed
+	}
+	if held {
 		fmt.Printf("  ⚠ %s\n", pushHoldLine(holder, path))
 		return syncHeld
 	}
