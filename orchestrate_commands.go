@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/orchestrate"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/repolocator"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/factory"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
@@ -28,6 +31,7 @@ type orchestrateFlags struct {
 	maxTickets int
 	retries    int
 	wipLimit   int
+	parallel   int
 	json       bool
 }
 
@@ -63,6 +67,11 @@ failure on it, and its unfinished work is pushed to the branch blocked/<number>
 A broken test environment stops the run and is never sent to a fixer: the
 ticket goes back to its queue.
 
+With --parallel N, up to N tickets are worked at once, each in its own
+checkout (a worktree next to the main one), containers and ports; tickets on
+one use case run one after the other, and one ticket's failure never stops the
+others.
+
 A P0 ticket is taken first; otherwise the code writer first (closest to Done),
 oldest first. No ticket is claimed while the pipeline is red: a regression bug
 is open, or the newest commit stage run on trunk failed. The acceptance tests
@@ -90,13 +99,14 @@ commits and pushes to trunk.`,
 	cmd.Flags().IntVar(&f.maxTickets, "max-tickets", 0, "End the run after working on this many tickets (0: until no ticket waits)")
 	cmd.Flags().IntVar(&f.retries, "retries", orchestrate.DefaultRetries, "Fix attempts after a failed first attempt, for every agent")
 	cmd.Flags().IntVar(&f.wipLimit, "wip-limit", 0, "Most tickets whose tests may wait for review before the acceptance tests writer takes another (default: stories.review-limit x stories.reviewers)")
+	cmd.Flags().IntVar(&f.parallel, "parallel", 1, "Most tickets worked at once, each in its own checkout, containers and ports; tickets on one use case run one after the other")
 	cmd.Flags().BoolVar(&f.json, "json", false, "Print the run's result as JSON on stdout")
 	return cmd
 }
 
 func runOrchestrate(cmd *cobra.Command, f *orchestrateFlags) (int, error) {
-	if f.retries < 0 || f.maxTickets < 0 || f.wipLimit < 0 {
-		return 2, fmt.Errorf("--retries, --max-tickets and --wip-limit cannot be negative")
+	if f.retries < 0 || f.maxTickets < 0 || f.wipLimit < 0 || f.parallel < 1 {
+		return 2, fmt.Errorf("--retries, --max-tickets and --wip-limit cannot be negative, and --parallel is at least 1")
 	}
 	resolved, _ := projectconfig.ResolvePath(projectConfigPath)
 	exportConfigForShellOuts(resolved)
@@ -119,16 +129,24 @@ func runOrchestrate(cmd *cobra.Command, f *orchestrateFlags) (int, error) {
 		return 1, err
 	}
 	real := &orchestrate.Real{
-		Cfg:     cfg,
-		Dir:     filepath.Dir(abs),
-		Tracker: tr,
-		Self:    self,
-		LogDir:  filepath.Join(os.TempDir(), "gh-optivem", "orchestrate", time.Now().Format("20060102-150405")),
-		Out:     cmd.ErrOrStderr(),
+		Cfg:      cfg,
+		Dir:      filepath.Dir(abs),
+		Tracker:  tr,
+		Self:     self,
+		LogDir:   filepath.Join(os.TempDir(), "gh-optivem", "orchestrate", time.Now().Format("20060102-150405")),
+		Out:      cmd.ErrOrStderr(),
+		Parallel: f.parallel,
 	}
 	deps, err := real.Deps()
 	if err != nil {
 		return 1, err
+	}
+	if f.parallel > 1 {
+		forTicket, err := orchestrateCheckouts(cfg, f.workspace, abs, real)
+		if err != nil {
+			return 1, err
+		}
+		deps.ForTicket = forTicket
 	}
 	opts := orchestrateOptions(cmd, f, cfg)
 	res, runErr := orchestrate.New(deps, opts).Run(ctx)
@@ -145,11 +163,61 @@ func runOrchestrate(cmd *cobra.Command, f *orchestrateFlags) (int, error) {
 	return 0, nil
 }
 
+// orchestrateCheckouts gives each ticket its own checkout, the one `gh
+// optivem implement` gives a story of a batch (storyCheckouts): a worktree of
+// every repo, detached at trunk, next to the main checkout. Its containers
+// and ports are its own, as for any linked checkout (the port offset of
+// `system start`). Every command and agent of the ticket runs there, with
+// the checkout's copy of the config.
+func orchestrateCheckouts(cfg *projectconfig.Config, workspace, configPath string, real *orchestrate.Real) (func(context.Context, orchestrate.Ticket) (orchestrate.TicketDeps, error), error) {
+	located, err := repolocator.Resolve(cfg, workspace, "")
+	if err != nil {
+		return nil, err
+	}
+	out, err := exec.Command("git", "-C", real.Dir, "rev-parse", "--path-format=absolute", "--show-toplevel").Output()
+	if err != nil {
+		return nil, fmt.Errorf("--parallel needs a git checkout (one worktree per ticket): git rev-parse: %w", err)
+	}
+	clones := make([]string, 0, len(located.Local))
+	for _, p := range located.Local {
+		clones = append(clones, p)
+	}
+	sort.Strings(clones)
+	ws := ""
+	if workspace != "" {
+		if ws, err = filepath.Abs(workspace); err != nil {
+			return nil, err
+		}
+	}
+	sr := &storyRunner{root: filepath.Clean(strings.TrimSpace(string(out))), clones: clones, workspace: ws, monoRepo: cfg.RepoStrategy == projectconfig.RepoStrategyMonoRepo}
+	return func(ctx context.Context, t orchestrate.Ticket) (orchestrate.TicketDeps, error) {
+		layout, err := storyCheckouts(sr.root, sr.workspace, sr.clones, t.ID, sr.monoRepo)
+		if err != nil {
+			return orchestrate.TicketDeps{}, err
+		}
+		if err := sr.ensureWorktrees(ctx, layout); err != nil {
+			return orchestrate.TicketDeps{}, err
+		}
+		dir := filepath.Join(layout.dir, mustRel(sr.root, real.Dir))
+		env := []string{"GH_OPTIVEM_CONFIG=" + childConfigPath(sr.root, configPath, layout.dir)}
+		return real.In(dir, env)
+	}, nil
+}
+
+// mustRel is dir relative to root, "." when dir is not under it.
+func mustRel(root, dir string) string {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "."
+	}
+	return rel
+}
+
 // orchestrateOptions are the loop's options from the flags and the config:
 // --retries replaces every agent's retries only when given, the WIP limit is
 // the review limit unless --wip-limit is given.
 func orchestrateOptions(cmd *cobra.Command, f *orchestrateFlags, cfg *projectconfig.Config) orchestrate.Options {
-	opts := orchestrate.Options{MaxTickets: f.maxTickets, WIPLimit: cfg.Stories.ReviewWaitLimit()}
+	opts := orchestrate.Options{MaxTickets: f.maxTickets, WIPLimit: cfg.Stories.ReviewWaitLimit(), Parallel: f.parallel}
 	if cmd.Flags().Changed("retries") {
 		r := f.retries
 		opts.Retries = &r

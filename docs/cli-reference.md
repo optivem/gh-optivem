@@ -564,6 +564,7 @@ Each agent is a setting of the one loop:
 - A P0 ticket (label `P0`) is taken first; otherwise the code writer first (closest to Done), oldest first. No ticket is claimed while the pipeline is red: a regression bug is open, or the newest commit stage run on trunk failed.
 - The acceptance tests writer takes no ticket while `stories.review-limit` x `stories.reviewers` tickets wait in Acceptance Tests Drafted or In Review (`--wip-limit` overrides it).
 - Stories and bugs only: a task is skipped (it still runs through `implement`), an unknown ticket type is refused.
+- With `--parallel`, the queues read each ticket's use case; a ticket that stops the run (a broken environment) lets the running ones end, and no new ticket starts. The WIP limit counts the tests being written too.
 - The checkout must be clean. The session commits and pushes to trunk; each agent's prompt and outputs are kept under the system temp folder (`gh-optivem/orchestrate/<time>`).
 
 | Flag | Default | Meaning |
@@ -571,6 +572,7 @@ Each agent is a setting of the one loop:
 | `--max-tickets` | 0 | End the run after this many tickets (0: until no ticket waits) |
 | `--retries` | 1 | Fix attempts after a failed first attempt, for every agent |
 | `--wip-limit` | review limit | Tickets waiting for review before the acceptance tests writer takes another |
+| `--parallel` | 1 | Most tickets worked at once, each in its own checkout (a worktree per repo next to the main one, as `implement`'s batch), containers and ports; tickets on one use case run one after the other, and one ticket's failure never stops the others |
 | `--json` | off | Print the result (each ticket's outcome, attempts, time, tokens and cost) as JSON |
 | `--workspace` | parent of CWD | Workspace root with one clone per repo |
 

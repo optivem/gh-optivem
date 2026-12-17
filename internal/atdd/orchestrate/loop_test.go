@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -25,6 +26,7 @@ type fakeTracker struct {
 	// reclaim.
 	orphan    map[string]bool
 	reclaimed []string
+	mu        sync.Mutex
 }
 
 func newTracker(ts ...struct {
@@ -50,6 +52,8 @@ func (f *fakeTracker) add(t Ticket, status string) {
 }
 
 func (f *fakeTracker) Queue(_ context.Context, status string) ([]Ticket, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.onQueue != nil {
 		f.onQueue(f)
 	}
@@ -63,6 +67,8 @@ func (f *fakeTracker) Queue(_ context.Context, status string) ([]Ticket, error) 
 }
 
 func (f *fakeTracker) Count(_ context.Context, statuses []string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	n := 0
 	for _, t := range f.tickets {
 		for _, s := range statuses {
@@ -75,6 +81,8 @@ func (f *fakeTracker) Count(_ context.Context, statuses []string) (int, error) {
 }
 
 func (f *fakeTracker) Claim(_ context.Context, t Ticket, from, to string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.stealing[t.Handle] {
 		f.status[t.Handle] = to
 		return tracker.ClaimLostError("#"+t.ID, to, from)
@@ -88,6 +96,8 @@ func (f *fakeTracker) Claim(_ context.Context, t Ticket, from, to string) error 
 }
 
 func (f *fakeTracker) Orphans(_ context.Context, status string) ([]Ticket, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []Ticket
 	for _, t := range f.tickets {
 		if f.status[t.Handle] == status && f.orphan[t.Handle] {
@@ -98,6 +108,8 @@ func (f *fakeTracker) Orphans(_ context.Context, status string) ([]Ticket, error
 }
 
 func (f *fakeTracker) Reclaim(_ context.Context, t Ticket, status string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.status[t.Handle] != status || f.stealing[t.Handle] {
 		return tracker.ClaimLostError("#"+t.ID, f.status[t.Handle], status)
 	}
@@ -107,12 +119,16 @@ func (f *fakeTracker) Reclaim(_ context.Context, t Ticket, status string) error 
 }
 
 func (f *fakeTracker) SetStatus(_ context.Context, t Ticket, status string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.status[t.Handle] = status
 	f.moves = append(f.moves, t.ID+": "+status)
 	return nil
 }
 
 func (f *fakeTracker) Comment(_ context.Context, t Ticket, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.comments[t.ID] = append(f.comments[t.ID], body)
 	return nil
 }
@@ -129,12 +145,15 @@ func (p *fakePipeline) Red(context.Context) (bool, string, error) {
 
 // fakeLauncher answers each launch with run(job); it records each job.
 type fakeLauncher struct {
+	mu   sync.Mutex
 	jobs []Job
 	run  func(job Job) Report
 }
 
 func (l *fakeLauncher) Launch(_ context.Context, job Job) (Report, error) {
+	l.mu.Lock()
 	l.jobs = append(l.jobs, job)
+	l.mu.Unlock()
 	if l.run == nil {
 		return Report{Usage: Usage{InputTokens: 10, OutputTokens: 2, CostUSD: 0.5}}, nil
 	}
@@ -169,6 +188,7 @@ type rig struct {
 	// fail makes the named check or action return its error.
 	fail map[string]func(job *Job) error
 	out  strings.Builder
+	mu   sync.Mutex
 }
 
 func newRig(tr *fakeTracker) *rig {
@@ -177,8 +197,11 @@ func newRig(tr *fakeTracker) *rig {
 
 func (r *rig) step(name string) Step {
 	return func(_ context.Context, job *Job) error {
+		r.mu.Lock()
 		r.steps = append(r.steps, fmt.Sprintf("%s#%s@%d", name, job.Ticket.ID, job.Attempt))
-		if f, ok := r.fail[name]; ok {
+		f, ok := r.fail[name]
+		r.mu.Unlock()
+		if ok {
 			return f(job)
 		}
 		return nil

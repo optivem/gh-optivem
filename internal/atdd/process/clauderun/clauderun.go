@@ -436,6 +436,11 @@ type Options struct {
 	// the default. Ignored in interactive mode.
 	AllowedTools []string
 
+	// Env is added to the environment of the headless claude child (and so
+	// of the commands it runs), e.g. GH_OPTIVEM_CONFIG for a per-ticket
+	// checkout. Ignored in interactive mode.
+	Env []string
+
 	// PromptLogPath, when non-empty, is the file path Dispatch writes the
 	// rendered prompt to (creating parent dirs as needed) before invoking
 	// the runner. The driver computes a per-run-and-dispatch path so the
@@ -594,8 +599,10 @@ type RunOpts struct {
 	// AllowedTools overrides DefaultHeadlessAllowedTools for headless
 	// runs; empty → default. runInteractive ignores it.
 	AllowedTools []string
-	Dir          string
-	Stdin        io.Reader
+	// Env is added to the headless child's environment.
+	Env   []string
+	Dir   string
+	Stdin io.Reader
 	// Stdout is the writer the interactive (claude TUI) subprocess pipes
 	// its stdout into. For Detail-level routing in production, Dispatch
 	// passes opts.Out.Detail through this field; tests may pass any
@@ -893,6 +900,7 @@ func runDispatchAttempt(ctx context.Context, deps Deps, opts Options, runnerStdo
 		ReferenceDir:      opts.ReferenceDir,
 		HookSettings:      hookSettings,
 		AllowedTools:      opts.AllowedTools,
+		Env:               opts.Env,
 		Dir:               opts.RepoPath,
 		Stdin:             opts.Stdin,
 		Stdout:            runStdout,
@@ -2275,6 +2283,9 @@ func runInteractive(ctx context.Context, opts RunOpts) (RunResult, error) {
 	cmd := exec.CommandContext(ctx, "claude", args...)
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
+	}
+	if len(opts.Env) > 0 {
+		cmd.Env = append(os.Environ(), opts.Env...)
 	}
 	cmd.Stdin = opts.Stdin
 	cmd.Stdout = opts.Stdout

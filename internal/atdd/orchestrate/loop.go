@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -23,6 +24,19 @@ type Ticket struct {
 	Kind string
 	// P0 is set for a ticket labelled P0: it is taken before any other.
 	P0 bool
+	// UseCase is the use case the ticket changes (UC-NNN), read when
+	// tickets run in parallel: tickets on one use case run one after the
+	// other.
+	UseCase string
+}
+
+// lane is what runs one ticket at a time: its use case, or the ticket itself
+// when it names none.
+func (t Ticket) lane() string {
+	if t.UseCase != "" {
+		return t.UseCase
+	}
+	return "#" + t.ID
 }
 
 // Ref is the ticket as it is written in messages: "#12 Title".
@@ -171,6 +185,19 @@ type Deps struct {
 	Actions   map[string]Step
 	Out       io.Writer
 	Now       func() time.Time
+	// ForTicket, when set, gives each ticket its own checkout (#456
+	// Controls 5, 6: each parallel ticket has its own checkout, containers
+	// and ports): the launcher, workspace, checks and actions that work in
+	// it. Nil: every ticket uses the ones above.
+	ForTicket func(ctx context.Context, t Ticket) (TicketDeps, error)
+}
+
+// TicketDeps are the collaborators bound to one ticket's checkout.
+type TicketDeps struct {
+	Launcher  Launcher
+	Workspace Workspace
+	Checks    map[string]Step
+	Actions   map[string]Step
 }
 
 // Options are the session's settings.
@@ -185,6 +212,10 @@ type Options struct {
 	MaxTickets int
 	// Retries, when set, replaces every setting's Retries.
 	Retries *int
+	// Parallel is the most tickets worked at once (each in its own
+	// checkout, Deps.ForTicket); tickets on one use case still run one
+	// after the other. 0 or 1: one at a time.
+	Parallel int
 }
 
 // The outcomes of a ticket.
@@ -236,55 +267,161 @@ func New(deps Deps, opts Options) *Loop {
 	return &Loop{deps: deps, opts: opts}
 }
 
-// Run works tickets until none waits, MaxTickets were worked on, the pipeline
-// is red, ctx ends or a step stops the run. Each turn looks the next ticket up
-// again, never working through a list read once. The error is the one that
-// stopped the run; the tickets worked on before it are in the result.
+// Run works tickets until none waits, MaxTickets were started, the pipeline
+// is red, ctx ends or a step stops the run. Each claim looks the next ticket
+// up again, never working through a list read once. Up to Options.Parallel
+// tickets run at once, never two on one use case; one ticket's failure never
+// stops the others, and a ticket that stops the run lets the running ones
+// end. The error is the one that stopped the run; the tickets worked on
+// before it are in the result.
 func (l *Loop) Run(ctx context.Context) (Result, error) {
+	par := l.opts.Parallel
+	if par < 1 {
+		par = 1
+	}
+	if par > 1 {
+		l.deps.Out = &syncWriter{w: l.deps.Out}
+	}
+	type ended struct {
+		s   Setting
+		t   Ticket
+		tr  TicketResult
+		err error
+	}
 	var res Result
 	skipped := map[string]bool{}
-	worked := 0
+	busy := &inFlight{handles: map[string]bool{}, lanes: map[string]bool{}, agents: map[string]int{}}
+	ch := make(chan ended)
+	inflight, started := 0, 0
+	stopped := ""
+	var stopErr error
 	for {
-		if l.opts.MaxTickets > 0 && worked >= l.opts.MaxTickets {
-			res.Stopped = fmt.Sprintf("worked on %d ticket(s), the most this run takes", worked)
-			return res, nil
+		if stopped == "" && inflight < par {
+			why, err := l.mayClaim(ctx, started)
+			switch {
+			case err != nil:
+				stopped, stopErr = "could not read the pipeline", fmt.Errorf("read the pipeline: %w", err)
+			case why != "":
+				stopped = why
+			default:
+				s, t, resume, ok, err := l.next(ctx, skipped, busy, &res)
+				switch {
+				case err != nil:
+					stopped, stopErr = "could not read the queues", err
+				case ok:
+					busy.add(s, t)
+					inflight++
+					started++
+					go func() {
+						tr, err := l.runTicket(ctx, s, t, resume)
+						ch <- ended{s, t, tr, err}
+					}()
+					continue
+				case inflight == 0:
+					stopped = "no ticket waits"
+					fmt.Fprintln(l.deps.Out, "No ticket waits for the autonomous session.")
+				}
+			}
 		}
-		if err := ctx.Err(); err != nil {
-			res.Stopped = "interrupted"
-			return res, nil
+		if inflight == 0 {
+			res.Stopped = stopped
+			return res, stopErr
 		}
-		red, why, err := l.deps.Pipeline.Red(ctx)
-		if err != nil {
-			res.Stopped = "could not read the pipeline"
-			return res, fmt.Errorf("read the pipeline: %w", err)
-		}
-		if red {
-			res.Stopped = "the pipeline is red, so no new ticket is claimed: " + why
-			fmt.Fprintln(l.deps.Out, res.Stopped)
-			return res, nil
-		}
-		s, t, resume, ok, err := l.next(ctx, skipped, &res)
-		if err != nil {
-			res.Stopped = "could not read the queues"
-			return res, err
-		}
-		if !ok {
-			res.Stopped = "no ticket waits"
-			fmt.Fprintln(l.deps.Out, "No ticket waits for the autonomous session.")
-			return res, nil
-		}
-		tr, err := l.work(ctx, s, t, resume)
-		res.Tickets = append(res.Tickets, tr)
-		if tr.Outcome == OutcomeLost {
-			skipped[t.Handle] = true
+		e := <-ch
+		inflight--
+		busy.remove(e.s, e.t)
+		res.Tickets = append(res.Tickets, e.tr)
+		if e.tr.Outcome == OutcomeLost {
+			skipped[e.t.Handle] = true
+			started--
 			continue
 		}
-		worked++
-		if err != nil {
-			res.Stopped = err.Error()
-			return res, err
+		if e.err != nil {
+			if stopped == "" {
+				stopped, stopErr = e.err.Error(), e.err
+			} else {
+				stopErr = errors.Join(stopErr, e.err)
+			}
 		}
 	}
+}
+
+// mayClaim tells why no new ticket may be claimed now ("" : one may).
+func (l *Loop) mayClaim(ctx context.Context, started int) (string, error) {
+	if l.opts.MaxTickets > 0 && started >= l.opts.MaxTickets {
+		return fmt.Sprintf("worked on %d ticket(s), the most this run takes", started), nil
+	}
+	if ctx.Err() != nil {
+		return "interrupted", nil
+	}
+	red, why, err := l.deps.Pipeline.Red(ctx)
+	if err != nil {
+		return "", err
+	}
+	if red {
+		why = "the pipeline is red, so no new ticket is claimed: " + why
+		fmt.Fprintln(l.deps.Out, why)
+		return why, nil
+	}
+	return "", nil
+}
+
+// runTicket works one ticket with its own collaborators (Deps.ForTicket),
+// a panic turned into the error that stops the run.
+func (l *Loop) runTicket(ctx context.Context, s Setting, t Ticket, resume bool) (tr TicketResult, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			tr = TicketResult{Ticket: t.Ref(), Agent: s.Agent, Outcome: OutcomeStopped, Failure: fmt.Sprint(p)}
+			err = fmt.Errorf("%s: panic: %v", t.Ref(), p)
+		}
+	}()
+	tl := l
+	if l.deps.ForTicket != nil {
+		td, err := l.deps.ForTicket(ctx, t)
+		if err != nil {
+			return TicketResult{Ticket: t.Ref(), Agent: s.Agent, From: s.TakesFrom, Outcome: OutcomeStopped, Failure: err.Error()},
+				fmt.Errorf("prepare the checkout of %s: %w", t.Ref(), err)
+		}
+		d := l.deps
+		d.Launcher, d.Workspace, d.Checks, d.Actions = td.Launcher, td.Workspace, td.Checks, td.Actions
+		tl = &Loop{deps: d, opts: l.opts}
+	}
+	return tl.work(ctx, s, t, resume)
+}
+
+// inFlight is what the running tickets hold: their handles, their use cases
+// and, per agent, how many run (each will add a ticket to its WIP statuses).
+type inFlight struct {
+	handles map[string]bool
+	lanes   map[string]bool
+	agents  map[string]int
+}
+
+func (f *inFlight) add(s Setting, t Ticket) {
+	f.handles[t.Handle], f.lanes[t.lane()] = true, true
+	f.agents[s.Agent]++
+}
+
+func (f *inFlight) remove(s Setting, t Ticket) {
+	delete(f.handles, t.Handle)
+	delete(f.lanes, t.lane())
+	f.agents[s.Agent]--
+}
+
+// free tells whether t may start now: it is not running and no running
+// ticket shares its use case.
+func (f *inFlight) free(t Ticket) bool { return !f.handles[t.Handle] && !f.lanes[t.lane()] }
+
+// syncWriter serializes the output of the tickets that run at once.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
 }
 
 // next looks up the ticket to take: a P0 in any setting's queue first, then
@@ -292,7 +429,7 @@ func (l *Loop) Run(ctx context.Context) (Result, error) {
 // setting whose WIP statuses hold WIPLimit tickets takes none. A ticket that
 // is neither a story nor a bug is skipped: tasks still run through `gh
 // optivem implement`, and an unknown type is refused.
-func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (Setting, Ticket, bool, bool, error) {
+func (l *Loop) next(ctx context.Context, skipped map[string]bool, busy *inFlight, res *Result) (Setting, Ticket, bool, bool, error) {
 	// A ticket a crashed run left in its In Progress status is resumed
 	// first: it is the closest to done and nobody else takes it.
 	for _, s := range l.opts.Settings {
@@ -301,7 +438,7 @@ func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (
 			return Setting{}, Ticket{}, false, false, fmt.Errorf("read the tickets left in %s: %w", s.InProgress, err)
 		}
 		for _, t := range orphans {
-			if !skipped[t.Handle] && kindRefusal(t.Kind) == "" {
+			if !skipped[t.Handle] && busy.free(t) && kindRefusal(t.Kind) == "" {
 				return s, t, true, true, nil
 			}
 		}
@@ -314,8 +451,8 @@ func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (
 			if err != nil {
 				return Setting{}, Ticket{}, false, false, fmt.Errorf("count the tickets in %s: %w", strings.Join(s.WIPStatuses, ", "), err)
 			}
-			if n >= l.opts.WIPLimit {
-				fmt.Fprintf(l.deps.Out, "The %s takes no ticket: %d wait in %s (WIP limit %d).\n", s.Agent, n, strings.Join(s.WIPStatuses, ", "), l.opts.WIPLimit)
+			if n += busy.agents[s.Agent]; n >= l.opts.WIPLimit {
+				fmt.Fprintf(l.deps.Out, "The %s takes no ticket: %d wait in %s or are being written (WIP limit %d).\n", s.Agent, n, strings.Join(s.WIPStatuses, ", "), l.opts.WIPLimit)
 				continue
 			}
 		}
@@ -324,7 +461,7 @@ func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (
 			return Setting{}, Ticket{}, false, false, fmt.Errorf("read the tickets in %s: %w", s.TakesFrom, err)
 		}
 		for _, t := range queue {
-			if skipped[t.Handle] {
+			if skipped[t.Handle] || !busy.free(t) {
 				continue
 			}
 			if why := kindRefusal(t.Kind); why != "" {

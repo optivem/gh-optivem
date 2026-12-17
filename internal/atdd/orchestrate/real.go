@@ -41,6 +41,32 @@ func RunCommand(ctx context.Context, dir, name string, args ...string) ([]byte, 
 	return cmd.CombinedOutput()
 }
 
+// envExec is RunCommand with env added to the command's environment.
+func envExec(env []string) Exec {
+	if len(env) == 0 {
+		return RunCommand
+	}
+	return func(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), env...)
+		return cmd.CombinedOutput()
+	}
+}
+
+// In returns the collaborators of a ticket worked in its own checkout dir
+// (Deps.ForTicket): the same wiring, every command, check and agent run in
+// dir with env added.
+func (r *Real) In(dir string, env []string) (TicketDeps, error) {
+	c := *r
+	c.Dir, c.Env, c.Exec = dir, env, envExec(env)
+	d, err := c.Deps()
+	if err != nil {
+		return TicketDeps{}, err
+	}
+	return TicketDeps{Launcher: d.Launcher, Workspace: d.Workspace, Checks: d.Checks, Actions: d.Actions}, nil
+}
+
 // P0Label is the label of a ticket taken before any other.
 const P0Label = "P0"
 
@@ -60,6 +86,13 @@ type Real struct {
 	LogDir string
 	Claude clauderun.Deps
 	Out    io.Writer
+	// Env is added to the environment of every command and agent run in
+	// Dir (GH_OPTIVEM_CONFIG of a per-ticket checkout).
+	Env []string
+	// Parallel is the most tickets worked at once: above 1 the queues read
+	// each ticket's use case, so tickets on one use case run one after the
+	// other.
+	Parallel int
 	// CommitStageWait is how long the code writer waits for the commit stage
 	// run of its push to start; the stories.commit-stage-timeout setting when 0.
 	CommitStageWait time.Duration
@@ -68,7 +101,7 @@ type Real struct {
 // Deps returns the loop's dependencies.
 func (r *Real) Deps() (Deps, error) {
 	if r.Exec == nil {
-		r.Exec = RunCommand
+		r.Exec = envExec(r.Env)
 	}
 	if r.Out == nil {
 		r.Out = io.Discard
@@ -84,6 +117,7 @@ func (r *Real) Deps() (Deps, error) {
 		}
 		tr.(*realTracker).staleAfter = stale
 	}
+	tr.(*realTracker).useCases = r.Parallel > 1
 	return Deps{
 		Tracker:   tr,
 		Pipeline:  r,
@@ -133,6 +167,8 @@ type realTracker struct {
 	run        string
 	staleAfter time.Duration
 	now        func() time.Time
+	// useCases reads each queued ticket's use case (its body).
+	useCases bool
 }
 
 // NewTracker adapts a tracker backend to the loop. It needs a backend that
@@ -165,6 +201,13 @@ func (r *realTracker) Queue(ctx context.Context, status string) ([]Ticket, error
 		}
 		if confident {
 			t.Kind = kindOf(kind)
+		}
+		if r.useCases {
+			body, err := r.t.ReadBody(ctx, i)
+			if err != nil {
+				return nil, fmt.Errorf("read #%s: %w", i.ID, err)
+			}
+			t.UseCase = actions.StoryUseCase(body)
 		}
 		if lr, ok := r.t.(tracker.LabelReader); ok {
 			labels, err := lr.Labels(ctx, i)
@@ -644,6 +687,7 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 		AttemptNumber:   job.Attempt,
 		AttemptMax:      job.Attempts,
 		RepoPath:        r.Dir,
+		Env:             r.Env,
 		Stdout:          r.Out,
 		Stderr:          r.Out,
 	}, nil
