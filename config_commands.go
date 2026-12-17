@@ -30,6 +30,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/preflight"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/repolocator"
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/config/configinit"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -896,10 +897,39 @@ func runConfigPreflight(yamlPath string, optsFor func(*projectconfig.Config) (pr
 	if err != nil {
 		return "", err
 	}
-	if err := preflight.Run(context.Background(), cfg, opts); err != nil {
+	if err := errors.Join(preflight.Run(context.Background(), cfg, opts), suiteConfigsPreflight(cfg, opts)); err != nil {
 		return "", err
 	}
 	return yamlPath, nil
+}
+
+// suiteConfigsPreflight fails when a tests config named in
+// system-test.suites does not exist in the system-test repo's local clone,
+// so a missing suite config is found here, not when the suite runs. A
+// system-test repo that does not resolve is preflight.Run's failure.
+func suiteConfigsPreflight(cfg *projectconfig.Config, opts preflight.Options) error {
+	suites := declaredSuiteConfigs(cfg)
+	if len(suites) == 0 {
+		return nil
+	}
+	res, err := repolocator.Resolve(cfg, opts.Workspace, opts.Cwd)
+	if err != nil {
+		return nil
+	}
+	host := res.Local[cfg.SystemTest.Repo]
+	if host == "" {
+		return nil
+	}
+	var missing []string
+	for _, sc := range suites {
+		if _, err := os.Stat(resolveUnderBase(host, sc.path)); errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, "  - "+suiteConfigMissing(sc))
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("preflight failed: system-test suite configs do not exist:\n%s", strings.Join(missing, "\n"))
 }
 
 // schemaVersionKey is the top-level YAML key holding the config schema version.

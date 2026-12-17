@@ -387,3 +387,21 @@ func TestParseGitHubRemote(t *testing.T) {
 	}
 }
 
+func TestCheckRepoContract_SuiteTestsConfig(t *testing.T) {
+	dir := fullContractRepo(t)
+	cfg := strings.Replace(contractCfg, "system-test:\n  config: tests.yaml\n",
+		"system-test:\n  config: tests.yaml\n  suites:\n    latest: tests.yaml\n    legacy: tests.legacy.yaml\n", 1)
+	writeContractFile(t, dir, "gh-optivem.yaml", cfg)
+
+	items, _ := checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, okRemote())
+	missing := strings.Join(requiredMissing(items), "\n")
+	if !strings.Contains(missing, "missing tests.legacy.yaml (named by system-test.suites.legacy)") {
+		t.Fatalf("want the missing legacy tests config as a required failure, got:\n%s", allLines(items))
+	}
+
+	writeContractFile(t, dir, "tests.legacy.yaml", "suites:\n  - id: acceptance-api\n    name: Acceptance\n    command: npm test\n")
+	items, _ = checkRepoContract(filepath.Join(dir, "gh-optivem.yaml"), dir, okRemote())
+	if got := requiredMissing(items); len(got) != 0 {
+		t.Fatalf("want no required failure once the legacy config exists, got:\n%s", strings.Join(got, "\n"))
+	}
+}

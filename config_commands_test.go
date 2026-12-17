@@ -1268,3 +1268,35 @@ func equalSliceUnordered(a, b []string) bool {
 	}
 	return true
 }
+
+func TestSuiteConfigsPreflight_MissingSuiteConfig(t *testing.T) {
+	t.Parallel()
+	workspace := t.TempDir()
+	repoDir := filepath.Join(workspace, "page-turner")
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755); err != nil {
+		t.Fatalf("seed .git: %v", err)
+	}
+	cfg := &projectconfig.Config{}
+	cfg.SystemTest.Repo = "acme/page-turner"
+	cfg.SystemTest.Config = "tests.yaml"
+	cfg.SystemTest.Suites = map[string]string{projectconfig.SuiteLatest: "tests.yaml", projectconfig.SuiteLegacy: "tests.legacy.yaml"}
+	if err := os.WriteFile(filepath.Join(repoDir, "tests.yaml"), []byte("suites: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := preflight.Options{Workspace: workspace, Cwd: repoDir}
+
+	err := suiteConfigsPreflight(cfg, opts)
+	if err == nil || !strings.Contains(err.Error(), "missing tests.legacy.yaml (named by system-test.suites.legacy)") {
+		t.Fatalf("want the missing legacy config named, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "named by system-test.suites.latest") {
+		t.Errorf("the existing latest config must not be reported, got: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(repoDir, "tests.legacy.yaml"), []byte("suites: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := suiteConfigsPreflight(cfg, opts); err != nil {
+		t.Fatalf("want no failure once every suite config exists, got: %v", err)
+	}
+}

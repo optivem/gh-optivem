@@ -184,6 +184,7 @@ func checkRepoContract(cfgPath, base string, remote contractRemote) (items []con
 	items = append(items, checkArchitecture(cfg))
 	items = append(items, checkSystems(cfg, base)...)
 	items = append(items, checkTests(cfg, base))
+	items = append(items, checkSuiteTests(cfg, base)...)
 	items = append(items, checkSpec(base)...)
 	items = append(items, checkBoard(cfg, base, remote)...)
 	return items, true
@@ -269,6 +270,53 @@ func checkTests(cfg *projectconfig.Config, base string) contractItem {
 		it.Fix = "each suites[] entry needs id, name and command"
 	}
 	return it
+}
+
+// suiteConfig is one system-test.suites entry: the suite name and the tests
+// config it names.
+type suiteConfig struct{ name, path string }
+
+// declaredSuiteConfigs returns the system-test.suites entries sorted by name.
+func declaredSuiteConfigs(cfg *projectconfig.Config) []suiteConfig {
+	var out []suiteConfig
+	for _, name := range cfg.SystemTest.SuiteNames() {
+		if p := cfg.SystemTest.Suites[name]; p != "" {
+			out = append(out, suiteConfig{name: name, path: p})
+		}
+	}
+	return out
+}
+
+// suiteConfigMissing is the shared wording for a system-test.suites entry
+// whose tests config does not exist.
+func suiteConfigMissing(sc suiteConfig) string {
+	return missingPrefix + sc.path + " (named by system-test.suites." + sc.name + ")"
+}
+
+// checkSuiteTests checks the tests config of every system-test.suites entry
+// other than system-test.config (checkTests covers that one). Required: the
+// config declares the suite, so `system-test run --suite` needs its file.
+func checkSuiteTests(cfg *projectconfig.Config, base string) []contractItem {
+	var items []contractItem
+	for _, sc := range declaredSuiteConfigs(cfg) {
+		if sc.path == cfg.SystemTest.Config {
+			continue
+		}
+		it := contractItem{Name: sc.path + " (system-test.suites." + sc.name + ")", Required: true}
+		_, err := runner.LoadTests(resolveUnderBase(base, sc.path))
+		switch {
+		case err == nil:
+			it.OK = true
+		case errors.Is(err, fs.ErrNotExist):
+			it.Problem = suiteConfigMissing(sc)
+			it.Fix = "create " + sc.path + " (the " + sc.name + " suite's tests.yaml), or drop system-test.suites." + sc.name
+		default:
+			it.Problem = fmt.Sprintf("%s is invalid (%v)", sc.path, err)
+			it.Fix = "each suites[] entry needs id, name and command"
+		}
+		items = append(items, it)
+	}
+	return items
 }
 
 // checkSpec checks spec.yaml and the use cases it points at. Both are optional
