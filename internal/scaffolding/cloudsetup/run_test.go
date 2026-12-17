@@ -14,13 +14,13 @@ import (
 
 // customDomains is the shape of shop's setup-custom-domains.sh lines the
 // rewrites touch.
-const customDomains = "# Maps the permanent acceptance (stub) and E2E (real) environments of the reference variant\n" +
-	"# (multitier-java) to custom domains, and sets the repo variables the acceptance stage reads.\n" +
-	"#   - one cloud acceptance run of multitier-java, so the services to map exist\n" +
+const customDomains = "# Maps the permanent environments of the reference variant (multitier-typescript) to custom domains:\n" +
+	"#   - one cloud acceptance run of the reference variant (and a QA deploy), so the services to map exist\n" +
 	"SYSTEM=\"${SYSTEM:-$(gh variable get SYSTEM_NAME)}\"\n" +
-	"    echo \"     Run the cloud acceptance stage once (gh workflow run multitier-java-acceptance-stage.yml), then re-run this script.\"\n" +
-	"ensure_mapping ACC_DOMAIN \"${ACC_DOMAIN:-}\" \"${SYSTEM}-multitier-java-stub-frontend\"\n" +
-	"ensure_mapping E2E_DOMAIN \"${E2E_DOMAIN:-}\" \"${SYSTEM}-multitier-java-real-frontend\"\n"
+	"FLAVOR=multitier-typescript\n" +
+	"ensure_mapping ACC_DOMAIN \"${ACC_DOMAIN:-}\" \"${SYSTEM}-${FLAVOR}-stub-frontend\" \"${FLAVOR}-acceptance-stage.yml\"\n" +
+	"ensure_mapping QA_DOMAIN \"${QA_DOMAIN:-}\" \"${SYSTEM}-${FLAVOR}-qa-frontend\" \"${FLAVOR}-qa-stage.yml\"\n" +
+	"ensure_mapping PROD_DOMAIN \"${PROD_DOMAIN:-}\" \"${SYSTEM}-${FLAVOR}-production-frontend\" \"${FLAVOR}-prod-stage.yml\"\n"
 
 func fakeBundle() fstest.MapFS {
 	return fstest.MapFS{
@@ -69,10 +69,10 @@ func TestExtract_Multitier(t *testing.T) {
 			data, _ := os.ReadFile(filepath.Join(dir, "setup-custom-domains.sh"))
 			s := string(data)
 			for _, want := range []string{
-				`PREFIX="multitier-` + lang + `"`,
-				`"${SYSTEM}-${PREFIX}-stub-frontend"`,
-				`"${SYSTEM}-${PREFIX}-real-frontend"`,
-				"gh workflow run acceptance-stage.yml",
+				"\nFLAVOR=multitier-" + lang + "\n",
+				`"${SYSTEM}-${FLAVOR}-stub-frontend" "acceptance-stage.yml"`,
+				`"qa-stage.yml"`,
+				`"prod-stage.yml"`,
 				"environments of this system to custom domains",
 				"one cloud acceptance run (acceptance-stage.yml)",
 			} {
@@ -80,16 +80,45 @@ func TestExtract_Multitier(t *testing.T) {
 					t.Errorf("setup-custom-domains.sh lacks %q:\n%s", want, s)
 				}
 			}
-			leftovers := []string{"multitier-java-acceptance-stage", "multitier-" + lang + "-"}
-			if lang != "java" {
-				leftovers = append(leftovers, "multitier-java")
-			}
-			for _, l := range leftovers {
-				if strings.Contains(s, l) {
-					t.Errorf("setup-custom-domains.sh still contains %q:\n%s", l, s)
-				}
+			if strings.Contains(s, "-acceptance-stage.yml\"") || strings.Contains(s, "reference variant") {
+				t.Errorf("setup-custom-domains.sh still names the reference variant:\n%s", s)
 			}
 		})
+	}
+}
+
+// TestExtract_RealBundle runs every architecture and language init supports
+// against the committed bundle, so a script change that breaks a rewrite
+// fails here and not in a scaffolded repo.
+func TestExtract_RealBundle(t *testing.T) {
+	bundle := os.DirFS("bundle")
+	for _, arch := range []string{"monolith", "multitier"} {
+		for _, lang := range []string{"java", "dotnet", "typescript"} {
+			t.Run(arch+"-"+lang, func(t *testing.T) {
+				dir := t.TempDir()
+				if err := Extract(bundle, dir, Rewrites(arch, lang)); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(filepath.Join(dir, "setup-custom-domains.sh"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				s := string(data)
+				for _, want := range []string{`"acceptance-stage.yml"`, `"qa-stage.yml"`, `"prod-stage.yml"`} {
+					if !strings.Contains(s, want) {
+						t.Errorf("lacks %q", want)
+					}
+				}
+				if arch == "multitier" {
+					if want := "\nFLAVOR=multitier-" + lang + "\n"; !strings.Contains(s, want) {
+						t.Errorf("lacks %q", want)
+					}
+					if lang != "typescript" && strings.Contains(s, "multitier-typescript") {
+						t.Error("still names multitier-typescript")
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -97,11 +126,11 @@ func TestRewrites(t *testing.T) {
 	if r := Rewrites("", ""); r != nil {
 		t.Errorf("no config: want no rewrites, got %v", r)
 	}
-	if r := Rewrites("monolith", "java"); len(r) != 1 || r[0][1] != "acceptance-stage.yml" {
-		t.Errorf("monolith: want only the acceptance-stage hint, got %v", r)
+	if r := Rewrites("monolith", "java"); len(r) != 3 || r[0][1] != "acceptance-stage.yml" {
+		t.Errorf("monolith: want only the three stage workflow names, got %v", r)
 	}
-	if r := Rewrites("multitier", "typescript"); len(r) != 5 {
-		t.Errorf("multitier: want 5 rewrites, got %d", len(r))
+	if r := Rewrites("multitier", "typescript"); len(r) != 6 {
+		t.Errorf("multitier: want 6 rewrites, got %d", len(r))
 	}
 }
 

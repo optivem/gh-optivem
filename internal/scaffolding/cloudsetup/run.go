@@ -51,34 +51,34 @@ func ScriptFor(command string) (string, bool) {
 	return s, ok
 }
 
-// shopReferenceFlavor is the flavor shop's cloud scripts name in their hints
-// (the reference variant).
-const shopReferenceFlavor = "multitier-java"
+// shopReferenceFlavor is the flavor shop's cloud scripts name as their
+// reference variant (setup-custom-domains.sh sets FLAVOR to it).
+const shopReferenceFlavor = "multitier-typescript"
 
-// Rewrites points the scripts' shop-specific hints at a scaffolded repo of
-// arch and lang (multitier: the backend language): the flattened
-// acceptance-stage.yml, and (multitier) the repo's Cloud Run service names.
-// A scaffold keeps the callers' architecture / language inputs, so its
-// services are still named <system>-<arch>-<lang>-<stack>-...; only the
-// flavor segment changes. arch "" (no single-config repo, e.g. shop itself)
+// Rewrites points the scripts' shop-specific names at a scaffolded repo of
+// arch and lang (multitier: the backend language): the flattened stage
+// workflow files (acceptance-stage.yml, qa-stage.yml, prod-stage.yml), and
+// (multitier) the repo's Cloud Run service names. A scaffold keeps the
+// callers' architecture / language inputs, so its services are still named
+// <system>-<arch>-<lang>-<stack>-...; only the FLAVOR the domains script
+// builds them from changes. arch "" (no single-config repo, e.g. shop itself)
 // means no rewrites.
 func Rewrites(arch, lang string) [][2]string {
 	if arch == "" {
 		return nil
 	}
 	r := [][2]string{
-		{shopReferenceFlavor + "-acceptance-stage.yml", "acceptance-stage.yml"},
+		{"${FLAVOR}-acceptance-stage.yml", "acceptance-stage.yml"},
+		{"${FLAVOR}-qa-stage.yml", "qa-stage.yml"},
+		{"${FLAVOR}-prod-stage.yml", "prod-stage.yml"},
 	}
 	if arch != archMultitier || lang == "" {
 		return r
 	}
-	flavor := archMultitier + "-" + lang
 	return append(r,
-		[2]string{`SYSTEM="${SYSTEM:-$(gh variable get SYSTEM_NAME)}"`,
-			`SYSTEM="${SYSTEM:-$(gh variable get SYSTEM_NAME)}"` + "\nPREFIX=\"" + flavor + "\"   # <architecture>-<language> of this repo's Cloud Run services"},
-		[2]string{`"${SYSTEM}-` + shopReferenceFlavor + `-`, `"${SYSTEM}-${PREFIX}-`},
-		[2]string{"of the reference variant\n# (" + shopReferenceFlavor + ")", "of this system"},
-		[2]string{"one cloud acceptance run of " + shopReferenceFlavor, "one cloud acceptance run (acceptance-stage.yml)"},
+		[2]string{"\nFLAVOR=" + shopReferenceFlavor + "\n", "\nFLAVOR=" + archMultitier + "-" + lang + "\n"},
+		[2]string{"of the reference variant (" + shopReferenceFlavor + ")", "of this system"},
+		[2]string{"one cloud acceptance run of the reference variant", "one cloud acceptance run (acceptance-stage.yml)"},
 	)
 }
 
