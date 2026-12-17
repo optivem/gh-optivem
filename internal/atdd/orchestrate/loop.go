@@ -69,6 +69,21 @@ type Job struct {
 	Values map[string]string
 }
 
+// The Values the loop reads: an action that commits sets ValueCommitted to
+// the commit, one that pushes sets ValuePushed to the pushed commit, and a
+// failure action that keeps the unfinished work somewhere sets ValueParked to
+// where (it goes into the failure comment).
+const (
+	ValueCommitted = "committed"
+	ValuePushed    = "pushed"
+	ValueParked    = "parked"
+)
+
+// cleanupTimeout bounds the cleanup of a ticket after the run was
+// interrupted: the failure action and the status move run on a context of
+// their own, never the cancelled one.
+const cleanupTimeout = 2 * time.Minute
+
 // Usage is the tokens and cost of one agent run.
 type Usage struct {
 	InputTokens  int     `json:"inputTokens"`
@@ -359,12 +374,26 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket) (TicketResult, err
 	}
 	fmt.Fprintf(l.deps.Out, "%s: %s -> %s (%s).\n", t.Ref(), s.TakesFrom, s.InProgress, s.Agent)
 	job := &Job{Setting: s, Ticket: t, Attempts: 1 + l.retries(s), MayChange: paths, Values: map[string]string{}}
+	// stop ends the run on cause. The cleanup runs on a fresh context, so an
+	// interrupt (Ctrl-C) still parks the work and moves the ticket. Work that
+	// was pushed is on trunk: the ticket is never set back to its queue then
+	// (it would be taken and written again), it stays held in its In
+	// Progress status for the restart to finish. A local commit that was not
+	// pushed is undone by the failure action, so the work goes back to the
+	// queue with the ticket.
 	stop := func(cause error) (TicketResult, error) {
 		tr.Failure = cause.Error()
-		if err := l.runActions(ctx, s.FailureAction, job); err != nil {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		if err := l.runActions(cctx, s.FailureAction, job); err != nil {
 			cause = errors.Join(cause, err)
 		}
-		if err := l.deps.Tracker.SetStatus(ctx, t, s.TakesFrom); err != nil {
+		if pushed := job.Values[ValuePushed]; pushed != "" {
+			cause = fmt.Errorf("%w (its work is pushed as %s, so %s stays in %s: the next run's restart finishes it)", cause, pushed, t.Ref(), s.InProgress)
+			fmt.Fprintf(l.deps.Out, "%s: stays in %s, the run stops: %v\n", t.Ref(), s.InProgress, cause)
+			return done(OutcomeStopped, s.InProgress, cause)
+		}
+		if err := l.deps.Tracker.SetStatus(cctx, t, s.TakesFrom); err != nil {
 			cause = errors.Join(cause, fmt.Errorf("set %s back to %s: %w", t.Ref(), s.TakesFrom, err))
 		}
 		fmt.Fprintf(l.deps.Out, "%s: back to %s, the run stops: %v\n", t.Ref(), s.TakesFrom, cause)
@@ -375,12 +404,16 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket) (TicketResult, err
 	}
 	var failure *Failure
 	prev := ""
+	// One snapshot before the first attempt: a fix is checked against the
+	// checkout as it was before the agent, so an out-of-scope edit of an
+	// earlier attempt is still reported. Only a commit moves it.
+	snap, err := l.deps.Workspace.Snapshot(ctx)
+	if err != nil {
+		return stop(err)
+	}
 	for job.Attempt = 1; job.Attempt <= job.Attempts; job.Attempt++ {
 		tr.Attempts = job.Attempt
-		snap, err := l.deps.Workspace.Snapshot(ctx)
-		if err != nil {
-			return stop(err)
-		}
+		committed := job.Values[ValueCommitted]
 		rep, err := l.deps.Launcher.Launch(ctx, *job)
 		tr.Usage.add(rep.Usage)
 		if err != nil {
@@ -411,12 +444,17 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket) (TicketResult, err
 		}
 		prev = sig
 		job.Failure = failure.Error()
+		if job.Values[ValueCommitted] != committed {
+			if snap, err = l.deps.Workspace.Snapshot(ctx); err != nil {
+				return stop(err)
+			}
+		}
 	}
 	tr.Failure = failure.Error()
 	if err := l.runActions(ctx, s.FailureAction, job); err != nil {
 		return stop(err)
 	}
-	if err := l.deps.Tracker.Comment(ctx, t, failureComment(s, tr.Attempts, failure)); err != nil {
+	if err := l.deps.Tracker.Comment(ctx, t, failureComment(s, tr.Attempts, failure, job.Values[ValueParked])); err != nil {
 		return done(OutcomeStopped, "", fmt.Errorf("write the failure on %s: %w", t.Ref(), err))
 	}
 	if err := l.deps.Tracker.SetStatus(ctx, t, s.Failure); err != nil {
@@ -505,7 +543,11 @@ func signature(s string) string {
 	return sigSpace.ReplaceAllString(sigNumbers.ReplaceAllString(strings.ToLower(s), "#"), " ")
 }
 
-func failureComment(s Setting, attempts int, f *Failure) string {
-	return fmt.Sprintf("**%s**: moved to %s after %d attempt(s): the check `%s` failed.\n\n```\n%s\n```\n",
+func failureComment(s Setting, attempts int, f *Failure, parked string) string {
+	c := fmt.Sprintf("**%s**: moved to %s after %d attempt(s): the check `%s` failed.\n\n```\n%s\n```\n",
 		s.Agent, s.Failure, attempts, f.Check, strings.TrimSpace(f.Reason))
+	if parked != "" {
+		c += "\nThe unfinished work is " + parked + ".\n"
+	}
+	return c
 }

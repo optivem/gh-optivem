@@ -244,7 +244,7 @@ func TestCommit_NamesTheTicketAndOnlyTheStepsPaths(t *testing.T) {
 	ctx := context.Background()
 	write(t, r.Dir, "tests/AT.java", "t")
 	write(t, r.Dir, "other.txt", "o")
-	job := &Job{Setting: Setting{Agent: AcceptanceTestsWriter}, Ticket: Ticket{ID: "9", Title: "Cancel"}, MayChange: []string{"tests"}}
+	job := &Job{Setting: Setting{Agent: AcceptanceTestsWriter}, Ticket: Ticket{ID: "9", Title: "Cancel"}, MayChange: []string{"tests"}, Values: map[string]string{}}
 	if err := r.commit(ctx, job); err != nil {
 		t.Fatal(err)
 	}

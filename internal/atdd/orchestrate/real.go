@@ -213,11 +213,50 @@ func (r *Real) Red(ctx context.Context) (bool, string, error) {
 	if err != nil {
 		return false, "", err
 	}
-	out, err := r.Exec(ctx, r.Dir, "gh", "run", "list", "--branch", trunk, "--limit", "30", "--json", "workflowName,status,conclusion,headSha,url")
+	return r.commitStageOnTrunk(ctx, trunk, r.Cfg.Stories.CommitStageWorkflowOrDefault())
+}
+
+// commitStageOnTrunk reads the newest finished run of every commit stage
+// workflow on trunk, each asked for by its name. No commit stage workflow,
+// or one with no finished run on trunk, is an error: the pipeline's state is
+// unknown then, never green.
+func (r *Real) commitStageOnTrunk(ctx context.Context, trunk, workflow string) (bool, string, error) {
+	out, err := r.Exec(ctx, r.Dir, "gh", "workflow", "list", "--all", "--limit", "200", "--json", "name")
 	if err != nil {
-		return false, "", fmt.Errorf("list the workflow runs on %s: %w (%s)", trunk, err, strings.TrimSpace(string(out)))
+		return false, "", fmt.Errorf("list the workflows: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	return commitStageRed(out, r.Cfg.Stories.CommitStageWorkflowOrDefault())
+	var wfs []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(out, &wfs); err != nil {
+		return false, "", fmt.Errorf("read the workflows: %w", err)
+	}
+	var runs []ghRun
+	found := false
+	for _, wf := range wfs {
+		if !prstep.IsCommitStageWorkflow(wf.Name, workflow) {
+			continue
+		}
+		found = true
+		out, err := r.Exec(ctx, r.Dir, "gh", "run", "list", "--workflow", wf.Name, "--branch", trunk, "--status", "completed", "--limit", "1", "--json", "workflowName,status,conclusion,headSha,url")
+		if err != nil {
+			return false, "", fmt.Errorf("list the runs of %s on %s: %w (%s)", wf.Name, trunk, err, strings.TrimSpace(string(out)))
+		}
+		var got []ghRun
+		if err := json.Unmarshal(out, &got); err != nil {
+			return false, "", fmt.Errorf("read the runs of %s: %w", wf.Name, err)
+		}
+		if len(got) == 0 {
+			return false, "", fmt.Errorf("the workflow %s has no finished run on %s, so the pipeline's state is unknown: run it once on %s, then start the session again", wf.Name, trunk, trunk)
+		}
+		got[0].WorkflowName = wf.Name
+		runs = append(runs, got[0])
+	}
+	if !found {
+		return false, "", fmt.Errorf("no workflow is a commit stage (%s, or a name ending in -%s), so the pipeline's state is unknown: set stories.commit-stage-workflow in gh-optivem.yaml", workflow, workflow)
+	}
+	raw, _ := json.Marshal(runs)
+	return commitStageRed(raw, workflow)
 }
 
 type ghRun struct {
@@ -250,6 +289,9 @@ func commitStageRed(raw []byte, workflow string) (bool, string, error) {
 	}
 	if len(red) > 0 {
 		return true, strings.Join(red, "; "), nil
+	}
+	if len(seen) == 0 {
+		return false, "", fmt.Errorf("no finished run of a commit stage workflow (%s) was found, so the pipeline's state is unknown", workflow)
 	}
 	return false, "", nil
 }
@@ -737,8 +779,27 @@ func (r *Real) enableTests(ctx context.Context, job *Job) error {
 		return fmt.Errorf("#%s has no test disabled with its number (%q), so there is nothing for the code to pass", job.Ticket.ID, disabledtests.Reason(job.Ticket.ID))
 	}
 	job.Values[OutputTestNames] = strings.Join(disabledtests.Names(found), ",")
+	var files []string
+	for _, t := range found {
+		rel := t.File
+		if filepath.IsAbs(rel) {
+			if rel, err = filepath.Rel(r.Dir, t.File); err != nil {
+				return err
+			}
+		}
+		rel = filepath.ToSlash(rel)
+		if !slices.Contains(files, rel) {
+			files = append(files, rel)
+		}
+	}
+	job.Values[ValueEnabledFiles] = strings.Join(files, "\n")
 	return nil
 }
+
+// ValueEnabledFiles are the test files enable-tests changed (one per line):
+// the code writer's commit takes them too, so trunk gets the story's tests
+// enabled with its code.
+const ValueEnabledFiles = "enabled-files"
 
 // disableTests disables the new tests with the ticket number and records
 // their names on the ticket.
@@ -754,7 +815,14 @@ func (r *Real) disableTests(ctx context.Context, job *Job) error {
 // commit commits the paths the agent may change, the message naming the
 // ticket. An agent that changed nothing has nothing to commit: a failure.
 func (r *Real) commit(ctx context.Context, job *Job) error {
+	base, err := r.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
 	args := append([]string{"add", "-A", "--"}, job.MayChange...)
+	if v := job.Values[ValueEnabledFiles]; v != "" {
+		args = append(args, strings.Split(v, "\n")...)
+	}
 	if _, err := r.git(ctx, args...); err != nil {
 		return err
 	}
@@ -770,8 +838,58 @@ func (r *Real) commit(ctx context.Context, job *Job) error {
 		what = "Code"
 	}
 	msg := fmt.Sprintf("%s for #%s %s", what, job.Ticket.ID, job.Ticket.Title)
-	if _, err := r.git(ctx, "commit", "-m", strings.TrimSpace(msg)); err != nil {
+	if _, err := r.git(ctx, "commit", "--no-verify", "-m", strings.TrimSpace(msg)); err != nil {
 		return err
+	}
+	head, err := r.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	if job.Values[ValueCommitBase] == "" {
+		job.Values[ValueCommitBase] = strings.TrimSpace(base)
+	}
+	job.Values[ValueCommitted] = strings.TrimSpace(head)
+	return nil
+}
+
+// ValueCommitBase is the commit the ticket's first commit was made on: a
+// failure action undoes the ticket's local commits back to it.
+const ValueCommitBase = "commit-base"
+
+// ticketCommit tells whether a commit subject is one of ticket id's commits
+// ("Acceptance tests for #12 ..." or "Code for #12 ...").
+func ticketCommit(subject, id string) bool {
+	for _, what := range []string{"Acceptance tests", "Code"} {
+		p := what + " for #" + id
+		if subject == p || strings.HasPrefix(subject, p+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// checkPushable refuses a push from a checkout on another branch than trunk
+// (a per-ticket checkout is detached, which is fine), or one whose commits
+// over remote are not all this ticket's: the session pushes HEAD to trunk, so
+// anything else would go with it.
+func (r *Real) checkPushable(ctx context.Context, job *Job, trunk, remote string) error {
+	if out, err := r.git(ctx, "symbolic-ref", "-q", "--short", "HEAD"); err == nil {
+		if b := strings.TrimSpace(out); b != trunk {
+			return fmt.Errorf("the checkout %s is on the branch %s, not %s, so nothing was pushed", r.Dir, b, trunk)
+		}
+	}
+	out, err := r.git(ctx, "log", "--format=%s", remote+"..HEAD")
+	if err != nil {
+		return err
+	}
+	var others []string
+	for _, subj := range strings.Split(strings.TrimSpace(out), "\n") {
+		if subj = strings.TrimSpace(subj); subj != "" && !ticketCommit(subj, job.Ticket.ID) {
+			others = append(others, subj)
+		}
+	}
+	if len(others) > 0 {
+		return fmt.Errorf("the checkout %s holds commits over %s that are not #%s's, so nothing was pushed (they would go to %s with it): %s", r.Dir, remote, job.Ticket.ID, trunk, strings.Join(others, "; "))
 	}
 	return nil
 }
@@ -785,6 +903,9 @@ func (r *Real) push(ctx context.Context, job *Job) error {
 	}
 	remote := "origin/" + trunk
 	if _, err := r.git(ctx, "fetch", "origin", "+refs/heads/"+trunk+":refs/remotes/"+remote); err != nil {
+		return err
+	}
+	if err := r.checkPushable(ctx, job, trunk, remote); err != nil {
 		return err
 	}
 	if job.Setting.Agent == CodeWriter {
@@ -815,7 +936,7 @@ func (r *Real) push(ctx context.Context, job *Job) error {
 	if err != nil {
 		return err
 	}
-	job.Values["pushed"] = strings.TrimSpace(head)
+	job.Values[ValuePushed] = strings.TrimSpace(head)
 	job.Values["pushed-onto"] = strings.TrimSpace(base)
 	fmt.Fprintf(r.Out, "#%s: pushed %s to %s.\n", job.Ticket.ID, short(job.Values["pushed"]), trunk)
 	if job.Setting.Agent == AcceptanceTestsWriter {
@@ -868,6 +989,9 @@ func (g ghRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 // success in a stash named after it, so the next ticket starts from a clean
 // checkout and the work can be picked up by whoever fixes it.
 func (r *Real) park(ctx context.Context, job *Job) error {
+	if err := r.undoLocalCommits(ctx, job); err != nil {
+		return err
+	}
 	files, err := r.dirty(ctx)
 	if err != nil || len(files) == 0 {
 		return err
@@ -877,5 +1001,22 @@ func (r *Real) park(ctx context.Context, job *Job) error {
 		return err
 	}
 	fmt.Fprintf(r.Out, "#%s: the unfinished work is in the stash %q.\n", job.Ticket.ID, msg)
+	return nil
+}
+
+// undoLocalCommits undoes the ticket's commits that were not pushed, keeping
+// their changes in the checkout, so the failure action keeps them with the
+// rest of the unfinished work and the checkout is back at its base.
+func (r *Real) undoLocalCommits(ctx context.Context, job *Job) error {
+	base := job.Values[ValueCommitBase]
+	if job.Values[ValueCommitted] == "" || job.Values[ValuePushed] != "" || base == "" {
+		return nil
+	}
+	if _, err := r.git(ctx, "reset", "--mixed", "-q", base); err != nil {
+		return fmt.Errorf("undo #%s's local commit: %w", job.Ticket.ID, err)
+	}
+	fmt.Fprintf(r.Out, "#%s: its commit was not pushed, so it is undone (back to %s) and its changes are kept with the unfinished work.\n", job.Ticket.ID, short(base))
+	delete(job.Values, ValueCommitted)
+	delete(job.Values, ValueCommitBase)
 	return nil
 }
