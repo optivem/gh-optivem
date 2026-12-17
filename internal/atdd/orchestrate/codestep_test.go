@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -132,5 +133,28 @@ func TestExternalSystemsConfigured_TheTicketsExternalSystemsAreRegistered(t *tes
 	r.Tracker = &boardStub{body: "## Acceptance Criteria\n- x\n"}
 	if err := r.externalSystemsConfigured(context.Background(), &Job{Ticket: Ticket{ID: "3"}}); err != nil {
 		t.Errorf("no external system declared: %v", err)
+	}
+}
+
+func TestChannelsConfigured_EachTestRanInAConfiguredChannel(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "acceptance-parallel-api.xml", `<testsuite tests="1"><testcase name="shouldCancel"/></testsuite>`)
+	write(t, dir, "tests.yaml", "suites:\n  - {id: acceptance-parallel-api, name: acceptance-parallel-api, command: run, path: ., testCountPath: acceptance-parallel-api.xml}\n")
+	cfg := &projectconfig.Config{Channels: []string{"api"}}
+	cfg.SystemTest.Config = "tests.yaml"
+	r := &Real{Cfg: cfg, Dir: dir, Out: io.Discard}
+	job := &Job{Ticket: Ticket{ID: "3"}, Outputs: map[string][]string{OutputTestNames: {"shouldCancel"}}}
+	if err := r.channelsConfigured(context.Background(), job); err != nil {
+		t.Fatalf("a test in the api channel: %v", err)
+	}
+	job.Outputs[OutputTestNames] = []string{"shouldCancel", "shouldSwipe"}
+	err := r.channelsConfigured(context.Background(), job)
+	var f *Failure
+	if !errors.As(err, &f) || f.Check != CheckChannelsConfigured || !strings.Contains(f.Reason, "shouldSwipe") {
+		t.Fatalf("a test in no configured channel: %v", err)
+	}
+	cfg.SystemTest.Config = ""
+	if err := r.channelsConfigured(context.Background(), job); err != nil {
+		t.Errorf("no tests.yaml: skipped, got %v", err)
 	}
 }

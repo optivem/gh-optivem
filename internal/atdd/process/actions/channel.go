@@ -2,6 +2,7 @@ package actions
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -143,10 +144,15 @@ func (a actions) validateChannelsRegistered(ctx *statemachine.Context) statemach
 		}
 	}
 	if len(orphans) > 0 {
-		return statemachine.Outcome{Err: fmt.Errorf("validate-channels-registered: acceptance test(s) %s ran in none of the configured channels (%s) — they register for a channel not in gh-optivem.yaml channels:, so every per-channel gate would skip them and the criterion would go unverified; add the channel to channels: or fix the test's channel registration", strings.Join(orphans, ", "), strings.Join(channels, ", "))}
+		return statemachine.Outcome{Err: fmt.Errorf("validate-channels-registered: acceptance test(s) %s %w (%s) — they register for a channel not in gh-optivem.yaml channels:, so every per-channel gate would skip them and the criterion would go unverified; add the channel to channels: or fix the test's channel registration", strings.Join(orphans, ", "), errTestsInNoChannel, strings.Join(channels, ", "))}
 	}
 	return statemachine.Outcome{}
 }
+
+// errTestsInNoChannel marks validate-channels-registered's finding (a ticket
+// test ran in none of the configured channels), told apart from a report that
+// could not be read.
+var errTestsInNoChannel = errors.New("ran in none of the configured channels")
 
 // channelReportNames reads the union of method names in the on-disk
 // acceptance-<channel> report partition(s). It resolves the per-channel group

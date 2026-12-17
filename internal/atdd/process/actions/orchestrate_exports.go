@@ -1,9 +1,13 @@
 package actions
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
+
+	"github.com/optivem/gh-optivem/internal/build/runner"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/outlog"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -88,4 +92,32 @@ func RefactorSignal(cfg *projectconfig.Config, repoPath string, out io.Writer) (
 	}
 	fired, _ = ctx.State[CtxKeyRefactorSignal].(bool)
 	return fired, ctx.GetString("checklist"), nil
+}
+
+// ChannelsRegistered is the story workflow's validate-channels-registered:
+// each of testNames ran in one of the configured channels, read from the
+// acceptance run's reports (tests.yaml, system-test.config, as the workflow
+// loads it). problem names the tests that ran in none; skip is set when the
+// repo configures no tests.yaml; err is a report or tests.yaml that cannot be
+// read.
+func ChannelsRegistered(cfg *projectconfig.Config, repoPath string, testNames []string) (skip, problem string, err error) {
+	if cfg == nil || cfg.SystemTest.Config == "" {
+		return "gh-optivem.yaml names no system-test.config (tests.yaml)", "", nil
+	}
+	path := cfg.SystemTest.Config
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repoPath, path)
+	}
+	tests, err := runner.LoadTests(path)
+	if err != nil {
+		return "", "", fmt.Errorf("load tests.yaml (%s): %w", path, err)
+	}
+	a := actions{deps: Deps{Config: cfg, RepoPath: repoPath, TestsConfig: tests, TestsCwd: filepath.Dir(path)}}
+	ctx := statemachine.NewContext()
+	ctx.Set("test-names", strings.Join(testNames, ","))
+	o := a.validateChannelsRegistered(ctx)
+	if errors.Is(o.Err, errTestsInNoChannel) {
+		return "", strings.TrimPrefix(o.Err.Error(), "validate-channels-registered: "), nil
+	}
+	return "", "", o.Err
 }

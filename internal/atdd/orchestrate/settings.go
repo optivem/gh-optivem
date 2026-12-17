@@ -42,6 +42,9 @@ const (
 	CheckApprovedTestsUnchanged    = "approved-tests-unchanged"
 	CheckInnerLoop                 = "component-tests-and-mutation"
 	CheckExternalSystemsConfigured = "external-systems-configured"
+	// CheckChannelsConfigured: each of the ticket's tests ran in a
+	// configured channel (#456 Control 25, channel half).
+	CheckChannelsConfigured = "channels-configured"
 )
 
 // The actions: Prepare runs once after the claim, before the first agent;
@@ -139,7 +142,7 @@ func Settings() []Setting {
 			Success:       tracker.StatusAcceptanceTestsDrafted,
 			Failure:       tracker.StatusAcceptanceTestsBlocked,
 			MayChange:     []string{PathsTests},
-			Checks:        []string{CheckExternalSystemsConfigured, CheckTestsCompile, CheckTestsFailForRightReason, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing},
+			Checks:        []string{CheckExternalSystemsConfigured, CheckTestsCompile, CheckTestsFailForRightReason, CheckChannelsConfigured, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing},
 			SuccessAction: []string{ActionDisableTests, ActionCommit, ActionPush, ActionRecordTests},
 			FailureAction: []string{ActionPark},
 			Resume:        ActionResume,

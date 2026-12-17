@@ -133,6 +133,7 @@ func (r *Real) Deps() (Deps, error) {
 			CheckApprovedTestsUnchanged:    r.approvedTestsUnchanged,
 			CheckInnerLoop:                 r.innerLoop,
 			CheckExternalSystemsConfigured: r.externalSystemsConfigured,
+			CheckChannelsConfigured:        r.channelsConfigured,
 		},
 		Actions: map[string]Step{
 			ActionEnableTests:      r.enableTests,
@@ -906,6 +907,30 @@ func (r *Real) externalSystemsConfigured(ctx context.Context, job *Job) error {
 	}
 	if len(missing) > 0 {
 		return Fail(CheckExternalSystemsConfigured, fmt.Sprintf("#%s declares the external system(s) %s, which are not registered in gh-optivem.yaml external-systems: onboard them (with their real-kind) before their contract tests are written", job.Ticket.ID, strings.Join(missing, ", ")))
+	}
+	return nil
+}
+
+// channelsConfigured: each of the ticket's tests ran in a configured channel
+// (#456 Control 25), read from the reports the right-red run just wrote, as
+// the story workflow's validate-channels-registered does: a test registered
+// for a channel gh-optivem.yaml does not list would be skipped by every
+// channel's run. A repo with no tests.yaml is skipped with a notice.
+func (r *Real) channelsConfigured(ctx context.Context, job *Job) error {
+	names := testNames(job)
+	if len(names) == 0 {
+		return Fail(CheckChannelsConfigured, "the agent named no test")
+	}
+	skip, problem, err := actions.ChannelsRegistered(r.Cfg, r.Dir, names)
+	if err != nil {
+		return err
+	}
+	if skip != "" {
+		fmt.Fprintf(r.Out, "#%s: %s skipped: %s\n", job.Ticket.ID, CheckChannelsConfigured, skip)
+		return nil
+	}
+	if problem != "" {
+		return Fail(CheckChannelsConfigured, problem)
 	}
 	return nil
 }
