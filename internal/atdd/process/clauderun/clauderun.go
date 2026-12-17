@@ -436,6 +436,10 @@ type Options struct {
 	// the default. Ignored in interactive mode.
 	AllowedTools []string
 
+	// SettingSources, when non-empty, becomes `--setting-sources` (e.g.
+	// "project,local": the user's personal Claude settings do not apply).
+	SettingSources string
+
 	// Env is added to the environment of the headless claude child (and so
 	// of the commands it runs), e.g. GH_OPTIVEM_CONFIG for a per-ticket
 	// checkout. Ignored in interactive mode.
@@ -600,9 +604,11 @@ type RunOpts struct {
 	// runs; empty → default. runInteractive ignores it.
 	AllowedTools []string
 	// Env is added to the headless child's environment.
-	Env   []string
-	Dir   string
-	Stdin io.Reader
+	Env []string
+	// SettingSources becomes `--setting-sources` when non-empty.
+	SettingSources string
+	Dir            string
+	Stdin          io.Reader
 	// Stdout is the writer the interactive (claude TUI) subprocess pipes
 	// its stdout into. For Detail-level routing in production, Dispatch
 	// passes opts.Out.Detail through this field; tests may pass any
@@ -901,6 +907,7 @@ func runDispatchAttempt(ctx context.Context, deps Deps, opts Options, runnerStdo
 		HookSettings:      hookSettings,
 		AllowedTools:      opts.AllowedTools,
 		Env:               opts.Env,
+		SettingSources:    opts.SettingSources,
 		Dir:               opts.RepoPath,
 		Stdin:             opts.Stdin,
 		Stdout:            runStdout,
@@ -2357,6 +2364,9 @@ func claudeTuningArgs(opts RunOpts) []string {
 	}
 	if opts.settingsPath != "" {
 		args = append(args, "--settings", opts.settingsPath)
+	}
+	if opts.SettingSources != "" {
+		args = append(args, "--setting-sources", opts.SettingSources)
 	}
 	if opts.ReferenceDir != "" {
 		// The = form takes exactly one value: --add-dir is variadic and

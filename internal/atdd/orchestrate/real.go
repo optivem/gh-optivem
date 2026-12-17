@@ -439,6 +439,9 @@ func (r *Real) trunk(ctx context.Context) (string, error) {
 // Ready fails when the checkout has uncommitted changes: the work of each
 // ticket starts from a clean checkout.
 func (r *Real) Ready(ctx context.Context) error {
+	if err := r.showSystemCode(ctx); err != nil {
+		return err
+	}
 	files, err := r.dirty(ctx)
 	if err != nil {
 		return err
@@ -447,6 +450,69 @@ func (r *Real) Ready(ctx context.Context) error {
 		return fmt.Errorf("the checkout %s has uncommitted changes (%s): commit or stash them before the autonomous session starts", r.Dir, strings.Join(files, ", "))
 	}
 	return nil
+}
+
+// sparseMarker, in the git folder, says the session made the checkout
+// sparse: a run that crashed while the tests writer worked left it so.
+const sparseMarker = "gh-optivem-orchestrate-sparse"
+
+// hideSystemCode takes the system's implementation code out of the checkout
+// while the acceptance tests writer works (#456 Control 16, stronger: its
+// checkout does not contain that code), with a non-cone sparse checkout, and
+// returns what puts it back. A checkout that is sparse already (the repo's
+// own choice) is left as it is: the path hook still blocks the reads.
+func (r *Real) hideSystemCode(ctx context.Context) (func(context.Context) error, error) {
+	none := func(context.Context) error { return nil }
+	var hide []string
+	for _, p := range r.Cfg.SystemImplementationPaths() {
+		p = path.Clean(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./"))
+		if p == "" || p == "." || p == ".." || strings.HasPrefix(p, "../") || path.IsAbs(p) || filepath.IsAbs(p) {
+			continue // another repo: not in this checkout
+		}
+		hide = append(hide, "!/"+p+"/")
+	}
+	if len(hide) == 0 {
+		return none, nil
+	}
+	if out, _ := r.git(ctx, "config", "--get", "core.sparseCheckout"); strings.TrimSpace(out) == "true" {
+		fmt.Fprintf(r.Out, "The checkout %s is sparse already, so the system's code stays in it while the tests are written (the path hook still blocks its reads).\n", r.Dir)
+		return none, nil
+	}
+	marker, err := r.gitPath(ctx, sparseMarker)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(marker, []byte("the acceptance tests writer's sparse checkout\n"), 0o644); err != nil {
+		return nil, err
+	}
+	args := append([]string{"sparse-checkout", "set", "--no-cone", "/*"}, hide...)
+	if _, err := r.git(ctx, args...); err != nil {
+		return nil, errors.Join(fmt.Errorf("hide the system's code from the acceptance tests writer: %w", err), r.showSystemCode(ctx))
+	}
+	return r.showSystemCode, nil
+}
+
+// showSystemCode ends the session's sparse checkout, if it made one.
+func (r *Real) showSystemCode(ctx context.Context) error {
+	marker, err := r.gitPath(ctx, sparseMarker)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(marker); err != nil {
+		return nil
+	}
+	if _, err := r.git(ctx, "sparse-checkout", "disable"); err != nil {
+		return fmt.Errorf("put the system's code back in the checkout (run `git sparse-checkout disable`): %w", err)
+	}
+	return os.Remove(marker)
+}
+
+func (r *Real) gitPath(ctx context.Context, name string) (string, error) {
+	out, err := r.git(ctx, "rev-parse", "--path-format=absolute", "--git-path", name)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
 }
 
 // Paths resolves the path lists: the tests are every test-side folder, the
@@ -569,6 +635,22 @@ var (
 	codeWriterWrite  = []string{"system-path", "system-db-migration-path", projectconfig.UseCasesPathKey}
 )
 
+// stepTools are the only tools an agent of the session may use: its file
+// work and the few commands its step needs (compile and run the tests, start
+// the system, write its outputs). Never git, a status, the tracker or the
+// cloud: the loop commits and moves the ticket (#456 Control 15, stronger).
+var stepTools = []string{
+	"Read", "Glob", "Grep", "Edit", "Write",
+	"Bash(gh optivem system-test compile*)",
+	"Bash(gh optivem system-test run *)",
+	"Bash(gh optivem system start*)",
+	"Bash(gh optivem output write *)",
+}
+
+// agentSettingSources leaves the user's personal Claude settings out of an
+// agent's run: only the repo's own settings apply.
+const agentSettingSources = "project,local"
+
 // The outputs an agent may write.
 const (
 	OutputTestNames = "test-names"
@@ -595,6 +677,19 @@ func (r *Real) Launch(ctx context.Context, job Job) (Report, error) {
 		return Report{}, err
 	}
 	_ = os.Remove(opts.OutputFilePath)
+	if job.Setting.Agent == AcceptanceTestsWriter {
+		restore, err := r.hideSystemCode(ctx)
+		if err != nil {
+			return Report{}, err
+		}
+		defer func() {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+			defer cancel()
+			if err := restore(cctx); err != nil {
+				fmt.Fprintf(r.Out, "#%s: %v\n", job.Ticket.ID, err)
+			}
+		}()
+	}
 	res, err := clauderun.Dispatch(ctx, r.Claude, opts)
 	rep := Report{}
 	if res.Usage != nil {
@@ -679,7 +774,8 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 		Headless:        true,
 		Model:           tuning.Model,
 		Effort:          tuning.Effort,
-		AllowedTools:    tuning.Tools,
+		AllowedTools:    stepTools,
+		SettingSources:  agentSettingSources,
 		PromptLogPath:   base + ".prompt.md",
 		OutputFilePath:  base + ".outputs.jsonl",
 		OutputKeysSpec:  OutputTestNames + ":string-list," + OutputFailure + ":string",
