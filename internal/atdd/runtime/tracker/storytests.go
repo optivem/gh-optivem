@@ -151,6 +151,36 @@ func FindStoryTests(comments []Comment) (Comment, bool) {
 	return Comment{}, false
 }
 
+// SameStoryTests reports whether the Story tests comment body names exactly
+// the tests of names, in any order, each compared by its name (a line with
+// its class or file and one without are the same test): a review that
+// renamed, added or removed a test makes it stale.
+func SameStoryTests(body string, names []string) bool {
+	have, ok := ParseStoryTests(body)
+	if !ok {
+		return false
+	}
+	set := func(ns []string) map[string]bool {
+		m := map[string]bool{}
+		for _, n := range ns {
+			if n = strings.TrimSpace(n); n != "" {
+				m[ParseStoryTest(n).Name] = true
+			}
+		}
+		return m
+	}
+	a, b := set(have), set(names)
+	if len(a) != len(b) {
+		return false
+	}
+	for n := range b {
+		if !a[n] {
+			return false
+		}
+	}
+	return true
+}
+
 // ReleasedByPrefix starts the comment that withdraws a pick-up whose claim
 // was lost: "Released by <pick-up text>".
 const ReleasedByPrefix = "Released by "

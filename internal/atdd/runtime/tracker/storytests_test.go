@@ -120,3 +120,24 @@ func TestIsRunComment_AReleaseIsTheRunsOwn(t *testing.T) {
 		t.Error("a person's comment is read as a release")
 	}
 }
+
+func TestSameStoryTests(t *testing.T) {
+	body := FormatStoryTests("#4", "abc1234", []string{"a.CartTest#place", "cancel"})
+	for _, c := range []struct {
+		names []string
+		same  bool
+	}{
+		{[]string{"cancel", "a.CartTest#place"}, true},
+		{[]string{"place", "cancel"}, true},
+		{[]string{"placeOrder", "cancel"}, false},
+		{[]string{"place", "cancel", "refund"}, false},
+		{[]string{"place"}, false},
+	} {
+		if got := SameStoryTests(body, c.names); got != c.same {
+			t.Errorf("%v: same = %v", c.names, got)
+		}
+	}
+	if SameStoryTests("not a Story tests comment", []string{"place"}) {
+		t.Error("no Story tests comment is never the same")
+	}
+}

@@ -298,3 +298,21 @@ func TestRecordTests_NoNameIsAnError(t *testing.T) {
 		t.Errorf("err %v, comments %v", err, b.comments)
 	}
 }
+
+// A Story tests comment is edited in place when the tests changed (a review
+// renamed or added one), and kept when they are the same tests.
+func TestRecordTests_AChangedTestSetUpdatesTheComment(t *testing.T) {
+	b := &boardStub{timed: []tracker.Comment{{ID: "st", Body: tracker.FormatStoryTests("4", "abc1234", []string{"a.CartTest#place"})}}}
+	r := &Real{Tracker: b}
+	job := &Job{Ticket: Ticket{ID: "4"}, Values: map[string]string{OutputTestNames: "place", ValuePushed: "def5678"}}
+	if err := r.recordTests(context.Background(), job); err != nil || len(b.edited) != 0 || len(b.comments) != 0 {
+		t.Errorf("the same test: kept (err %v, edited %v, added %v)", err, b.edited, b.comments)
+	}
+	job.Values[OutputTestNames] = "placeOrder,cancel"
+	if err := r.recordTests(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.edited) != 1 || len(b.comments) != 0 || !strings.Contains(b.edited[0], "placeOrder\ncancel\n") || !strings.Contains(b.edited[0], "def5678") {
+		t.Errorf("edited %q, added %v", b.edited, b.comments)
+	}
+}

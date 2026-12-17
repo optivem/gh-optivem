@@ -30,6 +30,8 @@ type boardStub struct {
 	// written at at.
 	timed []tracker.Comment
 	at    time.Time
+	// edited are the bodies EditComment wrote.
+	edited []string
 }
 
 func (b *boardStub) ListByStatus(_ context.Context, status string) ([]tracker.Issue, error) {
@@ -52,7 +54,14 @@ func (b *boardStub) AddComment(_ context.Context, _, body string) (tracker.Comme
 	b.timed = append(b.timed, c)
 	return c, nil
 }
-func (b *boardStub) EditComment(context.Context, string, string, string) (tracker.Comment, error) {
+func (b *boardStub) EditComment(_ context.Context, _, id, body string) (tracker.Comment, error) {
+	b.edited = append(b.edited, body)
+	for i, c := range b.timed {
+		if c.ID == id {
+			b.timed[i].Body = body
+			return b.timed[i], nil
+		}
+	}
 	return tracker.Comment{}, nil
 }
 

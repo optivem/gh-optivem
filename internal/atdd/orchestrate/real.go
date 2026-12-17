@@ -1445,8 +1445,8 @@ func (r *Real) push(ctx context.Context, job *Job) error {
 }
 
 // recordTests writes the disabled tests' names on the ticket, for the review
-// and for the code writer, once: a Story tests comment that is there already
-// (a resumed ticket) is kept.
+// and for the code writer: a Story tests comment that is there already (a
+// resumed ticket) is kept when it names the same tests, else edited in place.
 func (r *Real) recordTests(ctx context.Context, job *Job) error {
 	c, ok := r.Tracker.(tracker.Commenter)
 	if !ok {
@@ -1455,9 +1455,6 @@ func (r *Real) recordTests(ctx context.Context, job *Job) error {
 	cs, err := c.Comments(ctx, job.Ticket.Handle)
 	if err != nil {
 		return fmt.Errorf("read the comments of #%s: %w", job.Ticket.ID, err)
-	}
-	if _, ok := tracker.FindStoryTests(cs); ok {
-		return nil
 	}
 	var names []string
 	for _, n := range strings.Split(job.Values[OutputTestNames], ",") {
@@ -1468,7 +1465,20 @@ func (r *Real) recordTests(ctx context.Context, job *Job) error {
 	if len(names) == 0 {
 		return fmt.Errorf("no test name of #%s to record on it (pushed as %s)", job.Ticket.ID, short(job.Values[ValuePushed]))
 	}
-	if _, err := c.AddComment(ctx, job.Ticket.Handle, tracker.FormatStoryTests(job.Ticket.ID, job.Values[ValuePushed], names)); err != nil {
+	body := tracker.FormatStoryTests(job.Ticket.ID, job.Values[ValuePushed], names)
+	if st, ok := tracker.FindStoryTests(cs); ok {
+		// One Story tests comment per ticket, edited in place when the tests
+		// changed (a review renamed or added one): the code writer reads its
+		// names.
+		if tracker.SameStoryTests(st.Body, names) {
+			return nil
+		}
+		if _, err := c.EditComment(ctx, job.Ticket.Handle, st.ID, body); err != nil {
+			return fmt.Errorf("update the story's tests on #%s: %w", job.Ticket.ID, err)
+		}
+		return nil
+	}
+	if _, err := c.AddComment(ctx, job.Ticket.Handle, body); err != nil {
 		return fmt.Errorf("record the story's tests on #%s: %w", job.Ticket.ID, err)
 	}
 	return nil

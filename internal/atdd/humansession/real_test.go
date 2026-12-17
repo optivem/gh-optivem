@@ -188,3 +188,80 @@ func TestSessionEnv_DropsTrackerTokens(t *testing.T) {
 		t.Errorf("env %v", env)
 	}
 }
+
+// storyTestsBoard keeps a ticket's comments; it lists no ticket.
+type storyTestsBoard struct {
+	tracker.Tracker
+	comments []tracker.Comment
+	edited   []string
+}
+
+func (b *storyTestsBoard) ListByStatus(context.Context, string) ([]tracker.Issue, error) {
+	return nil, nil
+}
+func (b *storyTestsBoard) Comments(context.Context, string) ([]tracker.Comment, error) {
+	return b.comments, nil
+}
+func (b *storyTestsBoard) AddComment(_ context.Context, _, body string) (tracker.Comment, error) {
+	c := tracker.Comment{ID: "new", Body: body}
+	b.comments = append(b.comments, c)
+	return c, nil
+}
+func (b *storyTestsBoard) EditComment(_ context.Context, _, id, body string) (tracker.Comment, error) {
+	b.edited = append(b.edited, body)
+	for i := range b.comments {
+		if b.comments[i].ID == id {
+			b.comments[i].Body = body
+		}
+	}
+	return tracker.Comment{ID: id, Body: body}, nil
+}
+
+// changedFiles is a workspace whose checkout changed files.
+type changedFiles struct {
+	orchestrate.Workspace
+	files []string
+}
+
+func (c changedFiles) Changed(context.Context, orchestrate.Snapshot) ([]string, error) {
+	return c.files, nil
+}
+
+// Approving a review that renamed a story's test updates the ticket's Story
+// tests comment with the new name, so the code writer looks for it.
+func TestApprove_ARenamedTestUpdatesTheStoryTestsComment(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "st"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package a;\n\nclass CartTest {\n    @Disabled(\"#7\")\n    @Test\n    void placeOrder() {}\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "st", "CartTest.java"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := &storyTestsBoard{comments: []tracker.Comment{{ID: "st", Body: tracker.FormatStoryTests("7", "abc1234", []string{"a.CartTest#place"})}}}
+	cfg := &projectconfig.Config{SystemTest: projectconfig.TierSpec{Path: "st"}}
+	d, err := (&orchestrate.Real{Cfg: cfg, Dir: dir, Tracker: b}).Deps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Workspace = changedFiles{files: []string{"st/CartTest.java"}}
+	d.Actions[orchestrate.ActionCommit] = func(context.Context, *orchestrate.Job) error { return nil }
+	d.Actions[orchestrate.ActionPush] = func(_ context.Context, job *orchestrate.Job) error {
+		job.Values[orchestrate.ValuePushed] = "def5678"
+		return nil
+	}
+	w := &RealWork{cfg: cfg, dir: dir, tracker: b, deps: d}
+	r := Review{Name: AcceptanceTestsReview, Agent: orchestrate.AcceptanceTestsWriter,
+		SuccessAction: []string{orchestrate.ActionCommit, orchestrate.ActionPush, orchestrate.ActionRecordTests}}
+	job := &orchestrate.Job{Ticket: orchestrate.Ticket{ID: "7", Handle: "h7"}, MayChange: []string{"st"}, Values: map[string]string{}, Outputs: map[string][]string{}}
+	if err := w.Approve(context.Background(), r, job); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.edited) != 1 || len(b.comments) != 1 {
+		t.Fatalf("edited %q, comments %d: the one Story tests comment is edited", b.edited, len(b.comments))
+	}
+	names, _ := tracker.ParseStoryTests(b.comments[0].Body)
+	if !slices.Equal(names, []string{"placeOrder"}) || !strings.Contains(b.comments[0].Body, "def5678") {
+		t.Errorf("Story tests comment =\n%s", b.comments[0].Body)
+	}
+}
