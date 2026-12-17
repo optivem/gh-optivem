@@ -154,7 +154,11 @@ func CopyLocalTerraform(bundle fs.FS, repoDir, dir string) error {
 	sort.Strings(files)
 	for _, f := range files {
 		name := filepath.Base(f)
-		if info, err := os.Stat(f); err != nil || info.IsDir() {
+		info, err := os.Stat(f)
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
 			continue
 		}
 		if _, err := fs.Stat(bundle, path.Join(localTerraformDir, name)); err == nil {
