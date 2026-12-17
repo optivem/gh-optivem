@@ -66,6 +66,38 @@ type Tracker interface {
 	Comment(ctx context.Context, t Ticket, body string) error
 }
 
+// Refresher is a Tracker whose pick-ups go stale: a run working a ticket
+// refreshes its pick-up every RefreshEvery, so another run never takes a
+// ticket that is still being worked for an orphan.
+type Refresher interface {
+	RefreshEvery() time.Duration
+	Refresh(ctx context.Context, t Ticket) error
+}
+
+// keepPickUp refreshes the pick-up on t until the returned stop is called. A
+// failed refresh is reported: the ticket may then look like an orphan to
+// another run.
+func (l *Loop) keepPickUp(ctx context.Context, rf Refresher, t Ticket) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(rf.RefreshEvery())
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if err := rf.Refresh(ctx, t); err != nil && ctx.Err() == nil {
+					fmt.Fprintf(l.deps.Out, "%s: WARNING: %v; another run may take it for an orphan.\n", t.Ref(), err)
+				}
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
 // Pipeline tells whether the pipeline is red: no new ticket is claimed then.
 type Pipeline interface {
 	Red(ctx context.Context) (red bool, why string, err error)
@@ -536,6 +568,9 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket, resume bool) (Tick
 			return done(OutcomeLost, "", nil)
 		}
 		return done(OutcomeStopped, "", fmt.Errorf("claim %s: %w", t.Ref(), err))
+	}
+	if rf, ok := l.deps.Tracker.(Refresher); ok && rf.RefreshEvery() > 0 {
+		defer l.keepPickUp(ctx, rf, t)()
 	}
 	if resume {
 		fmt.Fprintf(l.deps.Out, "%s: resumed in %s (%s), its run stopped before it ended.\n", t.Ref(), s.InProgress, s.Agent)

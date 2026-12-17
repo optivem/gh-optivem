@@ -2,8 +2,10 @@ package orchestrate
 
 import (
 	"context"
+	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,6 +102,95 @@ func TestRealTracker_PickUpsTellALiveRunFromACrashedOne(t *testing.T) {
 	b.timed = append([]tracker.Comment{{ID: "c0", Body: tracker.PickedUpBy("other run"), Created: now.Add(-time.Minute)}}, b.timed...)
 	if err := rt.Reclaim(context.Background(), o[0], tracker.StatusCodeInProgress); err == nil || !strings.Contains(err.Error(), "other run") {
 		t.Errorf("an earlier live pick-up wins: %v", err)
+	}
+}
+
+// A live run refreshes its pick-up, so a ticket worked longer than the stale
+// limit is never taken for an orphan.
+func TestRealTracker_ARefreshedPickUpKeepsTheTicketLive(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	b := &boardStub{byStatus: map[string][]tracker.Issue{tracker.StatusCodeInProgress: {{ID: "1", Handle: "h1"}}}, kinds: map[string]string{"1": "Feature"}, at: now}
+	got, err := NewTracker(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := got.(*realTracker)
+	rt.now = func() time.Time { return now }
+	rt.staleAfter = 3 * time.Hour
+	if rt.RefreshEvery() != time.Hour {
+		t.Errorf("refresh every %v, want a third of the stale limit", rt.RefreshEvery())
+	}
+	b.timed = []tracker.Comment{{ID: "c1", Body: tracker.PickedUpBy("live run"), Created: now.Add(-5 * time.Hour)}}
+	if err := rt.Refresh(context.Background(), Ticket{ID: "1", Handle: "h1"}); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := rt.Orphans(context.Background(), tracker.StatusCodeInProgress); err != nil || len(o) != 0 {
+		t.Errorf("a refreshed pick-up holds the ticket: %v %v", o, err)
+	}
+	rt.staleAfter = 0
+	if rt.RefreshEvery() != 0 {
+		t.Error("no stale limit: no refresh")
+	}
+}
+
+type countingRefresher struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (c *countingRefresher) RefreshEvery() time.Duration { return time.Millisecond }
+func (c *countingRefresher) Refresh(context.Context, Ticket) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n++
+	return nil
+}
+
+func TestKeepPickUp_RefreshesUntilStopped(t *testing.T) {
+	l := &Loop{deps: Deps{Out: io.Discard}}
+	rf := &countingRefresher{}
+	stop := l.keepPickUp(context.Background(), rf, Ticket{ID: "1"})
+	time.Sleep(30 * time.Millisecond)
+	stop()
+	rf.mu.Lock()
+	n := rf.n
+	rf.mu.Unlock()
+	if n == 0 {
+		t.Fatal("no refresh while the ticket was worked")
+	}
+	time.Sleep(10 * time.Millisecond)
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	if rf.n != n {
+		t.Errorf("refreshed after stop: %d then %d", n, rf.n)
+	}
+}
+
+// After two crashes (the first run pushed, the second resumed it and stopped
+// before moving the ticket), the third run still finds the pushed work: the
+// claim is the first run's, not the second run's resume.
+func TestResume_PushedWorkIsFoundAfterTwoCrashes(t *testing.T) {
+	r := trunkRepo(t)
+	ctx := context.Background()
+	write(t, r.Dir, "system/App.java", "code")
+	for _, args := range [][]string{{"add", "."}, {"commit", "-q", "-m", "Code for #4 Pay"}, {"push", "-q", "origin", "main"}} {
+		if _, err := r.git(ctx, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	r.Tracker = &boardStub{timed: []tracker.Comment{
+		{ID: "a", Body: tracker.PickedUpBy("run A"), Created: now.Add(-3 * time.Hour)},
+		{ID: "b", Body: tracker.PickedUpBy("run A") + pickUpRefresh, Created: now.Add(-2 * time.Hour)},
+		{ID: "c", Body: tracker.PickedUpBy("run B") + pickUpResumed, Created: now.Add(30 * time.Minute)},
+		{ID: "d", Body: tracker.PickedUpBy("run C") + pickUpResumed, Created: now.Add(time.Hour)},
+	}}
+	job := &Job{Setting: Setting{Agent: CodeWriter}, Ticket: Ticket{ID: "4"}, Values: map[string]string{}}
+	if err := r.resume(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Values[ValueResumedAfter] != ActionPush {
+		t.Errorf("the pushed work of the first run is not resumed: %v", job.Values)
 	}
 }
 

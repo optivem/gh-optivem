@@ -298,10 +298,36 @@ func (r *realTracker) Orphans(ctx context.Context, status string) ([]Ticket, err
 	return out, nil
 }
 
+// The pick-ups a run writes after its claim end with one of these marks, so
+// the restart can find the claim that moved the ticket into its In Progress
+// status: a resume's pick-up, and a live run's refresh of its own.
+const (
+	pickUpResumed = " (resumed)"
+	pickUpRefresh = " (still working)"
+)
+
+// RefreshEvery is how often a live run refreshes its pick-up, so a ticket
+// worked longer than stories.pick-up-stale-after is never taken for an
+// orphan: a third of the stale limit, none without one.
+func (r *realTracker) RefreshEvery() time.Duration {
+	if r.staleAfter <= 0 {
+		return 0
+	}
+	return r.staleAfter / 3
+}
+
+// Refresh writes a fresh pick-up for this run on a ticket it is working.
+func (r *realTracker) Refresh(ctx context.Context, t Ticket) error {
+	if _, err := r.comment.AddComment(ctx, t.Handle, tracker.PickedUpBy(r.run)+pickUpRefresh); err != nil {
+		return fmt.Errorf("refresh the pick-up on %s: %w", t.Ref(), err)
+	}
+	return nil
+}
+
 // Reclaim writes this run's pick-up and reads the comments again: the oldest
 // live pick-up wins, so of two runs that resume one ticket only one goes on.
 func (r *realTracker) Reclaim(ctx context.Context, t Ticket, status string) error {
-	mine, err := r.comment.AddComment(ctx, t.Handle, tracker.PickedUpBy(r.run))
+	mine, err := r.comment.AddComment(ctx, t.Handle, tracker.PickedUpBy(r.run)+pickUpResumed)
 	if err != nil {
 		return fmt.Errorf("write the pick-up on %s: %w", t.Ref(), err)
 	}
@@ -1463,9 +1489,11 @@ func (r *Real) resume(ctx context.Context, job *Job) error {
 // still be that claim's work.
 const claimClockSkew = time.Minute
 
-// crashedClaim is when the crashed run claimed the ticket: its pick-up, the
-// newest one before the pick-up this run's resume wrote. ok is false when
-// there is none, or the tracker gives no time.
+// crashedClaim is when the ticket was claimed into its In Progress status:
+// walking back from the pick-up this run's resume wrote, the newest pick-up
+// that is neither a resume's nor a refresh, so work an earlier resume pushed
+// after several crashes is still found. ok is false when there is none, or
+// the tracker gives no time.
 func (r *Real) crashedClaim(ctx context.Context, job *Job) (time.Time, bool, error) {
 	c, ok := r.Tracker.(tracker.Commenter)
 	if !ok {
@@ -1475,18 +1503,26 @@ func (r *Real) crashedClaim(ctx context.Context, job *Job) (time.Time, bool, err
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("read the comments of #%s: %w", job.Ticket.ID, err)
 	}
-	var picks []time.Time
+	var picks []tracker.Comment
 	for _, c := range cs {
 		if strings.HasPrefix(strings.TrimSpace(c.Body), tracker.PickedUpByPrefix) {
-			picks = append(picks, c.Created)
+			picks = append(picks, c)
 		}
 	}
-	slices.SortFunc(picks, func(a, b time.Time) int { return a.Compare(b) })
-	if len(picks) < 2 || picks[len(picks)-2].IsZero() {
-		fmt.Fprintf(r.Out, "#%s: no pick-up of the stopped run with a time, so its work is not resumed.\n", job.Ticket.ID)
-		return time.Time{}, false, nil
+	slices.SortStableFunc(picks, func(a, b tracker.Comment) int { return a.Created.Compare(b.Created) })
+	// The last pick-up is this run's own resume.
+	for i := len(picks) - 2; i >= 0; i-- {
+		body := strings.TrimSpace(picks[i].Body)
+		if strings.HasSuffix(body, pickUpResumed) || strings.HasSuffix(body, pickUpRefresh) {
+			continue
+		}
+		if picks[i].Created.IsZero() {
+			break
+		}
+		return picks[i].Created, true, nil
 	}
-	return picks[len(picks)-2], true, nil
+	fmt.Fprintf(r.Out, "#%s: no pick-up of the stopped run's claim with a time, so its work is not resumed.\n", job.Ticket.ID)
+	return time.Time{}, false, nil
 }
 
 // disabledInCommit are the tests of ticket id that commit sha disables, read
