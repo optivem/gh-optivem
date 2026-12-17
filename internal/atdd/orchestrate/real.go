@@ -94,6 +94,9 @@ type Real struct {
 	// each ticket's use case, so tickets on one use case run one after the
 	// other.
 	Parallel int
+	// launchAgent launches a step's own agent (the contract cycle's); Launch
+	// when nil.
+	launchAgent func(ctx context.Context, job Job) (Report, error)
 	// CommitStageWait is how long the code writer waits for the commit stage
 	// run of its push to start; the stories.commit-stage-timeout setting when 0.
 	CommitStageWait time.Duration
@@ -136,15 +139,16 @@ func (r *Real) Deps() (Deps, error) {
 			CheckChannelsConfigured:        r.channelsConfigured,
 		},
 		Actions: map[string]Step{
-			ActionEnableTests:      r.enableTests,
-			ActionDisableTests:     r.disableTests,
-			ActionCommit:           r.commit,
-			ActionPush:             r.push,
-			ActionCommitStageGreen: r.commitStageGreen,
-			ActionPark:             r.park,
-			ActionRecordTests:      r.recordTests,
-			ActionResume:           r.resume,
-			ActionTidyUp:           r.tidyUp,
+			ActionEnableTests:       r.enableTests,
+			ActionDisableTests:      r.disableTests,
+			ActionCommit:            r.commit,
+			ActionPush:              r.push,
+			ActionCommitStageGreen:  r.commitStageGreen,
+			ActionPark:              r.park,
+			ActionRecordTests:       r.recordTests,
+			ActionResume:            r.resume,
+			ActionTidyUp:            r.tidyUp,
+			ActionExternalContracts: r.externalContracts,
 		},
 		Out: r.Out,
 	}, nil
@@ -682,7 +686,7 @@ func (r *Real) Launch(ctx context.Context, job Job) (Report, error) {
 		return Report{}, err
 	}
 	_ = os.Remove(opts.OutputFilePath)
-	if job.Setting.Agent == AcceptanceTestsWriter {
+	if _, contract := contractAgents[job.Setting.Instructions]; job.Setting.Agent == AcceptanceTestsWriter || contract {
 		restore, err := r.hideSystemCode(ctx)
 		if err != nil {
 			return Report{}, err
@@ -703,13 +707,18 @@ func (r *Real) Launch(ctx context.Context, job Job) (Report, error) {
 	if err != nil {
 		return rep, err
 	}
-	outs, err := actions.ReadAgentOutputs(opts.OutputFilePath, agentOutputs)
+	outs, err := actions.ReadAgentOutputs(opts.OutputFilePath, opts.ExpectedOutputs)
 	if err != nil {
 		return rep, fmt.Errorf("read the outputs of the %s: %w", job.Setting.Agent, err)
 	}
 	rep.Outputs = map[string][]string{}
-	if v, ok := outs[OutputTestNames].([]string); ok {
-		rep.Outputs[OutputTestNames] = v
+	for _, spec := range opts.ExpectedOutputs {
+		switch v := outs[spec.Key].(type) {
+		case []string:
+			rep.Outputs[spec.Key] = v
+		case bool:
+			rep.Outputs[spec.Key] = []string{strconv.FormatBool(v)}
+		}
 	}
 	if v, ok := outs[OutputFailure].(string); ok && strings.TrimSpace(v) != "" {
 		rep.Failed, rep.Reason = true, v
@@ -730,7 +739,14 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 		return clauderun.Options{}, fmt.Errorf("read #%s: %w", job.Ticket.ID, err)
 	}
 	read, write := testsWriterRead, testsWriterWrite
-	if job.Setting.Agent != AcceptanceTestsWriter {
+	outputs, keys := agentOutputs, OutputTestNames+":string-list,"+OutputFailure+":string"
+	if c, ok := contractAgents[job.Setting.Instructions]; ok {
+		read, write = c.read, c.write
+		for _, o := range c.outputs {
+			outputs = append(slices.Clone(outputs), o)
+			keys += "," + o.Key + ":" + o.Type
+		}
+	} else if job.Setting.Agent != AcceptanceTestsWriter {
 		read, write = codeWriterRead, codeWriterWrite
 	}
 	placeholders := r.Cfg.PlaceholderMap()
@@ -758,6 +774,14 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 	if failure != "" {
 		changed = "(see the failure above)"
 	}
+	params := map[string]string{
+		"channel":    strings.Join(r.Cfg.Channels, ", "),
+		"test-names": job.Values[OutputTestNames],
+		"checklist":  checklist,
+	}
+	for k, v := range job.Params {
+		params[k] = v
+	}
 	return clauderun.Options{
 		Agent:                     job.Setting.Instructions,
 		AgentSet:                  set,
@@ -774,28 +798,24 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 		VerifyFailureOutput:       failure,
 		ChangedFiles:              changed,
 		Language:                  r.Cfg.SystemTest.Lang,
-		NodeParams: map[string]string{
-			"channel":    strings.Join(r.Cfg.Channels, ", "),
-			"test-names": job.Values[OutputTestNames],
-			"checklist":  checklist,
-		},
-		Placeholders:    placeholders,
-		OverrideText:    agentRules,
-		Headless:        true,
-		Model:           tuning.Model,
-		Effort:          tuning.Effort,
-		AllowedTools:    stepTools,
-		SettingSources:  agentSettingSources,
-		PromptLogPath:   base + ".prompt.md",
-		OutputFilePath:  base + ".outputs.jsonl",
-		OutputKeysSpec:  OutputTestNames + ":string-list," + OutputFailure + ":string",
-		ExpectedOutputs: agentOutputs,
-		AttemptNumber:   job.Attempt,
-		AttemptMax:      job.Attempts,
-		RepoPath:        r.Dir,
-		Env:             r.Env,
-		Stdout:          r.Out,
-		Stderr:          r.Out,
+		NodeParams:                params,
+		Placeholders:              placeholders,
+		OverrideText:              agentRules,
+		Headless:                  true,
+		Model:                     tuning.Model,
+		Effort:                    tuning.Effort,
+		AllowedTools:              stepTools,
+		SettingSources:            agentSettingSources,
+		PromptLogPath:             base + ".prompt.md",
+		OutputFilePath:            base + ".outputs.jsonl",
+		OutputKeysSpec:            keys,
+		ExpectedOutputs:           outputs,
+		AttemptNumber:             job.Attempt,
+		AttemptMax:                job.Attempts,
+		RepoPath:                  r.Dir,
+		Env:                       r.Env,
+		Stdout:                    r.Out,
+		Stderr:                    r.Out,
 	}, nil
 }
 

@@ -69,6 +69,13 @@ const (
 	// names the last one in ValueResumedAfter. Nothing found: the ticket is
 	// worked from the start.
 	ActionResume = "resume"
+	// ActionExternalContracts is the external systems' contract cycle the
+	// story workflow runs, for a ticket that declares External System
+	// Contract Criteria (#456 Control 26): per declared system, contract
+	// tests against the real system, then the stub, then the stub's own
+	// behaviour, each made to pass by the workflow's own agents. A ticket
+	// that declares none skips it.
+	ActionExternalContracts = "external-system-contracts"
 )
 
 // ValueResumedAfter is the last success action a crashed run finished, set
@@ -96,6 +103,11 @@ type Setting struct {
 	MayChange []string
 	// Prepare are the actions run once after the claim.
 	Prepare []string
+	// Before are steps of their own run before the agent, on each attempt
+	// until they passed once (the external systems' contract cycle, #456
+	// Control 26). A failed one is the attempt's failure, as a failed check
+	// is: it takes the retries, then the failure status.
+	Before []string
 	// Checks are run in order after each agent run; the first that fails
 	// decides the attempt's failure.
 	Checks []string
@@ -142,6 +154,7 @@ func Settings() []Setting {
 			Success:       tracker.StatusAcceptanceTestsDrafted,
 			Failure:       tracker.StatusAcceptanceTestsBlocked,
 			MayChange:     []string{PathsTests},
+			Before:        []string{ActionExternalContracts},
 			Checks:        []string{CheckExternalSystemsConfigured, CheckTestsCompile, CheckTestsFailForRightReason, CheckChannelsConfigured, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing},
 			SuccessAction: []string{ActionDisableTests, ActionCommit, ActionPush, ActionRecordTests},
 			FailureAction: []string{ActionPark},

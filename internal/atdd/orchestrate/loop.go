@@ -88,6 +88,9 @@ type Job struct {
 	Outputs map[string][]string
 	// Values is shared by the actions of one ticket (e.g. the pushed commit).
 	Values map[string]string
+	// Params are added to the prompt of a step's own agent (an external
+	// system's name and contract criteria for the contract cycle).
+	Params map[string]string
 }
 
 // The Values the loop reads: an action that commits sets ValueCommitted to
@@ -588,17 +591,19 @@ func (l *Loop) work(ctx context.Context, s Setting, t Ticket, resume bool) (Tick
 	for job.Attempt = 1; job.Attempt <= job.Attempts; job.Attempt++ {
 		tr.Attempts = job.Attempt
 		committed := job.Values[ValueCommitted]
-		rep, err := l.deps.Launcher.Launch(ctx, *job)
-		tr.Usage.add(rep.Usage)
-		if err != nil {
-			return stop(fmt.Errorf("launch the %s: %w", s.Agent, err))
-		}
-		job.Outputs = rep.Outputs
-		var cause error
-		if rep.Failed {
-			cause = Fail("agent", strings.TrimSpace(rep.Reason))
-		} else {
-			cause = l.verify(ctx, job, snap)
+		cause := l.before(ctx, job)
+		if cause == nil {
+			rep, err := l.deps.Launcher.Launch(ctx, *job)
+			tr.Usage.add(rep.Usage)
+			if err != nil {
+				return stop(fmt.Errorf("launch the %s: %w", s.Agent, err))
+			}
+			job.Outputs = rep.Outputs
+			if rep.Failed {
+				cause = Fail("agent", strings.TrimSpace(rep.Reason))
+			} else {
+				cause = l.verify(ctx, job, snap)
+			}
 		}
 		if cause == nil {
 			if err := l.deps.Tracker.SetStatus(ctx, t, s.Success); err != nil {
@@ -674,6 +679,29 @@ func (l *Loop) finish(ctx context.Context, s Setting, t Ticket, job *Job, tr *Ti
 	}
 	fmt.Fprintf(l.deps.Out, "%s: %s -> %s.\n", t.Ref(), s.InProgress, s.Success)
 	return done(OutcomeSuccess, s.Success, nil)
+}
+
+// valueBeforeDone marks a Before step that passed on this ticket: a later
+// attempt (the fix of the agent's own work) does not run it again.
+func valueBeforeDone(name string) string { return "before-done:" + name }
+
+// before runs the setting's Before steps that have not passed yet on this
+// ticket. A failed step is the attempt's failure, as a failed check is.
+func (l *Loop) before(ctx context.Context, job *Job) error {
+	for _, name := range job.Setting.Before {
+		if job.Values[valueBeforeDone(name)] != "" {
+			continue
+		}
+		step, ok := l.deps.Actions[name]
+		if !ok {
+			return fmt.Errorf("no action named %q", name)
+		}
+		if err := step(ctx, job); err != nil {
+			return asFailure(name, err)
+		}
+		job.Values[valueBeforeDone(name)] = "yes"
+	}
+	return nil
 }
 
 // verify runs the built-in changed-files check, the setting's checks and its
