@@ -1,0 +1,881 @@
+package orchestrate
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/optivem/gh-optivem/internal/atdd"
+	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
+	"github.com/optivem/gh-optivem/internal/atdd/process/actions"
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
+	"github.com/optivem/gh-optivem/internal/atdd/process/verify/testcheck"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/agents"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+)
+
+// Exec runs name with args in dir and returns its combined output.
+type Exec func(ctx context.Context, dir, name string, args ...string) ([]byte, error)
+
+// RunCommand is the real Exec.
+func RunCommand(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	return cmd.CombinedOutput()
+}
+
+// P0Label is the label of a ticket taken before any other.
+const P0Label = "P0"
+
+// Real wires the loop to the repository, the tracker, the agents and the
+// pipeline: the same rules the story workflow runs (process-flow.yaml), called
+// directly.
+type Real struct {
+	Cfg *projectconfig.Config
+	// Dir is the repository root, where gh-optivem.yaml is.
+	Dir     string
+	Tracker tracker.Tracker
+	// Exec runs git, gh and Self; RunCommand when nil.
+	Exec Exec
+	// Self is the gh-optivem binary that runs the tests.
+	Self string
+	// LogDir keeps each agent run's prompt and outputs.
+	LogDir string
+	Claude clauderun.Deps
+	Out    io.Writer
+	// CommitStageWait is how long the code writer waits for the commit stage
+	// run of its push to start; the stories.commit-stage-timeout setting when 0.
+	CommitStageWait time.Duration
+}
+
+// Deps returns the loop's dependencies.
+func (r *Real) Deps() (Deps, error) {
+	if r.Exec == nil {
+		r.Exec = RunCommand
+	}
+	if r.Out == nil {
+		r.Out = io.Discard
+	}
+	tr, err := NewTracker(r.Tracker)
+	if err != nil {
+		return Deps{}, err
+	}
+	return Deps{
+		Tracker:   tr,
+		Pipeline:  r,
+		Launcher:  r,
+		Workspace: r,
+		Checks: map[string]Step{
+			CheckTestsCompile:             r.testsCompile,
+			CheckTestsFailForRightReason:  r.testsFailForRightReason,
+			CheckTestsCheckOutcome:        r.testsCheckOutcome,
+			CheckEveryCriterionHasFailing: r.everyCriterionHasFailing,
+			CheckStoryTestsPass:           r.storyTestsPass,
+			CheckApprovedTestsUnchanged:   r.approvedTestsUnchanged,
+		},
+		Actions: map[string]Step{
+			ActionEnableTests:      r.enableTests,
+			ActionDisableTests:     r.disableTests,
+			ActionCommit:           r.commit,
+			ActionPush:             r.push,
+			ActionCommitStageGreen: r.commitStageGreen,
+			ActionPark:             r.park,
+		},
+		Out: r.Out,
+	}, nil
+}
+
+func (r *Real) git(ctx context.Context, args ...string) (string, error) {
+	out, err := r.Exec(ctx, r.Dir, "git", args...)
+	if err != nil {
+		return string(out), fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// ---------------------------------------------------------------------------
+// Tracker
+// ---------------------------------------------------------------------------
+
+type realTracker struct {
+	t       tracker.Tracker
+	lister  tracker.StatusLister
+	comment tracker.Commenter
+}
+
+// NewTracker adapts a tracker backend to the loop. It needs a backend that
+// lists its tickets by status and takes comments.
+func NewTracker(t tracker.Tracker) (Tracker, error) {
+	lister, ok := t.(tracker.StatusLister)
+	if !ok {
+		return nil, errors.New("this tracker cannot list its tickets by status, so the autonomous session cannot read its queues")
+	}
+	c, ok := t.(tracker.Commenter)
+	if !ok {
+		return nil, errors.New("this tracker cannot comment on a ticket, so the autonomous session cannot write a failure on it")
+	}
+	return &realTracker{t: t, lister: lister, comment: c}, nil
+}
+
+func (r *realTracker) Queue(ctx context.Context, status string) ([]Ticket, error) {
+	issues, err := r.lister.ListByStatus(ctx, status)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Ticket, 0, len(issues))
+	for _, i := range issues {
+		t := Ticket{ID: i.ID, Title: i.Title, Handle: i.Handle}
+		kind, confident, err := r.t.Classify(ctx, i)
+		if err != nil {
+			return nil, fmt.Errorf("read the type of #%s: %w", i.ID, err)
+		}
+		if confident {
+			t.Kind = kindOf(kind)
+		}
+		if lr, ok := r.t.(tracker.LabelReader); ok {
+			labels, err := lr.Labels(ctx, i)
+			if err != nil {
+				return nil, fmt.Errorf("read the labels of #%s: %w", i.ID, err)
+			}
+			t.P0 = slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(l, P0Label) })
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func kindOf(kind string) string {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "feature" || k == "user story" {
+		return "story"
+	}
+	return k
+}
+
+func (r *realTracker) Count(ctx context.Context, statuses []string) (int, error) {
+	n := 0
+	for _, s := range statuses {
+		issues, err := r.lister.ListByStatus(ctx, s)
+		if err != nil {
+			return 0, err
+		}
+		n += len(issues)
+	}
+	return n, nil
+}
+
+func (r *realTracker) Claim(ctx context.Context, t Ticket, from, to string) error {
+	return r.t.Claim(ctx, t.Handle, from, to)
+}
+
+func (r *realTracker) SetStatus(ctx context.Context, t Ticket, status string) error {
+	return r.t.SetStatus(ctx, t.Handle, status)
+}
+
+func (r *realTracker) Comment(ctx context.Context, t Ticket, body string) error {
+	_, err := r.comment.AddComment(ctx, t.Handle, body)
+	return err
+}
+
+// ---------------------------------------------------------------------------
+// Pipeline
+// ---------------------------------------------------------------------------
+
+// Red reports the pipeline red while a regression bug is open (a failing
+// acceptance test that belongs to no story) or while the newest finished run
+// of a commit stage workflow on trunk failed.
+func (r *Real) Red(ctx context.Context) (bool, string, error) {
+	open, err := tracker.OpenRegressions(ctx, r.Tracker)
+	if err != nil {
+		return false, "", err
+	}
+	if len(open) > 0 {
+		return true, tracker.RegressionBlockedError(open).Error(), nil
+	}
+	trunk, err := r.trunk(ctx)
+	if err != nil {
+		return false, "", err
+	}
+	out, err := r.Exec(ctx, r.Dir, "gh", "run", "list", "--branch", trunk, "--limit", "30", "--json", "workflowName,status,conclusion,headSha,url")
+	if err != nil {
+		return false, "", fmt.Errorf("list the workflow runs on %s: %w (%s)", trunk, err, strings.TrimSpace(string(out)))
+	}
+	return commitStageRed(out, r.Cfg.Stories.CommitStageWorkflowOrDefault())
+}
+
+type ghRun struct {
+	WorkflowName string `json:"workflowName"`
+	Status       string `json:"status"`
+	Conclusion   string `json:"conclusion"`
+	HeadSha      string `json:"headSha"`
+	URL          string `json:"url"`
+}
+
+// commitStageRed reads `gh run list --json` (newest first): red when the
+// newest finished run of a commit stage workflow did not pass.
+func commitStageRed(raw []byte, workflow string) (bool, string, error) {
+	var runs []ghRun
+	if err := json.Unmarshal(raw, &runs); err != nil {
+		return false, "", fmt.Errorf("read the workflow runs: %w", err)
+	}
+	seen := map[string]bool{}
+	var red []string
+	for _, run := range runs {
+		if run.Status != "completed" || seen[run.WorkflowName] || !prstep.IsCommitStageWorkflow(run.WorkflowName, workflow) {
+			continue
+		}
+		seen[run.WorkflowName] = true
+		switch run.Conclusion {
+		case "success", "skipped", "neutral":
+		default:
+			red = append(red, fmt.Sprintf("%s %s on %s (%s)", run.WorkflowName, run.Conclusion, short(run.HeadSha), run.URL))
+		}
+	}
+	if len(red) > 0 {
+		return true, strings.Join(red, "; "), nil
+	}
+	return false, "", nil
+}
+
+func short(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
+func (r *Real) trunk(ctx context.Context) (string, error) {
+	out, err := r.git(ctx, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "", fmt.Errorf("find the default branch (run `git remote set-head origin --auto`): %w", err)
+	}
+	return strings.TrimPrefix(strings.TrimSpace(out), "origin/"), nil
+}
+
+// ---------------------------------------------------------------------------
+// Workspace
+// ---------------------------------------------------------------------------
+
+// Ready fails when the checkout has uncommitted changes: the work of each
+// ticket starts from a clean checkout.
+func (r *Real) Ready(ctx context.Context) error {
+	files, err := r.dirty(ctx)
+	if err != nil {
+		return err
+	}
+	if len(files) > 0 {
+		return fmt.Errorf("the checkout %s has uncommitted changes (%s): commit or stash them before the autonomous session starts", r.Dir, strings.Join(files, ", "))
+	}
+	return nil
+}
+
+// Paths resolves the path lists: the tests are every test-side folder, the
+// system every tier of the system and its migrations, the use cases the use
+// cases and business rules folder.
+func (r *Real) Paths(lists []string) ([]string, error) {
+	var out []string
+	add := func(ps ...string) {
+		for _, p := range ps {
+			p = path.Clean(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(p)), "./"))
+			if p != "" && p != "." && !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	for _, l := range lists {
+		switch l {
+		case PathsTests:
+			add(atdd.TestSidePaths(r.Cfg)...)
+		case PathsSystem:
+			add(r.Cfg.SystemImplementationPaths()...)
+			mig, err := actions.ResolveLayerPaths([]string{"system-db-migration-path"}, r.Cfg)
+			if err != nil {
+				return nil, err
+			}
+			add(mig...)
+		case PathsUseCases:
+			add(r.Cfg.UseCasesPath())
+		default:
+			return nil, fmt.Errorf("unknown path list %q", l)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("the path lists %s resolve to no path in gh-optivem.yaml", strings.Join(lists, ", "))
+	}
+	return out, nil
+}
+
+// dirty lists the changed and untracked files, repo-relative.
+func (r *Real) dirty(ctx context.Context) ([]string, error) {
+	out, err := r.git(ctx, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	return parsePorcelainZ(out), nil
+}
+
+func parsePorcelainZ(out string) []string {
+	var files []string
+	parts := strings.Split(out, "\x00")
+	for i := 0; i < len(parts); i++ {
+		e := parts[i]
+		if len(e) < 4 {
+			continue
+		}
+		files = append(files, e[3:])
+		if e[0] == 'R' || e[0] == 'C' {
+			i++ // the rename's source follows
+		}
+	}
+	sort.Strings(files)
+	return files
+}
+
+func (r *Real) Snapshot(ctx context.Context) (Snapshot, error) {
+	files, err := r.dirty(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s := Snapshot{}
+	for _, f := range files {
+		s[f] = r.fingerprint(f)
+	}
+	return s, nil
+}
+
+func (r *Real) fingerprint(f string) string {
+	b, err := os.ReadFile(filepath.Join(r.Dir, filepath.FromSlash(f)))
+	if err != nil {
+		return "missing"
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// Changed returns the files that changed since the snapshot: a new dirty
+// file, a dirty file whose content changed, or one no longer dirty.
+func (r *Real) Changed(ctx context.Context, since Snapshot) ([]string, error) {
+	files, err := r.dirty(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	now := map[string]bool{}
+	for _, f := range files {
+		now[f] = true
+		if fp, ok := since[f]; !ok || fp != r.fingerprint(f) {
+			out = append(out, f)
+		}
+	}
+	for f := range since {
+		if !now[f] {
+			out = append(out, f)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
+// Launcher
+// ---------------------------------------------------------------------------
+
+// The scope of each agent, as the story workflow's layer keys: what its
+// prompt and the path hook are given.
+var (
+	testsWriterRead  = []string{"at-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter", "system-driver-adapter-shared", "external-system-driver-port", "common", "common-domain"}
+	testsWriterWrite = []string{"at-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter", "system-driver-adapter-shared", "common", "common-domain"}
+	codeWriterRead   = []string{"at-test", "ct-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter", "external-system-driver-port", "external-system-driver-adapter", "system-path", "system-db-migration-path", "common-domain", projectconfig.UseCasesPathKey}
+	codeWriterWrite  = []string{"system-path", "system-db-migration-path", projectconfig.UseCasesPathKey}
+)
+
+// The outputs an agent may write.
+const (
+	OutputTestNames = "test-names"
+	OutputFailure   = "failure"
+)
+
+var agentOutputs = []statemachine.OutputSpec{
+	{Key: OutputTestNames, Type: "string-list", Optional: true},
+	{Key: OutputFailure, Type: "string", Optional: true},
+}
+
+// agentRules is added to every agent's instructions: the agent never commits
+// and never sets a status, and it reports a failure instead of guessing.
+const agentRules = `## Autonomous session
+
+You are one step of the autonomous session. Never commit, push or set a ticket's status: gh optivem does that after its checks. Your work is checked when you finish; only the checks declare success.
+Report the names of the tests you wrote or changed with ` + "`gh optivem output write test-names=<name>,<name>`" + `.
+If you cannot do this step (the criteria contradict each other or a use case, a file you need is outside your scope), report why with ` + "`gh optivem output write failure=<reason>`" + ` and stop.`
+
+// Launch runs a fresh agent for the job.
+func (r *Real) Launch(ctx context.Context, job Job) (Report, error) {
+	opts, err := r.agentOptions(ctx, job)
+	if err != nil {
+		return Report{}, err
+	}
+	_ = os.Remove(opts.OutputFilePath)
+	res, err := clauderun.Dispatch(ctx, r.Claude, opts)
+	rep := Report{}
+	if res.Usage != nil {
+		rep.Usage = Usage{InputTokens: res.Usage.InputTokens + res.Usage.CacheCreationInputTokens + res.Usage.CacheReadInputTokens, OutputTokens: res.Usage.OutputTokens, CostUSD: res.Usage.TotalCostUSD}
+	}
+	if err != nil {
+		return rep, err
+	}
+	outs, err := actions.ReadAgentOutputs(opts.OutputFilePath, agentOutputs)
+	if err != nil {
+		return rep, fmt.Errorf("read the outputs of the %s: %w", job.Setting.Agent, err)
+	}
+	rep.Outputs = map[string][]string{}
+	if v, ok := outs[OutputTestNames].([]string); ok {
+		rep.Outputs[OutputTestNames] = v
+	}
+	if v, ok := outs[OutputFailure].(string); ok && strings.TrimSpace(v) != "" {
+		rep.Failed, rep.Reason = true, v
+	}
+	return rep, nil
+}
+
+// agentOptions builds the dispatch of the job's agent: its instructions, the
+// ticket, its scope (prompt and path hook), the previous failure for a fix.
+func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, error) {
+	set := agents.DefaultAgentSet()
+	tuning, err := set.LoadTuning(job.Setting.Instructions)
+	if err != nil {
+		return clauderun.Options{}, err
+	}
+	body, err := r.Tracker.ReadBody(ctx, tracker.Issue{ID: job.Ticket.ID, Title: job.Ticket.Title, Handle: job.Ticket.Handle})
+	if err != nil {
+		return clauderun.Options{}, fmt.Errorf("read #%s: %w", job.Ticket.ID, err)
+	}
+	read, write := testsWriterRead, testsWriterWrite
+	if job.Setting.Agent == CodeWriter {
+		read, write = codeWriterRead, codeWriterWrite
+	}
+	placeholders := r.Cfg.PlaceholderMap()
+	if placeholders == nil {
+		placeholders = map[string]string{}
+	}
+	placeholders[projectconfig.UseCasesPathKey] = r.Cfg.UseCasesPath()
+	if placeholders["system-surface"] == "" {
+		placeholders["system-surface"] = strings.Join(r.Cfg.SystemImplementationPaths(), ",")
+	}
+	logs := r.LogDir
+	if logs == "" {
+		logs = os.TempDir()
+	}
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		return clauderun.Options{}, err
+	}
+	base := filepath.Join(logs, fmt.Sprintf("%s-%s-%d", job.Ticket.ID, job.Setting.Agent, job.Attempt))
+	num, _ := strconv.Atoi(job.Ticket.ID)
+	changed := ""
+	if job.Failure != "" {
+		changed = "(see the failure above)"
+	}
+	return clauderun.Options{
+		Agent:                     job.Setting.Instructions,
+		AgentSet:                  set,
+		NodeDescription:           job.Setting.Agent,
+		IssueNum:                  num,
+		IssueTitle:                job.Ticket.Title,
+		TicketID:                  "#" + job.Ticket.ID,
+		Architecture:              string(r.Cfg.System.Architecture),
+		ScopeRead:                 read,
+		ScopeWrite:                write,
+		SystemImplementationPaths: r.Cfg.SystemImplementationPaths(),
+		HasExternalSystems:        r.Cfg.HasExternalSystems(),
+		AcceptanceCriteria:        body,
+		VerifyFailureOutput:       job.Failure,
+		ChangedFiles:              changed,
+		Language:                  r.Cfg.SystemTest.Lang,
+		NodeParams: map[string]string{
+			"channel":    strings.Join(r.Cfg.Channels, ", "),
+			"test-names": job.Values[OutputTestNames],
+		},
+		Placeholders:    placeholders,
+		OverrideText:    agentRules,
+		Headless:        true,
+		Model:           tuning.Model,
+		Effort:          tuning.Effort,
+		AllowedTools:    tuning.Tools,
+		PromptLogPath:   base + ".prompt.md",
+		OutputFilePath:  base + ".outputs.jsonl",
+		OutputKeysSpec:  OutputTestNames + ":string-list," + OutputFailure + ":string",
+		ExpectedOutputs: agentOutputs,
+		AttemptNumber:   job.Attempt,
+		AttemptMax:      job.Attempts,
+		RepoPath:        r.Dir,
+		Stdout:          r.Out,
+		Stderr:          r.Out,
+	}, nil
+}
+
+// ---------------------------------------------------------------------------
+// Checks
+// ---------------------------------------------------------------------------
+
+func (r *Real) self(ctx context.Context, args ...string) (string, error) {
+	out, err := r.Exec(ctx, r.Dir, r.Self, args...)
+	return string(out), err
+}
+
+func tail(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// testNames are the job's tests: those the agent reported, else those the
+// code writer enabled.
+func testNames(job *Job) []string {
+	if names := job.Outputs[OutputTestNames]; len(names) > 0 {
+		return names
+	}
+	if v := job.Values[OutputTestNames]; v != "" {
+		return strings.Split(v, ",")
+	}
+	return nil
+}
+
+func (r *Real) testsCompile(ctx context.Context, job *Job) error {
+	if out, err := r.self(ctx, "system-test", "compile"); err != nil {
+		return Fail(CheckTestsCompile, "the tests do not compile:\n"+tail(out, 40))
+	}
+	return nil
+}
+
+// runStoryTests starts the system and runs the job's tests over every
+// acceptance suite. A system that does not start is a broken environment.
+func (r *Real) runStoryTests(ctx context.Context, job *Job, check string) (out string, err error) {
+	names := testNames(job)
+	if len(names) == 0 {
+		return "", Fail(check, "the agent named no test (gh optivem output write test-names=...), so no test can be run")
+	}
+	if out, err := r.self(ctx, "system", "start"); err != nil {
+		return "", Broken("the system does not start:\n" + tail(out, 30))
+	}
+	return r.self(ctx, "system-test", "run", "--suite", "acceptance", "--test", strings.Join(names, "|"), "--membership-probe")
+}
+
+// testsFailForRightReason: the new tests run and fail, for a test-level
+// reason; a run that crashed or never started is a broken environment.
+func (r *Real) testsFailForRightReason(ctx context.Context, job *Job) error {
+	out, err := r.runStoryTests(ctx, job, CheckTestsFailForRightReason)
+	var f *Failure
+	if errors.As(err, &f) || errors.Is(err, ErrBrokenEnvironment) {
+		return err
+	}
+	passed, red, broken := actions.ClassifyTestRun(out, err)
+	switch {
+	case passed:
+		return Fail(CheckTestsFailForRightReason, "the new tests pass, but they must fail until the code is written: they do not test the new behaviour")
+	case broken != "":
+		return Broken(broken + "\n" + tail(out, 30))
+	case !red:
+		return Fail(CheckTestsFailForRightReason, "the tests did not fail for a test-level reason:\n"+tail(out, 40))
+	}
+	return nil
+}
+
+// testsCheckOutcome: each new test checks an outcome, not only that nothing
+// failed.
+func (r *Real) testsCheckOutcome(ctx context.Context, job *Job) error {
+	names := testNames(job)
+	if len(names) == 0 {
+		return Fail(CheckTestsCheckOutcome, "the agent named no test")
+	}
+	var roots []string
+	for _, p := range atdd.TestSidePaths(r.Cfg) {
+		roots = append(roots, filepath.Join(r.Dir, filepath.FromSlash(p)))
+	}
+	findings, err := testcheck.CheckWeakAssertions(testcheck.Inputs{Lang: r.Cfg.SystemTest.Lang, Roots: roots, Names: names, SourceRoots: roots})
+	if err != nil {
+		return err
+	}
+	if len(findings) > 0 {
+		var lines []string
+		for _, f := range findings {
+			lines = append(lines, f.String())
+		}
+		return Fail(CheckTestsCheckOutcome, "these tests check no outcome (only that nothing failed):\n"+strings.Join(lines, "\n"))
+	}
+	return nil
+}
+
+var criterionID = regexp.MustCompile(`\bUC-\d+\.\d+\b`)
+
+// everyCriterionHasFailing: each criterion the ticket names (UC-NNN.M) has a
+// test that fails for the right reason, read from the acceptance run's
+// results. A ticket that names no criterion id, or a repo without the spec
+// gate, is skipped with a notice, as in the story workflow.
+func (r *Real) everyCriterionHasFailing(ctx context.Context, job *Job) error {
+	body, err := r.Tracker.ReadBody(ctx, tracker.Issue{ID: job.Ticket.ID, Handle: job.Ticket.Handle})
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, id := range criterionID.FindAllString(body, -1) {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		fmt.Fprintf(r.Out, "%s: skipped, #%s names no criterion (UC-NNN.M).\n", CheckEveryCriterionHasFailing, job.Ticket.ID)
+		return nil
+	}
+	skip, problems, err := actions.StoryCriteriaFailing(r.Dir, ids)
+	if err != nil {
+		return err
+	}
+	if skip != "" {
+		fmt.Fprintf(r.Out, "%s: skipped, %s.\n", CheckEveryCriterionHasFailing, skip)
+		return nil
+	}
+	if len(problems) > 0 {
+		return Fail(CheckEveryCriterionHasFailing, strings.Join(problems, ". Also, "))
+	}
+	return nil
+}
+
+// storyTestsPass: the story's tests, enabled by enable-tests, pass.
+func (r *Real) storyTestsPass(ctx context.Context, job *Job) error {
+	out, err := r.runStoryTests(ctx, job, CheckStoryTestsPass)
+	var f *Failure
+	if errors.As(err, &f) || errors.Is(err, ErrBrokenEnvironment) {
+		return err
+	}
+	passed, _, broken := actions.ClassifyTestRun(out, err)
+	switch {
+	case passed:
+		return nil
+	case broken != "":
+		return Broken(broken + "\n" + tail(out, 30))
+	}
+	return Fail(CheckStoryTestsPass, "the story's tests fail:\n"+tail(out, 60))
+}
+
+// approvedTestsUnchanged: the test side differs from the last commit only by
+// the story's disable annotations removed (the rule `gh optivem push
+// check-side` runs on each push). The working tree is compared through `git
+// stash create`, which records it without touching it.
+func (r *Real) approvedTestsUnchanged(ctx context.Context, job *Job) error {
+	out, err := r.git(ctx, "stash", "create")
+	if err != nil {
+		return err
+	}
+	head := strings.TrimSpace(out)
+	if head == "" {
+		head = "HEAD"
+	}
+	base := strings.TrimSpace(job.Values["base"])
+	if base == "" {
+		base = "HEAD"
+	}
+	bad, err := atdd.StoryCodeTestSideViolations(r.Cfg, r.gitArgs(ctx), base, head, job.Ticket.ID)
+	if err != nil {
+		return err
+	}
+	if len(bad) > 0 {
+		return Fail(CheckApprovedTestsUnchanged, "the approved tests changed:\n"+strings.Join(bad, "\n"))
+	}
+	return nil
+}
+
+func (r *Real) gitArgs(ctx context.Context) atdd.Git {
+	return func(args ...string) ([]byte, error) {
+		return r.Exec(ctx, r.Dir, "git", args...)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+func (r *Real) testDirs() []string {
+	var dirs []string
+	for _, p := range atdd.TestSidePaths(r.Cfg) {
+		dirs = append(dirs, filepath.Join(r.Dir, filepath.FromSlash(p)))
+	}
+	return dirs
+}
+
+// enableTests enables the story's tests, disabled with its ticket number, and
+// only those (Prepare of the code writer). The commit it starts from is the
+// base the approved tests are compared to.
+func (r *Real) enableTests(ctx context.Context, job *Job) error {
+	head, err := r.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	job.Values["base"] = strings.TrimSpace(head)
+	found, err := disabledtests.EnableInDirs(r.testDirs(), disabledtests.Reason(job.Ticket.ID))
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return fmt.Errorf("#%s has no test disabled with its number (%q), so there is nothing for the code to pass", job.Ticket.ID, disabledtests.Reason(job.Ticket.ID))
+	}
+	job.Values[OutputTestNames] = strings.Join(disabledtests.Names(found), ",")
+	return nil
+}
+
+// disableTests disables the new tests with the ticket number and records
+// their names on the ticket.
+func (r *Real) disableTests(ctx context.Context, job *Job) error {
+	names := testNames(job)
+	if _, err := disabledtests.DisableInDirs(r.testDirs(), names, disabledtests.Reason(job.Ticket.ID)); err != nil {
+		return err
+	}
+	job.Values[OutputTestNames] = strings.Join(names, ",")
+	return nil
+}
+
+// commit commits the paths the agent may change, the message naming the
+// ticket. An agent that changed nothing has nothing to commit: a failure.
+func (r *Real) commit(ctx context.Context, job *Job) error {
+	args := append([]string{"add", "-A", "--"}, job.MayChange...)
+	if _, err := r.git(ctx, args...); err != nil {
+		return err
+	}
+	out, err := r.git(ctx, "diff", "--cached", "--name-only")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(out) == "" {
+		return Fail(ActionCommit, "the "+job.Setting.Agent+" changed no file")
+	}
+	what := "Acceptance tests"
+	if job.Setting.Agent == CodeWriter {
+		what = "Code"
+	}
+	msg := fmt.Sprintf("%s for #%s %s", what, job.Ticket.ID, job.Ticket.Title)
+	if _, err := r.git(ctx, "commit", "-m", strings.TrimSpace(msg)); err != nil {
+		return err
+	}
+	return nil
+}
+
+// push rebases the ticket's commits onto trunk and pushes them; the code
+// writer's push is refused when an approved test changed.
+func (r *Real) push(ctx context.Context, job *Job) error {
+	trunk, err := r.trunk(ctx)
+	if err != nil {
+		return err
+	}
+	remote := "origin/" + trunk
+	if _, err := r.git(ctx, "fetch", "origin", "+refs/heads/"+trunk+":refs/remotes/"+remote); err != nil {
+		return err
+	}
+	if job.Setting.Agent == CodeWriter {
+		base, err := r.git(ctx, "merge-base", remote, "HEAD")
+		if err != nil {
+			return err
+		}
+		bad, err := atdd.StoryCodeTestSideViolations(r.Cfg, r.gitArgs(ctx), strings.TrimSpace(base), "HEAD", job.Ticket.ID)
+		if err != nil {
+			return err
+		}
+		if len(bad) > 0 {
+			return fmt.Errorf("the approved tests changed, so nothing was pushed:\n  %s", strings.Join(bad, "\n  "))
+		}
+	}
+	if _, err := r.git(ctx, "rebase", remote); err != nil {
+		_, abortErr := r.git(ctx, "rebase", "--abort")
+		return errors.Join(fmt.Errorf("rebase onto %s failed (a conflict with trunk?), nothing was pushed: %w", remote, err), abortErr)
+	}
+	base, err := r.git(ctx, "rev-parse", remote)
+	if err != nil {
+		return err
+	}
+	if _, err := r.git(ctx, "push", "origin", "HEAD:refs/heads/"+trunk); err != nil {
+		return err
+	}
+	head, err := r.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	job.Values["pushed"] = strings.TrimSpace(head)
+	job.Values["pushed-onto"] = strings.TrimSpace(base)
+	fmt.Fprintf(r.Out, "#%s: pushed %s to %s.\n", job.Ticket.ID, short(job.Values["pushed"]), trunk)
+	if job.Setting.Agent == AcceptanceTestsWriter {
+		// The disabled tests' names go on the ticket, for the review and
+		// for the code writer.
+		names := strings.Split(job.Values[OutputTestNames], ",")
+		c, ok := r.Tracker.(tracker.Commenter)
+		if !ok {
+			return errors.New("this tracker cannot comment, so the story's tests cannot be recorded on it")
+		}
+		if _, err := c.AddComment(ctx, job.Ticket.Handle, tracker.FormatStoryTests(job.Ticket.ID, job.Values["pushed"], names)); err != nil {
+			return fmt.Errorf("record the story's tests on #%s: %w", job.Ticket.ID, err)
+		}
+	}
+	return nil
+}
+
+// commitStageGreen waits for the commit stage run of the pushed commit: red
+// is a failed attempt, with the failed runs for the fix.
+func (r *Real) commitStageGreen(ctx context.Context, job *Job) error {
+	sha := job.Values["pushed"]
+	if sha == "" {
+		return errors.New("no pushed commit: push runs first")
+	}
+	wait := r.CommitStageWait
+	if wait == 0 {
+		var err error
+		if wait, err = r.Cfg.Stories.CommitStageTimeoutOrDefault(); err != nil {
+			return err
+		}
+	}
+	host := prstep.GhHost{Gh: ghRunner{r}, Dir: r.Dir}
+	res, err := host.CommitStageCI(sha, r.Cfg.Stories.CommitStageWorkflowOrDefault(), wait)
+	if err != nil {
+		return err
+	}
+	if !res.Green {
+		return Fail(ActionCommitStageGreen, fmt.Sprintf("the commit stage failed on %s: %s", short(sha), strings.Join(res.Failed, ", ")))
+	}
+	return nil
+}
+
+type ghRunner struct{ r *Real }
+
+func (g ghRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
+	return g.r.Exec(ctx, g.r.Dir, "gh", args...)
+}
+
+// park keeps the unfinished work of a ticket that leaves the session without
+// success in a stash named after it, so the next ticket starts from a clean
+// checkout and the work can be picked up by whoever fixes it.
+func (r *Real) park(ctx context.Context, job *Job) error {
+	files, err := r.dirty(ctx)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	msg := fmt.Sprintf("gh optivem orchestrate: #%s %s, attempt %d", job.Ticket.ID, job.Setting.Agent, job.Attempt)
+	if _, err := r.git(ctx, "stash", "push", "--include-untracked", "-m", msg); err != nil {
+		return err
+	}
+	fmt.Fprintf(r.Out, "#%s: the unfinished work is in the stash %q.\n", job.Ticket.ID, msg)
+	return nil
+}
