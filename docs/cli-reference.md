@@ -414,6 +414,8 @@ gh optivem implement --issue https://github.com/myorg/myrepo/issues/42
 gh optivem --auto implement                                    # no issue: advance several ready stories
 ```
 
+A story that uses an external system the repo does not know yet stops at `validate-external-systems-registered` (`... not registered in gh-optivem.yaml external-systems: ... onboard them`). Onboard it first with [onboard-external-system.md](onboard-external-system.md): the `external-systems:` entry, the driver, the stub in Docker Compose, and its URL and secret in the cloud stages.
+
 ### Several stories in one run
 
 With no issue, `implement` reads the ready queue (status Todo, oldest first) and advances each story to its next review or end state:

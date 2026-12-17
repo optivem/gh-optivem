@@ -985,7 +985,7 @@ func (r *Real) externalSystemsConfigured(ctx context.Context, job *Job) error {
 		}
 	}
 	if len(missing) > 0 {
-		return Fail(CheckExternalSystemsConfigured, fmt.Sprintf("#%s declares the external system(s) %s, which are not registered in gh-optivem.yaml external-systems: onboard them (with their real-kind) before their contract tests are written", job.Ticket.ID, strings.Join(missing, ", ")))
+		return Fail(CheckExternalSystemsConfigured, fmt.Sprintf("#%s declares the external system(s) %s, which are not registered in gh-optivem.yaml external-systems: onboard them (with their real-kind) before their contract tests are written, following %s", job.Ticket.ID, strings.Join(missing, ", "), actions.OnboardExternalSystemGuideURL))
 	}
 	return nil
 }

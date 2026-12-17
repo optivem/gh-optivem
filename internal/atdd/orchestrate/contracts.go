@@ -85,7 +85,7 @@ func (r *Real) externalContracts(ctx context.Context, job *Job) error {
 	for _, name := range escc.Systems {
 		key, sys, ok := r.externalSystem(name)
 		if !ok {
-			return Fail(ActionExternalContracts, fmt.Sprintf("#%s declares the external system %s, which is not registered in gh-optivem.yaml external-systems: onboard it (with its real-kind) before its contract tests are written", job.Ticket.ID, name))
+			return Fail(ActionExternalContracts, fmt.Sprintf("#%s declares the external system %s, which is not registered in gh-optivem.yaml external-systems: onboard it (with its real-kind) before its contract tests are written, following %s", job.Ticket.ID, name, actions.OnboardExternalSystemGuideURL))
 		}
 		if err := r.contractCycle(ctx, job, key, sys, escc.Body); err != nil {
 			return err

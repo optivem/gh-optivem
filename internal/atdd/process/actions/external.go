@@ -78,6 +78,11 @@ func touchedExternalSystemNames(ctx *statemachine.Context, root string) map[stri
 	return externalSystemNamesFromChangedPaths(ctx.GetString("external-driver-port-changed-paths"), root)
 }
 
+// OnboardExternalSystemGuideURL is the documented route that takes a new
+// external system from nothing to a registered one (the external-systems:
+// entry, the driver, the stub in Docker Compose, the cloud stages).
+const OnboardExternalSystemGuideURL = "https://github.com/optivem/gh-optivem/blob/main/docs/onboard-external-system.md"
+
 // validateExternalSystemsRegistered is the upfront no-silent-skip guard for the
 // unrolled external-system contract cycle (plan 20260615-0755 Item 3). It runs
 // ONCE in shared-contract, before the per-system clones, and hard-errors if any
@@ -119,7 +124,7 @@ func (a actions) validateExternalSystemsRegistered(ctx *statemachine.Context) st
 		if hasESCC {
 			source = "the ticket's External System Contract Criteria name"
 		}
-		return statemachine.Outcome{Err: fmt.Errorf("validate-external-systems-registered: %s external system(s) %s not registered in gh-optivem.yaml external-systems: — onboard them (declaring their real-kind) before running the contract-test cycle", source, strings.Join(sortedSetKeys(unregistered), ", "))}
+		return statemachine.Outcome{Err: fmt.Errorf("validate-external-systems-registered: %s external system(s) %s not registered in gh-optivem.yaml external-systems: — onboard them (declaring their real-kind) before running the contract-test cycle, following %s", source, strings.Join(sortedSetKeys(unregistered), ", "), OnboardExternalSystemGuideURL)}
 	}
 	return statemachine.Outcome{}
 }

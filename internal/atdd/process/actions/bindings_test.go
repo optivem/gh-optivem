@@ -3096,6 +3096,9 @@ func TestValidateExternalSystemsRegistered_UnregisteredName_HardErrors(t *testin
 	if !strings.Contains(out.Err.Error(), "shipping") || !strings.Contains(out.Err.Error(), "onboard") {
 		t.Errorf("error should name the unregistered system and point at onboarding: %v", out.Err)
 	}
+	if !strings.Contains(out.Err.Error(), "docs/onboard-external-system.md") {
+		t.Errorf("error should name the onboarding guide: %v", out.Err)
+	}
 	if strings.Contains(out.Err.Error(), "warehouse") {
 		t.Errorf("error should not flag the registered system warehouse: %v", out.Err)
 	}
