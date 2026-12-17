@@ -2291,9 +2291,6 @@ func runInteractive(ctx context.Context, opts RunOpts) (RunResult, error) {
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
 	}
-	if len(opts.Env) > 0 {
-		cmd.Env = append(os.Environ(), opts.Env...)
-	}
 	cmd.Stdin = opts.Stdin
 	cmd.Stdout = opts.Stdout
 	cmd.Stderr = opts.Stderr
@@ -2330,10 +2327,11 @@ func runInteractive(ctx context.Context, opts RunOpts) (RunResult, error) {
 // Vars are appended after os.Environ() so they overwrite any same-named
 // inherited values — defensive against an operator who set them by hand.
 // The forwarded confirm floor is the single tier the parent resolved; the
-// child's approval.Resolve re-parses it.
+// child's approval.Resolve re-parses it. opts.Env (a per-ticket checkout's
+// GH_OPTIVEM_CONFIG) is added last, so it wins over every other value.
 func subprocessEnv(opts RunOpts) []string {
 	envApproval := opts.Approval.Auto
-	if !envApproval && opts.OutputFilePath == "" && opts.OutputKeysSpec == "" {
+	if !envApproval && opts.OutputFilePath == "" && opts.OutputKeysSpec == "" && len(opts.Env) == 0 {
 		return nil
 	}
 	env := os.Environ()
@@ -2347,7 +2345,7 @@ func subprocessEnv(opts RunOpts) []string {
 		env = append(env, approval.EnvAuto+"=true")
 		env = append(env, approval.EnvConfirm+"="+opts.Approval.ConfirmFloorString())
 	}
-	return env
+	return append(env, opts.Env...)
 }
 
 // claudeTuningArgs returns the leading per-dispatch tuning flags
