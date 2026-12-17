@@ -245,7 +245,7 @@ func TestPark_AFailedPushIsUndoneOntoTheTrunkItRebasedOnto(t *testing.T) {
 	}
 	// Someone else pushes upstream.json to trunk.
 	other := t.TempDir()
-	for _, args := range [][]string{{"clone", "-q", bare, other}, {"-C", other, "config", "user.email", "o@example.com"}, {"-C", other, "config", "user.name", "o"}} {
+	for _, args := range [][]string{{"clone", "-q", "-b", "main", bare, other}, {"-C", other, "config", "user.email", "o@example.com"}, {"-C", other, "config", "user.name", "o"}} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}

@@ -270,7 +270,7 @@ func TestResume_TheTestsAreReadFromThePushedCommit(t *testing.T) {
 	ctx := context.Background()
 	other := t.TempDir()
 	bare, _ := r.git(ctx, "remote", "get-url", "origin")
-	for _, args := range [][]string{{"clone", "-q", strings.TrimSpace(bare), other}, {"-C", other, "config", "user.email", "o@example.com"}, {"-C", other, "config", "user.name", "o"}} {
+	for _, args := range [][]string{{"clone", "-q", "-b", "main", strings.TrimSpace(bare), other}, {"-C", other, "config", "user.email", "o@example.com"}, {"-C", other, "config", "user.name", "o"}} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
