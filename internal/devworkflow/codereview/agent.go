@@ -73,28 +73,62 @@ type ClaudeReviewer struct {
 	Stderr io.Writer
 }
 
-// FirstPass runs the agent; a failed run or an empty answer is an error.
+// firstPassAttempts caps the agent runs FirstPass makes to get a final
+// review: a run can end on an interim message (e.g. "the reviewers are still
+// running") when the agent hands its work to background tasks it never waits
+// for, and that message must never be posted as the review.
+const firstPassAttempts = 3
+
+// reviewSections are the headings the code-reviewer's output contract
+// requires; an answer missing one is not the final review.
+var reviewSections = []string{"### Test-gaming check", "### Findings"}
+
+// isFinalReview reports whether text carries every section of the review.
+func isFinalReview(text string) bool {
+	for _, h := range reviewSections {
+		if !strings.Contains(text, h) {
+			return false
+		}
+	}
+	return true
+}
+
+// FirstPass runs the agent until it returns the final review (every section
+// of its output contract), at most firstPassAttempts times. A failed run, an
+// empty answer, or only interim answers is an error naming the last answer.
 func (r ClaudeReviewer) FirstPass(ctx context.Context, base, head string) (string, error) {
 	prompt, tuning, err := RenderFirstPass(base, head)
 	if err != nil {
 		return "", err
 	}
-	res, err := r.Claude.Run(ctx, clauderun.RunOpts{
-		Prompt:       prompt,
-		Headless:     true,
-		Model:        tuning.Model,
-		Effort:       tuning.Effort,
-		AllowedTools: tuning.Tools,
-		Dir:          r.Dir,
-		Stdin:        strings.NewReader(""),
-		Stdout:       r.Stdout,
-		Stderr:       r.Stderr,
-	})
-	if err != nil {
-		return "", fmt.Errorf("agent %s: %w", AgentCodeReviewer, err)
+	last := ""
+	for attempt := 1; attempt <= firstPassAttempts; attempt++ {
+		res, err := r.Claude.Run(ctx, clauderun.RunOpts{
+			Prompt:       prompt,
+			Headless:     true,
+			Model:        tuning.Model,
+			Effort:       tuning.Effort,
+			AllowedTools: tuning.Tools,
+			Dir:          r.Dir,
+			Stdin:        strings.NewReader(""),
+			Stdout:       r.Stdout,
+			Stderr:       r.Stderr,
+		})
+		if err != nil {
+			return "", fmt.Errorf("agent %s: %w", AgentCodeReviewer, err)
+		}
+		last = strings.TrimSpace(res.ResultText)
+		if last == "" {
+			return "", errors.New("agent " + AgentCodeReviewer + " returned no review")
+		}
+		if isFinalReview(last) {
+			return res.ResultText, nil
+		}
+		if r.Stderr != nil {
+			fmt.Fprintf(r.Stderr, "code-review: attempt %d/%d of agent %s ended without the review (no %s sections); running it again\n",
+				attempt, firstPassAttempts, AgentCodeReviewer, strings.Join(reviewSections, " and "))
+		}
 	}
-	if strings.TrimSpace(res.ResultText) == "" {
-		return "", errors.New("agent " + AgentCodeReviewer + " returned no review")
-	}
-	return res.ResultText, nil
+	return "", fmt.Errorf("agent %s returned no final review in %d runs (each answer lacked the %s sections); last answer: %q",
+		AgentCodeReviewer, firstPassAttempts, strings.Join(reviewSections, " and "), last)
 }

@@ -174,14 +174,45 @@ func TestExecGit_TagOnTheRemote(t *testing.T) {
 }
 
 type fakeClaude struct {
-	opts clauderun.RunOpts
-	res  clauderun.RunResult
-	err  error
+	opts    clauderun.RunOpts
+	res     clauderun.RunResult
+	err     error
+	replies []string // when set, one ResultText per run; the last repeats
+	runs    int
 }
 
 func (f *fakeClaude) Run(_ context.Context, o clauderun.RunOpts) (clauderun.RunResult, error) {
 	f.opts = o
+	f.runs++
+	if len(f.replies) > 0 {
+		i := min(f.runs, len(f.replies)) - 1
+		return clauderun.RunResult{ResultText: f.replies[i]}, f.err
+	}
 	return f.res, f.err
+}
+
+const interimReply = "The three script reviewers are still running. I'll write the final review once they report."
+
+func TestClaudeReviewer_InterimThenFinal_ReturnsFinal(t *testing.T) {
+	fc := &fakeClaude{replies: []string{interimReply, firstPass}}
+	got, err := ClaudeReviewer{Claude: fc}.FirstPass(context.Background(), tagSHA, headSHA)
+	if err != nil || got != firstPass {
+		t.Fatalf("FirstPass = %q, %v; want the final review", got, err)
+	}
+	if fc.runs != 2 {
+		t.Errorf("runs = %d, want 2", fc.runs)
+	}
+}
+
+func TestClaudeReviewer_OnlyInterim_FailsLoud(t *testing.T) {
+	fc := &fakeClaude{replies: []string{interimReply}}
+	got, err := ClaudeReviewer{Claude: fc}.FirstPass(context.Background(), tagSHA, headSHA)
+	if err == nil {
+		t.Fatalf("FirstPass = %q, want an error, never the interim message", got)
+	}
+	if !strings.Contains(err.Error(), "still running") || fc.runs != firstPassAttempts {
+		t.Errorf("err = %v, runs = %d; want the last answer named after %d runs", err, fc.runs, firstPassAttempts)
+	}
 }
 
 func TestRenderFirstPass(t *testing.T) {
