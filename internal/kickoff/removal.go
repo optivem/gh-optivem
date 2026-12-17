@@ -7,30 +7,122 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
-// removeSampleUseCases deletes the shop sample's use case narrative. Its id
-// (UC-001) would collide with the user's first use case, so this runs before
-// the narratives are written, not with the rest of the shop removal.
-func removeSampleUseCases(l Layout) error {
+// prepareSampleUseCases clears UC-001 for the user's first use case before
+// the narratives are written. The shop sample's narrative is deleted; the
+// greeting sample stays, renumbered to UC-000 (renumberGreetingSample). Both
+// are keyed on the sample's own name, so a second run or --feedback never
+// touches the product's own UC-001.
+func prepareSampleUseCases(l Layout) error {
 	err := os.Remove(l.Abs(l.sampleUseCaseFile()))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove sample use case %s: %w", l.sampleUseCaseFile(), err)
 	}
-	return nil
+	return renumberGreetingSample(l)
 }
 
-// ErrRemovalUndecided is returned by DefaultRemove until the shop removal
-// inventory is settled (see the kickoff plan, Step 5).
-var ErrRemovalUndecided = errors.New("shop removal is not implemented yet: what the repo keeps after removal (an empty test architecture and a buildable system skeleton) is still an open design decision")
+var (
+	// sampleIDRe matches the sample's use case id and its criterion ids.
+	sampleIDRe = regexp.MustCompile(`\bUC-001\b`)
+	// sampleIndexRe matches the sample's entries in the use cases index:
+	// its folder link, its title and its table row.
+	sampleIndexRe = regexp.MustCompile(`UC-001(-greet-user\b| Greet User\b| \| \[Greet User\])`)
+	// sampleTestTagRe matches a quoted criterion tag of the sample's tests:
+	// @Tag("UC-001.1") in Java, [Trait("tag", "UC-001.1")] in .NET and
+	// criteria('UC-001.1') in TypeScript.
+	sampleTestTagRe = regexp.MustCompile(`(["'])UC-001\.(\d+)(["'])`)
+)
 
-// DefaultRemove is the production RemoveFunc.
-func DefaultRemove(Layout) error { return ErrRemovalUndecided }
+// sampleTestExts are the test source files whose tags are renumbered.
+var sampleTestExts = map[string]bool{".java": true, ".cs": true, ".ts": true}
 
-// sampleRemoved reports whether the shop sample is gone. Until shop removal
-// exists nothing can have been removed by kickoff, so the answer is false.
-func sampleRemoved(Layout) (bool, error) { return false, nil }
+// sampleTestSkipDirs are build output and dependency folders under the
+// system tests that are never rewritten.
+var sampleTestSkipDirs = map[string]bool{"node_modules": true, "bin": true, "obj": true, "build": true, "target": true, ".gradle": true}
+
+// renumberGreetingSample renumbers the greeting sample from UC-001 to UC-000:
+// its use case folder, the ids inside it, its entries in the use cases index
+// and the criterion tags of the system tests. It does nothing once the folder
+// is renumbered (or when the repo has no greeting sample).
+func renumberGreetingSample(l Layout) error {
+	from := l.Abs(path.Join(l.UseCasesRel(), greetingSampleFolder))
+	to := l.Abs(path.Join(l.UseCasesRel(), renumberedSampleFolder))
+	info, err := os.Stat(from)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check the greeting sample %s: %w", greetingSampleFolder, err)
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	if ok, err := fileExists(to); err != nil || ok {
+		return fmt.Errorf("renumber the greeting sample: %s already exists next to %s (%v); remove one of them", renumberedSampleFolder, greetingSampleFolder, err)
+	}
+	if err := os.Rename(from, to); err != nil {
+		return fmt.Errorf("renumber the greeting sample: %w", err)
+	}
+	if err := rewriteTree(to, func(string) bool { return true }, func(s string) string {
+		return sampleIDRe.ReplaceAllString(s, "UC-000")
+	}); err != nil {
+		return err
+	}
+	if err := rewriteFile(l.Abs(path.Join(l.UseCasesRel(), "README.md")), func(s string) string {
+		return sampleIndexRe.ReplaceAllString(s, "UC-000$1")
+	}); err != nil {
+		return err
+	}
+	return rewriteTree(l.Abs(SystemTestDir), func(p string) bool { return sampleTestExts[filepath.Ext(p)] }, func(s string) string {
+		return sampleTestTagRe.ReplaceAllString(s, "${1}UC-000.${2}${3}")
+	})
+}
+
+// rewriteTree applies edit to every file under dir that keep accepts. A
+// missing dir is skipped.
+func rewriteTree(dir string, keep func(string) bool, edit func(string) string) error {
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != dir && sampleTestSkipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !keep(p) {
+			return nil
+		}
+		return rewriteFile(p, edit)
+	})
+}
+
+// rewriteFile writes edit(content) back when it changed. A missing file is
+// skipped.
+func rewriteFile(p string, edit func(string) string) error {
+	data, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("renumber the greeting sample: read %s: %w", p, err)
+	}
+	if out := edit(string(data)); out != string(data) {
+		if err := os.WriteFile(p, []byte(out), 0o644); err != nil {
+			return fmt.Errorf("renumber the greeting sample: write %s: %w", p, err)
+		}
+	}
+	return nil
+}
 
 // validateNarratives is replaced in tests.
 var validateNarratives = func(l Layout) error {

@@ -16,10 +16,6 @@ type AgentDispatcher interface {
 	Run(ctx context.Context, name string, vars map[string]string) error
 }
 
-// RemoveFunc deletes the shop sample so the repo keeps the empty test
-// architecture. It must be deterministic code, never an agent.
-type RemoveFunc func(l Layout) error
-
 // ImplementFunc runs the ATDD flow over one created story.
 type ImplementFunc func(ctx context.Context, story Created) error
 
@@ -45,7 +41,6 @@ type Options struct {
 	Mockups string
 
 	Agents    AgentDispatcher
-	Remove    RemoveFunc
 	Publisher Publisher
 	Implement ImplementFunc
 	// Confirm gates irreversible actions (creating the stories). It must not be
@@ -54,9 +49,6 @@ type Options struct {
 
 	User string // recorded as the approver
 	Now  func() time.Time
-
-	// SampleRemoved overrides how "sample removed" is derived (tests).
-	SampleRemoved func(Layout) (bool, error)
 
 	in *bufio.Reader
 }
@@ -81,13 +73,11 @@ func Run(ctx context.Context, o Options) error {
 	}
 
 	probes := Probes{
-		SampleRemoved:  sampleProbe(o),
 		StoriesCreated: storiesCreatedProbe(ctx, o),
 	}
 
 	for step := 0; step < 64; step++ {
 		st, err := Detect(o.Layout, prog, Probes{
-			SampleRemoved: probes.SampleRemoved,
 			// Stories are only probed once the earlier phases are done, so an
 			// unconfigured tracker does not block the early phases.
 			StoriesCreated: func() (bool, error) { return false, nil },
@@ -176,26 +166,10 @@ func runNextPhase(ctx context.Context, o Options, prog *Progress, st State, feed
 		return false, runDescription(o)
 	case PhaseMockup, PhaseDiagram, PhaseUseCases:
 		return runApprovalPhase(ctx, o, prog, st, feedback, approveBudget, force)
-	case PhaseRemove:
-		return false, runRemove(o)
 	case PhaseStories:
 		return false, runStories(ctx, o)
 	}
 	return false, nil
-}
-
-func runRemove(o Options) error {
-	if o.Remove == nil {
-		return errors.New("shop removal is not available")
-	}
-	fmt.Fprintln(o.Stdout, "Removing the shop sample ...")
-	if err := o.Remove(o.Layout); err != nil {
-		return fmt.Errorf("remove shop sample: %w", err)
-	}
-	if gone, err := sampleProbe(o)(o.Layout); err != nil || !gone {
-		return fmt.Errorf("shop removal finished but the sample is still detected (check: %v): this is a bug in the removal step", err)
-	}
-	return nil
 }
 
 func finish(ctx context.Context, o Options, st State) error {
@@ -311,7 +285,7 @@ func generatePhase(ctx context.Context, o Options, prog *Progress, ph Phase, sta
 		return nil
 	}
 	if ph == PhaseUseCases {
-		if err := removeSampleUseCases(o.Layout); err != nil {
+		if err := prepareSampleUseCases(o.Layout); err != nil {
 			return err
 		}
 	}
@@ -447,7 +421,7 @@ func RunPhase(ctx context.Context, o Options, ph Phase) error {
 		return runDescription(o)
 	case PhaseMockup, PhaseDiagram, PhaseUseCases:
 		if ph == PhaseUseCases {
-			if err := removeSampleUseCases(o.Layout); err != nil {
+			if err := prepareSampleUseCases(o.Layout); err != nil {
 				return err
 			}
 		}
@@ -458,20 +432,8 @@ func RunPhase(ctx context.Context, o Options, ph Phase) error {
 			return ValidateNarratives(o.Layout)
 		}
 		return nil
-	case PhaseRemove:
-		if o.Remove == nil {
-			return errors.New("shop removal is not available")
-		}
-		return o.Remove(o.Layout)
 	case PhaseStories:
 		return runStories(ctx, o)
 	}
 	return fmt.Errorf("unknown phase %q", ph)
-}
-
-func sampleProbe(o Options) func(Layout) (bool, error) {
-	if o.SampleRemoved != nil {
-		return o.SampleRemoved
-	}
-	return sampleRemoved
 }

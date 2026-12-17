@@ -98,7 +98,7 @@ gh optivem kickoff --status    # show progress
 
 Then build the stories one at a time with `gh optivem implement <issue>`, or pass `--autopilot` to run them all unattended through the same ATDD flow.
 
-**Status:** the shop-sample removal phase (deleting the shop code while keeping the test architecture) is not implemented yet and fails with an explicit error, so kickoff does not yet run end to end. The phases before it (description, mockup, use case diagram, use cases) work. Phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
+The greeting sample stays: kickoff renumbers it from UC-001 to UC-000 so your use cases start at UC-001. Delete it once your first story is green. Phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
 
 # Baseline a legacy system (characterize)
 

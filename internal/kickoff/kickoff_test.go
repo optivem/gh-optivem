@@ -148,8 +148,8 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 
 	prog := approved(t, l, PhaseMockup, PhaseDiagram, PhaseUseCases)
 	st, _ = Detect(l, prog, Probes{})
-	if st.Next != PhaseRemove {
-		t.Fatalf("all approved: next=%q, want %q\n%s", st.Next, PhaseRemove, st.Describe())
+	if st.Next != PhaseStories {
+		t.Fatalf("all approved: next=%q, want %q\n%s", st.Next, PhaseStories, st.Describe())
 	}
 
 	write(t, root, "docs/mockups/index.html", "v2")
@@ -355,11 +355,10 @@ func newFlowOptions(t *testing.T, root string, out *bytes.Buffer) (Options, *fak
 			write(t, root, StoriesDraft+"/002-full.md", goodStory2)
 		}
 	}
-	removed := false
 	fp := &fakePublisher{}
 	return Options{
 		Layout: Layout{Root: root}, Stdout: out, Agents: fa, Publisher: fp,
-		Remove: func(l Layout) error { removed = true; return nil }, SampleRemoved: func(Layout) (bool, error) { return removed, nil }, User: "tester", Now: func() time.Time { return time.Unix(0, 0) },
+		User: "tester", Now: func() time.Time { return time.Unix(0, 0) },
 	}, fa, fp
 }
 
@@ -499,22 +498,94 @@ func TestRunRedoDropsLaterApprovalsAndRegenerates(t *testing.T) {
 	}
 }
 
-func TestRunRemovalUndecidedFailsLoud(t *testing.T) {
+// greeterSample is the greeting sample of a greeter-based repo: its use case
+// folder, the use cases index and one test per language, keyed by path.
+var greeterSample = map[string]string{
+	"docs/use-cases/README.md":                                  "# Use cases\n\n    Visitor --> GreetUser(UC-001 Greet User)\n\n| UC-001 | [Greet User](UC-001-greet-user/use-case-narrative.md) | Visitor | implemented |\n",
+	"docs/use-cases/UC-001-greet-user/use-case-narrative.md":    "---\nid: UC-001\ntitle: Greet User\n---\n\n# UC-001 Greet User\n",
+	"docs/use-cases/UC-001-greet-user/acceptance-criteria.md":   "---\nid: UC-001\n---\n\n@UC-001.1\nScenario: greeted\n",
+	"system-test/java/src/test/java/GreetUserPositiveTest.java": "    @Tag(\"UC-001.1\")\n",
+	"system-test/dotnet/SystemTests/GreetUserPositiveTest.cs":   "    [Trait(\"tag\", \"UC-001.2\")]\n",
+	"system-test/typescript/tests/greet-user.spec.ts":           "test('greets', criteria('UC-001.3'), async () => {});\n",
+	"system-test/typescript/node_modules/x/index.ts":            "criteria('UC-001.1')\n",
+}
+
+// greeterRenumbered is what greeterSample must hold after the renumbering.
+var greeterRenumbered = map[string]string{
+	"docs/use-cases/README.md":                                  "# Use cases\n\n    Visitor --> GreetUser(UC-000 Greet User)\n\n| UC-000 | [Greet User](UC-000-greet-user/use-case-narrative.md) | Visitor | implemented |\n",
+	"docs/use-cases/UC-000-greet-user/use-case-narrative.md":    "---\nid: UC-000\ntitle: Greet User\n---\n\n# UC-000 Greet User\n",
+	"docs/use-cases/UC-000-greet-user/acceptance-criteria.md":   "---\nid: UC-000\n---\n\n@UC-000.1\nScenario: greeted\n",
+	"system-test/java/src/test/java/GreetUserPositiveTest.java": "    @Tag(\"UC-000.1\")\n",
+	"system-test/dotnet/SystemTests/GreetUserPositiveTest.cs":   "    [Trait(\"tag\", \"UC-000.2\")]\n",
+	"system-test/typescript/tests/greet-user.spec.ts":           "test('greets', criteria('UC-000.3'), async () => {});\n",
+	"system-test/typescript/node_modules/x/index.ts":            "criteria('UC-001.1')\n",
+}
+
+func assertFiles(t *testing.T, root string, want map[string]string) {
+	t.Helper()
+	for rel, content := range want {
+		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil || string(got) != content {
+			t.Errorf("%s = %q, %v; want %q", rel, got, err, content)
+		}
+	}
+}
+
+func TestRunGreeterLayoutEndToEnd(t *testing.T) {
 	root := t.TempDir()
+	for rel, c := range greeterSample {
+		write(t, root, rel, c)
+	}
 	var out bytes.Buffer
-	o, _, _ := newFlowOptions(t, root, &out)
-	o.Remove = DefaultRemove
-	write(t, root, ProductFile, goodDescription)
-	for _, a := range []struct {
-		rel, c string
-	}{{"docs/mockups/index.html", "p"}, {Layout{}.DiagramFile(), "d"}, {"docs/use-cases/UC-001-book.md", narrative}} {
-		write(t, root, a.rel, a.c)
+	o, fa, fp := newFlowOptions(t, root, &out)
+	o.Description = DescriptionInput{Text: goodDescription}
+	ctx := context.Background()
+	for i := 0; i < 4; i++ {
+		o.Approve = true
+		if err := Run(ctx, o); err != nil {
+			t.Fatalf("run %d: %v\n%s", i, err, out.String())
+		}
+		o.Description = DescriptionInput{}
 	}
-	approved(t, o.Layout, PhaseMockup, PhaseDiagram, PhaseUseCases).Save(o.Layout)
-	err := Run(context.Background(), o)
-	if !errors.Is(err, ErrRemovalUndecided) {
-		t.Fatalf("err = %v", err)
+	if len(fp.created) != 2 {
+		t.Fatalf("stories created = %v\nran %v\n%s", fp.created, fa.ran, out.String())
 	}
+	if _, err := os.Stat(filepath.Join(root, "docs", "use-cases", "UC-001-greet-user")); !os.IsNotExist(err) {
+		t.Fatal("the greeting sample's UC-001 folder must be renumbered")
+	}
+	assertFiles(t, root, greeterRenumbered)
+	assertFiles(t, root, map[string]string{"docs/use-cases/UC-001-book.md": narrative})
+
+	// A second pass (a re-run, --feedback, --redo use-cases) leaves the
+	// product's UC-001 and the renumbered sample alone.
+	if err := prepareSampleUseCases(o.Layout); err != nil {
+		t.Fatal(err)
+	}
+	assertFiles(t, root, greeterRenumbered)
+	assertFiles(t, root, map[string]string{"docs/use-cases/UC-001-book.md": narrative})
+	st, err := Detect(o.Layout, mustLoadProgress(t, o.Layout), Probes{StoriesCreated: func() (bool, error) { return true, nil }})
+	if err != nil || st.Next != "" {
+		t.Fatalf("after the stories: next=%q err=%v\n%s", st.Next, err, st.Describe())
+	}
+}
+
+func TestGreeterIndexIsNotACountedNarrative(t *testing.T) {
+	root := t.TempDir()
+	for rel, c := range greeterSample {
+		write(t, root, rel, c)
+	}
+	if files, _ := narrativeFiles(Layout{Root: root}); len(files) != 0 {
+		t.Fatalf("the greeter index or sample counted as narrative: %v", files)
+	}
+}
+
+func mustLoadProgress(t *testing.T, l Layout) *Progress {
+	t.Helper()
+	p, err := LoadProgress(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestLoadStoryDraftsValidation(t *testing.T) {
@@ -702,7 +773,7 @@ func checkUseCasesInConfiguredFolder(t *testing.T, root string, l Layout, dir st
 		t.Fatalf("narratives = %v, want only %s/UC-002-book.md", files, dir)
 	}
 
-	if err := removeSampleUseCases(l); err != nil {
+	if err := prepareSampleUseCases(l); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(l.Abs(dir + "/UC-001-place-order.md")); !os.IsNotExist(err) {

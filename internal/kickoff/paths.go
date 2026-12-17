@@ -26,6 +26,17 @@ const (
 	// with the user's first use case, so the use-cases phase deletes it before
 	// the narratives are written.
 	sampleUseCaseName = "UC-001-place-order.md"
+
+	// greetingSampleFolder is the greeting sample's use case folder inside the
+	// use cases folder. The use-cases phase keeps the sample but renumbers it
+	// to renumberedSampleFolder (UC-000), so the product's use cases start at
+	// UC-001.
+	greetingSampleFolder   = "UC-001-greet-user"
+	renumberedSampleFolder = "UC-000-greet-user"
+
+	// SystemTestDir holds the system tests whose criterion tags follow the
+	// greeting sample's renumbering.
+	SystemTestDir = "system-test"
 )
 
 // Layout resolves repo-relative kickoff paths against a repo root.

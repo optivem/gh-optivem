@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -39,10 +40,8 @@ func (s State) Status(ph Phase) PhaseStatus {
 	return PhaseStatus{Phase: ph}
 }
 
-// Probes answer the two questions that cannot be read from local files alone.
+// Probes answer the question that cannot be read from local files alone.
 type Probes struct {
-	// SampleRemoved reports whether the shop sample is gone from the repo.
-	SampleRemoved func(Layout) (bool, error)
 	// StoriesCreated reports whether kickoff stories already exist in the tracker.
 	StoriesCreated func() (bool, error)
 }
@@ -87,15 +86,6 @@ func Detect(l Layout, prog *Progress, probes Probes) (State, error) {
 		add(ps)
 	}
 
-	removed := false
-	if probes.SampleRemoved != nil {
-		removed, err = probes.SampleRemoved(l)
-		if err != nil {
-			return State{}, fmt.Errorf("check shop sample removal: %w", err)
-		}
-	}
-	add(PhaseStatus{Phase: PhaseRemove, Generated: removed, Done: removed})
-
 	stories := false
 	if probes.StoriesCreated != nil {
 		stories, err = probes.StoriesCreated()
@@ -139,8 +129,9 @@ func generated(l Layout, prog *Progress, ph Phase) (bool, error) {
 	return false, fmt.Errorf("phase %s has no generated output", ph)
 }
 
-// narrativeFiles lists the user's use case narratives: every markdown file in
-// the use cases folder except the shop sample's and the use case diagram.
+// narrativeFiles lists the user's use case narratives: every UC-NNN-<slug>.md
+// file in the use cases folder except the shop sample's. The use case diagram,
+// an index such as README.md and the greeting sample's folder do not count.
 func narrativeFiles(l Layout) ([]string, error) {
 	all, err := filepath.Glob(filepath.Join(l.Abs(l.UseCasesRel()), "*.md"))
 	if err != nil {
@@ -148,14 +139,19 @@ func narrativeFiles(l Layout) ([]string, error) {
 	}
 	var out []string
 	for _, f := range all {
-		switch filepath.Clean(f) {
-		case filepath.Clean(l.Abs(l.sampleUseCaseFile())), filepath.Clean(l.Abs(l.DiagramFile())):
+		switch {
+		case filepath.Clean(f) == filepath.Clean(l.Abs(l.sampleUseCaseFile())),
+			filepath.Clean(f) == filepath.Clean(l.Abs(l.DiagramFile())),
+			!narrativeNameRe.MatchString(filepath.Base(f)):
 			continue
 		}
 		out = append(out, f)
 	}
 	return out, nil
 }
+
+// narrativeNameRe matches a narrative file name: UC-NNN-<slug>.md.
+var narrativeNameRe = regexp.MustCompile(`^UC-\d+-.+\.md$`)
 
 func descriptionStatus(l Layout) (bool, string, error) {
 	data, err := os.ReadFile(l.Abs(ProductFile))

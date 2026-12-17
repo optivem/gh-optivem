@@ -1,7 +1,7 @@
 // kickoff_commands.go wires `gh optivem kickoff`: the step after `init` that
 // takes a scaffolded repo from the shop sample to the user's own product. One
 // public command resumes at the next incomplete phase (description, mockup,
-// use case diagram, use cases, shop removal, stories); the phases are also
+// use case diagram, use cases, stories); the phases are also
 // reachable through the hidden `kickoff phase <name>` subcommands for tests and
 // debugging.
 package main
@@ -52,8 +52,12 @@ next phase. Each phase ends at a checkpoint where you review and approve.
   2. mockup            clickable HTML mockups in docs/mockups/; give feedback until you approve it
   3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): screen to use case table, use case diagram, external systems
   4. use-cases         docs/use-cases/UC-NNN-<slug>.md with UC-NNN.M acceptance criteria
-  5. remove-sample     deletes the shop examples, keeping the test architecture
-  6. stories           one ticket per use case slice, ready for 'gh optivem implement'
+  5. stories           one ticket per use case slice, ready for 'gh optivem implement'
+
+The greeting sample stays: before the use cases are written it is renumbered
+from UC-001 to UC-000 (its use case folder, the ids inside it and its test
+tags), so your use cases start at UC-001. Delete the sample once your first
+story is green.
 
 Approvals are recorded in gh-optivem-progress.yaml (commit it). Editing approved
 content later marks that phase and every later one as needing re-approval.
@@ -192,7 +196,6 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 			Stdout: cmd.OutOrStdout(),
 			Stderr: cmd.ErrOrStderr(),
 		},
-		Remove:    kickoff.DefaultRemove,
 		Publisher: pub,
 		Implement: kickoff.ExecImplement(root, cmd.OutOrStdout(), cmd.ErrOrStderr()),
 		Confirm: func(prompt string) (bool, error) {

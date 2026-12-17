@@ -18,7 +18,6 @@ const (
 	PhaseMockup      Phase = "mockup"
 	PhaseDiagram     Phase = "use-case-diagram"
 	PhaseUseCases    Phase = "use-cases"
-	PhaseRemove      Phase = "remove-sample"
 	PhaseStories     Phase = "stories"
 )
 
@@ -27,7 +26,7 @@ const (
 const legacyPrototypePhase = "prototype"
 
 // Phases lists every phase in execution order.
-var Phases = []Phase{PhaseDescription, PhaseMockup, PhaseDiagram, PhaseUseCases, PhaseRemove, PhaseStories}
+var Phases = []Phase{PhaseDescription, PhaseMockup, PhaseDiagram, PhaseUseCases, PhaseStories}
 
 // approvalPhases are the phases that end at a user checkpoint and store an
 // approval fingerprint in the progress file.
@@ -54,8 +53,8 @@ func ParsePhase(s string) (Phase, error) {
 }
 
 // ParseRedoPhase validates a --redo target. Only approval phases can be
-// reopened: the description is edited in place, and shop removal and story
-// creation are not reversible by re-running.
+// reopened: the description is edited in place, and story creation is not
+// reversible by re-running.
 func ParseRedoPhase(s string) (Phase, error) {
 	if s == legacyPrototypePhase {
 		s = string(PhaseMockup)
@@ -65,7 +64,7 @@ func ParseRedoPhase(s string) (Phase, error) {
 		return "", err
 	}
 	if !NeedsApproval(p) {
-		return "", fmt.Errorf("--redo %s is not supported: only the approval phases can be reopened (%s); edit docs/product.md directly to change the description, and note that removal and story creation are not undone by re-running", p, joinPhases(approvalPhases))
+		return "", fmt.Errorf("--redo %s is not supported: only the approval phases can be reopened (%s); edit docs/product.md directly to change the description, and note that story creation is not undone by re-running", p, joinPhases(approvalPhases))
 	}
 	return p, nil
 }
