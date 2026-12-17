@@ -1,0 +1,511 @@
+package orchestrate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+)
+
+// Ticket is a ticket in a queue.
+type Ticket struct {
+	ID     string
+	Title  string
+	Handle string
+	// Kind is the ticket type, lowercase: "story", "bug", "task", or what the
+	// tracker reads.
+	Kind string
+	// P0 is set for a ticket labelled P0: it is taken before any other.
+	P0 bool
+}
+
+// Ref is the ticket as it is written in messages: "#12 Title".
+func (t Ticket) Ref() string {
+	if t.Title == "" {
+		return "#" + t.ID
+	}
+	return "#" + t.ID + " " + t.Title
+}
+
+// Tracker is what the loop needs of the ticket tracker.
+type Tracker interface {
+	// Queue returns the tickets at status, oldest first.
+	Queue(ctx context.Context, status string) ([]Ticket, error)
+	// Count returns the number of tickets at any of statuses.
+	Count(ctx context.Context, statuses []string) (int, error)
+	// Claim moves t from from to to only if it stands at from; a ticket at
+	// another status fails with an error wrapping tracker.ErrClaimLost.
+	Claim(ctx context.Context, t Ticket, from, to string) error
+	SetStatus(ctx context.Context, t Ticket, status string) error
+	Comment(ctx context.Context, t Ticket, body string) error
+}
+
+// Pipeline tells whether the pipeline is red: no new ticket is claimed then.
+type Pipeline interface {
+	Red(ctx context.Context) (red bool, why string, err error)
+}
+
+// Job is one agent run on one ticket: what the launcher, the checks and the
+// actions get.
+type Job struct {
+	Setting Setting
+	Ticket  Ticket
+	// Attempt is this run's number, from 1; Attempts is the most there are.
+	Attempt, Attempts int
+	// Failure is the previous attempt's failure, given to the fixer; empty on
+	// the first attempt.
+	Failure string
+	// MayChange is the paths the agent may change, resolved from the
+	// setting's path lists.
+	MayChange []string
+	// Outputs are what the agent reported (e.g. "test-names").
+	Outputs map[string][]string
+	// Values is shared by the actions of one ticket (e.g. the pushed commit).
+	Values map[string]string
+}
+
+// Usage is the tokens and cost of one agent run.
+type Usage struct {
+	InputTokens  int     `json:"inputTokens"`
+	OutputTokens int     `json:"outputTokens"`
+	CostUSD      float64 `json:"costUsd"`
+}
+
+func (u *Usage) add(o Usage) {
+	u.InputTokens += o.InputTokens
+	u.OutputTokens += o.OutputTokens
+	u.CostUSD += o.CostUSD
+}
+
+// Report is what an agent run returns. The agent can report failure, never
+// success: Failed with its Reason sends the attempt to the next fix or to the
+// failure status.
+type Report struct {
+	Failed  bool
+	Reason  string
+	Outputs map[string][]string
+	Usage   Usage
+}
+
+// Launcher launches a fresh agent for one job.
+type Launcher interface {
+	Launch(ctx context.Context, job Job) (Report, error)
+}
+
+// Snapshot is the checkout's state before an agent run: each changed file
+// with a fingerprint of its content.
+type Snapshot map[string]string
+
+// Workspace is the checkout the agents work in.
+type Workspace interface {
+	// Ready fails when the checkout cannot take a new ticket (uncommitted
+	// changes left by someone else).
+	Ready(ctx context.Context) error
+	// Paths resolves path lists (PathsTests, ...) to repo-relative paths.
+	Paths(lists []string) ([]string, error)
+	Snapshot(ctx context.Context) (Snapshot, error)
+	// Changed returns the files changed since the snapshot.
+	Changed(ctx context.Context, since Snapshot) ([]string, error)
+}
+
+// Step is a check or an action. It returns nil when it passed, a *Failure
+// when the attempt failed (a fix may follow), an error wrapping
+// ErrBrokenEnvironment when the test environment is broken (the run stops,
+// never sent to a fixer), and any other error when the run cannot go on.
+type Step func(ctx context.Context, job *Job) error
+
+// Failure is a failed check: the attempt failed for Reason.
+type Failure struct {
+	Check  string
+	Reason string
+}
+
+func (f *Failure) Error() string { return f.Check + ": " + f.Reason }
+
+// Fail returns the failure of check for reason.
+func Fail(check, reason string) error { return &Failure{Check: check, Reason: reason} }
+
+// ErrBrokenEnvironment marks a broken test environment (the system does not
+// start, a browser cannot launch): it stops the run and is never sent to a
+// fixer.
+var ErrBrokenEnvironment = errors.New("broken test environment")
+
+// Broken returns a broken-environment error for reason.
+func Broken(reason string) error { return fmt.Errorf("%w: %s", ErrBrokenEnvironment, reason) }
+
+// Deps are the loop's collaborators; Checks and Actions map the names of a
+// Setting to their steps.
+type Deps struct {
+	Tracker   Tracker
+	Pipeline  Pipeline
+	Launcher  Launcher
+	Workspace Workspace
+	Checks    map[string]Step
+	Actions   map[string]Step
+	Out       io.Writer
+	Now       func() time.Time
+}
+
+// Options are the session's settings.
+type Options struct {
+	// Settings are the agents, closest to Done first (Settings() when nil).
+	Settings []Setting
+	// WIPLimit is the most tickets that may wait in a setting's WIPStatuses;
+	// 0 is no limit.
+	WIPLimit int
+	// MaxTickets ends the run after that many tickets were worked on; 0 runs
+	// until no ticket waits.
+	MaxTickets int
+	// Retries, when set, replaces every setting's Retries.
+	Retries *int
+}
+
+// The outcomes of a ticket.
+const (
+	OutcomeSuccess = "success"
+	OutcomeFailure = "failure"
+	OutcomeLost    = "claim lost"
+	OutcomeSkipped = "skipped"
+	OutcomeStopped = "stopped"
+)
+
+// TicketResult is what the run did with one ticket.
+type TicketResult struct {
+	Ticket   string        `json:"ticket"`
+	Agent    string        `json:"agent,omitempty"`
+	From     string        `json:"from,omitempty"`
+	To       string        `json:"to,omitempty"`
+	Outcome  string        `json:"outcome"`
+	Attempts int           `json:"attempts,omitempty"`
+	Failure  string        `json:"failure,omitempty"`
+	Duration time.Duration `json:"durationNs,omitempty"`
+	Usage    Usage         `json:"usage"`
+}
+
+// Result is the run's result.
+type Result struct {
+	Tickets []TicketResult `json:"tickets"`
+	// Stopped is why the run ended.
+	Stopped string `json:"stopped"`
+}
+
+// Loop is the autonomous session.
+type Loop struct {
+	deps Deps
+	opts Options
+}
+
+// New returns the loop.
+func New(deps Deps, opts Options) *Loop {
+	if deps.Out == nil {
+		deps.Out = io.Discard
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	if opts.Settings == nil {
+		opts.Settings = Settings()
+	}
+	return &Loop{deps: deps, opts: opts}
+}
+
+// Run works tickets until none waits, MaxTickets were worked on, the pipeline
+// is red, ctx ends or a step stops the run. Each turn looks the next ticket up
+// again, never working through a list read once. The error is the one that
+// stopped the run; the tickets worked on before it are in the result.
+func (l *Loop) Run(ctx context.Context) (Result, error) {
+	var res Result
+	skipped := map[string]bool{}
+	worked := 0
+	for {
+		if l.opts.MaxTickets > 0 && worked >= l.opts.MaxTickets {
+			res.Stopped = fmt.Sprintf("worked on %d ticket(s), the most this run takes", worked)
+			return res, nil
+		}
+		if err := ctx.Err(); err != nil {
+			res.Stopped = "interrupted"
+			return res, nil
+		}
+		red, why, err := l.deps.Pipeline.Red(ctx)
+		if err != nil {
+			res.Stopped = "could not read the pipeline"
+			return res, fmt.Errorf("read the pipeline: %w", err)
+		}
+		if red {
+			res.Stopped = "the pipeline is red, so no new ticket is claimed: " + why
+			fmt.Fprintln(l.deps.Out, res.Stopped)
+			return res, nil
+		}
+		s, t, ok, err := l.next(ctx, skipped, &res)
+		if err != nil {
+			res.Stopped = "could not read the queues"
+			return res, err
+		}
+		if !ok {
+			res.Stopped = "no ticket waits"
+			fmt.Fprintln(l.deps.Out, "No ticket waits for the autonomous session.")
+			return res, nil
+		}
+		tr, err := l.work(ctx, s, t)
+		res.Tickets = append(res.Tickets, tr)
+		if tr.Outcome == OutcomeLost {
+			skipped[t.Handle] = true
+			continue
+		}
+		worked++
+		if err != nil {
+			res.Stopped = err.Error()
+			return res, err
+		}
+	}
+}
+
+// next looks up the ticket to take: a P0 in any setting's queue first, then
+// the oldest ticket of the first setting (closest to Done) that has one. A
+// setting whose WIP statuses hold WIPLimit tickets takes none. A ticket that
+// is neither a story nor a bug is skipped: tasks still run through `gh
+// optivem implement`, and an unknown type is refused.
+func (l *Loop) next(ctx context.Context, skipped map[string]bool, res *Result) (Setting, Ticket, bool, error) {
+	var first *Setting
+	var firstT Ticket
+	for _, s := range l.opts.Settings {
+		if l.opts.WIPLimit > 0 && len(s.WIPStatuses) > 0 {
+			n, err := l.deps.Tracker.Count(ctx, s.WIPStatuses)
+			if err != nil {
+				return Setting{}, Ticket{}, false, fmt.Errorf("count the tickets in %s: %w", strings.Join(s.WIPStatuses, ", "), err)
+			}
+			if n >= l.opts.WIPLimit {
+				fmt.Fprintf(l.deps.Out, "The %s takes no ticket: %d wait in %s (WIP limit %d).\n", s.Agent, n, strings.Join(s.WIPStatuses, ", "), l.opts.WIPLimit)
+				continue
+			}
+		}
+		queue, err := l.deps.Tracker.Queue(ctx, s.TakesFrom)
+		if err != nil {
+			return Setting{}, Ticket{}, false, fmt.Errorf("read the tickets in %s: %w", s.TakesFrom, err)
+		}
+		for _, t := range queue {
+			if skipped[t.Handle] {
+				continue
+			}
+			if why := kindRefusal(t.Kind); why != "" {
+				skipped[t.Handle] = true
+				res.Tickets = append(res.Tickets, TicketResult{Ticket: t.Ref(), Agent: s.Agent, From: s.TakesFrom, Outcome: OutcomeSkipped, Failure: why})
+				fmt.Fprintf(l.deps.Out, "Skipping %s: %s.\n", t.Ref(), why)
+				continue
+			}
+			if t.P0 {
+				return s, t, true, nil
+			}
+			if first == nil {
+				s := s
+				first, firstT = &s, t
+			}
+		}
+	}
+	if first == nil {
+		return Setting{}, Ticket{}, false, nil
+	}
+	return *first, firstT, true, nil
+}
+
+func kindRefusal(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "story", "bug":
+		return ""
+	case "task":
+		return "a task, which `gh optivem implement` runs"
+	case "":
+		return "its ticket type is not set"
+	}
+	return fmt.Sprintf("unknown ticket type %q", kind)
+}
+
+func (l *Loop) retries(s Setting) int {
+	if l.opts.Retries != nil {
+		return *l.opts.Retries
+	}
+	return s.Retries
+}
+
+// work runs setting s on ticket t: claim, prepare, then up to 1+retries agent
+// runs, each followed by the checks; the success action and the success
+// status when they pass, else the failure status with the failure on the
+// ticket. An error stops the run: the ticket goes back to its queue.
+func (l *Loop) work(ctx context.Context, s Setting, t Ticket) (TicketResult, error) {
+	start := l.deps.Now()
+	tr := TicketResult{Ticket: t.Ref(), Agent: s.Agent, From: s.TakesFrom}
+	done := func(outcome, to string, err error) (TicketResult, error) {
+		tr.Outcome, tr.To, tr.Duration = outcome, to, l.deps.Now().Sub(start)
+		return tr, err
+	}
+	if err := l.deps.Workspace.Ready(ctx); err != nil {
+		return done(OutcomeStopped, "", err)
+	}
+	paths, err := l.deps.Workspace.Paths(s.MayChange)
+	if err != nil {
+		return done(OutcomeStopped, "", fmt.Errorf("resolve the paths the %s may change: %w", s.Agent, err))
+	}
+	if err := l.deps.Tracker.Claim(ctx, t, s.TakesFrom, s.InProgress); err != nil {
+		if errors.Is(err, tracker.ErrClaimLost) {
+			fmt.Fprintf(l.deps.Out, "%s: %v\n", t.Ref(), err)
+			return done(OutcomeLost, "", nil)
+		}
+		return done(OutcomeStopped, "", fmt.Errorf("claim %s: %w", t.Ref(), err))
+	}
+	fmt.Fprintf(l.deps.Out, "%s: %s -> %s (%s).\n", t.Ref(), s.TakesFrom, s.InProgress, s.Agent)
+	job := &Job{Setting: s, Ticket: t, Attempts: 1 + l.retries(s), MayChange: paths, Values: map[string]string{}}
+	stop := func(cause error) (TicketResult, error) {
+		tr.Failure = cause.Error()
+		if err := l.runActions(ctx, s.FailureAction, job); err != nil {
+			cause = errors.Join(cause, err)
+		}
+		if err := l.deps.Tracker.SetStatus(ctx, t, s.TakesFrom); err != nil {
+			cause = errors.Join(cause, fmt.Errorf("set %s back to %s: %w", t.Ref(), s.TakesFrom, err))
+		}
+		fmt.Fprintf(l.deps.Out, "%s: back to %s, the run stops: %v\n", t.Ref(), s.TakesFrom, cause)
+		return done(OutcomeStopped, s.TakesFrom, cause)
+	}
+	if err := l.runActions(ctx, s.Prepare, job); err != nil {
+		return stop(err)
+	}
+	var failure *Failure
+	prev := ""
+	for job.Attempt = 1; job.Attempt <= job.Attempts; job.Attempt++ {
+		tr.Attempts = job.Attempt
+		snap, err := l.deps.Workspace.Snapshot(ctx)
+		if err != nil {
+			return stop(err)
+		}
+		rep, err := l.deps.Launcher.Launch(ctx, *job)
+		tr.Usage.add(rep.Usage)
+		if err != nil {
+			return stop(fmt.Errorf("launch the %s: %w", s.Agent, err))
+		}
+		job.Outputs = rep.Outputs
+		var cause error
+		if rep.Failed {
+			cause = Fail("agent", strings.TrimSpace(rep.Reason))
+		} else {
+			cause = l.verify(ctx, job, snap)
+		}
+		if cause == nil {
+			if err := l.deps.Tracker.SetStatus(ctx, t, s.Success); err != nil {
+				return done(OutcomeStopped, "", fmt.Errorf("the checks passed and the success action ran, but %s could not be set to %s: %w", t.Ref(), s.Success, err))
+			}
+			fmt.Fprintf(l.deps.Out, "%s: %s -> %s.\n", t.Ref(), s.InProgress, s.Success)
+			return done(OutcomeSuccess, s.Success, nil)
+		}
+		if !errors.As(cause, &failure) {
+			return stop(cause)
+		}
+		fmt.Fprintf(l.deps.Out, "%s: attempt %d of %d failed: %v\n", t.Ref(), job.Attempt, job.Attempts, failure)
+		sig := signature(failure.Error())
+		if job.Attempt > 1 && sig == prev {
+			fmt.Fprintf(l.deps.Out, "%s: the fix changed nothing about the failure, so no further attempt.\n", t.Ref())
+			break
+		}
+		prev = sig
+		job.Failure = failure.Error()
+	}
+	tr.Failure = failure.Error()
+	if err := l.runActions(ctx, s.FailureAction, job); err != nil {
+		return stop(err)
+	}
+	if err := l.deps.Tracker.Comment(ctx, t, failureComment(s, tr.Attempts, failure)); err != nil {
+		return done(OutcomeStopped, "", fmt.Errorf("write the failure on %s: %w", t.Ref(), err))
+	}
+	if err := l.deps.Tracker.SetStatus(ctx, t, s.Failure); err != nil {
+		return done(OutcomeStopped, "", fmt.Errorf("set %s to %s: %w", t.Ref(), s.Failure, err))
+	}
+	fmt.Fprintf(l.deps.Out, "%s: %s -> %s.\n", t.Ref(), s.InProgress, s.Failure)
+	return done(OutcomeFailure, s.Failure, nil)
+}
+
+// verify runs the built-in changed-files check, the setting's checks and its
+// success action.
+func (l *Loop) verify(ctx context.Context, job *Job, snap Snapshot) error {
+	changed, err := l.deps.Workspace.Changed(ctx, snap)
+	if err != nil {
+		return err
+	}
+	if out := outside(changed, job.MayChange); len(out) > 0 {
+		return Fail(CheckChangedFiles, fmt.Sprintf("the %s changed files outside the paths of its step (%s): %s", job.Setting.Agent, strings.Join(job.MayChange, ", "), strings.Join(out, ", ")))
+	}
+	for _, name := range job.Setting.Checks {
+		step, ok := l.deps.Checks[name]
+		if !ok {
+			return fmt.Errorf("no check named %q", name)
+		}
+		if err := step(ctx, job); err != nil {
+			return asFailure(name, err)
+		}
+	}
+	return l.runActions(ctx, job.Setting.SuccessAction, job)
+}
+
+func (l *Loop) runActions(ctx context.Context, names []string, job *Job) error {
+	for _, name := range names {
+		step, ok := l.deps.Actions[name]
+		if !ok {
+			return fmt.Errorf("no action named %q", name)
+		}
+		if err := step(ctx, job); err != nil {
+			var f *Failure
+			if errors.As(err, &f) {
+				return err
+			}
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func asFailure(check string, err error) error {
+	var f *Failure
+	if errors.As(err, &f) && f.Check == "" {
+		f.Check = check
+	}
+	return err
+}
+
+// outside returns the changed files under none of the allowed paths: a path
+// is in scope when it is an allowed path or under one.
+func outside(changed, allowed []string) []string {
+	var out []string
+	for _, c := range changed {
+		in := false
+		for _, p := range allowed {
+			p = strings.TrimSuffix(p, "/")
+			if c == p || strings.HasPrefix(c, p+"/") {
+				in = true
+				break
+			}
+		}
+		if !in {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+var (
+	sigNumbers = regexp.MustCompile(`[0-9a-f]{7,40}|\d+(\.\d+)?`)
+	sigSpace   = regexp.MustCompile(`\s+`)
+)
+
+// signature is the failure without what changes from run to run (numbers,
+// durations, commit SHAs, spacing): two attempts with the same signature
+// failed the same way.
+func signature(s string) string {
+	return sigSpace.ReplaceAllString(sigNumbers.ReplaceAllString(strings.ToLower(s), "#"), " ")
+}
+
+func failureComment(s Setting, attempts int, f *Failure) string {
+	return fmt.Sprintf("**%s**: moved to %s after %d attempt(s): the check `%s` failed.\n\n```\n%s\n```\n",
+		s.Agent, s.Failure, attempts, f.Check, strings.TrimSpace(f.Reason))
+}
