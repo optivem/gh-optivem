@@ -196,6 +196,8 @@ func sharedWorkflowRewrites() [][2]string {
 		{"gh-optivem-" + arch + "-" + testLang + legacy + ".yaml",
 			"gh-optivem${{ inputs.suite-set == 'legacy' && '.legacy' || '' }}.yaml"},
 		{"gh-optivem-" + arch + "-" + testLang + ".yaml", "gh-optivem.yaml"},
+		// Greeter's sonar steps name the test language through the job env.
+		{"gh-optivem-" + arch + "-${{ env.TEST_LANGUAGE }}.yaml", "gh-optivem.yaml"},
 		// Bare acceptance / qa / production environments (SetupEnvironments).
 		{envPrefixYAML + arch + "-" + lang + "-${{ inputs.stage }}", "environment: ${{ inputs.stage }}"},
 		{envPrefixYAML + arch + "-" + lang + "-", envPrefixYAML},

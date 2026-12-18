@@ -471,7 +471,7 @@ const (
 func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, sc *shell.SonarCloud, failureNote *string) []stepDef {
 	allSteps := []stepDef{
 		// PHASE: PREPARE — pull prerequisites (shop template) needed by all later phases
-		{name: "Clone shop template", phase: phasePrepare, fn: func() { steps.CloneShopTemplate(cfg) }},
+		{name: "Clone greeter template", phase: phasePrepare, fn: func() { steps.CloneShopTemplate(cfg) }},
 		{name: "Check cloud system name", phase: phasePrepare, fn: func() { steps.WarnCloudSystemName(cfg) }},
 
 		// PHASE: SETUP REPOSITORY — remote infra for this repo

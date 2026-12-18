@@ -6,7 +6,7 @@ import "fmt"
 // Version is set at build time via -ldflags "-X github.com/optivem/gh-optivem/internal/kernel/version.Version=v1.0.0"
 var Version = "dev"
 
-// ShopRef is the optivem/shop commit SHA baked into this build.
+// ShopRef is the optivem/greeter (template) commit SHA baked into this build.
 // Set at release time via -ldflags "-X github.com/optivem/gh-optivem/internal/kernel/version.ShopRef=<40-char SHA>"
 // Empty in dev builds — resolveShopRef() falls back to the latest meta-v* release.
 var ShopRef = ""

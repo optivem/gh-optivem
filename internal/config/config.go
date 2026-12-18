@@ -134,7 +134,7 @@ type Config struct {
 	Approval approval.Resolved
 	WorkDir  string
 	ShopPath string
-	ShopRef  string // Pinned optivem/shop ref (SHA, tag, or branch). Never empty.
+	ShopRef  string // Pinned optivem/greeter ref (SHA, tag, or branch). Never empty.
 
 	DockerHubUsername string
 	DockerHubToken    string
@@ -645,7 +645,7 @@ func BindInitFlags(cmd *cobra.Command, f *RawFlags) {
 	fs.Bool("no-project", false, "No-op, retained for backward compatibility: init no longer creates a GitHub Project board (issue statuses are native to the repository)")
 	fs.BoolVar(&f.BugReport, "report-bug", false, "On failure, auto-create a GitHub issue in optivem/gh-optivem with scaffold config. Off by default — file one yourself if the failure is worth reporting.")
 	fs.StringVar(&f.WorkDir, "workdir", "", "Working directory for cloning (default: temp dir)")
-	fs.StringVar(&f.ShopRef, "shop-ref", "", "Pin optivem/shop to this ref (tag, SHA, or branch — e.g. meta-v1.2.3, main, a1b2c3d). Overrides build-time pin. Default: latest meta-v* release.")
+	fs.StringVar(&f.ShopRef, "shop-ref", "", "Pin optivem/greeter (the template init copies) to this ref (tag, SHA, or branch — e.g. meta-v1.2.3, main, a1b2c3d). Overrides build-time pin. Default: latest meta-v* release.")
 	fs.BoolVarP(&f.Verbose, "verbose", "v", false, "Enable debug output (retry/wait chatter, diagnostics)")
 	fs.BoolVarP(&f.Quiet, "quiet", "q", false, "Suppress info-level output (warnings and errors still shown)")
 	fs.BoolVar(&f.JSON, "json", false, "Print the final summary as one JSON object on stdout (keys: system, repository, actions, backend_repo, frontend_repo, system_repo, errors, duration_seconds; if init stops before the summary, one object {error: ...} instead); the banner, step output and success message go to stderr")
@@ -879,7 +879,7 @@ func resolveShopRef(shopRef string) string {
 	if ref == "" {
 		latest, err := latestMetaRelease()
 		if err != nil {
-			log.FatalExit("Cannot resolve shop ref: " + err.Error())
+			log.FatalExit("Cannot resolve template ref: " + err.Error())
 		}
 		ref = latest
 		// Surfaced in the banner's Derived block; log at debug for --verbose traces.
@@ -1335,7 +1335,11 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 	}
 }
 
-// CloneShop clones optivem/shop from GitHub into dir, then checks out ref.
+// templateRepo is the repo `init` copies and renames: greeter, a small
+// system, so a new repo starts small (optivem/gh-optivem#165; shop before).
+const templateRepo = "optivem/greeter"
+
+// CloneShop clones the template repo optivem/greeter from GitHub into dir, then checks out ref.
 // dir is pre-computed during ParseAndValidate (so the startup banner can show
 // it); this function creates it on disk and populates it. ref must be non-empty
 // (SHA or tag) — HEAD of main is never cloned as a final state. Called by the
@@ -1351,13 +1355,13 @@ func CloneShop(ref, dir string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
 		return fmt.Errorf("cannot create parent dir: %w", err)
 	}
-	// Clear any leftover shop clone from a previous run against the same
+	// Clear any leftover template clone from a previous run against the same
 	// --workdir. `gh repo clone` refuses to clone into an existing dir.
 	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("cannot clear existing shop dir %s: %w", dir, err)
+		return fmt.Errorf("cannot clear existing template dir %s: %w", dir, err)
 	}
 
-	cmd := exec.Command("gh", "repo", "clone", "optivem/shop", dir)
+	cmd := exec.Command("gh", "repo", "clone", templateRepo, dir)
 	if out, cerr := cmd.CombinedOutput(); cerr != nil {
 		os.RemoveAll(dir)
 		return fmt.Errorf("gh repo clone failed: %s\n%s", cerr, string(out))
@@ -1368,14 +1372,14 @@ func CloneShop(ref, dir string) error {
 		os.RemoveAll(dir)
 		return fmt.Errorf("git checkout %s failed: %s\n%s", ref, cerr, string(cout))
 	}
-	log.Successf("Cloned shop to %s (pinned to %s)", dir, ref)
+	log.Successf("Cloned "+templateRepo+" to %s (pinned to %s)", dir, ref)
 	return nil
 }
 
-// latestMetaRelease returns the tag of the most recently created meta-v* release in optivem/shop.
+// latestMetaRelease returns the tag of the most recently created meta-v* release in the template repo.
 // Mirrors the resolution logic in .github/workflows/gh-acceptance-stage.yml.
 func latestMetaRelease() (string, error) {
-	cmd := exec.Command("gh", "api", "repos/optivem/shop/releases?per_page=100",
+	cmd := exec.Command("gh", "api", "repos/"+templateRepo+"/releases?per_page=100",
 		"--jq", `[.[] | select(.tag_name | startswith("meta-v"))] | sort_by(.created_at) | last | .tag_name`)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -1383,7 +1387,7 @@ func latestMetaRelease() (string, error) {
 	}
 	tag := strings.TrimSpace(string(out))
 	if tag == "" || tag == "null" {
-		return "", fmt.Errorf("no meta-v* release found in optivem/shop — run shop's meta-prerelease-stage (and publish its tag as a release) first, or pass an explicit --shop-ref")
+		return "", fmt.Errorf("no meta-v* release found in %s — run its meta-prerelease-stage (and publish its tag as a release) first, or pass an explicit --shop-ref", templateRepo)
 	}
 	return tag, nil
 }

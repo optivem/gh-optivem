@@ -21,7 +21,7 @@ const dockerComposePrefix = "docker-compose"
 // time.
 //
 // Everything else — .sln names, Java packages, compose project names, TS
-// identifiers — is driven by the MyCompany / MyShop generic placeholders
+// identifiers — is driven by the MyCompany / MyGreeter generic placeholders
 // handled by ReplaceNamespaces and ReplaceSystemName.
 func ReplaceRepoReferences(cfg *config.Config) {
 	log.Info("Replacing repository references...")
@@ -113,8 +113,8 @@ func ReplaceNamespaces(cfg *config.Config) {
 	log.Success("Company placeholder replacement complete")
 }
 
-// ReplaceSystemName swaps the 6 system placeholder forms (MyShop / myShop /
-// my-shop / myshop / my_shop / MY_SHOP) for the user's system-name casings in
+// ReplaceSystemName swaps the 6 system placeholder forms (MyGreeter / myGreeter /
+// my-greeter / mygreeter / my_greeter / MY_GREETER) for the user's system-name casings in
 // file content, filenames, and directory names.
 func ReplaceSystemName(cfg *config.Config) {
 	log.Info("Replacing system placeholders...")
@@ -146,12 +146,12 @@ func companyPlaceholderPairs(c config.Casings) [][2]string {
 // system token.
 func systemPlaceholderPairs(c config.Casings) [][2]string {
 	return [][2]string{
-		{"MyShop", c.Pascal},
-		{"myShop", c.Camel},
-		{"my-shop", c.Kebab},
-		{"myshop", c.Lower},
-		{"my_shop", c.Snake},
-		{"MY_SHOP", c.Screaming},
+		{"MyGreeter", c.Pascal},
+		{"myGreeter", c.Camel},
+		{"my-greeter", c.Kebab},
+		{"mygreeter", c.Lower},
+		{"my_greeter", c.Snake},
+		{"MY_GREETER", c.Screaming},
 	}
 }
 
@@ -204,7 +204,7 @@ func applyPlaceholderPairs(repoDir string, pairs [][2]string, label string) {
 
 // rewritePublisherRefs applies the handful of one-off rewrites that point at
 // optivem's real GitHub/GHCR/SonarCloud/npm identity. These are not part of
-// the MyCompany/MyShop placeholder system — the template uses real identifiers
+// the MyCompany/MyGreeter placeholder system — the template uses real identifiers
 // so its own CI works, and the scaffolder projects them onto the user here.
 func rewritePublisherRefs(repoDir, owner, fullRepo, ownerLower string) {
 	repoOnly := fullRepo
@@ -213,14 +213,14 @@ func rewritePublisherRefs(repoDir, owner, fullRepo, ownerLower string) {
 	}
 	underscoreFull := strings.ReplaceAll(fullRepo, "/", "_")
 
-	// 1. optivem/shop -> owner/repo (github.com URLs and ghcr.io image paths).
-	n := files.ReplaceInTree(repoDir, "optivem/shop", fullRepo, nil)
-	n += files.ReplaceInDockerfiles(repoDir, "optivem/shop", fullRepo)
-	log.Successf("Publisher: optivem/shop -> %s (%d files)", fullRepo, n)
+	// 1. optivem/greeter -> owner/repo (github.com URLs and ghcr.io image paths).
+	n := files.ReplaceInTree(repoDir, "optivem/greeter", fullRepo, nil)
+	n += files.ReplaceInDockerfiles(repoDir, "optivem/greeter", fullRepo)
+	log.Successf("Publisher: optivem/greeter -> %s (%d files)", fullRepo, n)
 
 	// 2. SonarCloud projectKey underscore form.
-	if n := files.ReplaceInTree(repoDir, "optivem_shop", underscoreFull, nil); n > 0 {
-		log.Successf("Sonar key: optivem_shop -> %s (%d files)", underscoreFull, n)
+	if n := files.ReplaceInTree(repoDir, "optivem_greeter", underscoreFull, nil); n > 0 {
+		log.Successf("Sonar key: optivem_greeter -> %s (%d files)", underscoreFull, n)
 	}
 
 	// 3. SonarCloud organization (3 syntactic forms).
@@ -232,12 +232,12 @@ func rewritePublisherRefs(repoDir, owner, fullRepo, ownerLower string) {
 		files.ReplaceInTree(repoDir, pair[0], pair[1], nil)
 	}
 
-	// 4. SonarCloud projectName "shop-" prefix (no owner_ prefix — unlike
+	// 4. SonarCloud projectName "greeter-" prefix (no owner_ prefix — unlike
 	// projectKey, which pass 2 handles).
 	for _, pair := range [][2]string{
-		{"-Dsonar.projectName=shop-", "-Dsonar.projectName=" + repoOnly + "-"},
-		{`/n:"shop-`, `/n:"` + repoOnly + `-`},
-		{"'sonar.projectName', 'shop-", "'sonar.projectName', '" + repoOnly + "-"},
+		{"-Dsonar.projectName=greeter-", "-Dsonar.projectName=" + repoOnly + "-"},
+		{`/n:"greeter-`, `/n:"` + repoOnly + `-`},
+		{"'sonar.projectName', 'greeter-", "'sonar.projectName', '" + repoOnly + "-"},
 	} {
 		files.ReplaceInTree(repoDir, pair[0], pair[1], nil)
 	}
@@ -259,14 +259,14 @@ func rewritePublisherRefs(repoDir, owner, fullRepo, ownerLower string) {
 		log.Successf("Publisher: api.optivem.com -> api.%s.example.com (%d files)", ownerLower, n)
 	}
 
-	// 7. npm package name @optivem/shop-system-test (still present in stale
+	// 7. npm package name @optivem/greeter-system-test (still present in stale
 	// package-lock.json files from the pre-rename template state).
-	if n := files.ReplaceInTree(repoDir, "@optivem/shop-system-test", "@"+ownerLower+"/"+repoOnly+"-system-test", []string{".json"}); n > 0 {
+	if n := files.ReplaceInTree(repoDir, "@optivem/greeter-system-test", "@"+ownerLower+"/"+repoOnly+"-system-test", []string{".json"}); n > 0 {
 		log.Successf("Publisher: npm name -> @%s/%s-system-test (%d files)", ownerLower, repoOnly, n)
 	}
 
 	// 8. Stale frontend package-lock.json name.
-	if n := files.ReplaceInTree(repoDir, "optivem-shop-frontend", repoOnly+"-frontend", []string{".json"}); n > 0 {
+	if n := files.ReplaceInTree(repoDir, "optivem-greeter-frontend", repoOnly+"-frontend", []string{".json"}); n > 0 {
 		log.Successf("Publisher: frontend pkg name -> %s-frontend (%d files)", repoOnly, n)
 	}
 

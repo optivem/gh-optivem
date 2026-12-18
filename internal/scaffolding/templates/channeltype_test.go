@@ -9,7 +9,7 @@ import "testing"
 func TestRenderChannelType_FullSet(t *testing.T) {
 	channels := []string{"api", "ui"}
 
-	wantCSharp := `namespace MyCompany.MyShop.SystemTest.Channel;
+	wantCSharp := `namespace MyCompany.MyGreeter.SystemTest.Channel;
 
 public static class ChannelType
 {
@@ -21,7 +21,7 @@ public static class ChannelType
 		t.Errorf("C# render mismatch:\ngot:\n%s\nwant:\n%s", got, wantCSharp)
 	}
 
-	wantJava := `package com.mycompany.myshop.testkit.channel;
+	wantJava := `package com.mycompany.mygreeter.testkit.channel;
 
 public class ChannelType {
     public static final String API = "API";
@@ -53,7 +53,7 @@ export type ChannelTypeValue = (typeof ChannelType)[keyof typeof ChannelType];
 func TestRenderChannelType_Subset(t *testing.T) {
 	channels := []string{"api"}
 
-	wantCSharp := `namespace MyCompany.MyShop.SystemTest.Channel;
+	wantCSharp := `namespace MyCompany.MyGreeter.SystemTest.Channel;
 
 public static class ChannelType
 {

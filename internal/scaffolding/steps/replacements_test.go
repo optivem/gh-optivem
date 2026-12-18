@@ -38,7 +38,7 @@ func TestReplaceNamespacesAndSystemNameGeneric(t *testing.T) {
 
 	assertNoLiteralSurvives(t, repoDir, []string{
 		"MyCompany", "myCompany", "my-company", "mycompany", "my_company", "MY_COMPANY",
-		"MyShop", "myShop", "my-shop", "myshop", "my_shop", "MY_SHOP",
+		"MyGreeter", "myGreeter", "my-greeter", "mygreeter", "my_greeter", "MY_GREETER",
 	})
 
 	// Spot-check a handful of the rewritten values.
@@ -66,14 +66,14 @@ func seedGenericFixtures(t *testing.T, repoDir string) {
 	t.Helper()
 	fixtures := map[string]string{
 		// Content: .NET namespace, Java package, TS identifier.
-		"system/Program.cs":                            "namespace MyCompany.MyShop.Monolith;",
-		"src/main/java/com/mycompany/myshop/Main.java": "package com.mycompany.myshop;",
-		"system-test/src/myShop/dsl.ts":                "class MyShopDsl {}",
+		"system/Program.cs": "namespace MyCompany.MyGreeter.Monolith;",
+		"src/main/java/com/mycompany/mygreeter/Main.java": "package com.mycompany.mygreeter;",
+		"system-test/src/myGreeter/dsl.ts":                "class MyGreeterDsl {}",
 		// Filenames to be renamed.
-		"MyCompany.MyShop.Monolith.sln": "MyCompany.MyShop.Monolith contents",
-		"my-shop-api-driver.ts":         "const myShopUiBaseUrl = '/';",
+		"MyCompany.MyGreeter.Monolith.sln": "MyCompany.MyGreeter.Monolith contents",
+		"my-greeter-api-driver.ts":         "const myGreeterUiBaseUrl = '/';",
 		// Env-style and snake-style variants.
-		".env": "DB_PREFIX=my_shop\nAPP=MY_SHOP",
+		".env": "DB_PREFIX=my_greeter\nAPP=MY_GREETER",
 	}
 	for rel, content := range fixtures {
 		p := filepath.Join(repoDir, filepath.FromSlash(rel))
@@ -111,9 +111,9 @@ func assertNoLiteralSurvives(t *testing.T, repoDir string, literals []string) {
 }
 
 // TestRewritePublisherRefsSonar asserts the hardcoded publisher-real passes
-// rewrite optivem/shop, optivem_shop, and sonar.organization for a fresh
+// rewrite optivem/greeter, optivem_greeter, and sonar.organization for a fresh
 // scaffold (owner != optivem). Covers the three Apr-23 failure fixtures plus
-// the 2026-04-24 revert state where Sonar identifiers stay optivem_shop-*.
+// the 2026-04-24 revert state where Sonar identifiers stay optivem_greeter-*.
 // Also exercises the system-test sonar-key suffix replacement applied next
 // to ReplaceRepoReferences in apply_template.go — asserting that the
 // language-suffixed -tests-{java,dotnet,typescript} forms land as the
@@ -151,10 +151,10 @@ func TestRewritePublisherRefsSonar(t *testing.T) {
 			templates.FixupAllTextFiles(repoDir, systemTestSonarKeyReplacements())
 
 			assertNoLiteralSurvives(t, repoDir, []string{
-				"optivem/shop",
-				"optivem_shop",
+				"optivem/greeter",
+				"optivem_greeter",
 				"api.optivem.com",
-				"@optivem/shop-system-test",
+				"@optivem/greeter-system-test",
 				"-tests-java",
 				"-tests-dotnet",
 				"-tests-typescript",
@@ -181,23 +181,23 @@ jobs:
       - uses: optivem/actions/validate-env-vars-defined@v1
       - run: |
           sonar-scanner \
-            -Dsonar.projectKey=optivem_shop-system \
-            -Dsonar.projectName=shop-system \
+            -Dsonar.projectKey=optivem_greeter-system \
+            -Dsonar.projectName=greeter-system \
             -Dsonar.organization=optivem
 `,
 		"docker/docker-compose.pipeline.monolith.real.yml": `services:
   system:
-    image: ghcr.io/optivem/shop/system:latest
+    image: ghcr.io/optivem/greeter/system:latest
 `,
-		"system-test/typescript/package-lock.json": `{"name": "@optivem/shop-system-test", "version": "1.0.0"}`,
+		"system-test/typescript/package-lock.json": `{"name": "@optivem/greeter-system-test", "version": "1.0.0"}`,
 		"README.md": `See https://api.optivem.com/errors/validation`,
 		// System-test build files carry per-language Sonar keys in the
 		// shop template (one project per suite); scaffolded repos host
 		// one suite and must collapse to the language-agnostic suffix.
 		"system-test/java/build.gradle": `sonarqube {
   properties {
-    property 'sonar.projectKey', 'optivem_shop-tests-java'
-    property 'sonar.projectName', 'shop-tests-java'
+    property 'sonar.projectKey', 'optivem_greeter-tests-java'
+    property 'sonar.projectName', 'greeter-tests-java'
   }
 }
 `,

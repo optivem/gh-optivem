@@ -284,7 +284,7 @@ const legacyTestsConfigFile = "tests.legacy.yaml"
 // under system-test/<testLang>/: the mod-numbered suites config plus the
 // self-contained legacy source tree (latest tests never import from it).
 var legacyTestPaths = map[string][]string{
-	"java":       {legacyTestsConfigFile, filepath.Join("src", "test", "java", "com", "mycompany", "myshop", "systemtest", "legacy")},
+	"java":       {legacyTestsConfigFile, filepath.Join("src", "test", "java", "com", "mycompany", "mygreeter", "systemtest", "legacy")},
 	"dotnet":     {legacyTestsConfigFile, filepath.Join("SystemTests", "Legacy")},
 	"typescript": {legacyTestsConfigFile, filepath.Join("tests", "legacy")},
 }
@@ -1248,7 +1248,11 @@ func systemTestSonarKeyReplacements() [][2]string {
 func copyDocs(shop, repoDir, arch string) {
 	dst := filepath.Join(repoDir, Names.TargetDocsDir)
 	copyDir(filepath.Join(shop, Expand(Names.ShopDocsArchDir, map[string]string{"arch": arch})), dst)
-	copyDir(filepath.Join(shop, Names.ShopDocsSharedDir), dst)
+	// Shared docs are shop-only: greeter, the template since
+	// optivem/gh-optivem#165, ships per-arch docs only.
+	if shared := filepath.Join(shop, Names.ShopDocsSharedDir); dirExists(shared) {
+		copyDir(shared, dst)
+	}
 }
 
 // ── Post-condition validation ──────────────────────────────────────────────

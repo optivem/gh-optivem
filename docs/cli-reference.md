@@ -156,7 +156,7 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 - `--no-local-sonar` — skip the local SonarCloud scan step.
 - `--no-project` — no-op retained for backward compatibility; `init` no longer creates a Projects board.
 - `--no-atdd` — no-op retained for backward compatibility; ATDD assets ship embedded in the binary (see [Methodology assets](#methodology-assets)), not installed per-repo.
-- `--shop-ref` — pin `optivem/shop` to a specific ref (tag, SHA, or branch). Default: latest `meta-v*` release.
+- `--shop-ref` — pin `optivem/greeter`, the template `init` copies and renames, to a specific ref (tag, SHA, or branch). Default: latest `meta-v*` release.
 - `--workdir` — working directory for local clones (default: temp dir).
 - `--keep-local` — keep the local scaffolded clone dir on success instead of deleting it.
 - `--report-bug` — on failure, auto-create a GitHub issue in `optivem/gh-optivem` with scaffold config. Off by default.
@@ -199,7 +199,7 @@ gh optivem cloud settings --env acceptance --path app    # cloud.yaml in another
 
 ## Your own product (`kickoff`)
 
-`init` leaves a repo that runs green on the shop sample. `gh optivem kickoff` is the next step for a user building their own product: description, clickable mockups, use cases, then the first stories, all before any code. It is one command that you run repeatedly; it reads what is already done and continues at the next phase, and each phase ends at a checkpoint where you review and approve.
+`init` leaves a repo that runs green on the greeter sample. `gh optivem kickoff` is the next step for a user building their own product: description, clickable mockups, use cases, then the first stories, all before any code. It is one command that you run repeatedly; it reads what is already done and continues at the next phase, and each phase ends at a checkpoint where you review and approve.
 
 | Phase | What happens | Output |
 |---|---|---|

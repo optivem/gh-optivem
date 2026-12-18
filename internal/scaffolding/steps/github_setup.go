@@ -50,7 +50,7 @@ func createOrReuseRepo(cfg *config.Config, gh *shell.GitHub, fullRepo string) {
 // scaffoldEnvironments are the GitHub environments SetupEnvironments creates.
 //
 // Scaffolded repos only ever host one arch+lang combination, so the env names
-// drop the <arch>-<lang>- prefix used inside optivem/shop and are just the
+// drop the <arch>-<lang>- prefix used inside the template (optivem/greeter) and are just the
 // bare stage names. The workflow rewrites match: sharedWorkflowRewrites turns
 // the shared _*.yml files' "${{ inputs.architecture }}-${{ inputs.language }}-<stage>"
 // and "${{ env.PREFIX }}-qa" environments into bare names, and the per-flavor

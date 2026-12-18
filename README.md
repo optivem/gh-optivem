@@ -78,7 +78,7 @@ cd book-shop
 
 # Build your own product (kickoff)
 
-`init` leaves a repo that runs green on the shop sample. If you are building your own product rather than adapting the sample, `gh optivem kickoff` takes you from an idea to the first stories before any code. The path is:
+`init` leaves a repo that runs green on the greeter sample. If you are building your own product rather than adapting the sample, `gh optivem kickoff` takes you from an idea to the first stories before any code. The path is:
 
 `init` → describe → mockup → use cases → stories
 

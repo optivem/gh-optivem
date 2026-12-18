@@ -11,16 +11,16 @@ import (
 	"github.com/optivem/gh-optivem/internal/kernel/log"
 )
 
-// CloneShopTemplate clones the optivem/shop template repository pinned to
+// CloneShopTemplate clones the optivem/greeter template repository pinned to
 // cfg.ShopRef into cfg.ShopPath (pre-computed during ParseAndValidate), then
 // refuses shop refs whose workflow layout the scaffolder cannot reproduce —
 // before any GitHub repo is created.
 func CloneShopTemplate(cfg *config.Config) {
 	if err := config.CloneShop(cfg.ShopRef, cfg.ShopPath); err != nil {
-		log.Fatalf("Cannot clone shop repo: %v", err)
+		log.Fatalf("Cannot clone template repo: %v", err)
 	}
 	if err := checkShopWorkflowLayout(cfg); err != nil {
-		log.Fatalf("Unsupported shop ref %s: %v", cfg.ShopRef, err)
+		log.Fatalf("Unsupported template ref %s: %v", cfg.ShopRef, err)
 	}
 }
 

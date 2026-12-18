@@ -32,7 +32,7 @@ Steps are grouped into phases; `executeSteps` prints a header each time the phas
 
 | Phase | Step | Description |
 |---|---|---|
-| Prepare | Clone shop template | Clones `optivem/shop` at the pinned `meta-v*` release (or `--shop-ref`) |
+| Prepare | Clone greeter template | Clones `optivem/greeter` (the template `init` copies and renames) at the pinned `meta-v*` release (or `--shop-ref`) |
 | Setup repository | Create repositories | Creates the GitHub repo(s) via `gh` |
 | Setup repository | Setup environments | Configures GitHub deployment environments |
 | Setup repository | Seed subtype labels | Creates the `subtype:*` ticket labels the ATDD pipeline reads |

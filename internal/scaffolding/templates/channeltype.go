@@ -13,7 +13,7 @@ import (
 // has a single source of truth instead of three hand-maintained per-language
 // copies. Each lowercase channels: token (api) becomes an uppercase constant
 // name and value (API = "API") — the testkit-internal channel value the drivers
-// switch against. The namespace/package keeps the MyCompany / MyShop
+// switch against. The namespace/package keeps the MyCompany / MyGreeter
 // placeholders the later Replace* passes rewrite per project, so generation
 // must run before those passes (it does — ApplyTemplate precedes them).
 
@@ -30,7 +30,7 @@ var channelTypeTargets = map[string]channelTypeTarget{
 		render:  renderChannelTypeCSharp,
 	},
 	"java": {
-		relPath: filepath.Join("src", "main", "java", "com", "mycompany", "myshop", "testkit", "channel", "ChannelType.java"),
+		relPath: filepath.Join("src", "main", "java", "com", "mycompany", "mygreeter", "testkit", "channel", "ChannelType.java"),
 		render:  renderChannelTypeJava,
 	},
 	"typescript": {
@@ -64,7 +64,7 @@ func channelConst(token string) string {
 
 func renderChannelTypeCSharp(channels []string) string {
 	var b strings.Builder
-	b.WriteString("namespace MyCompany.MyShop.SystemTest.Channel;\n\n")
+	b.WriteString("namespace MyCompany.MyGreeter.SystemTest.Channel;\n\n")
 	b.WriteString("public static class ChannelType\n{\n")
 	for _, ch := range channels {
 		c := channelConst(ch)
@@ -76,7 +76,7 @@ func renderChannelTypeCSharp(channels []string) string {
 
 func renderChannelTypeJava(channels []string) string {
 	var b strings.Builder
-	b.WriteString("package com.mycompany.myshop.testkit.channel;\n\n")
+	b.WriteString("package com.mycompany.mygreeter.testkit.channel;\n\n")
 	b.WriteString("public class ChannelType {\n")
 	for _, ch := range channels {
 		c := channelConst(ch)
