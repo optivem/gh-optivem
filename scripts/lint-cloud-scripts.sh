@@ -17,10 +17,18 @@ BUNDLE=internal/scaffolding/cloudsetup/bundle
 if (( $# > 0 )); then
   files=("$@")
 else
+  if [[ ! -d "$BUNDLE" ]]; then
+    echo "lint-cloud-scripts: $BUNDLE not found (moved or renamed?); fix BUNDLE in $0" >&2
+    exit 2
+  fi
   files=()
   while IFS= read -r f; do files+=("$f"); done < <(
     find "$BUNDLE" -name '*.sh' | sort -u
   )
+  if (( ${#files[@]} == 0 )); then
+    echo "lint-cloud-scripts: no *.sh under $BUNDLE: nothing to lint, so the check cannot pass" >&2
+    exit 2
+  fi
 fi
 
 status=0
