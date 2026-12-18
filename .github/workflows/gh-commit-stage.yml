@@ -114,3 +114,22 @@ jobs:
             -Dsonar.issue.ignore.multicriteria=e1
             -Dsonar.issue.ignore.multicriteria.e1.ruleKey=go:S4036
             -Dsonar.issue.ignore.multicriteria.e1.resourceKey=**/*.go
+
+  # The bundled cloud scripts run on people's Windows machines (Git Bash): lint them for the pitfalls that broke them
+  # there (scripts/lint-cloud-scripts.sh, from optivem/shop) and test the lint, on a Windows runner.
+  cloud-scripts-lint:
+    name: Lint cloud scripts (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Lint the cloud scripts
+        run: bash scripts/lint-cloud-scripts.sh
+
+      - name: Test the lint
+        run: bash scripts/tests/lint-cloud-scripts.test.sh
