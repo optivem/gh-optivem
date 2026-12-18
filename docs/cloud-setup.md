@@ -180,18 +180,19 @@ Two caveats:
 
 ## Custom domains (optional, multitier only)
 
-By default, every URL is a Cloud Run URL: `https://<service>-<project-number>.<region>.run.app`. In a multitier repo you can put the acceptance (`stub`) and E2E (`real`) frontends on your own domains. QA and production stay on `run.app`, and monolith repos don't support custom domains (`_acceptance-stage.yml` rejects them).
+By default, every URL is a Cloud Run URL: `https://<service>-<project-number>.<region>.run.app`. In a multitier repo you can put the acceptance (`stub`), E2E (`real`), QA and production frontends on your own domains. Monolith repos don't support custom domains (`_acceptance-stage.yml` rejects them).
 
 1. **Verify the parent domain.** In [Search Console](https://search.google.com/search-console), verify the parent domain (for example `example.com`) for the Google account `gcloud` uses. Check it with `gcloud domains list-user-verified --project=$(gh variable get GCP_PROJECT_ID)`.
-2. **Add the DNS records.** Add a CNAME for each subdomain (for example `bookshop-acc`, `bookshop-e2e`) pointing to `ghs.googlehosted.com`.
-3. **Deploy once.** Run `gh workflow run acceptance-stage.yml` once, so the frontend services to map exist.
+2. **Add the DNS records.** Add a CNAME for each subdomain (for example `bookshop-acc`, `bookshop-e2e`, `bookshop-qa`, and `bookshop` for production) pointing to `ghs.googlehosted.com`.
+3. **Deploy once.** Run `gh workflow run acceptance-stage.yml` once, so the frontend services to map exist. For a QA or production domain, also deploy that stage once (`qa-stage.yml`, `prod-stage.yml`).
 4. **Map the domains.** Run the script below. It uses `gcloud beta`, which may prompt you to install the beta component.
 
    ```bash
    ACC_DOMAIN=bookshop-acc.example.com E2E_DOMAIN=bookshop-e2e.example.com gh optivem cloud domains
+   QA_DOMAIN=bookshop-qa.example.com PROD_DOMAIN=bookshop.example.com gh optivem cloud domains   # QA and production, once they are deployed
    ```
 
-   It maps `<system>-multitier-<language>-stub-frontend` and `-real-frontend` to the domains. It sets the repo variables `ACC_DOMAIN` and `E2E_DOMAIN` only once each mapping is Ready, meaning its certificate has been issued, usually 15–60 minutes after the CNAME resolves. Re-run it with the same variables until both report ready.
+   It maps `<system>-multitier-<language>-stub-frontend` and `-real-frontend` (and `-qa-frontend` / `-production-frontend` for `QA_DOMAIN` / `PROD_DOMAIN`) to the domains. It sets the repo variables `ACC_DOMAIN`, `E2E_DOMAIN`, `QA_DOMAIN` and `PROD_DOMAIN` only once each mapping is Ready, meaning its certificate has been issued, usually 15–60 minutes after the CNAME resolves. Re-run it with the same variables until each reports ready. Pass only the domains you want: each variable is optional.
    - You can also pass `ACC_DOMAIN`/`E2E_DOMAIN` to `gh optivem cloud setup`, which calls this script. Before the first acceptance run, though, the services don't exist yet, so step 4 is still needed.
 5. **Check the caller passes the domains.** `.github/workflows/acceptance-stage.yml` must pass the domains to `_acceptance-stage.yml`, under `with:`:
 
@@ -200,9 +201,9 @@ By default, every URL is a Cloud Run URL: `https://<service>-<project-number>.<r
    e2e-domain: ${{ vars.E2E_DOMAIN }}
    ```
 
-   Shop's multitier-java caller has these lines. Its multitier-dotnet and multitier-typescript callers don't yet, so add them if they're missing. From the next run, the UI tests use `https://<domain>`, and the domain is added to the backend's allowed origins and to the Keycloak `shop` realm's redirect URIs.
+   Add these lines if they're missing. A multitier scaffold's QA and production callers already pass theirs: `.github/workflows/qa-stage.yml` passes `domain: ${{ vars.QA_DOMAIN }}` to `_qa-stage.yml` and `prod-stage.yml` passes `domain: ${{ vars.PROD_DOMAIN }}` to `_prod-stage.yml`, for every backend language. While a variable is unset the stage stays on `run.app`. From the next run, the UI tests use `https://<domain>`, and the domain is added to the backend's allowed origins and to the Keycloak `shop` realm's redirect URIs.
 
-`gh optivem cloud teardown` removes the mappings (they go with the GCP project) and the two variables. Remove the CNAME records yourself.
+`gh optivem cloud teardown` removes the mappings (they go with the GCP project) and the domain variables. Remove the CNAME records yourself.
 
 ## 9. Tear it all down
 

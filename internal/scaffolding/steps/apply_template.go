@@ -590,6 +590,7 @@ func applyMultitierMonorepo(cfg *config.Config) {
 	addLegacyWorkflow(wfMap, Names.MultitierLegacyAcceptWf, vars, cfg)
 	templates.CopyWorkflows(wfMap, shop, repoDir)
 	scaffoldPipeline(shop, repoDir, projectPathRewrites("multitier", backendLang))
+	ensureStageDomains(repoDir)
 
 	// Backend code: system/multitier/backend-{lang}/ -> backend/
 	log.Info("Copying backend code...")
@@ -680,6 +681,7 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	addLegacyWorkflow(rootWfMap, Names.MultitierLegacyAcceptWf, vars, cfg)
 	templates.CopyWorkflows(rootWfMap, shop, repoDir)
 	scaffoldPipeline(shop, repoDir, projectPathRewrites("multitier", backendLang))
+	ensureStageDomains(repoDir)
 
 	log.Info(infoCopyingExternals)
 	copyExternals(shop, repoDir)

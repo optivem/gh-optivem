@@ -116,6 +116,19 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 	}
 	checkScaffoldedSpec(t, cfg.RepoDir, cfg.TestLang)
 
+	// Multitier QA and production pass their custom domain (optivem/gh-optivem#478).
+	if cfg.Arch == "multitier" {
+		for _, s := range stageDomains {
+			data, err := os.ReadFile(filepath.Join(cfg.RepoDir, ".github", "workflows", s.workflow))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(string(data), "domain: ${{ vars."+s.variable+" }}"); n != 1 {
+				t.Errorf("%s passes vars.%s %d times, want 1", s.workflow, s.variable, n)
+			}
+		}
+	}
+
 	legacyWf := filepath.Join(cfg.RepoDir, ".github", "workflows", Names.DestLegacyAcceptWf)
 	if data, err := os.ReadFile(legacyWf); err == nil && !strings.Contains(string(data), "schedule:") {
 		t.Errorf("legacy gate has no schedule")
