@@ -56,7 +56,7 @@ jobs:
       - name: Lint workflows
         run: actionlint
 
-      # TestScaffoldAgainstShopCheckout scaffolds every flavor from a real shop
+      # TestScaffoldAgainstShopCheckout scaffolds every flavor from a real greeter (the template init copies)
       # checkout (no GitHub, no Docker) and checks the workflow set, leftover
       # shop paths in .github/ and actionlint. It skips without
       # GH_OPTIVEM_SHOP_PATH, so give it the shop version the nightly
@@ -66,13 +66,13 @@ jobs:
         id: shop-tag
         uses: optivem/actions/resolve-latest-prerelease-tag@v1
         with:
-          repository: optivem/shop
+          repository: optivem/greeter
           tag-prefix: meta-v
 
       - name: Checkout shop
         uses: actions/checkout@v6
         with:
-          repository: optivem/shop
+          repository: optivem/greeter
           ref: ${{ steps.shop-tag.outputs.tag }}
           path: _shop
 
