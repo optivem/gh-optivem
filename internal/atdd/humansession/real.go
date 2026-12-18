@@ -511,10 +511,13 @@ func fill(template string, params map[string]string) (string, error) {
 	return text, nil
 }
 
-// sessionSettingSources leaves the person's own Claude settings out of the
-// review session, so no personal allow rule lets a status move through: only
-// the repo's settings apply.
-const sessionSettingSources = "project,local"
+// sessionSettingSources loads no Claude settings file into the review
+// session (`--setting-sources ""`, as clauderun.SettingSourcesNone does for
+// the autonomous session's agents, optivem/gh-optivem#472): neither the
+// person's own settings nor the repo's .claude/settings.json, so no setting
+// can widen the explicit allowlist below or let a status move through
+// (optivem/gh-optivem#477).
+const sessionSettingSources = ""
 
 // RenderSkill returns the review skill's prompt for the job.
 func RenderSkill(r Review, job *orchestrate.Job, person string) (string, error) {
@@ -551,7 +554,7 @@ func RenderSkill(r Review, job *orchestrate.Job, person string) (string, error) 
 }
 
 // ClaudeArgs are the arguments of the interactive `claude` run of a review:
-// the repo's settings only, no MCP server (none of the person's tracker
+// no settings file, no MCP server (none of the person's tracker
 // tools), only the allowed tools (anything else refused without asking), the
 // status moves denied on top, the prompt last.
 func ClaudeArgs(prompt string) []string {

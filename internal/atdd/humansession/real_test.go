@@ -40,16 +40,26 @@ func TestRenderSkill_EveryReviewFillsItsPlaceholders(t *testing.T) {
 }
 
 // The review skills cannot set a status: the interactive session denies every
-// command that moves a ticket, and leaves the person's own settings out.
+// command that moves a ticket, and loads no settings file, the repo's
+// included, so no setting can widen the allowlist (optivem/gh-optivem#477).
 func TestClaudeArgs_DenyStatusMoves(t *testing.T) {
 	args := ClaudeArgs("the prompt")
 	if args[len(args)-1] != "the prompt" {
 		t.Errorf("the prompt goes last: %v", args)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--setting-sources project,local", "Bash(gh optivem tickets *)", "Bash(gh project *)", "Bash(gh api *)", "Bash(gh issue edit *)", "Bash(git push *)", "Bash(gh optivem session *)"} {
+	for _, want := range []string{"Bash(gh optivem tickets *)", "Bash(gh project *)", "Bash(gh api *)", "Bash(gh issue edit *)", "Bash(git push *)", "Bash(gh optivem session *)"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args miss %q: %v", want, args)
+		}
+	}
+	i := slices.Index(args, "--setting-sources")
+	if i < 0 || i+1 >= len(args) || args[i+1] != "" {
+		t.Errorf("the session loads no settings file (--setting-sources \"\"): %v", args)
+	}
+	for _, src := range []string{"project", "local", "user"} {
+		if strings.Contains(args[i+1], src) {
+			t.Errorf("the session must not load the %s settings: %v", src, args)
 		}
 	}
 	if !slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--disallowedTools=") }) {
