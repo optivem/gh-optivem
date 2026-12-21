@@ -213,3 +213,23 @@ func TestBuild_NoResultsSaysSo(t *testing.T) {
 	in.ResultsSource = "junit-results/*.xml"
 	assertContains(t, build(t, in)["index.html"], "index.html", "No test results found in junit-results/*.xml")
 }
+
+// TestBuild_LinksEachUseCaseToTheRunsThatTouchedIt asserts a use case page
+// lists its runs newest first, linked to their run view, and says when a
+// run has no page yet or no run touched the use case.
+func TestBuild_LinksEachUseCaseToTheRunsThatTouchedIt(t *testing.T) {
+	in := sampleInput(t)
+	in.Runs = []Run{
+		{TS: "20261220-090000", Status: "failed", Href: "../.gh-optivem/runs/20261220-090000/run-view.html", UseCases: []string{"UC-001"}},
+		{TS: "20261221-143000", Status: "succeeded", UseCases: []string{"UC-001", "UC-009"}},
+	}
+	pages := build(t, in)
+	uc1 := pages["uc-001.html"]
+	assertContains(t, uc1, "uc-001.html",
+		`<a class="mono" href="../.gh-optivem/runs/20261220-090000/run-view.html">20261220-090000</a> <span class="pill p-bad">failed</span>`,
+		"gh optivem run view 20261221-143000 --once")
+	if strings.Index(uc1, "20261221-143000") > strings.Index(uc1, "20261220-090000") {
+		t.Errorf("runs are not newest first")
+	}
+	assertContains(t, pages["uc-002.html"], "uc-002.html", "No run has touched this use case yet.")
+}

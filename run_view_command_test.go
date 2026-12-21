@@ -85,7 +85,7 @@ func TestRunView_RebuildsUntilTheRunEnds(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runView(&out, repo, nil, false, false, 2*time.Second, time.Hour); err != nil {
+	if err := runView(&out, repo, nil, false, false, "site", 2*time.Second, time.Hour); err != nil {
 		t.Fatalf("runView: %v", err)
 	}
 	if waits != 2 {
@@ -101,13 +101,13 @@ func TestRunView_RebuildsUntilTheRunEnds(t *testing.T) {
 	if !strings.Contains(out.String(), "The run ended (failed)") {
 		t.Errorf("output: %q", out.String())
 	}
-	if err := runView(&out, repo, []string{"nope"}, false, true, 2*time.Second, time.Hour); err == nil {
+	if err := runView(&out, repo, []string{"nope"}, false, true, "site", 2*time.Second, time.Hour); err == nil {
 		t.Errorf("an unknown run should fail")
 	}
-	if err := runView(&out, repo, nil, false, true, time.Millisecond, time.Hour); err == nil {
+	if err := runView(&out, repo, nil, false, true, "site", time.Millisecond, time.Hour); err == nil {
 		t.Errorf("a sub-second interval should fail")
 	}
-	if err := runView(&out, repo, nil, false, true, 10*time.Second, 5*time.Second); err == nil {
+	if err := runView(&out, repo, nil, false, true, "site", 10*time.Second, 5*time.Second); err == nil {
 		t.Errorf("a --stale-after shorter than --interval should fail")
 	}
 }
@@ -146,7 +146,7 @@ func TestRunView_StopsWhenTheRunGoesQuiet(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runView(&out, repo, []string{ts}, false, false, 5*time.Second, 30*time.Minute); err != nil {
+	if err := runView(&out, repo, []string{ts}, false, false, "site", 5*time.Second, 30*time.Minute); err != nil {
 		t.Fatalf("runView: %v", err)
 	}
 	if waits != 2 {

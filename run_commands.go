@@ -29,6 +29,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/atdd/process"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
+	"github.com/optivem/gh-optivem/internal/docsite"
 	"github.com/optivem/gh-optivem/internal/runview"
 )
 
@@ -141,6 +142,7 @@ var runViewNow = time.Now
 // every --interval; the page reloads itself on the same beat.
 func newRunViewCmd() *cobra.Command {
 	var noOpen, once bool
+	var site string
 	var interval, staleAfter time.Duration
 	cmd := &cobra.Command{
 		Use:   "view [<run-ts>]",
@@ -161,7 +163,13 @@ ends, or when the run has written nothing for --stale-after (a killed or
 crashed run writes no summary.md): the page then says "no activity since
 <time>: the run may have stopped" and stops reloading. Ctrl-C stops it sooner. --once writes the page one time; --no-open
 skips the browser. Diagrams are drawn by Mermaid, loaded from a CDN: offline,
-the page still shows the totals and the timelines.`,
+the page still shows the totals and the timelines.
+
+The page lists the use cases the run touched (every UC-NNN its steps and its
+agents' declared outputs carry), each linked to its page of the docs site that
+'gh optivem docs build' writes to --site (default ./site, the default --out of
+docs build). Each use case page of that site links back to the runs that
+touched it.`,
 		Example: `  gh optivem run view
   gh optivem run view 20260528-150000
   gh optivem run view --once --no-open`,
@@ -169,10 +177,11 @@ the page still shows the totals and the timelines.`,
 		Run: func(cmd *cobra.Command, args []string) {
 			cwd, err := os.Getwd()
 			exitOnError(err)
-			exitOnError(runView(cmd.OutOrStdout(), cwd, args, !noOpen, once, interval, staleAfter))
+			exitOnError(runView(cmd.OutOrStdout(), cwd, args, !noOpen, once, site, interval, staleAfter))
 		},
 	}
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "Write the page without opening the browser")
+	cmd.Flags().StringVar(&site, "site", "site", "Docs site directory (gh optivem docs build --out) the use cases link to, relative to the current directory")
 	cmd.Flags().BoolVar(&once, "once", false, "Write the page once instead of rebuilding it while the run goes on")
 	cmd.Flags().DurationVar(&interval, "interval", 5*time.Second, "How often a running run's page is rebuilt and reloads")
 	cmd.Flags().DurationVar(&staleAfter, "stale-after", 30*time.Minute, "Stop rebuilding when the run has written nothing for this long (it may have stopped)")
@@ -180,7 +189,7 @@ the page still shows the totals and the timelines.`,
 }
 
 // runView writes the page, opens it, and rebuilds it until the run ends.
-func runView(w io.Writer, cwd string, args []string, open, once bool, interval, staleAfter time.Duration) error {
+func runView(w io.Writer, cwd string, args []string, open, once bool, site string, interval, staleAfter time.Duration) error {
 	if interval < time.Second {
 		return fmt.Errorf("--interval %s is too short; use 1s or more", interval)
 	}
@@ -205,9 +214,20 @@ func runView(w io.Writer, cwd string, args []string, open, once bool, interval, 
 		return fmt.Errorf("load the process definitions: %w", err)
 	}
 	out := filepath.Join(runDir, runview.FileName)
+	siteDir := site
+	if !filepath.IsAbs(siteDir) {
+		siteDir = filepath.Join(cwd, siteDir)
+	}
+	useCaseHref := func(id string) string {
+		return relativeHref(runDir, filepath.Join(siteDir, docsite.PageFile(id)))
+	}
 	write := func(quietSince time.Time) (string, error) {
+		siteNote := ""
+		if _, err := os.Stat(filepath.Join(siteDir, docsite.IndexPage)); err != nil {
+			siteNote = fmt.Sprintf("No docs site at %s yet: build it with gh optivem docs build --out %s to open the use case links.", siteDir, site)
+		}
 		var buf bytes.Buffer
-		if err := runview.Build(&buf, runview.Options{RunDir: runDir, Engine: eng, Refresh: interval, QuietSince: quietSince}); err != nil {
+		if err := runview.Build(&buf, runview.Options{RunDir: runDir, Engine: eng, Refresh: interval, QuietSince: quietSince, UseCaseHref: useCaseHref, SiteNote: siteNote}); err != nil {
 			return "", err
 		}
 		if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {

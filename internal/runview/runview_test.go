@@ -189,3 +189,58 @@ func TestLastActivity_EmptyRunDirFallsBackToDirMtime(t *testing.T) {
 		t.Fatalf("LastActivity(empty dir) = %v, want the dir mtime %v", got, old)
 	}
 }
+
+// TestUseCases_ReadsStepsAndOutputs asserts the use cases a run touched come
+// from steps.jsonl and the agents' outputs, criterion IDs folded to their
+// use case, and never from the prompts.
+func TestUseCases_ReadsStepsAndOutputs(t *testing.T) {
+	dir := sampleRun(t, "")
+	files := map[string]string{
+		"steps.jsonl":               `{"name":"run-tests","detail":"gh optivem test system --test-names UC-002.1,UC-002.3"}` + "\n",
+		"003-refiner.outputs.jsonl": `{"key":"use-case","value":"UC-010"}` + "\n",
+		"003-refiner.prompt.md":     "The model: UC-001, UC-002, UC-003\n",
+		"004-writer.outputs.jsonl":  `{"key":"use-case","value":"UC-002"}` + "\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := UseCases(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "UC-002,UC-010" {
+		t.Errorf("UseCases = %v, want [UC-002 UC-010]", got)
+	}
+	empty := t.TempDir()
+	if got, err := UseCases(empty); err != nil || len(got) != 0 {
+		t.Errorf("UseCases(empty) = %v, %v; want none", got, err)
+	}
+}
+
+// TestBuild_LinksTheUseCasesTheRunTouched asserts the page links each use case
+// the run touched to its docs site page, and says when there is none.
+func TestBuild_LinksTheUseCasesTheRunTouched(t *testing.T) {
+	dir := sampleRun(t, "**Result:** ✅ succeeded\n")
+	if err := os.WriteFile(filepath.Join(dir, "001-refiner.outputs.jsonl"), []byte(`{"key":"use-case","value":"UC-007"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := statemachine.LoadBytes([]byte(sampleProcess))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	href := func(id string) string { return "../../../site/" + strings.ToLower(id) + ".html" }
+	if err := Build(&b, Options{RunDir: dir, Engine: eng, UseCaseHref: href, SiteNote: "No docs site yet."}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<a class="pill p-acc mono" href="../../../site/uc-007.html">UC-007</a>`, "No docs site yet."} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if page := build(t, sampleRun(t, "")); !strings.Contains(page, "This run touched no use case yet") {
+		t.Errorf("a run without use cases does not say so")
+	}
+}

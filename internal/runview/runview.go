@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -68,6 +69,50 @@ type Options struct {
 	// (killed or crashed before writing summary.md). The page then says so
 	// and no longer reloads itself.
 	QuietSince time.Time
+	// UseCaseHref returns the link to a use case's page of the docs site
+	// (`gh optivem docs build`); nil lists the use cases the run touched
+	// without links.
+	UseCaseHref func(id string) string
+	// SiteNote, when set, is shown under the use cases (e.g. that the docs
+	// site has not been built yet, so the links do not open).
+	SiteNote string
+}
+
+// useCaseIDPattern matches a use case ID, or the use case part of a
+// criterion ID (UC-001 in UC-001.2).
+var useCaseIDPattern = regexp.MustCompile(`\bUC-\d+\b`)
+
+// UseCases returns the use cases a run touched, sorted: every use case ID
+// (UC-NNN, or the use case of a criterion ID UC-NNN.M) its step records
+// (steps.jsonl: the resolved commands and their errors) and its agents'
+// declared outputs (*.outputs.jsonl) carry. The prompts are left out: a
+// prompt can list the whole use case model. A run with neither file touched
+// none.
+func UseCases(runDir string) ([]string, error) {
+	files, err := filepath.Glob(filepath.Join(runDir, "*.outputs.jsonl"))
+	if err != nil {
+		return nil, fmt.Errorf("list the outputs of %s: %w", runDir, err)
+	}
+	files = append([]string{filepath.Join(runDir, "steps.jsonl")}, files...)
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, fmt.Errorf("read %s: %w", f, err)
+		}
+		for _, id := range useCaseIDPattern.FindAllString(string(data), -1) {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // LastActivity returns the newest modification time of the files in the run
@@ -138,6 +183,18 @@ func Build(w io.Writer, o Options) error {
 	if err != nil {
 		return err
 	}
+	ucIDs, err := UseCases(o.RunDir)
+	if err != nil {
+		return err
+	}
+	var useCases []useCaseLink
+	for _, id := range ucIDs {
+		l := useCaseLink{ID: id}
+		if o.UseCaseHref != nil {
+			l.Href = o.UseCaseHref(id)
+		}
+		useCases = append(useCases, l)
+	}
 	ts := filepath.Base(o.RunDir)
 	running := status == StatusRunning
 	quiet := ""
@@ -159,6 +216,8 @@ func Build(w io.Writer, o Options) error {
 		Processes:  diagrams(o.Engine, steps, running, status == StatusFailed),
 		Steps:      stepRows(steps),
 		Dispatches: dispatchRows(dispatches),
+		UseCases:   useCases,
+		SiteNote:   o.SiteNote,
 	}
 	if err := bodyTmpl.Execute(&body, data); err != nil {
 		return fmt.Errorf("runview: render body: %w", err)
@@ -492,6 +551,10 @@ func formatTokens(n int) string {
 	return fmt.Sprint(n)
 }
 
+// useCaseLink is one use case the run touched, linked to its docs site page
+// when Href is set.
+type useCaseLink struct{ ID, Href string }
+
 type pageData struct {
 	Run, Status, Ticket string
 	Quiet               string
@@ -502,6 +565,8 @@ type pageData struct {
 	Processes           []diagramData
 	Steps               []stepRow
 	Dispatches          []dispatchRow
+	UseCases            []useCaseLink
+	SiteNote            string
 }
 
 var bodyTmpl = template.Must(template.New("run").Parse(`<style>
@@ -515,6 +580,15 @@ var bodyTmpl = template.Must(template.New("run").Parse(`<style>
 <div class="panel">
   <div class="between"><h2>Status: {{if .Quiet}}no activity since {{.Quiet}}{{else}}{{.Status}}{{end}}</h2>{{if .Running}}<span class="live"><i></i>Live · refreshes every {{.RefreshS}} s</span>{{end}}</div>
   <div class="kpis rv-kpis">{{range .KPIs}}<div class="kpi"><b>{{.Value}}</b><span>{{.Label}}</span></div>{{end}}</div>
+</div>
+<div class="panel">
+  <h2>Use cases</h2>
+  {{- if .UseCases}}
+  <div class="row">{{range .UseCases}}{{if .Href}}<a class="pill p-acc mono" href="{{.Href}}">{{.ID}}</a>{{else}}<span class="pill p-none mono">{{.ID}}</span>{{end}} {{end}}</div>
+  {{- else}}
+  <p class="muted">This run touched no use case yet (no UC-NNN in its steps or its agents' outputs).</p>
+  {{- end}}
+  {{- if .SiteNote}}<p class="muted small">{{.SiteNote}}</p>{{end}}
 </div>
 <div class="panel">
   <h2>Process</h2>

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDocsBuild_WritesSite(t *testing.T) {
@@ -94,5 +95,49 @@ func TestDocsBuild_NoSystemTestNeedsResultsFlag(t *testing.T) {
 	err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Out: filepath.Join(filepath.Dir(cfg), "site")}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "pass --results") {
 		t.Fatalf("err = %v, want the missing results path named", err)
+	}
+}
+
+// TestDocsBuild_LinksUseCasesAndRunsBothWays asserts the use case page links
+// to the run that touched it, and the run view links back to the use case.
+func TestDocsBuild_LinksUseCasesAndRunsBothWays(t *testing.T) {
+	cfg, tests := specGenerateFixture(t, `scenario.when().placeOrder().withQuantity(5).then().shouldSucceed();`)
+	repo := filepath.Dir(cfg)
+	const ts = "20261221-143000"
+	run := filepath.Join(repo, ".gh-optivem", "runs", ts)
+	if err := os.MkdirAll(run, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(run, "001-refiner.outputs.jsonl"), []byte(`{"key":"use-case","value":"UC-001"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(run, "summary.md"), []byte("**Result:** ✅ succeeded\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, repo)
+	stubRunViewSeams(t, func() { t.Fatal("--once must not wait") })
+	if err := runView(&bytes.Buffer{}, repo, []string{ts}, false, true, "site", 5*time.Second, time.Hour); err != nil {
+		t.Fatalf("runView: %v", err)
+	}
+	out := filepath.Join(repo, "site")
+	if err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Results: []string{"results/*.xml"}, Out: out, Name: "Shop"}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("runDocsBuild: %v", err)
+	}
+	page, err := os.ReadFile(filepath.Join(out, "uc-001.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `href="../.gh-optivem/runs/` + ts + `/run-view.html">` + ts + `</a>`; !strings.Contains(string(page), want) {
+		t.Errorf("uc-001.html lacks the run link %q", want)
+	}
+	view, err := os.ReadFile(filepath.Join(run, "run-view.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `href="../../../site/uc-001.html">UC-001</a>`; !strings.Contains(string(view), want) {
+		t.Errorf("run-view.html lacks the use case link %q", want)
+	}
+	if !strings.Contains(string(view), "No docs site at") {
+		t.Errorf("run-view.html does not say the site was not built yet")
 	}
 }

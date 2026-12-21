@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/docsite"
+	"github.com/optivem/gh-optivem/internal/runview"
 	"github.com/optivem/gh-optivem/internal/spec"
 	"github.com/optivem/gh-optivem/internal/spec/generate"
 )
@@ -66,6 +67,11 @@ system-test.paths.at-test; the spec: section's exclude globs apply.
 All or nothing: a use case with a front matter error, a test the grammar
 cannot parse, or a test tagged with a criterion of an unknown use case fails
 the build, and nothing is written. Open <out>/index.html in a browser.
+
+Each use case page lists the 'gh optivem implement' runs that touched it
+(read from .gh-optivem/runs/ next to the config: every run whose steps or
+agents' declared outputs carry the use case ID), each linked to the run's
+page that 'gh optivem run view' writes. That page links back to the use cases.
 
 Exit codes: 0 ok, 2 usage, configuration or parse error.`,
 		Example: `  gh optivem docs build
@@ -141,6 +147,9 @@ func runDocsBuild(opts docsBuildOptions, out io.Writer) error {
 		return fmt.Errorf("resolve --out %s: %w", opts.Out, err)
 	}
 	in.TestHref = func(file string) string { return relativeHref(outAbs, file) }
+	if in.Runs, err = readDocsRuns(filepath.Join(base, ".gh-optivem", "runs"), outAbs); err != nil {
+		return err
+	}
 	pages, err := docsite.Build(in)
 	if err != nil {
 		return err
@@ -185,6 +194,44 @@ func readDocsResults(in *docsite.Input, opts docsBuildOptions, base string, excl
 		return err
 	}
 	return nil
+}
+
+// readDocsRuns reads the runs under runsDir with the use cases each touched,
+// each linked from the site directory to its run view page when that page
+// exists. No runs directory is a site with no runs.
+func readDocsRuns(runsDir, siteDir string) ([]docsite.Run, error) {
+	entries, err := os.ReadDir(runsDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read runs: %w", err)
+	}
+	var runs []docsite.Run
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(runsDir, e.Name())
+		ucs, err := runview.UseCases(dir)
+		if err != nil {
+			return nil, err
+		}
+		if len(ucs) == 0 {
+			continue
+		}
+		status, err := runview.RunStatus(dir)
+		if err != nil {
+			return nil, fmt.Errorf("run %s: %w", e.Name(), err)
+		}
+		r := docsite.Run{TS: e.Name(), Status: status, UseCases: ucs}
+		page := filepath.Join(dir, runview.FileName)
+		if _, err := os.Stat(page); err == nil {
+			r.Href = relativeHref(siteDir, page)
+		}
+		runs = append(runs, r)
+	}
+	return runs, nil
 }
 
 // relativeHref is the link from the site directory to file, with forward

@@ -51,6 +51,22 @@ type Input struct {
 	// ResultsSource names where the results were read from (e.g. their
 	// globs); shown on the index page.
 	ResultsSource string
+	// Runs are the `gh optivem implement` runs; each use case page links to
+	// the runs that touched it.
+	Runs []Run
+}
+
+// Run is one `gh optivem implement` run with the use cases it touched.
+type Run struct {
+	// TS is the run's timestamp directory name, e.g. 20261221-143000.
+	TS string
+	// Status is the run's status (running, succeeded, failed, ended).
+	Status string
+	// Href links to the run's page (`gh optivem run view`) from the site
+	// directory; "" shows the run without a link.
+	Href string
+	// UseCases are the IDs of the use cases the run touched.
+	UseCases []string
 }
 
 // PageFile is the file name of a use case's page, e.g. "uc-001.html".
@@ -255,6 +271,7 @@ func (in Input) useCasePage(uc UseCase, byUseCase map[string][]siteCriterion) ([
 		b.WriteString("</ul>")
 	}
 	b.WriteString("</div>")
+	in.writeRuns(&b, id)
 	title := id + " " + uc.Spec.Title
 	return in.render(file, title+" · "+in.Name, title, file, template.HTML(b.String()), mermaid, byUseCase)
 }
@@ -284,6 +301,46 @@ func (in Input) writeCriterion(b *strings.Builder, c siteCriterion) {
 			template.HTMLEscapeString(tc.File), tc.Line, template.HTMLEscapeString(generate.Scenario(tc, "@"+c.ID)))
 	}
 	b.WriteString("</div></li>")
+}
+
+// writeRuns writes the panel of the runs that touched use case id, newest
+// first.
+func (in Input) writeRuns(b *strings.Builder, id string) {
+	var runs []Run
+	for _, r := range in.Runs {
+		if slices.Contains(r.UseCases, id) {
+			runs = append(runs, r)
+		}
+	}
+	slices.SortFunc(runs, func(a, b Run) int { return strings.Compare(b.TS, a.TS) })
+	b.WriteString(`<div class="panel"><div class="between"><h2>Runs</h2><span class="muted small">the gh optivem implement runs that touched this use case</span></div>`)
+	if len(runs) == 0 {
+		b.WriteString(`<p class="muted small">No run has touched this use case yet.</p></div>`)
+		return
+	}
+	b.WriteString(`<ul class="runs">`)
+	for _, r := range runs {
+		ts := template.HTMLEscapeString(r.TS)
+		if r.Href != "" {
+			fmt.Fprintf(b, `<li><a class="mono" href="%s">%s</a> %s</li>`, template.HTMLEscapeString(r.Href), ts, runStatusPill(r.Status))
+		} else {
+			fmt.Fprintf(b, `<li><span class="mono">%s</span> %s <span class="muted small">no run page yet: gh optivem run view %s --once</span></li>`, ts, runStatusPill(r.Status), ts)
+		}
+	}
+	b.WriteString("</ul></div>")
+}
+
+func runStatusPill(status string) string {
+	cls := "p-none"
+	switch status {
+	case "succeeded":
+		cls = "p-ok"
+	case "failed":
+		cls = "p-bad"
+	case "running":
+		cls = "p-run"
+	}
+	return `<span class="pill ` + cls + `">` + template.HTMLEscapeString(status) + "</span>"
 }
 
 // narrativeBody drops the front matter and the title heading (the page
@@ -329,6 +386,7 @@ const siteCSS = `<style>
 .narr li{margin-bottom:3px}
 pre.code{background:var(--sunk);border-radius:6px;padding:10px;overflow-x:auto;font-family:var(--mono);font-size:.8rem;margin:6px 0}
 .crit{display:flex;flex-direction:column;gap:8px;list-style:none;margin:0;padding:0}
+.runs{display:flex;flex-direction:column;gap:4px;list-style:none;margin:0;padding:0}
 .crit li{display:grid;grid-template-columns:86px minmax(0,1fr);gap:4px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
 .crit .cid{font-family:var(--mono);font-size:.8rem;font-weight:500}
 .crit .src{display:block;font-family:var(--mono);font-size:.72rem;color:var(--muted)}

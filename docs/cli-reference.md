@@ -31,6 +31,7 @@ gh optivem implement 42      # walk ticket #42 through the ATDD pipeline, agent 
 - [Cross-repo operations](#cross-repo-operations)
 - [Cleanup](#cleanup)
 - [Inspecting a past run](#inspecting-a-past-run)
+- [Docs site (`docs build`)](#docs-site-docs-build)
 - [Diagrams](#diagrams)
 - [Trunk-based development helpers](#trunk-based-development-helpers)
 - [Methodology assets](#methodology-assets)
@@ -1006,6 +1007,21 @@ Columns: agent, channel, model, effort, elapsed, then the tokens per step from t
 gh optivem run view                        # the most-recently-modified run, rebuilt live until it ends
 gh optivem run view 20260528-150000        # a specific run-timestamp directory
 gh optivem run view --once --no-open       # write the page once, without opening the browser
+```
+
+The page also lists the use cases the run touched (every `UC-NNN`, or the use case of a `UC-NNN.M` criterion ID, that its `steps.jsonl` and its agents' declared outputs `*.outputs.jsonl` carry; the prompts are left out, as a prompt can list the whole use case model), each linked to its page of the docs site `gh optivem docs build` writes (`--site`, default `./site`, the default `--out` of `docs build`, relative to the current directory). When that site has not been built yet, the page says so.
+
+## Docs site (`docs build`)
+
+`gh optivem docs build` writes a static HTML site of the use case model to `--out` (default `./site`): an index page with the use case diagram (`use-cases.md` in the spec dir) and the list of use cases, and one page per use case with its narrative and its acceptance criteria. Under each criterion are the acceptance tests that carry its ID (`@UC-NNN.M`), each linked to its source file and shown as the Gherkin scenario `spec generate` writes for it. Each use case and criterion is colored by its coverage in the latest JUnit results (`--results`, repeatable globs, default from the config's system-test lang and path): passing, failing, or no test result.
+
+Each use case page also lists the `gh optivem implement` runs that touched it (from `.gh-optivem/runs/` next to the config, read as `run view` reads them), newest first with their status, each linked to the run's `run-view.html`; a run with no page yet names the `gh optivem run view <ts> --once` that writes it. Together with the run view's use case links, the two views link to each other.
+
+The use cases come from the `specDir` of the config's `spec:` section (`-c/--config` or `GH_OPTIVEM_CONFIG`, default `./gh-optivem.yaml`); the tests from `--tests` (repeatable), or by default from `system-test.paths.at-test`. All or nothing: a use case with a front matter error, a test the grammar cannot parse, or a test tagged with a criterion of an unknown use case fails the build and nothing is written. Exit codes: 0 ok, 2 usage, configuration or parse error.
+
+```bash
+gh optivem docs build                                   # ./site/index.html
+gh optivem docs build --out build/site --name "Hotel Booking"
 ```
 
 ## Diagrams
