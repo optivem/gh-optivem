@@ -514,7 +514,9 @@ func applyPlainTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.R
 			fmt.Fprintf(d.out, "%s was verified by an earlier successful run: not reopened\n", ref)
 			return nil
 		}
-		if last == ticketstatus.AcceptanceFailedPrefix {
+		if last == ticketstatus.AcceptanceFailedPrefix && ticketstatus.AcceptanceFailedFor(comments, opts.RunURL) {
+			// Only a re-run of the same run changes nothing (#400, #377); a later
+			// run that fails after `start` must send the ticket back to Ready.
 			fmt.Fprintf(d.out, "%s already carries a failed verdict: skipped\n", ref)
 			return nil
 		}
