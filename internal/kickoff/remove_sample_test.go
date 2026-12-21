@@ -124,6 +124,42 @@ func TestRemoveSample_DeletesStripsAndChecks(t *testing.T) {
 	}
 }
 
+func TestRemoveSample_ReadsGreeterAtTheRecordedRef(t *testing.T) {
+	root := removeSampleRepo(t)
+	stubRemoveSampleSeams(t, root, nil)
+	var manifestRef, allowRef string
+	fetchSampleManifest = func(ref string) ([]byte, error) { manifestRef = ref; return []byte(removeManifestYAML), nil }
+	fetchSampleAllowList = func(ref string) ([]byte, error) { allowRef = ref; return []byte(sampleAllowTXT), nil }
+	resolveTemplateRef = func() (string, error) {
+		t.Error("the pinned ref was resolved despite a recorded one")
+		return "meta-v9", nil
+	}
+	var out bytes.Buffer
+	if err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: javaMonolith, TemplateRef: "meta-v1.4.0", Publisher: greenPublisher(), Stdout: &out}); err != nil {
+		t.Fatalf("RemoveSample: %v\n%s", err, out.String())
+	}
+	if manifestRef != "meta-v1.4.0" || allowRef != "meta-v1.4.0" {
+		t.Errorf("read the manifest at %q and the allow list at %q, want the recorded meta-v1.4.0", manifestRef, allowRef)
+	}
+	if strings.Contains(out.String(), "records no template-ref") {
+		t.Errorf("the fallback was announced despite a recorded ref:\n%s", out.String())
+	}
+}
+
+func TestRemoveSample_FallsBackToThePinnedRefAndSaysSo(t *testing.T) {
+	root := removeSampleRepo(t)
+	stubRemoveSampleSeams(t, root, nil)
+	var manifestRef string
+	fetchSampleManifest = func(ref string) ([]byte, error) { manifestRef = ref; return []byte(removeManifestYAML), nil }
+	var out bytes.Buffer
+	if err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: javaMonolith, Publisher: greenPublisher(), Stdout: &out}); err != nil {
+		t.Fatalf("RemoveSample: %v\n%s", err, out.String())
+	}
+	if manifestRef != "meta-v1" || !strings.Contains(out.String(), "records no template-ref") || !strings.Contains(out.String(), "pinned ref meta-v1") {
+		t.Errorf("manifest ref = %q; output:\n%s", manifestRef, out.String())
+	}
+}
+
 func TestRemoveSample_RedCommitStageAndLeftoversExitNonZero(t *testing.T) {
 	root := removeSampleRepo(t)
 	if err := os.WriteFile(filepath.Join(root, "system/src/main/java/com/acme/yoga/Home.java"), []byte("// links to the greet page\n"), 0o644); err != nil {

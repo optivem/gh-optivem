@@ -144,7 +144,9 @@ use cases README, greeter's system code for the greeting, and its tests in
 every language. Run it when you no longer need the sample as a reference; it
 is never run for you.
 
-What belongs to the sample comes from greeter itself, at the ref init pins:
+What belongs to the sample comes from greeter itself, at the ref init copied
+(template-ref in gh-optivem.yaml; a project without one uses the ref this
+gh-optivem pins, and says so):
 its sample manifest (sample-manifest.yaml) lists the sample's whole files and
 folders, mapped to the layout init produced (keyed on the sample's own name, as
 the UC-000 renumbering is, so your own use cases are never touched), and every
@@ -231,7 +233,7 @@ func runKickoffRemoveSample(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	return kickoff.RemoveSample(cmd.Context(), kickoff.RemoveSampleOptions{Layout: layout, Sample: sample, Clones: clones, Publisher: pub, Stdout: cmd.OutOrStdout()})
+	return kickoff.RemoveSample(cmd.Context(), kickoff.RemoveSampleOptions{Layout: layout, Sample: sample, Clones: clones, TemplateRef: cfg.TemplateRef, Publisher: pub, Stdout: cmd.OutOrStdout()})
 }
 
 func runKickoff(cmd *cobra.Command, f *kickoffFlags) error {

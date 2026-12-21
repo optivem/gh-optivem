@@ -109,6 +109,10 @@ func SampleLayoutFor(cfg *projectconfig.Config, l Layout, frameworks func(lang s
 type RemoveSampleOptions struct {
 	Layout Layout
 	Sample SampleLayout
+	// TemplateRef is the greeter ref `init` recorded in gh-optivem.yaml
+	// (template-ref); empty for a project scaffolded before it was recorded,
+	// which falls back to the binary's pinned ref.
+	TemplateRef string
 	// Clones are a multirepo project's sibling clones (SampleClonesFor);
 	// empty for a monorepo.
 	Clones    []SampleClone
@@ -217,7 +221,8 @@ func OwnStoryGreen(ctx context.Context, p Publisher) (bool, error) {
 var ErrNoStoryGreen = errors.New("no kickoff story is Done yet: remove the greeting sample once your first own story is green (build one with `gh optivem implement`); until then the sample stays as a reference")
 
 // RemoveSample removes the greeting sample: after the guard (an own story
-// green) it reads greeter's manifest and allow list at the pinned ref, maps
+// green) it reads greeter's manifest and allow list at the ref init recorded
+// (or, without one, the binary's pinned ref, saying so), maps
 // every manifest path to the layout `init` produced (in a multirepo project
 // also to the sibling clones of o.Clones; a path in a repo with no clone stops
 // it before anything is deleted), deletes them, strips every marked sample
@@ -233,9 +238,12 @@ func RemoveSample(ctx context.Context, o RemoveSampleOptions) error {
 	if !green {
 		return ErrNoStoryGreen
 	}
-	ref, err := resolveTemplateRef()
+	ref, pinned, err := sampleTemplateRef(o.TemplateRef)
 	if err != nil {
-		return fmt.Errorf("cannot resolve the %s ref to read %s: %w", config.TemplateRepo(), SampleManifestFile, err)
+		return err
+	}
+	if pinned {
+		fmt.Fprintf(o.Stdout, "gh-optivem.yaml records no template-ref (the %s ref init copied), so the sample is read at this gh-optivem's pinned ref %s, which may not match your scaffold.\n", config.TemplateRepo(), ref)
 	}
 	paths, source, err := loadSampleManifestAt(ref)
 	if err != nil {

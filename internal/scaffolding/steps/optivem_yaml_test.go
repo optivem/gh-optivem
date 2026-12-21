@@ -70,3 +70,36 @@ func TestWriteOptivemYAML_UseCasesPath(t *testing.T) {
 		})
 	}
 }
+
+// init records the greeter ref it copied, so `kickoff remove-sample` reads
+// greeter's sample manifest at the scaffold's own ref.
+func TestWriteOptivemYAML_RecordsTheTemplateRef(t *testing.T) {
+	t.Parallel()
+	shop, dir := t.TempDir(), t.TempDir()
+	cfg := &config.Config{
+		Arch:           "monolith",
+		RepoStrategy:   "monorepo",
+		Owner:          "x",
+		Repo:           "myrepo",
+		FullRepo:       "x/myrepo",
+		Lang:           "java",
+		TestLang:       "java",
+		ProjectURL:     "https://github.com/orgs/x/projects/1",
+		SystemPath:     "system",
+		SystemTestPath: "system-test",
+		RepoDir:        dir,
+		TemplatePath:   shop,
+		TemplateRef:    "meta-v1.4.0",
+		IncludeLegacy:  true,
+	}
+	WriteOptivemYAML(cfg)
+	for _, name := range []string{projectconfig.Path, scaffoldedConfigFilenameLegacy} {
+		pc, err := projectconfig.LoadFromPath(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if pc.TemplateRef != "meta-v1.4.0" {
+			t.Errorf("%s: template-ref = %q, want meta-v1.4.0", name, pc.TemplateRef)
+		}
+	}
+}

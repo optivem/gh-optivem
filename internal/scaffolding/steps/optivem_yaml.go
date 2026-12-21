@@ -57,10 +57,14 @@ func WriteOptivemYAML(cfg *config.Config) {
 	pc := optivemyaml.BuildOptivemYAML(cfg)
 	pc.System.Config = scaffoldedSystemConfigPath
 	pc.SystemTest.Config = scaffoldedTestConfigPath
+	// The greeter ref this init copied, so `kickoff remove-sample` reads
+	// greeter's sample manifest at the scaffold's own ref.
+	pc.TemplateRef = cfg.TemplateRef
 
 	pcLegacy := optivemyaml.BuildOptivemYAML(cfg)
 	pcLegacy.System.Config = scaffoldedSystemConfigPath
 	pcLegacy.SystemTest.Config = scaffoldedTestConfigPathLegacy
+	pcLegacy.TemplateRef = cfg.TemplateRef
 
 	if sec := shopSpecSection(cfg.TemplatePath); sec != nil {
 		pc.Spec = *sec

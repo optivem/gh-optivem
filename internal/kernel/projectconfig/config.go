@@ -213,6 +213,14 @@ type Config struct {
 	// documents ship verbatim.
 	CopyrightHolder string `yaml:"copyright-holder,omitempty"`
 
+	// TemplateRef is the optivem/greeter ref `gh optivem init` copied the
+	// scaffold from (a SHA, tag or branch). Written by init; read by
+	// `gh optivem kickoff remove-sample`, which reads greeter's sample
+	// manifest at that ref so it matches this scaffold after a gh-optivem
+	// upgrade moves the binary's own pin. Absent on a project scaffolded
+	// before init recorded it.
+	TemplateRef string `yaml:"template-ref,omitempty"`
+
 	// Channels declares the project's delivery channels — the subset of the
 	// supported channel set (api, ui) this project exposes and its
 	// acceptance suite drives. shop is [api, ui]; an API-only project is

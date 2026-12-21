@@ -37,6 +37,21 @@ var fetchSampleManifest = func(ref string) ([]byte, error) {
 // seam.
 var resolveTemplateRef = func() (string, error) { return config.ResolveTemplateRefFn("") }
 
+// sampleTemplateRef returns the greeter ref to read the sample manifest and
+// allow list at: the ref `init` recorded in gh-optivem.yaml (template-ref),
+// else, for a project scaffolded before init recorded it, the ref this
+// binary's `init` pins, with pinned true.
+func sampleTemplateRef(recorded string) (ref string, pinned bool, err error) {
+	if recorded != "" {
+		return recorded, false, nil
+	}
+	ref, err = resolveTemplateRef()
+	if err != nil {
+		return "", true, fmt.Errorf("cannot resolve the %s ref to read %s: %w", config.TemplateRepo(), SampleManifestFile, err)
+	}
+	return ref, true, nil
+}
+
 // LoadSampleManifest reads greeter's sample manifest at the ref `init` pins
 // and returns its paths and the file it read them from
 // (optivem/greeter@<ref>:sample-manifest.yaml).
