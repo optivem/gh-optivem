@@ -132,13 +132,16 @@ var openInBrowser = func(path string) error {
 // runViewSleep waits between page rebuilds; a variable so tests skip the wait.
 var runViewSleep = time.Sleep
 
+// runViewNow is the clock the stale check reads; a variable for tests.
+var runViewNow = time.Now
+
 // newRunViewCmd implements `gh optivem run view`: it writes the run's HTML
 // page (the process with the run drawn on it, totals, step timeline) to
 // <run-dir>/run-view.html, opens it, and while the run goes on rebuilds it
 // every --interval; the page reloads itself on the same beat.
 func newRunViewCmd() *cobra.Command {
 	var noOpen, once bool
-	var interval time.Duration
+	var interval, staleAfter time.Duration
 	cmd := &cobra.Command{
 		Use:   "view [<run-ts>]",
 		Short: "Open a live HTML page of a `gh optivem implement` run, drawn on the process",
@@ -154,7 +157,9 @@ One positional arg → that run-ts directory (e.g. 20260528-150000).
 
 While the run goes on (no summary.md yet) the command rebuilds the page every
 --interval and the page reloads itself on the same beat; it stops when the run
-ends (Ctrl-C stops it sooner). --once writes the page one time; --no-open
+ends, or when the run has written nothing for --stale-after (a killed or
+crashed run writes no summary.md): the page then says "no activity since
+<time>: the run may have stopped" and stops reloading. Ctrl-C stops it sooner. --once writes the page one time; --no-open
 skips the browser. Diagrams are drawn by Mermaid, loaded from a CDN: offline,
 the page still shows the totals and the timelines.`,
 		Example: `  gh optivem run view
@@ -164,19 +169,23 @@ the page still shows the totals and the timelines.`,
 		Run: func(cmd *cobra.Command, args []string) {
 			cwd, err := os.Getwd()
 			exitOnError(err)
-			exitOnError(runView(cmd.OutOrStdout(), cwd, args, !noOpen, once, interval))
+			exitOnError(runView(cmd.OutOrStdout(), cwd, args, !noOpen, once, interval, staleAfter))
 		},
 	}
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "Write the page without opening the browser")
 	cmd.Flags().BoolVar(&once, "once", false, "Write the page once instead of rebuilding it while the run goes on")
 	cmd.Flags().DurationVar(&interval, "interval", 5*time.Second, "How often a running run's page is rebuilt and reloads")
+	cmd.Flags().DurationVar(&staleAfter, "stale-after", 30*time.Minute, "Stop rebuilding when the run has written nothing for this long (it may have stopped)")
 	return cmd
 }
 
 // runView writes the page, opens it, and rebuilds it until the run ends.
-func runView(w io.Writer, cwd string, args []string, open, once bool, interval time.Duration) error {
+func runView(w io.Writer, cwd string, args []string, open, once bool, interval, staleAfter time.Duration) error {
 	if interval < time.Second {
 		return fmt.Errorf("--interval %s is too short; use 1s or more", interval)
+	}
+	if staleAfter < interval {
+		return fmt.Errorf("--stale-after %s is shorter than --interval %s; use at least the interval", staleAfter, interval)
 	}
 	runDir := ""
 	if len(args) == 0 {
@@ -196,9 +205,9 @@ func runView(w io.Writer, cwd string, args []string, open, once bool, interval t
 		return fmt.Errorf("load the process definitions: %w", err)
 	}
 	out := filepath.Join(runDir, runview.FileName)
-	write := func() (string, error) {
+	write := func(quietSince time.Time) (string, error) {
 		var buf bytes.Buffer
-		if err := runview.Build(&buf, runview.Options{RunDir: runDir, Engine: eng, Refresh: interval}); err != nil {
+		if err := runview.Build(&buf, runview.Options{RunDir: runDir, Engine: eng, Refresh: interval, QuietSince: quietSince}); err != nil {
 			return "", err
 		}
 		if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {
@@ -206,7 +215,7 @@ func runView(w io.Writer, cwd string, args []string, open, once bool, interval t
 		}
 		return runview.RunStatus(runDir)
 	}
-	status, err := write()
+	status, err := write(time.Time{})
 	if err != nil {
 		return err
 	}
@@ -222,13 +231,29 @@ func runView(w io.Writer, cwd string, args []string, open, once bool, interval t
 	fmt.Fprintf(w, "Rebuilding every %s while the run goes on; Ctrl-C stops.\n", interval)
 	for status == runview.StatusRunning {
 		runViewSleep(interval)
-		if status, err = write(); err != nil {
+		// A killed or crashed run never writes summary.md: stop once it has
+		// written nothing for staleAfter, and say so on the page and here.
+		last, err := runview.LastActivity(runDir)
+		if err != nil {
+			return err
+		}
+		if !last.IsZero() && runViewNow().Sub(last) >= staleAfter {
+			if status, err = write(last); err != nil {
+				return err
+			}
+			if status == runview.StatusRunning {
+				fmt.Fprintf(w, "No activity since %s: the run may have stopped (no summary.md). The page is final; run the command again to resume watching.\n", last.Local().Format("2006-01-02 15:04:05"))
+				return nil
+			}
+			break
+		}
+		if status, err = write(time.Time{}); err != nil {
 			return err
 		}
 	}
 	// Rebuild once more: the run may have ended between the last build and
 	// its status read, which would leave a page that still reloads itself.
-	if status, err = write(); err != nil {
+	if status, err = write(time.Time{}); err != nil {
 		return err
 	}
 	fmt.Fprintf(w, "The run ended (%s); the page is final.\n", status)

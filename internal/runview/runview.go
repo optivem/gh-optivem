@@ -63,6 +63,35 @@ type Options struct {
 	Refresh time.Duration
 	// Now stamps the page and the live elapsed time; nil means time.Now.
 	Now func() time.Time
+	// QuietSince, when set on a run that has no digest yet, marks the run
+	// as gone quiet: no activity since that instant, so it may have stopped
+	// (killed or crashed before writing summary.md). The page then says so
+	// and no longer reloads itself.
+	QuietSince time.Time
+}
+
+// LastActivity returns the newest modification time of the files in the run
+// directory, the page itself left out: the last time the run wrote anything.
+// Zero when the directory holds no other file.
+func LastActivity(runDir string) (time.Time, error) {
+	entries, err := os.ReadDir(runDir)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read run dir: %w", err)
+	}
+	var last time.Time
+	for _, e := range entries {
+		if e.IsDir() || e.Name() == FileName {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			return time.Time{}, fmt.Errorf("stat %s: %w", e.Name(), err)
+		}
+		if info.ModTime().After(last) {
+			last = info.ModTime()
+		}
+	}
+	return last, nil
 }
 
 // node status classes on the diagram.
@@ -102,11 +131,17 @@ func Build(w io.Writer, o Options) error {
 	}
 	ts := filepath.Base(o.RunDir)
 	running := status == StatusRunning
+	quiet := ""
+	if running && !o.QuietSince.IsZero() {
+		running = false
+		quiet = o.QuietSince.Local().Format("2006-01-02 15:04:05")
+	}
 
 	var body bytes.Buffer
 	data := pageData{
 		Run:        ts,
 		Status:     status,
+		Quiet:      quiet,
 		Running:    running,
 		RefreshMS:  refresh.Milliseconds(),
 		RefreshS:   int(refresh.Seconds()),
@@ -129,6 +164,9 @@ func Build(w io.Writer, o Options) error {
 	}
 	if status == StatusFailed {
 		page.Stopped = "The run failed" + lastErrorSuffix(steps)
+	}
+	if quiet != "" {
+		page.Stopped = "No activity since " + quiet + ": the run may have stopped (no summary.md was written). This page no longer refreshes."
 	}
 	return htmlview.Render(w, page)
 }
@@ -447,6 +485,7 @@ func formatTokens(n int) string {
 
 type pageData struct {
 	Run, Status, Ticket string
+	Quiet               string
 	Running             bool
 	RefreshMS           int64
 	RefreshS            int
@@ -465,7 +504,7 @@ var bodyTmpl = template.Must(template.New("run").Parse(`<style>
 </style>
 <div class="stack">
 <div class="panel">
-  <div class="between"><h2>Status: {{.Status}}</h2>{{if .Running}}<span class="live"><i></i>Live · refreshes every {{.RefreshS}} s</span>{{end}}</div>
+  <div class="between"><h2>Status: {{if .Quiet}}no activity since {{.Quiet}}{{else}}{{.Status}}{{end}}</h2>{{if .Running}}<span class="live"><i></i>Live · refreshes every {{.RefreshS}} s</span>{{end}}</div>
   <div class="kpis rv-kpis">{{range .KPIs}}<div class="kpi"><b>{{.Value}}</b><span>{{.Label}}</span></div>{{end}}</div>
 </div>
 <div class="panel">

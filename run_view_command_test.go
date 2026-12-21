@@ -85,7 +85,7 @@ func TestRunView_RebuildsUntilTheRunEnds(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := runView(&out, repo, nil, false, false, 2*time.Second); err != nil {
+	if err := runView(&out, repo, nil, false, false, 2*time.Second, time.Hour); err != nil {
 		t.Fatalf("runView: %v", err)
 	}
 	if waits != 2 {
@@ -101,10 +101,66 @@ func TestRunView_RebuildsUntilTheRunEnds(t *testing.T) {
 	if !strings.Contains(out.String(), "The run ended (failed)") {
 		t.Errorf("output: %q", out.String())
 	}
-	if err := runView(&out, repo, []string{"nope"}, false, true, 2*time.Second); err == nil {
+	if err := runView(&out, repo, []string{"nope"}, false, true, 2*time.Second, time.Hour); err == nil {
 		t.Errorf("an unknown run should fail")
 	}
-	if err := runView(&out, repo, nil, false, true, time.Millisecond); err == nil {
+	if err := runView(&out, repo, nil, false, true, time.Millisecond, time.Hour); err == nil {
 		t.Errorf("a sub-second interval should fail")
+	}
+	if err := runView(&out, repo, nil, false, true, 10*time.Second, 5*time.Second); err == nil {
+		t.Errorf("a --stale-after shorter than --interval should fail")
+	}
+}
+
+// TestRunView_StopsWhenTheRunGoesQuiet asserts a run that never writes
+// summary.md (killed or crashed) does not keep the command looping: once
+// nothing in the run dir changed for --stale-after, the page is written final
+// with the "no activity since" state and no self-reload, and the command
+// says so and returns.
+func TestRunView_StopsWhenTheRunGoesQuiet(t *testing.T) {
+	repo := t.TempDir()
+	const ts = "20261221-160000"
+	dir := filepath.Join(repo, ".gh-optivem", "runs", ts)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steps := filepath.Join(dir, "steps.jsonl")
+	if err := os.WriteFile(steps, []byte(runViewSteps), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lastWrite := time.Date(2026, 12, 21, 16, 5, 0, 0, time.UTC)
+	if err := os.Chtimes(steps, lastWrite, lastWrite); err != nil {
+		t.Fatal(err)
+	}
+	now := lastWrite.Add(10 * time.Minute)
+	origNow := runViewNow
+	runViewNow = func() time.Time { return now }
+	t.Cleanup(func() { runViewNow = origNow })
+	waits := 0
+	stubRunViewSeams(t, func() {
+		waits++
+		now = now.Add(10 * time.Minute) // 20m, then 30m of silence
+		if waits > 5 {
+			t.Fatal("the loop did not stop on a quiet run")
+		}
+	})
+
+	var out bytes.Buffer
+	if err := runView(&out, repo, []string{ts}, false, false, 5*time.Second, 30*time.Minute); err != nil {
+		t.Fatalf("runView: %v", err)
+	}
+	if waits != 2 {
+		t.Errorf("waits: got %d want 2 (stop at 30m of silence)", waits)
+	}
+	body, _ := os.ReadFile(filepath.Join(dir, "run-view.html"))
+	page := string(body)
+	if strings.Contains(page, "location.reload") || strings.Contains(page, "Live ·") {
+		t.Errorf("a quiet run's page must not reload itself")
+	}
+	if !strings.Contains(page, "Status: no activity since") || !strings.Contains(page, "the run may have stopped") {
+		t.Errorf("page lacks the quiet state")
+	}
+	if !strings.Contains(out.String(), "No activity since") {
+		t.Errorf("output: %q", out.String())
 	}
 }
