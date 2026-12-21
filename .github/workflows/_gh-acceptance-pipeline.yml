@@ -234,6 +234,7 @@ jobs:
           PINNED_TAG: ${{ steps.pinned-tag.outputs.description }}
           LATEST_TAG: ${{ steps.latest-shop-tag.outputs.tag }}
           LATEST_SHA: ${{ steps.latest-shop-sha.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           needs_pin=false
@@ -248,6 +249,29 @@ jobs:
           if [ "$needs_pin" = "true" ] && [ -n "$RELEASE_TAG" ] && [ -z "$PINNED_SHA" ]; then
             echo "::error::Release $RELEASE_TAG ($RELEASE_SHA) has no success 'acceptance-stage' commit status, so its shop pin is unknown. Re-run gh-acceptance-stage with force-full=true to release with a freshly verified shop version."
             exit 1
+          fi
+
+          # Releases cut before the template switched to optivem/greeter recorded
+          # an optivem/shop SHA as the pin. A pin that is not a greeter commit
+          # cannot be reused (init would check out a ref greeter does not have),
+          # so the fast track falls back to the full track, which moves the pin.
+          if [ "$needs_pin" = "true" ] && [ -n "$PINNED_SHA" ]; then
+            code=0
+            probe=$(gh api "repos/optivem/greeter/commits/$PINNED_SHA" --jq .sha 2>&1) || code=$?
+            if [ "$code" -eq 0 ]; then
+              : # a greeter commit: the pin can be reused
+            elif printf '%s' "$probe" | grep -qE 'HTTP (404|422)|No commit found'; then
+              echo "::warning::The pinned template SHA $PINNED_SHA of $RELEASE_TAG is not a commit of optivem/greeter (an older release pinned optivem/shop), so it cannot be reused: taking the full track to pin a greeter release."
+              if [ "$TRACK" = "fast" ]; then
+                TRACK=full
+                REASON="last release $RELEASE_TAG pins $PINNED_SHA, which is not an optivem/greeter commit (pinned before the switch from optivem/shop)"
+              fi
+              PINNED_SHA=""
+              PINNED_TAG=""
+            else
+              echo "::error::Could not tell whether the pinned SHA $PINNED_SHA is an optivem/greeter commit (gh api failed): $probe"
+              exit 1
+            fi
           fi
 
           if [ "$NIGHTLY" = "true" ]; then
