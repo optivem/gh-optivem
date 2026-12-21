@@ -168,6 +168,41 @@ and commit.`,
 	}
 }
 
+// printSampleReminder prints the one-line reminder of `kickoff
+// remove-sample` once an own story is green and the sample is still there. It
+// never deletes anything; a failed check is said on stderr, not fatal.
+func printSampleReminder(cmd *cobra.Command, w io.Writer, l kickoff.Layout, pub kickoff.Publisher) {
+	hint, err := kickoff.SampleReminder(cmd.Context(), l, pub)
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "gh optivem: could not check whether the greeting sample can be removed: %v\n", err)
+		return
+	}
+	if hint != "" {
+		fmt.Fprintln(w, hint)
+	}
+}
+
+// printImplementSampleReminder prints the remove-sample reminder at the end of
+// a successful `implement` run, on stderr so a headless result stays the last
+// line of stdout. A project without kickoff stories prints nothing.
+func printImplementSampleReminder(cmd *cobra.Command, cfg *projectconfig.Config, cfgPath string) {
+	if cfg == nil || cfgPath == "" || cfg.IsComponent() {
+		return
+	}
+	root := filepath.Dir(cfgPath)
+	layout := kickoff.Layout{Root: root, UseCases: cfg.UseCasesPath()}
+	there, err := kickoff.HasGreetingSample(layout)
+	if err == nil && !there {
+		return
+	}
+	pub, err := kickoffPublisher(cfg, root)
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "gh optivem: could not check whether the greeting sample can be removed: %v\n", err)
+		return
+	}
+	printSampleReminder(cmd, cmd.ErrOrStderr(), layout, pub)
+}
+
 func runKickoffRemoveSample(cmd *cobra.Command) error {
 	cfg, cfgPath, err := loadProjectConfigForRunner()
 	if err != nil {
@@ -214,6 +249,7 @@ func runKickoff(cmd *cobra.Command, f *kickoffFlags) error {
 			return err
 		}
 		fmt.Fprint(cmd.OutOrStdout(), st.Describe())
+		printSampleReminder(cmd, cmd.OutOrStdout(), opts.Layout, opts.Publisher)
 		return nil
 	}
 	return kickoff.Run(cmd.Context(), opts)

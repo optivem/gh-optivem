@@ -211,3 +211,21 @@ func TestSampleLayoutFor(t *testing.T) {
 		t.Errorf("microservices is not refused")
 	}
 }
+
+func TestSampleReminder(t *testing.T) {
+	root := removeSampleRepo(t)
+	l := Layout{Root: root}
+	if got, err := SampleReminder(context.Background(), l, greenPublisher()); err != nil || got != RemoveSampleHint {
+		t.Errorf("sample there, story green: %q, %v", got, err)
+	}
+	notGreen := &fakePublisher{created: []Created{{ID: "1"}}, closed: map[string]bool{}}
+	if got, err := SampleReminder(context.Background(), l, notGreen); err != nil || got != "" {
+		t.Errorf("no story green: %q, %v", got, err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "docs/use-cases/UC-000-greet-user")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := SampleReminder(context.Background(), l, greenPublisher()); err != nil || got != "" {
+		t.Errorf("sample removed: %q, %v", got, err)
+	}
+}

@@ -327,6 +327,7 @@ func runDriverCommand(cmd *cobra.Command, f *driverRunFlags, opts driver.Options
 	runErr := driver.Run(context.Background(), opts)
 	if runErr == nil && banner != nil {
 		banner(cmd.ErrOrStderr(), cfg)
+		printImplementSampleReminder(cmd, cfg, resolvedConfigPath)
 	}
 	if f.headless {
 		finishHeadlessRun(cmd.OutOrStdout(), cmd.ErrOrStderr(), report, opts.IssueNum, runErr)

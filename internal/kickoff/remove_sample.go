@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -396,4 +397,37 @@ func allowedPath(rel string, allow SampleAllowList) bool {
 		}
 	}
 	return false
+}
+
+// RemoveSampleHint is the one-line reminder of the removal command, printed
+// by `kickoff --status` and at the end of `implement`; neither deletes
+// anything.
+const RemoveSampleHint = "Your first story is green: remove the greeting sample (UC-000) with `gh optivem kickoff remove-sample` once you no longer need it as a reference."
+
+// SampleReminder returns RemoveSampleHint while the greeting sample is still
+// there (its UC-000 use case folder) and at least one own story is green, and
+// "" otherwise. The tracker is asked only while the sample is there.
+func SampleReminder(ctx context.Context, l Layout, p Publisher) (string, error) {
+	there, err := HasGreetingSample(l)
+	if err != nil || !there {
+		return "", err
+	}
+	green, err := OwnStoryGreen(ctx, p)
+	if err != nil || !green {
+		return "", err
+	}
+	return RemoveSampleHint, nil
+}
+
+// HasGreetingSample reports whether the greeting sample is still there: its
+// renumbered UC-000 use case folder.
+func HasGreetingSample(l Layout) (bool, error) {
+	_, err := os.Stat(l.Abs(path.Join(l.UseCasesRel(), renumberedSampleFolder)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check the greeting sample: %w", err)
+	}
+	return true, nil
 }
