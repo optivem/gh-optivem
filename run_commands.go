@@ -17,6 +17,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -224,6 +225,9 @@ func runView(w io.Writer, cwd string, args []string, open, once bool, site strin
 	write := func(quietSince time.Time) (string, error) {
 		siteNote := ""
 		if _, err := os.Stat(filepath.Join(siteDir, docsite.IndexPage)); err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return "", fmt.Errorf("docs site: %w", err)
+			}
 			siteNote = fmt.Sprintf("No docs site at %s yet: build it with gh optivem docs build --out %s to open the use case links.", siteDir, site)
 		}
 		var buf bytes.Buffer

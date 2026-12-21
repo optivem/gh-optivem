@@ -228,6 +228,8 @@ func readDocsRuns(runsDir, siteDir string) ([]docsite.Run, error) {
 		page := filepath.Join(dir, runview.FileName)
 		if _, err := os.Stat(page); err == nil {
 			r.Href = relativeHref(siteDir, page)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("run %s: %w", e.Name(), err)
 		}
 		runs = append(runs, r)
 	}
