@@ -20,7 +20,7 @@ The steps, in order:
 
 ## 1. Pick the name
 
-One lowercase name, used everywhere: the `external-systems:` key, the driver folder name, the stub's URL prefix and the environment variable prefix (`EMAIL_API_URL`). The registration check compares the key with the **first folder under the external driver port** (`system-test.paths.external-system-driver-port`) exactly, and with the `External System: <name>` lines of a ticket's External System Contract Criteria case-insensitively. A driver folder named `Email` does not match the key `email`, so keep the folder name lowercase (Java packages already are; in .NET and TypeScript name the folder `email`, not `Email`).
+One lowercase name, used everywhere: the `external-systems:` key, the driver folder name, the stub's URL prefix and the environment variable prefix (`EMAIL_API_URL`). The registration check compares the key with the **first folder under the external driver port** (`system-test.paths.external-system-driver-port`) case-insensitively, and so with the `External System: <name>` lines of a ticket's External System Contract Criteria. A driver folder named `Email` (the .NET and TypeScript convention) matches the key `email`.
 
 ## 2. Register it in `external-systems:`
 

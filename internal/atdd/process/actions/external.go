@@ -25,7 +25,8 @@ const CtxKeyTicketHasESCC = "ticket-has-escc"
 //
 // The external-system-driver-port layer root ends at the `external` segment;
 // each system's files live under `<root>/<name>/...`, so <name> is the first
-// path segment of every changed path relative to the root. Residual `shared`
+// path segment of every changed path relative to the root, lowercased (a .NET
+// folder `JsonPlaceholder` matches the registry key `jsonplaceholder`). Residual `shared`
 // code directly under the root (no `<name>/` segment) is ignored.
 //
 // Shared by resolve-external-system (per-clone membership guard) and
@@ -43,7 +44,7 @@ func externalSystemNamesFromChangedPaths(changedPaths, root string) map[string]s
 		if slash <= 0 {
 			continue
 		}
-		names[rel[:slash]] = struct{}{}
+		names[strings.ToLower(rel[:slash])] = struct{}{}
 	}
 	return names
 }
