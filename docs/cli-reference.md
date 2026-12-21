@@ -1000,6 +1000,14 @@ gh optivem run summary --markdown          # the human run digest (summary.md) i
 
 Columns: agent, channel, model, effort, elapsed, then the tokens per step from the stream-json envelope (`input`, `cache-rd` = cache read, `cache-wr` = cache write, `out`) and `api-cost`, then `auth` (the step's recorded `apiKeySource`, `—` when none was recorded), with a totals row. `api-cost` is `total_cost_usd`: the notional Anthropic API price of the step, not what a Claude subscription pays. Token columns are headless-only. A step-execution table follows when `steps.jsonl` is present.
 
+`gh optivem run view` writes a run's HTML page to `.gh-optivem/runs/<ts>/run-view.html` and opens it in the browser: every process of `process-flow.yaml` the run entered, drawn with the nodes it reached marked done, failed or running now, then the run's totals (elapsed, API cost, tokens, dispatches) and its step and dispatch timelines. While the run goes on (no `summary.md` yet) the command rebuilds the page every `--interval` (default 5s) and the page reloads itself on the same beat, until the run ends. The diagrams are drawn by Mermaid from a CDN; offline the page still shows the totals and timelines. It reads the `started_at` and `path` (the `process/NODE` frames a step ran under) fields of `steps.jsonl` and `started_at` of `summary.jsonl`; older runs without them show the timelines with no diagram.
+
+```bash
+gh optivem run view                        # the most-recently-modified run, rebuilt live until it ends
+gh optivem run view 20260528-150000        # a specific run-timestamp directory
+gh optivem run view --once --no-open       # write the page once, without opening the browser
+```
+
 ## Diagrams
 
 ```bash

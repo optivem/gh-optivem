@@ -3,10 +3,12 @@
 // .gh-optivem/runs/<ts>/ — a dispatcher per-prompt log, the streamed
 // claude events JSONL, the agent's declared-outputs JSONL, and the
 // per-dispatch agent-summary sidecar. The first child, `summary`,
-// replays any run's agent-summary table from its sidecar.
+// replays any run's agent-summary table from its sidecar; `view` writes
+// and opens the run's live HTML page.
 //
 //	gh optivem run summary           # most recent run
 //	gh optivem run summary 20260528-150000   # a specific run
+//	gh optivem run view              # the most recent run as a live HTML page
 //
 // `run` is grouped under "Other" — a diagnostic-noun verb, not a project
 // op (no gh-optivem.yaml is touched) and not a cross-repo op (it reads
@@ -14,14 +16,20 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
+	"github.com/optivem/gh-optivem/internal/runview"
 )
 
 // newRunCmd builds the `gh optivem run` parent. The parent has no Run,
@@ -31,7 +39,7 @@ func newRunCmd() *cobra.Command {
 		Use:   "run",
 		Short: "Inspect artefacts from past `gh optivem implement` runs",
 	}
-	cmd.AddCommand(newRunSummaryCmd(), newRunCompareModesCmd())
+	cmd.AddCommand(newRunSummaryCmd(), newRunCompareModesCmd(), newRunViewCmd())
 	return cmd
 }
 
@@ -101,6 +109,130 @@ func newRunCompareModesCmd() *cobra.Command {
 			exitOnError(driver.CompareModes(cmd.OutOrStdout(), cwd))
 		},
 	}
+}
+
+// openInBrowser opens a local file in the platform's browser. A variable so
+// tests never launch a browser.
+var openInBrowser = func(path string) error {
+	var c *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		c = exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
+	case "darwin":
+		c = exec.Command("open", path)
+	default:
+		c = exec.Command("xdg-open", path)
+	}
+	if err := c.Start(); err != nil {
+		return fmt.Errorf("open %s in the browser: %w", path, err)
+	}
+	return nil
+}
+
+// runViewSleep waits between page rebuilds; a variable so tests skip the wait.
+var runViewSleep = time.Sleep
+
+// newRunViewCmd implements `gh optivem run view`: it writes the run's HTML
+// page (the process with the run drawn on it, totals, step timeline) to
+// <run-dir>/run-view.html, opens it, and while the run goes on rebuilds it
+// every --interval; the page reloads itself on the same beat.
+func newRunViewCmd() *cobra.Command {
+	var noOpen, once bool
+	var interval time.Duration
+	cmd := &cobra.Command{
+		Use:   "view [<run-ts>]",
+		Short: "Open a live HTML page of a `gh optivem implement` run, drawn on the process",
+		Long: `Write a run's HTML page and open it in the browser.
+
+The page draws every process the run entered (process-flow.yaml) with the
+nodes it reached marked done, failed or running now, the run's totals
+(elapsed, API cost, tokens, dispatches) and its step and dispatch timelines.
+It is written to .gh-optivem/runs/<ts>/run-view.html.
+
+No arg → the most-recently-modified run under <cwd>/.gh-optivem/runs/.
+One positional arg → that run-ts directory (e.g. 20260528-150000).
+
+While the run goes on (no summary.md yet) the command rebuilds the page every
+--interval and the page reloads itself on the same beat; it stops when the run
+ends (Ctrl-C stops it sooner). --once writes the page one time; --no-open
+skips the browser. Diagrams are drawn by Mermaid, loaded from a CDN: offline,
+the page still shows the totals and the timelines.`,
+		Example: `  gh optivem run view
+  gh optivem run view 20260528-150000
+  gh optivem run view --once --no-open`,
+		Args: cobra.MaximumNArgs(1),
+		Run: func(cmd *cobra.Command, args []string) {
+			cwd, err := os.Getwd()
+			exitOnError(err)
+			exitOnError(runView(cmd.OutOrStdout(), cwd, args, !noOpen, once, interval))
+		},
+	}
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "Write the page without opening the browser")
+	cmd.Flags().BoolVar(&once, "once", false, "Write the page once instead of rebuilding it while the run goes on")
+	cmd.Flags().DurationVar(&interval, "interval", 5*time.Second, "How often a running run's page is rebuilt and reloads")
+	return cmd
+}
+
+// runView writes the page, opens it, and rebuilds it until the run ends.
+func runView(w io.Writer, cwd string, args []string, open, once bool, interval time.Duration) error {
+	if interval < time.Second {
+		return fmt.Errorf("--interval %s is too short; use 1s or more", interval)
+	}
+	runDir := ""
+	if len(args) == 0 {
+		d, err := driver.LatestRunDir(cwd)
+		if err != nil {
+			return err
+		}
+		runDir = d
+	} else {
+		runDir = filepath.Join(cwd, ".gh-optivem", "runs", args[0])
+		if _, err := os.Stat(runDir); err != nil {
+			return fmt.Errorf("no run at %s: %w", runDir, err)
+		}
+	}
+	eng, err := process.Load()
+	if err != nil {
+		return fmt.Errorf("load the process definitions: %w", err)
+	}
+	out := filepath.Join(runDir, runview.FileName)
+	write := func() (string, error) {
+		var buf bytes.Buffer
+		if err := runview.Build(&buf, runview.Options{RunDir: runDir, Engine: eng, Refresh: interval}); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {
+			return "", fmt.Errorf("write %s: %w", out, err)
+		}
+		return runview.RunStatus(runDir)
+	}
+	status, err := write()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "Run view: %s (%s)\n", out, status)
+	if open {
+		if err := openInBrowser(out); err != nil {
+			return err
+		}
+	}
+	if once || status != runview.StatusRunning {
+		return nil
+	}
+	fmt.Fprintf(w, "Rebuilding every %s while the run goes on; Ctrl-C stops.\n", interval)
+	for status == runview.StatusRunning {
+		runViewSleep(interval)
+		if status, err = write(); err != nil {
+			return err
+		}
+	}
+	// Rebuild once more: the run may have ended between the last build and
+	// its status read, which would leave a page that still reloads itself.
+	if status, err = write(); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "The run ended (%s); the page is final.\n", status)
+	return nil
 }
 
 // resolveRunDir picks the run directory a `run summary` invocation targets.

@@ -64,6 +64,9 @@ type dispatchRecordJSON struct {
 	// (`gh optivem run compare-modes`); omitempty keeps older rows unchanged.
 	InnerLoopMode string `json:"inner_loop_mode,omitempty"`
 	Ticket        string `json:"ticket,omitempty"`
+	// StartedAt is when the dispatch began (RFC 3339), for the run view's
+	// dispatch timeline; omitempty keeps older rows unchanged.
+	StartedAt string `json:"started_at,omitempty"`
 }
 
 // usageJSON mirrors clauderun.TokenUsage's field shape but with stable
@@ -94,6 +97,7 @@ func recordToJSON(r dispatchRecord) dispatchRecordJSON {
 		AttemptMax:    r.attemptMax,
 		InnerLoopMode: r.innerLoopMode,
 		Ticket:        r.ticketID,
+		StartedAt:     formatStartedAt(r.startedAt),
 	}
 	if r.usage != nil {
 		out.Usage = &usageJSON{
@@ -122,6 +126,7 @@ func recordFromJSON(j dispatchRecordJSON) dispatchRecord {
 		attemptMax:    j.AttemptMax,
 		innerLoopMode: j.InnerLoopMode,
 		ticketID:      j.Ticket,
+		startedAt:     parseStartedAt(j.StartedAt),
 	}
 	if j.Usage != nil {
 		out.usage = &clauderun.TokenUsage{

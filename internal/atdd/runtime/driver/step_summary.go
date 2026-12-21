@@ -77,6 +77,14 @@ type stepRecord struct {
 	kind         stepKind
 	elapsed      time.Duration
 	err          error
+
+	// startedAt is the wall-clock instant the step began and path the
+	// workflow node stack it ran under ("process/NODE" frames, outermost
+	// first, the step's own node last), so the run view can place each step
+	// on the process diagram and on a timeline. recordStep fills both when the
+	// record site leaves them unset.
+	startedAt time.Time
+	path      []string
 }
 
 // appendStep records one completed step. Safe with nil rs (test fixtures that
@@ -129,6 +137,12 @@ func (rs *runState) stepsPath() string {
 // sidecar. Best-effort on the sidecar — a write failure warns to stderr and
 // never blocks the step, mirroring appendSummaryLine's stance.
 func (rs *runState) recordStep(s stepRecord, stderr io.Writer) {
+	if s.startedAt.IsZero() {
+		s.startedAt = nowFn().Add(-s.elapsed)
+	}
+	if s.path == nil {
+		s.path = rs.nodePathSnapshot()
+	}
 	rs.appendStep(s)
 	if err := appendStepLine(rs.stepsPath(), s); err != nil && stderr != nil {
 		fmt.Fprintf(stderr, "driver: warning: append step sidecar: %v\n", err)
@@ -299,6 +313,11 @@ type stepRecordJSON struct {
 	Kind           string `json:"kind"`
 	ElapsedNS      int64  `json:"elapsed_ns"`
 	Error          string `json:"error,omitempty"`
+	// StartedAt (RFC 3339) and Path (the "process/NODE" frames the step ran
+	// under, outermost first) feed `gh optivem run view`; both omitempty so
+	// older sidecars decode cleanly.
+	StartedAt string   `json:"started_at,omitempty"`
+	Path      []string `json:"path,omitempty"`
 }
 
 func stepToJSON(s stepRecord) stepRecordJSON {
@@ -309,6 +328,8 @@ func stepToJSON(s stepRecord) stepRecordJSON {
 		Channel:      s.channel,
 		Kind:         string(s.kind),
 		ElapsedNS:    s.elapsed.Nanoseconds(),
+		StartedAt:    formatStartedAt(s.startedAt),
+		Path:         s.path,
 	}
 	if s.err != nil {
 		j.Error = s.err.Error()
@@ -324,6 +345,8 @@ func stepFromJSON(j stepRecordJSON) stepRecord {
 		channel:      j.Channel,
 		kind:         stepKind(j.Kind),
 		elapsed:      time.Duration(j.ElapsedNS),
+		startedAt:    parseStartedAt(j.StartedAt),
+		path:         j.Path,
 	}
 	if s.workflowStep == "" {
 		s.workflowStep = j.LegacyBpmnStep

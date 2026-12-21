@@ -1,0 +1,176 @@
+package runview
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+)
+
+const sampleProcess = `
+processes:
+  main:
+    name: "Main"
+    start: START
+    nodes:
+      - {id: START, type: start-event, name: "Ticket Ready"}
+      - {id: WRITE, type: sub-flow, process: write-code, name: "Write the Code"}
+      - {id: END, type: end-event, name: "Done"}
+    sequence-flows:
+      - {from: START, to: WRITE}
+      - {from: WRITE, to: END}
+  write-code:
+    name: "Write Code"
+    start: START
+    nodes:
+      - {id: START, type: start-event, name: "Start"}
+      - {id: PARSE, type: service-task, action: parse-ticket, name: "Read the Ticket"}
+      - {id: RUN_AGENT, type: user-task, agent: code-writer, name: "Run Code Writer"}
+      - {id: COMPILE, type: service-task, action: run-command, name: "Compile"}
+      - {id: END, type: end-event, name: "Code Written"}
+    sequence-flows:
+      - {from: START, to: PARSE}
+      - {from: PARSE, to: RUN_AGENT}
+      - {from: RUN_AGENT, to: COMPILE}
+      - {from: COMPILE, to: RUN_AGENT, when: "compiled == false"}
+      - {from: COMPILE, to: END, when: "compiled == true"}
+`
+
+const sampleSteps = `{"name":"parse-ticket","workflow_step":"parse-ticket","kind":"service","elapsed_ns":2000000000,"started_at":"2026-12-21T14:30:00Z","path":["main/WRITE","write-code/PARSE"]}
+{"name":"code-writer","workflow_step":"write-code","kind":"agent","elapsed_ns":362000000000,"started_at":"2026-12-21T14:30:02Z","path":["main/WRITE","write-code/RUN_AGENT"]}
+{"name":"gh optivem system-test compile","workflow_step":"write-code","detail":"gh optivem system-test compile","kind":"command","elapsed_ns":107000000000,"error":"compile failed: <Foo> missing","started_at":"2026-12-21T14:36:04Z","path":["main/WRITE","write-code/COMPILE"]}
+{"name":"code-writer","workflow_step":"write-code","kind":"agent","elapsed_ns":252000000000,"started_at":"2026-12-21T14:37:51Z","path":["main/WRITE","write-code/RUN_AGENT"]}
+`
+
+const sampleSummary = `{"agent":"code-writer","model":"sonnet","effort":"high","elapsed_ns":362000000000,"usage":{"input_tokens":1000,"output_tokens":500,"cache_read_input_tokens":200000,"total_cost_usd":0.52},"ticket":"31","started_at":"2026-12-21T14:30:02Z"}
+{"agent":"code-writer","model":"opus","effort":"high","elapsed_ns":252000000000,"usage":{"input_tokens":2000,"output_tokens":800,"cache_read_input_tokens":400000,"total_cost_usd":1.21},"attempt_number":2,"attempt_max":2,"ticket":"31","started_at":"2026-12-21T14:37:51Z"}
+`
+
+func sampleRun(t *testing.T, digest string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "20261221-143000")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"steps.jsonl": sampleSteps, "summary.jsonl": sampleSummary}
+	if digest != "" {
+		files["summary.md"] = digest
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func build(t *testing.T, dir string) string {
+	t.Helper()
+	eng, err := statemachine.LoadBytes([]byte(sampleProcess))
+	if err != nil {
+		t.Fatalf("load sample process: %v", err)
+	}
+	var b bytes.Buffer
+	now := func() time.Time { return time.Date(2026, 12, 21, 14, 44, 0, 0, time.UTC) }
+	if err := Build(&b, Options{RunDir: dir, Engine: eng, Now: now}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	return b.String()
+}
+
+func TestBuild_RunningRunIsDrawnOnTheProcessAndRefreshes(t *testing.T) {
+	out := build(t, sampleRun(t, ""))
+	for _, want := range []string{
+		"<title>Run 20261221-143000</title>",
+		"Run 20261221-143000 · ticket 31",
+		"Status: running",
+		"Live · refreshes every 5 s",
+		"location.reload();",
+		// Both processes the run entered are drawn, in first-entry order.
+		"<h3>Main <span", "<h3>Write Code <span",
+		`<pre class="mermaid">flowchart TD`,
+		// The run is still inside main/WRITE; its nodes carry their status.
+		"class n_WRITE current",
+		"class n_PARSE done",
+		"class n_COMPILE failed",
+		"class n_RUN_AGENT done",
+		// The agent node ran twice.
+		"Run Code Writer ×2",
+		// Branch edges keep their guard (HTML-escaped inside the block).
+		"n_COMPILE --&gt;|&#34;compiled == false&#34;| n_RUN_AGENT",
+		// Totals: 14:30:00 to now (14:44:00), cost and dispatches.
+		"<b>14m 00s</b><span>elapsed</span>",
+		"<b>$1.73</b><span>API cost</span>",
+		"<b>604k</b><span>tokens</span>",
+		"<b>2</b><span>dispatches</span>",
+		// The timeline, errors escaped.
+		"✗ compile failed: &lt;Foo&gt; missing",
+		"code-writer · attempt 2/2",
+		"write-code/COMPILE",
+		"mermaid.esm.min.mjs",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	if strings.Contains(out, `class="stopped"`) {
+		t.Errorf("a running run shows no stopped banner")
+	}
+}
+
+func TestBuild_FailedRunIsFinalAndStopped(t *testing.T) {
+	out := build(t, sampleRun(t, "# Run digest\n\n**Result:** ❌ failed: compile failed\n"))
+	if strings.Contains(out, "location.reload") || strings.Contains(out, "Live ·") {
+		t.Errorf("an ended run's page must not reload itself")
+	}
+	for _, want := range []string{
+		"Status: failed",
+		`<div class="stopped" role="alert">The run failed: write-code: compile failed: &lt;Foo&gt; missing</div>`,
+		"class n_WRITE failed",
+		// Elapsed ends at the last step's end (14:37:51 + 4m12s = 14:42:03).
+		"<b>12m 03s</b><span>elapsed</span>",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}
+
+func TestRunStatus(t *testing.T) {
+	for digest, want := range map[string]string{
+		"":                                 StatusRunning,
+		"**Result:** ✅ succeeded\n":        StatusSucceeded,
+		"**Result:** ❌ failed: x\n":        StatusFailed,
+		"**Result:** handed to a person\n": StatusEnded,
+	} {
+		got, err := RunStatus(sampleRun(t, digest))
+		if err != nil || got != want {
+			t.Errorf("digest %q: got %q, %v; want %q", digest, got, err, want)
+		}
+	}
+}
+
+func TestBuild_EmptyRunAndRequiredOptions(t *testing.T) {
+	dir := t.TempDir()
+	eng, err := statemachine.LoadBytes([]byte(sampleProcess))
+	if err != nil {
+		t.Fatalf("load sample process: %v", err)
+	}
+	var b bytes.Buffer
+	if err := Build(&b, Options{RunDir: dir, Engine: eng}); err != nil {
+		t.Fatalf("Build on an empty run: %v", err)
+	}
+	if !strings.Contains(b.String(), "No steps recorded yet.") {
+		t.Errorf("empty run should say no steps are recorded")
+	}
+	if err := Build(&b, Options{Engine: eng}); err == nil {
+		t.Errorf("missing run dir should fail")
+	}
+	if err := Build(&b, Options{RunDir: dir}); err == nil {
+		t.Errorf("missing engine should fail")
+	}
+}

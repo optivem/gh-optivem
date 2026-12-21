@@ -545,6 +545,10 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	// newClaudeRunDispatcher; together they populate runState.steps in
 	// execution order. See step_summary.go.
 	wrapStepRecorders(eng, runState, opts.Stderr)
+	// Node-path capture for the run view: applied after the step recorders
+	// so its wrap is outside them and a recorded step's path ends with the
+	// step's own node. See node_path.go.
+	wrapNodePaths(eng, runState)
 	if opts.Headless {
 		wrapHeadlessGateNames(eng)
 	}
@@ -1991,6 +1995,9 @@ func dispatchInnerLoopMode(cfg *projectconfig.Config, channel string) string {
 // sidecar (best-effort: a write failure warns and never blocks the dispatch),
 // and records the agent step. scopeKey is the workflow step identity.
 func recordDispatch(opts Options, rs *runState, record dispatchRecord, scopeKey, channel string, elapsed time.Duration, runErr error) {
+	if record.startedAt.IsZero() {
+		record.startedAt = nowFn().Add(-elapsed)
+	}
 	rs.appendRecord(record)
 	if err := appendSummaryLine(rs.summaryPath(), record); err != nil {
 		fmt.Fprintf(opts.Stderr, "driver: warning: append summary sidecar: %v\n", err)
@@ -2002,6 +2009,7 @@ func recordDispatch(opts Options, rs *runState, record dispatchRecord, scopeKey,
 		kind:         stepKindAgent,
 		elapsed:      elapsed,
 		err:          runErr,
+		startedAt:    record.startedAt,
 	}, opts.Stderr)
 }
 
@@ -2371,6 +2379,11 @@ type runState struct {
 	// nowFn().Sub(started). Zero in test fixtures that build runState
 	// directly without this field.
 	started time.Time
+
+	// nodePath is the live stack of workflow nodes being executed
+	// ("process/NODE", outermost first), pushed and popped by
+	// wrapNodePaths. Guarded by mu. Copied into every step record.
+	nodePath []string
 }
 
 // dispatchRecord is one row in the end-of-run summary: which agent ran
@@ -2402,6 +2415,10 @@ type dispatchRecord struct {
 	// be compared by mode (see CompareModes).
 	innerLoopMode string
 	ticketID      string
+
+	// startedAt is when the dispatch began; recordDispatch fills it from
+	// elapsed when unset. Persisted for the run view's timeline.
+	startedAt time.Time
 }
 
 // appendRecord records one completed dispatch. Safe to call with nil rs —
