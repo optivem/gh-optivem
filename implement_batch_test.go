@@ -727,3 +727,37 @@ func TestStoryDone_AsksTheTrackerForTheStatus(t *testing.T) {
 		}
 	}
 }
+
+// refreshWorktree says what is wrong: a dirty detached tree has uncommitted
+// changes, a failing `git status` is reported as that failure
+// (optivem/gh-optivem#486).
+func TestRefreshWorktree_ReportsDirtyAndStatusFailureApart(t *testing.T) {
+	_, clone := originAndClone(t)
+	r := &storyRunner{root: clone, clones: []string{clone}, monoRepo: true}
+	l, _ := storyCheckouts(r.root, "", r.clones, "8", true)
+	ctx := context.Background()
+	if err := r.ensureWorktrees(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	c := l.checkouts[0]
+
+	if err := os.WriteFile(filepath.Join(c.worktree, "scratch.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := refreshWorktree(ctx, c, "origin/main")
+	if err == nil || !strings.Contains(err.Error(), "uncommitted changes") || strings.Contains(err.Error(), "<nil>") {
+		t.Errorf("dirty tree: err = %v", err)
+	}
+	if err := os.Remove(filepath.Join(c.worktree, "scratch.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	gitDir := gitRun(t, c.worktree, "rev-parse", "--absolute-git-dir")
+	if err := os.WriteFile(filepath.Join(gitDir, "index"), []byte("not an index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = refreshWorktree(ctx, c, "origin/main")
+	if err == nil || !strings.Contains(err.Error(), "could not read the status of "+c.worktree) || strings.Contains(err.Error(), "uncommitted changes") {
+		t.Errorf("failing git status: err = %v", err)
+	}
+}

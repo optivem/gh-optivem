@@ -711,8 +711,12 @@ func refreshWorktree(ctx context.Context, c storyCheckout, base string) error {
 	if _, err := gitOut(ctx, c.worktree, "symbolic-ref", "-q", "HEAD"); err == nil {
 		return nil // on a branch: the story's own work resumes
 	}
-	if st, err := gitOut(ctx, c.worktree, "status", "--porcelain"); err != nil || st != "" {
-		return fmt.Errorf("the story worktree %s is detached with uncommitted changes (%v), so it cannot be moved to %s: commit or discard them, or remove the worktree", c.worktree, err, base)
+	st, err := gitOut(ctx, c.worktree, "status", "--porcelain")
+	if err != nil {
+		return fmt.Errorf("could not read the status of %s: %w", c.worktree, err)
+	}
+	if st != "" {
+		return fmt.Errorf("the story worktree %s is detached with uncommitted changes, so it cannot be moved to %s: commit or discard them, or remove the worktree", c.worktree, base)
 	}
 	if _, err := gitOut(ctx, c.worktree, "merge-base", "--is-ancestor", "HEAD", base); err != nil {
 		return fmt.Errorf("the story worktree %s is detached at commits that are not on %s: push or discard them, or remove the worktree", c.worktree, base)
