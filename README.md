@@ -184,7 +184,7 @@ The above is the short workflow. The full workflow is here: [docs/process-diagra
 
 First, create a ticket in your repository: **[docs/create-ticket.md](docs/create-ticket.md)**.
 
-The ATDD and runner commands work on any repo that meets a small contract (`gh-optivem.yaml`, `systems.yaml` and its compose file, `tests.yaml`, optionally `spec.yaml` and use cases, and a board: the repository's native issue statuses, or a markdown board directory). It is listed in **[docs/repo-contract.md](docs/repo-contract.md)**; `gh optivem doctor` reports what your repo is missing.
+The ATDD and runner commands work on any repo that meets a small contract (`gh-optivem.yaml`, `systems.yaml` and its compose file, `tests.yaml`, optionally a `spec:` section and use cases, and a board: the repository's native issue statuses, or a markdown board directory). It is listed in **[docs/repo-contract.md](docs/repo-contract.md)**; `gh optivem doctor` reports what your repo is missing.
 
 Then, from your project's repo root — `56` is an example, use your actual issue number:
 
@@ -240,7 +240,7 @@ gh optivem spec check --mode strict --threshold 95 --html spec-report.html   # r
 gh optivem spec generate --out criteria.feature   # render the criteria of built behaviour from the tagged tests
 ```
 
-Exit codes: `0` pass, `1` gate failed, `2` usage or configuration error. Configuration lives in `spec.yaml`. See [docs/cli-reference.md](docs/cli-reference.md#spec-coverage-gate-spec) for flags.
+Exit codes: `0` pass, `1` gate failed, `2` usage or configuration error. Configuration lives in the `spec:` section of the gh-optivem config (`-c`, default `gh-optivem.yaml`). See [docs/cli-reference.md](docs/cli-reference.md#spec-coverage-gate-spec) for flags.
 
 # Reference
 
