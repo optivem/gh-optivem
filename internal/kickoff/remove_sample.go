@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -186,6 +187,14 @@ func RemoveSample(ctx context.Context, o RemoveSampleOptions) error {
 		return fmt.Errorf("remove-sample does not support a multirepo project yet: the sample also lives in other repos, so nothing was deleted. Paths in the other repos:\n  %s", strings.Join(elsewhere, "\n  "))
 	}
 
+	// Every delete must stay inside the project: check them all before
+	// anything is deleted.
+	for _, rel := range targets {
+		if err := checkInsideRoot(o.Layout.Root, rel); err != nil {
+			return fmt.Errorf("%w; nothing was deleted", err)
+		}
+	}
+
 	// Strip in memory first: a broken marker pair stops the removal before
 	// anything is deleted.
 	files, err := listRepoFiles(o.Layout.Root)
@@ -210,7 +219,9 @@ func RemoveSample(ctx context.Context, o RemoveSampleOptions) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w; nothing was deleted", rel, err)
 		}
-		if n > 0 {
+		// A file the delete removes is not stripped: writing it back would
+		// re-create a deleted sample file.
+		if n > 0 && !underAny(rel, targets) {
 			strips = append(strips, stripped{rel, out})
 			regions += n
 		}
@@ -261,6 +272,50 @@ func RemoveSample(ctx context.Context, o RemoveSampleOptions) error {
 		return fmt.Errorf("the greeting sample was removed, but %s; nothing was rolled back", strings.Join(problems, ", and "))
 	}
 	fmt.Fprintln(o.Stdout, "The greeting sample is removed. Review the changes and commit them.")
+	return nil
+}
+
+// underAny reports whether rel is one of the targets or lies under one.
+func underAny(rel string, targets []string) bool {
+	for _, t := range targets {
+		if rel == t || strings.HasPrefix(rel, t+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// checkInsideRoot refuses a delete target that would leave the project root:
+// a path that resolves outside it (or to the root itself), one with a
+// backslash or a colon, and one whose own entry or any parent folder below
+// the root is a symlink (os.RemoveAll would follow a symlinked parent).
+func checkInsideRoot(root, rel string) error {
+	if rel == "" || strings.ContainsAny(rel, `\:`) {
+		return fmt.Errorf("refusing to delete %q: not a plain repo-relative path", rel)
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return fmt.Errorf("resolve the project root %s: %w", root, err)
+	}
+	abs := filepath.Join(absRoot, filepath.FromSlash(rel))
+	r, err := filepath.Rel(absRoot, abs)
+	if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) || filepath.IsAbs(r) {
+		return fmt.Errorf("refusing to delete %q: it resolves outside the project root %s", rel, absRoot)
+	}
+	cur := absRoot
+	for _, part := range strings.Split(r, string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("check %s: %w", cur, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to delete %q: %s is a symlink", rel, cur)
+		}
+	}
 	return nil
 }
 

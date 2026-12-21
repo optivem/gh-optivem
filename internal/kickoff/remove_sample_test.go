@@ -229,3 +229,74 @@ func TestSampleReminder(t *testing.T) {
 		t.Errorf("sample removed: %q, %v", got, err)
 	}
 }
+
+func TestRemoveSample_NeverRecreatesADeletedFileItStrips(t *testing.T) {
+	root := removeSampleRepo(t)
+	stubRemoveSampleSeams(t, root, nil)
+	inside := filepath.Join(root, "docs/use-cases/UC-000-greet-user/README.md")
+	if err := os.WriteFile(inside, []byte("a\n<!-- optivem-sample:begin -->\nb\n<!-- optivem-sample:end -->\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: javaMonolith, Publisher: greenPublisher(), Stdout: &out}); err != nil {
+		t.Fatalf("RemoveSample: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs/use-cases/UC-000-greet-user")); !os.IsNotExist(err) {
+		t.Errorf("a stripped file re-created the deleted sample folder")
+	}
+	if !strings.Contains(out.String(), "Stripped 2 marked sample region(s) in 2 file(s)") {
+		t.Errorf("a file inside a deleted target was counted as stripped:\n%s", out.String())
+	}
+}
+
+func TestRemoveSample_RefusesATargetOutsideTheRoot(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(parent, "UC-000-greet-user")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubRemoveSampleSeams(t, root, nil)
+	s := javaMonolith
+	s.UseCases = ".."
+	err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: s, Publisher: greenPublisher(), Stdout: &bytes.Buffer{}})
+	if err == nil || !strings.Contains(err.Error(), "outside the project root") || !strings.Contains(err.Error(), "nothing was deleted") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Errorf("a folder outside the root was deleted: %v", err)
+	}
+}
+
+func TestCheckInsideRoot(t *testing.T) {
+	root := t.TempDir()
+	for _, bad := range []string{"..", "../x", "a/../../x", `a\..\..\x`, "C:x", "."} {
+		if err := checkInsideRoot(root, bad); err == nil {
+			t.Errorf("%q is accepted", bad)
+		}
+	}
+	if err := checkInsideRoot(root, "docs/use-cases/UC-000-greet-user"); err != nil {
+		t.Errorf("a plain path is refused: %v", err)
+	}
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "system")); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	if err := checkInsideRoot(root, "system/core"); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("a target under a symlinked folder is accepted: %v", err)
+	}
+}
+
+func TestParseSampleManifest_RefusesWindowsEscapes(t *testing.T) {
+	for _, bad := range []string{"files:\n  - a\\..\\..\\x\n", "files:\n  - C:x\n"} {
+		if _, err := ParseSampleManifest([]byte(bad), "m"); err == nil {
+			t.Errorf("%q is accepted", bad)
+		}
+	}
+}

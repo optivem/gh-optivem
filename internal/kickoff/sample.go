@@ -76,7 +76,9 @@ func ParseSampleManifest(data []byte, source string) ([]string, error) {
 			continue
 		}
 		p := strings.TrimSuffix(m[1], "/")
-		if p == "" || path.IsAbs(p) || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") {
+		// A backslash or a colon would let a Windows path escape the repo
+		// (a\..\..\x, C:x) past the slash-form checks.
+		if p == "" || strings.ContainsAny(p, `\:`) || path.IsAbs(p) || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") {
 			return nil, fmt.Errorf("%s:%d: %q is not a clean repo-relative path", source, i+1, m[1])
 		}
 		out = append(out, p)
