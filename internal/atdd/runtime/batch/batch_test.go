@@ -232,3 +232,24 @@ func TestRun_DeferredStoryLogsOnlyNotStarting(t *testing.T) {
 		t.Errorf("started story log:\n%s", log)
 	}
 }
+
+// An error that comes after the batch context was cancelled (Ctrl-C while the
+// story is still in its pre-child steps) records the story as interrupted,
+// not failed (optivem/gh-optivem#485).
+func TestRun_ErrorAfterCancelIsInterruptedNotFailed(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var out bytes.Buffer
+	results := Run(ctx, Options{
+		Stories: []Story{{ID: "1"}},
+		Limit:   10,
+		Waiting: func(context.Context) (int, error) { return 0, nil },
+		RunStory: func(ctx context.Context, _ Story) (string, error) {
+			cancel()
+			return "", errors.New("git fetch: " + ctx.Err().Error())
+		},
+		Out: &out,
+	})
+	if r := results[0]; r.Failed() || r.Outcome != OutcomeInterrupted {
+		t.Errorf("result = %+v, want interrupted and not failed", r)
+	}
+}

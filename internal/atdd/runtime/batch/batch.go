@@ -99,6 +99,10 @@ func Deferred(reason string) error { return &DeferredError{Reason: reason} }
 // OutcomeFailed is the outcome of a story run that failed.
 const OutcomeFailed = "failed"
 
+// OutcomeInterrupted is the outcome of a story run cut short by the batch
+// being cancelled (Ctrl-C).
+const OutcomeInterrupted = "interrupted"
+
 // Options configures Run.
 type Options struct {
 	Stories []Story
@@ -175,6 +179,14 @@ func Run(ctx context.Context, opts Options) []Result {
 						continue
 					}
 					announce()
+					// An error after the batch context was cancelled (Ctrl-C during
+					// the checks before the child starts) is the interruption, not
+					// the story's failure.
+					if ctx.Err() != nil {
+						out.printf("%s: %s (the run was cancelled).\n", s.Ref(), OutcomeInterrupted)
+						record(Result{Story: s, Started: true, Outcome: OutcomeInterrupted})
+						continue
+					}
 					out.printf("%s failed: %v (the other stories go on).\n", s.Ref(), err)
 					record(Result{Story: s, Started: true, Outcome: OutcomeFailed, Err: err})
 					continue

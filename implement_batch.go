@@ -66,7 +66,7 @@ const resultNotStarted = "not-started"
 
 // resultInterrupted is the batch result of a story whose child run was
 // cancelled with the batch (Ctrl-C).
-const resultInterrupted = "interrupted"
+const resultInterrupted = batch.OutcomeInterrupted
 
 // runImplementBatch runs `implement` with no issue.
 func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
