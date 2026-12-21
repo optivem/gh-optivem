@@ -275,7 +275,8 @@ func verifyGitHubToken(client *http.Client, token, name string, requiredScopes [
 
 // verifyGHCRToken validates the GHCR_TOKEN as a GitHub PAT via the GitHub
 // API, confirms it carries the 'read:packages' (and ideally
-// 'write:packages') scope required to pull/push images from GHCR, then
+// 'write:packages') scope required to pull/push images from GHCR and the
+// 'delete:packages' scope the scaffolded cleanup.yml deletes versions with, then
 // exercises the actual ghcr.io OCI bearer-token exchange the runtime
 // pipelines depend on (see ghcrOCITokenExchange) — the api.github.com check
 // alone can pass for a token that ghcr.io's own auth flow still rejects.
@@ -290,7 +291,7 @@ func verifyGHCRToken(client *http.Client, token string, warn *string) error {
 
 	if resp.StatusCode == http.StatusUnauthorized {
 		return fmt.Errorf("GitHub rejected GHCR_TOKEN (HTTP 401 — token expired or revoked).\n    " +
-			"Create a new Personal Access Token (classic) with write:packages + read:packages scopes\n    " +
+			"Create a new Personal Access Token (classic) with write:packages + read:packages + delete:packages scopes\n    " +
 			"at https://github.com/settings/tokens and set it as GHCR_TOKEN")
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -302,7 +303,14 @@ func verifyGHCRToken(client *http.Client, token string, warn *string) error {
 	scopes := resp.Header.Get("X-OAuth-Scopes")
 	if scopes != "" && !scopeContains(scopes, "read:packages") && !scopeContains(scopes, "write:packages") {
 		return fmt.Errorf("GHCR_TOKEN is missing required package scopes (current scopes: %s).\n    "+
-			"Regenerate the token with write:packages + read:packages at https://github.com/settings/tokens", scopes)
+			"Regenerate the token with write:packages + read:packages + delete:packages at https://github.com/settings/tokens", scopes)
+	}
+	// The scaffolded cleanup.yml deletes GHCR package versions with this
+	// token; without delete:packages its real (non-dry-run) deletes get a 403.
+	if scopes != "" && !scopeContains(scopes, "delete:packages") {
+		return fmt.Errorf("GHCR_TOKEN is missing the delete:packages scope (current scopes: %s).\n    "+
+			"The scaffolded cleanup workflow deletes GHCR package versions with it.\n    "+
+			"Edit the token at https://github.com/settings/tokens, tick delete:packages, and save (the token value stays the same)", scopes)
 	}
 
 	*warn = expiryWarning(resp, "GHCR_TOKEN")
@@ -367,7 +375,7 @@ func ghcrOCITokenExchange(client *http.Client, token, scopeOwner string) error {
 	if body.Token == "" {
 		return fmt.Errorf("Failed to obtain a GHCR registry token from ghcr.io (HTTP %d) — the OCI token "+
 			"exchange the runtime pipelines depend on returned no bearer.\n    "+
-			"Verify GHCR_TOKEN carries write:packages + read:packages scopes and is not expired/revoked\n    "+
+			"Verify GHCR_TOKEN carries write:packages + read:packages + delete:packages scopes and is not expired/revoked\n    "+
 			"at https://github.com/settings/tokens\n    Response: %s",
 			statusCode, truncate(string(respBody), 200))
 	}
@@ -717,7 +725,7 @@ func missingEnvHint(name string) string {
 	case "GHCR_TOKEN":
 		return name + envRequiredSuffix +
 			"  The scaffolded repo's acceptance/prod stages use it to tag images in GHCR.\n" +
-			"  Create a Personal Access Token (classic) with write:packages + read:packages scopes:\n" +
+			"  Create a Personal Access Token (classic) with write:packages + read:packages + delete:packages scopes:\n" +
 			patSettingsURLLine
 	case "WORKFLOW_TOKEN":
 		return name + envRequiredSuffix +

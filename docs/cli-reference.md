@@ -96,7 +96,7 @@ The credentials, either way:
 - `DOCKERHUB_USERNAME` — your [Docker Hub](https://hub.docker.com) username.
 - `DOCKERHUB_TOKEN` — a [Docker Hub Personal Access Token](https://app.docker.com/settings/personal-access-tokens) (read-only scope is enough).
 - `SONAR_TOKEN` — a [SonarCloud token](https://sonarcloud.io/account/security).
-- `GHCR_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens) with `write:packages` + `read:packages`.
+- `GHCR_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens) with `write:packages` + `read:packages` + `delete:packages` (the scaffolded cleanup workflow deletes old package versions with it).
 - `WORKFLOW_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens) with `repo` + `workflow` scopes.
 - `REPO_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens) with `repo` scope.
 

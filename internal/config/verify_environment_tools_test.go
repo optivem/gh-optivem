@@ -42,7 +42,7 @@ func happyAuthClient() *http.Client {
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, `{"valid":true}`)
 		case "api.github.com":
-			w.Header().Set("X-OAuth-Scopes", "repo, workflow, write:packages, read:packages")
+			w.Header().Set("X-OAuth-Scopes", "repo, workflow, write:packages, read:packages, delete:packages")
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, `{"login":"test-user"}`)
 		case "ghcr.io":

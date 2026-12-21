@@ -50,7 +50,7 @@ func routedAuthClient(routes tokenRoutes) *http.Client {
 				return
 			}
 			// Default: happy with every scope present.
-			w.Header().Set("X-OAuth-Scopes", "repo, workflow, write:packages, read:packages")
+			w.Header().Set("X-OAuth-Scopes", "repo, workflow, write:packages, read:packages, delete:packages")
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, `{"login":"test-user"}`)
 		case "ghcr.io":
@@ -202,6 +202,14 @@ func TestVerifyEnvironment_GitHubMissingScope(t *testing.T) {
 			envVar:     "GHCR_TOKEN",
 			grantScope: "repo",
 			hintSubstr: "GHCR_TOKEN is missing required package scopes",
+		},
+		{
+			// The scaffolded cleanup.yml deletes GHCR package versions with it.
+			name:       "GHCR_TOKEN missing delete:packages",
+			token:      "test-ghcr-token",
+			envVar:     "GHCR_TOKEN",
+			grantScope: "repo, write:packages, read:packages",
+			hintSubstr: "GHCR_TOKEN is missing the delete:packages scope",
 		},
 	}
 
