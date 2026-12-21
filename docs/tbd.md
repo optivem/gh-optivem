@@ -147,14 +147,14 @@ So the real question is not "how big is the team" but "where does my review gate
 
 The same logic applies to the pre-merge CI gate. PRs deliver it via required status checks; in a no-PR world you need another mechanism (a pre-receive hook, a merge queue, a commit-time CI bot) to get the equivalent guarantee.
 
-## Stage-based spec gating
+## Spec gating inside the story
 
-Trunk-based flow has no long-lived branch to hold a "stricter" gate, so the spec-coverage gate (`gh optivem spec check`, see [spec-gate/convention.md](spec-gate/convention.md)) is tightened by **pipeline stage**, never by branch:
+Trunk-based flow has no long-lived branch to hold a "stricter" gate, and the acceptance criteria are deleted once a story's tests are green, so there is no permanent strict `spec check` per pipeline stage: a scaffolded repo's stages don't run one. The criteria are checked while the story is implemented instead (see [spec-gate/convention.md section 14](spec-gate/convention.md#14-the-check-inside-a-story)):
 
-- **Commit / acceptance stage:** `--mode lenient`. Blocks only validation errors and Failing criteria, so work-in-progress criteria (tagged `wip`, or behind a feature flag) can land on `main` continuously.
-- **Release / promotion stage:** `--mode strict`. Also blocks any in-scope criterion that is not Verified and coverage below `--threshold`.
+- **Tests written, must fail:** `gh optivem implement` checks that each of the story's criteria is In progress or Failing.
+- **System implemented, tests must pass:** it checks that each is Verified, then deletes the story's criteria from the use cases (the tests keep their `UC-NNN.M` tags; `gh optivem spec generate` renders them as readable Gherkin).
 
-The same command and the same `main` run in both; only the stage's `--mode` differs.
+Work-in-progress criteria (tagged `wip`, or behind a feature flag) still land on `main` continuously: the check runs inside the story's own flow, never by branch.
 
 ## The version-bump bot
 

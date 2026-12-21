@@ -1074,7 +1074,7 @@ Flags (`check` and `status`): `--config <path>` (default `spec.yaml`), `--mode l
 
 **Exit codes:** `0` pass, `1` gate failed, `2` usage or configuration error.
 
-**Modes:** `lenient` blocks only validation errors and Failing criteria; `strict` also blocks any in-scope criterion that is not Verified (flag-off ones excepted) and coverage below the threshold. The mode is chosen by the pipeline stage, not by branch; see [tbd.md](tbd.md#stage-based-spec-gating).
+**Modes:** `lenient` blocks only validation errors and Failing criteria; `strict` also blocks any in-scope criterion that is not Verified (flag-off ones excepted) and coverage below the threshold. A scaffolded repo runs no permanent strict check per pipeline stage: the criteria are checked inside the story; see [tbd.md](tbd.md#spec-gating-inside-the-story).
 
 ```bash
 gh optivem spec check --mode lenient
