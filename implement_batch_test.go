@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/batch"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/factory"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
@@ -40,8 +41,8 @@ func TestChildConfigPath(t *testing.T) {
 
 func TestChildOutcome(t *testing.T) {
 	out := []byte("Using gh-optivem config: x\n{\"result\":\"waiting-for-review\",\"issue\":12,\"commits\":[],\"steps\":[]}\n")
-	if got, err := childOutcome(out, errors.New("exit status 2"), "log"); err != nil || got != "waiting-for-review" {
-		t.Errorf("childOutcome = %q, %v", got, err)
+	if got, err := childOutcome(out, errors.New("exit status 2"), "log"); err != nil || got.Result != "waiting-for-review" {
+		t.Errorf("childOutcome = %+v, %v", got, err)
 	}
 	failed := []byte(`{"result":"failed","failed_step":"RUN_TESTS","error":"red"}` + "\n")
 	if _, err := childOutcome(failed, errors.New("exit status 1"), "story.log"); err == nil || !strings.Contains(err.Error(), "RUN_TESTS: red; log: story.log") {
@@ -525,11 +526,15 @@ func TestWaitForPredecessor(t *testing.T) {
 func TestNotePending_KeepsTheReviewPR(t *testing.T) {
 	r := &storyRunner{pending: map[string]string{}}
 	s := batch.Story{ID: "1", UseCase: "UC-1"}
-	r.notePending(s, "waiting-for-review", []byte("noise\n"+`{"result":"waiting-for-review","pr":"https://example.com/pr/4"}`+"\n"))
+	rep, err := childOutcome([]byte("noise\n"+`{"result":"waiting-for-review","pr":"https://example.com/pr/4"}`+"\n"), nil, "story.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.notePending(s, rep)
 	if r.pending["UC-1"] != "https://example.com/pr/4" {
 		t.Errorf("pending = %v", r.pending)
 	}
-	r.notePending(s, "done", []byte(`{"result":"done"}`))
+	r.notePending(s, driver.RunReport{Result: "done"})
 	if len(r.pending) != 0 {
 		t.Errorf("a story that finished leaves nothing pending: %v", r.pending)
 	}
@@ -607,8 +612,8 @@ func TestRunChild_CancelStopsTheChildAndReportsInterrupted(t *testing.T) {
 	}
 	done := make(chan res, 1)
 	go func() {
-		o, _, err := runChild(ctx, helperChild(ctx, "sleep"), &log, "story.log")
-		done <- res{o, err}
+		rep, err := runChild(ctx, helperChild(ctx, "sleep"), &log, "story.log")
+		done <- res{rep.Result, err}
 	}()
 	time.Sleep(500 * time.Millisecond)
 	cancel()
@@ -627,9 +632,9 @@ func TestRunChild_CancelStopsTheChildAndReportsInterrupted(t *testing.T) {
 
 func TestRunChild_ReadsTheResultOfAChildThatFinishes(t *testing.T) {
 	var log bytes.Buffer
-	o, _, err := runChild(context.Background(), helperChild(context.Background(), "done"), &log, "story.log")
-	if err != nil || o != "done" {
-		t.Errorf("outcome = %q, %v", o, err)
+	rep, err := runChild(context.Background(), helperChild(context.Background(), "done"), &log, "story.log")
+	if err != nil || rep.Result != "done" {
+		t.Errorf("outcome = %q, %v", rep.Result, err)
 	}
 }
 

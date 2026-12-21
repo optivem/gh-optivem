@@ -463,9 +463,9 @@ func (r *storyRunner) run(ctx context.Context, s batch.Story) (string, error) {
 	cmd := exec.CommandContext(ctx, r.exe, append([]string{"implement", s.ID}, layout.childArgs(r.args)...)...)
 	cmd.Dir = wt
 	cmd.Env = append(append(os.Environ(), "GH_OPTIVEM_CONFIG="+childConfigPath(r.root, r.configPath, wt)), r.env...)
-	outcome, stdout, err := runChild(ctx, cmd, logFile, logPath)
-	r.notePending(s, outcome, stdout)
-	return outcome, err
+	rep, err := runChild(ctx, cmd, logFile, logPath)
+	r.notePending(s, rep)
+	return rep.Result, err
 }
 
 // openStoryLog opens the story's log for appending, so an earlier run's log
@@ -488,11 +488,11 @@ func openStoryLog(path, id string) (*os.File, error) {
 const childStopGrace = 30 * time.Second
 
 // runChild runs the story child (cmd was made with exec.CommandContext(ctx))
-// and returns its outcome and stdout. When ctx is cancelled (Ctrl-C of the
-// batch) the child is interrupted, then killed after childStopGrace (an
-// interrupt is not supported on Windows: it is killed at once), and the
-// outcome is resultInterrupted with no error.
-func runChild(ctx context.Context, cmd *exec.Cmd, logFile io.Writer, logPath string) (string, []byte, error) {
+// and returns its run report, parsed once by childOutcome. When ctx is
+// cancelled (Ctrl-C of the batch) the child is interrupted, then killed after
+// childStopGrace (an interrupt is not supported on Windows: it is killed at
+// once), and the report's result is resultInterrupted with no error.
+func runChild(ctx context.Context, cmd *exec.Cmd, logFile io.Writer, logPath string) (driver.RunReport, error) {
 	var stdout bytes.Buffer
 	cmd.Stdout = io.MultiWriter(&stdout, logFile)
 	cmd.Stderr = logFile
@@ -506,28 +506,22 @@ func runChild(ctx context.Context, cmd *exec.Cmd, logFile io.Writer, logPath str
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
 		fmt.Fprintf(logFile, "=== interrupted: the batch run was cancelled ===\n")
-		return resultInterrupted, stdout.Bytes(), nil
+		return driver.RunReport{Result: resultInterrupted}, nil
 	}
-	outcome, err := childOutcome(stdout.Bytes(), runErr, logPath)
-	return outcome, stdout.Bytes(), err
+	return childOutcome(stdout.Bytes(), runErr, logPath)
 }
 
 // notePending remembers the review PR a story run left open on its use case,
 // so the next story on that use case waits for the merge; a story whose run
 // ended any other way leaves nothing pending.
-func (r *storyRunner) notePending(s batch.Story, outcome string, stdout []byte) {
+func (r *storyRunner) notePending(s batch.Story, rep driver.RunReport) {
 	if s.UseCase == "" {
 		return
 	}
 	r.pendMu.Lock()
 	defer r.pendMu.Unlock()
 	delete(r.pending, s.UseCase)
-	if outcome != driver.ResultWaitingForReview {
-		return
-	}
-	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
-	var rep driver.RunReport
-	if json.Unmarshal([]byte(strings.TrimSpace(lines[len(lines)-1])), &rep) == nil && rep.PR != "" {
+	if rep.Result == driver.ResultWaitingForReview && rep.PR != "" {
 		r.pending[s.UseCase] = rep.PR
 	}
 }
@@ -825,23 +819,24 @@ func storyDone(tr tracker.Tracker) func(ctx context.Context, id string) (bool, e
 	}
 }
 
-// childOutcome reads a story run's result from the last line of its stdout
-// (the headless result). A failed result is an error naming the log.
-func childOutcome(stdout []byte, runErr error, logPath string) (string, error) {
+// childOutcome reads a story run's report from the last line of its stdout
+// (the headless result); it is the only parser of that line. A failed result
+// is an error naming the log.
+func childOutcome(stdout []byte, runErr error, logPath string) (driver.RunReport, error) {
 	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
 	var rep driver.RunReport
 	if err := json.Unmarshal([]byte(strings.TrimSpace(lines[len(lines)-1])), &rep); err != nil || rep.Result == "" {
 		if runErr == nil {
 			runErr = errors.New("no headless result on its last stdout line")
 		}
-		return "", fmt.Errorf("story run ended without a result (%v); log: %s", runErr, logPath)
+		return driver.RunReport{}, fmt.Errorf("story run ended without a result (%v); log: %s", runErr, logPath)
 	}
 	if rep.Result == driver.ResultFailed {
 		msg := rep.Error
 		if rep.FailedStep != "" {
 			msg = rep.FailedStep + ": " + msg
 		}
-		return "", fmt.Errorf("%s; log: %s", msg, logPath)
+		return driver.RunReport{}, fmt.Errorf("%s; log: %s", msg, logPath)
 	}
-	return rep.Result, nil
+	return rep, nil
 }
