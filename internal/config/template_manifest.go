@@ -249,8 +249,20 @@ var FetchTemplateManifestFn = fetchTemplateManifest
 var ResolveTemplateRefFn = resolveTemplateRefErr
 
 func fetchTemplateManifest(ref string) ([]byte, error) {
+	return FetchTemplateFileFn(ref, templateManifestFile)
+}
+
+// FetchTemplateFileFn reads one repo-relative file of the template repo
+// (optivem/greeter) at ref, e.g. its sample manifest for
+// `gh optivem kickoff remove-sample`. A seam, like FetchTemplateManifestFn.
+var FetchTemplateFileFn = fetchTemplateFile
+
+// TemplateRepo is the template repo init copies (optivem/greeter).
+func TemplateRepo() string { return templateRepo }
+
+func fetchTemplateFile(ref, file string) ([]byte, error) {
 	cmd := exec.Command("gh", "api", "-H", "Accept: application/vnd.github.raw",
-		"repos/"+templateRepo+"/contents/"+templateManifestFile+"?ref="+url.QueryEscape(ref))
+		"repos/"+templateRepo+"/contents/"+file+"?ref="+url.QueryEscape(ref))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
