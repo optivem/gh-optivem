@@ -225,14 +225,63 @@ func specPathReplacements() [][2]string {
 // first gh-optivem*.yaml at shop's root, sorted, that has one) with shop's
 // system-test/<lang>/ paths flattened to the scaffold layout, or nil when no
 // config has one and no spec file either (the defaults then apply). A template
-// that still has spec.yaml (or spec-<lang>.yaml) and no spec: section is fatal:
-// its settings would be dropped silently. An unreadable or malformed config is
-// fatal too.
+// that still has spec.yaml (or spec-<lang>.yaml) and no spec: section has its
+// spec files migrated on a temporary copy (migratedSpecSection), so its
+// settings are never dropped. An unreadable or malformed config is fatal.
 func shopSpecSection(shop string) *yaml.Node {
 	if shop == "" {
 		return nil
 	}
-	files, err := filepath.Glob(filepath.Join(shop, "gh-optivem*.yaml"))
+	if sec, ok := configSpecSection(shop); ok {
+		return sec
+	}
+	if old, _ := filepath.Glob(filepath.Join(shop, "spec*.yaml")); len(old) > 0 {
+		return migratedSpecSection(shop, old)
+	}
+	return nil
+}
+
+// migratedSpecSection reads the spec settings of a template that still has
+// spec files (oldSpec) and no spec: section: it copies the template's
+// gh-optivem*.yaml and spec files to a temporary folder, runs the migrate-spec
+// logic there (the template itself is never changed: it may be the user's own
+// checkout) and returns the resulting spec: section, with a warning.
+//
+// TODO(optivem/greeter#178): remove this fallback (back to a fatal error) once
+// the greeter release that gh-optivem pins has the spec: section; it exists so
+// a gh-optivem release can ship before greeter migrates (optivem/gh-optivem#503).
+func migratedSpecSection(shop string, oldSpec []string) *yaml.Node {
+	tmp, err := os.MkdirTemp("", "gh-optivem-spec-migrate-")
+	if err != nil {
+		log.Fatalf("Make a folder to migrate the template's spec files: %v", err)
+	}
+	defer os.RemoveAll(tmp)
+	configs, err := filepath.Glob(filepath.Join(shop, "gh-optivem*.yaml"))
+	if err != nil {
+		log.Fatalf("List shop's gh-optivem configs: %v", err)
+	}
+	for _, src := range append(configs, oldSpec...) {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			log.Fatalf("Read %s: %v", src, err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, filepath.Base(src)), data, 0o644); err != nil {
+			log.Fatalf("Copy %s to migrate it: %v", src, err)
+		}
+	}
+	if _, err := spec.MigrateDir(tmp); err != nil {
+		log.Fatalf("The template at %s still has %s and no gh-optivem*.yaml with a spec: section, and migrating it failed: %v. Run `gh optivem migrate spec` in the template repo and scaffold from a ref that has the spec: section.", shop, filepath.Base(oldSpec[0]), err)
+	}
+	log.Warnf("The template at %s still has %s and no spec: section in its gh-optivem configs; its spec settings were migrated for this scaffold. Run `gh optivem migrate spec` in the template repo.", shop, filepath.Base(oldSpec[0]))
+	sec, _ := configSpecSection(tmp)
+	return sec
+}
+
+// configSpecSection returns the spec: section of the first gh-optivem*.yaml in
+// dir (sorted) that has one, its system-test/<lang>/ paths flattened, and
+// whether one was found. An unreadable or malformed config is fatal.
+func configSpecSection(dir string) (*yaml.Node, bool) {
+	files, err := filepath.Glob(filepath.Join(dir, "gh-optivem*.yaml"))
 	if err != nil {
 		log.Fatalf("List shop's gh-optivem configs: %v", err)
 	}
@@ -262,12 +311,9 @@ func shopSpecSection(shop string) *yaml.Node {
 		if _, err := spec.ParseSection(flat.Content[0]); err != nil {
 			log.Fatalf("%s: %v", f, err)
 		}
-		return flat.Content[0]
+		return flat.Content[0], true
 	}
-	if old, _ := filepath.Glob(filepath.Join(shop, "spec*.yaml")); len(old) > 0 {
-		log.Fatalf("The template at %s still has %s and no gh-optivem*.yaml with a spec: section, so its spec settings would be dropped. Run `gh optivem migrate spec` in the template repo and scaffold from a ref that has the spec: section.", shop, filepath.Base(old[0]))
-	}
-	return nil
+	return nil, false
 }
 
 // copySpec copies the use-case markdown of the spec-coverage gate from the
