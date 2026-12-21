@@ -686,6 +686,11 @@ func TestWaitForPredecessor_EarlierRunsOpenPR(t *testing.T) {
 type statusTracker struct {
 	tracker.Tracker
 	status map[string]string
+	closed map[string]bool
+}
+
+func (s statusTracker) Closed(_ context.Context, handle string) (bool, error) {
+	return s.closed[handle], nil
 }
 
 func (s statusTracker) FindIssue(_ context.Context, id string) (tracker.Issue, error) {
@@ -701,7 +706,9 @@ func (s statusTracker) Status(_ context.Context, handle string) (string, error) 
 func TestStoryDone_AsksTheTrackerForTheStatus(t *testing.T) {
 	ctx := context.Background()
 	gh := statusTracker{status: map[string]string{"o/r#5": tracker.StatusDone, "o/r#6": tracker.StatusInAcceptanceStage}}
-	for id, want := range map[string]bool{"o/r#5": true, "o/r#6": false} {
+	gh.closed = map[string]bool{"o/r#7": true}
+	gh.status["o/r#7"] = tracker.StatusInAcceptanceStage // closed, but not labelled Done
+	for id, want := range map[string]bool{"o/r#5": true, "o/r#6": false, "o/r#7": true} {
 		if got, err := storyDone(gh)(ctx, id); err != nil || got != want {
 			t.Errorf("github-shaped %s: got %v, %v; want %v", id, got, err, want)
 		}
@@ -759,5 +766,23 @@ func TestRefreshWorktree_ReportsDirtyAndStatusFailureApart(t *testing.T) {
 	err = refreshWorktree(ctx, c, "origin/main")
 	if err == nil || !strings.Contains(err.Error(), "could not read the status of "+c.worktree) || strings.Contains(err.Error(), "uncommitted changes") {
 		t.Errorf("failing git status: err = %v", err)
+	}
+}
+
+// A closed story whose status is not Done is pruned, with the check pruneDone
+// really uses (optivem/gh-optivem#483).
+func TestPruneDone_RemovesAClosedStoryWithANonDoneStatus(t *testing.T) {
+	_, clone := originAndClone(t)
+	r := &storyRunner{root: clone, clones: []string{clone}, monoRepo: true}
+	ctx := context.Background()
+	l, _ := storyCheckouts(r.root, "", r.clones, "1", true)
+	if err := r.ensureWorktrees(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	tr := statusTracker{status: map[string]string{"1": tracker.StatusInAcceptanceStage}, closed: map[string]bool{"1": true}}
+	var out bytes.Buffer
+	r.pruneDone(ctx, storyDone(tr), &out)
+	if _, err := os.Stat(storyWorktree(clone, "1")); !os.IsNotExist(err) {
+		t.Errorf("the closed story's worktree must be removed: %v (%s)", err, out.String())
 	}
 }

@@ -139,6 +139,7 @@ func (t *Tracker) resolveRepo(ctx context.Context) (string, error) {
 // restIssue is the part of the REST issue payload the workflow methods read.
 type restIssue struct {
 	Number      int             `json:"number"`
+	State       string          `json:"state"`
 	Title       string          `json:"title"`
 	HTMLURL     string          `json:"html_url"`
 	PullRequest json.RawMessage `json:"pull_request"`
@@ -1128,6 +1129,24 @@ func (t *Tracker) Status(ctx context.Context, handle string) (string, error) {
 		return "", err
 	}
 	return t.issueStatus(ctx, repo, num)
+}
+
+// Closed reports whether the issue identified by handle is closed
+// (tracker.ClosedReader).
+func (t *Tracker) Closed(ctx context.Context, handle string) (bool, error) {
+	repo, num, err := decodeHandle(handle)
+	if err != nil {
+		return false, err
+	}
+	out, err := t.gh.Run(ctx, "api", "-H", apiVersionHeader, issuePath(repo, num))
+	if err != nil {
+		return false, fmt.Errorf("github: read issue %s#%d: %w", repo, num, err)
+	}
+	var ri restIssue
+	if err := json.Unmarshal(out, &ri); err != nil {
+		return false, fmt.Errorf("github: parse issue %s#%d: %w", repo, num, err)
+	}
+	return ri.State == "closed", nil
 }
 
 // restComment is a REST issue comment.

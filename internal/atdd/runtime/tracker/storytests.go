@@ -48,6 +48,13 @@ type StatusReader interface {
 	Status(ctx context.Context, handle string) (string, error)
 }
 
+// ClosedReader is the optional capability of a backend whose tickets can be
+// closed apart from their status (a closed GitHub issue): Closed reports
+// whether the ticket is closed.
+type ClosedReader interface {
+	Closed(ctx context.Context, handle string) (bool, error)
+}
+
 // StoryTestsHeading heads the comment that records a story's tests: the
 // fenced block right after it lists the test names, one per line.
 const StoryTestsHeading = "### Story tests"

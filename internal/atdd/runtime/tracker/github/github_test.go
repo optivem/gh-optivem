@@ -813,3 +813,14 @@ func TestClaim_UntellableStatusFails(t *testing.T) {
 		}
 	}
 }
+
+// Closed reads the issue state, whatever its status labels say.
+func TestClosed_ReadsTheIssueState(t *testing.T) {
+	for state, want := range map[string]bool{"closed": true, "open": false} {
+		read := []byte(fmt.Sprintf(`{"number":42,"state":%q,"labels":[{"name":"status:code-in-progress"}]}`, state))
+		got, err := mustNew(t, repoURL, claimRunner(t, read)).Closed(context.Background(), "optivem/shop#42")
+		if err != nil || got != want {
+			t.Errorf("state %s: got %v, %v; want %v", state, got, err, want)
+		}
+	}
+}

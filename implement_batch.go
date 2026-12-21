@@ -795,8 +795,8 @@ func (r *storyRunner) pruneDone(ctx context.Context, isDone func(ctx context.Con
 }
 
 // storyDone returns the check pruneDone uses: whether the story is Done, as
-// the tracker reports its status (tracker.StatusReader), whatever the tracker
-// or the shape of the issue handle.
+// the tracker reports it: closed (tracker.ClosedReader) or its status is Done
+// (tracker.StatusReader), whatever the tracker or the shape of the issue handle.
 func storyDone(tr tracker.Tracker) func(ctx context.Context, id string) (bool, error) {
 	return func(ctx context.Context, id string) (bool, error) {
 		sr, ok := tr.(tracker.StatusReader)
@@ -806,6 +806,16 @@ func storyDone(tr tracker.Tracker) func(ctx context.Context, id string) (bool, e
 		i, err := tr.FindIssue(ctx, id)
 		if err != nil {
 			return false, err
+		}
+		// A closed story is Done whatever its status says (or cannot say).
+		if cr, ok := tr.(tracker.ClosedReader); ok {
+			closed, err := cr.Closed(ctx, i.Handle)
+			if err != nil {
+				return false, err
+			}
+			if closed {
+				return true, nil
+			}
 		}
 		status, err := sr.Status(ctx, i.Handle)
 		if err != nil {
