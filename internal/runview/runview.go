@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -353,13 +354,17 @@ func runningNow(cur *driver.RunCurrent) string {
 // exact node stack running now; without it the running node is guessed from
 // the last finished step.
 func diagrams(eng *statemachine.Engine, steps []driver.RunStep, current *driver.RunCurrent, running, failed bool) []diagramData {
-	status := map[string]string{} // "process/NODE" -> class
-	count := map[string]int{}     // leaf frame -> times it ran
+	status := map[string]string{}  // "process/NODE" -> class
+	count := map[string]int{}      // leaf frame -> times it ran
+	items := map[string][]string{} // source frame -> the channels its clones ran for
+	canon := func(path []string) []string { return sourcePath(eng, path, items) }
 	var order []string
 	seen := map[string]bool{}
 	lastErr := -1
+	paths := make([][]string, len(steps)) // each step's path, clones mapped to their source
 	for i, s := range steps {
-		for _, f := range s.Path {
+		paths[i] = canon(s.Path)
+		for _, f := range paths[i] {
 			if _, ok := status[f]; !ok {
 				status[f] = nodeDone
 			}
@@ -368,8 +373,8 @@ func diagrams(eng *statemachine.Engine, steps []driver.RunStep, current *driver.
 				order = append(order, p)
 			}
 		}
-		if n := len(s.Path); n > 0 {
-			leaf := s.Path[n-1]
+		if n := len(paths[i]); n > 0 {
+			leaf := paths[i][n-1]
 			count[leaf]++
 			if s.Error != "" {
 				status[leaf] = nodeFailed
@@ -381,13 +386,13 @@ func diagrams(eng *statemachine.Engine, steps []driver.RunStep, current *driver.
 	}
 	// A failed run: the chain down to the last failed step failed with it.
 	if failed && lastErr >= 0 {
-		for _, f := range steps[lastErr].Path {
+		for _, f := range paths[lastErr] {
 			status[f] = nodeFailed
 		}
 	}
 	// A running run with a marker: every frame of its stack runs now.
 	if current != nil {
-		for _, f := range current.Path {
+		for _, f := range canon(current.Path) {
 			status[f] = nodeCurrent
 			if p := processOf(f); !seen[p] {
 				seen[p] = true
@@ -397,7 +402,7 @@ func diagrams(eng *statemachine.Engine, steps []driver.RunStep, current *driver.
 	} else if running && len(steps) > 0 {
 		// No marker: the run is still inside the sub-flows its last step
 		// ran under.
-		p := steps[len(steps)-1].Path
+		p := paths[len(paths)-1]
 		for i := 0; i+1 < len(p); i++ {
 			status[p[i]] = nodeCurrent
 		}
@@ -409,7 +414,45 @@ func diagrams(eng *statemachine.Engine, steps []driver.RunStep, current *driver.
 		if proc != nil && proc.Name != "" {
 			name = proc.Name
 		}
-		out = append(out, diagramData{ID: id, Name: name, Mermaid: htmlview.MermaidBlock(processMermaid(id, proc, status, count))})
+		out = append(out, diagramData{ID: id, Name: name, Mermaid: htmlview.MermaidBlock(processMermaid(id, proc, status, count, items))})
+	}
+	return out
+}
+
+// sourcePath maps each frame of path that names a node a load-time unroll
+// cloned per channel (or per external system), and that the static process
+// does not hold, back to the node it was cloned from
+// (statemachine.UnrolledSource), so the run marks that node on the diagram
+// instead of a standalone box. The clone's channel is added to items under
+// the source frame, in first-seen order, for the node's label. path itself
+// is left unchanged.
+func sourcePath(eng *statemachine.Engine, path []string, items map[string][]string) []string {
+	out := make([]string, len(path))
+	for i, f := range path {
+		out[i] = f
+		pid, nid, ok := strings.Cut(f, "/")
+		if !ok {
+			continue
+		}
+		proc := eng.Processes[pid]
+		if proc == nil {
+			continue
+		}
+		if _, known := proc.Nodes[nid]; known {
+			continue
+		}
+		anchor, item, ok := statemachine.UnrolledSource(pid, nid)
+		if !ok {
+			continue
+		}
+		if _, known := proc.Nodes[anchor]; !known {
+			continue
+		}
+		src := pid + "/" + anchor
+		out[i] = src
+		if !slices.Contains(items[src], item) {
+			items[src] = append(items[src], item)
+		}
 	}
 	return out
 }
@@ -425,7 +468,10 @@ func processOf(frame string) string {
 // reached carry their status class; a node the run reached that the process
 // definition does not hold (a node cloned at run time, e.g. per channel) is
 // drawn on its own, so no step goes missing from the picture.
-func processMermaid(id string, proc *statemachine.Process, status map[string]string, count map[string]int) string {
+//
+// A node whose run-time clones ran (see sourcePath) shows their channels in
+// its label, e.g. "Implement System (api, ui)".
+func processMermaid(id string, proc *statemachine.Process, status map[string]string, count map[string]int, items map[string][]string) string {
 	var b strings.Builder
 	b.WriteString("flowchart TD\n")
 	b.WriteString("classDef done fill:#dcf1e5,stroke:#1f7a4d,color:#1b1b1b\n")
@@ -464,6 +510,9 @@ func processMermaid(id string, proc *statemachine.Process, status map[string]str
 			label = n.Raw.Name
 		}
 		frame := prefix + nid
+		if its := items[frame]; len(its) > 0 {
+			label += " (" + strings.Join(its, ", ") + ")"
+		}
 		if c := count[frame]; c > 1 {
 			label += fmt.Sprintf(" ×%d", c)
 		}

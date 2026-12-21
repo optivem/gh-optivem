@@ -56,6 +56,30 @@ const (
 	redesignExternalSystemPerSystemProcess = "redesign-external-system-per-system"
 )
 
+// unrolledAnchors is every (process, anchor) the unrolls above rewrite, so a
+// reader of a run (the run view) can map a clone's node ID back to the node
+// of the static process-flow.yaml it was cloned from.
+var unrolledAnchors = map[string][]string{
+	changeSystemBehaviorProcess:                  {implementAndVerifySystemAnchor},
+	writeAcceptanceTestsAndSystemAdaptersProcess: {implementSystemDriverAdaptersAnchor},
+	implementExternalDriversIfNeededProcess:      {implementExternalDriverAdaptersAnchor},
+	redesignExternalSystemStructureProcess:       {redesignExternalSystemAnchor},
+}
+
+// UnrolledSource maps a node ID a load-time unroll synthesized
+// (<ANCHOR>_<ITEM>, see unrollAnchor) back to its source: the anchor node ID
+// in the static process and the item (channel or external system) it was
+// cloned for, lowercased as the config declares it. ok is false for any
+// other node ID.
+func UnrolledSource(processID, nodeID string) (anchorID, item string, ok bool) {
+	for _, anchor := range unrolledAnchors[processID] {
+		if rest, found := strings.CutPrefix(nodeID, anchor+"_"); found && rest != "" {
+			return anchor, strings.ToLower(rest), true
+		}
+	}
+	return "", "", false
+}
+
 // UnrollSystemChannels statically unrolls the channel loop in the
 // change-system-behavior CYCLE (plan 20260530-1702 Item 4, A2 per D7). The
 // channel set is project-declared (config `channels:`), so the unroll cannot

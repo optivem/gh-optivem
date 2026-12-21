@@ -314,3 +314,89 @@ func TestLastActivity_CountsTheMarker(t *testing.T) {
 		t.Fatalf("LastActivity = %v, want the marker's updated_at %v", got, beat)
 	}
 }
+
+const unrolledProcess = `
+processes:
+  change-system-behavior:
+    name: "Change System Behavior"
+    start: START
+    nodes:
+      - {id: START, type: start-event, name: "Start"}
+      - {id: IMPLEMENT_AND_VERIFY_SYSTEM, type: sub-flow, process: implement-and-verify-system, name: "Implement and Verify System"}
+      - {id: END, type: end-event, name: "Done"}
+    sequence-flows:
+      - {from: START, to: IMPLEMENT_AND_VERIFY_SYSTEM}
+      - {from: IMPLEMENT_AND_VERIFY_SYSTEM, to: END}
+  implement-and-verify-system:
+    name: "Implement and Verify System"
+    start: START
+    nodes:
+      - {id: START, type: start-event, name: "Start"}
+      - {id: IMPLEMENT, type: user-task, agent: system-implementer, name: "Implement System"}
+      - {id: END, type: end-event, name: "Done"}
+    sequence-flows:
+      - {from: START, to: IMPLEMENT}
+      - {from: IMPLEMENT, to: END}
+`
+
+// TestBuild_ChannelClonesMarkTheirSourceNode asserts a step recorded on a
+// channel-unrolled clone (IMPLEMENT_AND_VERIFY_SYSTEM_API, not in the static
+// process) marks the node it was cloned from, with its channels in the label,
+// and draws no standalone box for the clone (optivem/gh-optivem#513).
+func TestBuild_ChannelClonesMarkTheirSourceNode(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "20261221-150000")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steps := `{"name":"system-implementer","kind":"agent","channel":"api","elapsed_ns":1000000000,"started_at":"2026-12-21T15:00:00Z","path":["change-system-behavior/IMPLEMENT_AND_VERIFY_SYSTEM_API","implement-and-verify-system/IMPLEMENT"]}
+{"name":"system-implementer","kind":"agent","channel":"ui","elapsed_ns":1000000000,"started_at":"2026-12-21T15:00:01Z","path":["change-system-behavior/IMPLEMENT_AND_VERIFY_SYSTEM_UI","implement-and-verify-system/IMPLEMENT"]}
+`
+	for name, body := range map[string]string{"steps.jsonl": steps, "summary.md": "**Result:** ✅ succeeded\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eng, err := statemachine.LoadBytes([]byte(unrolledProcess))
+	if err != nil {
+		t.Fatalf("load process: %v", err)
+	}
+	var b bytes.Buffer
+	if err := Build(&b, Options{RunDir: dir, Engine: eng}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		"class n_IMPLEMENT_AND_VERIFY_SYSTEM done",
+		"Implement and Verify System (api, ui)",
+		"class n_IMPLEMENT done",
+		"Implement System ×2",
+		// The timeline still shows each step's channel.
+		`<td class="small">api</td>`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"n_IMPLEMENT_AND_VERIFY_SYSTEM_API", "n_IMPLEMENT_AND_VERIFY_SYSTEM_UI"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("page draws the clone %q as a standalone box", unwanted)
+		}
+	}
+}
+
+func TestUnrolledSource(t *testing.T) {
+	for _, c := range []struct {
+		proc, node, anchor, item string
+		ok                       bool
+	}{
+		{"change-system-behavior", "IMPLEMENT_AND_VERIFY_SYSTEM_API", "IMPLEMENT_AND_VERIFY_SYSTEM", "api", true},
+		{"write-acceptance-tests-and-system-adapters", "IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS_UI", "IMPLEMENT_AND_VERIFY_SYSTEM_DRIVER_ADAPTERS", "ui", true},
+		{"change-system-behavior", "IMPLEMENT_AND_VERIFY_SYSTEM", "", "", false},
+		{"main", "IMPLEMENT_AND_VERIFY_SYSTEM_API", "", "", false},
+	} {
+		anchor, item, ok := statemachine.UnrolledSource(c.proc, c.node)
+		if anchor != c.anchor || item != c.item || ok != c.ok {
+			t.Errorf("UnrolledSource(%q, %q) = %q, %q, %v; want %q, %q, %v", c.proc, c.node, anchor, item, ok, c.anchor, c.item, c.ok)
+		}
+	}
+}
