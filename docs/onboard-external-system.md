@@ -95,7 +95,7 @@ Check each changed compose file with `docker compose -f <file> config`: it fails
 
 ## 5. Point the system tests at it
 
-The tests reach the stub (to set it up and to verify calls) and, in the contract-real suite, the sandbox. Each language's test configuration reads one base URL per mode, like the existing system: `EMAIL_API_BASE_URL_STUB` and `EMAIL_API_BASE_URL_REAL` (greeter's Java `ConfigurationLoader`, the .NET and TypeScript configuration next to it), defaulting to the local stub (`http://localhost:9112/email`) and the sandbox URL. The contract-real tests read the sandbox key from `EMAIL_API_KEY`; locally, put it in your shell or the user-level `.env`, never in the repo.
+The tests reach the stub (to set it up and to verify calls) and, in the contract-real suite, the sandbox. Each language's test configuration reads one base URL per mode, like the existing system: `EMAIL_API_BASE_URL_STUB` and `EMAIL_API_BASE_URL_REAL` (greeter's Java `ConfigurationLoader`, the .NET and TypeScript configuration next to it), defaulting to the local stub (`http://localhost:9112/email`) and the sandbox URL. The defaults live in the test configuration files, one entry per file (greeter's Java: `test-config-{local,acceptance}-{stub,real}.yml` under `src/main/resources`, key `test.email.api.baseUrl`); the loader reads the entry and the `Configuration` class carries it to the driver. The contract-real tests read the sandbox key from `EMAIL_API_KEY`; locally, put it in your shell or the user-level `.env`, never in the repo.
 
 ## 6. The cloud stages: URL and secret
 
