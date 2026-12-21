@@ -244,3 +244,66 @@ func TestBuild_LinksTheUseCasesTheRunTouched(t *testing.T) {
 		t.Errorf("a run without use cases does not say so")
 	}
 }
+
+// TestBuild_MarkerNamesTheNodeRunningNow asserts a running run's step-start
+// marker (current.json, optivem/gh-optivem#511) marks that exact node as
+// running now, not the node guessed from the last finished step.
+func TestBuild_MarkerNamesTheNodeRunningNow(t *testing.T) {
+	dir := sampleRun(t, "")
+	marker := `{"path":["main/WRITE","write-code/COMPILE"],"started_at":"2026-12-21T14:42:03Z","updated_at":"2026-12-21T14:43:03Z"}`
+	if err := os.WriteFile(filepath.Join(dir, "current.json"), []byte(marker), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := build(t, dir)
+	for _, want := range []string{"class n_WRITE current", "class n_COMPILE current", "class n_RUN_AGENT done", "Running now: <span class=\"mono\">write-code/COMPILE since "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+	// An ended run ignores a marker left behind.
+	if err := os.WriteFile(filepath.Join(dir, "summary.md"), []byte("**Result:** ❌ failed: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out = build(t, dir)
+	if strings.Contains(out, "current\n") || strings.Contains(out, "Running now:") {
+		t.Errorf("an ended run's page marks a node as running now")
+	}
+	// A malformed marker fails loudly.
+	if err := os.WriteFile(filepath.Join(dir, "current.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := statemachine.LoadBytes([]byte(sampleProcess))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Build(&bytes.Buffer{}, Options{RunDir: dir, Engine: eng}); err == nil {
+		t.Errorf("a malformed marker should fail the build")
+	}
+}
+
+// TestLastActivity_CountsTheMarker asserts the marker's updated_at counts as
+// activity, so a long step that writes no other file is not called stopped.
+func TestLastActivity_CountsTheMarker(t *testing.T) {
+	dir := sampleRun(t, "")
+	old := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	for _, f := range []string{"steps.jsonl", "summary.jsonl"} {
+		if err := os.Chtimes(filepath.Join(dir, f), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	beat := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	marker := filepath.Join(dir, "current.json")
+	if err := os.WriteFile(marker, []byte(`{"path":["main/WRITE"],"started_at":"`+old.UTC().Format(time.RFC3339Nano)+`","updated_at":"`+beat.Format(time.RFC3339Nano)+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(marker, old, old); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LastActivity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(beat) {
+		t.Fatalf("LastActivity = %v, want the marker's updated_at %v", got, beat)
+	}
+}

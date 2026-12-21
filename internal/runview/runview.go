@@ -117,7 +117,10 @@ func UseCases(runDir string) ([]string, error) {
 
 // LastActivity returns the newest modification time of the files in the run
 // directory, the page itself left out: the last time the run wrote anything.
-// Zero when the directory holds no other file.
+// The step-start marker (current.json) counts too, by its updated_at as well
+// as its mtime: the driver refreshes it while a node runs, so a long step
+// that writes nothing else is still activity. Zero when the directory holds
+// no other file.
 func LastActivity(runDir string) (time.Time, error) {
 	entries, err := os.ReadDir(runDir)
 	if err != nil {
@@ -135,6 +138,13 @@ func LastActivity(runDir string) (time.Time, error) {
 		if info.ModTime().After(last) {
 			last = info.ModTime()
 		}
+	}
+	cur, err := driver.LoadRunCurrent(runDir)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if cur != nil && cur.UpdatedAt.After(last) {
+		last = cur.UpdatedAt
 	}
 	if last.IsZero() {
 		// No file written yet: the run dir's own mtime is its last activity,
@@ -183,6 +193,10 @@ func Build(w io.Writer, o Options) error {
 	if err != nil {
 		return err
 	}
+	current, err := driver.LoadRunCurrent(o.RunDir)
+	if err != nil {
+		return err
+	}
 	ucIDs, err := UseCases(o.RunDir)
 	if err != nil {
 		return err
@@ -202,6 +216,11 @@ func Build(w io.Writer, o Options) error {
 		running = false
 		quiet = o.QuietSince.Local().Format("2006-01-02 15:04:05")
 	}
+	// The marker names the node running now only while the run goes on; a
+	// run that ended or went quiet keeps a stale one at most.
+	if !running || current == nil || len(current.Path) == 0 {
+		current = nil
+	}
 
 	var body bytes.Buffer
 	data := pageData{
@@ -213,7 +232,8 @@ func Build(w io.Writer, o Options) error {
 		RefreshS:   int(refresh.Seconds()),
 		Ticket:     ticketOf(dispatches),
 		KPIs:       kpis(steps, dispatches, running, now()),
-		Processes:  diagrams(o.Engine, steps, running, status == StatusFailed),
+		RunningNow: runningNow(current),
+		Processes:  diagrams(o.Engine, steps, current, running, status == StatusFailed),
 		Steps:      stepRows(steps),
 		Dispatches: dispatchRows(dispatches),
 		UseCases:   useCases,
@@ -312,9 +332,25 @@ type diagramData struct {
 	Mermaid  template.HTML
 }
 
+// runningNow is the status line naming the node running now, from the
+// step-start marker; empty without one.
+func runningNow(cur *driver.RunCurrent) string {
+	if cur == nil {
+		return ""
+	}
+	s := cur.Path[len(cur.Path)-1]
+	if !cur.StartedAt.IsZero() {
+		s += " since " + cur.StartedAt.Local().Format("15:04:05")
+	}
+	return s
+}
+
 // diagrams draws every process the run entered, in the order the run first
 // entered it, with each node the run reached marked done, failed or current.
-func diagrams(eng *statemachine.Engine, steps []driver.RunStep, running, failed bool) []diagramData {
+// current, the step-start marker of a running run (nil otherwise), names the
+// exact node stack running now; without it the running node is guessed from
+// the last finished step.
+func diagrams(eng *statemachine.Engine, steps []driver.RunStep, current *driver.RunCurrent, running, failed bool) []diagramData {
 	status := map[string]string{} // "process/NODE" -> class
 	count := map[string]int{}     // leaf frame -> times it ran
 	var order []string
@@ -347,8 +383,18 @@ func diagrams(eng *statemachine.Engine, steps []driver.RunStep, running, failed 
 			status[f] = nodeFailed
 		}
 	}
-	// A running run is still inside the sub-flows its last step ran under.
-	if running && len(steps) > 0 {
+	// A running run with a marker: every frame of its stack runs now.
+	if current != nil {
+		for _, f := range current.Path {
+			status[f] = nodeCurrent
+			if p := processOf(f); !seen[p] {
+				seen[p] = true
+				order = append(order, p)
+			}
+		}
+	} else if running && len(steps) > 0 {
+		// No marker: the run is still inside the sub-flows its last step
+		// ran under.
 		p := steps[len(steps)-1].Path
 		for i := 0; i+1 < len(p); i++ {
 			status[p[i]] = nodeCurrent
@@ -559,6 +605,7 @@ type pageData struct {
 	Run, Status, Ticket string
 	Quiet               string
 	Running             bool
+	RunningNow          string
 	RefreshMS           int64
 	RefreshS            int
 	KPIs                []kpi
@@ -579,6 +626,7 @@ var bodyTmpl = template.Must(template.New("run").Parse(`<style>
 <div class="stack">
 <div class="panel">
   <div class="between"><h2>Status: {{if .Quiet}}no activity since {{.Quiet}}{{else}}{{.Status}}{{end}}</h2>{{if .Running}}<span class="live"><i></i>Live · refreshes every {{.RefreshS}} s</span>{{end}}</div>
+  {{- if .RunningNow}}<p class="small">Running now: <span class="mono">{{.RunningNow}}</span></p>{{end}}
   <div class="kpis rv-kpis">{{range .KPIs}}<div class="kpi"><b>{{.Value}}</b><span>{{.Label}}</span></div>{{end}}</div>
 </div>
 <div class="panel">

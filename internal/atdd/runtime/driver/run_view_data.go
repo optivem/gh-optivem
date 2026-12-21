@@ -4,6 +4,7 @@
 package driver
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -117,4 +118,35 @@ func LoadRunDispatches(runDir string) ([]RunDispatch, error) {
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+// RunCurrent is the run's step-start marker (current.json): the node stack
+// executing now.
+type RunCurrent struct {
+	// Path is the "process/NODE" frames executing now, outermost first, the
+	// node running now last.
+	Path []string
+	// StartedAt is when the node running now started; UpdatedAt is when the
+	// marker was last written (node entry, exit or heartbeat). Zero when
+	// the field is absent or malformed.
+	StartedAt, UpdatedAt time.Time
+}
+
+// LoadRunCurrent reads <runDir>/current.json. A missing file is not an error
+// (no node runs now, or the run predates the marker): it returns nil. A
+// marker that is not valid JSON is an error.
+func LoadRunCurrent(runDir string) (*RunCurrent, error) {
+	path := filepath.Join(runDir, CurrentMarkerFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read step-start marker: %w", err)
+	}
+	var m currentMarker
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("decode step-start marker %s: %w", path, err)
+	}
+	return &RunCurrent{Path: m.Path, StartedAt: parseStartedAt(m.StartedAt), UpdatedAt: parseStartedAt(m.UpdatedAt)}, nil
 }
