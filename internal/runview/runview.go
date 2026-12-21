@@ -91,6 +91,15 @@ func LastActivity(runDir string) (time.Time, error) {
 			last = info.ModTime()
 		}
 	}
+	if last.IsZero() {
+		// No file written yet: the run dir's own mtime is its last activity,
+		// so a run that died before writing anything still goes stale.
+		info, err := os.Stat(runDir)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("stat run dir: %w", err)
+		}
+		last = info.ModTime()
+	}
 	return last, nil
 }
 

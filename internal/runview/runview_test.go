@@ -174,3 +174,18 @@ func TestBuild_EmptyRunAndRequiredOptions(t *testing.T) {
 		t.Errorf("missing engine should fail")
 	}
 }
+
+func TestLastActivity_EmptyRunDirFallsBackToDirMtime(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(dir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LastActivity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IsZero() || !got.Equal(old) {
+		t.Fatalf("LastActivity(empty dir) = %v, want the dir mtime %v", got, old)
+	}
+}
