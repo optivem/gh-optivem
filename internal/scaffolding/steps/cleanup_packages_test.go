@@ -47,6 +47,25 @@ func assertCleanupPackages(t *testing.T, repoDir, want string) {
 	if got := strings.Count(content, "container-packages: "+want+"\n"); got != 2 {
 		t.Errorf("%s: want both container-packages inputs = %q, got %d matches:\n%s", repoDir, want, got, content)
 	}
+	for _, in := range []string{"          packages-token: ${{ secrets.GHCR_TOKEN }}\n", "          token: ${{ secrets.GHCR_TOKEN }}\n"} {
+		if got := strings.Count(content, in); got != 1 {
+			t.Errorf("%s: want %q once (the package calls read the PAT-pushed packages), got %d:\n%s", repoDir, in, got, content)
+		}
+	}
+}
+
+func TestCleanupPackagesTokenIsIdempotent(t *testing.T) {
+	once := cleanupPackagesToken(shopCleanupYML)
+	if twice := cleanupPackagesToken(once); twice != once {
+		t.Errorf("second pass changed the file:\n%s", twice)
+	}
+	want := "        uses: optivem/actions/cleanup-prereleases@v1\n" +
+		"        with:\n" +
+		"          container-packages: shop/monolith-system-java,shop/multitier-backend-java,shop/multitier-frontend-react\n" +
+		"          packages-token: ${{ secrets.GHCR_TOKEN }}\n"
+	if !strings.Contains(once, want) {
+		t.Errorf("packages-token not right under container-packages:\n%s", once)
+	}
 }
 
 func TestRewriteCleanupPackagesForAllRepos(t *testing.T) {

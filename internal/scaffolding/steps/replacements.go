@@ -169,6 +169,7 @@ func rewriteCleanupPackages(repoDir string, packages ...string) {
 		value = strings.ToLower(strings.Join(packages, ","))
 	}
 	updated := cleanupContainerPackagesRE.ReplaceAllString(string(data), "${1} "+value)
+	updated = cleanupPackagesToken(updated)
 	if updated == string(data) {
 		return
 	}
@@ -176,6 +177,64 @@ func rewriteCleanupPackages(repoDir string, packages ...string) {
 		log.Fatalf("Failed to write %s: %v", path, err)
 	}
 	log.Successf("Cleanup packages: %s -> %s", path, value)
+}
+
+// cleanupPackagesTokenInput names, per cleanup action, the input that carries
+// the token for its GHCR package API calls.
+var cleanupPackagesTokenInput = map[string]string{
+	"cleanup-prereleases":           "packages-token",
+	"cleanup-ghcr-orphan-manifests": "token",
+}
+
+// cleanupUsesRE captures the action name of an optivem/actions `uses:` line.
+var cleanupUsesRE = regexp.MustCompile(`^\s*(?:- )?uses: optivem/actions/([\w-]+)@`)
+
+// cleanupPackagesToken gives each cleanup step that lists container-packages
+// the GHCR_TOKEN secret for its package calls. A scaffolded repo pushes its
+// images with GHCR_TOKEN, and on a personal account the repo's GITHUB_TOKEN gets
+// a 404 on those packages (optivem/gh-optivem#505). GHCR_TOKEN is owner-wide,
+// so it reads the packages in multirepo too. The release and tag cleanup keeps
+// GITHUB_TOKEN. The input goes right under container-packages, same indent; a
+// step that already sets it is left alone.
+func cleanupPackagesToken(text string) string {
+	lines := strings.SplitAfter(text, "\n")
+	var out []string
+	action := ""
+	for i, line := range lines {
+		out = append(out, line)
+		if m := cleanupUsesRE.FindStringSubmatch(line); m != nil {
+			action = m[1]
+			continue
+		}
+		input, ok := cleanupPackagesTokenInput[action]
+		if !ok || !cleanupContainerPackagesRE.MatchString(strings.TrimRight(line, "\r\n")) {
+			continue
+		}
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		if stepSetsInput(lines[i+1:], indent, input) {
+			continue
+		}
+		nl := "\n"
+		if strings.HasSuffix(line, "\r\n") {
+			nl = "\r\n"
+		}
+		out = append(out, indent+input+": ${{ secrets.GHCR_TOKEN }}"+nl)
+	}
+	return strings.Join(out, "")
+}
+
+// stepSetsInput reports whether the `with:` inputs that follow (lines at
+// indent) already set input.
+func stepSetsInput(rest []string, indent, input string) bool {
+	for _, l := range rest {
+		if !strings.HasPrefix(l, indent) || strings.HasPrefix(strings.TrimPrefix(l, indent), " ") {
+			return false
+		}
+		if strings.HasPrefix(strings.TrimPrefix(l, indent), input+":") {
+			return true
+		}
+	}
+	return false
 }
 
 // ReplaceNamespaces swaps the 6 company placeholder forms (MyCompany / myCompany
