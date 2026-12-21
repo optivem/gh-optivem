@@ -148,17 +148,128 @@ func TestRemoveSample_RedCommitStageAndLeftoversExitNonZero(t *testing.T) {
 	}
 }
 
-func TestRemoveSample_RefusesMultirepoWithoutDeleting(t *testing.T) {
+func TestRemoveSample_MultirepoWithoutTheCloneDeletesNothing(t *testing.T) {
 	root := removeSampleRepo(t)
 	compiles := stubRemoveSampleSeams(t, root, nil)
 	s := javaMonolith
 	s.Multirepo = true
 	err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: s, Publisher: greenPublisher(), Stdout: &bytes.Buffer{}})
-	if err == nil || !strings.Contains(err.Error(), "multirepo") || !strings.Contains(err.Error(), "system/src/main/java/com/acme/yoga/core (system repo)") {
+	if err == nil || !strings.Contains(err.Error(), "nothing was deleted") || !strings.Contains(err.Error(), "system/src/main/java/com/acme/yoga/core (system repo)") {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "docs/use-cases/UC-000-greet-user")); err != nil || *compiles != 0 {
-		t.Errorf("a refused multirepo removal changed something: %v, compiles=%d", err, *compiles)
+		t.Errorf("a removal with a clone missing changed something: %v, compiles=%d", err, *compiles)
+	}
+}
+
+// writeFiles writes repo-relative files under root.
+func writeFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for rel, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// multirepoSample seeds a multirepo monolith: the main repo with the use
+// cases and the system tests, and a sibling system clone with the system code
+// and its own gh-optivem.yaml.
+func multirepoSample(t *testing.T) (main, system string) {
+	t.Helper()
+	parent := t.TempDir()
+	main, system = filepath.Join(parent, "yoga"), filepath.Join(parent, "yoga-system")
+	writeFiles(t, main, map[string]string{
+		"docs/use-cases/UC-000-greet-user/acceptance-criteria.md": "UC-000.1\n",
+		"docs/use-cases/README.md":                                "# Use cases\n<!-- optivem-sample:begin -->\n| UC-000 | Greet User |\n<!-- optivem-sample:end -->\n",
+	})
+	writeFiles(t, system, map[string]string{
+		"gh-optivem.yaml": "kind: system\n",
+		"system/src/main/java/com/acme/yoga/core/GreetingService.java": "class GreetingService {}\n",
+		"system/src/main/java/com/acme/yoga/App.java":                  "class App {\n  // optivem-sample:begin\n  GreetingService greetings;\n  // optivem-sample:end\n}\n",
+		"system/src/main/java/com/acme/yoga/Home.java":                 "// links to the greet page\n",
+	})
+	return main, system
+}
+
+func TestRemoveSample_MultirepoWorksInEverySiblingClone(t *testing.T) {
+	main, system := multirepoSample(t)
+	stubRemoveSampleSeams(t, main, nil)
+	var compiled []string
+	runCompile = func(r string) (string, error) {
+		compiled = append(compiled, filepath.Base(r))
+		if r == system {
+			return "BUILD FAILED: App.java:3", errors.New("exit status 1")
+		}
+		return "", nil
+	}
+	s := javaMonolith
+	s.Multirepo = true
+	var out bytes.Buffer
+	err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: main}, Sample: s, Clones: []SampleClone{{Repo: SampleRepoSystem, Root: system}}, Publisher: greenPublisher(), Stdout: &out})
+	if err == nil || !strings.Contains(err.Error(), "is red in yoga-system") || !strings.Contains(err.Error(), "1 leftover") {
+		t.Fatalf("err = %v\n%s", err, out.String())
+	}
+	for _, gone := range []string{filepath.Join(main, "docs/use-cases/UC-000-greet-user"), filepath.Join(system, "system/src/main/java/com/acme/yoga/core")} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("%s was not deleted", gone)
+		}
+	}
+	if app, _ := os.ReadFile(filepath.Join(system, "system/src/main/java/com/acme/yoga/App.java")); string(app) != "class App {\n}\n" {
+		t.Errorf("App.java in the system clone = %q", app)
+	}
+	if readme, _ := os.ReadFile(filepath.Join(main, "docs/use-cases/README.md")); string(readme) != "# Use cases\n" {
+		t.Errorf("README = %q", readme)
+	}
+	if strings.Join(compiled, ",") != "yoga,yoga-system" {
+		t.Errorf("compiled in %v, want each repo", compiled)
+	}
+	for _, want := range []string{"yoga: Deleted 1 of the 1 sample path(s)", "yoga-system: Deleted 1 of the 1 sample path(s)", "yoga-system: Stripped 1 marked sample region(s) in 1 file(s)", "yoga-system: The commit stage is red", "yoga-system/system/src/main/java/com/acme/yoga/Home.java:1: // links to the greet page"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestRemoveSample_MultirepoBrokenMarkerInACloneDeletesNothing(t *testing.T) {
+	main, system := multirepoSample(t)
+	compiles := stubRemoveSampleSeams(t, main, nil)
+	writeFiles(t, system, map[string]string{"system/Broken.java": "// optivem-sample:begin\n"})
+	s := javaMonolith
+	s.Multirepo = true
+	err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: main}, Sample: s, Clones: []SampleClone{{Repo: SampleRepoSystem, Root: system}}, Publisher: greenPublisher(), Stdout: &bytes.Buffer{}})
+	if err == nil || !strings.Contains(err.Error(), "yoga-system/system/Broken.java") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(main, "docs/use-cases/UC-000-greet-user")); err != nil || *compiles != 0 {
+		t.Errorf("deleted in the main repo despite a broken marker in a clone: %v, compiles=%d", err, *compiles)
+	}
+}
+
+func TestSampleClonesFor(t *testing.T) {
+	main, system := multirepoSample(t)
+	cfg := &projectconfig.Config{RepoStrategy: projectconfig.RepoStrategyMonoRepo}
+	if c, err := SampleClonesFor(cfg, main); err != nil || c != nil {
+		t.Errorf("monorepo: %v, %v", c, err)
+	}
+	cfg.RepoStrategy = projectconfig.RepoStrategyMultiRepo
+	cfg.System.Architecture = projectconfig.ArchMonolith
+	cfg.System.Repo = "acme/yoga-system"
+	if _, err := SampleClonesFor(cfg, main); err == nil || !strings.Contains(err.Error(), "repos:") {
+		t.Errorf("a multirepo config without repos: is accepted: %v", err)
+	}
+	cfg.LocalRepos = []projectconfig.RepoEntry{{Path: "../yoga"}, {Path: "../yoga-system"}}
+	c, err := SampleClonesFor(cfg, main)
+	if err != nil || len(c) != 1 || c[0].Repo != SampleRepoSystem || c[0].Root != system {
+		t.Fatalf("clones = %+v, err = %v", c, err)
+	}
+	cfg.LocalRepos = append(cfg.LocalRepos, projectconfig.RepoEntry{Path: "../yoga-frontend"})
+	if _, err := SampleClonesFor(cfg, main); err == nil || !strings.Contains(err.Error(), "../yoga-frontend") || !strings.Contains(err.Error(), "nothing was deleted") {
+		t.Errorf("a missing clone is not named: %v", err)
 	}
 }
 

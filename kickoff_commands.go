@@ -152,15 +152,16 @@ sample-only region of a shared file is marked with optivem-sample:begin /
 optivem-sample:end comment lines, which are stripped.
 
 It refuses before at least one of your kickoff stories is green: Done on the
-board (closed on GitHub). It refuses a multirepo project, naming the sample's
-paths in the other repos, and deletes nothing then.
+board (closed on GitHub). In a multirepo project it works in every sibling
+clone listed under repos: in gh-optivem.yaml; a listed clone that is not there
+stops it, naming the clone, and nothing is deleted anywhere.
 
-After deleting it runs the commit stage (gh optivem compile) and greps for
-leftover sample references (greet, UC-000; greeter's
+After deleting it runs, in each repo, the commit stage (gh optivem compile)
+and greps for leftover sample references (greet, UC-000; greeter's
 scripts/dry-run-sample-removal.allow lists the ones that may stay). A red
-commit stage or a leftover reference is reported, naming the failing files and
-lines, and the command exits non-zero; nothing is rolled back, so you fix them
-and commit.`,
+commit stage or a leftover reference is reported, naming the repo and the
+failing files and lines, and the command exits non-zero; nothing is rolled
+back, so you fix them and commit.`,
 		Example: `  gh optivem kickoff remove-sample`,
 		Args:    cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
@@ -226,7 +227,11 @@ func runKickoffRemoveSample(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	return kickoff.RemoveSample(cmd.Context(), kickoff.RemoveSampleOptions{Layout: layout, Sample: sample, Publisher: pub, Stdout: cmd.OutOrStdout()})
+	clones, err := kickoff.SampleClonesFor(cfg, root)
+	if err != nil {
+		return err
+	}
+	return kickoff.RemoveSample(cmd.Context(), kickoff.RemoveSampleOptions{Layout: layout, Sample: sample, Clones: clones, Publisher: pub, Stdout: cmd.OutOrStdout()})
 }
 
 func runKickoff(cmd *cobra.Command, f *kickoffFlags) error {

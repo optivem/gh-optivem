@@ -107,10 +107,86 @@ func SampleLayoutFor(cfg *projectconfig.Config, l Layout, frameworks func(lang s
 
 // RemoveSampleOptions configures one removal.
 type RemoveSampleOptions struct {
-	Layout    Layout
-	Sample    SampleLayout
+	Layout Layout
+	Sample SampleLayout
+	// Clones are a multirepo project's sibling clones (SampleClonesFor);
+	// empty for a monorepo.
+	Clones    []SampleClone
 	Publisher Publisher
 	Stdout    io.Writer
+}
+
+// SampleClone is a sibling clone of a multirepo project, listed under repos:
+// in gh-optivem.yaml: its absolute root, and the sample repo it holds (the
+// system, backend or frontend repo), or SampleRepoMain for a listed clone
+// that holds none of the sample's mapped paths (its marked regions are still
+// stripped).
+type SampleClone struct {
+	Repo SampleRepo
+	Root string
+}
+
+// SampleClonesFor finds a multirepo project's sibling clones from the repos:
+// list of its config, root being the folder of gh-optivem.yaml. Each listed
+// clone must be there: a missing one is an error naming it, so the removal
+// deletes nothing anywhere. A clone is matched to the system, backend or
+// frontend repo by its folder name, the repo name of that tier's slug (the
+// sibling-folder convention `config migrate` fills repos: with). A monorepo
+// has no sibling clones.
+func SampleClonesFor(cfg *projectconfig.Config, root string) ([]SampleClone, error) {
+	if cfg.RepoStrategy != projectconfig.RepoStrategyMultiRepo {
+		return nil, nil
+	}
+	if len(cfg.LocalRepos) == 0 {
+		return nil, fmt.Errorf("gh-optivem.yaml has no repos: list, which remove-sample needs to find the multirepo project's sibling clones (run `gh optivem config migrate` to fill it); nothing was deleted")
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the project root %s: %w", root, err)
+	}
+	tiers := map[string]SampleRepo{}
+	switch cfg.System.Architecture {
+	case projectconfig.ArchMonolith:
+		tiers[repoName(cfg.System.Repo)] = SampleRepoSystem
+	case projectconfig.ArchMultitier:
+		tiers[repoName(cfg.System.Backend.Repo)] = SampleRepoBackend
+		tiers[repoName(cfg.System.Frontend.Repo)] = SampleRepoFrontend
+	}
+	delete(tiers, "")
+	rootInfo, err := os.Stat(absRoot)
+	if err != nil {
+		return nil, fmt.Errorf("check the project root %s: %w", absRoot, err)
+	}
+	var clones []SampleClone
+	var missing []string
+	for _, e := range cfg.LocalRepos {
+		abs := filepath.FromSlash(e.Path)
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(absRoot, abs)
+		}
+		abs = filepath.Clean(abs)
+		info, err := os.Stat(abs)
+		if err != nil || !info.IsDir() {
+			missing = append(missing, fmt.Sprintf("%s (%s)", e.Path, abs))
+			continue
+		}
+		if os.SameFile(info, rootInfo) {
+			continue
+		}
+		clones = append(clones, SampleClone{Repo: tiers[filepath.Base(abs)], Root: abs})
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("these clones listed under repos: in gh-optivem.yaml are not here, so nothing was deleted; clone them, then run remove-sample again:\n  %s", strings.Join(missing, "\n  "))
+	}
+	return clones, nil
+}
+
+// repoName is the name part of an owner/name slug.
+func repoName(slug string) string {
+	if i := strings.LastIndex(slug, "/"); i >= 0 {
+		return slug[i+1:]
+	}
+	return slug
 }
 
 // OwnStoryGreen reports whether at least one kickoff story is done: in the
@@ -141,12 +217,14 @@ func OwnStoryGreen(ctx context.Context, p Publisher) (bool, error) {
 var ErrNoStoryGreen = errors.New("no kickoff story is Done yet: remove the greeting sample once your first own story is green (build one with `gh optivem implement`); until then the sample stays as a reference")
 
 // RemoveSample removes the greeting sample: after the guard (an own story
-// green) it reads greeter's manifest and allow list at the pinned ref, refuses
-// a multirepo layout (naming the paths in the other repos), deletes every
-// manifest path in the init layout, strips every marked sample region, runs
-// `gh optivem compile` and greps for leftover sample references (greet,
-// UC-000) minus greeter's allow list. A red compile or a leftover is reported
-// and returned as an error; nothing is rolled back.
+// green) it reads greeter's manifest and allow list at the pinned ref, maps
+// every manifest path to the layout `init` produced (in a multirepo project
+// also to the sibling clones of o.Clones; a path in a repo with no clone stops
+// it before anything is deleted), deletes them, strips every marked sample
+// region in every repo, then per repo runs `gh optivem compile` and greps for
+// leftover sample references (greet, UC-000) minus greeter's allow list. A
+// red compile or a leftover is reported, naming its repo, and returned as an
+// error; nothing is rolled back.
 func RemoveSample(ctx context.Context, o RemoveSampleOptions) error {
 	green, err := OwnStoryGreen(ctx, o.Publisher)
 	if err != nil {
@@ -173,42 +251,157 @@ func RemoveSample(ctx context.Context, o RemoveSampleOptions) error {
 		return err
 	}
 
-	var targets, elsewhere []string
+	repos := []*sampleRepoWork{{root: o.Layout.Root}}
+	byRepo := map[SampleRepo]*sampleRepoWork{SampleRepoMain: repos[0]}
+	for _, c := range o.Clones {
+		w := &sampleRepoWork{root: c.Root}
+		repos = append(repos, w)
+		if c.Repo != SampleRepoMain {
+			byRepo[c.Repo] = w
+		}
+	}
+	if len(repos) > 1 {
+		for _, w := range repos {
+			w.name = filepath.Base(w.root)
+		}
+	}
+
+	var unplaced []string
 	for _, p := range paths {
 		for _, t := range o.Sample.Map(p) {
-			if t.Repo != SampleRepoMain {
-				elsewhere = append(elsewhere, fmt.Sprintf("%s (%s repo)", t.Path, t.Repo))
+			w, ok := byRepo[t.Repo]
+			if !ok {
+				unplaced = append(unplaced, fmt.Sprintf("%s (%s repo)", t.Path, t.Repo))
 				continue
 			}
-			targets = append(targets, t.Path)
+			w.targets = append(w.targets, t.Path)
 		}
 	}
-	if len(elsewhere) > 0 {
-		return fmt.Errorf("remove-sample does not support a multirepo project yet: the sample also lives in other repos, so nothing was deleted. Paths in the other repos:\n  %s", strings.Join(elsewhere, "\n  "))
+	if len(unplaced) > 0 {
+		return fmt.Errorf("the sample also lives in a multirepo project's other repos, and no clone listed under repos: in gh-optivem.yaml holds them, so nothing was deleted (add their clones to repos:; `gh optivem config migrate` fills it). Paths in the other repos:\n  %s", strings.Join(unplaced, "\n  "))
 	}
 
-	// Every delete must stay inside the project: check them all before
+	// Every delete must stay inside its repo: check them all before
 	// anything is deleted.
-	for _, rel := range targets {
-		if err := checkInsideRoot(o.Layout.Root, rel); err != nil {
-			return fmt.Errorf("%w; nothing was deleted", err)
+	for _, w := range repos {
+		for _, rel := range w.targets {
+			if err := checkInsideRoot(w.root, rel); err != nil {
+				return fmt.Errorf("%s%w; nothing was deleted", w.prefix(), err)
+			}
 		}
 	}
 
-	// Strip in memory first: a broken marker pair stops the removal before
-	// anything is deleted.
-	files, err := listRepoFiles(o.Layout.Root)
+	// Strip in memory first: a broken marker pair in any repo stops the
+	// removal before anything is deleted.
+	for _, w := range repos {
+		if err := w.planStrips(); err != nil {
+			return err
+		}
+	}
+
+	for _, w := range repos {
+		if err := w.apply(); err != nil {
+			return err
+		}
+	}
+	for _, w := range repos {
+		fmt.Fprintf(o.Stdout, "%sDeleted %d of the %d sample path(s) listed in %s (the rest were already gone).\n", w.prefix(), w.deleted, len(w.targets), source)
+		fmt.Fprintf(o.Stdout, "%sStripped %d marked sample region(s) in %d file(s).\n", w.prefix(), w.regions, len(w.strips))
+	}
+
+	var problems []string
+	leftoverCount := 0
+	for i, w := range repos {
+		// A sibling clone without its own gh-optivem.yaml has no commit
+		// stage gh optivem can run.
+		compile := true
+		if i > 0 {
+			if _, err := os.Stat(filepath.Join(w.root, projectconfig.Path)); err != nil {
+				fmt.Fprintf(o.Stdout, "%sNo %s here, so the commit stage is not run in this repo.\n", w.prefix(), projectconfig.Path)
+				compile = false
+			}
+		}
+		if compile {
+			fmt.Fprintf(o.Stdout, "%sRunning the commit stage: gh optivem compile ...\n", w.prefix())
+			compileOut, compileErr := runCompile(w.root)
+			if compileErr != nil {
+				fmt.Fprintf(o.Stdout, "%sThe commit stage is red after the removal (%v):\n%s\n", w.prefix(), compileErr, strings.TrimSpace(compileOut))
+				in := ""
+				if w.name != "" {
+					in = " in " + w.name
+				}
+				problems = append(problems, "the commit stage (gh optivem compile) is red"+in+": fix the failing files above")
+			} else {
+				fmt.Fprintf(o.Stdout, "%sThe commit stage is green.\n", w.prefix())
+			}
+		}
+		leftovers, err := sampleLeftovers(Layout{Root: w.root}, allow)
+		if err != nil {
+			return err
+		}
+		if len(leftovers) > 0 {
+			fmt.Fprintf(o.Stdout, "%s%d line(s) still reference the sample (greet, UC-000):\n", w.prefix(), len(leftovers))
+			for _, l := range leftovers {
+				fmt.Fprintln(o.Stdout, "  "+w.path(l))
+			}
+			leftoverCount += len(leftovers)
+		}
+	}
+	if leftoverCount > 0 {
+		problems = append(problems, fmt.Sprintf("%d leftover sample reference(s) listed above", leftoverCount))
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("the greeting sample was removed, but %s; nothing was rolled back", strings.Join(problems, ", and "))
+	}
+	fmt.Fprintln(o.Stdout, "The greeting sample is removed. Review the changes and commit them.")
+	return nil
+}
+
+// sampleRepoWork is the removal's work in one repo: the sample paths to
+// delete and the files whose marked regions are stripped.
+type sampleRepoWork struct {
+	// name is the clone's folder name in a multirepo project, "" otherwise.
+	name    string
+	root    string
+	targets []string
+	strips  []strippedFile
+	regions int
+	deleted int
+}
+
+type strippedFile struct {
+	rel     string
+	content string
+}
+
+// prefix starts an output line about this repo: its name in a multirepo
+// project, nothing otherwise.
+func (w *sampleRepoWork) prefix() string {
+	if w.name == "" {
+		return ""
+	}
+	return w.name + ": "
+}
+
+// path names a repo-relative file: under the clone's folder name in a
+// multirepo project.
+func (w *sampleRepoWork) path(rel string) string {
+	if w.name == "" {
+		return rel
+	}
+	return w.name + "/" + rel
+}
+
+// planStrips strips every marked sample region of the repo's files in
+// memory; a broken marker pair is an error, and nothing is written.
+func (w *sampleRepoWork) planStrips() error {
+	l := Layout{Root: w.root}
+	files, err := listRepoFiles(w.root)
 	if err != nil {
 		return err
 	}
-	type stripped struct {
-		rel     string
-		content string
-	}
-	var strips []stripped
-	regions := 0
 	for _, rel := range files {
-		data, ok, err := readText(o.Layout.Abs(rel))
+		data, ok, err := readText(l.Abs(rel))
 		if err != nil {
 			return err
 		}
@@ -217,61 +410,38 @@ func RemoveSample(ctx context.Context, o RemoveSampleOptions) error {
 		}
 		out, n, err := StripSampleRegions(data)
 		if err != nil {
-			return fmt.Errorf("%s: %w; nothing was deleted", rel, err)
+			return fmt.Errorf("%s: %w; nothing was deleted", w.path(rel), err)
 		}
 		// A file the delete removes is not stripped: writing it back would
 		// re-create a deleted sample file.
-		if n > 0 && !underAny(rel, targets) {
-			strips = append(strips, stripped{rel, out})
-			regions += n
+		if n > 0 && !underAny(rel, w.targets) {
+			w.strips = append(w.strips, strippedFile{rel, out})
+			w.regions += n
 		}
 	}
+	return nil
+}
 
-	deleted := 0
-	for _, rel := range targets {
-		abs := o.Layout.Abs(rel)
+// apply deletes the repo's sample paths and writes its stripped files.
+func (w *sampleRepoWork) apply() error {
+	l := Layout{Root: w.root}
+	for _, rel := range w.targets {
+		abs := l.Abs(rel)
 		if _, err := os.Lstat(abs); errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {
-			return fmt.Errorf("check %s: %w", rel, err)
+			return fmt.Errorf("check %s: %w", w.path(rel), err)
 		}
 		if err := os.RemoveAll(abs); err != nil {
-			return fmt.Errorf("delete %s: %w", rel, err)
+			return fmt.Errorf("delete %s: %w", w.path(rel), err)
 		}
-		deleted++
+		w.deleted++
 	}
-	for _, s := range strips {
-		if err := os.WriteFile(o.Layout.Abs(s.rel), []byte(s.content), 0o644); err != nil {
-			return fmt.Errorf("strip the sample regions of %s: %w", s.rel, err)
+	for _, s := range w.strips {
+		if err := os.WriteFile(l.Abs(s.rel), []byte(s.content), 0o644); err != nil {
+			return fmt.Errorf("strip the sample regions of %s: %w", w.path(s.rel), err)
 		}
 	}
-	fmt.Fprintf(o.Stdout, "Deleted %d of the %d sample path(s) listed in %s (the rest were already gone).\n", deleted, len(targets), source)
-	fmt.Fprintf(o.Stdout, "Stripped %d marked sample region(s) in %d file(s).\n", regions, len(strips))
-
-	fmt.Fprintln(o.Stdout, "Running the commit stage: gh optivem compile ...")
-	compileOut, compileErr := runCompile(o.Layout.Root)
-	leftovers, err := sampleLeftovers(o.Layout, allow)
-	if err != nil {
-		return err
-	}
-	var problems []string
-	if compileErr != nil {
-		fmt.Fprintf(o.Stdout, "The commit stage is red after the removal (%v):\n%s\n", compileErr, strings.TrimSpace(compileOut))
-		problems = append(problems, "the commit stage (gh optivem compile) is red: fix the failing files above")
-	} else {
-		fmt.Fprintln(o.Stdout, "The commit stage is green.")
-	}
-	if len(leftovers) > 0 {
-		fmt.Fprintf(o.Stdout, "%d line(s) still reference the sample (greet, UC-000):\n", len(leftovers))
-		for _, l := range leftovers {
-			fmt.Fprintln(o.Stdout, "  "+l)
-		}
-		problems = append(problems, fmt.Sprintf("%d leftover sample reference(s) listed above", len(leftovers)))
-	}
-	if len(problems) > 0 {
-		return fmt.Errorf("the greeting sample was removed, but %s; nothing was rolled back", strings.Join(problems, ", and "))
-	}
-	fmt.Fprintln(o.Stdout, "The greeting sample is removed. Review the changes and commit them.")
 	return nil
 }
 
