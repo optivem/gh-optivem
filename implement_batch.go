@@ -34,7 +34,6 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/factory"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
-	"github.com/optivem/gh-optivem/internal/devworkflow/ticketstatus"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -791,27 +790,24 @@ func (r *storyRunner) pruneDone(ctx context.Context, isDone func(ctx context.Con
 	}
 }
 
-// storyDone returns the check pruneDone uses: whether the story is Done.
-// GitHub: its issue is closed or its native status is Done; markdown: its
-// file is in the done folder.
+// storyDone returns the check pruneDone uses: whether the story is Done, as
+// the tracker reports its status (tracker.StatusReader), whatever the tracker
+// or the shape of the issue handle.
 func storyDone(tr tracker.Tracker) func(ctx context.Context, id string) (bool, error) {
 	return func(ctx context.Context, id string) (bool, error) {
+		sr, ok := tr.(tracker.StatusReader)
+		if !ok {
+			return false, fmt.Errorf("the %T tracker cannot read a story's status", tr)
+		}
 		i, err := tr.FindIssue(ctx, id)
 		if err != nil {
 			return false, err
 		}
-		if owner, rest, ok := strings.Cut(i.Handle, "/"); ok {
-			repo, num, ok := strings.Cut(rest, "#")
-			n, convErr := strconv.Atoi(num)
-			if ok && convErr == nil {
-				iss, err := ticketstatus.GetIssue(ctx, nil, ticketstatus.Ref{Owner: owner, Repo: repo, Number: n})
-				if err != nil {
-					return false, err
-				}
-				return iss.Closed || iss.Status == tracker.StatusDone, nil
-			}
+		status, err := sr.Status(ctx, i.Handle)
+		if err != nil {
+			return false, err
 		}
-		return filepath.Base(filepath.Dir(i.Handle)) == "done", nil
+		return status == tracker.StatusDone, nil
 	}
 }
 

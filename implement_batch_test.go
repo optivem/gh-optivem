@@ -680,3 +680,50 @@ func TestWaitForPredecessor_EarlierRunsOpenPR(t *testing.T) {
 		t.Errorf("another use case must start: %v", err)
 	}
 }
+
+// statusTracker is a tracker whatever its handle shape: FindIssue returns the
+// id as the handle, Status reads a fixed map.
+type statusTracker struct {
+	tracker.Tracker
+	status map[string]string
+}
+
+func (s statusTracker) FindIssue(_ context.Context, id string) (tracker.Issue, error) {
+	return tracker.Issue{Handle: id}, nil
+}
+
+func (s statusTracker) Status(_ context.Context, handle string) (string, error) {
+	return s.status[handle], nil
+}
+
+// storyDone asks the tracker for the status, for a GitHub-shaped handle, a
+// markdown board and an arbitrary handle alike (optivem/gh-optivem#483).
+func TestStoryDone_AsksTheTrackerForTheStatus(t *testing.T) {
+	ctx := context.Background()
+	gh := statusTracker{status: map[string]string{"o/r#5": tracker.StatusDone, "o/r#6": tracker.StatusInAcceptanceStage}}
+	for id, want := range map[string]bool{"o/r#5": true, "o/r#6": false} {
+		if got, err := storyDone(gh)(ctx, id); err != nil || got != want {
+			t.Errorf("github-shaped %s: got %v, %v; want %v", id, got, err, want)
+		}
+	}
+
+	root := t.TempDir()
+	for rel := range map[string]string{"done/001-a.md": "", "backlog/002-b.md": ""} {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("# x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	md, err := markdown.New(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"001-a": true, "002-b": false} {
+		if got, err := storyDone(md)(ctx, id); err != nil || got != want {
+			t.Errorf("markdown %s: got %v, %v; want %v", id, got, err, want)
+		}
+	}
+}
