@@ -17,6 +17,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	trackergithub "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
@@ -369,22 +370,16 @@ func (p MarkdownPublisher) scan(dirs []string) ([]Created, error) {
 
 // Existing lists every kickoff story on the board, in any column.
 func (p MarkdownPublisher) Existing(context.Context) ([]Created, error) {
-	return p.scan(statusDirs(true))
+	return p.scan(markdown.StatusDirs())
 }
 
 // Open lists the kickoff stories not yet in the done column.
 func (p MarkdownPublisher) Open(context.Context) ([]Created, error) {
-	return p.scan(statusDirs(false))
-}
-
-// statusDirs is the board's status folders, every canonical status in flow
-// order, the done folder only with withDone.
-func statusDirs(withDone bool) []string {
 	var dirs []string
-	for _, s := range tracker.Statuses {
-		if s != tracker.StatusDone || withDone {
-			dirs = append(dirs, tracker.Slug(s))
+	for _, d := range markdown.StatusDirs() {
+		if d != tracker.Slug(tracker.StatusDone) {
+			dirs = append(dirs, d)
 		}
 	}
-	return dirs
+	return p.scan(dirs)
 }
