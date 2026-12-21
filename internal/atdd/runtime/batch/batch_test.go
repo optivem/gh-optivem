@@ -207,3 +207,28 @@ func TestRun_DeferredStoryIsNotStartedNotFailed(t *testing.T) {
 		t.Errorf("the other stories must run: %+v", results)
 	}
 }
+
+// A deferred story logs only "Not starting"; a started one logs "Starting" once.
+func TestRun_DeferredStoryLogsOnlyNotStarting(t *testing.T) {
+	var out bytes.Buffer
+	Run(context.Background(), Options{
+		Stories: []Story{{ID: "1", UseCase: "UC-1"}, {ID: "2"}},
+		Limit:   10,
+		Waiting: func(context.Context) (int, error) { return 0, nil },
+		RunStory: func(ctx context.Context, s Story) (string, error) {
+			if s.ID == "1" {
+				return "", Deferred("waits for the PR of #0 to merge")
+			}
+			Announce(ctx)
+			return "done", nil
+		},
+		Out: &out,
+	})
+	log := out.String()
+	if strings.Contains(log, "Starting #1") || !strings.Contains(log, "Not starting #1: waits for the PR of #0 to merge") {
+		t.Errorf("deferred story log:\n%s", log)
+	}
+	if strings.Count(log, "Starting #2") != 1 {
+		t.Errorf("started story log:\n%s", log)
+	}
+}

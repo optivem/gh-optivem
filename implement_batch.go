@@ -446,6 +446,7 @@ func (r *storyRunner) run(ctx context.Context, s batch.Story) (string, error) {
 	if err := r.waitForPredecessor(ctx, s); err != nil {
 		return "", err
 	}
+	batch.Announce(ctx)
 	layout, err := storyCheckouts(r.root, r.workspace, r.clones, s.ID, r.monoRepo)
 	if err != nil {
 		return "", err

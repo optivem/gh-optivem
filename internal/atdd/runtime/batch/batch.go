@@ -159,8 +159,13 @@ func Run(ctx context.Context, opts Options) []Result {
 					record(Result{Story: s, Reason: reason})
 					continue
 				}
-				out.printf("Starting %s%s: %d PR(s) waiting for review, limit %d.\n", s.Ref(), useCaseSuffix(s), waiting, opts.Limit)
-				outcome, err := runStory(ctx, opts.RunStory, s)
+				var once sync.Once
+				announce := func() {
+					once.Do(func() {
+						out.printf("Starting %s%s: %d PR(s) waiting for review, limit %d.\n", s.Ref(), useCaseSuffix(s), waiting, opts.Limit)
+					})
+				}
+				outcome, err := runStory(context.WithValue(ctx, announceKey{}, announce), opts.RunStory, s)
 				g.release()
 				if err != nil {
 					var deferred *DeferredError
@@ -169,10 +174,12 @@ func Run(ctx context.Context, opts Options) []Result {
 						record(Result{Story: s, Reason: deferred.Reason})
 						continue
 					}
+					announce()
 					out.printf("%s failed: %v (the other stories go on).\n", s.Ref(), err)
 					record(Result{Story: s, Started: true, Outcome: OutcomeFailed, Err: err})
 					continue
 				}
+				announce()
 				out.printf("%s: %s.\n", s.Ref(), outcome)
 				record(Result{Story: s, Started: true, Outcome: outcome})
 			}
@@ -185,6 +192,18 @@ func Run(ctx context.Context, opts Options) []Result {
 		ordered = append(ordered, results[s.ID])
 	}
 	return ordered
+}
+
+type announceKey struct{}
+
+// Announce tells the batch that the story passed its start checks (it is not
+// deferred) and is about to do work: the batch then logs "Starting <story>".
+// A RunStory that never calls it gets the line when it returns without
+// deferring, so a deferred story logs only "Not starting".
+func Announce(ctx context.Context) {
+	if f, ok := ctx.Value(announceKey{}).(func()); ok {
+		f()
+	}
 }
 
 // runStory runs one story, turning a panic into its failure so one story
