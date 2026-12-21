@@ -548,7 +548,7 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	// Node-path capture for the run view: applied after the step recorders
 	// so its wrap is outside them and a recorded step's path ends with the
 	// step's own node. See node_path.go.
-	wrapNodePaths(eng, runState)
+	wrapNodePaths(eng, runState, opts.Stderr)
 	if opts.Headless {
 		wrapHeadlessGateNames(eng)
 	}
@@ -2384,6 +2384,15 @@ type runState struct {
 	// ("process/NODE", outermost first), pushed and popped by
 	// wrapNodePaths. Guarded by mu. Copied into every step record.
 	nodePath []string
+	// nodeStarts holds the start instant of each nodePath frame, for the
+	// step-start marker (current.json, node_path.go). Guarded by mu.
+	nodeStarts []time.Time
+	// markerStderr receives step-start marker write warnings; nil drops
+	// them (test fixtures). Set by wrapNodePaths.
+	markerStderr io.Writer
+	// heartbeatStop / heartbeatDone control the goroutine that refreshes
+	// the marker while a node runs. Guarded by mu.
+	heartbeatStop, heartbeatDone chan struct{}
 }
 
 // dispatchRecord is one row in the end-of-run summary: which agent ran
