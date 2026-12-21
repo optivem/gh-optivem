@@ -73,6 +73,10 @@ func TestCharacterize_RedOldTestHandsUseCaseToHuman(t *testing.T) {
 		"action:check-baseline-tests",
 		"agent:legacy-use-case-diagram-writer",
 		"pr:Characterize UC-001: tests",
+		// optivem/gh-optivem#527: the red test is handed over, not edited, so
+		// the no-removed-assertions safety gate still runs and passes.
+		"action:check-no-assertion-removed",
+		"cmd:stop-system",
 	)
 	if len(tickets.created) != 1 || tickets.created[0] != actions.UseCaseTicketTitle("UC-009") {
 		t.Errorf("tickets created = %q, want UC-009's", tickets.created)
@@ -83,4 +87,32 @@ func TestCharacterize_RedOldTestHandsUseCaseToHuman(t *testing.T) {
 	if len(h.comments) != 1 || !strings.Contains(h.comments[0], actions.BaselineRedQuestion) || !strings.Contains(h.comments[0], "`shouldKeepOldDiscount`") {
 		t.Errorf("comments = %q, want the choice and the red test", h.comments)
 	}
+}
+
+// optivem/gh-optivem#527: handing a red old test to a person does not weaken
+// the no-removed-assertions safety gate: a removed assertion later in the
+// same run still halts it.
+func TestCharacterize_RedOldTestKeepsAssertionGate(t *testing.T) {
+	reg := actions.New()
+	actions.RegisterAll(reg, actions.Deps{
+		Config:         behaviourGuardConfig(),
+		Stdout:         &bytes.Buffer{},
+		Stderr:         &bytes.Buffer{},
+		BaselineTests:  redBaselineRunner{failing: map[string]bool{"shouldKeepOldDiscount": true}},
+		UseCaseTickets: &redBaselineTickets{},
+		Handoff:        &redBaselineHandoff{},
+	})
+	sc := happyScenario()
+	sc.baselineCheck = reg.Lookup(actions.ActionCheckBaselineTests)
+	sc.assertionRemovedAt = 2
+	run := runChar(t, "characterize", sc, func(ctx *statemachine.Context) {
+		ctx.Set(actions.CtxKeyCoverageBaselineTests, "UC-009: shouldKeepOldDiscount")
+	})
+	if run.err == nil || !strings.Contains(run.err.Error(), "ASSERTION_REMOVED_HALT") {
+		t.Fatalf("err = %v, want ASSERTION_REMOVED_HALT", run.err)
+	}
+	if run.count("action:check-baseline-tests") != 1 {
+		t.Errorf("check-baseline-tests ran %d times, want 1 (the hand-off came first)", run.count("action:check-baseline-tests"))
+	}
+	assertHaltedAtSafetyGate(t, run)
 }
