@@ -193,15 +193,14 @@ The JUnit XML results path is not set here: it is derived from the same config's
 
 ## 9. Gating
 
-The mode is chosen by the **pipeline stage**, never by branch. `--mode lenient|strict`.
+`--mode lenient|strict` (default `lenient`) is chosen by whoever runs the check. There is no permanent strict check per pipeline stage: trunk-based flow has no long-lived branch to hold a stricter gate, and the criteria are deleted once a story's tests are green. A scaffolded repo's stages run no `spec check`; the criteria are checked while the story is implemented (section 14, and [tbd.md](../tbd.md#spec-gating-inside-the-story)).
 
-| Stage | Mode | Blocks | Reports only |
-|---|---|---|---|
-| Commit stage (every push) | lenient | validate errors, Failing | Planned, In progress, Waived |
-| Acceptance stage | lenient | validate errors, Failing | Planned, In progress, Waived |
-| Release / promotion | strict | validate errors, Failing, any in-scope criterion not Verified, coverage below `--threshold` | Waived (until expiry) |
+| Mode | Blocks | Reports only |
+|---|---|---|
+| lenient | validate errors, Failing | Planned, In progress, Waived |
+| strict | validate errors, Failing, any in-scope criterion not Verified, coverage below `--threshold` | Waived (until expiry) |
 
-In strict mode, in-scope means: not excluded by an off flag and not waived (unexpired). Delivered criteria (section 7) are in scope and count in coverage, so coverage stays meaningful as criteria are deleted on green.
+Strict is for a check you run on purpose (for example a one-off audit of a repo that keeps its criteria). In strict mode, in-scope means: not excluded by an off flag and not waived (unexpired). Delivered criteria (section 7) are in scope and count in coverage, so coverage stays meaningful as criteria are deleted on green.
 
 ### Exit codes
 

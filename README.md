@@ -235,12 +235,12 @@ Once a story's acceptance tests are green, `implement` deletes the story's crite
 ```bash
 gh optivem spec validate                      # check the use-case markdown only
 gh optivem spec status                        # show states and coverage, never fails on the verdict
-gh optivem spec check --mode lenient          # commit/acceptance stage: blocks on validation errors and Failing
-gh optivem spec check --mode strict --threshold 95 --html spec-report.html   # release stage
+gh optivem spec check --mode lenient          # blocks on validation errors and Failing
+gh optivem spec check --mode strict --threshold 95 --html spec-report.html   # also blocks on any criterion not Verified and coverage below the threshold
 gh optivem spec generate --out criteria.feature   # render the criteria of built behaviour from the tagged tests
 ```
 
-Exit codes: `0` pass, `1` gate failed, `2` usage or configuration error. Configuration lives in the `spec:` section of the gh-optivem config (`-c`, default `gh-optivem.yaml`). See [docs/cli-reference.md](docs/cli-reference.md#spec-coverage-gate-spec) for flags.
+A scaffolded repo runs no permanent strict check per pipeline stage: the criteria are checked inside the story (see [docs/tbd.md](docs/tbd.md#spec-gating-inside-the-story)). Exit codes: `0` pass, `1` gate failed, `2` usage or configuration error. Configuration lives in the `spec:` section of the gh-optivem config (`-c`, default `gh-optivem.yaml`). See [docs/cli-reference.md](docs/cli-reference.md#spec-coverage-gate-spec) for flags.
 
 # Reference
 
