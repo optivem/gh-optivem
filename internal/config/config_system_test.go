@@ -72,6 +72,13 @@ func verifyFlags() []string {
 	if tag := os.Getenv("TEST_SHOP_TAG"); tag != "" {
 		flags = append(flags, "--template-ref", tag)
 	}
+	// The scaffolded app's workflows install the gh-optivem under test, not the
+	// latest release, so a config field this commit writes is read by this
+	// commit's CLI (optivem/gh-optivem#505). The ref must be pushed: the app's
+	// runners clone it.
+	if ref := os.Getenv("TEST_GH_OPTIVEM_REF"); ref != "" {
+		flags = append(flags, "--gh-optivem-ref", ref)
+	}
 	return flags
 }
 

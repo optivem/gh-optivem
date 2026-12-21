@@ -45,7 +45,84 @@ func ReplaceRepoReferences(cfg *config.Config) {
 
 	rewriteCleanupPackagesForAllRepos(cfg)
 
+	if cfg.GhOptivemRef != "" {
+		for _, dir := range collectRepoDirs(cfg) {
+			pinInstallGhOptivem(dir, cfg.GhOptivemRef)
+		}
+	}
+
 	log.Success("Repository reference replacement complete")
+}
+
+// installGhOptivemRE matches a `uses: optivem/actions/install-gh-optivem@...`
+// line and the `with:` line under it (group 1: everything through `with:`).
+var installGhOptivemRE = regexp.MustCompile(`(?m)^([ \t]*(?:- )?uses: optivem/actions/install-gh-optivem@\S+[ \t]*\r?\n([ \t]*)with:[ \t]*\r?\n)`)
+
+// installGhOptivemUsesRE matches each `uses: optivem/actions/install-gh-optivem@`
+// line (not a mention of it in a comment or description).
+var installGhOptivemUsesRE = regexp.MustCompile(`(?m)^[ \t]*(?:- )?uses: optivem/actions/install-gh-optivem@`)
+
+// pinInstallGhOptivem adds `ref: <ref>` to every install-gh-optivem step in
+// repoDir's workflows and local actions, so the scaffolded app builds that
+// gh-optivem ref instead of installing the latest release. gh-optivem's
+// acceptance tests use it (--gh-optivem-ref): a config field the CLI under test
+// writes must be read by that same CLI, not by an older release
+// (optivem/gh-optivem#505). A step with no `with:` block, or none at all, is
+// fatal: the pin would silently not apply.
+func pinInstallGhOptivem(repoDir, ref string) {
+	pinned := 0
+	for _, sub := range []string{filepath.Join(".github", "workflows"), filepath.Join(".github", "actions")} {
+		root := filepath.Join(repoDir, sub)
+		if _, err := os.Stat(root); err != nil {
+			continue
+		}
+		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() || !(strings.HasSuffix(path, ".yml") || strings.HasSuffix(path, ".yaml")) {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			text := string(data)
+			uses := len(installGhOptivemUsesRE.FindAllStringIndex(text, -1))
+			if uses == 0 {
+				return nil
+			}
+			out, n := pinInstallGhOptivemText(text, ref)
+			if n != uses {
+				log.Fatalf("%s: %d install-gh-optivem step(s), but only %d have a `with:` block directly under `uses:` to add `ref: %s` to", path, uses, n, ref)
+			}
+			pinned += n
+			return os.WriteFile(path, []byte(out), info.Mode())
+		})
+		if err != nil {
+			log.Fatalf("Pin install-gh-optivem to %s in %s: %v", ref, root, err)
+		}
+	}
+	if pinned == 0 {
+		log.Fatalf("--gh-optivem-ref %s: no install-gh-optivem step found in %s to pin", ref, repoDir)
+	}
+	log.Successf("Pinned %d install-gh-optivem step(s) in %s to gh-optivem %s", pinned, repoDir, ref)
+}
+
+// pinInstallGhOptivemText returns text with `ref: <ref>` added as the first
+// input under each install-gh-optivem step's `with:`, and how many it pinned.
+func pinInstallGhOptivemText(text, ref string) (string, int) {
+	n := 0
+	out := installGhOptivemRE.ReplaceAllStringFunc(text, func(m string) string {
+		sub := installGhOptivemRE.FindStringSubmatch(m)
+		n++
+		nl := "\n"
+		if strings.HasSuffix(m, "\r\n") {
+			nl = "\r\n"
+		}
+		return m + sub[2] + "  ref: " + ref + nl
+	})
+	return out, n
 }
 
 // cleanupContainerPackagesRE matches each `container-packages:` input line in

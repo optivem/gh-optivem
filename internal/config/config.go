@@ -135,6 +135,12 @@ type Config struct {
 	WorkDir      string
 	TemplatePath string
 	TemplateRef  string // Pinned optivem/greeter ref (SHA, tag, or branch). Never empty.
+	// GhOptivemRef, when set, pins every optivem/actions/install-gh-optivem
+	// step in the scaffolded workflows to this gh-optivem ref (built from
+	// source) instead of the latest release. Hidden --gh-optivem-ref; set by
+	// gh-optivem's own acceptance tests so the scaffolded app runs the CLI
+	// under test (optivem/gh-optivem#505). Empty: the latest release.
+	GhOptivemRef string
 	// Template is greeter's template.yaml at TemplateRef: the architectures and
 	// languages init accepts (optivem/gh-optivem#427). Never nil after
 	// ParseAndValidate.
@@ -534,6 +540,7 @@ type RawFlags struct {
 	VerifyLevel     string
 	WorkDir         string
 	TemplateRef     string
+	GhOptivemRef    string
 	LogFile         string
 	ProjectURL      string
 	SystemPath      string
@@ -631,6 +638,8 @@ func BindInitFlags(cmd *cobra.Command, f *RawFlags) {
 	fs.BoolVar(&f.BugReport, "report-bug", false, "On failure, auto-create a GitHub issue in optivem/gh-optivem with scaffold config. Off by default — file one yourself if the failure is worth reporting.")
 	fs.StringVar(&f.WorkDir, "workdir", "", "Working directory for cloning (default: temp dir)")
 	fs.StringVar(&f.TemplateRef, "template-ref", "", "Pin optivem/greeter (the template init copies) to this ref (tag, SHA, or branch — e.g. meta-v1.2.3, main, a1b2c3d). Overrides build-time pin. Default: latest meta-v* release.")
+	fs.StringVar(&f.GhOptivemRef, "gh-optivem-ref", "", "Pin the scaffolded workflows' install-gh-optivem steps to this gh-optivem ref (built from source) instead of the latest release. For gh-optivem's own acceptance tests.")
+	_ = fs.MarkHidden("gh-optivem-ref")
 	fs.BoolVarP(&f.Verbose, "verbose", "v", false, "Enable debug output (retry/wait chatter, diagnostics)")
 	fs.BoolVarP(&f.Quiet, "quiet", "q", false, "Suppress info-level output (warnings and errors still shown)")
 	fs.BoolVar(&f.JSON, "json", false, "Print the final summary as one JSON object on stdout (keys: system, repository, actions, backend_repo, frontend_repo, system_repo, errors, duration_seconds; if init stops before the summary, one object {error: ...} instead); the banner, step output and success message go to stderr")
@@ -1287,6 +1296,7 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 		BackendRepoDir:  clones.Backend,
 		SystemRepoDir:   clones.System,
 		TemplateRef:     resolvedTemplateRef,
+		GhOptivemRef:    f.GhOptivemRef,
 		Template:        template,
 
 		DockerHubUsername: env.dockerHubUsername,

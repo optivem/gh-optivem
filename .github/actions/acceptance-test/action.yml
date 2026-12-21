@@ -193,6 +193,12 @@ runs:
         HARD_DEADLINE_MARGIN_MINUTES=15
         export GH_OPTIVEM_HARD_DEADLINE_MINUTES=$((TEST_TIMEOUT_MINUTES - HARD_DEADLINE_MARGIN_MINUTES))
         echo "Test timeout: ${TEST_TIMEOUT_MINUTES}m; gh-optivem hard deadline: ${GH_OPTIVEM_HARD_DEADLINE_MINUTES}m"
+        # The scaffolded app installs this commit's gh-optivem (built from
+        # source), not the latest release: a config field this commit writes
+        # must be read by this commit's CLI (optivem/gh-optivem#505).
+        TEST_GH_OPTIVEM_REF="$(git rev-parse HEAD)"
+        export TEST_GH_OPTIVEM_REF
+        echo "Scaffolded app installs gh-optivem at: $TEST_GH_OPTIVEM_REF"
         go test -tags=system ./internal/config/ -v -timeout "${TEST_TIMEOUT_MINUTES}m" -run "${{ steps.test.outputs.name }}" 2>&1 | tee test.log
         EXIT_CODE=${PIPESTATUS[0]}
         # `go test -run <pattern>` exits 0 with "[no tests to run]" when the
