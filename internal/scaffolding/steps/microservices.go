@@ -48,7 +48,7 @@ func applyMicroservices(cfg *config.Config) {
 func ScaffoldBackendServices(cfg *config.Config) {
 	for _, svc := range cfg.BackendServices {
 		dst := backendServiceDir(cfg, svc)
-		src := filepath.Join(cfg.ShopPath, "system", "multitier", "backend-"+svc.Lang)
+		src := filepath.Join(cfg.TemplatePath, "system", "multitier", "backend-"+svc.Lang)
 		log.Infof("  service %q (%s) -> %s", svc.Name, svc.Lang, dst)
 		if err := files.CopyDir(src, dst); err != nil {
 			log.Fatalf("scaffold backend service %q: copy %s -> %s: %v", svc.Name, src, dst, err)
@@ -86,7 +86,7 @@ func backendServiceRepoDir(cfg *config.Config, svc config.BackendService) string
 // multitier frontend copy; microservices multiplicity is backend-only.
 func scaffoldMicroservicesFrontend(cfg *config.Config) {
 	dst := filepath.Join(microservicesFrontendRepoDir(cfg), cfg.FrontendPath)
-	src := filepath.Join(cfg.ShopPath, "system", "multitier", "frontend-react")
+	src := filepath.Join(cfg.TemplatePath, "system", "multitier", "frontend-react")
 	if err := files.CopyDir(src, dst); err != nil {
 		log.Fatalf("scaffold microservices frontend: copy %s -> %s: %v", src, dst, err)
 	}

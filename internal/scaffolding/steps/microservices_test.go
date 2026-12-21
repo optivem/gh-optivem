@@ -43,7 +43,7 @@ func TestScaffoldBackendServices_ProducesOneBackendPerService(t *testing.T) {
 	cfg := &config.Config{
 		Arch:         "microservices",
 		RepoStrategy: "monorepo",
-		ShopPath:     shop,
+		TemplatePath: shop,
 		RepoDir:      repo,
 		WorkDir:      work,
 		BackendServices: []config.BackendService{
@@ -90,7 +90,7 @@ func TestScaffoldBackendServices_MultiRepoPerServiceDirs(t *testing.T) {
 	cfg := &config.Config{
 		Arch:         "microservices",
 		RepoStrategy: "multirepo",
-		ShopPath:     shop,
+		TemplatePath: shop,
 		RepoDir:      filepath.Join(work, "repo"), // workspace repo; services do NOT land here
 		WorkDir:      work,
 		BackendServices: []config.BackendService{

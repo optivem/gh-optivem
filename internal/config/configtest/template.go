@@ -19,7 +19,7 @@ const GreeterManifest = `architectures:
 test-languages: [dotnet, java, typescript]
 `
 
-// TestRef is the ref StubTemplateManifest resolves every --shop-ref to.
+// TestRef is the ref StubTemplateManifest resolves every --template-ref to.
 const TestRef = "test-ref"
 
 // StubTemplateManifest makes config.LoadTemplateManifest return manifest

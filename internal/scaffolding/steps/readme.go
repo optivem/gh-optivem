@@ -71,7 +71,7 @@ func pipelineSection(cfg *config.Config) string {
 // The Use Cases link points at the use case diagram inside the scaffolded use
 // cases folder (use-cases-path).
 func docsSection(cfg *config.Config) string {
-	useCases := scaffoldedUseCasesPath(cfg.ShopPath)
+	useCases := scaffoldedUseCasesPath(cfg.TemplatePath)
 	if useCases == "" {
 		useCases = projectconfig.DefaultUseCasesPath
 	}

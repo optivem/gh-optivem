@@ -28,7 +28,7 @@ func TestDocsSection_UseCaseDiagramFollowsUseCasesPath(t *testing.T) {
 			if tc.specYAML != "" {
 				writeFile(t, filepath.Join(shop, "spec.yaml"), tc.specYAML)
 			}
-			got := docsSection(&config.Config{ShopPath: shop})
+			got := docsSection(&config.Config{TemplatePath: shop})
 			if !strings.Contains(got, tc.want) {
 				t.Errorf("docsSection() = %q, want it to contain %q", got, tc.want)
 			}

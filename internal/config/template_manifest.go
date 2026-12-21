@@ -243,10 +243,10 @@ func (m *TemplateManifest) ValidateTestLang(lang string) string {
 // SetTemplateManifestSource) so they never reach the network.
 var FetchTemplateManifestFn = fetchTemplateManifest
 
-// ResolveTemplateRefFn resolves --shop-ref (empty: the baked-in pin, then the
+// ResolveTemplateRefFn resolves --template-ref (empty: the baked-in pin, then the
 // latest meta-v* release) to the ref init copies. A seam, like
 // FetchTemplateManifestFn.
-var ResolveTemplateRefFn = resolveShopRefErr
+var ResolveTemplateRefFn = resolveTemplateRefErr
 
 func fetchTemplateManifest(ref string) ([]byte, error) {
 	cmd := exec.Command("gh", "api", "-H", "Accept: application/vnd.github.raw",
@@ -281,7 +281,7 @@ func SetTemplateManifestSource(fetch func(ref string) ([]byte, error), resolve f
 	}
 }
 
-// LoadTemplateManifest resolves rawRef (--shop-ref; may be empty) and reads
+// LoadTemplateManifest resolves rawRef (--template-ref; may be empty) and reads
 // template.yaml at the resolved ref. It returns the manifest and the resolved
 // ref. A ref that cannot be resolved, an unreachable API, a missing file or a
 // malformed one is an error naming optivem/greeter@<ref>:template.yaml; there

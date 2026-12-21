@@ -70,7 +70,7 @@ func verifyFlags() []string {
 		flags = append(flags, "--no-local-sonar")
 	}
 	if tag := os.Getenv("TEST_SHOP_TAG"); tag != "" {
-		flags = append(flags, "--shop-ref", tag)
+		flags = append(flags, "--template-ref", tag)
 	}
 	return flags
 }

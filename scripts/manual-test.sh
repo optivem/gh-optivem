@@ -17,7 +17,7 @@ set -euo pipefail
 # then runs `init` against it. Project-stable flags (--system-name,
 # --arch, langs, paths, project-url, etc.) go to `config init`;
 # per-invocation flags (--keep-local, --report-bug, --verbose, --quiet,
-# --log-file, --workdir, --shop-ref, --verify-level, --yes, the --no-*
+# --log-file, --workdir, --template-ref, --verify-level, --yes, the --no-*
 # set) go to `init`. The split is hardcoded — passing an unknown
 # flag is an error.
 #
@@ -92,7 +92,7 @@ while [[ $# -gt 0 ]]; do
     # Per-invocation flags → init
     --verbose|-v|--quiet|-q|--yes|-y|--include-legacy|--no-legacy|--no-local-tests|--no-local-sonar|--no-atdd|--no-project|--report-bug|--keep-local)
                          INIT_FLAGS+=("$1"); shift ;;
-    --verify-level|--workdir|--shop-ref|--log-file) INIT_FLAGS+=("$1" "$2"); shift 2 ;;
+    --verify-level|--workdir|--template-ref|--log-file) INIT_FLAGS+=("$1" "$2"); shift 2 ;;
     *) echo "ERROR: unknown flag $1" >&2; exit 2 ;;
   esac
 done

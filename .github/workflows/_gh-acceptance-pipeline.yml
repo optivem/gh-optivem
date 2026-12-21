@@ -701,7 +701,7 @@ jobs:
   # repo tests cleanly before the acceptance matrix runs. One combo
   # (multitier, monorepo, typescript), see the smoke-matrix step in check.
   #
-  # Template ref: the tests pass no --shop-ref outside head mode, so `init`
+  # Template ref: the tests pass no --template-ref outside head mode, so `init`
   # resolves greeter's latest meta-v* release itself. The stage's own pin
   # (check.outputs.shop-tag) is an optivem/greeter meta-v* ref.
   # Head mode (debug-shop-head) passes `main`: greeter's HEAD.

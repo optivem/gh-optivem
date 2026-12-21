@@ -63,7 +63,7 @@ func WriteOptivemYAML(cfg *config.Config) {
 	pcLegacy.System.Config = scaffoldedSystemConfigPath
 	pcLegacy.SystemTest.Config = scaffoldedTestConfigPathLegacy
 
-	if dir := scaffoldedUseCasesPath(cfg.ShopPath); dir != "" {
+	if dir := scaffoldedUseCasesPath(cfg.TemplatePath); dir != "" {
 		setUseCasesPath(pc, dir)
 		setUseCasesPath(pcLegacy, dir)
 	}

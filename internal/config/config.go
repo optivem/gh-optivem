@@ -25,7 +25,7 @@ import (
 // (vs. the resolved/derived values the scaffold will actually act on).
 type RawInputs struct {
 	Repo         string // --repo as-passed
-	ShopRef      string // --shop-ref before resolving empty → baked-in SHA → latest meta-v*
+	TemplateRef  string // --template-ref before resolving empty → baked-in SHA → latest meta-v*
 	TestLang     string // --test-lang (required; the system-test tier's language is independent of the impl lang)
 	VerifyLevel  string // --verify-level as-passed (flag default: "release")
 	WorkDir      string // --workdir before defaulting to temp dir
@@ -108,20 +108,20 @@ type Config struct {
 	// round-trip that drops comments.
 	SourceProjectURLWasEmpty bool
 
-	VerifyLevel  string // "none", "local", "commit", "acceptance", "qa", "release"
-	IncludeLegacy bool // include legacy in runs (local tests, acceptance stage) and in the scaffolded output; off by default
-	NoLocalTests bool   // skip the "Verify local testing" step (runner package over system-test/)
-	NoLocalSonar bool   // skip the "Verify local SonarCloud scan" step (per-component `gh optivem sonar` analysis)
-	NoAtdd       bool   // skip the "Install ATDD assets" step (skip copying agents/commands/prompts from shop)
-	KeepLocal    bool   // keep the local scaffolded clone dir after a successful run (default: delete it)
-	BugReport    bool   // opt in to auto-creating a GitHub issue on failure (default: off)
-	Verbose      bool   // enable debug output
-	Quiet        bool   // suppress info-level output
-	JSON         bool   // print the final summary as one JSON object on stdout; all other output goes to stderr
-	LogFile      string // optional path to mirror plain-text log output
-	AssumeYes    bool   // skip all interactive confirmations (--report-bug, project-board status-ensure)
-	Overwrite    bool   // opt in to scaffolding into repositories that already exist on GitHub
-	DryRun       bool   // render the preview of changes to existing repositories, then exit before any remote write
+	VerifyLevel   string // "none", "local", "commit", "acceptance", "qa", "release"
+	IncludeLegacy bool   // include legacy in runs (local tests, acceptance stage) and in the scaffolded output; off by default
+	NoLocalTests  bool   // skip the "Verify local testing" step (runner package over system-test/)
+	NoLocalSonar  bool   // skip the "Verify local SonarCloud scan" step (per-component `gh optivem sonar` analysis)
+	NoAtdd        bool   // skip the "Install ATDD assets" step (skip copying agents/commands/prompts from shop)
+	KeepLocal     bool   // keep the local scaffolded clone dir after a successful run (default: delete it)
+	BugReport     bool   // opt in to auto-creating a GitHub issue on failure (default: off)
+	Verbose       bool   // enable debug output
+	Quiet         bool   // suppress info-level output
+	JSON          bool   // print the final summary as one JSON object on stdout; all other output goes to stderr
+	LogFile       string // optional path to mirror plain-text log output
+	AssumeYes     bool   // skip all interactive confirmations (--report-bug, project-board status-ensure)
+	Overwrite     bool   // opt in to scaffolding into repositories that already exist on GitHub
+	DryRun        bool   // render the preview of changes to existing repositories, then exit before any remote write
 
 	// Approval is the global auto-approve policy resolved from --auto /
 	// --confirm at root command startup. Init reads it in runInit and the
@@ -131,11 +131,11 @@ type Config struct {
 	// Zero value (Auto=false, ConfirmFloor at the zero tier) is the safe
 	// cautious default — confirmations fall through to the interactive
 	// prompt.
-	Approval approval.Resolved
-	WorkDir  string
-	ShopPath string
-	ShopRef  string // Pinned optivem/greeter ref (SHA, tag, or branch). Never empty.
-	// Template is greeter's template.yaml at ShopRef: the architectures and
+	Approval     approval.Resolved
+	WorkDir      string
+	TemplatePath string
+	TemplateRef  string // Pinned optivem/greeter ref (SHA, tag, or branch). Never empty.
+	// Template is greeter's template.yaml at TemplateRef: the architectures and
 	// languages init accepts (optivem/gh-optivem#427). Never nil after
 	// ParseAndValidate.
 	Template *TemplateManifest
@@ -533,7 +533,7 @@ type RawFlags struct {
 	CopyrightHolder string
 	VerifyLevel     string
 	WorkDir         string
-	ShopRef         string
+	TemplateRef     string
 	LogFile         string
 	ProjectURL      string
 	SystemPath      string
@@ -554,19 +554,19 @@ type RawFlags struct {
 	// monolith/multitier (which derive their slugs from the workspace repo).
 	FrontendRepoSlug string
 
-	KeepLocal    bool
+	KeepLocal     bool
 	IncludeLegacy bool
-	NoLegacy     bool // deprecated no-op
-	NoLocalTests bool
-	NoLocalSonar bool
-	NoAtdd       bool
-	BugReport    bool
-	Verbose      bool
-	Quiet        bool
-	JSON         bool
-	AssumeYes    bool
-	Overwrite    bool
-	DryRun       bool
+	NoLegacy      bool // deprecated no-op
+	NoLocalTests  bool
+	NoLocalSonar  bool
+	NoAtdd        bool
+	BugReport     bool
+	Verbose       bool
+	Quiet         bool
+	JSON          bool
+	AssumeYes     bool
+	Overwrite     bool
+	DryRun        bool
 }
 
 // bindYAMLAffectingFlags binds the subset of init flags that influence the
@@ -610,7 +610,7 @@ func bindYAMLAffectingFlags(fs *pflag.FlagSet, f *RawFlags) {
 //     --test-lang, --project-url, --license, tier-path overrides)
 //     bound via bindYAMLAffectingFlags — same set lives on `config init`.
 //   - Per-invocation flags (--keep-local, --verify-level, --no-*, --workdir,
-//     --shop-ref, logging flags, --yes) bound directly below.
+//     --template-ref, logging flags, --yes) bound directly below.
 //
 // The YAML-affecting flags live on `init` so non-interactive callers (CI,
 // `go test` smoke matrix) can scaffold in one command without a pre-existing
@@ -630,7 +630,7 @@ func BindInitFlags(cmd *cobra.Command, f *RawFlags) {
 	fs.Bool("no-project", false, "No-op, retained for backward compatibility: init no longer creates a GitHub Project board (issue statuses are native to the repository)")
 	fs.BoolVar(&f.BugReport, "report-bug", false, "On failure, auto-create a GitHub issue in optivem/gh-optivem with scaffold config. Off by default — file one yourself if the failure is worth reporting.")
 	fs.StringVar(&f.WorkDir, "workdir", "", "Working directory for cloning (default: temp dir)")
-	fs.StringVar(&f.ShopRef, "shop-ref", "", "Pin optivem/greeter (the template init copies) to this ref (tag, SHA, or branch — e.g. meta-v1.2.3, main, a1b2c3d). Overrides build-time pin. Default: latest meta-v* release.")
+	fs.StringVar(&f.TemplateRef, "template-ref", "", "Pin optivem/greeter (the template init copies) to this ref (tag, SHA, or branch — e.g. meta-v1.2.3, main, a1b2c3d). Overrides build-time pin. Default: latest meta-v* release.")
 	fs.BoolVarP(&f.Verbose, "verbose", "v", false, "Enable debug output (retry/wait chatter, diagnostics)")
 	fs.BoolVarP(&f.Quiet, "quiet", "q", false, "Suppress info-level output (warnings and errors still shown)")
 	fs.BoolVar(&f.JSON, "json", false, "Print the final summary as one JSON object on stdout (keys: system, repository, actions, backend_repo, frontend_repo, system_repo, errors, duration_seconds; if init stops before the summary, one object {error: ...} instead); the banner, step output and success message go to stderr")
@@ -859,12 +859,12 @@ func MissingRequiredEnvVars() []string {
 	return missing
 }
 
-// resolveShopRefErr resolves --shop-ref: the flag, else the baked-in pin,
+// resolveTemplateRefErr resolves --template-ref: the flag, else the baked-in pin,
 // else the latest meta-v* release of the template repo.
-func resolveShopRefErr(shopRef string) (string, error) {
-	ref := shopRef
+func resolveTemplateRefErr(templateRef string) (string, error) {
+	ref := templateRef
 	if ref == "" {
-		ref = version.ShopRef
+		ref = version.TemplateRef
 	}
 	if ref == "" {
 		latest, err := latestMetaRelease()
@@ -873,7 +873,7 @@ func resolveShopRefErr(shopRef string) (string, error) {
 		}
 		ref = latest
 		// Surfaced in the banner's Derived block; log at debug for --verbose traces.
-		log.Debugf("Resolved empty shop-ref to latest meta-v* release: %s", ref)
+		log.Debugf("Resolved empty template-ref to latest meta-v* release: %s", ref)
 	}
 	return ref, nil
 }
@@ -1164,7 +1164,7 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 	// the architectures and languages below are checked against it, never
 	// against a list of our own (optivem/gh-optivem#427). The clone itself
 	// happens in the Prepare step.
-	template, resolvedShopRef, err := LoadTemplateManifest(f.ShopRef)
+	template, resolvedTemplateRef, err := LoadTemplateManifest(f.TemplateRef)
 	if err != nil {
 		log.FatalExit(err.Error())
 	}
@@ -1235,7 +1235,7 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 
 		Raw: RawInputs{
 			Repo:        f.Repo,
-			ShopRef:     f.ShopRef,
+			TemplateRef: f.TemplateRef,
 			TestLang:    f.TestLang,
 			VerifyLevel: f.VerifyLevel,
 			WorkDir:     f.WorkDir,
@@ -1278,15 +1278,15 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 		DryRun:          f.DryRun,
 		Approval:        resolved,
 		WorkDir:         wd,
-		// ShopPath, RepoDir, and the multirepo-component dirs are pre-computed
+		// TemplatePath, RepoDir, and the multirepo-component dirs are pre-computed
 		// from WorkDir so the startup banner can show them before Phase 1. The
 		// Prepare and Apply Template phases clone into these paths directly.
-		ShopPath:        clones.Shop,
+		TemplatePath:    clones.Shop,
 		RepoDir:         clones.Repo,
 		FrontendRepoDir: clones.Frontend,
 		BackendRepoDir:  clones.Backend,
 		SystemRepoDir:   clones.System,
-		ShopRef:         resolvedShopRef,
+		TemplateRef:     resolvedTemplateRef,
 		Template:        template,
 
 		DockerHubUsername: env.dockerHubUsername,
@@ -1336,13 +1336,13 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 // system, so a new repo starts small (optivem/gh-optivem#165; shop before).
 const templateRepo = "optivem/greeter"
 
-// CloneShop clones the template repo optivem/greeter from GitHub into dir, then checks out ref.
+// CloneTemplate clones the template repo optivem/greeter from GitHub into dir, then checks out ref.
 // dir is pre-computed during ParseAndValidate (so the startup banner can show
 // it); this function creates it on disk and populates it. ref must be non-empty
 // (SHA or tag) — HEAD of main is never cloned as a final state. Called by the
 // Prepare-phase step (not during ParseAndValidate) so the clone appears as a
 // normal phased step in the output.
-func CloneShop(ref, dir string) error {
+func CloneTemplate(ref, dir string) error {
 	if ref == "" {
 		return fmt.Errorf("ref must be non-empty — refusing to clone HEAD of main")
 	}
@@ -1384,7 +1384,7 @@ func latestMetaRelease() (string, error) {
 	}
 	tag := strings.TrimSpace(string(out))
 	if tag == "" || tag == "null" {
-		return "", fmt.Errorf("no meta-v* release found in %s — run its meta-prerelease-stage (and publish its tag as a release) first, or pass an explicit --shop-ref", templateRepo)
+		return "", fmt.Errorf("no meta-v* release found in %s — run its meta-prerelease-stage (and publish its tag as a release) first, or pass an explicit --template-ref", templateRepo)
 	}
 	return tag, nil
 }
@@ -1437,7 +1437,7 @@ func ValidateAndDeriveForYAML(f *RawFlags) (*Config, error) {
 	if msg := ValidateSystemName(f.SystemName); msg != "" {
 		return nil, fmt.Errorf("--system-name: %s", msg)
 	}
-	template, _, err := LoadTemplateManifest(f.ShopRef)
+	template, _, err := LoadTemplateManifest(f.TemplateRef)
 	if err != nil {
 		return nil, err
 	}

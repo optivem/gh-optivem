@@ -72,7 +72,7 @@ func shopScaffoldConfig(t *testing.T, shop, arch, lang, testLang, strategy strin
 	cfg := &config.Config{
 		Arch: arch, RepoStrategy: strategy, TestLang: testLang,
 		Owner: "acme", Repo: "shopx", FullRepo: "acme/shopx", SystemName: "shopx",
-		IncludeLegacy: !noLegacy, ShopPath: shop, Template: checkoutTemplateManifest(t, shop),
+		IncludeLegacy: !noLegacy, TemplatePath: shop, Template: checkoutTemplateManifest(t, shop),
 		RepoDir: filepath.Join(root, "shopx"),
 	}
 	if arch == "monolith" {

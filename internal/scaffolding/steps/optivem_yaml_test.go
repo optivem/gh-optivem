@@ -44,7 +44,7 @@ func TestWriteOptivemYAML_UseCasesPath(t *testing.T) {
 				SystemPath:     "system",
 				SystemTestPath: "system-test",
 				RepoDir:        dir,
-				ShopPath:       shop,
+				TemplatePath:   shop,
 				IncludeLegacy:  true,
 			}
 			WriteOptivemYAML(cfg)

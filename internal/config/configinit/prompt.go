@@ -92,7 +92,7 @@ func Prompt(in io.Reader, out io.Writer) (*config.RawFlags, error) {
 	if err != nil {
 		return nil, err
 	}
-	f.ShopRef = ref
+	f.TemplateRef = ref
 
 	fmt.Fprintln(out, "Enter values for each prompt; bad input re-asks.")
 

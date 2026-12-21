@@ -14,7 +14,7 @@ End-to-end manual test (see [Quick smoke test](#quick-smoke-test-no-install) for
 bash scripts/manual-test.sh --owner valentinajemuovic --system-name "Page Turner" \
     --repo-strategy multirepo --arch multitier \
     --backend-lang dotnet --frontend-lang typescript --test-lang typescript \
-    --shop-ref main
+    --template-ref main
 ```
 
 Dev-loop ATDD rehearsal (see [Part 1](#part-1--dev-loop-local-gh-optivem-against-existing-shop) for details):
@@ -248,13 +248,13 @@ End-to-end manual test (creates real GitHub repos + SonarCloud projects; cleaned
 bash scripts/manual-test.sh --owner valentinajemuovic --system-name "Page Turner" \
     --repo-strategy multirepo --arch multitier \
     --backend-lang dotnet --frontend-lang typescript --test-lang typescript \
-    --shop-ref main
+    --template-ref main
 
 # multitier + multirepo, Java backend, TypeScript frontend + TypeScript system tests
 bash scripts/manual-test.sh --owner valentinajemuovic --system-name "Page Turner" \
     --repo-strategy multirepo --arch multitier \
     --backend-lang java --frontend-lang typescript --test-lang typescript \
-    --shop-ref main
+    --template-ref main
 ```
 
 Skip slow steps with `--no-local-tests --no-local-sonar` (legacy suites are off by default; add `--include-legacy` to scaffold and run them). Keep the scaffold dir on success with `--keep-local`. See [docs/cli-reference.md](docs/cli-reference.md#scaffolding-init) for the full flag set.
@@ -295,7 +295,7 @@ The binary is named plain `gh-optivem` on every OS, Windows included: `gh` runs 
 
 Run this any time you edit CLI source (e.g. `implement_commands.go`, anything under `internal/diagrams/diagram/`, etc.). Without rebuilding, `gh optivem …` keeps running the previously built binary and silently masks your changes — cobra falls through to help text for subcommands the old binary doesn't know about, and `>` redirects then clobber whatever file you piped into.
 
-`--shop-ref` resolution for local builds: explicit flag wins; otherwise the latest `meta-v*` release of `optivem/shop`. Released binaries (`gh extension install optivem/gh-optivem`) pin the shop SHA baked in at release time and do **not** auto-upgrade. Pass `--shop-ref main` to test against unreleased shop changes.
+`--template-ref` resolution for local builds: explicit flag wins; otherwise the latest `meta-v*` release of `optivem/greeter`. Released binaries (`gh extension install optivem/gh-optivem`) pin the template SHA baked in at release time and do **not** auto-upgrade. Pass `--template-ref main` to test against unreleased template changes.
 
 ## Tests
 
@@ -549,7 +549,7 @@ gh optivem config init --owner valentinajemuovic --repo page-turner \
     --backend-path backend --frontend-path frontend \
     --system-test-path system-test
 
-# Step 4 — scaffold a fresh project (no --shop-ref → uses the baked-in SHA)
+# Step 4 — scaffold a fresh project (no --template-ref → uses the baked-in SHA)
 gh optivem init
 
 # Step 5 — walk an issue on the new repo

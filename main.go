@@ -471,7 +471,7 @@ const (
 func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, sc *shell.SonarCloud, failureNote *string) []stepDef {
 	allSteps := []stepDef{
 		// PHASE: PREPARE — pull prerequisites (shop template) needed by all later phases
-		{name: "Clone greeter template", phase: phasePrepare, fn: func() { steps.CloneShopTemplate(cfg) }},
+		{name: "Clone greeter template", phase: phasePrepare, fn: func() { steps.CloneTemplate(cfg) }},
 		{name: "Check cloud system name", phase: phasePrepare, fn: func() { steps.WarnCloudSystemName(cfg) }},
 
 		// PHASE: SETUP REPOSITORY — remote infra for this repo
@@ -1322,7 +1322,7 @@ func printBanner(cfg *config.Config, pc *projectconfig.Config) {
 	log.Infof("--include-legacy:    %v%s", cfg.IncludeLegacy, tag("include-legacy"))
 	log.Infof("--no-local-tests:    %v%s", cfg.NoLocalTests, tag("no-local-tests"))
 	log.Infof("--no-local-sonar:    %v%s", cfg.NoLocalSonar, tag("no-local-sonar"))
-	log.Infof("--shop-ref:        %s%s", cfg.Raw.ShopRef, tag("shop-ref"))
+	log.Infof("--template-ref:    %s%s", cfg.Raw.TemplateRef, tag("template-ref"))
 	log.Infof("--keep-local:      %v%s", cfg.Raw.KeepLocal, tag("keep-local"))
 	log.Infof("--report-bug:      %v%s", cfg.BugReport, tag("report-bug"))
 	log.Infof("--yes:             %v%s", cfg.AssumeYes, tag("yes"))
@@ -1362,7 +1362,7 @@ func printBanner(cfg *config.Config, pc *projectconfig.Config) {
 	fmt.Println()
 	log.Infof("gh-optivem:      %s", version.Version)
 	log.Infof("gh CLI:          %s", ghCLIVersion())
-	log.Infof("Shop ref:        %s", cfg.ShopRef)
+	log.Infof("Template ref:    %s", cfg.TemplateRef)
 
 	fmt.Println()
 	fmt.Println("  Will create")
@@ -1375,7 +1375,7 @@ func printBanner(cfg *config.Config, pc *projectconfig.Config) {
 	fmt.Println("  Local clones")
 	fmt.Println()
 	log.Infof("Workdir:         %s", cfg.WorkDir)
-	log.Infof("Shop:            %s", cfg.ShopPath)
+	log.Infof("Template:        %s", cfg.TemplatePath)
 	log.Infof("Repo:            %s", cfg.RepoDir)
 	if cfg.RepoStrategy == "multirepo" {
 		if cfg.Arch == "multitier" {

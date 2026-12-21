@@ -349,12 +349,12 @@ func ApplyTemplate(cfg *config.Config) {
 	log.Info("Copying cleanup workflow...")
 	templates.CopyWorkflows(map[string]string{
 		Names.CleanupWf: Names.CleanupWf,
-	}, cfg.ShopPath, cfg.RepoDir)
+	}, cfg.TemplatePath, cfg.RepoDir)
 
 	// Issue forms (.github/ISSUE_TEMPLATE/*.yml) — same files in every
 	// scaffolded repo regardless of arch / lang.
 	log.Info("Copying issue templates...")
-	copyIssueTemplates(cfg.ShopPath, cfg.RepoDir)
+	copyIssueTemplates(cfg.TemplatePath, cfg.RepoDir)
 
 	switch cfg.Arch {
 	case "monolith":
@@ -385,7 +385,7 @@ func ApplyTemplate(cfg *config.Config) {
 func applyMonolithMonorepo(cfg *config.Config) {
 	lang := cfg.Lang
 	testLang := cfg.TestLang
-	shop := cfg.ShopPath
+	shop := cfg.TemplatePath
 	repoDir := cfg.RepoDir
 	vars := VarsForCfg(cfg)
 
@@ -454,7 +454,7 @@ func applyMonolithMonorepo(cfg *config.Config) {
 func applyMonolithMultirepo(cfg *config.Config) {
 	lang := cfg.Lang
 	testLang := cfg.TestLang
-	shop := cfg.ShopPath
+	shop := cfg.TemplatePath
 	repoDir := cfg.RepoDir
 	sysDir := cfg.SystemRepoDir
 	vars := VarsForCfg(cfg)
@@ -574,7 +574,7 @@ func applyMultitierMonorepo(cfg *config.Config) {
 	// source language ("typescript") and is not used for shop-path lookups.
 	frontendLang := "react"
 	testLang := cfg.TestLang
-	shop := cfg.ShopPath
+	shop := cfg.TemplatePath
 	repoDir := cfg.RepoDir
 	vars := VarsForCfg(cfg)
 
@@ -665,7 +665,7 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	// See applyMultitierMonorepo: shop-side framework token, not cfg.FrontendLang.
 	frontendLang := "react"
 	testLang := cfg.TestLang
-	shop := cfg.ShopPath
+	shop := cfg.TemplatePath
 	repoDir := cfg.RepoDir
 	bDir := cfg.BackendRepoDir
 	fDir := cfg.FrontendRepoDir

@@ -29,12 +29,12 @@ func TestCheckShopWorkflowLayout_RejectsOldLayout(t *testing.T) {
 	writeShopWorkflow(t, shop, "monolith-java-acceptance-stage-legacy.yml", "jobs:\n  run:\n    runs-on: ubuntu-latest\n")
 
 	for _, noLegacy := range []bool{false, true} {
-		cfg := &config.Config{Arch: "monolith", Lang: "java", TestLang: "java", ShopPath: shop, IncludeLegacy: !noLegacy}
+		cfg := &config.Config{Arch: "monolith", Lang: "java", TestLang: "java", TemplatePath: shop, IncludeLegacy: !noLegacy}
 		err := checkShopWorkflowLayout(cfg)
 		if err == nil {
 			t.Fatalf("noLegacy=%v: want error for the old layout, got nil", noLegacy)
 		}
-		for _, want := range []string{"monolith-java-acceptance-stage-docker-compose.yml", "_acceptance-stage-docker-compose.yml", "--shop-ref main"} {
+		for _, want := range []string{"monolith-java-acceptance-stage-docker-compose.yml", "_acceptance-stage-docker-compose.yml", "--template-ref main"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("noLegacy=%v: error %q does not mention %s", noLegacy, err, want)
 			}
@@ -49,12 +49,12 @@ func TestCheckShopWorkflowLayout_AcceptsSinglePipelineLayout(t *testing.T) {
 	writeShopWorkflow(t, shop, "_acceptance-stage-docker-compose.yml", "on:\n  workflow_call:\n")
 	writeShopWorkflow(t, shop, "multitier-typescript-acceptance-stage-docker-compose.yml",
 		"jobs:\n  acceptance-stage:\n    uses: ./.github/workflows/_acceptance-stage-docker-compose.yml\n")
-	cfg := &config.Config{Arch: "multitier", BackendLang: "java", TestLang: "typescript", ShopPath: shop}
+	cfg := &config.Config{Arch: "multitier", BackendLang: "java", TestLang: "typescript", TemplatePath: shop}
 	if err := checkShopWorkflowLayout(cfg); err != nil {
 		t.Fatalf("want nil, got %v", err)
 	}
 	// Microservices scaffolds copy no pipeline workflows: never checked.
-	if err := checkShopWorkflowLayout(&config.Config{Arch: "microservices", ShopPath: t.TempDir()}); err != nil {
+	if err := checkShopWorkflowLayout(&config.Config{Arch: "microservices", TemplatePath: t.TempDir()}); err != nil {
 		t.Fatalf("microservices: want nil, got %v", err)
 	}
 }
