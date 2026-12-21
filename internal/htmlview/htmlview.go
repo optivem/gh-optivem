@@ -19,6 +19,12 @@ var styleCSS string
 //go:embed shell.html.tmpl
 var shellTmpl string
 
+// mermaidJS is the bundled Mermaid build (assets/mermaid.min.js, its version
+// and source in assets/README.md) an Offline page inlines.
+//
+//go:embed assets/mermaid.min.js
+var mermaidJS string
+
 // MermaidURL is the ES module the shell loads when a page has diagrams.
 const MermaidURL = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs"
 
@@ -52,6 +58,11 @@ type Page struct {
 	Body template.HTML
 	// Mermaid loads Mermaid and renders every <pre class="mermaid"> block.
 	Mermaid bool
+	// Offline makes the page work with no network access: Mermaid is
+	// inlined from the bundled build instead of loaded from MermaidURL, and
+	// no web fonts are loaded (the stylesheet falls back to system fonts).
+	// The bundled build adds about 3.5 MB to a page with diagrams.
+	Offline bool
 	// Footer is a short plain-text line at the bottom.
 	Footer string
 }
@@ -85,7 +96,11 @@ func Render(w io.Writer, p Page) error {
 		Heading    string
 		CSS        template.CSS
 		MermaidURL string
+		MermaidJS  template.JS
 	}{Page: p, Heading: heading, CSS: template.CSS(styleCSS), MermaidURL: MermaidURL}
+	if p.Offline && p.Mermaid {
+		data.MermaidJS = template.JS(mermaidJS)
+	}
 	if err := shell.Execute(w, data); err != nil {
 		return fmt.Errorf("htmlview: render %q: %w", p.Title, err)
 	}

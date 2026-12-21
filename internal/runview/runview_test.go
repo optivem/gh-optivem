@@ -111,7 +111,9 @@ func TestBuild_RunningRunIsDrawnOnTheProcessAndRefreshes(t *testing.T) {
 		"✗ compile failed: &lt;Foo&gt; missing",
 		"code-writer · attempt 2/2",
 		"write-code/COMPILE",
-		"mermaid.esm.min.mjs",
+		// Mermaid is bundled into the page, not loaded from a CDN
+		// (optivem/gh-optivem#512).
+		"const mermaid=globalThis.mermaid;",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("page is missing %q", want)
@@ -119,6 +121,11 @@ func TestBuild_RunningRunIsDrawnOnTheProcessAndRefreshes(t *testing.T) {
 	}
 	if strings.Contains(out, `class="stopped"`) {
 		t.Errorf("a running run shows no stopped banner")
+	}
+	for _, unwanted := range []string{"cdn.jsdelivr.net", "mermaid.esm", "fonts.googleapis.com"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("the run view must draw offline, but the page holds %q", unwanted)
+		}
 	}
 }
 

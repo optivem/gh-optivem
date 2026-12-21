@@ -3,8 +3,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}}</title>
+{{- if not .Offline}}
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+{{- end}}
 <style>
 {{.CSS}}
 </style>
@@ -58,8 +60,11 @@
 })();
 </script>
 {{- if .Mermaid}}
+{{- if .Offline}}
+<script>{{.MermaidJS}}</script>
+{{- end}}
 <script type="module">
-import mermaid from "{{.MermaidURL}}";
+{{if .Offline}}const mermaid=globalThis.mermaid;{{else}}import mermaid from "{{.MermaidURL}}";{{end}}
 const nodes=[...document.querySelectorAll("pre.mermaid")];
 nodes.forEach(n=>{n.dataset.src=n.textContent;});
 async function draw(){

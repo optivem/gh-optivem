@@ -91,6 +91,29 @@ func TestRenderMermaid(t *testing.T) {
 	}
 }
 
+// TestRenderMermaidOffline asserts an Offline page inlines the bundled
+// Mermaid build and loads nothing from the network (optivem/gh-optivem#512).
+func TestRenderMermaidOffline(t *testing.T) {
+	out := render(t, Page{Title: "Run", Mermaid: true, Offline: true, Body: MermaidBlock("flowchart LR\n  A --> B\n")})
+	for _, unwanted := range []string{MermaidURL, "cdn.jsdelivr.net", "fonts.googleapis.com", "import mermaid"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("offline page holds %q", unwanted)
+		}
+	}
+	if !strings.Contains(out, "<script>"+mermaidJS+"</script>") || !strings.Contains(out, "const mermaid=globalThis.mermaid;") {
+		t.Error("offline page does not inline the bundled Mermaid build")
+	}
+	if strings.Contains(mermaidJS, "</script") || strings.Contains(strings.ToLower(mermaidJS), "<script") {
+		t.Error("the bundled Mermaid build holds a script tag, so it cannot be inlined as is")
+	}
+	if !strings.Contains(mermaidJS, "11.17.2") {
+		t.Error("the bundled Mermaid build is not the version assets/README.md names")
+	}
+	if plain := render(t, Page{Title: "Run", Offline: true}); strings.Contains(plain, "globalThis.mermaid") {
+		t.Error("an offline page without diagrams should not inline Mermaid")
+	}
+}
+
 func TestRenderRejectsBadInput(t *testing.T) {
 	var b bytes.Buffer
 	if err := Render(&b, Page{}); err == nil {

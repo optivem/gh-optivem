@@ -248,6 +248,8 @@ func Build(w io.Writer, o Options) error {
 		Label:   "gh optivem · run view",
 		Body:    template.HTML(body.String()),
 		Mermaid: len(data.Processes) > 0,
+		// Self-contained: the diagrams draw with no network access.
+		Offline: true,
 		Footer:  fmt.Sprintf("Read from %s (steps.jsonl, summary.jsonl, summary.md) at %s.", o.RunDir, now().Format("2006-01-02 15:04:05")),
 	}
 	if status == StatusFailed {
