@@ -43,7 +43,7 @@ The push's story is the #N its commit messages name whose disable annotation is 
 A push naming no story passes with nothing to check; a push naming several stories fails, naming them. A --before of all zeros (a new branch) is compared to the empty tree. Needs the full history (actions/checkout with fetch-depth: 0).`,
 		Example: `  gh optivem push check-side --before "${{ github.event.before }}" --after "${{ github.event.after }}"
   gh optivem push check-side -c gh-optivem-monolith-java.yaml --before "$BEFORE_SHA" --after "$AFTER_SHA"`,
-		Args:    cobra.NoArgs,
+		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			configPath, explicit := projectconfig.ResolvePath(projectConfigPath)
 			if !explicit {
