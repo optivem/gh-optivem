@@ -1,6 +1,7 @@
 // docs_commands.go wires `gh optivem docs build`: the local HTML site of the
 // use case model, each acceptance criterion linked to the acceptance tests
-// that carry its ID (optivem/home#27).
+// that carry its ID and colored by its coverage in the latest test results
+// (optivem/home#27).
 package main
 
 import (
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -19,10 +21,11 @@ import (
 )
 
 type docsBuildOptions struct {
-	Config string
-	Tests  []string
-	Out    string
-	Name   string
+	Config  string
+	Tests   []string
+	Results []string
+	Out     string
+	Name    string
 }
 
 func newDocsCmd() *cobra.Command {
@@ -47,6 +50,14 @@ carry its ID (@UC-NNN.M), each linked to its source file and shown as the
 Gherkin scenario 'spec generate' writes for it. Criteria whose text was
 deleted once their tests went green are listed from the tests.
 
+Each use case and criterion is colored by its coverage in the latest test
+results (the JUnit XML 'spec check' reads): passing when every result that
+carries the criterion ID passed, failing when one failed, and no test result
+otherwise. A use case fails when one of its criteria fails and passes when
+all of them pass. The results come from --results (repeatable globs), or by
+default from the config's system-test lang and path; no matching file builds
+the site with no test results, and says so on the index page.
+
 The use cases come from the specDir of the gh-optivem config's spec: section
 (-c/--config or GH_OPTIVEM_CONFIG, default ./gh-optivem.yaml). The tests are
 read from --tests (repeatable), or by default from the same config's
@@ -66,6 +77,7 @@ Exit codes: 0 ok, 2 usage, configuration or parse error.`,
 		},
 	}
 	cmd.Flags().StringSliceVar(&opts.Tests, "tests", nil, "Acceptance-test directory or file (repeatable); default: system-test.paths.at-test from the gh-optivem config")
+	cmd.Flags().StringSliceVar(&opts.Results, "results", nil, "JUnit XML glob of the latest test results, relative to the config's directory (repeatable); default: derived from the config's system-test lang and path")
 	cmd.Flags().StringVar(&opts.Out, "out", "site", "Directory the site is written to")
 	cmd.Flags().StringVar(&opts.Name, "name", "", "Project name shown on every page; default: the name of the config's directory")
 	return cmd
@@ -121,6 +133,9 @@ func runDocsBuild(opts docsBuildOptions, out io.Writer) error {
 	if in.Tests, err = generate.ReadTests(dirs, cfg.Exclude); err != nil {
 		return fmt.Errorf("read acceptance tests:\n%w", err)
 	}
+	if err := readDocsResults(&in, opts, base, cfg.Exclude); err != nil {
+		return err
+	}
 	outAbs, err := filepath.Abs(opts.Out)
 	if err != nil {
 		return fmt.Errorf("resolve --out %s: %w", opts.Out, err)
@@ -144,6 +159,31 @@ func runDocsBuild(opts docsBuildOptions, out io.Writer) error {
 		}
 	}
 	fmt.Fprintf(out, "Wrote %d page(s): %s\n", len(pages), filepath.Join(opts.Out, docsite.IndexPage))
+	return nil
+}
+
+// readDocsResults reads the latest JUnit results into in: from the --results
+// globs, else from the globs the config's system-test gives. No matching file
+// is a site with no test results; an unreadable or malformed file is an error.
+func readDocsResults(in *docsite.Input, opts docsBuildOptions, base string, exclude []string) error {
+	globs := opts.Results
+	if len(globs) == 0 {
+		var err error
+		if globs, err = spec.ResultsFromProjectFile(opts.Config); err != nil {
+			return fmt.Errorf("%w (or pass --results)", err)
+		}
+	}
+	files, err := spec.ExpandResultGlobs(base, globs, exclude)
+	if err != nil {
+		return err
+	}
+	in.ResultsSource = strings.Join(globs, ", ")
+	if len(files) == 0 {
+		return nil
+	}
+	if in.Results, err = spec.ReadJUnitFiles(files); err != nil {
+		return err
+	}
 	return nil
 }
 

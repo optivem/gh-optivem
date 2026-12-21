@@ -12,14 +12,14 @@ func TestDocsBuild_WritesSite(t *testing.T) {
 	cfg, tests := specGenerateFixture(t, `scenario.when().placeOrder().withQuantity(5).then().shouldSucceed();`)
 	out := filepath.Join(filepath.Dir(cfg), "site")
 	var stdout bytes.Buffer
-	if err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Out: out, Name: "Shop"}, &stdout); err != nil {
+	if err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Results: []string{"results/*.xml"}, Out: out, Name: "Shop"}, &stdout); err != nil {
 		t.Fatalf("runDocsBuild: %v", err)
 	}
 	page, err := os.ReadFile(filepath.Join(out, "uc-001.html"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"UC-001 Place Order", `<li id="UC-001.1">`, `href="../tests/PlaceOrderTest.java"`, "When place order with quantity 5"} {
+	for _, want := range []string{"UC-001 Place Order", `<li id="UC-001.1" class="cov-none">`, `href="../tests/PlaceOrderTest.java"`, "When place order with quantity 5"} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("uc-001.html lacks %q", want)
 		}
@@ -35,11 +35,64 @@ func TestDocsBuild_WritesSite(t *testing.T) {
 func TestDocsBuild_UnparseableTestWritesNothing(t *testing.T) {
 	cfg, tests := specGenerateFixture(t, `scenario.when().placeOrder();`)
 	out := filepath.Join(filepath.Dir(cfg), "site")
-	err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Out: out}, &bytes.Buffer{})
+	err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Results: []string{"results/*.xml"}, Out: out}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "read acceptance tests") {
 		t.Fatalf("err = %v, want a test parse error", err)
 	}
 	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
 		t.Fatalf("site dir was written despite the error")
+	}
+}
+
+func TestDocsBuild_ColorsByLatestResults(t *testing.T) {
+	cfg, tests := specGenerateFixture(t, `scenario.when().placeOrder().withQuantity(5).then().shouldSucceed();`)
+	dir := filepath.Dir(cfg)
+	if err := os.MkdirAll(filepath.Join(dir, "results"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	junit := `<testsuite><testcase classname="PlaceOrderTest" name="shouldPlaceOrder()"><properties><property name="tag" value="UC-001.1"/></properties><failure message="boom"/></testcase></testsuite>`
+	if err := os.WriteFile(filepath.Join(dir, "results", "TEST-PlaceOrderTest.xml"), []byte(junit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "site")
+	if err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Results: []string{"results/*.xml"}, Out: out}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("runDocsBuild: %v", err)
+	}
+	page, err := os.ReadFile(filepath.Join(out, "uc-001.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), `<li id="UC-001.1" class="cov-failing">`) {
+		t.Errorf("UC-001.1 is not colored failing")
+	}
+	index, err := os.ReadFile(filepath.Join(out, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(index), "latest results of 1 test(s) in results/*.xml") {
+		t.Errorf("index does not name the results source")
+	}
+}
+
+func TestDocsBuild_MalformedResultsFail(t *testing.T) {
+	cfg, tests := specGenerateFixture(t, `scenario.when().placeOrder().withQuantity(5).then().shouldSucceed();`)
+	dir := filepath.Dir(cfg)
+	if err := os.MkdirAll(filepath.Join(dir, "results"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "results", "bad.xml"), []byte("<testsuite"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Results: []string{"results/*.xml"}, Out: filepath.Join(dir, "site")}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "parse JUnit XML") {
+		t.Fatalf("err = %v, want a JUnit parse error", err)
+	}
+}
+
+func TestDocsBuild_NoSystemTestNeedsResultsFlag(t *testing.T) {
+	cfg, tests := specGenerateFixture(t, `scenario.when().placeOrder().withQuantity(5).then().shouldSucceed();`)
+	err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Out: filepath.Join(filepath.Dir(cfg), "site")}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "pass --results") {
+		t.Fatalf("err = %v, want the missing results path named", err)
 	}
 }

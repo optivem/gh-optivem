@@ -74,12 +74,12 @@ func TestBuild_LinksEachCriterionToItsTests(t *testing.T) {
 	page := build(t, sampleInput(t))["uc-001.html"]
 	assertContains(t, page, "uc-001.html",
 		`<h1>UC-001 Place Order</h1>`,
-		`<li id="UC-001.1">`, "A valid order is placed.",
+		`<li id="UC-001.1" class="cov-none">`, "A valid order is placed.",
 		`<a class="mono" href="../tests/PlaceOrderTest.java">tests/PlaceOrderTest.java:12</a>`,
 		"Should place order", "@UC-001.1", "When place order",
-		`<li id="UC-001.2">`, "no acceptance test yet",
+		`<li id="UC-001.2" class="cov-none">`, "no acceptance test yet",
 		// UC-001.3 is only in the tests: its text was deleted once green.
-		`<li id="UC-001.3">`, "the tests below are the spec", `<span class="pill p-run">wip</span>`,
+		`<li id="UC-001.3" class="cov-none">`, "the tests below are the spec", `<span class="pill p-run">wip</span>`,
 		// narrative markdown
 		"<b>Customer</b>", "<code>POST /orders</code>", "<h3>Main scenario</h3>", "<li>Customer enters the SKU.</li>")
 	if strings.Count(page, "<h1>") != 1 {
@@ -130,4 +130,86 @@ func TestMarkdownHTML_LinksOnlyWebTargets(t *testing.T) {
 	if !strings.Contains(got, `<a href="https://example.com/a">the docs</a>`) || strings.Contains(got, "javascript:") {
 		t.Fatalf("links rendered wrong: %s", got)
 	}
+}
+
+func result(ids []string, statuses ...spec.Status) spec.Test {
+	t := spec.Test{Class: "PlaceOrderTest", Method: "m", IDs: ids}
+	for _, st := range statuses {
+		t.Results = append(t.Results, spec.Result{Name: "m", Status: st})
+	}
+	return t
+}
+
+func TestCriterionCoverage(t *testing.T) {
+	cases := map[string]struct {
+		results []spec.Test
+		want    Coverage
+	}{
+		"no result":            {nil, CoverageNone},
+		"other criterion":      {[]spec.Test{result([]string{"UC-001.2"}, spec.StatusPassed)}, CoverageNone},
+		"all passed":           {[]spec.Test{result([]string{"UC-001.1"}, spec.StatusPassed, spec.StatusPassed), result([]string{"UC-001.1", "UC-001.2"}, spec.StatusPassed)}, CoveragePassing},
+		"one result failed":    {[]spec.Test{result([]string{"UC-001.1"}, spec.StatusPassed), result([]string{"UC-001.1"}, spec.StatusPassed, spec.StatusFailed)}, CoverageFailing},
+		"only skipped":         {[]spec.Test{result([]string{"UC-001.1"}, spec.StatusSkipped)}, CoverageNone},
+		"passed and skipped":   {[]spec.Test{result([]string{"UC-001.1"}, spec.StatusPassed), result([]string{"UC-001.1"}, spec.StatusSkipped)}, CoverageNone},
+		"failed beats skipped": {[]spec.Test{result([]string{"UC-001.1"}, spec.StatusSkipped), result([]string{"UC-001.1"}, spec.StatusFailed)}, CoverageFailing},
+	}
+	for name, c := range cases {
+		if got := criterionCoverage("UC-001.1", c.results); got != c.want {
+			t.Errorf("%s: coverage = %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+func TestUseCaseCoverage(t *testing.T) {
+	cs := func(covs ...Coverage) []siteCriterion {
+		var out []siteCriterion
+		for _, c := range covs {
+			out = append(out, siteCriterion{Coverage: c})
+		}
+		return out
+	}
+	cases := []struct {
+		name        string
+		criteria    []siteCriterion
+		want        Coverage
+		wantPassing int
+	}{
+		{"no criteria", nil, CoverageNone, 0},
+		{"all passing", cs(CoveragePassing, CoveragePassing), CoveragePassing, 2},
+		{"one failing", cs(CoveragePassing, CoverageFailing, CoverageNone), CoverageFailing, 1},
+		{"partly tested", cs(CoveragePassing, CoverageNone), CoverageNone, 1},
+	}
+	for _, c := range cases {
+		got, passing := useCaseCoverage(c.criteria)
+		if got != c.want || passing != c.wantPassing {
+			t.Errorf("%s: = %s %d, want %s %d", c.name, got, passing, c.want, c.wantPassing)
+		}
+	}
+}
+
+func TestBuild_ColorsUseCasesAndCriteriaByResults(t *testing.T) {
+	in := sampleInput(t)
+	in.ResultsSource = "build/test-results/**/*.xml"
+	in.Results = []spec.Test{
+		result([]string{"UC-001.1"}, spec.StatusPassed),
+		result([]string{"UC-001.3"}, spec.StatusFailed),
+	}
+	pages := build(t, in)
+	assertContains(t, pages["uc-001.html"], "uc-001.html",
+		`<li id="UC-001.1" class="cov-passing">`, `<li id="UC-001.2" class="cov-none">`, `<li id="UC-001.3" class="cov-failing">`,
+		`<div class="panel narr cov-failing">`, "1/3 criteria passing",
+		`<span class="pill p-ok cov">passing</span>`, `<span class="pill p-bad cov">failing</span>`, `<span class="pill p-none cov">no test result</span>`)
+	assertContains(t, pages["index.html"], "index.html",
+		`<tr class="cov-failing"><td class="mono"><a href="uc-001.html">`, `<td class="num">1/3</td>`,
+		`<tr class="cov-none"><td class="mono"><a href="uc-002.html">`,
+		`<i class="dot failing" title="failing"></i>`, "latest results of 2 test(s) in build/test-results/**/*.xml")
+
+	in.Results = []spec.Test{result([]string{"UC-001.1"}, spec.StatusPassed), result([]string{"UC-001.2", "UC-001.3"}, spec.StatusPassed)}
+	assertContains(t, build(t, in)["uc-001.html"], "uc-001.html (all passing)", `<div class="panel narr cov-passing">`, "3/3 criteria passing")
+}
+
+func TestBuild_NoResultsSaysSo(t *testing.T) {
+	in := sampleInput(t)
+	in.ResultsSource = "junit-results/*.xml"
+	assertContains(t, build(t, in)["index.html"], "index.html", "No test results found in junit-results/*.xml")
 }

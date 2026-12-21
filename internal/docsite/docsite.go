@@ -1,8 +1,9 @@
 // Package docsite builds the docs site of the local HTML views
 // (optivem/home#27): one page per use case with its narrative and its
 // acceptance criteria, each criterion linked to the acceptance tests that
-// carry its ID, plus an index page with the use case diagram. The pages use
-// the shared shell in internal/htmlview.
+// carry its ID, plus an index page with the use case diagram. Each use case
+// and criterion is colored by its coverage in the latest test results. The
+// pages use the shared shell in internal/htmlview.
 package docsite
 
 import (
@@ -43,6 +44,13 @@ type Input struct {
 	// TestHref returns the link to a test source file from the site
 	// directory; required when there are tests.
 	TestHref func(file string) string
+	// Results are the latest test results; each criterion is colored by the
+	// results of the tests that carry its ID. Empty colors every criterion
+	// as having no test result.
+	Results []spec.Test
+	// ResultsSource names where the results were read from (e.g. their
+	// globs); shown on the index page.
+	ResultsSource string
 }
 
 // PageFile is the file name of a use case's page, e.g. "uc-001.html".
@@ -78,14 +86,18 @@ func Build(in Input) (map[string][]byte, error) {
 			byCriterion[id] = append(byCriterion[id], tc)
 		}
 	}
+	byUseCase := map[string][]siteCriterion{}
+	for _, uc := range in.UseCases {
+		byUseCase[uc.Spec.ID] = criteria(uc.Spec, byCriterion, in.Results)
+	}
 	pages := map[string][]byte{}
-	index, err := in.indexPage(byCriterion)
+	index, err := in.indexPage(byUseCase)
 	if err != nil {
 		return nil, err
 	}
 	pages[IndexPage] = index
 	for _, uc := range in.UseCases {
-		page, err := in.useCasePage(uc, byCriterion)
+		page, err := in.useCasePage(uc, byUseCase)
 		if err != nil {
 			return nil, err
 		}
@@ -103,11 +115,12 @@ type siteCriterion struct {
 	// deleted from the use case once its tests went green.
 	Delivered bool
 	Tests     []generate.TestCase
+	Coverage  Coverage
 }
 
 // criteria lists the use case's criteria in file order, then the criteria
-// only its tests carry, in ID order.
-func criteria(uc spec.UseCase, byCriterion map[string][]generate.TestCase) []siteCriterion {
+// only its tests carry, in ID order, each with its coverage in results.
+func criteria(uc spec.UseCase, byCriterion map[string][]generate.TestCase, results []spec.Test) []siteCriterion {
 	var out []siteCriterion
 	known := map[string]bool{}
 	for _, c := range uc.Criteria {
@@ -124,6 +137,9 @@ func criteria(uc spec.UseCase, byCriterion map[string][]generate.TestCase) []sit
 	for _, id := range delivered {
 		out = append(out, siteCriterion{ID: id, Delivered: true, Tests: byCriterion[id]})
 	}
+	for i := range out {
+		out[i].Coverage = criterionCoverage(out[i].ID, results)
+	}
 	return out
 }
 
@@ -133,13 +149,13 @@ func criterionNumber(id string) int {
 	return v
 }
 
-func (in Input) render(file, title, heading, current string, body template.HTML, mermaid bool) ([]byte, error) {
+func (in Input) render(file, title, heading, current string, body template.HTML, mermaid bool, byUseCase map[string][]siteCriterion) ([]byte, error) {
 	var b bytes.Buffer
 	err := htmlview.Render(&b, htmlview.Page{
 		Title:   title,
 		Heading: heading,
 		Label:   "gh optivem docs build · " + in.Name,
-		Body:    template.HTML(siteCSS) + in.wiki(current, body),
+		Body:    template.HTML(siteCSS) + in.wiki(current, body, byUseCase),
 		Mermaid: mermaid,
 		Footer:  "Generated from the use cases and the acceptance-test sources by gh optivem docs build. Do not edit; build it again.",
 	})
@@ -150,7 +166,7 @@ func (in Input) render(file, title, heading, current string, body template.HTML,
 }
 
 // wiki wraps a page body with the site menu.
-func (in Input) wiki(current string, body template.HTML) template.HTML {
+func (in Input) wiki(current string, body template.HTML, byUseCase map[string][]siteCriterion) template.HTML {
 	var b strings.Builder
 	link := func(href, text string) {
 		cur := ""
@@ -163,7 +179,8 @@ func (in Input) wiki(current string, body template.HTML) template.HTML {
 	link(IndexPage, "Use cases")
 	b.WriteString("<h3>Use cases</h3>")
 	for _, uc := range in.UseCases {
-		link(PageFile(uc.Spec.ID), `<span class="mono">`+template.HTMLEscapeString(uc.Spec.ID)+"</span>"+template.HTMLEscapeString(uc.Spec.Title))
+		cov, _ := useCaseCoverage(byUseCase[uc.Spec.ID])
+		link(PageFile(uc.Spec.ID), `<i class="dot `+string(cov)+`" title="`+coverageLabel[cov]+`"></i><span class="mono">`+template.HTMLEscapeString(uc.Spec.ID)+"</span>"+template.HTMLEscapeString(uc.Spec.Title))
 	}
 	b.WriteString(`</nav><div class="stack">` + string(body) + "</div></div>")
 	return template.HTML(b.String())
@@ -176,7 +193,7 @@ func statusPill(uc spec.UseCase) string {
 	return `<span class="pill p-acc">implemented</span>`
 }
 
-func (in Input) indexPage(byCriterion map[string][]generate.TestCase) ([]byte, error) {
+func (in Input) indexPage(byUseCase map[string][]siteCriterion) ([]byte, error) {
 	var b strings.Builder
 	mermaid := false
 	if strings.TrimSpace(in.Diagram) != "" {
@@ -184,19 +201,26 @@ func (in Input) indexPage(byCriterion map[string][]generate.TestCase) ([]byte, e
 		mermaid = m
 		b.WriteString(`<div class="panel narr wide">` + string(diagram) + "</div>")
 	}
-	b.WriteString(`<div class="panel"><h2>Use cases</h2><div class="scroll"><table><thead><tr><th>ID</th><th>Use case</th><th>Status</th><th class="num">criteria</th><th class="num">tests</th></tr></thead><tbody>`)
+	b.WriteString(`<div class="panel"><h2>Use cases</h2><div class="scroll"><table><thead><tr><th>ID</th><th>Use case</th><th>Status</th><th class="num">criteria</th><th class="num">tests</th><th>Coverage</th><th class="num">passing</th></tr></thead><tbody>`)
 	for _, uc := range in.UseCases {
-		cs := criteria(uc.Spec, byCriterion)
-		fmt.Fprintf(&b, `<tr><td class="mono"><a href="%s">%s</a></td><td>%s</td><td>%s</td><td class="num">%d</td><td class="num">%d</td></tr>`,
-			PageFile(uc.Spec.ID), template.HTMLEscapeString(uc.Spec.ID), template.HTMLEscapeString(uc.Spec.Title),
-			statusPill(uc.Spec), len(cs), testCount(cs))
+		cs := byUseCase[uc.Spec.ID]
+		cov, passing := useCaseCoverage(cs)
+		fmt.Fprintf(&b, `<tr class="cov-%s"><td class="mono"><a href="%s">%s</a></td><td>%s</td><td>%s</td><td class="num">%d</td><td class="num">%d</td><td>%s</td><td class="num">%d/%d</td></tr>`,
+			cov, PageFile(uc.Spec.ID), template.HTMLEscapeString(uc.Spec.ID), template.HTMLEscapeString(uc.Spec.Title),
+			statusPill(uc.Spec), len(cs), testCount(cs), coveragePill(cov), passing, len(cs))
 	}
 	b.WriteString("</tbody></table></div>")
 	if len(in.UseCases) == 0 {
 		b.WriteString(`<p class="muted small">The use case model has no use cases yet.</p>`)
 	}
+	b.WriteString(`<div class="legend">` + coveragePill(CoveragePassing) + coveragePill(CoverageFailing) + coveragePill(CoverageNone) + "</div>")
+	if len(in.Results) == 0 {
+		fmt.Fprintf(&b, `<p class="muted small">No test results found in %s, so no criterion has a test result. Run the tests and build the site again.</p>`, template.HTMLEscapeString(in.ResultsSource))
+	} else {
+		fmt.Fprintf(&b, `<p class="muted small">Coverage from the latest results of %d test(s) in %s.</p>`, len(in.Results), template.HTMLEscapeString(in.ResultsSource))
+	}
 	b.WriteString("</div>")
-	return in.render(IndexPage, in.Name+" · use cases", in.Name+" · use cases", IndexPage, template.HTML(b.String()), mermaid)
+	return in.render(IndexPage, in.Name+" · use cases", in.Name+" · use cases", IndexPage, template.HTML(b.String()), mermaid, byUseCase)
 }
 
 // testCount counts the distinct tests linked to the criteria.
@@ -210,16 +234,17 @@ func testCount(cs []siteCriterion) int {
 	return len(seen)
 }
 
-func (in Input) useCasePage(uc UseCase, byCriterion map[string][]generate.TestCase) ([]byte, error) {
+func (in Input) useCasePage(uc UseCase, byUseCase map[string][]siteCriterion) ([]byte, error) {
 	id := uc.Spec.ID
 	file := PageFile(id)
 	narrative, mermaid := markdownHTML(narrativeBody(uc.Markdown))
 	var b strings.Builder
 	fmt.Fprintf(&b, `<div class="crumbs"><a href="%s">%s</a> / <span class="mono">%s</span></div>`, IndexPage, template.HTMLEscapeString(in.Name), template.HTMLEscapeString(id))
-	fmt.Fprintf(&b, `<div class="panel narr"><div class="row" style="margin-bottom:6px">%s<span class="mono muted small">%s</span></div>%s</div>`,
-		statusPill(uc.Spec), template.HTMLEscapeString(uc.Spec.File), narrative)
+	cs := byUseCase[id]
+	cov, passing := useCaseCoverage(cs)
+	fmt.Fprintf(&b, `<div class="panel narr cov-%s"><div class="row" style="margin-bottom:6px">%s%s<span class="small">%d/%d criteria passing</span><span class="mono muted small">%s</span></div>%s</div>`,
+		cov, statusPill(uc.Spec), coveragePill(cov), passing, len(cs), template.HTMLEscapeString(uc.Spec.File), narrative)
 	b.WriteString(`<div class="panel"><div class="between"><h2>Acceptance criteria</h2><span class="muted small">each criterion with the acceptance tests that carry its ID</span></div>`)
-	cs := criteria(uc.Spec, byCriterion)
 	if len(cs) == 0 {
 		b.WriteString(`<p class="muted small">No acceptance criteria and no tagged acceptance tests yet.</p>`)
 	} else {
@@ -231,11 +256,11 @@ func (in Input) useCasePage(uc UseCase, byCriterion map[string][]generate.TestCa
 	}
 	b.WriteString("</div>")
 	title := id + " " + uc.Spec.Title
-	return in.render(file, title+" · "+in.Name, title, file, template.HTML(b.String()), mermaid)
+	return in.render(file, title+" · "+in.Name, title, file, template.HTML(b.String()), mermaid, byUseCase)
 }
 
 func (in Input) writeCriterion(b *strings.Builder, c siteCriterion) {
-	fmt.Fprintf(b, `<li id="%s"><span class="cid">%s`, template.HTMLEscapeString(c.ID), template.HTMLEscapeString(c.ID))
+	fmt.Fprintf(b, `<li id="%s" class="cov-%s"><span class="cid">%s`, template.HTMLEscapeString(c.ID), c.Coverage, template.HTMLEscapeString(c.ID))
 	if c.Group != "" {
 		fmt.Fprintf(b, `<span class="src">%s</span>`, template.HTMLEscapeString(c.Group))
 	}
@@ -245,7 +270,7 @@ func (in Input) writeCriterion(b *strings.Builder, c siteCriterion) {
 	} else {
 		b.WriteString(inline(c.Text))
 	}
-	b.WriteString(`</div><div class="meta">`)
+	b.WriteString(`</div><div class="meta"><div>` + coveragePill(c.Coverage) + "</div>")
 	if len(c.Tests) == 0 {
 		b.WriteString(`<span class="pill p-none">no acceptance test yet</span>`)
 	}
@@ -309,6 +334,11 @@ pre.code{background:var(--sunk);border-radius:6px;padding:10px;overflow-x:auto;f
 .crit .src{display:block;font-family:var(--mono);font-size:.72rem;color:var(--muted)}
 .crit .meta{grid-column:2;display:flex;flex-direction:column;gap:4px;font-size:.82rem}
 .crit details summary{cursor:pointer}
+.crit li.cov-passing{border-left:4px solid var(--ok)} .crit li.cov-failing{border-color:var(--bad);border-left:4px solid var(--bad)} .crit li.cov-none{border-left:4px solid var(--none)}
+.narr.cov-passing{border-top:4px solid var(--ok)} .narr.cov-failing{border-top:4px solid var(--bad)} .narr.cov-none{border-top:4px solid var(--none)}
+tr.cov-failing td:first-child{box-shadow:inset 3px 0 var(--bad)} tr.cov-passing td:first-child{box-shadow:inset 3px 0 var(--ok)} tr.cov-none td:first-child{box-shadow:inset 3px 0 var(--none)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.dot.passing{background:var(--ok)} .dot.failing{background:var(--bad)} .dot.none{background:var(--none)}
 @media (max-width:980px){.wiki{grid-template-columns:minmax(0,1fr)}.side{position:static}}
 @media (max-width:700px){.crit li{grid-template-columns:minmax(0,1fr)} .crit .meta{grid-column:1}}
 </style>
