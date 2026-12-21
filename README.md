@@ -98,7 +98,7 @@ gh optivem kickoff --status    # show progress
 
 Then build the stories one at a time with `gh optivem implement <issue>`, or pass `--autopilot` to run them all unattended through the same ATDD flow.
 
-The greeting sample stays: kickoff renumbers it from UC-001 to UC-000 so your use cases start at UC-001. Delete it once your first story is green. Phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
+The greeting sample stays: kickoff renumbers it from UC-001 to UC-000 so your use cases start at UC-001. Once your first story is green, remove it with `gh optivem kickoff remove-sample` when you no longer need it as a reference. Phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
 
 # Baseline a legacy system (characterize)
 

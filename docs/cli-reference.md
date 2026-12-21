@@ -231,8 +231,18 @@ gh optivem kickoff --status             # show progress from the local files
 - **Two build modes, both through ATDD**: attended (default) leaves the stories on the board for you to run one at a time with `gh optivem implement <issue>`; `--autopilot` runs every open kickoff story in order, headless and auto-approving below the human tier, and stops at the first failure. Re-run after fixing it to continue with the remaining stories.
 - **External systems** are recorded only in the approved diagram. Nothing is written to `gh-optivem.yaml` and no driver or simulator is scaffolded here; ATDD sets each one up when a story first needs it.
 - **Languages**: screen labels follow the language of your description; use case structure, criteria and tests are English.
-- **The greeting sample stays** as UC-000 while you write your first story: it is tiny and shows the test architecture. Delete it (its `UC-000-greet-user/` use case folder, its system code and its tests) once your first story is green.
+- **The greeting sample stays** as UC-000 while you write your first story: it is tiny and shows the test architecture. Once your first story is green, remove it with `gh optivem kickoff remove-sample` (below) whenever you no longer need it as a reference; it is never removed for you. Until then `kickoff --status` and the end of each `implement` run print a one-line reminder of the command (neither deletes anything).
 - The phases are also reachable as hidden `gh optivem kickoff phase <name>` subcommands for tests and debugging.
+
+`gh optivem kickoff remove-sample` removes the greeting sample: the `UC-000-greet-user/` use case folder and its rows in the use cases `README.md`, greeter's system code for the greeting, and its tests in every language. What belongs to the sample comes from greeter itself, at the ref `init` pins: its `sample-manifest.yaml` lists the sample's whole files and folders, which are mapped to the layout `init` produced (keyed on the sample's own name, as the UC-000 renumbering is, so your own use cases are never touched), and every sample-only region of a shared file is marked with `optivem-sample:begin` / `optivem-sample:end` comment lines, which are stripped. A broken marker pair stops it before anything is deleted.
+
+- It refuses until at least one of your kickoff stories is green: Done on the board (closed on GitHub). No test is run for that.
+- It refuses a multirepo project, naming the sample's paths in the other repos, and deletes nothing.
+- After deleting it runs the commit stage (`gh optivem compile`) and greps, case-insensitively, for leftover references to the sample (`greet`, `UC-000`; greeter's `scripts/dry-run-sample-removal.allow` lists the ones that may stay). A red commit stage or a leftover reference is expected when your first story already changed shared code: it reports the failing files and the leftover lines and exits non-zero, with no rollback. Fix them, then commit.
+
+```bash
+gh optivem kickoff remove-sample        # remove the greeting sample once your first story is green
+```
 
 The path is `init` → describe → mockup → use cases → stories; the README summarises it in [Build your own product](../README.md#build-your-own-product-kickoff). Each story names the `UC-NNN.M` criteria it covers with a `@UC-NNN.M` tag on its scenarios, so `implement` skips the story-merge approval for it (see [Stories and the merge step](#stories-and-the-merge-step)).
 

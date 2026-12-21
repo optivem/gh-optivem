@@ -57,8 +57,9 @@ next phase. Each phase ends at a checkpoint where you review and approve.
 
 The greeting sample stays: before the use cases are written it is renumbered
 from UC-001 to UC-000 (its use case folder, the ids inside it and its test
-tags), so your use cases start at UC-001. Delete the sample once your first
-story is green.
+tags), so your use cases start at UC-001. Once your first story is green,
+remove it with 'gh optivem kickoff remove-sample' when you no longer need it
+as a reference; --status then reminds you of the command.
 
 Approvals are recorded in gh-optivem-progress.yaml (commit it). Editing approved
 content later marks that phase and every later one as needing re-approval.
@@ -87,7 +88,8 @@ JSON line its 'implement' child printed before this final one.`,
   gh optivem kickoff --feedback "make the booking form a single step"
   gh optivem kickoff --redo mockup                # reopen the mockups; later approvals are dropped
   gh optivem kickoff --autopilot                  # build all stories unattended
-  gh optivem kickoff --status                     # show progress only`,
+  gh optivem kickoff --status                     # show progress only
+  gh optivem kickoff remove-sample                # remove the greeting sample once your first story is green`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem kickoff", "it replaces the shop sample of a system scaffold with the user's own product, and a kind: component project has no sample to replace")
