@@ -148,18 +148,11 @@ func New(boardDir string, git GitRunner) (*Tracker, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("markdown: boardDir %q is not a directory", abs)
 	}
-	if _, err := migrateBoard(abs, migrateOut); err != nil {
-		return nil, err
-	}
 	if git == nil {
 		git = execGit{dir: abs}
 	}
 	return &Tracker{boardDir: abs, git: git}, nil
 }
-
-// migrateOut receives the message printed when legacy status directories
-// are moved.
-var migrateOut io.Writer = os.Stderr
 
 // legacyStatusDirs maps the retired status directory names to the
 // canonical directory their items move to: the first board layout's names,
@@ -181,9 +174,12 @@ var legacyStatusDirs = func() []struct{ legacy, canonical string } {
 // MigrateStatuses moves the items of the board at boardDir out of every
 // retired status directory (legacyStatusDirs: Ready, Tests In Review, ...)
 // into its canonical one, announces each move on out and returns how many
-// items moved. New runs it too, so a board is migrated the first time it is
-// opened; a second run moves nothing. An item whose name already exists in
-// the canonical directory is an error (nothing is overwritten).
+// items moved. Only this writing command moves files, never New, so a
+// read-only command (Verify, doctor, preflight) leaves the board alone and
+// Verify reports the legacy folders instead. Inside a git work tree each move
+// is staged, so a later SetStatus (`git mv`) on a migrated item succeeds. A
+// second run moves nothing. An item whose name already exists in the
+// canonical directory is an error (nothing is overwritten).
 func MigrateStatuses(boardDir string, out io.Writer) (int, error) {
 	return migrateBoard(boardDir, out)
 }
@@ -197,6 +193,25 @@ func migrateBoard(boardDir string, out io.Writer) (int, error) {
 		return moved, err
 	}
 	return moved, ensureStatusDirs(boardDir, out)
+}
+
+// stageMove records the move of a legacy status directory into its canonical
+// one in git's index (the new path added, the old path removed), so the moved
+// items count as tracked and a later `git mv` of one of them works. It does
+// nothing outside a git work tree, and for paths git never tracked.
+func stageMove(boardDir, legacy, canonical string) error {
+	g := execGit{dir: boardDir}
+	ctx := context.Background()
+	if out, err := g.Run(ctx, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(string(out)) != "true" {
+		return nil
+	}
+	if _, err := g.Run(ctx, "add", "-A", "--", canonical); err != nil {
+		return fmt.Errorf("markdown: stage %s/: %w", canonical, err)
+	}
+	if _, err := g.Run(ctx, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", legacy); err != nil {
+		return fmt.Errorf("markdown: stage removal of %s/: %w", legacy, err)
+	}
+	return nil
 }
 
 // ensureStatusDirs creates each canonical status directory (StatusDirs) that
@@ -241,6 +256,9 @@ func migrateLegacyDirs(boardDir string, out io.Writer) (int, error) {
 				return moved, fmt.Errorf("markdown: migrate %s/ to %s/: %w", m.legacy, m.canonical, err)
 			}
 			moved += len(entries)
+			if err := stageMove(boardDir, m.legacy, m.canonical); err != nil {
+				return moved, err
+			}
 			fmt.Fprintf(out, "markdown board: renamed status directory %s/ to %s/ (canonical status names)\n", m.legacy, m.canonical)
 			continue
 		}
@@ -257,6 +275,9 @@ func migrateLegacyDirs(boardDir string, out io.Writer) (int, error) {
 		}
 		if err := os.Remove(src); err != nil {
 			return moved, fmt.Errorf("markdown: remove emptied %s/: %w", m.legacy, err)
+		}
+		if err := stageMove(boardDir, m.legacy, m.canonical); err != nil {
+			return moved, err
 		}
 		fmt.Fprintf(out, "markdown board: moved %d item(s) from status directory %s/ into %s/ (canonical status names)\n", len(entries), m.legacy, m.canonical)
 	}
@@ -405,9 +426,20 @@ func (t *Tracker) statusOfFile(name string) string {
 func (t *Tracker) BoardDir() string { return t.boardDir }
 
 // Verify checks that the board root contains a directory for every
-// canonical status (StatusDirs). Each missing dir is reported with its full
+// canonical status (StatusDirs) and no retired status folder, which it
+// reports (it never moves anything). Each missing dir is reported with its full
 // path so the operator can mkdir the exact thing the adapter wants.
 func (t *Tracker) Verify(_ context.Context) error {
+	var legacy []string
+	for _, m := range legacyStatusDirs {
+		if info, err := os.Stat(filepath.Join(t.boardDir, m.legacy)); err == nil && info.IsDir() {
+			legacy = append(legacy, m.legacy+"/ (now "+m.canonical+"/)")
+		}
+	}
+	if len(legacy) > 0 {
+		return fmt.Errorf("%w: legacy status folders %s under %s; run `gh optivem migrate statuses` to move them",
+			ErrBoardDirMissing, strings.Join(legacy, ", "), t.boardDir)
+	}
 	var missing []string
 	for _, d := range StatusDirs() {
 		p := filepath.Join(t.boardDir, d)

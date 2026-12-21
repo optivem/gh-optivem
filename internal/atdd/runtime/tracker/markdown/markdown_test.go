@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -105,12 +107,9 @@ func TestNew_RejectsMissingDir(t *testing.T) {
 	}
 }
 
-func TestNew_MigratesLegacyStatusDirs(t *testing.T) {
+func TestMigrateStatuses_MovesLegacyStatusDirs(t *testing.T) {
 	root := t.TempDir()
 	var out strings.Builder
-	prev := migrateOut
-	migrateOut = &out
-	t.Cleanup(func() { migrateOut = prev })
 
 	write := func(rel string) {
 		t.Helper()
@@ -134,8 +133,8 @@ func TestNew_MigratesLegacyStatusDirs(t *testing.T) {
 	write("tests-approved/009-i.md")
 	write("in-acceptance/010-j.md")
 
-	if _, err := New(root, newFakeGit(t, root)); err != nil {
-		t.Fatalf("New: %v", err)
+	if _, err := MigrateStatuses(root, &out); err != nil {
+		t.Fatalf("MigrateStatuses: %v", err)
 	}
 	for _, want := range []string{
 		"acceptance-criteria-approved/001-a.md", "acceptance-tests-in-progress/002-b.md",
@@ -157,13 +156,13 @@ func TestNew_MigratesLegacyStatusDirs(t *testing.T) {
 		t.Errorf("migration message missing:\n%s", msg)
 	}
 
-	// Second construction is a no-op: nothing left to move, nothing said.
+	// A second run is a no-op: nothing left to move, nothing said.
 	out.Reset()
-	if _, err := New(root, newFakeGit(t, root)); err != nil {
-		t.Fatalf("second New: %v", err)
+	if _, err := MigrateStatuses(root, &out); err != nil {
+		t.Fatalf("second MigrateStatuses: %v", err)
 	}
 	if out.Len() != 0 {
-		t.Errorf("second New must be silent, got %q", out.String())
+		t.Errorf("second MigrateStatuses must be silent, got %q", out.String())
 	}
 }
 
@@ -238,28 +237,76 @@ func TestMigrateStatuses_CreatesMissingStatusFolders(t *testing.T) {
 	}
 }
 
-func TestNew_CreatesMissingStatusFoldersOnAnOldBoard(t *testing.T) {
+// New and Verify are read-only: an old board keeps its legacy folders and
+// Verify reports them, pointing at the migrate command.
+func TestNewAndVerify_LeaveALegacyBoardAlone(t *testing.T) {
 	root := oldBoard(t, "backlog", "todo")
+	if err := os.WriteFile(filepath.Join(root, "todo", "001-a.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	tr, err := New(root, newFakeGit(t, root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tr.Verify(context.Background()); err != nil {
-		t.Fatalf("Verify after New = %v", err)
+	err = tr.Verify(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "todo/") || !strings.Contains(err.Error(), "migrate statuses") {
+		t.Fatalf("Verify = %v, want the legacy folder reported", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "todo", "001-a.md")); err != nil {
+		t.Errorf("a read-only command moved the item: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "selected")); err == nil {
+		t.Errorf("a read-only command created a status folder")
 	}
 }
 
-func TestNew_MigrationRefusesNameClash(t *testing.T) {
+// After MigrateStatuses in a git repo, SetStatus (git mv) on a migrated item
+// succeeds (optivem/gh-optivem#482).
+func TestMigrateStatuses_ThenSetStatusInGitRepo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		full := append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)
+		if out, err := exec.Command("git", full...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	if err := os.MkdirAll(filepath.Join(root, "todo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "todo", "001-a.md"), []byte("# a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "board")
+	if _, err := MigrateStatuses(root, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	tr, err := New(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrated := filepath.Join(root, "acceptance-criteria-approved", "001-a.md")
+	if err := tr.SetStatus(context.Background(), migrated, tracker.StatusDone); err != nil {
+		t.Fatalf("SetStatus on a migrated item: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "done", "001-a.md")); err != nil {
+		t.Errorf("item not moved to done/: %v", err)
+	}
+}
+
+func TestMigrateStatuses_RefusesNameClash(t *testing.T) {
 	root := t.TempDir()
 	for _, p := range []string{"in-review-code/a.md", "development-done/a.md"} {
 		full := filepath.Join(root, p)
 		_ = os.MkdirAll(filepath.Dir(full), 0o755)
 		_ = os.WriteFile(full, []byte("x"), 0o644)
 	}
-	prev := migrateOut
-	migrateOut = &strings.Builder{}
-	t.Cleanup(func() { migrateOut = prev })
-	if _, err := New(root, newFakeGit(t, root)); err == nil || !strings.Contains(err.Error(), "exists in both") {
+	if _, err := MigrateStatuses(root, io.Discard); err == nil || !strings.Contains(err.Error(), "exists in both") {
 		t.Fatalf("want a name-clash error, got %v", err)
 	}
 }
