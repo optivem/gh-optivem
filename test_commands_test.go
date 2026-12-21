@@ -291,14 +291,15 @@ func TestResolveUseCaseSelectionRejectsTestCombo(t *testing.T) {
 	}
 }
 
-// TestLoadSpecUseCasesReadsSpecDir checks spec.yaml's specDir is honoured and
-// a missing spec dir is an error.
+// TestLoadSpecUseCasesReadsSpecDir checks the spec: section's specDir is
+// honoured and a missing spec dir is an error.
 func TestLoadSpecUseCasesReadsSpecDir(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("specDir: specs\n"), 0o644); err != nil {
+	cfg := filepath.Join(root, "gh-optivem.yaml")
+	if err := os.WriteFile(cfg, []byte("spec:\n  specDir: specs\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadSpecUseCases(root); err == nil {
+	if _, err := loadSpecUseCases(cfg); err == nil {
 		t.Fatal("want error for a missing spec dir")
 	}
 	ucDir := filepath.Join(root, "specs", "UC-001-place-order")
@@ -309,7 +310,7 @@ func TestLoadSpecUseCasesReadsSpecDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ucDir, "acceptance-criteria.md"), []byte(md), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ucs, err := loadSpecUseCases(root)
+	ucs, err := loadSpecUseCases(cfg)
 	if err != nil || len(ucs) != 1 || ucs[0].ID != "UC-001" {
 		t.Fatalf("got %+v, %v", ucs, err)
 	}
@@ -325,16 +326,16 @@ func TestNewTestRunCmdMembershipProbeFlagIsHidden(t *testing.T) {
 	}
 }
 
-// TestSpecResultFilesListsSpecResults: the merge lister follows spec.yaml's
-// results/exclude globs, and is nil without a spec.yaml.
+// TestSpecResultFilesListsSpecResults: the merge lister follows the results
+// path and the spec: section's exclude globs, and is nil without a
+// gh-optivem.yaml.
 func TestSpecResultFilesListsSpecResults(t *testing.T) {
 	dir := t.TempDir()
 	if specResultFiles(dir, "") != nil {
-		t.Fatal("no spec.yaml must disable the merge")
+		t.Fatal("no gh-optivem.yaml must disable the merge")
 	}
 	for p, body := range map[string]string{
-		"spec.yaml":                       "exclude: \"results/junit-results/skip.xml\"\n",
-		"gh-optivem.yaml":                 "system-test:\n  path: results\n  lang: typescript\n",
+		"gh-optivem.yaml":                 "system-test:\n  path: results\n  lang: typescript\nspec:\n  exclude: \"results/junit-results/skip.xml\"\n",
 		"results/junit-results/a.xml":     "<testsuite/>",
 		"results/junit-results/skip.xml":  "<testsuite/>",
 		"results/junit-results/sub/b.xml": "<testsuite/>",
@@ -363,14 +364,14 @@ func TestSpecResultFilesListsSpecResults(t *testing.T) {
 
 // specRunRepo writes a repo with two gh-optivem configs (java under
 // system-test/java, dotnet under system-test/dotnet), no root
-// gh-optivem.yaml, a spec.yaml and one JUnit result file per config.
+// gh-optivem.yaml, a spec: section in each and one JUnit result file per
+// config.
 func specRunRepo(t *testing.T) (root, javaCfg, dotnetCfg string) {
 	t.Helper()
 	root = t.TempDir()
 	files := map[string]string{
-		"gh-optivem-monolith-java.yaml":                          "system-test:\n  path: system-test/java\n  lang: java\n",
-		"gh-optivem-monolith-dotnet.yaml":                        "system-test:\n  path: system-test/dotnet\n  lang: dotnet\n",
-		"spec.yaml":                                              "specDir: docs/use-cases\n",
+		"gh-optivem-monolith-java.yaml":                          "system-test:\n  path: system-test/java\n  lang: java\nspec:\n  specDir: docs/use-cases\n",
+		"gh-optivem-monolith-dotnet.yaml":                        "system-test:\n  path: system-test/dotnet\n  lang: dotnet\nspec:\n  specDir: docs/use-cases\n",
 		"system-test/java/build/test-results/test/java.xml":      "<testsuite/>",
 		"system-test/dotnet/SystemTests/TestResults/junit/a.xml": "<testsuite/>",
 	}

@@ -132,21 +132,22 @@ A Waived criterion counts as **not verified** in the coverage percentage, but is
 
 ### Waiver (expiring exception)
 
-Declared in `spec.yaml`:
+Declared in the gh-optivem config's `spec:` section:
 
 ```yaml
-waivers:
-  - id: UC-001.14
-    reason: ERP sandbox unavailable until vendor delivers credentials
-    approver: jane.doe
-    until: 2026-12-31
+spec:
+  waivers:
+    - id: UC-001.14
+      reason: ERP sandbox unavailable until vendor delivers credentials
+      approver: jane.doe
+      until: 2026-12-31
 ```
 
 All four fields are required. `until` is an ISO date; the waiver is valid through that date inclusive.
 
 ### Flag (deliberate dark work)
 
-A criterion may carry `[flag: <name>]` in the markdown. In strict mode it is excluded from the gate unless the flag is on (passed with `--flag <name>` or listed under `flags:` in `spec.yaml`). A flag has no expiry or approver; a waiver is an expiring exception, a flag is unfinished work hidden behind a feature flag.
+A criterion may carry `[flag: <name>]` in the markdown. In strict mode it is excluded from the gate unless the flag is on (passed with `--flag <name>` or listed under `flags:` in the `spec:` section). A flag has no expiry or approver; a waiver is an expiring exception, a flag is unfinished work hidden behind a feature flag.
 
 ## 7. Orphans and validation
 
@@ -167,11 +168,19 @@ The report also lists:
 - **unknown IDs**: a test references an ID whose use case does not exist (a typo or a deleted use case);
 - **orphan tests**: tagged tests whose IDs are all unknown, or results that cannot be linked to a spec.
 
-## 8. `spec.yaml`
+## 8. The `spec:` section
 
-Located at the repository root, next to `gh-optivem.yaml`. One `spec.yaml` holds the criteria settings; there is no per-language spec file.
+The criteria settings live in a `spec:` section of the gh-optivem config (`gh-optivem.yaml`, or the config named with `-c` / `GH_OPTIVEM_CONFIG` in a repo of several configs). The section is optional: without it every key takes its default. Relative paths resolve against the config's directory.
 
-The JUnit XML results path is not set here: it is derived from `gh-optivem.yaml`'s `system-test` `lang` and `path` (java: `<path>/build/test-results/**/*.xml`, dotnet: `<path>/SystemTests/TestResults/junit/*.xml`, typescript: `<path>/junit-results/*.xml`). A `results` key (string glob or list), and per-language `spec-<lang>.yaml` files read with `spec check --config`, are deprecated: they still work, with one warning, and `results` then wins over the derived path. `gh optivem migrate spec` removes the key and merges any `spec-<lang>.yaml` files into `spec.yaml`.
+```yaml
+spec:
+  specDir: docs/use-cases
+  threshold: 90
+  exclude:
+    - "**/legacy/**"
+```
+
+The JUnit XML results path is not set here: it is derived from the same config's `system-test` `lang` and `path` (java: `<path>/build/test-results/**/*.xml`, dotnet: `<path>/SystemTests/TestResults/junit/*.xml`, typescript: `<path>/junit-results/*.xml`); a `results` key is an error. `spec.yaml` and the per-language `spec-<lang>.yaml` files are no longer read: `gh optivem migrate spec` moves their settings into a `spec:` section of every `gh-optivem*.yaml` and deletes them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -305,8 +314,8 @@ The criteria are checked while a story is implemented, not by a permanent gate. 
 - After the acceptance tests are written and must fail: each of the story's criteria is In progress or Failing. Planned (no test yet) or Verified (already passing) fails the step.
 - After the system is implemented and the tests must pass: each is Verified. For a channelled system the per-channel verify runs skip the check (one channel's JUnit results cover only that channel), so it runs once more over the whole acceptance suite after the last channel is green (`CHECK_STORY_CRITERIA_GREEN`).
 
-A mismatch fails the run and names each criterion with its state; there is no loopback. The check is skipped, with a printed notice, when `spec.yaml` is absent or no results path can be derived (no `gh-optivem.yaml` or no `system-test` lang). It reads the same inputs as `gh optivem spec check` (the use cases, `spec.yaml` and the JUnit XML).
+A mismatch fails the run and names each criterion with its state; there is no loopback. The check is skipped, with a printed notice, when the gh-optivem config has no `spec:` section or no results path can be derived (no `gh-optivem.yaml` or no `system-test` lang). It reads the same inputs as `gh optivem spec check` (the use cases, the `spec:` section and the JUnit XML).
 
 When the whole-suite check passes, `APPLY_AC_POLICY` deletes the story's criteria from the use cases, and `COMMIT_AC_POLICY` commits that deletion as its own commit (not part of the cycle's other commits). From then on the tagged tests are the spec: `gh optivem spec generate` (section 12) renders them as readable Gherkin, and `spec check` / `spec status` keep reporting a deleted criterion as delivered.
 
-With `criteriaAtGreen: keep` in `spec.yaml`, `APPLY_AC_POLICY` deletes nothing and `COMMIT_AC_POLICY` is skipped: the story's criteria stay in the use case after its tests are green (for example in a teaching repo where students read them next to the tests). The run prints one line saying the criteria were kept because of `criteriaAtGreen: keep`. The story-criteria checks above still run.
+With `criteriaAtGreen: keep` in the `spec:` section, `APPLY_AC_POLICY` deletes nothing and `COMMIT_AC_POLICY` is skipped: the story's criteria stay in the use case after its tests are green (for example in a teaching repo where students read them next to the tests). The run prints one line saying the criteria were kept because of `criteriaAtGreen: keep`. The story-criteria checks above still run.

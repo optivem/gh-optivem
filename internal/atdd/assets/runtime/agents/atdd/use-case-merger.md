@@ -13,7 +13,7 @@ ${acceptance-criteria}
 
 ## Steps
 
-1. Find the spec directory: `specDir` in `spec.yaml` at the repo root, else `docs/use-cases`. Read the use cases there and the format reference `docs/spec-gate/convention.md` if the repo has it. Run `gh optivem spec generate` to read the criteria of the behaviour already built. If the directory is empty or absent, there are no use cases yet: the first merge creates it. A use case is in one of two layouts; follow the one the repo already uses, and use the folder layout when there are no use cases yet:
+1. Find the spec directory: `specDir` in the `spec:` section of the gh-optivem config, else `docs/use-cases`. Read the use cases there and the format reference `docs/spec-gate/convention.md` if the repo has it. Run `gh optivem spec generate` to read the criteria of the behaviour already built. If the directory is empty or absent, there are no use cases yet: the first merge creates it. A use case is in one of two layouts; follow the one the repo already uses, and use the folder layout when there are no use cases yet:
    - **Folder per use case:** `UC-NNN-<slug>/` holding `use-case-narrative.md` (the narrative, no front matter), `business-rules.md` (the business rules, no front matter) and `acceptance-criteria.md` (front matter with `id` and `title`, then the criteria). Only `acceptance-criteria.md` is parsed by `gh optivem spec`.
    - **Flat:** one `UC-NNN-<slug>.md` holding the front matter, the narrative, a `## Business rules` section and the criteria.
 2. Keep the three parts of a use case apart:

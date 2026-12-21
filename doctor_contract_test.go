@@ -64,7 +64,6 @@ func fullContractRepo(t *testing.T) string {
 	writeContractFile(t, dir, "systems.yaml", "systems:\n  - label: real\n    composeFile: docker-compose.yml\n")
 	writeContractFile(t, dir, "docker-compose.yml", "services: {}\n")
 	writeContractFile(t, dir, "tests.yaml", "suites:\n  - id: acceptance-api\n    name: Acceptance\n    command: npm test\n")
-	writeContractFile(t, dir, "spec.yaml", "specDir: docs/use-cases\n")
 	writeContractFile(t, dir, "docs/use-cases/uc-001.md", "---\nid: UC-001\n---\n# Place order\n\n- UC-001.1: an order is placed\n")
 	return dir
 }
@@ -190,9 +189,6 @@ func TestCheckRepoContract_OldSchemaVersion_NamesMigrate(t *testing.T) {
 
 func TestCheckRepoContract_SpecOptional(t *testing.T) {
 	dir := fullContractRepo(t)
-	if err := os.Remove(filepath.Join(dir, "spec.yaml")); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.RemoveAll(filepath.Join(dir, "docs")); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +201,7 @@ func TestCheckRepoContract_SpecOptional(t *testing.T) {
 		lines = append(lines, formatContractItem(it))
 	}
 	out := strings.Join(lines, "\n")
-	for _, want := range []string{"- optional: missing spec.yaml", "- optional: missing use-case folder docs/use-cases"} {
+	for _, want := range []string{"- optional: missing use-case folder docs/use-cases"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -328,7 +324,7 @@ func TestRunDoctor_OptionalContractMissing_ExitsZero(t *testing.T) {
 		t.Fatalf("baseline doctor --fix: %v", err)
 	}
 	dir := fullContractRepo(t)
-	if err := os.Remove(filepath.Join(dir, "spec.yaml")); err != nil {
+	if err := os.RemoveAll(filepath.Join(dir, "docs")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GH_OPTIVEM_CONFIG", filepath.Join(dir, "gh-optivem.yaml"))
@@ -417,5 +413,32 @@ func TestCheckRepoContract_SpecResultsFromNamedConfig(t *testing.T) {
 		if it.Name == "spec results path" {
 			t.Errorf("the results path must come from the named config, got: %s", formatContractItem(it))
 		}
+	}
+}
+
+// The spec settings live in the gh-optivem config's spec: section: an invalid
+// one is reported, and its specDir is the folder checked for use cases.
+func TestCheckRepoContract_SpecSection(t *testing.T) {
+	dir := fullContractRepo(t)
+	cfg := filepath.Join(dir, "gh-optivem.yaml")
+	writeContractFile(t, dir, "gh-optivem.yaml", contractCfg+"spec:\n  specDir: specs\n")
+	items, _ := checkRepoContract(cfg, dir, okRemote())
+	var lines []string
+	for _, it := range items {
+		lines = append(lines, formatContractItem(it))
+	}
+	if out := strings.Join(lines, "\n"); !strings.Contains(out, "missing use-case folder specs") {
+		t.Errorf("want the use cases checked in the spec: section's specDir:\n%s", out)
+	}
+	writeContractFile(t, dir, "gh-optivem.yaml", contractCfg+"spec:\n  threshold: 120\n")
+	items, _ = checkRepoContract(cfg, dir, okRemote())
+	found := false
+	for _, it := range items {
+		if it.Name == specSection && strings.Contains(it.Problem, "threshold") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("want the invalid spec: section reported, got %+v", items)
 	}
 }

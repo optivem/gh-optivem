@@ -61,16 +61,39 @@ func TestParseConfigErrors(t *testing.T) {
 	}
 }
 
+// LoadConfig reads the spec: section of the gh-optivem config: defaults with
+// no section, the section's values when set.
 func TestLoadConfig(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "spec.yaml")
-	if err := os.WriteFile(p, []byte("threshold: 90\n"), 0o644); err != nil {
-		t.Fatal(err)
+	p := filepath.Join(t.TempDir(), ProjectConfigFile)
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := LoadConfig(p); err != nil {
-		t.Fatal(err)
+	write("system-test:\n  lang: java\n")
+	c, err := LoadConfig(p)
+	if err != nil || c.Configured || c.SpecDir != "docs/use-cases" || c.ThresholdValue() != 100 {
+		t.Fatalf("no spec: section: want the defaults, got %+v, %v", c, err)
 	}
-	if _, err := LoadConfig(p + ".missing"); err == nil || !strings.Contains(err.Error(), "read") {
-		t.Fatalf("err: %v", err)
+	write("system-test:\n  lang: java\nspec:\n")
+	if c, err = LoadConfig(p); err != nil || c.SpecDir != DefaultSpecDir || c.ThresholdValue() != 100 {
+		t.Fatalf("empty spec: section: want the defaults, got %+v, %v", c, err)
+	}
+	write("system-test:\n  lang: java\nspec:\n  # the gate\n  specDir: specs\n  threshold: 90\n  exclude: [\"**/legacy/**\"]\n")
+	if c, err = LoadConfig(p); err != nil || !c.Configured || c.SpecDir != "specs" || c.ThresholdValue() != 90 || len(c.Exclude) != 1 {
+		t.Fatalf("override: got %+v, %v", c, err)
+	}
+	write("spec:\n  threshold: 120\n")
+	if _, err = LoadConfig(p); err == nil || !strings.Contains(err.Error(), "threshold") {
+		t.Fatalf("invalid section: want a threshold error, got %v", err)
+	}
+	write("spec:\n  results: a/*.xml\n")
+	if _, err = LoadConfig(p); err == nil {
+		t.Fatal("the retired results key: want an error")
+	}
+	if _, err := LoadConfig(p + ".missing"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing config: want fs.ErrNotExist, got %v", err)
 	}
 }
 
@@ -98,36 +121,6 @@ func TestParseConfigCriteriaAtGreen(t *testing.T) {
 	_, err := ParseConfig([]byte("criteriaAtGreen: remove\n"))
 	if err == nil || !strings.Contains(err.Error(), "criteriaAtGreen") || !strings.Contains(err.Error(), "delete") || !strings.Contains(err.Error(), "keep") {
 		t.Errorf("invalid value error = %v", err)
-	}
-}
-
-func TestResolveResults_LegacyKeyHonouredWithWarning(t *testing.T) {
-	c, err := ParseConfig([]byte("specDir: s\nresults: [\"a/*.xml\", \"b/*.xml\"]\n"))
-	if err != nil {
-		t.Fatalf("the deprecated results key must still parse: %v", err)
-	}
-	var warn strings.Builder
-	got, err := c.ResolveResults(t.TempDir(), &warn)
-	if err != nil || strings.Join(got, ",") != "a/*.xml,b/*.xml" {
-		t.Fatalf("got %v, %v", got, err)
-	}
-	if w := warn.String(); strings.Count(w, "\n") != 1 || !strings.Contains(w, "deprecated") || !strings.Contains(w, "gh optivem migrate spec") {
-		t.Errorf("want one deprecation warning naming migrate spec, got %q", w)
-	}
-}
-
-func TestResolveResults_AbsentKeyDerivedWithoutWarning(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ProjectConfigFile), []byte("system-test:\n  path: st\n  lang: typescript\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var warn strings.Builder
-	got, err := Config{}.ResolveResults(dir, &warn)
-	if err != nil || len(got) != 1 || got[0] != "st/junit-results/*.xml" {
-		t.Fatalf("got %v, %v", got, err)
-	}
-	if warn.Len() != 0 {
-		t.Errorf("no warning expected, got %q", warn.String())
 	}
 }
 
@@ -180,7 +173,7 @@ func TestResultsFromProjectFile(t *testing.T) {
 	if err := os.WriteFile(file, []byte("system-test:\n  path: system-test/dotnet\n  lang: dotnet\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Config{}.ResolveResultsFrom(filepath.Dir(file), file, nil)
+	got, err := ResultsFromProjectFile(file)
 	if err != nil || len(got) != 1 || got[0] != "system-test/dotnet/SystemTests/TestResults/junit/*.xml" {
 		t.Fatalf("got %v, %v", got, err)
 	}

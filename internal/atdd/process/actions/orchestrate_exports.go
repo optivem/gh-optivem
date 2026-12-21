@@ -44,8 +44,7 @@ func ClassifyTestRun(output string, err error) (passed, red bool, broken string)
 	return false, true, ""
 }
 
-// StoryCriteriaFailing checks, from the acceptance run's results that
-// spec.yaml names, that each of the criteria ids has a test that fails, and
+// StoryCriteriaFailing checks, from the acceptance run's JUnit results, that each of the criteria ids has a test that fails, and
 // fails for the right reason (the behaviour is missing, not a stub, a crash or
 // a compile error). skip is set when the spec gate is not configured in
 // repoPath; problems name each criterion that does not hold.

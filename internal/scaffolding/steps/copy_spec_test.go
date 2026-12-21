@@ -10,110 +10,79 @@ import (
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
-// copySpec ships shop's spec.yaml without its retired results key (the results
-// path comes from gh-optivem.yaml) and the use-case markdown, so `gh optivem
-// spec check` and `spec generate` find their config in a scaffolded repo.
-func TestCopySpec(t *testing.T) {
-	t.Parallel()
-	shop, repo := t.TempDir(), t.TempDir()
-	writeFile(t, filepath.Join(shop, "spec.yaml"), `specDir: docs/use-cases
-results:
-  - "system-test/java/build/test-results/**/*.xml"
-  - "system-test/dotnet/TestResults/**/*.xml"
-  - "system-test/typescript/test-results/**/*.xml"
-exclude:
-  - "**/legacy/**"
-threshold: 90
-`)
-	if err := os.MkdirAll(filepath.Join(shop, "docs", "use-cases"), 0o755); err != nil {
-		t.Fatal(err)
+// writeShopSpecSection writes shop's gh-optivem config with settings (spec
+// settings text, one key per line) as its spec: section; "" writes a config
+// with no spec: section.
+func writeShopSpecSection(t *testing.T, shop, settings string) {
+	t.Helper()
+	body := "system-test:\n  lang: java\n"
+	if settings != "" {
+		body += "spec:\n"
+		for _, line := range strings.Split(strings.TrimRight(settings, "\n"), "\n") {
+			body += "  " + line + "\n"
+		}
 	}
-	writeFile(t, filepath.Join(shop, "docs", "use-cases", "UC-001-place-order.md"), "---\nid: UC-001\ntitle: Place Order\n---\n\n## Acceptance criteria\n- UC-001.1: myshop places an order.\n")
-
-	copySpec(shop, repo)
-
-	cfg, err := spec.LoadConfig(filepath.Join(repo, "spec.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.SpecDir != "docs/use-cases" || strings.Join(cfg.Exclude, " ") != "**/legacy/**" || cfg.ThresholdValue() != 90 {
-		t.Errorf("spec.yaml not carried over: %+v", cfg)
-	}
-	ucs, err := spec.LoadDir(filepath.Join(repo, cfg.SpecDir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ucs) != 1 || ucs[0].ID != "UC-001" {
-		t.Errorf("use cases = %+v", ucs)
-	}
+	writeFile(t, filepath.Join(shop, "gh-optivem-monolith-java.yaml"), body)
 }
 
-// Shop's current layout: spec.yaml holds the shared settings and each test
-// language has its own spec-<lang>.yaml with that language's results. The
-// scaffold ships one spec.yaml with no results and no spec-<lang>.yaml, and
-// copies the use cases from spec.yaml's specDir.
-func TestCopySpec_OneSpecYamlNoPerLanguageFiles(t *testing.T) {
+// copySpec copies the use cases from the specDir of shop's spec: section, and
+// shopSpecSection carries the section with shop's system-test/<lang>/ paths
+// flattened. No spec.yaml is written or read: a stale one in shop is ignored.
+func TestCopySpec(t *testing.T) {
 	t.Parallel()
 	const specDir = "docs/shared/specs/use-cases"
 	shop, repo := t.TempDir(), t.TempDir()
-	writeFile(t, filepath.Join(shop, "spec.yaml"), "specDir: "+specDir+"\nexclude:\n  - \"**/legacy/**\"\nthreshold: 90\n")
-	for _, lang := range scaffoldLangs {
-		writeFile(t, filepath.Join(shop, "spec-"+lang+".yaml"), "specDir: "+specDir+"\nresults: \"system-test/"+lang+"/x/*.xml\"\nthreshold: 90\n")
-	}
-	ucDir := filepath.Join(shop, filepath.FromSlash(specDir), "UC-001-place-order")
+	writeShopSpecSection(t, shop, "specDir: "+specDir+"\nexclude:\n  - \"system-test/java/**/legacy/**\"\nthreshold: 90\n")
+	writeFile(t, filepath.Join(shop, "spec.yaml"), "specDir: elsewhere\n")
+	ucDir := filepath.Join(shop, filepath.FromSlash(specDir))
 	if err := os.MkdirAll(ucDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(ucDir, "acceptance-criteria.md"), "x\n")
+	writeFile(t, filepath.Join(ucDir, "UC-001-place-order.md"), "---\nid: UC-001\ntitle: Place Order\n---\n\n## Acceptance criteria\n- UC-001.1: myshop places an order.\n")
 
 	copySpec(shop, repo)
 
-	body, err := os.ReadFile(filepath.Join(repo, "spec.yaml"))
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(repo, "spec.yaml")); !os.IsNotExist(err) {
+		t.Errorf("spec.yaml shipped: %v", err)
 	}
-	if strings.Contains(string(body), "results") {
-		t.Errorf("spec.yaml carries results: %q", body)
+	ucs, err := spec.LoadDir(filepath.Join(repo, filepath.FromSlash(specDir)))
+	if err != nil || len(ucs) != 1 || ucs[0].ID != "UC-001" {
+		t.Errorf("use cases = %+v, %v", ucs, err)
 	}
-	cfg, err := spec.ParseConfig(body)
-	if err != nil || cfg.SpecDir != specDir || cfg.ThresholdValue() != 90 {
-		t.Errorf("spec.yaml = %+v, %v", cfg, err)
-	}
-	matches, _ := filepath.Glob(filepath.Join(repo, "spec-*.yaml"))
-	if len(matches) != 0 {
-		t.Errorf("per-language spec files shipped: %v", matches)
-	}
-	if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(specDir), "UC-001-place-order", "acceptance-criteria.md")); err != nil {
-		t.Errorf("use cases not copied from specDir: %v", err)
+	cfg, err := spec.ParseSection(shopSpecSection(shop))
+	if err != nil || !cfg.Configured || cfg.SpecDir != specDir || cfg.ThresholdValue() != 90 || strings.Join(cfg.Exclude, " ") != Names.TargetSystemTestDir+"/**/legacy/**" {
+		t.Errorf("spec: section = %+v, %v", cfg, err)
 	}
 }
 
-// A shop ref without spec.yaml / docs/use-cases is skipped, not fatal.
+// A shop ref without a spec: section or docs/use-cases is skipped, not fatal.
 func TestCopySpec_AbsentInShop(t *testing.T) {
 	t.Parallel()
-	repo := t.TempDir()
-	copySpec(t.TempDir(), repo)
-	if _, err := os.Stat(filepath.Join(repo, "spec.yaml")); !os.IsNotExist(err) {
-		t.Errorf("spec.yaml created without a shop source: %v", err)
-	}
+	shop, repo := t.TempDir(), t.TempDir()
+	writeShopSpecSection(t, shop, "")
+	copySpec(shop, repo)
 	if dirExists(filepath.Join(repo, "docs", "use-cases")) {
 		t.Error("docs/use-cases created without a shop source")
 	}
+	if shopSpecSection(shop) != nil {
+		t.Error("want no spec: section")
+	}
 }
 
-// checkScaffoldedSpec asserts the scaffolded repo carries one spec.yaml with no
-// results and no spec-<lang>.yaml, that the results path derived for the test
+// checkScaffoldedSpec asserts the scaffolded repo carries no spec.yaml or
+// spec-<lang>.yaml (the settings are the spec: section shopSpecSection gives
+// the scaffold's gh-optivem.yaml), that the results path derived for the test
 // language points into the flat system-test/ dir, that specDir resolves to
 // valid use cases, and that the lenient gate passes once every criterion has a
 // passing tagged test (what the java acceptance suites produce).
-func checkScaffoldedSpec(t *testing.T, repoDir, testLang string) {
+func checkScaffoldedSpec(t *testing.T, shop, repoDir, testLang string) {
 	t.Helper()
-	cfg, err := spec.LoadConfig(filepath.Join(repoDir, "spec.yaml"))
+	cfg, err := spec.ParseSection(shopSpecSection(shop))
 	if err != nil {
-		t.Fatalf("spec.yaml: %v", err)
+		t.Fatalf("spec: section: %v", err)
 	}
-	if matches, _ := filepath.Glob(filepath.Join(repoDir, "spec-*.yaml")); len(matches) != 0 {
-		t.Errorf("per-language spec files shipped: %v", matches)
+	if matches, _ := filepath.Glob(filepath.Join(repoDir, "spec*.yaml")); len(matches) != 0 {
+		t.Errorf("spec files shipped: %v", matches)
 	}
 	results, err := spec.ResultsGlobs(testLang, Names.TargetSystemTestDir)
 	if err != nil {

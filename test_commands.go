@@ -105,8 +105,8 @@ its entries (latest, legacy) picks that tests config instead (latest by
 default): --suite legacy --suite smoke runs the smoke suite of the legacy one.
 
 A filtered run (--test, --sample, --use-case) merges its results into the
-earlier ones that spec status reads (the JUnit XML files spec.yaml names under
-results): per test case, the newer result wins, result files the run did not
+earlier ones that spec status reads (the JUnit XML files under the results path
+derived from the gh-optivem config): per test case, the newer result wins, result files the run did not
 touch stay, and a file the run deleted comes back only while its test classes
 still exist in the tests tree (a renamed or deleted class's file stays gone).
 
@@ -185,7 +185,7 @@ still exist in the tests tree (a renamed or deleted class's file stays gone).
 	}
 	cmd.Flags().StringSliceVar(&suites, "suite", nil, "Run only the suite(s) with these id(s); repeatable, also accepts comma-separated values, and the group alias `acceptance` (expands to all acceptance-* suites)")
 	cmd.Flags().StringSliceVar(&test, "test", nil, "Narrow execution to the given test name(s); repeatable, also accepts comma-separated values and | alternation (substituted into the suite's testFilter; Java: method, .NET: substring of the qualified name, TypeScript: --grep regex)")
-	cmd.Flags().StringSliceVar(&useCases, "use-case", nil, "Narrow execution to the tests tagged with these use case(s), e.g. UC-001 or criterion UC-003.2 (reduced to its use case); repeatable, also accepts comma-separated values. Each ID must be in the project spec (spec.yaml); the filter is built per system-test.lang. Cannot be combined with --test/--sample; fails if the selection executes zero tests")
+	cmd.Flags().StringSliceVar(&useCases, "use-case", nil, "Narrow execution to the tests tagged with these use case(s), e.g. UC-001 or criterion UC-003.2 (reduced to its use case); repeatable, also accepts comma-separated values. Each ID must be in the project spec (the specDir of the gh-optivem config's spec: section); the filter is built per system-test.lang. Cannot be combined with --test/--sample; fails if the selection executes zero tests")
 	cmd.Flags().BoolVar(&sample, "sample", false, "Use each suite's sampleTest field as the test name")
 	cmd.Flags().BoolVar(&list, "list", false, "Print suite ids from tests.yaml (one per line) and exit without running")
 	cmd.Flags().BoolVar(&probe, "membership-probe", false, "When a requested --test ran in none of the selected acceptance suites, run the other acceptance suites to tell a cross-channel skip from a typo (used by the ATDD verify runs)")
@@ -197,15 +197,18 @@ still exist in the tests tree (a renamed or deleted class's file stays gone).
 // specResultFiles returns a lister for the JUnit XML result files `spec
 // status` reads: the results path derived from the system-test of
 // projectFile (the -c / GH_OPTIVEM_CONFIG config; "" is root's
-// gh-optivem.yaml), minus spec.yaml's `exclude`. It returns nil when there is
-// no spec.yaml or no results path can be derived, so a filtered run has
-// nothing to merge.
+// gh-optivem.yaml), minus its spec: section's `exclude`. It returns nil when
+// the config cannot be read or no results path can be derived, so a filtered
+// run has nothing to merge.
 func specResultFiles(root, projectFile string) func() ([]string, error) {
-	cfg, err := spec.LoadConfig(filepath.Join(root, defaultSpecConfig))
+	if projectFile == "" {
+		projectFile = filepath.Join(root, spec.ProjectConfigFile)
+	}
+	cfg, err := spec.LoadConfig(projectFile)
 	if err != nil {
 		return nil
 	}
-	results, err := cfg.ResolveResultsFrom(root, projectFile, os.Stderr)
+	results, err := spec.ResultsFromProjectFile(projectFile)
 	if err != nil {
 		return nil
 	}
@@ -269,8 +272,8 @@ func newTestCompileCmd() *cobra.Command {
 // resolveUseCaseSelection turns the raw --use-case values into the runner's
 // per-stack selection. Empty values mean the whole suite. The stack comes from
 // gh-optivem.yaml's system-test.lang; the use cases are read from the spec dir
-// named by spec.yaml in the working directory (the default dir when there is
-// no spec.yaml), the same resolution the ATDD story merge uses. testsDir is the
+// named by the same config's spec: section (the default dir when it sets
+// none), the same resolution the ATDD story merge uses. testsDir is the
 // tests config's directory, scanned for Java criterion tags.
 func resolveUseCaseSelection(raw, test []string, sample bool, testsDir string) (runner.UseCaseSelection, error) {
 	ids, err := runner.ParseUseCaseIDs(raw)
@@ -284,7 +287,7 @@ func resolveUseCaseSelection(raw, test []string, sample bool, testsDir string) (
 	if err != nil {
 		return runner.UseCaseSelection{}, err
 	}
-	useCases, err := loadSpecUseCases(".")
+	useCases, err := loadSpecUseCases(specProjectConfig())
 	if err != nil {
 		return runner.UseCaseSelection{}, fmt.Errorf("--use-case needs the project spec to check the IDs: %w", err)
 	}
@@ -302,16 +305,19 @@ func resolveUseCaseSelection(raw, test []string, sample bool, testsDir string) (
 	return runner.ResolveUseCaseSelection(ids, cfg.SystemTest.Lang, declared, testsDir)
 }
 
-// loadSpecUseCases reads the use cases under root's spec.yaml specDir (the
-// default dir when root has no spec.yaml). A missing spec dir is an error.
-func loadSpecUseCases(root string) ([]spec.UseCase, error) {
-	cfg := spec.Config{SpecDir: spec.DefaultSpecDir}
-	if loaded, err := spec.LoadConfig(filepath.Join(root, "spec.yaml")); err == nil {
-		cfg = loaded
-	} else if !errors.Is(err, fs.ErrNotExist) {
+// loadSpecUseCases reads the use cases under the specDir named by the spec:
+// section of the gh-optivem config configFile (the default dir when it has
+// none, or the file is missing), relative to the config's directory. A
+// missing spec dir is an error.
+func loadSpecUseCases(configFile string) ([]spec.UseCase, error) {
+	cfg, err := spec.LoadConfig(configFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		cfg, err = spec.ParseSection(nil)
+	}
+	if err != nil {
 		return nil, err
 	}
-	return spec.LoadDir(resolveUnder(root, cfg.SpecDir))
+	return spec.LoadDir(resolveUnder(filepath.Dir(configFile), cfg.SpecDir))
 }
 
 // validateSuiteTestCombo rejects --test alongside multiple --suite values:

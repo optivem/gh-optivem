@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// resultSnapshot holds the JUnit XML result files (spec.yaml `results`) as they
+// resultSnapshot holds the JUnit XML result files (the spec gate's results) as they
 // were before a filtered run, so the run's narrower results can be merged into
 // them afterwards instead of replacing them.
 type resultSnapshot map[string]snapshotFile

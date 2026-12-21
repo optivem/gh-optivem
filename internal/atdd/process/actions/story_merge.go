@@ -33,22 +33,32 @@ const (
 	ctxKeyContradictions = "contradictions"
 )
 
-const specConfigFile = "spec.yaml"
+// specConfig returns the spec gate settings: the spec: section of the
+// gh-optivem config the run was given (deps.Config), or of root's
+// gh-optivem.yaml when no config is wired. No section (or no gh-optivem.yaml)
+// gives the defaults, with Configured false.
+func (a actions) specConfig(root string) (spec.Config, error) {
+	if pc := a.deps.Config; pc != nil {
+		return spec.ParseSection(&pc.Spec)
+	}
+	cfg, err := spec.LoadConfig(filepath.Join(root, spec.ProjectConfigFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return spec.ParseSection(nil)
+	}
+	return cfg, err
+}
 
 // loadUseCases reads the repo's use cases from the spec directory named by
-// spec.yaml (the default directory when the repo has no spec.yaml). A spec
-// directory that does not exist yet is the legitimate "no use cases yet"
-// state: the first merge creates it. Every other failure surfaces.
+// the gh-optivem config's spec: section (the default directory when it sets
+// none). A spec directory that does not exist yet is the legitimate "no use
+// cases yet" state: the first merge creates it. Every other failure surfaces.
 func (a actions) loadUseCases() ([]spec.UseCase, string, error) {
 	root := a.deps.RepoPath
 	if root == "" {
 		root = "."
 	}
-	cfg := spec.Config{SpecDir: spec.DefaultSpecDir}
-	cfgFile := filepath.Join(root, specConfigFile)
-	if loaded, err := spec.LoadConfig(cfgFile); err == nil {
-		cfg = loaded
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	cfg, err := a.specConfig(root)
+	if err != nil {
 		return nil, "", err
 	}
 	dir := cfg.SpecDir

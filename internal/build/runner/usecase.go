@@ -82,7 +82,7 @@ func ParseUseCaseIDs(raw []string) ([]string, error) {
 
 // ResolveUseCaseSelection builds the selection for raw `--use-case` tokens.
 // Every UC must be declared in the project spec: declared maps each spec
-// use-case ID (from spec.yaml's specDir) to its spec criterion IDs, and a UC
+// use-case ID (from the spec: section's specDir) to its spec criterion IDs, and a UC
 // absent from it is an error naming it. Plain data keeps internal/build free of
 // the spec package (TestBuildImportsKernelOnly). For Java, each UC is
 // expanded to its criterion IDs: the union of the spec's criteria and the
@@ -108,7 +108,7 @@ func ResolveUseCaseSelection(raw []string, lang string, declared map[string][]st
 		}
 	}
 	if len(unknown) > 0 {
-		return UseCaseSelection{}, fmt.Errorf("--use-case: use case(s) not in the project spec: %s — check the ID against the spec dir named by spec.yaml", strings.Join(unknown, ", "))
+		return UseCaseSelection{}, fmt.Errorf("--use-case: use case(s) not in the project spec: %s — check the ID against the specDir of the gh-optivem config's spec: section", strings.Join(unknown, ", "))
 	}
 	sel := UseCaseSelection{Lang: lang, UseCases: ids}
 	if lang != stackJava {

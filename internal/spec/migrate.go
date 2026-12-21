@@ -8,22 +8,25 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-// ConfigFile is the one spec gate config, at the repository root.
+// ConfigFile is the retired spec gate config at the repository root;
+// MigrateDir moves its settings into the gh-optivem configs.
 const ConfigFile = "spec.yaml"
 
 // MigrateResult reports what MigrateDir changed.
 type MigrateResult struct {
-	// Wrote is true when spec.yaml was written (created or rewritten).
-	Wrote bool
-	// Removed lists the per-language spec files merged and deleted.
+	// Updated lists the gh-optivem configs that got a spec: section.
+	Updated []string
+	// Removed lists the spec files moved and deleted (spec.yaml and the
+	// per-language spec-<lang>.yaml files).
 	Removed []string
 }
 
-// specFile is spec.yaml as written by MigrateDir: the criteria settings only,
+// specFile is the spec: section as written by MigrateDir: the criteria settings only,
 // in this key order. Pointers and omitempty keep unset keys out.
 type specFile struct {
 	SpecDir         *string    `yaml:"specDir,omitempty"`
@@ -63,15 +66,18 @@ func readSpecFile(file string) (specFile, string, error) {
 	return f, text, nil
 }
 
-// MigrateDir moves dir to one spec.yaml with no results: it merges every
-// per-language spec file (spec-<lang>.yaml) into spec.yaml, drops the results
-// key (the results path is derived from gh-optivem.yaml) and deletes the
-// per-language files. A key spec.yaml sets wins; a key only per-language files
-// set is taken from them: excludes, flags and waivers (by id) are combined,
-// the strictest (highest) threshold is kept, and differing specDir or
-// criteriaAtGreen values are an error, with nothing changed. With no
-// per-language file, spec.yaml keeps its text (comments included) minus
-// results. Running it again changes nothing.
+// MigrateDir moves the spec settings of dir into the gh-optivem configs: it
+// merges spec.yaml and every per-language spec file (spec-<lang>.yaml), drops
+// the retired results key, writes the result as a spec: section at the end of
+// every gh-optivem*.yaml in dir and deletes the spec files. A key spec.yaml
+// sets wins; a key only per-language files set is taken from them: excludes,
+// flags and waivers (by id) are combined, the strictest (highest) threshold is
+// kept, and differing specDir or criteriaAtGreen values are an error, with
+// nothing changed. With no per-language file, spec.yaml's text is moved as is
+// (comments included) minus results; the configs keep their own text and
+// comments. A config that already has a spec: section, or a dir with spec
+// files and no gh-optivem*.yaml, is an error with nothing changed. With no
+// spec file left, nothing changes, so running it again is safe.
 func MigrateDir(dir string) (MigrateResult, error) {
 	var res MigrateResult
 	mainFile := filepath.Join(dir, ConfigFile)
@@ -81,21 +87,12 @@ func MigrateDir(dir string) (MigrateResult, error) {
 		return res, err
 	}
 	langFiles := perLangSpecFiles(dir)
+	if !exists && len(langFiles) == 0 {
+		return res, nil
+	}
 
-	var out []byte
-	if len(langFiles) == 0 {
-		if !exists {
-			return res, nil
-		}
-		raw, rerr := os.ReadFile(mainFile)
-		if rerr != nil {
-			return res, rerr
-		}
-		if string(raw) == baseText {
-			return res, nil
-		}
-		out = []byte(baseText)
-	} else {
+	section := baseText
+	if len(langFiles) > 0 {
 		merged := base
 		for _, lf := range langFiles {
 			f, _, err := readSpecFile(lf)
@@ -106,27 +103,111 @@ func MigrateDir(dir string) (MigrateResult, error) {
 				return res, err
 			}
 		}
-		if out, err = yaml.Marshal(merged); err != nil {
+		out, err := yaml.Marshal(merged)
+		if err != nil {
 			return res, err
 		}
-		if string(out) == "{}\n" {
-			out = nil
+		section = string(out)
+		if section == "{}\n" {
+			section = ""
 		}
 	}
-	if _, err := ParseConfig(out); err != nil {
-		return res, fmt.Errorf("merged %s is invalid: %w", ConfigFile, err)
+	if _, err := ParseConfig([]byte(section)); err != nil {
+		return res, fmt.Errorf("merged spec settings are invalid: %w", err)
 	}
-	if err := os.WriteFile(mainFile, out, 0o644); err != nil {
-		return res, fmt.Errorf("write %s: %w", mainFile, err)
+
+	configs, err := filepath.Glob(filepath.Join(dir, "gh-optivem*.yaml"))
+	if err != nil {
+		return res, err
 	}
-	res.Wrote = true
-	for _, lf := range langFiles {
-		if err := os.Remove(lf); err != nil {
-			return res, fmt.Errorf("remove %s: %w", lf, err)
+	sort.Strings(configs)
+	if len(configs) == 0 {
+		return res, fmt.Errorf("no gh-optivem*.yaml in %s to move the spec settings into; nothing changed", dir)
+	}
+	block := specSectionText(section)
+	updated := map[string][]byte{}
+	for _, cf := range configs {
+		data, err := os.ReadFile(cf)
+		if err != nil {
+			return res, err
 		}
-		res.Removed = append(res.Removed, lf)
+		if has, err := hasSpecSection(data); err != nil {
+			return res, fmt.Errorf("parse %s: %w", cf, err)
+		} else if has {
+			return res, fmt.Errorf("%s already has a spec: section; remove it or the spec files first. Nothing changed", cf)
+		}
+		if block == "" {
+			continue
+		}
+		text := string(data)
+		if text != "" && !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		text += block
+		if _, err := ParseProjectConfig([]byte(text)); err != nil {
+			return res, fmt.Errorf("%s with the spec: section is invalid: %w", cf, err)
+		}
+		updated[cf] = []byte(text)
+	}
+	for _, cf := range configs {
+		data, ok := updated[cf]
+		if !ok {
+			continue
+		}
+		if err := os.WriteFile(cf, data, 0o644); err != nil {
+			return res, fmt.Errorf("write %s: %w", cf, err)
+		}
+		res.Updated = append(res.Updated, cf)
+	}
+	remove := langFiles
+	if exists {
+		remove = append([]string{mainFile}, langFiles...)
+	}
+	for _, f := range remove {
+		if err := os.Remove(f); err != nil {
+			return res, fmt.Errorf("remove %s: %w", f, err)
+		}
+		res.Removed = append(res.Removed, f)
 	}
 	return res, nil
+}
+
+// specSectionText indents the spec settings text under a top-level spec:
+// key; "" when it holds no setting.
+func specSectionText(settings string) string {
+	if !hasSetting(settings) {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("spec:\n")
+	for _, line := range strings.Split(strings.TrimRight(settings, "\n"), "\n") {
+		if strings.TrimSpace(line) == "" {
+			b.WriteString("\n")
+			continue
+		}
+		b.WriteString("  " + line + "\n")
+	}
+	return b.String()
+}
+
+// hasSetting reports whether settings sets at least one key.
+func hasSetting(settings string) bool {
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(settings), &m); err != nil {
+		return false
+	}
+	return len(m) > 0
+}
+
+// hasSpecSection reports whether gh-optivem config content has a top-level
+// spec: key.
+func hasSpecSection(data []byte) (bool, error) {
+	var m map[string]any
+	if err := yaml.Unmarshal(data, &m); err != nil {
+		return false, err
+	}
+	_, ok := m["spec"]
+	return ok, nil
 }
 
 // mergeSpec folds the per-language file f (named file) into merged. base is

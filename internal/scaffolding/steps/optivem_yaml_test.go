@@ -6,31 +6,33 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // The scaffolded gh-optivem.yaml names the use cases folder copySpec copied
-// (shop's spec.yaml specDir), so kickoff, characterize and the ATDD use case
-// steps find the use cases the spec gate checks. When shop has no spec.yaml or
-// names the default folder, the key is omitted and the default applies.
+// (the specDir of shop's spec: section), so kickoff, characterize and the
+// ATDD use case steps find the use cases the spec gate checks. When shop has
+// no spec: section or names the default folder, the key is omitted and the
+// default applies. The spec: section itself is carried into both configs.
 func TestWriteOptivemYAML_UseCasesPath(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name     string
-		specYAML string // "" = shop has no spec.yaml
+		specYAML string // "" = shop has no spec: section
 		wantKey  bool
 		want     string
 	}{
 		{"moved specDir", "specDir: docs/shared/specs/use-cases\n", true, "docs/shared/specs/use-cases"},
 		{"default specDir", "specDir: docs/use-cases\n", false, projectconfig.DefaultUseCasesPath},
 		{"no specDir", "threshold: 90\n", false, projectconfig.DefaultUseCasesPath},
-		{"no spec.yaml", "", false, projectconfig.DefaultUseCasesPath},
+		{"no spec: section", "", false, projectconfig.DefaultUseCasesPath},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			shop, dir := t.TempDir(), t.TempDir()
 			if tc.specYAML != "" {
-				writeFile(t, filepath.Join(shop, "spec.yaml"), tc.specYAML)
+				writeShopSpecSection(t, shop, tc.specYAML)
 			}
 			cfg := &config.Config{
 				Arch:           "monolith",
@@ -59,6 +61,10 @@ func TestWriteOptivemYAML_UseCasesPath(t *testing.T) {
 				}
 				if got := pc.UseCasesPath(); got != tc.want {
 					t.Errorf("%s: UseCasesPath() = %q, want %q", name, got, tc.want)
+				}
+				sc, err := spec.LoadConfig(filepath.Join(dir, name))
+				if err != nil || sc.Configured != (tc.specYAML != "") || sc.SpecDir != tc.want {
+					t.Errorf("%s: spec: section = %+v, %v; want it carried over from shop", name, sc, err)
 				}
 			}
 		})

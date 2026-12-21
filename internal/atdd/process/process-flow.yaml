@@ -748,7 +748,7 @@ processes:
         name: "Delete Green Acceptance Criteria"
         tdd-stage: green
 
-      # criteriaAtGreen: keep in spec.yaml makes APPLY_AC_POLICY delete nothing
+      # criteriaAtGreen: keep in the spec: section makes APPLY_AC_POLICY delete nothing
       # (it prints why); there is then no change to commit.
       - id: GATE_CRITERIA_DELETED
         type: branch

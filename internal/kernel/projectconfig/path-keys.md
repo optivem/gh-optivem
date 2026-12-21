@@ -193,7 +193,7 @@ writes it (plan 20261110-1130): a failing characterization test may mean the
 criterion or the narrative is wrong. Same rules as `guidelines-path`:
 accepted, not required; when unset it resolves to `docs/use-cases`
 (`projectconfig.DefaultUseCasesPath`, via `Config.UseCasesPath()`, equal to
-`spec.yaml`'s default `specDir:`), for both the `${use-cases-path}`
+the `spec:` section's default `specDir:`), for both the `${use-cases-path}`
 placeholder and the scope key (`UseCasesPathKeysInScope`). A project that
 moves its use cases sets both `specDir:` and this key.
 

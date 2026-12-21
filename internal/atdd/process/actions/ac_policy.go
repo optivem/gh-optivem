@@ -1,9 +1,7 @@
 package actions
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +29,7 @@ const CtxKeyCriteriaDeleted = "criteria-deleted"
 
 // applyAcPolicy is the APPLY_AC_POLICY service task.
 //
-// spec.yaml `criteriaAtGreen: keep` skips the deletion: the action prints one
+// `criteriaAtGreen: keep` in the gh-optivem config's spec: section skips the deletion: the action prints one
 // line saying so and stamps CtxKeyCriteriaDeleted=false, which the branch
 // after it uses to route past COMMIT_AC_POLICY (nothing to commit).
 func (a actions) applyAcPolicy(ctx *statemachine.Context) statemachine.Outcome {
@@ -39,13 +37,13 @@ func (a actions) applyAcPolicy(ctx *statemachine.Context) statemachine.Outcome {
 	if root == "" {
 		root = "."
 	}
-	cfg, err := spec.LoadConfig(filepath.Join(root, specConfigFile))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	cfg, err := a.specConfig(root)
+	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("apply-ac-policy: %w", err)}
 	}
-	if err == nil && cfg.CriteriaAtGreen == spec.CriteriaKeep {
+	if cfg.CriteriaAtGreen == spec.CriteriaKeep {
 		ctx.Set(CtxKeyCriteriaDeleted, false)
-		fmt.Fprintf(a.deps.Out.Phase, "Kept the story's acceptance criteria in the use cases because of `criteriaAtGreen: keep` in %s.\n", specConfigFile)
+		fmt.Fprintln(a.deps.Out.Phase, "Kept the story's acceptance criteria in the use cases because of `criteriaAtGreen: keep` in the gh-optivem config's spec: section.")
 		return statemachine.Outcome{}
 	}
 	var ids []string

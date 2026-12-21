@@ -262,6 +262,12 @@ type Config struct {
 	// NodeReplacements is rejected — replacement strictly supersedes
 	// extras, so the combination signals operator confusion.
 	NodeReplacements map[string]string `yaml:"node-replacements,omitempty"`
+
+	// Spec is the spec gate's criteria settings (specDir, threshold,
+	// exclude, flags, waivers, criteriaAtGreen; optivem/gh-optivem#479),
+	// kept as the raw section: the spec package parses and validates it
+	// (spec.ParseSection). Optional: absent means every default.
+	Spec yaml.Node `yaml:"spec,omitempty"`
 }
 
 // Project carries the tracker backend identity: which Tracker adapter

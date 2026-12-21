@@ -108,9 +108,7 @@ func TestDeleteUseCaseCriteria(t *testing.T) {
 
 func TestApplyAcPolicy_KeepSkipsDeletionAndSaysSo(t *testing.T) {
 	root := mergeRepo(t, mergeTestUseCase)
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("criteriaAtGreen: keep\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	appendSpecSection(t, root, "criteriaAtGreen: keep")
 	var buf bytes.Buffer
 	a := newActions(Deps{RepoPath: root, Out: outlog.Default(&buf)})
 	ctx := acPolicyCtx("UC-001.2")
@@ -130,9 +128,7 @@ func TestApplyAcPolicy_KeepSkipsDeletionAndSaysSo(t *testing.T) {
 
 func TestApplyAcPolicy_DeleteSettingStampsDeleted(t *testing.T) {
 	root := mergeRepo(t, mergeTestUseCase)
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("criteriaAtGreen: delete\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	appendSpecSection(t, root, "criteriaAtGreen: delete")
 	a := newActions(Deps{RepoPath: root})
 	ctx := acPolicyCtx("UC-001.2")
 	if out := a.applyAcPolicy(ctx); out.Err != nil {

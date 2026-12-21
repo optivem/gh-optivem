@@ -63,7 +63,7 @@ func newDoctorCmd() *cobra.Command {
   - the repo contract (docs/repo-contract.md), when a gh-optivem.yaml is
     in scope: gh-optivem.yaml (schema-version, project.provider), the
     systems.yaml and compose file system.config names, the tests.yaml
-    system-test.config names, spec.yaml and the use cases (optional),
+    system-test.config names, the spec: section and the use cases (optional),
     and the board (project.url, its Status options, the subtype:*
     labels). Each missing item is reported as "missing X, add it like
     this: Y". Doctor exits 1 when a required item is missing (✗) or an

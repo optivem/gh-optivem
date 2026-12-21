@@ -2,8 +2,8 @@
 // project off the retired GH_OPTIVEM_RUN_WIP_TESTS gate (optivem/gh-optivem#348),
 // `gh optivem migrate push-side`: it swaps a scaffolded repo's old
 // pr-side.yml for push-side.yml (optivem/gh-optivem#402), and `gh optivem
-// migrate spec`: it merges per-language spec files into one spec.yaml with no
-// results (optivem/gh-optivem#426), and `gh optivem migrate statuses`: it moves
+// migrate spec`: it moves spec.yaml (and per-language spec files) into a spec:
+// section of every gh-optivem config (optivem/gh-optivem#426, #479), and `gh optivem migrate statuses`: it moves
 // an existing board's tickets off the statuses the story flow renamed
 // (optivem/gh-optivem#468).
 // Each WIP-gated acceptance test loses its gate and is disabled with the
@@ -138,20 +138,21 @@ func newMigrateSpecCmd() *cobra.Command {
 	dir := "."
 	cmd := &cobra.Command{
 		Use:   "spec",
-		Short: "Merge the per-language spec files into one spec.yaml with no results",
-		Long: `Older projects keep a spec.yaml plus one spec-<lang>.yaml per test language,
-each with a results path. The spec gate now reads one spec.yaml that holds only
-the criteria settings; the JUnit results path is derived from gh-optivem.yaml's
-system-test lang and path. The old layout still works, with a deprecation
-warning.
+		Short: "Move spec.yaml into a spec: section of every gh-optivem config",
+		Long: `The spec gate reads its settings from a spec: section of the gh-optivem
+config; spec.yaml (and the older per-language spec-<lang>.yaml files) are no
+longer read.
 
-This command merges spec-java.yaml, spec-dotnet.yaml and spec-typescript.yaml in
---dir into spec.yaml, drops the results key and deletes the per-language files.
-A key spec.yaml sets wins; excludes, flags and waivers are combined and the
-highest threshold is kept. Differing specDir or criteriaAtGreen values are an
-error and nothing is changed. Run it again and nothing changes. Commit the
-result, and point any workflow that runs 'spec check --config spec-<lang>.yaml'
-at the default spec.yaml.`,
+This command merges spec.yaml and spec-java.yaml, spec-dotnet.yaml and
+spec-typescript.yaml in --dir, drops the retired results key, writes the result
+as a spec: section at the end of every gh-optivem*.yaml in --dir and deletes
+the spec files. A key spec.yaml sets wins; excludes, flags and waivers are
+combined and the highest threshold is kept. Differing specDir or
+criteriaAtGreen values, a config that already has a spec: section, or no
+gh-optivem*.yaml in --dir are an error and nothing is changed. With no
+per-language file, spec.yaml's text moves as is, comments included. Run it
+again and nothing changes. Commit the result, and drop --config spec.yaml from
+any workflow that runs 'gh optivem spec': name the gh-optivem config with -c.`,
 		Example: `  gh optivem migrate spec
   gh optivem migrate spec --dir ../shop`,
 		Args: cobra.NoArgs,
@@ -159,7 +160,7 @@ at the default spec.yaml.`,
 			return runMigrateSpec(dir, cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().StringVar(&dir, "dir", dir, "Repo root: holds spec.yaml")
+	cmd.Flags().StringVar(&dir, "dir", dir, "Repo root: holds spec.yaml and the gh-optivem configs")
 	return cmd
 }
 
@@ -168,11 +169,13 @@ func runMigrateSpec(dir string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("migrate spec: %w", err)
 	}
-	if !res.Wrote && len(res.Removed) == 0 {
-		fmt.Fprintf(out, "Already migrated: %s has one %s with no results; nothing changed.\n", dir, spec.ConfigFile)
+	if len(res.Updated) == 0 && len(res.Removed) == 0 {
+		fmt.Fprintf(out, "Already migrated: %s has no %s or spec-<lang>.yaml; nothing changed.\n", dir, spec.ConfigFile)
 		return nil
 	}
-	fmt.Fprintf(out, "Wrote %s.\n", filepath.Join(dir, spec.ConfigFile))
+	for _, f := range res.Updated {
+		fmt.Fprintf(out, "Wrote the spec: section of %s.\n", f)
+	}
 	for _, f := range res.Removed {
 		fmt.Fprintf(out, "Removed %s.\n", f)
 	}

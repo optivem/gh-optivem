@@ -1,7 +1,6 @@
 package steps
 
 import (
-	"os"
 	"path/filepath"
 
 	"github.com/optivem/gh-optivem/internal/config"
@@ -63,6 +62,10 @@ func WriteOptivemYAML(cfg *config.Config) {
 	pcLegacy.System.Config = scaffoldedSystemConfigPath
 	pcLegacy.SystemTest.Config = scaffoldedTestConfigPathLegacy
 
+	if sec := shopSpecSection(cfg.TemplatePath); sec != nil {
+		pc.Spec = *sec
+		pcLegacy.Spec = *sec
+	}
 	if dir := scaffoldedUseCasesPath(cfg.TemplatePath); dir != "" {
 		setUseCasesPath(pc, dir)
 		setUseCasesPath(pcLegacy, dir)
@@ -90,26 +93,14 @@ func WriteOptivemYAML(cfg *config.Config) {
 }
 
 // scaffoldedUseCasesPath returns the use cases folder the scaffold copied
-// (copySpec copies the specDir named by shop's spec.yaml), so kickoff,
+// (copySpec copies the specDir named by shop's spec: section), so kickoff,
 // characterize and the ATDD use case steps look where the spec gate does.
-// It returns "" when shop has no spec.yaml or its specDir is the default
-// folder: the key is then omitted and projectconfig.DefaultUseCasesPath
-// applies.
+// It returns "" when shop sets no specDir or the default folder: the key is
+// then omitted and projectconfig.DefaultUseCasesPath applies.
 func scaffoldedUseCasesPath(shop string) string {
-	if shop == "" {
-		return ""
-	}
-	src := filepath.Join(shop, Names.ShopSpecFile)
-	data, err := os.ReadFile(src)
-	if os.IsNotExist(err) {
-		return ""
-	}
+	sc, err := spec.ParseSection(shopSpecSection(shop))
 	if err != nil {
-		log.Fatalf("Read %s: %v", src, err)
-	}
-	sc, err := spec.ParseConfig([]byte(spec.StripResults(string(data))))
-	if err != nil {
-		log.Fatalf("Parse %s: %v", src, err)
+		log.Fatalf("shop's spec: section: %v", err)
 	}
 	if sc.SpecDir == projectconfig.DefaultUseCasesPath {
 		return ""

@@ -125,8 +125,9 @@ func TestMigratePushSide(t *testing.T) {
 func TestRunMigrateSpec_MergesThenReportsAlreadyMigrated(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
-		"spec.yaml":      "specDir: docs/use-cases\n",
-		"spec-java.yaml": "results: \"system-test/build/test-results/**/*.xml\"\nthreshold: 90\n",
+		"spec.yaml":       "specDir: docs/use-cases\n",
+		"spec-java.yaml":  "results: \"system-test/build/test-results/**/*.xml\"\nthreshold: 90\n",
+		"gh-optivem.yaml": "system-test:\n  lang: java\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -136,7 +137,7 @@ func TestRunMigrateSpec_MergesThenReportsAlreadyMigrated(t *testing.T) {
 	if err := runMigrateSpec(dir, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Removed") || !strings.Contains(out.String(), "spec-java.yaml") {
+	if !strings.Contains(out.String(), "Removed") || !strings.Contains(out.String(), "spec-java.yaml") || !strings.Contains(out.String(), "spec: section of") {
 		t.Errorf("output = %q", out.String())
 	}
 	out.Reset()

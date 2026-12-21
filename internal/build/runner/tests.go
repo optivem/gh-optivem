@@ -52,7 +52,7 @@ type TestOptions struct {
 	// the ATDD verify runs), so a manual --suite never runs other suites.
 	MembershipProbeSuites []string
 	// ResultFiles, when set, lists the JUnit XML result files other tools read
-	// (spec.yaml `results`). A filtered run (--test / --sample / --use-case)
+	// (the spec gate's results). A filtered run (--test / --sample / --use-case)
 	// snapshots them first and merges the earlier results back afterwards
 	// (by test case, the newer result wins) instead of letting the narrower
 	// run replace them. Nil disables the merge.

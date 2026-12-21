@@ -9,7 +9,7 @@ const UseCasesPathKey = "use-cases-path"
 
 // DefaultUseCasesPath is the repo-relative folder ${use-cases-path} resolves
 // to when gh-optivem.yaml does not set system-test.paths.use-cases-path. It
-// equals spec.DefaultSpecDir, the default `specDir:` of spec.yaml; a project
+// equals spec.DefaultSpecDir, the default `specDir:` of the spec: section; a project
 // that moves its use cases sets both.
 const DefaultUseCasesPath = "docs/use-cases"
 

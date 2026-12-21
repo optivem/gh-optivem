@@ -3,7 +3,10 @@ package steps
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
@@ -158,9 +161,9 @@ func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string,
 
 	templates.CopyVersion(shop, repoDir, arch, systemLang)
 
-	// Spec-coverage gate inputs (one spec.yaml and the use-case markdown) land at
-	// the repo root, where `gh optivem spec check` and `spec generate` read
-	// ./spec.yaml; the results path comes from gh-optivem.yaml's system-test.
+	// The spec-coverage gate's use-case markdown lands at the repo root; its
+	// settings go into gh-optivem.yaml's spec: section (WriteOptivemYAML), where
+	// `gh optivem spec check` and `spec generate` read them.
 	copySpec(shop, repoDir)
 
 	// Regenerate ChannelType from the declared channel set (the SSoT), replacing
@@ -206,11 +209,11 @@ func copySharedCompose(shop, dockerDst string) {
 	templates.FixupDockerComposeContent(dockerDst, [][2]string{{shopSharedComposeInclude, scaffoldSharedComposeRef}})
 }
 
-// specResultsReplacements rewrites shop's per-language system-test paths in
-// spec.yaml (results globs) to the scaffold's flat system-test/ layout. Shop's
-// spec.yaml names system-test/java/ whatever the scaffold's test language is,
-// so every language is rewritten, not just testLang.
-func specResultsReplacements() [][2]string {
+// specPathReplacements rewrites shop's per-language system-test paths in the
+// spec: section (e.g. exclude globs) to the scaffold's flat system-test/
+// layout. Shop's configs may name system-test/java/ whatever the scaffold's
+// test language is, so every language is rewritten, not just testLang.
+func specPathReplacements() [][2]string {
 	var out [][2]string
 	for _, l := range scaffoldLangs {
 		out = append(out, [2]string{dirSystemTest + "/" + l + "/", Names.TargetSystemTestDir + "/"})
@@ -218,59 +221,81 @@ func specResultsReplacements() [][2]string {
 	return out
 }
 
-// copySpec copies shop's spec-coverage gate config and use-case markdown into
-// repoDir:
-//   - one spec.yaml with the criteria settings only (specDir, exclude,
-//     threshold, ...). A results key shop may still carry is dropped: the
-//     results path is derived from gh-optivem.yaml's system-test lang and path.
-//     Shop's per-language spec-<lang>.yaml files are not copied.
-//   - the use cases, from the specDir shop's spec.yaml names, so a shop move of
-//     that folder is followed rather than silently dropped.
-//
-// The copy is skipped when the shop ref predates spec.yaml, but a specDir that
-// shop names and does not have is fatal: the gate would ship with no use cases.
-// System-name placeholders are rewritten later by ReplaceSystemName, like every
-// other scaffolded text file. Legacy results are kept out by the config's
-// exclude (**/legacy/**), so the default needs no special handling.
-func copySpec(shop, repoDir string) {
-	src := filepath.Join(shop, Names.ShopSpecFile)
-	data, err := os.ReadFile(src)
-	if os.IsNotExist(err) {
-		return
+// shopSpecSection returns the spec: section of shop's gh-optivem configs (the
+// first gh-optivem*.yaml at shop's root, sorted, that has one) with shop's
+// system-test/<lang>/ paths flattened to the scaffold layout, or nil when no
+// config has one (the defaults then apply). An unreadable or malformed config
+// is fatal.
+func shopSpecSection(shop string) *yaml.Node {
+	if shop == "" {
+		return nil
 	}
+	files, err := filepath.Glob(filepath.Join(shop, "gh-optivem*.yaml"))
 	if err != nil {
-		log.Fatalf("Read %s: %v", src, err)
+		log.Fatalf("List shop's gh-optivem configs: %v", err)
 	}
-	content := flattenSpecResults(spec.StripResults(string(data)))
-	writeSpecFile(repoDir, Names.ShopSpecFile, content)
+	sort.Strings(files)
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			log.Fatalf("Read %s: %v", f, err)
+		}
+		var doc struct {
+			Spec yaml.Node `yaml:"spec"`
+		}
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			log.Fatalf("Parse %s: %v", f, err)
+		}
+		if doc.Spec.Kind != yaml.MappingNode {
+			continue
+		}
+		out, err := yaml.Marshal(&doc.Spec)
+		if err != nil {
+			log.Fatalf("Read the spec: section of %s: %v", f, err)
+		}
+		var flat yaml.Node
+		if err := yaml.Unmarshal([]byte(flattenSpecPaths(string(out))), &flat); err != nil || len(flat.Content) != 1 {
+			log.Fatalf("Flatten the spec: section of %s: %v", f, err)
+		}
+		if _, err := spec.ParseSection(flat.Content[0]); err != nil {
+			log.Fatalf("%s: %v", f, err)
+		}
+		return flat.Content[0]
+	}
+	return nil
+}
 
-	cfg, err := spec.ParseConfig([]byte(content))
+// copySpec copies the use-case markdown of the spec-coverage gate from the
+// specDir shop's spec: section names (the default folder when shop sets
+// none) into repoDir, so a shop move of that folder is followed rather than
+// silently dropped. The settings themselves go into the scaffold's
+// gh-optivem.yaml (WriteOptivemYAML). A shop with no use cases in the default
+// folder is skipped, but a specDir shop names and does not have is fatal: the
+// gate would ship with no use cases. System-name placeholders are rewritten
+// later by ReplaceSystemName, like every other scaffolded text file.
+func copySpec(shop, repoDir string) {
+	sec := shopSpecSection(shop)
+	cfg, err := spec.ParseSection(sec)
 	if err != nil {
-		log.Fatalf("Parse %s: %v", src, err)
-	}
-	if cfg.SpecDir == "" {
-		return
+		log.Fatalf("shop's spec: section: %v", err)
 	}
 	ucSrc := filepath.Join(shop, filepath.FromSlash(cfg.SpecDir))
 	if !dirExists(ucSrc) {
-		log.Fatalf("%s names specDir %s, which is not in shop -- the scaffold would ship the spec gate without use cases", src, cfg.SpecDir)
+		if sec != nil && cfg.SpecDir != spec.DefaultSpecDir {
+			log.Fatalf("shop's spec: section names specDir %s, which is not in shop -- the scaffold would ship the spec gate without use cases", cfg.SpecDir)
+		}
+		return
 	}
 	copyDir(ucSrc, filepath.Join(repoDir, filepath.FromSlash(cfg.SpecDir)))
 }
 
-// flattenSpecResults rewrites shop's system-test/<lang>/ paths (e.g. in
+// flattenSpecPaths rewrites shop's system-test/<lang>/ paths (e.g. in
 // exclude) to the flat system-test/ layout.
-func flattenSpecResults(content string) string {
-	for _, r := range specResultsReplacements() {
+func flattenSpecPaths(content string) string {
+	for _, r := range specPathReplacements() {
 		content = strings.ReplaceAll(content, r[0], r[1])
 	}
 	return content
-}
-
-func writeSpecFile(repoDir, name, content string) {
-	if err := os.WriteFile(filepath.Join(repoDir, name), []byte(content), 0o644); err != nil {
-		log.Fatalf("Write %s: %v", name, err)
-	}
 }
 
 // legacyTestsConfigFile is the legacy suites config shop ships per test language.
@@ -846,7 +871,7 @@ func applyMultitierMultirepo(cfg *config.Config) {
 // tiers and test languages, cfg.Template.AllLangs): the per-language names the
 // scaffold flattens — the GH_OPTIVEM_CONFIG names (commit-stage workflows name
 // the config by the backend/system language, pipeline stages by testLang) and
-// the system-test/<lang>/ dirs spec.yaml's results globs may name. Set from the
+// the system-test/<lang>/ dirs the spec: section's globs may name. Set from the
 // manifest by useTemplateLangs at the start of ApplyTemplate and
 // ValidateNoLeftoverTemplateRefs; there is no built-in list
 // (optivem/gh-optivem#427).

@@ -85,11 +85,9 @@ func TestCheckStoryMergeNeeded_FailsLoudOnBrokenInputs(t *testing.T) {
 		t.Error("a story without criteria must error")
 	}
 	root := mergeRepo(t, mergeTestUseCase)
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("bogusKey: 1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out := newActions(Deps{RepoPath: root}).checkStoryMergeNeeded(mergeCtx(storyNewBehaviour)); out.Err == nil || !strings.Contains(out.Err.Error(), "spec.yaml") {
-		t.Errorf("a malformed spec.yaml must surface, got %v", out.Err)
+	appendSpecSection(t, root, "bogusKey: 1")
+	if out := newActions(Deps{RepoPath: root}).checkStoryMergeNeeded(mergeCtx(storyNewBehaviour)); out.Err == nil || !strings.Contains(out.Err.Error(), "bogusKey") {
+		t.Errorf("a malformed spec: section must surface, got %v", out.Err)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,7 +20,7 @@ import (
 // verify-tests-fail and verify-tests-pass are shared by every flow, so the
 // check is a no-op unless the suite is the acceptance suite AND the story's
 // merged-criteria is non-empty. Otherwise it builds the spec report from the
-// use cases and the JUnit results spec.yaml points at, and compares the state
+// use cases and the JUnit results the gh-optivem config points at, and compares the state
 // of each of the story's criteria with what the step expects:
 //
 //   - verify-tests-fail (check-story-criteria-not-passing): In progress or
@@ -253,15 +252,14 @@ func caseCriteria(props []xmlProperty) []string {
 
 var criterionIDPattern = regexp.MustCompile(`^UC-\d+\.\d+$`)
 
-// storySpecReport builds the spec report from spec.yaml, the use cases and
-// the JUnit results it points at, the same inputs as `gh optivem spec check`.
-// The results path is derived from the system-test of the gh-optivem config
-// the run was given (deps.Config: -c / GH_OPTIVEM_CONFIG), or of root's
-// gh-optivem.yaml when no config is wired. spec.yaml is
+// storySpecReport builds the spec report from the gh-optivem config's spec:
+// section, the use cases and the JUnit results, the same inputs as `gh
+// optivem spec check`. The settings and the results path come from the
+// gh-optivem config the run was given (deps.Config: -c / GH_OPTIVEM_CONFIG),
+// or root's gh-optivem.yaml when no config is wired. The spec: section is
 // optional: when it is absent, or no results path can be derived, the check
-// cannot run and skip carries the reason for the caller's notice. An
-// unreadable or malformed spec.yaml, or a results glob that matches nothing,
-// is an error.
+// cannot run and skip carries the reason for the caller's notice. A malformed
+// spec: section, or a results glob that matches nothing, is an error.
 //
 // files are the JUnit files the report was built from.
 func (a actions) storySpecReport() (rep spec.Report, files []string, skip string, err error) {
@@ -269,15 +267,14 @@ func (a actions) storySpecReport() (rep spec.Report, files []string, skip string
 	if root == "" {
 		root = "."
 	}
-	cfgFile := filepath.Join(root, specConfigFile)
-	cfg, err := spec.LoadConfig(cfgFile)
+	cfg, err := a.specConfig(root)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return rep, nil, cfgFile + " not found (the spec gate is not configured)", nil
-		}
 		return rep, nil, "", err
 	}
-	results, rerr := a.specResults(cfg, root)
+	if !cfg.Configured {
+		return rep, nil, "the gh-optivem config has no spec: section (the spec gate is not configured)", nil
+	}
+	results, rerr := a.specResults(root)
 	if rerr != nil {
 		if errors.Is(rerr, fs.ErrNotExist) || errors.Is(rerr, spec.ErrNoSystemTest) {
 			return rep, nil, "no results path: " + rerr.Error() + " (the spec gate is not configured)", nil
@@ -302,14 +299,13 @@ func (a actions) storySpecReport() (rep spec.Report, files []string, skip string
 	return spec.BuildReport(ucs, tests, cfg, spec.Options{Mode: spec.ModeLenient, Now: time.Now()}), files, "", nil
 }
 
-// specResults returns the JUnit results globs for the spec gate. A spec.yaml
-// that still sets the deprecated results key, or no wired config, resolves
-// through root's gh-optivem.yaml (spec.Config.ResolveResults); otherwise the
-// path comes from deps.Config's system-test, the config the run was given.
-func (a actions) specResults(cfg spec.Config, root string) ([]string, error) {
+// specResults returns the JUnit results globs for the spec gate: from
+// deps.Config's system-test, the config the run was given, or root's
+// gh-optivem.yaml when no config is wired.
+func (a actions) specResults(root string) ([]string, error) {
 	pc := a.deps.Config
-	if pc == nil || len(cfg.Results) > 0 {
-		return cfg.ResolveResults(root, os.Stderr)
+	if pc == nil {
+		return spec.ResultsFromProject(root)
 	}
 	if pc.SystemTest.Lang == "" {
 		return nil, fmt.Errorf("the run's gh-optivem config: %w, so spec has no results path", spec.ErrNoSystemTest)

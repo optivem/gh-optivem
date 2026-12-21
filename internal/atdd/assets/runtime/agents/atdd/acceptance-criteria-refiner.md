@@ -112,7 +112,7 @@ business rule is a `Rule:` block, or a rule the ticket states in prose.
 ### Contradictions with existing use cases
 
 The use cases are the current spec of the system's behaviour. Find their
-directory: `specDir` in `spec.yaml` at the repo root, else `docs/use-cases`.
+directory: `specDir` in the `spec:` section of the gh-optivem config, else `docs/use-cases`.
 Read the use case files there (a narrative plus the `UC-NNN.M` criteria of
 behaviour not built yet). Criteria of built behaviour are deleted from the use
 cases once their acceptance tests pass; run `gh optivem spec generate` to read

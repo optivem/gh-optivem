@@ -11,7 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// DefaultSpecDir and DefaultThreshold are the spec.yaml defaults.
+// DefaultSpecDir and DefaultThreshold are the spec: section defaults.
 const (
 	DefaultSpecDir   = "docs/use-cases"
 	DefaultThreshold = 100.0
@@ -70,13 +70,11 @@ func (w Waiver) Expired(now time.Time) bool {
 	return today.After(until)
 }
 
-// Config is the content of spec.yaml: the criteria settings. The JUnit
-// results path is derived from the gh-optivem config's system-test lang and
-// path (ResolveResults); the Results key is deprecated and, when still set,
-// is honoured with a warning.
+// Config is the spec gate's criteria settings: the spec: section of the
+// gh-optivem config. The JUnit results path is derived from the same config's
+// system-test lang and path (ResultsFromProjectFile).
 type Config struct {
 	SpecDir   string     `yaml:"specDir"`
-	Results   StringList `yaml:"results"`
 	Threshold *float64   `yaml:"threshold"`
 	Waivers   []Waiver   `yaml:"waivers"`
 	Exclude   StringList `yaml:"exclude"`
@@ -84,6 +82,9 @@ type Config struct {
 	// CriteriaAtGreen is "delete" (default) or "keep": whether the ATDD run
 	// deletes a story's criteria from the use cases once its tests are green.
 	CriteriaAtGreen string `yaml:"criteriaAtGreen"`
+	// Configured is true when the gh-optivem config has a spec: section;
+	// without one every setting is its default.
+	Configured bool `yaml:"-"`
 }
 
 // ThresholdValue returns the configured threshold or the default (100).
@@ -94,14 +95,15 @@ func (c Config) ThresholdValue() float64 {
 	return *c.Threshold
 }
 
-// ParseConfig parses spec.yaml content, applies defaults and validates it.
+// ParseConfig parses the content of a spec: section, applies defaults and
+// validates it.
 // Unknown keys are rejected so that typos are not silently ignored.
 func ParseConfig(data []byte) (Config, error) {
 	var c Config
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
-		return Config{}, fmt.Errorf("parse spec.yaml: %w", err)
+		return Config{}, fmt.Errorf("parse the spec: section: %w", err)
 	}
 	if c.SpecDir == "" {
 		c.SpecDir = DefaultSpecDir
@@ -111,10 +113,10 @@ func ParseConfig(data []byte) (Config, error) {
 		c.CriteriaAtGreen = CriteriaDelete
 	case CriteriaDelete, CriteriaKeep:
 	default:
-		return Config{}, fmt.Errorf("spec.yaml: criteriaAtGreen %q must be one of: %s, %s", c.CriteriaAtGreen, CriteriaDelete, CriteriaKeep)
+		return Config{}, fmt.Errorf("spec: criteriaAtGreen %q must be one of: %s, %s", c.CriteriaAtGreen, CriteriaDelete, CriteriaKeep)
 	}
 	if c.Threshold != nil && (*c.Threshold < 0 || *c.Threshold > 100) {
-		return Config{}, fmt.Errorf("spec.yaml: threshold %v must be between 0 and 100", *c.Threshold)
+		return Config{}, fmt.Errorf("spec: threshold %v must be between 0 and 100", *c.Threshold)
 	}
 	if err := validateWaivers(c.Waivers); err != nil {
 		return Config{}, err
@@ -131,25 +133,62 @@ func validateWaivers(waivers []Waiver) error {
 		}
 		for _, f := range required {
 			if f.value == "" {
-				return fmt.Errorf("spec.yaml: waivers[%d] is missing %s", i, f.name)
+				return fmt.Errorf("spec: waivers[%d] is missing %s", i, f.name)
 			}
 		}
 		if _, err := time.Parse(dateLayout, w.Until); err != nil {
-			return fmt.Errorf("spec.yaml: waivers[%d] (%s) has invalid until %q (expected YYYY-MM-DD)", i, w.ID, w.Until)
+			return fmt.Errorf("spec: waivers[%d] (%s) has invalid until %q (expected YYYY-MM-DD)", i, w.ID, w.Until)
 		}
 		if seen[w.ID] {
-			return fmt.Errorf("spec.yaml: duplicate waiver for %s", w.ID)
+			return fmt.Errorf("spec: duplicate waiver for %s", w.ID)
 		}
 		seen[w.ID] = true
 	}
 	return nil
 }
 
-// LoadConfig reads and parses the spec.yaml file at file.
+// LoadConfig reads the spec: section of the gh-optivem config file (the
+// config named with -c / GH_OPTIVEM_CONFIG, or gh-optivem.yaml). A config
+// with no spec: section gives the defaults. A missing file is an error that
+// wraps fs.ErrNotExist.
 func LoadConfig(file string) (Config, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return Config{}, fmt.Errorf("read %s: %w", file, err)
 	}
-	return ParseConfig(data)
+	c, err := ParseProjectConfig(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("%s: %w", file, err)
+	}
+	return c, nil
+}
+
+// ParseProjectConfig parses the spec: section of gh-optivem config content.
+// Only that section is read; the rest of the config is not validated here.
+func ParseProjectConfig(data []byte) (Config, error) {
+	var doc struct {
+		Spec yaml.Node `yaml:"spec"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return Config{}, fmt.Errorf("parse: %w", err)
+	}
+	return ParseSection(&doc.Spec)
+}
+
+// ParseSection parses a decoded spec: section; nil or a zero node (no
+// section) or an empty one gives the defaults.
+func ParseSection(n *yaml.Node) (Config, error) {
+	if n == nil || n.Kind == 0 || (n.Kind == yaml.ScalarNode && n.Tag == "!!null") {
+		return ParseConfig(nil)
+	}
+	data, err := yaml.Marshal(n)
+	if err != nil {
+		return Config{}, fmt.Errorf("parse the spec: section: %w", err)
+	}
+	c, err := ParseConfig(data)
+	if err != nil {
+		return Config{}, err
+	}
+	c.Configured = true
+	return c, nil
 }

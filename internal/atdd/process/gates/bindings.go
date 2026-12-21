@@ -241,8 +241,8 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("tests-live", func(ctx *statemachine.Context) statemachine.Outcome {
 		return boolStateGate(ctx, "tests-live")
 	})
-	// criteria-deleted: apply-ac-policy stamps it; false when spec.yaml says
-	// criteriaAtGreen: keep, so there is nothing for COMMIT_AC_POLICY to commit.
+	// criteria-deleted: apply-ac-policy stamps it; false when the spec: section
+	// says criteriaAtGreen: keep, so there is nothing for COMMIT_AC_POLICY to commit.
 	// Story flow over two PRs (optivem/gh-optivem#318): story-stage is
 	// stamped by the story-stage action (tests / code / done; none for a
 	// non-story ticket; optivem/gh-optivem#393 retired ci-fix).

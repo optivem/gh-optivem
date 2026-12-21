@@ -10,13 +10,14 @@ import (
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
-// specGenerateFixture writes spec.yaml, one use case and one Java test file
-// whose body is body, and returns the spec.yaml path and the test dir.
+// specGenerateFixture writes a gh-optivem.yaml with a spec: section, one use
+// case and one Java test file whose body is body, and returns the config path
+// and the test dir.
 func specGenerateFixture(t *testing.T, body string) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"spec.yaml":                 "specDir: specs\n",
+		"gh-optivem.yaml":           "spec:\n  specDir: specs\n",
 		"specs/UC-001-place.md":     "---\nid: UC-001\ntitle: Place Order\n---\n",
 		"tests/PlaceOrderTest.java": "class PlaceOrderTest {\n    @Tag(\"UC-001.1\")\n    @Test\n    void shouldPlaceOrder() {\n        " + body + "\n    }\n}\n",
 	}
@@ -29,7 +30,7 @@ func specGenerateFixture(t *testing.T, body string) (string, string) {
 			t.Fatal(err)
 		}
 	}
-	return filepath.Join(dir, "spec.yaml"), filepath.Join(dir, "tests")
+	return filepath.Join(dir, "gh-optivem.yaml"), filepath.Join(dir, "tests")
 }
 
 func TestSpecGenerate_PrintsGherkin(t *testing.T) {

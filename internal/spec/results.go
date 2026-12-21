@@ -15,7 +15,7 @@ import (
 func ExpandResultGlobs(base string, patterns, excludes []string) ([]string, error) {
 	for _, p := range append(append([]string{}, patterns...), excludes...) {
 		if _, err := path.Match(strings.ReplaceAll(p, "**", "*"), ""); err != nil {
-			return nil, fmt.Errorf("spec.yaml: invalid glob %q: %w", p, err)
+			return nil, fmt.Errorf("spec: invalid glob %q: %w", p, err)
 		}
 	}
 	var files []string

@@ -3,7 +3,6 @@ package spec
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,8 +11,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ProjectConfigFile is the gh-optivem config, next to spec.yaml. Its
-// system-test block (lang and path) is where the results path comes from.
+// ProjectConfigFile is the default gh-optivem config. Its spec: section holds
+// the criteria settings; its system-test block (lang and path) is where the
+// results path comes from.
 const ProjectConfigFile = "gh-optivem.yaml"
 
 // ErrNoSystemTest reports a gh-optivem config with no system-test lang, so no
@@ -33,7 +33,7 @@ var resultsGlobByLang = map[string]string{
 }
 
 // ResultsGlobs returns the JUnit XML glob for the system tests written in lang
-// in the project at dir (relative to spec.yaml's directory; "" or "." is that
+// in the project at dir (relative to the gh-optivem config's directory; "" or "." is that
 // directory itself).
 func ResultsGlobs(lang, dir string) ([]string, error) {
 	glob, ok := resultsGlobByLang[lang]
@@ -79,37 +79,8 @@ func ResultsFromProjectFile(file string) ([]string, error) {
 	return ResultsGlobs(cfg.SystemTest.Lang, cfg.SystemTest.Path)
 }
 
-// ResultsDeprecation is the warning printed when a spec config still sets the
-// deprecated results key.
-const ResultsDeprecation = "warning: the results key in spec.yaml (and the per-language spec-<lang>.yaml files) is deprecated; the results path is derived from gh-optivem.yaml's system-test. Run `gh optivem migrate spec` to move to one spec.yaml with no results."
-
-// ResolveResults returns the results globs for the spec config c, whose file
-// sits in root. A config that still sets the deprecated results key keeps
-// working: its globs are returned and ResultsDeprecation is written to warn
-// (when not nil). Otherwise the path is derived from root's gh-optivem.yaml
-// (ResultsFromProject).
-func (c Config) ResolveResults(root string, warn io.Writer) ([]string, error) {
-	if len(c.Results) > 0 {
-		if warn != nil {
-			fmt.Fprintln(warn, ResultsDeprecation)
-		}
-		return c.Results, nil
-	}
-	return ResultsFromProject(root)
-}
-
-// ResolveResultsFrom is ResolveResults with the gh-optivem config file named:
-// projectFile (the -c / GH_OPTIVEM_CONFIG config) instead of root's
-// gh-optivem.yaml. An empty projectFile is ResolveResults(root, warn).
-func (c Config) ResolveResultsFrom(root, projectFile string, warn io.Writer) ([]string, error) {
-	if projectFile == "" || len(c.Results) > 0 {
-		return c.ResolveResults(root, warn)
-	}
-	return ResultsFromProjectFile(projectFile)
-}
-
 // StripResults removes the retired top-level results key (a scalar or a block
-// list) from spec.yaml content, leaving every other line, comments included,
+// list) from spec settings content, leaving every other line, comments included,
 // untouched.
 func StripResults(content string) string {
 	lines := strings.Split(content, "\n")

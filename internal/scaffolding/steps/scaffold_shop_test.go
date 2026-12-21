@@ -129,7 +129,7 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("workflows:\n got  %v\n want %v", got, want)
 	}
-	checkScaffoldedSpec(t, cfg.RepoDir, cfg.TestLang)
+	checkScaffoldedSpec(t, cfg.TemplatePath, cfg.RepoDir, cfg.TestLang)
 
 	// Multitier QA and production pass their custom domain (optivem/gh-optivem#478).
 	if cfg.Arch == "multitier" {

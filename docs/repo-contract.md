@@ -22,7 +22,7 @@ Relative paths resolve against the working directory you run the commands from (
 | the compose file each `systems[].composeFile` names (relative to `systems.yaml`) | Optional; required by `system start` | `system start` | yes, as optional |
 | `system-test.config`: path to `tests.yaml` | Optional; required by `system-test run` | `system-test run`; `implement` skips its tests config and preflight suite check when it is empty | yes, as optional |
 | `tests.yaml`: non-empty `suites[]`, each with `id`, `name`, `command`; `path` and `testReportPath` optional (empty: the `tests.yaml` folder, no report); `setupCommands[]` entries with `name` + `command` | Optional; required by `system-test run` | `internal/build/runner/config.go` | yes, as optional |
-| `spec.yaml` with `specDir` (default `docs/use-cases`) and `results` (JUnit XML glob) | Optional; required by `gh optivem spec` | `spec` (`internal/spec/config.go`); `implement`'s story merge reads `specDir` and falls back to `docs/use-cases` | yes, as optional |
+| `spec:` section of `gh-optivem.yaml` with `specDir` (default `docs/use-cases`) and `threshold` (default `100`); the JUnit results path comes from `system-test` | Optional (every key has a default); `gh optivem spec` needs the results path | `spec` (`internal/spec/config.go`); `implement`'s story merge reads `specDir` and falls back to `docs/use-cases` | yes: an invalid section, and a missing results path |
 | use cases in `specDir`: one markdown file per use case with `id: UC-NNN` front matter and criteria `- UC-NNN.M: ...` | Optional; required by `gh optivem spec` | `spec`, `implement` (story merge, `internal/spec/usecase.go`) | yes, as optional |
 | `component-tests.yaml` next to each component | Optional; required by `component-test` for that component | `component-test` (`internal/build/componenttest`) | only for `kind: component` (at `component.path`), as optional |
 
@@ -70,8 +70,9 @@ suites:
 ```
 
 ```yaml
-# spec.yaml (optional; the results path comes from gh-optivem.yaml's system-test lang and path)
-specDir: docs/use-cases
+# the spec: section of gh-optivem.yaml (optional; the results path comes from its system-test lang and path)
+spec:
+  specDir: docs/use-cases
 ```
 
 Run `gh optivem doctor` to see what your repo still misses.

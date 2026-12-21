@@ -12,6 +12,7 @@ import (
 	"regexp"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/spec"
@@ -43,10 +44,11 @@ several IDs appears under each. Parameterised tests become Scenario Outlines,
 wip tests carry @wip, and untagged tests go in a trailing block (their count
 is noted on stderr).
 
-Use-case titles come from the use cases in spec.yaml's specDir; a criterion
-whose use case is not there is an error. The tests are read from --tests
-(repeatable), or by default from system-test.paths.at-test in the
-gh-optivem.yaml next to spec.yaml. spec.yaml's exclude globs apply.
+Use-case titles come from the use cases in the specDir of the gh-optivem
+config's spec: section (-c/--config or GH_OPTIVEM_CONFIG, default
+./gh-optivem.yaml); a criterion whose use case is not there is an error. The
+tests are read from --tests (repeatable), or by default from the same
+config's system-test.paths.at-test. The spec: section's exclude globs apply.
 
 All or nothing: a test whose chain cannot be parsed fails the run with
 file:line and the test name, and nothing is printed or written. The output
@@ -58,11 +60,11 @@ Exit codes: 0 ok, 1 unparseable tests or unknown IDs, 2 usage or configuration e
   gh optivem spec generate --tests system-test/java/src/test/java/com/acme/latest/acceptance`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
+			opts.Config = specProjectConfig()
 			runSpecCmd(func() (int, error) { return runSpecGenerate(opts, cmd.OutOrStdout(), cmd.ErrOrStderr()) })
 		},
 	}
-	cmd.Flags().StringVar(&opts.Config, "config", defaultSpecConfig, "Path to spec.yaml")
-	cmd.Flags().StringSliceVar(&opts.Tests, "tests", nil, "Acceptance-test directory or file (repeatable); default: system-test.paths.at-test from gh-optivem.yaml")
+	cmd.Flags().StringSliceVar(&opts.Tests, "tests", nil, "Acceptance-test directory or file (repeatable); default: system-test.paths.at-test from the gh-optivem config")
 	cmd.Flags().StringSliceVar(&opts.UseCases, "use-case", nil, "Only generate this use case, e.g. UC-001 (repeatable)")
 	cmd.Flags().StringVar(&opts.Out, "out", "", "Write the Gherkin to this file instead of stdout")
 	return cmd
@@ -73,6 +75,9 @@ func runSpecGenerate(opts specGenerateOptions, out, errOut io.Writer) (int, erro
 		if !useCaseIDRe.MatchString(id) {
 			return 0, fmt.Errorf("--use-case %q: want a use-case ID such as UC-001", id)
 		}
+	}
+	if err := rejectSpecYAML(opts.Config); err != nil {
+		return 0, err
 	}
 	cfg, err := spec.LoadConfig(opts.Config)
 	if err != nil {
@@ -85,7 +90,7 @@ func runSpecGenerate(opts specGenerateOptions, out, errOut io.Writer) (int, erro
 	}
 	dirs := opts.Tests
 	if len(dirs) == 0 {
-		if dirs, err = defaultTestDirs(base); err != nil {
+		if dirs, err = configTestDirs(opts.Config); err != nil {
 			return 0, err
 		}
 	}
@@ -115,8 +120,31 @@ func runSpecGenerate(opts specGenerateOptions, out, errOut io.Writer) (int, erro
 	return spec.ExitPass, err
 }
 
+// configTestDirs reads system-test.paths.at-test from the gh-optivem config
+// file, resolved against the config's directory. Only that key is read, like
+// the results path; the rest of the config is not validated here.
+func configTestDirs(file string) ([]string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	var pc struct {
+		SystemTest struct {
+			Paths map[string]string `yaml:"paths"`
+		} `yaml:"system-test"`
+	}
+	if err := yaml.Unmarshal(data, &pc); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", file, err)
+	}
+	p := pc.SystemTest.Paths[atTestPathKey]
+	if p == "" {
+		return nil, fmt.Errorf("no --tests given and %s has no system-test.paths.%s", file, atTestPathKey)
+	}
+	return []string{resolveUnder(filepath.Dir(file), p)}, nil
+}
+
 // defaultTestDirs reads system-test.paths.at-test from the gh-optivem.yaml in
-// base (the spec.yaml directory); its paths are relative to that directory.
+// base; its paths are relative to that directory.
 func defaultTestDirs(base string) ([]string, error) {
 	pc, err := projectconfig.Load(base)
 	if err != nil {

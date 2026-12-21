@@ -49,7 +49,7 @@ type Options struct {
 	// Only keeps these use cases (UC-NNN); empty keeps all, plus the
 	// untagged block.
 	Only []string
-	// Exclude are spec.yaml exclude globs, matched against slash paths.
+	// Exclude are the spec: section's exclude globs, matched against slash paths.
 	Exclude []string
 }
 
@@ -221,7 +221,7 @@ func isTestSource(name string) bool {
 	return false
 }
 
-// excluded matches spec.yaml exclude globs against the slash path; a "**"
+// excluded matches the spec: section's exclude globs against the slash path; a "**"
 // segment matches zero or more directories.
 func excluded(p string, globs []string) bool {
 	segs := strings.Split(strings.TrimPrefix(p, "./"), "/")

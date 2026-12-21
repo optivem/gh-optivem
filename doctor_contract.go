@@ -10,7 +10,7 @@
 // an item that could not be checked (an indeterminate check must not pass
 // silently), makes doctor exit 1; a missing optional item is a warning only.
 //
-// Relative paths (system.config, system-test.config, spec.yaml, the markdown
+// Relative paths (system.config, system-test.config, the spec: section's specDir, the markdown
 // board, component.path) resolve against the working directory, as the
 // runner commands and `implement` resolve them.
 package main
@@ -21,10 +21,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"regexp"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -79,7 +79,7 @@ const ghTimeout = 15 * time.Second
 
 // defaultContractRemote shells out to the gh CLI.
 var defaultContractRemote = contractRemote{
-	Labels:        ghRepoLabels,
+	Labels: ghRepoLabels,
 }
 
 // runRepoContract prints the repo-contract section and returns the number of
@@ -319,25 +319,25 @@ func checkSuiteTests(cfg *projectconfig.Config, base string) []contractItem {
 	return items
 }
 
-// checkSpec checks spec.yaml and the use cases it points at. Both are optional
-// for `implement` (it falls back to docs/use-cases); `gh optivem spec` needs them.
-// The results path comes from projectFile, the gh-optivem config doctor checks
-// (-c / GH_OPTIVEM_CONFIG, or base's gh-optivem.yaml).
+// checkSpec checks the spec: section of projectFile, the gh-optivem config
+// doctor checks (-c / GH_OPTIVEM_CONFIG, or base's gh-optivem.yaml), the
+// results path its system-test gives and the use cases the section points
+// at. The section is optional (every setting has a default); `gh optivem
+// spec` needs the results path and the use cases.
 func checkSpec(base, projectFile string) []contractItem {
-	const fix = "`specDir: docs/use-cases` in spec.yaml (the results path comes from gh-optivem.yaml's system-test)"
-	cfg, err := spec.LoadConfig(filepath.Join(base, specConfigFile))
+	const fix = "`spec:` with `specDir: docs/use-cases` in the gh-optivem config (the results path comes from its system-test)"
+	cfg, err := spec.LoadConfig(projectFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		cfg = spec.Config{SpecDir: spec.DefaultSpecDir}
-		return append([]contractItem{{Name: specConfigFile, Problem: "missing spec.yaml (needed by `gh optivem spec`)", Fix: fix}}, checkUseCases(base, cfg.SpecDir))
+		cfg, _ = spec.ParseSection(nil)
 	case err != nil:
-		return []contractItem{{Name: specConfigFile, Problem: fmt.Sprintf("spec.yaml is invalid (%v)", err), Fix: fix}}
+		return []contractItem{{Name: specSection, Problem: fmt.Sprintf("the spec: section is invalid (%v)", err), Fix: fix}}
 	}
 	items := []contractItem{}
-	if _, rerr := cfg.ResolveResultsFrom(base, projectFile, nil); rerr != nil {
+	if _, rerr := spec.ResultsFromProjectFile(projectFile); rerr != nil {
 		items = append(items, contractItem{Name: "spec results path", Problem: fmt.Sprintf("no JUnit results path for `gh optivem spec` (%v)", rerr), Fix: "`system-test:` with `lang:` and `path:` in gh-optivem.yaml"})
 	} else {
-		items = append(items, contractItem{Name: specConfigFile, OK: true})
+		items = append(items, contractItem{Name: specSection, OK: true})
 	}
 	return append(items, checkUseCases(base, cfg.SpecDir))
 }
@@ -560,6 +560,6 @@ func checkComponentTests(cfg *projectconfig.Config, base string) contractItem {
 const (
 	// missingPrefix starts every "missing X" problem line.
 	missingPrefix = "missing "
-	// specConfigFile is the spec configuration file name.
-	specConfigFile = "spec.yaml"
+	// specSection names the gh-optivem config's spec: section.
+	specSection = "spec: section"
 )

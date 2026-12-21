@@ -10,7 +10,6 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/outlog"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
-	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // writeCriteriaProjectConfig writes a gh-optivem.yaml whose typescript
@@ -22,15 +21,27 @@ func writeCriteriaProjectConfig(t *testing.T, root string) {
 	}
 }
 
-// criteriaRepo builds a repo with the two-criterion use case, a spec.yaml and a
-// JUnit file with the given <testcase> elements.
+// appendSpecSection appends a spec: section holding settings (one key per
+// line) to root's gh-optivem.yaml, creating it when missing.
+func appendSpecSection(t *testing.T, root, settings string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(root, "gh-optivem.yaml"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("spec:\n  " + settings + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// criteriaRepo builds a repo with the two-criterion use case, a gh-optivem.yaml
+// with a spec: section and a JUnit file with the given <testcase> elements.
 func criteriaRepo(t *testing.T, cases string) string {
 	t.Helper()
 	root := mergeRepo(t, mergeTestUseCase)
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("threshold: 100\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	writeCriteriaProjectConfig(t, root)
+	appendSpecSection(t, root, "threshold: 100")
 	dir := filepath.Join(root, "results", "junit-results")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -205,18 +216,16 @@ func TestCheckStoryCriteria_NoOps(t *testing.T) {
 			assertCriteriaOutcome(t, a.checkStoryCriteriaNotPassing(ctx), "")
 		})
 	}
-	// A no-op needs no spec.yaml at all.
+	// A no-op needs no spec: section at all.
 	bare := newActions(Deps{RepoPath: t.TempDir()})
 	assertCriteriaOutcome(t, bare.checkStoryCriteriaVerified(criteriaCtx("acceptance", "")), "")
 }
 
 func TestCheckStoryCriteria_UnconfiguredSkipsWithNotice(t *testing.T) {
 	for name, setup := range map[string]func(root string){
-		"no spec.yaml": func(string) {},
+		"no spec: section": func(string) {},
 		"no results": func(root string) {
-			if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("threshold: 50\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			appendSpecSection(t, root, "threshold: 50")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -234,18 +243,14 @@ func TestCheckStoryCriteria_UnconfiguredSkipsWithNotice(t *testing.T) {
 
 func TestCheckStoryCriteria_RealFailuresAreErrors(t *testing.T) {
 	root := mergeRepo(t, mergeTestUseCase)
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("exclude: [unterminated\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	appendSpecSection(t, root, "exclude: [unterminated")
 	a := newActions(Deps{RepoPath: root})
 	if out := a.checkStoryCriteriaVerified(criteriaCtx("acceptance", "UC-001.1")); out.Err == nil {
-		t.Error("malformed spec.yaml must error")
+		t.Error("a malformed spec: section must error")
 	}
 	root = mergeRepo(t, mergeTestUseCase)
-	if err := os.WriteFile(filepath.Join(root, "spec.yaml"), []byte("threshold: 100\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	writeCriteriaProjectConfig(t, root)
+	appendSpecSection(t, root, "threshold: 100")
 	a = newActions(Deps{RepoPath: root})
 	assertCriteriaOutcome(t, a.checkStoryCriteriaVerified(criteriaCtx("acceptance", "UC-001.1")), "no JUnit XML files matched")
 }
@@ -281,7 +286,7 @@ func TestSpecResults_FromTheRunsConfig(t *testing.T) {
 	pc.SystemTest.Lang = "typescript"
 	pc.SystemTest.Path = "results"
 	a := actions{deps: Deps{Config: pc}}
-	got, err := a.specResults(spec.Config{}, root)
+	got, err := a.specResults(root)
 	if err != nil || len(got) != 1 || got[0] != "results/junit-results/*.xml" {
 		t.Fatalf("specResults = %v, %v; want the run's config's results glob", got, err)
 	}
