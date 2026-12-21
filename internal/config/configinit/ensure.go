@@ -56,7 +56,7 @@ func ensureExistsOrBuild(path string, isTTY bool, in io.Reader, out io.Writer) (
 	fmt.Fprintf(out, "no gh-optivem.yaml at %s; creating one in memory (the scaffolded repo gets the only on-disk copy)\n", path)
 	f, err := Prompt(in, out)
 	if err != nil {
-		return nil, "", missingFileError(path)
+		return nil, "", promptError(path, err)
 	}
 	pc, err := BuildConfig(f)
 	if err != nil {
@@ -96,12 +96,25 @@ func ensureExists(path string, isTTY bool, in io.Reader, out io.Writer) error {
 	fmt.Fprintf(out, "no gh-optivem.yaml at %s; creating one interactively\n", path)
 	f, err := Prompt(in, out)
 	if err != nil {
-		return missingFileError(path)
+		return promptError(path, err)
 	}
 	if _, err := RunWithBanner(f, path, false, Banner); err != nil {
 		return err
 	}
 	return nil
+}
+
+// promptError maps a failed Prompt to the error the caller returns. Stdin
+// closing mid-session (io.EOF) falls back to the terse missing-file error,
+// as before; any other failure — above all the template.yaml manifest error
+// (unresolvable ref, 404, network, malformed; optivem/gh-optivem#427) — is
+// returned with the path as context, so the real cause is not hidden behind
+// "missing gh-optivem.yaml".
+func promptError(path string, err error) error {
+	if errors.Is(err, io.EOF) {
+		return missingFileError(path)
+	}
+	return fmt.Errorf("creating %s interactively: %w", path, err)
 }
 
 // missingFileError defers to projectconfig.MissingFileError so the
