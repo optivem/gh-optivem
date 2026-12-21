@@ -22,7 +22,9 @@ import (
 //     baseline use case (an entry point row, a diagram node or link, a
 //     priority row, a dependency) is still in it, unchanged; new lines are
 //     fine. A diagram just moved in with git mv (read-coverage-baseline) is
-//     compared with its old path's committed version;
+//     compared with its old path's committed version. A dependencies.md an
+//     earlier run left in the use cases folder (spec.DependencyDiagramFile,
+//     optivem/gh-optivem#526) is checked the same way;
 //   - the spec files of the baseline use cases, other than the use case being
 //     specced (use-case-id, dependency-to-spec), are not modified or deleted;
 //   - no committed acceptance test file is modified or deleted.
@@ -74,6 +76,7 @@ func (a actions) existingCoverageChanges(ctx *statemachine.Context) ([]string, e
 	}
 	specRel := rel(specDir)
 	diagramRel := path.Join(specRel, spec.UseCaseDiagramFile)
+	dependenciesRel := path.Join(specRel, spec.DependencyDiagramFile)
 	testRoots, err := ResolveLayerPaths([]string{"at-test"}, cfg)
 	if err != nil {
 		return nil, err
@@ -107,13 +110,13 @@ func (a actions) existingCoverageChanges(ctx *statemachine.Context) ([]string, e
 		if strings.HasPrefix(status, "A") {
 			continue
 		}
-		if cur == diagramRel || old == diagramRel {
+		if lineFile := lineGuardedFile(old, cur, diagramRel, dependenciesRel); lineFile != "" {
 			lost, err := a.lostDiagramLines(old, cur, status, baseline)
 			if err != nil {
 				return nil, err
 			}
 			for _, l := range lost {
-				changed = append(changed, fmt.Sprintf("%s: the line %q is changed or removed", diagramRel, l))
+				changed = append(changed, fmt.Sprintf("%s: the line %q is changed or removed", lineFile, l))
 			}
 			continue
 		}
@@ -174,6 +177,18 @@ func (a actions) lostDiagramLines(old, cur, status string, baseline map[string]b
 		lost = append(lost, l)
 	}
 	return lost, nil
+}
+
+// lineGuardedFile returns the guarded file (the use case diagram or the
+// legacy dependencies file) a diff entry from old to cur touches, "" for any
+// other file.
+func lineGuardedFile(old, cur string, files ...string) string {
+	for _, f := range files {
+		if cur == f || old == f {
+			return f
+		}
+	}
+	return ""
 }
 
 func underDir(p, dir string) bool {

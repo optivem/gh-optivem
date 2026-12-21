@@ -107,3 +107,22 @@ func TestCheckExistingCoverageUnchanged_MovedDiagram(t *testing.T) {
 		t.Errorf("err = %v, want the renamed UC-002 node named", err)
 	}
 }
+
+// optivem/gh-optivem#526: a dependencies.md an earlier run left in the use
+// cases folder is existing coverage like the diagram: a new dependency line
+// passes, a changed or removed line naming a baseline use case fails.
+func TestCheckExistingCoverageUnchanged_LegacyDependenciesFile(t *testing.T) {
+	root := unchangedRepo(t)
+	file := "docs/use-cases/dependencies.md"
+	writeRepoFile(t, root, file, "# Use case dependencies\n\n- UC-002 depends on UC-001\n")
+	commitAll(t, root, "legacy dependencies")
+	writeRepoFile(t, root, file, readRepoFile(t, root, file)+"- UC-003 depends on UC-001\n")
+	if err := checkUnchanged(t, root, nil); err != nil {
+		t.Errorf("adding a dependency: %v", err)
+	}
+	writeRepoFile(t, root, file, "# Use case dependencies\n\n- UC-003 depends on UC-001\n")
+	err := checkUnchanged(t, root, nil)
+	if err == nil || !strings.Contains(err.Error(), "dependencies.md: the line \"- UC-002 depends on UC-001\" is changed or removed") {
+		t.Errorf("err = %v, want the removed UC-002 dependency named", err)
+	}
+}
