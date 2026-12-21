@@ -38,7 +38,7 @@ func monolithAnswers() []string {
 		"Page Turner", // system-name
 		"1",           // arch → monolith
 		"1",           // repo-strategy → monorepo
-		"1",           // monolith-lang → java
+		"2",           // monolith-lang → java (template.yaml order: dotnet, java, typescript)
 		"3",           // test-lang → typescript
 		"y",           // project-url gate → yes
 		"https://github.com/acme/shop", // project-url
@@ -53,8 +53,8 @@ func multitierAnswers() []string {
 		"Page Turner", // system-name
 		"2",           // arch → multitier
 		"2",           // repo-strategy → multirepo
-		"2",           // backend-lang → dotnet
-		"1",           // test-lang → java
+		"1",           // backend-lang → dotnet
+		"2",           // test-lang → java
 		"y",           // project-url gate → yes
 		"https://github.com/acme/other", // project-url
 		"", // license → ENTER = mit (keys are sorted; mit is not [1])
@@ -110,7 +110,7 @@ func TestPrompt_MultitierHappyPath(t *testing.T) {
 		t.Errorf("BackendLang: got %q", f.BackendLang)
 	}
 	if f.FrontendLang != "typescript" {
-		t.Errorf("FrontendLang should be hardcoded to typescript, got %q", f.FrontendLang)
+		t.Errorf("FrontendLang should be typescript (the language of template.yaml's react frontend), got %q", f.FrontendLang)
 	}
 	if f.TestLang != "java" {
 		t.Errorf("TestLang: got %q (should reflect the explicit answer, not the backend lang)", f.TestLang)

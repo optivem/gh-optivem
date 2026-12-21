@@ -26,9 +26,9 @@ func TestScaffoldAgainstShopCheckout(t *testing.T) {
 	}
 	actionlint, _ := exec.LookPath("actionlint")
 
-	langs := []string{"java", "dotnet", "typescript"}
-	for _, arch := range []string{"monolith", "multitier"} {
-		for _, lang := range langs {
+	template := checkoutTemplateManifest(t, shop)
+	for _, arch := range template.Archs() {
+		for _, lang := range template.SystemLangs(arch) {
 			for _, strategy := range []string{"monorepo", "multirepo"} {
 				for _, noLegacy := range []bool{false, true} {
 					name := arch + "-" + lang + "-" + strategy
@@ -52,12 +52,27 @@ func TestScaffoldAgainstShopCheckout(t *testing.T) {
 	})
 }
 
+// checkoutTemplateManifest reads the checkout's own template.yaml, the file
+// init fetches from GitHub at the pinned ref.
+func checkoutTemplateManifest(t *testing.T, shop string) *config.TemplateManifest {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(shop, "template.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := config.ParseTemplateManifest(data, filepath.Join(shop, "template.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 func shopScaffoldConfig(t *testing.T, shop, arch, lang, testLang, strategy string, noLegacy bool) *config.Config {
 	root := t.TempDir()
 	cfg := &config.Config{
 		Arch: arch, RepoStrategy: strategy, TestLang: testLang,
 		Owner: "acme", Repo: "shopx", FullRepo: "acme/shopx", SystemName: "shopx",
-		IncludeLegacy: !noLegacy, ShopPath: shop,
+		IncludeLegacy: !noLegacy, ShopPath: shop, Template: checkoutTemplateManifest(t, shop),
 		RepoDir: filepath.Join(root, "shopx"),
 	}
 	if arch == "monolith" {

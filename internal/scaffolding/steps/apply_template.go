@@ -206,17 +206,13 @@ func copySharedCompose(shop, dockerDst string) {
 	templates.FixupDockerComposeContent(dockerDst, [][2]string{{shopSharedComposeInclude, scaffoldSharedComposeRef}})
 }
 
-// specTestLangs are the shop system-test/<lang>/ dirs spec.yaml's results
-// globs may name; each is flattened to the scaffold's system-test/.
-var specTestLangs = []string{"java", "dotnet", "typescript"}
-
 // specResultsReplacements rewrites shop's per-language system-test paths in
 // spec.yaml (results globs) to the scaffold's flat system-test/ layout. Shop's
 // spec.yaml names system-test/java/ whatever the scaffold's test language is,
 // so every language is rewritten, not just testLang.
 func specResultsReplacements() [][2]string {
 	var out [][2]string
-	for _, l := range specTestLangs {
+	for _, l := range scaffoldLangs {
 		out = append(out, [2]string{dirSystemTest + "/" + l + "/", Names.TargetSystemTestDir + "/"})
 	}
 	return out
@@ -337,6 +333,7 @@ func addLegacyWorkflow(wfMap map[string]string, srcTmpl string, vars map[string]
 // ApplyTemplate copies template files into the cloned repo(s).
 func ApplyTemplate(cfg *config.Config) {
 	log.Info("Applying template files...")
+	useTemplateLangs(cfg)
 
 	EnsureWorkflowDir(cfg.RepoDir)
 
@@ -845,11 +842,25 @@ func applyMultitierMultirepo(cfg *config.Config) {
 // ── Content replacement helpers ────────────────────────────────────────────
 
 // monolithContentReplacements returns workflow content replacements for monolith.
-// scaffoldLangs is the set of backend/system languages shop ships per-flavor
-// GH_OPTIVEM_CONFIG names for. Commit-stage workflows name the config by the
-// backend/system language; pipeline stages name it by testLang — so flattening
-// every per-language name covers both.
-var scaffoldLangs = []string{"dotnet", "java", "typescript"}
+// scaffoldLangs is every language the template's template.yaml names (system
+// tiers and test languages, cfg.Template.AllLangs): the per-language names the
+// scaffold flattens — the GH_OPTIVEM_CONFIG names (commit-stage workflows name
+// the config by the backend/system language, pipeline stages by testLang) and
+// the system-test/<lang>/ dirs spec.yaml's results globs may name. Set from the
+// manifest by useTemplateLangs at the start of ApplyTemplate and
+// ValidateNoLeftoverTemplateRefs; there is no built-in list
+// (optivem/gh-optivem#427).
+var scaffoldLangs []string
+
+// useTemplateLangs sets scaffoldLangs from cfg.Template. A config without the
+// manifest is a programming error (ParseAndValidate always loads it), so it
+// fails loud instead of flattening nothing.
+func useTemplateLangs(cfg *config.Config) {
+	if cfg.Template == nil {
+		log.FatalExit("internal error: the template's template.yaml was not loaded before applying the template")
+	}
+	scaffoldLangs = cfg.Template.AllLangs()
+}
 
 // optivemConfigRewrites flattens every per-flavor GH_OPTIVEM_CONFIG name to the
 // canonical scaffolded pair. The legacy (testLang-keyed) rule comes first so the
@@ -1275,6 +1286,7 @@ func copyDocs(shop, repoDir, arch string) {
 // remote for troubleshooting.
 func ValidateNoLeftoverTemplateRefs(cfg *config.Config) {
 	log.Info("Validating no leftover template references...")
+	useTemplateLangs(cfg)
 
 	refs := forbiddenTemplateRefs(cfg)
 	for _, repoDir := range collectRepoDirs(cfg) {

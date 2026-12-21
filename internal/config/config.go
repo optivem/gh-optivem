@@ -135,6 +135,10 @@ type Config struct {
 	WorkDir  string
 	ShopPath string
 	ShopRef  string // Pinned optivem/greeter ref (SHA, tag, or branch). Never empty.
+	// Template is greeter's template.yaml at ShopRef: the architectures and
+	// languages init accepts (optivem/gh-optivem#427). Never nil after
+	// ParseAndValidate.
+	Template *TemplateManifest
 
 	DockerHubUsername string
 	DockerHubToken    string
@@ -458,22 +462,6 @@ func ValidateSystemName(name string) string {
 	return projectconfig.ValidateSystemName(name)
 }
 
-// ValidateArch checks --arch / interactive arch input.
-// Returns an error message or empty string if valid.
-//
-// Scoped to the init / `config init` flag path, which scaffolds a single
-// backend (monolith or multitier). The microservices architecture is
-// authored directly in gh-optivem.yaml under system.backend-services:
-// (mirroring external-systems:, which init also does not scaffold) — its N
-// service locations can't be expressed as a fixed flag family, so it is not
-// a valid --arch value here even though the YAML schema accepts it.
-func ValidateArch(arch string) string {
-	if arch != "monolith" && arch != "multitier" {
-		return "must be 'monolith' or 'multitier' (a microservices backend is declared directly in gh-optivem.yaml under system.backend-services:, not via init)"
-	}
-	return ""
-}
-
 // ValidateRepoStrategy checks --repo-strategy / interactive repo-strategy input.
 // Returns an error message or empty string if valid.
 func ValidateRepoStrategy(rs string) string {
@@ -483,16 +471,13 @@ func ValidateRepoStrategy(rs string) string {
 	return ""
 }
 
-// ValidateBackendLang checks the backend / monolith language input.
-// Returns an error message or empty string if valid.
-//
-// One validator covers both --monolith-lang and --backend-lang (the
-// interactive prompt asks one or the other depending on arch); the
-// frontend lang is a separate validator because its allowed set is
-// narrower today.
-func ValidateBackendLang(lang string) string {
+// ValidateComponentLang checks a kind: component config's language: any
+// language gh-optivem has a toolchain check for (IsValidLang). A component
+// lives in its own repo, not in the template, so template.yaml does not
+// restrict it. Returns an error message or empty string if valid.
+func ValidateComponentLang(lang string) string {
 	if !IsValidLang(lang) {
-		return "must be 'java', 'dotnet', or 'typescript'"
+		return "must be " + oneOf(ToolchainLangs())
 	}
 	return ""
 }
@@ -597,12 +582,12 @@ func bindYAMLAffectingFlags(fs *pflag.FlagSet, f *RawFlags) {
 	fs.StringVar(&f.Owner, "owner", "", "GitHub username or org (required)")
 	fs.StringVar(&f.Repo, "repo", "", "Repository name, e.g. page-turner (required, or pass positionally)")
 	fs.StringVar(&f.SystemName, "system-name", "", `System name, e.g. "Page Turner" (required)`)
-	fs.StringVar(&f.Arch, "arch", "", "Architecture: monolith or multitier (required)")
+	fs.StringVar(&f.Arch, "arch", "", "Architecture: one the template's template.yaml lists, e.g. monolith (required)")
 	fs.StringVar(&f.RepoStrategy, "repo-strategy", "", "Repo strategy: monorepo or multirepo (required)")
-	fs.StringVar(&f.Lang, "monolith-lang", "", "System language: java, dotnet, typescript (monolith)")
-	fs.StringVar(&f.TestLang, "test-lang", "", "System-test language: java, dotnet, typescript (required; independent of --monolith-lang / --backend-lang)")
-	fs.StringVar(&f.BackendLang, "backend-lang", "", "Backend language: java, dotnet, typescript (multitier)")
-	fs.StringVar(&f.FrontendLang, "frontend-lang", "", "Frontend language: typescript (multitier)")
+	fs.StringVar(&f.Lang, "monolith-lang", "", "System language: one template.yaml lists for the architecture (monolith)")
+	fs.StringVar(&f.TestLang, "test-lang", "", "System-test language: one template.yaml lists under test-languages (required; independent of --monolith-lang / --backend-lang)")
+	fs.StringVar(&f.BackendLang, "backend-lang", "", "Backend language: one template.yaml lists for the architecture (multitier)")
+	fs.StringVar(&f.FrontendLang, "frontend-lang", "", "Frontend language: the language of a frontend template.yaml lists, e.g. typescript for react (multitier)")
 	fs.StringVar(&f.License, "license", "mit", "License: "+projectconfig.LicenseKeyList())
 	fs.StringVar(&f.CopyrightHolder, "copyright-holder", "", "Copyright holder named in the LICENSE notice (optional; defaults to --owner)")
 	fs.StringVar(&f.ProjectURL, "project-url", "", "Repository URL whose issues are tracked, baked into gh-optivem.yaml as project.url (optional — defaults to the scaffolded repository; e.g. https://github.com/<owner>/<repo>)")
@@ -671,18 +656,30 @@ func resolveVerifyLevel(level string) string {
 	return level
 }
 
-func validateCommonFlags(arch, repoStrategy string) {
+func validateCommonFlags(m *TemplateManifest, arch, repoStrategy string) {
 	// ParseAndValidate is the scaffold path — its arch may have arrived from a
 	// loaded gh-optivem.yaml (FillRawFlagsFromYAML), so microservices is a
-	// legitimate value here even though the --arch FLAG path (ValidateArch,
-	// used by `config init` / the interactive prompt) rejects it (D7). Validate
-	// the resolved arch against the full scaffoldable set instead.
-	if arch != "monolith" && arch != "multitier" && arch != "microservices" {
-		log.FatalExit("--arch must be 'monolith', 'multitier', or 'microservices'")
+	// legitimate value here even though the --arch FLAG path
+	// (TemplateManifest.ValidateArch, used by `config init` / the interactive
+	// prompt) rejects it (D7). Microservices is built from the multitier
+	// template's backend and frontend, so it is valid when the template ships
+	// multitier.
+	if msg := validateScaffoldArch(m, arch); msg != "" {
+		log.FatalExit("--arch " + msg)
 	}
 	if msg := ValidateRepoStrategy(repoStrategy); msg != "" {
 		log.FatalExit("--repo-strategy " + msg)
 	}
+}
+
+// validateScaffoldArch accepts every architecture template.yaml lists, plus
+// microservices when it lists multitier (whose parts microservices reuses).
+func validateScaffoldArch(m *TemplateManifest, arch string) string {
+	allowed := m.Archs()
+	if _, ok := m.Architectures[ArchMultitier]; ok {
+		allowed = append(allowed, ArchMicroservices)
+	}
+	return m.checkIn(arch, allowed)
 }
 
 type langChoice struct {
@@ -693,16 +690,17 @@ type langChoice struct {
 	serviceLangs []string
 }
 
-// IsValidLang reports whether s is one of the languages gh-optivem knows how
-// to scaffold and compile. The set is shared between resolveLangs (the
-// init-time validator) and the `environment verify --lang` flag validator,
-// per feedback_interactive_validation_parity.md — one source of truth.
+// IsValidLang reports whether s is a language gh-optivem has a toolchain
+// check for (compilerChecksFor): the set `environment verify --lang` and
+// LangsFromConfigs accept. Which languages init can scaffold is not this set:
+// it comes from the template's template.yaml (TemplateManifest).
 func IsValidLang(s string) bool {
-	switch s {
-	case "java", "dotnet", "typescript":
-		return true
-	}
-	return false
+	return len(compilerChecksFor([]string{s})) == 1
+}
+
+// ToolchainLangs returns the languages IsValidLang accepts, sorted.
+func ToolchainLangs() []string {
+	return []string{projectconfig.LangDotnet, projectconfig.LangJava, projectconfig.LangTypescript}
 }
 
 // collectLangs flattens a langChoice into the unique non-empty languages the
@@ -724,83 +722,78 @@ func collectLangs(lc langChoice) []string {
 	return out
 }
 
-var validLangs = map[string]bool{"java": true, "dotnet": true, "typescript": true}
-
-// requireTestLang fatals when testLang is empty (with the tier-specific
-// missingMsg) or not a supported language, and returns it otherwise.
-func requireTestLang(testLang, missingMsg string) string {
-	if testLang == "" {
-		log.FatalExit(missingMsg)
+// resolveLangs validates the tier languages of f against the template
+// manifest and fatals on the first problem. It is the init-time wrapper of
+// resolveLangsErr.
+func resolveLangs(m *TemplateManifest, f *RawFlags) langChoice {
+	c, err := resolveLangsErr(m, f)
+	if err != nil {
+		log.FatalExit(err.Error())
 	}
-	if !validLangs[testLang] {
-		log.FatalExit(errTestLangInvalid)
-	}
-	return testLang
+	return c
 }
 
-func resolveLangs(f *RawFlags) langChoice {
-	switch f.Arch {
-	case "microservices":
-		return resolveMicroservicesLangs(f)
-	case "monolith":
-		return resolveMonolithLangs(f)
-	}
-	return resolveMultitierLangs(f)
-}
-
-// Microservices is YAML-authored (D7): langs come from the loaded
-// backend-services: map + the single frontend, not from --backend-lang.
-// FillRawFlagsFromYAML already populated these; validate them here.
-func resolveMicroservicesLangs(f *RawFlags) langChoice {
+// resolveLangsErr validates the tier languages of f against template.yaml:
+// the system language against the arch's languages:/backend:, the frontend
+// against its frontend frameworks, the system-test language against
+// test-languages:. One body for the init path (resolveLangs) and the
+// `config init` path (ValidateAndDeriveForYAML).
+func resolveLangsErr(m *TemplateManifest, f *RawFlags) (langChoice, error) {
 	var c langChoice
-	if len(f.BackendServices) == 0 {
-		log.FatalExit("microservices architecture requires at least one backend service in gh-optivem.yaml's backend-services:")
-	}
-	for _, svc := range f.BackendServices {
-		if !validLangs[svc.Lang] {
-			log.FatalExit("backend-services." + svc.Name + ".lang must be java, dotnet, or typescript")
+	if f.Arch == ArchMicroservices {
+		if len(f.BackendServices) == 0 {
+			return c, fmt.Errorf("microservices architecture requires at least one backend service in gh-optivem.yaml's backend-services:")
 		}
-		c.serviceLangs = append(c.serviceLangs, svc.Lang)
+		for _, svc := range f.BackendServices {
+			if msg := m.ValidateSystemLang(ArchMultitier, svc.Lang); msg != "" {
+				return c, fmt.Errorf("backend-services.%s.lang %s", svc.Name, msg)
+			}
+			c.serviceLangs = append(c.serviceLangs, svc.Lang)
+		}
+		if msg := m.ValidateFrontendLang(ArchMultitier, f.FrontendLang); msg != "" {
+			return c, fmt.Errorf("microservices frontend lang %s", msg)
+		}
+		c.frontendLang = f.FrontendLang
+		return c, resolveTestLang(m, f, &c, "the backend services")
 	}
-	if f.FrontendLang != "typescript" {
-		log.FatalExit("microservices frontend lang must be typescript")
+	if m.IsSingleTier(f.Arch) {
+		if f.Lang == "" {
+			return c, fmt.Errorf("--monolith-lang is required for %s architecture", f.Arch)
+		}
+		if msg := m.ValidateSystemLang(f.Arch, f.Lang); msg != "" {
+			return c, fmt.Errorf("--monolith-lang %s", msg)
+		}
+		c.lang = f.Lang
+		return c, resolveTestLang(m, f, &c, "--monolith-lang")
 	}
-	c.frontendLang = f.FrontendLang
-	c.testLang = requireTestLang(f.TestLang, "--test-lang is required (the system-test tier's language is not derived from the backend services)")
-	return c
-}
-
-func resolveMonolithLangs(f *RawFlags) langChoice {
-	var c langChoice
-	if f.Lang == "" {
-		log.FatalExit("--monolith-lang is required for monolith architecture")
-	}
-	if !validLangs[f.Lang] {
-		log.FatalExit("--monolith-lang must be java, dotnet, or typescript")
-	}
-	c.lang = f.Lang
-	c.testLang = requireTestLang(f.TestLang, "--test-lang is required (the system-test tier's language is not derived from --monolith-lang)")
-	return c
-}
-
-func resolveMultitierLangs(f *RawFlags) langChoice {
-	var c langChoice
 	if f.BackendLang == "" {
-		log.FatalExit("--backend-lang is required for multitier architecture")
+		return c, fmt.Errorf("--backend-lang is required for %s architecture", f.Arch)
 	}
 	if f.FrontendLang == "" {
-		log.FatalExit("--frontend-lang is required for multitier architecture")
+		return c, fmt.Errorf("--frontend-lang is required for %s architecture", f.Arch)
 	}
-	if !validLangs[f.BackendLang] {
-		log.FatalExit("--backend-lang must be java, dotnet, or typescript")
+	if msg := m.ValidateSystemLang(f.Arch, f.BackendLang); msg != "" {
+		return c, fmt.Errorf("--backend-lang %s", msg)
 	}
-	if f.FrontendLang != "typescript" {
-		log.FatalExit("--frontend-lang must be typescript")
+	if msg := m.ValidateFrontendLang(f.Arch, f.FrontendLang); msg != "" {
+		return c, fmt.Errorf("--frontend-lang %s", msg)
 	}
 	c.backendLang = f.BackendLang
 	c.frontendLang = f.FrontendLang
-	c.testLang = requireTestLang(f.TestLang, "--test-lang is required (the system-test tier's language is not derived from --backend-lang)")
-	return c
+	return c, resolveTestLang(m, f, &c, "--backend-lang")
+}
+
+// resolveTestLang checks --test-lang is set (it is not derived from the
+// system language named by from) and listed in test-languages:.
+func resolveTestLang(m *TemplateManifest, f *RawFlags, c *langChoice, from string) error {
+	if f.TestLang == "" {
+		return fmt.Errorf("--test-lang is required (the system-test tier's language is not derived from %s)", from)
+	}
+	if msg := m.ValidateTestLang(f.TestLang); msg != "" {
+		return fmt.Errorf("--test-lang %s", msg)
+	}
+	c.testLang = f.TestLang
+	return nil
 }
 
 // Default tier paths — the flat layout `gh optivem init` itself produces.
@@ -813,11 +806,6 @@ const (
 	DefaultBackendPath    = "backend"
 	DefaultFrontendPath   = "frontend"
 )
-
-// errTestLangInvalid is the shared message for an out-of-range --test-lang
-// value, surfaced both via log.FatalExit (flag/interactive paths) and
-// fmt.Errorf (the parse path).
-const errTestLangInvalid = "--test-lang must be java, dotnet, or typescript"
 
 type envTokens struct {
 	dockerHubUsername, dockerHubToken, sonarToken, ghcrToken, workflowToken, repoToken string
@@ -871,7 +859,9 @@ func MissingRequiredEnvVars() []string {
 	return missing
 }
 
-func resolveShopRef(shopRef string) string {
+// resolveShopRefErr resolves --shop-ref: the flag, else the baked-in pin,
+// else the latest meta-v* release of the template repo.
+func resolveShopRefErr(shopRef string) (string, error) {
 	ref := shopRef
 	if ref == "" {
 		ref = version.ShopRef
@@ -879,13 +869,13 @@ func resolveShopRef(shopRef string) string {
 	if ref == "" {
 		latest, err := latestMetaRelease()
 		if err != nil {
-			log.FatalExit("Cannot resolve template ref: " + err.Error())
+			return "", err
 		}
 		ref = latest
 		// Surfaced in the banner's Derived block; log at debug for --verbose traces.
 		log.Debugf("Resolved empty shop-ref to latest meta-v* release: %s", ref)
 	}
-	return ref
+	return ref, nil
 }
 
 type multirepoNames struct {
@@ -1169,8 +1159,17 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 	}
 
 	resolvedLevel := resolveVerifyLevel(f.VerifyLevel)
-	validateCommonFlags(f.Arch, f.RepoStrategy)
-	lc := resolveLangs(f)
+
+	// Resolve the template ref and read its template.yaml (one API call):
+	// the architectures and languages below are checked against it, never
+	// against a list of our own (optivem/gh-optivem#427). The clone itself
+	// happens in the Prepare step.
+	template, resolvedShopRef, err := LoadTemplateManifest(f.ShopRef)
+	if err != nil {
+		log.FatalExit(err.Error())
+	}
+	validateCommonFlags(template, f.Arch, f.RepoStrategy)
+	lc := resolveLangs(template, f)
 
 	repoName := f.Repo
 
@@ -1216,9 +1215,6 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 			mr.systemFullRepo,
 		}, f.Overwrite, preExistingSet)
 	}
-
-	// === Phase 3: resolve shop ref (fast API call; actual clone happens in the Prepare step) ===
-	resolvedShopRef := resolveShopRef(f.ShopRef)
 
 	ownerPascal := computeOwnerPascal(f.Owner)
 	ownerLower := strings.ToLower(f.Owner)
@@ -1291,6 +1287,7 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 		BackendRepoDir:  clones.Backend,
 		SystemRepoDir:   clones.System,
 		ShopRef:         resolvedShopRef,
+		Template:        template,
 
 		DockerHubUsername: env.dockerHubUsername,
 		DockerHubToken:    env.dockerHubToken,
@@ -1440,7 +1437,11 @@ func ValidateAndDeriveForYAML(f *RawFlags) (*Config, error) {
 	if msg := ValidateSystemName(f.SystemName); msg != "" {
 		return nil, fmt.Errorf("--system-name: %s", msg)
 	}
-	if msg := ValidateArch(f.Arch); msg != "" {
+	template, _, err := LoadTemplateManifest(f.ShopRef)
+	if err != nil {
+		return nil, err
+	}
+	if msg := template.ValidateArch(f.Arch); msg != "" {
 		return nil, fmt.Errorf("--arch %s", msg)
 	}
 	if msg := ValidateRepoStrategy(f.RepoStrategy); msg != "" {
@@ -1456,7 +1457,7 @@ func ValidateAndDeriveForYAML(f *RawFlags) (*Config, error) {
 	if msg := ValidateProjectURLFormat(f.ProjectURL); msg != "" {
 		return nil, fmt.Errorf("--project-url %s", msg)
 	}
-	lc, err := resolveLangsForYAML(f)
+	lc, err := resolveLangsErr(template, f)
 	if err != nil {
 		return nil, err
 	}
@@ -1538,52 +1539,4 @@ func resolvePathFlagsForYAML(f *RawFlags) error {
 		}
 	}
 	return nil
-}
-
-// resolveLangsForYAML mirrors resolveLangs but returns errors instead of
-// calling log.FatalExit. The two paths can't share a body without rewiring
-// resolveLangs's call site (ParseAndValidate) to handle errors, which is out
-// of scope for this change.
-func resolveLangsForYAML(f *RawFlags) (langChoice, error) {
-	validLangs := map[string]bool{"java": true, "dotnet": true, "typescript": true}
-	var c langChoice
-	if f.Arch == "monolith" {
-		if f.Lang == "" {
-			return c, fmt.Errorf("--monolith-lang is required for monolith architecture")
-		}
-		if !validLangs[f.Lang] {
-			return c, fmt.Errorf("--monolith-lang must be java, dotnet, or typescript")
-		}
-		c.lang = f.Lang
-		if f.TestLang == "" {
-			return c, fmt.Errorf("--test-lang is required (the system-test tier's language is not derived from --monolith-lang)")
-		}
-		if !validLangs[f.TestLang] {
-			return c, fmt.Errorf(errTestLangInvalid)
-		}
-		c.testLang = f.TestLang
-		return c, nil
-	}
-	if f.BackendLang == "" {
-		return c, fmt.Errorf("--backend-lang is required for multitier architecture")
-	}
-	if f.FrontendLang == "" {
-		return c, fmt.Errorf("--frontend-lang is required for multitier architecture")
-	}
-	if !validLangs[f.BackendLang] {
-		return c, fmt.Errorf("--backend-lang must be java, dotnet, or typescript")
-	}
-	if f.FrontendLang != "typescript" {
-		return c, fmt.Errorf("--frontend-lang must be typescript")
-	}
-	c.backendLang = f.BackendLang
-	c.frontendLang = f.FrontendLang
-	if f.TestLang == "" {
-		return c, fmt.Errorf("--test-lang is required (the system-test tier's language is not derived from --backend-lang)")
-	}
-	if !validLangs[f.TestLang] {
-		return c, fmt.Errorf(errTestLangInvalid)
-	}
-	c.testLang = f.TestLang
-	return c, nil
 }

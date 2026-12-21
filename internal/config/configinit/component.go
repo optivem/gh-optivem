@@ -138,8 +138,8 @@ func PromptComponent(in io.Reader, out io.Writer) (ComponentFlags, error) {
 	}); err != nil {
 		return ComponentFlags{}, err
 	}
-	if err := askChoice(r, out, "Component language", langChoices, 0, func(v string) error {
-		if msg := config.ValidateBackendLang(v); msg != "" {
+	if err := askChoice(r, out, "Component language", config.ToolchainLangs(), 0, func(v string) error {
+		if msg := config.ValidateComponentLang(v); msg != "" {
 			return fmt.Errorf("%s", msg)
 		}
 		f.Lang = v

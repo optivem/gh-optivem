@@ -57,7 +57,7 @@ func TestCopySpec_OneSpecYamlNoPerLanguageFiles(t *testing.T) {
 	const specDir = "docs/shared/specs/use-cases"
 	shop, repo := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(shop, "spec.yaml"), "specDir: "+specDir+"\nexclude:\n  - \"**/legacy/**\"\nthreshold: 90\n")
-	for _, lang := range specTestLangs {
+	for _, lang := range scaffoldLangs {
 		writeFile(t, filepath.Join(shop, "spec-"+lang+".yaml"), "specDir: "+specDir+"\nresults: \"system-test/"+lang+"/x/*.xml\"\nthreshold: 90\n")
 	}
 	ucDir := filepath.Join(shop, filepath.FromSlash(specDir), "UC-001-place-order")

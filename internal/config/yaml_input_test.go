@@ -318,11 +318,11 @@ func TestInitPath_RejectsUnrecognizedSystemLang(t *testing.T) {
 		if err := FillRawFlagsFromYAML(&f, pc); err != nil {
 			t.Fatalf("FillRawFlagsFromYAML: %v", err)
 		}
-		resolveLangs(&f)
+		resolveLangs(testTemplateManifest(t), &f)
 		return
 	}
 	out, failed := runFatalHelper(t, "TestInitPath_RejectsUnrecognizedSystemLang")
-	if !failed || !strings.Contains(out, "--monolith-lang must be java, dotnet, or typescript") {
+	if !failed || !strings.Contains(out, "--monolith-lang must be 'dotnet', 'java', or 'typescript' (from optivem/greeter@test-ref:template.yaml)") {
 		t.Fatalf("expected init to reject system.lang php, failed=%v out=%s", failed, out)
 	}
 }
@@ -335,11 +335,11 @@ func TestInitPath_RejectsUnrecognizedBackendLang(t *testing.T) {
 		if err := FillRawFlagsFromYAML(&f, pc); err != nil {
 			t.Fatalf("FillRawFlagsFromYAML: %v", err)
 		}
-		resolveLangs(&f)
+		resolveLangs(testTemplateManifest(t), &f)
 		return
 	}
 	out, failed := runFatalHelper(t, "TestInitPath_RejectsUnrecognizedBackendLang")
-	if !failed || !strings.Contains(out, "--backend-lang must be java, dotnet, or typescript") {
+	if !failed || !strings.Contains(out, "--backend-lang must be 'dotnet', 'java', or 'typescript' (from optivem/greeter@test-ref:template.yaml)") {
 		t.Fatalf("expected init to reject system.backend.lang php, failed=%v out=%s", failed, out)
 	}
 }

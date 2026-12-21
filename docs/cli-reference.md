@@ -136,12 +136,13 @@ Project-stable values — prompted on first run and written to `gh-optivem.yaml`
 - `--repo` — repo name (or monorepo root name for multi-repo layouts).
 - `--system-name` — human-readable system name (e.g. `"Page Turner"`).
 - `--repo-strategy` — `monorepo` or `multirepo`.
-- `--arch` — system architecture: `monolith` or `multitier`. (A third architecture, `microservices`, is YAML-authored only — declare it directly in `gh-optivem.yaml` under `system.backend-services:`, not via this flag.)
+- `--arch` — system architecture: one the template's `template.yaml` lists (greeter today: `monolith` or `multitier`). (A third architecture, `microservices`, is YAML-authored only — declare it directly in `gh-optivem.yaml` under `system.backend-services:`, not via this flag.)
 - Implementation language — which flag applies depends on `--arch`:
-  - `--monolith-lang` — system language when `--arch monolith`: `java`, `dotnet`, or `typescript`.
-  - `--backend-lang` — backend language when `--arch multitier`: `java`, `dotnet`, or `typescript`.
-  - `--frontend-lang` — frontend language when `--arch multitier` (currently only `typescript`).
-- `--test-lang` — system-test language: `java`, `dotnet`, or `typescript`. Independent of the system language(s).
+  - `--monolith-lang` — system language when `--arch monolith`: one the manifest lists under `languages:` (greeter today: `dotnet`, `java`, or `typescript`).
+  - `--backend-lang` — backend language when `--arch multitier`: one the manifest lists under `backend:` (greeter today: `dotnet`, `java`, or `typescript`).
+  - `--frontend-lang` — frontend language when `--arch multitier`: the language of a frontend the manifest lists under `frontend:` (greeter's `react` is `typescript`).
+- `--test-lang` — system-test language: one the manifest lists under `test-languages:` (greeter today: `dotnet`, `java`, or `typescript`). Independent of the system language(s).
+- Supported values — the architectures and languages are read from the template's `template.yaml` at the pinned greeter ref (`--shop-ref`), with one GitHub API call, by `init`, `config init` and the interactive prompt alike; gh-optivem keeps no list of its own. A manifest that cannot be read (unresolvable ref, GitHub API unreachable, file missing) or is malformed stops the command with an error naming `optivem/greeter@<ref>:template.yaml`.
 - `--project-url` — repository URL whose issues are tracked (native issue statuses), `https://github.com/<owner>/<repo>`. When omitted, `init` writes the scaffolded repository's URL into `gh-optivem.yaml`. `init` creates no Projects board.
 - `--license` — GitHub license key (not an SPDX id): `0bsd`, `agpl-3.0`, `apache-2.0`, `bsd-2-clause`, `bsd-3-clause`, `bsl-1.0`, `cc0-1.0`, `epl-2.0`, `gpl-2.0`, `gpl-3.0`, `lgpl-2.1`, `lgpl-3.0`, `mit` (default), `mit-0`, `mpl-2.0`, or `unlicense`. That is every key the GitHub licenses API offers, plus `mit-0` and `0bsd`. Drives the scaffolded `LICENSE` file, the README badge, and the `license` field of every scaffolded `package.json`. The texts are bundled with the extension, so generation needs no network access.
 - `--copyright-holder` — name written into the `LICENSE` copyright notice (optional; defaults to `--owner`). Applies only to the licenses whose notice is inline (`mit`, `mit-0`, `bsd-2-clause`, `bsd-3-clause`, `0bsd`); every other license (Apache, the GNU family, MPL, EPL, BSL, CC0, the Unlicense) ships verbatim.
