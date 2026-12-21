@@ -5,7 +5,7 @@ name: gh-acceptance-stage
 # against greeter (the template init copies) in one combo: multitier,
 # monorepo, typescript (optivem/gh-optivem#230); run is skipped when smoke
 # already ran that combo at the same verify level. The pick gate's full track
-# runs them and releases against the latest optivem/shop meta-v* release; the
+# runs them and releases against the latest optivem/greeter meta-v* release; the
 # fast track skips them and keeps the previous release's pin.
 
 run-name: >-
@@ -14,7 +14,7 @@ run-name: >-
 on:
   # Nightly batch: ships the day's shop changes in one release (commit stage
   # plus the greeter `init` tests on the full track). The pick gate exits early
-  # unless there is a new optivem/shop meta-v* release since the pinned one or
+  # unless there is a new optivem/greeter meta-v* release since the pinned one or
   # a scaffolding/shared-core change since the last release. A failed nightly
   # creates no RC, so the shop pin stays where it was.
   schedule:
@@ -39,12 +39,12 @@ on:
         options: [none, single, minimal, condensed, full]
         default: condensed
       shop-tag:
-        description: 'optivem/shop meta-v* release tag to test against (empty = latest)'
+        description: 'optivem/greeter meta-v* release tag to test against (empty = latest)'
         required: false
         type: string
         default: ''
       debug-shop-head:
-        description: 'Run against optivem/shop HEAD (latest main) instead of the latest meta-v* release tag. No RC prerelease is created. Mutually exclusive with shop-tag. Troubleshooting use only.'
+        description: 'Run against optivem/greeter HEAD (latest main) instead of the latest meta-v* release tag. No RC prerelease is created. Mutually exclusive with shop-tag. Troubleshooting use only.'
         required: false
         type: boolean
         default: false

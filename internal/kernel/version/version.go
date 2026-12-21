@@ -19,9 +19,9 @@ var ShopTag = ""
 // Full returns a multi-line human-readable version string:
 //
 //	gh-optivem v1.4.2
-//	shop:      v1.2.3 (abc1234...)     ← when ShopTag is set
-//	shop:      abc1234...              ← when ShopTag is empty but ShopRef is set
-//	shop:      HEAD (dev build)        ← when both are empty
+//	greeter:   v1.2.3 (abc1234...)     ← when ShopTag is set
+//	greeter:   abc1234...              ← when ShopTag is empty but ShopRef is set
+//	greeter:   HEAD (dev build)        ← when both are empty
 func Full() string {
 	var shop string
 	switch {
@@ -32,5 +32,5 @@ func Full() string {
 	default:
 		shop = "HEAD (dev build)"
 	}
-	return fmt.Sprintf("gh-optivem %s\nshop:      %s", Version, shop)
+	return fmt.Sprintf("gh-optivem %s\ngreeter:   %s", Version, shop)
 }

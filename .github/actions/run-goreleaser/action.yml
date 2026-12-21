@@ -1,11 +1,11 @@
 name: 'Run GoReleaser'
-description: 'Sets up Go and runs GoReleaser with the optivem/shop SHA and tag baked into the build.'
+description: 'Sets up Go and runs GoReleaser with the optivem/greeter SHA and tag baked into the build.'
 inputs:
   shop-sha:
-    description: 'optivem/shop commit SHA to bake into the build'
+    description: 'optivem/greeter commit SHA to bake into the build'
     required: true
   shop-tag:
-    description: 'optivem/shop tag pointing at shop-sha (optional, for human-readable display)'
+    description: 'optivem/greeter tag pointing at shop-sha (optional, for human-readable display)'
     required: false
     default: ''
   github-token:

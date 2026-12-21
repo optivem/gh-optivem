@@ -24,12 +24,12 @@ on:
         type: string
         default: 'condensed'
       shop-tag:
-        description: 'optivem/shop meta-v* release tag to test against. Empty = latest meta-v* release.'
+        description: 'optivem/greeter meta-v* release tag to test against. Empty = latest meta-v* release.'
         required: false
         type: string
         default: ''
       debug-shop-head:
-        description: 'Run against optivem/shop HEAD (latest main) instead of a meta-v* release tag.'
+        description: 'Run against optivem/greeter HEAD (latest main) instead of a meta-v* release tag.'
         required: false
         type: boolean
         default: false
@@ -74,14 +74,14 @@ on:
         type: boolean
         default: false
       nightly:
-        description: 'Pick gate: nightly batch mode. Exit early unless a new optivem/shop meta-v* release exists since the pinned one or a scaffolding/shared-core change landed since the last release; otherwise run the full track.'
+        description: 'Pick gate: nightly batch mode. Exit early unless a new optivem/greeter meta-v* release exists since the pinned one or a scaffolding/shared-core change landed since the last release; otherwise run the full track.'
         required: false
         type: boolean
         default: false
 
 jobs:
   # Pick gate: decides the release track before anything else runs.
-  #   full — release with the latest optivem/shop meta-v* release and run the
+  #   full — release with the latest optivem/greeter meta-v* release and run the
   #          smoke + acceptance matrices (the greeter `init` tests) as requested.
   #   fast — ATDD-only diff since the last release: release with the previous
   #          release's shop pin, so `init` output never changes on the fast
@@ -209,7 +209,7 @@ jobs:
         if: inputs.nightly
         uses: optivem/actions/resolve-latest-prerelease-tag@v1
         with:
-          repository: optivem/shop
+          repository: optivem/greeter
           tag-prefix: meta-v
 
       - name: Resolve latest shop SHA
@@ -217,7 +217,7 @@ jobs:
         if: inputs.nightly
         uses: optivem/actions/resolve-commit@v1
         with:
-          repository: optivem/shop
+          repository: optivem/greeter
           ref: ${{ steps.latest-shop-tag.outputs.tag }}
 
       - name: Decide track
@@ -252,7 +252,7 @@ jobs:
 
           if [ "$NIGHTLY" = "true" ]; then
             if [ -z "$LATEST_SHA" ]; then
-              echo "::error::Nightly batch: could not resolve the latest optivem/shop meta-v* release ('$LATEST_TAG') to a commit."
+              echo "::error::Nightly batch: could not resolve the latest optivem/greeter meta-v* release ('$LATEST_TAG') to a commit."
               exit 1
             fi
             if [ "$LATEST_SHA" != "$PINNED_SHA" ]; then
@@ -284,7 +284,7 @@ jobs:
             if [ "$TRACK" = "fast" ]; then
               echo "- Fast track: the release keeps the shop pin above."
             elif [ "$TRACK" = "full" ]; then
-              echo "- Full track: the shop pin moves (to shop-tag, else the latest optivem/shop meta-v* release)."
+              echo "- Full track: the shop pin moves (to shop-tag, else the latest optivem/greeter meta-v* release)."
             fi
             if [ "$TRACK" = "fast" ]; then
               echo "- Runs: commit stage only (the fast track skips the smoke + acceptance matrices)."
@@ -304,11 +304,11 @@ jobs:
     outputs:
       shop-release-exists: ${{ steps.check-shop.outputs.exists }}
     steps:
-      - name: Check optivem/shop has meta-v* release
+      - name: Check optivem/greeter has meta-v* release
         id: check-shop
         uses: optivem/actions/check-tag-exists@v1
         with:
-          repository: optivem/shop
+          repository: optivem/greeter
           tag: meta-v*
 
   # Source-health gate: build, vet, and unit-test gh-optivem itself before
@@ -475,7 +475,7 @@ jobs:
               echo "::error::debug-shop-head=true + debug-skip-tests=true requires skip-prerelease=true. HEAD mode cannot produce a prerelease."
               exit 1
             fi
-            echo "Running against optivem/shop HEAD — no prerelease or release will be created."
+            echo "Running against optivem/greeter HEAD — no prerelease or release will be created."
           fi
 
           if { [ "$LEVEL" = "release" ] || [ "$SKIP_TESTS" = "true" ]; } && [ "$SHOP_HEAD" != "true" ] && [ "$SKIP_PRE" != "true" ]; then
@@ -515,7 +515,7 @@ jobs:
 
       # When VERSION already has a final release tag there is nothing left to
       # release, so this run exits neutrally rather than failing. This is the
-      # common benign race: optivem/shop fires a fire-and-forget acceptance run
+      # common benign race: optivem/greeter fires a fire-and-forget acceptance run
       # on every meta-v* release (meta-release-stage.yml), and one can dequeue
       # (after waiting behind an in-flight run) just as gh-release-stage promotes
       # the matching version. Failing here would surface that race as a red run
@@ -559,7 +559,7 @@ jobs:
         if: inputs.shop-tag != ''
         uses: optivem/actions/validate-tag-exists@v1
         with:
-          repository: optivem/shop
+          repository: optivem/greeter
           tag: ${{ inputs.shop-tag }}
 
       - name: Resolve latest meta-v* shop tag
@@ -567,7 +567,7 @@ jobs:
         if: inputs.shop-tag == '' && steps.mode.outputs.head-mode != 'true' && needs.pick-gate.outputs.track != 'fast'
         uses: optivem/actions/resolve-latest-prerelease-tag@v1
         with:
-          repository: optivem/shop
+          repository: optivem/greeter
           tag-prefix: meta-v
 
       # Fast track keeps the previous release's shop pin (read by the pick
@@ -594,7 +594,7 @@ jobs:
         if: steps.mode.outputs.head-mode != 'true' && needs.pick-gate.outputs.track != 'fast'
         uses: optivem/actions/resolve-commit@v1
         with:
-          repository: optivem/shop
+          repository: optivem/greeter
           ref: ${{ steps.shop-tag.outputs.tag }}
 
       - id: shop-sha
@@ -703,8 +703,7 @@ jobs:
   #
   # Template ref: the tests pass no --shop-ref outside head mode, so `init`
   # resolves greeter's latest meta-v* release itself. The stage's own pin
-  # (check.outputs.shop-tag) is still an optivem/shop ref until the release
-  # pipeline pins greeter (optivem/gh-optivem#497); greeter has no such ref.
+  # (check.outputs.shop-tag) is an optivem/greeter meta-v* ref.
   # Head mode (debug-shop-head) passes `main`: greeter's HEAD.
   smoke:
     name: Smoke (${{ matrix.os }}, ${{ matrix.scenario.arch }}, ${{ matrix.scenario.repo-strategy }}, ${{ matrix.scenario.lang }})
@@ -860,7 +859,7 @@ jobs:
         id: shop-tag
         uses: optivem/actions/resolve-latest-tag-from-sha@v1
         with:
-          repository: optivem/shop
+          repository: optivem/greeter
           commit-sha: ${{ needs.check.outputs.shop-sha }}
           pattern: 'meta-v*'
 
