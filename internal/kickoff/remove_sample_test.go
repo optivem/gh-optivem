@@ -1,0 +1,213 @@
+package kickoff
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
+)
+
+const sampleAllowTXT = `# Allowed sample references
+text greeter  # the product name
+text greeting_ready_selector|greetingpage  # the UI page object stays
+path scripts/*sample*  # the removal tooling
+`
+
+// removeSampleRepo seeds a monolith java repo the way init + kickoff leave
+// it: the renumbered use case folder, a sample-only system file, a shared
+// file with a marked region, and the student's own use case.
+func removeSampleRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	files := map[string]string{
+		"docs/use-cases/UC-000-greet-user/acceptance-criteria.md":      "UC-000.1\n",
+		"docs/use-cases/UC-001-book-class/acceptance-criteria.md":      "UC-001.1 book a class\n",
+		"docs/use-cases/README.md":                                     "# Use cases\n<!-- optivem-sample:begin -->\n| UC-000 | Greet User |\n<!-- optivem-sample:end -->\n| UC-001 | Book Class |\n",
+		"system/src/main/java/com/acme/yoga/core/GreetingService.java": "class GreetingService {}\n",
+		"system/src/main/java/com/acme/yoga/App.java":                  "class App {\n  // optivem-sample:begin\n  GreetingService greetings;\n  // optivem-sample:end\n}\n",
+		"system-test/src/test/java/com/acme/yoga/GreetingPage.java":    "class GreetingPage {}\n",
+	}
+	for rel, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+const removeManifestYAML = `files:
+  - docs/use-cases/UC-001-greet-user
+  - system/monolith/java/src/main/java/com/mycompany/mygreeter/core/
+  - system/monolith/dotnet/Controllers/GreetingController.cs
+`
+
+// stubRemoveSampleSeams stubs greeter, the compile and the file listing.
+func stubRemoveSampleSeams(t *testing.T, root string, compileErr error) *int {
+	t.Helper()
+	origR, origM, origA, origC, origL := resolveTemplateRef, fetchSampleManifest, fetchSampleAllowList, runCompile, listRepoFiles
+	t.Cleanup(func() {
+		resolveTemplateRef, fetchSampleManifest, fetchSampleAllowList, runCompile, listRepoFiles = origR, origM, origA, origC, origL
+	})
+	resolveTemplateRef = func() (string, error) { return "meta-v1", nil }
+	fetchSampleManifest = func(string) ([]byte, error) { return []byte(removeManifestYAML), nil }
+	fetchSampleAllowList = func(string) ([]byte, error) { return []byte(sampleAllowTXT), nil }
+	compiles := 0
+	runCompile = func(string) (string, error) { compiles++; return "BUILD FAILED: App.java:3", compileErr }
+	listRepoFiles = func(r string) ([]string, error) {
+		var out []string
+		err := filepath.WalkDir(r, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				rel, _ := filepath.Rel(r, p)
+				out = append(out, filepath.ToSlash(rel))
+			}
+			return err
+		})
+		return out, err
+	}
+	return &compiles
+}
+
+var javaMonolith = SampleLayout{UseCases: "docs/use-cases", Arch: "monolith", Lang: "java", TestLang: "java", Owner: "acme", SystemName: "Yoga"}
+
+func greenPublisher() *fakePublisher {
+	return &fakePublisher{created: []Created{{ID: "1"}, {ID: "2"}}, closed: map[string]bool{"1": true}}
+}
+
+func TestRemoveSample_RefusesBeforeAnOwnStoryIsGreen(t *testing.T) {
+	root := removeSampleRepo(t)
+	compiles := stubRemoveSampleSeams(t, root, nil)
+	fp := &fakePublisher{created: []Created{{ID: "1"}}, closed: map[string]bool{}}
+	err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: javaMonolith, Publisher: fp, Stdout: &bytes.Buffer{}})
+	if !errors.Is(err, ErrNoStoryGreen) {
+		t.Fatalf("err = %v, want ErrNoStoryGreen", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs/use-cases/UC-000-greet-user")); err != nil || *compiles != 0 {
+		t.Errorf("the guard deleted or compiled: %v, compiles=%d", err, *compiles)
+	}
+}
+
+func TestRemoveSample_DeletesStripsAndChecks(t *testing.T) {
+	root := removeSampleRepo(t)
+	compiles := stubRemoveSampleSeams(t, root, nil)
+	var out bytes.Buffer
+	err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: javaMonolith, Publisher: greenPublisher(), Stdout: &out})
+	if err != nil {
+		t.Fatalf("RemoveSample: %v\n%s", err, out.String())
+	}
+	for _, gone := range []string{"docs/use-cases/UC-000-greet-user", "system/src/main/java/com/acme/yoga/core"} {
+		if _, err := os.Stat(filepath.Join(root, gone)); !os.IsNotExist(err) {
+			t.Errorf("%s was not deleted", gone)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs/use-cases/UC-001-book-class")); err != nil {
+		t.Errorf("the student's own use case was touched: %v", err)
+	}
+	readme, _ := os.ReadFile(filepath.Join(root, "docs/use-cases/README.md"))
+	if string(readme) != "# Use cases\n| UC-001 | Book Class |\n" {
+		t.Errorf("README = %q", readme)
+	}
+	app, _ := os.ReadFile(filepath.Join(root, "system/src/main/java/com/acme/yoga/App.java"))
+	if string(app) != "class App {\n}\n" {
+		t.Errorf("App.java = %q", app)
+	}
+	if *compiles != 1 || !strings.Contains(out.String(), "Deleted 2 of the 2 sample path(s)") || !strings.Contains(out.String(), "Stripped 2 marked sample region(s) in 2 file(s)") {
+		t.Errorf("compiles=%d out=%s", *compiles, out.String())
+	}
+}
+
+func TestRemoveSample_RedCommitStageAndLeftoversExitNonZero(t *testing.T) {
+	root := removeSampleRepo(t)
+	if err := os.WriteFile(filepath.Join(root, "system/src/main/java/com/acme/yoga/Home.java"), []byte("// links to the greet page\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stubRemoveSampleSeams(t, root, errors.New("exit status 1"))
+	var out bytes.Buffer
+	err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: javaMonolith, Publisher: greenPublisher(), Stdout: &out})
+	if err == nil || !strings.Contains(err.Error(), "commit stage") || !strings.Contains(err.Error(), "1 leftover") || !strings.Contains(err.Error(), "nothing was rolled back") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, want := range []string{"BUILD FAILED: App.java:3", "system/src/main/java/com/acme/yoga/Home.java:1: // links to the greet page"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "GreetingPage.java") {
+		t.Errorf("an allowed reference (greetingpage) was reported:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs/use-cases/UC-000-greet-user")); !os.IsNotExist(err) {
+		t.Errorf("the delete was rolled back")
+	}
+}
+
+func TestRemoveSample_RefusesMultirepoWithoutDeleting(t *testing.T) {
+	root := removeSampleRepo(t)
+	compiles := stubRemoveSampleSeams(t, root, nil)
+	s := javaMonolith
+	s.Multirepo = true
+	err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: s, Publisher: greenPublisher(), Stdout: &bytes.Buffer{}})
+	if err == nil || !strings.Contains(err.Error(), "multirepo") || !strings.Contains(err.Error(), "system/src/main/java/com/acme/yoga/core (system repo)") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs/use-cases/UC-000-greet-user")); err != nil || *compiles != 0 {
+		t.Errorf("a refused multirepo removal changed something: %v, compiles=%d", err, *compiles)
+	}
+}
+
+func TestRemoveSample_BrokenMarkersDeleteNothing(t *testing.T) {
+	root := removeSampleRepo(t)
+	stubRemoveSampleSeams(t, root, nil)
+	if err := os.WriteFile(filepath.Join(root, "system/Broken.java"), []byte("// optivem-sample:begin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: root}, Sample: javaMonolith, Publisher: greenPublisher(), Stdout: &bytes.Buffer{}})
+	if err == nil || !strings.Contains(err.Error(), "system/Broken.java") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs/use-cases/UC-000-greet-user")); err != nil {
+		t.Errorf("deleted despite a broken marker pair")
+	}
+}
+
+func TestParseSampleAllowList(t *testing.T) {
+	a, err := ParseSampleAllowList([]byte(sampleAllowTXT), "allow")
+	if err != nil || len(a.Texts) != 2 || len(a.Paths) != 1 || !a.Paths[0].MatchString("scripts/tests/dry-run-sample-removal.test.sh") {
+		t.Fatalf("a=%+v err=%v", a, err)
+	}
+	if _, err := ParseSampleAllowList([]byte("file x # bad\n"), "allow"); err == nil {
+		t.Errorf("an unknown rule is accepted")
+	}
+}
+
+func TestSampleLayoutFor(t *testing.T) {
+	cfg := &projectconfig.Config{SystemName: "Yoga Studio", RepoStrategy: projectconfig.RepoStrategyMonoRepo}
+	cfg.System.Architecture = projectconfig.ArchMultitier
+	cfg.System.Backend = projectconfig.TierSpec{Repo: "acme/yoga", Lang: "java"}
+	cfg.System.Frontend = projectconfig.TierSpec{Repo: "acme/yoga", Lang: "typescript"}
+	cfg.SystemTest = projectconfig.TierSpec{Repo: "acme/yoga", Lang: "dotnet"}
+	one := func(string) ([]string, error) { return []string{"react"}, nil }
+	s, err := SampleLayoutFor(cfg, Layout{UseCases: "specs"}, one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := SampleLayout{UseCases: "specs", Arch: "multitier", BackendLang: "java", FrontendFramework: "react", TestLang: "dotnet", Owner: "acme", SystemName: "Yoga Studio"}
+	if s != want {
+		t.Errorf("got %+v\nwant %+v", s, want)
+	}
+	two := func(string) ([]string, error) { return []string{"react", "vue"}, nil }
+	if _, err := SampleLayoutFor(cfg, Layout{}, two); err == nil || !strings.Contains(err.Error(), "frontend framework") {
+		t.Errorf("an ambiguous frontend framework is not refused: %v", err)
+	}
+	cfg.System.Architecture = projectconfig.ArchMicroservices
+	if _, err := SampleLayoutFor(cfg, Layout{}, one); err == nil {
+		t.Errorf("microservices is not refused")
+	}
+}

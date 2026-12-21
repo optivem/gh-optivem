@@ -45,16 +45,7 @@ func LoadSampleManifest() ([]string, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("cannot resolve the %s ref to read %s: %w", config.TemplateRepo(), SampleManifestFile, err)
 	}
-	source := config.TemplateRepo() + "@" + ref + ":" + SampleManifestFile
-	data, err := fetchSampleManifest(ref)
-	if err != nil {
-		return nil, "", fmt.Errorf("cannot read %s (the list of the greeting sample's files): %w", source, err)
-	}
-	paths, err := ParseSampleManifest(data, source)
-	if err != nil {
-		return nil, "", err
-	}
-	return paths, source, nil
+	return loadSampleManifestAt(ref)
 }
 
 var sampleManifestItemRe = regexp.MustCompile(`^\s+-\s+(\S(?:.*\S)?)\s*$`)

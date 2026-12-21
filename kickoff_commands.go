@@ -21,6 +21,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
+	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -125,8 +126,70 @@ JSON line its 'implement' child printed before this final one.`,
 			exitOnError(kickoff.RunPhase(cmd.Context(), opts, ph))
 		},
 	}
-	cmd.AddCommand(phase)
+	cmd.AddCommand(phase, newKickoffRemoveSampleCmd())
 	return cmd
+}
+
+// newKickoffRemoveSampleCmd implements `gh optivem kickoff remove-sample`
+// (optivem/gh-optivem#501): it removes the greeting sample (UC-000) once the
+// student's first own story is green. Never automatic.
+func newKickoffRemoveSampleCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "remove-sample",
+		Short: "Remove the greeting sample (UC-000) once your first own story is green",
+		Long: `Remove the greeting sample (UC-000): its use case folder and its rows in the
+use cases README, greeter's system code for the greeting, and its tests in
+every language. Run it when you no longer need the sample as a reference; it
+is never run for you.
+
+What belongs to the sample comes from greeter itself, at the ref init pins:
+its sample manifest (sample-manifest.yaml) lists the sample's whole files and
+folders, mapped to the layout init produced (keyed on the sample's own name, as
+the UC-000 renumbering is, so your own use cases are never touched), and every
+sample-only region of a shared file is marked with optivem-sample:begin /
+optivem-sample:end comment lines, which are stripped.
+
+It refuses before at least one of your kickoff stories is green: Done on the
+board (closed on GitHub). It refuses a multirepo project, naming the sample's
+paths in the other repos, and deletes nothing then.
+
+After deleting it runs the commit stage (gh optivem compile) and greps for
+leftover sample references (greet, UC-000; greeter's
+scripts/dry-run-sample-removal.allow lists the ones that may stay). A red
+commit stage or a leftover reference is reported, naming the failing files and
+lines, and the command exits non-zero; nothing is rolled back, so you fix them
+and commit.`,
+		Example: `  gh optivem kickoff remove-sample`,
+		Args:    cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			exitIfComponentKind("gh optivem kickoff remove-sample", "a kind: component project has no greeting sample")
+			exitOnError(runKickoffRemoveSample(cmd))
+		},
+	}
+}
+
+func runKickoffRemoveSample(cmd *cobra.Command) error {
+	cfg, cfgPath, err := loadProjectConfigForRunner()
+	if err != nil {
+		return err
+	}
+	root := filepath.Dir(cfgPath)
+	layout := kickoff.Layout{Root: root, UseCases: cfg.UseCasesPath()}
+	pub, err := kickoffPublisher(cfg, root)
+	if err != nil {
+		return err
+	}
+	sample, err := kickoff.SampleLayoutFor(cfg, layout, func(lang string) ([]string, error) {
+		m, _, err := config.LoadTemplateManifest("")
+		if err != nil {
+			return nil, err
+		}
+		return m.FrontendFrameworks(config.ArchMultitier, lang), nil
+	})
+	if err != nil {
+		return err
+	}
+	return kickoff.RemoveSample(cmd.Context(), kickoff.RemoveSampleOptions{Layout: layout, Sample: sample, Publisher: pub, Stdout: cmd.OutOrStdout()})
 }
 
 func runKickoff(cmd *cobra.Command, f *kickoffFlags) error {

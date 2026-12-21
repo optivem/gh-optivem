@@ -141,6 +141,20 @@ func (m *TemplateManifest) SystemLangs(arch string) []string {
 	return a.Backend
 }
 
+// FrontendFrameworks returns arch's frontend frameworks (the template's
+// frontend-<framework>/ folder token) whose language is lang, in manifest
+// order. More than one means the language alone cannot tell which one a
+// project was scaffolded with.
+func (m *TemplateManifest) FrontendFrameworks(arch, lang string) []string {
+	var out []string
+	for _, fw := range m.Architectures[arch].Frontend {
+		if frontendFrameworkLangs[fw] == lang {
+			out = append(out, fw)
+		}
+	}
+	return out
+}
+
 // FrontendLangs returns the languages of arch's frontend frameworks, deduped.
 func (m *TemplateManifest) FrontendLangs(arch string) []string {
 	var out []string
