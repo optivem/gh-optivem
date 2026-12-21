@@ -55,7 +55,7 @@ func monolithMonorepoFlags() *config.RawFlags {
 		TestLang:       "java",
 		SystemPath:     "system/monolith/java",
 		SystemTestPath: "system-test/java",
-		ProjectURL:     "https://github.com/orgs/acme/projects/1",
+		ProjectURL:     "https://github.com/acme/tracker",
 	}
 }
 
@@ -63,7 +63,7 @@ func TestRunConfigInit_MonolithRoundTrip(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	f := monolithMonorepoFlags()
-	f.ProjectURL = "https://github.com/orgs/acme/projects/1"
+	f.ProjectURL = "https://github.com/acme/tracker"
 	path, err := configinit.Run(f, filepath.Join(dir, projectconfig.Path), false)
 	if err != nil {
 		t.Fatalf("configinit.Run: %v", err)
@@ -123,7 +123,7 @@ func TestRunConfigInit_DefaultsFlatLayoutPaths(t *testing.T) {
 				Owner: "acme", Repo: "page-turner", SystemName: "Page Turner",
 				Arch: "monolith", RepoStrategy: "monorepo", Lang: "java",
 				TestLang:   "java",
-				ProjectURL: "https://github.com/orgs/acme/projects/1",
+				ProjectURL: "https://github.com/acme/tracker",
 			},
 			// system.path is the flat default verbatim ("system"), no
 			// sut-namespace segment baked in.
@@ -137,7 +137,7 @@ func TestRunConfigInit_DefaultsFlatLayoutPaths(t *testing.T) {
 				Arch: "multitier", RepoStrategy: "multirepo",
 				BackendLang: "java", FrontendLang: "typescript",
 				TestLang:   "java",
-				ProjectURL: "https://github.com/orgs/acme/projects/1",
+				ProjectURL: "https://github.com/acme/tracker",
 			},
 			wantBackendPath:  config.DefaultBackendPath,
 			wantFrontendPath: config.DefaultFrontendPath,
@@ -191,7 +191,7 @@ func TestRunConfigInit_MultitierMultirepo(t *testing.T) {
 		BackendPath:    "system/multitier/backend-dotnet",
 		FrontendPath:   "system/multitier/frontend-react",
 		SystemTestPath: "system-test/typescript",
-		ProjectURL:     "https://github.com/orgs/acme/projects/2",
+		ProjectURL:     "https://github.com/acme/tracker2",
 	}
 	if _, err := configinit.Run(f, filepath.Join(dir, projectconfig.Path), false); err != nil {
 		t.Fatalf("configinit.Run: %v", err)

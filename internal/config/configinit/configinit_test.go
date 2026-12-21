@@ -21,7 +21,7 @@ func monolithRawFlags() *config.RawFlags {
 		RepoStrategy: "monorepo",
 		Lang:         "java",
 		TestLang:     "java",
-		ProjectURL:   "https://github.com/orgs/acme/projects/1",
+		ProjectURL:   "https://github.com/acme/tracker",
 		License:      projectconfig.LicenseMIT,
 	}
 }
@@ -51,7 +51,7 @@ func TestBuildConfig_HappyPath(t *testing.T) {
 	if pc.RepoStrategy != projectconfig.RepoStrategyMonoRepo {
 		t.Errorf("RepoStrategy: got %q", pc.RepoStrategy)
 	}
-	if pc.Project.URL != "https://github.com/orgs/acme/projects/1" {
+	if pc.Project.URL != "https://github.com/acme/tracker" {
 		t.Errorf("Project.URL: got %q", pc.Project.URL)
 	}
 	// Round-trip: the in-memory config must satisfy Validate, i.e. it is

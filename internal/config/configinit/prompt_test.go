@@ -199,8 +199,8 @@ func TestPrompt_ReAsksOnBadArch(t *testing.T) {
 
 // TestPrompt_ReAsksOnBadProjectURL — after the y/n gate is answered
 // "yes", a non-https://github.com URL and a github.com URL that is not a
-// repository URL are rejected by ValidateProjectURLFormat; both cases
-// re-ask just the project-url field. The URL sits at index 8 (after
+// repository URL and a legacy Projects v2 URL are rejected by
+// ValidateProjectURLFormat; each case re-asks just the project-url field. The URL sits at index 8 (after
 // owner, repo, system-name, arch, repo-strategy, lang, test-lang, gate).
 func TestPrompt_ReAsksOnBadProjectURL(t *testing.T) {
 	stubExistenceChecks(t, nil)
@@ -208,8 +208,9 @@ func TestPrompt_ReAsksOnBadProjectURL(t *testing.T) {
 	const urlPos = 8
 	lines := append([]string{}, answers[:urlPos]...)
 	lines = append(lines,
-		"https://gitlab.com/acme/shop", // wrong host → format error
-		"https://github.com/acme",      // not a repository URL → format error
+		"https://gitlab.com/acme/shop",            // wrong host → format error
+		"https://github.com/acme",                 // not a repository URL → format error
+		"https://github.com/orgs/acme/projects/1", // legacy Projects v2 URL → rejected
 	)
 	lines = append(lines, answers[urlPos:]...)
 	var out bytes.Buffer
@@ -226,6 +227,9 @@ func TestPrompt_ReAsksOnBadProjectURL(t *testing.T) {
 	}
 	if !strings.Contains(body, "must be the repository URL") {
 		t.Errorf("output should reject a non-repository URL, got:\n%s", body)
+	}
+	if !strings.Contains(body, "legacy Projects v2 URL") {
+		t.Errorf("output should reject a legacy Projects v2 URL, got:\n%s", body)
 	}
 }
 

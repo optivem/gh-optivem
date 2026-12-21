@@ -621,3 +621,28 @@ func upperFirst(s string) string {
 	}
 	return string(s[0]-32) + s[1:]
 }
+
+// TestValidateProjectURLFormat — new --project-url / prompt input must be the
+// repository URL; a legacy Projects v2 URL is rejected (the tracker ignores
+// it), with a message asking for https://github.com/<owner>/<repo>.
+func TestValidateProjectURLFormat(t *testing.T) {
+	for _, url := range []string{"", "https://github.com/acme/shop", "https://github.com/acme/shop.git"} {
+		if msg := ValidateProjectURLFormat(url); msg != "" {
+			t.Errorf("ValidateProjectURLFormat(%q) = %q, want valid", url, msg)
+		}
+	}
+	for _, url := range []string{
+		"https://github.com/orgs/acme/projects/1",
+		"https://github.com/users/acme/projects/3/",
+	} {
+		msg := ValidateProjectURLFormat(url)
+		if !strings.Contains(msg, "Projects v2") || !strings.Contains(msg, "https://github.com/<owner>/<repo>") {
+			t.Errorf("ValidateProjectURLFormat(%q) = %q, want a rejection naming Projects v2 and asking for https://github.com/<owner>/<repo>", url, msg)
+		}
+	}
+	for _, url := range []string{"https://gitlab.com/acme/shop", "https://github.com/acme"} {
+		if msg := ValidateProjectURLFormat(url); msg == "" {
+			t.Errorf("ValidateProjectURLFormat(%q) = valid, want an error", url)
+		}
+	}
+}

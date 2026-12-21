@@ -491,8 +491,9 @@ func ValidateComponentLang(lang string) string {
 // ValidateProjectURLFormat checks --project-url / interactive project-url
 // input: the repository URL https://github.com/<owner>/<repo> whose issues
 // are tracked. A legacy Projects v2 URL
-// (https://github.com/{orgs,users}/<owner>/projects/<n>) is still accepted
-// so existing configs keep working; the tracker never reads the project.
+// (https://github.com/{orgs,users}/<owner>/projects/<n>) is rejected: the
+// tracker never reads the project. Only new input is checked here, so an
+// existing config with such a URL still loads (doctor warns about it).
 // Empty is valid: init then tracks the scaffolded repository itself.
 func ValidateProjectURLFormat(url string) string {
 	if url == "" {
@@ -501,7 +502,10 @@ func ValidateProjectURLFormat(url string) string {
 	if !strings.HasPrefix(url, "https://github.com/") {
 		return "must be a https://github.com/... URL (e.g. https://github.com/acme/shop)"
 	}
-	if legacyProjectURLRe.MatchString(url) || repoURLRe.MatchString(url) {
+	if legacyProjectURLRe.MatchString(url) {
+		return "is a legacy Projects v2 URL, which the tracker ignores: use the repository URL https://github.com/<owner>/<repo>"
+	}
+	if repoURLRe.MatchString(url) {
 		return ""
 	}
 	return "must be the repository URL https://github.com/<owner>/<repo>"

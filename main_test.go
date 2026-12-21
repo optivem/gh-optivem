@@ -40,7 +40,7 @@ func TestLoadProjectConfigForInit_DefaultPathFlagsMissingFileBuildsInMemory(t *t
 		RepoStrategy: "monorepo",
 		Lang:         "java",
 		TestLang:     "java",
-		ProjectURL:   "https://github.com/orgs/acme/projects/1",
+		ProjectURL:   "https://github.com/acme/tracker",
 		License:      projectconfig.LicenseMIT,
 	}
 
