@@ -200,6 +200,7 @@ func newRootCmd() *cobra.Command {
 		withGroup(newDoctorCmd(), groupProjectOps),
 		withGroup(newTemplateCmd(), groupProjectOps),
 		withGroup(newSpecCmd(), groupProjectOps),
+		withGroup(newDocsCmd(), groupProjectOps),
 		withGroup(newKickoffCmd(), groupProjectOps),
 		withGroup(newCharacterizeCmd(), groupProjectOps),
 		withGroup(newMigrateCmd(), groupProjectOps),

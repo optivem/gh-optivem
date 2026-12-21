@@ -1,0 +1,315 @@
+// Package docsite builds the docs site of the local HTML views
+// (optivem/home#27): one page per use case with its narrative and its
+// acceptance criteria, each criterion linked to the acceptance tests that
+// carry its ID, plus an index page with the use case diagram. The pages use
+// the shared shell in internal/htmlview.
+package docsite
+
+import (
+	"bytes"
+	"fmt"
+	"html/template"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/optivem/gh-optivem/internal/htmlview"
+	"github.com/optivem/gh-optivem/internal/spec"
+	"github.com/optivem/gh-optivem/internal/spec/generate"
+)
+
+// IndexPage is the site's start page.
+const IndexPage = "index.html"
+
+// UseCase is one use case of the model.
+type UseCase struct {
+	// Spec is the parsed use case.
+	Spec spec.UseCase
+	// Markdown is the use case file's content; its body (after the front
+	// matter and the title heading) is shown as the narrative.
+	Markdown string
+}
+
+// Input is what Build renders.
+type Input struct {
+	// Name is the project name shown on every page; required.
+	Name string
+	// UseCases is the use case model, in the order the site lists it.
+	UseCases []UseCase
+	// Diagram is the use case diagram markdown (use-cases.md); "" leaves it out.
+	Diagram string
+	// Tests are the acceptance tests read from the test sources.
+	Tests []generate.TestCase
+	// TestHref returns the link to a test source file from the site
+	// directory; required when there are tests.
+	TestHref func(file string) string
+}
+
+// PageFile is the file name of a use case's page, e.g. "uc-001.html".
+func PageFile(id string) string { return strings.ToLower(id) + ".html" }
+
+// Build renders the site and returns its pages by file name. It fails on a
+// use case with a front matter error, a duplicate use case ID, and a test
+// tagged with a criterion of a use case the model does not have.
+func Build(in Input) (map[string][]byte, error) {
+	if strings.TrimSpace(in.Name) == "" {
+		return nil, fmt.Errorf("docsite: project name is required")
+	}
+	seen := map[string]string{}
+	for _, uc := range in.UseCases {
+		if uc.Spec.FrontErr != "" {
+			return nil, fmt.Errorf("docsite: use case %s: %s", uc.Spec.File, uc.Spec.FrontErr)
+		}
+		if prev, dup := seen[uc.Spec.ID]; dup {
+			return nil, fmt.Errorf("docsite: use case %s is defined in both %s and %s", uc.Spec.ID, prev, uc.Spec.File)
+		}
+		seen[uc.Spec.ID] = uc.Spec.File
+	}
+	if len(in.Tests) > 0 && in.TestHref == nil {
+		return nil, fmt.Errorf("docsite: TestHref is required when there are tests")
+	}
+	byCriterion := map[string][]generate.TestCase{}
+	for _, tc := range in.Tests {
+		for _, id := range tc.Tags {
+			ucID, _, _ := strings.Cut(id, ".")
+			if _, ok := seen[ucID]; !ok {
+				return nil, fmt.Errorf("docsite: %s:%d %s is tagged %s, but use case %s is not in the use case model", tc.File, tc.Line, tc.Name, id, ucID)
+			}
+			byCriterion[id] = append(byCriterion[id], tc)
+		}
+	}
+	pages := map[string][]byte{}
+	index, err := in.indexPage(byCriterion)
+	if err != nil {
+		return nil, err
+	}
+	pages[IndexPage] = index
+	for _, uc := range in.UseCases {
+		page, err := in.useCasePage(uc, byCriterion)
+		if err != nil {
+			return nil, err
+		}
+		pages[PageFile(uc.Spec.ID)] = page
+	}
+	return pages, nil
+}
+
+// siteCriterion is one criterion of a use case page.
+type siteCriterion struct {
+	ID    string
+	Text  string
+	Group string
+	// Delivered marks a criterion known only from its tests: its text was
+	// deleted from the use case once its tests went green.
+	Delivered bool
+	Tests     []generate.TestCase
+}
+
+// criteria lists the use case's criteria in file order, then the criteria
+// only its tests carry, in ID order.
+func criteria(uc spec.UseCase, byCriterion map[string][]generate.TestCase) []siteCriterion {
+	var out []siteCriterion
+	known := map[string]bool{}
+	for _, c := range uc.Criteria {
+		known[c.ID] = true
+		out = append(out, siteCriterion{ID: c.ID, Text: c.Text, Group: c.Group, Tests: byCriterion[c.ID]})
+	}
+	var delivered []string
+	for id := range byCriterion {
+		if ucID, _, _ := strings.Cut(id, "."); ucID == uc.ID && !known[id] {
+			delivered = append(delivered, id)
+		}
+	}
+	slices.SortFunc(delivered, func(a, b string) int { return criterionNumber(a) - criterionNumber(b) })
+	for _, id := range delivered {
+		out = append(out, siteCriterion{ID: id, Delivered: true, Tests: byCriterion[id]})
+	}
+	return out
+}
+
+func criterionNumber(id string) int {
+	_, n, _ := strings.Cut(id, ".")
+	v, _ := strconv.Atoi(n)
+	return v
+}
+
+func (in Input) render(file, title, heading, current string, body template.HTML, mermaid bool) ([]byte, error) {
+	var b bytes.Buffer
+	err := htmlview.Render(&b, htmlview.Page{
+		Title:   title,
+		Heading: heading,
+		Label:   "gh optivem docs build · " + in.Name,
+		Body:    template.HTML(siteCSS) + in.wiki(current, body),
+		Mermaid: mermaid,
+		Footer:  "Generated from the use cases and the acceptance-test sources by gh optivem docs build. Do not edit; build it again.",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("docsite: %s: %w", file, err)
+	}
+	return b.Bytes(), nil
+}
+
+// wiki wraps a page body with the site menu.
+func (in Input) wiki(current string, body template.HTML) template.HTML {
+	var b strings.Builder
+	link := func(href, text string) {
+		cur := ""
+		if href == current {
+			cur = ` aria-current="page"`
+		}
+		fmt.Fprintf(&b, `<a href="%s"%s>%s</a>`, template.HTMLEscapeString(href), cur, text)
+	}
+	b.WriteString(`<div class="wiki"><nav class="panel side" aria-label="Use case site"><h3>Overview</h3>`)
+	link(IndexPage, "Use cases")
+	b.WriteString("<h3>Use cases</h3>")
+	for _, uc := range in.UseCases {
+		link(PageFile(uc.Spec.ID), `<span class="mono">`+template.HTMLEscapeString(uc.Spec.ID)+"</span>"+template.HTMLEscapeString(uc.Spec.Title))
+	}
+	b.WriteString(`</nav><div class="stack">` + string(body) + "</div></div>")
+	return template.HTML(b.String())
+}
+
+func statusPill(uc spec.UseCase) string {
+	if uc.Planned() {
+		return `<span class="pill p-none">planned</span>`
+	}
+	return `<span class="pill p-acc">implemented</span>`
+}
+
+func (in Input) indexPage(byCriterion map[string][]generate.TestCase) ([]byte, error) {
+	var b strings.Builder
+	mermaid := false
+	if strings.TrimSpace(in.Diagram) != "" {
+		diagram, m := markdownHTML(in.Diagram)
+		mermaid = m
+		b.WriteString(`<div class="panel narr wide">` + string(diagram) + "</div>")
+	}
+	b.WriteString(`<div class="panel"><h2>Use cases</h2><div class="scroll"><table><thead><tr><th>ID</th><th>Use case</th><th>Status</th><th class="num">criteria</th><th class="num">tests</th></tr></thead><tbody>`)
+	for _, uc := range in.UseCases {
+		cs := criteria(uc.Spec, byCriterion)
+		fmt.Fprintf(&b, `<tr><td class="mono"><a href="%s">%s</a></td><td>%s</td><td>%s</td><td class="num">%d</td><td class="num">%d</td></tr>`,
+			PageFile(uc.Spec.ID), template.HTMLEscapeString(uc.Spec.ID), template.HTMLEscapeString(uc.Spec.Title),
+			statusPill(uc.Spec), len(cs), testCount(cs))
+	}
+	b.WriteString("</tbody></table></div>")
+	if len(in.UseCases) == 0 {
+		b.WriteString(`<p class="muted small">The use case model has no use cases yet.</p>`)
+	}
+	b.WriteString("</div>")
+	return in.render(IndexPage, in.Name+" · use cases", in.Name+" · use cases", IndexPage, template.HTML(b.String()), mermaid)
+}
+
+// testCount counts the distinct tests linked to the criteria.
+func testCount(cs []siteCriterion) int {
+	seen := map[string]bool{}
+	for _, c := range cs {
+		for _, tc := range c.Tests {
+			seen[tc.File+":"+strconv.Itoa(tc.Line)] = true
+		}
+	}
+	return len(seen)
+}
+
+func (in Input) useCasePage(uc UseCase, byCriterion map[string][]generate.TestCase) ([]byte, error) {
+	id := uc.Spec.ID
+	file := PageFile(id)
+	narrative, mermaid := markdownHTML(narrativeBody(uc.Markdown))
+	var b strings.Builder
+	fmt.Fprintf(&b, `<div class="crumbs"><a href="%s">%s</a> / <span class="mono">%s</span></div>`, IndexPage, template.HTMLEscapeString(in.Name), template.HTMLEscapeString(id))
+	fmt.Fprintf(&b, `<div class="panel narr"><div class="row" style="margin-bottom:6px">%s<span class="mono muted small">%s</span></div>%s</div>`,
+		statusPill(uc.Spec), template.HTMLEscapeString(uc.Spec.File), narrative)
+	b.WriteString(`<div class="panel"><div class="between"><h2>Acceptance criteria</h2><span class="muted small">each criterion with the acceptance tests that carry its ID</span></div>`)
+	cs := criteria(uc.Spec, byCriterion)
+	if len(cs) == 0 {
+		b.WriteString(`<p class="muted small">No acceptance criteria and no tagged acceptance tests yet.</p>`)
+	} else {
+		b.WriteString(`<ul class="crit">`)
+		for _, c := range cs {
+			in.writeCriterion(&b, c)
+		}
+		b.WriteString("</ul>")
+	}
+	b.WriteString("</div>")
+	title := id + " " + uc.Spec.Title
+	return in.render(file, title+" · "+in.Name, title, file, template.HTML(b.String()), mermaid)
+}
+
+func (in Input) writeCriterion(b *strings.Builder, c siteCriterion) {
+	fmt.Fprintf(b, `<li id="%s"><span class="cid">%s`, template.HTMLEscapeString(c.ID), template.HTMLEscapeString(c.ID))
+	if c.Group != "" {
+		fmt.Fprintf(b, `<span class="src">%s</span>`, template.HTMLEscapeString(c.Group))
+	}
+	b.WriteString("</span><div>")
+	if c.Delivered {
+		b.WriteString(`<span class="muted">Built: its text was removed from the use case once its tests went green; the tests below are the spec.</span>`)
+	} else {
+		b.WriteString(inline(c.Text))
+	}
+	b.WriteString(`</div><div class="meta">`)
+	if len(c.Tests) == 0 {
+		b.WriteString(`<span class="pill p-none">no acceptance test yet</span>`)
+	}
+	for _, tc := range c.Tests {
+		b.WriteString(`<details class="test"><summary>`)
+		if tc.Wip {
+			b.WriteString(`<span class="pill p-run">wip</span> `)
+		}
+		fmt.Fprintf(b, `%s <a class="mono" href="%s">%s:%d</a></summary><pre class="code">%s</pre></details>`,
+			template.HTMLEscapeString(generate.Title(tc)), template.HTMLEscapeString(in.TestHref(tc.File)),
+			template.HTMLEscapeString(tc.File), tc.Line, template.HTMLEscapeString(generate.Scenario(tc, "@"+c.ID)))
+	}
+	b.WriteString("</div></li>")
+}
+
+// narrativeBody drops the front matter and the title heading (the page
+// heading shows the title) from a use case file.
+func narrativeBody(md string) string {
+	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		for i := 1; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == "---" {
+				lines = lines[i+1:]
+				break
+			}
+		}
+	}
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "# ") {
+			lines = append(lines[:i:i], lines[i+1:]...)
+		}
+		break
+	}
+	return strings.Join(lines, "\n")
+}
+
+// siteCSS is the docs site's own part of the stylesheet, from the approved
+// mockup's docs wiki; the shell carries the shared part.
+const siteCSS = `<style>
+.wiki{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}
+.side{position:sticky;top:12px;font-size:.86rem}
+.side h3{font-size:.82rem;color:var(--muted);margin:10px 0 4px}
+.side h3:first-child{margin-top:0}
+.side a{display:block;padding:4px 8px;border-radius:4px;text-decoration:none;color:var(--fg)}
+.side a:hover{background:var(--sunk)}
+.side a[aria-current="page"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.side a .mono{color:var(--muted);margin-right:4px}
+.crumbs{font-size:.86rem}
+.narr{max-width:72ch} .narr.wide{max-width:none}
+.narr h2,.narr h3,.narr h4{margin:14px 0 6px}
+.narr ol,.narr ul{padding-left:22px;margin:6px 0}
+.narr li{margin-bottom:3px}
+pre.code{background:var(--sunk);border-radius:6px;padding:10px;overflow-x:auto;font-family:var(--mono);font-size:.8rem;margin:6px 0}
+.crit{display:flex;flex-direction:column;gap:8px;list-style:none;margin:0;padding:0}
+.crit li{display:grid;grid-template-columns:86px minmax(0,1fr);gap:4px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.crit .cid{font-family:var(--mono);font-size:.8rem;font-weight:500}
+.crit .src{display:block;font-family:var(--mono);font-size:.72rem;color:var(--muted)}
+.crit .meta{grid-column:2;display:flex;flex-direction:column;gap:4px;font-size:.82rem}
+.crit details summary{cursor:pointer}
+@media (max-width:980px){.wiki{grid-template-columns:minmax(0,1fr)}.side{position:static}}
+@media (max-width:700px){.crit li{grid-template-columns:minmax(0,1fr)} .crit .meta{grid-column:1}}
+</style>
+`

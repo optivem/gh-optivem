@@ -321,3 +321,14 @@ func article(name string) string {
 	}
 	return "a "
 }
+
+// Title is the scenario title Generate gives a test: its name in words.
+func Title(tc TestCase) string { return sentence(humanize(tc.Name)) }
+
+// Scenario renders one test as the Gherkin scenario Generate writes for it,
+// tagged with tag (a criterion ID such as "@UC-001.2", or "" for none).
+func Scenario(tc TestCase, tag string) string {
+	var b strings.Builder
+	writeScenario(&b, tc, tag)
+	return strings.Trim(b.String(), "\n")
+}

@@ -253,3 +253,29 @@ func globMatch(pat, segs []string) bool {
 	}
 	return globMatch(pat[1:], segs[1:])
 }
+
+// ReadTests reads every test source under dirs (the files Generate reads,
+// exclude applied) and returns the parsed tests in file and line order. It is
+// all or nothing like Generate: every test the grammar rejects is returned as
+// an error (all of them, joined) and no tests are returned.
+func ReadTests(dirs, exclude []string) ([]TestCase, error) {
+	files, err := collectFiles(dirs, exclude)
+	if err != nil {
+		return nil, err
+	}
+	var cases []TestCase
+	var errs []error
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", f, err)
+		}
+		cs, es, _ := ParseFile(filepath.ToSlash(f), src)
+		errs = append(errs, es...)
+		cases = append(cases, cs...)
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return cases, nil
+}
