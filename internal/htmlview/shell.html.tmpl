@@ -61,7 +61,11 @@
 </script>
 {{- if .Mermaid}}
 {{- if .Offline}}
+{{- if .MermaidScript}}
+<script src="{{.MermaidScript}}"></script>
+{{- else}}
 <script>{{.MermaidJS}}</script>
+{{- end}}
 {{- end}}
 <script type="module">
 {{if .Offline}}const mermaid=globalThis.mermaid;{{else}}import mermaid from "{{.MermaidURL}}";{{end}}

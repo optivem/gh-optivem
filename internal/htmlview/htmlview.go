@@ -63,9 +63,17 @@ type Page struct {
 	// no web fonts are loaded (the stylesheet falls back to system fonts).
 	// The bundled build adds about 3.5 MB to a page with diagrams.
 	Offline bool
+	// MermaidScript, with Offline, is the URL of the bundled build the page
+	// loads as a script instead of inlining it, so a site of many pages
+	// carries one copy (write it with MermaidScriptSource).
+	MermaidScript string
 	// Footer is a short plain-text line at the bottom.
 	Footer string
 }
+
+// MermaidScriptSource returns the bundled Mermaid build, for a site that
+// writes it once and sets Page.MermaidScript.
+func MermaidScriptSource() []byte { return []byte(mermaidJS) }
 
 // Stylesheet returns the shared stylesheet.
 func Stylesheet() string { return styleCSS }

@@ -56,18 +56,35 @@ func assertContains(t *testing.T, page, name string, wants ...string) {
 
 func TestBuild_WritesIndexAndOnePagePerUseCase(t *testing.T) {
 	pages := build(t, sampleInput(t))
-	if len(pages) != 3 {
-		t.Fatalf("pages = %d, want 3 (index, uc-001, uc-002)", len(pages))
+	if len(pages) != 4 {
+		t.Fatalf("files = %d, want 4 (index, uc-001, uc-002, mermaid.min.js)", len(pages))
 	}
-	for _, name := range []string{"index.html", "uc-001.html", "uc-002.html"} {
+	for _, name := range []string{"index.html", "uc-001.html", "uc-002.html", MermaidFile} {
 		if _, ok := pages[name]; !ok {
 			t.Fatalf("missing page %s", name)
 		}
 	}
 	assertContains(t, pages["index.html"], "index.html",
 		`<a href="uc-001.html">UC-001</a>`, "Place Order", "Cancel Order",
-		`<pre class="mermaid">flowchart LR`, `mermaid.esm.min.mjs`, "<th>Screen</th>", "<td>Cart</td>",
+		`<pre class="mermaid">flowchart LR`, `<script src="mermaid.min.js">`, "<th>Screen</th>", "<td>Cart</td>",
 		`<span class="pill p-none">planned</span>`)
+}
+
+// TestBuild_MermaidOffline asserts no page holds a CDN URL for Mermaid and
+// the bundled build is written once (optivem/gh-optivem#528).
+func TestBuild_MermaidOffline(t *testing.T) {
+	pages := build(t, sampleInput(t))
+	if len(pages[MermaidFile]) < 100000 {
+		t.Errorf("%s is missing or not the bundled build", MermaidFile)
+	}
+	for name, page := range pages {
+		if name == MermaidFile {
+			continue
+		}
+		if strings.Contains(page, "cdn.jsdelivr.net") || strings.Contains(page, "mermaid.esm") {
+			t.Errorf("%s loads Mermaid from the CDN", name)
+		}
+	}
 }
 
 func TestBuild_LinksEachCriterionToItsTests(t *testing.T) {

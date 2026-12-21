@@ -19,6 +19,11 @@ import (
 	"github.com/optivem/gh-optivem/internal/spec/generate"
 )
 
+// MermaidFile is the bundled Mermaid build the site writes once next to its
+// pages when a page has diagrams; the pages load it from there, so they draw
+// offline and none carries its own copy.
+const MermaidFile = "mermaid.min.js"
+
 // IndexPage is the site's start page.
 const IndexPage = "index.html"
 
@@ -119,6 +124,12 @@ func Build(in Input) (map[string][]byte, error) {
 		}
 		pages[PageFile(uc.Spec.ID)] = page
 	}
+	for _, page := range pages {
+		if bytes.Contains(page, []byte(`class="mermaid"`)) {
+			pages[MermaidFile] = htmlview.MermaidScriptSource()
+			break
+		}
+	}
 	return pages, nil
 }
 
@@ -168,12 +179,14 @@ func criterionNumber(id string) int {
 func (in Input) render(file, title, heading, current string, body template.HTML, mermaid bool, byUseCase map[string][]siteCriterion) ([]byte, error) {
 	var b bytes.Buffer
 	err := htmlview.Render(&b, htmlview.Page{
-		Title:   title,
-		Heading: heading,
-		Label:   "gh optivem docs build · " + in.Name,
-		Body:    template.HTML(siteCSS) + in.wiki(current, body, byUseCase),
-		Mermaid: mermaid,
-		Footer:  "Generated from the use cases and the acceptance-test sources by gh optivem docs build. Do not edit; build it again.",
+		Title:         title,
+		Heading:       heading,
+		Label:         "gh optivem docs build · " + in.Name,
+		Body:          template.HTML(siteCSS) + in.wiki(current, body, byUseCase),
+		Mermaid:       mermaid,
+		Offline:       true,
+		MermaidScript: MermaidFile,
+		Footer:        "Generated from the use cases and the acceptance-test sources by gh optivem docs build. Do not edit; build it again.",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("docsite: %s: %w", file, err)
