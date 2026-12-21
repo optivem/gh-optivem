@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en"{{if .Theme}} data-theme="{{.Theme}}"{{end}}><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+{{.CSS}}
+</style>
+</head><body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      {{- if .Label}}
+      <div class="label">{{.Label}}</div>
+      {{- end}}
+      <h1>{{.Heading}}</h1>
+    </div>
+    <div class="row">
+      <button type="button" class="theme" id="theme-toggle" aria-label="Switch between light and dark">Light / dark</button>
+    </div>
+  </header>
+  {{- if .Nav}}
+  <nav class="rail" aria-label="Views">
+    {{- range $i, $n := .Nav}}
+    <a href="{{$n.Href}}"{{if $n.Current}} aria-current="page"{{end}}><span class="n">{{inc $i}}</span><span><b>{{$n.Title}}</b>{{if $n.Hint}}<small>{{$n.Hint}}</small>{{end}}</span></a>
+    {{- end}}
+  </nav>
+  {{- end}}
+  {{- if .Stopped}}
+  <div class="stopped" role="alert">{{.Stopped}}</div>
+  {{- end}}
+  <main>
+{{.Body}}
+  </main>
+  {{- if .Footer}}
+  <footer class="foot">{{.Footer}}</footer>
+  {{- end}}
+</div>
+<script>
+(function(){
+  var key="optivem-theme", root=document.documentElement;
+  // A page that forces a theme (Page.Theme) keeps it; otherwise the reader's saved choice wins over the system setting.
+  if(!root.hasAttribute("data-theme")){try{var saved=localStorage.getItem(key); if(saved==="light"||saved==="dark"){root.setAttribute("data-theme",saved);}}catch(e){}}
+  function isDark(){
+    var t=root.getAttribute("data-theme");
+    if(t){return t==="dark";}
+    return window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  window.optivemIsDark=isDark;
+  document.getElementById("theme-toggle").addEventListener("click",function(){
+    var next=isDark()?"light":"dark";
+    root.setAttribute("data-theme",next);
+    try{localStorage.setItem(key,next);}catch(e){}
+    document.dispatchEvent(new CustomEvent("optivem-theme",{detail:next}));
+  });
+})();
+</script>
+{{- if .Mermaid}}
+<script type="module">
+import mermaid from "{{.MermaidURL}}";
+const nodes=[...document.querySelectorAll("pre.mermaid")];
+nodes.forEach(n=>{n.dataset.src=n.textContent;});
+async function draw(){
+  mermaid.initialize({startOnLoad:false,securityLevel:"strict",theme:window.optivemIsDark()?"dark":"default"});
+  nodes.forEach(n=>{n.removeAttribute("data-processed");n.textContent=n.dataset.src;});
+  await mermaid.run({nodes});
+}
+draw();
+document.addEventListener("optivem-theme",draw);
+</script>
+{{- end}}
+</body></html>

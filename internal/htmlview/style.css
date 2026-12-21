@@ -1,0 +1,76 @@
+/* Shared stylesheet of the local HTML views (optivem/home#27).
+   Taken from the approved mockup v3, docs/mockups/local-html-views.html:
+   its design tokens (light, dark, data-theme override) and the shell parts every view uses.
+   View-specific styles (use case diagram, build board, wiki, ...) belong to each view's slice. */
+:root{
+  --bg:#f3f5f7; --surface:#ffffff; --sunk:#e8ecf0; --line:#d3dae1; --fg:#15212c; --muted:#5b6a78;
+  --accent:#2448b8; --accent-soft:#e3e9fb;
+  --ok:#1f7a4d; --ok-soft:#dcf1e5; --bad:#b4322a; --bad-soft:#f8e0dd; --run:#a86400; --run-soft:#fbeccf;
+  --none:#7a8794; --none-soft:#e6e9ec; --dis:#6b4fb0; --dis-soft:#ebe5f7;
+  --display:"Space Grotesk",system-ui,sans-serif; --body:"IBM Plex Sans",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f161d; --surface:#17212b; --sunk:#1e2a35; --line:#2c3a47; --fg:#e4eaf0; --muted:#93a3b2;
+  --accent:#86a5ff; --accent-soft:#1f2c52;
+  --ok:#5cc98f; --ok-soft:#173a2a; --bad:#f08a80; --bad-soft:#43201d; --run:#f0b65a; --run-soft:#3d2e12;
+  --none:#8796a4; --none-soft:#24303b; --dis:#b9a3f0; --dis-soft:#2c2442; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f161d; --surface:#17212b; --sunk:#1e2a35; --line:#2c3a47; --fg:#e4eaf0; --muted:#93a3b2;
+  --accent:#86a5ff; --accent-soft:#1f2c52;
+  --ok:#5cc98f; --ok-soft:#173a2a; --bad:#f08a80; --bad-soft:#43201d; --run:#f0b65a; --run-soft:#3d2e12;
+  --none:#8796a4; --none-soft:#24303b; --dis:#b9a3f0; --dis-soft:#2c2442; color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.5;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right,0px)) 48px max(16px,env(safe-area-inset-left,0px))}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;line-height:1.2}
+h1{font-size:1.6rem} h2{font-size:1.25rem} h3{font-size:1rem}
+.mono,code{font-family:var(--mono);font-size:.86em}
+.muted{color:var(--muted)} .small{font-size:.84rem}
+a{color:var(--accent)}
+.label{font-size:.8rem;color:var(--muted);font-weight:600}
+header.top{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:flex-end;justify-content:space-between;margin-bottom:14px}
+nav.rail{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px;margin-bottom:18px}
+nav.rail a{display:flex;gap:10px;align-items:center;text-decoration:none;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+nav.rail a .n{font-family:var(--mono);font-size:.8rem;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--sunk);flex:none}
+nav.rail a b{display:block;font-family:var(--display);font-weight:600}
+nav.rail a small{display:block;color:var(--muted);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+nav.rail a[aria-current="page"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+nav.rail a[aria-current="page"] .n{background:var(--accent);color:var(--surface)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.between{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;align-items:baseline;margin-bottom:10px}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:.76rem;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.p-ok{background:var(--ok-soft);color:var(--ok)} .p-bad{background:var(--bad-soft);color:var(--bad)} .p-run{background:var(--run-soft);color:var(--run)} .p-none{background:var(--none-soft);color:var(--none)} .p-acc{background:var(--accent-soft);color:var(--accent)} .p-dis{background:var(--dis-soft);color:var(--dis)}
+button{font:inherit;cursor:pointer;border-radius:6px;padding:7px 14px;border:1px solid var(--line);background:var(--surface);color:var(--fg);min-height:36px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--surface);font-weight:600}
+button.link{border:0;background:none;color:var(--accent);padding:0 4px;min-height:0;text-decoration:underline;font-size:.84rem}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th{text-align:left;font-weight:600;color:var(--muted);font-size:.8rem;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:.8rem;white-space:nowrap}
+.kpis{display:flex;flex-wrap:wrap;gap:8px 22px}
+.kpi b{display:block;font-family:var(--display);font-size:1.3rem;font-variant-numeric:tabular-nums}
+.kpi span{font-size:.8rem;color:var(--muted)}
+
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.82rem;color:var(--muted);margin-top:10px}
+.stopped{background:var(--bad);color:var(--surface);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-weight:600}
+.p0{background:var(--bad);color:var(--surface)}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:var(--run);font-weight:600}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--run);animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.live i{animation:none}}
+
+/* shell: theme toggle, Mermaid diagrams, footer */
+button.theme{min-height:36px;padding:6px 12px}
+pre.mermaid{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px;margin:0 0 16px;overflow-x:auto;text-align:center}
+footer.foot{margin-top:24px;font-size:.8rem;color:var(--muted)}
+
+@media (max-width:980px){.grid2{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:700px){nav.rail{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){table{font-size:13px}}
