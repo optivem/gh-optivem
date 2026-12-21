@@ -521,6 +521,16 @@ func defaultProjectURL(url, owner, repo string) string {
 	return "https://github.com/" + owner + "/" + repo
 }
 
+// IsRepoURL reports whether url is a repository URL
+// https://github.com/<owner>/<repo> (optionally .git or a trailing slash):
+// the tracker URL form config validation and doctor both accept.
+func IsRepoURL(url string) bool { return repoURLRe.MatchString(url) }
+
+// IsLegacyProjectURL reports whether url is a legacy Projects v2 URL
+// https://github.com/{orgs,users}/<owner>/projects/<n>, which the tracker
+// ignores: new input rejects it, doctor warns about it in an existing config.
+func IsLegacyProjectURL(url string) bool { return legacyProjectURLRe.MatchString(url) }
+
 var (
 	legacyProjectURLRe = regexp.MustCompile(`^https://github\.com/(orgs|users)/[A-Za-z0-9][A-Za-z0-9-]*/projects/\d+/?$`)
 	repoURLRe          = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?$`)

@@ -24,13 +24,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/markdown"
 	"github.com/optivem/gh-optivem/internal/build/runner"
+	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
@@ -464,23 +464,18 @@ func checkMarkdownBoard(cfg *projectconfig.Config, base string) []contractItem {
 // as a non-required item to replace.
 func checkTrackerURL(u string) contractItem {
 	it := contractItem{Name: "project.url " + u, Required: true}
-	if repoTrackerURLRe.MatchString(u) {
+	if config.IsRepoURL(u) {
 		it.OK = true
 		return it
 	}
 	it.Problem = fmt.Sprintf("project.url %q is not a repository URL (https://github.com/<owner>/<repo>)", u)
 	it.Fix = "`project:\\n  provider: github\\n  url: https://github.com/<owner>/<repo>`"
-	if legacyTrackerURLRe.MatchString(u) {
+	if config.IsLegacyProjectURL(u) {
 		it.Required = false
 		it.Problem = fmt.Sprintf("project.url %q is a legacy Projects v2 URL (the project is not used; issues of the current directory's repository are tracked)", u)
 	}
 	return it
 }
-
-var (
-	legacyTrackerURLRe = regexp.MustCompile(`^https://github\.com/(orgs|users)/[A-Za-z0-9][A-Za-z0-9-]*/projects/\d+/?$`)
-	repoTrackerURLRe   = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?$`)
-)
 
 func checkSubtypeLabels(repo string, list func(string) ([]string, error)) contractItem {
 	it := contractItem{Name: "subtype:* labels in " + repo}
