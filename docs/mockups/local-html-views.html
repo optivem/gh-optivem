@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Local HTML views</title>
+<meta name="claude:search" content="A UX mockup of local HTML views for an AI-assisted delivery tool, in a greenfield and a legacy variant. It walks through five views: shaping or characterizing a use case model, live AI agent runs and a ticket's trail through the review queues, a wiki-like use case site linked to acceptance tests, coverage with progress, pipeline status and a pace forecast, and a per-role list of the review queues waiting for each person. Sample hotel booking data.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* v3: greenfield + legacy, 5 views; aligned with the AT legacy series and the AI SDLC articles (optivem/gh-optivem#407). */
+:root{
+  --bg:#f3f5f7; --surface:#ffffff; --sunk:#e8ecf0; --line:#d3dae1; --fg:#15212c; --muted:#5b6a78;
+  --accent:#2448b8; --accent-soft:#e3e9fb;
+  --ok:#1f7a4d; --ok-soft:#dcf1e5; --bad:#b4322a; --bad-soft:#f8e0dd; --run:#a86400; --run-soft:#fbeccf;
+  --none:#7a8794; --none-soft:#e6e9ec; --dis:#6b4fb0; --dis-soft:#ebe5f7;
+  --display:"Space Grotesk",system-ui,sans-serif; --body:"IBM Plex Sans",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f161d; --surface:#17212b; --sunk:#1e2a35; --line:#2c3a47; --fg:#e4eaf0; --muted:#93a3b2;
+  --accent:#86a5ff; --accent-soft:#1f2c52;
+  --ok:#5cc98f; --ok-soft:#173a2a; --bad:#f08a80; --bad-soft:#43201d; --run:#f0b65a; --run-soft:#3d2e12;
+  --none:#8796a4; --none-soft:#24303b; --dis:#b9a3f0; --dis-soft:#2c2442; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f161d; --surface:#17212b; --sunk:#1e2a35; --line:#2c3a47; --fg:#e4eaf0; --muted:#93a3b2;
+  --accent:#86a5ff; --accent-soft:#1f2c52;
+  --ok:#5cc98f; --ok-soft:#173a2a; --bad:#f08a80; --bad-soft:#43201d; --run:#f0b65a; --run-soft:#3d2e12;
+  --none:#8796a4; --none-soft:#24303b; --dis:#b9a3f0; --dis-soft:#2c2442; color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.5;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right,0px)) 48px max(16px,env(safe-area-inset-left,0px))}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;line-height:1.2}
+h1{font-size:1.6rem} h2{font-size:1.25rem} h3{font-size:1rem}
+.mono,code{font-family:var(--mono);font-size:.86em}
+.muted{color:var(--muted)} .small{font-size:.84rem}
+a{color:var(--accent)}
+.label{font-size:.8rem;color:var(--muted);font-weight:600}
+header.top{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:flex-end;justify-content:space-between;margin-bottom:14px}
+.mock{font-size:.8rem;color:var(--muted);border:1px dashed var(--line);border-radius:4px;padding:2px 8px}
+.mode{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.mode button{border:0;border-radius:0;min-height:40px;padding:6px 16px}
+.mode button[aria-pressed="true"]{background:var(--accent);color:var(--surface);font-weight:600}
+nav.rail{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:18px}
+nav.rail a{display:flex;gap:10px;align-items:center;text-decoration:none;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+nav.rail a .n{font-family:var(--mono);font-size:.8rem;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--sunk);flex:none}
+nav.rail a b{display:block;font-family:var(--display);font-weight:600}
+nav.rail a small{display:block;color:var(--muted);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+nav.rail a[aria-current="page"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+nav.rail a[aria-current="page"] .n{background:var(--accent);color:var(--surface)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.why{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 18px}
+.why div{background:var(--sunk);border-radius:6px;padding:8px 12px;font-size:.86rem}
+.why b{display:block;font-family:var(--display);font-size:.86rem}
+.why .f b{color:var(--accent)} .why .s b{color:var(--ok)} .why .m b{color:var(--run)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.between{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;align-items:baseline;margin-bottom:10px}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:.76rem;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.p-ok{background:var(--ok-soft);color:var(--ok)} .p-bad{background:var(--bad-soft);color:var(--bad)} .p-run{background:var(--run-soft);color:var(--run)} .p-none{background:var(--none-soft);color:var(--none)} .p-acc{background:var(--accent-soft);color:var(--accent)} .p-dis{background:var(--dis-soft);color:var(--dis)}
+button{font:inherit;cursor:pointer;border-radius:6px;padding:7px 14px;border:1px solid var(--line);background:var(--surface);color:var(--fg);min-height:36px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--surface);font-weight:600}
+button.link{border:0;background:none;color:var(--accent);padding:0 4px;min-height:0;text-decoration:underline;font-size:.84rem}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.86rem}
+th{text-align:left;font-weight:600;color:var(--muted);font-size:.8rem;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:.8rem;white-space:nowrap}
+.kpis{display:flex;flex-wrap:wrap;gap:8px 22px}
+.kpi b{display:block;font-family:var(--display);font-size:1.3rem;font-variant-numeric:tabular-nums}
+.kpi span{font-size:.8rem;color:var(--muted)}
+
+/* step 1 */
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.steps li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.steps .ic{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:.8rem;font-weight:700;background:var(--sunk);color:var(--muted)}
+.steps li.ok .ic{background:var(--ok);color:var(--surface)}
+.steps li.now{border-color:var(--accent);background:var(--accent-soft)} .steps li.now .ic{background:var(--accent);color:var(--surface)}
+.steps li.next{color:var(--muted)}
+.steps b{font-family:var(--display)}
+.idea{font-family:var(--display);font-size:1.05rem;background:var(--sunk);border-radius:6px;padding:10px 12px;margin-top:6px}
+.qa{display:flex;flex-direction:column;gap:8px;margin:8px 0 0;padding:0;list-style:none}
+.qa li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;font-size:.88rem}
+.qa .who{font-family:var(--mono);font-size:.76rem;color:var(--muted);padding-top:2px}
+.qa .q{font-weight:500}
+.wire{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.wire div{border:1.5px solid var(--line);border-radius:6px;padding:6px;font-size:.78rem;color:var(--muted);background:var(--bg)}
+.wire i{display:block;height:6px;border-radius:3px;background:var(--line);margin:5px 0}
+.wire i.btn{width:45%;background:var(--accent);opacity:.5;height:10px}
+.approve{border:1px solid var(--accent);background:var(--accent-soft);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.note{border-left:3px solid var(--run);background:var(--run-soft);padding:8px 12px;border-radius:0 6px 6px 0;font-size:.86rem}
+
+/* use case diagram */
+svg.ucd{display:block;width:100%;min-width:640px;height:auto}
+svg.ucd text{font-family:var(--body);font-size:13px;fill:var(--fg)}
+svg.ucd text.id{font-family:var(--mono);font-size:10px;fill:var(--muted)}
+svg.ucd .assoc{stroke:var(--muted);stroke-width:1.1}
+svg.ucd .box{fill:none;stroke:var(--fg);stroke-width:1.5}
+svg.ucd .fig{stroke:var(--fg);fill:none;stroke-width:1.6}
+svg.ucd .ext .fig{stroke:var(--muted)}
+svg.ucd ellipse{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
+svg.ucd a:hover ellipse,svg.ucd a:focus ellipse{stroke:var(--accent)}
+svg.ucd .s-ok ellipse{fill:var(--ok-soft);stroke:var(--ok)} svg.ucd .s-bad ellipse{fill:var(--bad-soft);stroke:var(--bad)}
+svg.ucd .s-dis ellipse{fill:var(--dis-soft);stroke:var(--dis)} svg.ucd .s-none ellipse{fill:var(--none-soft);stroke:var(--none);stroke-dasharray:4 3}
+svg.ucd .s-hum ellipse{fill:var(--run-soft);stroke:var(--run)}
+svg.ucd .s-found ellipse{stroke:var(--ok)} svg.ucd .s-new ellipse{stroke:var(--accent);stroke-dasharray:5 3} svg.ucd .s-nf ellipse{stroke:var(--bad);stroke-dasharray:2 3}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.82rem;color:var(--muted);margin-top:10px}
+
+/* dependency svg */
+svg.dep{display:block;min-width:900px}
+svg.dep text{font-family:var(--body);font-size:12px;fill:var(--fg)}
+svg.dep text.id{font-family:var(--mono);font-size:10px;fill:var(--muted)}
+svg.dep path{fill:none;stroke-width:1.4}
+svg.dep .k-setup{stroke:var(--muted)} svg.dep .k-verify{stroke:var(--accent);stroke-dasharray:5 4} svg.dep .k-ext{stroke:var(--run)}
+
+/* build */
+.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.col{background:var(--sunk);border-radius:8px;padding:10px}
+.col h3{font-size:.9rem;margin-bottom:8px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 10px;margin-bottom:6px;font-size:.84rem;text-decoration:none;color:var(--fg);display:block}
+.card .mono{color:var(--muted)}
+.card.active{border-color:var(--run);box-shadow:inset 3px 0 0 var(--run)}
+.card .st{display:block;font-size:.78rem;color:var(--muted)}
+.flow{display:flex;flex-direction:column}
+.sub{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:6px 0;background:var(--bg)}
+.sub>.label{display:block;margin-bottom:6px}
+.node{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:start;padding:8px 10px;border-radius:6px;border:1px solid transparent}
+.dot{width:14px;height:14px;border-radius:50%;margin-top:3px;border:2px solid var(--none);background:var(--surface)}
+.node.done .dot{background:var(--ok);border-color:var(--ok)}
+.node.current{border-color:var(--run);background:var(--run-soft)}
+.node.current .dot{border-color:var(--run);background:var(--run);animation:pulse 1.6s ease-in-out infinite}
+.node.pending{color:var(--muted)}
+.node.gw .dot{border-radius:2px;transform:rotate(45deg) scale(.85)}
+.node.human .dot{border-radius:3px;border-color:var(--accent)} .node.human.done .dot{background:var(--accent)}
+.node .nm{font-weight:500}
+.node .sub2{font-size:.8rem;color:var(--muted)}
+.badges{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+.b{font-family:var(--mono);font-size:.72rem;background:var(--sunk);color:var(--fg);border-radius:4px;padding:1px 6px;white-space:nowrap}
+.b.warn{background:var(--run-soft);color:var(--run)} .b.you{background:var(--accent-soft);color:var(--accent)}
+.loop{font-size:.8rem;color:var(--bad);padding:2px 10px 4px 38px}
+.remain{border-top:1px dashed var(--line);margin-top:8px;padding-top:8px;font-size:.86rem}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.node.current .dot,.live i{animation:none}}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:.82rem;color:var(--run);font-weight:600}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--run);animation:pulse 1.6s infinite}
+.tl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.tl li{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:.84rem}
+.tl .tm{font-family:var(--mono);font-size:.76rem;color:var(--muted)}
+.tl .ag{font-family:var(--mono);font-size:.78rem;overflow-wrap:anywhere}
+.tl .err{color:var(--bad);font-size:.78rem}
+
+/* docs wiki */
+.wiki{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}
+.side{position:sticky;top:12px;font-size:.86rem}
+.side h3{font-size:.82rem;color:var(--muted);margin:10px 0 4px}
+.side h3:first-child{margin-top:0}
+.side a{display:block;padding:4px 8px;border-radius:4px;text-decoration:none;color:var(--fg)}
+.side a:hover{background:var(--sunk)}
+.side a[aria-current="page"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.side a .mono{color:var(--muted);margin-right:4px}
+.crumbs{font-size:.86rem;margin-bottom:8px}
+.narr{max-width:72ch}
+.narr ol{padding-left:22px;margin:6px 0}
+.narr li{margin-bottom:3px}
+.proof{display:none;font-family:var(--mono);font-size:.74rem;color:var(--muted);margin-left:6px}
+.showproof .proof{display:inline}
+.brref{font-family:var(--mono);font-size:.76rem;background:var(--accent-soft);color:var(--accent);border-radius:4px;padding:0 5px;text-decoration:none}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:.88rem;margin:0}
+.facts dt{color:var(--muted)} .facts dd{margin:0}
+.crit{display:flex;flex-direction:column;gap:8px;list-style:none;margin:0;padding:0}
+.crit li{display:grid;grid-template-columns:86px minmax(0,1fr);gap:4px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.crit .cid{font-family:var(--mono);font-size:.8rem;font-weight:500}
+.crit .src{display:block;font-family:var(--mono);font-size:.72rem;color:var(--muted)}
+.crit .meta{grid-column:2;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:.82rem}
+.crit li.bad{border-color:var(--bad)} .crit li.hum{border-color:var(--run)}
+.rules{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.rules li{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px;font-size:.88rem}
+.rules b{font-family:var(--mono);font-size:.8rem}
+.qs{margin:0;padding-left:18px;font-size:.88rem}
+.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--none-soft);min-width:80px}
+.bar i{display:block}
+
+/* progress */
+.prog{display:flex;height:22px;border-radius:6px;overflow:hidden;margin:8px 0}
+.prog i{display:grid;place-items:center;font-style:normal;font-size:.76rem;font-weight:600;color:var(--surface)}
+.dur{display:flex;flex-direction:column;gap:4px;font-size:.8rem}
+.dur div{display:grid;grid-template-columns:64px minmax(0,1fr) 44px;gap:8px;align-items:center}
+.dur span.r{height:10px;border-radius:3px;background:var(--ok)}
+.dur span.r.a{background:var(--run)}
+.forecast{font-family:var(--display);font-size:1.15rem;margin:6px 0 2px}
+
+@media (max-width:980px){.grid2{grid-template-columns:minmax(0,1fr)}.wiki{grid-template-columns:minmax(0,1fr)}.side{position:static}}
+@media (max-width:700px){
+  nav.rail{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .why,.board,.wire{grid-template-columns:minmax(0,1fr)}
+  .crit li{grid-template-columns:minmax(0,1fr)} .crit .meta{grid-column:1}
+}
+@media(max-width:600px){table{font-size:13px}.stack-t thead{display:none}.stack-t tr{display:grid;padding-block:10px}.stack-t td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack-t td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}}
+</style>
+</head><body>
+<style>
+.stopped{display:none;background:var(--bad);color:var(--surface);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-weight:600}
+.stopped.on{display:block}
+.p0{background:var(--bad);color:var(--surface)}
+.pipe{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.pipe li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;font-size:.86rem;align-items:center}
+.pipe .w{font-size:.78rem;color:var(--muted);grid-column:1/-1;margin-top:-4px}
+.trail{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.trail li{display:grid;grid-template-columns:14px minmax(0,1fr);gap:10px;padding:5px 0;font-size:.84rem;position:relative}
+.trail li::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--ok);margin-top:5px}
+.trail li.now::before{background:var(--run)}
+.trail li.wait::before{background:var(--surface);border:2px solid var(--accent)}
+.trail .who{display:block;font-size:.78rem;color:var(--muted)}
+.shot{border:1.5px solid var(--line);border-radius:6px;padding:8px;background:var(--bg);font-size:.78rem;color:var(--muted);max-width:220px}
+.shot i{display:block;height:6px;border-radius:3px;background:var(--line);margin:5px 0}
+.shot i.btn{width:45%;background:var(--accent);opacity:.5;height:10px}
+.chg{border-left:3px solid var(--run);background:var(--run-soft);padding:8px 12px;border-radius:0 6px 6px 0;font-size:.88rem;margin-bottom:12px}
+</style>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="label">gh optivem · local HTML views · v3</div>
+      <h1 id="headline">From a product idea to software you can still change next year</h1>
+    </div>
+    <div class="row">
+      <div class="mode" role="group" aria-label="Starting point">
+        <button id="m-green" data-mode="green">Greenfield</button>
+        <button id="m-legacy" data-mode="legacy">Legacy</button>
+      </div>
+      <span class="mock">UX mockup · sample data · hotel booking</span>
+    </div>
+  </header>
+
+  <nav class="rail" aria-label="Walkthrough steps">
+    <a href="#shape" data-v="shape"><span class="n">1</span><span><b id="r1">Envision</b><small id="r1s">Idea → mockup → use cases</small></span></a>
+    <a href="#run" data-v="run"><span class="n">2</span><span><b id="r2">Build</b><small id="r2s">Live AI runs, test first</small></span></a>
+    <a href="#docs" data-v="docs"><span class="n">3</span><span><b>Docs</b><small>Wiki of use cases and tests</small></span></a>
+    <a href="#coverage" data-v="coverage"><span class="n">4</span><span><b>Coverage</b><small>Status, progress, pipeline</small></span></a>
+    <a href="#waiting" data-v="waiting"><span class="n">5</span><span><b>Waiting for you</b><small>Your queues, per role</small></span></a>
+  </nav>
+
+  <div class="stopped" id="stopped" role="alert">Line stopped: the Acceptance Stage is red, a P0. The Developer Session fixes Code Blocked first, and no new story starts until it is green.</div>
+
+  <section data-view="shape" hidden></section>
+  <section data-view="run" hidden></section>
+  <section data-view="docs" hidden></section>
+  <section data-view="coverage" hidden></section>
+  <section data-view="waiting" hidden></section>
+</div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const load=(k,d)=>{try{return localStorage.getItem(k)||d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let MODE=load("ohv-mode","green"),ROLE=load("ohv-role","po"),RED=false;
+const G=()=>MODE==="green";
+
+/* ---------- data ----------
+   g: greenfield, l: legacy. crit/ok: criteria with tests / passing on trunk; st: ok, bad, dis, none, hum; ph: phase */
+const UC=[
+ {id:"UC-001",t:"Register Room Type",a:"Manager",x:[],cs:"found",src:"RoomTypeController.java",g:{crit:4,ok:4,st:"ok",ph:"done"},l:{crit:4,ok:4,st:"ok",ph:"done",days:0.6}},
+ {id:"UC-002",t:"Set Room Rates",a:"Manager",x:[],cs:"found",src:"RateService.java",g:{crit:5,ok:5,st:"ok",ph:"done"},l:{crit:5,ok:5,st:"ok",ph:"done",days:0.9}},
+ {id:"UC-003",t:"Search Availability",a:"Guest",x:[],cs:"found",src:"SearchController.java",g:{crit:8,ok:8,st:"ok",ph:"active"},l:{crit:6,ok:6,st:"ok",ph:"done",days:1.1}},
+ {id:"UC-004",t:"Book Room",a:"Guest",x:["Payment Gateway"],cs:"found",src:"BookingService.java",core:1,g:{crit:6,ok:6,st:"ok",ph:"active"},l:{crit:6,ok:6,st:"ok",ph:"done",days:1.9}},
+ {id:"UC-009",t:"View Booking",a:"Guest",x:[],cs:"new",src:"BookingController.java:140",g:{crit:4,ok:4,st:"ok",ph:"active"},l:{crit:3,ok:3,st:"ok",ph:"done",days:0.5}},
+ {id:"UC-005",t:"Cancel Booking",a:"Guest",x:["Clock"],cs:"found",src:"CancellationService.java",g:{crit:7,ok:5,st:"dis",ph:"active"},l:{crit:5,ok:5,st:"ok",ph:"done",days:1.2}},
+ {id:"UC-006",t:"Check In Guest",a:"Front Desk",x:[],cs:"found",src:"FrontDeskController.java",g:{crit:7,ok:5,st:"dis",ph:"active"},l:{crit:5,ok:5,st:"ok",ph:"done",days:0.8}},
+ {id:"UC-007",t:"Check Out Guest",a:"Front Desk",x:["Payment Gateway"],cs:"found",src:"CheckoutController.java",g:{crit:4,ok:2,st:"dis",ph:"active"},l:{crit:4,ok:3,st:"hum",ph:"active"}},
+ {id:"UC-008",t:"View Occupancy Report",a:"Manager",x:[],cs:"nf",src:"wiki: Reports.md",g:{crit:3,ok:0,st:"none",ph:"upcoming"},l:{crit:3,ok:0,st:"none",ph:"upcoming"}}
+];
+const M=u=>G()?u.g:u.l;
+// greenfield tickets: [ref, title, use case, status, extra]
+const TK=[
+ ["#40","Deposit charged twice on rebooking","UC-004","Acceptance Criteria Drafted","P0 · bug QA found in 1.8.0-rc.2"],
+ ["#36","Weekly occupancy report","UC-008","Acceptance Criteria Drafted",""],
+ ["#38","Late checkout fee","UC-007","Backlog",""],
+ ["#39","Group bookings","UC-004","Backlog",""],
+ ["#30","Early check-in fee","UC-006","Acceptance Tests Drafted",""],
+ ["#31","Charge the balance at checkout","UC-007","Code In Progress","code-writer running"],
+ ["#33","Refund the deposit on a cancelled stay","UC-005","Code Blocked","work saved on branch 33-refund-deposit"],
+ ["#26","Search by date range","UC-003","Acceptance Stage Passed","1.8.0-rc.3"],
+ ["#27","Filter by room type","UC-003","Acceptance Stage Passed","1.8.0-rc.3"],
+ ["#29","Booking reference by email","UC-009","QA Stage Passed","1.8.0-rc.3 · QA passed"],
+ ["#22","Book a room with a deposit","UC-004","Done","in production 1.7.0"],
+ ["#25","Show the price before booking","UC-004","Done","in production 1.7.2"],
+ ["#19","Close the booking at checkout","UC-007","Done","in production 1.7.2"]
+];
+const tk=uc=>TK.filter(t=>t[2]===uc);
+const isP0=t=>/^P0/.test(t[4]);
+const stPill=s=>`<span class="pill ${s==="Done"?"p-ok":s==="Code In Progress"?"p-run":/Blocked/.test(s)?"p-bad":"p-acc"}">${s}</span>`;
+
+const POS={"UC-001":[300,50],"UC-002":[300,105],"UC-008":[300,160],"UC-006":[300,240],"UC-007":[300,295],"UC-003":[560,50],"UC-004":[560,110],"UC-009":[560,170],"UC-005":[560,230]};
+const ACT={Manager:105,Guest:150,"Front Desk":268};
+const EXT={"Payment Gateway":120,Clock:240};
+const DEP=[
+ ["UC-001","UC-002","setup","rates are set per room type"],["UC-001","UC-003","setup","search lists room types"],
+ ["UC-002","UC-004","setup","a booking is priced from rates"],["UC-003","UC-004","setup","guests book an available room"],
+ ["UC-004","UC-009","setup","a booking must exist to view it"],["UC-009","UC-004","verify","a booking is checked by viewing it"],
+ ["UC-004","UC-005","setup","only a booking can be cancelled"],["UC-004","UC-006","setup","check-in needs a booking"],
+ ["UC-006","UC-007","setup","only a checked-in guest checks out"],["UC-006","UC-008","setup","occupancy counts checked-in rooms"],
+ ["PG","UC-004","ext","the deposit is charged through the Payment Gateway stub"],["PG","UC-007","ext","the balance is charged through the Payment Gateway stub"],["CL","UC-005","ext","the cancellation deadline is read from the Clock stub"]];
+const DPOS={"PG":[0,250,"Payment Gateway"],"CL":[0,320,"Clock"],"UC-001":[0,90],"UC-002":[1,40],"UC-003":[1,150],"UC-004":[2,95],"UC-009":[3,30],"UC-005":[3,130],"UC-006":[3,230],"UC-007":[4,180],"UC-008":[4,280]};
+const STAT={
+ green:{ok:["p-ok","✓ covered"],bad:["p-bad","✕ failing"],dis:["p-dis","disabled · code not yet written"],none:["p-none","not covered"]},
+ legacy:{ok:["p-ok","✓ pinned"],hum:["p-run","marked failing · needs you"],none:["p-none","not covered"]}};
+const CS={found:["p-ok","Found"],new:["p-acc","New"],nf:["p-bad","Not found"]};
+const pill=k=>{const[c,t]=STAT[MODE][k];return `<span class="pill ${c}">${t}</span>`};
+const PIPE=()=>[
+ ["Commit Stage","p-ok","✓ passed","15:21, #30"],
+ RED?["Acceptance Stage","p-bad","✕ failed","15:34, UC-005.6 red on 1.8.0-rc.4"]:["Acceptance Stage","p-ok","✓ passed","14:58, built 1.8.0-rc.3"],
+ ["QA Stage","p-acc","testing","1.8.0-rc.3, 2 tickets"],
+ ["Production Stage","p-ok","✓ 1.7.2","14 Dec, started by hand"]];
+const pipePanel=()=>`<div class="panel"><div class="between"><h3>Pipeline</h3><span class="muted small">latest run of each stage, read at build time</span></div>
+  <ul class="pipe">${PIPE().map(([n,c,s,w])=>`<li><span>${n}</span><span class="pill ${c}">${s}</span><span class="w">${w}</span></li>`).join("")}</ul>
+  <button id="redbtn" style="margin-top:10px" aria-pressed="${RED}">${RED?"Back to green":"Preview a red Acceptance Stage"}</button></div>`;
+
+/* ---------- diagrams ---------- */
+const person='<circle cx="0" cy="-22" r="7"/><path d="M0 -15v16M-12 -8h24M0 1l-10 15M0 1l10 15"/>';
+const boxIc='<rect x="-14" y="-24" width="28" height="22" rx="3"/><path d="M-14 -16h28"/>';
+function ucd(mode){
+  let s=`<svg class="ucd" viewBox="0 0 900 340" role="img" aria-label="Use case diagram: 3 actors, 9 use cases, 2 external systems">`;
+  UC.forEach(u=>{const[x,y]=POS[u.id];
+    s+=`<line class="assoc" x1="78" y1="${ACT[u.a]-6}" x2="${x-118}" y2="${y}"/>`;
+    u.x.forEach(e=>{s+=`<line class="assoc" x1="${x+118}" y1="${y}" x2="822" y2="${EXT[e]-6}"/>`});});
+  s+=`<rect class="box" x="168" y="14" width="540" height="316" rx="12"/><text x="184" y="34" style="font-family:var(--display);font-weight:600">Hotel Booking</text>`;
+  Object.entries(ACT).forEach(([a,y])=>{s+=`<g transform="translate(50 ${y})"><g class="fig">${person}</g><text x="0" y="34" text-anchor="middle">${a}</text></g>`});
+  Object.entries(EXT).forEach(([e,y])=>{s+=`<g class="ext" transform="translate(848 ${y})"><g class="fig">${boxIc}</g><text x="0" y="14" text-anchor="middle" style="fill:var(--muted)">${e}</text><text class="id" x="0" y="28" text-anchor="middle">external system</text></g>`});
+  UC.forEach(u=>{const[x,y]=POS[u.id];const m=M(u);
+    const cls=mode==="cov"?" s-"+m.st:mode==="char"?" s-"+u.cs:"";
+    const tag=mode==="cov"?`${m.ok}/${m.crit}`:mode==="char"?CS[u.cs][1]:"";
+    s+=`<a href="#${u.id.toLowerCase()}" class="${cls}"><title>${u.id} ${esc(u.t)} · ${esc(u.a)}</title><ellipse cx="${x}" cy="${y}" rx="118" ry="22"/><text class="id" x="${x}" y="${y-6}" text-anchor="middle">${u.id}${tag?" · "+tag:""}</text><text x="${x}" y="${y+10}" text-anchor="middle">${esc(u.t)}</text></a>`;});
+  return s+"</svg>";
+}
+function dep(){
+  const W=150,H=40,X=l=>20+l*180;
+  let s=`<svg class="dep" viewBox="0 0 920 370" role="img" aria-label="Use case dependency diagram"><defs>${["muted","accent","run"].map(c=>`<marker id="ar-${c}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" style="fill:var(--${c});stroke:none"/></marker>`).join("")}</defs>`;
+  const mk={setup:"muted",verify:"accent",ext:"run"};
+  DEP.forEach(([a,b,k,r])=>{const[la,ya]=DPOS[a],[lb,yb]=DPOS[b];let d;
+    if(lb>la){const x1=X(la)+W,y1=ya+H/2+(k==="verify"?8:0),x2=X(lb)-2,y2=yb+H/2,m=(x1+x2)/2;d=`M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`}
+    else{const x1=X(la),y1=ya+H/2+10,x2=X(lb)+W+2,y2=yb+H/2+10,m=(x1+x2)/2;d=`M${x1} ${y1}C${m} ${y1+50} ${m} ${y2+50} ${x2} ${y2}`}
+    s+=`<path class="k-${k}" d="${d}" marker-end="url(#ar-${mk[k]})"><title>${a==="PG"?"Payment Gateway":a==="CL"?"Clock":a} → ${b} (${k==="ext"?"external":k}): ${esc(r)}</title></path>`;});
+  Object.entries(DPOS).forEach(([id,[l,y,nm]])=>{const u=UC.find(z=>z.id===id);const ext=!u;
+    s+=`<a href="${ext?"#ext":"#"+id.toLowerCase()}"><rect x="${X(l)}" y="${y}" width="${W}" height="${H}" rx="${ext?2:8}" style="fill:${ext?"var(--run-soft)":"var(--surface)"};stroke:${ext?"var(--run)":"var(--fg)"};stroke-width:1.2"/><text class="id" x="${X(l)+10}" y="${y+15}">${ext?"external system":id}</text><text x="${X(l)+10}" y="${y+30}">${esc(ext?nm:u.t)}</text></a>`;});
+  return s+"</svg>";
+}
+
+/* ---------- 1: envision / characterize ---------- */
+function viewShape(){
+  if(G()) return `
+  <div class="why">
+    <div class="f"><b>Fast</b>A short product idea in, a use case model and a first Backlog out. No blank page.</div>
+    <div class="s"><b>Safe</b>For a new product you are the source of truth: the agent asks before it assumes, and each step waits for your approval.</div>
+    <div class="m"><b>Maintainable</b>The model is plain markdown in <code>docs/use-cases/</code>, the same format a legacy project gets.</div>
+  </div>
+  <div class="grid2">
+    <div class="stack">
+      <div class="panel">
+        <div class="between"><h2>Before the Backlog</h2><span class="mono muted">$ gh optivem envision</span></div>
+        <ol class="steps">
+          <li class="ok"><span class="ic">✓</span><div><b>Product idea</b> <span class="muted small">approved 18 Nov</span>
+            <div class="idea">A booking system for small independent hotels: guests book online, staff handle walk-ins, a deposit at booking, the balance at checkout, a weekly occupancy report.</div>
+            <details><summary class="small">4 clarifying questions</summary><ol class="qa">
+              <li><span class="who">AI</span><div><div class="q">Do guests book themselves online, or only front desk staff?</div><div class="muted">Both. Guests online, staff for walk-ins and phone bookings.</div></div></li>
+              <li><span class="who">AI</span><div><div class="q">Is payment taken at booking, at checkout, or both?</div><div class="muted">A deposit at booking, the balance at checkout, through an external payment gateway.</div></div></li>
+              <li><span class="who">AI</span><div><div class="q">Can guests cancel? Is there a deadline?</div><div class="muted">Free cancellation until 48 hours before arrival.</div></div></li>
+              <li><span class="who">AI</span><div><div class="q">Does the manager need reporting?</div><div class="muted">An occupancy report per week.</div></div></li>
+            </ol></details></div><button class="link">Reopen</button></li>
+          <li class="ok"><span class="ic">✓</span><div><b>Product UI mockup</b> <span class="muted small">approved 19 Nov · 3 screens · sets the look; each story later gets its own screen mockup</span>
+            <div class="wire"><div>Search<i></i><i></i><i class="btn"></i></div><div>Book room<i></i><i></i><i></i><i class="btn"></i></div><div>Check out<i></i><i></i><i class="btn"></i></div></div></div><button class="link">Reopen</button></li>
+          <li class="now"><span class="ic">3</span><div><b>Use case model</b> <span class="muted small">diagram and 9 narratives, written from the idea and the mockup</span></div><span class="pill p-acc">waiting for you</span></li>
+          <li class="next"><span class="ic">4</span><div><b>Dependency diagram</b><div class="small">Read from the narratives: what each use case needs set up or checked. No acceptance criteria needed yet.</div></div></li>
+          <li class="next"><span class="ic">5</span><div><b>First Backlog</b><div class="small">User stories per use case, in dependency order. From here the AI SDLC takes over: stories run in parallel, each reviewed as it comes.</div></div></li>
+        </ol>
+      </div>
+      <div class="panel"><div class="between"><h2>Proposed use case model</h2><span class="mono muted">docs/use-cases/README.md</span></div><div class="scroll">${ucd("plain")}</div></div>
+    </div>
+    <div class="stack">
+      <div class="approve">
+        <span class="label" style="color:var(--accent)">Human approval</span>
+        <h3>Approve the use case model?</h3>
+        <p style="margin:0;font-size:.9rem">9 use cases, 3 actors, 2 external systems. You can reopen it later: a change sends the steps after it back for review.</p>
+        <div class="row"><button class="primary" id="approve">Approve</button><button id="changes">Request changes</button></div>
+        <div id="gate-msg" class="muted small" hidden></div>
+      </div>
+      <div class="panel"><h3 style="margin-bottom:8px">First Backlog, proposed</h3>
+        <p class="muted small" style="margin:0 0 8px">In dependency order. The Three Amigos select from it together.</p>
+        <table><tbody>${["UC-001","UC-002","UC-003","UC-004","UC-009","UC-005","UC-006","UC-007","UC-008"].map((id,i)=>{const u=UC.find(x=>x.id===id);return `<tr><td class="num">${i+1}</td><td><span class="mono">${id}</span> ${esc(u.t)}</td><td class="num">${[2,1,2,3,1,2,1,2,1][i]} stories</td></tr>`}).join("")}</tbody></table></div>
+    </div>
+  </div>`;
+  const rows=UC.map(u=>`<tr><td class="mono">${u.id}</td><td>${esc(u.t)}</td><td><span class="pill ${CS[u.cs][0]}">${CS[u.cs][1]}</span></td><td class="mono small">${esc(u.src)}</td></tr>`).join("");
+  return `
+  <div class="why">
+    <div class="f"><b>Fast</b>The use case model is read from the code, the old docs and one product owner interview, in an afternoon.</div>
+    <div class="s"><b>Safe</b>The code decides, not the business: where the docs or the interview disagree with the code, the code wins and the gap becomes an open question.</div>
+    <div class="m"><b>Maintainable</b>Every use case, narrative step and business rule names the source file it came from, so the model can be checked.</div>
+  </div>
+  <div class="grid2">
+    <div class="stack">
+      <div class="panel">
+        <div class="between"><h2>Characterize the legacy system</h2><span class="mono muted">$ gh optivem characterize</span></div>
+        <ol class="steps">
+          <li class="ok"><span class="ic">✓</span><div><b>Read the sources</b><div class="small muted">Code: <span class="mono">hotel-booking/src</span> · old docs: <span class="mono">wiki/</span> · interview: <span class="mono">docs/transcripts/2026-11-12-po-interview.md</span></div></div></li>
+          <li class="ok"><span class="ic">✓</span><div><b>Use case diagram, every item with its source</b><div class="small muted">7 found, 1 new (in the code, not in the docs), 1 not found (in the docs, not in the code)</div></div></li>
+          <li class="now"><span class="ic">3</span><div><b>Product owner review</b> <span class="muted small">then stable IDs are assigned</span></div><span class="pill p-acc">waiting for you</span></li>
+          <li class="next"><span class="ic">4</span><div><b>Pick the core use case</b><div class="small">The pilot: it and what it needs are covered first, then a demo and your go-ahead.</div></div></li>
+          <li class="next"><span class="ic">5</span><div><b>Narratives and business rules</b><div class="small">One use case at a time, in dependency order, each step and rule with its source file.</div></div></li>
+        </ol>
+      </div>
+      <div class="panel"><div class="between"><h2>Use case diagram from the code</h2><span class="mono muted">docs/use-cases/README.md</span></div><div class="scroll">${ucd("char")}</div>
+        <div class="legend"><span class="pill p-ok">Found</span>in the code and the docs<span class="pill p-acc">New</span>in the code only<span class="pill p-bad">Not found</span>in the docs only</div></div>
+      <div class="panel"><h3 style="margin-bottom:8px">Every item and where it came from</h3><div class="scroll"><table class="stack-t"><thead><tr><th>ID</th><th>Use case</th><th>Status</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    </div>
+    <div class="stack">
+      <div class="approve">
+        <span class="label" style="color:var(--accent)">Human approval · product owner</span>
+        <h3>Does this match how the system works today?</h3>
+        <p style="margin:0;font-size:.9rem">Check the New and Not found items and the open questions. Bugs are logged for later, not fixed now.</p>
+        <div class="row"><button class="primary" id="approve">Approve</button><button id="changes">Request changes</button></div>
+        <div id="gate-msg" class="muted small" hidden></div>
+      </div>
+      <div class="panel"><h3 style="margin-bottom:8px">Open questions · 2</h3><ol class="qs">
+        <li>The docs say free cancellation until 48 h; the code uses 24 h (<span class="mono">CancellationService.java:212</span>). The code decides: 24 h, until you say otherwise.</li>
+        <li>View Occupancy Report is in the docs but not in the code. Was it removed, or never built?</li></ol></div>
+      <div class="panel"><h3 style="margin-bottom:8px">Known bugs · logged, not fixed</h3><ol class="qs"><li>City tax is rounded per night, not per stay (<span class="mono">RateService.java:77</span>). A characterization test will pin today's behaviour.</li></ol></div>
+      <div class="panel"><h3 style="margin-bottom:8px">Build order</h3>
+        <p class="muted small" style="margin:0 0 8px">From the dependency diagram. Core use case: <b>UC-004 Book Room</b>. The pilot is it and what it needs; after a demo and your go-ahead, the rest are covered one batch per use case (a dependency cycle is one batch).</p>
+        <table><tbody>${["UC-001","UC-002","UC-003","UC-004","UC-009","UC-005","UC-006","UC-007","UC-008"].map((id,i)=>{const u=UC.find(x=>x.id===id);return `<tr><td class="num">${i+1}</td><td><span class="mono">${id}</span> ${esc(u.t)}</td><td>${i<5?`<span class="pill p-acc">pilot${u.core?" · core":""}${id==="UC-004"||id==="UC-009"?" · one batch (cycle)":""}</span>`:'<span class="pill p-none">own batch</span>'}</td></tr>`}).join("")}
+        <tr><td></td><td colspan="2"><span class="pill p-run">Human approval: demo of the pilot, go-ahead for the rest</span></td></tr></tbody></table></div>
+    </div>
+  </div>`;
+}
+
+/* ---------- 2: runs ---------- */
+const N=(st,nm,sub,badges,o={})=>({st,nm,sub,badges,...o});
+const FLOW={
+ green:{title:"Run 20261221-143010 · code-writer · story #31",head:`Write the code for #31 Charge the balance at checkout (<a href="#uc-007">UC-007</a>)`,nodes:[
+  N("done","Take #31 from Acceptance Tests Approved","status → Code In Progress",["script","0m02s"]),
+  N("done","Enable #31's acceptance tests","the 4 tests disabled with reason #31 are enabled; 2 of them are red, as expected",["script","1m48s"]),
+  N("current","Write the code","code-writer · making UC-007.3 pass; it cannot change the acceptance tests",["attempt 2/2","401k tok","$1.21","<span id='cur-el'>4m12s</span>"],{loop:"Attempt 1 failed: UC-007.3 still red (the gateway stub returned 402 on capture). Retrying with a stronger model. If attempt 2 fails: status → Code Blocked, the work is saved on branch 31-charge-balance for the Developer Session."}),
+  N("pending","Tidy","only if the repo's tools report findings",[]),
+  N("pending","Update the use case and business rules","UC-007's narrative and rules, in the same commit as the code",[]),
+  N("pending","Commit and push tests, code and docs","",["script"]),
+  N("pending","Commit Stage","passes → status Development Done; the Acceptance Stage picks it up",["pipeline"])],
+  left:`<b>About 4 steps left.</b> <span class="muted">After the commit, #31 waits in Development Done for the next Acceptance Stage run.</span>`,
+  tl:[["14:30","script: take ticket, enable tests","","","1m50s"],["14:32","code-writer","sonnet · high · attempt 1/2","verify failed: UC-007.3 red","6m02s"],["14:38","run tests","script","","1m47s"],["14:40","code-writer","opus · high · attempt 2/2","running…","4m12s"]],
+  kpi:["13m 51s","$1.73","0.62M","4"]},
+ legacy:{title:"Run 20261203-091512 · batch UC-007",head:`Cover <a href="#uc-007">UC-007 Check Out Guest</a> with acceptance tests`,nodes:[
+  N("done","Setup Tests","the system runs in Docker; smoke tests pass",["1m12s"]),
+  N("done","Write Acceptance Criteria","from the narrative and business rules: UC-007.1–.4, each tagged with its source",["58k tok","$0.19","1m20s"]),
+  N("done","Human approval: product owner reviews the criteria","",["you · 09:31"],{human:1}),
+  N("done","Write Contract Tests, Build Stubs","Payment Gateway: charge(); stubs have no logic, no defaults",["171k tok","$0.38","3m41s"]),
+  N("done","Make the system swappable","payment gateway URL read from config; the only system change",["44k tok","$0.10","1m05s"]),
+  N("done","Human approval: review the swappability change","",["you · 09:44"],{human:1}),
+  N("done","Write acceptance tests, DSL and drivers","one agent writes all layers for the batch; tests tagged with their criterion",["385k tok","$0.94","8m13s"]),
+  N("done","Human approval: review the tests","AI review first, then you, all layers at once",["you · 10:02"],{human:1}),
+  N("done","Run against today's system","3 of 4 pass",["1m50s"]),
+  N("done","Diagnose UC-007.3","run the scenario through the ui and api: the system charges the full amount and ignores the deposit",["39k tok","$0.09","1m10s"]),
+  {group:"Fix the test code, never the system",items:[
+   N("done","Attempt 1 · standard model","still red",["sonnet","96k tok","$0.20","2m40s"]),
+   N("current","Attempt 2 · stronger model","checking whether the criterion, not the test, is wrong",["opus","<span id='cur-el'>3m05s</span>"],{loop:"If attempt 2 fails, UC-007.3 is marked failing with the reason, and a human decides: change the criterion, or log a bug."})
+  ]},
+  N("pending","Human approval: batch review against the criteria tags","",[],{human:1}),
+  N("pending","Delete Acceptance Criteria","after the review; the tests are now the source",[]),
+  N("pending","Mark UC-007 pinned","",[])],
+  left:`<b>About 4 steps left.</b> <span class="muted">After 2 attempts the test is marked failing and the run moves on; it never changes the system to make a test pass.</span>`,
+  tl:[["09:15","setup-tests","service","","1m12s"],["09:17","criteria-writer","sonnet · medium","","1m20s"],["09:33","contract-test-writer","sonnet · high","","3m41s"],["09:38","swappability","sonnet · high","","1m05s"],["09:46","acceptance-test-writer","opus · high · all layers","","8m13s"],["10:04","diagnose","sonnet · medium","system ignores the deposit","1m10s"],["10:06","test-fixer","sonnet · attempt 1/2","still red","2m40s"],["10:09","test-fixer","opus · attempt 2/2","running…","3m05s"]],
+  kpi:["54m 37s","$2.48","0.95M","10"]}};
+const TRAIL=[["Backlog → Selected","Three Amigos, together · 12 Dec",""],["Acceptance Criteria Drafted","acceptance-criteria-writer · 12 Dec · 4 criteria and a screen mockup on the ticket",""],
+ ["Acceptance Criteria Approved","Three Amigos · 15 Dec",""],["Acceptance Tests Drafted","acceptance-tests-writer · 15 Dec · 4 tests fail for the right reason; a script disabled them with reason #31",""],
+ ["Acceptance Tests Approved","Developer Session · 16 Dec",""],["Code In Progress","code-writer · now","now"],["Development Done","after the Commit Stage","wait"],["Acceptance Stage Passed → QA Stage Passed → Done","pipeline, QA engineers, Production Stage","wait"]];
+function nodeHtml(n){
+  const b=n.badges.map(x=>`<span class="b${/attempt [2-9]/.test(x)?" warn":/^you/.test(x)?" you":""}">${x}</span>`).join("");
+  return `<div class="node ${n.st}${n.gw?" gw":""}${n.human?" human":""}"><span class="dot"></span><div><div class="nm">${n.nm}</div>${n.sub?`<div class="sub2">${n.sub}</div>`:""}</div><div class="badges">${b}</div></div>`+(n.loop?`<div class="loop">↺ ${n.loop}</div>`:"");
+}
+function viewRun(){
+  const F=FLOW[MODE];
+  const heads=G()?["No open stories","Stories in flight","Not built yet"]:["Pinned","Being covered","Not covered yet"];
+  const col=(ph,h)=>`<div class="col"><h3>${h} · ${UC.filter(u=>M(u).ph===ph).length}</h3>${UC.filter(u=>M(u).ph===ph).map(u=>{
+    const open=G()?tk(u.id).filter(t=>t[3]!=="Done"):[];
+    return `<a class="card${(G()?u.id==="UC-007":ph==="active")?" active":""}" href="#${u.id.toLowerCase()}"><span class="mono">${u.id}</span> ${esc(u.t)}<span class="st">${G()?(open.length?open.map(t=>`${t[0]} ${isP0(t)?"P0 ":""}${t[3]}`).join(" · "):"all stories in production"):ph==="done"?`${u.l.days} days`:ph==="active"?"running now":"next"}</span></a>`}).join("")}</div>`;
+  return `
+  <div class="why">
+    <div class="f"><b>Fast</b>Agents run unattended and in parallel. You see time, tokens and cost per step and how far is left.</div>
+    <div class="s"><b>Safe</b>${G()?"Each agent does one step and hands the ticket to a queue; people review in their own session, so nobody waits on an agent and no agent waits on a person.":"Tests describe today's behaviour. The system is never changed to make a test pass; a doubt goes to a human."}</div>
+    <div class="m"><b>Maintainable</b>This page stays as the record of the run, so the reasons behind a change remain readable later.</div>
+  </div>
+  <div class="board">${col("done",heads[0])}${col("active",heads[1])}${col("upcoming",heads[2])}</div>
+  <div class="grid2">
+    <div class="panel">
+      <div class="between"><div><div class="label">${F.title}</div><h2>${F.head}</h2></div><span class="live"><i></i>Live · refreshes every 5 s</span></div>
+      <div class="flow">${F.nodes.map(n=>n.group?`<div class="sub"><span class="label">${n.group}</span>${n.items.map(nodeHtml).join("")}</div>`:nodeHtml(n)).join("")}</div>
+      <div class="remain">${F.left}</div>
+    </div>
+    <div class="stack">
+      ${G()?`<div class="panel"><h3 style="margin-bottom:8px">#31 so far</h3><ol class="trail">${TRAIL.map(([s,w,c])=>`<li class="${c}"><div>${s}<span class="who">${w}</span></div></li>`).join("")}</ol>
+        <div style="margin-top:10px"><div class="label">Screen mockup · docs/mockups/story-31-checkout.html</div><div class="shot">Check out · balance due<i></i><i></i><i></i><i class="btn"></i></div></div></div>`:""}
+      <div class="panel"><h3 style="margin-bottom:10px">This run so far</h3><div class="kpis">
+        <div class="kpi"><b id="k-el">${F.kpi[0]}</b><span>elapsed</span></div><div class="kpi"><b>${F.kpi[1]}</b><span>cost</span></div>
+        <div class="kpi"><b>${F.kpi[2]}</b><span>tokens</span></div><div class="kpi"><b>${F.kpi[3]}</b><span>dispatches</span></div></div></div>
+      <div class="panel"><h3 style="margin-bottom:6px">Dispatch timeline</h3><ul class="tl">${F.tl.map(([t,a,m,e,d])=>`<li><span class="tm">${t}</span><div><div class="ag">${a}</div><div class="muted" style="font-size:.78rem">${m}</div>${e?`<div class="${e.startsWith("running")?"live":"err"}">${e}</div>`:""}</div><span class="tm">${d}</span></li>`).join("")}</ul></div>
+    </div>
+  </div>`;
+}
+
+/* ---------- 3: docs wiki ---------- */
+function side(cur){
+  const link=(h,txt)=>`<a href="#${h}"${cur===h?' aria-current="page"':""}>${txt}</a>`;
+  return `<nav class="panel side" aria-label="Use case site">
+    <h3>Overview</h3>${link("docs","Use case diagram")}${link("deps","Dependencies")}
+    <h3>Use cases</h3>${UC.map(u=>link(u.id.toLowerCase(),`<span class="mono">${u.id}</span>${esc(u.t)}`)).join("")}
+    <h3>Reference</h3>${link("ext","External systems")}${G()?"":link("questions","Open questions and bugs")}
+  </nav>`;
+}
+const wiki=(cur,body)=>`<div class="wiki">${side(cur)}<div class="stack">${body}</div></div>`;
+const docsWhy=()=>`<div class="why">
+  <div class="f"><b>Fast</b>A newcomer understands the product in one sitting: who uses it, what it does, in what order.</div>
+  <div class="s"><b>Safe</b>Every acceptance criterion links to the test that proves it. The docs are only as good as the tests behind them.</div>
+  <div class="m"><b>Maintainable</b>${G()?"Generated from the repo, and the use cases change in the same commit as the code, so they describe the system as it is.":"Generated from the repo on every build, so it cannot drift out of date."}</div></div>`;
+function viewDocs(sub){
+  if(sub==="deps") return docsWhy()+wiki("deps",`<div class="panel"><h2 style="margin-bottom:4px">Dependencies</h2>
+    <p class="muted small" style="margin:0 0 10px">A → B means B needs A, read from the narratives. Hover over an arrow for the reason. A cycle is built as one batch.</p>
+    <div class="scroll">${dep()}</div>
+    <div class="legend"><span><svg width="28" height="8"><path d="M0 4h28" style="stroke:var(--muted);stroke-width:1.6"/></svg> setup: B's test needs data A creates</span><span><svg width="28" height="8"><path d="M0 4h28" style="stroke:var(--accent);stroke-width:1.6;stroke-dasharray:5 4"/></svg> verification: B's test checks its result through A</span><span><svg width="28" height="8"><path d="M0 4h28" style="stroke:var(--run);stroke-width:1.6"/></svg> external: B needs a stub of an external system</span></div></div>`);
+  if(sub==="ext") return docsWhy()+wiki("ext",`<div class="panel"><h2 style="margin-bottom:8px">External systems</h2><div class="scroll"><table class="stack-t"><thead><tr><th>System</th><th>Stub operation</th><th>Contract test</th><th>Used by</th></tr></thead><tbody>
+    <tr><td>Payment Gateway</td><td class="mono">charge(amount)</td><td><span class="pill p-ok">✓ real and stub</span></td><td>UC-004, UC-007</td></tr>
+    <tr><td>Payment Gateway</td><td class="mono">decline(reason)</td><td><span class="pill p-ok">✓ real and stub</span></td><td>UC-007</td></tr>
+    <tr><td>Clock</td><td class="mono">now()</td><td><span class="pill p-ok">✓ real and stub</span></td><td>UC-005</td></tr></tbody></table></div>
+    <p class="muted small" style="margin:8px 0 0">Stubs hold no logic and no defaults: each test sets what it needs. One contract test runs against both the real test instance and the stub.</p></div>`);
+  if(sub==="questions") return docsWhy()+wiki("questions",`<div class="panel narr"><h2 style="margin-bottom:8px">Open questions</h2><ol class="qs"><li>Cancellation deadline: docs say 48 h, the code uses 24 h. The tests pin 24 h.</li><li>UC-008 View Occupancy Report: in the docs, not in the code.</li><li>UC-007.3: the system charges the full amount at checkout and ignores the deposit. Is the criterion wrong, or is it a bug?</li></ol>
+    <h2 style="margin:16px 0 8px">Known bugs</h2><ol class="qs"><li>City tax rounded per night, not per stay. Pinned by a characterization test; logged as #12.</li></ol></div>`);
+  return docsWhy()+wiki("docs",`<div class="panel"><div class="between"><h2>Hotel Booking · use cases</h2><span class="mono muted">gh optivem docs build → site/index.html</span></div>
+    <div class="scroll">${ucd("plain")}</div><p class="muted small" style="margin:10px 0 0">Select a use case to open its page, or browse from the menu.</p></div>`);
+}
+function ucPage(id){
+  const u=UC.find(x=>x.id.toLowerCase()===id);if(!u)return null;
+  const m=M(u),full=u.id==="UC-007",P=f=>`<span class="proof">${f}</span>`,BR=n=>`<a class="brref" href="#rules-uc7">BR-${n}</a>`;
+  const narrative=!full?`<p class="muted">This mockup shows the full page for <a href="#uc-007">UC-007 Check Out Guest</a> only. A real page has the same layout for every use case.</p>`:`
+   <dl class="facts"><dt>Primary actor</dt><dd>Front Desk</dd><dt>Secondary actor</dt><dd>Payment Gateway (external system)</dd><dt>Precondition</dt><dd>The guest is checked in (<a href="#uc-006">UC-006</a>).</dd><dt>Depends on</dt><dd><a href="#uc-006">UC-006 Check In Guest</a> (setup)</dd></dl>
+   <h3 style="margin-top:14px">Main success scenario</h3><ol>
+    <li>Staff open the guest's booking and choose Check out.${P("CheckoutController.java:41")}</li>
+    <li>The system totals room nights and extras into the final bill. ${BR(1)}${P("BillService.java:58")}</li>
+    ${G()?"":`<li>The system charges the balance through the payment gateway. ${BR(2)}${P("CheckoutController.java:88")}</li>`}
+    <li>The room is marked as needing cleaning and the booking is closed. ${BR(3)}${P("RoomService.java:120")}</li></ol>
+   ${G()?"":`<h3>Extensions</h3><ol style="list-style:none;padding-left:0">
+    <li><b>3a.</b> Alternative: the guest pays the balance in cash. The booking closes without a gateway charge.${P("CheckoutController.java:95")}</li>
+    <li><b>3b.</b> Exception: the gateway declines the charge. The booking stays open and staff see the reason.${P("CheckoutController.java:102")}</li></ol>`}`;
+  const rules=full?`<div class="panel narr" id="rules-uc7"><div class="between"><h2>Business rules</h2><span class="mono muted small">docs/business-rules/UC-007-check-out-guest.md</span></div><ul class="rules">
+    <li><b>BR-1</b><div>Final bill = room nights × the night's rate (<a href="#uc-002">UC-002</a>) + extras.${P("BillService.java:58")}</div></li>
+    ${G()?"":`<li><b>BR-2</b><div>Balance = final bill − the deposit (<a href="#uc-004">UC-004 BR-1</a>).${P("CheckoutController.java:88")}</div></li>`}
+    <li><b>BR-3</b><div>A room needs cleaning after every checkout.${P("RoomService.java:120")}</div></li></ul></div>`:"";
+  const C=G()?[["UC-007.1","narrative-main","Checking out a guest closes the booking and marks the room as needing cleaning.","ok","CheckOutGuestAcceptanceTest.java:31"],
+   ["UC-007.2","BR-1","The final bill totals room nights and extras.","ok","CheckOutGuestAcceptanceTest.java:48"],
+   ["UC-007.3","#31","The balance after the deposit is charged through the payment gateway.","dis","CheckOutGuestAcceptanceTest.java:67"],
+   ["UC-007.4","#31","A declined charge keeps the booking open and shows the reason to staff.","dis","CheckOutGuestAcceptanceTest.java:89"]]
+   :[["UC-007.1","narrative-main","Checking out a guest closes the booking and marks the room as needing cleaning.","ok","CheckOutGuestAcceptanceTest.java:31"],
+   ["UC-007.2","BR-1","The final bill totals room nights and extras.","ok","CheckOutGuestAcceptanceTest.java:48"],
+   ["UC-007.3","BR-2","The balance after the deposit is charged through the payment gateway.","hum","CheckOutGuestAcceptanceTest.java:67"],
+   ["UC-007.4","narrative-3b","A declined charge keeps the booking open and shows the reason to staff.","ok","CheckOutGuestAcceptanceTest.java:89"]];
+  const crit=full?C.map(([c,src,t,s,f])=>`<li class="${s==="hum"?"hum":""}"><span class="cid">${c}<span class="src">${src}</span></span><div>${t}</div><div class="meta">${s==="ok"?'<span class="pill p-ok">✓ api</span><span class="pill p-ok">✓ ui</span>':s==="dis"?'<span class="pill p-dis">disabled · #31 code in progress</span>':'<span class="pill p-run">marked failing after 2 attempts · needs you</span>'}<a class="mono" href="#uc-007">system-test/…/${f}</a></div></li>`).join(""):"";
+  const stories=G()?tk(u.id):[];
+  const inflight=stories.filter(t=>t[3]!=="Done"&&t[3]!=="Backlog");
+  return docsWhy()+wiki(id,`
+   <div class="crumbs"><a href="#docs">Hotel Booking</a> / <span class="mono">${u.id}</span></div>
+   <div class="grid2"><div class="stack">
+    <div class="panel narr" id="narr">
+     ${G()&&inflight.length?`<div class="chg">Change in progress: ${inflight.map(t=>`<b>${t[0]}</b> ${esc(t[1])} (${t[3]})`).join(", ")}. This page describes the system as it is; it changes in the same commit as the code.</div>`:""}
+     <div class="row" style="margin-bottom:10px;justify-content:space-between"><div class="row"><h1>${u.id} ${esc(u.t)}</h1>${pill(m.st)}</div>${full&&!G()?'<button id="proofbtn" aria-pressed="false">Show source per step</button>':""}</div>${narrative}</div>
+    ${rules}
+    ${full?`<div class="panel"><div class="between"><h2>Acceptance criteria</h2><span class="muted small">read from the tests; under each ID, what it checks or the story that added it</span></div><ul class="crit">${crit}</ul></div>`:""}
+   </div><div class="stack">
+    <div class="panel"><h3 style="margin-bottom:8px">Coverage</h3><div class="kpis"><div class="kpi"><b>${m.ok}/${m.crit}</b><span>criteria verified</span></div></div></div>
+    ${stories.length?`<div class="panel"><h3 style="margin-bottom:6px">User stories on this use case</h3><ul class="tl">${stories.map(t=>`<li><span class="tm">${t[0]}</span><div>${esc(t[1])}${t[4]?`<div class="muted" style="font-size:.78rem">${esc(t[4])}</div>`:""}</div>${isP0(t)?'<span class="pill p0">P0</span>':""}${stPill(t[3])}</li>`).join("")}</ul></div>`:""}
+    ${full?`<div class="panel"><h3 style="margin-bottom:6px">Runs that changed this use case</h3><ul class="tl">${G()?`<li><span class="tm">21 Dec</span><div><a class="ag" href="#run">20261221-143010</a><div class="muted" style="font-size:.78rem">#31 · code-writer</div></div><span class="pill p-run">running</span></li><li><span class="tm">15 Dec</span><div><span class="ag">20261215-101544</span><div class="muted" style="font-size:.78rem">#31 · acceptance-tests-writer</div></div><span class="pill p-ok">done</span></li>`:`<li><span class="tm">3 Dec</span><div><a class="ag" href="#run">20261203-091512</a><div class="muted" style="font-size:.78rem">batch UC-007</div></div><span class="pill p-run">running</span></li><li><span class="tm">28 Nov</span><div><span class="ag">20261128-140210</span><div class="muted" style="font-size:.78rem">characterize · narrative and rules</div></div><span class="pill p-ok">done</span></li>`}</ul></div>`:""}
+   </div></div>`);
+}
+
+/* ---------- 4: coverage ---------- */
+function viewCoverage(){
+  const crit=UC.reduce((a,u)=>a+M(u).crit,0),ok=UC.reduce((a,u)=>a+M(u).ok,0);
+  const count=k=>UC.filter(u=>M(u).st===k).length;
+  const keys=Object.keys(STAT[MODE]);
+  const cell=(m)=>`<div class="bar" title="${m.ok}/${m.crit}"><i style="width:${m.ok/m.crit*100}%;background:var(--ok)"></i>${m.ok<m.crit?`<i style="width:${(m.crit-m.ok)/m.crit*100}%;background:var(--${m.st==="hum"?"run":m.st==="dis"?"dis":m.st==="bad"?"bad":"none"})"></i>`:""}</div>`;
+  const defs={ok:G()?"every criterion passed on every channel":"today's behaviour is pinned by passing tests, bugs included",bad:"an enabled test fails: the pipeline is red",dis:"tests on trunk, disabled until their story's code lands",none:"no tests yet",hum:"a test failed twice and waits for your decision"};
+  let pace;
+  if(G()){
+    const weeks=[6,9,11],open=TK.filter(t=>t[3]!=="Done").length,per=w=>w/5;
+    const avg=weeks.reduce((a,b)=>a+b,0)/weeks.length;
+    const mid=Math.round(open/per(avg)),lo=Math.round(open/per(Math.max(...weeks))),hi=Math.round(open/per(Math.min(...weeks)));
+    const bucket=s=>/Backlog/.test(s)?"up":/Done$/.test(s)&&s!=="Development Done"?"done":"act";
+    const n=b=>TK.filter(t=>bucket(t[3])===b).length,T=TK.length;
+    pace=`<div class="panel"><h3>Progress and pace · stories</h3>
+      <div class="prog" role="img" aria-label="${n("done")} in production, ${n("act")} in flight, ${n("up")} in the Backlog">
+        <i style="width:${n("done")/T*100}%;background:var(--ok)">${n("done")}</i><i style="width:${n("act")/T*100}%;background:var(--run)">${n("act")}</i><i style="width:${n("up")/T*100}%;background:var(--none)">${n("up")}</i></div>
+      <div class="small muted">in production · in flight · in the Backlog</div>
+      <div class="forecast">About ${mid} working days for the ${open} open stories</div>
+      <div class="small muted">Between ${lo} and ${hi} days, from the last 3 weeks: ${weeks.join(", ")} stories reached production. A forecast, not a promise.</div></div>`;
+  }else{
+    const done=UC.filter(u=>u.l.ph==="done"),act=UC.filter(u=>u.l.ph==="active"),up=UC.filter(u=>u.l.ph==="upcoming");
+    const days=done.map(u=>u.l.days),avg=days.reduce((a,b)=>a+b,0)/days.length,left=act.length+up.length,max=Math.max(...days);
+    pace=`<div class="panel"><h3>Progress and pace · use cases</h3>
+      <div class="prog" role="img" aria-label="${done.length} pinned, ${act.length} being covered, ${up.length} not covered yet">
+        <i style="width:${done.length/UC.length*100}%;background:var(--ok)">${done.length}</i><i style="width:${act.length/UC.length*100}%;background:var(--run)">${act.length}</i><i style="width:${up.length/UC.length*100}%;background:var(--none)">${up.length}</i></div>
+      <div class="small muted">pinned · being covered · not covered yet</div>
+      <div class="forecast">About ${Math.round(avg*left)} days left at the current pace</div>
+      <div class="small muted">Between ${Math.round(Math.min(...days)*left*10)/10} and ${Math.round(max*left*10)/10} days, from how long the ${done.length} covered use cases took. A forecast, not a promise.</div>
+      <details style="margin-top:8px"><summary class="small">Days per covered use case</summary><div class="dur" style="margin-top:6px">${done.map(u=>`<div><span class="mono">${u.id}</span><span class="r" style="width:${u.l.days/max*100}%"></span><span class="mono">${u.l.days} d</span></div>`).join("")}</div></details></div>`;
+  }
+  return `
+  <div class="why">
+    <div class="f"><b>Fast</b>See at a glance where the work is, whether the line is moving, and roughly when it ends.</div>
+    <div class="s"><b>Safe</b>${G()?"A criterion counts as covered only when its test passed on every channel, in the latest Acceptance Stage.":"Pinned means the test passes against today's system. It proves behaviour is unchanged, not that it is right: known bugs are listed."}</div>
+    <div class="m"><b>Maintainable</b>A change that breaks old behaviour turns a green use case red the next time the tests run.</div>
+  </div>
+  <div class="panel" style="margin-bottom:16px"><div class="kpis">
+    <div class="kpi"><b>${count("ok")} / ${UC.length}</b><span>use cases ${G()?"fully covered":"pinned"}</span></div>
+    <div class="kpi"><b>${ok} / ${crit}</b><span>criteria verified</span></div>
+    ${keys.slice(1).map(k=>`<div class="kpi"><b style="color:var(--${k==="bad"?"bad":k==="hum"?"run":k==="dis"?"dis":"none"})">${count(k)}</b><span>${STAT[MODE][k][1]}</span></div>`).join("")}</div></div>
+  <div class="grid2" style="margin-bottom:16px">${pace}${pipePanel()}</div>
+  <div class="grid2">
+    <div class="panel"><h2 style="margin-bottom:10px">Use case diagram by status</h2><div class="scroll">${ucd("cov")}</div>
+      <div class="legend">${keys.map(k=>`<span>${pill(k)} ${defs[k]}</span>`).join("")}</div></div>
+    <div class="stack">
+      <div class="panel"><h3 style="margin-bottom:8px">Per use case and channel</h3><div class="scroll"><table><thead><tr><th>Use case</th><th>api</th><th>ui</th><th class="num">verified</th></tr></thead><tbody>
+      ${UC.map(u=>`<tr><td><a href="#${u.id.toLowerCase()}" class="mono">${u.id}</a> ${esc(u.t)}</td><td>${cell(M(u))}</td><td>${cell(M(u))}</td><td class="num">${M(u).ok}/${M(u).crit}</td></tr>`).join("")}</tbody></table></div></div>
+      ${G()?"":`<div class="panel"><h3 style="margin-bottom:8px">Known bugs and open questions</h3><p class="small" style="margin:0">1 known bug pinned by a test, 3 open questions. <a href="#questions">See the list</a></p></div>`}
+    </div>
+  </div>`;
+}
+
+/* ---------- 5: waiting for you ---------- */
+// greenfield: the 12 statuses of the AI SDLC; s = who pulls: amigos, dev, qa, prod (people) or ai, pipe
+const QG=[
+ {q:"Backlog",to:"Selected",s:"amigos",who:"Three Amigos · selection",what:"Choose and order the next stories, together"},
+ {q:"Selected",to:"Acceptance Criteria Drafted",s:"ai",who:"acceptance-criteria-writer"},
+ {q:"Acceptance Criteria Drafted",to:"Acceptance Criteria Approved",s:"amigos",who:"Three Amigos · criteria review",what:"Review the acceptance criteria and the screen mockup"},
+ {q:"Acceptance Criteria Approved",to:"Acceptance Tests Drafted",s:"ai",who:"acceptance-tests-writer · WIP limit 3"},
+ {q:"Acceptance Tests Blocked",to:"Acceptance Tests Drafted",s:"dev",who:"Developer Session",what:"Guide AI to fix tests that don't fail for the right reason"},
+ {q:"Acceptance Tests Drafted",to:"Acceptance Tests Approved",s:"dev",who:"Developer Session",what:"Review the acceptance tests, DSL and drivers"},
+ {q:"Acceptance Tests Approved",to:"Development Done",s:"ai",who:"code-writer"},
+ {q:"Code Blocked",to:"Development Done",s:"dev",who:"Developer Session",what:"Pair with AI on code that still fails its tests"},
+ {q:"Development Done",to:"Acceptance Stage Passed",s:"pipe",who:"Acceptance Stage"},
+ {q:"Acceptance Stage Passed",to:"QA Stage Passed",s:"qa",who:"QA Stage · QA engineers",what:"Test the release candidate by hand"},
+ {q:"QA Stage Passed",to:"Done",s:"prod",who:"Production Stage · started by hand",what:"Start the Production Stage for the approved release candidate"},
+ {q:"Done",to:"",s:"",who:"in production"}];
+const QL=[
+ {q:"Narrative and rules drafted",to:"approved",s:"amigos",who:"product owner",what:"Check them against how the system works today",items:[]},
+ {q:"Criteria drafted",to:"approved",s:"amigos",who:"product owner",what:"Approve the acceptance criteria of the batch",items:[]},
+ {q:"Swappability change",to:"approved",s:"dev",who:"developer",what:"Review the only system change: config for external systems",items:[]},
+ {q:"Tests drafted",to:"approved",s:"dev",who:"developer",what:"Review the tests, DSL and drivers, all layers at once",items:[["UC-006","Check In Guest batch","UC-006",""]]},
+ {q:"Marked failing",to:"decided",s:"amigos",who:"product owner and developer",what:"A test failed twice against today's system: change the criterion, or log a bug",items:[["UC-007.3","Balance after the deposit is charged","UC-007",""]]},
+ {q:"Batch review",to:"done",s:"dev",who:"developer",what:"Compare the batch's tests with its criteria tags, then delete the criteria",items:[]}];
+const SESS={amigos:["Three Amigos Session","product owner, developer and QA engineer, together","/review-next"],dev:["Developer Session","one developer with AI","/review-next"],qa:["QA Stage","QA engineers test the release candidate","the QA environment"],prod:["Production Stage","started by hand","gh optivem release"]};
+const ROLES={po:["Product owner",["amigos"]],dev:["Developer",["dev","amigos"]],qa:["QA engineer",["qa","prod","amigos"]],pm:["Project manager",[]]};
+const itemsOf=q=>q.items?q.items:TK.filter(t=>t[3]===q.q).sort((a,b)=>isP0(b)-isP0(a));
+function viewWaiting(){
+  const Q=G()?QG:QL;
+  const[name,sess]=ROLES[ROLE];
+  const picker=`<div class="mode" role="group" aria-label="Your role">${Object.entries(ROLES).map(([k,[n]])=>`<button data-role="${k}" aria-pressed="${k===ROLE}">${n}</button>`).join("")}</div>`;
+  let body;
+  if(ROLE==="pm"){
+    body=`<div class="grid2"><div class="panel"><h2 style="margin-bottom:8px">Nothing waits on you; here is the whole line</h2>
+      <p style="margin:0 0 8px" class="small">Every status a ticket waits in, and who takes it next. <a href="#coverage">Progress and forecast</a></p>
+      <div class="scroll"><table><thead><tr><th>Waiting in</th><th class="num">tickets</th><th>Taken by</th></tr></thead><tbody>
+      ${Q.map(q=>`<tr><td>${q.q}</td><td class="num">${itemsOf(q).length}</td><td>${q.who}${q.s==="ai"?' <span class="pill p-acc">AI</span>':q.s==="pipe"?' <span class="pill p-none">pipeline</span>':""}</td></tr>`).join("")}</tbody></table></div></div>
+      <div class="stack">${pipePanel()}<div class="panel"><h3 style="margin-bottom:8px">Autonomous AI Session</h3><div class="kpis"><div class="kpi"><b>2 / 3</b><span>tests writer (WIP limit 3)</span></div><div class="kpi"><b>1</b><span>code-writer running</span></div></div>
+      <p class="muted small" style="margin:8px 0 0">The WIP limit caps what waits for people's review. Agents never wait for people: only tickets wait in queues.</p></div></div></div>`;
+  }else{
+    const mine=sess.map(s=>[s,Q.filter(q=>q.s===s).reverse()]).filter(([,qs])=>qs.length);
+    const total=mine.reduce((a,[,qs])=>a+qs.reduce((b,q)=>b+itemsOf(q).length,0),0);
+    body=`<div class="approve" style="margin-bottom:16px"><span class="label" style="color:var(--accent)">${name}</span>
+      <h2>${total?`${total} ticket${total>1?"s wait":" waits"} for you: start your session now`:"Nothing waits for you right now"}</h2>
+      ${total?`<p style="margin:0" class="small">Each session takes P0 first, then the ticket closest to Done. Clear the chat before each new ticket.</p>`:""}</div>
+      <div class="stack">${mine.map(([s,qs])=>`<div class="panel"><div class="between"><h2>${SESS[s][0]}</h2><span class="muted small">${SESS[s][1]} · start with <code>${SESS[s][2]}</code></span></div>
+        ${qs.map(q=>{const it=itemsOf(q);return `<div style="margin-bottom:12px"><div class="row" style="justify-content:space-between"><div><b>${q.q}</b> <span class="muted small">→ ${q.to}</span></div><span class="pill ${it.length?"p-run":"p-none"}">${it.length} waiting</span></div>
+          <div class="muted small">${q.what||""}</div>${it.length?`<ul class="tl" style="margin-top:4px">${it.map(t=>`<li><span class="tm">${t[0]}</span><div>${esc(t[1])}${t[4]?`<div class="muted" style="font-size:.78rem">${esc(t[4])}</div>`:""}</div><span class="row">${isP0(t)?'<span class="pill p0">P0</span>':""}<a class="mono small" href="#${t[2].toLowerCase()}">${t[2]}</a></span></li>`).join("")}</ul>`:""}</div>`}).join("")}</div>`).join("")}</div>`;
+  }
+  return `<div class="why">
+    <div class="f"><b>Fast</b>Open it and know at once whether to start your session, and with which ticket.</div>
+    <div class="s"><b>Safe</b>Every review a person must do is a queue here, so nothing is approved by default.</div>
+    <div class="m"><b>Maintainable</b>The queues are ticket statuses, the same ones the board and the agents use.</div></div>
+    <div class="row" style="margin-bottom:16px"><span class="label">I am a</span>${picker}</div>${body}`;
+}
+
+/* ---------- routing ---------- */
+let timer=null;
+function render(){
+  document.querySelectorAll(".mode button[data-mode]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mode===MODE)));
+  $("#headline").textContent=G()?"From a product idea to software you can still change next year":"From a legacy system nobody dares touch to one you can change safely";
+  $("#r1").textContent=G()?"Envision":"Characterize";
+  $("#r1s").textContent=G()?"Idea → mockup → use cases":"Code → use case model";
+  $("#r2").textContent=G()?"Build":"Cover";
+  $("#r2s").textContent=G()?"Live AI runs, test first":"Live AI run, tests pin today";
+  $("#stopped").classList.toggle("on",RED);
+  let h=(location.hash||"#shape").slice(1);let v=h,html;
+  if(/^uc-\d{3}$/.test(h)){html=ucPage(h);v="docs";}
+  else if(["deps","ext","questions"].includes(h)){html=viewDocs(h);v="docs";}
+  else if(h==="docs")html=viewDocs("");
+  else if(h==="run")html=viewRun();
+  else if(h==="coverage")html=viewCoverage();
+  else if(h==="waiting")html=viewWaiting();
+  else{v="shape";html=viewShape();}
+  if(html==null){v="docs";html=viewDocs("");}
+  document.querySelectorAll("[data-view]").forEach(s=>{s.hidden=s.dataset.view!==v;s.innerHTML=s.dataset.view===v?html:"";});
+  document.querySelectorAll("nav.rail a").forEach(a=>a.dataset.v===v?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
+  bind();
+}
+function bind(){
+  const ap=$("#approve"),ch=$("#changes"),gm=$("#gate-msg");
+  if(ap){ap.onclick=()=>{gm.hidden=false;gm.innerHTML=`<span class="pill p-ok">✓ Approved</span> ${G()?"Next: the dependency diagram, read from the narratives.":"Next: pick the core use case."}`};
+    ch.onclick=()=>{gm.hidden=false;gm.textContent="Describe what should change. The agent redoes the model and asks again."};}
+  const pb=$("#proofbtn");if(pb)pb.onclick=()=>{const on=$("#narr").classList.toggle("showproof");$("#rules-uc7")?.classList.toggle("showproof",on);pb.setAttribute("aria-pressed",String(on));pb.textContent=on?"Hide source per step":"Show source per step"};
+  const rb=$("#redbtn");if(rb)rb.onclick=()=>{RED=!RED;render()};
+  document.querySelectorAll("[data-role]").forEach(b=>b.onclick=()=>{ROLE=b.dataset.role;save("ohv-role",ROLE);render()});
+  clearInterval(timer);
+  const ce=$("#cur-el"),ke=$("#k-el");
+  if(ce&&ke){const p=t=>{const[m,s]=t.match(/\d+/g).map(Number);return m*60+s};let a=p(ce.textContent),b=p(ke.textContent);
+    const f=s=>`${Math.floor(s/60)}m ${String(s%60).padStart(2,"0")}s`;
+    timer=setInterval(()=>{a++;b++;ce.textContent=f(a).replace(" ","");ke.textContent=f(b)},1000);}
+}
+document.querySelectorAll(".mode button[data-mode]").forEach(b=>b.addEventListener("click",()=>{MODE=b.dataset.mode;save("ohv-mode",MODE);render();}));
+addEventListener("hashchange",()=>{render();window.scrollTo(0,0)});
+render();
+}
+</script>
+</body></html>
