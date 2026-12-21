@@ -17,7 +17,16 @@ Shop's own `gh-optivem-<arch>-<lang>.yaml` configs, copied verbatim, plus the ma
 - `gh-optivem-multitier-java.yaml`
 - `gh-optivem-monolith-dotnet.yaml` and `gh-optivem-monolith-typescript.yaml`: cover the per-language prompt snippets
 
-**Refresh:** when the full release track moves the shop pin, copy these configs and `system-test/<lang>/tests.yaml` from the new shop version again. Add folders for any new path.
+### Refreshing fixture A
+
+The refresh is manual. When the full release track moves the shop pin, the acceptance stage's Create Prerelease job prints a `Shop pin moves from <old> to <new>: refresh fixture A` warning (and the same line in the run summary). Then:
+
+1. Check out optivem/shop at the new pin, the `<new>` tag or SHA from the warning: `gh repo clone optivem/shop /tmp/shop -- --branch <new>` (for a bare SHA: clone, then `git -C /tmp/shop checkout <sha>`).
+2. Copy the configs verbatim over the ones here: `gh-optivem-monolith-java.yaml`, `gh-optivem-multitier-java.yaml`, `gh-optivem-monolith-dotnet.yaml`, `gh-optivem-monolith-typescript.yaml`.
+3. Copy `system-test/<lang>/tests.yaml` for `java`, `dotnet` and `typescript` to the same paths here.
+4. For every path a copied config or `tests.yaml` names that has no folder here yet, add the folder with an empty `.gitkeep`. Remove folders no config names any more.
+5. Run the fixture checks: `go test ./internal/atdd/fixtures/ ./internal/atdd/runtime/driver/` (part of `go test ./...`). Fix the fixture tree, not the configs, until they pass.
+6. Commit the `testdata/shop/` change on its own (the pick gate classes `testdata/` as an ATDD-only change, so it releases on the fast track and keeps the new pin).
 
 ## Fixture B: `ep/` (black-box legacy shape)
 

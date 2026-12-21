@@ -871,10 +871,10 @@ jobs:
           description: ${{ steps.shop-tag.outputs.tag }}
 
       # TODO(fixture-A-refresh): when the full track moves the shop pin,
-      # testdata/shop/ (fixture A) must be re-copied from the new shop version
-      # (gh-optivem-*.yaml configs + system-test/<lang>/tests.yaml, see
-      # testdata/README.md). There is no automated refresh yet, so this step
-      # only flags it; automate it (e.g. a PR from this job) and drop the TODO.
+      # testdata/shop/ (fixture A) must be re-copied from the new shop version.
+      # The refresh stays manual (optivem/gh-optivem#91): this step flags it and
+      # points at the procedure in testdata/README.md ("Refreshing fixture A").
+      # Automating it (e.g. a PR from this job) would drop the TODO.
       - name: Flag fixture A refresh (TODO)
         if: needs.pick-gate.outputs.track == 'full' && needs.pick-gate.outputs.pinned-shop-sha != needs.check.outputs.shop-sha
         shell: bash
@@ -884,7 +884,7 @@ jobs:
           NEW_SHA: ${{ needs.check.outputs.shop-sha }}
           NEW_TAG: ${{ steps.shop-tag.outputs.tag }}
         run: |
-          msg="Shop pin moves from ${OLD_TAG:-${OLD_SHA:-unknown}} to ${NEW_TAG:-$NEW_SHA}: refresh fixture A (testdata/shop/) from the new shop version — see testdata/README.md."
+          msg="Shop pin moves from ${OLD_TAG:-${OLD_SHA:-unknown}} to ${NEW_TAG:-$NEW_SHA}: refresh fixture A (testdata/shop/) from the new shop version — follow \"Refreshing fixture A\" in testdata/README.md (https://github.com/${GITHUB_REPOSITORY}/blob/main/testdata/README.md#refreshing-fixture-a)."
           echo "::warning::$msg"
           {
             echo "### TODO: refresh fixture A"
