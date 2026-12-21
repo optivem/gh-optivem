@@ -65,10 +65,9 @@ func renumberGreetingSample(l Layout) error {
 	if ok, err := fileExists(to); err != nil || ok {
 		return fmt.Errorf("renumber the greeting sample: %s already exists next to %s (%v); remove one of them", renumberedSampleFolder, greetingSampleFolder, err)
 	}
-	if err := os.Rename(from, to); err != nil {
-		return fmt.Errorf("renumber the greeting sample: %w", err)
-	}
-	if err := rewriteTree(to, func(string) bool { return true }, func(s string) string {
+	// The folder is renamed last: until then a re-run still finds it and
+	// finishes every rewrite, which are all safe to repeat.
+	if err := rewriteTree(from, func(string) bool { return true }, func(s string) string {
 		return sampleIDRe.ReplaceAllString(s, "UC-000")
 	}); err != nil {
 		return err
@@ -78,9 +77,15 @@ func renumberGreetingSample(l Layout) error {
 	}); err != nil {
 		return err
 	}
-	return rewriteTree(l.Abs(SystemTestDir), func(p string) bool { return sampleTestExts[filepath.Ext(p)] }, func(s string) string {
+	if err := rewriteTree(l.Abs(SystemTestDir), func(p string) bool { return sampleTestExts[filepath.Ext(p)] }, func(s string) string {
 		return sampleTestTagRe.ReplaceAllString(s, "${1}UC-000.${2}${3}")
-	})
+	}); err != nil {
+		return err
+	}
+	if err := os.Rename(from, to); err != nil {
+		return fmt.Errorf("renumber the greeting sample: %w", err)
+	}
+	return nil
 }
 
 // rewriteTree applies edit to every file under dir that keep accepts. A
