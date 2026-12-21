@@ -198,6 +198,11 @@ func sharedWorkflowRewrites() [][2]string {
 		{"gh-optivem-" + arch + "-" + testLang + ".yaml", "gh-optivem.yaml"},
 		// Greeter's sonar steps name the test language through the job env.
 		{"gh-optivem-" + arch + "-${{ env.TEST_LANGUAGE }}.yaml", "gh-optivem.yaml"},
+		// Greeter's acceptance stage builds the config name in a shell step
+		// (ARCH / LANG_ env) and falls back to the legacy suite when the legacy
+		// file is absent.
+		{"gh-optivem-${ARCH}-${LANG_}-legacy.yaml", "gh-optivem.legacy.yaml"},
+		{"gh-optivem-${ARCH}-${LANG_}.yaml", "gh-optivem.yaml"},
 		// Bare acceptance / qa / production environments (SetupEnvironments).
 		{envPrefixYAML + arch + "-" + lang + "-${{ inputs.stage }}", "environment: ${{ inputs.stage }}"},
 		{envPrefixYAML + arch + "-" + lang + "-", envPrefixYAML},
@@ -262,6 +267,7 @@ var leftoverSharedWorkflowRefs = []string{
 	"system/${{",
 	"docker/${{",
 	"gh-optivem-${{",
+	"gh-optivem-${",
 	"docker/${TEST_LANGUAGE}",
 	"${{ env.PREFIX }}-v",
 	"system-test/${{",
