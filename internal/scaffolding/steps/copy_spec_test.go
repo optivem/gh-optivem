@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/optivem/gh-optivem/internal/kernel/log"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
@@ -52,6 +53,28 @@ func TestCopySpec(t *testing.T) {
 	cfg, err := spec.ParseSection(shopSpecSection(shop))
 	if err != nil || !cfg.Configured || cfg.SpecDir != specDir || cfg.ThresholdValue() != 90 || strings.Join(cfg.Exclude, " ") != Names.TargetSystemTestDir+"/**/legacy/**" {
 		t.Errorf("spec: section = %+v, %v", cfg, err)
+	}
+}
+
+// A template that still has spec.yaml (or spec-<lang>.yaml) and no spec:
+// section fails loudly, naming the template and the fix, instead of
+// scaffolding with the defaults and dropping its settings.
+func TestShopSpecSection_LegacySpecYamlIsFatal(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"spec.yaml", "spec-java.yaml"} {
+		shop := t.TempDir()
+		writeShopSpecSection(t, shop, "")
+		writeFile(t, filepath.Join(shop, name), "threshold: 90\n")
+		func() {
+			defer func() {
+				r := recover()
+				se, ok := r.(*log.StepError)
+				if !ok || !strings.Contains(se.Msg, shop) || !strings.Contains(se.Msg, name) || !strings.Contains(se.Msg, "gh optivem migrate spec") {
+					t.Errorf("%s: want a fatal naming the template, %s and migrate spec, got %v", name, name, r)
+				}
+			}()
+			shopSpecSection(shop)
+		}()
 	}
 }
 

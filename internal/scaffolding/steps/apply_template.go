@@ -224,8 +224,10 @@ func specPathReplacements() [][2]string {
 // shopSpecSection returns the spec: section of shop's gh-optivem configs (the
 // first gh-optivem*.yaml at shop's root, sorted, that has one) with shop's
 // system-test/<lang>/ paths flattened to the scaffold layout, or nil when no
-// config has one (the defaults then apply). An unreadable or malformed config
-// is fatal.
+// config has one and no spec file either (the defaults then apply). A template
+// that still has spec.yaml (or spec-<lang>.yaml) and no spec: section is fatal:
+// its settings would be dropped silently. An unreadable or malformed config is
+// fatal too.
 func shopSpecSection(shop string) *yaml.Node {
 	if shop == "" {
 		return nil
@@ -261,6 +263,9 @@ func shopSpecSection(shop string) *yaml.Node {
 			log.Fatalf("%s: %v", f, err)
 		}
 		return flat.Content[0]
+	}
+	if old, _ := filepath.Glob(filepath.Join(shop, "spec*.yaml")); len(old) > 0 {
+		log.Fatalf("The template at %s still has %s and no gh-optivem*.yaml with a spec: section, so its spec settings would be dropped. Run `gh optivem migrate spec` in the template repo and scaffold from a ref that has the spec: section.", shop, filepath.Base(old[0]))
 	}
 	return nil
 }
