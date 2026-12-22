@@ -270,6 +270,52 @@ func TestExternalSystemAdd_FileThatCannotBeEditedChangesNothing(t *testing.T) {
 	}
 }
 
+// A service that gets a registered system's URL through YAML reuse is named,
+// also when another service of the file could be edited.
+func TestExternalSystemAdd_ReusedEnvironmentIsAnError(t *testing.T) {
+	for name, worker := range map[string]string{
+		"alias":             "  worker:\n    environment: *env\n",
+		"merge key":         "  worker:\n    environment:\n      <<: *env\n      MODE: worker\n",
+		"service merge key": "  worker:\n    <<: *service\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeExternalSystemRepo(t)
+			writeTestFile(t, dir, stackDir+"docker-compose.local.stub.yml",
+				"services:\n  system: &service\n    environment: &env\n      ERP_API_URL: http://stubs:8080/erp\n"+worker)
+			before := readTree(t, dir)
+			err := runExternalSystemAdd(&bytes.Buffer{}, dir, emailSystem)
+			if err == nil || !strings.Contains(err.Error(), "service worker gets ERP_API_URL through a YAML alias") {
+				t.Errorf("err = %v", err)
+			}
+			assertTree(t, readTree(t, dir), before)
+		})
+	}
+}
+
+// Two systems files in one folder share its compose files.
+func TestExternalSystemAdd_TwoSystemsFilesInOneFolder(t *testing.T) {
+	dir := writeExternalSystemRepo(t)
+	writeTestFile(t, dir, stackDir+"systems-legacy.yaml", systemsFixture)
+	legacy := "gh-optivem-java-legacy.yaml"
+	content := readTree(t, dir)[legacy]
+	if strings.Count(content, "systems.yaml") != 1 {
+		t.Fatalf("%s does not name systems.yaml exactly once", legacy)
+	}
+	writeTestFile(t, dir, legacy, strings.Replace(content, "systems.yaml", "systems-legacy.yaml", 1))
+	if err := runExternalSystemAdd(&bytes.Buffer{}, dir, emailSystem); err != nil {
+		t.Fatal(err)
+	}
+	got := readTree(t, dir)
+	for _, name := range []string{"systems.yaml", "systems-legacy.yaml"} {
+		if strings.Count(got[stackDir+name], "/email/health") != 1 {
+			t.Errorf("%s:\n%s", name, got[stackDir+name])
+		}
+	}
+	if n := strings.Count(got[stackDir+"docker-compose.local.stub.yml"], "EMAIL_API_URL"); n != 1 {
+		t.Errorf("EMAIL_API_URL is in the shared compose file %d times", n)
+	}
+}
+
 func TestExternalSystemAdd_FailedWriteRestoresTheWrittenFiles(t *testing.T) {
 	dir := writeExternalSystemRepo(t)
 	before := readTree(t, dir)
@@ -302,6 +348,7 @@ func TestExternalSystemAdd_RejectsBadInput(t *testing.T) {
 		{name: "email", realURL: ""},
 		{name: "email", realURL: "sandbox.example"},
 		{name: "email", realURL: "https://x.example/${TOKEN}"},
+		{name: "email", realURL: "https://user:pass@x.example"},
 	} {
 		if err := runExternalSystemAdd(&bytes.Buffer{}, dir, add); err == nil {
 			t.Errorf("%+v: want an error", add)

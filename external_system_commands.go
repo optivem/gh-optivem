@@ -107,6 +107,9 @@ func (a externalSystemAdd) validate() error {
 	if err != nil {
 		return fmt.Errorf("--real-url: %w", err)
 	}
+	if u.User != nil {
+		return fmt.Errorf("--real-url must not hold a user name or password: it is written into committed files")
+	}
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.ContainsAny(a.realURL, " \t\r\n\"'$#") {
 		return fmt.Errorf("--real-url %q must be a plain http(s) URL", a.realURL)
 	}
@@ -150,6 +153,9 @@ func runExternalSystemAdd(out io.Writer, dir string, add externalSystemAdd) erro
 		fmt.Fprintf(out, "updated %s\n", filepath.ToSlash(f.path))
 	}
 	fmt.Fprintf(out, "External system %s: %d file(s) updated, %d already up to date.\n", add.name, len(changed), len(files)-len(changed))
+	if add.apiKey {
+		fmt.Fprintf(out, "The real stacks now start only with %s set, locally and in the workflows that run them.\n", add.apiKeyVar())
+	}
 	fmt.Fprintf(out, "Next: the driver, the system code that reads %s and the test configuration (docs/onboard-external-system.md, steps 3, 4 and 5).\n", apiURLVar(add.name))
 	return nil
 }
@@ -164,9 +170,10 @@ func planExternalSystemAdd(out io.Writer, dir string, add externalSystemAdd) ([]
 	}
 	var files []plannedFile
 	var errs []error
-	// The external systems known to each systems.yaml, from every config that
-	// names it (a latest/legacy pair shares one).
-	known := map[string][]string{}
+	stacks := map[string]bool{}
+	// Every registered external system, from all configs: several can share a
+	// compose file (a latest/legacy pair, two systems files in one folder).
+	registered := map[string]bool{}
 	mappings := map[string]bool{}
 	systemConfigs := 0
 	for _, path := range configs {
@@ -196,8 +203,10 @@ func planExternalSystemAdd(out io.Writer, dir string, add externalSystemAdd) ([]
 			errs = append(errs, fmt.Errorf("%s: system.config is not set, so its compose files can't be found", path))
 			continue
 		}
-		systems := resolveUnderBase(dir, cfg.System.Config)
-		known[systems] = append(known[systems], cfg.ExternalSystemNames()...)
+		stacks[resolveUnderBase(dir, cfg.System.Config)] = true
+		for _, name := range cfg.ExternalSystemNames() {
+			registered[name] = true
+		}
 	}
 	if systemConfigs == 0 && len(errs) == 0 {
 		return nil, fmt.Errorf("no kind: %s config in %s", projectconfig.KindSystem, dir)
@@ -210,14 +219,11 @@ func planExternalSystemAdd(out io.Writer, dir string, add externalSystemAdd) ([]
 		}
 		files = append(files, f)
 	}
-	stacks := make([]string, 0, len(known))
-	for path := range known {
-		stacks = append(stacks, path)
-	}
-	sort.Strings(stacks)
-	for _, path := range stacks {
-		others := slices.DeleteFunc(known[path], func(n string) bool { return n == add.name })
-		stackFiles, err := planStack(path, others, add)
+	delete(registered, add.name)
+	others := sortedSet(registered)
+	seen := map[string]bool{}
+	for _, path := range sortedSet(stacks) {
+		stackFiles, err := planStack(path, others, seen, add)
 		files = append(files, stackFiles...)
 		if err != nil {
 			errs = append(errs, err)
@@ -358,15 +364,18 @@ func planHealthMapping(path string, add externalSystemAdd) (plannedFile, error) 
 }
 
 // planStack edits one systems.yaml and the compose files next to it. others
-// are the external systems already registered.
-func planStack(path string, others []string, add externalSystemAdd) ([]plannedFile, error) {
+// are the external systems already registered; seen holds the files planned so
+// far, so one that two configs or systems files reach is planned once.
+func planStack(path string, others []string, seen map[string]bool, add externalSystemAdd) ([]plannedFile, error) {
+	if first, err := firstVisit(seen, path); err != nil || !first {
+		return nil, err
+	}
 	sys, err := runner.LoadSystem(path)
 	if err != nil {
 		return nil, err
 	}
 	var files []plannedFile
 	var errs []error
-	seen := map[string]bool{}
 	labels := map[string]bool{}
 	for _, entry := range sys.Systems {
 		if entry.Label != stubSystemLabel && entry.Label != realSystemLabel {
@@ -385,10 +394,14 @@ func planStack(path string, others []string, add externalSystemAdd) ([]plannedFi
 			composeFiles = append(composeFiles, named)
 		}
 		for _, compose := range composeFiles {
-			if seen[compose] {
+			first, err := firstVisit(seen, compose)
+			if err != nil {
+				errs = append(errs, err)
 				continue
 			}
-			seen[compose] = true
+			if !first {
+				continue
+			}
 			f, err := planCompose(compose, entry.Label == stubSystemLabel, others, add)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", compose, err))
@@ -411,6 +424,17 @@ func planStack(path string, others []string, add externalSystemAdd) ([]plannedFi
 		}
 	}
 	return files, errors.Join(errs...)
+}
+
+// firstVisit records path in seen, whatever way it is spelled, and reports
+// whether it was new.
+func firstVisit(seen map[string]bool, path string) (bool, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil || seen[abs] {
+		return false, err
+	}
+	seen[abs] = true
+	return true, nil
 }
 
 // planHealthProbe adds the stub's health probe to the stub system of a
@@ -482,16 +506,21 @@ func planCompose(path string, stub bool, others []string, add externalSystemAdd)
 	}
 	var insertions []yamlInsertion
 	found := false
+	isRegisteredURL := func(v envVar) bool {
+		return slices.ContainsFunc(others, func(o string) bool { return v.name == apiURLVar(o) })
+	}
 	for i := 1; i < len(services.Content); i += 2 {
-		if services.Content[i].Kind != yaml.MappingNode {
-			continue
-		}
 		env := mappingValue(services.Content[i], "environment")
 		vars := environmentVars(env)
-		at := slices.IndexFunc(vars, func(v envVar) bool {
-			return slices.ContainsFunc(others, func(o string) bool { return v.name == apiURLVar(o) })
-		})
+		at := slices.IndexFunc(vars, isRegisteredURL)
 		if at < 0 {
+			effective, err := resolvedEnvironment(services.Content[i])
+			if err != nil {
+				return plannedFile{}, fmt.Errorf("service %s: %w", services.Content[i-1].Value, err)
+			}
+			if j := slices.IndexFunc(effective, isRegisteredURL); j >= 0 {
+				return plannedFile{}, fmt.Errorf("service %s gets %s through a YAML alias or merge key, which can't be extended; add %s by hand", services.Content[i-1].Value, effective[j].name, apiURLVar(add.name))
+			}
 			continue
 		}
 		found = true
@@ -551,6 +580,22 @@ func environmentVars(env *yaml.Node) []envVar {
 		}
 	}
 	return vars
+}
+
+// resolvedEnvironment is what a service's environment holds once its YAML
+// aliases and merge keys (<<) are followed.
+func resolvedEnvironment(service *yaml.Node) ([]envVar, error) {
+	var s struct {
+		Environment any `yaml:"environment"`
+	}
+	if err := service.Decode(&s); err != nil {
+		return nil, err
+	}
+	var env yaml.Node
+	if err := env.Encode(s.Environment); err != nil {
+		return nil, err
+	}
+	return environmentVars(&env), nil
 }
 
 // planEnvironment adds the missing variables after the last external system's.
