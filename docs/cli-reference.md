@@ -977,7 +977,7 @@ The per-command `--yes` flag on `commit` skips the per-repo confirmation directl
 
 - `--workspace` (no value) — widen to every folder of the workspace file, found via the `$GH_OPTIVEM_WORKSPACE` env var (which only locates the file; it never widens the scope by itself) or a walk-up from the current directory. With no workspace file found, it fails with an error saying how to fix it.
 - `--workspace <dir>` — widen to the workspace file in that directory.
-- `--repo <name|path>` (`commit`, `sync`; repeatable) — pick one repo of the workspace, by name or by the path of a workspace clone; it implies `--workspace`. `commit` also takes the path of a git clone (its top folder) that no workspace file names, from any folder, with no workspace needed; `sync` does not. A value that matches nothing fails with an error listing the workspace repos, before any repo is touched. `--paths` still requires `--repo`.
+- `--repo <name|path>` (`commit`, `sync`; repeatable) — pick one repo of the workspace, by name or by the path of a workspace clone; it implies `--workspace`. `commit` also takes the path of a git clone (its top folder) that no workspace file names, from any folder, with no workspace needed (`./name` for one in the current folder: a bare name is only looked up in the workspace); `sync` does not. A value that matches nothing fails with an error listing the workspace repos, before any repo is touched. `--paths` still requires `--repo`.
 
 `rate-limit` is a single API call with no scope.
 

@@ -132,8 +132,8 @@ Staging, commit, pull and push run under the clone's lock, shared with
 message; it is never removed.
 
 ` + "`--repo`" + ` takes the name of a workspace repo, or the path of any git clone (its top
-folder): a clone that no workspace file names works too, from any folder. A
-value that is neither fails before any repo is touched.
+folder; ./name for one in this folder): a clone that no workspace file names
+works too, from any folder. A value that is neither fails before any repo is touched.
 
 A commit message is required when any iterated repo has dirty changes.
 ` + "`--trailer`" + ` lines join the message's trailer block (no blank line inside
@@ -196,7 +196,7 @@ local), 7 refused. With several repos: 6 if any conflicted, else 7, else 1.`,
 			exitOnError(runCommit(msg, opts))
 		},
 	}
-	cmd.Flags().StringArrayVar(&opts.Repos, "repo", nil, "Only operate on the named repo; repeatable (--repo a --repo b operates on exactly those repos, in workspace order); each is a workspace repo name, or the path of any git clone, in the workspace or not; an unknown value is an error and fails before any repo is touched (implies --workspace)")
+	cmd.Flags().StringArrayVar(&opts.Repos, "repo", nil, "Only operate on the named repo; repeatable (--repo a --repo b operates on exactly those repos, in workspace order); each is a workspace repo name, or the path of any git clone, in the workspace or not (./name for one in this folder); an unknown value is an error and fails before any repo is touched (implies --workspace)")
 	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires exactly one --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space needs --paths-from`)
 	cmd.Flags().StringVar(&opts.PathsFrom, "paths-from", "", "Read the paths to stage from this file, or - for stdin: one path per line, taken as it is (spaces and commas included); adds to --paths and, like it, requires exactly one --repo")
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
@@ -557,14 +557,14 @@ func runCommit(msg string, opts commitOptions) error {
 func commitScope(repos []string) (workspace.Scope, []string, error) {
 	scope, err := workspace.Resolve(repoWorkspaceFlag(repos))
 	if err == nil {
-		folders, err := selectRepos(scope.Folders, repos, cloneAt)
+		folders, err := selectRepos(scope.Folders, repos, cloneByPath)
 		return scope, folders, err
 	}
 	noFile := errors.Is(err, workspace.ErrNoWorkspaceFile)
 	if len(repos) == 0 || workspaceFlagValue != "" || (!noFile && slices.ContainsFunc(repos, isBareName)) {
 		return scope, nil, err
 	}
-	folders, selErr := selectRepos(nil, repos, cloneAt)
+	folders, selErr := selectRepos(nil, repos, cloneByPath)
 	if selErr != nil {
 		return scope, nil, fmt.Errorf("%w (%v)", selErr, err)
 	}
@@ -578,6 +578,16 @@ func commitScope(repos []string) (workspace.Scope, []string, error) {
 // path separator and is not . or ..
 func isBareName(repo string) bool {
 	return !strings.ContainsAny(repo, `/\`) && repo != "." && repo != ".."
+}
+
+// cloneByPath is cloneAt for a --repo value. A bare name is never taken as a
+// folder here: it was meant for a workspace repo, and a same-named clone under
+// the current directory may be another one.
+func cloneByPath(repo string) (string, error) {
+	if isBareName(repo) {
+		return "", fmt.Errorf("a bare name is only looked up in the workspace; for a clone in this folder write ./%s", repo)
+	}
+	return cloneAt(repo)
 }
 
 // cloneAt returns the absolute path of dir when it is the top folder of a git

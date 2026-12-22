@@ -492,6 +492,17 @@ func TestCommit_RepoPathOutsideTheWorkspace(t *testing.T) {
 		}
 	})
 
+	t.Run("a bare name is never a folder here", func(t *testing.T) {
+		before := gitLine(t, a, "rev-parse", "HEAD")
+		out, err := commitRepo(filepath.Dir(a), filepath.Base(a))
+		if err == nil || !strings.Contains(out, "write ./"+filepath.Base(a)) {
+			t.Fatalf("want a failure naming the ./ form, got %v:\n%s", err, out)
+		}
+		if gitLine(t, a, "rev-parse", "HEAD") != before {
+			t.Error("nothing may be committed")
+		}
+	})
+
 	sub := filepath.Join(a, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
