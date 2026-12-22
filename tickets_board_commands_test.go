@@ -316,7 +316,9 @@ func TestTicketsEpicsIgnoreLabel(t *testing.T) {
 			fakeIssue{n: 1, created: "2026-01-01", labels: []string{"epic", "Student"}, subTotal: 1, title: "Ignored"},
 			fakeIssue{n: 2, created: "2026-02-01", labels: []string{"epic"}, subTotal: 5, subDone: 2, title: "Mixed"},
 			fakeIssue{n: 3, created: "2026-03-01", labels: []string{"epic"}, subTotal: 1, title: "Busy"},
+			fakeIssue{n: 4, created: "2026-04-01", labels: []string{"epic"}, subTotal: 1, title: "All ignored"},
 		),
+		"repos/o/r/issues/4/sub_issues?per_page=100": lines(fakeIssue{n: 40, status: "Todo", labels: []string{"student"}}),
 		"repos/o/r/issues/1/sub_issues?per_page=100": lines(fakeIssue{n: 10, status: "In progress"}),
 		"repos/o/r/issues/2/sub_issues?per_page=100": lines(
 			fakeIssue{n: 20, status: "In progress", labels: []string{"student"}},
@@ -330,7 +332,8 @@ func TestTicketsEpicsIgnoreLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "o/r#2 P2 Mixed | 1 / 2 done | 1 ready | 0 in progress | 0 blocked\n" +
-		"o/r#3 P2 Busy | 0 / 1 done | 0 ready | 0 in progress | 0 blocked | in flight\n"
+		"o/r#3 P2 Busy | 0 / 1 done | 0 ready | 0 in progress | 0 blocked | in flight\n" +
+		"o/r#4 P2 All ignored | 0 / 0, every sub-issue has an ignored label\n"
 	if out.String() != want {
 		t.Errorf("got:\n%swant:\n%s", out.String(), want)
 	}

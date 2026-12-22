@@ -454,6 +454,7 @@ type Epic struct {
 	InReview   int    `json:"in_review"`
 	Blocked    int    `json:"blocked"`
 	InFlight   bool   `json:"in_flight"`
+	Ignored    int    `json:"ignored,omitempty"` // sub-issues left out by an ignore label
 }
 
 // Epics returns the open `epic` issues of the repos, by priority label then
@@ -461,7 +462,7 @@ type Epic struct {
 // review is in flight. Ready counts the open sub-issues in Todo with no open
 // blocker. A repository or sub-issue list that cannot be read is an error. An
 // epic with an ignore label (any case) is left out, and a sub-issue with one is
-// in none of the counts.
+// in none of the counts but Ignored.
 func Epics(ctx context.Context, gh ghtracker.GhRunner, repos, ignore []string) ([]Epic, error) {
 	if gh == nil {
 		gh = ghtracker.DefaultRunner()
@@ -490,6 +491,7 @@ func Epics(ctx context.Context, gh ghtracker.GhRunner, repos, ignore []string) (
 			for _, s := range subs {
 				if s.hasAnyLabel(ignore...) {
 					e.Total--
+					e.Ignored++
 					if s.State != "open" {
 						e.Closed--
 					}

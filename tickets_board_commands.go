@@ -132,6 +132,9 @@ func (c *ticketsCli) epics(ctx context.Context, repoFlag string, repos, ignore [
 	}
 	for _, e := range rows {
 		progress := "0 / 0, not split yet"
+		if e.Ignored > 0 {
+			progress = "0 / 0, every sub-issue has an ignored label"
+		}
 		if e.Total > 0 {
 			progress = fmt.Sprintf("%d / %d done | %d ready | %d in progress | %d blocked", e.Closed, e.Total, e.Ready, e.InProgress, e.Blocked)
 		}
