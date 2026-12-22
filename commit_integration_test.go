@@ -1,12 +1,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/optivem/gh-optivem/internal/atdd/process"
 )
 
 // commitQuiet runs commitAndSyncRepo and returns its counts and output.
@@ -122,6 +126,9 @@ func TestCommit_RefusesAStoppedRebase(t *testing.T) {
 	// Stops on the last commit, with a clean tree and a detached HEAD.
 	mustGit(t, a, "-c", "sequence.editor=sed -i -e s/^pick/edit/", "rebase", "-q", "-i", "HEAD~1")
 	head := gitLine(t, a, "rev-parse", "HEAD")
+	if out, err := runCommitCLI(t, a, processCommitCommand(t), "feat: x"); exitStatus(err) != exitRefused || !strings.Contains(out, "rebase --continue") {
+		t.Errorf("--allow-detached must still refuse a stopped rebase, got %v\n%s", err, out)
+	}
 	for _, dirty := range []bool{false, true} {
 		if dirty {
 			writeFile(t, filepath.Join(a, "a.txt"), "changed\n")
@@ -138,6 +145,49 @@ func TestCommit_RefusesAStoppedRebase(t *testing.T) {
 	}
 	if got := gitLine(t, a, "rev-parse", "HEAD"); got != head {
 		t.Errorf("HEAD moved")
+	}
+}
+
+// exitStatus is the exit code of a finished child, 0 when it succeeded.
+func exitStatus(err error) int {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	return 0
+}
+
+// With status.showUntrackedFiles=no, git status shows no new file unless asked:
+// a directory of new files is still a change.
+func TestCommit_PathsDirectoryOfNewFilesWithUntrackedHidden(t *testing.T) {
+	_, a, _ := syncClones(t, "")
+	mustGit(t, a, "config", "status.showUntrackedFiles", "no")
+	if err := os.MkdirAll(filepath.Join(a, "new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(a, "new", "a.txt"), "a\n")
+	c, out, err := commitQuiet(t, a, "feat: new", pathsCommitOpts(a, "new"))
+	if err != nil || c.committed != 1 {
+		t.Fatalf("got %+v, %v\n%s", c, err, out)
+	}
+}
+
+func TestHeadDetached(t *testing.T) {
+	unborn := t.TempDir()
+	mustGit(t, unborn, "init", "-q", "-b", "main")
+	mustGit(t, unborn, "config", "user.email", "test@example.com")
+	mustGit(t, unborn, "config", "user.name", "Test")
+	if detached, err := headDetached(unborn); err != nil || detached {
+		t.Errorf("an unborn branch: detached %v, %v", detached, err)
+	}
+	writeFile(t, filepath.Join(unborn, "a.txt"), "a\n")
+	opts := pathsCommitOpts(unborn, "a.txt")
+	opts.NoPush = true
+	if c, out, err := commitQuiet(t, unborn, "feat: first", opts); err != nil || c.committed != 1 {
+		t.Errorf("an unborn branch must be able to commit, got %+v, %v\n%s", c, err, out)
+	}
+	if _, err := headDetached(t.TempDir()); err == nil {
+		t.Error("outside a repo git fails: want the error, not \"on a branch\"")
 	}
 }
 
@@ -323,5 +373,62 @@ func TestReportSyncFailure_AKeptStashIsAFailure(t *testing.T) {
 		if failed := c.tally.err() != nil; failed != kept {
 			t.Errorf("stash kept %v: failed %v", kept, failed)
 		}
+	}
+}
+
+// runCommitCLI runs `gh optivem <command> <msg>` for real, in the re-executed
+// test binary, with dir as its working directory.
+func runCommitCLI(t *testing.T, dir, command, msg string) (string, error) {
+	t.Helper()
+	args, ok := strings.CutPrefix(command, "gh optivem ")
+	if !ok {
+		t.Fatalf("not a gh optivem command: %q", command)
+	}
+	home := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHeadlessChildProcess$")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), headlessChildEnv+"="+strings.Join(append(strings.Fields(args), msg), "|"), "HOME="+home, "USERPROFILE="+home)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// processCommitCommand is the command the process's own commit step runs.
+func processCommitCommand(t *testing.T) string {
+	t.Helper()
+	eng, err := process.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := eng.Processes["commit"].Nodes["EXECUTE_COMMAND"].Raw.Params["command"]
+	if command == "" {
+		t.Fatal("the commit process has no command")
+	}
+	return command
+}
+
+// detachedWorktree is a linked worktree as implement and orchestrate create
+// one for a story: detached at trunk (optivem/gh-optivem#581).
+func detachedWorktree(t *testing.T) string {
+	t.Helper()
+	_, a, _ := syncClones(t, "")
+	wt := filepath.Join(t.TempDir(), "story")
+	mustGit(t, a, "worktree", "add", "-q", "--detach", wt, "main")
+	return wt
+}
+
+func TestCommit_TheProcessCommitsInADetachedWorktree(t *testing.T) {
+	command := processCommitCommand(t)
+	wt := detachedWorktree(t)
+	head := gitLine(t, wt, "rev-parse", "HEAD")
+	writeFile(t, filepath.Join(wt, "new.txt"), "x\n")
+	out, err := runCommitCLI(t, wt, command, "#1 story")
+	if err != nil {
+		t.Fatalf("%q in a detached worktree: %v\n%s", command, err, out)
+	}
+	if got := gitLine(t, wt, "rev-parse", "HEAD~1"); got != head {
+		t.Errorf("want one commit on top of trunk\n%s", out)
+	}
+	if !strings.Contains(out, "not pushed") || !strings.Contains(out, "detached HEAD") {
+		t.Errorf("want it to say the commit stays local, got:\n%s", out)
 	}
 }

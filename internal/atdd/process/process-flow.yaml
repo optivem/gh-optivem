@@ -5616,7 +5616,9 @@ processes:
   # commit of the writer agent's working-tree delta, so it opts in on both
   # foot-gun axes: `--all` to stage all tracked changes (a bare `--yes`
   # without `--paths`/`--all` is refused), and `--include-untracked`
-  # because writer agents create new files.
+  # because writer agents create new files. `--allow-detached` because
+  # `implement --stories` and `orchestrate --parallel` run the process in
+  # worktrees detached at trunk (optivem/gh-optivem#581).
   commit:
     name: "Commit"
     start: EXECUTE_COMMAND
@@ -5626,7 +5628,7 @@ processes:
         process: execute-command
         name: "Dispatch the Command"
         params:
-          command: "gh optivem commit --yes --all --include-untracked"
+          command: "gh optivem commit --yes --all --include-untracked --allow-detached"
           # task-name: see compile-tests — traces the workflow-step column to the diagram.
           task-name: commit
           message: "#${ticket-id} ${issue-title} - ${layer}"

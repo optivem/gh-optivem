@@ -101,6 +101,7 @@ type commitOptions struct {
 	IncludeUntracked bool
 	NoPush           bool // --no-push: commit locally only, no pull or push
 	FilesOnly        bool // --files-only: refuse a --paths entry that is a directory
+	AllowDetached    bool // --allow-detached: commit on a detached HEAD, locally only
 	Trailers         []string
 	Approval         approval.Resolved
 }
@@ -108,7 +109,7 @@ type commitOptions struct {
 func newCommitCmd() *cobra.Command {
 	opts := commitOptions{}
 	cmd := &cobra.Command{
-		Use:   `commit [--repo <name>]... [--paths "<paths>" | --paths-from <file|->] [--yes] [--all] [--include-untracked] [--no-push] [--files-only] ["<message>"]`,
+		Use:   `commit [--repo <name>]... [--paths "<paths>" | --paths-from <file|->] [--yes] [--all] [--include-untracked] [--no-push] [--files-only] [--allow-detached] ["<message>"]`,
 		Short: "Commit, pull, and push every dirty repo in scope",
 		Long: `Iterate every repo in scope (the current repo by default; every workspace
 folder with --workspace — see "Mode: …" banner). For each dirty repo,
@@ -119,7 +120,9 @@ lines keeps both, any other conflict is aborted and the commit stays local. When
 a pull or push fails, the remote ref is checked: a commit already on it counts
 as pushed. A clone with no origin or a rehearsal/* branch is committed locally
 only. On a detached HEAD, and during a stopped rebase, nothing is committed
-(exit 7): the commit would be on no branch. With scaled-trunk-based or feature-branching, a commit on
+(exit 7): the commit would be on no branch. ` + "`--allow-detached`" + ` commits on a detached
+HEAD anyway, locally only, for a caller that pushes HEAD itself (the ATDD process
+in its per-story worktrees); a stopped rebase is still refused. With scaled-trunk-based or feature-branching, a commit on
 the default branch is refused, naming the work branch to create.
 
 Staging, commit, pull and push run under the clone's lock, shared with
@@ -198,6 +201,8 @@ local), 7 refused. With several repos: 6 if any conflicted, else 7, else 1.`,
 		"Commit locally only: no pull and no push (a clean repo is not synced either). For a review before pushing.")
 	cmd.Flags().BoolVar(&opts.FilesOnly, "files-only", false,
 		"Refuse a --paths entry that is a directory (it would sweep in another session's edits); list the files instead. No effect without --paths.")
+	cmd.Flags().BoolVar(&opts.AllowDetached, "allow-detached", false,
+		"Commit on a detached HEAD, locally only (the commit is on no branch, so the caller must push or branch it). A stopped rebase is still refused.")
 	cmd.Flags().StringArrayVar(&opts.Trailers, "trailer", nil,
 		`Git trailer ("Key: value") appended to the commit message's trailer block; repeatable. Attribution (e.g. Co-Authored-By) is the caller's: pass it here or put it in the message. The orchestrator uses it to mark which ATDD unit a commit completes.`)
 	return cmd
@@ -260,7 +265,10 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 	if err != nil {
 		return fmt.Errorf("git status in %s: %w", repo, err)
 	}
-	detached := currentBranch(repo) == "HEAD"
+	detached, err := headDetached(repo)
+	if err != nil {
+		return err
+	}
 	rebasing := detached && inProgress(repo, "rebase")
 	// A clean repo with no --paths has nothing to commit, detached or not; only
 	// a stopped rebase is refused there too.
@@ -276,7 +284,7 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 
 	var blocked syncResult
 	switch {
-	case wanted && detached:
+	case rebasing || wanted && detached && !opts.AllowDetached:
 		blocked = detachedRefusal(repo, rebasing)
 	case !workingClean:
 		blocked = commitBlocked(repo, msg)
@@ -343,6 +351,20 @@ func detachedRefusal(repo string, rebasing bool) syncResult {
 	return syncResult{state: syncRefused, msg: fmt.Sprintf("refused: HEAD is detached, so a commit would be on no branch and nothing is committed; switch to a branch first: git -C %q switch <branch> (or switch -c <new-branch> to start one here), then run again", repo)}
 }
 
+// headDetached reports whether HEAD of repo names no branch. An unborn branch is
+// a branch; a git error is returned, never read as "on a branch".
+func headDetached(repo string) (bool, error) {
+	_, err := captureGit(repo, "symbolic-ref", "-q", "HEAD")
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return false, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return true, nil
+	}
+	return false, fmt.Errorf("git symbolic-ref -q HEAD in %s: %w", repo, err)
+}
+
 // refuseUnchangedPaths is an error naming every --paths entry under which git
 // sees no change: a typo, the wrong clone or work already committed must not
 // read as success.
@@ -363,7 +385,8 @@ func refuseUnchangedPaths(repo string, paths []string) error {
 		if changed[p] {
 			continue
 		}
-		out, err := captureGit(repo, "status", "--porcelain", "--", p)
+		// Asked for explicitly: status.showUntrackedFiles=no hides new files.
+		out, err := captureGit(repo, "status", "--porcelain", "--untracked-files=all", "--", p)
 		if err != nil {
 			return fmt.Errorf("git status %s in %s: %w", p, repo, err)
 		}

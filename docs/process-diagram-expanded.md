@@ -204,7 +204,7 @@ flowchart TD
     IMPLEMENT_AND_VERIFY_SYSTEM__VERIFY_TESTS_PASS__HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label.<br/>gate = Verify tests pass (the characterization fixer's retry)"]
     end
     subgraph IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM[Commit]
-    IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__COMMIT_MID_END(( ))
     end
     subgraph IMPLEMENT_AND_VERIFY_SYSTEM__VERIFY_INNER_LOOP[Verify Inner Loop]
@@ -248,7 +248,7 @@ flowchart TD
     WRITE_STORY_TEST_SIDE__VERIFY_TESTS_FAIL_ACCEPTANCE__HAND_PASSING_FIX_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to fail still pass after the fixer's retry. Does the test reach its assertion on the right path, or does the system already do what the story asks? Tighten the test by hand or confirm the pass is right, then remove the label.<br/>gate = Verify tests fail (the fixer's retry)"]
     end
     subgraph WRITE_STORY_TEST_SIDE__COMMIT_TEST_SIDE[Commit]
-    WRITE_STORY_TEST_SIDE__COMMIT_TEST_SIDE__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    WRITE_STORY_TEST_SIDE__COMMIT_TEST_SIDE__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     WRITE_STORY_TEST_SIDE__COMMIT_TEST_SIDE__COMMIT_MID_END(( ))
     end
     subgraph WRITE_STORY_TEST_SIDE__FIX_WEAK_ASSERTIONS[Strengthen the Story's Weak Assertions]
@@ -261,7 +261,7 @@ flowchart TD
     end
     end
     subgraph COMMIT_DISABLED_TESTS[Commit]
-    COMMIT_DISABLED_TESTS__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    COMMIT_DISABLED_TESTS__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     COMMIT_DISABLED_TESTS__COMMIT_MID_END(( ))
     end
     subgraph PUSH_STORY_TESTS[Push Story Tests]
@@ -343,7 +343,7 @@ flowchart TD
     PUSH_STORY_CODE__RESTART_SYSTEM_AFTER_COMMIT_STAGE_FIX__START_SYS_RESTART_END(( ))
     end
     subgraph PUSH_STORY_CODE__COMMIT_COMMIT_STAGE_FIX[Commit]
-    PUSH_STORY_CODE__COMMIT_COMMIT_STAGE_FIX__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    PUSH_STORY_CODE__COMMIT_COMMIT_STAGE_FIX__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     PUSH_STORY_CODE__COMMIT_COMMIT_STAGE_FIX__COMMIT_MID_END(( ))
     end
     subgraph PUSH_STORY_CODE__HAND_COMMIT_STAGE_TO_HUMAN[Hand to Human]
@@ -352,7 +352,7 @@ flowchart TD
     end
     end
     subgraph COMMIT_AC_POLICY[Commit]
-    COMMIT_AC_POLICY__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    COMMIT_AC_POLICY__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     COMMIT_AC_POLICY__COMMIT_MID_END(( ))
     end
 
@@ -715,7 +715,7 @@ flowchart TD
     IMPLEMENT_AND_VERIFY_SYSTEM__VERIFY_TESTS_PASS__HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label.<br/>gate = Verify tests pass (the characterization fixer's retry)"]
     end
     subgraph IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM[Commit]
-    IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__COMMIT_MID_END(( ))
     end
     subgraph IMPLEMENT_AND_VERIFY_SYSTEM__VERIFY_INNER_LOOP[Verify Inner Loop]
@@ -880,7 +880,7 @@ flowchart TD
     IMPLEMENT_AND_VERIFY_SYSTEM__VERIFY_TESTS_PASS__HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label.<br/>gate = Verify tests pass (the characterization fixer's retry)"]
     end
     subgraph IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM[Commit]
-    IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__COMMIT_MID_END(( ))
     end
     subgraph IMPLEMENT_AND_VERIFY_SYSTEM__VERIFY_INNER_LOOP[Verify Inner Loop]
@@ -1048,7 +1048,7 @@ flowchart TD
     IMPLEMENT_AND_VERIFY_SYSTEM__VERIFY_TESTS_PASS__HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label.<br/>gate = Verify tests pass (the characterization fixer's retry)"]
     end
     subgraph IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM[Commit]
-    IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     IMPLEMENT_AND_VERIFY_SYSTEM__COMMIT_SYSTEM__COMMIT_MID_END(( ))
     end
     subgraph IMPLEMENT_AND_VERIFY_SYSTEM__VERIFY_INNER_LOOP[Verify Inner Loop]
@@ -1190,7 +1190,7 @@ flowchart TD
     REFACTOR_AND_VERIFY_TESTS__VERIFY_TESTS_PASS__HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label.<br/>gate = Verify tests pass (the characterization fixer's retry)"]
     end
     subgraph REFACTOR_AND_VERIFY_TESTS__COMMIT_TESTS[Commit]
-    REFACTOR_AND_VERIFY_TESTS__COMMIT_TESTS__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    REFACTOR_AND_VERIFY_TESTS__COMMIT_TESTS__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     REFACTOR_AND_VERIFY_TESTS__COMMIT_TESTS__COMMIT_MID_END(( ))
     end
     end
@@ -1463,7 +1463,7 @@ flowchart TD
     REVIEW_CODE_AND_ARCHITECTURE__VERIFY_TESTS_PASS__HAND_FIX_LOOP_TO_HUMAN["Hand the Ticket to a Person — see § hand-to-human<br/>decision = the tests expected to pass still fail after the fixer's retry. Is the test wrong (fix it to match the system), is the criterion wrong, or is the system's behaviour not testable this way? Fix the test side by hand, or say what the test must check, then remove the label.<br/>gate = Verify tests pass (the characterization fixer's retry)"]
     end
     subgraph REVIEW_CODE_AND_ARCHITECTURE__COMMIT_GUIDELINES[Commit]
-    REVIEW_CODE_AND_ARCHITECTURE__COMMIT_GUIDELINES__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    REVIEW_CODE_AND_ARCHITECTURE__COMMIT_GUIDELINES__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     REVIEW_CODE_AND_ARCHITECTURE__COMMIT_GUIDELINES__COMMIT_MID_END(( ))
     end
     end
@@ -1813,7 +1813,7 @@ flowchart TD
     end
     end
     subgraph COMMIT_GUIDELINES[Commit]
-    COMMIT_GUIDELINES__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked<br/>task-name = commit"]
+    COMMIT_GUIDELINES__EXECUTE_COMMAND["Dispatch the Command — see § execute-command<br/>command = gh optivem commit --yes --all --include-untracked --allow-detached<br/>task-name = commit"]
     COMMIT_GUIDELINES__COMMIT_MID_END(( ))
     end
 
