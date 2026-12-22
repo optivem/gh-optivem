@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 // restFakeGh answers `gh api` by the first route whose key is the REST path of
@@ -134,7 +137,7 @@ func boardRoutes() map[string]string {
 func TestTicketsListOrdersByPriorityInFlightEpicAndAge(t *testing.T) {
 	gh := &restFakeGh{routes: boardRoutes()}
 	c, out, _ := ticketsCliFor(gh)
-	if err := c.list(context.Background(), "", "ready", false); err != nil {
+	if err := c.list(context.Background(), "", "ready", nil, false); err != nil {
 		t.Fatal(err)
 	}
 	want := "o/r#2 #2 t2\no/r#1 #1 t1\no/r#5 #5 t5\no/r#4 #4 t4\n"
@@ -148,7 +151,7 @@ func TestTicketsListOrdersByPriorityInFlightEpicAndAge(t *testing.T) {
 
 func TestTicketsListIntakeJSON(t *testing.T) {
 	c, out, _ := ticketsCliFor(&restFakeGh{routes: boardRoutes()})
-	if err := c.list(context.Background(), "", "intake", true); err != nil {
+	if err := c.list(context.Background(), "", "intake", nil, true); err != nil {
 		t.Fatal(err)
 	}
 	rows := map[float64]map[string]any{}
@@ -181,10 +184,10 @@ func TestTicketsListIntakeJSON(t *testing.T) {
 
 func TestTicketsListUnreadableRepoIsAnError(t *testing.T) {
 	c, out, _ := ticketsCliFor(&restFakeGh{fail: map[string]error{openList: errors.New("gh api: HTTP 403")}})
-	if err := c.list(context.Background(), "", "ready", false); err == nil || !strings.Contains(err.Error(), "o/r") || out.Len() != 0 {
+	if err := c.list(context.Background(), "", "ready", nil, false); err == nil || !strings.Contains(err.Error(), "o/r") || out.Len() != 0 {
 		t.Fatalf("got %v, out %q", err, out.String())
 	}
-	if err := c.list(context.Background(), "", "nope", false); err == nil {
+	if err := c.list(context.Background(), "", "nope", nil, false); err == nil {
 		t.Error("unknown status must fail")
 	}
 }
@@ -276,7 +279,7 @@ func TestTicketsEpics(t *testing.T) {
 		"repos/o/r/issues/2/sub_issues?per_page=100": "",
 	}
 	c, out, _ := ticketsCliFor(&restFakeGh{routes: routes})
-	if err := c.epics(context.Background(), "", nil, false); err != nil {
+	if err := c.epics(context.Background(), "", nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	want := "o/r#2 P2 Empty | 0 / 0, not split yet\no/r#1 P2 Busy | 1 / 4 done | 1 ready | 1 in progress | 1 blocked | in flight\n"
@@ -284,7 +287,7 @@ func TestTicketsEpics(t *testing.T) {
 		t.Errorf("got %q", out.String())
 	}
 	out.Reset()
-	if err := c.epics(context.Background(), "", []string{"o/r"}, true); err != nil {
+	if err := c.epics(context.Background(), "", []string{"o/r"}, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, k := range []string{`"ref":"o/r#1"`, `"number":1`, `"total":4`, `"closed":1`, `"ready":1`, `"in_progress":1`, `"in_review":0`, `"blocked":1`, `"in_flight":true`, `"created_at"`, `"priority":"P2"`, `"title":"Busy"`} {
@@ -292,7 +295,61 @@ func TestTicketsEpics(t *testing.T) {
 			t.Errorf("json lacks %s: %s", k, out.String())
 		}
 	}
-	if err := c.epics(context.Background(), "", []string{"o/gone"}, false); err == nil {
+	if err := c.epics(context.Background(), "", []string{"o/gone"}, nil, false); err == nil {
 		t.Error("unreadable repo must fail")
+	}
+}
+
+func TestTicketsListIgnoreLabelLeavesTheTicketOut(t *testing.T) {
+	c, out, _ := ticketsCliFor(&restFakeGh{routes: boardRoutes()})
+	if err := c.list(context.Background(), "", "ready", []string{"p1"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "o/r#1 #1 t1\no/r#5 #5 t5\no/r#4 #4 t4\n"; out.String() != want {
+		t.Errorf("got:\n%swant:\n%s", out.String(), want)
+	}
+}
+
+func TestTicketsEpicsIgnoreLabel(t *testing.T) {
+	routes := map[string]string{
+		"repos/o/r/issues?state=open&labels=epic&per_page=100": lines(
+			fakeIssue{n: 1, created: "2026-01-01", labels: []string{"epic", "Student"}, subTotal: 1, title: "Ignored"},
+			fakeIssue{n: 2, created: "2026-02-01", labels: []string{"epic"}, subTotal: 5, subDone: 2, title: "Mixed"},
+			fakeIssue{n: 3, created: "2026-03-01", labels: []string{"epic"}, subTotal: 1, title: "Busy"},
+		),
+		"repos/o/r/issues/1/sub_issues?per_page=100": lines(fakeIssue{n: 10, status: "In progress"}),
+		"repos/o/r/issues/2/sub_issues?per_page=100": lines(
+			fakeIssue{n: 20, status: "In progress", labels: []string{"student"}},
+			fakeIssue{n: 21, status: "Todo", blockedBy: 1, labels: []string{"student"}},
+			fakeIssue{n: 22, state: "closed", labels: []string{"student"}},
+			fakeIssue{n: 23, state: "closed"}, fakeIssue{n: 24, status: "Todo"}),
+		"repos/o/r/issues/3/sub_issues?per_page=100": lines(fakeIssue{n: 30, status: "In review"}),
+	}
+	c, out, _ := ticketsCliFor(&restFakeGh{routes: routes})
+	if err := c.epics(context.Background(), "", nil, []string{"student"}, false); err != nil {
+		t.Fatal(err)
+	}
+	want := "o/r#2 P2 Mixed | 1 / 2 done | 1 ready | 0 in progress | 0 blocked\n" +
+		"o/r#3 P2 Busy | 0 / 1 done | 0 ready | 0 in progress | 0 blocked | in flight\n"
+	if out.String() != want {
+		t.Errorf("got:\n%swant:\n%s", out.String(), want)
+	}
+	out.Reset()
+	if err := c.epics(context.Background(), "", nil, []string{"student"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "o/r#1") || !strings.Contains(out.String(), `"total":2,"closed":1`) {
+		t.Errorf("json: %s", out.String())
+	}
+}
+
+func TestTicketsIgnoreLabelFlagIsRepeatable(t *testing.T) {
+	for _, cmd := range []*cobra.Command{newTicketsListCmd(), newTicketsEpicsCmd()} {
+		if err := cmd.Flags().Parse([]string{"--ignore-label", "student", "--ignore-label", "a, b"}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := cmd.Flags().GetStringArray("ignore-label"); err != nil || !slices.Equal(got, []string{"student", "a, b"}) {
+			t.Errorf("%s: got %q, %v", cmd.Name(), got, err)
+		}
 	}
 }

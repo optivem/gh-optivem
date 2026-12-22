@@ -72,12 +72,12 @@ func (c *ticketsCli) printJSONLines(n int, row func(int) any) error {
 	return nil
 }
 
-func (c *ticketsCli) list(ctx context.Context, repoFlag, status string, asJSON bool) error {
+func (c *ticketsCli) list(ctx context.Context, repoFlag, status string, ignore []string, asJSON bool) error {
 	repo, err := c.repo(repoFlag)
 	if err != nil {
 		return err
 	}
-	rows, err := ticketstatus.List(ctx, c.gh, repo, status, func(w string) { fmt.Fprintln(c.errOut, w) })
+	rows, err := ticketstatus.List(ctx, c.gh, repo, status, ignore, func(w string) { fmt.Fprintln(c.errOut, w) })
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func (c *ticketsCli) move(ctx context.Context, repoFlag, issue, status string) e
 	return ticketstatus.Move(ctx, c.gh, ref, native, func(line string) { fmt.Fprintln(c.out, line) })
 }
 
-func (c *ticketsCli) epics(ctx context.Context, repoFlag string, repos []string, asJSON bool) error {
+func (c *ticketsCli) epics(ctx context.Context, repoFlag string, repos, ignore []string, asJSON bool) error {
 	if len(repos) == 0 {
 		repo, err := c.repo(repoFlag)
 		if err != nil {
@@ -123,7 +123,7 @@ func (c *ticketsCli) epics(ctx context.Context, repoFlag string, repos []string,
 		}
 		repos = []string{repo}
 	}
-	rows, err := ticketstatus.Epics(ctx, c.gh, repos)
+	rows, err := ticketstatus.Epics(ctx, c.gh, repos, ignore)
 	if err != nil {
 		return err
 	}
@@ -147,8 +147,15 @@ func addRepoFlag(cmd *cobra.Command, repo *string) {
 	cmd.Flags().StringVarP(repo, "repo", "R", "", "Repository (owner/repo) instead of the current one")
 }
 
+// addIgnoreLabelFlag adds --ignore-label. Each value is one whole label name,
+// never a comma-separated list: a label name may hold a comma.
+func addIgnoreLabelFlag(cmd *cobra.Command, labels *[]string) {
+	cmd.Flags().StringArrayVar(labels, "ignore-label", nil, "Leave out issues with this label, in any case; repeatable, one label each")
+}
+
 func newTicketsListCmd() *cobra.Command {
 	var repo string
+	var ignore []string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list <status|intake>",
@@ -166,6 +173,10 @@ sub-issues first: the first open epic issue with a sub-issue In progress or In
 review. If the sub-issues cannot be read, a warning says so and the plain order
 is kept.
 
+--ignore-label leaves out the issues with that label before the in-flight epic
+is picked: an epic with it is no epic here, and a sub-issue with it (and what is
+below it) does not make its epic in flight.
+
 --json prints one JSON object per line with number, title, priority, labels,
 assignees, created_at, updated_at, ref, status, workable, open_sub_issues,
 parent, epic, in_flight, order, not_before, author_association and outside.
@@ -174,10 +185,11 @@ decision, opened by the repo's own people, and (except for intake) with no open
 sub-issue.`,
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			exitOnError(defaultTicketsCli().list(cmd.Context(), repo, args[0], asJSON))
+			exitOnError(defaultTicketsCli().list(cmd.Context(), repo, args[0], ignore, asJSON))
 		},
 	}
 	addRepoFlag(cmd, &repo)
+	addIgnoreLabelFlag(cmd, &ignore)
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print one JSON object per ticket (JSON Lines)")
 	return cmd
 }
@@ -224,6 +236,7 @@ no status, and so on up the chain; a parent that is a story is left as it is.`,
 
 func newTicketsEpicsCmd() *cobra.Command {
 	var repo string
+	var ignore []string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "epics [<owner/repo>...]",
@@ -237,14 +250,18 @@ ready counts the open sub-issues in Todo with no open blocker, blocked the open
 sub-issues with one. The in-flight epic (the first with a sub-issue In progress
 or In review) ends its line with "| in flight".
 
+--ignore-label leaves out the epics with that label, and the sub-issues with it
+from every count, before the in-flight epic is picked.
+
 --json prints one JSON object per line with ref, number, title, priority,
 created_at, total, closed, ready, in_progress, in_review, blocked and
 in_flight.`,
 		Run: func(cmd *cobra.Command, args []string) {
-			exitOnError(defaultTicketsCli().epics(cmd.Context(), repo, args, asJSON))
+			exitOnError(defaultTicketsCli().epics(cmd.Context(), repo, args, ignore, asJSON))
 		},
 	}
 	addRepoFlag(cmd, &repo)
+	addIgnoreLabelFlag(cmd, &ignore)
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print one JSON object per epic (JSON Lines)")
 	return cmd
 }

@@ -192,15 +192,16 @@ func subIssues(ctx context.Context, gh ghtracker.GhRunner, repo string, num int)
 }
 
 // openLeaves returns the open sub-issues of an issue, a sub-issue that is a
-// parent itself replaced by its own open sub-issues.
-func openLeaves(ctx context.Context, gh ghtracker.GhRunner, repo string, num, depth int, seen map[string]bool) ([]string, error) {
+// parent itself replaced by its own open sub-issues. A sub-issue with an ignore
+// label is left out with everything below it.
+func openLeaves(ctx context.Context, gh ghtracker.GhRunner, repo string, num, depth int, seen map[string]bool, ignore []string) ([]string, error) {
 	subs, err := subIssues(ctx, gh, repo, num)
 	if err != nil {
 		return nil, err
 	}
 	var leaves []string
 	for _, s := range subs {
-		if s.State != "open" {
+		if s.State != "open" || s.hasAnyLabel(ignore...) {
 			continue
 		}
 		sRepo, ok := repoOfIssue(s.RepositoryURL)
@@ -213,7 +214,7 @@ func openLeaves(ctx context.Context, gh ghtracker.GhRunner, repo string, num, de
 		}
 		seen[ref] = true
 		if s.openSubIssues() > 0 && depth < maxDepth {
-			below, err := openLeaves(ctx, gh, sRepo, s.Number, depth+1, seen)
+			below, err := openLeaves(ctx, gh, sRepo, s.Number, depth+1, seen, ignore)
 			if err != nil {
 				return nil, err
 			}
@@ -257,8 +258,9 @@ const ListIntake = "intake"
 // ListIntake), without `run` tickets, by priority label then oldest, the
 // in-flight epic's sub-issues first among the places epics' sub-issues take. A
 // repository that cannot be read is an error, never an empty list; unreadable
-// sub-issues only drop the epic order, and warn says so.
-func List(ctx context.Context, gh ghtracker.GhRunner, repo, status string, warn func(string)) ([]Ticket, error) {
+// sub-issues only drop the epic order, and warn says so. An issue with an
+// ignore label (any case) is left out before the in-flight epic is picked.
+func List(ctx context.Context, gh ghtracker.GhRunner, repo, status string, ignore []string, warn func(string)) ([]Ticket, error) {
 	if gh == nil {
 		gh = ghtracker.DefaultRunner()
 	}
@@ -274,14 +276,14 @@ func List(ctx context.Context, gh ghtracker.GhRunner, repo, status string, warn 
 	if err != nil {
 		return nil, fmt.Errorf("ticketstatus: list the open issues of %s: %w", repo, err)
 	}
-	all = slices.DeleteFunc(all, boardIssue.isPullRequest)
+	all = slices.DeleteFunc(all, func(i boardIssue) bool { return i.isPullRequest() || i.hasAnyLabel(ignore...) })
 	sort.SliceStable(all, func(a, b int) bool {
 		if pa, pb := all[a].priority(), all[b].priority(); pa != pb {
 			return pa < pb
 		}
 		return all[a].CreatedAt < all[b].CreatedAt
 	})
-	epicOf, inFlight := epicOrder(ctx, gh, repo, all, warn)
+	epicOf, inFlight := epicOrder(ctx, gh, repo, all, ignore, warn)
 
 	rows := []Ticket{}
 	for _, i := range all {
@@ -322,7 +324,7 @@ func List(ctx context.Context, gh ghtracker.GhRunner, repo, status string, warn 
 // epicOrder maps each open sub-issue of the repo's epics to its epic (the
 // first in order wins) and returns the in-flight epic: the first with a
 // sub-issue of this repo In progress or In review. sorted is in list order.
-func epicOrder(ctx context.Context, gh ghtracker.GhRunner, repo string, sorted []boardIssue, warn func(string)) (map[string]string, string) {
+func epicOrder(ctx context.Context, gh ghtracker.GhRunner, repo string, sorted []boardIssue, ignore []string, warn func(string)) (map[string]string, string) {
 	status := map[string]string{}
 	for _, i := range sorted {
 		status[refOf(repo, i.Number)] = i.statusName()
@@ -333,7 +335,7 @@ func epicOrder(ctx context.Context, gh ghtracker.GhRunner, repo string, sorted [
 			continue
 		}
 		epic := refOf(repo, e.Number)
-		members, err := openLeaves(ctx, gh, repo, e.Number, 0, map[string]bool{epic: true})
+		members, err := openLeaves(ctx, gh, repo, e.Number, 0, map[string]bool{epic: true}, ignore)
 		if err != nil {
 			warn(fmt.Sprintf("warning: no epic order: %v", err))
 			return map[string]string{}, ""
@@ -457,8 +459,10 @@ type Epic struct {
 // Epics returns the open `epic` issues of the repos, by priority label then
 // oldest across all of them; the first with a sub-issue In progress or In
 // review is in flight. Ready counts the open sub-issues in Todo with no open
-// blocker. A repository or sub-issue list that cannot be read is an error.
-func Epics(ctx context.Context, gh ghtracker.GhRunner, repos []string) ([]Epic, error) {
+// blocker. A repository or sub-issue list that cannot be read is an error. An
+// epic with an ignore label (any case) is left out, and a sub-issue with one is
+// in none of the counts.
+func Epics(ctx context.Context, gh ghtracker.GhRunner, repos, ignore []string) ([]Epic, error) {
 	if gh == nil {
 		gh = ghtracker.DefaultRunner()
 	}
@@ -472,7 +476,7 @@ func Epics(ctx context.Context, gh ghtracker.GhRunner, repos []string) ([]Epic, 
 			return nil, fmt.Errorf("ticketstatus: list the open epics of %s: %w", repo, err)
 		}
 		for _, i := range issues {
-			if i.isPullRequest() || !i.hasAnyLabel("epic") {
+			if i.isPullRequest() || !i.hasAnyLabel("epic") || i.hasAnyLabel(ignore...) {
 				continue
 			}
 			subs, err := subIssues(ctx, gh, repo, i.Number)
@@ -484,6 +488,13 @@ func Epics(ctx context.Context, gh ghtracker.GhRunner, repos []string) ([]Epic, 
 				CreatedAt: i.CreatedAt, Total: i.SubIssues.Total, Closed: i.SubIssues.Completed,
 			}
 			for _, s := range subs {
+				if s.hasAnyLabel(ignore...) {
+					e.Total--
+					if s.State != "open" {
+						e.Closed--
+					}
+					continue
+				}
 				if s.State != "open" {
 					continue
 				}
