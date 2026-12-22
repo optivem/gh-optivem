@@ -327,3 +327,18 @@ func TestSyncCmd_HelpAndRepoFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestStaleAutostash_UnreadableStateIsAnError(t *testing.T) {
+	_, a, _ := syncClones(t, "")
+	if err := staleAutostash(a); err != nil {
+		t.Fatalf("no rebase state: %v", err)
+	}
+	dir := filepath.Join(a, ".git", "rebase-merge")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "autostash"), "not-a-commit\n")
+	if err := staleAutostash(a); err == nil {
+		t.Error("an autostash that cannot be read must be an error")
+	}
+}

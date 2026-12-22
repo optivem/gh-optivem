@@ -552,17 +552,20 @@ func staleAutostash(repo string) error {
 		return err
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 || entries[0].Name() != "autostash" {
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read the rebase state of %s: %w", repo, err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "autostash" {
 		return nil
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "autostash"))
 	if err != nil {
-		return nil
+		return fmt.Errorf("read the autostash of %s: %w", repo, err)
 	}
 	stash := strings.TrimSpace(string(data))
 	names, err := captureGit(repo, "diff", gitFlagNameOnly, "-z", stash+"^1", stash)
 	if err != nil {
-		return nil
+		return fmt.Errorf("list the files of the autostash %s in %s: %w", stash, repo, err)
 	}
 	if files := splitNul(names); len(files) > 0 {
 		args := []string{"--literal-pathspecs", "diff", gitFlagQuiet, stash, "HEAD", "--"}

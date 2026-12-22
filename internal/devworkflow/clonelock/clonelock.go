@@ -59,7 +59,12 @@ func Acquire(repo string, notes io.Writer) (*Lock, error) {
 	}
 	dir := filepath.Join(gitDir, lockDirName)
 	pidPath := filepath.Join(dir, "pid")
-	start, stale := time.Now(), staleAfter()
+	stale := staleAfter()
+	var (
+		watched os.FileInfo // the lock being waited for, waited for since then
+		since   time.Time
+		missing = time.Now() // since when no lock file could be read
+	)
 	for {
 		l, err := tryAcquire(dir)
 		if err != nil {
@@ -68,25 +73,76 @@ func Acquire(repo string, notes io.Writer) (*Lock, error) {
 		if l != nil {
 			return l, nil
 		}
-		before, statErr := os.Stat(pidPath)
-		if statErr != nil {
-			if time.Since(start) >= stale+time.Minute {
-				return nil, fmt.Errorf("cannot create the clone lock %s: %w", pidPath, statErr)
+		holder, gone, err := judge(dir)
+		if err != nil {
+			if time.Since(missing) >= stale+time.Minute {
+				return nil, fmt.Errorf("cannot create the clone lock %s: %w", pidPath, err)
 			}
 			time.Sleep(10 * time.Millisecond) // just released
 			continue
 		}
-		if holderGone(dir, pidPath) || time.Since(start) >= stale {
-			// Take over only the file that was judged: another waiter may have
-			// replaced it meanwhile.
-			if now, err := os.Stat(pidPath); err == nil && os.SameFile(before, now) {
+		missing = time.Now()
+		if watched == nil || !sameLock(watched, holder) {
+			watched, since = holder, time.Now() // another holder: its own stale time
+		}
+		if gone || time.Since(since) >= stale {
+			if afterJudge != nil {
+				afterJudge()
+			}
+			if takeOver(pidPath, holder) {
 				fmt.Fprintf(notes, "optivem: taking over the stale lock %s\n", dir)
-				removeLockFile(pidPath)
 			}
 			continue
 		}
 		time.Sleep(pollInterval)
 	}
+}
+
+// afterJudge runs between judging a holder and taking its lock over, for tests.
+var afterJudge func()
+
+// judge reads the lock's holder: the identity of the pid file, and whether the
+// process it names is known to be gone. Both come from one open handle, so they
+// are of the same file. The handle is closed again before the takeover, since
+// on Windows an open one blocks the rename.
+func judge(dir string) (holder os.FileInfo, gone bool, err error) {
+	holder, content, err := readLock(filepath.Join(dir, "pid"))
+	if err != nil {
+		return nil, false, err
+	}
+	return holder, holderGone(dir, content), nil
+}
+
+func readLock(pidPath string) (os.FileInfo, string, error) {
+	f, err := os.Open(pidPath)
+	if err != nil {
+		return nil, "", err
+	}
+	defer f.Close()
+	// Not os.Stat: on Windows that reads the file's identity only when it is
+	// compared, from whatever file has the name by then.
+	info, err := f.Stat()
+	if err != nil {
+		return nil, "", err
+	}
+	content, err := io.ReadAll(f)
+	return info, string(content), err
+}
+
+// takeOver removes the lock file if it still is the judged one: another waiter
+// may have replaced it meanwhile.
+func takeOver(pidPath string, judged os.FileInfo) bool {
+	now, _, err := readLock(pidPath)
+	if err != nil || !sameLock(judged, now) {
+		return false
+	}
+	removeLockFile(pidPath)
+	return true
+}
+
+// sameLock compares the time too: a new file may reuse a removed one's inode.
+func sameLock(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime())
 }
 
 // tryAcquire makes one attempt; (nil, nil) means someone else holds the lock.
@@ -165,12 +221,8 @@ func removeMarker(path string) {
 
 // holderGone reports whether the holder is known to be gone. When it cannot be
 // told, the answer is false: the caller waits for the stale time.
-func holderGone(dir, pidPath string) bool {
-	data, err := os.ReadFile(pidPath)
-	if err != nil {
-		return false
-	}
-	text := strings.TrimSpace(string(data))
+func holderGone(dir, content string) bool {
+	text := strings.TrimSpace(content)
 	if text == "" {
 		return markersGone(dir)
 	}

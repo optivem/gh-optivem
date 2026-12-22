@@ -200,3 +200,63 @@ func TestThisLockWaitsForScript(t *testing.T) {
 	_ = cmd.Wait()
 	(<-got).Release()
 }
+
+// Another waiter replaces the judged stale lock just before the takeover. That
+// new lock must stay, for a stale time of its own.
+func TestAcquire_TakesOverOnlyTheJudgedLock(t *testing.T) {
+	repo := newRepo(t)
+	t.Setenv("OPTIVEM_LOCK_STALE", "1")
+	pidPath := filepath.Join(plantPid(t, repo, ""), "pid")
+	var replaced time.Time
+	afterJudge = func() {
+		if !replaced.IsZero() {
+			return
+		}
+		if err := os.Remove(pidPath); err != nil {
+			t.Error(err)
+		}
+		plantPid(t, repo, "")
+		replaced = time.Now()
+	}
+	defer func() { afterJudge = nil }()
+	var notes strings.Builder
+	l, err := Acquire(repo, &notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Release()
+	if held := time.Since(replaced); held < time.Second {
+		t.Errorf("the new holder's lock was taken after %s", held)
+	}
+	if n := strings.Count(notes.String(), "taking over"); n != 1 {
+		t.Errorf("%d takeovers, want 1:\n%s", n, notes.String())
+	}
+}
+
+func TestTakeOver_LeavesAReplacedLock(t *testing.T) {
+	pidPath := filepath.Join(plantPid(t, newRepo(t), "1\n"), "pid")
+	judged, _, err := readLock(pidPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := pidPath + ".new"
+	if err := os.WriteFile(fresh, []byte("2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Same time as the judged file: only the file identity tells them apart.
+	if err := os.Chtimes(fresh, judged.ModTime(), judged.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(fresh, pidPath); err != nil {
+		t.Fatal(err)
+	}
+	if takeOver(pidPath, judged) {
+		t.Error("took over a lock that was not judged")
+	}
+	if data, err := os.ReadFile(pidPath); err != nil || string(data) != "2\n" {
+		t.Errorf("the new lock is gone: %q, %v", data, err)
+	}
+	if now, _, err := readLock(pidPath); err != nil || !takeOver(pidPath, now) {
+		t.Errorf("the judged lock must be taken over (%v)", err)
+	}
+}
