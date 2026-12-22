@@ -24,7 +24,7 @@ ${checklist}
 
 A read of a UI element the system does not show yet (this story builds it) is a **soft read**: it does not wait, and it returns empty/null when the element is absent. A shared driver method is called by the switched-on tests too, so a waiting read in it makes every one of them time out until the story is built. With a soft read they are unaffected, while the story's own disabled tests still fail on the missing value once they are switched on. Add no feature flag and no "is it built yet" condition, and never catch a time-out to get the same effect.
 
-Use the page client's soft reads: `readAttributeIfPresent`, and `readTextIfPresent` next to it (add it in the same shape, in the language's own naming, when the page client lacks it). Reads of elements the system already shows keep waiting.
+Use the page client's soft reads: `readAttributeIfPresent`, and `readTextIfPresent` next to it (add it in the same shape, in the language's own naming, when the page client lacks it). Reads of elements the system already shows keep waiting, and a soft read comes after one of them in the same method (e.g. the order number), so the page has rendered: on a page that is still loading, a soft read returns null for an element that is about to appear.
 
 Before (a waiting read in a shared method: every test that reads order details waits, then fails):
 
