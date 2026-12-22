@@ -99,7 +99,7 @@ func TestLoadRunDispatches_StartedAt(t *testing.T) {
 // readMarker reads the run's current.json; ok is false when it is absent.
 func readMarker(t *testing.T, path string) (currentMarker, bool) {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := readMarkerFile(path, markerReadWait)
 	if os.IsNotExist(err) {
 		return currentMarker{}, false
 	}

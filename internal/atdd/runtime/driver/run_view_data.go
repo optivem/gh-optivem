@@ -137,7 +137,7 @@ type RunCurrent struct {
 // marker that is not valid JSON is an error.
 func LoadRunCurrent(runDir string) (*RunCurrent, error) {
 	path := filepath.Join(runDir, CurrentMarkerFile)
-	data, err := os.ReadFile(path)
+	data, err := readMarkerFile(path, markerReadWait)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil

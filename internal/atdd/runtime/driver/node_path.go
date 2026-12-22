@@ -5,10 +5,13 @@ package driver
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
@@ -154,6 +157,32 @@ func writeCurrentMarker(path string, m currentMarker) error {
 		return fmt.Errorf("rename %s: %w", tmp, err)
 	}
 	return nil
+}
+
+// markerReadWait is how long a read of the marker is retried while the driver
+// is replacing it.
+const markerReadWait = 2 * time.Second
+
+// readMarkerFile reads the marker file at path. On Windows a read that meets
+// the driver's rename of the file fails with a sharing violation: it is tried
+// again until wait is over (optivem/gh-optivem#568). Any other error is
+// returned at once.
+func readMarkerFile(path string, wait time.Duration) ([]byte, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil || !isSharingViolation(err) || !time.Now().Before(deadline) {
+			return data, err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// isSharingViolation tells whether err is Windows' ERROR_SHARING_VIOLATION
+// (32), the file being used by another process. The number means something
+// else on other systems.
+func isSharingViolation(err error) bool {
+	return runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(32))
 }
 
 // startMarkerHeartbeat starts the goroutine that refreshes the marker every
