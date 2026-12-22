@@ -16,6 +16,7 @@ const greeterManifest = `architectures:
     backend: [dotnet, java, typescript]
     frontend: [react]
 test-languages: [dotnet, java, typescript]
+toolchains: {java: 25, dotnet: 11, node: 26}
 `
 
 const testRef = "test-ref"
@@ -80,16 +81,19 @@ test-languages: [typescript]
 
 func TestParseTemplateManifest_Malformed(t *testing.T) {
 	cases := map[string]struct{ yaml, want string }{
-		"empty":            {"", "src is malformed: the file is empty"},
-		"not yaml":         {"architectures: [", "src is malformed"},
-		"unknown key":      {"architecture:\n  monolith:\n    languages: [java]\ntest-languages: [java]\n", "src is malformed"},
-		"no architectures": {"test-languages: [java]\n", "architectures: lists no architecture"},
-		"no languages":     {"architectures:\n  monolith: {}\ntest-languages: [java]\n", "architectures.monolith lists no languages"},
-		"half two-tier":    {"architectures:\n  multitier:\n    backend: [java]\ntest-languages: [java]\n", "needs both backend: and frontend:"},
-		"both shapes":      {"architectures:\n  x:\n    languages: [java]\n    backend: [java]\n    frontend: [react]\ntest-languages: [java]\n", "has both languages: and backend:/frontend:"},
-		"no test langs":    {"architectures:\n  monolith:\n    languages: [java]\n", "test-languages: lists no language"},
-		"unknown lang":     {"architectures:\n  monolith:\n    languages: [rust]\ntest-languages: [java]\n", `names "rust", a language this gh-optivem version has no toolchain check for`},
-		"unknown frontend": {"architectures:\n  multitier:\n    backend: [java]\n    frontend: [vue]\ntest-languages: [java]\n", `names "vue", a frontend framework`},
+		"empty":                 {"", "src is malformed: the file is empty"},
+		"not yaml":              {"architectures: [", "src is malformed"},
+		"unknown key":           {"architecture:\n  monolith:\n    languages: [java]\ntest-languages: [java]\n", "src is malformed"},
+		"no architectures":      {"test-languages: [java]\n", "architectures: lists no architecture"},
+		"no languages":          {"architectures:\n  monolith: {}\ntest-languages: [java]\n", "architectures.monolith lists no languages"},
+		"half two-tier":         {"architectures:\n  multitier:\n    backend: [java]\ntest-languages: [java]\n", "needs both backend: and frontend:"},
+		"both shapes":           {"architectures:\n  x:\n    languages: [java]\n    backend: [java]\n    frontend: [react]\ntest-languages: [java]\n", "has both languages: and backend:/frontend:"},
+		"no test langs":         {"architectures:\n  monolith:\n    languages: [java]\n", "test-languages: lists no language"},
+		"unknown lang":          {"architectures:\n  monolith:\n    languages: [rust]\ntest-languages: [java]\n", `names "rust", a language this gh-optivem version has no toolchain check for`},
+		"toolchain missing":     {"architectures:\n  monolith:\n    languages: [java]\ntest-languages: [java]\ntoolchains: {java: 25, node: 26}\n", "src is malformed: toolchains.dotnet must be set"},
+		"toolchain no number":   {"architectures:\n  monolith:\n    languages: [java]\ntest-languages: [java]\ntoolchains: {java: latest, dotnet: 11, node: 26}\n", "src is malformed"},
+		"toolchain unknown key": {"architectures:\n  monolith:\n    languages: [java]\ntest-languages: [java]\ntoolchains: {java: 25, dotnet: 11, node: 26, go: 1}\n", "src is malformed"},
+		"unknown frontend":      {"architectures:\n  multitier:\n    backend: [java]\n    frontend: [vue]\ntest-languages: [java]\n", `names "vue", a frontend framework`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -95,9 +95,9 @@ so editing it takes effect on the next run with no terminal restart.`,
 // Exits 0 on full success; exits 1 with an aggregated error listing every
 // missing or rejected value.
 //
-// The per-language compiler-presence checks (npm / dotnet / java) follow the
-// languages of the repo's configs (verifyConfigLangs): -c / $GH_OPTIVEM_CONFIG
-// names one, else every gh-optivem.yaml / gh-optivem-*.yaml in the current
+// The per-language toolchain checks (npm / dotnet / java, in the versions the
+// template's template.yaml names) follow the languages of the repo's configs
+// (verifyConfigLangs): -c / $GH_OPTIVEM_CONFIG names one, else every gh-optivem.yaml / gh-optivem-*.yaml in the current
 // directory. --lang overrides that, so a CI preflight job can pin one matrix
 // combo. Outside a repo with configs and without --lang, only the
 // language-agnostic tools (gh, actionlint) and tokens are checked.
@@ -140,6 +140,9 @@ the CLI consumes is present and accepted by its provider.
   npm                 — required when a config (or --lang) uses typescript
   dotnet              — required when a config (or --lang) uses dotnet
   java                — required when a config (or --lang) uses java
+                        For these three the major version must be the one the
+                        toolchains: block of optivem/greeter's template.yaml
+                        names (read from GitHub; a failed read fails the check)
 
 All checks run in parallel; on any failure the command prints every broken
 check and exits non-zero, so the user fixes them in one pass instead of
@@ -208,7 +211,9 @@ func newEnvironmentSetupCmd() *cobra.Command {
 is left for you to do. Unlike 'verify', this command WRITES to your machine.
 
 Installs, when missing: Git Bash, Go, actionlint, Claude Code, and (with
---lang) Node.js, the .NET SDK and a Java JDK. Where an installer declines to
+--lang) Node.js, the .NET SDK and a Java JDK, in the versions the toolchains:
+block of optivem/greeter's template.yaml names. A toolchain in another major
+version counts as missing. Where an installer declines to
 edit PATH (Claude Code's %USERPROFILE%\.local\bin, Go's GOPATH/bin), setup adds
 the directory to your user PATH and prints exactly what it changed.
 

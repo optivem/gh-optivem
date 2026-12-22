@@ -22,13 +22,11 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/kernel/log"
-	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // outputFmt is the trailing "Output:" block appended to probe-failure errors.
@@ -40,7 +38,7 @@ const outputFmt = "Output:\n%s"
 // e.g. "installed" for a PATH-presence check, "valid" for a check that
 // verifies against a provider or a version floor, "running" for a
 // reachability probe. Lifted to package level so the per-language dispatcher
-// (compilerChecksFor) can return []check directly instead of an anonymous
+// (compilerChecksFor, toolchains.go) can return []check directly instead of an anonymous
 // struct that would require a conversion loop at the call site.
 type check struct {
 	name   string
@@ -387,49 +385,10 @@ func claudeCheckSkipped() (bool, error) {
 	return skip, nil
 }
 
-// verifyNpm checks that the npm binary is on PATH. Required for the
-// TypeScript compile sequence (internal/compiler/compiler.go), which runs
-// `npm ci && npx tsc --noEmit` against the tier cwd.
-func verifyNpm() error {
-	if _, err := exec.LookPath("npm"); err != nil {
-		return errors.New("npm not found on PATH.\n    " +
-			toolInstallHint(runtime.GOOS, "Node.js (bundles npm)", wingetNode, "node", npmInstallURL))
-	}
-	return nil
-}
-
-// verifyDotnet checks that the dotnet binary is on PATH. Required for the
-// .NET compile sequence (`dotnet build`).
-func verifyDotnet() error {
-	if _, err := exec.LookPath("dotnet"); err != nil {
-		return errors.New("dotnet not found on PATH.\n    " +
-			toolInstallHint(runtime.GOOS, "the .NET SDK", wingetDotnet, "--cask dotnet-sdk", dotnetInstallURL))
-	}
-	return nil
-}
-
-// verifyJava checks that the java binary is on PATH. Required for the Java
-// compile sequence — gradlew.bat (in-repo) shells out to whatever java is
-// resolved from PATH / JAVA_HOME.
-func verifyJava() error {
-	if _, err := exec.LookPath("java"); err != nil {
-		return errors.New("java not found on PATH.\n    " +
-			toolInstallHint(runtime.GOOS, "a JDK (Temurin recommended)", wingetJava, "--cask temurin", javaInstallURL))
-	}
-	return nil
-}
-
-// The winget packages of the language toolchains: the same ones
-// `environment setup` installs, so a hint and setup never disagree.
-const (
-	wingetNode   = "OpenJS.NodeJS.22"
-	wingetDotnet = "Microsoft.DotNet.SDK.8"
-	wingetJava   = "EclipseAdoptium.Temurin.21.JDK"
-)
-
 // toolInstallHint is the install line for a missing toolchain on goos:
 // winget on Windows (or `gh optivem environment setup`, which runs it),
-// Homebrew on macOS, the download page everywhere (the only line elsewhere).
+// Homebrew on macOS, the download page everywhere (the only line elsewhere,
+// and for a toolchain whose version is unknown).
 func toolInstallHint(goos, what, winget, brew, url string) string {
 	switch goos {
 	case "windows":
@@ -440,33 +399,6 @@ func toolInstallHint(goos, what, winget, brew, url string) string {
 			"Download: " + url
 	}
 	return "Install " + what + ": " + url
-}
-
-// compilerChecksFor returns the local-tool checks required for the given
-// set of languages. Duplicates in langs are deduped — passing
-// ["typescript", "typescript", "java"] returns one npm check and one java
-// check. Unknown language strings are silently skipped (the language-flag
-// validators in resolveLangs / IsValidLang run earlier and reject anything
-// outside the known set, so reaching this dispatcher with an unknown value
-// would be a programmer error, not user input).
-func compilerChecksFor(langs []string) []check {
-	seen := map[string]bool{}
-	var out []check
-	for _, l := range langs {
-		if seen[l] {
-			continue
-		}
-		seen[l] = true
-		switch l {
-		case projectconfig.LangTypescript:
-			out = append(out, check{"npm", verifyNpm, "installed"})
-		case projectconfig.LangDotnet:
-			out = append(out, check{"dotnet", verifyDotnet, "installed"})
-		case projectconfig.LangJava:
-			out = append(out, check{"java", verifyJava, "installed"})
-		}
-	}
-	return out
 }
 
 // dockerProbeTimeout bounds the `docker info` / `docker compose version`

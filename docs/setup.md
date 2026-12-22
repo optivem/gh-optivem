@@ -58,7 +58,7 @@ gh optivem environment setup --lang java,dotnet,typescript
 
 Name only the languages you scaffold with — each one installs a multi-gigabyte toolchain. Omit `--lang` to install just the language-agnostic tools.
 
-It installs, when missing: Git Bash, Go, actionlint, [Claude Code](https://claude.com/claude-code) and the `--lang` toolchains (Java 21, .NET 8, Node.js 22). Where an upstream installer declines to edit `PATH` — Claude Code's `%USERPROFILE%\.local\bin`, Go's `$(go env GOPATH)/bin` — setup adds the directory to your user `PATH` itself and prints exactly what it changed.
+It installs, when missing: Git Bash, Go, actionlint, [Claude Code](https://claude.com/claude-code) and the `--lang` toolchains (a Java JDK, the .NET SDK, Node.js), in the versions the project template needs. To see which versions those are, and whether you have them, run `gh optivem environment verify --lang java,dotnet,typescript`. Where an upstream installer declines to edit `PATH` — Claude Code's `%USERPROFILE%\.local\bin`, Go's `$(go env GOPATH)/bin` — setup adds the directory to your user `PATH` itself and prints exactly what it changed.
 
 Automated on Windows, via `winget`. On macOS and Linux it installs nothing and prints each missing tool's install pointer. Open a fresh shell afterwards so every program sees the new `PATH`.
 

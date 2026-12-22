@@ -440,11 +440,11 @@ func expiryWarning(resp *http.Response, name string) string {
 //     tool_checks.go. bash and docker are unconditional: every scaffold
 //     runs shell commands and runs its system locally through
 //     `docker compose`, whatever it deploys to.
-//   - Per-language compiler presence (npm / dotnet / java) — gated on
-//     `langs`; nil/empty `langs` skips this class entirely, which is the
-//     `gh optivem environment verify` (no --lang) behaviour. With `langs`
-//     populated, each unique entry adds one presence check that runs in
-//     the same parallel fan-out as the rest.
+//   - Per-language toolchains (npm / dotnet / java), in the versions the
+//     template's template.yaml names — gated on `langs`; nil/empty `langs`
+//     skips this class entirely, and the read of template.yaml with it.
+//     With `langs` populated, each unique entry adds one check that runs in
+//     the same parallel fan-out as the rest (toolchainChecks).
 //   - Required env-var presence: DOCKERHUB_TOKEN, SONAR_TOKEN, GHCR_TOKEN,
 //     WORKFLOW_TOKEN, REPO_TOKEN, plus DOCKERHUB_USERNAME (an account
 //     name, not a token).
@@ -468,16 +468,24 @@ func expiryWarning(resp *http.Response, name string) string {
 // failure. On nil return, prints one success line per check via the log
 // package (caller is responsible for log.Init).
 func VerifyEnvironment(langs []string) error {
-	return verifyEnvironmentWithClient(langs, &http.Client{Timeout: tokenAuthTimeout})
+	return verifyEnvironmentWithClient(toolchainChecks(langs), &http.Client{Timeout: tokenAuthTimeout})
+}
+
+// VerifyInitEnvironment is VerifyEnvironment for init: the toolchains of
+// langs must be installed, in whatever version. template is the manifest init
+// scaffolds from; its versions, if it names any, fill the install hints.
+func VerifyInitEnvironment(langs []string, template *TemplateManifest) error {
+	return verifyEnvironmentWithClient(compilerChecksFor(langs, template), &http.Client{Timeout: tokenAuthTimeout})
 }
 
 // verifyEnvironmentWithClient is the testable form of VerifyEnvironment: the
 // caller supplies the *http.Client used for every live provider auth call.
 // Tests substitute a fakeRoundTripper (see token_auth_test.go) so the
 // aggregated-failure surface can be exercised without real network. The
-// public VerifyEnvironment is a one-line wrapper that injects the default
-// timeout-bounded client.
-func verifyEnvironmentWithClient(langs []string, client *http.Client) error {
+// public VerifyEnvironment and VerifyInitEnvironment are one-line wrappers that
+// inject the default timeout-bounded client. langChecks are the per-language
+// toolchain checks, run with the other tool checks.
+func verifyEnvironmentWithClient(langChecks []check, client *http.Client) error {
 	log.Info("Verifying environment...")
 
 	// Phase 1: local tool / compiler presence. These have no dependency on
@@ -531,10 +539,7 @@ func verifyEnvironmentWithClient(langs []string, client *http.Client) error {
 	} else {
 		toolChecks = append(toolChecks, check{"claude", verifyClaude, "installed"})
 	}
-	// Per-language compiler presence, gated on the caller-supplied langs.
-	// Nil/empty langs => no compiler checks (the standalone
-	// `environment verify` surface with no --lang flag).
-	toolChecks = append(toolChecks, compilerChecksFor(langs)...)
+	toolChecks = append(toolChecks, langChecks...)
 
 	log.Section("Tools:")
 	toolFailures := runChecks(toolChecks)

@@ -404,7 +404,7 @@ func runCompilerMissingSubtest(t *testing.T, lang, missingTool, hintSubstr strin
 	}
 	setAllEnvTokens(t)
 
-	err := verifyEnvironmentWithClient([]string{lang}, happyAuthClient())
+	err := verifyEnvironmentWithClient(toolchainChecks([]string{lang}), happyAuthClient())
 	if err == nil {
 		t.Fatalf("expected error when %s is missing for --lang %s, got nil", missingTool, lang)
 	}

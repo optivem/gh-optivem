@@ -10,7 +10,7 @@ import (
 )
 
 func TestInstallTable_EntriesAreComplete(t *testing.T) {
-	all := installTable([]string{projectconfig.LangJava, projectconfig.LangDotnet, projectconfig.LangTypescript})
+	all := installTable([]string{projectconfig.LangJava, projectconfig.LangDotnet, projectconfig.LangTypescript}, testTemplateManifest(t))
 	labels := map[string]int{}
 	for i, tool := range all {
 		labels[tool.label] = i
@@ -35,7 +35,7 @@ func TestInstallTable_EntriesAreComplete(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"GitHub CLI", "Git Bash", "Go", "actionlint", "Claude Code", "Node.js", ".NET SDK", "Java JDK"} {
+	for _, want := range []string{"GitHub CLI", "Git Bash", "Go", "actionlint", "Claude Code", "Node.js 26", ".NET SDK 11", "Java JDK 25"} {
 		if _, ok := labels[want]; !ok {
 			t.Errorf("table is missing %q", want)
 		}
@@ -54,8 +54,8 @@ func TestInstallTable_EntriesAreComplete(t *testing.T) {
 }
 
 func TestInstallTable_LangsAreGatedAndDeduped(t *testing.T) {
-	base := len(installTable(nil))
-	if got := len(installTable([]string{projectconfig.LangJava, projectconfig.LangJava, "cobol"})); got != base+1 {
+	base := len(installTable(nil, nil))
+	if got := len(installTable([]string{projectconfig.LangJava, projectconfig.LangJava, "cobol"}, testTemplateManifest(t))); got != base+1 {
 		t.Errorf("java twice plus an unknown lang added %d tools, want 1", got-base)
 	}
 }

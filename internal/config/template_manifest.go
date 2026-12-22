@@ -49,6 +49,9 @@ type TemplateArch struct {
 type TemplateManifest struct {
 	Architectures map[string]TemplateArch `yaml:"architectures"`
 	TestLanguages []string                `yaml:"test-languages"`
+	// Toolchains is nil when the template names no toolchain versions: init
+	// works without them, `environment setup` and `verify` do not.
+	Toolchains *TemplateToolchains `yaml:"toolchains"`
 	// Source names the file the manifest was read from
 	// (optivem/greeter@<ref>:template.yaml), for error messages.
 	Source string `yaml:"-"`
@@ -58,7 +61,8 @@ type TemplateManifest struct {
 // file in every error. Unknown keys, an empty architecture list, an entry
 // that is neither single-tier nor two-tier, an empty language list, a
 // language with no toolchain check or a frontend framework with no known
-// language are all errors: a manifest init cannot fully use fails loud.
+// language, or a toolchains: block without all its versions are all errors: a
+// manifest init cannot fully use fails loud. No toolchains: block is fine.
 func ParseTemplateManifest(data []byte, source string) (*TemplateManifest, error) {
 	var m TemplateManifest
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -102,6 +106,11 @@ func ParseTemplateManifest(data []byte, source string) (*TemplateManifest, error
 	}
 	if err := checkToolchainLangs(source, "test-languages", m.TestLanguages); err != nil {
 		return nil, err
+	}
+	if m.Toolchains != nil {
+		if err := m.Toolchains.check(source); err != nil {
+			return nil, err
+		}
 	}
 	return &m, nil
 }
@@ -326,7 +335,7 @@ func LoadTemplateManifest(rawRef string) (*TemplateManifest, string, error) {
 	source := templateRepo + "@" + ref + ":" + templateManifestFile
 	data, err := FetchTemplateManifestFn(ref)
 	if err != nil {
-		return nil, "", fmt.Errorf("cannot read %s (init takes its architectures and languages from it): %w", source, err)
+		return nil, "", fmt.Errorf("cannot read %s (the architectures, languages and toolchain versions come from it): %w", source, err)
 	}
 	m, err := ParseTemplateManifest(data, source)
 	if err != nil {

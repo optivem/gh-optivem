@@ -714,11 +714,11 @@ type langChoice struct {
 }
 
 // IsValidLang reports whether s is a language gh-optivem has a toolchain
-// check for (compilerChecksFor): the set `environment verify --lang` and
+// check for (toolchainsFor): the set `environment verify --lang` and
 // LangsFromConfigs accept. Which languages init can scaffold is not this set:
 // it comes from the template's template.yaml (TemplateManifest).
 func IsValidLang(s string) bool {
-	return len(compilerChecksFor([]string{s})) == 1
+	return len(toolchainsFor([]string{s})) == 1
 }
 
 // ToolchainLangs returns the languages IsValidLang accepts, sorted.
@@ -1201,11 +1201,12 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 	mr := deriveMultirepoNames(f.RepoStrategy, f.Arch, f.Owner, repoName)
 
 	// === Phase 2: token presence + provider auth (fail fast before any mutation) ===
-	// Same helper as `gh optivem environment verify`, so init shares one
-	// definition of "valid environment". Aborts before we touch gh / GitHub /
+	// Same checks as `gh optivem environment verify`, except that a language
+	// toolchain only has to be installed: init must also scaffold from a
+	// template that names no toolchain versions. Aborts before we touch gh / GitHub /
 	// SonarCloud for existence checks since this is the most common failure
 	// mode.
-	if err := VerifyEnvironment(collectLangs(lc)); err != nil {
+	if err := VerifyInitEnvironment(collectLangs(lc), template); err != nil {
 		log.FatalExit(err.Error())
 	}
 

@@ -17,6 +17,7 @@ const GreeterManifest = `architectures:
     backend: [dotnet, java, typescript]
     frontend: [react]
 test-languages: [dotnet, java, typescript]
+toolchains: {java: 25, dotnet: 11, node: 26}
 `
 
 // TestRef is the ref StubTemplateManifest resolves every --template-ref to.

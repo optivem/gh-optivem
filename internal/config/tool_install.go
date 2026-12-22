@@ -20,11 +20,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/kernel/log"
-	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // Command-line tokens shared by the install probes and PowerShell calls.
@@ -97,6 +98,12 @@ type installTool struct {
 
 	// needs is the label of a tool that must run first (actionlint needs Go).
 	needs string
+
+	// version, when set, is the version the tool must have for the probe to
+	// pass: a language toolchain in another major version is not good enough.
+	version *versionCheck
+	// wingetCurrent is an alternative to winget; see toolchain.wingetCurrent.
+	wingetCurrent string
 }
 
 // claudeBinDir is where claude.ai/install.ps1 drops claude.exe without
@@ -127,8 +134,8 @@ func goBinDir(r *installer) (string, error) {
 // installTable returns every installable tool, tier 1 and 2, in dependency
 // order: Go before actionlint. Language toolchains are included only for the
 // requested langs (deduped, unknown values skipped — same contract as
-// compilerChecksFor).
-func installTable(langs []string) []installTool {
+// compilerChecksFor), in the versions m names; m may be nil without langs.
+func installTable(langs []string, m *TemplateManifest) []installTool {
 	tools := []installTool{
 		{label: "GitHub CLI", probe: []string{"gh", versionFlag}, tier: tierHumanFinishes,
 			kind: installWinget, winget: "GitHub.cli", docURL: ghInstallURL},
@@ -143,23 +150,12 @@ func installTable(langs []string) []installTool {
 			kind: installPowerShell, script: claudeWindowsInstall,
 			docURL: claudeInstallURL, unixHint: claudeUnixInstall, pathDir: claudeBinDir},
 	}
-	seen := map[string]bool{}
-	for _, l := range langs {
-		if seen[l] {
-			continue
-		}
-		seen[l] = true
-		switch l {
-		case projectconfig.LangTypescript:
-			tools = append(tools, installTool{label: "Node.js", probe: []string{"npm", versionFlag}, tier: tierAuto,
-				kind: installWinget, winget: wingetNode, docURL: npmInstallURL})
-		case projectconfig.LangDotnet:
-			tools = append(tools, installTool{label: ".NET SDK", probe: []string{"dotnet", versionFlag}, tier: tierAuto,
-				kind: installWinget, winget: wingetDotnet, docURL: dotnetInstallURL})
-		case projectconfig.LangJava:
-			tools = append(tools, installTool{label: "Java JDK", probe: []string{"java", "-version"}, tier: tierAuto,
-				kind: installWinget, winget: wingetJava, docURL: javaInstallURL})
-		}
+	for _, tc := range toolchainsFor(langs) {
+		major := tc.major(m.Toolchains)
+		t := installTool{label: fmt.Sprintf("%s %d", tc.label, major), probe: tc.probe, tier: tierAuto,
+			kind: installWinget, winget: forMajor(tc.winget, major), wingetCurrent: tc.wingetCurrent,
+			docURL: tc.docURL, version: tc.version(m)}
+		tools = append(tools, t)
 	}
 	return tools
 }
@@ -213,7 +209,39 @@ func (r *installer) probe(t installTool) error {
 	if out, err := r.run(t.probe[0], t.probe[1:]...); err != nil {
 		return fmt.Errorf("'%s' failed: %w\n%s", strings.Join(t.probe, " "), err, strings.TrimSpace(out))
 	}
+	if t.version != nil {
+		return t.version.run(r.run)
+	}
 	return nil
+}
+
+// firstVersionRegex matches the newest version in the output of
+// `winget show --versions`, which lists one per line, newest first.
+var firstVersionRegex = regexp.MustCompile(`(?m)^\s*(\d+)\.\d`)
+
+// pickPackage settles which winget package installs t. winget gives a Node.js
+// release line its own package only once a newer line replaces it; until then
+// the line is in the "current" package. The one whose newest version has the
+// wanted major is the one to install.
+func (r *installer) pickPackage(t installTool) (string, error) {
+	if t.wingetCurrent == "" || t.version == nil {
+		return t.winget, nil
+	}
+	var tried []string
+	for _, id := range []string{t.winget, t.wingetCurrent} {
+		out, err := r.run("winget", "show", "--id", id, "-e", "--source", "winget", "--versions", "--accept-source-agreements")
+		if err != nil {
+			tried = append(tried, fmt.Sprintf("%s: %v: %s", id, err, strings.TrimSpace(out)))
+			continue
+		}
+		newest := firstVersionRegex.FindStringSubmatch(out)
+		if newest != nil && newest[1] == strconv.Itoa(t.version.want) {
+			return id, nil
+		}
+		tried = append(tried, fmt.Sprintf("%s: its newest version is not %d.x", id, t.version.want))
+	}
+	return "", fmt.Errorf("%s: no winget package found for version %d (%s).\n    %s\n    Install by hand: %s",
+		t.label, t.version.want, t.version.source, strings.Join(tried, "\n    "), t.docURL)
 }
 
 // packageInstalled asks winget's package database whether id is installed.
@@ -228,7 +256,8 @@ func (r *installer) packageInstalled(id string) bool {
 //
 // Windows flow, each step carrying the reasoning of a real clean-room failure:
 //
-//  1. Probe first; a runnable tool is left alone.
+//  1. Probe first; a runnable tool (for a toolchain: in the version the
+//     template names) is left alone.
 //  2. If not on PATH but winget's database lists it, the usual cause is a PATH
 //     that predates the install: refresh and ask again. Installing a package
 //     that is already present cannot succeed (winget answers "no upgrade
@@ -245,6 +274,13 @@ func (r *installer) ensure(t installTool) (installOutcome, error) {
 	}
 	if r.goos != "windows" {
 		return outcomeManual, nil
+	}
+	if t.kind == installWinget {
+		id, err := r.pickPackage(t)
+		if err != nil {
+			return 0, err
+		}
+		t.winget = id
 	}
 	found, err := r.recoverExisting(t)
 	if err != nil {
@@ -270,6 +306,12 @@ func (r *installer) ensure(t installTool) (installOutcome, error) {
 		if pathErr != nil {
 			perr = fmt.Errorf("%v; PATH fix also failed: %v", perr, pathErr)
 		}
+		var mismatch *versionMismatchError
+		if errors.As(perr, &mismatch) {
+			return 0, fmt.Errorf("%s: the old version still answers after the install (%v; install exit: %v).\n    "+
+				"Open a new terminal and run 'gh optivem environment verify'; if it still finds the old version, uninstall that one or put the new one first on PATH.\n    Install output:\n%s\n    Install by hand: %s",
+				t.label, perr, runErr, strings.TrimSpace(out), t.docURL)
+		}
 		return 0, fmt.Errorf("%s is still not runnable after the install (%v; install exit: %v).\n    Install output:\n%s\n    Install by hand: %s",
 			t.label, perr, runErr, strings.TrimSpace(out), t.docURL)
 	}
@@ -294,7 +336,7 @@ func (r *installer) recoverExisting(t installTool) (bool, error) {
 	if t.kind != installWinget || !r.packageInstalled(t.winget) {
 		return false, nil
 	}
-	r.say("%s: in the winget package database (%s) but not runnable from this shell - refreshing PATH and asking again.", t.label, t.winget)
+	r.say("%s: in the winget package database (%s) but this shell does not find it - refreshing PATH and asking again.", t.label, t.winget)
 	if err := r.refreshPath(); err != nil {
 		return false, fmt.Errorf("%s: could not refresh PATH: %w", t.label, err)
 	}
@@ -460,18 +502,25 @@ func persistUserPath(dir string) (bool, error) {
 // decline to write, then run the read-only VerifyEnvironment to report the
 // true remaining state, and finish with what only a human can do.
 //
+// The toolchain versions come from the template's template.yaml. When that
+// cannot be read or names no versions, setup stops before installing anything.
+//
 // The returned error covers installs that were attempted and failed, or whose
 // prerequisite failed. Items that are merely outstanding for the human
 // (Docker, sign-in, credentials) are reported, not returned: they are the
 // expected end state, not a malfunction of setup.
 func SetupEnvironment(langs []string) error {
+	m, err := loadToolchainManifest(langs)
+	if err != nil {
+		return fmt.Errorf("nothing was installed: %w", err)
+	}
 	r := newInstaller(func(format string, args ...any) { log.Infof(format, args...) })
-	return setupEnvironment(r, langs, VerifyEnvironment)
+	return setupEnvironment(r, langs, m, VerifyEnvironment)
 }
 
 // setupEnvironment is the testable form: the installer and the closing verify
 // are supplied by the caller.
-func setupEnvironment(r *installer, langs []string, verify func([]string) error) error {
+func setupEnvironment(r *installer, langs []string, m *TemplateManifest, verify func([]string) error) error {
 	skipClaude, err := claudeCheckSkipped()
 	if err != nil {
 		return err
@@ -481,7 +530,7 @@ func setupEnvironment(r *installer, langs []string, verify func([]string) error)
 	var failures []string
 	var manual []installTool
 	failed := map[string]bool{}
-	for _, t := range installTable(langs) {
+	for _, t := range installTable(langs, m) {
 		if t.label == "Claude Code" && skipClaude {
 			log.Info("Skipping Claude Code (" + skipClaudeCheckEnv + " set).")
 			continue

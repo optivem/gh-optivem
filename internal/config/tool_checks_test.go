@@ -6,9 +6,8 @@ import (
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
-// TestCompilerChecksFor covers the dispatcher in isolation; the underlying
-// verifyNpm/verifyDotnet/verifyJava are thin exec.LookPath wrappers (stdlib
-// smoke tests, no logic of ours) and are intentionally not exercised here.
+// TestCompilerChecksFor covers the dispatcher in isolation; the checks
+// themselves are covered in toolchains_test.go.
 func TestCompilerChecksFor(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -44,7 +43,7 @@ func TestCompilerChecksFor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := compilerChecksFor(tt.langs)
+			got := compilerChecksFor(tt.langs, nil)
 			if len(got) != len(tt.wantNames) {
 				t.Fatalf("compilerChecksFor(%v) returned %d checks, want %d (names: %v)",
 					tt.langs, len(got), len(tt.wantNames), namesOf(got))

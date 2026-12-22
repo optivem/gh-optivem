@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Check every local tool this repo uses and print an install hint for each missing one.
+# Check the local tools this repo uses and print an install hint for each missing one.
+# The language toolchains (.NET, Java, Node.js) are not checked here: run gh optivem environment verify
 # Required (build and tests) missing -> exit 1. Optional (cloud work) missing -> warning only.
-# Usage: ./check-prereqs.sh           all tools
+# Usage: ./check-prereqs.sh           Docker, gh and the cloud tools
 #        ./check-prereqs.sh --cloud   only the cloud tools, all required (used by setup-gcp.sh)
 
 # Print the install command for the detected OS (reproducible route: reopen the repo in the devcontainer)
@@ -70,9 +71,6 @@ if [[ "$CLOUD" == true ]]; then
   cloud_kind=required
 else
 echo "Required (build and tests):"
-check required ".NET SDK 11" "dotnet --list-sdks" '^11\.' "" "" Microsoft.DotNet.SDK.11 dotnet-sdk "https://dotnet.microsoft.com/download/dotnet/11.0"
-check required "JDK 21" "java -version" '^21\.' "" "" Microsoft.OpenJDK.21 openjdk@21 "https://learn.microsoft.com/java/openjdk/download"
-check required "Node.js 26" "node --version" '^26\.' "" "" OpenJS.NodeJS.LTS node@26 "https://nodejs.org/en/download"
 check required "Docker" "docker --version" "" "docker info" running Docker.DockerDesktop --cask\ docker "https://docs.docker.com/engine/install/" "start Docker Desktop (or the Docker daemon)"
 check_gh
 check required "gh optivem extension" "gh extension list | grep optivem/gh-optivem" "" "" "" "" "" "gh extension install optivem/gh-optivem"
