@@ -154,6 +154,10 @@ reviewed before it is pushed (a clean repo is not synced either).
 ` + "`--files-only`" + ` refuses a ` + pathsFlag + ` entry that is a directory (it would sweep in
 another session's edits); list the files instead.
 
+A Claude-made commit with a generic message ("Sync changes", "Update", "WIP")
+that touches product code is refused. The clone's productCodePaths setting names
+that code (default: src/**, system/**, system-test/**).
+
 ` + "`--yes`" + ` skips the per-repo confirmation; required when stdin is not a TTY.
 
 Under ` + "`--yes`" + ` the stray-file foot-gun is opt-in on two orthogonal axes,
@@ -814,7 +818,7 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 	if msg == "" {
 		return false, errMissingMsg()
 	}
-	if err := refuseGenericMessage(msg, opts.Trailers, mine); err != nil {
+	if err := refuseGenericMessage(repo, msg, opts.Trailers, mine); err != nil {
 		return false, &codedError{code: exitRefused, err: err}
 	}
 	// A commit limited to paths takes each file's mode from the working tree,
@@ -972,7 +976,7 @@ func commitAllInRepo(repo, msg string, opts commitOptions) (bool, error) {
 	if msg == "" {
 		return false, errMissingMsg()
 	}
-	if err := refuseGenericMessage(msg, opts.Trailers, statusFiles(status)); err != nil {
+	if err := refuseGenericMessage(repo, msg, opts.Trailers, statusFiles(status)); err != nil {
 		return false, &codedError{code: exitRefused, err: err}
 	}
 	fmt.Print(status)

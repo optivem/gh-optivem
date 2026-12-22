@@ -1745,7 +1745,44 @@ func TestCommitPaths_GenericClaudeMessageOnProductCode_Refused(t *testing.T) {
 	}
 }
 
+// A repo's productCodePaths replaces the default globs; without it they apply.
+func TestRefuseGenericMessage_ProductCodePathsSetting(t *testing.T) {
+	setHome(t)
+	claude := []string{"Co-Authored-By: Claude <noreply@anthropic.com>"}
+	for _, tc := range []struct {
+		name, settings, file string
+		refuse               bool
+	}{
+		{"not set: default glob", `{}`, "src/a.go", true},
+		{"not set: other folder", `{}`, "lib/a.go", false},
+		{"set: its glob", `{"productCodePaths": ["lib/**"]}`, "lib/a.go", true},
+		{"set: the default is gone", `{"productCodePaths": ["lib/**"]}`, "src/a.go", false},
+		{"empty: no product code", `{"productCodePaths": []}`, "src/a.go", false},
+		{"not a list", `{"productCodePaths": "lib/**"}`, "docs/a.md", true},
+	} {
+		repo := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(repo, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(repo, ".claude", "optivem.json"), tc.settings)
+		err := refuseGenericMessage(repo, "WIP", claude, []string{tc.file})
+		if (err != nil) != tc.refuse {
+			t.Errorf("%s: refuse=%v, got %v", tc.name, tc.refuse, err)
+		}
+	}
+}
+
+// setHome keeps the user's own settings file out of a test.
+func setHome(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
 func TestRefuseGenericMessage(t *testing.T) {
+	setHome(t)
+	repo := t.TempDir()
 	claude := []string{"Co-Authored-By: Claude <noreply@anthropic.com>"}
 	cases := []struct {
 		name     string
@@ -1760,7 +1797,7 @@ func TestRefuseGenericMessage(t *testing.T) {
 		{"specific", "Add retry (o/r#1)", claude, []string{"src/a.go"}, false},
 	}
 	for _, tc := range cases {
-		err := refuseGenericMessage(tc.msg, tc.trailers, tc.files)
+		err := refuseGenericMessage(repo, tc.msg, tc.trailers, tc.files)
 		if (err != nil) != tc.refuse {
 			t.Errorf("%s: refuse=%v, got %v", tc.name, tc.refuse, err)
 		}
