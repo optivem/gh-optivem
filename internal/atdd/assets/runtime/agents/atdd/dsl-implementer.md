@@ -22,6 +22,11 @@ This dispatch implements DSL for the **`${test-category}`** test layer.
 
 > **Consistent alias resolution.** Every assertion or lookup helper that takes a value which may be a scenario alias (a SKU, coupon code, order number, …) must resolve it through `useCaseContext.getParamValue(...)` before comparing or looking up — exactly like the existing sibling verification behind `hasAppliedCoupon` (its `appliedCouponCode(...)` verification resolves the alias via `getContext().getParamValue(...)`). Never compare the raw argument: the scenario passes the alias, while the system holds the resolved value, so a raw match fails even when the behavior is correct.
 
+> **Soft reads of elements the story hasn't built yet.** A value read from a UI element the system does not show yet (this story builds it) arrives empty/null: its driver read is a soft read (no wait, null when the element is absent, e.g. `readTextIfPresent` next to `readAttributeIfPresent`). Pass that null through and let only the story's own assertion fail on it; a shared DSL step must not require, parse or default the value, or the switched-on tests that use the step break. Add no feature flag. Never call a new driver method (a throwing `TODO` stub) from a step the switched-on tests use: add an optional field to the DTO the existing read already returns.
+>
+> Before (a shared step, so every test that views an order fails): `var fee = driver.getShippingFee(orderNumber).orElseThrow();` in `viewOrder()`.
+> After: `viewOrder()` keeps the DTO's `shippingFee` as it came (null until built), and only the story's `hasShippingFee(expected)` compares it.
+
 ## Inputs
 
 ### Scope

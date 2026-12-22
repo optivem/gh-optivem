@@ -383,3 +383,22 @@ func TestPrompt_PreparerDraftsOnlyRoutineStories(t *testing.T) {
 		}
 	}
 }
+
+// TestPrompt_DriverWritersUseSoftReads: every agent that writes the system
+// drivers (and the DSL over them) reads a UI element the story hasn't built
+// yet without waiting, so the switched-on tests that share the method keep
+// passing (optivem/gh-optivem#585).
+func TestPrompt_DriverWritersUseSoftReads(t *testing.T) {
+	set := DefaultAgentSet()
+	for _, name := range []string{"story-test-writer", "system-driver-adapter-implementer", "system-driver-adapter-updater", "dsl-implementer"} {
+		body, err := set.Prompt(name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, want := range []string{"soft read", "hasn't built yet", "`readTextIfPresent`", "`readAttributeIfPresent`", "switched-on tests", "no feature flag", "Before (", "After"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: the prompt does not say %q", name, want)
+			}
+		}
+	}
+}
