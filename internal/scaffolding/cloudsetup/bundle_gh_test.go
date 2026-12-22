@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -145,5 +146,26 @@ func TestEveryVariableAndSecretCallNamesItsRepo(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProductionStageHasNoReleaseEnvironment(t *testing.T) {
+	bash, err := findBash()
+	if err != nil {
+		t.Skipf("no bash: %v", err)
+	}
+	script := bundleScript(t, "terraform/state-backend.sh") + "\ngithub_environments_for production monolith-java multitier-dotnet\n"
+	path := filepath.Join(t.TempDir(), "envs.sh")
+	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(bash, filepath.ToSlash(path)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	got := strings.Fields(string(out))
+	want := []string{"production", "monolith-java-production", "multitier-dotnet-production"}
+	if !slices.Equal(got, want) {
+		t.Errorf("production stage environments = %q, want %q", got, want)
 	}
 }

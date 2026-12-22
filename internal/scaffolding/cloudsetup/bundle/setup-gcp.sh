@@ -24,7 +24,7 @@ set -euo pipefail
 #   state (prefix <owner/repo>/<name>) and GitHub Environment variables (GCP_PROJECT_ID, GCP_REGION,
 #   GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT) on every GitHub Environment of the stage:
 #     acceptance: acceptance, <architecture>-<language>-acceptance     qa: qa, <architecture>-<language>-qa
-#     production: production, production-release, <architecture>-<language>-production
+#     production: production, <architecture>-<language>-production
 #     any other name: a GitHub Environment of that name
 #   With database.provider neon, acceptance, qa and production also get their own Neon role, <system>_<env>, which owns
 #   only that environment's databases, and its credentials in the project's <system>-db secret (terraform/neon.sh)

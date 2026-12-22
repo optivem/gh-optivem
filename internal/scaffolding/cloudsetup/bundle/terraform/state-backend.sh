@@ -107,7 +107,6 @@ github_environments_for() {
       for flavor in "$@"; do echo "${flavor}-${env}"; done ;;
     production)
       echo "production"
-      echo "production-release"
       for flavor in "$@"; do echo "${flavor}-production"; done ;;
     *) echo "$env" ;;
   esac
