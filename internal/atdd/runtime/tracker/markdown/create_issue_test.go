@@ -80,7 +80,7 @@ func TestLinkBlocker_RecordsBlockedByOnce(t *testing.T) {
 // Every canonical status has its own folder (optivem/gh-optivem#389, #468).
 func TestStatusDirs_OnePerStatus(t *testing.T) {
 	want := []string{"backlog", "selection-in-review", "selected",
-		"acceptance-criteria-in-progress", "acceptance-criteria-drafted",
+		"acceptance-criteria-in-progress", "acceptance-criteria-prepared",
 		"acceptance-criteria-in-review", "acceptance-criteria-approved",
 		"acceptance-tests-in-progress", "acceptance-tests-drafted",
 		"acceptance-tests-in-review", "acceptance-tests-blocked",

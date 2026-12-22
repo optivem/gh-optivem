@@ -234,7 +234,7 @@ type Options struct {
 	// open questions from the previous Align round (plan 20261109-1255),
 	// stamped by refine-backlog-item's RECORD_REFINEMENT_FEEDBACK into
 	// ctx.State as "refinement-feedback". Rendered into
-	// ${refinement-feedback-section} so the acceptance-criteria-refiner
+	// ${refinement-feedback-section} so the acceptance-criteria-preparer
 	// knows it is on a refine round. Empty on the first (draft) round; the
 	// section then renders as nothing.
 	RefinementFeedback string
@@ -1554,14 +1554,14 @@ func renderTraceabilitySection(scenarioCriteria string) string {
 }
 
 // renderRefinementFeedbackSection renders the previous Align round's feedback
-// for the acceptance-criteria-refiner (plan 20261109-1255). Empty on the
+// for the acceptance-criteria-preparer (plan 20261109-1255). Empty on the
 // first round, so the prompt shows no section.
 func renderRefinementFeedbackSection(feedback string) string {
 	if strings.TrimSpace(feedback) == "" {
 		return ""
 	}
 	return "### Feedback from the previous round\n\n" +
-		"This is a refine round: the Three Amigos reviewed your previous draft and have not agreed yet. Your previous draft is already in the parsed-concepts file. Address this feedback and settle the open questions; change nothing else.\n\n" +
+		"This is a refine round: the Three Amigos have met and have not approved yet. The feedback is what they settled in their discovery, or what they want changed in the criteria you wrote; anything you wrote is already in the parsed-concepts file. Write up the acceptance criteria from it and change nothing else; a question it does not answer stays an open question.\n\n" +
 		strings.TrimSpace(feedback) + "\n"
 }
 

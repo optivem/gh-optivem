@@ -259,7 +259,7 @@ func renderMatrixOptsExt(arch, surface, channel string, noExternal bool) Options
 		// Reviewer findings a Red writer re-dispatch renders into
 		// ${review-findings-section} (plan 20261109-1257).
 		ReviewFindings: "FooTest.java: scenario line `Then the order succeeds` has no assertion",
-		// Previous Align round's feedback the acceptance-criteria-refiner
+		// Previous Align round's feedback the acceptance-criteria-preparer
 		// renders into ${refinement-feedback-section} (plan 20261109-1255).
 		RefinementFeedback: "Three Amigos feedback: the fee applies per order, not per item\nOpen questions from the previous round:\n- Is the fee waived for orders over $100?",
 		// Operator feedback from a declined redo gate, rendered into

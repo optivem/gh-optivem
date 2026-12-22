@@ -166,7 +166,7 @@ processes:
         name: "Dispatch the Agent"
         params:
           task-name: refine-acceptance-criteria
-          agent: acceptance-criteria-refiner
+          agent: acceptance-criteria-preparer
           category: human
         scope: none
       - id: END
@@ -1575,17 +1575,17 @@ func TestClaudeRunDispatch_ScopeNoneDispatch_DoesNotSeedEnvelope(t *testing.T) {
 	claudeFake := &fakeClaude{}
 	opts := newDriverOpts(clauderun.Deps{Claude: claudeFake, Git: gitFake})
 	opts.RepoPath = tmpRepo
-	// Dispatch the real scope: none agent (acceptance-criteria-refiner) so the
+	// Dispatch the real scope: none agent (acceptance-criteria-preparer) so the
 	// rendered prompt omits the load-bearing ${scope-block} the writer body
 	// carries; the MID-scope lookup (task-name) is repointed to match below.
-	yamlSrc := strings.Replace(minimalYAML, "agent: acceptance-test-writer", "agent: acceptance-criteria-refiner", 1)
+	yamlSrc := strings.Replace(minimalYAML, "agent: acceptance-test-writer", "agent: acceptance-criteria-preparer", 1)
 	fn := buildEngineWithRunStateYAML(t, opts, defaultTestConfig(), rs, yamlSrc)
 
 	ctx := newCtxWithIssue()
 	// Point the scope lookup (scopeKey = task-name) at the scope: none MID.
 	ctx.Params["task-name"] = "refine-acceptance-criteria"
 	ctx.Params["category"] = "human"
-	// acceptance-criteria-refiner's body references ${parsed-concepts}
+	// acceptance-criteria-preparer's body references ${parsed-concepts}
 	// (load-bearing); parse-ticket seeds it in production.
 	ctx.Set("parsed_concepts", "- placeholder concept")
 
@@ -1601,6 +1601,18 @@ func TestClaudeRunDispatch_ScopeNoneDispatch_DoesNotSeedEnvelope(t *testing.T) {
 	}
 }
 
+// A process file that names a renamed agent's old name still binds
+// (optivem/gh-optivem#569).
+func TestRegisterAgentDispatchers_RenamedAgents(t *testing.T) {
+	reg := agents.New()
+	registerAgentDispatchers(reg, nil)
+	for old := range agents.RenamedAgents {
+		if reg.Lookup(old) == nil {
+			t.Errorf("the old name %q is not registered", old)
+		}
+	}
+}
+
 // buildEngineWithRunState is buildEngine + a real runState so dispatchPaths
 // emits non-empty per-dispatch paths. Used by tests that exercise the
 // outputs-channel wiring (plan 20260528-1150).
@@ -1611,7 +1623,7 @@ func buildEngineWithRunState(t *testing.T, opts Options, cfg *projectconfig.Conf
 
 // buildEngineWithRunStateYAML is buildEngineWithRunState over a caller-supplied
 // YAML, for tests that need the main user-task to dispatch a different agent
-// (e.g. the scope: none acceptance-criteria-refiner, whose prompt body omits
+// (e.g. the scope: none acceptance-criteria-preparer, whose prompt body omits
 // the load-bearing ${scope-block}).
 func buildEngineWithRunStateYAML(t *testing.T, opts Options, cfg *projectconfig.Config, rs *runState, yamlSrc string) statemachine.NodeFn {
 	t.Helper()

@@ -288,7 +288,7 @@ func TestSetStatus_EveryStatus(t *testing.T) {
 		tracker.StatusSelectionInReview:            {"In review", "status:selection-in-review"},
 		tracker.StatusSelected:                     {"Todo", "status:selected"},
 		tracker.StatusAcceptanceCriteriaInProgress: {"In progress", "status:acceptance-criteria-in-progress"},
-		tracker.StatusAcceptanceCriteriaDrafted:    {"In review", "status:acceptance-criteria-drafted"},
+		tracker.StatusAcceptanceCriteriaPrepared:   {"In review", "status:acceptance-criteria-prepared"},
 		tracker.StatusAcceptanceCriteriaInReview:   {"In review", "status:acceptance-criteria-in-review"},
 		tracker.StatusAcceptanceCriteriaApproved:   {"Todo", "status:acceptance-criteria-approved"},
 		tracker.StatusAcceptanceTestsInProgress:    {"In progress", "status:acceptance-tests-in-progress"},

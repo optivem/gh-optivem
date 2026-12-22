@@ -6,7 +6,7 @@ the inner / contract loop (see `escc-format.md`). It states user-observable,
 end-to-end behaviour in Gherkin `Given` / `When` / `Then` form.
 
 This file is the canonical, pinned vocabulary. Authors write it directly; the
-`acceptance-criteria-refiner` (rewriter) and the `acceptance-test-writer`
+`acceptance-criteria-preparer` (write-up) and the `acceptance-test-writer`
 (translator) are the only interpreters. `parse-ticket` stays dumb — it reads
 only the section's *presence* and passes the body through verbatim; it does not
 interpret the `Feature` / `Rule` / `Scenario` structure (it only validates the
@@ -118,9 +118,9 @@ forChannels(ChannelType.UI, ChannelType.API)(() => {
   `Background:` block is explicitly out of scope; do not author one and do not
   rely on it. Per-scenario `Given` steps are the only supported setup.
 
-## Refiner ↔ writer contract
+## Preparer ↔ writer contract
 
-- **`acceptance-criteria-refiner`** — **preserves** author-written `Rule:`
+- **`acceptance-criteria-preparer`** — **preserves** author-written `Rule:`
   grouping. It never flattens a rule into a bare scenario list, places every
   edited/added scenario under the correct `Rule:`, and applies its coverage
   rubric and `@isolated` tagging *within* rules. In v1 it does **not** invent

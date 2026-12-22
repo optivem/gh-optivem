@@ -213,7 +213,7 @@ processes:
         process: refine-backlog-item
         name: "Refine Backlog Item"
 
-      # The person confirms or corrects the refiner's proposed use case
+      # The person confirms or corrects the preparer's proposed use case
       # (UC-NNN) and the close ready stories in the same sitting; the tag goes
       # on the criteria and the close stories on a `Related:` line in the
       # ticket body (optivem/gh-optivem#297). No proposal (a bug, a task):
@@ -507,22 +507,26 @@ processes:
       - {from: REDESIGN_EXTERNAL_SYSTEM_STRUCTURE, to: GATE_REFACTOR_TYPE_CHOICE}
       - {from: REVIEW_CODE_AND_ARCHITECTURE,       to: GATE_REFACTOR_TYPE_CHOICE}
 
-  # Align loop (plan 20261109-1255). The refiner drafts the criteria; its
-  # human-tier POST approval is the Three Amigos' verdict (no separate review
-  # node: one prompt per round). refine-acceptance-criteria passes
+  # Align loop (plan 20261109-1255). The agent prepares (what the product does
+  # today, conflicts, open questions), the Three Amigos discover the criteria,
+  # the agent writes up what they settled and they approve; only a routine story
+  # (no open question, no conflict) gets drafted criteria in the first round
+  # (optivem/gh-optivem#569). The agent's human-tier POST approval is the Three
+  # Amigos' verdict (no separate review node: one prompt per round).
+  # refine-acceptance-criteria passes
   # `return-on-post-rejection`, so a "no" returns here instead of halting
   # the run, and GATE_AC_AGREED routes on the same approval-outcome:
   #
   #   agreed      -> REFINE_BACKLOG_ITEM_END (refine-ticket then marks READY)
-  #   not agreed  -> RECORD_REFINEMENT_FEEDBACK asks what should change and
-  #                  hands it, with the refiner's open questions, to the next
+  #   not agreed  -> RECORD_REFINEMENT_FEEDBACK asks what they settled and
+  #                  hands it, with the preparer's open questions, to the next
   #                  round's ${refinement-feedback}; then loops back.
   #
   # A declined PRE approval also leaves approval-outcome "rejected", so it
   # counts as "not agreed": READY is set only after a "yes".
   #
   # Loop cap: 5 refinement rounds (max-visits on REFINE_ACCEPTANCE_CRITERIA).
-  # The 6th arrival skips the refiner and goes to REPORT_UNRESOLVED_REFINEMENT,
+  # The 6th arrival skips the preparer and goes to REPORT_UNRESOLVED_REFINEMENT,
   # which prints the unresolved questions, then halts at
   # AC_REFINEMENT_EXHAUSTED (same pattern as FIX_LOOP_EXHAUSTED).
   refine-backlog-item:
@@ -4949,7 +4953,7 @@ processes:
   # Engine.IsScopeNone). Plan 20260526-1448 Item 9 moved the SSoT here
   # from the prompt frontmatter.
   #
-  # `open-questions` (optional): what the refiner could not settle alone.
+  # `open-questions` (optional): what the preparer could not settle alone.
   # RECORD_REFINEMENT_FEEDBACK carries it into the next round; the loop-cap
   # halt prints it (plan 20261109-1255).
   refine-acceptance-criteria:
@@ -4983,7 +4987,7 @@ processes:
         name: "Dispatch the Agent"
         params:
           task-name: refine-acceptance-criteria
-          agent: acceptance-criteria-refiner
+          agent: acceptance-criteria-preparer
           # human tier: always-engage contract step.
           category: human
           # A POST "no" means "the Three Amigos have not agreed yet":

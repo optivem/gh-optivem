@@ -187,6 +187,7 @@ type Tuning struct {
 // dialect — callers run statemachine.ExpandParams against the live
 // ticket context before passing the result to `claude -p`.
 func (s *AgentSet) Prompt(name string) (string, error) {
+	name = CanonicalName(name)
 	data, err := fs.ReadFile(s.fsys, s.root+"/"+name+".md")
 	if err != nil {
 		return "", fmt.Errorf("agents: no embedded prompt for %q", name)
@@ -208,6 +209,22 @@ func (s *AgentSet) Prompt(name string) (string, error) {
 		prompt += "\n\n" + esccFormat
 	}
 	return prompt + "\n", nil
+}
+
+// RenamedAgents maps the old name of a renamed agent to its new one, so a
+// process file that still names the old one keeps working
+// (optivem/gh-optivem#569).
+var RenamedAgents = map[string]string{
+	"acceptance-criteria-refiner": "acceptance-criteria-preparer",
+}
+
+// CanonicalName is the current name of the agent name: its new name when it
+// was renamed, else name itself.
+func CanonicalName(name string) string {
+	if n, ok := RenamedAgents[name]; ok {
+		return n
+	}
+	return name
 }
 
 // isFixer reports whether name is one of the failure-kind fixer agents.
@@ -256,6 +273,7 @@ func (s *AgentSet) HeadlessSuffix() string { return headlessSuffix }
 // on a mechanical-scaffolding agent is exactly the cost-spike class
 // this whole mechanism was added to prevent.
 func (s *AgentSet) LoadTuning(name string) (Tuning, error) {
+	name = CanonicalName(name)
 	data, err := fs.ReadFile(s.fsys, s.root+"/"+name+".md")
 	if err != nil {
 		return Tuning{}, fmt.Errorf("agents: no embedded prompt for %q", name)

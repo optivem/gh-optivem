@@ -18,9 +18,9 @@ import (
 
 // State keys of the Align loop in refine-backlog-item (plan 20261109-1255).
 //
-// CtxKeyOpenQuestions is the refiner's optional `open-questions` output: what
+// CtxKeyOpenQuestions is the preparer's optional `open-questions` output: what
 // it could not settle alone (a rule without an agreed example, a contradiction
-// with a use case). CtxKeyRefinementFeedback is what the next refiner round
+// with a use case). CtxKeyRefinementFeedback is what the next round
 // reads as ${refinement-feedback}.
 const (
 	CtxKeyOpenQuestions      = "open-questions"
@@ -29,12 +29,12 @@ const (
 
 // refinementFeedbackPrompt is asked after the Three Amigos answer "no" at the
 // refiner's POST approval.
-const refinementFeedbackPrompt = "The Three Amigos have not agreed yet. What should change in the acceptance criteria? (one line; empty re-runs on the refiner's open questions only): "
+const refinementFeedbackPrompt = "The Three Amigos have not agreed yet. What did their discovery settle, or what should change in the acceptance criteria? (one line; empty re-runs on the open questions only): "
 
 // recordRefinementFeedback is refine-backlog-item's RECORD_REFINEMENT_FEEDBACK
 // service task, on GATE_AC_AGREED's "not agreed" branch before the loop back
 // to REFINE_ACCEPTANCE_CRITERIA. It asks the operator what should change and
-// stores that answer, with the open questions the refiner raised this round,
+// stores that answer, with the open questions the preparer raised this round,
 // as the next round's refinement-feedback.
 //
 // open-questions is cleared: it is an optional output, so a value left over
@@ -63,7 +63,7 @@ func (a actions) reportUnresolvedRefinement(ctx *statemachine.Context) statemach
 	return statemachine.Outcome{}
 }
 
-// renderRefinementFeedback formats one round's feedback for the refiner.
+// renderRefinementFeedback formats one round's feedback for the preparer.
 func renderRefinementFeedback(answer, openQuestions string) string {
 	var b strings.Builder
 	b.WriteString("Three Amigos feedback: ")
@@ -88,11 +88,11 @@ func renderRefinementFeedback(answer, openQuestions string) string {
 
 // State keys of the use case proposal in refine-ticket (optivem/gh-optivem#297).
 //
-// The refiner proposes, for a story, the use case it changes (CtxKeyUseCase, a
+// The preparer proposes, for a story, the use case it changes (CtxKeyUseCase, a
 // `UC-NNN` id, with one line of why in CtxKeyUseCaseWhy) and the ready (Todo)
 // stories of the same repo that share that use case or are functionally close
 // (CtxKeyRelatedStories, one `<ref> - <why>` line per story). All three are
-// optional refiner outputs: a bug or a task refinement proposes none, and
+// optional preparer outputs: a bug or a task refinement proposes none, and
 // CONFIRM_USE_CASE_AND_RELATED then does nothing. After the person confirmed,
 // CtxKeyUseCase holds the confirmed id and CtxKeyRelatedStories the confirmed
 // refs, comma-separated.
@@ -100,7 +100,7 @@ const (
 	CtxKeyUseCase        = "use-case"
 	CtxKeyUseCaseWhy     = "use-case-why"
 	CtxKeyRelatedStories = "related-stories"
-	// CtxKeyDesignBoundaries is the refiner's optional flag for the design
+	// CtxKeyDesignBoundaries is the preparer's optional flag for the design
 	// review (optivem/gh-optivem#557): one line per boundary the story
 	// changes, none for a story that changes no boundary.
 	CtxKeyDesignBoundaries = "design-boundaries"
@@ -131,7 +131,7 @@ var (
 // scenario of the Acceptance Criteria, and a `Related:` line with the close
 // stories' refs at the end of the Description. A story with no close ready
 // story gets no `Related:` line (an old one is removed), so it runs with k = 1.
-// An unchanged body is not written back. The refiner's flag for the design
+// An unchanged body is not written back. The preparer's flag for the design
 // review is confirmed or cleared first (confirmDesign).
 func (a actions) confirmUseCaseAndRelated(ctx *statemachine.Context) statemachine.Outcome {
 	if err := a.confirmDesign(ctx); err != nil {
@@ -204,12 +204,12 @@ func (a actions) confirmUseCaseAndRelated(ctx *statemachine.Context) statemachin
 	return statemachine.Outcome{}
 }
 
-// confirmDesign shows the person the boundaries the refiner says the story
+// confirmDesign shows the person the boundaries the preparer says the story
 // changes and asks whether its design is reviewed before the code
 // (optivem/gh-optivem#557). Kept: the ticket gets a Design Note section with
 // them, which is the flag; a note already there is kept, gets the boundaries it
 // misses and, when it was approved, is reviewed again. Cleared: the ticket
-// has none. A story the refiner did not flag is not asked about.
+// has none. A story the preparer did not flag is not asked about.
 func (a actions) confirmDesign(ctx *statemachine.Context) error {
 	boundaries := nonEmptyLines(ctx.GetString(CtxKeyDesignBoundaries))
 	if len(boundaries) == 0 {

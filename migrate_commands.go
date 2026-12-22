@@ -59,11 +59,12 @@ func newMigrateStatusesCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "statuses",
 		Short: "Move a board's tickets off the statuses the story flow renamed",
-		Long: `The story flow renamed six ticket statuses: Ready is Acceptance Criteria
+		Long: `The story flow renamed seven ticket statuses: Ready is Acceptance Criteria
 Approved, Tests In Progress is Acceptance Tests In Progress, Tests In Review is
 Acceptance Tests In Review, Tests Approved is Acceptance Tests Approved, In
-Acceptance is In Acceptance Stage and In Refinement is Acceptance Criteria In
-Progress. Backlog, Code In Progress, Development Done and Done keep their names.
+Acceptance is In Acceptance Stage, In Refinement is Acceptance Criteria In
+Progress and Acceptance Criteria Drafted is Acceptance Criteria Prepared.
+Backlog, Code In Progress, Development Done and Done keep their names.
 
 This command moves every ticket of the project's board (project in
 gh-optivem.yaml) that still stands at an old status to its new one: on GitHub

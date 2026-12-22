@@ -13,8 +13,15 @@ package orchestrate
 
 import "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 
-// The agents of the autonomous session. The acceptance criteria writer comes
-// with #456 step 6.
+// The agents of the autonomous session. The acceptance criteria preparer comes
+// with #456 step 6: it takes a story from Selected, holds it in Acceptance
+// Criteria In Progress and moves it to Acceptance Criteria Prepared. It prepares
+// the Three Amigos' discovery (what the product does today, what the story
+// changes, conflicts, open questions) and drafts criteria only for a routine
+// story, one whose preparation ends with no open question and no conflict. The
+// Three Amigos then discover, AI writes up the criteria and they approve them
+// (optivem/gh-optivem#569), so the acceptance tests writer below starts from
+// Acceptance Criteria Approved.
 const (
 	AcceptanceTestsWriter = "acceptance-tests-writer"
 	CodeWriter            = "code-writer"

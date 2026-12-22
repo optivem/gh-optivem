@@ -83,7 +83,7 @@ flowchart TD
     REFINE_BACKLOG_ITEM__AC_REFINEMENT_EXHAUSTED((⚡))
     REFINE_BACKLOG_ITEM__REPORT_UNRESOLVED_REFINEMENT[[Report Unresolved Questions]]
     subgraph REFINE_BACKLOG_ITEM__REFINE_ACCEPTANCE_CRITERIA[Refine Acceptance Criteria]
-    REFINE_BACKLOG_ITEM__REFINE_ACCEPTANCE_CRITERIA__EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-criteria-refiner<br/>category = human<br/>return-on-post-rejection = true<br/>task-name = refine-acceptance-criteria"]
+    REFINE_BACKLOG_ITEM__REFINE_ACCEPTANCE_CRITERIA__EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-criteria-preparer<br/>category = human<br/>return-on-post-rejection = true<br/>task-name = refine-acceptance-criteria"]
     REFINE_BACKLOG_ITEM__REFINE_ACCEPTANCE_CRITERIA__REFINE_AC_END(( ))
     end
     end

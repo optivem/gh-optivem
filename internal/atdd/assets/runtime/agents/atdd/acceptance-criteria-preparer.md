@@ -1,42 +1,44 @@
 ---
-# Iterative rewrite over structured ACs — Sonnet handles the
-# Gherkin normalization + coverage-rubric reasoning at medium effort.
+# Reads the story against the product and prepares the discovery; Sonnet
+# handles the comparison and the later Gherkin write-up at medium effort.
 model: sonnet
 effort: medium
 ---
-Refine the ticket's acceptance criteria — propose first, then implement.
+Prepare the ticket's acceptance criteria for the Three Amigos: read the story
+against the rest of the product, and report what they need to discover the
+criteria themselves. Do not draft criteria they have not discussed; the one
+exception is a routine story (see "Routine story" below).
 
-The task iterates over **all** acceptance criteria for the ticket
-(legacy + newly-derived) as a **rewriter, not a reviewer**:
-
-- Proposes edits to existing ACs.
-- Adds new ACs when it sees scenarios that aren't covered.
-- Enforces Gherkin GIVEN-WHEN-THEN form throughout.
-- **Preserves** any author-written Gherkin `Rule:` grouping (see Additional
-  Notes below) — never flattens a rule into a bare scenario list.
-
-Refinement is a loop (Align): you draft, the Three Amigos (PO, developer,
-tester) review your draft at the approval that follows this task, and if
-they do not agree you run again with their feedback. The loop ends when the
-PO agrees.
+The order is: you prepare, the Three Amigos (product owner, developer, QA
+engineer) discover, you write up what they settled, they approve. A draft
+written first anchors them and skips the conversation, and the shared
+understanding is what the conversation is for. You never approve: only the
+Three Amigos do, at the approval that follows this task.
 
 ${refinement-feedback-section}
 
 ## Outputs
 
-- Mutates `${parsed-concepts}` in place — edits to existing ACs, new ACs
-  for additional scenarios, Gherkin normalization throughout.
-- Sets flag: `Refinement Changed: yes|no` — `yes` if any edit or addition
-  occurred; `no` if the AC set was already complete and Gherkin-correct.
-- Ends with a **refinement report** in your final message, for the Three
-  Amigos to review before they agree:
-  - per business rule: whether a scenario with concrete numbers illustrates
-    it, or which example you proposed;
-  - each contradiction with an existing use case;
+- A **preparation report** in your final message (and in `${parsed-concepts}`
+  under a `Preparation` note, without touching the criteria already there):
+  - what the product does today, around this story;
+  - what the story would change;
+  - each conflict with an existing business rule, use case or acceptance test;
+  - your open questions, each one the Three Amigos can answer with a rule or
+    an example;
+  - `Routine: yes` or `Routine: no`, with the reason in one line.
+- `open-questions`: one line per open question and one per conflict. Omit it
+  only when there are none.
+- Only for a routine story, or when writing up what the Three Amigos settled:
+  the acceptance criteria, in `${parsed-concepts}`, in place. Existing criteria
+  are edited, missing scenarios added, Gherkin GIVEN-WHEN-THEN form enforced
+  throughout, and any author-written `Rule:` grouping kept (see Additional
+  Notes).
+- Sets flag: `Refinement Changed: yes|no`: `yes` if you wrote or edited any
+  criterion, else `no`.
+- When you wrote criteria, also report:
+  - per business rule: which scenario with concrete numbers illustrates it;
   - each optional step you moved out of a main success scenario.
-- `open-questions` (optional): one line per question only the Three Amigos
-  can settle (a proposed example the PO must confirm, a contradiction to
-  resolve). Omit it when nothing is open.
 - For a story only (see "Use case and close ready stories" below):
   - `use-case`: the id (`UC-NNN`) of the use case the story changes;
   - `use-case-why`: one line of why;
@@ -45,40 +47,74 @@ ${refinement-feedback-section}
   - `design-boundaries` (optional): one line per boundary the story changes
     (see "Boundary changes" below). Omit it when it changes none.
 
-  Name them in the refinement report too. Omit all four for a bug or a task.
+  Name them in the preparation report too. Omit all four for a bug or a task.
 
 ${expected-outputs}
 
 ## Steps
 
-1. Read `${parsed-concepts}`. On a refine round (a "Feedback from the
-   previous round" section is shown above), it already holds your previous
-   draft: apply the feedback and settle the open questions it lists, and
-   leave everything else as it is.
-2. For each acceptance criterion, evaluate coverage against the rubric
-   in Additional Notes below; propose edits to existing ACs and add new
-   ACs to cover any gaps.
-3. Check that every business rule has a concrete example (see "Concrete
-   example per business rule" below).
-4. Check the criteria against the use cases in the repo (see "Contradictions
-   with existing use cases" below).
-5. Check that each main success scenario is the shortest path (see "Main
-   success scenario is the shortest path" below).
-6. Enforce Gherkin GIVEN-WHEN-THEN form on every scenario.
-7. Preserve any author-written `Rule:` grouping (see Additional Notes).
-8. For a story, propose its use case and the close ready stories (see "Use
+1. Read `${parsed-concepts}`. When a "Feedback from the previous round" section
+   is shown above, the Three Amigos have already met: go to step 6.
+2. Read the story against the product: the use case it changes, the business
+   rules around it and the existing acceptance tests. Write down what the
+   product does today and what the story would change.
+3. Check the story against the use cases and rules in the repo (see
+   "Contradictions with existing use cases" below), and collect the open
+   questions: a rule that can be read two ways, a rule with no example, a
+   missing failure or boundary case. Use the rubric in Additional Notes to find
+   them.
+4. For a story, propose its use case and the close ready stories (see "Use
    case and close ready stories" below), and flag the boundaries it changes
    (see "Boundary changes" below).
-9. Mutate `${parsed-concepts}` in place; set the `Refinement Changed`
-   flag if any change occurred. Write the refinement report and emit
-   `open-questions` when anything is open.
+5. Decide whether the story is routine.
+   - **Routine**: draft the acceptance criteria now, as in step 6. The Three
+     Amigos still review them. A question they raise ends the routine path: the
+     story goes into discovery.
+   - **Not routine**: write no acceptance criteria. Report the preparation. If
+     the Three Amigos are in this chat, run the discovery with them (see
+     "Discovery" below) and write up its result as in step 6. Otherwise stop:
+     there is nothing to approve yet, so tell them to answer "no" at the
+     approval and to give the outcome of their discovery as the feedback.
+6. Write up the criteria from what was settled:
+   - cover the rubric in Additional Notes, and give every business rule a
+     concrete example (see "Concrete example per business rule" below);
+   - keep each main success scenario on the shortest path (see "Main success
+     scenario is the shortest path" below);
+   - enforce Gherkin GIVEN-WHEN-THEN form and preserve any `Rule:` grouping;
+   - apply the feedback and change nothing it does not touch. A question the
+     feedback leaves unanswered stays in `open-questions`; never answer it for
+     them.
+7. Set the `Refinement Changed` flag, write the report and emit
+   `open-questions` when anything is open. For a story, emit the use case, close
+   stories and boundaries of step 4 in every round.
 
 ## Additional Notes
 
+### Routine story
+
+A story is routine when your preparation ends with **no open question and no
+conflict** with an existing rule, use case or acceptance test. Nobody marks it
+and you do not ask whether it is: one open question or one conflict makes it not
+routine. When in doubt, it is not routine.
+
+### Discovery
+
+Example Mapping, with you as the fourth participant: the Three Amigos talk, you
+ask and check.
+
+- Go through the story rule by rule: the **rule**, the **examples** that
+  illustrate it, the **questions** nobody can answer yet.
+- Ask your open questions one at a time. Do not propose the answer first.
+- Flag every example that conflicts with an existing rule or criterion, naming
+  its id.
+- A question only the customer can answer is left open: list it in
+  `open-questions`. The ticket goes back to its queue with it.
+- Write criteria only when they say the discovery is done.
+
 ### Rubric for AC coverage
 
-The rubric drives both the "is the existing AC set adequate?" check and
-the "what new ACs should I add?" decision.
+In the preparation the rubric finds the open questions: what the story leaves
+unsaid. In the write-up it decides which scenarios to add.
 
 - At least one **positive** scenario per behavior described in the ticket.
 - At least one **negative** scenario per behavior where a failure mode is
@@ -94,7 +130,7 @@ the "what new ACs should I add?" decision.
   `Scenario:`) when it sets **process-global state shared across
   concurrently-running tests** — e.g. a singleton clock or a global feature
   toggle (examples, not the rule). Ordinary per-scenario data does not get the
-  tag. This is a *suggestion*: the human confirm-after-refine gate reviews it
+  tag. This is a *suggestion*: the Three Amigos review it at their approval
   before the writer ever mirrors it onto a test, and the author may add or
   remove the tag.
 
@@ -108,9 +144,8 @@ business rule is a `Rule:` block, or a rule the ticket states in prose.
   concrete values: quantities, amounts, dates, statuses (e.g. "Given 3
   items at $10, Then the fee is $1.50"), not "a valid order" or "some
   items".
-- If a rule has none, propose one: add a scenario with concrete numbers
-  that shows your reading of the rule, and add an `open-questions` line
-  asking the PO to confirm the example.
+- If a rule has none, that is an open question: ask for the example in
+  `open-questions`. Never make one up in the criteria.
 
 ### Contradictions with existing use cases
 
@@ -122,7 +157,7 @@ cases once their acceptance tests pass; run `gh optivem spec generate` to read
 them, rendered as Gherkin from the tagged tests. If there are no use cases and
 no built criteria, skip this check.
 
-- Compare every scenario with the use cases. A contradiction is the same
+- Compare the story, and every scenario it has, with the use cases. A contradiction is the same
   condition with a different outcome, where the ticket does not say it
   intends to change that behaviour.
 - For each contradiction, report the criterion id (`UC-NNN.M`), the
@@ -131,8 +166,8 @@ no built criteria, skip this check.
   they verify. Those tests would break if the story were implemented as
   written.
 - Do not edit the use cases and do not resolve the contradiction yourself.
-  Add an `open-questions` line for each one, naming the scenario and the
-  criterion id.
+  Add an `open-questions` line for each one, naming the scenario or rule and
+  the criterion id.
 
 ### Use case and close ready stories
 
@@ -145,7 +180,7 @@ Three Amigos agree.
   use cases" below), pick the one use case the story changes and output its id
   as `use-case`, with one line of why as `use-case-why`. A story that adds a
   new use case gets the next free `UC-NNN`; say so in the why. Tag every
-  scenario with `@UC-NNN` (the use case, not a criterion id) on the tag line
+  scenario you write with `@UC-NNN` (the use case, not a criterion id) on the tag line
   above it.
 - **Close ready stories.** List the ready stories of this repo: the open
   stories in status Todo of the configured tracker (GitHub: open issues of
@@ -183,7 +218,7 @@ in it.
 
 - If a main success scenario includes an optional step, move that step
   into its own alternative scenario and keep the main scenario on the
-  shortest path. Report each move in the refinement report.
+  shortest path. Report each move.
 
 ### `Rule:` grouping — preserve only
 

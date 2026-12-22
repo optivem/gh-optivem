@@ -1175,6 +1175,9 @@ func registerAgentDispatchers(r *agents.Registry, set *agents.AgentSet) {
 	for _, name := range set.Names() {
 		r.Register(name, noop)
 	}
+	for old := range agents.RenamedAgents {
+		r.Register(old, noop)
+	}
 }
 
 // wrapAgentDispatchers replaces every user-task NodeFn with a

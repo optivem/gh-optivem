@@ -32,16 +32,16 @@ func (p *scriptedPrompter) Ask(string) (string, error) {
 // refineLoopRun is the observable trail of one refine-backlog-item walk with
 // the Align loop (plan 20261109-1255).
 type refineLoopRun struct {
-	refinerCalls  int
-	feedbackSeen  []string // refinement-feedback at each refiner dispatch
+	preparerCalls int
+	feedbackSeen  []string // refinement-feedback at each preparer dispatch
 	feedbackAsks  int
 	stderr        string
 	finalFeedback string
 	err           error
 }
 
-// runRefineLoop drives refine-backlog-item with a synthetic refiner that
-// always raises one open question. The Three Amigos decline the refiner's
+// runRefineLoop drives refine-backlog-item with a synthetic preparer that
+// always raises one open question. The Three Amigos decline the preparer's
 // POST approval on the first `disagreeRounds` rounds and agree after. The
 // two Align gates and the two Align actions are the real implementations, so
 // the test pins the YAML wiring and the Go code together. Loop-hazard audit:
@@ -80,13 +80,13 @@ func runRefineLoop(t *testing.T, disagreeRounds int) refineLoopRun {
 		n := name
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			switch n {
-			case "acceptance-criteria-refiner":
-				run.refinerCalls++
+			case "acceptance-criteria-preparer":
+				run.preparerCalls++
 				run.feedbackSeen = append(run.feedbackSeen, ctx.GetString("refinement-feedback"))
 				ctx.Set("open-questions", "Is the fee waived for orders over $100?")
 			case "human":
 				outcome := "approved"
-				if strings.HasPrefix(ctx.Params["question"], "Approve output") && run.refinerCalls <= disagreeRounds {
+				if strings.HasPrefix(ctx.Params["question"], "Approve output") && run.preparerCalls <= disagreeRounds {
 					outcome = "rejected"
 				}
 				ctx.Set("approval-outcome", outcome)
@@ -115,21 +115,21 @@ func runRefineLoop(t *testing.T, disagreeRounds int) refineLoopRun {
 }
 
 // TestRefineBacklogItem_AgreedFirstRound: the Three Amigos agree on the
-// first draft — one refiner dispatch, no feedback prompt, no feedback shown.
+// first draft — one preparer dispatch, no feedback prompt, no feedback shown.
 func TestRefineBacklogItem_AgreedFirstRound(t *testing.T) {
 	run := runRefineLoop(t, 0)
 	if run.err != nil {
 		t.Fatalf("RunProcess: %v", run.err)
 	}
-	if run.refinerCalls != 1 || run.feedbackAsks != 0 {
-		t.Errorf("refiner=%d asks=%d, want 1/0", run.refinerCalls, run.feedbackAsks)
+	if run.preparerCalls != 1 || run.feedbackAsks != 0 {
+		t.Errorf("preparer=%d asks=%d, want 1/0", run.preparerCalls, run.feedbackAsks)
 	}
 	if run.feedbackSeen[0] != "" {
 		t.Errorf("first round saw feedback %q, want none", run.feedbackSeen[0])
 	}
 }
 
-// TestRefineBacklogItem_LoopsUntilAgreed: a "no" at the refiner's POST
+// TestRefineBacklogItem_LoopsUntilAgreed: a "no" at the preparer's POST
 // approval returns instead of halting; the next round sees the operator's
 // feedback and the previous round's open questions; the loop ends on "yes".
 func TestRefineBacklogItem_LoopsUntilAgreed(t *testing.T) {
@@ -137,8 +137,8 @@ func TestRefineBacklogItem_LoopsUntilAgreed(t *testing.T) {
 	if run.err != nil {
 		t.Fatalf("RunProcess: %v", run.err)
 	}
-	if run.refinerCalls != 3 || run.feedbackAsks != 2 {
-		t.Errorf("refiner=%d asks=%d, want 3/2", run.refinerCalls, run.feedbackAsks)
+	if run.preparerCalls != 3 || run.feedbackAsks != 2 {
+		t.Errorf("preparer=%d asks=%d, want 3/2", run.preparerCalls, run.feedbackAsks)
 	}
 	for _, want := range []string{"per order, not per item", "- Is the fee waived for orders over $100?"} {
 		if !strings.Contains(run.feedbackSeen[1], want) {
@@ -158,8 +158,8 @@ func TestRefineBacklogItem_RoundCapHalts(t *testing.T) {
 	if !strings.Contains(run.err.Error(), "AC_REFINEMENT_EXHAUSTED") {
 		t.Fatalf("error = %q, want it to reference AC_REFINEMENT_EXHAUSTED", run.err.Error())
 	}
-	if run.refinerCalls != 5 {
-		t.Errorf("refiner=%d, want 5 rounds", run.refinerCalls)
+	if run.preparerCalls != 5 {
+		t.Errorf("preparer=%d, want 5 rounds", run.preparerCalls)
 	}
 	for _, want := range []string{"did not agree", "per order, not per item", "Is the fee waived"} {
 		if !strings.Contains(run.stderr, want) {
@@ -272,7 +272,7 @@ func (q *queuePrompter) Ask(question string) (string, error) {
 const refineStoryBody = "## Description\n\nCustomers pay a delivery fee per order.\n\n" +
 	"## Acceptance Criteria\n\nScenario: fee per order\n  Given an order of 3 items\n  When the customer checks out\n  Then the fee is $5\n"
 
-// refineTicketRun drives refine-ticket end to end with a synthetic refiner
+// refineTicketRun drives refine-ticket end to end with a synthetic preparer
 // that proposes useCase and related (its optional outputs), Three Amigos who
 // agree at once, and the real confirm-use-case-and-related action against a
 // tracker holding refineStoryBody. answers are the person's answers at the
@@ -324,7 +324,7 @@ func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, relate
 		n := name
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			switch n {
-			case "acceptance-criteria-refiner":
+			case "acceptance-criteria-preparer":
 				if useCase != "" {
 					ctx.Set("use-case", useCase)
 					ctx.Set("use-case-why", "the story changes how checkout prices an order")
@@ -359,7 +359,7 @@ func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, relate
 	return tk, prompter, ctx, stdout.String()
 }
 
-// TestRefineTicket_ProposesUseCaseAndRelated: the refiner's proposal is shown
+// TestRefineTicket_ProposesUseCaseAndRelated: the preparer's proposal is shown
 // with its lines of why, the person keeps it, the criteria get the @UC tag and
 // the body a Related: line that RelatedRefs reads back.
 func TestRefineTicket_ProposesUseCaseAndRelated(t *testing.T) {

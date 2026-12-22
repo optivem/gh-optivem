@@ -351,3 +351,35 @@ func TestPrompt_SpecWriterAddsExternalSystemsAsSecondaryActors(t *testing.T) {
 		}
 	}
 }
+
+// TestRenamedAgents: the old name of a renamed agent gives the new one's prompt
+// and tuning (optivem/gh-optivem#569).
+func TestRenamedAgents(t *testing.T) {
+	set := DefaultAgentSet()
+	for old, name := range RenamedAgents {
+		want, err := set.Prompt(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := set.Prompt(old); err != nil || got != want {
+			t.Errorf("Prompt(%q) is not the prompt of %q: %v", old, name, err)
+		}
+		if _, err := set.LoadTuning(old); err != nil {
+			t.Errorf("LoadTuning(%q): %v", old, err)
+		}
+	}
+}
+
+// TestPrompt_PreparerDraftsOnlyRoutineStories pins the order of the acceptance
+// criteria step: prepare, discover, write up, approve.
+func TestPrompt_PreparerDraftsOnlyRoutineStories(t *testing.T) {
+	p, err := DefaultAgentSet().Prompt("acceptance-criteria-preparer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"**Not routine**: write no acceptance criteria", "**no open question and no\nconflict**", "You never approve"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+}

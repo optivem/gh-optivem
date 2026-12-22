@@ -45,7 +45,7 @@ const (
 	StatusSelectionInReview            = "Selection In Review"
 	StatusSelected                     = "Selected"
 	StatusAcceptanceCriteriaInProgress = "Acceptance Criteria In Progress"
-	StatusAcceptanceCriteriaDrafted    = "Acceptance Criteria Drafted"
+	StatusAcceptanceCriteriaPrepared   = "Acceptance Criteria Prepared"
 	StatusAcceptanceCriteriaInReview   = "Acceptance Criteria In Review"
 	StatusAcceptanceCriteriaApproved   = "Acceptance Criteria Approved"
 	StatusAcceptanceTestsInProgress    = "Acceptance Tests In Progress"
@@ -83,7 +83,7 @@ const (
 // Statuses lists every canonical status, in flow order.
 var Statuses = []string{
 	StatusBacklog, StatusSelectionInReview, StatusSelected,
-	StatusAcceptanceCriteriaInProgress, StatusAcceptanceCriteriaDrafted,
+	StatusAcceptanceCriteriaInProgress, StatusAcceptanceCriteriaPrepared,
 	StatusAcceptanceCriteriaInReview, StatusAcceptanceCriteriaApproved,
 	StatusAcceptanceTestsInProgress, StatusAcceptanceTestsDrafted,
 	StatusAcceptanceTestsInReview, StatusAcceptanceTestsBlocked,
@@ -100,7 +100,9 @@ type StatusRename struct{ Old, New string }
 
 // RenamedStatuses maps the statuses of a board made before the story flow
 // (optivem/gh-optivem#468) to the new ones. Code In Progress, Development
-// Done, Backlog and Done keep their names. `gh optivem migrate statuses`
+// Done, Backlog and Done keep their names. Acceptance Criteria Drafted became
+// Acceptance Criteria Prepared later, when the agent stopped drafting first
+// (optivem/gh-optivem#569). `gh optivem migrate statuses`
 // moves an existing board's tickets with it.
 var RenamedStatuses = []StatusRename{
 	{"In Refinement", StatusAcceptanceCriteriaInProgress},
@@ -109,6 +111,16 @@ var RenamedStatuses = []StatusRename{
 	{"Tests In Review", StatusAcceptanceTestsInReview},
 	{"Tests Approved", StatusAcceptanceTestsApproved},
 	{"In Acceptance", StatusInAcceptanceStage},
+	{legacyAcceptanceCriteriaDrafted, StatusAcceptanceCriteriaPrepared},
+}
+
+const legacyAcceptanceCriteriaDrafted = "Acceptance Criteria Drafted"
+
+// aliases are the old names Canonical still accepts, each the status it
+// became. Only a pure rename belongs here: the other RenamedStatuses are names
+// of an older flow and stay unknown.
+var aliases = map[string]string{
+	legacyAcceptanceCriteriaDrafted: StatusAcceptanceCriteriaPrepared,
 }
 
 // Slug is the lowercase, hyphenated form of a status name ("Tests In Review"
@@ -119,19 +131,25 @@ func Slug(status string) string {
 }
 
 // ErrUnknownStatus is returned (wrapped) for a status name that is not one of
-// Statuses, the retired names (Todo, In progress, In review (tests),
-// In review (code)) and the RenamedStatuses (Ready, Tests In Review, ...)
-// included.
+// Statuses nor an alias of one, the retired names (Todo, In progress, In review
+// (tests), In review (code)) and the older flow's names (Ready, Tests In
+// Review, ...) included.
 var ErrUnknownStatus = errors.New("unknown status")
 
 // Canonical returns the canonical status named by status, matched
-// case-insensitively and ignoring surrounding space. Anything else, the
+// case-insensitively and ignoring surrounding space; an alias (Acceptance
+// Criteria Drafted) gives the status it became. Anything else, the
 // retired names included, is ErrUnknownStatus with an error naming every
 // canonical status.
 func Canonical(status string) (string, error) {
 	s := strings.TrimSpace(status)
 	for _, c := range Statuses {
 		if strings.EqualFold(s, c) {
+			return c, nil
+		}
+	}
+	for old, c := range aliases {
+		if strings.EqualFold(s, old) {
 			return c, nil
 		}
 	}

@@ -75,7 +75,7 @@ tracker, commit or push. When you exit Claude it asks: approve, or not
 finished?
 
 Only a story that changes a boundary has a design review: the acceptance
-criteria drafter flags it and a person keeps or clears the flag. Its design
+criteria preparer flags it and a person keeps or clears the flag. Its design
 note is on the ticket (the Design Note section); in the review it is a file in
 docs/adr. Approve checks that its boundaries, dependencies and test strategy
 are filled in, then commits and pushes it as an ADR.

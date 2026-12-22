@@ -348,7 +348,7 @@ var statusMap = func() map[string]struct{ native, label string } {
 		tracker.StatusSelectionInReview:            "In review",
 		tracker.StatusSelected:                     "Todo",
 		tracker.StatusAcceptanceCriteriaInProgress: "In progress",
-		tracker.StatusAcceptanceCriteriaDrafted:    "In review",
+		tracker.StatusAcceptanceCriteriaPrepared:   "In review",
 		tracker.StatusAcceptanceCriteriaInReview:   "In review",
 		tracker.StatusAcceptanceCriteriaApproved:   "Todo",
 		tracker.StatusAcceptanceTestsInProgress:    "In progress",

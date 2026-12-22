@@ -877,7 +877,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-criteria-refiner<br/>category = human<br/>return-on-post-rejection = true<br/>task-name = refine-acceptance-criteria"]
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-criteria-preparer<br/>category = human<br/>return-on-post-rejection = true<br/>task-name = refine-acceptance-criteria"]
     REFINE_AC_END(( ))
 
     EXECUTE_AGENT --> REFINE_AC_END
