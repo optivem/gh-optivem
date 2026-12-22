@@ -45,6 +45,9 @@ var sampleTestExts = map[string]bool{".java": true, ".cs": true, ".ts": true}
 // system tests that are never rewritten.
 var sampleTestSkipDirs = map[string]bool{"node_modules": true, "bin": true, "obj": true, "build": true, "target": true, ".gradle": true}
 
+// sampleTargetExists is replaced in tests.
+var sampleTargetExists = fileExists
+
 // renumberGreetingSample renumbers the greeting sample from UC-001 to UC-000:
 // its use case folder, the ids inside it, its entries in the use cases index
 // and the criterion tags of the system tests. It does nothing once the folder
@@ -62,8 +65,12 @@ func renumberGreetingSample(l Layout) error {
 	if !info.IsDir() {
 		return nil
 	}
-	if ok, err := fileExists(to); err != nil || ok {
-		return fmt.Errorf("renumber the greeting sample: %s already exists next to %s (%v); remove one of them", renumberedSampleFolder, greetingSampleFolder, err)
+	ok, err := sampleTargetExists(to)
+	if err != nil {
+		return fmt.Errorf("renumber the greeting sample: check %s: %w", renumberedSampleFolder, err)
+	}
+	if ok {
+		return fmt.Errorf("renumber the greeting sample: %s already exists next to %s; remove one of them", renumberedSampleFolder, greetingSampleFolder)
 	}
 	// The folder is renamed last: until then a re-run still finds it and
 	// finishes every rewrite, which are all safe to repeat.
