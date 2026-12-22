@@ -37,6 +37,10 @@ import (
 // scope by itself.
 const EnvVar = "GH_OPTIVEM_WORKSPACE"
 
+// ErrNoWorkspaceFile is in the error of a bare --workspace that finds no
+// workspace file.
+var ErrNoWorkspaceFile = errors.New("no *.code-workspace file found")
+
 // Mode discriminates the three possible resolved scopes.
 type Mode int
 
@@ -169,7 +173,7 @@ func locateWorkspaceDir(envValue, cwd string) (string, error) {
 	}
 	wsFile, err := walkUpForWorkspace(cwd)
 	if err != nil || wsFile == "" {
-		return "", fmt.Errorf("workspace: --workspace given but no *.code-workspace file found by walking up from %s; set $%s to its directory, pass --workspace <dir>, or drop --workspace to act on the current repo only", cwd, EnvVar)
+		return "", fmt.Errorf("workspace: --workspace given but %w by walking up from %s; set $%s to its directory, pass --workspace <dir>, or drop --workspace to act on the current repo only", ErrNoWorkspaceFile, cwd, EnvVar)
 	}
 	return filepath.Dir(wsFile), nil
 }

@@ -1261,6 +1261,9 @@ pipeline shows the open issues that track it (they cite its run id, or are a
 when that could not be searched. A run waiting for an environment approval is
 shown with its environment and how long it has waited.
 
+A clone's owner/repo is read from its origin remote, so a fork reports itself;
+every GitHub call is REST. --repo <owner/repo> also works outside a workspace.
+
 A repo that cannot be read is an error line and makes the command exit 1. Red
 pipelines are a finding, not an error: they don't change the exit code.
 
@@ -1348,18 +1351,24 @@ func resolveActionsTargets(folders []string, repoFilter string, nwoOf func(strin
 	return targets, nil
 }
 
-// repoSlug is the owner/repo of the clone at dir on GitHub.
+// repoSlug is the owner/repo of the clone at dir on GitHub, read from its origin
+// remote: no API call (cloud sessions block GraphQL), and a fork is itself, not
+// its upstream.
 func repoSlug(dir string) (string, error) {
-	out, err := shell.RunWithRetry(`gh repo view --json nameWithOwner -q .nameWithOwner`, false, dir)
+	out, err := exec.Command("git", "-C", dir, "remote", "get-url", originRemote).Output()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%s has no origin remote (git remote get-url origin: %w); add one, or pass --repo <owner/repo>", dir, err)
 	}
-	nwo := strings.TrimSpace(out)
-	if nwo == "" {
-		return "", errors.New("gh repo view names no repo")
+	url := strings.TrimSpace(string(out))
+	nwo, err := nwoFromRemoteURL(url)
+	if err != nil {
+		// Never print a token that is part of the URL.
+		return "", fmt.Errorf("the origin remote of %s is not on github.com: %s; pass --repo <owner/repo>", dir, urlUserRe.ReplaceAllString(url, "://"))
 	}
 	return nwo, nil
 }
+
+var urlUserRe = regexp.MustCompile(`://[^/]*@`)
 
 func runActionsStatus(repoFilter string, jsonOut bool) error {
 	wsFlag := workspaceFlagValue
@@ -1367,16 +1376,24 @@ func runActionsStatus(repoFilter string, jsonOut bool) error {
 		wsFlag = workspace.FlagAll
 	}
 	scope, err := workspace.Resolve(wsFlag)
-	if err != nil {
+	// --repo <owner/repo> needs no workspace: with none to look it up in, it is
+	// read from GitHub. A --workspace given by hand must still resolve.
+	banner := ""
+	switch {
+	case err == nil:
+		banner = scopeBannerLine(scope)
+	case workspaceFlagValue == "" && strings.Contains(repoFilter, "/") && errors.Is(err, workspace.ErrNoWorkspaceFile):
+		banner = "Mode: remote repo (no workspace)"
+	default:
 		return err
 	}
 	targets, err := resolveActionsTargets(scope.Folders, repoFilter, repoSlug)
 	if err != nil {
-		return fmt.Errorf("%w (workspace: %s)", err, scopeBannerLine(scope))
+		return fmt.Errorf("%w (workspace: %s)", err, banner)
 	}
 	if !jsonOut {
 		fmt.Println(workspaceSeparator)
-		fmt.Printf("  %s\n", scopeBannerLine(scope))
+		fmt.Printf("  %s\n", banner)
 		fmt.Println("  GitHub Actions Status Check")
 		fmt.Println(workspaceSeparator)
 		shell.CheckRateLimit()

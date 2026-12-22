@@ -3,11 +3,15 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/devworkflow/pipelines"
+	"github.com/optivem/gh-optivem/internal/devworkflow/workspace"
 )
 
 // ghStub answers a GitHub path by the first key it contains; "!" marks an
@@ -123,5 +127,99 @@ func TestActionsStatus_JSON(t *testing.T) {
 	}
 	if w, _ := prod["waiting"].(map[string]any); prod["state"] != "waiting" || w["environment"] != "production" || w["hours"] != 5.0 {
 		t.Errorf("waiting: %v", prod)
+	}
+}
+
+// fakeGH puts a gh on PATH that records the first two arguments of every call
+// and fails it, so no test reaches GitHub. It returns the recorded calls.
+func fakeGH(t *testing.T) (calls func() []string) {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	name, body := "gh", "#!/bin/sh\necho \"$1 $2\" >>\""+log+"\"\nexit 1\n"
+	if runtime.GOOS == "windows" {
+		name, body = "gh.bat", "@echo off\r\necho %1 %2>>\""+log+"\"\r\nexit /b 1\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() []string {
+		data, err := os.ReadFile(log)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSpace(strings.ReplaceAll(string(data), "\r", "")), "\n")
+	}
+}
+
+// statusJSON runs `actions status --json` in dir.
+func statusJSON(t *testing.T, dir, repoFilter string) []repoStatus {
+	t.Helper()
+	t.Chdir(dir)
+	t.Setenv(workspace.EnvVar, "")
+	var err error
+	out := captureStdout(t, func() { err = runActionsStatus(repoFilter, true) })
+	var got struct {
+		Repos []repoStatus `json:"repos"`
+	}
+	if jsonErr := json.Unmarshal([]byte(out), &got); jsonErr != nil {
+		t.Fatalf("no JSON: %v (command error: %v)\n%s", jsonErr, err, out)
+	}
+	return got.Repos
+}
+
+// onlyREST fails the test on a gh call that is not a REST read: cloud sessions
+// block GraphQL, which `gh repo view` uses.
+func onlyREST(t *testing.T, calls []string) {
+	t.Helper()
+	for _, c := range calls {
+		if !strings.HasPrefix(c, "api ") || strings.Contains(c, "graphql") {
+			t.Errorf("gh was called with %q, want REST `gh api` only", c)
+		}
+	}
+}
+
+func TestActionsStatus_ReadsTheCloneFromOriginWithoutGraphQL(t *testing.T) {
+	calls := fakeGH(t)
+	repo := filepath.Join(t.TempDir(), "shop")
+	initTestRepo(t, repo)
+	mustGit(t, repo, "remote", "add", "origin", "https://github.com/me/shop.git")
+	mustGit(t, repo, "remote", "add", "upstream", "https://github.com/acme/shop.git")
+	got := statusJSON(t, repo, "")
+	onlyREST(t, calls())
+	if len(got) != 1 || got[0].Repo != "me/shop" {
+		t.Errorf("want the fork me/shop, got %+v", got)
+	}
+}
+
+func TestActionsStatus_RepoFlagOutsideAWorkspace(t *testing.T) {
+	calls := fakeGH(t)
+	got := statusJSON(t, t.TempDir(), "acme/shop")
+	onlyREST(t, calls())
+	if len(got) != 1 || got[0].Repo != "acme/shop" {
+		t.Errorf("want acme/shop, got %+v", got)
+	}
+}
+
+func TestActionsStatus_NoGitHubOriginSaysSo(t *testing.T) {
+	for url, want := range map[string]string{
+		"":                                       "has no origin remote",
+		"https://token@gitlab.com/acme/shop.git": "is not on github.com: https://gitlab.com/acme/shop.git",
+		"https://notgithub.com/acme/shop.git":    "is not on github.com",
+	} {
+		calls := fakeGH(t)
+		repo := filepath.Join(t.TempDir(), "shop")
+		initTestRepo(t, repo)
+		if url != "" {
+			mustGit(t, repo, "remote", "add", "origin", url)
+		}
+		got := statusJSON(t, repo, "")
+		if len(got) != 1 || len(got[0].Errors) != 1 || !strings.Contains(got[0].Errors[0], want) {
+			t.Errorf("%q: want an error saying %q, got %+v", url, want, got)
+		}
+		if c := calls(); len(c) != 1 || c[0] != "" {
+			t.Errorf("%q: want no gh call, got %q", url, c)
+		}
 	}
 }
