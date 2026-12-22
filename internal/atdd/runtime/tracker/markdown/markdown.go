@@ -31,8 +31,8 @@
 // first `# H1` heading with a filename fallback. Issue.URL is "" —
 // markdown items aren't URL-addressable from the public web; the
 // adapter routes everything through file paths. Issue.Handle is the
-// absolute file path, so SetStatus / Classify / ReadBody address
-// the file directly.
+// absolute file path the item was found at; it stays valid after a status
+// move, which only changes the folder (see current).
 //
 // All git mutations go through a GitRunner — the default shells out to
 // the real `git` CLI; tests inject a fake.
@@ -356,7 +356,7 @@ func (t *Tracker) SetStatus(ctx context.Context, handle, status string) error {
 	if err != nil {
 		return err
 	}
-	src, err := filepath.Abs(handle)
+	src, err := filepath.Abs(t.current(handle))
 	if err != nil {
 		return fmt.Errorf("markdown: resolve handle: %w", err)
 	}
@@ -486,7 +486,7 @@ func (t *Tracker) Verify(_ context.Context) error {
 // set (feature, bug, story, task, techdebt) — matches return
 // (kind, false); non-matches return ("", false).
 func (t *Tracker) Classify(_ context.Context, i tracker.Issue) (string, bool, error) {
-	body, err := os.ReadFile(i.Handle)
+	body, err := os.ReadFile(t.current(i.Handle))
 	if err != nil {
 		return "", false, fmt.Errorf("markdown: read %q: %w", i.Handle, err)
 	}
@@ -506,7 +506,7 @@ func (t *Tracker) Classify(_ context.Context, i tracker.Issue) (string, bool, er
 // returned shape matches the github adapter's contract anyway so
 // callers don't branch on backend.
 func (t *Tracker) Subtypes(_ context.Context, i tracker.Issue) ([]string, error) {
-	body, err := os.ReadFile(i.Handle)
+	body, err := os.ReadFile(t.current(i.Handle))
 	if err != nil {
 		return nil, fmt.Errorf("markdown: read %q: %w", i.Handle, err)
 	}
@@ -522,7 +522,7 @@ func (t *Tracker) Subtypes(_ context.Context, i tracker.Issue) ([]string, error)
 // leading H1 title is part of the body; intake.Parse tolerates a depth-1
 // heading outside the canonical sections, so the title does not read as stray.
 func (t *Tracker) ReadBody(_ context.Context, i tracker.Issue) (string, error) {
-	body, err := os.ReadFile(i.Handle)
+	body, err := os.ReadFile(t.current(i.Handle))
 	if err != nil {
 		return "", fmt.Errorf("markdown: read %q: %w", i.Handle, err)
 	}
@@ -533,11 +533,12 @@ func (t *Tracker) ReadBody(_ context.Context, i tracker.Issue) (string, error) {
 // The body is the whole file (ReadBody's counterpart), so the H1 title and
 // any frontmatter the caller read back are preserved.
 func (t *Tracker) WriteBody(_ context.Context, i tracker.Issue, body string) error {
-	info, err := os.Stat(i.Handle)
+	path := t.current(i.Handle)
+	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("markdown: write %q: %w", i.Handle, err)
 	}
-	if err := os.WriteFile(i.Handle, []byte(body), info.Mode().Perm()); err != nil {
+	if err := os.WriteFile(path, []byte(body), info.Mode().Perm()); err != nil {
 		return fmt.Errorf("markdown: write %q: %w", i.Handle, err)
 	}
 	return nil
@@ -631,6 +632,7 @@ func (t *Tracker) LinkBlocker(_ context.Context, blocked, blocker string) error 
 	if blocked == "" || blocker == "" {
 		return fmt.Errorf("markdown: LinkBlocker requires both handles")
 	}
+	blocked, blocker = t.current(blocked), t.current(blocker)
 	if _, err := os.Stat(blocker); err != nil {
 		return fmt.Errorf("markdown: blocker %q: %w", blocker, err)
 	}
@@ -868,6 +870,29 @@ func (g execGit) Run(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return out, nil
+}
+
+// current is where the file of handle is now. A handle is the path the ticket
+// was found at and a status move changes that path, so a caller that keeps its
+// handle over a move (the human session, orchestrate) still names the ticket:
+// the file name stays, only the status folder differs
+// (optivem/gh-optivem#564). A handle whose file is in no status folder is
+// returned as it is, so the caller's own error names it.
+func (t *Tracker) current(handle string) string {
+	if handle == "" {
+		return ""
+	}
+	if _, err := os.Stat(handle); !errors.Is(err, os.ErrNotExist) {
+		return handle
+	}
+	name := filepath.Base(handle)
+	for _, s := range tracker.Statuses {
+		p := filepath.Join(t.boardDir, statusDirName(s), name)
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return handle
 }
 
 // Status reads the canonical status of the file identified by handle: the

@@ -808,3 +808,49 @@ func TestOpenRegressions_MarkdownHasNone(t *testing.T) {
 		t.Fatalf("OpenRegressions = %v, %v, want none", open, err)
 	}
 }
+
+// TestHandle_FollowsAStatusMove: a caller keeps the handle it found the ticket
+// with; after a status move every call still finds the file
+// (optivem/gh-optivem#564).
+func TestHandle_FollowsAStatusMove(t *testing.T) {
+	ctx := context.Background()
+	board := newBoard(t, map[string]string{"selected/001-pay.md": "---\ntype: story\nsubtype: x\n---\n# Pay\n"})
+	tr, err := New(board, newFakeGit(t, board))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, err := tr.FindIssue(ctx, "001-pay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{tracker.StatusAcceptanceCriteriaInProgress, tracker.StatusAcceptanceCriteriaPrepared, tracker.StatusAcceptanceCriteriaPrepared} {
+		if err := tr.SetStatus(ctx, i.Handle, s); err != nil {
+			t.Fatalf("SetStatus(%s) with the first handle: %v", s, err)
+		}
+		if got, err := tr.Status(ctx, i.Handle); err != nil || got != s {
+			t.Fatalf("status = %q, %v; want %q", got, err, s)
+		}
+	}
+	body, err := tr.ReadBody(ctx, i)
+	if err != nil {
+		t.Fatalf("ReadBody: %v", err)
+	}
+	if err := tr.WriteBody(ctx, i, body+"more\n"); err != nil {
+		t.Fatalf("WriteBody: %v", err)
+	}
+	if got, err := tr.ReadBody(ctx, i); err != nil || got != body+"more\n" {
+		t.Errorf("body = %q, %v", got, err)
+	}
+	if k, _, err := tr.Classify(ctx, i); err != nil || k != "story" {
+		t.Errorf("Classify = %q, %v", k, err)
+	}
+	if s, err := tr.Subtypes(ctx, i); err != nil || len(s) != 1 {
+		t.Errorf("Subtypes = %v, %v", s, err)
+	}
+	if err := tr.LinkBlocker(ctx, i.Handle, i.Handle); err != nil {
+		t.Errorf("LinkBlocker: %v", err)
+	}
+	if _, err := os.Stat(i.Handle); err == nil {
+		t.Error("the file was written back at its old path")
+	}
+}
