@@ -1,5 +1,9 @@
 name: gh-release-stage
 
+# Promotes an RC prerelease to a final release. Releases are automatic on purpose (continuous deployment):
+# _gh-acceptance-pipeline dispatches this workflow after every RC prerelease. The full acceptance pipeline is
+# the gate, and no human approves the release.
+
 on:
   workflow_dispatch:
     inputs:
