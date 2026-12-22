@@ -305,3 +305,36 @@ func TestPreviousAndNotify(t *testing.T) {
 		}
 	}
 }
+
+// No repo is cloned and there is no tracking repo: nothing is asked of GitHub,
+// and the page still shows what could not be read.
+func TestCollect_NoGitHubCallStillRenders(t *testing.T) {
+	isolateHome(t)
+	c := Collect(fixtureGitHub(t), Scope{Text: "scope.json", Missing: []string{"gone"}}, Options{Generated: "2026-12-10 12:00", Now: fixtureNow})
+	saved, _, err := ToSaved(c.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Render(saved, fixtureNow, false); err != nil {
+		t.Errorf("the page must still render: %v", err)
+	}
+	if lines := ReadErrors(saved); len(lines) != 1 {
+		t.Errorf("read errors: %q", lines)
+	}
+}
+
+// The page can be public: a settings error must not show a local path.
+func TestCollect_SettingsErrorHasNoLocalPath(t *testing.T) {
+	scope := fixtureScope(t)
+	web := scope.Repos[1]
+	if err := os.MkdirAll(filepath.Join(web.Dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(web.Dir, ".claude", "optivem.json"), []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	errs := strings.Join(collectFixture(t, fixtureGitHub(t), scope).Data.Repos[1].Errors, "\n")
+	if !strings.Contains(errs, "could not read the settings") || strings.Contains(errs, filepath.Dir(web.Dir)) || strings.Contains(errs, "optivem.json:") {
+		t.Errorf("errors: %q", errs)
+	}
+}

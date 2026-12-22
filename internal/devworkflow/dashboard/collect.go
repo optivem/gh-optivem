@@ -88,7 +88,8 @@ func Collect(gh GitHub, scope Scope, opts Options) Collected {
 	set := opts.Settings
 	days := set.Int("dashboard.roundsDays", 7)
 	c := &collector{
-		gh: gh, opts: opts,
+		calls: []Call{}, // never null in the saved data
+		gh:    gh, opts: opts,
 		parked: strings.ToLower(set.String("parkedLabel", "deferred")),
 		since:  opts.Now.AddDate(0, 0, -days).UTC().Format(timeLayout),
 	}
@@ -218,7 +219,8 @@ func (c *collector) repo(r Repo) RepoData {
 
 	settings, err := pluginsettings.Load(r.Dir)
 	if err != nil {
-		fail("could not read the settings: %v", err)
+		// Without the cause: it names a local path, and the page can be public.
+		fail("could not read the settings (.claude/optivem.json here or in the home folder)")
 	}
 	var ignored []string
 	for _, l := range settings.Strings("ignoreLabels") {
