@@ -939,7 +939,7 @@ func resolveWorkDir(wd string) string {
 // startup banner can display them deterministically. Fields not applicable to
 // the current arch+strategy combination are left empty.
 type cloneDirs struct {
-	Shop     string
+	Template string
 	Repo     string
 	Frontend string
 	Backend  string
@@ -948,8 +948,8 @@ type cloneDirs struct {
 
 func resolveCloneDirs(workDir, strategy, arch string) cloneDirs {
 	d := cloneDirs{
-		Shop: filepath.Join(workDir, "shop"),
-		Repo: filepath.Join(workDir, "repo"),
+		Template: filepath.Join(workDir, "template"),
+		Repo:     filepath.Join(workDir, "repo"),
 	}
 	if strategy == "multirepo" {
 		if arch == "multitier" {
@@ -1305,7 +1305,7 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 		// TemplatePath, RepoDir, and the multirepo-component dirs are pre-computed
 		// from WorkDir so the startup banner can show them before Phase 1. The
 		// Prepare and Apply Template phases clone into these paths directly.
-		TemplatePath:    clones.Shop,
+		TemplatePath:    clones.Template,
 		RepoDir:         clones.Repo,
 		FrontendRepoDir: clones.Frontend,
 		BackendRepoDir:  clones.Backend,
