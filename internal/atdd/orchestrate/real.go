@@ -105,6 +105,11 @@ type Real struct {
 	// CommitStageWait is how long the code writer waits for the commit stage
 	// run of its push to start; the stories.commit-stage-timeout setting when 0.
 	CommitStageWait time.Duration
+	// AcceptanceWait bounds the wait for the acceptance stage's result on a
+	// draft before its review; defaultAcceptanceWait when 0.
+	AcceptanceWait time.Duration
+	// pause waits between two reads of the pipeline; a real wait when nil.
+	pause func(ctx context.Context, d time.Duration) error
 	// Trunk is the branch the session works on and pushes to, in place of
 	// the clone's origin/HEAD (--trunk, for a rehearsal/** branch); empty for
 	// origin/HEAD.
@@ -146,9 +151,11 @@ func (r *Real) Deps() (Deps, error) {
 			CheckInnerLoop:                 r.innerLoop,
 			CheckExternalSystemsConfigured: r.externalSystemsConfigured,
 			CheckChannelsConfigured:        r.channelsConfigured,
+			CheckSwitchedOnTests:           r.switchedOnTestsPass,
 		},
 		Actions: map[string]Step{
 			ActionEnableTests:       r.enableTests,
+			ActionReopenDraft:       r.reopenDraft,
 			ActionDisableTests:      r.disableTests,
 			ActionCommit:            r.commit,
 			ActionPush:              r.push,
@@ -822,6 +829,11 @@ func (r *Real) Launch(ctx context.Context, job Job) (Report, error) {
 	}
 	if v, ok := outs[OutputFailure].(string); ok && strings.TrimSpace(v) != "" {
 		rep.Failed, rep.Reason = true, v
+	}
+	if job.Setting.Agent == AcceptanceTestsWriter {
+		if rep.Outputs[OutputTestNames], err = r.withReopened(job, rep.Outputs[OutputTestNames]); err != nil {
+			return rep, err
+		}
 	}
 	return rep, nil
 }
@@ -1637,23 +1649,29 @@ func (r *Real) crashedClaim(ctx context.Context, job *Job) (time.Time, bool, err
 	return time.Time{}, false, nil
 }
 
-// disabledInCommit are the tests of ticket id that commit sha disables, read
-// from the commit's own files (the checkout may not have it).
+// disabledInCommit are the tests of ticket id that are disabled at commit
+// sha, read from the commit's tree (the checkout may not have it): every one,
+// not only those in the files it changed, as a redraft may change only a
+// driver.
 func (r *Real) disabledInCommit(ctx context.Context, sha, id string) ([]string, error) {
-	out, err := r.git(ctx, "diff-tree", "--no-commit-id", "--name-only", "-r", sha)
+	out, err := r.git(ctx, "grep", "-l", "--fixed-strings", "--full-name", "-e", disabledtests.Reason(id), sha)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil, nil // no file holds it
+	}
 	if err != nil {
 		return nil, err
 	}
 	var names []string
 	for _, f := range strings.Split(strings.TrimSpace(out), "\n") {
-		f = strings.TrimSpace(f)
+		f = strings.TrimPrefix(strings.TrimSpace(f), sha+":")
 		lang, ok := disabledtests.LangOf(f)
 		if f == "" || !ok {
 			continue
 		}
 		src, err := r.git(ctx, "show", sha+":"+f)
 		if err != nil {
-			continue // deleted by the commit
+			return nil, err
 		}
 		found, err := disabledtests.Find(lang, f, []byte(src), disabledtests.Reason(id))
 		if err != nil {

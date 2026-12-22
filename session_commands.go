@@ -89,7 +89,17 @@ approved tests are unchanged and the commit stage of the pushed commit is
 green. Then it commits and pushes any change and sets the next status. A failed
 check keeps the ticket held and asks again (or reopen Claude). Not finished
 returns the ticket to the queue it came from with your comment; unfinished
-work goes to the branch blocked/<number>. Nothing is sent back to an agent.
+work goes to the branch blocked/<number>. Your answer never sends a ticket back
+to an agent.
+
+Before a ticket enters Acceptance Tests In Review, the switched-on system tests
+must pass on its draft. localStackGate in .claude/optivem.json says where: run
+runs them here, on the draft commit; ci (the default) waits up to 3 hours for
+every acceptance stage workflow to pass on the draft commit, or on a later
+trunk commit that holds it. Red on the draft commit: the ticket goes back to
+Acceptance Criteria Approved with the failing tests named, for the acceptance
+tests writer. No result, or red only on a later commit: the session stops with
+an error and the ticket stays where it is. It never starts a workflow.
 
 The checkout must be clean before a new ticket; the session commits and pushes
 to trunk.`,

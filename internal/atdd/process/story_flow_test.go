@@ -205,7 +205,7 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, setup func(
 					ctx.Set("story-fix-run", true)
 					ctx.Set("feedback", strings.Join(w.feedback, "\n"))
 					return statemachine.Outcome{}
-				case tracker.StatusTestsInReview:
+				case tracker.StatusAcceptanceTestsDrafted, tracker.StatusTestsInReview:
 					return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: prstep.StageTests, PR: "1", Status: w.status}}
 				}
 				// The code side follows the status too
@@ -261,13 +261,13 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, setup func(
 				return statemachine.Outcome{}
 			case "push-story-tests":
 				// As the real action (actions.TestPushStoryTests_*): the
-				// tests go to trunk, the ticket to Tests In Review, and
+				// tests go to trunk, the ticket to Acceptance Tests Drafted, and
 				// the run waits for test review.
 				if err := b.record("action:" + name); err != nil {
 					return statemachine.Outcome{Err: err}
 				}
 				w.repo.pushed = append(w.repo.pushed, "main")
-				w.status = tracker.StatusTestsInReview
+				w.status = tracker.StatusAcceptanceTestsDrafted
 				return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: prstep.StageTests, PR: "1", Status: w.status}}
 			case "open-review-pr":
 				if err := b.record("pr:" + ctx.Params["pr-label"] + ":" + ctx.Params["pr-branch"]); err != nil {
@@ -394,12 +394,12 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, setup func(
 
 // A story whose test side is verified red and disabled goes to trunk
 // (optivem/gh-optivem#392): claimed from Ready, written on the current branch,
-// committed, pushed; the ticket goes to Tests In Review and the run ends
+// committed, pushed; the ticket goes to Acceptance Tests Drafted and the run ends
 // waiting for test review, with no PR, no story branch and no system code.
 func TestStoryFlow_PushesTheTestsToTrunk(t *testing.T) {
 	w := runStory(t, "story", nil)
 	var waiting *statemachine.WaitingForReviewError
-	if !errors.As(w.run.err, &waiting) || waiting.Status != tracker.StatusTestsInReview {
+	if !errors.As(w.run.err, &waiting) || waiting.Status != tracker.StatusAcceptanceTestsDrafted {
 		t.Fatalf("run err = %v, want waiting for test review; trail %q", w.run.err, w.run.events)
 	}
 	if !strings.Contains(waiting.Error(), "waiting for test review") {
@@ -415,8 +415,8 @@ func TestStoryFlow_PushesTheTestsToTrunk(t *testing.T) {
 	if last := w.run.events[len(w.run.events)-1]; last != "action:push-story-tests" {
 		t.Errorf("the run must end at the push; trail ends %q", last)
 	}
-	if !slices.Equal(w.repo.pushed, []string{"main"}) || w.status != tracker.StatusTestsInReview {
-		t.Errorf("pushed %q, status %q: want trunk and Tests In Review", w.repo.pushed, w.status)
+	if !slices.Equal(w.repo.pushed, []string{"main"}) || w.status != tracker.StatusAcceptanceTestsDrafted {
+		t.Errorf("pushed %q, status %q: want trunk and Acceptance Tests Drafted", w.repo.pushed, w.status)
 	}
 	if len(w.host.opened) != 0 || len(eventsWithPrefix(w.run.events, "branch:")) != 0 {
 		t.Errorf("the test side opened PRs %+v or branches %q", w.host.opened, eventsWithPrefix(w.run.events, "branch:"))
@@ -570,11 +570,11 @@ func TestStoryFlow_CodePushStops(t *testing.T) {
 // Tests sent back (Tests In Progress with comments since the push) start a
 // fix run (optivem/gh-optivem#392): the test side is redone on the current
 // branch with the comments as feedback, pushed to trunk again, and the ticket
-// goes back to Tests In Review.
+// goes back to Acceptance Tests Drafted.
 func TestStoryFlow_SentBackStartsFixRun(t *testing.T) {
 	w := runStoryScripted(t, storyScript{status: tracker.StatusTestsInProgress, feedback: []string{"rename the test"}}, "story", nil)
 	var waiting *statemachine.WaitingForReviewError
-	if !errors.As(w.run.err, &waiting) || waiting.Status != tracker.StatusTestsInReview {
+	if !errors.As(w.run.err, &waiting) || waiting.Status != tracker.StatusAcceptanceTestsDrafted {
 		t.Fatalf("run err = %v, want waiting for test review again; trail %q", w.run.err, w.run.events)
 	}
 	w.run.wantInOrder(t, "action:story-stage", "action:move-to-in-progress", "agent:story-test-writer", "action:push-story-tests")

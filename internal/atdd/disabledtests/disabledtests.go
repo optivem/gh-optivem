@@ -748,3 +748,37 @@ func EnableInDirs(dirs []string, reason string) ([]Test, error) {
 	}
 	return enabled, nil
 }
+
+// Declared returns the names of names that a test under dirs still has, in
+// order. Nothing is written.
+func Declared(dirs, names []string, reason string) ([]string, error) {
+	files, err := sourceFiles(dirs)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]bool{}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		lang, _ := LangOf(f)
+		for _, name := range names {
+			if found[name] || !strings.Contains(string(src), name) {
+				continue
+			}
+			_, n, err := Disable(lang, f, src, name, reason)
+			if err != nil {
+				return nil, err
+			}
+			found[name] = n > 0
+		}
+	}
+	var out []string
+	for _, n := range names {
+		if found[n] {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}

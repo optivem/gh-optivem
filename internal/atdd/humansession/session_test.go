@@ -66,6 +66,14 @@ func (f *fakeTracker) SetStatus(_ context.Context, t orchestrate.Ticket, status 
 	return nil
 }
 
+func (f *fakeTracker) SendBack(ctx context.Context, t orchestrate.Ticket, from, to, body string) error {
+	if f.lose[t.ID] || f.status[t.ID] != from {
+		return fmt.Errorf("%w: #%s", tracker.ErrClaimLost, t.ID)
+	}
+	f.comments[t.ID] = append(f.comments[t.ID], body)
+	return f.SetStatus(ctx, t, to)
+}
+
 func (f *fakeTracker) Comment(_ context.Context, t orchestrate.Ticket, body string) error {
 	f.comments[t.ID] = append(f.comments[t.ID], body)
 	return nil
@@ -86,6 +94,14 @@ type fakeWork struct {
 	approved []string
 	kept     []string
 	ready    int
+	// enter is the entry checks' result per ticket; entered lists them.
+	enter   map[string]error
+	entered []string
+}
+
+func (w *fakeWork) Enter(_ context.Context, r Review, t orchestrate.Ticket) error {
+	w.entered = append(w.entered, "#"+t.ID+" "+strings.Join(r.EntryChecks, ","))
+	return w.enter[t.ID]
 }
 
 func (w *fakeWork) Ready(context.Context) error { w.ready++; return nil }
@@ -274,5 +290,57 @@ func TestClaimLost_TakesTheNextTicket(t *testing.T) {
 	res, _ := run(t, tr, &fakeWork{}, l, &script{answers: []string{"y", "a"}}, 0)
 	if !slices.Equal(l.opened, []string{"#2 fix-blocked-code"}) || res.Tickets[0].Outcome != OutcomeLost {
 		t.Errorf("opened %v, result %+v", l.opened, res.Tickets)
+	}
+}
+
+// The check before Acceptance Tests In Review (optivem/gh-optivem#586): green
+// moves the ticket on, red sends it back to the writer with the failing tests
+// named, and a check with no result stops the session with nothing moved.
+func TestEntryCheck_BeforeTheAcceptanceTestsReview(t *testing.T) {
+	red := orchestrate.Fail(orchestrate.CheckSwitchedOnTests, "these switched-on tests fail on the draft (commit abc):\n- viewOrder")
+	for name, c := range map[string]struct {
+		enter   error
+		status  string
+		outcome string
+		wantErr string
+	}{
+		"green":      {nil, tracker.StatusAcceptanceTestsApproved, OutcomeApproved, ""},
+		"red":        {red, tracker.StatusAcceptanceCriteriaApproved, OutcomeSentBack, ""},
+		"unreadable": {errors.New("HTTP 502"), tracker.StatusAcceptanceTestsDrafted, "", "HTTP 502"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := newFakeTracker().add("1", tracker.StatusAcceptanceTestsDrafted)
+			w, l := &fakeWork{enter: map[string]error{"1": c.enter}}, &fakeLauncher{}
+			res, err := New(Deps{Tracker: tr, Work: w, Launcher: l, Prompter: &script{answers: []string{"a"}}, Person: "ann"}, Options{}).Run(context.Background())
+			if (err != nil) != (c.wantErr != "") || (err != nil && !strings.Contains(err.Error(), c.wantErr)) {
+				t.Fatalf("err = %v", err)
+			}
+			if tr.status["1"] != c.status {
+				t.Errorf("status = %q, want %q", tr.status["1"], c.status)
+			}
+			if !slices.Equal(w.entered, []string{"#1 " + orchestrate.CheckSwitchedOnTests}) {
+				t.Errorf("entered = %v", w.entered)
+			}
+			got := ""
+			if len(res.Tickets) > 0 {
+				got = res.Tickets[0].Outcome
+			}
+			if got != c.outcome || (len(l.opened) > 0) != (name == "green") {
+				t.Errorf("outcome %q, opened %v", got, l.opened)
+			}
+			if name == "red" && (len(tr.comments["1"]) != 1 || !strings.HasPrefix(tr.comments["1"][0], orchestrate.SentBackPrefix) || !strings.Contains(tr.comments["1"][0], "- viewOrder")) {
+				t.Errorf("comments = %q", tr.comments["1"])
+			}
+		})
+	}
+}
+
+func TestEntryCheck_NotForATicketAlreadyInReviewNorOtherReviews(t *testing.T) {
+	tr := newFakeTracker().add("1", tracker.StatusAcceptanceTestsInReview).add("2", tracker.StatusAcceptanceTestsBlocked)
+	tr.pickUp["1"] = PickUp("ann")
+	w := &fakeWork{}
+	run(t, tr, w, &fakeLauncher{}, &script{answers: []string{"a", "y", "n", ""}}, 2)
+	if len(w.entered) != 0 {
+		t.Errorf("entered = %v", w.entered)
 	}
 }

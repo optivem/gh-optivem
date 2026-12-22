@@ -223,14 +223,18 @@ func sentBackStories(ctx context.Context, tr tracker.Tracker, lister tracker.Sta
 }
 
 // waitingForReview counts the stories whose tests wait for review: the
-// tickets in Tests In Review. Development Done is a finished code side with no
+// tickets in Acceptance Tests Drafted or In Review. Development Done is a finished code side with no
 // review (optivem/gh-optivem#393, #397), so it is not counted.
 func waitingForReview(ctx context.Context, lister tracker.StatusLister) (int, error) {
-	issues, err := lister.ListByStatus(ctx, tracker.StatusTestsInReview)
-	if err != nil {
-		return 0, err
+	n := 0
+	for _, status := range []string{tracker.StatusAcceptanceTestsDrafted, tracker.StatusTestsInReview} {
+		issues, err := lister.ListByStatus(ctx, status)
+		if err != nil {
+			return 0, err
+		}
+		n += len(issues)
 	}
-	return len(issues), nil
+	return n, nil
 }
 
 // summarizeBatch turns the story results into the batch result.
@@ -568,7 +572,7 @@ func (r *storyRunner) waitForPredecessor(ctx context.Context, s batch.Story) err
 // merged into the default branch: from its tests' review up to, not
 // including, Done.
 var openPredecessorStatuses = []string{
-	tracker.StatusTestsInReview, tracker.StatusTestsApproved, tracker.StatusDesignDrafted,
+	tracker.StatusAcceptanceTestsDrafted, tracker.StatusTestsInReview, tracker.StatusTestsApproved, tracker.StatusDesignDrafted,
 	tracker.StatusDesignInReview, tracker.StatusDesignApproved, tracker.StatusCodeInProgress,
 	tracker.StatusDevelopmentDone, tracker.StatusInAcceptance,
 }

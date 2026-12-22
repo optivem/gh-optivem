@@ -346,13 +346,14 @@ func (l statusLister) ListByStatus(_ context.Context, status string) ([]tracker.
 // The review limit counts the stories whose tests wait for review
 // (optivem/gh-optivem#397): Development Done is a finished code side with no
 // review, so it is not counted.
-func TestWaitingForReview_CountsTestsInReviewOnly(t *testing.T) {
+func TestWaitingForReview_CountsDraftedAndInReviewOnly(t *testing.T) {
 	l := statusLister{
-		tracker.StatusTestsInReview:   {{ID: "1"}, {ID: "2"}},
-		tracker.StatusDevelopmentDone: {{ID: "3"}},
+		tracker.StatusTestsInReview:          {{ID: "1"}, {ID: "2"}},
+		tracker.StatusAcceptanceTestsDrafted: {{ID: "4"}},
+		tracker.StatusDevelopmentDone:        {{ID: "3"}},
 	}
-	if n, err := waitingForReview(context.Background(), l); err != nil || n != 2 {
-		t.Errorf("waitingForReview = %d, %v; want 2", n, err)
+	if n, err := waitingForReview(context.Background(), l); err != nil || n != 3 {
+		t.Errorf("waitingForReview = %d, %v; want 3", n, err)
 	}
 }
 

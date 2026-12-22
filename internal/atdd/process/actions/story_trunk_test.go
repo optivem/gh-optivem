@@ -116,14 +116,16 @@ func TestStoryStage_FollowsTheTicketStatus(t *testing.T) {
 			t.Errorf("stage %q fix %v, want tests, not a fix run", ctx.GetString(CtxKeyStoryStage), ctx.Get(CtxKeyStoryFixRun))
 		}
 	})
-	t.Run("tests in review", func(t *testing.T) {
-		tk := &commentTracker{status: tracker.StatusTestsInReview}
-		out := newActions(Deps{Tracker: tk}).storyStage(storyCtx())
-		var waiting *statemachine.WaitingForReviewError
-		if !errors.As(out.Err, &waiting) || waiting.Status != tracker.StatusTestsInReview || !strings.Contains(out.Err.Error(), "waiting for test review") {
-			t.Fatalf("err = %v, want waiting for test review", out.Err)
-		}
-	})
+	for _, status := range []string{tracker.StatusAcceptanceTestsDrafted, tracker.StatusTestsInReview} {
+		t.Run(status, func(t *testing.T) {
+			tk := &commentTracker{status: status}
+			out := newActions(Deps{Tracker: tk}).storyStage(storyCtx())
+			var waiting *statemachine.WaitingForReviewError
+			if !errors.As(out.Err, &waiting) || waiting.Status != status || !strings.Contains(out.Err.Error(), "waiting for test review") {
+				t.Fatalf("err = %v, want waiting for test review", out.Err)
+			}
+		})
+	}
 	t.Run("sent back with a comment", func(t *testing.T) {
 		tk := sentBackTracker("rename shouldA")
 		ctx := storyCtx()
@@ -245,7 +247,7 @@ func pushCtx() *statemachine.Context {
 const storyLog = "aaa\x00#42 Gift wrap - ACCEPTANCE TESTS\n\x1e\nbbb\x00#42 Gift wrap - DISABLED TESTS\n\x1e\n"
 
 // The story's own commits are rebased onto trunk and pushed there; its tests
-// go into one Story tests comment, the ticket to Tests In Review, and the run
+// go into one Story tests comment, the ticket to Acceptance Tests Drafted, and the run
 // ends waiting for test review. A second push edits the same comment.
 func TestPushStoryTests_PushesToTrunkAndRecordsTheTests(t *testing.T) {
 	a, git, tk := pushActions(t, storyLog)
@@ -255,7 +257,7 @@ func TestPushStoryTests_PushesToTrunkAndRecordsTheTests(t *testing.T) {
 	for i := range 2 {
 		out := a.pushStoryTests(pushCtx())
 		var waiting *statemachine.WaitingForReviewError
-		if !errors.As(out.Err, &waiting) || waiting.Status != tracker.StatusTestsInReview || waiting.PR != "https://github.com/o/r/issues/42" {
+		if !errors.As(out.Err, &waiting) || waiting.Status != tracker.StatusAcceptanceTestsDrafted || waiting.PR != "https://github.com/o/r/issues/42" {
 			t.Fatalf("push %d: err = %v, want waiting for test review of the ticket", i+1, out.Err)
 		}
 	}
@@ -267,7 +269,7 @@ func TestPushStoryTests_PushesToTrunkAndRecordsTheTests(t *testing.T) {
 	if !ok || !reflect.DeepEqual(names, []string{"acceptance.GiftWrapTest#shouldA", "acceptance.GiftWrapTest#shouldB"}) || !strings.Contains(tk.comments[0].Body, "ccc") {
 		t.Errorf("Story tests comment = %q, want acceptance.GiftWrapTest#shouldA, #shouldB at ccc", tk.comments[0].Body)
 	}
-	want := []string{"o/r#42 " + tracker.StatusTestsInReview, "o/r#42 " + tracker.StatusTestsInReview}
+	want := []string{"o/r#42 " + tracker.StatusAcceptanceTestsDrafted, "o/r#42 " + tracker.StatusAcceptanceTestsDrafted}
 	if !reflect.DeepEqual(tk.statuses, want) {
 		t.Errorf("moves = %q, want %q", tk.statuses, want)
 	}

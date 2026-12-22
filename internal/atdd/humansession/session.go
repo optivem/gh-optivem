@@ -5,7 +5,8 @@
 // with the review skill for that status and, when the person exits, asks
 // "approve, or not finished?". Approve runs the step's checks and sets the
 // next status; not finished returns the ticket to the queue it came from, with
-// the person's comment. Nothing is sent back to an agent, and AI never sets a
+// the person's comment. Only a check before a review sends a ticket back to an
+// agent (optivem/gh-optivem#586), never a person's answer, and AI never sets a
 // status: the review skills cannot run a command that does.
 //
 // Every review is a Review of the one Session loop, a row of #456's "Human
@@ -48,6 +49,13 @@ type Review struct {
 	// Held holds the ticket while the person works on it, so nobody else
 	// takes it.
 	Held string
+	// EntryChecks are the autonomous session's checks run before the ticket
+	// is taken into Held. A failed one sends it to SendBack with the
+	// failure; any other error stops the session with the ticket unmoved. A
+	// ticket already in Held does not run them again.
+	EntryChecks []string
+	// SendBack is the queue of the agent that fixes a failed entry check.
+	SendBack string
 	// Success is the status an approved ticket moves to.
 	Success string
 	// Agent is the autonomous session's agent whose paths, checks and
@@ -93,6 +101,8 @@ func Reviews() []Review {
 			Skill:         "review-acceptance-tests",
 			TakesFrom:     tracker.StatusAcceptanceTestsDrafted,
 			Held:          tracker.StatusAcceptanceTestsInReview,
+			EntryChecks:   []string{orchestrate.CheckSwitchedOnTests},
+			SendBack:      tracker.StatusAcceptanceCriteriaApproved,
 			Success:       tracker.StatusAcceptanceTestsApproved,
 			Agent:         orchestrate.AcceptanceTestsWriter,
 			Checks:        testChecks,
@@ -123,6 +133,9 @@ type Tracker interface {
 	// after tracker.PickedUpByPrefix), "" when there is none.
 	PickedUp(ctx context.Context, t orchestrate.Ticket) (string, error)
 	SetStatus(ctx context.Context, t orchestrate.Ticket, status string) error
+	// SendBack writes body on t and moves it from from to to, only if it
+	// stands at from (an error wrapping tracker.ErrClaimLost otherwise).
+	SendBack(ctx context.Context, t orchestrate.Ticket, from, to, body string) error
 	Comment(ctx context.Context, t orchestrate.Ticket, body string) error
 	// RouteToDesign moves a ticket at Acceptance Tests Approved whose design
 	// still needs an approval to Design Drafted, and reports whether it did.
@@ -135,6 +148,9 @@ type Work interface {
 	// Ready fails when the checkout cannot take a new ticket (uncommitted
 	// changes).
 	Ready(ctx context.Context) error
+	// Enter runs the review's entry checks on t. A *orchestrate.Failure is
+	// a failed check, sent back to the agent.
+	Enter(ctx context.Context, r Review, t orchestrate.Ticket) error
 	// Prepare builds the ticket's job: the paths it may change, its tests,
 	// the commit the approved tests are compared to.
 	Prepare(ctx context.Context, r Review, t orchestrate.Ticket) (*orchestrate.Job, error)
@@ -193,6 +209,7 @@ const (
 	OutcomeApproved    = "approved"
 	OutcomeNotFinished = "not finished"
 	OutcomeLost        = "claim lost"
+	OutcomeSentBack    = "sent back"
 )
 
 // TicketResult is what the session did with one ticket.
@@ -360,6 +377,15 @@ func (s *Session) work(ctx context.Context, r Review, t orchestrate.Ticket, left
 		if err := s.deps.Work.Ready(ctx); err != nil {
 			return TicketResult{}, err
 		}
+		if len(r.EntryChecks) > 0 {
+			if err := s.deps.Work.Enter(ctx, r, t); err != nil {
+				f, red := orchestrate.IsRed(err)
+				if !red {
+					return TicketResult{}, fmt.Errorf("%s stays in %s, the check before its review has no result: %w", t.Ref(), r.TakesFrom, err)
+				}
+				return s.sendBack(ctx, r, t, f, tr)
+			}
+		}
 		if err := s.deps.Tracker.Claim(ctx, t, r.TakesFrom, r.Held); err != nil {
 			if errors.Is(err, tracker.ErrClaimLost) {
 				fmt.Fprintf(out, "%s: someone else took it first.\n", t.Ref())
@@ -429,6 +455,23 @@ func (s *Session) work(ctx context.Context, r Review, t orchestrate.Ticket, left
 			open = false
 		}
 	}
+}
+
+// sendBack returns a ticket whose entry check failed to the agent's queue,
+// with the failure for its next draft.
+func (s *Session) sendBack(ctx context.Context, r Review, t orchestrate.Ticket, f *orchestrate.Failure, tr TicketResult) (TicketResult, error) {
+	err := s.deps.Tracker.SendBack(ctx, t, r.TakesFrom, r.SendBack, orchestrate.SentBack(f))
+	if errors.Is(err, tracker.ErrClaimLost) {
+		fmt.Fprintf(s.deps.Out, "%s: someone else moved it during the check.\n", t.Ref())
+		tr.Outcome, tr.To = OutcomeLost, ""
+		return tr, nil
+	}
+	if err != nil {
+		return TicketResult{}, err
+	}
+	fmt.Fprintf(s.deps.Out, "%s: not ready for its review, back to %s: %v\n", t.Ref(), r.SendBack, f)
+	tr.Outcome, tr.To = OutcomeSentBack, r.SendBack
+	return tr, nil
 }
 
 // notFinished keeps the unfinished work, writes the person's comment and

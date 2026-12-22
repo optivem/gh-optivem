@@ -25,7 +25,9 @@ import (
 // comment and fixes, the comments since the last push as its feedback.
 
 // ActionPushStoryTests pushes the story's committed test side to trunk, records
-// its tests in the ticket's Story tests comment, sets Tests In Review and ends
+// its tests in the ticket's Story tests comment, sets Acceptance Tests Drafted
+// (the Developer Session checks the draft before In Review,
+// optivem/gh-optivem#586) and ends
 // the run waiting for test review.
 const ActionPushStoryTests = "push-story-tests"
 
@@ -71,7 +73,8 @@ func (a actions) storyTicketStatus(ctx *statemachine.Context) (string, error) {
 //   - Backlog, In Refinement, Ready: write the tests (the claim from Ready
 //     fails for the others);
 //   - Tests In Progress: sent back (sentBack), or another run writes them;
-//   - Tests In Review: the run ends waiting for test review.
+//   - Acceptance Tests Drafted, Tests In Review: the run ends waiting for
+//     test review.
 func (a actions) testSideStage(ctx *statemachine.Context, status string) (done bool, err error) {
 	switch status {
 	case tracker.StatusBacklog, tracker.StatusInRefinement, tracker.StatusReady:
@@ -89,9 +92,9 @@ func (a actions) testSideStage(ctx *statemachine.Context, status string) (done b
 		ctx.Set("feedback", "The person sent the story's tests back with these comments on its ticket ("+storyRef(ctx)+") to address:\n\n- "+strings.Join(feedback, "\n- "))
 		fmt.Fprintf(a.deps.Out.Phase, "Story #%s: tests sent back, fix run (%d comment(s)).\n", strings.TrimPrefix(ctx.GetString("ticket-id"), "#"), len(feedback))
 		return true, nil
-	case tracker.StatusTestsInReview:
+	case tracker.StatusAcceptanceTestsDrafted, tracker.StatusTestsInReview:
 		fmt.Fprintf(a.deps.Out.Phase, "Story #%s: its tests wait for review (%s).\n", strings.TrimPrefix(ctx.GetString("ticket-id"), "#"), status)
-		return true, &statemachine.WaitingForReviewError{Unit: prstep.StageTests, PR: storyRef(ctx), Status: tracker.StatusTestsInReview}
+		return true, &statemachine.WaitingForReviewError{Unit: prstep.StageTests, PR: storyRef(ctx), Status: status}
 	}
 	return false, nil
 }
@@ -197,8 +200,8 @@ func (a actions) claimSentBack(ctx *statemachine.Context, handle string) statema
 // (optivem/gh-optivem#392): every commit since origin's default branch must
 // name the story; they are rebased onto it (a conflict stops the run, the
 // rebase aborted) and pushed. The story's tests then go into its Story tests
-// comment (edited in place, never a second one), the ticket to Tests In
-// Review, and the run ends waiting for test review. Not a story: nothing.
+// comment (edited in place, never a second one), the ticket to Acceptance Tests
+// Drafted, and the run ends waiting for test review. Not a story: nothing.
 func (a actions) pushStoryTests(ctx *statemachine.Context) statemachine.Outcome {
 	if ctx.GetString("ticket-kind") != "story" {
 		return statemachine.Outcome{}
@@ -232,11 +235,11 @@ func (a actions) pushStoryTests(ctx *statemachine.Context) statemachine.Outcome 
 	if err := upsertStoryTests(commenter, handle, tracker.FormatStoryTests("#"+ticket, commit, names)); err != nil {
 		return fail(err)
 	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, tracker.StatusTestsInReview); err != nil {
-		return fail(fmt.Errorf("the tests are on trunk, but the story could not be set to %s: %w", tracker.StatusTestsInReview, err))
+	if err := a.deps.Tracker.SetStatus(context.Background(), handle, tracker.StatusAcceptanceTestsDrafted); err != nil {
+		return fail(fmt.Errorf("the tests are on trunk, but the story could not be set to %s: %w", tracker.StatusAcceptanceTestsDrafted, err))
 	}
-	fmt.Fprintf(a.deps.Out.Phase, "Pushed the tests of story #%s to trunk (%s); moved card to %s.\n", ticket, commit, tracker.StatusTestsInReview)
-	return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: prstep.StageTests, PR: storyRef(ctx), Status: tracker.StatusTestsInReview}}
+	fmt.Fprintf(a.deps.Out.Phase, "Pushed the tests of story #%s to trunk (%s); moved card to %s.\n", ticket, commit, tracker.StatusAcceptanceTestsDrafted)
+	return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: prstep.StageTests, PR: storyRef(ctx), Status: tracker.StatusAcceptanceTestsDrafted}}
 }
 
 // storyRecordedTests returns the Story tests lines of the tests disabled for

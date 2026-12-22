@@ -325,7 +325,7 @@ A story's status says who holds it and which side it is on (optivem/gh-optivem#3
 | When | Status |
 |---|---|
 | A run claims the test side or, once the tests are approved, the code side (`claim-story`) | Tests In Progress / Code In Progress |
-| The tests are pushed to trunk (`push-story-tests`, optivem/gh-optivem#392) | Tests In Review |
+| The tests are pushed to trunk (`push-story-tests`, optivem/gh-optivem#392) | Acceptance Tests Drafted (In Review once the Developer Session checked the draft, optivem/gh-optivem#586) |
 | The person approves the tests / sends them back with a comment | Tests Approved / Tests In Progress (set by the person) |
 | The code is pushed to trunk and the commit stage run of the pushed commit is green (`push-story-code`, `wait-commit-stage`, optivem/gh-optivem#393) | Development Done |
 | The commit stage is red | stays Code In Progress; the run fixes, commits and pushes again; still red after the story's one retry: the label `human` |

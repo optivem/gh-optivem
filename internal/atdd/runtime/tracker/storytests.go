@@ -116,8 +116,8 @@ func FormatStoryTests(ticket, commit string, names []string) string {
 		b.WriteString(strings.TrimSpace(n) + "\n")
 	}
 	b.WriteString("```\n\n")
-	fmt.Fprintf(&b, "The acceptance tests of %s, pushed to trunk disabled (commit %s). Review them: set the status to %s to approve them, or comment what to change and set the status back to %s.\n",
-		ticket, commit, StatusTestsApproved, StatusTestsInProgress)
+	fmt.Fprintf(&b, "The acceptance tests of %s, pushed to trunk disabled (commit %s). Review them with `gh optivem session developer`, which first checks that they break no switched-on test, or comment what to change and set the status back to %s.\n",
+		ticket, commit, StatusTestsInProgress)
 	return b.String()
 }
 

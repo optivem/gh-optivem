@@ -213,7 +213,7 @@ func (r *rig) loop(opts Options) *Loop {
 	for _, n := range []string{CheckExternalSystemsConfigured, CheckTestsCompile, CheckTestsFailForRightReason, CheckChannelsConfigured, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing, CheckStoryTestsPass, CheckApprovedTestsUnchanged, CheckInnerLoop} {
 		checks[n] = r.step(n)
 	}
-	for _, n := range []string{ActionEnableTests, ActionDisableTests, ActionCommit, ActionPush, ActionCommitStageGreen, ActionPark, ActionRecordTests, ActionResume, ActionTidyUp, ActionExternalContracts} {
+	for _, n := range []string{ActionEnableTests, ActionReopenDraft, ActionDisableTests, ActionCommit, ActionPush, ActionCommitStageGreen, ActionPark, ActionRecordTests, ActionResume, ActionTidyUp, ActionExternalContracts} {
 		actions[n] = r.step(n)
 	}
 	return New(Deps{Tracker: r.tr, Pipeline: r.pipe, Launcher: r.agent, Workspace: r.ws, Checks: checks, Actions: actions, Out: &r.out}, opts)
@@ -241,6 +241,9 @@ func TestSettings_TheAutonomousSessionTable(t *testing.T) {
 	}
 	if !reflect.DeepEqual(tests.MayChange, []string{PathsTests}) || !reflect.DeepEqual(tests.SuccessAction, []string{ActionDisableTests, ActionCommit, ActionPush, ActionRecordTests}) {
 		t.Errorf("acceptance tests writer may change %v, success action %v", tests.MayChange, tests.SuccessAction)
+	}
+	if !reflect.DeepEqual(tests.Prepare, []string{ActionReopenDraft}) {
+		t.Errorf("acceptance tests writer prepare = %v", tests.Prepare)
 	}
 	if !reflect.DeepEqual(tests.Before, []string{ActionExternalContracts}) {
 		t.Errorf("acceptance tests writer before = %v", tests.Before)
@@ -285,7 +288,7 @@ func TestRun_TestsWriterSuccess(t *testing.T) {
 	if !reflect.DeepEqual(r.tr.moves, wantMoves) {
 		t.Errorf("moves = %v", r.tr.moves)
 	}
-	wantSteps := []string{"external-system-contracts#1@1", "external-systems-configured#1@1", "tests-compile#1@1", "tests-fail-for-right-reason#1@1", "channels-configured#1@1", "tests-check-outcome#1@1", "every-criterion-has-a-failing-test#1@1", "disable-tests#1@1", "commit#1@1", "push#1@1", "record-tests#1@1"}
+	wantSteps := []string{"reopen-draft#1@0", "external-system-contracts#1@1", "external-systems-configured#1@1", "tests-compile#1@1", "tests-fail-for-right-reason#1@1", "channels-configured#1@1", "tests-check-outcome#1@1", "every-criterion-has-a-failing-test#1@1", "disable-tests#1@1", "commit#1@1", "push#1@1", "record-tests#1@1"}
 	if !reflect.DeepEqual(r.steps, wantSteps) {
 		t.Errorf("steps = %v", r.steps)
 	}
@@ -391,7 +394,7 @@ func TestRun_TheAgentCanOnlyReportFailure(t *testing.T) {
 		t.Errorf("status %q, comments %v", r.tr.status["h7"], r.tr.comments["7"])
 	}
 	for _, s := range r.steps {
-		if !strings.HasPrefix(s, "park") && !strings.HasPrefix(s, ActionExternalContracts) {
+		if !strings.HasPrefix(s, "park") && !strings.HasPrefix(s, ActionReopenDraft) && !strings.HasPrefix(s, ActionExternalContracts) {
 			t.Errorf("no check or success action after a reported failure: %v", r.steps)
 		}
 	}

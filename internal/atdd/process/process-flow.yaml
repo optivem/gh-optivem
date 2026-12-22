@@ -703,7 +703,8 @@ processes:
       # The test review on the ticket (optivem/gh-optivem#392): the
       # verified-red, disabled test side (its commits each name the story)
       # is rebased onto trunk and pushed there, its tests recorded in the
-      # ticket's Story tests comment, and the ticket set to Tests In Review;
+      # ticket's Story tests comment, and the ticket set to Acceptance Tests
+      # Drafted (the Developer Session checks it before Tests In Review);
       # the run ends "waiting for test review", with no prompt. The person
       # approves by setting Tests Approved, or comments and sets Tests In
       # Progress to send the tests back. Bugs pass straight through
@@ -1987,8 +1988,8 @@ processes:
   # (optivem/gh-optivem#392): push-story-tests rebases the run's own commits
   # (each naming the story) onto trunk and pushes them (a conflict stops the
   # run, the rebase aborted), records the story's tests in one Story tests
-  # comment on the ticket (edited in place on each push), sets Tests In
-  # Review and ends the run waiting for test review. Any other ticket kind
+  # comment on the ticket (edited in place on each push), sets Acceptance
+  # Tests Drafted and ends the run waiting for test review. Any other ticket kind
   # passes straight through.
   push-story-tests:
     name: "Push Story Tests"
@@ -2002,11 +2003,11 @@ processes:
       - id: PUSH_STORY_TESTS_TO_TRUNK
         type: service-task
         action: push-story-tests
-        name: "Push the Tests to Trunk and Set TESTS IN REVIEW"
+        name: "Push the Tests to Trunk and Set ACCEPTANCE TESTS DRAFTED"
 
       - id: PUSH_STORY_TESTS_END
         type: end-event
-        name: "Tests in Review (or Not a Story)"
+        name: "Tests Drafted (or Not a Story)"
 
     sequence-flows:
       - {from: GATE_STORY_TESTS_PUSH,     to: PUSH_STORY_TESTS_TO_TRUNK, when: "ticket-kind == story"}

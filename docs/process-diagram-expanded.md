@@ -275,7 +275,7 @@ flowchart TD
     end
     subgraph PUSH_STORY_TESTS[Push Story Tests]
     PUSH_STORY_TESTS__GATE_STORY_TESTS_PUSH{Story?}
-    PUSH_STORY_TESTS__PUSH_STORY_TESTS_TO_TRUNK[[Push the Tests to Trunk and Set TESTS IN REVIEW]]
+    PUSH_STORY_TESTS__PUSH_STORY_TESTS_TO_TRUNK[[Push the Tests to Trunk and Set ACCEPTANCE TESTS DRAFTED]]
     PUSH_STORY_TESTS__PUSH_STORY_TESTS_END(( ))
     end
     subgraph REFACTOR_SYSTEM_STRUCTURE[Refactor System Structure]

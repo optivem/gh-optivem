@@ -29,8 +29,8 @@ func TestRun_TheContractCycleRunsBeforeTheTestsWriterUntilItPassed(t *testing.T)
 	if got := r.tr.status["h4"]; got != tracker.StatusAcceptanceTestsDrafted {
 		t.Fatalf("status = %q", got)
 	}
-	if r.steps[0] != "external-system-contracts#4@1" || contains(r.steps, "external-system-contracts#4@2") {
-		t.Errorf("the cycle runs first, and not again once it passed: %v", r.steps)
+	if r.steps[0] != "reopen-draft#4@0" || r.steps[1] != "external-system-contracts#4@1" || contains(r.steps, "external-system-contracts#4@2") {
+		t.Errorf("the cycle runs first after the prepare step, and not again once it passed: %v", r.steps)
 	}
 }
 

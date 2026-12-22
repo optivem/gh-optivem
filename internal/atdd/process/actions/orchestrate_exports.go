@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/build/runner"
 
@@ -119,4 +121,32 @@ func ChannelsRegistered(cfg *projectconfig.Config, repoPath string, testNames []
 		return "", strings.TrimPrefix(o.Err.Error(), "validate-channels-registered: "), nil
 	}
 	return "", "", o.Err
+}
+
+// FailingTests names the failing tests in the system test reports written
+// since since, over every suite of the repo's tests.yaml. No tests.yaml is an
+// error; a report that names no failing test gives none.
+func FailingTests(cfg *projectconfig.Config, repoPath string, since time.Time) ([]string, error) {
+	if cfg == nil || cfg.SystemTest.Config == "" {
+		return nil, errors.New("gh-optivem.yaml names no system-test.config (tests.yaml)")
+	}
+	path := cfg.SystemTest.Config
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repoPath, path)
+	}
+	tests, err := runner.LoadTests(path)
+	if err != nil {
+		return nil, fmt.Errorf("load tests.yaml (%s): %w", path, err)
+	}
+	rep, err := runner.FailuresInReports(tests, filepath.Dir(path), nil, since)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, f := range rep.Failures {
+		if !slices.Contains(names, f.Name) {
+			names = append(names, f.Name)
+		}
+	}
+	return names, nil
 }

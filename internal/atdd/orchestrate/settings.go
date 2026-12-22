@@ -62,7 +62,11 @@ const (
 // ticket moves to its failure status (or back to its queue when the run
 // stops), so the next ticket starts from a clean checkout.
 const (
-	ActionEnableTests      = "enable-tests"
+	ActionEnableTests = "enable-tests"
+	// ActionReopenDraft enables the tests of a draft the check before the
+	// review sent back, and gives the writer the failure
+	// (optivem/gh-optivem#586).
+	ActionReopenDraft      = "reopen-draft"
 	ActionDisableTests     = "disable-tests"
 	ActionCommit           = "commit"
 	ActionPush             = "push"
@@ -170,6 +174,7 @@ func Settings() []Setting {
 			Success:       tracker.StatusAcceptanceTestsDrafted,
 			Failure:       tracker.StatusAcceptanceTestsBlocked,
 			MayChange:     []string{PathsTests},
+			Prepare:       []string{ActionReopenDraft},
 			Before:        []string{ActionExternalContracts},
 			Checks:        []string{CheckExternalSystemsConfigured, CheckTestsCompile, CheckTestsFailForRightReason, CheckChannelsConfigured, CheckTestsCheckOutcome, CheckEveryCriterionHasFailing},
 			SuccessAction: []string{ActionDisableTests, ActionCommit, ActionPush, ActionRecordTests},

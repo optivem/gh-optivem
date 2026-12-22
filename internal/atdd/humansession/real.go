@@ -70,6 +70,15 @@ func (r *realTracker) Claim(ctx context.Context, t orchestrate.Ticket, from, to 
 	return err
 }
 
+// SendBack writes the comment first: the agent's queue must never hold a
+// ticket that was sent back with no reason.
+func (r *realTracker) SendBack(ctx context.Context, t orchestrate.Ticket, from, to, body string) error {
+	if err := r.Comment(ctx, t, body); err != nil {
+		return fmt.Errorf("write why %s is sent back: %w", t.Ref(), err)
+	}
+	return r.t.Claim(ctx, t.Handle, from, to)
+}
+
 // RouteToDesign implements Tracker.
 func (r *realTracker) RouteToDesign(ctx context.Context, t orchestrate.Ticket) (bool, error) {
 	return tracker.RouteToDesign(ctx, r.t, issueOf(t))
@@ -153,6 +162,11 @@ func NewWork(o *orchestrate.Real) (*RealWork, error) {
 }
 
 func (w *RealWork) Ready(ctx context.Context) error { return w.deps.Workspace.Ready(ctx) }
+
+// Enter implements Work.
+func (w *RealWork) Enter(ctx context.Context, r Review, t orchestrate.Ticket) error {
+	return w.run(ctx, w.deps.Checks, r.EntryChecks, &orchestrate.Job{Ticket: t, Attempt: 1, Attempts: 1, Values: map[string]string{}, Outputs: map[string][]string{}})
+}
 
 func (w *RealWork) git(ctx context.Context, args ...string) (string, error) {
 	out, err := w.exec(ctx, w.dir, "git", args...)
