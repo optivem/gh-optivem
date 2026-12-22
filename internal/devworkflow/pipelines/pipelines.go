@@ -276,11 +276,11 @@ var versionTagRe = regexp.MustCompile(`\d+\.\d+`)
 
 func lastRun(api API, repo, branch string, p planned) (Run, error) {
 	base := fmt.Sprintf("repos/%s/actions/workflows/%d/runs?status=completed&exclude_pull_requests=true", repo, p.wf.ID)
-	query := base + "&per_page=1"
+	query := base
 	if !p.anyRef {
 		query += "&branch=" + strings.ReplaceAll(branch, "#", "%23")
 	}
-	r, err := newestRun(api, query, func(workflowRun) bool { return true })
+	r, err := lastOwnRun(api, query)
 	if err != nil {
 		return Run{}, err
 	}
@@ -301,6 +301,43 @@ func lastRun(api API, repo, branch string, p planned) (Run, error) {
 	run.Conclusion, run.URL, run.At = optional(r.Conclusion), optional(r.URL), optional(r.Updated)
 	return run, nil
 }
+
+// runsPerPage and maxRunPages limit how far back lastOwnRun looks.
+const (
+	runsPerPage = 30
+	maxRunPages = 5
+)
+
+// lastOwnRun is the newest run that is not of a pull request, nil when there is
+// none. GitHub has no filter for that (exclude_pull_requests only empties the
+// runs' pull_requests lists). Only pull request runs within the limit is an
+// error: the state of the pipeline is then unknown.
+func lastOwnRun(api API, query string) (*workflowRun, error) {
+	for page := 1; page <= maxRunPages; page++ {
+		path := fmt.Sprintf("%s&per_page=%d", query, runsPerPage)
+		if page > 1 {
+			path += fmt.Sprintf("&page=%d", page)
+		}
+		var body struct {
+			Runs []workflowRun `json:"workflow_runs"`
+		}
+		if err := Get(api, path, &body); err != nil {
+			return nil, err
+		}
+		for _, r := range body.Runs {
+			if !r.ofPullRequest() {
+				return &r, nil
+			}
+		}
+		if len(body.Runs) < runsPerPage {
+			return nil, nil
+		}
+	}
+	return nil, fmt.Errorf("its last %d runs are all pull request runs, so its state is unknown", runsPerPage*maxRunPages)
+}
+
+// ofPullRequest covers pull_request, pull_request_target and the review events.
+func (r workflowRun) ofPullRequest() bool { return strings.HasPrefix(r.Event, "pull_request") }
 
 func newestRun(api API, path string, keep func(workflowRun) bool) (*workflowRun, error) {
 	var body struct {

@@ -1,6 +1,7 @@
 package pipelines
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -71,9 +72,13 @@ func Tracking(api API, repo string, r Run, open func() ([]Issue, error)) ([]stri
 	owner, _, _ := strings.Cut(repo, "/")
 	q := fmt.Sprintf(`is:issue is:open user:%s "%d"`, owner, r.ID)
 	var found struct {
-		Items []Issue `json:"items"`
+		Incomplete bool    `json:"incomplete_results"`
+		Items      []Issue `json:"items"`
 	}
 	searchErr := Get(api, "search/issues?per_page=30&q="+url.QueryEscape(q), &found)
+	if searchErr == nil && found.Incomplete {
+		searchErr = errors.New("GitHub returned only part of the results")
+	}
 	var refs []string
 	for _, i := range found.Items {
 		if !slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, i.Association) {
@@ -113,15 +118,26 @@ type Wait struct {
 // Waiting returns the newest run per workflow of repo that waits for an
 // environment approval, pull requests left out.
 func Waiting(api API, repo string, now time.Time) ([]Wait, error) {
-	var body struct {
-		Runs []workflowRun `json:"workflow_runs"`
-	}
-	if err := Get(api, fmt.Sprintf("repos/%s/actions/runs?status=waiting&per_page=%d", repo, perPage), &body); err != nil {
-		return nil, fmt.Errorf("could not list the runs waiting for approval: %w", err)
+	var runs []workflowRun
+	for page := 1; ; page++ {
+		path := fmt.Sprintf("repos/%s/actions/runs?status=waiting&per_page=%d", repo, perPage)
+		if page > 1 {
+			path += fmt.Sprintf("&page=%d", page)
+		}
+		var body struct {
+			Runs []workflowRun `json:"workflow_runs"`
+		}
+		if err := Get(api, path, &body); err != nil {
+			return nil, fmt.Errorf("could not list the runs waiting for approval: %w", err)
+		}
+		runs = append(runs, body.Runs...)
+		if len(body.Runs) < perPage {
+			break
+		}
 	}
 	var waits []Wait
-	for _, r := range body.Runs {
-		if strings.HasPrefix(r.Event, "pull_request") ||
+	for _, r := range runs {
+		if r.ofPullRequest() ||
 			slices.ContainsFunc(waits, func(w Wait) bool { return w.WorkflowID == r.WorkflowID }) {
 			continue
 		}

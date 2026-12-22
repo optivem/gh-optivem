@@ -3,9 +3,12 @@ package pipelines
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -67,6 +70,7 @@ func TestRead_WhichWorkflowsAndWhichRuns(t *testing.T) {
 		"release": "on:\n  push:\n    tags: ['v*']\n",
 		"called":  "on:\n  workflow_call:\n  workflow_dispatch:\n",
 	})
+	var mu sync.Mutex
 	paths := map[string]string{}
 	inner := stub(
 		workflows(wf(1, "ci", "active"), wf(2, "release", "active"), wf(3, "called", "active"),
@@ -77,7 +81,9 @@ func TestRead_WhichWorkflowsAndWhichRuns(t *testing.T) {
 	rep := Read(withBranch(func(p string) ([]byte, error) {
 		for _, id := range []string{"1", "2", "3", "4", "5", "6"} {
 			if strings.Contains(p, "workflows/"+id+"/runs") {
+				mu.Lock()
 				paths[id] = p
+				mu.Unlock()
 			}
 		}
 		return inner(p)
@@ -121,6 +127,59 @@ func TestRead_NoCloneTakesTheTagRunOfATagWorkflow(t *testing.T) {
 	)), "o/r", "")
 	if len(rep.Runs) != 1 || rep.Runs[0].ID != 2 || rep.Runs[0].State != StateFail {
 		t.Errorf("got %+v", rep)
+	}
+}
+
+// pagedRuns answers a workflow's runs per page: the given events, newest first,
+// the run id counting from 1. Only push runs failed.
+func pagedRuns(t *testing.T, path string, events []string) string {
+	t.Helper()
+	u, err := url.Parse(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size, page := 30, 1
+	fmt.Sscan(u.Query().Get("per_page"), &size)
+	fmt.Sscan(u.Query().Get("page"), &page)
+	var runs []string
+	for i := (page - 1) * size; i < min(page*size, len(events)); i++ {
+		conclusion := "success"
+		if events[i] == "push" {
+			conclusion = "failure"
+		}
+		runs = append(runs, fmt.Sprintf(`{"id":%d,"event":%q,"conclusion":%q}`, i+1, events[i], conclusion))
+	}
+	return `{"workflow_runs":[` + strings.Join(runs, ",") + `]}`
+}
+
+func TestRead_PullRequestRunsAreNotThePipeline(t *testing.T) {
+	prs := func(n int) []string { return slices.Repeat([]string{"pull_request", "pull_request_target"}, n) }
+	dir := cloneWith(t, map[string]string{"ci": "on:\n  pull_request:\n  push:\n    tags: ['v*']\n"})
+	for _, tc := range []struct {
+		name   string
+		events []string
+		want   string // state, or "unknown"
+	}{
+		{"a green pull request run over a red tag run", append(prs(1), "push"), StateFail},
+		{"the red run on a later page", append(prs(20), "push"), StateFail},
+		{"only pull request runs", prs(2), StateNone},
+		{"only pull request runs within the limit", append(prs(500), "push"), "unknown"},
+	} {
+		rep := Read(withBranch(func(p string) ([]byte, error) {
+			if strings.Contains(p, "workflows/1/runs") {
+				return []byte(pagedRuns(t, p, tc.events)), nil
+			}
+			return stub(workflows(wf(1, "ci", "active")))(p)
+		}), "o/r", dir)
+		got := "unknown"
+		if len(rep.Runs) == 1 && len(rep.Errors) == 0 {
+			got = rep.Runs[0].State
+		} else if len(rep.Runs) != 0 || len(rep.Errors) != 1 || !strings.Contains(rep.Errors[0], "pull request") {
+			got = fmt.Sprintf("%+v", rep)
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -168,6 +227,7 @@ func TestTracking(t *testing.T) {
 		{"titled after the file", stub(), list("other", "Pipeline red: gh Acceptance Stage"), "o/r#2", false},
 		{"a mere mention is not tracking", stub(), list("Speed up gh-acceptance-stage", "Pipeline red: Acceptances"), "", false},
 		{"a failed search is unknown", stub([2]string{"search/issues", "!HTTP 422"}), list(), "", true},
+		{"a partial search is unknown", stub([2]string{"search/issues", `{"incomplete_results":true,"items":[]}`}), list(), "", true},
 		{"a title still answers it", stub([2]string{"search/issues", "!HTTP 422"}), list("Pipeline red: Acceptance"), "o/r#1", false},
 		{"a failed listing is unknown", stub(), fails, "", true},
 	} {
@@ -188,6 +248,13 @@ func TestWaiting(t *testing.T) {
 	got, err := Waiting(stub([2]string{"status=waiting", runs}, pending), "o/r", now)
 	if err != nil || len(got) != 1 || got[0] != (Wait{WorkflowID: 5, Environment: "prod", Hours: 6, URL: "u1"}) {
 		t.Errorf("got %+v, %v", got, err)
+	}
+	// The waiting run of workflow 6 is on the second page.
+	full := `{"workflow_runs":[` + strings.TrimSuffix(strings.Repeat(`{"id":9,"workflow_id":5,"event":"pull_request"},`, perPage), ",") + `]}`
+	got, err = Waiting(stub([2]string{"&page=2", strings.ReplaceAll(runs, "pull_request", "push")}, [2]string{"status=waiting", full},
+		pending, [2]string{"runs/3/pending_deployments", pending[1]}), "o/r", now)
+	if err != nil || len(got) != 2 {
+		t.Errorf("second page: got %+v, %v", got, err)
 	}
 	if _, err := Waiting(stub([2]string{"status=waiting", "!HTTP 500"}), "o/r", now); err == nil {
 		t.Error("a failed read must be an error")
