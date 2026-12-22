@@ -32,6 +32,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/optivem/gh-optivem/internal/devworkflow/pipelines"
 	"github.com/optivem/gh-optivem/internal/devworkflow/pluginsettings"
 	"github.com/optivem/gh-optivem/internal/devworkflow/workspace"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
@@ -1157,18 +1158,38 @@ func newActionsCmd() *cobra.Command {
 
 func newActionsStatusCmd() *cobra.Command {
 	var repoFlag string
+	var jsonOut bool
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Report the latest GitHub Actions run for every workflow in every repo in scope",
+		Short: "Report which GitHub Actions pipelines are red in every repo in scope",
+		Long: `Report the last completed run of each active workflow of every repo in scope.
+Pull request runs are left out: a workflow is judged by its last run on the
+default branch, or on any ref when it runs on tag pushes. Reusable workflows
+(a file name starting with "_", or only called by others) are left out.
+
+A failure, timed_out, startup_failure or action_required run is red. Each red
+pipeline shows the open issues that track it (they cite its run id, or are a
+"Pipeline red: ..." issue named after it), "untracked", or "tracking unknown"
+when that could not be searched. A run waiting for an environment approval is
+shown with its environment and how long it has waited.
+
+A repo that cannot be read is an error line and makes the command exit 1. Red
+pipelines are a finding, not an error: they don't change the exit code.
+
+--json prints {"repos": [{repo, errors, workflows}]} instead; each workflow has
+file, name, enabled, state (pass, fail, waiting or none), conclusion, url, at,
+waiting ({environment, hours, url} or null), and for a red one tracking (a list
+of issues, empty when untracked) and trackingError (set when it is unknown).`,
 		Example: `  gh optivem actions status
   gh optivem actions status --repo shop
-  gh optivem actions status --repo optivem/shop`,
+  gh optivem actions status --repo optivem/shop --json`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			exitOnError(runActionsStatus(repoFlag))
+			exitOnError(runActionsStatus(repoFlag, jsonOut))
 		},
 	}
 	cmd.Flags().StringVar(&repoFlag, "repo", "", "Only report the named repo (<name> or <owner/repo>); it is looked up among the workspace repos (implies --workspace), and an <owner/repo> outside them is queried on GitHub directly")
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "Print the result as one JSON object on stdout instead of the report")
 	return cmd
 }
 
@@ -1211,27 +1232,13 @@ func selectActionsRepos(folders []string, repo string, nwoOf func(folder string)
 var errUnknownActionsRepo = errors.New("unknown repo")
 
 // actionsTarget is one repo `actions status` reports on: a workspace folder
-// (Dir set) or a repo outside the workspace, reached only through -R (Dir "").
+// (Dir set) or a repo outside the workspace (Dir ""). NWO is "" when the
+// folder's owner/repo cannot be told, and Err says why.
 type actionsTarget struct {
 	Dir   string
 	NWO   string
 	Label string
-}
-
-// ghRepoArg returns the ` -R <owner/repo>` suffix for gh calls on t, or ""
-// when the owner/repo is unknown and the call relies on the folder's remote.
-func (t actionsTarget) ghRepoArg() string {
-	if t.NWO == "" {
-		return ""
-	}
-	return " -R " + shellQuote(t.NWO)
-}
-
-// workflowFailure is one failing workflow listed under its repo's line.
-type workflowFailure struct {
-	Workflow string
-	RunID    string
-	RunURL   string
+	Err   error
 }
 
 // resolveActionsTargets turns the workspace folders and --repo into targets.
@@ -1247,13 +1254,26 @@ func resolveActionsTargets(folders []string, repoFilter string, nwoOf func(strin
 	}
 	targets := make([]actionsTarget, 0, len(selected))
 	for _, f := range selected {
-		nwo, _ := nwoOf(f)
-		targets = append(targets, actionsTarget{Dir: f, NWO: nwo, Label: relOrSelf(f)})
+		nwo, err := nwoOf(f)
+		targets = append(targets, actionsTarget{Dir: f, NWO: nwo, Label: relOrSelf(f), Err: err})
 	}
 	return targets, nil
 }
 
-func runActionsStatus(repoFilter string) error {
+// repoSlug is the owner/repo of the clone at dir on GitHub.
+func repoSlug(dir string) (string, error) {
+	out, err := shell.RunWithRetry(`gh repo view --json nameWithOwner -q .nameWithOwner`, false, dir)
+	if err != nil {
+		return "", err
+	}
+	nwo := strings.TrimSpace(out)
+	if nwo == "" {
+		return "", errors.New("gh repo view names no repo")
+	}
+	return nwo, nil
+}
+
+func runActionsStatus(repoFilter string, jsonOut bool) error {
 	wsFlag := workspaceFlagValue
 	if wsFlag == "" && repoFilter != "" {
 		wsFlag = workspace.FlagAll
@@ -1262,151 +1282,22 @@ func runActionsStatus(repoFilter string) error {
 	if err != nil {
 		return err
 	}
-	targets, err := resolveActionsTargets(scope.Folders, repoFilter, func(f string) (string, error) {
-		out, err := shell.RunWithRetry(`gh repo view --json nameWithOwner -q .nameWithOwner`, false, f)
-		if err != nil {
-			return "", err
-		}
-		return strings.TrimSpace(out), nil
-	})
+	targets, err := resolveActionsTargets(scope.Folders, repoFilter, repoSlug)
 	if err != nil {
 		return fmt.Errorf("%w (workspace: %s)", err, scopeBannerLine(scope))
 	}
-
-	fmt.Println(workspaceSeparator)
-	fmt.Printf("  %s\n", scopeBannerLine(scope))
-	fmt.Println("  GitHub Actions Status Check")
-	fmt.Println(workspaceSeparator)
-
-	totalPassing, totalFailing, noWorkflows := 0, 0, 0
-
-	for _, t := range targets {
+	if !jsonOut {
+		fmt.Println(workspaceSeparator)
+		fmt.Printf("  %s\n", scopeBannerLine(scope))
+		fmt.Println("  GitHub Actions Status Check")
+		fmt.Println(workspaceSeparator)
 		shell.CheckRateLimit()
-
-		workflows, err := shell.RunWithRetry(`gh workflow list --all`+t.ghRepoArg(), true, t.Dir)
-		if err != nil && t.Dir == "" {
-			return fmt.Errorf("--repo %s: cannot list its workflows (check the name and your access): %w", t.NWO, err)
-		}
-		if err != nil || strings.TrimSpace(workflows) == "" {
-			noWorkflows++
-			fmt.Printf("  ⏭  %s — no workflows\n", t.Label)
-			continue
-		}
-
-		repoPassing, repoFailing, repoInProgress, repoFailures := scanRepoWorkflows(t, workflows)
-
-		printRepoActionsLine(t.Label, repoPassing, repoFailing, repoInProgress)
-		printWorkflowFailures(repoFailures)
-		if repoFailing > 0 {
-			totalFailing++
-		} else {
-			totalPassing++
-		}
 	}
-
-	fmt.Println()
-	fmt.Println(workspaceSeparator)
-	fmt.Printf("  Summary: %d passing, %d failing, %d no workflows\n", totalPassing, totalFailing, noWorkflows)
-	fmt.Println(workspaceSeparator)
-	return nil
-}
-
-// printRepoActionsLine prints the one-line per-repo result of `actions
-// status`: ❌ with the passing / failing / in-progress breakdown when any
-// workflow is failing, ✅ otherwise.
-func printRepoActionsLine(repo string, repoPassing, repoFailing, repoInProgress int) {
-	if repoFailing > 0 {
-		parts := []string{}
-		if repoPassing > 0 {
-			parts = append(parts, fmt.Sprintf("%d passing", repoPassing))
-		}
-		parts = append(parts, fmt.Sprintf("%d failing", repoFailing))
-		if repoInProgress > 0 {
-			parts = append(parts, fmt.Sprintf("%d in progress", repoInProgress))
-		}
-		fmt.Printf("  ❌ %s — %s\n", repo, strings.Join(parts, ", "))
-		return
+	repos := readActionsStatus(pipelines.GH(nil), targets, time.Now())
+	if jsonOut {
+		return writeActionsJSON(os.Stdout, repos)
 	}
-	if repoInProgress > 0 {
-		fmt.Printf("  ✅ %s — %d passing, %d in progress\n", repo, repoPassing, repoInProgress)
-	} else {
-		fmt.Printf("  ✅ %s — %d passing\n", repo, repoPassing)
-	}
-}
-
-// latestRunColumns returns the tab-separated columns of the latest run of
-// workflow wfID in t, or ok=false when there is no run or the row is too
-// short to carry a run id.
-func latestRunColumns(t actionsTarget, wfID string) (cols []string, ok bool) {
-	latest, err := shell.RunWithRetry(fmt.Sprintf(`gh run list --workflow %s --limit 1`, wfID)+t.ghRepoArg(), false, t.Dir)
-	if err != nil || strings.TrimSpace(latest) == "" {
-		return nil, false
-	}
-	firstLine := strings.SplitN(strings.TrimRight(latest, "\n"), "\n", 2)[0]
-	cols = strings.Split(firstLine, "\t")
-	// columns: status, conclusion, title, workflow, branch, event, id, elapsed, date
-	if len(cols) < 7 {
-		return nil, false
-	}
-	return cols, true
-}
-
-// scanRepoWorkflows inspects the latest run of each listed workflow and
-// returns the passing / failing / in-progress counts plus the failing
-// workflows with their run links. It never downloads run logs.
-func scanRepoWorkflows(t actionsTarget, workflows string) (passing, failing, inProgress int, failures []workflowFailure) {
-	for line := range strings.SplitSeq(strings.TrimRight(workflows, "\n"), "\n") {
-		fields := strings.Split(line, "\t")
-		if len(fields) < 3 {
-			continue
-		}
-		wfName, wfID := fields[0], fields[2]
-		if wfName == "" {
-			continue
-		}
-
-		cols, ok := latestRunColumns(t, wfID)
-		if !ok {
-			continue
-		}
-		status, conclusion, workflowCol, runID := cols[0], cols[1], cols[3], cols[6]
-
-		switch {
-		case status == "in_progress" || status == "queued":
-			inProgress++
-		case conclusion == "failure":
-			failing++
-			runURL := ""
-			if t.NWO != "" {
-				runURL = fmt.Sprintf("https://github.com/%s/actions/runs/%s", t.NWO, runID)
-			}
-			failures = append(failures, workflowFailure{Workflow: workflowCol, RunID: runID, RunURL: runURL})
-		default:
-			passing++
-		}
-	}
-	return passing, failing, inProgress, failures
-}
-
-// printWorkflowFailures lists the failing workflows under their repo's line,
-// one line each with the run link (the run id when the link is unknown).
-func printWorkflowFailures(failures []workflowFailure) {
-	for _, line := range workflowFailureLines(failures) {
-		fmt.Println(line)
-	}
-}
-
-// workflowFailureLines formats the failing workflows for printWorkflowFailures.
-func workflowFailureLines(failures []workflowFailure) []string {
-	lines := make([]string, 0, len(failures))
-	for _, f := range failures {
-		link := f.RunURL
-		if link == "" {
-			link = "run " + f.RunID
-		}
-		lines = append(lines, fmt.Sprintf("       %s  %s", f.Workflow, link))
-	}
-	return lines
+	return printActionsStatus(os.Stdout, repos)
 }
 
 // ── rate-limit ──────────────────────────────────────────────────────────

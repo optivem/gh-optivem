@@ -1009,6 +1009,8 @@ While it pulls and pushes, `sync` holds the clone's lock (`optivem.lock/pid` in 
 
 The pull never goes through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-fetch) cannot make it fail with "Cannot rebase onto multiple branches". When a pull or push fails, `commit` checks the remote ref: a commit that is already on the remote branch counts as pushed, not as "NOT pushed"; `sync` prints the same note when its own pull or push fails.
 
+`actions status` judges each active workflow by its last completed run, pull request runs left out: on the default branch, or on any ref when the workflow runs on tag pushes. Reusable workflows (a file name starting with `_`, or only called by others) are left out. A `failure`, `timed_out`, `startup_failure` or `action_required` run is red, and is shown with the open issues that track it: issues of the owner's repos that cite its run id, else the repo's `Pipeline red: ...` issues named after it; `untracked` when there is none, `tracking unknown` when that could not be searched. A run waiting for an environment approval is shown with the environment and the hours it has waited. A repo that cannot be read is an error line and makes the command exit 1; red pipelines alone don't. `--json` prints one object, `{"repos": [{repo, errors, workflows}]}`, each workflow with `file`, `name`, `enabled`, `state` (`pass`, `fail`, `waiting`, `none`), `conclusion`, `url`, `at`, `waiting` and, when red, `tracking` or `trackingError`.
+
 ```bash
 gh optivem commit "Update settings"                                     # stage, commit, pull, push the current repo
 gh optivem --workspace commit "Update settings"                         # same, for every dirty repo of the workspace
@@ -1023,8 +1025,9 @@ gh optivem commit --repo myrepo --paths "a.go b.go" --no-push "fix"     # commit
 gh optivem commit --repo myrepo --paths "src" --files-only "fix"        # ERROR: --files-only refuses a directory in --paths (list the files instead)
 gh optivem sync                                                         # pull + push every repo in scope (no commit)
 gh optivem sync --repo shop --repo gh-optivem                           # only these repos (looked up in the workspace)
-gh optivem actions status                                               # latest run of every workflow in every repo in scope
+gh optivem actions status                                               # red, waiting and passing pipelines of every repo in scope
 gh optivem actions status --repo shop                                   # only that repo (<name> or <owner/repo>; implies --workspace)
+gh optivem --workspace actions status --json                            # the same for the whole workspace, as JSON
 gh optivem rate-limit                                                   # current GitHub API rate limits and reset times
 gh optivem tickets acceptance pass --run-url <url> --since <sha>           # move the run's tickets to Done and close them
 gh optivem tickets acceptance fail --run-url <url> --results <dir>         # send back only the tickets whose JUnit tests failed
