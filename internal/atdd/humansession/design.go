@@ -18,8 +18,10 @@ import (
 
 // The design review (optivem/gh-optivem#557). The design note lives on the
 // ticket. While a person reviews it, it is a file in the checkout, the ADR it
-// becomes: approve writes the note back to the ticket and commits and pushes
-// the ADR; not finished writes the note back and takes the file away.
+// becomes. An agent drafts its empty parts before the review opens
+// (draft.go); only the person approves it: approve writes the note back to the
+// ticket and commits and pushes the ADR; not finished writes the note back and
+// takes the file away.
 
 // adrDir holds the approved designs.
 const adrDir = "docs/adr"
@@ -107,6 +109,9 @@ func (w *RealWork) prepareDesign(ctx context.Context, r Review, t orchestrate.Ti
 	note, _ := tracker.DesignNote(body)
 	if note == "" {
 		note = tracker.NewDesignNote(nil)
+	}
+	if note, err = w.draftDesign(ctx, t, body, note, job.Values[orchestrate.OutputTestNames]); err != nil {
+		return nil, err
 	}
 	file := w.file(path)
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {

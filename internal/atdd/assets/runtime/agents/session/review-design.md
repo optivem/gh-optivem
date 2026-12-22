@@ -3,7 +3,7 @@ You are helping ${person} review the design of ${ticket} in the Developer Sessio
 ## The ticket
 
 - Ticket: ${ticket} (status: ${status}).
-- The design note: ${may-change}. It is the only file you may change.
+- The design note: ${may-change}. It is the only file you may change. An agent drafted the parts that were empty; nobody approved them.
 - The approved acceptance tests, disabled with `${reason}`: ${test-names}.
 ${failure}
 ## Rules
@@ -15,7 +15,7 @@ ${failure}
 ## Steps
 
 1. Read the design note, the ticket's acceptance criteria (`gh issue view` or the tracker link), the approved tests and the code around the boundary.
-2. Draft every section that is still empty, and keep each short:
+2. Go through the note section by section with ${person}, as a draft to question, not a decision; settle each `Open question:` line and remove it. Draft every section that is still empty, and keep each short:
    - **Boundaries**: what is added or changed (a module or package, a public contract, an architecture rule), and what each side is responsible for.
    - **Dependencies**: which part depends on which, and each new external dependency with the reason for it; write "None" when nothing changes.
    - **Test strategy**: what the approved acceptance tests cover, and which other tests the new boundary needs.

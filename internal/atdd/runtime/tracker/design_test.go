@@ -86,3 +86,36 @@ func TestRouteToDesign(t *testing.T) {
 		t.Error("a ticket that cannot be read is never taken for one that is not flagged")
 	}
 }
+
+// A draft fills the empty parts only, and never approves the note.
+func TestFillDesignNote(t *testing.T) {
+	draft := "Approved: `docs/adr/7.md`\n\n### Boundaries\n\nPayments owns the provider.\n\n### Dependencies\n\n#### New\n\nOrders -> payments.\n\n### Test strategy\n\nA contract test.\n\n## Decisions\n\n- AI decided\n"
+	got := tracker.FillDesignNote(tracker.NewDesignNote([]string{"new module: payments"}), draft)
+	if m := tracker.MissingDesignParts(got); len(m) != 0 {
+		t.Errorf("still missing %v:\n%s", m, got)
+	}
+	for _, want := range []string{"- new module: payments\n\nPayments owns the provider.", "**New**\n\nOrders -> payments."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the note lacks %q:\n%s", want, got)
+		}
+	}
+	for _, no := range []string{"Approved:", "AI decided", "Decisions"} {
+		if strings.Contains(got, no) {
+			t.Errorf("the note took %q from the draft:\n%s", no, got)
+		}
+	}
+	body := tracker.SetDesignNote(plainBody, got, "")
+	if !tracker.DesignPending(body) {
+		t.Error("a drafted note still needs a person's approval")
+	}
+	if _, err := intake.Parse(body); err != nil {
+		t.Errorf("the ticket no longer parses: %v", err)
+	}
+
+	// What a person wrote is kept.
+	mine := "### Boundaries\n\nmine\n\n### Dependencies\n\nmine too"
+	got = tracker.FillDesignNote(mine, draft)
+	if !strings.HasPrefix(got, mine) || !strings.Contains(got, "A contract test.") || strings.Contains(got, "Orders") {
+		t.Errorf("a person's text was changed:\n%s", got)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
@@ -78,6 +79,41 @@ func SetDesignNote(body, note, adr string) string {
 		note = designApprovedPrefix + adr + "`\n\n" + note
 	}
 	return intake.ReplaceSection(strings.ReplaceAll(body, "\r\n", "\n"), intake.SectionDesignNote, note)
+}
+
+// draftHeadingRE matches a heading line of a draft.
+var draftHeadingRE = regexp.MustCompile(`(?m)^[ \t]*#+[ \t]*(.*?)[ \t]*$`)
+
+// FillDesignNote returns note with its empty parts filled from draft, a note an
+// agent wrote (optivem/gh-optivem#563). A part that already says something is
+// kept as it is, except the Boundaries of a note nobody worked on yet: the
+// draft's text goes below the flagged boundaries. Only the draft's three parts
+// are read and a heading inside them becomes bold text, so a draft can never
+// add an approval line or another section to the ticket.
+func FillDesignNote(note, draft string) string {
+	draft = strings.ReplaceAll(draft, "\r\n", "\n")
+	missing := MissingDesignParts(note)
+	untouched := slices.Contains(missing, DesignDependencies) && slices.Contains(missing, DesignTestStrategy)
+	for _, p := range []string{DesignBoundaries, DesignDependencies, DesignTestStrategy} {
+		text := intake.ExtractSection(draft, p).Body
+		text = strings.TrimSpace(draftHeadingRE.ReplaceAllString(text, "**$1**"))
+		if text == "" {
+			continue
+		}
+		switch {
+		case slices.Contains(missing, p):
+		case p == DesignBoundaries && untouched:
+			text = strings.TrimSpace(intake.ExtractSection(note, p).Body) + "\n\n" + text
+		default:
+			continue
+		}
+		if intake.HasSection(note, p) {
+			note = intake.ReplaceSection(note, p, text)
+		} else {
+			note = strings.TrimSpace(note) + "\n\n### " + p + "\n\n" + text
+		}
+	}
+	return strings.TrimSpace(note)
 }
 
 // MissingDesignParts names the parts of note that are absent or empty.

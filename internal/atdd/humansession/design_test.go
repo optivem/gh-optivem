@@ -3,6 +3,7 @@ package humansession
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -299,4 +300,85 @@ func TestDesign_KeepsFreeText(t *testing.T) {
 			t.Errorf("the section ends early:\n%s", b.body)
 		}
 	})
+}
+
+// drafts is a drafter that answers reply and keeps the prompts it got.
+type drafts struct {
+	reply   string
+	err     error
+	prompts []string
+}
+
+func (d *drafts) run(_ context.Context, prompt string) (string, error) {
+	d.prompts = append(d.prompts, prompt)
+	return d.reply, d.err
+}
+
+const draftReply = "Approved: `docs/adr/x.md`\n\n### Boundaries\n\nPayments owns the provider.\n\n### Dependencies\n\nOrders depends on payments.\n\n### Test strategy\n\nA contract test.\n"
+
+// The note is drafted before the review opens, on the ticket and in the file,
+// and it still waits for the person's approval (optivem/gh-optivem#563).
+func TestPrepareDesign_DraftsTheNoteAndNeverApproves(t *testing.T) {
+	w, b, r, tk := designRig(t)
+	b.body = strings.Replace(b.body, "Pay.\n", "Pay ${amount} by card.\n", 1)
+	d := &drafts{reply: draftReply}
+	w.DraftDesign = d.run
+	job, err := w.Prepare(context.Background(), r, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.prompts) != 1 || !strings.Contains(d.prompts[0], "new module: payments") || !strings.Contains(d.prompts[0], "Pay ${amount} by card.") {
+		t.Fatalf("prompts %q", d.prompts)
+	}
+	note, _ := tracker.DesignNote(b.body)
+	if m := tracker.MissingDesignParts(note); len(m) != 0 || !tracker.DesignPending(b.body) {
+		t.Errorf("missing %v, pending %v:\n%s", m, tracker.DesignPending(b.body), b.body)
+	}
+	raw, err := os.ReadFile(w.file(adr7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{adrProposed, "- new module: payments", "Payments owns the provider.", "A contract test."} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the file lacks %q:\n%s", want, raw)
+		}
+	}
+	if s := gitIn(t, w.dir, "log", "--format=%s"); s != "init" {
+		t.Errorf("drafting committed something: %s", s)
+	}
+
+	// Not finished, then taken again: a complete note is not drafted again.
+	if _, err := w.Keep(context.Background(), r, job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Prepare(context.Background(), r, tk); err != nil || len(d.prompts) != 1 {
+		t.Errorf("%v, drafted %d times, want 1", err, len(d.prompts))
+	}
+}
+
+// A drafter that fails is reported and the review opens with the note as it
+// is, which approve still refuses.
+func TestPrepareDesign_AFailedDraftIsReported(t *testing.T) {
+	w, b, r, tk := designRig(t)
+	var out bytes.Buffer
+	w.out, w.DraftDesign = &out, (&drafts{err: errors.New("no claude")}).run
+	before := b.body
+	job, err := w.Prepare(context.Background(), r, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.body != before || !strings.Contains(out.String(), "warning") || !strings.Contains(out.String(), "no claude") {
+		t.Errorf("out %q, ticket:\n%s", out.String(), b.body)
+	}
+	if err := w.Approve(context.Background(), r, job); err == nil {
+		t.Error("an empty note is not approved")
+	}
+}
+
+// The drafter can read and nothing else.
+func TestDrafterArgs_ReadOnly(t *testing.T) {
+	args := DrafterArgs()
+	if !slices.Contains(args, "--allowedTools=Read,Glob,Grep") || !slices.Contains(args, "dontAsk") || !slices.Contains(args, "-p") {
+		t.Errorf("args %v", args)
+	}
 }

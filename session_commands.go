@@ -77,7 +77,9 @@ finished?
 Only a story that changes a boundary has a design review: the acceptance
 criteria preparer flags it and a person keeps or clears the flag. Its design
 note is on the ticket (the Design Note section); in the review it is a file in
-docs/adr. Approve checks that its boundaries, dependencies and test strategy
+docs/adr. Before that review opens, an agent drafts the note's empty parts from
+the ticket, the approved tests and the code (it only reads); you change and
+approve it, AI never does. Approve checks that its boundaries, dependencies and test strategy
 are filled in, then commits and pushes it as an ADR.
 
 Approve runs the checks of the step, as the autonomous session runs them: for
@@ -160,6 +162,7 @@ func runSessionDeveloper(cmd *cobra.Command, f *sessionFlags) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	work.DraftDesign = humansession.ClaudeDrafter(dir)
 	if f.aiReviewer {
 		person = humansession.AIReviewerPerson(person)
 	}

@@ -296,6 +296,8 @@ Progress. The `## Design Note` section of its ticket is the flag and holds the n
 `Approved:` line in it records the approval, so no path reviews a design twice. One
 helper (`tracker.RouteToDesign`) moves a flagged story to Design Drafted; the Developer
 Session, `orchestrate` and `implement` all call it, so none can start its code first.
+The Developer Session has an agent draft the note's empty parts before the review opens
+(optivem/gh-optivem#563); a person approves it, never AI.
 See the CLI reference, Design review.
 
 Six statuses of the earlier flow were renamed: Ready is Acceptance Criteria Approved,

@@ -129,6 +129,10 @@ type RealWork struct {
 	tracker tracker.Tracker
 	exec    orchestrate.Exec
 	deps    orchestrate.Deps
+	out     io.Writer
+	// DraftDesign runs the design drafter's prompt and returns its reply; nil:
+	// the design review opens with the note as it is on the ticket.
+	DraftDesign func(ctx context.Context, prompt string) (string, error)
 }
 
 // NewWork wires the session's work to the autonomous session's checks and
@@ -138,7 +142,11 @@ func NewWork(o *orchestrate.Real) (*RealWork, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &RealWork{cfg: o.Cfg, dir: o.Dir, tracker: o.Tracker, exec: o.Exec, deps: d}, nil
+	out := o.Out
+	if out == nil {
+		out = io.Discard
+	}
+	return &RealWork{cfg: o.Cfg, dir: o.Dir, tracker: o.Tracker, exec: o.Exec, deps: d, out: out}, nil
 }
 
 func (w *RealWork) Ready(ctx context.Context) error { return w.deps.Workspace.Ready(ctx) }
