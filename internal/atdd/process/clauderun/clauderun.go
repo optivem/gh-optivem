@@ -80,9 +80,9 @@ type Options struct {
 
 	// TicketID is the tracker-verbatim id (issue.ID), seeded by
 	// writeResolvedIssue alongside IssueNum. Same value as IssueNum today,
-	// but the dispatcher exposes it under the backend-agnostic ${ticket-id}
-	// placeholder (consumed by the shared preamble) so prompts stay neutral
-	// on whether the tracker is GitHub-numeric or Jira-prefixed.
+	// but backend-agnostic: the dispatcher exposes it as ${ticket-id} and, for
+	// the shared preamble, as ${ticket-ref} (see ticketRef) so prompts stay
+	// neutral on whether the tracker is GitHub-numeric or not.
 	// Load-bearing: when empty AND the prompt references ${ticket-id},
 	// findUnfilledPlaceholders fails the dispatch fast — same rationale as
 	// Language / Checklist.
@@ -1038,11 +1038,14 @@ func renderPrompt(opts Options) (string, error) {
 	// bug; instead we leave `${language}` unfilled so findUnfilledPlaceholders
 	// reports it after substitution.
 	registerIfNonEmpty(params, "language", opts.Language)
-	// TicketID feeds the ${ticket-id} placeholder consumed by the shared
-	// preamble. Same registration shape as Language — only registered when
-	// non-empty so an absent value surfaces via findUnfilledPlaceholders
-	// rather than silently substituting "" when the prompt references it.
+	// TicketID feeds the ${ticket-id} placeholder. Same registration shape
+	// as Language — only registered when non-empty so an absent value
+	// surfaces via findUnfilledPlaceholders rather than silently
+	// substituting "".
 	registerIfNonEmpty(params, "ticket-id", opts.TicketID)
+	// The preamble names the ticket with ${ticket-ref}; with neither an ID
+	// nor a number it stays unfilled, never "#0".
+	registerIfNonEmpty(params, "ticket-ref", ticketRef(opts))
 	// Isolation marker (acceptance-test-writer). Mirrors the Gherkin
 	// `@isolated` tag in the Acceptance Criteria onto the test's
 	// language isolation shape (class-level @Isolated("reason") in Java,
@@ -1180,7 +1183,6 @@ func seedPromptParams(opts Options) map[string]string {
 	// node author can't accidentally shadow ticket context by reusing a
 	// reserved name in YAML.
 	for k, v := range map[string]string{
-		"issue-num":       strconv.Itoa(opts.IssueNum),
 		"issue-title":     opts.IssueTitle,
 		"phase":           opts.NodeDescription,
 		"architecture":    opts.Architecture,
@@ -2019,6 +2021,19 @@ func summarizeChecklist(s string) string {
 	return fmt.Sprintf("%d item(s) (%d already [x])", total, checked)
 }
 
+// ticketRef is how a prompt and the banner name the ticket: "#72" for a
+// numeric ID, any other tracker ID as it is, "" when there is none.
+func ticketRef(opts Options) string {
+	id := opts.TicketID
+	if id == "" && opts.IssueNum > 0 {
+		id = strconv.Itoa(opts.IssueNum)
+	}
+	if _, err := strconv.Atoi(id); err == nil {
+		return "#" + id
+	}
+	return id
+}
+
 func writeEnterBanner(opts Options) {
 	opts = opts.withDefaults()
 	cyan := color.New(color.FgCyan, color.Bold)
@@ -2028,9 +2043,9 @@ func writeEnterBanner(opts Options) {
 		mode = "headless"
 	}
 	fmt.Fprintln(w, cyan.Sprintf("[agent]  enter  %s  (%s)", opts.Agent, mode))
-	if opts.IssueNum > 0 || opts.IssueTitle != "" {
-		fmt.Fprintln(w, cyan.Sprintf("         Issue: #%d %q",
-			opts.IssueNum, opts.IssueTitle))
+	if ref := ticketRef(opts); ref != "" || opts.IssueTitle != "" {
+		fmt.Fprintln(w, cyan.Sprintf("         Issue: %s %q",
+			ref, opts.IssueTitle))
 	}
 	// Surface --model / --effort so the operator can confirm which tuning
 	// the dispatcher actually picked for this agent. Empty values fall

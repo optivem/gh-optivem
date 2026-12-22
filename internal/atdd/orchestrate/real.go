@@ -824,7 +824,12 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 		return clauderun.Options{}, err
 	}
 	base := filepath.Join(logs, fmt.Sprintf("%s-%s-%d", job.Ticket.ID, job.Setting.Agent, job.Attempt))
-	num, _ := strconv.Atoi(job.Ticket.ID)
+	// A markdown ticket's ID is its file name: it has no issue number, and
+	// TicketID names it.
+	num, err := strconv.Atoi(job.Ticket.ID)
+	if err != nil {
+		num = 0
+	}
 	changed, failure, checklist := "", job.Failure, ""
 	if job.Setting.Agent == ActionTidyUp {
 		// The tidy-up's to-do is the repo's findings, not a failure.
@@ -851,7 +856,7 @@ func (r *Real) agentOptions(ctx context.Context, job Job) (clauderun.Options, er
 		NodeDescription:           job.Setting.Agent,
 		IssueNum:                  num,
 		IssueTitle:                job.Ticket.Title,
-		TicketID:                  "#" + job.Ticket.ID,
+		TicketID:                  job.Ticket.ID,
 		Architecture:              string(r.Cfg.System.Architecture),
 		ScopeRead:                 read,
 		ScopeWrite:                write,

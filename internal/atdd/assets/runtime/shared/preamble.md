@@ -1,6 +1,6 @@
 This is a one-shot dispatch. Read the context substituted into this prompt, do the work, and exit.
 
-Ticket: #${issue-num} "${issue-title}"
+Ticket: ${ticket-ref} "${issue-title}"
 Phase: ${phase}
 
 ## Trust the substituted context — do not rediscover it
