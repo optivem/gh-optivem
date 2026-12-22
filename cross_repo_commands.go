@@ -76,6 +76,8 @@ func scopeBannerLine(scope workspace.Scope) string {
 		return fmt.Sprintf("Mode: project (%d repos from %s)", len(scope.Folders), filepath.Base(scope.SourceFile))
 	case workspace.ModeSingleRepo:
 		return fmt.Sprintf("Mode: single repo (%s)", filepath.Base(scope.Root))
+	case workspace.ModePaths:
+		return fmt.Sprintf("Mode: clones by path (%d, no workspace)", len(scope.Folders))
 	}
 	return "Mode: unknown"
 }
@@ -109,7 +111,7 @@ type commitOptions struct {
 func newCommitCmd() *cobra.Command {
 	opts := commitOptions{}
 	cmd := &cobra.Command{
-		Use:   `commit [--repo <name>]... [--paths "<paths>" | --paths-from <file|->] [--yes] [--all] [--include-untracked] [--no-push] [--files-only] [--allow-detached] ["<message>"]`,
+		Use:   `commit [--repo <name|path>]... [--paths "<paths>" | --paths-from <file|->] [--yes] [--all] [--include-untracked] [--no-push] [--files-only] [--allow-detached] ["<message>"]`,
 		Short: "Commit, pull, and push every dirty repo in scope",
 		Long: `Iterate every repo in scope (the current repo by default; every workspace
 folder with --workspace — see "Mode: …" banner). For each dirty repo,
@@ -128,6 +130,10 @@ the default branch is refused, naming the work branch to create.
 Staging, commit, pull and push run under the clone's lock, shared with
 ` + "`gh optivem sync`" + `. A leftover .git/index.lock fails the repo with the fix in the
 message; it is never removed.
+
+` + "`--repo`" + ` takes the name of a workspace repo, or the path of any git clone (its top
+folder): a clone that no workspace file names works too, from any folder. A
+value that is neither fails before any repo is touched.
 
 A commit message is required when any iterated repo has dirty changes.
 ` + "`--trailer`" + ` lines join the message's trailer block (no blank line inside
@@ -175,6 +181,7 @@ local), 7 refused. With several repos: 6 if any conflicted, else 7, else 1.`,
 		Example: `  gh optivem commit "Update settings"
   gh optivem commit --repo myrepo "Fix bug"
   gh optivem commit --repo myrepo --paths "system/monolith/java" "fix(monolith-java)"
+  gh optivem commit --repo ../some/clone "Fix bug"
   gh optivem commit --yes --all "Sync .claude settings"`,
 		Args: cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
@@ -189,7 +196,7 @@ local), 7 refused. With several repos: 6 if any conflicted, else 7, else 1.`,
 			exitOnError(runCommit(msg, opts))
 		},
 	}
-	cmd.Flags().StringArrayVar(&opts.Repos, "repo", nil, "Only operate on the named repo; repeatable (--repo a --repo b operates on exactly those repos, in workspace order); each is looked up among the workspace repos; a path to a workspace clone also works; an unknown value is an error and fails before any repo is touched (implies --workspace)")
+	cmd.Flags().StringArrayVar(&opts.Repos, "repo", nil, "Only operate on the named repo; repeatable (--repo a --repo b operates on exactly those repos, in workspace order); each is a workspace repo name, or the path of any git clone, in the workspace or not; an unknown value is an error and fails before any repo is touched (implies --workspace)")
 	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires exactly one --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space needs --paths-from`)
 	cmd.Flags().StringVar(&opts.PathsFrom, "paths-from", "", "Read the paths to stage from this file, or - for stdin: one path per line, taken as it is (spaces and commas included); adds to --paths and, like it, requires exactly one --repo")
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
@@ -533,18 +540,74 @@ func repoWorkspaceFlag(repos []string) string {
 }
 
 func runCommit(msg string, opts commitOptions) error {
-	scope, err := workspace.Resolve(repoWorkspaceFlag(opts.Repos))
-	if err != nil {
-		return err
-	}
-
-	folders, err := selectCommitRepos(scope.Folders, opts.Repos)
+	scope, folders, err := commitScope(opts.Repos)
 	if err != nil {
 		return err
 	}
 
 	printCommitBanner(scope, msg, opts)
 	return commitFolders(folders, msg, opts)
+}
+
+// commitScope resolves the scope and the folders to commit. A --repo path needs
+// no workspace, so when none resolves the clones are taken by path alone:
+// always when there is no workspace file, and for any other workspace error
+// (reported) only when every value is a path, as a bare name could be meant for
+// the workspace that failed. An explicit --workspace must resolve.
+func commitScope(repos []string) (workspace.Scope, []string, error) {
+	scope, err := workspace.Resolve(repoWorkspaceFlag(repos))
+	if err == nil {
+		folders, err := selectRepos(scope.Folders, repos, cloneAt)
+		return scope, folders, err
+	}
+	noFile := errors.Is(err, workspace.ErrNoWorkspaceFile)
+	if len(repos) == 0 || workspaceFlagValue != "" || (!noFile && slices.ContainsFunc(repos, isBareName)) {
+		return scope, nil, err
+	}
+	folders, selErr := selectRepos(nil, repos, cloneAt)
+	if selErr != nil {
+		return scope, nil, fmt.Errorf("%w (%v)", selErr, err)
+	}
+	if !noFile {
+		fmt.Printf("  ⚠ Workspace not used, --repo taken by path — %v\n", err)
+	}
+	return workspace.Scope{Mode: workspace.ModePaths, Folders: folders}, folders, nil
+}
+
+// isBareName reports whether a --repo value could be a repo name: it has no
+// path separator and is not . or ..
+func isBareName(repo string) bool {
+	return !strings.ContainsAny(repo, `/\`) && repo != "." && repo != ".."
+}
+
+// cloneAt returns the absolute path of dir when it is the top folder of a git
+// clone or linked worktree; the error says what it is instead.
+func cloneAt(dir string) (string, error) {
+	st, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "", errors.New("no such directory")
+	case err != nil:
+		return "", err
+	case !st.IsDir():
+		return "", errors.New("not a directory")
+	}
+	out, err := captureGit(dir, gitSubRevParse, "--is-inside-work-tree", "--show-prefix")
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return "", fmt.Errorf("not a usable git clone: %s", strings.TrimSpace(string(exit.Stderr)))
+		}
+		return "", fmt.Errorf("git could not read it: %w", err)
+	}
+	inside, prefix, _ := strings.Cut(out, "\n")
+	if strings.TrimSpace(inside) != "true" {
+		return "", errors.New("not the working tree of a git clone")
+	}
+	if strings.TrimSpace(prefix) != "" {
+		return "", errors.New("a folder inside a git clone, not its top folder")
+	}
+	return canonicalDir(dir)
 }
 
 // commitFolders commits each repo and exits per the tally of all of them: a
@@ -592,13 +655,35 @@ func commitFolders(folders []string, msg string, opts commitOptions) error {
 // workspace repos, raised before anything is returned so no repo is touched,
 // and a typo never ends as a silent "0 committed".
 func selectCommitRepos(folders, repos []string) ([]string, error) {
+	return selectRepos(folders, repos, nil)
+}
+
+// selectRepos is selectCommitRepos with a lookup for the values that match no
+// workspace repo (nil: they are an error). What it finds comes after the
+// workspace repos, in --repo order.
+func selectRepos(folders, repos []string, outside func(string) (string, error)) ([]string, error) {
 	if len(repos) == 0 {
 		return folders, nil
 	}
 	picked := make(map[string]bool)
+	var others []string
 	for _, repo := range repos {
-		if !pickCommitRepo(folders, repo, picked) {
+		if pickCommitRepo(folders, repo, picked) {
+			continue
+		}
+		if outside == nil {
 			return nil, fmt.Errorf("--repo %q matches no repo of the workspace (neither a repo name nor the path of a workspace clone); the workspace repos are: %s", repo, strings.Join(workspaceRepoNames(folders), ", "))
+		}
+		dir, err := outside(repo)
+		if err != nil {
+			known := "there are no workspace repos to match a name"
+			if len(folders) > 0 {
+				known = "the workspace repos are: " + strings.Join(workspaceRepoNames(folders), ", ")
+			}
+			return nil, fmt.Errorf("--repo %q is neither a workspace repo nor the path of a git clone (as a path: %w); %s", repo, err, known)
+		}
+		if !slices.ContainsFunc(others, func(o string) bool { return sameDir(o, dir) }) {
+			others = append(others, dir)
 		}
 	}
 	var got []string
@@ -607,7 +692,7 @@ func selectCommitRepos(folders, repos []string) ([]string, error) {
 			got = append(got, f)
 		}
 	}
-	return got, nil
+	return append(got, others...), nil
 }
 
 // pickCommitRepo marks in picked the workspace folders one --repo value names:

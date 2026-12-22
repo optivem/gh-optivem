@@ -977,7 +977,7 @@ The per-command `--yes` flag on `commit` skips the per-repo confirmation directl
 
 - `--workspace` (no value) — widen to every folder of the workspace file, found via the `$GH_OPTIVEM_WORKSPACE` env var (which only locates the file; it never widens the scope by itself) or a walk-up from the current directory. With no workspace file found, it fails with an error saying how to fix it.
 - `--workspace <dir>` — widen to the workspace file in that directory.
-- `--repo <name|path>` (`commit`, `sync`; repeatable) — pick one repo of the workspace, by name or by the path of a workspace clone; it implies `--workspace`. A value matching no workspace repo fails with an error listing the workspace repos. `--paths` still requires `--repo`.
+- `--repo <name|path>` (`commit`, `sync`; repeatable) — pick one repo of the workspace, by name or by the path of a workspace clone; it implies `--workspace`. `commit` also takes the path of a git clone (its top folder) that no workspace file names, from any folder, with no workspace needed; `sync` does not. A value that matches nothing fails with an error listing the workspace repos, before any repo is touched. `--paths` still requires `--repo`.
 
 `rate-limit` is a single API call with no scope.
 
@@ -1018,6 +1018,7 @@ The pull never goes through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-
 gh optivem commit "Update settings"                                     # stage, commit, pull, push the current repo
 gh optivem --workspace commit "Update settings"                         # same, for every dirty repo of the workspace
 gh optivem commit --repo myrepo "Fix bug"                               # only operate on the named repo (looked up in the workspace)
+gh optivem commit --repo ../some/clone "Fix bug"                         # any git clone by path, also one no workspace file names
 gh optivem commit --repo myrepo --paths "system/monolith/java" "fix"    # stage only the listed paths (requires --repo) — surgical, no sweep
 gh optivem commit --repo myrepo --paths "a b" "fix"                     # same as --paths a,b and --paths a --paths b: spaces, commas and repeats all add paths (a comma inside a file name is written \,)
 gh optivem commit --repo myrepo --paths "old new" "rename"              # --paths stages adds, edits and deletes under the paths (git add -A); an already staged git mv / git rm is accepted

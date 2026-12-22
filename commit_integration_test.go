@@ -432,3 +432,114 @@ func TestCommit_TheProcessCommitsInADetachedWorktree(t *testing.T) {
 		t.Errorf("want it to say the commit stays local, got:\n%s", out)
 	}
 }
+
+// commit --repo <path> takes a clone that no workspace file names
+// (optivem/gh-optivem#584).
+func TestCommit_RepoPathOutsideTheWorkspace(t *testing.T) {
+	t.Setenv("GH_OPTIVEM_WORKSPACE", "")
+	_, a, b := syncClones(t, "")
+	slash := filepath.ToSlash
+	calls := 0
+	commitRepo := func(dir, repo string) (string, error) {
+		calls++ // new content each time, so every call has a change to commit
+		writeFile(t, filepath.Join(a, "new.txt"), fmt.Sprintf("call %d\n", calls))
+		return runCommitCLI(t, dir, "gh optivem commit --yes --no-push --paths new.txt --repo "+repo, "take-a-path")
+	}
+	committed := func(t *testing.T, before, out string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if got := gitLine(t, a, "rev-parse", "HEAD~1"); got != before {
+			t.Errorf("want one commit in the clone\n%s", out)
+		}
+	}
+	workspaceOf := func(t *testing.T, body string) string {
+		t.Helper()
+		ws := t.TempDir()
+		writeFile(t, filepath.Join(ws, "test.code-workspace"), body)
+		return ws
+	}
+	namesB := `{"folders":[{"path":"` + slash(b) + `"}]}`
+
+	t.Run("no workspace file", func(t *testing.T) {
+		before := gitLine(t, a, "rev-parse", "HEAD")
+		out, err := commitRepo(t.TempDir(), slash(a))
+		committed(t, before, out, err)
+		if !strings.Contains(out, "Mode: clones by path (1, no workspace)") {
+			t.Errorf("banner:\n%s", out)
+		}
+	})
+	t.Run("relative path", func(t *testing.T) {
+		before := gitLine(t, a, "rev-parse", "HEAD")
+		out, err := commitRepo(filepath.Dir(a), "./"+filepath.Base(a))
+		committed(t, before, out, err)
+	})
+	t.Run("a workspace that does not name it", func(t *testing.T) {
+		before, other := gitLine(t, a, "rev-parse", "HEAD"), gitLine(t, b, "rev-parse", "HEAD")
+		out, err := commitRepo(workspaceOf(t, namesB), slash(a))
+		committed(t, before, out, err)
+		if gitLine(t, b, "rev-parse", "HEAD") != other {
+			t.Error("the workspace repo must stay untouched")
+		}
+	})
+	t.Run("a broken workspace file is reported, not used", func(t *testing.T) {
+		before := gitLine(t, a, "rev-parse", "HEAD")
+		out, err := commitRepo(workspaceOf(t, "{"), slash(a))
+		committed(t, before, out, err)
+		if !strings.Contains(out, "Workspace not used") {
+			t.Errorf("want the workspace error named:\n%s", out)
+		}
+	})
+
+	sub := filepath.Join(a, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		workspace, repo string
+		want            []string
+	}{
+		"not a clone":               {"", slash(t.TempDir()), []string{"not a usable git clone"}},
+		"no such directory":         {"", slash(filepath.Join(t.TempDir(), "gone")), []string{"no such directory"}},
+		"a folder inside a clone":   {"", slash(sub), []string{"not its top folder"}},
+		"unknown name, workspace":   {namesB, "nope", []string{`"nope"`, "the workspace repos are: " + filepath.Base(b)}},
+		"unknown name, none":        {"", "nope", []string{`"nope"`, "no *.code-workspace file found"}},
+		"a name, broken workspace":  {"{", "nope", []string{"code-workspace"}},
+		"explicit --workspace gone": {"", slash(a) + " --workspace=" + slash(t.TempDir()), []string{"no *.code-workspace file in"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.workspace != "" {
+				dir = workspaceOf(t, tc.workspace)
+			}
+			before := gitLine(t, a, "rev-parse", "HEAD")
+			out, err := commitRepo(dir, tc.repo)
+			if err == nil {
+				t.Fatalf("want a failure:\n%s", out)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("want %q in:\n%s", w, out)
+				}
+			}
+			if gitLine(t, a, "rev-parse", "HEAD") != before {
+				t.Error("nothing may be committed")
+			}
+		})
+	}
+}
+
+func TestSelectRepos_OutsideClonesComeAfterTheWorkspaceOnce(t *testing.T) {
+	_, a, b := syncClones(t, "")
+	got, err := selectRepos([]string{b}, []string{a, filepath.Base(b), a + string(filepath.Separator)}, cloneAt)
+	if err != nil || len(got) != 2 || got[0] != b || !sameDir(got[1], a) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if got, err := selectRepos([]string{b}, []string{a, "nope"}, cloneAt); err == nil || got != nil {
+		t.Fatalf("one unknown value must select nothing, got %v, %v", got, err)
+	}
+	if _, err := selectCommitRepos([]string{b}, []string{a}); err == nil {
+		t.Error("sync --repo takes workspace clones only")
+	}
+}

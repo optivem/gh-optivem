@@ -41,7 +41,7 @@ const EnvVar = "GH_OPTIVEM_WORKSPACE"
 // workspace file.
 var ErrNoWorkspaceFile = errors.New("no *.code-workspace file found")
 
-// Mode discriminates the three possible resolved scopes.
+// Mode discriminates the possible scopes.
 type Mode int
 
 const (
@@ -57,6 +57,10 @@ const (
 	// repo the operator is inside. Neither a workspace file nor a
 	// project config with non-empty repos: was reachable.
 	ModeSingleRepo
+	// ModePaths means Folders is the clones the operator named by path, with
+	// no workspace involved. Resolve never returns it; `commit --repo <path>`
+	// builds it.
+	ModePaths
 )
 
 // Scope is the resolved cross-repo scope for one command invocation.
