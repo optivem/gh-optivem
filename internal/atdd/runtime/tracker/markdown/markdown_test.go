@@ -555,6 +555,9 @@ func TestVerify_ReportsMissingDirs(t *testing.T) {
 		t.Fatalf("expected ErrBoardDirMissing, got %v", err)
 	}
 	for _, want := range StatusDirs() {
+		if strings.HasPrefix(want, "design-") {
+			continue // optional: TestDesignFolders_AreOptional
+		}
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error did not name %q: %v", want, err)
 		}

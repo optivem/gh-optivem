@@ -207,7 +207,8 @@ func (a actions) confirmUseCaseAndRelated(ctx *statemachine.Context) statemachin
 // confirmDesign shows the person the boundaries the refiner says the story
 // changes and asks whether its design is reviewed before the code
 // (optivem/gh-optivem#557). Kept: the ticket gets a Design Note section with
-// them, which is the flag; a note already there is kept. Cleared: the ticket
+// them, which is the flag; a note already there is kept, gets the boundaries it
+// misses and, when it was approved, is reviewed again. Cleared: the ticket
 // has none. A story the refiner did not flag is not asked about.
 func (a actions) confirmDesign(ctx *statemachine.Context) error {
 	boundaries := nonEmptyLines(ctx.GetString(CtxKeyDesignBoundaries))
@@ -240,9 +241,12 @@ func (a actions) confirmDesign(ctx *statemachine.Context) error {
 		return fmt.Errorf("read the ticket body: %w", err)
 	}
 	updated := body
-	switch flagged := intake.HasSection(body, intake.SectionDesignNote); {
-	case keep && !flagged:
+	note, flagged := tracker.DesignNote(body)
+	switch {
+	case keep && note == "":
 		updated = tracker.SetDesignNote(body, tracker.NewDesignNote(boundaries), "")
+	case keep:
+		updated = tracker.SetDesignNote(body, tracker.AddDesignBoundaries(note, boundaries), "")
 	case !keep && flagged:
 		updated = intake.RemoveSection(body, intake.SectionDesignNote)
 	}

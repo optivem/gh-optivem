@@ -48,6 +48,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -98,11 +99,26 @@ var ErrBoardDirMissing = errors.New("markdown: board directory missing required 
 
 // StatusDirs returns the board's status directories, one per canonical
 // tracker status in flow order (optivem/gh-optivem#389): "backlog",
-// "selection-in-review", "selected", ..., "done". Verify requires every one to exist.
+// "selection-in-review", "selected", ..., "done". Verify requires those of
+// RequiredStatusDirs to exist.
 func StatusDirs() []string {
 	dirs := make([]string, len(tracker.Statuses))
 	for i, s := range tracker.Statuses {
 		dirs[i] = statusDirName(s)
+	}
+	return dirs
+}
+
+// RequiredStatusDirs are the status directories a board must have: every one but
+// those of the optional design review (tracker.DesignStatuses), so a board made
+// before it still works. A missing one is an empty column until SetStatus
+// creates it.
+func RequiredStatusDirs() []string {
+	var dirs []string
+	for _, s := range tracker.Statuses {
+		if !slices.Contains(tracker.DesignStatuses, s) {
+			dirs = append(dirs, statusDirName(s))
+		}
 	}
 	return dirs
 }
@@ -426,7 +442,7 @@ func (t *Tracker) statusOfFile(name string) string {
 func (t *Tracker) BoardDir() string { return t.boardDir }
 
 // Verify checks that the board root contains a directory for every
-// canonical status (StatusDirs) and no retired status folder, which it
+// required status (RequiredStatusDirs) and no retired status folder, which it
 // reports (it never moves anything). Each missing dir is reported with its full
 // path so the operator can mkdir the exact thing the adapter wants.
 func (t *Tracker) Verify(_ context.Context) error {
@@ -441,7 +457,7 @@ func (t *Tracker) Verify(_ context.Context) error {
 			ErrBoardDirMissing, strings.Join(legacy, ", "), t.boardDir)
 	}
 	var missing []string
-	for _, d := range StatusDirs() {
+	for _, d := range RequiredStatusDirs() {
 		p := filepath.Join(t.boardDir, d)
 		info, err := os.Stat(p)
 		if err != nil || !info.IsDir() {

@@ -26,10 +26,15 @@ const (
 	DesignTestStrategy = "Test strategy"
 )
 
-const designApprovedPrefix = "Approved: "
+// DesignStatuses are the statuses only a story that changes a boundary has.
+var DesignStatuses = []string{StatusDesignDrafted, StatusDesignInReview, StatusDesignApproved}
 
-// designHeadingRE matches a heading of the note, whatever its depth from ##.
-var designHeadingRE = regexp.MustCompile(`(?m)^#(#+[ \t])`)
+// designApprovedPrefix is followed by the ADR's path and a closing backtick.
+const designApprovedPrefix = "Approved: `"
+
+// designHeadingRE matches the start of a heading of ## or deeper, as package
+// intake reads headings: indented too.
+var designHeadingRE = regexp.MustCompile(`(?m)^([ \t]*)#(#+)`)
 
 // NewDesignNote is the note a flagged story starts with: the boundaries it
 // changes, its dependencies and test strategy still to be written.
@@ -70,7 +75,7 @@ func DesignPending(body string) bool {
 func SetDesignNote(body, note, adr string) string {
 	note = strings.TrimSpace(note)
 	if adr != "" {
-		note = designApprovedPrefix + "`" + adr + "`\n\n" + note
+		note = designApprovedPrefix + adr + "`\n\n" + note
 	}
 	return intake.ReplaceSection(strings.ReplaceAll(body, "\r\n", "\n"), intake.SectionDesignNote, note)
 }
@@ -88,10 +93,29 @@ func MissingDesignParts(note string) []string {
 
 // PromoteHeadings raises the note's headings one level, as an ADR has them;
 // DemoteHeadings lowers them back, as the ticket has them.
-func PromoteHeadings(note string) string { return designHeadingRE.ReplaceAllString(note, "$1") }
+func PromoteHeadings(note string) string { return designHeadingRE.ReplaceAllString(note, "$1$2") }
 
 // DemoteHeadings is the inverse of PromoteHeadings.
-func DemoteHeadings(text string) string { return designHeadingRE.ReplaceAllString(text, "##$1") }
+func DemoteHeadings(text string) string { return designHeadingRE.ReplaceAllString(text, "$1##$2") }
+
+// AddDesignBoundaries returns note with the boundaries it does not name yet
+// added to its Boundaries part.
+func AddDesignBoundaries(note string, boundaries []string) string {
+	part := intake.ExtractSection(note, DesignBoundaries).Body
+	added := part
+	for _, l := range boundaries {
+		if l = strings.TrimLeft(strings.TrimSpace(l), "-* "); !strings.Contains(note, l) {
+			added += "\n- " + l
+		}
+	}
+	switch {
+	case added == part:
+		return note
+	case intake.HasSection(note, DesignBoundaries):
+		return strings.TrimSpace(intake.ReplaceSection(note, DesignBoundaries, added))
+	}
+	return strings.TrimSpace("### " + DesignBoundaries + "\n\n" + strings.TrimSpace(added) + "\n\n" + note)
+}
 
 // RouteToDesign moves a story at Acceptance Tests Approved whose design still
 // needs an approval to Design Drafted, and reports whether it did. Any other

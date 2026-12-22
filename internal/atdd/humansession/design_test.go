@@ -187,3 +187,116 @@ func TestKeepDesign_AfterAFailedPush(t *testing.T) {
 		t.Errorf("the checkout is not back where it was: %s", s)
 	}
 }
+
+// A session that ends after a failed push leaves a commit that never reached
+// trunk: the next session's approve pushes it, and never approves the design
+// while the push fails.
+func TestApproveDesign_AfterARestartPushesThePendingCommit(t *testing.T) {
+	w, b, r, tk := designRig(t)
+	ctx := context.Background()
+	job, err := w.Prepare(ctx, r, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fillDesign(t, w)
+	origin := gitIn(t, w.dir, "remote", "get-url", "origin")
+	gitIn(t, w.dir, "remote", "set-url", "origin", origin+"-gone")
+	if err := w.Approve(ctx, r, job); err == nil {
+		t.Fatal("the push must fail")
+	}
+	// A new session has a new job, twice: origin still gone, then back.
+	if job, err = w.Prepare(ctx, r, tk); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Approve(ctx, r, job); err == nil || !tracker.DesignPending(b.body) {
+		t.Fatalf("approved with the ADR not on trunk: %v", err)
+	}
+	gitIn(t, w.dir, "remote", "set-url", "origin", origin)
+	if job, err = w.Prepare(ctx, r, tk); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Approve(ctx, r, job); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, w.dir, "ls-tree", "--name-only", "-r", "origin/main"); !strings.Contains(got, adr7) || tracker.DesignPending(b.body) {
+		t.Errorf("the ADR is not on trunk (%q), or the design is not approved", got)
+	}
+}
+
+// Not finished in a new session undoes the commit that never reached trunk.
+func TestKeepDesign_AfterARestartUndoesThePendingCommit(t *testing.T) {
+	w, b, r, tk := designRig(t)
+	ctx := context.Background()
+	job, err := w.Prepare(ctx, r, tk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fillDesign(t, w)
+	head := gitIn(t, w.dir, "rev-parse", "HEAD")
+	gitIn(t, w.dir, "remote", "set-url", "origin", "gone")
+	if err := w.Approve(ctx, r, job); err == nil {
+		t.Fatal("the push must fail")
+	}
+	if job, err = w.Prepare(ctx, r, tk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Keep(ctx, r, job); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, w.dir, "rev-parse", "HEAD"); got != head || gitIn(t, w.dir, "status", "--porcelain") != "" || !strings.Contains(b.body, "A contract test.") {
+		t.Errorf("HEAD %s, want %s and a clean checkout; ticket:\n%s", got, head, b.body)
+	}
+}
+
+// Text before the note's first heading, or a note with no heading at all, is
+// kept by both answers.
+func TestDesign_KeepsFreeText(t *testing.T) {
+	ctx := context.Background()
+	t.Run("not finished, prose only", func(t *testing.T) {
+		w, b, r, tk := designRig(t)
+		b.body = tracker.SetDesignNote("## Description\n\nPay.\n", "Split payments out of orders.", "")
+		job, err := w.Prepare(ctx, r, tk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Keep(ctx, r, job); err != nil || !strings.Contains(b.body, "Split payments out of orders.") {
+			t.Errorf("%v, ticket:\n%s", err, b.body)
+		}
+	})
+	t.Run("approve, a lead before the headings", func(t *testing.T) {
+		w, b, r, tk := designRig(t)
+		note, _ := tracker.DesignNote(b.body)
+		b.body = tracker.SetDesignNote(b.body, "Why now: the old provider stops.\n\nStatus: draft of Monday\n\n"+note, "")
+		job, err := w.Prepare(ctx, r, tk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fillDesign(t, w)
+		if err := w.Approve(ctx, r, job); err != nil {
+			t.Fatal(err)
+		}
+		adr := gitIn(t, w.dir, "show", "origin/main:"+adr7)
+		for _, want := range []string{"Why now: the old provider stops.", "Status: draft of Monday"} {
+			if !strings.Contains(b.body, want) || !strings.Contains(adr, want) {
+				t.Errorf("%q is lost; ticket:\n%s\nADR:\n%s", want, b.body, adr)
+			}
+		}
+	})
+	t.Run("not finished, a single # line stays in the section", func(t *testing.T) {
+		w, b, r, tk := designRig(t)
+		job, err := w.Prepare(ctx, r, tk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := os.ReadFile(w.file(adr7))
+		if err := os.WriteFile(w.file(adr7), append(raw, "\n# Later\n\nTwo providers.\n"...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Keep(ctx, r, job); err != nil {
+			t.Fatal(err)
+		}
+		if note, _ := tracker.DesignNote(b.body); !strings.Contains(note, "Two providers.") {
+			t.Errorf("the section ends early:\n%s", b.body)
+		}
+	})
+}

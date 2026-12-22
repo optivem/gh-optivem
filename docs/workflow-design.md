@@ -405,7 +405,8 @@ halt, parks the unfinished work on a branch and ends the story's run cleanly
 name no ticket and keep their caps of 2, then halt as before. The reviewer's
 revision cap (2, then the human approves) is unchanged.
 
-The markdown tracker keeps each status as a directory: one directory per
+The markdown tracker keeps each status as a directory (the three design ones are
+created by the first story that needs them): one directory per
 canonical status, named lowercase with hyphens (`backlog/`, `selection-in-review/`,
 `selected/`, `acceptance-criteria-in-progress/`, ..., `in-production-stage/`,
 `done/`). Directories of the retired and renamed names (`todo/`, `in-progress/`,

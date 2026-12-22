@@ -48,6 +48,22 @@ func TestConfirmDesign(t *testing.T) {
 	}
 }
 
+// A yes on a story whose design was approved before reviews it again, with the
+// boundaries the drafter found now.
+func TestConfirmDesign_ReopensAnApprovedDesign(t *testing.T) {
+	tk := &fakeTracker{body: tracker.SetDesignNote("## Description\n\nPay.\n", "### Boundaries\n\n- new module: payments\n\n### Dependencies\n\nNone", "docs/adr/1-pay.md")}
+	ctx := storyCtx()
+	ctx.Set(CtxKeyDesignBoundaries, "new module: payments\nchanged API: POST /orders")
+	out := newActions(Deps{Tracker: tk, Prompter: &fakePrompter{answers: []string{"y"}}, Stdout: &bytes.Buffer{}}).confirmUseCaseAndRelated(ctx)
+	if out.Err != nil || len(tk.written) != 1 {
+		t.Fatalf("%v, written %q", out.Err, tk.written)
+	}
+	want := "### Boundaries\n\n- new module: payments\n- changed API: POST /orders\n\n### Dependencies\n\nNone"
+	if note, _ := tracker.DesignNote(tk.written[0]); note != want || !tracker.DesignPending(tk.written[0]) {
+		t.Errorf("body:\n%s", tk.written[0])
+	}
+}
+
 func TestCodeSideStage_FlaggedStoryWaitsForItsDesign(t *testing.T) {
 	for _, status := range []string{tracker.StatusTestsApproved, tracker.StatusDesignDrafted, tracker.StatusDesignInReview} {
 		tk := &commentTracker{status: status}

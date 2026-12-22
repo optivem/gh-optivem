@@ -68,10 +68,9 @@ var taskSubtypeLabels = []string{
 	"subtype:system-implementation-refactoring",
 }
 
-// markdownBoardDirs are the status directories of a markdown board, one per
-// canonical tracker status (internal/atdd/runtime/tracker/markdown,
+// markdownBoardDirs are the status directories a markdown board must have (internal/atdd/runtime/tracker/markdown,
 // optivem/gh-optivem#389).
-var markdownBoardDirs = markdown.StatusDirs()
+var markdownBoardDirs = markdown.RequiredStatusDirs()
 
 // ghTimeout bounds each gh call the contract check makes, so an unreachable
 // GitHub cannot hang doctor.

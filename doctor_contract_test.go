@@ -282,7 +282,8 @@ func TestCheckRepoContract_MarkdownBoard(t *testing.T) {
 	// missing any status folder, so the folders are required.
 	var missing []string
 	for _, d := range markdown.StatusDirs() {
-		if d != "acceptance-criteria-approved" {
+		// The design folders are optional (optivem/gh-optivem#557).
+		if d != "acceptance-criteria-approved" && !strings.HasPrefix(d, "design-") {
 			missing = append(missing, d+"/")
 		}
 	}
