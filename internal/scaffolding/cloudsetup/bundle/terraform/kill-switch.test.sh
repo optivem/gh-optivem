@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the retry condition of terraform/kill-switch.sh. Run: bash terraform/kill-switch.test.sh   (exit 0 = all passed)
+# Tests the retry condition and the billing restore watch of terraform/kill-switch.sh. Run: bash terraform/kill-switch.test.sh   (exit 0 = all passed)
 set -euo pipefail
 cd "$(dirname "$0")"
 # shellcheck source=terraform/kill-switch.sh
@@ -69,5 +69,45 @@ run_case() {  # run_case <name> <expected: applied|refused> <replan json>
 run_case "a create-only re-plan is applied" applied '{"resource_changes":[{"address":"a.b","change":{"actions":["create"]}}]}'
 run_case "a re-plan with an update is not applied" refused '{"resource_changes":[{"address":"google_secret_manager_secret.x","change":{"actions":["update"]}}]}'
 run_case "a re-plan with a delete is not applied" refused '{"resource_changes":[{"address":"google_secret_manager_secret.x","change":{"actions":["delete","create"]}}]}'
+
+echo "_link_until_it_holds: waits for a notice with the new limit"
+# gcloud is stubbed. $WORK/reads holds one word per log read (the last one repeats): none, old (a late notice with
+# the old limit, which unlinks billing), new (a notice with the new limit), over (cost over the new limit), fail.
+gcloud() {
+  case "$*" in
+    "billing projects link "*) echo x >> "$WORK/links"; rm -f "$WORK/unlinked" ;;
+    "billing projects describe "*) if [[ -f "$WORK/unlinked" ]]; then echo False; else echo True; fi ;;
+    "secrets list "*) ;;
+    "logging read "*)
+      echo x >> "$WORK/logreads"
+      local word
+      word=$(awk -v n="$(wc -l < "$WORK/logreads")" '{ print (n > NF ? $NF : $n) }' "$WORK/reads")
+      case "$word" in
+        none) echo "No action: cost 5.36 is within the budget 5.0." ;;
+        old) : > "$WORK/unlinked"; echo "Billing disabled for projects/shop-1: cost 5.36 is over the budget 5.0." ;;
+        new) echo "No action: cost 5.36 is within the budget 10.0." ;;
+        over) echo "Billing disabled for projects/shop-1: cost 12 is over the budget 10.0." ;;
+        fail) echo "ERROR: (gcloud.logging.read) PERMISSION_DENIED" >&2; return 1 ;;
+      esac ;;
+  esac
+}
+# link_case <name> <reads> <expected rc> <expected links> <text the output must hold>
+link_case() {
+  echo "$2" > "$WORK/reads"; : > "$WORK/links"; : > "$WORK/logreads"; rm -f "$WORK/unlinked"
+  local out rc=0 links
+  out=$(_link_until_it_holds shop-1 ACCOUNT STATE 10 qa 2>&1) || rc=$?
+  links=$(( $(wc -l < "$WORK/links") ))
+  if [[ "$rc" == "$3" && "$links" == "$4" && "$out" == *"$5"* ]]; then echo "  ✅ $1"
+  else echo "  ❌ $1: expected rc=$3 links=$4 and '$5', got rc=$rc links=$links"; echo "$out" | tail -8; FAILED=1; fi
+}
+sleep() { SECONDS=$((SECONDS + $1)); }
+link_case "a notice with the new limit confirms it" "none none new" 0 1 "new limit 10 is confirmed"
+link_case "a late old-limit notice links again, then the new limit confirms" "none none none none none none none none none none none old none new" 0 2 "linking it again"
+link_case "no notice with the new limit within 30 minutes fails" "none" 1 1 \
+  "Billing is linked on shop-1, but the new limit 10 is not confirmed yet"
+link_case "the time limit names the command to run again" "none" 1 1 "BILLING_KILL_SWITCH_AMOUNT=10 gh optivem cloud setup --env qa"
+link_case "a failed log read is reported" "fail new" 0 1 "Could not read the kill-switch log: ERROR: (gcloud.logging.read) PERMISSION_DENIED"
+link_case "a log that stays unreadable fails" "fail" 1 1 "3 times in a row"
+link_case "a cost over the new limit fails" "over" 1 1 "over the new limit 10"
 
 exit "$FAILED"

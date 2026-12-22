@@ -78,7 +78,9 @@ restore_billing_if_killed() {
   budget_units=$(gcloud billing budgets describe "$budget" --billing-project="$billing_project" --format="value(amount.specifiedAmount.units)")
   currency=$(gcloud billing budgets describe "$budget" --billing-project="$billing_project" --format="value(amount.specifiedAmount.currencyCode)")
 
+  local limit="$amount"   # the limit the notices will carry
   if (( amount <= budget_units )); then
+    limit="$budget_units"   # the budget is not updated, so it keeps its own
     echo ""
     echo "⚠️  The limit stays at $amount $currency. If this month's cost is already over it, the next budget notice"
     echo "   unlinks billing again within minutes. Raise it, e.g.: BILLING_KILL_SWITCH_AMOUNT=$((budget_units * 5)) ./setup-gcp.sh"
@@ -92,31 +94,71 @@ restore_billing_if_killed() {
     gcloud billing budgets update "$budget" --billing-project="$billing_project" --budget-amount="${amount}${currency}"
   fi
 
-  _link_until_it_holds "$project" "$billing_account" "$billing_project"
+  _link_until_it_holds "$project" "$billing_account" "$billing_project" "$limit" "$environment"
 }
 
-# A notice sent before the budget raise propagated still carries the old limit, and the function
-# unlinks billing on it (seen 2026-11-18: unlinked ~2 min after the re-link). So after linking,
-# watch billing for 5 minutes and link again if a late notice removed it.
+# Links the project to the billing account and waits until billing answers
+_link_billing() {
+  local project="$1" billing_account="$2" billing_project="$3"
+  echo "  Linking $project to billing account $billing_account..."
+  gcloud billing projects link "$project" --billing-account="$billing_account" --billing-project="$billing_project" || return 1
+  _wait_for_billing "$project"
+}
+
+# A budget notice sent before the raise reaches the budget still carries the old limit, and the kill-switch function
+# unlinks billing on it (seen 2026-12-22: 6 minutes after the re-link, the new limit 18 minutes after it). Time alone
+# does not show that the new limit has arrived, so after linking, watch the function's log until a notice carries it,
+# and link again whenever a late notice unlinks billing. At most 30 minutes.
+# Args: project, billing account, billing project, the new limit, the environment (--env; empty: none).
 _link_until_it_holds() {
-  local project="$1" billing_account="$2" billing_project="$3" attempt i enabled
-  for attempt in 1 2 3; do
-    echo "  Linking $project to billing account $billing_account (attempt $attempt/3)..."
-    gcloud billing projects link "$project" --billing-account="$billing_account" --billing-project="$billing_project"
-    _wait_for_billing "$project" || return 1
-    echo "  Watching billing for 5 minutes in case a late budget notice (with the old limit) unlinks it..."
-    for i in $(seq 1 10); do
-      sleep 30
-      enabled=$(gcloud billing projects describe "$project" --billing-project="$billing_project" --format="value(billingEnabled)")
-      [[ "$enabled" == "True" ]] || { echo "  ⚠️  A late budget notice unlinked billing again"; continue 2; }
-    done
-    echo "  ✅ Billing stayed linked on $project"
-    return 0
+  local project="$1" billing_account="$2" billing_project="$3" amount="$4" environment="${5:-}"
+  local started=$SECONDS deadline=$((SECONDS + 1800)) failed_reads=0 log enabled confirmed
+  local rerun="BILLING_KILL_SWITCH_AMOUNT=$amount gh optivem cloud setup${environment:+ --env $environment}"
+  local read_log=(gcloud logging read 'resource.labels.service_name="billing-kill-switch"' --project="$project" \
+    --limit=100 --format="value(textPayload)")
+  # A notice's line ends "... the budget 10.0."
+  local limit="the budget ${amount}(\.0+)?\.?[[:space:]]*$"
+
+  _link_billing "$project" "$billing_account" "$billing_project" || return 1
+  echo "  Waiting until a budget notice with the new limit $amount arrives, at most 30 minutes..."
+  while true; do
+    sleep 30
+    # Only the notices since the linking (a minute of slack): an older one may carry this limit from an earlier raise.
+    # A failed read is not "no notice yet": it is reported, and three in a row stop the run.
+    confirmed=false
+    if log=$("${read_log[@]}" --freshness="$((SECONDS - started + 60))s" 2>&1); then
+      failed_reads=0
+      if grep -Eq "over $limit" <<< "$log"; then
+        echo "❌ This month's cost on $project is over the new limit $amount, so the kill-switch unlinks billing again." >&2
+        echo "   Re-run with a higher BILLING_KILL_SWITCH_AMOUNT." >&2
+        return 1
+      fi
+      grep -Eq "within $limit" <<< "$log" && confirmed=true
+    else
+      failed_reads=$((failed_reads + 1))
+      echo "  ⚠️  Could not read the kill-switch log: $log" >&2
+      if (( failed_reads >= 3 )); then
+        echo "❌ Could not read the kill-switch log of $project 3 times in a row, so the new limit $amount is not confirmed." >&2
+        echo "   Fix the error above, then run again: $rerun" >&2
+        return 1
+      fi
+    fi
+    enabled=$(gcloud billing projects describe "$project" --billing-project="$billing_project" --format="value(billingEnabled)") || return 1
+    if [[ "$enabled" != "True" ]]; then
+      echo "  ⚠️  A late budget notice (with the old limit) unlinked billing: linking it again"
+      _link_billing "$project" "$billing_account" "$billing_project" || return 1
+    fi
+    if [[ "$confirmed" == true ]]; then
+      echo "  ✅ Billing is linked on $project and the new limit $amount is confirmed"
+      return 0
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "❌ Billing is linked on $project, but the new limit $amount is not confirmed yet: no budget notice carried it in 30 minutes." >&2
+      echo "   Run again later: $rerun" >&2
+      return 1
+    fi
+    echo "  ⏳ No notice with the new limit yet ($(( (SECONDS - started) / 60 )) of 30 minutes)..."
   done
-  echo "❌ Billing keeps getting unlinked on $project. Check the kill-switch log:" >&2
-  echo "   gcloud logging read 'resource.labels.service_name=\"billing-kill-switch\"' --project=$project --freshness=1h --limit=10" >&2
-  echo "   If the notices show the new limit, this month's cost is over it: raise BILLING_KILL_SWITCH_AMOUNT further." >&2
-  return 1
 }
 
 # True when the terraform output in $1 holds the propagation 403 of the kill-switch function itself: an Error line
