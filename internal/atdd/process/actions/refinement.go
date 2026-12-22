@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
@@ -99,6 +100,10 @@ const (
 	CtxKeyUseCase        = "use-case"
 	CtxKeyUseCaseWhy     = "use-case-why"
 	CtxKeyRelatedStories = "related-stories"
+	// CtxKeyDesignBoundaries is the refiner's optional flag for the design
+	// review (optivem/gh-optivem#557): one line per boundary the story
+	// changes, none for a story that changes no boundary.
+	CtxKeyDesignBoundaries = "design-boundaries"
 )
 
 // relatedPrefix starts the ticket body line that lists a story's close ready
@@ -108,6 +113,7 @@ const relatedPrefix = "Related:"
 
 const (
 	useCasePrompt = "Use case for this story (Enter keeps the proposal, or type the correct UC-NNN): "
+	designPrompt  = "Review its design before the code is written? [Y/n]: "
 	relatedPrompt = "Close ready stories (Enter keeps the proposal, '-' for none, or type the refs, comma-separated): "
 )
 
@@ -125,8 +131,12 @@ var (
 // scenario of the Acceptance Criteria, and a `Related:` line with the close
 // stories' refs at the end of the Description. A story with no close ready
 // story gets no `Related:` line (an old one is removed), so it runs with k = 1.
-// An unchanged body is not written back.
+// An unchanged body is not written back. The refiner's flag for the design
+// review is confirmed or cleared first (confirmDesign).
 func (a actions) confirmUseCaseAndRelated(ctx *statemachine.Context) statemachine.Outcome {
+	if err := a.confirmDesign(ctx); err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("confirm-use-case-and-related: %w", err)}
+	}
 	proposed := strings.TrimSpace(ctx.GetString(CtxKeyUseCase))
 	relatedLines := nonEmptyLines(ctx.GetString(CtxKeyRelatedStories))
 	if proposed == "" && len(relatedLines) == 0 {
@@ -192,6 +202,57 @@ func (a actions) confirmUseCaseAndRelated(ctx *statemachine.Context) statemachin
 	}
 	fmt.Fprintf(out, "Recorded use case %s and %d close stories on the ticket.\n", useCase, len(refs))
 	return statemachine.Outcome{}
+}
+
+// confirmDesign shows the person the boundaries the refiner says the story
+// changes and asks whether its design is reviewed before the code
+// (optivem/gh-optivem#557). Kept: the ticket gets a Design Note section with
+// them, which is the flag; a note already there is kept. Cleared: the ticket
+// has none. A story the refiner did not flag is not asked about.
+func (a actions) confirmDesign(ctx *statemachine.Context) error {
+	boundaries := nonEmptyLines(ctx.GetString(CtxKeyDesignBoundaries))
+	if len(boundaries) == 0 {
+		return nil
+	}
+	out := a.deps.Out.Phase
+	fmt.Fprintln(out, "The story changes a boundary:")
+	for _, l := range boundaries {
+		fmt.Fprintln(out, "  "+l)
+	}
+	answer, err := a.deps.Prompter.Ask(designPrompt)
+	if err != nil {
+		return fmt.Errorf("read the answer on the design review: %w", err)
+	}
+	keep := false
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "", "y", "yes":
+		keep = true
+	case "n", "no":
+	default:
+		return fmt.Errorf("%q is no answer on the design review (want y or n)", answer)
+	}
+	issue, err := issueFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	body, err := a.deps.Tracker.ReadBody(context.Background(), issue)
+	if err != nil {
+		return fmt.Errorf("read the ticket body: %w", err)
+	}
+	updated := body
+	switch flagged := intake.HasSection(body, intake.SectionDesignNote); {
+	case keep && !flagged:
+		updated = tracker.SetDesignNote(body, tracker.NewDesignNote(boundaries), "")
+	case !keep && flagged:
+		updated = intake.RemoveSection(body, intake.SectionDesignNote)
+	}
+	if updated == body {
+		return nil
+	}
+	if err := a.deps.Tracker.WriteBody(context.Background(), issue, updated); err != nil {
+		return fmt.Errorf("write the ticket body: %w", err)
+	}
+	return nil
 }
 
 // RelatedRefs reads the refs of a story's close ready stories from the

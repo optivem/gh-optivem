@@ -494,7 +494,7 @@ func (l *Loop) next(ctx context.Context, skipped map[string]bool, busy *inFlight
 	}
 	var first *Setting
 	var firstT Ticket
-	for _, s := range l.opts.Settings {
+	for _, s := range byQueue(l.opts.Settings) {
 		if l.opts.WIPLimit > 0 && len(s.WIPStatuses) > 0 {
 			n, err := l.deps.Tracker.Count(ctx, s.WIPStatuses)
 			if err != nil {
@@ -532,6 +532,21 @@ func (l *Loop) next(ctx context.Context, skipped map[string]bool, busy *inFlight
 		return Setting{}, Ticket{}, false, false, nil
 	}
 	return *first, firstT, false, true, nil
+}
+
+// byQueue is settings with one entry per queue: a setting with a second queue
+// (TakesFromFirst) comes twice, that queue first.
+func byQueue(settings []Setting) []Setting {
+	var out []Setting
+	for _, s := range settings {
+		if s.TakesFromFirst != "" {
+			first := s
+			first.TakesFrom = s.TakesFromFirst
+			out = append(out, first)
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 func kindRefusal(kind string) string {

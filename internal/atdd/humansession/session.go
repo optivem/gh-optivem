@@ -26,11 +26,13 @@ import (
 // The reviews of the Developer Session.
 const (
 	BlockedCodeFix         = "blocked code fix"
+	DesignReview           = "design review"
 	AcceptanceTestsReview  = "acceptance tests review"
 	BlockedTestsFix        = "blocked tests fix"
 	DeveloperSession       = "Developer Session"
 	CheckChangedFiles      = orchestrate.CheckChangedFiles
 	CheckDisabledWithIssue = "disabled-with-ticket-number"
+	CheckDesignNote        = "design-note-complete"
 )
 
 // Review is one review of the human session: one column of #456's "Human
@@ -59,8 +61,9 @@ type Review struct {
 }
 
 // Reviews is the Developer Session's table, in the order of the session
-// (#456 "Order in the session"): the blocked code fix, the acceptance tests
-// review, the blocked tests fix.
+// (#456 "Order in the session"): the blocked code fix, the design review
+// (optivem/gh-optivem#557, only for a story that changes a boundary), the
+// acceptance tests review, the blocked tests fix.
 func Reviews() []Review {
 	testChecks := []string{orchestrate.CheckTestsCompile, orchestrate.CheckTestsFailForRightReason, orchestrate.CheckTestsCheckOutcome, orchestrate.CheckEveryCriterionHasFailing}
 	testActions := []string{orchestrate.ActionCommit, orchestrate.ActionPush, orchestrate.ActionRecordTests}
@@ -74,6 +77,16 @@ func Reviews() []Review {
 			Agent:         orchestrate.CodeWriter,
 			Checks:        []string{orchestrate.CheckStoryTestsPass, orchestrate.CheckInnerLoop, orchestrate.CheckApprovedTestsUnchanged},
 			SuccessAction: []string{orchestrate.ActionCommit, orchestrate.ActionPush, orchestrate.ActionCommitStageGreen},
+		},
+		{
+			Name:          DesignReview,
+			Skill:         "review-design",
+			TakesFrom:     tracker.StatusDesignDrafted,
+			Held:          tracker.StatusDesignInReview,
+			Success:       tracker.StatusDesignApproved,
+			Agent:         orchestrate.DesignReview,
+			Checks:        []string{CheckDesignNote},
+			SuccessAction: []string{orchestrate.ActionCommit, orchestrate.ActionPush},
 		},
 		{
 			Name:          AcceptanceTestsReview,
@@ -111,6 +124,9 @@ type Tracker interface {
 	PickedUp(ctx context.Context, t orchestrate.Ticket) (string, error)
 	SetStatus(ctx context.Context, t orchestrate.Ticket, status string) error
 	Comment(ctx context.Context, t orchestrate.Ticket, body string) error
+	// RouteToDesign moves a ticket at Acceptance Tests Approved whose design
+	// still needs an approval to Design Drafted, and reports whether it did.
+	RouteToDesign(ctx context.Context, t orchestrate.Ticket) (bool, error)
 }
 
 // Work is the checkout the person works in, and the checks and actions of
@@ -373,6 +389,16 @@ func (s *Session) work(ctx context.Context, r Review, t orchestrate.Ticket, left
 				}
 				fmt.Fprintf(out, "%s: approved, now %s.\n", t.Ref(), r.Success)
 				tr.Outcome, tr.To = OutcomeApproved, r.Success
+				if r.Success == tracker.StatusAcceptanceTestsApproved {
+					routed, err := s.deps.Tracker.RouteToDesign(ctx, t)
+					if err != nil {
+						return tr, err
+					}
+					if routed {
+						fmt.Fprintf(out, "%s: it changes a boundary, so its design is reviewed next: now %s.\n", t.Ref(), tracker.StatusDesignDrafted)
+						tr.To = tracker.StatusDesignDrafted
+					}
+				}
 				return tr, nil
 			}
 			if ctx.Err() != nil {

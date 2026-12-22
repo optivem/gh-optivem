@@ -85,6 +85,7 @@ func TestStatusDirs_OnePerStatus(t *testing.T) {
 		"acceptance-tests-in-progress", "acceptance-tests-drafted",
 		"acceptance-tests-in-review", "acceptance-tests-blocked",
 		"acceptance-tests-fix-in-progress", "acceptance-tests-approved",
+		"design-drafted", "design-in-review", "design-approved",
 		"code-in-progress", "code-blocked", "code-fix-in-progress",
 		"development-done", "in-acceptance-stage", "acceptance-stage-passed",
 		"in-qa-stage", "qa-stage-passed", "in-production-stage", "done"}

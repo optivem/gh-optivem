@@ -257,7 +257,20 @@ func (r *realTracker) Count(ctx context.Context, statuses []string) (int, error)
 
 // Claim moves the ticket and writes this run's pick-up comment on it: the
 // trace the restart reads to tell a live run from a crashed one.
+//
+// A story whose design still needs an approval is not claimed for its code: it
+// moves to Design Drafted for the design review (optivem/gh-optivem#557), and
+// the claim is lost.
 func (r *realTracker) Claim(ctx context.Context, t Ticket, from, to string) error {
+	if from == tracker.StatusAcceptanceTestsApproved {
+		routed, err := tracker.RouteToDesign(ctx, r.t, tracker.Issue{ID: t.ID, Title: t.Title, Handle: t.Handle})
+		if err != nil {
+			return err
+		}
+		if routed {
+			return fmt.Errorf("%w: it changes a boundary, so it is now %s and its design is approved before its code (gh optivem session developer)", tracker.ErrClaimLost, tracker.StatusDesignDrafted)
+		}
+	}
 	if err := r.t.Claim(ctx, t.Handle, from, to); err != nil {
 		return err
 	}
@@ -1338,8 +1351,11 @@ func (r *Real) commit(ctx context.Context, job *Job) error {
 		return Fail(ActionCommit, "the "+job.Setting.Agent+" changed no file")
 	}
 	what := "Acceptance tests"
-	if job.Setting.Agent == CodeWriter {
+	switch job.Setting.Agent {
+	case CodeWriter:
 		what = "Code"
+	case DesignReview:
+		what = "Design"
 	}
 	msg := fmt.Sprintf("%s for #%s %s", what, job.Ticket.ID, job.Ticket.Title)
 	if _, err := r.git(ctx, "commit", "--no-verify", "-m", strings.TrimSpace(msg)); err != nil {
@@ -1363,9 +1379,10 @@ func (r *Real) commit(ctx context.Context, job *Job) error {
 const ValueCommitBase = "commit-base"
 
 // ticketCommit tells whether a commit subject is one of ticket id's commits
-// ("Acceptance tests for #12 ..." or "Code for #12 ...").
+// ("Acceptance tests for #12 ...", "Design for #12 ..." or "Code for #12
+// ...").
 func ticketCommit(subject, id string) bool {
-	for _, what := range []string{"Acceptance tests", "Code"} {
+	for _, what := range []string{"Acceptance tests", "Design", "Code"} {
 		p := what + " for #" + id
 		if subject == p || strings.HasPrefix(subject, p+" ") {
 			return true

@@ -62,6 +62,10 @@ type ReviewProbe interface {
 // HumanLabel is the label a ticket gets when its review PR is closed unmerged.
 const HumanLabel = "human"
 
+// UnitDesign is the unit of a story waiting for its design review
+// (optivem/gh-optivem#557).
+const UnitDesign = "design"
+
 // WaitingForReviewError ends a run whose unit of work is waiting for its PR
 // to be reviewed. It is a clean pause, not a failure: a later run resumes the
 // unit once the PR is merged.
@@ -81,7 +85,11 @@ type WaitingForReviewError struct {
 
 func (e *WaitingForReviewError) Error() string {
 	if e.Status != "" {
-		return fmt.Sprintf("waiting for test review: ticket %s is %s", e.PR, e.Status)
+		what := "test"
+		if e.Unit == UnitDesign {
+			what = "design"
+		}
+		return fmt.Sprintf("waiting for %s review: ticket %s is %s", what, e.PR, e.Status)
 	}
 	if e.Opened {
 		return fmt.Sprintf("waiting for review: unit %s: opened pull request %s", e.Unit, e.PR)

@@ -166,16 +166,38 @@ func (a actions) moveToDevelopmentDone(ctx *statemachine.Context) statemachine.O
 	return statemachine.Outcome{}
 }
 
+// CtxKeyStoryDesignApproved is true when story-stage found the story at Design
+// Approved (optivem/gh-optivem#557): the code side claims it from there.
+const CtxKeyStoryDesignApproved = "story-design-approved"
+
 // codeSideStage stamps the code side's stage from the ticket status
 // (optivem/gh-optivem#393): Tests Approved brings trunk in (it holds the
 // approved tests) and writes the code on it; Code In Progress belongs to
 // another run (tracker.ErrClaimLost, the ticket unchanged); Development Done
-// and later have nothing left to do here. Any other status is not a stage
+// and later have nothing left to do here. A story that changes a boundary
+// waits for its design review first (optivem/gh-optivem#557): at Tests Approved
+// it moves to Design Drafted, and its code starts from Design Approved. Any
+// other status is not a stage
 // the run can tell, so it stops.
 func (a actions) codeSideStage(ctx *statemachine.Context, ticket, status string) statemachine.Outcome {
 	id := strings.TrimPrefix(ticket, "#")
+	if status == tracker.StatusTestsApproved {
+		// No issue-url needed: a markdown ticket has none.
+		issue := tracker.Issue{ID: id, Title: ctx.GetString("issue-title"), Handle: ctx.GetString(CtxKeyIssueHandle)}
+		routed, err := tracker.RouteToDesign(context.Background(), a.deps.Tracker, issue)
+		if err != nil {
+			return statemachine.Outcome{Err: fmt.Errorf("%s: %w", ActionStoryStage, err)}
+		}
+		if routed {
+			status = tracker.StatusDesignDrafted
+		}
+	}
 	switch status {
-	case tracker.StatusTestsApproved:
+	case tracker.StatusDesignDrafted, tracker.StatusDesignInReview:
+		fmt.Fprintf(a.deps.Out.Phase, "Story #%s: it changes a boundary, so its design waits for review (%s): gh optivem session developer.\n", id, status)
+		return statemachine.Outcome{Err: &statemachine.WaitingForReviewError{Unit: statemachine.UnitDesign, PR: storyRef(ctx), Status: status}}
+	case tracker.StatusTestsApproved, tracker.StatusDesignApproved:
+		ctx.Set(CtxKeyStoryDesignApproved, status == tracker.StatusDesignApproved)
 		repo := prstep.GitRepo{Git: a.deps.Git, Dir: a.deps.RepoPath}
 		trunk, err := repo.DefaultBranch()
 		if err != nil {

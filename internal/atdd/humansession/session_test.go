@@ -22,10 +22,12 @@ type fakeTracker struct {
 	comments map[string][]string
 	moves    []string
 	lose     map[string]bool
+	// design marks the stories whose design still needs an approval.
+	design map[string]bool
 }
 
 func newFakeTracker() *fakeTracker {
-	return &fakeTracker{status: map[string]string{}, p0: map[string]bool{}, pickUp: map[string]string{}, comments: map[string][]string{}, lose: map[string]bool{}}
+	return &fakeTracker{status: map[string]string{}, p0: map[string]bool{}, pickUp: map[string]string{}, comments: map[string][]string{}, lose: map[string]bool{}, design: map[string]bool{}}
 }
 
 func (f *fakeTracker) add(id, status string) *fakeTracker {
@@ -67,6 +69,15 @@ func (f *fakeTracker) SetStatus(_ context.Context, t orchestrate.Ticket, status 
 func (f *fakeTracker) Comment(_ context.Context, t orchestrate.Ticket, body string) error {
 	f.comments[t.ID] = append(f.comments[t.ID], body)
 	return nil
+}
+
+func (f *fakeTracker) RouteToDesign(_ context.Context, t orchestrate.Ticket) (bool, error) {
+	if !f.design[t.ID] || f.status[t.ID] != tracker.StatusAcceptanceTestsApproved {
+		return false, nil
+	}
+	f.status[t.ID] = tracker.StatusDesignDrafted
+	f.moves = append(f.moves, "#"+t.ID+" "+tracker.StatusDesignDrafted)
+	return true, nil
 }
 
 // fakeWork fails the approve of the tickets in failOnce the first time.

@@ -4970,6 +4970,12 @@ processes:
       - key: related-stories
         type: string
         optional: true
+      # The boundaries the story changes, the flag for the design review
+      # (optivem/gh-optivem#557), kept or cleared by the person in
+      # refine-ticket.
+      - key: design-boundaries
+        type: string
+        optional: true
     nodes:
       - id: EXECUTE_AGENT
         type: sub-flow

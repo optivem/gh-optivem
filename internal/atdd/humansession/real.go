@@ -68,6 +68,11 @@ func (r *realTracker) Claim(ctx context.Context, t orchestrate.Ticket, from, to 
 	return err
 }
 
+// RouteToDesign implements Tracker.
+func (r *realTracker) RouteToDesign(ctx context.Context, t orchestrate.Ticket) (bool, error) {
+	return tracker.RouteToDesign(ctx, r.t, issueOf(t))
+}
+
 const releasedByPrefix = tracker.ReleasedByPrefix
 
 // PickedUp is the newest pick-up on t that no release withdrew.
@@ -167,6 +172,9 @@ func setting(agent string) (orchestrate.Setting, error) {
 // Story tests comment), as for the code writer; for the tests the job names
 // the tests disabled with the ticket number.
 func (w *RealWork) Prepare(ctx context.Context, r Review, t orchestrate.Ticket) (*orchestrate.Job, error) {
+	if r.Agent == orchestrate.DesignReview {
+		return w.prepareDesign(ctx, r, t)
+	}
 	s, err := setting(r.Agent)
 	if err != nil {
 		return nil, err
@@ -263,6 +271,9 @@ func (w *RealWork) Approve(ctx context.Context, r Review, job *orchestrate.Job) 
 	}
 	if out := outside(changed, allowed); len(out) > 0 {
 		return orchestrate.Fail(CheckChangedFiles, "files outside the "+r.Name+"'s paths changed: "+strings.Join(out, ", "))
+	}
+	if r.Agent == orchestrate.DesignReview {
+		return w.approveDesign(ctx, r, job)
 	}
 	if r.Agent == orchestrate.CodeWriter {
 		if err := w.run(ctx, w.deps.Checks, r.Checks, job); err != nil {
@@ -365,7 +376,15 @@ func (w *RealWork) run(ctx context.Context, steps map[string]orchestrate.Step, n
 
 // Keep pushes the unfinished work to the ticket's blocked/<number> branch
 // (the autonomous session's park) and returns where it is.
-func (w *RealWork) Keep(ctx context.Context, _ Review, job *orchestrate.Job) (string, error) {
+func (w *RealWork) Keep(ctx context.Context, r Review, job *orchestrate.Job) (string, error) {
+	if r.Agent == orchestrate.DesignReview {
+		return w.keepDesign(ctx, job)
+	}
+	return w.park(ctx, job)
+}
+
+// park pushes what changed to the ticket's blocked/<number> branch.
+func (w *RealWork) park(ctx context.Context, job *orchestrate.Job) (string, error) {
 	changed, err := w.changed(ctx)
 	if err != nil || len(changed) == 0 {
 		return "", err

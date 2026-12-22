@@ -881,7 +881,7 @@ flowchart TD
     REFINE_AC_END(( ))
 
     EXECUTE_AGENT --> REFINE_AC_END
-    REFINE-ACCEPTANCE-CRITERIA_OUTPUTS[/"open-questions?: string<br/>use-case?: string<br/>use-case-why?: string<br/>related-stories?: string"/]
+    REFINE-ACCEPTANCE-CRITERIA_OUTPUTS[/"open-questions?: string<br/>use-case?: string<br/>use-case-why?: string<br/>related-stories?: string<br/>design-boundaries?: string"/]
     REFINE_AC_END -. produces .-> REFINE-ACCEPTANCE-CRITERIA_OUTPUTS
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000

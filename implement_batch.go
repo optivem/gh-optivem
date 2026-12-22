@@ -137,7 +137,8 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 	}
 }
 
-// readyStories reads the queue: the stories whose tests were approved first
+// readyStories reads the queue: the stories whose design was approved first
+// (Design Approved, optivem/gh-optivem#557), then those whose tests were
 // (Tests Approved, optivem/gh-optivem#399: their code side; finishing a
 // reviewed story lowers work in progress before new test work starts), then
 // the ones whose tests were sent back (optivem/gh-optivem#392,
@@ -150,10 +151,15 @@ func runImplementBatch(cmd *cobra.Command, f *driverRunFlags) {
 // stories stay; the regression bug itself stays too. A failed read of the open
 // regressions fails the batch, never reads as "none open".
 func readyStories(ctx context.Context, tr tracker.Tracker, lister tracker.StatusLister, staleAfter time.Duration, out io.Writer) ([]batch.Story, error) {
-	issues, err := lister.ListByStatus(ctx, tracker.StatusTestsApproved)
+	issues, err := lister.ListByStatus(ctx, tracker.StatusDesignApproved)
+	if err != nil {
+		return nil, fmt.Errorf("read the stories in %s: %w", tracker.StatusDesignApproved, err)
+	}
+	approved, err := lister.ListByStatus(ctx, tracker.StatusTestsApproved)
 	if err != nil {
 		return nil, fmt.Errorf("read the stories in %s: %w", tracker.StatusTestsApproved, err)
 	}
+	issues = append(issues, approved...)
 	sentBack, err := sentBackStories(ctx, tr, lister, time.Now(), staleAfter)
 	if err != nil {
 		return nil, err
@@ -562,7 +568,8 @@ func (r *storyRunner) waitForPredecessor(ctx context.Context, s batch.Story) err
 // merged into the default branch: from its tests' review up to, not
 // including, Done.
 var openPredecessorStatuses = []string{
-	tracker.StatusTestsInReview, tracker.StatusTestsApproved, tracker.StatusCodeInProgress,
+	tracker.StatusTestsInReview, tracker.StatusTestsApproved, tracker.StatusDesignDrafted,
+	tracker.StatusDesignInReview, tracker.StatusDesignApproved, tracker.StatusCodeInProgress,
 	tracker.StatusDevelopmentDone, tracker.StatusInAcceptance,
 }
 

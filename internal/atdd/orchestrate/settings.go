@@ -20,6 +20,10 @@ const (
 	CodeWriter            = "code-writer"
 )
 
+// DesignReview is the human session's design review (optivem/gh-optivem#557):
+// no agent of this session, but its commit names the ticket as theirs do.
+const DesignReview = "design-review"
+
 // The path lists an agent may change. Stories and bugs use only the tests and
 // the system lists (each a union of paths, for a mono repo, several repos or a
 // split front end and back end); the code writer also updates the use case and
@@ -95,6 +99,9 @@ type Setting struct {
 	Instructions string
 	// TakesFrom is the queue the agent takes its tickets from.
 	TakesFrom string
+	// TakesFromFirst is a second queue of the agent, closer to Done, read
+	// before TakesFrom. A ticket taken from it has it as its TakesFrom.
+	TakesFromFirst string
 	// InProgress holds the ticket while the agent works, so nobody else takes it.
 	InProgress string
 	// Success and Failure are the statuses the ticket moves to.
@@ -132,19 +139,22 @@ type Setting struct {
 func Settings() []Setting {
 	return []Setting{
 		{
-			Agent:         CodeWriter,
-			Instructions:  "system-implementer",
-			TakesFrom:     tracker.StatusAcceptanceTestsApproved,
-			InProgress:    tracker.StatusCodeInProgress,
-			Success:       tracker.StatusDevelopmentDone,
-			Failure:       tracker.StatusCodeBlocked,
-			MayChange:     []string{PathsSystem, PathsUseCases},
-			Prepare:       []string{ActionEnableTests},
-			Checks:        []string{CheckStoryTestsPass, CheckInnerLoop, CheckApprovedTestsUnchanged},
-			SuccessAction: []string{ActionTidyUp, ActionCommit, ActionPush, ActionCommitStageGreen},
-			FailureAction: []string{ActionPark},
-			Resume:        ActionResume,
-			Retries:       DefaultRetries,
+			Agent:        CodeWriter,
+			Instructions: "system-implementer",
+			// A story whose design was approved waits in Design Approved; one
+			// that changes no boundary comes straight from its tests.
+			TakesFromFirst: tracker.StatusDesignApproved,
+			TakesFrom:      tracker.StatusAcceptanceTestsApproved,
+			InProgress:     tracker.StatusCodeInProgress,
+			Success:        tracker.StatusDevelopmentDone,
+			Failure:        tracker.StatusCodeBlocked,
+			MayChange:      []string{PathsSystem, PathsUseCases},
+			Prepare:        []string{ActionEnableTests},
+			Checks:         []string{CheckStoryTestsPass, CheckInnerLoop, CheckApprovedTestsUnchanged},
+			SuccessAction:  []string{ActionTidyUp, ActionCommit, ActionPush, ActionCommitStageGreen},
+			FailureAction:  []string{ActionPark},
+			Resume:         ActionResume,
+			Retries:        DefaultRetries,
 		},
 		{
 			Agent:         AcceptanceTestsWriter,

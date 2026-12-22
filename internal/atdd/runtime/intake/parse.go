@@ -86,6 +86,7 @@ var CanonicalHeadings = []string{
 	SectionExternalSystemContractCriteria,
 	SectionUseCaseCriteria,
 	SectionDecisions,
+	SectionDesignNote,
 }
 
 // Parse extracts canonical sections from issue-body markdown and runs
@@ -265,6 +266,23 @@ func ReplaceSection(body, name, content string) string {
 		b.WriteString("\n" + strings.Join(lines[end:], "\n"))
 	}
 	return b.String()
+}
+
+// HasSection reports whether body has the section named name, empty or not.
+func HasSection(body, name string) bool {
+	start, _, _ := sectionBounds(body, name)
+	return start >= 0
+}
+
+// RemoveSection returns body without the section named name, its heading
+// included; a body without it is returned as it is.
+func RemoveSection(body, name string) string {
+	start, end, _ := sectionBounds(body, name)
+	if start < 0 {
+		return body
+	}
+	lines := strings.Split(body, "\n")
+	return strings.Join(append(lines[:start-1:start-1], lines[end:]...), "\n")
 }
 
 // ExtractChecklist extracts the Checklist section and pre-parses every

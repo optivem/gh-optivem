@@ -55,6 +55,7 @@ func TestCanonical(t *testing.T) {
 		"Acceptance Tests In Progress", "Acceptance Tests Drafted",
 		"Acceptance Tests In Review", "Acceptance Tests Blocked",
 		"Acceptance Tests Fix In Progress", "Acceptance Tests Approved",
+		"Design Drafted", "Design In Review", "Design Approved",
 		"Code In Progress", "Code Blocked", "Code Fix In Progress",
 		"Development Done", "In Acceptance Stage", "Acceptance Stage Passed",
 		"In QA Stage", "QA Stage Passed", "In Production Stage", "Done",

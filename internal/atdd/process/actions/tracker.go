@@ -65,7 +65,7 @@ func (a actions) moveToReady(ctx *statemachine.Context) statemachine.Outcome {
 //     is not known yet.
 //   - claim-story's MARK_STORY_TESTS_IN_PROGRESS, after story-stage: the
 //     tests side claims Ready -> Tests In Progress, the code side Tests
-//     Approved -> Code In Progress. A story whose tests were sent back
+//     Approved (or Design Approved) -> Code In Progress. A story whose tests were sent back
 //     (Tests In Progress, optivem/gh-optivem#392) is picked up by a "Picked up
 //     by" comment (claimSentBack).
 //
@@ -98,7 +98,11 @@ func (a actions) moveToInProgress(ctx *statemachine.Context) statemachine.Outcom
 		// Progress, picked up by a comment instead of a move.
 		return a.claimSentBack(ctx, handle)
 	case stage == prstep.StageCode && !fix:
-		return a.claim(handle, tracker.StatusTestsApproved, tracker.StatusCodeInProgress)
+		from := tracker.StatusTestsApproved
+		if approved, _ := ctx.Get(CtxKeyStoryDesignApproved).(bool); approved {
+			from = tracker.StatusDesignApproved
+		}
+		return a.claim(handle, from, tracker.StatusCodeInProgress)
 	}
 	// The code side has no fix run of its own (optivem/gh-optivem#393, #397:
 	// no code PR, no CI fix PR), and done has nothing to claim.

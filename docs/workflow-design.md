@@ -287,8 +287,16 @@ no Acceptance Criteria Blocked.
 
 | Kind | Statuses |
 |---|---|
-| Queues | Backlog, Selected, Acceptance Criteria Drafted, Acceptance Criteria Approved, Acceptance Tests Drafted, Acceptance Tests Blocked, Acceptance Tests Approved, Code Blocked, Development Done, Acceptance Stage Passed, QA Stage Passed, Done (in production) |
-| Held | Selection In Review, Acceptance Criteria In Progress, Acceptance Criteria In Review, Acceptance Tests In Progress, Acceptance Tests In Review, Acceptance Tests Fix In Progress, Code In Progress, Code Fix In Progress, In Acceptance Stage, In QA Stage, In Production Stage |
+| Queues | Backlog, Selected, Acceptance Criteria Drafted, Acceptance Criteria Approved, Acceptance Tests Drafted, Acceptance Tests Blocked, Acceptance Tests Approved, Design Drafted, Design Approved, Code Blocked, Development Done, Acceptance Stage Passed, QA Stage Passed, Done (in production) |
+| Held | Selection In Review, Acceptance Criteria In Progress, Acceptance Criteria In Review, Acceptance Tests In Progress, Acceptance Tests In Review, Acceptance Tests Fix In Progress, Design In Review, Code In Progress, Code Fix In Progress, In Acceptance Stage, In QA Stage, In Production Stage |
+
+The three Design statuses are optional (optivem/gh-optivem#557): only a story that
+changes a boundary goes through them, between Acceptance Tests Approved and Code In
+Progress. The `## Design Note` section of its ticket is the flag and holds the note; an
+`Approved:` line in it records the approval, so no path reviews a design twice. One
+helper (`tracker.RouteToDesign`) moves a flagged story to Design Drafted; the Developer
+Session, `orchestrate` and `implement` all call it, so none can start its code first.
+See the CLI reference, Design review.
 
 Six statuses of the earlier flow were renamed: Ready is Acceptance Criteria Approved,
 In Refinement is Acceptance Criteria In Progress, Tests In Progress / Tests In Review /
@@ -372,7 +380,7 @@ code). A Blocked ticket's unfinished work is pushed to `blocked/<number>`.
 **`gh optivem session developer` (optivem/gh-optivem#456, #470).** The Developer
 Session, the human side of the story flow: one loop (`internal/atdd/humansession`)
 whose reviews are a table in code (`humansession.Reviews`), the blocked code fix, the
-acceptance tests review and the blocked tests fix, in that order, a P0 first. It holds
+design review, the acceptance tests review and the blocked tests fix, in that order, a P0 first. It holds
 the ticket in its In Review (or Fix In Progress) status, opens one interactive Claude
 session with the review skill (a gh-optivem prompt asset under
 `runtime/agents/session`), and asks the approval itself when the person exits, so AI

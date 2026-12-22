@@ -28,7 +28,7 @@ func TestRenderSkill_EveryReviewFillsItsPlaceholders(t *testing.T) {
 				t.Errorf("%s: prompt misses %q", r.Name, want)
 			}
 		}
-		if r.Name != AcceptanceTestsReview && !strings.Contains(text, "blocked/12") {
+		if r.Name != AcceptanceTestsReview && r.Name != DesignReview && !strings.Contains(text, "blocked/12") {
 			t.Errorf("%s: the prompt does not name the blocked branch", r.Name)
 		}
 		for _, banned := range []string{"gh optivem tickets", "gh project", "gh issue edit"} {

@@ -585,7 +585,7 @@ Each agent is a setting of the one loop:
 
 | Setting | Acceptance tests writer | Code writer |
 |---|---|---|
-| Takes from | Acceptance Criteria Approved | Acceptance Tests Approved |
+| Takes from | Acceptance Criteria Approved | Design Approved, then Acceptance Tests Approved (a story whose [design needs an approval](#design-review) moves to Design Drafted instead) |
 | In progress | Acceptance Tests In Progress | Code In Progress |
 | Success | Acceptance Tests Drafted | Development Done |
 | Failure | Acceptance Tests Blocked | Code Blocked |
@@ -627,6 +627,7 @@ gh optivem session developer --max-tickets 1  # one ticket, then stop
 | Review | Takes from | Held in | Review skill | Approved |
 |---|---|---|---|---|
 | blocked code fix | Code Blocked | Code Fix In Progress | `/fix-blocked-code` | Development Done |
+| design review | Design Drafted | Design In Review | `/review-design` | Design Approved |
 | acceptance tests review | Acceptance Tests Drafted | Acceptance Tests In Review | `/review-acceptance-tests` | Acceptance Tests Approved |
 | blocked tests fix | Acceptance Tests Blocked | Acceptance Tests Fix In Progress | `/fix-blocked-acceptance-tests` | Acceptance Tests Drafted |
 
@@ -634,6 +635,7 @@ gh optivem session developer --max-tickets 1  # one ticket, then stop
 - Per ticket: the held status and your pick-up are set, then an interactive `claude` opens with the review skill (gh-optivem's own prompt, with the ticket, its tests, the paths you may change and, for a Blocked ticket, its `blocked/<number>` branch). The skill cannot set a status: Claude may use only the file tools, the step's test and system commands (`gh optivem system-test compile|run`, `system start`), read-only git, `git fetch origin blocked/*`, `git checkout FETCH_HEAD -- <file>` and `gh issue view`; anything else is refused without asking (`--permission-mode dontAsk`). The status and tracker commands, `git commit` and `git push` are denied on top. No MCP server loads (`--strict-mcp-config`), no Claude settings file loads, neither yours nor the repo's `.claude/settings.json`, so none can widen the allowlist (`--setting-sources ""`), and `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise tokens are removed from its environment.
 - When you exit Claude it asks: approve, or not finished (or reopen Claude). Approve checks that only the review's paths changed, then runs the autonomous session's checks: for the tests, they compile, fail for the right reason, check an outcome and stay disabled with the ticket number (they are enabled for the checks and put back); for the code, the story's tests pass (component tests and mutation where turned on) and the approved tests are unchanged. Then any change is committed and pushed to trunk (the code's commit stage must be green) and the next status is set. A failed check keeps the ticket held and asks again.
 - Not finished asks for a comment, pushes the unfinished work to `blocked/<number>`, writes both on the ticket and returns it to the queue it came from. Nothing is sent back to an agent.
+- The design review works on the design note alone, see [Design review](#design-review).
 - Who you are: `--as`, else your `gh` login, else your git `user.name`. The checkout must be clean before a new ticket.
 
 | Flag | Default | Meaning |
@@ -642,6 +644,16 @@ gh optivem session developer --max-tickets 1  # one ticket, then stop
 | `--as` | gh login | Who works the session, written in each pick-up |
 | `--json` | off | Print the result (each ticket's review, outcome and status) as JSON |
 | `--workspace` | parent of CWD | Workspace root with one clone per repo |
+
+### Design review
+
+A story that changes a boundary has its design approved before any code is written (optivem/gh-optivem#557). A boundary change is a new module or package, a new external dependency, a changed public contract (API, action input, CLI flag) or a changed architecture rule. Every other story goes from Acceptance Tests Approved straight to Code In Progress.
+
+- **Flag**: the acceptance criteria drafter lists the boundaries the story changes, and `refine` asks you `Review its design before the code is written? [Y/n]`. Yes writes a `## Design Note` section on the ticket, which is the flag; no leaves the ticket without it. Until its design is approved, you can still add or remove that section by hand.
+- **Flow**: Acceptance Tests Approved → Design Drafted → Design In Review → Design Approved → Code In Progress. `gh optivem` moves the story to Design Drafted when you approve its tests in the Developer Session, or when `orchestrate` or `implement` would have started its code.
+- **Design note**: three sections, Boundaries, Dependencies and Test strategy. It starts with the flagged boundaries; in the review, Claude drafts what is missing with you, in the file `docs/adr/<ticket>-<title>.md`.
+- **Approve** checks that the three sections are filled in and that no other file changed, writes the note to the ticket, commits and pushes the file as an ADR, marks the note `Approved:` and sets Design Approved. A design approved once is not reviewed again.
+- **Not finished** writes the note back to the ticket, removes the file from your checkout and returns the ticket to Design Drafted.
 
 ## Legacy baseline (`characterize`)
 

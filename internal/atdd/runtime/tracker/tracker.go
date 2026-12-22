@@ -54,6 +54,9 @@ const (
 	StatusAcceptanceTestsBlocked       = "Acceptance Tests Blocked"
 	StatusAcceptanceTestsFixInProgress = "Acceptance Tests Fix In Progress"
 	StatusAcceptanceTestsApproved      = "Acceptance Tests Approved"
+	StatusDesignDrafted                = "Design Drafted"
+	StatusDesignInReview               = "Design In Review"
+	StatusDesignApproved               = "Design Approved"
 	StatusCodeInProgress               = "Code In Progress"
 	StatusCodeBlocked                  = "Code Blocked"
 	StatusCodeFixInProgress            = "Code Fix In Progress"
@@ -85,6 +88,7 @@ var Statuses = []string{
 	StatusAcceptanceTestsInProgress, StatusAcceptanceTestsDrafted,
 	StatusAcceptanceTestsInReview, StatusAcceptanceTestsBlocked,
 	StatusAcceptanceTestsFixInProgress, StatusAcceptanceTestsApproved,
+	StatusDesignDrafted, StatusDesignInReview, StatusDesignApproved,
 	StatusCodeInProgress, StatusCodeBlocked, StatusCodeFixInProgress,
 	StatusDevelopmentDone, StatusInAcceptanceStage, StatusAcceptanceStagePassed,
 	StatusInQAStage, StatusQAStagePassed, StatusInProductionStage, StatusDone,

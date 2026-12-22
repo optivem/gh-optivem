@@ -249,6 +249,7 @@ func TestReadyStories_ApprovedThenSentBackThenReady(t *testing.T) {
 	write("acceptance-tests-in-progress", "003-being-written")
 	pickedUp := write("acceptance-tests-in-progress", "004-picked-up")
 	write("acceptance-tests-approved", "005-approved")
+	write("design-approved", "006-design-approved")
 	tr, err := markdown.New(board, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +280,7 @@ func TestReadyStories_ApprovedThenSentBackThenReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"005-approved", "002-sent-back", "001-ready"}; !slices.Equal(ids, want) {
+	if want := []string{"006-design-approved", "005-approved", "002-sent-back", "001-ready"}; !slices.Equal(ids, want) {
 		t.Errorf("queue = %q, want %q", ids, want)
 	}
 
@@ -304,7 +305,7 @@ func TestReadyStories_ApprovedThenSentBackThenReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"005-approved", "002-sent-back"}; !slices.Equal(ids, want) {
+	if want := []string{"006-design-approved", "005-approved", "002-sent-back"}; !slices.Equal(ids, want) {
 		t.Errorf("queue with a regression = %q, want %q", ids, want)
 	}
 	if !strings.Contains(out, "regression bug is open") || !strings.Contains(out, "#9") {

@@ -53,11 +53,12 @@ func newSessionDeveloperCmd() *cobra.Command {
 	f := &sessionFlags{}
 	cmd := &cobra.Command{
 		Use:   "developer",
-		Short: "Developer Session: the blocked code fix, the acceptance tests review and the blocked tests fix",
+		Short: "Developer Session: the blocked code fix, the design review, the acceptance tests review and the blocked tests fix",
 		Long: `The Developer Session. It hands you the ticket closest to Done, one at a time:
 
   Review                    Takes from                Held in                           Approved
   blocked code fix          Code Blocked              Code Fix In Progress              Development Done
+  design review             Design Drafted            Design In Review                  Design Approved
   acceptance tests review   Acceptance Tests Drafted  Acceptance Tests In Review        Acceptance Tests Approved
   blocked tests fix         Acceptance Tests Blocked  Acceptance Tests Fix In Progress  Acceptance Tests Drafted
 
@@ -66,10 +67,16 @@ left in its held status (the window closed before the approval question) is
 offered to you first; there is no time-out.
 
 For each ticket it sets the held status and opens an interactive Claude
-session with the review skill (/fix-blocked-code, /review-acceptance-tests,
-/fix-blocked-acceptance-tests). The skill cannot set a status, comment on the
+session with the review skill (/fix-blocked-code, /review-design,
+/review-acceptance-tests, /fix-blocked-acceptance-tests). The skill cannot set a status, comment on the
 tracker, commit or push. When you exit Claude it asks: approve, or not
 finished?
+
+Only a story that changes a boundary has a design review: the acceptance
+criteria drafter flags it and a person keeps or clears the flag. Its design
+note is on the ticket (the Design Note section); in the review it is a file in
+docs/adr. Approve checks that its boundaries, dependencies and test strategy
+are filled in, then commits and pushes it as an ADR.
 
 Approve runs the checks of the step, as the autonomous session runs them: for
 the tests, they compile, fail for the right reason, check an outcome and stay

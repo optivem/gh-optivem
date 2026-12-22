@@ -41,9 +41,11 @@ ${refinement-feedback-section}
   - `use-case`: the id (`UC-NNN`) of the use case the story changes;
   - `use-case-why`: one line of why;
   - `related-stories` (optional): one line per close ready story,
-    `<ref> - <one line of why>`. Omit it when no ready story is close.
+    `<ref> - <one line of why>`. Omit it when no ready story is close;
+  - `design-boundaries` (optional): one line per boundary the story changes
+    (see "Boundary changes" below). Omit it when it changes none.
 
-  Name both in the refinement report too. Omit all three for a bug or a task.
+  Name them in the refinement report too. Omit all four for a bug or a task.
 
 ${expected-outputs}
 
@@ -65,7 +67,8 @@ ${expected-outputs}
 6. Enforce Gherkin GIVEN-WHEN-THEN form on every scenario.
 7. Preserve any author-written `Rule:` grouping (see Additional Notes).
 8. For a story, propose its use case and the close ready stories (see "Use
-   case and close ready stories" below).
+   case and close ready stories" below), and flag the boundaries it changes
+   (see "Boundary changes" below).
 9. Mutate `${parsed-concepts}` in place; set the `Refinement Changed`
    flag if any change occurred. Write the refinement report and emit
    `open-questions` when anything is open.
@@ -155,6 +158,22 @@ Three Amigos agree.
   `related-stories`: the story then runs alone.
 - The person confirms or corrects both after you: do not write them into the
   ticket yourself.
+
+### Boundary changes
+
+A story that changes a boundary has its design approved by a person before any
+code is written. Output one `design-boundaries` line for each boundary the
+story changes, saying what changes, e.g. `new external dependency: a payment
+provider`. A boundary change is one of:
+
+- a new module or package;
+- a new external dependency;
+- a changed public contract (an API, an action input, a CLI flag);
+- a changed architecture rule.
+
+Nothing else counts: a change inside an existing module is no boundary change.
+The person keeps or clears the flag after you: do not write a design and do not
+write the flag into the ticket yourself.
 
 ### Main success scenario is the shortest path
 
