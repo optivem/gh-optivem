@@ -191,6 +191,7 @@ func newRootCmd() *cobra.Command {
 		// aggregate verbs (compile / test) — see plan 20260624-1221.
 		withGroup(newInitCmd(), groupProjectOps),
 		withGroup(newConfigCmd(), groupProjectOps),
+		withGroup(newExternalSystemCmd(), groupProjectOps),
 		withGroup(newSystemCmd(), groupProjectOps),
 		withGroup(newSystemTestCmd(), groupProjectOps),
 		withGroup(newComponentTestCmd(), groupProjectOps),

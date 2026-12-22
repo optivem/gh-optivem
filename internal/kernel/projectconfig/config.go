@@ -1987,6 +1987,10 @@ func LoadFromPath(path string) (*Config, error) {
 	return parse(data, path)
 }
 
+// Parse parses and validates config content that is not (yet) on disk; source
+// names it in errors.
+func Parse(data []byte, source string) (*Config, error) { return parse(data, source) }
+
 func parse(data []byte, source string) (*Config, error) {
 	var cfg Config
 	if len(bytes.TrimSpace(data)) > 0 {

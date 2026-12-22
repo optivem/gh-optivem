@@ -24,7 +24,15 @@ One lowercase name, used everywhere: the `external-systems:` key, the driver fol
 
 ## 2. Register it in `external-systems:`
 
-Add the entry to **every** `gh-optivem-*.yaml` of the repo (each config is complete on its own, legacy variants included):
+One command makes the edits of this step and of step 4 (all but the system code) in every config and compose file. Run it in the repo root:
+
+```bash
+gh optivem external-system add email --real-url https://sandbox.email-provider.example/v1
+```
+
+`--real-url` is the provider's sandbox. Add `--no-api-key` for a provider that needs no key. The command copies the shape of the external systems already in the repo, keeps comments and layout, and adds nothing twice when you run it again. If a file can't be edited, it names the file and changes nothing. It registers `real-kind: test-instance`; for a `simulator`, or for the repo's first external system, make the edits by hand as described here and in step 4.
+
+By hand, add the entry to **every** `gh-optivem-*.yaml` of the repo (each config is complete on its own, legacy variants included):
 
 ```yaml
 external-systems:
@@ -53,6 +61,8 @@ system-test/java/src/main/java/com/mycompany/mygreeter/testkit/driver/adapter/ex
 The ATDD flow writes these files itself for a story whose External System Contract Criteria name the system; you only need the folder name to match the key. Write them by hand when you onboard without a story.
 
 ## 4. Add the stub to Docker Compose
+
+`gh optivem external-system add` (step 2) has already made edits 1 to 4 below. Add the other mappings your tests need, then do edit 5 yourself.
 
 1. **Stub mappings**: add WireMock mappings under the stub path, every URL under the system's prefix, and a health mapping the runner probes:
 

@@ -266,6 +266,25 @@ A repo of many variants keeps one `gh-optivem-<variant>.yaml` per variant. `conf
 
 `config check-external-system <name>` runs the check a story runs as `validate-external-systems-registered`, without a story: `<name>` (any case) is a key under `external-systems:` and `system-test.paths.external-system-driver-port` is configured. It exits non-zero and names every missing piece. `--all-configs` checks every `gh-optivem-*.yaml` in the current directory, except `kind: component` configs, which hold no external systems.
 
+### Add an external system (`external-system add`)
+
+```bash
+gh optivem external-system add email --real-url https://sandbox.email-provider.example/v1
+gh optivem external-system add crm --real-url https://jsonplaceholder.typicode.com --no-api-key
+```
+
+Run in the repo root, it applies steps 2 and 4 of [onboard-external-system.md](onboard-external-system.md) at once: the `external-systems:` entry (`real-kind: test-instance`) in `gh-optivem.yaml` and every `gh-optivem-*.yaml`, the stub's health mapping, `<NAME>_API_URL` and `<NAME>_API_KEY` in every stub and real compose file next to each `systems.yaml`, and the stub's health probe in `systems.yaml`. `kind: component` configs are left out.
+
+| Flag | Meaning |
+| --- | --- |
+| `--real-url <url>` | The provider's sandbox URL, written to the real compose files. Required. |
+| `--no-api-key` | The provider needs no key: leave out `<NAME>_API_KEY`. |
+
+- It copies the shape of the external systems already registered, so the repo needs at least one, and all of them must share one stub.
+- It only inserts lines: comments, layout and line endings stay. Each config is validated before anything is written.
+- All or nothing: a file it can't edit is named, and no file is changed.
+- Running it again adds nothing twice. A `<NAME>_API_URL` already set to another value is an error, never overwritten.
+
 ### Schema version (`schema-version:`)
 
 `gh-optivem.yaml` starts with `schema-version: 1`, the schema the file was written for. `init` and `config init` write the current version. A file without the key is version 0.
