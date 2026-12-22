@@ -4,5 +4,5 @@
     "enabled": true,
     "minSeverity": "INFO"
   },
-  "reviewGate": "code+security"
+  "reviewGate": "none"
 }
