@@ -25,7 +25,10 @@ ${refinement-feedback-section}
   - `product-today`: what the product does today, around this story;
   - `story-changes`: what the story would change;
   - `conflicts` (optional): one line per conflict with an existing business
-    rule, use case or acceptance test. Omit it when there is none;
+    rule, use case or acceptance test. Omit it when there is none. When the
+    feedback above lists conflicts, report every one that is still not settled
+    (your list replaces the earlier one), or `none` once all of them are;
+    without this output they all stay open;
   - `open-questions` (optional): one line per question still open, each one the
     Three Amigos can answer with a rule or an example. Omit it when there is
     none.

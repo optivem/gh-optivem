@@ -1567,9 +1567,9 @@ func renderRefinementFeedbackSection(feedback string, answered bool) string {
 	if strings.TrimSpace(feedback) == "" {
 		return ""
 	}
-	lead := "The Three Amigos have not answered yet. Prepare again: check the open questions below once more against the product, and apply the routine rule as in a first round. Write no criteria unless the story is routine.\n\n"
+	lead := "The Three Amigos have not answered yet. Prepare again: check the open questions and conflicts below once more against the product, and apply the routine rule as in a first round. Write no criteria unless the story is routine.\n\n"
 	if answered {
-		lead = "This is a refine round: the Three Amigos have met and have not approved yet. The feedback is what they settled in their discovery, or what they want changed in the criteria you wrote; anything you wrote is already in the parsed-concepts file. Write up the acceptance criteria from it and change nothing else; a question it does not answer stays an open question.\n\n"
+		lead = "This is a refine round: the Three Amigos have met and have not approved yet. The feedback is what they settled in their discovery, or what they want changed in the criteria you wrote; anything you wrote is already in the parsed-concepts file. Write up the acceptance criteria from it and change nothing else; a question it does not answer stays an open question, and a conflict it does not settle stays a conflict.\n\n"
 	}
 	return "### Feedback from the previous round\n\n" + lead + strings.TrimSpace(feedback) + "\n"
 }

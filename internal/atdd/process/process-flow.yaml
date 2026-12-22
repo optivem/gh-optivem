@@ -539,7 +539,9 @@ processes:
     start: WRITE_REFINEMENT_FILE
     nodes:
       # The agent's working copy of the ticket, ${parsed-concepts}
-      # (optivem/gh-optivem#569): written once, kept across the rounds.
+      # (optivem/gh-optivem#569): written once, kept across the rounds, and
+      # brought up to date by RECORD_REFINEMENT_FEEDBACK when a person changed
+      # the ticket's criteria.
       - id: WRITE_REFINEMENT_FILE
         type: service-task
         action: write-refinement-file

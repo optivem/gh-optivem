@@ -56,10 +56,13 @@ const refinementFeedbackPrompt = "The Three Amigos have not agreed yet. What did
 //
 // A round whose dispatch was declined prepared nothing, so there is nothing to
 // answer: the next round starts as this one did.
+//
+// The agent's copy is brought up to date with the ticket last, after the
+// person's answer, so the next round starts from what the ticket says then.
 func (a actions) recordRefinementFeedback(ctx *statemachine.Context) statemachine.Outcome {
 	if ctx.Get(CtxKeyRefinementPrepared) != true {
 		fmt.Fprintln(a.deps.Out.Phase, "The acceptance criteria preparer did not run, so its round starts again.")
-		return statemachine.Outcome{}
+		return a.startNextRound(ctx)
 	}
 	answer, err := a.deps.Prompter.Ask(refinementFeedbackPrompt)
 	if err != nil {
@@ -70,15 +73,32 @@ func (a actions) recordRefinementFeedback(ctx *statemachine.Context) statemachin
 	if answered {
 		ctx.Set(ctxKeyRefinementDiscovered, true)
 	}
-	ctx.Set(CtxKeyRefinementFeedback, renderRefinementFeedback(answer, ctx.GetString(CtxKeyOpenQuestions)))
+	ctx.Set(CtxKeyRefinementFeedback, renderRefinementFeedback(answer, ctx.GetString(CtxKeyOpenQuestions), ctx.GetString(ctxKeyConflicts)))
 	ctx.Unset(CtxKeyOpenQuestions)
+	return a.startNextRound(ctx)
+}
+
+// startNextRound brings the working copy up to date with the ticket and adds
+// what the agent must know about it to the feedback.
+func (a actions) startNextRound(ctx *statemachine.Context) statemachine.Outcome {
+	changed, err := a.syncWorkingCopy(ctx)
+	if err != nil {
+		return statemachine.Outcome{Err: fmt.Errorf("record-refinement-feedback: %w", err)}
+	}
+	if changed {
+		fmt.Fprintln(a.deps.Out.Phase, "The acceptance criteria changed on the ticket; the next round works from them.")
+	}
+	if note := ctx.GetString(ctxKeyCriteriaNote); note != "" {
+		ctx.Set(CtxKeyRefinementFeedback, strings.TrimSpace(ctx.GetString(CtxKeyRefinementFeedback)+"\n\n"+note))
+		ctx.Unset(ctxKeyCriteriaNote)
+	}
 	return statemachine.Outcome{}
 }
 
 // reportUnresolvedRefinement is refine-backlog-item's
 // REPORT_UNRESOLVED_REFINEMENT service task, reached when the loop cap on
 // REFINE_ACCEPTANCE_CRITERIA fires. It prints what is still unresolved (the
-// last round's feedback and open questions) so the halt at
+// last round's feedback, open questions and conflicts) so the halt at
 // AC_REFINEMENT_EXHAUSTED names it.
 func (a actions) reportUnresolvedRefinement(ctx *statemachine.Context) statemachine.Outcome {
 	fmt.Fprintln(a.deps.Stderr, "refine-backlog-item: the Three Amigos did not agree on the acceptance criteria within the refinement round cap. Unresolved:")
@@ -89,7 +109,7 @@ func (a actions) reportUnresolvedRefinement(ctx *statemachine.Context) statemach
 }
 
 // renderRefinementFeedback formats one round's feedback for the preparer.
-func renderRefinementFeedback(answer, openQuestions string) string {
+func renderRefinementFeedback(answer, openQuestions, conflicts string) string {
 	var b strings.Builder
 	b.WriteString("Three Amigos feedback: ")
 	if answer = strings.TrimSpace(answer); answer != "" {
@@ -97,17 +117,21 @@ func renderRefinementFeedback(answer, openQuestions string) string {
 	} else {
 		b.WriteString("(none given)")
 	}
-	b.WriteString("\nOpen questions from the previous round:")
-	wrote := false
-	for line := range strings.SplitSeq(openQuestions, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			b.WriteString("\n- " + strings.TrimLeft(line, "-* "))
-			wrote = true
+	list := func(title, lines string) {
+		b.WriteString("\n" + title + ":")
+		wrote := false
+		for line := range strings.SplitSeq(lines, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				b.WriteString("\n- " + strings.TrimLeft(line, "-* "))
+				wrote = true
+			}
+		}
+		if !wrote {
+			b.WriteString(" none")
 		}
 	}
-	if !wrote {
-		b.WriteString(" none")
-	}
+	list("Open questions from the previous round", openQuestions)
+	list("Conflicts not settled yet", conflicts)
 	return b.String()
 }
 

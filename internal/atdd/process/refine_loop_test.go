@@ -529,6 +529,123 @@ func TestRefineBacklogItem_NoCriteriaIsNotApproved(t *testing.T) {
 	}
 }
 
+// Criteria a person changes on the ticket during the rounds are never
+// overwritten: a "yes" is refused with the reason, and the agent's copy and its
+// own version go into the next round (optivem/gh-optivem#569).
+func TestRefineBacklogItem_APersonsCriteriaAreKept(t *testing.T) {
+	setFee := func(s, fee string) string { return strings.Replace(s, "fee is $5", "fee is "+fee, 1) }
+	readCopy := func(ctx *statemachine.Context) string {
+		raw, err := os.ReadFile(ctx.GetString("parsed_concepts"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	for name, tc := range map[string]struct {
+		ticket, person string
+		agentWrites    bool
+		reject         bool // the first round ends with a "no"
+		refused        bool
+	}{
+		"the agent wrote nothing":           {ticket: refineStoryBody, person: setFee(refineStoryBody, "$7"), refused: true},
+		"a person added the first criteria": {ticket: noCriteriaBody, person: setFee(refineStoryBody, "$7"), refused: true},
+		"both wrote":                        {ticket: refineStoryBody, person: setFee(refineStoryBody, "$7"), agentWrites: true, refused: true},
+		"only the ticket, after a no":       {ticket: refineStoryBody, person: setFee(refineStoryBody, "$7"), reject: true},
+		"both wrote, after a no":            {ticket: refineStoryBody, person: setFee(refineStoryBody, "$7"), agentWrites: true, reject: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var second, told string
+			r := &refineRig{tk: &bodyTracker{body: tc.ticket}, answers: []string{"see the ticket"}}
+			r.postReject = func(round int) bool { return tc.reject && round == 1 }
+			r.agent = func(round int, ctx *statemachine.Context) {
+				if round == 2 {
+					second, told = readCopy(ctx), feedbackPrompt(t, ctx)
+				}
+				if round != 1 {
+					return
+				}
+				if tc.agentWrites {
+					if err := os.WriteFile(ctx.GetString("parsed_concepts"), []byte(setFee(readCopy(ctx), "$6")), 0o644); err != nil {
+						t.Error(err)
+					}
+				}
+				r.tk.body = tc.person
+			}
+			if err := r.run(t); err != nil {
+				t.Fatal(err)
+			}
+			if r.tk.body != tc.person || r.tk.writes != 0 {
+				t.Errorf("%d writes; the person's text is lost:\n%s", r.tk.writes, r.tk.body)
+			}
+			if !strings.Contains(second, "fee is $7") || len(r.asked) != 1 {
+				t.Errorf("asked %q; round 2 works from\n%s", r.asked, second)
+			}
+			if tc.agentWrites != strings.Contains(told, "fee is $6") {
+				t.Errorf("the agent's own version, in round 2's feedback:\n%s", told)
+			}
+			if got := strings.Contains(r.stderr, "not approved") && strings.Contains(r.stderr, "changed on the ticket"); got != tc.refused {
+				t.Errorf("refused %v, want %v: %q", got, tc.refused, r.stderr)
+			}
+		})
+	}
+}
+
+// A conflict stays on the ticket and in the feedback until a round says it is
+// settled; leaving it out does not settle it (optivem/gh-optivem#569).
+func TestRefineBacklogItem_ConflictsAreCarried(t *testing.T) {
+	const conflict = "UC-012.3 waives the fee over $50"
+	var told, comments []string
+	r := &refineRig{tk: &bodyTracker{body: refineStoryBody}, answers: []string{"the fee is $6", "UC-012.3 goes"}}
+	r.postReject = func(round int) bool { return round < 3 }
+	r.agent = func(round int, ctx *statemachine.Context) {
+		told = append(told, feedbackPrompt(t, ctx))
+		if round > 1 {
+			comments = append(comments, r.tk.cs[0].Body)
+		}
+		switch round {
+		case 1:
+			ctx.Set("conflicts", conflict)
+		case 3:
+			ctx.Set("conflicts", "none")
+		}
+	}
+	if err := r.run(t); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range comments {
+		if !strings.Contains(c, conflict) || !strings.Contains(told[i+1], conflict) {
+			t.Errorf("round %d: the conflict is lost; told\n%s\nticket\n%s", i+2, told[i+1], c)
+		}
+	}
+	if b := r.tk.cs[0].Body; strings.Contains(b, conflict) {
+		t.Errorf("the settled conflict is still there:\n%s", b)
+	}
+
+	never := &refineRig{tk: &bodyTracker{body: refineStoryBody}, postReject: func(int) bool { return true }}
+	never.agent = func(round int, ctx *statemachine.Context) {
+		if round == 1 {
+			ctx.Set("conflicts", conflict)
+		}
+	}
+	if err := never.run(t); err == nil || !strings.Contains(never.stderr, conflict) {
+		t.Errorf("err %v; the round-cap report lacks the conflict:\n%s", err, never.stderr)
+	}
+}
+
+// Only the process's own comment is replaced, not a person's under the same
+// heading.
+func TestRefineBacklogItem_APersonsCommentIsNotThePreparation(t *testing.T) {
+	mine := tracker.Comment{ID: "1", Body: "### Acceptance criteria preparation\n\nMy own notes."}
+	r := &refineRig{tk: &bodyTracker{body: refineStoryBody, cs: []tracker.Comment{mine}}, agent: func(int, *statemachine.Context) {}}
+	r.postReject = func(round int) bool { return round == 1 }
+	if err := r.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.tk.cs) != 2 || r.tk.cs[0] != mine {
+		t.Errorf("comments %+v", r.tk.cs)
+	}
+}
+
 // preparer, when set, is what the synthetic preparer does in its round.
 var preparer func(ctx *statemachine.Context)
 

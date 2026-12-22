@@ -7,10 +7,13 @@ import (
 	"strings"
 )
 
-// PreparationHeading heads the comment that holds the acceptance criteria
-// preparation of a ticket (optivem/gh-optivem#569): one comment, edited in
-// place by a later round.
-const PreparationHeading = "### Acceptance criteria preparation"
+// preparationMarker is the first line of the comment that holds the acceptance
+// criteria preparation of a ticket (optivem/gh-optivem#569): one comment, edited
+// in place by a later round. The line is hidden on GitHub, and it, not the
+// heading, tells the comment from one a person wrote.
+const preparationMarker = "<!-- gh-optivem: acceptance-criteria-preparation -->"
+
+const preparationHeading = "### Acceptance criteria preparation"
 
 // Preparation is what the acceptance criteria preparer found out for the Three
 // Amigos.
@@ -33,7 +36,7 @@ func (p Preparation) Routine() bool {
 // String is the preparation as its comment.
 func (p Preparation) String() string {
 	var b strings.Builder
-	b.WriteString(PreparationHeading + "\n")
+	b.WriteString(preparationMarker + "\n" + preparationHeading + "\n")
 	part := func(title, text string) {
 		if text = strings.TrimSpace(text); text == "" {
 			text = "None."
@@ -78,7 +81,7 @@ func WritePreparation(ctx context.Context, t Tracker, handle string, p Preparati
 		return fmt.Errorf("read the ticket's comments: %w", err)
 	}
 	for _, old := range cs {
-		if first, _, _ := strings.Cut(old.Body, "\n"); strings.TrimSpace(first) == PreparationHeading {
+		if first, _, _ := strings.Cut(old.Body, "\n"); strings.TrimSpace(first) == preparationMarker {
 			if _, err := c.EditComment(ctx, handle, old.ID, p.String()); err != nil {
 				return fmt.Errorf("replace the ticket's preparation: %w", err)
 			}
