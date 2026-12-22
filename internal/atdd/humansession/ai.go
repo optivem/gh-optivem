@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/optivem/gh-optivem/internal/atdd/orchestrate"
 )
 
@@ -25,21 +27,21 @@ func AIReviewerPerson(person string) string {
 	return person + " (" + AIReviewerName + ")"
 }
 
-// aiReviewerBrief is added to the review skill: no person is present, so the
-// AI does the review itself and ends with its verdict.
-const aiReviewerBrief = `
+// The AI reviewer's own prompt parts: its instructions, which lead the prompt,
+// the verdict lines, which end it, and the one follow-up when the verdict line
+// is missing. Between the first two stands the review skill worded for it,
+// <skill>.ai.md (optivem/gh-optivem#579).
+const (
+	aiReviewerLead       = "ai-reviewer"
+	aiReviewerVerdict    = "ai-reviewer-verdict"
+	aiReviewerAskVerdict = "ai-reviewer-ask-verdict"
+	aiSkillSuffix        = ".ai"
+)
 
-## No person is present: you are the AI reviewer
-
-gh optivem runs this review with an AI reviewer standing in for the person (--ai-reviewer). Wherever the steps above say to ask or agree with the person, decide yourself, as a careful reviewer would, and make the changes within the same rules and paths. Do not wait for anyone.
-
-End your reply with exactly one last line, one of:
-
-    VERDICT: approve
-    VERDICT: not finished: <what is left, in one sentence>
-
-Approve only when you would sign the work off yourself. gh optivem then runs the same checks as for a person's approve.
-`
+// RenderAISkill returns the review skill's prompt for the AI reviewer.
+func RenderAISkill(r Review, job *orchestrate.Job, person string) (string, error) {
+	return renderPrompt(r, job, person, aiReviewerLead, r.Skill+aiSkillSuffix, aiReviewerVerdict)
+}
 
 // verdictLine is the AI reviewer's last line.
 var verdictLine = regexp.MustCompile(`(?im)^\s*VERDICT:\s*(approve|not finished)\b[:\s-]*(.*)$`)
@@ -59,7 +61,8 @@ func ParseVerdict(reply string) (approve bool, note string, err error) {
 // skill headless (`claude -p`, the same tools as a person's session), as the
 // Prompter it answers the session's questions from the verdict. A check that
 // fails after its approve sends the review back to it once with the failure
-// (MaxReopens), then the ticket is not finished.
+// (MaxReopens), then the ticket is not finished. A reply with no verdict gets
+// one follow-up that asks only for it, then the review fails.
 type AIReviewer struct {
 	Dir    string
 	Env    []string
@@ -87,31 +90,36 @@ func (a *AIReviewer) Open(ctx context.Context, r Review, job *orchestrate.Job) e
 		a.ticket, a.reopens = job.Ticket.ID, 0
 	}
 	a.approved = false
-	prompt, err := RenderSkill(r, job, a.Person)
+	prompt, err := RenderAISkill(r, job, a.Person)
 	if err != nil {
 		return err
 	}
-	prompt += aiReviewerBrief
 	bin := a.Binary
 	if bin == "" {
 		bin = "claude"
 	}
-	run := a.run
-	if run == nil {
-		run = runClaude
-	}
 	out := a.out()
 	fmt.Fprintf(out, "%s: the AI reviewer runs %s.\n", job.Ticket.Ref(), r.Skill)
-	reply, runErr := run(ctx, a.Dir, SessionEnv(os.Environ(), a.Env), append([]string{bin, "-p"}, ClaudeArgs(prompt)...))
-	if log := a.keep(r, job, prompt, reply); log != "" {
-		fmt.Fprintf(out, "%s: the AI reviewer's reply is in %s\n", job.Ticket.Ref(), log)
-	}
-	if runErr != nil {
-		return fmt.Errorf("the AI reviewer's claude run: %w", runErr)
+	// Its own conversation id, so the follow-up resumes this review and no
+	// other claude session of the checkout.
+	session := uuid.NewString()
+	reply, err := a.claude(ctx, r, job, "", prompt, bin, "-p", "--session-id", session)
+	if err != nil {
+		return err
 	}
 	approve, note, err := ParseVerdict(reply)
 	if err != nil {
-		return err
+		fmt.Fprintf(out, "%s: %v; asking it once for its verdict.\n", job.Ticket.Ref(), err)
+		ask, readErr := readSkill(aiReviewerAskVerdict)
+		if readErr != nil {
+			return readErr
+		}
+		if reply, err = a.claude(ctx, r, job, "-verdict", ask, bin, "-p", "--resume", session); err != nil {
+			return err
+		}
+		if approve, note, err = ParseVerdict(reply); err != nil {
+			return err
+		}
 	}
 	a.approve, a.note = approve, note
 	if approve {
@@ -120,6 +128,24 @@ func (a *AIReviewer) Open(ctx context.Context, r Review, job *orchestrate.Job) e
 		fmt.Fprintf(out, "%s: the AI reviewer says not finished: %s\n", job.Ticket.Ref(), note)
 	}
 	return nil
+}
+
+// claude runs the command with the review's arguments and prompt, keeps both
+// sides of it (suffix tells the follow-up from the review) and returns the
+// reply.
+func (a *AIReviewer) claude(ctx context.Context, r Review, job *orchestrate.Job, suffix, prompt string, command ...string) (string, error) {
+	run := a.run
+	if run == nil {
+		run = runClaude
+	}
+	reply, runErr := run(ctx, a.Dir, SessionEnv(os.Environ(), a.Env), append(command, ClaudeArgs(prompt)...))
+	if log := a.keep(r, job, suffix, prompt, reply); log != "" {
+		fmt.Fprintf(a.out(), "%s: the AI reviewer's reply is in %s\n", job.Ticket.Ref(), log)
+	}
+	if runErr != nil {
+		return "", fmt.Errorf("the AI reviewer's claude run: %w", runErr)
+	}
+	return reply, nil
 }
 
 // Ask answers the session's questions from the last verdict. A question it
@@ -166,7 +192,7 @@ func (a *AIReviewer) out() io.Writer {
 
 // keep writes the review's prompt and reply to LogDir and returns the reply's
 // path, "" when nothing was kept.
-func (a *AIReviewer) keep(r Review, job *orchestrate.Job, prompt, reply string) string {
+func (a *AIReviewer) keep(r Review, job *orchestrate.Job, suffix, prompt, reply string) string {
 	if a.LogDir == "" {
 		return ""
 	}
@@ -174,7 +200,7 @@ func (a *AIReviewer) keep(r Review, job *orchestrate.Job, prompt, reply string) 
 		fmt.Fprintf(a.out(), "warning: keep the AI reviewer's log in %s: %v\n", a.LogDir, err)
 		return ""
 	}
-	base := filepath.Join(a.LogDir, fmt.Sprintf("%s-%s-%d", job.Ticket.ID, r.Skill, a.reopens))
+	base := filepath.Join(a.LogDir, fmt.Sprintf("%s-%s-%d%s", job.Ticket.ID, r.Skill, a.reopens, suffix))
 	if err := os.WriteFile(base+".prompt.md", []byte(prompt), 0o644); err != nil {
 		fmt.Fprintf(a.out(), "warning: keep the AI reviewer's prompt: %v\n", err)
 	}

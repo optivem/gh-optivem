@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/orchestrate"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 )
 
@@ -49,7 +50,7 @@ func TestAIReviewer_ApprovesAndTheTicketSaysItWasTheAI(t *testing.T) {
 	if len(res.Tickets) != 2 || tr.status["7"] != tracker.StatusAcceptanceTestsApproved || tr.status["8"] != tracker.StatusAcceptanceTestsApproved {
 		t.Fatalf("both tickets approved without a person: %+v %v", res.Tickets, tr.status)
 	}
-	if !strings.Contains(prompts[0], "you are the AI reviewer") || !strings.Contains(prompts[0], "VERDICT: approve") {
+	if !strings.Contains(prompts[0], "You are the AI reviewer") || !strings.Contains(prompts[0], "VERDICT: approve") {
 		t.Errorf("the prompt tells the AI it reviews alone:\n%s", prompts[0])
 	}
 	if !strings.Contains(strings.Join(tr.comments["7"], "\n"), "Approved by ann (AI reviewer)") {
@@ -144,5 +145,77 @@ func TestAIReviewer_NoVerdictIsAnError(t *testing.T) {
 func TestAIReviewer_AnUnknownQuestionIsAnError(t *testing.T) {
 	if _, err := (&AIReviewer{}).Ask("Delete everything?"); err == nil {
 		t.Error("an unknown question is an error, never a guess")
+	}
+}
+
+// In AI mode every review's prompt leads with the AI reviewer's instructions,
+// ends with the verdict it must give, and nowhere words a rule or step for a
+// person (optivem/gh-optivem#579).
+func TestAIReviewer_ThePromptIsWordedForAnAI(t *testing.T) {
+	for _, r := range Reviews() {
+		var prompts []string
+		ai := &AIReviewer{Person: AIReviewerPerson("ann"), run: replies(&prompts, "VERDICT: approve")}
+		job := &orchestrate.Job{Ticket: orchestrate.Ticket{ID: "12", Title: "Cancel an order"}, MayChange: []string{"system-test"},
+			Values: map[string]string{orchestrate.OutputTestNames: "a.Test1,a.Test2"}, Failure: "story-tests-pass: red"}
+		if err := ai.Open(context.Background(), r, job); err != nil {
+			t.Fatalf("%s: %v", r.Name, err)
+		}
+		p := prompts[0]
+		if !strings.HasPrefix(p, "You are the AI reviewer") {
+			t.Errorf("%s: the prompt must lead with the AI reviewer's instructions, starts %q", r.Name, p[:min(80, len(p))])
+		}
+		if !strings.HasSuffix(strings.TrimSpace(p), "VERDICT: not finished: <what is left, in one sentence>") {
+			t.Errorf("%s: the prompt must end with the verdict lines", r.Name)
+		}
+		for _, want := range []string{"#12 Cancel an order", "system-test", "a.Test1, a.Test2", "story-tests-pass: red", "never set the ticket's status"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s: prompt misses %q", r.Name, want)
+			}
+		}
+		for _, banned := range []string{"ann (", "/exit", "tell them", "asks them", "agrees to", "are happy", "Ask the"} {
+			if strings.Contains(p, banned) {
+				t.Errorf("%s: the prompt words a step for a person: %q", r.Name, banned)
+			}
+		}
+	}
+}
+
+// A reply with no verdict gets exactly one follow-up, in the same
+// conversation, that asks only for the verdict line.
+func TestAIReviewer_AMissingVerdictIsAskedForOnce(t *testing.T) {
+	for _, c := range []struct {
+		name, second string
+		approve, err bool
+	}{
+		{"approve", "VERDICT: approve", true, false},
+		{"not finished", "VERDICT: not finished: the fee read waits", false, false},
+		{"none again", "Should I make the fix?", false, true},
+	} {
+		var calls [][]string
+		dir := t.TempDir()
+		ai := &AIReviewer{Person: AIReviewerPerson("ann"), LogDir: dir, run: func(_ context.Context, _ string, _, args []string) (string, error) {
+			calls = append(calls, args)
+			if len(calls) == 1 {
+				return "Should I post this, or make the fix here instead?", nil
+			}
+			return c.second, nil
+		}}
+		err := ai.Open(context.Background(), Reviews()[2], &orchestrate.Job{Ticket: orchestrate.Ticket{ID: "7"}})
+		if len(calls) != 2 {
+			t.Fatalf("%s: %d claude runs, want the review and one follow-up", c.name, len(calls))
+		}
+		if (err != nil) != c.err || ai.approve != c.approve || (c.err && !strings.Contains(err.Error(), "VERDICT")) {
+			t.Errorf("%s: approve %v, err %v", c.name, ai.approve, err)
+		}
+		first, second := slices.Index(calls[0], "--session-id"), slices.Index(calls[1], "--resume")
+		if first < 0 || second < 0 || calls[0][first+1] == "" || calls[0][first+1] != calls[1][second+1] {
+			t.Errorf("%s: the follow-up resumes the review's own conversation: %v then %v", c.name, calls[0][:4], calls[1][:4])
+		}
+		if ask := calls[1][len(calls[1])-1]; !strings.Contains(ask, "VERDICT: approve") || strings.Contains(ask, "## Steps") {
+			t.Errorf("%s: the follow-up asks only for the verdict: %q", c.name, ask)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "7-review-acceptance-tests-0-verdict.reply.md")); string(b) != c.second {
+			t.Errorf("%s: the follow-up's reply is kept, got %q", c.name, b)
+		}
 	}
 }

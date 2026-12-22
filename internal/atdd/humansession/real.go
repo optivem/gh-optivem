@@ -544,9 +544,27 @@ func fill(template string, params map[string]string) (string, error) {
 
 // RenderSkill returns the review skill's prompt for the job.
 func RenderSkill(r Review, job *orchestrate.Job, person string) (string, error) {
-	data, err := fs.ReadFile(assets.FS, skillsDir+"/"+r.Skill+".md")
+	return renderPrompt(r, job, person, r.Skill)
+}
+
+// readSkill returns the prompt asset name of skillsDir.
+func readSkill(name string) (string, error) {
+	data, err := fs.ReadFile(assets.FS, skillsDir+"/"+name+".md")
 	if err != nil {
-		return "", fmt.Errorf("no review skill %q: %w", r.Skill, err)
+		return "", fmt.Errorf("no review skill %q: %w", name, err)
+	}
+	return string(data), nil
+}
+
+// renderPrompt joins the named prompt assets and fills in the job.
+func renderPrompt(r Review, job *orchestrate.Job, person string, parts ...string) (string, error) {
+	var template strings.Builder
+	for _, name := range parts {
+		part, err := readSkill(name)
+		if err != nil {
+			return "", err
+		}
+		template.WriteString(part)
 	}
 	names := job.Values[orchestrate.OutputTestNames]
 	if names == "" {
@@ -560,7 +578,7 @@ func RenderSkill(r Review, job *orchestrate.Job, person string) (string, error) 
 	if status == "" {
 		status = r.Held
 	}
-	text, err := fill(string(data), map[string]string{
+	text, err := fill(template.String(), map[string]string{
 		"person":         person,
 		"ticket":         job.Ticket.Ref(),
 		"status":         status,
