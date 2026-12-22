@@ -303,14 +303,14 @@ func TestAcceptanceFailWithNoStoriesFilesRegression(t *testing.T) {
 	}
 }
 
-func TestAcceptanceFailPlainTicketAsBefore(t *testing.T) {
-	gh := &storyGh{issues: map[int]*fakeStory{5: {closed: true}}}
+func TestAcceptanceFailReopensAPlainTicketToReady(t *testing.T) {
+	gh := &storyGh{issues: map[int]*fakeStory{5: {closed: true, comments: []string{storyTests("should place an order (guest)")}}}}
 	d, _ := storyDeps([]string{"Fix (#5)"}, gh)
 	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/1", Results: junitDir("playwright")}); err != nil {
 		t.Fatal(err)
 	}
 	s := gh.issues[5]
-	if s.closed || gh.status(t, 5) != "status:acceptance-criteria-approved" || !slices.Contains(s.comments, "Acceptance failed: http://run/1") {
+	if s.closed || gh.status(t, 5) != "status:acceptance-criteria-approved" || !strings.HasPrefix(s.comments[len(s.comments)-1], "Acceptance failed: http://run/1") {
 		t.Errorf("#5: %+v", s)
 	}
 }
@@ -440,5 +440,54 @@ func TestAcceptanceFailCountsDistinctRuns(t *testing.T) {
 	last := gh.issues[1].comments[len(gh.issues[1].comments)-1]
 	if !strings.Contains(last, "send-back 2") || !gh.hasLabel(1, "human") || !strings.Contains(out.String(), "sent back 2 times") {
 		t.Errorf("#1: last comment %q labels %v out %s; want send-back 2 with the human label", last, gh.issues[1].labels, out.String())
+	}
+}
+
+// optivem/gh-optivem#535: a plain ticket is reopened only when one of its own
+// recorded tests failed in the run.
+func TestAcceptanceFailLeavesPlainTicketsWhoseTestsDidNotFail(t *testing.T) {
+	gh := &storyGh{issues: map[int]*fakeStory{
+		1: {closed: true},                                                      // no recorded tests
+		2: {closed: true, comments: []string{storyTests("shouldCancelOrder")}}, // its test passed
+		3: {closed: true, comments: []string{storyTests("shouldPlaceOrder")}},  // its test failed
+	}}
+	d, out := storyDeps([]string{"(#1) (#2) (#3)"}, gh)
+	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/1", Results: junitDir("java")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, 2} {
+		if s := gh.issues[n]; !s.closed || gh.status(t, n) != "" || len(s.comments) != n-1 {
+			t.Errorf("#%d must be left alone: %+v", n, s)
+		}
+	}
+	for _, want := range []string{"o/r#1 left alone: it has no recorded acceptance tests", "o/r#2 left alone: none of its tests failed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("out lacks %q:\n%s", want, out.String())
+		}
+	}
+	s := gh.issues[3]
+	last := s.comments[len(s.comments)-1]
+	if s.closed || gh.status(t, 3) != "status:acceptance-criteria-approved" || !strings.HasPrefix(last, "Acceptance failed: http://run/1") || !strings.Contains(last, "shouldPlaceOrder") {
+		t.Errorf("#3 must be reopened: %+v", s)
+	}
+	// The other failing test is on no ticket's list: one regression Bug.
+	if len(gh.created) != 1 || !strings.Contains(gh.created[0], "shouldRejectInvalidQuantity") || strings.Contains(gh.created[0], "shouldPlaceOrder") {
+		t.Errorf("created %v", gh.created)
+	}
+}
+
+func TestAcceptanceFailVerifiedPlainTicketsTestIsARegression(t *testing.T) {
+	gh := &storyGh{issues: map[int]*fakeStory{
+		5: {closed: true, comments: []string{storyTests("shouldPlaceOrder", "shouldRejectInvalidQuantity"), "Acceptance passed: http://run/0"}},
+	}}
+	d, out := storyDeps([]string{"(#5)"}, gh)
+	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/1", Results: junitDir("java")}); err != nil {
+		t.Fatal(err)
+	}
+	if !gh.issues[5].closed || !strings.Contains(out.String(), "verified by an earlier successful run") {
+		t.Errorf("#5 %+v out %s", gh.issues[5], out.String())
+	}
+	if len(gh.created) != 1 || !strings.Contains(gh.created[0], "shouldPlaceOrder") {
+		t.Errorf("created %v", gh.created)
 	}
 }

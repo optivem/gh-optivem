@@ -2,7 +2,8 @@
 // the acceptance pipeline moves the tickets referenced by the run's commits
 // through the tracker statuses (optivem/gh-optivem#194, #274). Stories move in
 // batches (optivem/gh-optivem#394): Development Done -> In Acceptance -> Done,
-// and a failed run sends back only the stories whose recorded tests failed.
+// and a failed run sends back only the tickets whose recorded tests failed
+// (optivem/gh-optivem#535).
 // The logic lives in internal/devworkflow/ticketstatus; this file resolves the
 // current repo, the commit range and the run URL, then applies the action.
 package main
@@ -67,7 +68,7 @@ func newTicketsAcceptanceCmd() *cobra.Command {
 	opts := &acceptanceOptions{}
 	cmd := &cobra.Command{
 		Use:   "acceptance <start|pass|fail>",
-		Short: "Move the run's stories to In Acceptance, Done or back to Code In Progress",
+		Short: "Move the run's tickets to In Acceptance, Done or back after a failed run",
 		Long: `Move the tickets of the acceptance run: the ones referenced by its commits,
 plus every open story of the current repo still In Acceptance (a story is Done
 only when a whole run passes, so it stays in the range of the next run).
@@ -86,12 +87,17 @@ A story (a ticket with a status: label):
          recorded tests (its "Story tests" comment) failed goes back to Code
          In Progress with a comment naming the tests and the run, and gets
          the human label when it is sent back a second time; every other
-         story stays In Acceptance. Failing tests on no story's list file one
-         Bug "Regression: <tests>" (labels regression and P0, status Ready).
+         story stays In Acceptance.
 
-A ticket with no story status is handled as before: start sets an open one to
-In Acceptance (a closed one is skipped), pass sets it to Done, comments and
-closes it, fail reopens it, sets it to Ready and comments "Acceptance failed".
+A ticket with no story status: start sets an open one to In Acceptance (a
+closed one is skipped), pass sets it to Done, comments and closes it. fail
+reopens it, sets it to Ready and comments "Acceptance failed" only when one of
+its own recorded tests (its "Story tests" comment) failed; a ticket whose
+tests passed, that has none, or that an earlier successful run verified is left
+alone, with a line saying why.
+
+A failing test that no ticket in the run owns is a regression: one Bug
+"Regression: <tests>" (labels regression and P0, status Ready) is filed.
 
 A testcase matches a recorded test name when the name equals it, or equals it
 once its parameters ("(...)", "[n]"), its class prefix ("Ns.Class.") or its
@@ -336,10 +342,12 @@ func withOpenInAcceptance(ctx context.Context, d *acceptanceDeps, refs []tickets
 	return refs, nil
 }
 
-// acceptanceStory is a story In Acceptance that a failed run judges.
+// acceptanceStory is a ticket a failed run judges: a story, or a plain ticket
+// (no story status).
 type acceptanceStory struct {
 	ref    ticketstatus.Ref
 	closed bool
+	plain  bool
 	// status is the story's status; fail also collects the stories not In
 	// Acceptance, so a re-run of the same run recognises the ones it already
 	// sent back (optivem/gh-optivem#400).
@@ -415,6 +423,10 @@ func applyAcceptance(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Re
 		return fmt.Errorf("tickets acceptance: %s: %w", ref, err)
 	}
 	if story == "" {
+		if opts.Action == "fail" {
+			*stories = append(*stories, acceptanceStory{ref: ref, closed: iss.Closed, plain: true})
+			return nil
+		}
 		return applyPlainTicket(ctx, d, ref, iss, opts)
 	}
 	return applyStory(ctx, d, ref, iss, story, opts, stories)
@@ -486,7 +498,8 @@ func passTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, is
 	return nil
 }
 
-// applyPlainTicket handles a ticket with no story status as before #394.
+// applyPlainTicket handles start and pass for a ticket with no story status;
+// failStories judges it when the run failed.
 func applyPlainTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, iss ticketstatus.Issue, opts acceptanceOptions) error {
 	var status string
 	switch opts.Action {
@@ -504,44 +517,18 @@ func applyPlainTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.R
 		if err := passTicket(ctx, d, ref, iss, opts); err != nil {
 			return err
 		}
-	case "fail":
-		comments, err := ticketstatus.Comments(ctx, d.gh, ref)
-		if err != nil {
-			return err
-		}
-		passed, last := ticketstatus.AcceptanceVerdicts(comments)
-		if passed {
-			fmt.Fprintf(d.out, "%s was verified by an earlier successful run: not reopened\n", ref)
-			return nil
-		}
-		if last == ticketstatus.AcceptanceFailedPrefix && ticketstatus.AcceptanceFailedFor(comments, opts.RunURL) {
-			// Only a re-run of the same run changes nothing (#400, #377); a later
-			// run that fails after `start` must send the ticket back to Ready.
-			fmt.Fprintf(d.out, "%s already carries a failed verdict: skipped\n", ref)
-			return nil
-		}
-		if iss.Closed {
-			if err := ticketstatus.Reopen(ctx, d.gh, ref); err != nil {
-				return err
-			}
-		}
-		status = ticketstatus.StatusReady
-		if err := ticketstatus.SetStatus(ctx, d.gh, ref, status); err != nil {
-			return err
-		}
-		if err := ticketstatus.Comment(ctx, d.gh, ref, ticketstatus.AcceptanceFailedPrefix+": "+opts.RunURL); err != nil {
-			return err
-		}
 	}
 	fmt.Fprintf(d.out, "%s -> %s\n", ref, status)
 	return nil
 }
 
-// failStories judges the stories In Acceptance of a failed run: each failing
-// test is matched against every story's recorded tests (its Story tests
-// comment, on class and name: ticketstatus.MatchRecorded). A story with a failing test goes back to Code In Progress; the
-// others stay In Acceptance; failing tests on no story's list file one
-// regression Bug. Every comment is read before any story moves.
+// failStories judges the tickets of a failed run: each failing test is matched
+// against every ticket's recorded tests (its Story tests comment, on class and
+// name: ticketstatus.MatchRecorded). A story In Acceptance with a failing test
+// goes back to Code In Progress, the others stay In Acceptance. A plain ticket
+// with a failing test goes back to Ready, the others are left alone
+// (optivem/gh-optivem#535). Failing tests no ticket owns file one regression
+// Bug. Every comment is read before any ticket moves.
 //
 // A re-run of the same workflow run (same run URL) changes nothing twice
 // (optivem/gh-optivem#400): a story whose comments already record this run's
@@ -553,7 +540,8 @@ func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions,
 	type judged struct {
 		acceptanceStory
 		sendBacks int  // earlier failed runs (distinct "Acceptance failed" run URLs)
-		recorded  bool // this run's failure is already on the story
+		recorded  bool // this run's failure is already on the ticket
+		hasTests  bool // it has a Story tests comment
 		tests     []string
 	}
 	var all []*judged
@@ -563,15 +551,21 @@ func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions,
 			return err
 		}
 		recorded := ticketstatus.AcceptanceFailedFor(comments, opts.RunURL)
-		if s.status != ticketstatus.StatusInAcceptance && !recorded {
+		if s.plain {
+			// Its tests passing before and failing now is a regression.
+			if passed, _ := ticketstatus.AcceptanceVerdicts(comments); passed {
+				fmt.Fprintf(d.out, "%s was verified by an earlier successful run: not reopened\n", s.ref)
+				continue
+			}
+		} else if s.status != ticketstatus.StatusInAcceptance && !recorded {
 			fmt.Fprintf(d.out, "%s is %s, not %s: skipped\n", s.ref, s.status, ticketstatus.StatusInAcceptance)
 			continue
 		}
 		names, ok := ticketstatus.RecordedTests(comments)
-		if !ok {
+		if !ok && !s.plain {
 			fmt.Fprintf(d.out, "warning: %s has no Story tests comment, so no failing test can be its own\n", s.ref)
 		}
-		j := &judged{acceptanceStory: s, sendBacks: ticketstatus.CountAcceptanceFailed(comments), recorded: recorded}
+		j := &judged{acceptanceStory: s, sendBacks: ticketstatus.CountAcceptanceFailed(comments), recorded: recorded, hasTests: ok}
 		mine := map[string]bool{}
 		for _, n := range names {
 			matched, err := ticketstatus.MatchRecorded(failed, n)
@@ -608,16 +602,46 @@ func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions,
 			continue
 		}
 		if len(j.tests) == 0 {
-			fmt.Fprintf(d.out, "%s stays In Acceptance: none of its tests failed\n", j.ref)
+			switch {
+			case !j.plain:
+				fmt.Fprintf(d.out, "%s stays In Acceptance: none of its tests failed\n", j.ref)
+			case j.hasTests:
+				fmt.Fprintf(d.out, "%s left alone: none of its tests failed\n", j.ref)
+			default:
+				fmt.Fprintf(d.out, "%s left alone: it has no recorded acceptance tests (no Story tests comment)\n", j.ref)
+			}
 			continue
 		}
-		if err := sendBack(ctx, d, opts, j.ref, j.closed, j.tests, j.sendBacks+1); err != nil {
+		send := sendBack
+		if j.plain {
+			send = reopenPlain
+		}
+		if err := send(ctx, d, opts, j.ref, j.closed, j.tests, j.sendBacks+1); err != nil {
 			return err
 		}
 	}
 	if len(unmatched) > 0 {
 		return fileRegression(ctx, d, opts, unmatched)
 	}
+	return nil
+}
+
+// reopenPlain sends a plain ticket whose tests failed back to Ready, reopened,
+// with a comment naming them and the run.
+func reopenPlain(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, ref ticketstatus.Ref, closed bool, tests []string, _ int) error {
+	if closed {
+		if err := ticketstatus.Reopen(ctx, d.gh, ref); err != nil {
+			return err
+		}
+	}
+	if err := ticketstatus.SetStatus(ctx, d.gh, ref, ticketstatus.StatusReady); err != nil {
+		return err
+	}
+	body := fmt.Sprintf("%s: %s\n\nThis ticket's acceptance tests failed:\n\n- `%s`\n", ticketstatus.AcceptanceFailedPrefix, opts.RunURL, strings.Join(tests, "`\n- `"))
+	if err := ticketstatus.Comment(ctx, d.gh, ref, body); err != nil {
+		return err
+	}
+	fmt.Fprintf(d.out, "%s -> %s (failed: %s)\n", ref, ticketstatus.StatusReady, strings.Join(tests, ", "))
 	return nil
 }
 
@@ -662,7 +686,7 @@ const (
 	p0Label         = "P0"
 )
 
-// fileRegression files one Bug for the failing tests no story owns.
+// fileRegression files one Bug for the failing tests no ticket owns.
 // A regression Bug already open for this run (a re-run of the same workflow
 // run, optivem/gh-optivem#400) is not filed again.
 func fileRegression(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, tests []ticketstatus.FailedTest) error {
@@ -683,11 +707,11 @@ func fileRegression(ctx context.Context, d *acceptanceDeps, opts acceptanceOptio
 		names[i] = t.String()
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s%s failed on tests no story in it owns:\n\n", ticketstatus.RegressionRunPrefix, opts.RunURL)
+	fmt.Fprintf(&b, "%s%s failed on tests no ticket in it owns:\n\n", ticketstatus.RegressionRunPrefix, opts.RunURL)
 	for _, n := range names {
 		fmt.Fprintf(&b, "- `%s`\n", n)
 	}
-	b.WriteString("\nThey are on no story's Story tests list, so a change broke behaviour that worked before.\n")
+	b.WriteString("\nThey are on no ticket's Story tests list, so a change broke behaviour that worked before.\n")
 	ref, err := ticketstatus.CreateIssue(ctx, d.gh, d.repo, ticketstatus.NewIssue{
 		Title:  regressionTitle(names),
 		Body:   b.String(),

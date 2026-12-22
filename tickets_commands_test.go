@@ -270,7 +270,7 @@ func plainFail(t *testing.T, gh *ticketsFakeGh, run string) *bytes.Buffer {
 }
 
 func TestAcceptanceFailReopensAndCommentsOnce(t *testing.T) {
-	gh := &ticketsFakeGh{closed: map[int]bool{5: true}}
+	gh := &ticketsFakeGh{closed: map[int]bool{5: true}, comments: map[int][]string{5: {storyTests("shouldPlaceOrder")}}}
 	plainFail(t, gh, "http://run/1")
 	if !gh.called("state=open") || !gh.called("body=Acceptance failed: http://run/1") {
 		t.Errorf("calls: %v", gh.calls)
@@ -278,15 +278,15 @@ func TestAcceptanceFailReopensAndCommentsOnce(t *testing.T) {
 }
 
 func TestAcceptanceFailSkipsTicketAlreadyFailed(t *testing.T) {
-	gh := &ticketsFakeGh{comments: map[int][]string{5: {"Acceptance failed: http://run/1"}}}
+	gh := &ticketsFakeGh{comments: map[int][]string{5: {storyTests("shouldPlaceOrder"), "Acceptance failed: http://run/1"}}}
 	out := plainFail(t, gh, "http://run/1")
-	if touched5(gh) || !strings.Contains(out.String(), "already carries a failed verdict") {
+	if touched5(gh) || !strings.Contains(out.String(), "already records this run's failure") {
 		t.Errorf("out %q calls %v", out.String(), gh.calls)
 	}
 }
 
 func TestAcceptanceFailMovesTicketBackWhenALaterRunFails(t *testing.T) {
-	gh := &ticketsFakeGh{comments: map[int][]string{5: {"Acceptance failed: http://run/1"}}}
+	gh := &ticketsFakeGh{comments: map[int][]string{5: {storyTests("shouldPlaceOrder"), "Acceptance failed: http://run/1"}}}
 	out := plainFail(t, gh, "http://run/2")
 	if !strings.Contains(out.String(), "o/r#5 -> ") || !gh.called("body=Acceptance failed: http://run/2") {
 		t.Errorf("out %q calls %v", out.String(), gh.calls)
