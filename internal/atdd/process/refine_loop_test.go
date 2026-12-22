@@ -58,7 +58,7 @@ func runRefineLoop(t *testing.T, disagreeRounds int) refineLoopRun {
 	prompter := &scriptedPrompter{answer: "the fee applies per order, not per item"}
 	var stderr bytes.Buffer
 	realActions := actions.New()
-	actions.RegisterAll(realActions, actions.Deps{Stdout: &bytes.Buffer{}, Stderr: &stderr, Prompter: prompter})
+	actions.RegisterAll(realActions, actions.Deps{Stdout: &bytes.Buffer{}, Stderr: &stderr, Prompter: prompter, Tracker: &bodyTracker{body: refineStoryBody}})
 	realGates := gates.New()
 	gates.RegisterAll(realGates, gates.Deps{})
 
@@ -70,7 +70,7 @@ func runRefineLoop(t *testing.T, disagreeRounds int) refineLoopRun {
 				ctx.Set("outputs-and-scopes-valid", true)
 				return statemachine.Outcome{}
 			}
-		case "record-refinement-feedback", "report-unresolved-refinement":
+		case "record-refinement-feedback", "report-unresolved-refinement", "write-refinement-file", "write-agreed-criteria":
 			return realActions.Lookup(name)
 		default:
 			return func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} }
@@ -106,7 +106,7 @@ func runRefineLoop(t *testing.T, disagreeRounds int) refineLoopRun {
 		t.Fatalf("Bind: %v", err)
 	}
 
-	ctx := statemachine.NewContext()
+	ctx := refineContext(t)
 	run.err = eng.RunProcess("refine-backlog-item", ctx)
 	run.feedbackAsks = prompter.asks
 	run.stderr = stderr.String()
@@ -286,6 +286,44 @@ func refineTicketRun(t *testing.T, useCase, related string, answers ...string) (
 	return refineTicketRunIn(t, dir, &fakeGh{}, useCase, related, answers...)
 }
 
+// preparer, when set, is what the synthetic preparer does in its round.
+var preparer func(ctx *statemachine.Context)
+
+// refineContext is the Context a refinement starts with.
+func refineContext(t *testing.T) *statemachine.Context {
+	t.Helper()
+	ctx := statemachine.NewContext()
+	ctx.Set("run_dir", filepath.Join(t.TempDir(), "run"))
+	ctx.Set("issue-num", "42")
+	ctx.Set("issue-url", "https://github.com/example/shop/issues/42")
+	ctx.Set("issue-handle", "example/shop#42")
+	return ctx
+}
+
+// TestRefineTicket_TheAgentsCriteriaReachTheTicket: the preparer gets the
+// ticket as a file, and the criteria it writes there are on the ticket once the
+// Three Amigos agreed; nothing else of its copy is (optivem/gh-optivem#569).
+func TestRefineTicket_TheAgentsCriteriaReachTheTicket(t *testing.T) {
+	preparer = func(ctx *statemachine.Context) {
+		path := ctx.GetString("parsed_concepts")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("the agent has no copy of the ticket (%q): %v", path, err)
+			return
+		}
+		s := strings.Replace(string(raw), "fee is $5", "fee is $6", 1)
+		s = strings.Replace(s, "Customers pay", "Nobody pays", 1)
+		if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { preparer = nil }()
+	tk, _, _, _ := refineTicketRun(t, "", "")
+	if !strings.Contains(tk.body, "fee is $6") || !strings.Contains(tk.body, "Customers pay") {
+		t.Errorf("ticket:\n%s", tk.body)
+	}
+}
+
 // refineTicketRunIn is refineTicketRun against the repo at repoDir (whose
 // acceptance tests are under at-test) and the gh fake gh.
 func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, related string, answers ...string) (*bodyTracker, *queuePrompter, *statemachine.Context, string) {
@@ -314,7 +352,7 @@ func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, relate
 				ctx.Set("outputs-and-scopes-valid", true)
 				return statemachine.Outcome{}
 			}
-		case "confirm-use-case-and-related", "check-use-case-coverage":
+		case "confirm-use-case-and-related", "check-use-case-coverage", "write-refinement-file", "write-agreed-criteria":
 			return realActions.Lookup(name)
 		default:
 			return func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} }
@@ -325,6 +363,9 @@ func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, relate
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			switch n {
 			case "acceptance-criteria-preparer":
+				if preparer != nil {
+					preparer(ctx)
+				}
 				if useCase != "" {
 					ctx.Set("use-case", useCase)
 					ctx.Set("use-case-why", "the story changes how checkout prices an order")
@@ -349,10 +390,7 @@ func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, relate
 	if err := eng.Bind(); err != nil {
 		t.Fatalf("Bind: %v", err)
 	}
-	ctx := statemachine.NewContext()
-	ctx.Set("issue-num", "42")
-	ctx.Set("issue-url", "https://github.com/example/shop/issues/42")
-	ctx.Set("issue-handle", "example/shop#42")
+	ctx := refineContext(t)
 	if err := eng.RunProcess("refine-ticket", ctx); err != nil {
 		t.Fatalf("RunProcess(refine-ticket): %v", err)
 	}

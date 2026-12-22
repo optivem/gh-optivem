@@ -517,7 +517,8 @@ processes:
   # `return-on-post-rejection`, so a "no" returns here instead of halting
   # the run, and GATE_AC_AGREED routes on the same approval-outcome:
   #
-  #   agreed      -> REFINE_BACKLOG_ITEM_END (refine-ticket then marks READY)
+  #   agreed      -> WRITE_AGREED_CRITERIA puts the criteria on the ticket
+  #                  (refine-ticket then marks READY)
   #   not agreed  -> RECORD_REFINEMENT_FEEDBACK asks what they settled and
   #                  hands it, with the preparer's open questions, to the next
   #                  round's ${refinement-feedback}; then loops back.
@@ -531,8 +532,15 @@ processes:
   # AC_REFINEMENT_EXHAUSTED (same pattern as FIX_LOOP_EXHAUSTED).
   refine-backlog-item:
     name: "Refine Backlog Item"
-    start: REFINE_ACCEPTANCE_CRITERIA
+    start: WRITE_REFINEMENT_FILE
     nodes:
+      # The agent's working copy of the ticket, ${parsed-concepts}
+      # (optivem/gh-optivem#569): written once, kept across the rounds.
+      - id: WRITE_REFINEMENT_FILE
+        type: service-task
+        action: write-refinement-file
+        name: "Write the Agent's Copy of the Ticket"
+
       - id: REFINE_ACCEPTANCE_CRITERIA
         type: sub-flow
         process: refine-acceptance-criteria
@@ -555,6 +563,13 @@ processes:
         action: report-unresolved-refinement
         name: "Report Unresolved Questions"
 
+      # The agreed criteria go from the working copy to the ticket; the rest of
+      # the ticket is left as it is.
+      - id: WRITE_AGREED_CRITERIA
+        type: service-task
+        action: write-agreed-criteria
+        name: "Write the Agreed Criteria to the Ticket"
+
       - id: REFINE_BACKLOG_ITEM_END
         type: end-event
         name: "Backlog Item Refined"
@@ -566,8 +581,10 @@ processes:
         name: "Acceptance Criteria Refinement Exhausted — no agreement after 5 rounds (resolve the open questions with the PO and re-run)"
 
     sequence-flows:
+      - {from: WRITE_REFINEMENT_FILE,        to: REFINE_ACCEPTANCE_CRITERIA}
       - {from: REFINE_ACCEPTANCE_CRITERIA,   to: GATE_AC_AGREED}
-      - {from: GATE_AC_AGREED,               to: REFINE_BACKLOG_ITEM_END,    when: "approval-outcome == approved"}
+      - {from: GATE_AC_AGREED,               to: WRITE_AGREED_CRITERIA,      when: "approval-outcome == approved"}
+      - {from: WRITE_AGREED_CRITERIA,        to: REFINE_BACKLOG_ITEM_END}
       - {from: GATE_AC_AGREED,               to: RECORD_REFINEMENT_FEEDBACK, when: "approval-outcome == rejected"}
       - {from: RECORD_REFINEMENT_FEEDBACK,   to: REFINE_ACCEPTANCE_CRITERIA}
       - {from: REPORT_UNRESOLVED_REFINEMENT, to: AC_REFINEMENT_EXHAUSTED}

@@ -178,6 +178,8 @@ func RegisterAll(r *Registry, deps Deps) {
 	// refinement-feedback hands the Three Amigos' answer and the refiner's
 	// open questions to the next round; report-unresolved-refinement prints
 	// them when the round cap halts the loop. See refinement.go.
+	r.Register("write-refinement-file", a.writeRefinementFile)
+	r.Register("write-agreed-criteria", a.writeAgreedCriteria)
 	r.Register("record-refinement-feedback", a.recordRefinementFeedback)
 	r.Register("report-unresolved-refinement", a.reportUnresolvedRefinement)
 	// refine-ticket's use case proposal (optivem/gh-optivem#297): the person

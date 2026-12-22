@@ -53,7 +53,9 @@ ${expected-outputs}
 
 ## Steps
 
-1. Read `${parsed-concepts}`. When a "Feedback from the previous round" section
+1. Read `${parsed-concepts}`, your working copy of the ticket. Only its
+   `## Acceptance Criteria` section goes back to the ticket, once the Three
+   Amigos agree; change nothing else in it. When a "Feedback from the previous round" section
    is shown above, the Three Amigos have already met: go to step 6.
 2. Read the story against the product: the use case it changes, the business
    rules around it and the existing acceptance tests. Write down what the
