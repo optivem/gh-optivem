@@ -20,5 +20,5 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/itchyny/timefmt-go v0.1.6 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
-	golang.org/x/term v0.1.0 // indirect
+	golang.org/x/term v0.1.0
 )

@@ -191,6 +191,8 @@ type installer struct {
 	persistPath func(dir string) (added bool, err error)
 	// say prints one line of progress.
 	say func(format string, args ...any)
+	// tokens checks and renews the GitHub tokens; nil skips the step.
+	tokens func() error
 }
 
 func execRun(name string, args ...string) (string, error) {
@@ -499,8 +501,8 @@ func persistUserPath(dir string) (bool, error) {
 
 // SetupEnvironment is `gh optivem environment setup`: install every tier-1 and
 // tier-2 tool that is missing, fix the PATH entries the upstream installers
-// decline to write, then run the read-only VerifyEnvironment to report the
-// true remaining state, and finish with what only a human can do.
+// decline to write, check and renew the GitHub tokens (tokenSetup), then run
+// the read-only VerifyEnvironment to report the true remaining state, and finish with what only a human can do.
 //
 // The toolchain versions come from the template's template.yaml. When that
 // cannot be read or names no versions, setup stops before installing anything.
@@ -515,6 +517,7 @@ func SetupEnvironment(langs []string) error {
 		return fmt.Errorf("nothing was installed: %w", err)
 	}
 	r := newInstaller(func(format string, args ...any) { log.Infof(format, args...) })
+	r.tokens = newTokenSetup(r.say).run
 	return setupEnvironment(r, langs, m, VerifyEnvironment)
 }
 
@@ -557,15 +560,23 @@ func setupEnvironment(r *installer, langs []string, m *TemplateManifest, verify 
 		}
 	}
 
+	var tokenErr error
+	if r.tokens != nil {
+		log.Section("GitHub tokens:")
+		if tokenErr = r.tokens(); tokenErr != nil {
+			log.Errorf("  %v", tokenErr)
+		}
+	}
+
 	log.Section("Checking the result:")
 	verifyErr := verify(langs)
 
 	printOutstanding(r, manual, skipClaude, verifyErr)
 
 	if len(failures) > 0 {
-		return fmt.Errorf("%d install(s) failed:\n  %s", len(failures), strings.Join(failures, "\n  "))
+		return errors.Join(fmt.Errorf("%d install(s) failed:\n  %s", len(failures), strings.Join(failures, "\n  ")), tokenErr)
 	}
-	return nil
+	return tokenErr
 }
 
 // printOutstanding prints only what is genuinely left for the human.

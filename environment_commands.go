@@ -210,7 +210,7 @@ func newEnvironmentSetupCmd() *cobra.Command {
 	var langs []string
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Install the missing local tools (writes to your machine)",
+		Short: "Install the missing local tools and renew GitHub tokens (writes to your machine)",
 		Long: `Install the local tools gh-optivem needs and fix your PATH, then report what
 is left for you to do. Unlike 'verify', this command WRITES to your machine.
 
@@ -223,6 +223,13 @@ the directory to your user PATH and prints exactly what it changed.
 
 Automated on Windows via winget. On other platforms setup installs nothing and
 prints the manual install pointer for each missing tool.
+
+It then checks GHCR_TOKEN, WORKFLOW_TOKEN and REPO_TOKEN with GitHub. For each
+one that is not set, rejected, lacks a scope or expires within 14 days it prints
+a link to the new-token form with the scopes ticked and asks for the new token
+(hidden input; Enter skips). A new token is checked before it is stored, as a
+user environment variable (Windows) or in your shell profile (macOS, Linux);
+restart your terminals afterwards. Without a terminal it only reports.
 
 It finishes by running 'verify' and listing only what a human must still do:
 Docker Desktop, 'gh auth login', signing in to Claude Code, and credentials.

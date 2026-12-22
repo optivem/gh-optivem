@@ -20,8 +20,8 @@ func gitHubOnlyClient(t *testing.T) *http.Client {
 
 // neverFireClient is an http.Client whose RoundTripper marks the test as
 // failed if any request is issued. Used by negative-scenario tests that
-// must short-circuit before the live-HTTP layer fires — e.g. all env
-// vars leave nothing to check in VerifyEnvironment.
+// must short-circuit before the live-HTTP layer fires — e.g. with no env
+// var set there is nothing for VerifyEnvironment to check.
 func neverFireClient(t *testing.T) *http.Client {
 	t.Helper()
 	return &http.Client{Transport: &fakeRoundTripper{handler: func(_ http.ResponseWriter, req *http.Request) {
