@@ -153,6 +153,14 @@ type Launcher interface {
 	Open(ctx context.Context, r Review, job *orchestrate.Job) error
 }
 
+// The ends of the session's questions, so a Prompter that is not a person
+// (the AI reviewer) can tell them apart.
+const (
+	QuestionTake    = "Take it? [y/n]"
+	QuestionApprove = "approve, or not finished? [a]pprove / [n]ot finished / [r]eopen the Claude session"
+	QuestionComment = "a comment for the ticket, what is left (Enter for none)"
+)
+
 // Prompter asks the person a question on the terminal and returns the
 // answer, trimmed.
 type Prompter interface {
@@ -259,7 +267,7 @@ func (s *Session) Run(ctx context.Context) (Result, error) {
 			return res, nil
 		}
 		if len(res.Tickets) > 0 {
-			ans, err := s.deps.Prompter.Ask(fmt.Sprintf("Next ticket: %s (%s). Take it? [y/n]", t.Ref(), r.Name))
+			ans, err := s.deps.Prompter.Ask(fmt.Sprintf("Next ticket: %s (%s). %s", t.Ref(), r.Name, QuestionTake))
 			if err != nil {
 				res.Stopped = "error: " + err.Error()
 				return res, err
@@ -373,7 +381,7 @@ func (s *Session) work(ctx context.Context, r Review, t orchestrate.Ticket, left
 				return tr, fmt.Errorf("open the Claude session of %s (it stays in %s and is offered to you first next time): %w", t.Ref(), r.Held, err)
 			}
 		}
-		ans, err := s.deps.Prompter.Ask(fmt.Sprintf("%s: approve, or not finished? [a]pprove / [n]ot finished / [r]eopen the Claude session", t.Ref()))
+		ans, err := s.deps.Prompter.Ask(fmt.Sprintf("%s: %s", t.Ref(), QuestionApprove))
 		if err != nil {
 			return tr, err
 		}
@@ -426,7 +434,7 @@ func (s *Session) work(ctx context.Context, r Review, t orchestrate.Ticket, left
 // notFinished keeps the unfinished work, writes the person's comment and
 // returns the ticket to the queue it came from.
 func (s *Session) notFinished(ctx context.Context, r Review, t orchestrate.Ticket, job *orchestrate.Job, tr TicketResult) (TicketResult, error) {
-	note, err := s.deps.Prompter.Ask(fmt.Sprintf("%s: a comment for the ticket, what is left (Enter for none)", t.Ref()))
+	note, err := s.deps.Prompter.Ask(fmt.Sprintf("%s: %s", t.Ref(), QuestionComment))
 	if err != nil {
 		return tr, err
 	}

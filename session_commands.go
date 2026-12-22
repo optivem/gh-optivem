@@ -48,6 +48,7 @@ type sessionFlags struct {
 	as         string
 	json       bool
 	trunk      string
+	aiReviewer bool
 }
 
 func newSessionDeveloperCmd() *cobra.Command {
@@ -107,6 +108,7 @@ to trunk.`,
 	cmd.Flags().IntVar(&f.maxTickets, "max-tickets", 0, "End the session after this many tickets (0: until no ticket waits or you stop)")
 	cmd.Flags().StringVar(&f.as, "as", "", "Who works the session, written in each pick-up (default: your GitHub login, else your git user name)")
 	cmd.Flags().BoolVar(&f.json, "json", false, "Print the session's result as JSON on stdout")
+	cmd.Flags().BoolVar(&f.aiReviewer, "ai-reviewer", false, "An AI reviewer stands in for you: it runs each review skill headless and answers approve or not finished itself; every verdict is written on the ticket as the AI reviewer's")
 	cmd.Flags().StringVar(&f.trunk, "trunk", "", "Branch to work on and push to instead of origin/HEAD, e.g. a rehearsal/** branch (the checkout must be on it)")
 	return cmd
 }
@@ -158,6 +160,9 @@ func runSessionDeveloper(cmd *cobra.Command, f *sessionFlags) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	if f.aiReviewer {
+		person = humansession.AIReviewerPerson(person)
+	}
 	htr, err := humansession.NewTracker(tr, person)
 	if err != nil {
 		return 1, err
@@ -169,6 +174,11 @@ func runSessionDeveloper(cmd *cobra.Command, f *sessionFlags) (int, error) {
 		Prompter: humansession.NewTerminalPrompter(os.Stdin, cmd.ErrOrStderr()),
 		Person:   person,
 		Out:      cmd.ErrOrStderr(),
+	}
+	if f.aiReviewer {
+		ai := &humansession.AIReviewer{Dir: dir, Person: deps.Person, LogDir: real.LogDir, Out: cmd.ErrOrStderr()}
+		deps.Launcher, deps.Prompter = ai, ai
+		fmt.Fprintf(cmd.ErrOrStderr(), "--ai-reviewer: an AI reviewer stands in for you; its pick-ups and verdicts are written on the tickets as %q, and its replies are kept in %s\n", deps.Person, real.LogDir)
 	}
 	res, runErr := humansession.New(deps, humansession.Options{MaxTickets: f.maxTickets}).Run(ctx)
 	if f.json {
