@@ -73,7 +73,7 @@ It then runs `verify` and lists what is left, which is only what a human can do:
 
   Setup cannot tell whether you have already signed in — `claude` has no non-interactive sign-in check — so it lists this every time.
 - **GitHub sign-in**, if the Prerequisites step above is not done.
-- **Credentials** — see [Environment variables](#environment-variables).
+- **Credentials** — see [Environment variables](#environment-variables). Setup asks for the three GitHub tokens itself (see [GitHub tokens](#github-tokens)).
 
 Re-check at any time, without changing anything:
 
@@ -84,6 +84,24 @@ gh optivem environment verify --lang java,dotnet,typescript
 
 `setup` writes to your machine; `verify` only reads.
 
+## GitHub tokens
+
+`GHCR_TOKEN`, `WORKFLOW_TOKEN` and `REPO_TOKEN` are classic GitHub tokens. `verify` asks GitHub about each one:
+
+| State | What `verify` shows |
+|---|---|
+| Valid | until when (or that it has no expiry date); passes |
+| Expiring within 14 days | the expiry and a new-token link, as a warning; still passes |
+| Not set | the state and a new-token link; fails |
+| Expired or revoked (GitHub says 401) | the state and a new-token link; fails |
+| Missing a needed scope | the scopes and a new-token link; fails |
+
+The link opens GitHub's new classic token form with the right scopes ticked.
+
+For every token that is not valid (expiring included), `setup` prints the same state and link and asks for the new token; the input is hidden, and pressing Enter skips it. The new token is checked with GitHub before it is stored: one that is rejected, lacks a scope or expires within 14 days is not saved. It is stored as a user environment variable (Windows: your user environment; macOS and Linux: an `export` line in your shell profile, `~/.zshrc`, `~/.bashrc`, `~/.bash_profile` or `~/.profile`; fish is not supported). Then restart VS Code and your terminals.
+
+The hidden prompt needs a real terminal. In mintty (the Git Bash window) run `winpty gh optivem environment setup`.
+
 ## Environment variables
 
 Before you can create your project, set these credentials as environment variables on your machine, then restart your IDE / terminal:
@@ -91,9 +109,9 @@ Before you can create your project, set these credentials as environment variabl
 - `DOCKERHUB_USERNAME` — your [Docker Hub](https://hub.docker.com) username.
 - `DOCKERHUB_TOKEN` — a [Docker Hub Personal Access Token](https://app.docker.com/settings/personal-access-tokens) (read-only scope is enough).
 - `SONAR_TOKEN` — a [SonarCloud token](https://sonarcloud.io/account/security).
-- `GHCR_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens) with `write:packages` + `read:packages` + `delete:packages` (the scaffolded cleanup workflow deletes old package versions with it).
-- `WORKFLOW_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens) with `repo` + `workflow` scopes.
-- `REPO_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens) with `repo` scope.
+- `GHCR_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens/new?scopes=write:packages,read:packages,delete:packages&description=GHCR_TOKEN%20for%20gh%20optivem) with `write:packages` + `read:packages` + `delete:packages` (the scaffolded cleanup workflow deletes old package versions with it).
+- `WORKFLOW_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens/new?scopes=repo,workflow&description=WORKFLOW_TOKEN%20for%20gh%20optivem) with `repo` + `workflow` scopes.
+- `REPO_TOKEN` — a [GitHub PAT (classic)](https://github.com/settings/tokens/new?scopes=repo&description=REPO_TOKEN%20for%20gh%20optivem) with `repo` scope.
 
 To confirm what `gh optivem` sees (values masked):
 
@@ -103,7 +121,7 @@ gh optivem environment show
 
 Then re-run `gh optivem environment verify`.
 
-Put a rotation reminder for the three GitHub PATs in your calendar — `verify` warns when a classic PAT expires within 7 days.
+Put a rotation reminder for the three GitHub PATs in your calendar — `verify` warns when a classic PAT expires within 30 days, and adds a new-token link within 14 days.
 
 See [the full reference](cli-reference.md#environment-variables) for the portable `.env` file, which lets you edit credentials without restarting your shell.
 

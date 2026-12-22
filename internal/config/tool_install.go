@@ -502,7 +502,8 @@ func persistUserPath(dir string) (bool, error) {
 // SetupEnvironment is `gh optivem environment setup`: install every tier-1 and
 // tier-2 tool that is missing, fix the PATH entries the upstream installers
 // decline to write, check and renew the GitHub tokens (tokenSetup), then run
-// the read-only VerifyEnvironment to report the true remaining state, and finish with what only a human can do.
+// the read-only VerifyEnvironment to report the true remaining state, and
+// finish with what only a human can do.
 //
 // The toolchain versions come from the template's template.yaml. When that
 // cannot be read or names no versions, setup stops before installing anything.
