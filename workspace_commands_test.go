@@ -295,6 +295,13 @@ func TestNwoFromRemoteURL(t *testing.T) {
 		"https://github.com/acme/shop.git": "acme/shop",
 		"https://github.com/acme/shop":     "acme/shop",
 		"git@github.com:acme/shop.git":     "acme/shop",
+
+		"ssh://git@github.com:22/acme/shop":          "acme/shop",
+		"ssh://git@ssh.github.com:443/acme/shop.git": "acme/shop",
+		"git@ssh.github.com:acme/shop.git":           "acme/shop",
+		"https://www.github.com/acme/shop":           "acme/shop",
+		"https://token@GitHub.com/acme/shop.git":     "acme/shop",
+		"git@github.com:123/shop.git":                "123/shop",
 	} {
 		got, err := nwoFromRemoteURL(url)
 		if err != nil || got != want {
@@ -303,6 +310,11 @@ func TestNwoFromRemoteURL(t *testing.T) {
 	}
 	if _, err := nwoFromRemoteURL("https://gitlab.com/acme/shop"); err == nil {
 		t.Error("want error for a non-GitHub remote")
+	}
+	for _, url := range []string{"https://notgithub.com/acme/shop", "git@github-work:acme/shop.git", "https://proxy.example/github.com/acme/shop"} {
+		if got, err := nwoFromRemoteURL(url); err == nil {
+			t.Errorf("%s: want an error, got %q", url, got)
+		}
 	}
 }
 

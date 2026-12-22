@@ -1390,7 +1390,7 @@ func repoSlug(dir string) (string, error) {
 	nwo, err := nwoFromRemoteURL(url)
 	if err != nil {
 		// Never print a token that is part of the URL.
-		return "", fmt.Errorf("the origin remote of %s is not on github.com: %s; pass --repo <owner/repo>", dir, urlUserRe.ReplaceAllString(url, "://"))
+		return "", fmt.Errorf("the host of the origin remote of %s was not recognised as github.com: %s; pass --repo <owner/repo>", dir, urlUserRe.ReplaceAllString(url, "://"))
 	}
 	return nwo, nil
 }

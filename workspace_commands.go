@@ -86,7 +86,10 @@ func (ghWorkspaceRemote) OriginNWO(dir string) (string, error) {
 	return nwoFromRemoteURL(strings.TrimSpace(string(out)))
 }
 
-var githubRemoteRe = regexp.MustCompile(`(?i)(?:^|[/@])github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$`)
+// githubRemoteRe matches the host of a remote URL, not a path that merely holds
+// "github.com": github.com itself, www. and ssh. (SSH over port 443), with or
+// without a port. An ssh config host alias is not followed.
+var githubRemoteRe = regexp.MustCompile(`(?i)^(?:[a-z+]+://)?(?:[^/]*@)?(?:(?:www|ssh)\.)?github\.com(?::\d+/|[:/])([^/]+)/([^/]+?)(?:\.git)?/?$`)
 
 // nwoFromRemoteURL extracts owner/name from a GitHub https or ssh remote URL.
 func nwoFromRemoteURL(url string) (string, error) {

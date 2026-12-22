@@ -205,8 +205,8 @@ func TestActionsStatus_RepoFlagOutsideAWorkspace(t *testing.T) {
 func TestActionsStatus_NoGitHubOriginSaysSo(t *testing.T) {
 	for url, want := range map[string]string{
 		"":                                       "has no origin remote",
-		"https://token@gitlab.com/acme/shop.git": "is not on github.com: https://gitlab.com/acme/shop.git",
-		"https://notgithub.com/acme/shop.git":    "is not on github.com",
+		"https://token@gitlab.com/acme/shop.git": "was not recognised as github.com: https://gitlab.com/acme/shop.git",
+		"https://notgithub.com/acme/shop.git":    "was not recognised as github.com",
 	} {
 		calls := fakeGH(t)
 		repo := filepath.Join(t.TempDir(), "shop")
