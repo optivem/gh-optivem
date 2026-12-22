@@ -58,9 +58,9 @@ type acceptanceDeps struct {
 func newTicketsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tickets",
-		Short: "Move tickets through the native issue statuses during acceptance",
+		Short: "List tickets and move them through the native issue statuses",
 	}
-	cmd.AddCommand(newTicketsAcceptanceCmd())
+	cmd.AddCommand(newTicketsAcceptanceCmd(), newTicketsListCmd(), newTicketsStatusCmd(), newTicketsMoveCmd(), newTicketsEpicsCmd())
 	return cmd
 }
 
