@@ -47,19 +47,58 @@ func TestCloudFlavorOf(t *testing.T) {
 func TestCloudRepoFlavor_NoConfig(t *testing.T) {
 	prev := projectConfigPath
 	t.Cleanup(func() { projectConfigPath = prev })
-	projectConfigPath = filepath.Join(t.TempDir(), "gh-optivem.yaml")
-	arch, lang, err := cloudRepoFlavor()
-	if err != nil || arch != "" || lang != "" {
-		t.Errorf("missing config: want no flavor and no error, got %q %q %v", arch, lang, err)
-	}
-	broken := filepath.Join(t.TempDir(), "gh-optivem.yaml")
-	if err := os.WriteFile(broken, []byte("system: [\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	projectConfigPath = broken
-	if _, _, err := cloudRepoFlavor(); err == nil {
-		t.Error("broken config: want an error, never a silent run without rewrites")
-	}
+	t.Setenv(projectconfig.EnvVar, "")
+
+	t.Run("explicit and missing", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "gh-optivem.yaml")
+		for name, set := range map[string]func(){
+			"flag": func() { projectConfigPath = missing },
+			"env":  func() { projectConfigPath = ""; t.Setenv(projectconfig.EnvVar, missing) },
+		} {
+			set()
+			if _, _, err := cloudRepoFlavor(); err == nil || !strings.Contains(err.Error(), missing) {
+				t.Errorf("%s: want an error naming %s, got %v", name, missing, err)
+			}
+		}
+	})
+
+	t.Run("not explicit and missing", func(t *testing.T) {
+		projectConfigPath = ""
+		t.Chdir(t.TempDir())
+		arch, lang, err := cloudRepoFlavor()
+		if err != nil || arch != "" || lang != "" {
+			t.Errorf("want no flavor and no error, got %q %q %v", arch, lang, err)
+		}
+	})
+
+	t.Run("unreadable", func(t *testing.T) {
+		// A directory where the file should be cannot be read.
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, projectconfig.Path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		projectConfigPath = ""
+		t.Chdir(dir)
+		if _, _, err := cloudRepoFlavor(); err == nil || !strings.Contains(err.Error(), projectconfig.Path) {
+			t.Errorf("want an error naming the path, got %v", err)
+		}
+		// A path the file system rejects fails the check itself.
+		projectConfigPath = "gh-optivem\x00.yaml"
+		if _, _, err := cloudRepoFlavor(); err == nil {
+			t.Error("a path that cannot be checked is an error")
+		}
+	})
+
+	t.Run("broken", func(t *testing.T) {
+		broken := filepath.Join(t.TempDir(), "gh-optivem.yaml")
+		if err := os.WriteFile(broken, []byte("system: [\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		projectConfigPath = broken
+		if _, _, err := cloudRepoFlavor(); err == nil {
+			t.Error("broken config: want an error, never a silent run without rewrites")
+		}
+	})
 }
 
 func TestCloudExitCode(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -162,14 +163,15 @@ func runCloudScript(name string, args []string) error {
 
 // cloudRepoFlavor returns the architecture and (multitier: backend) language
 // of the repo's gh-optivem.yaml, or "" when there is none (a repo of many
-// configs, such as shop, runs the scripts as they are). A config that
-// exists but does not load is an error, never a silent run without rewrites.
+// configs, such as shop, runs the scripts as they are). A config the user
+// named that is missing, and any config that does not load, is an error,
+// never a silent run without rewrites.
 func cloudRepoFlavor() (arch, lang string, err error) {
-	path, _ := projectconfig.ResolvePath(projectConfigPath)
-	if _, statErr := os.Stat(path); statErr != nil {
+	path, explicit := projectconfig.ResolvePath(projectConfigPath)
+	cfg, err := projectconfig.LoadFromPath(path)
+	if !explicit && errors.Is(err, fs.ErrNotExist) {
 		return "", "", nil
 	}
-	cfg, err := projectconfig.LoadFromPath(path)
 	if err != nil {
 		return "", "", fmt.Errorf("read %s: %w", path, err)
 	}
