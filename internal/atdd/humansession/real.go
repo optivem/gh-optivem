@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd"
 	"github.com/optivem/gh-optivem/internal/atdd/assets"
@@ -133,6 +134,8 @@ type RealWork struct {
 	// DraftDesign runs the design drafter's prompt and returns its reply; nil:
 	// the design review opens with the note as it is on the ticket.
 	DraftDesign func(ctx context.Context, prompt string) (string, error)
+	// draftLimit replaces the constant draftLimit in a test; 0: the constant.
+	draftLimit time.Duration
 }
 
 // NewWork wires the session's work to the autonomous session's checks and

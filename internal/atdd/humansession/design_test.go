@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/orchestrate"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -378,7 +379,87 @@ func TestPrepareDesign_AFailedDraftIsReported(t *testing.T) {
 // The drafter can read and nothing else.
 func TestDrafterArgs_ReadOnly(t *testing.T) {
 	args := DrafterArgs()
-	if !slices.Contains(args, "--allowedTools=Read,Glob,Grep") || !slices.Contains(args, "dontAsk") || !slices.Contains(args, "-p") {
+	// --allowedTools would approve reads outside the checkout too.
+	if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--allowed") }) {
 		t.Errorf("args %v", args)
+	}
+	if !slices.Contains(args, "--tools=Read,Glob,Grep") || !slices.Contains(args, "dontAsk") || !slices.Contains(args, "-p") {
+		t.Errorf("args %v", args)
+	}
+}
+
+// What a person writes on the ticket while the drafter runs stays, whether it
+// answers or fails (optivem/gh-optivem#563).
+func TestPrepareDesign_KeepsWhatAPersonWroteMeanwhile(t *testing.T) {
+	for name, draftErr := range map[string]error{"drafted": nil, "failed": errors.New("no claude")} {
+		t.Run(name, func(t *testing.T) {
+			w, b, r, tk := designRig(t)
+			w.DraftDesign = func(context.Context, string) (string, error) {
+				b.body = strings.Replace(b.body, "- new module: payments\n", "- new module: payments, mine\n", 1)
+				b.body = strings.Replace(b.body, "### Dependencies\n", "### Dependencies\n\nMy own dependency.\n", 1)
+				return draftReply, draftErr
+			}
+			if _, err := w.Prepare(context.Background(), r, tk); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(w.file(adr7))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for where, text := range map[string]string{"ticket": b.body, "file": string(raw)} {
+				for _, want := range []string{"payments, mine", "My own dependency."} {
+					if !strings.Contains(text, want) {
+						t.Errorf("the %s lost %q:\n%s", where, want, text)
+					}
+				}
+				if strings.Contains(text, "Orders depends") || strings.Contains(text, "Payments owns") || strings.Contains(text, "A contract test.") != (draftErr == nil) {
+					t.Errorf("the %s: only the empty part is drafted:\n%s", where, text)
+				}
+			}
+		})
+	}
+	t.Run("approved or cleared", func(t *testing.T) {
+		for _, body := range []string{"## Description\n\nPay.\n", "## Description\n\nPay.\n\n## Design Note\n\nApproved: `docs/adr/7.md`\n\n### Boundaries\n\nmine\n"} {
+			w, b, r, tk := designRig(t)
+			w.DraftDesign = func(context.Context, string) (string, error) { b.body = body; return draftReply, nil }
+			if _, err := w.Prepare(context.Background(), r, tk); err != nil {
+				t.Fatal(err)
+			}
+			if b.body != body {
+				t.Errorf("the ticket changed:\n%s", b.body)
+			}
+		}
+	})
+}
+
+// A drafter that hangs is stopped at the limit and reported, and the review
+// still opens (optivem/gh-optivem#563).
+func TestPrepareDesign_AHungDrafterIsStopped(t *testing.T) {
+	w, b, r, tk := designRig(t)
+	var out bytes.Buffer
+	w.out, w.draftLimit = &out, 20*time.Millisecond
+	w.DraftDesign = func(ctx context.Context, _ string) (string, error) {
+		select {
+		case <-ctx.Done():
+			return "", errors.New("killed")
+		case <-time.After(time.Minute):
+			return draftReply, nil
+		}
+	}
+	before := b.body
+	if _, err := w.Prepare(context.Background(), r, tk); err != nil {
+		t.Fatal(err)
+	}
+	if b.body != before || !strings.Contains(out.String(), "warning") || !strings.Contains(out.String(), "no draft within 20ms") {
+		t.Errorf("out %q, ticket:\n%s", out.String(), b.body)
+	}
+}
+
+func TestDrafterFailed_SaysWhatClaudeSaid(t *testing.T) {
+	exit := errors.New("exit status 1")
+	for _, tc := range [][3]string{{"on stdout", "", "on stdout"}, {"half a draft", "on stderr", "on stderr"}} {
+		if err := drafterFailed(exit, tc[0], tc[1]); !errors.Is(err, exit) || !strings.Contains(err.Error(), tc[2]) {
+			t.Errorf("%q: %v", tc, err)
+		}
 	}
 }

@@ -87,13 +87,18 @@ var draftHeadingRE = regexp.MustCompile(`(?m)^[ \t]*#+[ \t]*(.*?)[ \t]*$`)
 // FillDesignNote returns note with its empty parts filled from draft, a note an
 // agent wrote (optivem/gh-optivem#563). A part that already says something is
 // kept as it is, except the Boundaries of a note nobody worked on yet: the
-// draft's text goes below the flagged boundaries. Only the draft's three parts
+// draft's text goes below the flagged boundaries, if the draft also fills
+// another part. Without one the note would still look untouched, and the next
+// draft would be added below this one. Only the draft's three parts
 // are read and a heading inside them becomes bold text, so a draft can never
 // add an approval line or another section to the ticket.
 func FillDesignNote(note, draft string) string {
 	draft = strings.ReplaceAll(draft, "\r\n", "\n")
 	missing := MissingDesignParts(note)
-	untouched := slices.Contains(missing, DesignDependencies) && slices.Contains(missing, DesignTestStrategy)
+	bare := func(missing []string) bool {
+		return slices.Contains(missing, DesignDependencies) && slices.Contains(missing, DesignTestStrategy)
+	}
+	untouched := bare(missing) && !bare(MissingDesignParts(draft))
 	for _, p := range []string{DesignBoundaries, DesignDependencies, DesignTestStrategy} {
 		text := intake.ExtractSection(draft, p).Body
 		text = strings.TrimSpace(draftHeadingRE.ReplaceAllString(text, "**$1**"))

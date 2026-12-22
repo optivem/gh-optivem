@@ -119,3 +119,17 @@ func TestFillDesignNote(t *testing.T) {
 		t.Errorf("a person's text was changed:\n%s", got)
 	}
 }
+
+// A draft with Boundaries only is not added below the flagged ones, so taking
+// the story again does not add it again (optivem/gh-optivem#563).
+func TestFillDesignNote_BoundariesOnlyIsNotRepeated(t *testing.T) {
+	note := tracker.NewDesignNote([]string{"new module: payments"})
+	draft := "### Boundaries\n\nPayments owns the provider.\n"
+	twice := tracker.FillDesignNote(tracker.FillDesignNote(note, draft), draft)
+	if n := strings.Count(twice, "Payments owns"); n > 1 || !strings.Contains(twice, "- new module: payments") {
+		t.Errorf("the draft's Boundaries are there %d times:\n%s", n, twice)
+	}
+	if got := tracker.FillDesignNote(tracker.NewDesignNote(nil), draft); strings.Count(got, "Payments owns") != 1 {
+		t.Errorf("an empty Boundaries part is filled:\n%s", got)
+	}
+}
