@@ -79,7 +79,7 @@ func TestVerifyEnvironment_AggregatedFailures_MissingVarsAndTool(t *testing.T) {
 	t.Setenv("SONAR_TOKEN", "")
 	t.Setenv("REPO_TOKEN", "")
 
-	err := verifyEnvironmentWithClient(nil, neverFireClient(t))
+	err := verifyEnvironmentWithClient(nil, gitHubOnlyClient(t))
 	if err == nil {
 		t.Fatal("expected aggregated error, got nil")
 	}

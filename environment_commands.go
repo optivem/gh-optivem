@@ -137,6 +137,10 @@ the CLI consumes is present and accepted by its provider.
                         then the real ghcr.io OCI token exchange
   WORKFLOW_TOKEN      — GET api.github.com/user (and repo + workflow scopes)
   REPO_TOKEN          — GET api.github.com/user (and repo scope)
+                        For the three GitHub tokens a passing line says until
+                        when the token is valid; one that is not set, rejected,
+                        lacks a scope or expires within 14 days comes with a
+                        link to GitHub's new-token form, scopes ticked
   npm                 — required when a config (or --lang) uses typescript
   dotnet              — required when a config (or --lang) uses dotnet
   java                — required when a config (or --lang) uses java

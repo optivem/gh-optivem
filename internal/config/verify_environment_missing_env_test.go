@@ -6,10 +6,22 @@ import (
 	"testing"
 )
 
+// gitHubOnlyClient answers GitHub and ghcr.io happily and fails the test on
+// any other provider: with a variable missing, only the GitHub tokens that are
+// set are checked.
+func gitHubOnlyClient(t *testing.T) *http.Client {
+	t.Helper()
+	happy := routedAuthClient(tokenRoutes{
+		dockerhub: func(_ http.ResponseWriter, req *http.Request) { t.Errorf("unexpected request to %s", req.URL) },
+		sonar:     func(_ http.ResponseWriter, req *http.Request) { t.Errorf("unexpected request to %s", req.URL) },
+	})
+	return happy
+}
+
 // neverFireClient is an http.Client whose RoundTripper marks the test as
 // failed if any request is issued. Used by negative-scenario tests that
-// must short-circuit before the live-HTTP layer fires — e.g. missing env
-// vars gate the HTTP block off in VerifyEnvironment.
+// must short-circuit before the live-HTTP layer fires — e.g. all env
+// vars leave nothing to check in VerifyEnvironment.
 func neverFireClient(t *testing.T) *http.Client {
 	t.Helper()
 	return &http.Client{Transport: &fakeRoundTripper{handler: func(_ http.ResponseWriter, req *http.Request) {
@@ -50,7 +62,7 @@ func plantHappyTools(t *testing.T) {
 
 // TestVerifyEnvironment_MissingEnvVar exercises the env-var-presence gate:
 // each required variable, when cleared, must surface by name in the
-// aggregated error, and the HTTP layer must NOT fire.
+// aggregated error, and only the GitHub tokens that are set are checked.
 func TestVerifyEnvironment_MissingEnvVar(t *testing.T) {
 	cases := []struct {
 		envVar     string
@@ -70,7 +82,7 @@ func TestVerifyEnvironment_MissingEnvVar(t *testing.T) {
 			setAllEnvTokens(t)
 			t.Setenv(tc.envVar, "")
 
-			err := verifyEnvironmentWithClient(nil, neverFireClient(t))
+			err := verifyEnvironmentWithClient(nil, gitHubOnlyClient(t))
 			if err == nil {
 				t.Fatalf("expected error when %s is missing, got nil", tc.envVar)
 			}

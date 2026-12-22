@@ -82,7 +82,11 @@ func TestExpiryWarning(t *testing.T) {
 			if tc.header != "" {
 				resp.Header.Set(githubTokenExpirationHeader, tc.header)
 			}
-			got := expiryWarning(resp, "GHCR_TOKEN")
+			var st githubTokenStatus
+			if at, ok := parseTokenExpiry(resp.Header.Get(githubTokenExpirationHeader)); ok {
+				st.expiresAt = at
+			}
+			got := expiryWarning(st, "GHCR_TOKEN")
 			if (got != "") != tc.want {
 				t.Errorf("expiryWarning() = %q, want non-empty: %v", got, tc.want)
 			}

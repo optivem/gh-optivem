@@ -226,106 +226,81 @@ func githubUserAuthCheck(client *http.Client, token string) (*http.Response, err
 	return do()
 }
 
-// verifyGitHubToken calls GitHub's /user endpoint and checks the token
-// carries every scope in requiredScopes via the X-OAuth-Scopes response
-// header. Fine-grained tokens don't set that header — accept them as-is,
-// since later steps will surface a clearer error if a specific permission
-// is missing.
+// verifyGitHubToken checks the named token's state with GitHub (see
+// checkGitHubToken) and fails when it is rejected or lacks a needed scope.
 //
 // warn receives any expiry advisory (via expiryWarning) so the caller can
 // print it after the category's OK/FAIL lines instead of mid-check; left
-// untouched (empty) when there's nothing to report.
-func verifyGitHubToken(client *http.Client, token, name string, requiredScopes []string, warn *string) error {
-	resp, err := githubUserAuthCheck(client, token)
+// untouched (empty) when there's nothing to report. ok receives the word for
+// the passing line, which says until when the token is valid.
+func verifyGitHubToken(client *http.Client, token, name string, warn, ok *string) error {
+	st, err := checkGitHubToken(client, name, token)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("GitHub rejected %s (HTTP 401 — token expired or revoked).\n    "+
-			"Create a new Personal Access Token (classic) with %s scopes\n    "+
-			"at https://github.com/settings/tokens and set it as %s",
-			name, strings.Join(requiredScopes, " + "), name)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected HTTP %d from GitHub", resp.StatusCode)
-	}
-
-	*warn = expiryWarning(resp, name)
-
-	// X-OAuth-Scopes is comma-separated for classic PATs (e.g. "repo, workflow").
-	scopes := resp.Header.Get("X-OAuth-Scopes")
-	if scopes == "" {
-		return nil
-	}
-	var missingScopes []string
-	for _, s := range requiredScopes {
-		if !scopeContains(scopes, s) {
-			missingScopes = append(missingScopes, s)
-		}
-	}
-	if len(missingScopes) > 0 {
+	switch st.state {
+	case tokenRejected:
+		return rejectedTokenError(name)
+	case tokenMissingScope:
 		return fmt.Errorf("%s is missing required scope(s) %s (current scopes: %s).\n    "+
-			"Regenerate the token with %s scopes at https://github.com/settings/tokens",
-			name, strings.Join(missingScopes, " + "), scopes, strings.Join(requiredScopes, " + "))
+			"Regenerate it here, with the scopes ticked: %s",
+			name, strings.Join(st.missing, " + "), orNone(st.scopes), newTokenLink(name))
 	}
+	*warn = expiryWarning(st, name)
+	*ok = st.expiry()
 	return nil
 }
 
+func rejectedTokenError(name string) error {
+	return fmt.Errorf("GitHub rejected %s (HTTP 401 — token expired or revoked).\n    "+
+		"Create a new Personal Access Token (classic) here, with the scopes ticked:\n    "+
+		"%s\n    and set it as %s, or run `gh optivem environment setup`", name, newTokenLink(name), name)
+}
+
 // verifyGHCRToken validates the GHCR_TOKEN as a GitHub PAT via the GitHub
-// API, confirms it carries the 'read:packages' (and ideally
-// 'write:packages') scope required to pull/push images from GHCR and the
+// API, confirms it carries the 'write:packages' (which implies
+// 'read:packages') scope required to pull/push images from GHCR and the
 // 'delete:packages' scope the scaffolded cleanup.yml deletes versions with, then
 // exercises the actual ghcr.io OCI bearer-token exchange the runtime
 // pipelines depend on (see ghcrOCITokenExchange) — the api.github.com check
 // alone can pass for a token that ghcr.io's own auth flow still rejects.
 //
-// warn receives any expiry advisory (see verifyGitHubToken).
-func verifyGHCRToken(client *http.Client, token string, warn *string) error {
-	resp, err := githubUserAuthCheck(client, token)
+// warn and ok are as in verifyGitHubToken.
+func verifyGHCRToken(client *http.Client, token string, warn, ok *string) error {
+	const name = "GHCR_TOKEN"
+	st, err := checkGitHubToken(client, name, token)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("GitHub rejected GHCR_TOKEN (HTTP 401 — token expired or revoked).\n    " +
-			"Create a new Personal Access Token (classic) with write:packages + read:packages + delete:packages scopes\n    " +
-			"at https://github.com/settings/tokens and set it as GHCR_TOKEN")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected HTTP %d from GitHub", resp.StatusCode)
-	}
-
-	// Fine-grained tokens don't set X-OAuth-Scopes. For classic PATs, require
-	// at least read:packages — write:packages implies it but we accept either.
-	scopes := resp.Header.Get("X-OAuth-Scopes")
-	if scopes != "" && !scopeContains(scopes, "read:packages") && !scopeContains(scopes, "write:packages") {
-		return fmt.Errorf("GHCR_TOKEN is missing required package scopes (current scopes: %s).\n    "+
-			"Regenerate the token with write:packages + read:packages + delete:packages at https://github.com/settings/tokens", scopes)
-	}
-	// The scaffolded cleanup.yml deletes GHCR package versions with this
-	// token; without delete:packages its real (non-dry-run) deletes get a 403.
-	if scopes != "" && !scopeContains(scopes, "delete:packages") {
-		return fmt.Errorf("GHCR_TOKEN is missing the delete:packages scope (current scopes: %s).\n    "+
-			"The scaffolded cleanup workflow deletes GHCR package versions with it.\n    "+
-			"Edit the token at https://github.com/settings/tokens, tick delete:packages, and save (the token value stays the same)", scopes)
+	switch st.state {
+	case tokenRejected:
+		return rejectedTokenError(name)
+	case tokenMissingScope:
+		// The scaffolded cleanup.yml deletes GHCR package versions with this
+		// token; without delete:packages its real (non-dry-run) deletes get a 403.
+		if len(st.missing) == 1 && st.missing[0] == "delete:packages" {
+			return fmt.Errorf("GHCR_TOKEN is missing the delete:packages scope (current scopes: %s).\n    "+
+				"The scaffolded cleanup workflow deletes GHCR package versions with it.\n    "+
+				"Edit the token at https://github.com/settings/tokens, tick delete:packages, and save (the token value stays the same),\n    "+
+				"or make a new one: %s", orNone(st.scopes), newTokenLink(name))
+		}
+		return fmt.Errorf("GHCR_TOKEN is missing required package scopes %s (current scopes: %s).\n    "+
+			"Regenerate it here, with the scopes ticked: %s",
+			strings.Join(st.missing, " + "), orNone(st.scopes), newTokenLink(name))
 	}
 
-	*warn = expiryWarning(resp, "GHCR_TOKEN")
+	*warn = expiryWarning(st, name)
+	*ok = st.expiry()
+	return ghcrTokenExchange(client, token, st.login)
+}
 
-	body, _ := io.ReadAll(resp.Body)
-	var user struct {
-		Login string `json:"login"`
-	}
-	_ = json.Unmarshal(body, &user)
-	if user.Login == "" {
+// ghcrTokenExchange runs ghcrOCITokenExchange for the token's account.
+func ghcrTokenExchange(client *http.Client, token, login string) error {
+	if login == "" {
 		return fmt.Errorf("could not determine the GitHub account for GHCR_TOKEN (empty /user response) — " +
 			"cannot verify the ghcr.io token exchange")
 	}
-
-	return ghcrOCITokenExchange(client, token, user.Login)
+	return ghcrOCITokenExchange(client, token, login)
 }
 
 // ghcrOCITokenExchange performs the same ghcr.io OCI bearer-token exchange
@@ -396,41 +371,31 @@ const githubTokenExpirationLayout = "2006-01-02 15:04:05 MST"
 // for a date with nothing actionable about it yet.
 const expiryWarnThreshold = 30 * 24 * time.Hour
 
-// expiryWarnEscalateThreshold is the point inside expiryWarnThreshold where
-// the message escalates from a plain heads-up to "rotate it soon", since
-// these PATs back cron-scheduled pipelines that will start failing silently
-// once they lapse.
-const expiryWarnEscalateThreshold = 7 * 24 * time.Hour
-
-// expiryWarning reads the classic-PAT expiration header, if present, and
-// returns a warning message once the token is within expiryWarnThreshold of
-// expiring — escalated inside expiryWarnEscalateThreshold. Returns "" when
-// there's nothing to report: no header (fine-grained token/OAuth app), an
-// unparseable header, or an expiry still further out than the threshold.
+// expiryWarning returns a warning message once the token is within
+// expiryWarnThreshold of expiring — escalated, with the new-token link, inside
+// tokenExpiringWindow. Returns "" when there's nothing to report: no expiry
+// (never expires, fine-grained token, unreadable header) or one still further
+// out than the threshold.
 //
 // Returns rather than logs directly so the caller can hold every check's
 // warning until its whole category (e.g. "Environment variables:") has
 // printed its OK/FAIL lines — otherwise a fast-resolving check's warning
 // would print out of order, ahead of a still-running sibling's pass/fail
 // line, since these run concurrently under runChecks.
-func expiryWarning(resp *http.Response, name string) string {
-	raw := resp.Header.Get(githubTokenExpirationHeader)
-	if raw == "" {
+func expiryWarning(st githubTokenStatus, name string) string {
+	if st.expiresAt.IsZero() {
 		return ""
 	}
-	expiresAt, err := time.Parse(githubTokenExpirationLayout, raw)
-	if err != nil {
-		return ""
-	}
-	until := time.Until(expiresAt)
+	until := time.Until(st.expiresAt)
 	if until > expiryWarnThreshold {
 		return ""
 	}
-	if until <= expiryWarnEscalateThreshold {
+	if st.state == tokenExpiring {
 		return fmt.Sprintf("%s expires %s (in %s) — rotate it soon; this backs a cron-scheduled pipeline "+
-			"that will start failing silently once it lapses.", name, expiresAt.Format("2006-01-02"), until.Round(time.Hour))
+			"that will start failing silently once it lapses.\n  New token: %s",
+			name, st.expiresAt.Format("2006-01-02"), until.Round(time.Hour), newTokenLink(name))
 	}
-	return fmt.Sprintf("%s expires %s.", name, expiresAt.Format("2006-01-02"))
+	return fmt.Sprintf("%s expires %s.", name, st.expiresAt.Format("2006-01-02"))
 }
 
 // VerifyEnvironment runs every readiness check the gh-optivem CLI needs
@@ -563,9 +528,10 @@ func verifyEnvironmentWithClient(langChecks []check, client *http.Client) error 
 	// which credentials count as required.
 	missing := missingRequiredEnvNames()
 
-	// Live HTTP checks only run when every required env var is present —
-	// each one needs its token value. Missing-var errors are reported
-	// separately in the aggregated error below.
+	// The GitHub tokens that are set are always checked, so each one's state
+	// and expiry show even while another variable is missing. The other
+	// providers' checks only run when every required env var is present.
+	// Missing-var errors are reported separately in the aggregated error below.
 	//
 	// ghcrWarn/workflowWarn/repoWarn collect any expiry advisory (see
 	// expiryWarning) instead of it logging mid-check, so every warning
@@ -573,22 +539,44 @@ func verifyEnvironmentWithClient(langChecks []check, client *http.Client) error 
 	// racing ahead of a still-running sibling check's pass/fail line.
 	var envChecks []check
 	var ghcrWarn, workflowWarn, repoWarn string
+	// addTokenCheck lets a check replace its passing word with the expiry.
+	// runChecks reads okWord only after every check has returned.
+	addTokenCheck := func(name string, fn func(ok *string) error) {
+		i := len(envChecks)
+		envChecks = append(envChecks, check{name: name, okWord: "valid"})
+		envChecks[i].fn = func() error { return fn(&envChecks[i].okWord) }
+	}
 	if len(missing) == 0 {
 		envChecks = []check{
 			{"DOCKERHUB_TOKEN", func() error { return verifyDockerHubAuth(client, e.dockerHubUsername, e.dockerHubToken) }, "valid"},
 			{"SONAR_TOKEN", func() error { return verifySonarToken(client, e.sonarToken) }, "valid"},
-			{"GHCR_TOKEN", func() error { return verifyGHCRToken(client, e.ghcrToken, &ghcrWarn) }, "valid"},
-			{"WORKFLOW_TOKEN", func() error {
-				return verifyGitHubToken(client, e.workflowToken, "WORKFLOW_TOKEN", []string{"repo", "workflow"}, &workflowWarn)
-			}, "valid"},
-			{"REPO_TOKEN", func() error {
-				return verifyGitHubToken(client, e.repoToken, "REPO_TOKEN", []string{"repo"}, &repoWarn)
-			}, "valid"},
 		}
 	}
+	if e.ghcrToken != "" {
+		addTokenCheck("GHCR_TOKEN", func(ok *string) error { return verifyGHCRToken(client, e.ghcrToken, &ghcrWarn, ok) })
+	}
+	if e.workflowToken != "" {
+		addTokenCheck("WORKFLOW_TOKEN", func(ok *string) error {
+			return verifyGitHubToken(client, e.workflowToken, "WORKFLOW_TOKEN", &workflowWarn, ok)
+		})
+	}
+	if e.repoToken != "" {
+		addTokenCheck("REPO_TOKEN", func(ok *string) error {
+			return verifyGitHubToken(client, e.repoToken, "REPO_TOKEN", &repoWarn, ok)
+		})
+	}
 
-	if len(envChecks) > 0 {
+	var unsetTokens []string
+	for _, name := range missing {
+		if githubTokenScopes(name) != nil {
+			unsetTokens = append(unsetTokens, name)
+		}
+	}
+	if len(envChecks) > 0 || len(unsetTokens) > 0 {
 		log.Section("Environment variables:")
+	}
+	for _, name := range unsetTokens {
+		log.Errorf("  %s: not set - create one: %s", name, newTokenLink(name))
 	}
 
 	envFailures := runChecks(envChecks)
@@ -717,8 +705,7 @@ func truncate(s string, n int) string {
 }
 
 const (
-	envRequiredSuffix  = " environment variable is required.\n"
-	patSettingsURLLine = "  https://github.com/settings/tokens"
+	envRequiredSuffix = " environment variable is required.\n"
 )
 
 // missingEnvHint returns a multi-line hint explaining what the named env var
@@ -731,19 +718,19 @@ func missingEnvHint(name string) string {
 		return name + envRequiredSuffix +
 			"  The scaffolded repo's acceptance/prod stages use it to tag images in GHCR.\n" +
 			"  Create a Personal Access Token (classic) with write:packages + read:packages + delete:packages scopes:\n" +
-			patSettingsURLLine
+			"  " + newTokenLink(name)
 	case "WORKFLOW_TOKEN":
 		return name + envRequiredSuffix +
 			"  The scaffolded repo's acceptance/QA/prod stages use it to push release tags\n" +
 			"  (default GITHUB_TOKEN cannot push tags whose commit diffs workflow files).\n" +
 			"  Create a Personal Access Token (classic) with repo + workflow scopes:\n" +
-			patSettingsURLLine
+			"  " + newTokenLink(name)
 	case "REPO_TOKEN":
 		return name + envRequiredSuffix +
 			"  In multitier+multirepo scaffolds, the system-level prod-stage uses it to read\n" +
 			"  each component repo's VERSION file via the GitHub API (cross-repo Contents:read).\n" +
 			"  Create a Personal Access Token (classic) with repo scope:\n" +
-			patSettingsURLLine
+			"  " + newTokenLink(name)
 	default:
 		return fmt.Sprintf("%s environment variable is required", name)
 	}
