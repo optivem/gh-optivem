@@ -934,7 +934,8 @@ jobs:
   # GoReleaser step would otherwise race with gh-release-stage's own GoReleaser
   # and bump-version push-to-main.
   # Releases are automatic on purpose (continuous deployment): the full acceptance pipeline is the gate,
-  # and no human approves the release.
+  # and no human approves the release. On the pick gate's fast track (ATDD-only changes), and with
+  # debug-skip-tests, the `init` tests are skipped, so the commit stage is the gate there.
   # Needs a PAT (WORKFLOW_TOKEN) — GITHUB_TOKEN cannot start downstream workflow runs.
   trigger-gh-release-stage:
     name: Trigger gh-release-stage
