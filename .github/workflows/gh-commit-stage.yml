@@ -56,31 +56,32 @@ jobs:
       - name: Lint workflows
         run: actionlint
 
-      # TestScaffoldAgainstShopCheckout scaffolds every flavor from a real greeter (the template init copies)
-      # checkout (no GitHub, no Docker) and checks the workflow set, leftover
-      # shop paths in .github/ and actionlint. It skips without
-      # GH_OPTIVEM_SHOP_PATH, so give it the shop version the nightly
-      # acceptance stage would pin (latest meta-v* prerelease): scaffold
-      # breakage then shows up here in minutes, not in the 75-minute nightly.
-      - name: Resolve latest meta-v* shop tag
-        id: shop-tag
+      # TestScaffoldAgainstTemplateCheckout scaffolds every flavor from a real
+      # checkout of greeter, the template init copies (no GitHub, no Docker), and
+      # checks the workflow set, leftover template paths in .github/ and
+      # actionlint. It skips without GH_OPTIVEM_TEMPLATE_PATH, so give it the
+      # greeter version the nightly acceptance stage would pin (latest meta-v*
+      # prerelease): scaffold breakage then shows up here in minutes, not in the
+      # 75-minute nightly.
+      - name: Resolve latest meta-v* template tag
+        id: template-tag
         uses: optivem/actions/resolve-latest-prerelease-tag@v1
         with:
           repository: optivem/greeter
           tag-prefix: meta-v
 
-      - name: Checkout shop
+      - name: Checkout template
         uses: actions/checkout@v6
         with:
           repository: optivem/greeter
-          ref: ${{ steps.shop-tag.outputs.tag }}
-          path: _shop
+          ref: ${{ steps.template-tag.outputs.tag }}
+          path: _template
 
       # Out of the workspace, so `go test ./...` and the Sonar scan of `.` don't see it.
-      - name: Move shop checkout out of the workspace
+      - name: Move template checkout out of the workspace
         run: |
-          mv _shop "$RUNNER_TEMP/shop"
-          echo "GH_OPTIVEM_SHOP_PATH=$RUNNER_TEMP/shop" >> "$GITHUB_ENV"
+          mv _template "$RUNNER_TEMP/template"
+          echo "GH_OPTIVEM_TEMPLATE_PATH=$RUNNER_TEMP/template" >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: go test ./... -v

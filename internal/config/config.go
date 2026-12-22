@@ -934,7 +934,7 @@ func resolveWorkDir(wd string) string {
 	return dir
 }
 
-// cloneDirs holds the absolute local paths where the shop template and every
+// cloneDirs holds the absolute local paths where the template and every
 // scaffolded repo will be cloned. Pre-computed up-front (before Phase 1) so the
 // startup banner can display them deterministically. Fields not applicable to
 // the current arch+strategy combination are left empty.

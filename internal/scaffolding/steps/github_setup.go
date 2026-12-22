@@ -55,7 +55,7 @@ func createOrReuseRepo(cfg *config.Config, gh *shell.GitHub, fullRepo string) {
 // the shared _*.yml files' "${{ inputs.architecture }}-${{ inputs.language }}-<stage>"
 // and "${{ env.PREFIX }}-qa" environments into bare names, and the per-flavor
 // content replacements (apply_template.go) do the same for the callers'
-// literal "<arch>-<lang>-<stage>" ones. TestScaffoldAgainstShopCheckout checks
+// literal "<arch>-<lang>-<stage>" ones. TestScaffoldAgainstTemplateCheckout checks
 // every scaffolded environment reference against this list.
 var scaffoldEnvironments = []string{"acceptance", "qa", "production"}
 

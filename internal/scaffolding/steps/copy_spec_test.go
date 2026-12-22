@@ -27,7 +27,7 @@ func writeShopSpecSection(t *testing.T, shop, settings string) {
 }
 
 // copySpec copies the use cases from the specDir of shop's spec: section, and
-// shopSpecSection carries the section with shop's system-test/<lang>/ paths
+// templateSpecSection carries the section with shop's system-test/<lang>/ paths
 // flattened. No spec.yaml is written or read: a stale one in shop is ignored.
 func TestCopySpec(t *testing.T) {
 	t.Parallel()
@@ -50,7 +50,7 @@ func TestCopySpec(t *testing.T) {
 	if err != nil || len(ucs) != 1 || ucs[0].ID != "UC-001" {
 		t.Errorf("use cases = %+v, %v", ucs, err)
 	}
-	cfg, err := spec.ParseSection(shopSpecSection(shop))
+	cfg, err := spec.ParseSection(templateSpecSection(shop))
 	if err != nil || !cfg.Configured || cfg.SpecDir != specDir || cfg.ThresholdValue() != 90 || strings.Join(cfg.Exclude, " ") != Names.TargetSystemTestDir+"/**/legacy/**" {
 		t.Errorf("spec: section = %+v, %v", cfg, err)
 	}
@@ -59,14 +59,14 @@ func TestCopySpec(t *testing.T) {
 // A template that still has spec.yaml (or spec-<lang>.yaml) and no spec:
 // section has its settings migrated on a copy, not dropped, and the template
 // itself is left unchanged.
-// TODO(optivem/greeter#178): goes with the migrate fallback in shopSpecSection.
+// TODO(optivem/greeter#178): goes with the migrate fallback in templateSpecSection.
 func TestShopSpecSection_LegacySpecYamlIsMigrated(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"spec.yaml", "spec-java.yaml"} {
 		shop := t.TempDir()
 		writeShopSpecSection(t, shop, "")
 		writeFile(t, filepath.Join(shop, name), "threshold: 90\n")
-		cfg, err := spec.ParseSection(shopSpecSection(shop))
+		cfg, err := spec.ParseSection(templateSpecSection(shop))
 		if err != nil || cfg.Threshold == nil || *cfg.Threshold != 90 {
 			t.Errorf("%s: want threshold 90 from the migrated spec file, got %+v, %v", name, cfg, err)
 		}
@@ -94,7 +94,7 @@ func TestShopSpecSection_LegacySpecYamlWithoutConfigIsFatal(t *testing.T) {
 					t.Errorf("%s: want a fatal naming the template, %s and migrate spec, got %v", name, name, r)
 				}
 			}()
-			shopSpecSection(shop)
+			templateSpecSection(shop)
 		}()
 	}
 }
@@ -108,20 +108,20 @@ func TestCopySpec_AbsentInShop(t *testing.T) {
 	if dirExists(filepath.Join(repo, "docs", "use-cases")) {
 		t.Error("docs/use-cases created without a shop source")
 	}
-	if shopSpecSection(shop) != nil {
+	if templateSpecSection(shop) != nil {
 		t.Error("want no spec: section")
 	}
 }
 
 // checkScaffoldedSpec asserts the scaffolded repo carries no spec.yaml or
-// spec-<lang>.yaml (the settings are the spec: section shopSpecSection gives
+// spec-<lang>.yaml (the settings are the spec: section templateSpecSection gives
 // the scaffold's gh-optivem.yaml), that the results path derived for the test
 // language points into the flat system-test/ dir, that specDir resolves to
 // valid use cases, and that the lenient gate passes once every criterion has a
 // passing tagged test (what the java acceptance suites produce).
 func checkScaffoldedSpec(t *testing.T, shop, repoDir, testLang string) {
 	t.Helper()
-	cfg, err := spec.ParseSection(shopSpecSection(shop))
+	cfg, err := spec.ParseSection(templateSpecSection(shop))
 	if err != nil {
 		t.Fatalf("spec: section: %v", err)
 	}

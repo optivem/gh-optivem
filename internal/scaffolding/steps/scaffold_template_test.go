@@ -13,20 +13,20 @@ import (
 	"github.com/optivem/gh-optivem/internal/scaffolding/files"
 )
 
-// TestScaffoldAgainstShopCheckout runs ApplyTemplate against a real shop
-// checkout (GH_OPTIVEM_SHOP_PATH, e.g. a clone of shop main) for every
+// TestScaffoldAgainstTemplateCheckout runs ApplyTemplate against a real template
+// checkout (GH_OPTIVEM_TEMPLATE_PATH, e.g. a clone of greeter main) for every
 // monolith / multitier flavor and both repo strategies, with and without
 // and without --include-legacy, then checks the scaffolded workflow set, the leftover-template
 // guard over .github/ and (when actionlint is on PATH) actionlint. Skipped without the env
 // var: it needs the network-free checkout but not GitHub.
-func TestScaffoldAgainstShopCheckout(t *testing.T) {
-	shop := os.Getenv("GH_OPTIVEM_SHOP_PATH")
-	if shop == "" {
-		t.Skip("GH_OPTIVEM_SHOP_PATH not set")
+func TestScaffoldAgainstTemplateCheckout(t *testing.T) {
+	templateDir := os.Getenv("GH_OPTIVEM_TEMPLATE_PATH")
+	if templateDir == "" {
+		t.Skip("GH_OPTIVEM_TEMPLATE_PATH not set")
 	}
 	actionlint, _ := exec.LookPath("actionlint")
 
-	template := checkoutTemplateManifest(t, shop)
+	template := checkoutTemplateManifest(t, templateDir)
 	for _, arch := range template.Archs() {
 		for _, lang := range template.SystemLangs(arch) {
 			for _, strategy := range []string{"monorepo", "multirepo"} {
@@ -36,7 +36,7 @@ func TestScaffoldAgainstShopCheckout(t *testing.T) {
 						name += "-nolegacy"
 					}
 					t.Run(name, func(t *testing.T) {
-						cfg := shopScaffoldConfig(t, shop, arch, lang, lang, strategy, noLegacy)
+						cfg := templateScaffoldConfig(t, templateDir, arch, lang, lang, strategy, noLegacy)
 						ApplyTemplate(cfg)
 						checkScaffoldedPipeline(t, cfg, actionlint)
 					})
@@ -46,7 +46,7 @@ func TestScaffoldAgainstShopCheckout(t *testing.T) {
 	}
 	// Polyglot: system tests in a different language than the system.
 	t.Run("monolith-dotnet-tests-java-monorepo", func(t *testing.T) {
-		cfg := shopScaffoldConfig(t, shop, "monolith", "dotnet", "java", "monorepo", false)
+		cfg := templateScaffoldConfig(t, templateDir, "monolith", "dotnet", "java", "monorepo", false)
 		ApplyTemplate(cfg)
 		checkScaffoldedPipeline(t, cfg, actionlint)
 	})
@@ -54,25 +54,25 @@ func TestScaffoldAgainstShopCheckout(t *testing.T) {
 
 // checkoutTemplateManifest reads the checkout's own template.yaml, the file
 // init fetches from GitHub at the pinned ref.
-func checkoutTemplateManifest(t *testing.T, shop string) *config.TemplateManifest {
+func checkoutTemplateManifest(t *testing.T, templateDir string) *config.TemplateManifest {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(shop, "template.yaml"))
+	data, err := os.ReadFile(filepath.Join(templateDir, "template.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := config.ParseTemplateManifest(data, filepath.Join(shop, "template.yaml"))
+	m, err := config.ParseTemplateManifest(data, filepath.Join(templateDir, "template.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return m
 }
 
-func shopScaffoldConfig(t *testing.T, shop, arch, lang, testLang, strategy string, noLegacy bool) *config.Config {
+func templateScaffoldConfig(t *testing.T, templateDir, arch, lang, testLang, strategy string, noLegacy bool) *config.Config {
 	root := t.TempDir()
 	cfg := &config.Config{
 		Arch: arch, RepoStrategy: strategy, TestLang: testLang,
 		Owner: "acme", Repo: "shopx", FullRepo: "acme/shopx", SystemName: "shopx",
-		IncludeLegacy: !noLegacy, TemplatePath: shop, Template: checkoutTemplateManifest(t, shop),
+		IncludeLegacy: !noLegacy, TemplatePath: templateDir, Template: checkoutTemplateManifest(t, templateDir),
 		RepoDir: filepath.Join(root, "shopx"),
 	}
 	if arch == "monolith" {
@@ -170,7 +170,7 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 		}
 	}
 
-	// forbiddenTemplateRefs names literal shop paths (docker/java/, ...). Shop's
+	// forbiddenTemplateRefs names literal template paths (docker/java/, ...). The template's
 	// shared workflows also build them from expressions, e.g. _deploy-stage.yml's
 	// post-deploy smoke job writes docker/${TEST_LANGUAGE}/${ARCHITECTURE}/systems.yaml
 	// and sets GH_OPTIVEM_CONFIG to gh-optivem-${{ inputs.architecture }}-....yaml.
@@ -179,7 +179,7 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 	refs := append(forbiddenTemplateRefs(cfg),
 		"docker/${{", "docker/${TEST_LANGUAGE}", "system-test/${{", "system-test/${TEST_LANGUAGE}", "gh-optivem-${{")
 	for _, dir := range scaffoldRepoDirs(cfg) {
-		// Only .github/: the leftover guard also flags shop-path comments in
+		// Only .github/: the leftover guard also flags template-path comments in
 		// source and test READMEs (pre-existing, not part of the pipeline).
 		for _, needle := range refs {
 			if hits := files.FindInTree(filepath.Join(dir, ".github"), needle); len(hits) > 0 {

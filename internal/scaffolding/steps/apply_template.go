@@ -20,28 +20,28 @@ const (
 	// Substring fragments still consumed by the content-replacement helpers
 	// (monolithContentReplacements, multitierContentReplacements, etc.).
 	// Filename and folder-path templates live in Names; see names.go.
-	suffixAcceptanceStage     = "-acceptance-stage"
-	suffixQAStage             = "-qa-stage"
-	suffixQASignoff           = "-qa-signoff"
-	suffixProdStage           = "-prod-stage"
-	suffixCommitStage         = "-commit-stage"
-	prefixMonolith            = "monolith-"
-	prefixMultitier           = "multitier-"
-	prefixMultitierBackend    = "multitier-backend-"
-	prefixMultitierFrontend   = "multitier-frontend-"
-	prefixMonolithSystem      = "monolith-system-"
-	envPrefixYAML             = "environment: "
-	wdPrefixYAML              = "working-directory: "
-	dirSystemTest             = "system-test"
-	dirDocker                 = "docker"
-	dirSimulators             = "simulators"
-	dirStubs                  = "stubs"
-	dirErpImages              = "erp-images"
-	shopSystemPrefix          = "../../../system/"
-	shopExternalSystemsPrefix = "../../../external-systems"
-	systemMonolithDir         = "system/monolith/"
-	systemMultitierDir        = "system/multitier/"
-	systemMultitierBackend    = systemMultitierDir + "backend-"
+	suffixAcceptanceStage         = "-acceptance-stage"
+	suffixQAStage                 = "-qa-stage"
+	suffixQASignoff               = "-qa-signoff"
+	suffixProdStage               = "-prod-stage"
+	suffixCommitStage             = "-commit-stage"
+	prefixMonolith                = "monolith-"
+	prefixMultitier               = "multitier-"
+	prefixMultitierBackend        = "multitier-backend-"
+	prefixMultitierFrontend       = "multitier-frontend-"
+	prefixMonolithSystem          = "monolith-system-"
+	envPrefixYAML                 = "environment: "
+	wdPrefixYAML                  = "working-directory: "
+	dirSystemTest                 = "system-test"
+	dirDocker                     = "docker"
+	dirSimulators                 = "simulators"
+	dirStubs                      = "stubs"
+	dirErpImages                  = "erp-images"
+	templateSystemPrefix          = "../../../system/"
+	templateExternalSystemsPrefix = "../../../external-systems"
+	systemMonolithDir             = "system/monolith/"
+	systemMultitierDir            = "system/multitier/"
+	systemMultitierBackend        = systemMultitierDir + "backend-"
 
 	// Config-filename prefix and per-language sonar-key suffixes.
 	prefixGhOptivem       = "gh-optivem-"
@@ -76,49 +76,49 @@ const (
 var externalDirs = []string{dirSimulators, dirStubs, dirErpImages}
 
 // copyExternals copies the external-system directories (simulators/, stubs/, erp-images/)
-// from shop to repo, preserving shop's external-systems/ parent. Source and
+// from the template to repo, preserving the template's external-systems/ parent. Source and
 // destination both live at <root>/external-systems/<dir>; gh-optivem.yaml's
 // external-systems.{stubs,simulators}.path values match this layout.
-func copyExternals(shop, repoDir string) {
+func copyExternals(templateDir, repoDir string) {
 	for _, dir := range externalDirs {
-		src := filepath.Join(shop, "external-systems", dir)
+		src := filepath.Join(templateDir, "external-systems", dir)
 		if _, err := os.Stat(src); err == nil {
 			copyDir(src, filepath.Join(repoDir, "external-systems", dir))
 		}
 	}
 }
 
-// copyDbMigrations copies shop/system/db/migrations/ to <dst>/db/migrations/.
+// copyDbMigrations copies the template's system/db/migrations/ to <dst>/db/migrations/.
 // Called for every scaffolded repo that contains either a docker-compose
 // referencing the db-migrate Flyway sidecar or Java backend code that runs
 // Flyway+Testcontainers in its commit stage. The os.Stat guard keeps the
-// scaffolder compatible with pre-meta-v1.0.89 shop refs (system/db/migrations
+// scaffolder compatible with pre-meta-v1.0.89 template refs (system/db/migrations
 // did not exist then; the copy is just skipped).
-func copyDbMigrations(shop, dst string) {
-	src := filepath.Join(shop, "system", "db", "migrations")
+func copyDbMigrations(templateDir, dst string) {
+	src := filepath.Join(templateDir, "system", "db", "migrations")
 	if _, err := os.Stat(src); err == nil {
 		copyDir(src, filepath.Join(dst, "db", "migrations"))
 	}
 }
 
-// copyContracts copies shop/contracts/ to <dst>/contracts/ so the flattened
+// copyContracts copies the template's contracts/ to <dst>/contracts/ so the flattened
 // frontend (consumer) and backend (provider) modules both resolve ../contracts
 // (see contractsPathReplacements). Broker-less pact sharing: the file is
 // committed into each repo that runs a Pact tier. The os.Stat guard keeps the
-// scaffolder compatible with shop refs predating the committed pact. Multitier
+// scaffolder compatible with template refs predating the committed pact. Multitier
 // only — monolith carries no consumer/provider split.
-func copyContracts(shop, dst string) {
-	src := filepath.Join(shop, "contracts")
+func copyContracts(templateDir, dst string) {
+	src := filepath.Join(templateDir, "contracts")
 	if _, err := os.Stat(src); err == nil {
 		copyDir(src, filepath.Join(dst, "contracts"))
 	}
 }
 
-// copyIssueTemplates copies shop/.github/ISSUE_TEMPLATE/ into the scaffolded
+// copyIssueTemplates copies the template's .github/ISSUE_TEMPLATE/ into the scaffolded
 // repo. Issue forms have no templated content (no language / arch / lang
 // substitutions), so a plain directory copy is the whole job.
-func copyIssueTemplates(shop, repoDir string) {
-	src := filepath.Join(shop, ".github", "ISSUE_TEMPLATE")
+func copyIssueTemplates(templateDir, repoDir string) {
+	src := filepath.Join(templateDir, ".github", "ISSUE_TEMPLATE")
 	if _, err := os.Stat(src); err == nil {
 		copyDir(src, filepath.Join(repoDir, ".github", "ISSUE_TEMPLATE"))
 	}
@@ -128,11 +128,11 @@ func copyIssueTemplates(shop, repoDir string) {
 // README only) and docker/{testLang}/{arch}/ -> docker/ (systems.yaml +
 // compose files for the selected arch). composeVariant is "single" (monolith)
 // or "multi" (multitier). systemLang identifies the per-system VERSION file
-// to copy from shop (cfg.Lang for monolith, cfg.BackendLang for multitier);
-// the file at shop/system/<arch>/<systemLang>/VERSION becomes repoDir/VERSION.
+// to copy from the template (cfg.Lang for monolith, cfg.BackendLang for multitier);
+// the file at the template's system/<arch>/<systemLang>/VERSION becomes repoDir/VERSION.
 // noLegacy (the default, without --include-legacy) strips the legacy suites config and sources from the
 // copied system-test tree (see removeLegacyTests).
-func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string, noLegacy bool) string {
+func copySystemTests(templateDir, repoDir, testLang, composeVariant, systemLang string, noLegacy bool) string {
 	arch := "monolith"
 	if composeVariant != "single" {
 		arch = "multitier"
@@ -140,31 +140,31 @@ func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string,
 	vars := map[string]string{"testLang": testLang, "arch": arch}
 
 	testDst := filepath.Join(repoDir, Names.TargetSystemTestDir)
-	copyDir(filepath.Join(shop, Expand(Names.ShopSystemTestDir, vars)), testDst)
+	copyDir(filepath.Join(templateDir, Expand(Names.TemplateSystemTestDir, vars)), testDst)
 	if noLegacy {
 		removeLegacyTests(testDst, testLang)
 	}
 
 	dockerDst := filepath.Join(repoDir, Names.TargetDockerDir)
-	copyDir(filepath.Join(shop, Expand(Names.ShopDockerDir, vars)), dockerDst)
+	copyDir(filepath.Join(templateDir, Expand(Names.TemplateDockerDir, vars)), dockerDst)
 
-	// Shared Keycloak realm import: lives beside the per-lang/arch dirs in shop
+	// Shared Keycloak realm import: lives beside the per-lang/arch dirs in the template
 	// (docker/keycloak/), so the dir copy above does not carry it. Land it at
 	// docker/keycloak/ so keycloakRealmPathReplacements' ./keycloak mount resolves.
-	// The os.Stat guard skips shop refs that predate Keycloak; VerifyKeycloakRealmMounts
+	// The os.Stat guard skips template refs that predate Keycloak; VerifyKeycloakRealmMounts
 	// still fails hard if a compose file references a realm that was not copied.
-	if src := filepath.Join(shop, Names.ShopKeycloakDir); dirExists(src) {
+	if src := filepath.Join(templateDir, Names.TemplateKeycloakDir); dirExists(src) {
 		copyDir(src, filepath.Join(dockerDst, "keycloak"))
 	}
 
-	copySharedCompose(shop, dockerDst)
+	copySharedCompose(templateDir, dockerDst)
 
-	templates.CopyVersion(shop, repoDir, arch, systemLang)
+	templates.CopyVersion(templateDir, repoDir, arch, systemLang)
 
 	// The spec-coverage gate's use-case markdown lands at the repo root; its
 	// settings go into gh-optivem.yaml's spec: section (WriteOptivemYAML), where
 	// `gh optivem spec check` and `spec generate` read them.
-	copySpec(shop, repoDir)
+	copySpec(templateDir, repoDir)
 
 	// Regenerate ChannelType from the declared channel set (the SSoT), replacing
 	// the verbatim copy. DefaultChannels() is the scaffold-authoritative set —
@@ -173,18 +173,18 @@ func copySystemTests(shop, repoDir, testLang, composeVariant, systemLang string,
 	return testDst
 }
 
-// shopSharedComposeInclude is how shop's per-language compose files reach the
+// templateSharedComposeInclude is how the template's per-language compose files reach the
 // shared compose file (docker/<lang>/<arch>/ -> docker/shared/); the scaffold
 // flattens them to docker/, so it is ./shared/compose.yml there.
 const (
-	shopSharedComposeInclude = "../../shared/compose.yml"
-	scaffoldSharedComposeRef = "./shared/compose.yml"
-	sharedComposeDir         = "shared"
-	sharedComposeFile        = "compose.yml"
+	templateSharedComposeInclude = "../../shared/compose.yml"
+	scaffoldSharedComposeRef     = "./shared/compose.yml"
+	sharedComposeDir             = "shared"
+	sharedComposeFile            = "compose.yml"
 )
 
-// sharedComposeReplacements rewrites the paths in shop's docker/shared/compose.yml
-// that leave docker/shared/ for the scaffold layout: shop reaches the Flyway
+// sharedComposeReplacements rewrites the paths in the template's docker/shared/compose.yml
+// that leave docker/shared/ for the scaffold layout: the template reaches the Flyway
 // migrations via ../../system/db/migrations, the scaffold keeps them at the repo
 // root (db/migrations). The Keycloak realm (../keycloak/) and the external-systems
 // mounts (../../external-systems/) resolve the same in both layouts.
@@ -192,12 +192,12 @@ func sharedComposeReplacements() [][2]string {
 	return [][2]string{{"../../system/db/migrations", "../../db/migrations"}}
 }
 
-// copySharedCompose carries shop's docker/shared/ (the services every stack
+// copySharedCompose carries the template's docker/shared/ (the services every stack
 // includes: postgres, db-migrate, keycloak with its realm mount, wiremock) to
 // dockerDst/shared/ and points the flattened compose files' include: at it. A
-// shop ref that predates the shared file has no docker/shared/ and is left alone.
-func copySharedCompose(shop, dockerDst string) {
-	src := filepath.Join(shop, "docker", sharedComposeDir)
+// template ref that predates the shared file has no docker/shared/ and is left alone.
+func copySharedCompose(templateDir, dockerDst string) {
+	src := filepath.Join(templateDir, "docker", sharedComposeDir)
 	if !dirExists(src) {
 		return
 	}
@@ -206,12 +206,12 @@ func copySharedCompose(shop, dockerDst string) {
 	for _, r := range sharedComposeReplacements() {
 		files.ReplaceInFile(filepath.Join(dst, sharedComposeFile), r[0], r[1])
 	}
-	templates.FixupDockerComposeContent(dockerDst, [][2]string{{shopSharedComposeInclude, scaffoldSharedComposeRef}})
+	templates.FixupDockerComposeContent(dockerDst, [][2]string{{templateSharedComposeInclude, scaffoldSharedComposeRef}})
 }
 
-// specPathReplacements rewrites shop's per-language system-test paths in the
+// specPathReplacements rewrites the template's per-language system-test paths in the
 // spec: section (e.g. exclude globs) to the scaffold's flat system-test/
-// layout. Shop's configs may name system-test/java/ whatever the scaffold's
+// layout. The template's configs may name system-test/java/ whatever the scaffold's
 // test language is, so every language is rewritten, not just testLang.
 func specPathReplacements() [][2]string {
 	var out [][2]string
@@ -221,22 +221,22 @@ func specPathReplacements() [][2]string {
 	return out
 }
 
-// shopSpecSection returns the spec: section of shop's gh-optivem configs (the
-// first gh-optivem*.yaml at shop's root, sorted, that has one) with shop's
+// templateSpecSection returns the spec: section of the template's gh-optivem configs (the
+// first gh-optivem*.yaml at the template's root, sorted, that has one) with the template's
 // system-test/<lang>/ paths flattened to the scaffold layout, or nil when no
 // config has one and no spec file either (the defaults then apply). A template
 // that still has spec.yaml (or spec-<lang>.yaml) and no spec: section has its
 // spec files migrated on a temporary copy (migratedSpecSection), so its
 // settings are never dropped. An unreadable or malformed config is fatal.
-func shopSpecSection(shop string) *yaml.Node {
-	if shop == "" {
+func templateSpecSection(templateDir string) *yaml.Node {
+	if templateDir == "" {
 		return nil
 	}
-	if sec, ok := configSpecSection(shop); ok {
+	if sec, ok := configSpecSection(templateDir); ok {
 		return sec
 	}
-	if old, _ := filepath.Glob(filepath.Join(shop, "spec*.yaml")); len(old) > 0 {
-		return migratedSpecSection(shop, old)
+	if old, _ := filepath.Glob(filepath.Join(templateDir, "spec*.yaml")); len(old) > 0 {
+		return migratedSpecSection(templateDir, old)
 	}
 	return nil
 }
@@ -250,15 +250,15 @@ func shopSpecSection(shop string) *yaml.Node {
 // TODO(optivem/greeter#178): remove this fallback (back to a fatal error) once
 // the greeter release that gh-optivem pins has the spec: section; it exists so
 // a gh-optivem release can ship before greeter migrates (optivem/gh-optivem#503).
-func migratedSpecSection(shop string, oldSpec []string) *yaml.Node {
+func migratedSpecSection(templateDir string, oldSpec []string) *yaml.Node {
 	tmp, err := os.MkdirTemp("", "gh-optivem-spec-migrate-")
 	if err != nil {
 		log.Fatalf("Make a folder to migrate the template's spec files: %v", err)
 	}
 	defer os.RemoveAll(tmp)
-	configs, err := filepath.Glob(filepath.Join(shop, "gh-optivem*.yaml"))
+	configs, err := filepath.Glob(filepath.Join(templateDir, "gh-optivem*.yaml"))
 	if err != nil {
-		log.Fatalf("List shop's gh-optivem configs: %v", err)
+		log.Fatalf("List the template's gh-optivem configs: %v", err)
 	}
 	for _, src := range append(configs, oldSpec...) {
 		data, err := os.ReadFile(src)
@@ -270,9 +270,9 @@ func migratedSpecSection(shop string, oldSpec []string) *yaml.Node {
 		}
 	}
 	if _, err := spec.MigrateDir(tmp); err != nil {
-		log.Fatalf("The template at %s still has %s and no gh-optivem*.yaml with a spec: section, and migrating it failed: %v. Run `gh optivem migrate spec` in the template repo and scaffold from a ref that has the spec: section.", shop, filepath.Base(oldSpec[0]), err)
+		log.Fatalf("The template at %s still has %s and no gh-optivem*.yaml with a spec: section, and migrating it failed: %v. Run `gh optivem migrate spec` in the template repo and scaffold from a ref that has the spec: section.", templateDir, filepath.Base(oldSpec[0]), err)
 	}
-	log.Warnf("The template at %s still has %s and no spec: section in its gh-optivem configs; its spec settings were migrated for this scaffold. Run `gh optivem migrate spec` in the template repo.", shop, filepath.Base(oldSpec[0]))
+	log.Warnf("The template at %s still has %s and no spec: section in its gh-optivem configs; its spec settings were migrated for this scaffold. Run `gh optivem migrate spec` in the template repo.", templateDir, filepath.Base(oldSpec[0]))
 	sec, _ := configSpecSection(tmp)
 	return sec
 }
@@ -283,7 +283,7 @@ func migratedSpecSection(shop string, oldSpec []string) *yaml.Node {
 func configSpecSection(dir string) (*yaml.Node, bool) {
 	files, err := filepath.Glob(filepath.Join(dir, "gh-optivem*.yaml"))
 	if err != nil {
-		log.Fatalf("List shop's gh-optivem configs: %v", err)
+		log.Fatalf("List the template's gh-optivem configs: %v", err)
 	}
 	sort.Strings(files)
 	for _, f := range files {
@@ -317,30 +317,30 @@ func configSpecSection(dir string) (*yaml.Node, bool) {
 }
 
 // copySpec copies the use-case markdown of the spec-coverage gate from the
-// specDir shop's spec: section names (the default folder when shop sets
-// none) into repoDir, so a shop move of that folder is followed rather than
+// specDir the template's spec: section names (the default folder when the template sets
+// none) into repoDir, so a template move of that folder is followed rather than
 // silently dropped. The settings themselves go into the scaffold's
-// gh-optivem.yaml (WriteOptivemYAML). A shop with no use cases in the default
-// folder is skipped, but a specDir shop names and does not have is fatal: the
+// gh-optivem.yaml (WriteOptivemYAML). A template with no use cases in the default
+// folder is skipped, but a specDir the template names and does not have is fatal: the
 // gate would ship with no use cases. System-name placeholders are rewritten
 // later by ReplaceSystemName, like every other scaffolded text file.
-func copySpec(shop, repoDir string) {
-	sec := shopSpecSection(shop)
+func copySpec(templateDir, repoDir string) {
+	sec := templateSpecSection(templateDir)
 	cfg, err := spec.ParseSection(sec)
 	if err != nil {
-		log.Fatalf("shop's spec: section: %v", err)
+		log.Fatalf("the template's spec: section: %v", err)
 	}
-	ucSrc := filepath.Join(shop, filepath.FromSlash(cfg.SpecDir))
+	ucSrc := filepath.Join(templateDir, filepath.FromSlash(cfg.SpecDir))
 	if !dirExists(ucSrc) {
 		if sec != nil && cfg.SpecDir != spec.DefaultSpecDir {
-			log.Fatalf("shop's spec: section names specDir %s, which is not in shop -- the scaffold would ship the spec gate without use cases", cfg.SpecDir)
+			log.Fatalf("the template's spec: section names specDir %s, which is not in the template -- the scaffold would ship the spec gate without use cases", cfg.SpecDir)
 		}
 		return
 	}
 	copyDir(ucSrc, filepath.Join(repoDir, filepath.FromSlash(cfg.SpecDir)))
 }
 
-// flattenSpecPaths rewrites shop's system-test/<lang>/ paths (e.g. in
+// flattenSpecPaths rewrites the template's system-test/<lang>/ paths (e.g. in
 // exclude) to the flat system-test/ layout.
 func flattenSpecPaths(content string) string {
 	for _, r := range specPathReplacements() {
@@ -349,10 +349,10 @@ func flattenSpecPaths(content string) string {
 	return content
 }
 
-// legacyTestsConfigFile is the legacy suites config shop ships per test language.
+// legacyTestsConfigFile is the legacy suites config the template ships per test language.
 const legacyTestsConfigFile = "tests.legacy.yaml"
 
-// legacyTestPaths lists, per test language, the legacy artifacts shop ships
+// legacyTestPaths lists, per test language, the legacy artifacts the template ships
 // under system-test/<testLang>/: the mod-numbered suites config plus the
 // self-contained legacy source tree (latest tests never import from it).
 var legacyTestPaths = map[string][]string{
@@ -362,7 +362,7 @@ var legacyTestPaths = map[string][]string{
 }
 
 // removeLegacyTests deletes the legacy suites config and legacy test sources
-// from a copied system-test tree. Absent paths are tolerated (older shop refs,
+// from a copied system-test tree. Absent paths are tolerated (older template refs,
 // or a layout that never carried them); any other removal error is fatal.
 func removeLegacyTests(testDst, testLang string) {
 	for _, rel := range legacyTestPaths[testLang] {
@@ -397,7 +397,7 @@ func multitierPipelineWorkflows(vars map[string]string) map[string]string {
 // addLegacyWorkflow adds the legacy Docker Compose acceptance gate
 // (acceptance-stage-docker-compose-legacy.yml). Without --include-legacy, the scaffold omits it from the
 // scaffolded output entirely, and with it the legacy suite-set branch of
-// _acceptance-stage-docker-compose.yml is simply never called. (Shop's
+// _acceptance-stage-docker-compose.yml is simply never called. (The template's
 // _prerelease-pipeline.yml, which dispatches the legacy gate there, is never
 // scaffolded: copySharedPipeline copies only what the callers reference.)
 func addLegacyWorkflow(wfMap map[string]string, srcTmpl string, vars map[string]string, cfg *config.Config) {
@@ -461,7 +461,7 @@ func ApplyTemplate(cfg *config.Config) {
 func applyMonolithMonorepo(cfg *config.Config) {
 	lang := cfg.Lang
 	testLang := cfg.TestLang
-	shop := cfg.TemplatePath
+	templateDir := cfg.TemplatePath
 	repoDir := cfg.RepoDir
 	vars := VarsForCfg(cfg)
 
@@ -471,13 +471,13 @@ func applyMonolithMonorepo(cfg *config.Config) {
 	wfMap[Expand(Names.MonolithCommitStageWf, vars)] = Names.DestCommitStageWf
 	wfMap[Expand(Names.MonolithBumpPatchVersionWf, vars)] = Names.DestBumpPatchVersionWf
 	addLegacyWorkflow(wfMap, Names.MonolithLegacyAcceptWf, vars, cfg)
-	templates.CopyWorkflows(wfMap, shop, repoDir)
-	scaffoldPipeline(shop, repoDir, projectPathRewrites("monolith", lang))
+	templates.CopyWorkflows(wfMap, templateDir, repoDir)
+	scaffoldPipeline(templateDir, repoDir, projectPathRewrites("monolith", lang))
 
 	// System code: system/monolith/{lang}/ -> system/
 	log.Info("Copying system code...")
 	copyDir(
-		filepath.Join(shop, Expand(Names.ShopSystemMonolithDir, vars)),
+		filepath.Join(templateDir, Expand(Names.TemplateSystemMonolithDir, vars)),
 		filepath.Join(repoDir, Names.TargetSystemDir),
 	)
 	// Monolith scaffolds collapse to one root VERSION (via CopyVersion in
@@ -487,14 +487,14 @@ func applyMonolithMonorepo(cfg *config.Config) {
 	os.Remove(filepath.Join(repoDir, Names.TargetSystemDir, "VERSION"))
 
 	log.Info(infoCopyingExternals)
-	copyExternals(shop, repoDir)
+	copyExternals(templateDir, repoDir)
 
 	log.Info(infoCopyingDbMigrations)
-	copyDbMigrations(shop, repoDir)
-	copyDbImage(shop, repoDir)
+	copyDbMigrations(templateDir, repoDir)
+	copyDbImage(templateDir, repoDir)
 
 	log.Info(infoCopyingSystemTests)
-	copySystemTests(shop, repoDir, testLang, "single", lang, !cfg.IncludeLegacy)
+	copySystemTests(templateDir, repoDir, testLang, "single", lang, !cfg.IncludeLegacy)
 
 	// Fix workflow content: paths, image names, workflow names
 	log.Info("Fixing up workflow and docker-compose content...")
@@ -510,7 +510,7 @@ func applyMonolithMonorepo(cfg *config.Config) {
 	templates.FixupAllTextFiles(repoDir, monolithSonarKeyReplacements(lang))
 	templates.FixupAllTextFiles(repoDir, systemTestSonarKeyReplacements())
 
-	// Flyway: rewrite Java application-test.yml from shop's deeper layout
+	// Flyway: rewrite Java application-test.yml from the template's deeper layout
 	// (system/monolith/java → ../../db/migrations) to the flattened scaffold
 	// layout (system → ../db/migrations). No-op on .NET / TS.
 	templates.FixupAllTextFiles(repoDir, flywayPathReplacements())
@@ -521,7 +521,7 @@ func applyMonolithMonorepo(cfg *config.Config) {
 	scheduleLegacyGate(repoDir)
 
 	log.Info(infoCopyingDocs)
-	copyDocs(shop, repoDir, "monolith")
+	copyDocs(templateDir, repoDir, "monolith")
 	log.Success("Applied template files (monolith monorepo)")
 }
 
@@ -530,7 +530,7 @@ func applyMonolithMonorepo(cfg *config.Config) {
 func applyMonolithMultirepo(cfg *config.Config) {
 	lang := cfg.Lang
 	testLang := cfg.TestLang
-	shop := cfg.TemplatePath
+	templateDir := cfg.TemplatePath
 	repoDir := cfg.RepoDir
 	sysDir := cfg.SystemRepoDir
 	vars := VarsForCfg(cfg)
@@ -540,20 +540,20 @@ func applyMonolithMultirepo(cfg *config.Config) {
 	rootWfMap := monolithPipelineWorkflows(vars)
 	rootWfMap[Names.BumpPatchVersionMultirepoWf] = Names.DestBumpPatchVersionWf
 	addLegacyWorkflow(rootWfMap, Names.MonolithLegacyAcceptWf, vars, cfg)
-	templates.CopyWorkflows(rootWfMap, shop, repoDir)
-	scaffoldPipeline(shop, repoDir, projectPathRewrites("monolith", lang))
+	templates.CopyWorkflows(rootWfMap, templateDir, repoDir)
+	scaffoldPipeline(templateDir, repoDir, projectPathRewrites("monolith", lang))
 
 	log.Info(infoCopyingExternals)
-	copyExternals(shop, repoDir)
+	copyExternals(templateDir, repoDir)
 
 	// Flyway migrations land at root repo's db/migrations/ so the compose
 	// volume mount (../db/migrations) resolves from docker/.
 	log.Info(infoCopyingDbMigrations)
-	copyDbMigrations(shop, repoDir)
-	copyDbImage(shop, repoDir)
+	copyDbMigrations(templateDir, repoDir)
+	copyDbImage(templateDir, repoDir)
 
 	log.Info(infoCopyingSystemTests)
-	copySystemTests(shop, repoDir, testLang, "single", lang, !cfg.IncludeLegacy)
+	copySystemTests(templateDir, repoDir, testLang, "single", lang, !cfg.IncludeLegacy)
 
 	// Fix root repo workflow content
 	log.Info("Fixing up root repo workflow and docker-compose content...")
@@ -569,7 +569,7 @@ func applyMonolithMultirepo(cfg *config.Config) {
 	templates.FixupAllTextFiles(repoDir, systemTestSonarKeyReplacements())
 
 	log.Info(infoCopyingDocs)
-	copyDocs(shop, repoDir, "monolith")
+	copyDocs(templateDir, repoDir, "monolith")
 
 	// Fix multirepo image URLs and tokens
 	log.Info("Fixing up multirepo image URLs and tokens...")
@@ -591,18 +591,18 @@ func applyMonolithMultirepo(cfg *config.Config) {
 	EnsureWorkflowDir(sysDir)
 
 	log.Info("Copying system code to system repo...")
-	systemSrc := filepath.Join(shop, Expand(Names.ShopSystemMonolithDir, vars))
+	systemSrc := filepath.Join(templateDir, Expand(Names.TemplateSystemMonolithDir, vars))
 	copyDir(systemSrc, filepath.Join(sysDir, Names.TargetSystemDir))
 	// Same stray-VERSION cleanup as applyMonolithMonorepo: the system repo
 	// collapses to one root VERSION (CopyVersion below), so the per-flavor
 	// VERSION dragged in by CopyDir has no reference and would go stale.
 	os.Remove(filepath.Join(sysDir, Names.TargetSystemDir, "VERSION"))
-	templates.CopyVersion(shop, sysDir, "monolith", lang)
+	templates.CopyVersion(templateDir, sysDir, "monolith", lang)
 
 	// Flyway migrations also land in the system repo so the Java
 	// application-test.yml's filesystem:../db/migrations resolves from system/.
 	log.Info(infoCopyingDbMigrations)
-	copyDbMigrations(shop, sysDir)
+	copyDbMigrations(templateDir, sysDir)
 
 	log.Info("Copying commit-stage and bump-patch-version workflows to system repo...")
 	systemWfMap := map[string]string{
@@ -610,8 +610,8 @@ func applyMonolithMultirepo(cfg *config.Config) {
 		Expand(Names.MonolithBumpPatchVersionWf, vars): Names.DestBumpPatchVersionWf,
 		Names.CleanupWf: Names.CleanupWf,
 	}
-	templates.CopyWorkflows(systemWfMap, shop, sysDir)
-	scaffoldPipeline(shop, sysDir, projectPathRewrites("monolith", lang))
+	templates.CopyWorkflows(systemWfMap, templateDir, sysDir)
+	scaffoldPipeline(templateDir, sysDir, projectPathRewrites("monolith", lang))
 
 	log.Info("Fixing up system repo workflow content and SonarCloud keys...")
 	// Prefix-drop first: bump-patch-version.yml's git-tag signal
@@ -623,8 +623,8 @@ func applyMonolithMultirepo(cfg *config.Config) {
 			{Expand(Names.MonolithFlavorPrefix, vars) + suffixProdStage, stageProd},
 			// Same precedence rule as monolithContentReplacements: VERSION-specific
 			// rule before the broader system/monolith/<lang> -> system rule.
-			{Expand(Names.ShopVersionFile, vars), "VERSION"},
-			{Expand(Names.ShopSystemMonolithDir, vars), Names.TargetSystemDir},
+			{Expand(Names.TemplateVersionFile, vars), "VERSION"},
+			{Expand(Names.TemplateSystemMonolithDir, vars), Names.TargetSystemDir},
 			{Expand(Names.MonolithImageRef, vars), Names.TargetSystemDir},
 		}...)
 	// Flatten the commit-stage GH_OPTIVEM_CONFIG name (system-language-keyed) to
@@ -645,12 +645,12 @@ func applyMonolithMultirepo(cfg *config.Config) {
 
 func applyMultitierMonorepo(cfg *config.Config) {
 	backendLang := cfg.BackendLang
-	// "react" is the shop-side framework directory token (frontend-react/,
+	// "react" is the template-side framework directory token (frontend-react/,
 	// multitier-frontend-react-*.yml). cfg.FrontendLang is the user-facing
-	// source language ("typescript") and is not used for shop-path lookups.
+	// source language ("typescript") and is not used for template-path lookups.
 	frontendLang := "react"
 	testLang := cfg.TestLang
-	shop := cfg.TemplatePath
+	templateDir := cfg.TemplatePath
 	repoDir := cfg.RepoDir
 	vars := VarsForCfg(cfg)
 
@@ -661,34 +661,34 @@ func applyMultitierMonorepo(cfg *config.Config) {
 	wfMap[Expand(Names.MultitierFrontendCommitStageWf, vars)] = Names.DestFrontendCommitStageWf
 	wfMap[Expand(Names.MultitierBumpPatchVersionWf, vars)] = Names.DestBumpPatchVersionWf
 	addLegacyWorkflow(wfMap, Names.MultitierLegacyAcceptWf, vars, cfg)
-	templates.CopyWorkflows(wfMap, shop, repoDir)
-	scaffoldPipeline(shop, repoDir, projectPathRewrites("multitier", backendLang))
+	templates.CopyWorkflows(wfMap, templateDir, repoDir)
+	scaffoldPipeline(templateDir, repoDir, projectPathRewrites("multitier", backendLang))
 	ensureStageDomains(repoDir)
 
 	// Backend code: system/multitier/backend-{lang}/ -> backend/
 	log.Info("Copying backend code...")
-	backendSrc := filepath.Join(shop, Expand(Names.ShopSystemMultitierBackend, vars))
+	backendSrc := filepath.Join(templateDir, Expand(Names.TemplateSystemMultitierBackend, vars))
 	copyDir(backendSrc, filepath.Join(repoDir, Names.TargetBackendDir))
 	log.Success("Applied backend template")
 
 	// Frontend code: system/multitier/frontend-{lang}/ -> frontend/
 	log.Info("Copying frontend code...")
-	frontendSrc := filepath.Join(shop, Expand(Names.ShopSystemMultitierFrontend, vars))
+	frontendSrc := filepath.Join(templateDir, Expand(Names.TemplateSystemMultitierFrontend, vars))
 	copyDir(frontendSrc, filepath.Join(repoDir, Names.TargetFrontendDir))
 	log.Success("Applied frontend template")
 
 	log.Info(infoCopyingExternals)
-	copyExternals(shop, repoDir)
+	copyExternals(templateDir, repoDir)
 
 	log.Info(infoCopyingDbMigrations)
-	copyDbMigrations(shop, repoDir)
-	copyDbImage(shop, repoDir)
+	copyDbMigrations(templateDir, repoDir)
+	copyDbImage(templateDir, repoDir)
 
 	log.Info(infoCopyingContracts)
-	copyContracts(shop, repoDir)
+	copyContracts(templateDir, repoDir)
 
 	log.Info(infoCopyingSystemTests)
-	copySystemTests(shop, repoDir, testLang, "multi", backendLang, !cfg.IncludeLegacy)
+	copySystemTests(templateDir, repoDir, testLang, "multi", backendLang, !cfg.IncludeLegacy)
 
 	// Fix workflow content: paths and image names
 	log.Info("Fixing up workflow and docker-compose content...")
@@ -730,7 +730,7 @@ func applyMultitierMonorepo(cfg *config.Config) {
 	scheduleLegacyGate(repoDir)
 
 	log.Info(infoCopyingDocs)
-	copyDocs(shop, repoDir, "multitier")
+	copyDocs(templateDir, repoDir, "multitier")
 	log.Success("Applied template files (multitier monorepo)")
 }
 
@@ -738,10 +738,10 @@ func applyMultitierMonorepo(cfg *config.Config) {
 
 func applyMultitierMultirepo(cfg *config.Config) {
 	backendLang := cfg.BackendLang
-	// See applyMultitierMonorepo: shop-side framework token, not cfg.FrontendLang.
+	// See applyMultitierMonorepo: template-side framework token, not cfg.FrontendLang.
 	frontendLang := "react"
 	testLang := cfg.TestLang
-	shop := cfg.TemplatePath
+	templateDir := cfg.TemplatePath
 	repoDir := cfg.RepoDir
 	bDir := cfg.BackendRepoDir
 	fDir := cfg.FrontendRepoDir
@@ -752,21 +752,21 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	rootWfMap := multitierPipelineWorkflows(vars)
 	rootWfMap[Names.BumpPatchVersionMultirepoWf] = Names.DestBumpPatchVersionWf
 	addLegacyWorkflow(rootWfMap, Names.MultitierLegacyAcceptWf, vars, cfg)
-	templates.CopyWorkflows(rootWfMap, shop, repoDir)
-	scaffoldPipeline(shop, repoDir, projectPathRewrites("multitier", backendLang))
+	templates.CopyWorkflows(rootWfMap, templateDir, repoDir)
+	scaffoldPipeline(templateDir, repoDir, projectPathRewrites("multitier", backendLang))
 	ensureStageDomains(repoDir)
 
 	log.Info(infoCopyingExternals)
-	copyExternals(shop, repoDir)
+	copyExternals(templateDir, repoDir)
 
 	// Flyway migrations land in the root repo so the compose volume mount
 	// (../db/migrations) resolves from docker/.
 	log.Info(infoCopyingDbMigrations)
-	copyDbMigrations(shop, repoDir)
-	copyDbImage(shop, repoDir)
+	copyDbMigrations(templateDir, repoDir)
+	copyDbImage(templateDir, repoDir)
 
 	log.Info(infoCopyingSystemTests)
-	copySystemTests(shop, repoDir, testLang, "multi", backendLang, !cfg.IncludeLegacy)
+	copySystemTests(templateDir, repoDir, testLang, "multi", backendLang, !cfg.IncludeLegacy)
 
 	// Fix root repo workflow content
 	log.Info("Fixing up root repo workflow and docker-compose content...")
@@ -788,7 +788,7 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	templates.FixupAllTextFiles(repoDir, systemTestSonarKeyReplacements())
 
 	log.Info(infoCopyingDocs)
-	copyDocs(shop, repoDir, "multitier")
+	copyDocs(templateDir, repoDir, "multitier")
 
 	// Fix multirepo image URLs and tokens
 	log.Info("Fixing up multirepo image URLs and tokens...")
@@ -815,7 +815,7 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	// Backend repo: code + commit stage
 	EnsureWorkflowDir(bDir)
 	log.Info("Copying backend code to backend repo...")
-	backendSrc := filepath.Join(shop, Expand(Names.ShopSystemMultitierBackend, vars))
+	backendSrc := filepath.Join(templateDir, Expand(Names.TemplateSystemMultitierBackend, vars))
 	copyDir(backendSrc, filepath.Join(bDir, Names.TargetBackendDir))
 
 	// External-system simulators also land in the backend repo so the Java
@@ -826,17 +826,17 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	// external-systems/ present (proven by run 32006353486), but mirroring the
 	// root repo's copyExternals call avoids a second near-identical helper.
 	log.Info(infoCopyingExternals)
-	copyExternals(shop, bDir)
+	copyExternals(templateDir, bDir)
 
 	// Flyway migrations also land in the backend repo so the Java
 	// application-test.yml's filesystem:../db/migrations resolves from backend/.
 	log.Info(infoCopyingDbMigrations)
-	copyDbMigrations(shop, bDir)
+	copyDbMigrations(templateDir, bDir)
 
 	// Pact contract lands in the backend repo so the provider verification
 	// (@PactFolder ../contracts, run in the backend commit stage) has a pact.
 	log.Info(infoCopyingContracts)
-	copyContracts(shop, bDir)
+	copyContracts(templateDir, bDir)
 
 	log.Info("Copying commit-stage and bump-patch-version workflows to backend repo...")
 	backendWfMap := map[string]string{
@@ -844,8 +844,8 @@ func applyMultitierMultirepo(cfg *config.Config) {
 		Expand(Names.MultitierBackendBumpPatchWf, vars):   Names.DestBumpPatchVersionWf,
 		Names.CleanupWf: Names.CleanupWf,
 	}
-	templates.CopyWorkflows(backendWfMap, shop, bDir)
-	scaffoldPipeline(shop, bDir, projectPathRewrites("multitier", backendLang))
+	templates.CopyWorkflows(backendWfMap, templateDir, bDir)
+	scaffoldPipeline(templateDir, bDir, projectPathRewrites("multitier", backendLang))
 
 	log.Info("Fixing up backend repo workflow content and SonarCloud keys...")
 	// Prepend prefix-drop so "multitier-backend-{lang}-v" (in bump-patch-version.yml's
@@ -854,7 +854,7 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	backendReplacements := append(
 		systemPrefixDropReplacements(Expand(Names.MultitierBackendRef, vars)),
 		[2]string{ExpandRef(Names.MultitierBackendCommitStageWf, vars), "backend-commit-stage"},
-		[2]string{Expand(Names.ShopSystemMultitierBackend, vars), Names.TargetBackendDir},
+		[2]string{Expand(Names.TemplateSystemMultitierBackend, vars), Names.TargetBackendDir},
 		[2]string{Expand(Names.MultitierBackendRef, vars), Names.TargetBackendDir},
 		[2]string{"backend-bump-patch-version", wfBumpPatchVersion},
 	)
@@ -876,13 +876,13 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	// Frontend repo: code + commit stage
 	EnsureWorkflowDir(fDir)
 	log.Info("Copying frontend code to frontend repo...")
-	frontendSrc := filepath.Join(shop, Expand(Names.ShopSystemMultitierFrontend, vars))
+	frontendSrc := filepath.Join(templateDir, Expand(Names.TemplateSystemMultitierFrontend, vars))
 	copyDir(frontendSrc, filepath.Join(fDir, Names.TargetFrontendDir))
 
 	// Pact contract lands in the frontend repo so the consumer test regenerates
 	// it in place (../contracts) rather than writing outside the repo.
 	log.Info(infoCopyingContracts)
-	copyContracts(shop, fDir)
+	copyContracts(templateDir, fDir)
 
 	log.Info("Copying commit-stage and bump-patch-version workflows to frontend repo...")
 	frontendWfMap := map[string]string{
@@ -890,8 +890,8 @@ func applyMultitierMultirepo(cfg *config.Config) {
 		Expand(Names.MultitierFrontendBumpPatchWf, vars):   Names.DestBumpPatchVersionWf,
 		Names.CleanupWf: Names.CleanupWf,
 	}
-	templates.CopyWorkflows(frontendWfMap, shop, fDir)
-	scaffoldPipeline(shop, fDir, projectPathRewrites("multitier", backendLang))
+	templates.CopyWorkflows(frontendWfMap, templateDir, fDir)
+	scaffoldPipeline(templateDir, fDir, projectPathRewrites("multitier", backendLang))
 
 	log.Info("Fixing up frontend repo workflow content and SonarCloud keys...")
 	// Prepend prefix-drop so "multitier-frontend-react-v" (in bump-patch-version.yml's
@@ -900,11 +900,11 @@ func applyMultitierMultirepo(cfg *config.Config) {
 	frontendReplacements := append(
 		systemPrefixDropReplacements(Expand(Names.MultitierFrontendRef, vars)),
 		[2]string{ExpandRef(Names.MultitierFrontendCommitStageWf, vars), "frontend-commit-stage"},
-		[2]string{Expand(Names.ShopSystemMultitierFrontend, vars), Names.TargetFrontendDir},
+		[2]string{Expand(Names.TemplateSystemMultitierFrontend, vars), Names.TargetFrontendDir},
 		[2]string{Expand(Names.MultitierFrontendRef, vars), Names.TargetFrontendDir},
 		[2]string{"frontend-bump-patch-version", wfBumpPatchVersion},
 	)
-	// Flatten the frontend commit-stage GH_OPTIVEM_CONFIG name (shop hardcodes the
+	// Flatten the frontend commit-stage GH_OPTIVEM_CONFIG name (the template hardcodes the
 	// multitier-java config here) to the canonical gh-optivem.yaml written into the
 	// split frontend repo.
 	frontendReplacements = append(frontendReplacements, optivemConfigRewrites("multitier", testLang)...)
@@ -957,7 +957,7 @@ func optivemConfigRewrites(arch, testLang string) [][2]string {
 func monolithContentReplacements(lang, testLang string) [][2]string {
 	mono := prefixMonolith
 	monoTest := mono + testLang
-	// Shop's pipeline-stage env names derive from the workflow filename, which
+	// The template's pipeline-stage env names derive from the workflow filename, which
 	// is monolith-<testLang>-*-stage.yml. So the env prefix is testLang, not lang.
 	envPrefix := monoTest + "-"
 	r := [][2]string{
@@ -974,7 +974,7 @@ func monolithContentReplacements(lang, testLang string) [][2]string {
 		// testLang because the prod-stage source is `monolith-<testLang>-prod-stage.yml`
 		// and its `uses:` line hardcodes the same flavor's bump-patch-version filename —
 		// `monolith-<testLang>-bump-patch-version.yml`. Without this, polyglot scaffolds
-		// (lang != testLang) leave the shop filename in place and actionlint fails with
+		// (lang != testLang) leave the template filename in place and actionlint fails with
 		// "could not read reusable workflow file".
 		{mono + testLang + suffixBumpPatchVersion, wfBumpPatchVersion},
 		{monoTest + suffixAcceptanceStage, stageAcceptance},
@@ -987,7 +987,7 @@ func monolithContentReplacements(lang, testLang string) [][2]string {
 		// trigger in a comment; differs from the rule above when polyglot.
 		{mono + lang + suffixProdStage, stageProd},
 		{monoTest + "-verify", "verify"},
-		// VERSION file: shop holds per-flavor system/monolith/<lang>/VERSION,
+		// VERSION file: the template holds per-flavor system/monolith/<lang>/VERSION,
 		// scaffolded student repos hold one root VERSION. Must precede the
 		// broader system/monolith/<lang> -> system rule below; otherwise the
 		// path collapses to "system/VERSION" instead of "VERSION".
@@ -997,7 +997,7 @@ func monolithContentReplacements(lang, testLang string) [][2]string {
 		// System-test path
 		{dirSystemTest + "/" + testLang + "/", dirSystemTest + "/"},
 		{dirSystemTest + "/" + testLang, dirSystemTest},
-		// Docker working-directory: shop keeps per-lang/arch subdirs under
+		// Docker working-directory: the template keeps per-lang/arch subdirs under
 		// docker/, but the scaffolder copies only the selected lang/arch up
 		// into docker/, so "working-directory: docker/<testLang>/<arch>" must
 		// flatten to "working-directory: docker".
@@ -1009,7 +1009,7 @@ func monolithContentReplacements(lang, testLang string) [][2]string {
 		// Docker image names
 		{prefixMonolithSystem + lang, "system"},
 	}
-	// GH_OPTIVEM_CONFIG: shop's workflows reference shop's own per-flavor config
+	// GH_OPTIVEM_CONFIG: the template's workflows reference the template's own per-flavor config
 	// file name. Scaffolded repos have a canonical pair — gh-optivem.yaml (latest)
 	// and gh-optivem.legacy.yaml. The commit-stage workflow names the config by
 	// the system language (not testLang), so flatten every per-language name, not
@@ -1076,24 +1076,24 @@ func monolithDockerComposeReplacements(lang, testLang string) [][2]string {
 		{dirSystemTest + "/" + testLang + "/", dirSystemTest + "/"},
 		{dirSystemTest + "/" + testLang, dirSystemTest},
 		{prefixMonolithSystem + lang, "system"},
-		// Docker build context: shop has system-test/{lang}/<arch>/ so ../../../system/monolith/{lang} is correct
+		// Docker build context: the template has system-test/{lang}/<arch>/ so ../../../system/monolith/{lang} is correct
 		// there, but scaffold flattens arch subdir → system-test/, so the context becomes ../system.
-		{shopSystemPrefix + "monolith/" + lang, "../system"},
-		// External-system volume mounts + build contexts: shop's compose lives at
+		{templateSystemPrefix + "monolith/" + lang, "../system"},
+		// External-system volume mounts + build contexts: the template's compose lives at
 		// docker/<lang>/<arch>/, so it reaches external-systems/ via ../../../external-systems/.
 		// Scaffold flattens that to docker/, so it reaches external-systems/ via ../external-systems/.
 		// No trailing slash: the simulators' build context is the bare directory
 		// (context: ../../../external-systems), which a slash-suffixed match would skip.
-		{shopExternalSystemsPrefix, "../external-systems"},
-		// Flyway db-migrate sidecar volume mount: shop's compose at docker/<lang>/<arch>/
+		{templateExternalSystemsPrefix, "../external-systems"},
+		// Flyway db-migrate sidecar volume mount: the template's compose at docker/<lang>/<arch>/
 		// reaches system/db/migrations/ via ../../../system/db/migrations. Scaffold
 		// flattens compose to docker/ and lifts migrations to <repo>/db/migrations,
 		// so the mount becomes ../db/migrations.
-		{shopSystemPrefix + "db/migrations", "../db/migrations"},
+		{templateSystemPrefix + "db/migrations", "../db/migrations"},
 	}
 	r = append(r, keycloakRealmPathReplacements()...)
 	if lang != testLang {
-		r = append(r, [2]string{shopSystemPrefix + "monolith/" + testLang, "../system"})
+		r = append(r, [2]string{templateSystemPrefix + "monolith/" + testLang, "../system"})
 		r = append(r, [2]string{prefixMonolithSystem + testLang, "system"})
 	}
 	return r
@@ -1102,7 +1102,7 @@ func monolithDockerComposeReplacements(lang, testLang string) [][2]string {
 // multitierContentReplacements returns workflow content replacements for multitier.
 func multitierContentReplacements(backendLang, frontendLang, testLang string) [][2]string {
 	multiTest := prefixMultitier + testLang
-	// Shop's pipeline-stage env names derive from the workflow filename, which
+	// The template's pipeline-stage env names derive from the workflow filename, which
 	// is multitier-<testLang>-*-stage.yml. So the env prefix is testLang, not backendLang.
 	envPrefix := multiTest + "-"
 	r := [][2]string{
@@ -1128,10 +1128,10 @@ func multitierContentReplacements(backendLang, frontendLang, testLang string) []
 		// testLang because the prod-stage source is `multitier-<testLang>-prod-stage.yml`
 		// and its `uses:` line hardcodes the same flavor's bump-patch-version filename —
 		// `multitier-<testLang>-bump-patch-version.yml`. Without this, polyglot scaffolds
-		// (backendLang != testLang) leave the shop filename in place and actionlint fails
+		// (backendLang != testLang) leave the template filename in place and actionlint fails
 		// with "could not read reusable workflow file".
 		{prefixMultitier + testLang + suffixBumpPatchVersion, wfBumpPatchVersion},
-		// Docker working-directory: shop keeps per-lang/arch subdirs under
+		// Docker working-directory: the template keeps per-lang/arch subdirs under
 		// docker/, but the scaffolder copies only the selected lang/arch up
 		// into docker/, so "working-directory: docker/<testLang>/<arch>" must
 		// flatten to "working-directory: docker".
@@ -1140,7 +1140,7 @@ func multitierContentReplacements(backendLang, frontendLang, testLang string) []
 		// docker/<testLang>/multitier/systems.yaml" in per-suite acceptance-stage
 		// `run:` lines), which the working-directory rule above does not cover.
 		{dirDocker + "/" + testLang + "/multitier/", dirDocker + "/"},
-		// VERSION file: shop holds per-flavor system/multitier/<backendLang>/VERSION
+		// VERSION file: the template holds per-flavor system/multitier/<backendLang>/VERSION
 		// (the system bundle), scaffolded multitier monorepo student repos hold
 		// one root VERSION. Must precede the broader system/multitier/<lang>
 		// rules below.
@@ -1156,13 +1156,13 @@ func multitierContentReplacements(backendLang, frontendLang, testLang string) []
 		{prefixMultitierBackend + backendLang, "backend"},
 		{prefixMultitierFrontend + frontendLang, "frontend"},
 	}
-	// GH_OPTIVEM_CONFIG: shop's workflows reference shop's own per-flavor config
+	// GH_OPTIVEM_CONFIG: the template's workflows reference the template's own per-flavor config
 	// file name. Scaffolded repos have a canonical pair — gh-optivem.yaml (latest)
 	// and gh-optivem.legacy.yaml. The backend commit-stage workflow names the
 	// config by backendLang (not testLang), so flatten every per-language name.
 	r = append(r, optivemConfigRewrites("multitier", testLang)...)
 	// Pipeline-stage workflows (cloned from multitier-<testLang>-*-stage.yml) reference
-	// backend-<testLang> in image URLs and VERSION paths — shop authors them assuming
+	// backend-<testLang> in image URLs and VERSION paths — the template authors them assuming
 	// backendLang == testLang. When the scaffold runs with a different backendLang, we
 	// need the testLang variant too, in addition to the backendLang variant above (which
 	// handles the backend commit-stage workflow).
@@ -1188,30 +1188,30 @@ func multitierDockerComposeReplacements(backendLang, frontendLang, testLang stri
 		{dirSystemTest + "/" + testLang, dirSystemTest},
 		{prefixMultitierBackend + backendLang, "backend"},
 		{prefixMultitierFrontend + frontendLang, "frontend"},
-		// External-system volume mounts + build contexts: shop's compose lives at
+		// External-system volume mounts + build contexts: the template's compose lives at
 		// docker/<lang>/<arch>/, so it reaches external-systems/ via ../../../external-systems/.
 		// Scaffold flattens that to docker/, so it reaches external-systems/ via ../external-systems/.
 		// No trailing slash: the simulators' build context is the bare directory
 		// (context: ../../../external-systems), which a slash-suffixed match would skip.
-		{shopExternalSystemsPrefix, "../external-systems"},
-		// Flyway db-migrate sidecar volume mount; same shape as monolith: shop's
+		{templateExternalSystemsPrefix, "../external-systems"},
+		// Flyway db-migrate sidecar volume mount; same shape as monolith: the template's
 		// compose at docker/<lang>/<arch>/ reaches system/db/migrations/ via
 		// ../../../system/db/migrations, scaffold flattens to docker/ and the
 		// mount becomes ../db/migrations.
-		{shopSystemPrefix + "db/migrations", "../db/migrations"},
+		{templateSystemPrefix + "db/migrations", "../db/migrations"},
 	}
 	r = append(r, keycloakRealmPathReplacements()...)
 	// Docker build contexts always reference the test-lang backend and the frontend lang in the
-	// shop layout (e.g. backend-typescript, frontend-react). After scaffolding these become
+	// template layout (e.g. backend-typescript, frontend-react). After scaffolding these become
 	// ../backend and ../frontend respectively, so we always need both replacements.
 	r = append(r, [2]string{"../../../" + systemMultitierBackend + testLang, "../backend"})
 	r = append(r, [2]string{prefixMultitierBackend + testLang, "backend"})
-	r = append(r, [2]string{shopSystemPrefix + "multitier/frontend-" + frontendLang, "../frontend"})
+	r = append(r, [2]string{templateSystemPrefix + "multitier/frontend-" + frontendLang, "../frontend"})
 	r = append(r, [2]string{prefixMultitierFrontend + frontendLang, "frontend"})
 	return r
 }
 
-// keycloakRealmPathReplacements rewrites the Keycloak realm bind mount. Shop's
+// keycloakRealmPathReplacements rewrites the Keycloak realm bind mount. The template's
 // compose at docker/<lang>/<arch>/ reaches the shared realm via
 // ../../keycloak/shop-realm.json (docker/keycloak/); the scaffold flattens
 // compose to docker/ and copies the realm to docker/keycloak/ (copySystemTests),
@@ -1224,7 +1224,7 @@ func keycloakRealmPathReplacements() [][2]string {
 }
 
 // flywayPathReplacements rewrites Spring's filesystem:../../db/migrations
-// (shop layout: system/monolith/java/ → up 2 → system/ → db/migrations) to
+// (template layout: system/monolith/java/ → up 2 → system/ → db/migrations) to
 // filesystem:../db/migrations (scaffold layout: system/ → up 1 → root →
 // db/migrations). Applied to all text files so the same call works for
 // monolith (system/) and multitier backend (backend/) — both Gradle roots sit
@@ -1237,8 +1237,8 @@ func flywayPathReplacements() [][2]string {
 }
 
 // simulatorContextPathReplacements rewrites the Java backend's
-// externalSimulatorImage docker-build workingDir from shop's monorepo depth
-// (shop layout: system/multitier/backend-java/ → up 3 → shop root, where
+// externalSimulatorImage docker-build workingDir from the template's monorepo depth
+// (template layout: system/multitier/backend-java/ → up 3 → the template root, where
 // external-systems/simulators/ lives) to the flattened scaffold layout
 // (backend/ → up 1 → repo root). Applied to all text files via
 // FixupAllTextFiles, which already covers .gradle. No-op on the .NET / TS
@@ -1250,21 +1250,21 @@ func simulatorContextPathReplacements() [][2]string {
 }
 
 // tsMigrationsPathReplacements rewrites the TypeScript MIGRATIONS_DIR relative
-// path from shop's deep tree to the flattened scaffold, where copyDbMigrations
-// lands the migrations at the repo root (db/migrations). Both shop helpers sit
+// path from the template's deep tree to the flattened scaffold, where copyDbMigrations
+// lands the migrations at the repo root (db/migrations). Both template helpers sit
 // 4 levels up from system/db/migrations and both scaffold targets need 3:
 //
 //	multitier: system/multitier/backend-typescript/test/support → backend/test/support
 //	monolith:  system/monolith/typescript/src/__tests__         → system/src/__tests__
 //
 // Arch-independent: the per-arch split existed only to stop a global replace
-// from double-shortening multitier's then-5-up literal, which shop retired when
+// from double-shortening multitier's then-5-up literal, which the template retired when
 // it moved the helper into test/support/migrations.ts. Quote-anchored, so the
 // rewrite is idempotent and leaves unrelated db/migrations paths (the compose
 // mount's ../db/migrations) alone. Applied via FixupSourceFiles, which covers
 // .ts. No-op on .NET / Java.
 //
-// Drift guard: VerifyMigrationsPaths fails the scaffold if a shop move ever
+// Drift guard: VerifyMigrationsPaths fails the scaffold if a template move ever
 // leaves this literal unmatched again.
 func tsMigrationsPathReplacements() [][2]string {
 	return [][2]string{
@@ -1273,7 +1273,7 @@ func tsMigrationsPathReplacements() [][2]string {
 }
 
 // contractsPathReplacements rewrites the Pact contracts-folder path from
-// ../../../contracts (shop layout: system/multitier/{backend,frontend}-* → up 3
+// ../../../contracts (template layout: system/multitier/{backend,frontend}-* → up 3
 // → root → contracts) to ../contracts (scaffold layout: {backend,frontend}/ →
 // up 1 → repo root → contracts). Applied via FixupSourceFiles so the rewrite
 // reaches the Java provider's @PactFolder and the React consumer's PactV3 dir,
@@ -1287,9 +1287,9 @@ func contractsPathReplacements() [][2]string {
 }
 
 // dotnetContractsPathReplacements rewrites the .NET provider-verification pact
-// path from the shop layout to the scaffold layout. BackendPactVerificationTest.cs
+// path from the template layout to the scaffold layout. BackendPactVerificationTest.cs
 // resolves the pact relative to the test assembly's BaseDirectory
-// (backend-dotnet/Tests/bin/Debug/net8.0): seven `../` reach the shop root's
+// (backend-dotnet/Tests/bin/Debug/net8.0): seven `../` reach the template root's
 // contracts/. The flatten swaps system/multitier/backend-dotnet (3 levels) for
 // backend (1 level) — two fewer — so the flattened path needs five `../`. Applied
 // via FixupDotnetSourceFiles because the literal lives only in .cs, outside both
@@ -1319,7 +1319,7 @@ func multitierSonarKeyReplacements(backendLang, frontendLang string) [][2]string
 }
 
 // systemTestSonarKeyReplacements returns the language-stripping replacement
-// for the system-test Sonar key suffix. The shop template carries
+// for the system-test Sonar key suffix. The template carries
 // -tests-{java,dotnet,typescript} per its multi-suite CI; scaffolded repos
 // host only one suite and use the language-agnostic -system-test suffix,
 // matching the existing -system / -backend / -frontend pattern.
@@ -1332,14 +1332,14 @@ func systemTestSonarKeyReplacements() [][2]string {
 }
 
 // copyDocs copies arch-specific and shared docs templates into {repoDir}/docs/.
-// The use case diagram is not among them: shop ships it as use-cases.md in its
+// The use case diagram is not among them: the template ships it as use-cases.md in its
 // specDir, which copySpec copies into the use cases folder.
-func copyDocs(shop, repoDir, arch string) {
+func copyDocs(templateDir, repoDir, arch string) {
 	dst := filepath.Join(repoDir, Names.TargetDocsDir)
-	copyDir(filepath.Join(shop, Expand(Names.ShopDocsArchDir, map[string]string{"arch": arch})), dst)
+	copyDir(filepath.Join(templateDir, Expand(Names.TemplateDocsArchDir, map[string]string{"arch": arch})), dst)
 	// Shared docs are shop-only: greeter, the template since
 	// optivem/gh-optivem#165, ships per-arch docs only.
-	if shared := filepath.Join(shop, Names.ShopDocsSharedDir); dirExists(shared) {
+	if shared := filepath.Join(templateDir, Names.TemplateDocsSharedDir); dirExists(shared) {
 		copyDir(shared, dst)
 	}
 }
@@ -1383,7 +1383,7 @@ func forbiddenTemplateRefs(cfg *config.Config) []string {
 	if cfg.Arch == "monolith" {
 		return append(monolithForbiddenRefs(cfg.Lang, cfg.TestLang), leftoverSharedWorkflowRefs...)
 	}
-	// "react" is the shop-side framework token in forbidden refs
+	// "react" is the template-side framework token in forbidden refs
 	// (multitier-frontend-react, system/multitier/frontend-react), not
 	// cfg.FrontendLang ("typescript").
 	return append(multitierForbiddenRefs(cfg.BackendLang, "react", cfg.TestLang), leftoverSharedWorkflowRefs...)
@@ -1478,7 +1478,7 @@ func uniq(ss ...string) []string {
 	return out
 }
 
-// copyDir copies a shop folder into the scaffold and stops the scaffold when
+// copyDir copies a template folder into the scaffold and stops the scaffold when
 // the copy fails, so a half-copied tree never ships.
 func copyDir(src, dst string) {
 	if err := files.CopyDir(src, dst); err != nil {

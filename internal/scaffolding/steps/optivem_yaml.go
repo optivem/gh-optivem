@@ -66,7 +66,7 @@ func WriteOptivemYAML(cfg *config.Config) {
 	pcLegacy.SystemTest.Config = scaffoldedTestConfigPathLegacy
 	pcLegacy.TemplateRef = cfg.TemplateRef
 
-	if sec := shopSpecSection(cfg.TemplatePath); sec != nil {
+	if sec := templateSpecSection(cfg.TemplatePath); sec != nil {
 		pc.Spec = *sec
 		pcLegacy.Spec = *sec
 	}
@@ -97,14 +97,14 @@ func WriteOptivemYAML(cfg *config.Config) {
 }
 
 // scaffoldedUseCasesPath returns the use cases folder the scaffold copied
-// (copySpec copies the specDir named by shop's spec: section), so kickoff,
+// (copySpec copies the specDir named by the template's spec: section), so kickoff,
 // characterize and the ATDD use case steps look where the spec gate does.
-// It returns "" when shop sets no specDir or the default folder: the key is
+// It returns "" when the template sets no specDir or the default folder: the key is
 // then omitted and projectconfig.DefaultUseCasesPath applies.
-func scaffoldedUseCasesPath(shop string) string {
-	sc, err := spec.ParseSection(shopSpecSection(shop))
+func scaffoldedUseCasesPath(templateDir string) string {
+	sc, err := spec.ParseSection(templateSpecSection(templateDir))
 	if err != nil {
-		log.Fatalf("shop's spec: section: %v", err)
+		log.Fatalf("the template's spec: section: %v", err)
 	}
 	if sc.SpecDir == projectconfig.DefaultUseCasesPath {
 		return ""

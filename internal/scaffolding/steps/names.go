@@ -33,7 +33,7 @@ var recognizedPlaceholders = map[string]bool{
 // Keeping every naming convention in one struct lets a maintainer answer "what
 // filenames does the scaffolder emit?" by reading this file alone.
 var Names = struct {
-	// ── Workflow source filenames in the shop ────────────────────────────
+	// ── Workflow source filenames in the template ────────────────────────────
 
 	MonolithCommitStageWf      string
 	MonolithBumpPatchVersionWf string
@@ -60,19 +60,19 @@ var Names = struct {
 	DestLegacyAcceptWf        string
 	DestBumpPatchVersionWf    string
 
-	// ── Shop directory templates ─────────────────────────────────────────
+	// ── Template directory templates ─────────────────────────────────────────
 
-	ShopSystemMonolithDir       string
-	ShopSystemMultitierBackend  string
-	ShopSystemMultitierFrontend string
-	ShopSystemTestDir           string
-	ShopDockerDir               string
-	ShopKeycloakDir             string
-	ShopDocsArchDir             string
-	ShopDocsSharedDir           string
-	ShopVersionFile             string
-	ShopSimulatorsDir           string
-	ShopStubsDir                string
+	TemplateSystemMonolithDir       string
+	TemplateSystemMultitierBackend  string
+	TemplateSystemMultitierFrontend string
+	TemplateSystemTestDir           string
+	TemplateDockerDir               string
+	TemplateKeycloakDir             string
+	TemplateDocsArchDir             string
+	TemplateDocsSharedDir           string
+	TemplateVersionFile             string
+	TemplateSimulatorsDir           string
+	TemplateStubsDir                string
 
 	// ── Target repo directory names ──────────────────────────────────────
 
@@ -115,17 +115,17 @@ var Names = struct {
 	DestLegacyAcceptWf:        "acceptance-stage-docker-compose-legacy.yml",
 	DestBumpPatchVersionWf:    "bump-patch-version.yml",
 
-	ShopSystemMonolithDir:       "system/monolith/${lang}",
-	ShopSystemMultitierBackend:  "system/multitier/backend-${backendLang}",
-	ShopSystemMultitierFrontend: "system/multitier/frontend-${frontendLang}",
-	ShopSystemTestDir:           "system-test/${testLang}",
-	ShopDockerDir:               "docker/${testLang}/${arch}",
-	ShopKeycloakDir:             "docker/keycloak",
-	ShopDocsArchDir:             "docs/design/${arch}",
-	ShopDocsSharedDir:           "docs/design/shared",
-	ShopVersionFile:             "system/${arch}/${lang}/VERSION",
-	ShopSimulatorsDir:           "external-systems/simulators",
-	ShopStubsDir:                "external-systems/stubs",
+	TemplateSystemMonolithDir:       "system/monolith/${lang}",
+	TemplateSystemMultitierBackend:  "system/multitier/backend-${backendLang}",
+	TemplateSystemMultitierFrontend: "system/multitier/frontend-${frontendLang}",
+	TemplateSystemTestDir:           "system-test/${testLang}",
+	TemplateDockerDir:               "docker/${testLang}/${arch}",
+	TemplateKeycloakDir:             "docker/keycloak",
+	TemplateDocsArchDir:             "docs/design/${arch}",
+	TemplateDocsSharedDir:           "docs/design/shared",
+	TemplateVersionFile:             "system/${arch}/${lang}/VERSION",
+	TemplateSimulatorsDir:           "external-systems/simulators",
+	TemplateStubsDir:                "external-systems/stubs",
 
 	TargetSystemDir:     "system",
 	TargetBackendDir:    "backend",
@@ -163,7 +163,7 @@ func ExpandRef(tmpl string, vars map[string]string) string {
 // VarsForCfg builds the placeholder map for a Config. Stage is not set
 // (callers add per-call values).
 //
-// frontendLang is hardcoded to "react" — the placeholder feeds shop-side
+// frontendLang is hardcoded to "react" — the placeholder feeds template-side
 // paths (system/multitier/frontend-react/, multitier-frontend-react-*.yml)
 // where "react" is the framework directory token, not the source language.
 // cfg.FrontendLang ("typescript") is the user-facing source language and is

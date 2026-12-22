@@ -2379,13 +2379,7 @@ func claudeTuningArgs(opts RunOpts) []string {
 	if opts.settingsPath != "" {
 		args = append(args, "--settings", opts.settingsPath)
 	}
-	switch opts.SettingSources {
-	case "":
-	case SettingSourcesNone:
-		args = append(args, "--setting-sources", "")
-	default:
-		args = append(args, "--setting-sources", opts.SettingSources)
-	}
+	args = append(args, SettingSourcesArgs(opts.SettingSources)...)
 	if opts.ReferenceDir != "" {
 		// The = form takes exactly one value: --add-dir is variadic and
 		// would otherwise swallow the positional prompt of an interactive run.
@@ -2398,6 +2392,19 @@ func claudeTuningArgs(opts RunOpts) []string {
 // file (`--setting-sources ""`): neither the user's nor the repo's, so no
 // setting can widen the dispatch's allowlist or add hooks.
 const SettingSourcesNone = "none"
+
+// SettingSourcesArgs are the `claude` flags for a setting sources choice:
+// none for "", `--setting-sources ""` for SettingSourcesNone.
+func SettingSourcesArgs(sources string) []string {
+	switch sources {
+	case "":
+		return nil
+	case SettingSourcesNone:
+		return []string{"--setting-sources", ""}
+	default:
+		return []string{"--setting-sources", sources}
+	}
+}
 
 // DefaultHeadlessAllowedTools is the least-privilege permission allowlist
 // passed as `--allowedTools` to every headless `claude -p` child. Without

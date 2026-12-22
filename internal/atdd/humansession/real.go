@@ -18,6 +18,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/assets"
 	"github.com/optivem/gh-optivem/internal/atdd/disabledtests"
 	"github.com/optivem/gh-optivem/internal/atdd/orchestrate"
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
@@ -530,14 +531,6 @@ func fill(template string, params map[string]string) (string, error) {
 	return text, nil
 }
 
-// sessionSettingSources loads no Claude settings file into the review
-// session (`--setting-sources ""`, as clauderun.SettingSourcesNone does for
-// the autonomous session's agents, optivem/gh-optivem#472): neither the
-// person's own settings nor the repo's .claude/settings.json, so no setting
-// can widen the explicit allowlist below or let a status move through
-// (optivem/gh-optivem#477).
-const sessionSettingSources = ""
-
 // RenderSkill returns the review skill's prompt for the job.
 func RenderSkill(r Review, job *orchestrate.Job, person string) (string, error) {
 	data, err := fs.ReadFile(assets.FS, skillsDir+"/"+r.Skill+".md")
@@ -575,16 +568,17 @@ func RenderSkill(r Review, job *orchestrate.Job, person string) (string, error) 
 // ClaudeArgs are the arguments of the interactive `claude` run of a review:
 // no settings file, no MCP server (none of the person's tracker
 // tools), only the allowed tools (anything else refused without asking), the
-// status moves denied on top, the prompt last.
+// status moves denied on top, the prompt last. With no settings file, neither
+// the person's own settings nor the repo's .claude/settings.json can widen the
+// explicit allowlist or let a status move through (optivem/gh-optivem#477).
 func ClaudeArgs(prompt string) []string {
-	return []string{
-		"--setting-sources", sessionSettingSources,
+	return append(clauderun.SettingSourcesArgs(clauderun.SettingSourcesNone),
 		"--strict-mcp-config",
 		"--permission-mode", "dontAsk",
-		"--allowedTools=" + strings.Join(AllowedTools, ","),
-		"--disallowedTools=" + strings.Join(DeniedTools, ","),
+		"--allowedTools="+strings.Join(AllowedTools, ","),
+		"--disallowedTools="+strings.Join(DeniedTools, ","),
 		prompt,
-	}
+	)
 }
 
 // ClaudeLauncher opens an interactive `claude` session in Dir on the

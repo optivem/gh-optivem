@@ -111,13 +111,13 @@ func TestNamesRepresentativeExpansion(t *testing.T) {
 		},
 		{
 			name:     "ShopSystemMultitierBackend",
-			template: Names.ShopSystemMultitierBackend,
+			template: Names.TemplateSystemMultitierBackend,
 			vars:     map[string]string{"backendLang": "dotnet"},
 			want:     "system/multitier/backend-dotnet",
 		},
 		{
 			name:     "ShopVersionFile",
-			template: Names.ShopVersionFile,
+			template: Names.TemplateVersionFile,
 			vars:     map[string]string{"arch": "monolith", "lang": "go"},
 			want:     "system/monolith/go/VERSION",
 		},

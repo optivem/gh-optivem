@@ -202,7 +202,7 @@ By default, every URL is a Cloud Run URL: `https://<service>-<project-number>.<r
    e2e-domain: ${{ vars.E2E_DOMAIN }}
    ```
 
-   Add these lines if they're missing. A multitier scaffold's QA and production callers already pass theirs: `.github/workflows/qa-stage.yml` passes `domain: ${{ vars.QA_DOMAIN }}` to `_qa-stage.yml` and `prod-stage.yml` passes `domain: ${{ vars.PROD_DOMAIN }}` to `_prod-stage.yml`, for every backend language. While a variable is unset the stage stays on `run.app`. From the next run, the UI tests use `https://<domain>`, and the domain is added to the backend's allowed origins and to the Keycloak `shop` realm's redirect URIs.
+   Add these lines if they're missing. A multitier scaffold's QA and production callers already pass theirs: `.github/workflows/qa-stage.yml` passes `domain: ${{ vars.QA_DOMAIN }}` to `_qa-stage.yml` and `prod-stage.yml` passes `domain: ${{ vars.PROD_DOMAIN }}` to `_prod-stage.yml`, for every backend language. While a variable is unset the stage stays on `run.app`. From the next run, the UI tests use `https://<domain>`, and the domain is added to the backend's allowed origins and, for a system with sign-in, to the redirect URIs of its Keycloak realms.
 
 `gh optivem cloud teardown` removes the mappings (they go with the GCP project) and the domain variables. Remove the CNAME records yourself.
 

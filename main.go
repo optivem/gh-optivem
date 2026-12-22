@@ -500,7 +500,7 @@ func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, 
 		// the remote repo for troubleshooting.
 		// steps.ValidateNoLeftoverTemplateRefs is deliberately not run here: over the
 		// whole repo it still flags pre-existing shop-path comments in source and test
-		// READMEs, so it would fail every scaffold. TestScaffoldAgainstShopCheckout
+		// READMEs, so it would fail every scaffold. TestScaffoldAgainstTemplateCheckout
 		// enforces the same forbidden refs on .github/ instead.
 	}
 
