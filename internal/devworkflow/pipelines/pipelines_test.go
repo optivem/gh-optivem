@@ -260,3 +260,23 @@ func TestWaiting(t *testing.T) {
 		t.Error("a failed read must be an error")
 	}
 }
+
+func TestWatched(t *testing.T) {
+	const watcher = "on:\n  workflow_run:\n    workflows: %s\n"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"nothing to watch", map[string]string{"implement": "on: push\n", "reuse": "on: workflow_call\n"}, "none"},
+		{"no watcher", map[string]string{"ci": "name: CI\non: push\n"}, "missing"},
+		{"all watched", map[string]string{"ci": "name: CI\non: push\n", "pipeline-bug": fmt.Sprintf(watcher, `["CI"]`)}, "ok"},
+		{"some unwatched, one unnamed", map[string]string{"ci": "name: CI\non: push\n", "b": "on: push\n", "pipeline-bug": fmt.Sprintf(watcher, "Gone")}, "ok .github/workflows/b.yml CI"},
+		{"watches nothing", map[string]string{"ci": "name: CI\non: push\n", "pipeline-bug": "on: push\n"}, "unreadable"},
+	} {
+		state, unwatched := Watched(cloneWith(t, tc.files))
+		if got := strings.TrimSpace(state + " " + strings.Join(unwatched, " ")); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

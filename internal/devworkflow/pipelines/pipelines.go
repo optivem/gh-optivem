@@ -219,19 +219,31 @@ func workflowFile(dir, file string) (data []byte, ok bool, err error) {
 // nothing else starts it but a manual run, so its result is part of its
 // caller's run. tags: it runs on tag pushes.
 func triggers(data []byte) (called, tags bool, err error) {
+	names, tags, err := triggerNames(data)
+	if err != nil {
+		return false, false, err
+	}
+	called = slices.Contains(names, "workflow_call") && !slices.ContainsFunc(names, func(n string) bool {
+		return n != "workflow_call" && n != "workflow_dispatch"
+	})
+	return called, tags, nil
+}
+
+// triggerNames lists the events of a workflow file's `on:`; tags is set when
+// it has a push trigger with tags.
+func triggerNames(data []byte) (names []string, tags bool, err error) {
 	var doc struct {
 		On yaml.Node `yaml:"on"`
 	}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return false, false, err
+		return nil, false, err
 	}
-	var names []string
 	switch doc.On.Kind {
 	case yaml.ScalarNode:
 		names = []string{doc.On.Value}
 	case yaml.SequenceNode:
 		if err := doc.On.Decode(&names); err != nil {
-			return false, false, err
+			return nil, false, err
 		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(doc.On.Content); i += 2 {
@@ -244,12 +256,9 @@ func triggers(data []byte) (called, tags bool, err error) {
 			}
 		}
 	default:
-		return false, false, fmt.Errorf("no `on:`")
+		return nil, false, fmt.Errorf("no `on:`")
 	}
-	called = slices.Contains(names, "workflow_call") && !slices.ContainsFunc(names, func(n string) bool {
-		return n != "workflow_call" && n != "workflow_dispatch"
-	})
-	return called, tags, nil
+	return names, tags, nil
 }
 
 // defaultBranch is what the clone's origin/HEAD names, else what GitHub says.

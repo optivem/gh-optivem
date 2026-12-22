@@ -1047,6 +1047,24 @@ Each run prints a `Mode:` banner showing the resolved scope — `Mode: workspace
 
 `workspace add <owner/repo|name>` clones a repo into the workspace root and appends it to the `.code-workspace` folders; `workspace remove <name>` takes it out and keeps the clone. When one of the root's git folders (the home repo) holds a `scope.json`, both also update its `repos` list: add appends the name, remove deletes it, and a repo already listed (or absent, on remove) is left as is. Without a `scope.json` only the workspace file changes.
 
+## Dashboard page (`dashboard`)
+
+`gh optivem dashboard` writes the Optivem Flow page: one static HTML file of what needs doing across the repos. A table of checks (setup, watchers, red pipelines, blocked, stale, untriaged and deferred tickets, what to refine and build) gives each a color, a status line and the command that fixes it; the ticket counts follow. It shows the current state only and needs no Claude.
+
+```bash
+gh optivem dashboard -o site/index.html                                 # the repos of scope.json, else the current repo
+gh optivem dashboard --repo shop --repo hub -o out/index.html --json    # only these repos; also save the data to out/index.html.json
+gh optivem --workspace dashboard -o out/index.html                      # every repo of the workspace
+gh optivem dashboard --from out/index.html.json -o out/index.html       # render saved data again, with no GitHub call
+```
+
+- **Scope:** `--repo` (a clone's path, or the name or `owner/name` of a clone in the workspace root) wins over `--workspace`; without either, `scope.json` (`{"repos": ["shop", "hub"]}`) of the current repo, else of the one clone beside it that has it, else the current repo alone. A listed repo that is not cloned is shown as a read error.
+- **Files:** next to the page, `calls.log` lists every GitHub call and `checks.json` holds each check's color (`s`) and status line (`one`). `--json` also saves the data to `<page>.json`, which `--from` reads. Files the optivem plugin's `dashboard.sh --json` saved work too; ages are counted from the time in the file unless `--now` is given.
+- **Pipelines** are judged by the same rules as `actions status`.
+- **Notifications:** with `$OPTIVEM_NTFY_URL` set (an ntfy topic URL, never printed), each check that is red now and was not red in the previous build sends one notification. The previous states come from `--previous <file|url>`, else from `<dashboard.siteUrl>/checks.json`; with none to compare, nothing is sent and stderr says why. `--from` never notifies.
+- **Settings** (`.claude/optivem.json` of the current repo over `~/.claude/optivem.json`, defaults in brackets): `dashboard.readyLow` (10), `dashboard.staleHours` (2), `dashboard.roundsDays` (7), `dashboard.timezone` (UTC, an IANA name), `dashboard.siteUrl`, `runStaleHours` (2), `stuckFlagHours` (4), `triage.staleInProgressHours` (1), `parkedLabel` (`deferred`), `homeRepo` (the repo of the run tickets) and `workspaceRoot` (the parent folder of the current repo); of each repo, `sonar.enabled` and `ignoreLabels`.
+- **Exit codes:** 0 the page was written and every read was whole; 1 the page was not written; 2 bad arguments; 3 the page was written, but some reads or notifications failed (stderr names them).
+
 ## Cleanup
 
 `gh optivem cleanup <verb>` bulk-deletes remote artifacts. Each subcommand pre-flights `gh api rate_limit` before every destructive call and sleeps `--delay-seconds` (default 10) after each delete to stay under GitHub's 80-mutating-calls/minute secondary limit. Always pass `--dry-run` first to preview.

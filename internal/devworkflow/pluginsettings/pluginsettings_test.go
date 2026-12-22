@@ -64,3 +64,24 @@ func TestLoad_BadFileOrStrategyIsAnError(t *testing.T) {
 		t.Error("an unknown strategy must be an error")
 	}
 }
+
+func TestSettings_TypedValues(t *testing.T) {
+	s := Settings{
+		"a":    map[string]any{"n": 3.0, "zero": 0.0, "half": 1.5, "neg": -1.0, "on": true},
+		"name": "x", "empty": "", "list": []any{"p", 1.0, "q"},
+	}
+	for key, want := range map[string]int{"a.n": 3, "a.zero": 0, "a.half": 9, "a.neg": 9, "a.none": 9, "name": 9, "name.n": 9} {
+		if got := s.Int(key, 9); got != want {
+			t.Errorf("Int(%s) = %d, want %d", key, got, want)
+		}
+	}
+	if s.String("name", "d") != "x" || s.String("empty", "d") != "d" || s.String("a", "d") != "d" {
+		t.Error("String must fall back to the default when unset, empty or not text")
+	}
+	if !s.Bool("a.on") || s.Bool("name") {
+		t.Error("Bool is true only for true")
+	}
+	if got := s.Strings("list"); len(got) != 2 || got[1] != "q" {
+		t.Errorf("Strings = %v", got)
+	}
+}

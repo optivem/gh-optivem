@@ -120,7 +120,7 @@ func main() {
 		if initJSONRequested(os.Args[1:]) {
 			_ = writeInitErrorJSON(realStdout, err.Error(), nil)
 		}
-		os.Exit(1)
+		os.Exit(exitCodeOf(err))
 	}
 }
 
@@ -211,6 +211,7 @@ func newRootCmd() *cobra.Command {
 		withGroup(newCommitCmd(), groupCrossRepoOps),
 		withGroup(newSyncCmd(), groupCrossRepoOps),
 		withGroup(newActionsCmd(), groupCrossRepoOps),
+		withGroup(newDashboardCmd(), groupCrossRepoOps),
 		withGroup(newRateLimitCmd(), groupCrossRepoOps),
 		withGroup(newTicketsCmd(), groupCrossRepoOps),
 		withGroup(newCodeReviewCmd(), groupCrossRepoOps),

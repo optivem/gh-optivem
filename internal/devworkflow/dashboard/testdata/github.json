@@ -1,0 +1,567 @@
+{
+ "repos/o/api/issues?state=open&per_page=100&page=1": [
+  {
+   "number": 1,
+   "title": "Fix login",
+   "status": {
+    "name": "Todo"
+   },
+   "labels": [],
+   "updated_at": "2026-12-10T10:00:00Z",
+   "body": "",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  },
+  {
+   "number": 2,
+   "title": "Decide: <b>storage</b> & \"more\"",
+   "status": {
+    "name": "Backlog"
+   },
+   "labels": [
+    {
+     "name": "decision"
+    }
+   ],
+   "updated_at": "2026-12-09T10:00:00Z",
+   "body": "",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  },
+  {
+   "number": 3,
+   "title": "Later",
+   "status": {
+    "name": "Backlog"
+   },
+   "labels": [
+    {
+     "name": "deferred"
+    }
+   ],
+   "updated_at": "2026-12-01T10:00:00Z",
+   "body": "Not before: 2026-12-01",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  },
+  {
+   "number": 4,
+   "title": "Later too",
+   "status": {
+    "name": "Backlog"
+   },
+   "labels": [
+    {
+     "name": "deferred"
+    }
+   ],
+   "updated_at": "2026-12-01T10:00:00Z",
+   "body": "Not before: 2027-01-01",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  },
+  {
+   "number": 5,
+   "title": "Wait for web",
+   "status": {
+    "name": "Backlog"
+   },
+   "labels": [],
+   "updated_at": "2026-12-10T09:00:00Z",
+   "body": "",
+   "issue_dependencies_summary": {
+    "blocked_by": 1
+   }
+  },
+  {
+   "number": 6,
+   "title": "Pipeline red: CI",
+   "status": {
+    "name": "Todo"
+   },
+   "labels": [
+    {
+     "name": "P0"
+    }
+   ],
+   "updated_at": "2026-12-10T11:00:00Z",
+   "body": "",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  },
+  {
+   "number": 7,
+   "title": "Doing it",
+   "status": {
+    "name": "In progress"
+   },
+   "labels": [],
+   "updated_at": "2026-12-09T08:00:00Z",
+   "body": "",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  },
+  {
+   "number": 8,
+   "title": "New idea",
+   "status": null,
+   "labels": [],
+   "updated_at": "2026-12-10T11:00:00Z",
+   "body": "",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  },
+  {
+   "number": 10,
+   "title": "Implement run 2026-12-10",
+   "status": null,
+   "labels": [
+    {
+     "name": "run"
+    }
+   ],
+   "updated_at": "2026-12-10T06:00:00Z",
+   "body": "",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  },
+  {
+   "number": 9,
+   "title": "A PR",
+   "labels": [],
+   "updated_at": "2026-12-10T10:00:00Z",
+   "pull_request": {}
+  }
+ ],
+ "repos/o/api/actions/workflows?per_page=100": {
+  "workflows": [
+   {
+    "id": 11,
+    "name": "CI",
+    "state": "active",
+    "path": ".github/workflows/ci.yml"
+   },
+   {
+    "id": 12,
+    "name": "pipeline-bug",
+    "state": "active",
+    "path": ".github/workflows/pipeline-bug.yml"
+   },
+   {
+    "id": 13,
+    "name": "Reusable",
+    "state": "active",
+    "path": ".github/workflows/_reuse.yml"
+   },
+   {
+    "id": 14,
+    "name": "Off",
+    "state": "disabled_manually",
+    "path": ".github/workflows/off.yml"
+   }
+  ]
+ },
+ "repos/o/api/labels?per_page=100": [
+  {
+   "name": "P0"
+  },
+  {
+   "name": "P1"
+  },
+  {
+   "name": "P2"
+  },
+  {
+   "name": "P3"
+  },
+  {
+   "name": "decision"
+  },
+  {
+   "name": "spike"
+  },
+  {
+   "name": "human"
+  },
+  {
+   "name": "deferred"
+  },
+  {
+   "name": "live-check"
+  },
+  {
+   "name": "setup"
+  },
+  {
+   "name": "stuck"
+  },
+  {
+   "name": "run"
+  }
+ ],
+ "repos/o/web/issues?state=open&per_page=100&page=1": [
+  {
+   "number": 1,
+   "title": "Rotate the key",
+   "status": {
+    "name": "Backlog"
+   },
+   "labels": [
+    {
+     "name": "human"
+    }
+   ],
+   "updated_at": "2026-12-10T08:00:00Z",
+   "body": "",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  },
+  {
+   "number": 2,
+   "title": "Stuck one",
+   "status": {
+    "name": "Todo"
+   },
+   "labels": [
+    {
+     "name": "stuck"
+    }
+   ],
+   "updated_at": "2026-12-10T07:00:00Z",
+   "body": "",
+   "issue_dependencies_summary": {
+    "blocked_by": 0
+   }
+  }
+ ],
+ "repos/o/web/actions/workflows?per_page=100": {
+  "workflows": [
+   {
+    "id": 21,
+    "name": "Deploy",
+    "state": "active",
+    "path": ".github/workflows/deploy.yml"
+   },
+   {
+    "id": 23,
+    "name": "Other",
+    "state": "active",
+    "path": ".github/workflows/other.yml"
+   },
+   {
+    "id": 24,
+    "name": "Deploy tag",
+    "state": "active",
+    "path": ".github/workflows/deploy-tag.yml"
+   },
+   {
+    "id": 22,
+    "name": "pipeline-bug",
+    "state": "disabled_manually",
+    "path": ".github/workflows/pipeline-bug.yml"
+   }
+  ]
+ },
+ "repos/o/web/labels?per_page=100": [
+  {
+   "name": "P0"
+  },
+  {
+   "name": "P1"
+  },
+  {
+   "name": "P2"
+  },
+  {
+   "name": "P3"
+  },
+  {
+   "name": "decision"
+  },
+  {
+   "name": "spike"
+  },
+  {
+   "name": "human"
+  },
+  {
+   "name": "deferred"
+  },
+  {
+   "name": "live-check"
+  },
+  {
+   "name": "setup"
+  },
+  {
+   "name": "run"
+  }
+ ],
+ "repos/o/api/issues?state=open&labels=run&per_page=100": [
+  {
+   "number": 50,
+   "title": "Implement run 2026-12-10",
+   "updated_at": "2026-12-10T06:00:00Z",
+   "repository_url": "https://api.github.com/repos/o/api",
+   "body": "- [x] o/api#1\n- [ ] o/api#7\n- [ ] o/web#2"
+  }
+ ],
+ "repos/o/api/issues?state=closed&labels=run&since=2026-12-03T12:00:00Z&per_page=100": [
+  {
+   "number": 51,
+   "title": "Refine run 2026-12-08",
+   "repository_url": "https://api.github.com/repos/o/api"
+  },
+  {
+   "number": 52,
+   "title": "Implement run 2026-12-07",
+   "repository_url": "https://api.github.com/repos/o/api"
+  }
+ ],
+ "repos/o/api/issues?state=closed&since=2026-12-03T12:00:00Z&per_page=100": [
+  {
+   "number": 20,
+   "title": "Round <trip>",
+   "closed_at": "2026-12-09T10:00:00Z",
+   "labels": []
+  },
+  {
+   "number": 21,
+   "title": "Clean one",
+   "closed_at": "2026-12-05T10:00:00Z",
+   "labels": []
+  },
+  {
+   "number": 22,
+   "title": "Old one",
+   "closed_at": "2026-11-01T10:00:00Z",
+   "labels": []
+  },
+  {
+   "number": 23,
+   "title": "Implement run 2026-12-09",
+   "closed_at": "2026-12-09T11:00:00Z",
+   "labels": [
+    {
+     "name": "run"
+    }
+   ]
+  },
+  {
+   "number": 24,
+   "title": "A PR",
+   "closed_at": "2026-12-09T11:00:00Z",
+   "labels": [],
+   "pull_request": {}
+  }
+ ],
+ "repos/o/web/issues?state=closed&labels=stuck&per_page=100": [
+  {
+   "number": 30,
+   "title": "Closed but stuck",
+   "closed_at": "2026-12-08T10:00:00Z",
+   "labels": [
+    {
+     "name": "stuck"
+    }
+   ]
+  }
+ ],
+ "repos/o/api/issues/20/events?per_page=100": [
+  {
+   "event": "status_changed",
+   "from": "Todo",
+   "to": "Backlog"
+  },
+  {
+   "event": "status_changed",
+   "from": {
+    "name": "In progress"
+   },
+   "to": {
+    "name": "Backlog"
+   }
+  },
+  {
+   "event": "status_changed",
+   "from": "Backlog",
+   "to": "Todo"
+  },
+  {
+   "event": "labeled",
+   "label": {
+    "name": "stuck"
+   }
+  },
+  {
+   "event": "labeled",
+   "label": {
+    "name": "P1"
+   }
+  }
+ ],
+ "repos/o/api/issues/20/comments?per_page=100": [
+  {
+   "body": "In run o/api#51"
+  },
+  {
+   "body": "In run o/api#50"
+  },
+  {
+   "body": "In run o/api#51"
+  },
+  {
+   "body": "just a comment"
+  },
+  {
+   "body": "x"
+  }
+ ],
+ "repos/o/api/issues/21/events?per_page=100": [
+  {
+   "event": "status_changed",
+   "from": "Backlog",
+   "to": "Todo"
+  },
+  {
+   "event": "status_changed",
+   "from": "Todo",
+   "to": "In progress"
+  }
+ ],
+ "repos/o/api/issues/21/comments?per_page=100": [
+  {
+   "body": "In run o/api#50"
+  }
+ ],
+ "repos/o/web/issues/2/comments?per_page=100": [
+  {
+   "body": "Not refined: no Done when",
+   "created_at": "2026-12-10T06:00:00Z"
+  },
+  {
+   "body": "ok",
+   "created_at": "2026-12-10T11:00:00Z"
+  }
+ ],
+ "repos/o/api/actions/workflows/11/runs": {
+  "workflow_runs": [
+   {
+    "conclusion": "failure",
+    "html_url": "https://github.com/o/api/actions/runs/111",
+    "updated_at": "2026-12-10T09:00:00Z"
+   }
+  ]
+ },
+ "repos/o/api/actions/workflows/12/runs": {
+  "workflow_runs": [
+   {
+    "conclusion": "success",
+    "html_url": "https://github.com/o/api/actions/runs/112",
+    "updated_at": "2026-12-10T09:00:00Z"
+   }
+  ]
+ },
+ "repos/o/web/actions/workflows/21/runs": {
+  "workflow_runs": [
+   {
+    "conclusion": "failure",
+    "html_url": "https://github.com/o/web/actions/runs/211",
+    "updated_at": "2026-12-08T12:00:00Z"
+   }
+  ]
+ },
+ "repos/o/web/actions/workflows/22/runs": {
+  "workflow_runs": [
+   {
+    "conclusion": "success",
+    "html_url": "https://github.com/o/web/actions/runs/222",
+    "updated_at": "2026-12-10T09:00:00Z"
+   }
+  ]
+ },
+ "repos/o/web/actions/workflows/23/runs": {
+  "workflow_runs": [
+   {
+    "conclusion": "success",
+    "html_url": "https://github.com/o/web/actions/runs/231",
+    "updated_at": "2026-12-10T09:00:00Z"
+   }
+  ]
+ },
+ "repos/o/web/actions/workflows/24/runs": {
+  "workflow_runs": [
+   {
+    "conclusion": "success",
+    "html_url": "https://github.com/o/web/actions/runs/241",
+    "updated_at": "2026-12-10T09:00:00Z"
+   }
+  ]
+ },
+ "graphql": {
+  "data": {
+   "repository": {
+    "i5": {
+     "blockedBy": {
+      "nodes": [
+       {
+        "number": 1,
+        "state": "OPEN",
+        "repository": {
+         "nameWithOwner": "o/web"
+        },
+        "labels": {
+         "nodes": [
+          {
+           "name": "human"
+          }
+         ]
+        }
+       },
+       {
+        "number": 2,
+        "state": "CLOSED",
+        "repository": {
+         "nameWithOwner": "o/web"
+        },
+        "labels": {
+         "nodes": []
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "repos/o/api/issues/5/dependencies/blocked_by?per_page=100": [
+  {
+   "number": 1,
+   "state": "open",
+   "repository_url": "https://api.github.com/repos/o/web",
+   "labels": [
+    {
+     "name": "human"
+    }
+   ]
+  }
+ ],
+ "rate_limit": {
+  "resources": {
+   "core": {
+    "remaining": 4900,
+    "limit": 5000,
+    "reset": 1796940000
+   }
+  }
+ }
+}
