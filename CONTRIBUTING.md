@@ -667,4 +667,20 @@ Triggers the Release workflow (GoReleaser builds binaries for all platforms and 
 
 ### What the acceptance stage runs today
 
-`gh-acceptance-stage` (nightly, or run by hand) cuts the RC prerelease: pick gate, preflight, commit stage, check, create prerelease (about 13 minutes). The smoke and acceptance matrices, which tested `gh optivem init` against optivem/shop, are off, so a release runs no `init` test. Its `smoke-mode` and `acceptance-mode` inputs have no effect, and `force-full` only moves the release to the latest shop version. optivem/gh-optivem#230 brings the matrices back.
+`gh-acceptance-stage` (nightly at 02:00 UTC, or run by hand) calls `_gh-acceptance-pipeline.yml`: pick gate, preflight, commit stage, check, smoke, run, create prerelease. After creating the RC prerelease it triggers `gh-release-stage`.
+
+The **pick gate** diffs the last release tag against `HEAD` and picks a track (path rules: `internal/releasetrack`):
+
+- **full:** runs the smoke and acceptance matrices and releases against the latest optivem/greeter `meta-v*` release (or the given `shop-tag`).
+- **fast:** an ATDD-only diff. Skips both matrices and keeps the previous release's template pin, so the commit stage is the only gate.
+- **none:** nothing to release (nightly: no new greeter release and no scaffolding or shared-core change). Every later job skips.
+
+The **smoke** job and the **acceptance matrix** (the `run` job) test `gh optivem init` end to end against greeter, each with one combo: multitier, monorepo, TypeScript (system and tests). So a change that breaks `init` or the test action (`.github/actions/acceptance-test/`) fails a full-track release.
+
+The **mode inputs**:
+
+- `smoke-mode` (`none`, `single`, `full`; default `full`): `none` skips the smoke job; any other value runs the one combo.
+- `acceptance-mode` (`none`, `single`, `minimal`, `condensed`, `full`; default `condensed`): `none` skips the `run` job; any other value runs the one combo, unless smoke already runs it at the same verify level. `gh-acceptance-stage` gives both `release`, so there `run` is skipped whenever smoke runs.
+
+`force-full` takes the full track whatever the diff says. `debug-skip-tests` skips both matrices and still cuts the RC prerelease from the latest greeter release. `debug-shop-head` tests against greeter's `HEAD` and creates no prerelease.
+
