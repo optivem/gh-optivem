@@ -1,0 +1,201 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// commitQuiet runs commitAndSyncRepo and returns its counts and output.
+func commitQuiet(t *testing.T, repo, msg string, opts commitOptions) (c commitCounts, out string, err error) {
+	t.Helper()
+	out = captureStdout(t, func() { err = commitAndSyncRepo(repo, msg, opts, &c) })
+	return c, out, err
+}
+
+func TestCommit_IntegratesLikeSync(t *testing.T) {
+	t.Run("added lines are kept and pushed", func(t *testing.T) {
+		origin, a, b := syncClones(t, "")
+		pushFrom(t, b, "seed.txt", "seed\nremote\n", "from b")
+		writeFile(t, filepath.Join(a, "seed.txt"), "seed\nlocal\n")
+		c, out, err := commitQuiet(t, a, "feat: local", pathsCommitOpts(a, "seed.txt"))
+		if err != nil || c.pushed != 1 || c.tally.err() != nil || !strings.Contains(out, "seed.txt: resolved") {
+			t.Fatalf("got %+v, %v\n%s", c, err, out)
+		}
+		if got := gitLine(t, origin, "show", "main:seed.txt"); got != "seed\nremote\nlocal" {
+			t.Errorf("merged file: %q", got)
+		}
+	})
+	t.Run("a conflict exits 6 and keeps the commit", func(t *testing.T) {
+		_, a, b := syncClones(t, "")
+		pushFrom(t, b, "seed.txt", "remote\n", "from b")
+		writeFile(t, filepath.Join(a, "seed.txt"), "local\n")
+		c, _, err := commitQuiet(t, a, "feat: local", pathsCommitOpts(a, "seed.txt"))
+		if err != nil || c.committedNotPushed != 1 || exitCodeOf(c.tally.err()) != exitConflict {
+			t.Fatalf("got %+v, %v", c, err)
+		}
+		if got := gitLine(t, a, "log", "-1", "--format=%s"); got != "feat: local" {
+			t.Errorf("the commit must stay local, HEAD is %q", got)
+		}
+	})
+	t.Run("feature-branching publishes a new work branch with the trunk merged in", func(t *testing.T) {
+		origin, a, b := syncClones(t, "feature-branching")
+		pushFrom(t, b, "b.txt", "b\n", "from b")
+		mustGit(t, a, "switch", "-q", "-c", "feature/1")
+		writeFile(t, filepath.Join(a, "a.txt"), "a\n")
+		c, _, err := commitQuiet(t, a, "feat: a", pathsCommitOpts(a, "a.txt"))
+		if err != nil || c.pushed != 1 {
+			t.Fatalf("got %+v, %v", c, err)
+		}
+		if gitLine(t, origin, "log", "--merges", "--format=%h", "feature/1") == "" {
+			t.Error("want origin/main merged in")
+		}
+	})
+	t.Run("a detached HEAD or rehearsal branch commits locally only", func(t *testing.T) {
+		origin, a, _ := syncClones(t, "")
+		for i, args := range [][]string{{"--detach"}, {"-c", "rehearsal/1"}} {
+			mustGit(t, a, append([]string{"switch", "-q"}, args...)...)
+			writeFile(t, filepath.Join(a, "a.txt"), fmt.Sprintln(i))
+			c, _, err := commitQuiet(t, a, "feat: a", pathsCommitOpts(a, "a.txt"))
+			if err != nil || c.localOnly != 1 || c.tally.err() != nil {
+				t.Fatalf("%v: got %+v, %v", args, c, err)
+			}
+		}
+		if got := gitLine(t, origin, "for-each-ref", "--format=%(refname:short)"); got != "main" {
+			t.Errorf("origin refs: %q", got)
+		}
+	})
+}
+
+func TestCommit_PRStrategiesRefuseTheDefaultBranch(t *testing.T) {
+	for _, strategy := range []string{"scaled-trunk-based", "feature-branching"} {
+		_, a, _ := syncClones(t, strategy)
+		writeFile(t, filepath.Join(a, "seed.txt"), "changed\n")
+		c, out, err := commitQuiet(t, a, "Add retry to export job (my-org/api#12)", pathsCommitOpts(a, "seed.txt"))
+		if err != nil || c.committed != 0 || exitCodeOf(c.tally.err()) != exitRefused {
+			t.Fatalf("%s: got %+v, %v", strategy, c, err)
+		}
+		if !strings.Contains(out, "switch -c issue-12-add-retry-to-export-job") {
+			t.Errorf("%s: want the branch to create, got:\n%s", strategy, out)
+		}
+		if got := gitLine(t, a, "status", "--porcelain", "-uno"); got != "M seed.txt" {
+			t.Errorf("%s: nothing may be staged, got %q", strategy, got)
+		}
+	}
+	if got := workBranchName("no ticket"); got != "issue-<N>-<slug>" {
+		t.Errorf("no ticket named: got %q", got)
+	}
+}
+
+func TestCommit_IndexLockFailsWithTheFixAndStays(t *testing.T) {
+	_, a, _ := syncClones(t, "")
+	writeFile(t, filepath.Join(a, "seed.txt"), "changed\n")
+	lock := filepath.Join(a, ".git", "index.lock")
+	writeFile(t, lock, "")
+	c, out, err := commitQuiet(t, a, "feat: x", pathsCommitOpts(a, "seed.txt"))
+	if err != nil || c.committed != 0 || exitCodeOf(c.tally.err()) != 1 {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	if !strings.Contains(out, "index.lock exists") || !strings.Contains(out, "remove it (rm ") {
+		t.Errorf("want the fix, got:\n%s", out)
+	}
+	if _, err := os.Stat(lock); err != nil {
+		t.Errorf("index.lock was removed: %v", err)
+	}
+}
+
+func TestCommit_TwoAtOnceInOneClone(t *testing.T) {
+	origin, a, _ := syncClones(t, "")
+	counts, errs := make([]commitCounts, 2), make([]error, 2)
+	for i := range counts {
+		writeFile(t, filepath.Join(a, fmt.Sprintf("f%d.txt", i)), "x\n")
+	}
+	captureStdout(t, func() {
+		var wg sync.WaitGroup
+		for i := range counts {
+			wg.Go(func() {
+				errs[i] = commitAndSyncRepo(a, fmt.Sprintf("feat: %d", i), pathsCommitOpts(a, fmt.Sprintf("f%d.txt", i)), &counts[i])
+			})
+		}
+		wg.Wait()
+	})
+	for i := range counts {
+		if errs[i] != nil || counts[i].pushed != 1 {
+			t.Errorf("commit %d: %+v, %v", i, counts[i], errs[i])
+		}
+		rev := gitLine(t, origin, "log", "--format=%H", "--grep", fmt.Sprintf("feat: %d", i), "main")
+		if got := gitLine(t, origin, "show", "--name-only", "--format=", rev); got != fmt.Sprintf("f%d.txt", i) {
+			t.Errorf("commit %d holds %q", i, got)
+		}
+	}
+}
+
+func TestCommit_PathsFrom(t *testing.T) {
+	_, a, _ := syncClones(t, "")
+	names := []string{"with space.txt", "comma,name.txt"}
+	// Far over Windows' 32k command line.
+	for i := range 400 {
+		names = append(names, fmt.Sprintf("%s-%03d.txt", strings.Repeat("long", 25), i))
+	}
+	for _, n := range names {
+		writeFile(t, filepath.Join(a, n), "x\n")
+	}
+	writeFile(t, filepath.Join(a, "other.txt"), "x\n")
+	list := filepath.Join(t.TempDir(), "list")
+	writeFile(t, list, strings.Join(names, "\r\n")+"\r\n\r\n")
+	opts := commitOptions{Repos: []string{"clone"}, Yes: true, FilesOnly: true, NoPush: true, PathsFrom: list}
+	if err := opts.loadPathsFrom(nil); err != nil {
+		t.Fatal(err)
+	}
+	// Something staged outside the list takes the path-limited commit.
+	writeFile(t, filepath.Join(a, "seed.txt"), "foreign\n")
+	mustGit(t, a, "add", "seed.txt")
+	if c, _, err := commitQuiet(t, a, "feat: many", opts); err != nil || c.committed != 1 {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	if got := strings.Split(gitLine(t, a, "show", "--name-only", "--format=", "HEAD"), "\n"); len(got) != len(names) {
+		t.Errorf("committed %d files, want %d", len(got), len(names))
+	}
+	if got := gitLine(t, a, "status", "--porcelain"); got != "M  seed.txt\n?? other.txt" {
+		t.Errorf("the rest must stay as it was, got %q", got)
+	}
+}
+
+func TestLoadPathsFrom_StdinAndEmptyList(t *testing.T) {
+	opts := commitOptions{PathsFrom: "-"}
+	if err := opts.loadPathsFrom(strings.NewReader("a b\nc")); err != nil || strings.Join(opts.paths(), "|") != "a b|c" {
+		t.Errorf("got %q, %v", opts.paths(), err)
+	}
+	if err := commitPathsRepoError(opts); err == nil {
+		t.Error("--paths-from needs exactly one --repo, like --paths")
+	}
+	empty := commitOptions{PathsFrom: "-"}
+	if err := empty.loadPathsFrom(strings.NewReader("\n\r\n")); err == nil {
+		t.Error("an empty list must be an error, never a commit of everything")
+	}
+	missing := commitOptions{PathsFrom: filepath.Join(t.TempDir(), "nope")}
+	if err := missing.loadPathsFrom(nil); err == nil {
+		t.Error("a missing file must be an error")
+	}
+}
+
+func TestCommit_StagedModeOnlyChange(t *testing.T) {
+	_, a, _ := syncClones(t, "")
+	mustGit(t, a, "config", "core.filemode", "false")
+	mustGit(t, a, "update-index", "--chmod=+x", "seed.txt")
+	writeFile(t, filepath.Join(a, "other.txt"), "x\n")
+	mustGit(t, a, "add", "other.txt")
+	if _, _, err := commitQuiet(t, a, "chmod", pathsCommitOpts(a, "seed.txt")); err == nil || !strings.Contains(err.Error(), "other.txt") {
+		t.Fatalf("something else is staged: want an error naming it, got %v", err)
+	}
+	mustGit(t, a, "restore", "--staged", "other.txt")
+	if c, _, err := commitQuiet(t, a, "chmod", pathsCommitOpts(a, "seed.txt")); err != nil || c.pushed != 1 {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	if got := gitLine(t, a, "ls-tree", "HEAD", "seed.txt"); !strings.HasPrefix(got, "100755") {
+		t.Errorf("the mode was not committed: %q", got)
+	}
+}

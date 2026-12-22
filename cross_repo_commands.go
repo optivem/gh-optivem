@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,6 +32,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/optivem/gh-optivem/internal/devworkflow/pluginsettings"
 	"github.com/optivem/gh-optivem/internal/devworkflow/workspace"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
@@ -91,6 +93,8 @@ func scopeBannerLine(scope workspace.Scope) string {
 type commitOptions struct {
 	Repos            []string // --repo values (repeatable)
 	Paths            []string // --paths values; each may hold several whitespace-separated paths (see splitPaths)
+	PathsFrom        string   // --paths-from: a file (or - for stdin) with one path per line
+	listedPaths      []string // the paths read from PathsFrom
 	Yes              bool
 	All              bool
 	IncludeUntracked bool
@@ -103,19 +107,22 @@ type commitOptions struct {
 func newCommitCmd() *cobra.Command {
 	opts := commitOptions{}
 	cmd := &cobra.Command{
-		Use:   `commit [--repo <name>]... [--paths "<paths>"] [--yes] [--all] [--include-untracked] [--no-push] [--files-only] ["<message>"]`,
+		Use:   `commit [--repo <name>]... [--paths "<paths>" | --paths-from <file|->] [--yes] [--all] [--include-untracked] [--no-push] [--files-only] ["<message>"]`,
 		Short: "Commit, pull, and push every dirty repo in scope",
 		Long: `Iterate every repo in scope (the current repo by default; every workspace
 folder with --workspace — see "Mode: …" banner). For each dirty repo,
 stage changes, prompt for confirmation (y/N), and commit with the supplied
-message. When the branch has an upstream, pull --rebase after the commit and
-then push. The pull is ` + "`git fetch <remote> <branch>`" + ` then
-` + "`git rebase <remote>/<branch>`" + `, so it never reads FETCH_HEAD (which a
-concurrent fetch, e.g. an IDE auto-fetch, can rewrite). When a pull or push
-fails, the remote ref is checked: a commit already on it counts as pushed.
-When the branch has no upstream (e.g. local-only rehearsal branches), commit locally and skip the pull/push — the operator is told
-"(local only — no upstream branch)". Clean repos with no upstream are
-counted as idle since neither commit nor sync can occur.
+message. Then pull and push exactly as ` + "`gh optivem sync`" + ` does: the clone's
+branchingStrategy setting decides how, a conflict where both sides only added
+lines keeps both, any other conflict is aborted and the commit stays local. When
+a pull or push fails, the remote ref is checked: a commit already on it counts
+as pushed. A clone with no origin, a detached HEAD or a rehearsal/* branch is
+committed locally only. With scaled-trunk-based or feature-branching, a commit on
+the default branch is refused, naming the work branch to create.
+
+Staging, commit, pull and push run under the clone's lock, shared with
+` + "`gh optivem sync`" + `. A leftover .git/index.lock fails the repo with the fix in the
+message; it is never removed.
 
 A commit message is required when any iterated repo has dirty changes.
 ` + "`--trailer`" + ` lines join the message's trailer block (no blank line inside
@@ -129,9 +136,14 @@ staged (` + "`git mv`" + `, ` + "`git rm`" + `) is accepted and committed as sta
 With ` + pathsFlag + `, changes outside the paths (e.g. another session's work in
 the same clone) stay uncommitted and do not block the push: the upstream is
 fetched and, when it has nothing new, the commit is pushed with no pull;
-otherwise ` + "`git rebase --autostash <remote>/<branch>`" + ` runs first. If
+otherwise the rebase or merge runs with ` + "`--autostash`" + `. Changes already staged
+outside the paths stay staged. If
 re-applying the autostash conflicts, git keeps the stash; the stash ref is
 reported and the repo counts as committed but NOT pushed.
+
+` + "`--paths-from <file>`" + ` (or ` + "`-`" + ` for stdin) reads one path per line, so a name with a
+space works and no list is too long for the command line. A mode change staged
+with ` + "`git update-index --chmod`" + ` is committed when only the listed paths are staged.
 
 ` + "`--no-push`" + ` commits locally only: no pull and no push, so the commit can be
 reviewed before it is pushed (a clean repo is not synced either).
@@ -145,7 +157,10 @@ so nothing is ever staged silently under automation:
   • a blanket ` + "`git add -A`" + ` requires ` + "`--all`" + ` — otherwise pass ` + pathsFlag + ` to
     stage only the files you touched (the surgical, drift-proof form);
   • staging untracked files additionally requires ` + "`--include-untracked`" + `.
-Interactively neither flag is needed: you confirm against the printed file list.`,
+Interactively neither flag is needed: you confirm against the printed file list.
+
+Exit codes: 0 ok, 1 a repo failed, 6 a conflict (aborted, the commit stays
+local), 7 refused. With several repos: 6 if any conflicted, else 7, else 1.`,
 		Example: `  gh optivem commit "Update settings"
   gh optivem commit --repo myrepo "Fix bug"
   gh optivem commit --repo myrepo --paths "system/monolith/java" "fix(monolith-java)"
@@ -156,6 +171,7 @@ Interactively neither flag is needed: you confirm against the printed file list.
 			if len(args) > 0 {
 				msg = args[0]
 			}
+			exitOnError(opts.loadPathsFrom(os.Stdin))
 			exitOnError(commitPathsRepoError(opts))
 			exitOnError(validateTrailers(opts.Trailers))
 			opts.Approval = cmdctx.Approval(cmd)
@@ -163,7 +179,8 @@ Interactively neither flag is needed: you confirm against the printed file list.
 		},
 	}
 	cmd.Flags().StringArrayVar(&opts.Repos, "repo", nil, "Only operate on the named repo; repeatable (--repo a --repo b operates on exactly those repos, in workspace order); each is looked up among the workspace repos; a path to a workspace clone also works; an unknown value is an error and fails before any repo is touched (implies --workspace)")
-	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires exactly one --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space cannot be passed`)
+	cmd.Flags().StringArrayVar(&opts.Paths, "paths", nil, `Stage only these paths (requires exactly one --repo). Separate paths with spaces or commas, or repeat the flag: --paths "a b", --paths a,b and --paths a --paths b are equivalent. Only \, (backslash comma, a comma inside a file name) is special; a name containing a space needs --paths-from`)
+	cmd.Flags().StringVar(&opts.PathsFrom, "paths-from", "", "Read the paths to stage from this file, or - for stdin: one path per line, taken as it is (spaces and commas included); adds to --paths and, like it, requires exactly one --repo")
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false, "Skip per-repo confirmation (required without a TTY). Per-command primitive — kept separate from the global --auto policy: the prompt is registered at the `human` tier, which no reachable --confirm floor auto-yeses, so `commit --yes \"msg\"` is the only way for a script to skip it.")
 	cmd.Flags().BoolVar(&opts.All, "all", false,
 		"With --yes, stage all tracked changes (git add -A scope). Required when neither --paths nor a single --repo is given — a blanket stage is opt-in for scripted callers, the same foot-gun guard as --include-untracked. No effect interactively or with --paths.")
@@ -218,114 +235,125 @@ func printCommitBanner(scope workspace.Scope, msg string, opts commitOptions) {
 	fmt.Println(workspaceSeparator)
 }
 
-// commitAndSyncRepo handles one repo: commit first, then pull, then push,
-// recording the terminal outcome in c.
+// commitAndSyncRepo handles one repo under its clone lock: commit first, then
+// pull and push (integrateRepo), recording the terminal outcome in c. A repo
+// that is refused, blocked or not integrated is recorded and the run goes on;
+// any other commit error is returned.
+//
+// Committing before pulling keeps a conflict over a real commit, never over a
+// stash. A declined commit skips the sync entirely: nothing happens.
 func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) error {
-	hasUp := hasUpstream(repo)
+	release, err := lockClone(repo)
+	if err != nil {
+		return err
+	}
+	defer release()
 	workingClean, err := workingTreeClean(repo)
 	if err != nil {
 		return fmt.Errorf("git status in %s: %w", repo, err)
 	}
-
-	// --no-push never pulls or pushes, so a clean repo has nothing to do.
-	if opts.NoPush {
-		hasUp = false
-	}
-
-	// Idle: nothing to do — no upstream to sync with and no local
-	// changes to commit. Skip the banner entirely.
-	if workingClean && !hasUp {
+	if workingClean && opts.NoPush {
 		c.idle++
 		return nil
 	}
 
 	fmt.Println()
 	fmt.Printf("--- %s ---\n", relOrSelf(repo))
-	fmt.Printf("  %s\n", tbdModeBanner(repo))
+	fmt.Printf("  %s\n", syncModeBanner(repo))
 
-	// Commit FIRST, then pull, then push. Order matters: pulling
-	// before committing on a dirty tree would require a stash
-	// detour (stash → pull → pop), and a pop conflict leaves a
-	// half-applied working tree plus a leftover stash entry —
-	// classic silent footgun. Commit-first guarantees the tree is
-	// clean before any pull/push touches it, so a rebase conflict
-	// is over a real commit the operator can `git rebase --abort`
-	// cleanly, with no stash detritus to chase.
+	if !workingClean {
+		if r := commitBlocked(repo, msg); !r.ok() {
+			c.notCommitted++
+			c.tally.add(r.state)
+			fmt.Printf("  ⚠ Not committed — %s\n", r.msg)
+			return nil
+		}
+	}
 	didCommit, err := commitOneRepo(repo, msg, opts)
 	if err != nil {
 		return err
 	}
-
-	// Pull + push only when the tree is clean — i.e. the repo was
-	// already clean, or our commit just landed. A declined commit
-	// on a dirty repo skips sync entirely; rerun after dealing
-	// with the dirty state. This is the behaviour change the new
-	// order enforces: declined = nothing happens, no hidden
-	// pull/push side-effect.
-	// On a pull/rebase or push failure we no longer abort the whole
-	// run. If our commit already landed, the repo is committed-but-
-	// unpushed: name it distinctly (so the operator knows to finish the
-	// push) and keep going for the remaining repos — a stranded commit
-	// in one repo is independent of the others. runCommit returns a
-	// non-zero error at the end when any repo was stranded, so the
-	// overall exit code still fails loud.
-	//
-	// The one exception to "the tree is clean after our commit" is a
-	// --paths commit in a clone another session is also editing: the
-	// changes outside --paths are not ours to commit, so the sync runs in
-	// autostash mode (see pullAndPushRepo) instead of stranding the commit.
-	autostash := false
-	if didCommit && opts.hasPaths() && !workingClean {
-		clean, err := workingTreeClean(repo)
-		if err != nil {
-			return fmt.Errorf("git status in %s: %w", repo, err)
-		}
-		autostash = !clean
+	if opts.NoPush || (!didCommit && !workingClean) {
+		recordCommitOutcome(c, opts, didCommit, syncResult{state: syncLocal})
+		return nil
 	}
-	didPush := false
-	if hasUp && (didCommit || workingClean) {
-		holder, path, held, err := pushHold(repo)
-		if err != nil {
-			recordHoldCheckFailure(c, didCommit, err)
-			return nil
-		}
-		if held {
-			recordHeldOutcome(c, didCommit, holder, path)
-			return nil
-		}
-		if !pullAndPushRepo(repo, didCommit, autostash, c) {
-			return nil
-		}
-		didPush = true
+	// The tree may still hold another session's work (a --paths commit), which
+	// rides through the integration in an autostash.
+	r := integrateRepo(repo, true)
+	if !r.ok() {
+		reportSyncFailure(repo, didCommit, r, c)
+		return nil
 	}
-
-	recordCommitOutcome(c, opts, didCommit, didPush, workingClean)
+	recordCommitOutcome(c, opts, didCommit, r)
 	return nil
 }
 
+// commitBlocked reports why nothing may be committed in repo: its
+// branchingStrategy keeps commits off the default branch, or git's index is
+// locked. An ok result means go on.
+func commitBlocked(repo, msg string) syncResult {
+	strategy, err := branchingStrategy(repo)
+	if err != nil {
+		return syncResult{state: syncFailed, msg: err.Error()}
+	}
+	branch := currentBranch(repo)
+	if strategy != pluginsettings.TrunkBased && branch == originDefaultBranch(repo) {
+		return syncResult{state: syncRefused, msg: fmt.Sprintf("refused: branchingStrategy is %s, so nothing is committed on %s; switch to a work branch first: git -C %q switch -c %s", strategy, branch, repo, workBranchName(msg))}
+	}
+	lock, err := gitPath(repo, "index.lock")
+	if err != nil {
+		return syncResult{state: syncFailed, msg: err.Error()}
+	}
+	// Never removed here: a live git process may hold it.
+	if _, err := os.Lstat(lock); err == nil {
+		return syncResult{state: syncFailed, msg: fmt.Sprintf("%s exists. If no git process is running in this clone, remove it (rm %q) and run again; otherwise wait for that process", lock, lock)}
+	}
+	return syncResult{}
+}
+
+var (
+	issueRefRe  = regexp.MustCompile(`#(\d+)\b`)
+	slugBreakRe = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+// workBranchName suggests the work branch for a commit message:
+// issue-<N>-<slug>, with the ticket it names and its first words.
+func workBranchName(msg string) string {
+	subject := commitSubject(msg)
+	m := issueRefRe.FindStringSubmatch(subject)
+	text, _, _ := strings.Cut(subject, " (")
+	words := strings.FieldsFunc(slugBreakRe.ReplaceAllString(strings.ToLower(text), "-"), func(r rune) bool { return r == '-' })
+	if m == nil || len(words) == 0 {
+		return "issue-<N>-<slug>"
+	}
+	return "issue-" + m[1] + "-" + strings.Join(words[:min(len(words), 5)], "-")
+}
+
 // recordCommitOutcome counts and prints the terminal outcome of one repo whose
-// sync (if any) succeeded.
-func recordCommitOutcome(c *commitCounts, opts commitOptions, didCommit, didPush, workingClean bool) {
+// integration (if any) did not fail.
+func recordCommitOutcome(c *commitCounts, opts commitOptions, didCommit bool, r syncResult) {
+	pushed := r.state == syncDone
 	switch {
-	case didCommit && didPush:
+	case didCommit && pushed:
 		c.committed++
 		c.pushed++
-		fmt.Println("  ✓ Pulled and pushed")
-	case didCommit && !didPush:
+		fmt.Printf("  ✓ %s\n", r.line())
+	case didCommit && opts.NoPush:
 		c.committed++
 		c.localOnly++
-		if opts.NoPush {
-			fmt.Println("  ✓ Committed (not pushed — --no-push)")
-		} else {
-			fmt.Println("  ✓ Committed (local only — no upstream branch)")
-		}
-	case !didCommit && workingClean:
+		fmt.Println("  ✓ Committed (not pushed — --no-push)")
+	case didCommit:
+		c.committed++
+		c.localOnly++
+		fmt.Printf("  ✓ Committed, not pushed — %s\n", r.line())
+	case pushed:
 		c.cleanSynced++
-		fmt.Println("  ✓ Pulled and pushed (clean)")
+		fmt.Printf("  ✓ %s (clean)\n", r.line())
+	case r.msg != "":
+		c.idle++
+		fmt.Printf("  ✓ Clean, %s\n", r.line())
 	default:
 		// Dirty + declined. "✗ Skipped" already printed by commitOneRepo.
-		// No pull/push attempted — the tree is still dirty and
-		// we refuse to stash it away under the operator.
 		c.declined++
 	}
 }
@@ -366,72 +394,8 @@ func pushHoldLine(holder, path string) string {
 	return fmt.Sprintf("not pulled or pushed: pull held by %s (%s; that run integrates with sync.sh --release)", holder, path)
 }
 
-// recordHeldOutcome counts and prints a repo whose pull and push were refused
-// because its clone is held: a commit that landed stays local.
-func recordHeldOutcome(c *commitCounts, didCommit bool, holder, path string) {
-	if didCommit {
-		c.committed++
-		c.localOnly++
-		fmt.Printf("  ✓ Committed, %s\n", pushHoldLine(holder, path))
-		return
-	}
-	c.idle++
-	fmt.Printf("  ✓ Clean, %s\n", pushHoldLine(holder, path))
-}
-
-// recordHoldCheckFailure counts and prints a repo whose push hold could not be
-// checked: it is a failure, and nothing is pulled or pushed.
-func recordHoldCheckFailure(c *commitCounts, didCommit bool, err error) {
-	if didCommit {
-		c.committed++
-		c.committedNotPushed++
-		fmt.Printf("  ⚠ Committed but NOT pulled or pushed — the push hold could not be checked: %v\n", err)
-		return
-	}
-	c.syncFailed++
-	fmt.Printf("  ⚠ Not synced — the push hold could not be checked: %v\n", err)
-}
-
-// pullAndPushRepo pulls (rebase) then pushes repo. On failure it records the
-// stranded/sync-failed outcome in c, prints the warning, and returns false.
-//
-// autostash is set only for a --paths commit whose tree is still dirty
-// outside --paths (another session's uncommitted work). Then the upstream is
-// fetched first: when HEAD already contains it, the push needs no pull and
-// the foreign changes are never touched; otherwise the pull (and any push
-// retry pull) runs with --autostash so the foreign changes ride through it.
-func pullAndPushRepo(repo string, didCommit, autostash bool, c *commitCounts) bool {
-	pull := pullRebaseUpstream
-	pullStep := "pull/rebase"
-	if autostash {
-		pull = pullRebaseUpstreamAutostash
-		pullStep = "pull/rebase --autostash"
-		upToDate, err := headContainsUpstream(repo)
-		if err != nil {
-			reportSyncFailure(repo, "fetch", didCommit, err, c)
-			return false
-		}
-		if upToDate {
-			fmt.Println("  (upstream has nothing new — pushing without a pull; uncommitted changes outside --paths left as they are)")
-		} else {
-			fmt.Println("  (uncommitted changes outside --paths — pulling with --autostash)")
-			if err := pull(repo); err != nil {
-				reportSyncFailure(repo, pullStep, didCommit, err, c)
-				return false
-			}
-		}
-	} else if err := pull(repo); err != nil {
-		reportSyncFailure(repo, pullStep, didCommit, err, c)
-		return false
-	}
-	if err := pushWithPullRetry(repo, pull); err != nil {
-		reportSyncFailure(repo, "push", didCommit, err, c)
-		return false
-	}
-	return true
-}
-
-func reportSyncFailure(repo, step string, didCommit bool, err error, c *commitCounts) {
+// reportSyncFailure records and prints a repo whose integration failed.
+func reportSyncFailure(repo string, didCommit bool, r syncResult, c *commitCounts) {
 	// Check the remote ref rather than assuming a failed step means nothing
 	// shipped: the commit may already be on the remote (e.g. pushed by an
 	// earlier run) even though this pull or push failed.
@@ -439,19 +403,20 @@ func reportSyncFailure(repo, step string, didCommit bool, err error, c *commitCo
 	if didCommit && known && on {
 		c.committed++
 		c.pushed++
-		fmt.Printf("  ⚠ %s failed: %v\n", step, err)
+		fmt.Printf("  ⚠ %s\n", r.line())
 		fmt.Println("  ✓ The commit is already on the remote branch — nothing left to push")
 		return
 	}
+	c.tally.add(r.state)
 	if didCommit {
 		c.committed++
 		c.committedNotPushed++
-		fmt.Printf("  ⚠ Committed but NOT pushed — %s failed: %v\n", step, err)
-		fmt.Printf("     Finish the push: re-run `gh optivem commit`, or `git -C %s push`.\n", repo)
+		fmt.Printf("  ⚠ Committed but NOT pushed — %s\n", r.line())
+		fmt.Println("     The commit is kept locally. Once that is fixed, finish with `gh optivem sync`.")
 		return
 	}
 	c.syncFailed++
-	fmt.Printf("  ⚠ Not synced — %s failed (nothing committed locally): %v\n", step, err)
+	fmt.Printf("  ⚠ Not synced (nothing committed locally) — %s\n", r.line())
 	if hint := remoteHasHeadHint(known, on); hint != "" {
 		fmt.Println(hint)
 	}
@@ -501,10 +466,7 @@ func runCommit(msg string, opts commitOptions) error {
 	fmt.Println(workspaceSeparator)
 	// Fail loud on any stranded/failed repo so scripted callers see a
 	// non-zero exit — the per-repo warnings above name each one.
-	if c.committedNotPushed > 0 || c.syncFailed > 0 {
-		return fmt.Errorf("%d repo(s) committed but not pushed, %d sync failure(s) — see the per-repo warnings above", c.committedNotPushed, c.syncFailed)
-	}
-	return nil
+	return c.tally.err()
 }
 
 // selectCommitRepos narrows folders to the repos named by --repo (none keeps
@@ -606,6 +568,8 @@ type commitCounts struct {
 	cleanSynced        int // clean tree WITH upstream — pull+push ran, no commit attempted
 	idle               int // clean tree, no upstream — nothing to do
 	syncFailed         int // clean tree WITH upstream — pull/push failed, nothing committed
+	notCommitted       int // dirty tree, commit refused or blocked — nothing happened
+	tally              syncTally
 }
 
 // commitSummaryLine renders the one-line breakdown printed at the end of
@@ -624,6 +588,9 @@ func commitSummaryLine(c commitCounts) string {
 	}
 	if c.syncFailed > 0 {
 		problems = append(problems, fmt.Sprintf("%d sync failure(s)", c.syncFailed))
+	}
+	if c.notCommitted > 0 {
+		problems = append(problems, fmt.Sprintf("%d NOT committed", c.notCommitted))
 	}
 	if len(problems) > 0 {
 		line += "\n  ⚠ " + strings.Join(problems, ", ") + " — see the per-repo warnings above."
@@ -708,10 +675,10 @@ func restoreIndex(path string, data []byte, existed bool) error {
 // commitPathsInRepo is the --paths branch of commitOneRepo: stage only the
 // given paths, confirm, and commit.
 func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, err error) {
-	pathArgs := splitPaths(opts.Paths...)
+	pathArgs := opts.paths()
 	if opts.FilesOnly {
 		if err := refuseDirPaths(repo, pathArgs); err != nil {
-			return false, err
+			return false, &codedError{code: exitRefused, err: err}
 		}
 	}
 	// -A (pathspec-scoped) also stages deletions under the paths. A path
@@ -744,29 +711,30 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 		}
 	}()
 	if len(addArgs) > 0 {
-		if err := runGit(repo, append([]string{"add", "-A", "--"}, addArgs...)...); err != nil {
+		if err := runGitPaths(repo, addArgs, "add", "-A"); err != nil {
 			return false, fmt.Errorf("git add in %s: %w", repo, err)
 		}
 	}
-	cleanCached, err := gitCachedClean(repo)
+	mine, foreign, modeChange, err := splitStaged(repo, pathArgs)
 	if err != nil {
-		return false, fmt.Errorf("git diff --cached in %s: %w", repo, err)
+		return false, err
 	}
-	if cleanCached {
+	if len(mine) == 0 {
 		return false, reportNothingStaged(repo, pathArgs, opts)
 	}
 	if msg == "" {
 		return false, errMissingMsg()
 	}
-	staged, err := captureGit(repo, "diff", gitFlagCached, gitFlagNameOnly)
-	if err != nil {
-		return false, fmt.Errorf("git diff in %s: %w", repo, err)
+	if err := refuseGenericMessage(msg, opts.Trailers, mine); err != nil {
+		return false, &codedError{code: exitRefused, err: err}
 	}
-	if err := refuseGenericMessage(msg, opts.Trailers, strings.Split(strings.TrimSpace(staged), "\n")); err != nil {
-		return false, err
+	// A commit limited to paths takes each file's mode from the working tree,
+	// so with core.filemode=false it would drop a mode staged in the index.
+	if len(foreign) > 0 && modeChange != "" {
+		return false, fmt.Errorf("the mode change of %s in %s can only be committed when nothing else is staged, but %s is; unstage it (git restore --staged <file>) and run again", modeChange, repo, foreign[0])
 	}
-	if err := printStagedNames(repo); err != nil {
-		return false, err
+	for _, f := range mine {
+		fmt.Printf("  %s\n", f)
 	}
 	ok, err := confirmCommit(repo, opts)
 	if err != nil {
@@ -777,11 +745,84 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 		fmt.Println("  ✗ Skipped (unstaged)")
 		return false, nil
 	}
-	if err := runGitCommit(repo, msg, opts.Trailers); err != nil {
+	if len(foreign) > 0 {
+		// Something outside the paths is staged: leave it staged.
+		err = runGitPaths(repo, pathArgs, "commit", "-m", commitMessage(msg, opts.Trailers), "--only")
+		if err != nil {
+			err = fmt.Errorf("git commit in %s: %w", repo, err)
+		}
+	} else {
+		err = runGitCommit(repo, msg, opts.Trailers)
+	}
+	if err != nil {
 		return false, err
 	}
 	fmt.Println("  ✓ Committed")
 	return true, nil
+}
+
+// splitStaged splits the staged files of repo into those under paths (mine)
+// and the rest (foreign). modeChange names a file of mine whose executable bit
+// is staged but not visible in the working tree (core.filemode=false), or "".
+func splitStaged(repo string, paths []string) (mine, foreign []string, modeChange string, err error) {
+	args := []string{"diff", gitFlagCached, "--no-renames", "--raw", "-z"}
+	all, err := captureGit(repo, args...)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("git diff --cached in %s: %w", repo, err)
+	}
+	listed := map[string]bool{}
+	for chunk := range slices.Chunk(paths, pathChunk) {
+		out, err := captureGit(repo, append(append(args, "--"), chunk...)...)
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("git diff --cached in %s: %w", repo, err)
+		}
+		for _, e := range rawEntries(out) {
+			listed[e.file] = true
+		}
+	}
+	filemode, _ := captureGit(repo, "config", "--type=bool", "--get", "core.filemode")
+	for _, e := range rawEntries(all) {
+		if !listed[e.file] {
+			foreign = append(foreign, e.file)
+			continue
+		}
+		mine = append(mine, e.file)
+		changed := e.newMode == "100755" && e.oldMode != "100755" || e.newMode == "100644" && e.oldMode == "100755"
+		if modeChange == "" && changed && strings.TrimSpace(filemode) == "false" {
+			modeChange = e.file
+		}
+	}
+	return mine, foreign, modeChange, nil
+}
+
+type rawEntry struct{ oldMode, newMode, file string }
+
+// rawEntries parses `git diff --raw -z --no-renames`.
+func rawEntries(out string) []rawEntry {
+	var entries []rawEntry
+	parts := strings.Split(out, "\x00")
+	for i := 0; i+1 < len(parts); i += 2 {
+		f := strings.Fields(strings.TrimPrefix(parts[i], ":"))
+		if len(f) >= 2 {
+			entries = append(entries, rawEntry{oldMode: f[0], newMode: f[1], file: parts[i+1]})
+		}
+	}
+	return entries
+}
+
+// pathChunk is how many paths go on one command line where git reads none from
+// a file.
+const pathChunk = 50
+
+// runGitPaths runs a git command that takes a pathspec, passing paths on stdin
+// so the list never outgrows the command line.
+func runGitPaths(repo string, paths []string, args ...string) error {
+	full := append(append([]string{"-C", repo}, args...), "--pathspec-from-file=-", "--pathspec-file-nul")
+	cmd := exec.Command("git", full...)
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
 }
 
 // refuseDirPaths is the --files-only check: an error for the first path that
@@ -800,28 +841,18 @@ func refuseDirPaths(repo string, pathArgs []string) error {
 // submodule with a dirty worktree, which git add cannot stage) must not read
 // as success.
 func reportNothingStaged(repo string, pathArgs []string, opts commitOptions) error {
-	dirty, err := captureGit(repo, append([]string{"status", "--porcelain", "--"}, pathArgs...)...)
-	if err != nil {
-		return fmt.Errorf("git status in %s: %w", repo, err)
+	var dirty string
+	for chunk := range slices.Chunk(pathArgs, pathChunk) {
+		out, err := captureGit(repo, append([]string{"status", "--porcelain", "--"}, chunk...)...)
+		if err != nil {
+			return fmt.Errorf("git status in %s: %w", repo, err)
+		}
+		dirty += out
 	}
 	if strings.TrimSpace(dirty) != "" {
 		return fmt.Errorf("nothing was committed in %s: --paths %s have changes that git add could not stage:\n%s", repo, opts.pathsLabel(), strings.TrimRight(dirty, "\r\n"))
 	}
 	return fmt.Errorf("nothing was committed in %s: --paths %s have no changes to commit (unchanged, or already committed)", repo, opts.pathsLabel())
-}
-
-// printStagedNames prints the staged file names of repo, one per line.
-func printStagedNames(repo string) error {
-	out, err := captureGit(repo, "diff", gitFlagCached, gitFlagNameOnly)
-	if err != nil {
-		return fmt.Errorf("git diff in %s: %w", repo, err)
-	}
-	for line := range strings.SplitSeq(strings.TrimRight(out, "\n"), "\n") {
-		if line != "" {
-			fmt.Printf("  %s\n", line)
-		}
-	}
-	return nil
 }
 
 // untrackedRefusalError builds the --yes refusal error naming the untracked
@@ -853,7 +884,7 @@ func commitAllInRepo(repo, msg string, opts commitOptions) (bool, error) {
 		return false, errMissingMsg()
 	}
 	if err := refuseGenericMessage(msg, opts.Trailers, statusFiles(status)); err != nil {
-		return false, err
+		return false, &codedError{code: exitRefused, err: err}
 	}
 	fmt.Print(status)
 	if !strings.HasSuffix(status, "\n") {
@@ -1686,7 +1717,7 @@ func runGit(repo string, args ...string) error {
 
 // runGitTeeStderr runs `git -C <repo> <args...>`, streams stderr to the
 // operator AND returns it as a string so the caller can pattern-match on
-// rejection messages. Used by pushWithRebaseRetry to detect non-fast-forward
+// rejection messages. Used by pushWithPullRetry to detect non-fast-forward
 // rejection without losing the operator's view of what git said.
 func runGitTeeStderr(repo string, args ...string) (string, error) {
 	full := append([]string{"-C", repo}, args...)
@@ -1698,19 +1729,11 @@ func runGitTeeStderr(repo string, args ...string) (string, error) {
 	return captured.String(), err
 }
 
-// pushWithRebaseRetry runs `git push` in repo, with up to maxPushAttempts
+// pushWithPullRetry runs `git push` in repo, with up to maxPushAttempts
 // attempts when the push is rejected for being non-fast-forward (e.g. the bot
 // landed `Bump VERSION ...` on main between our pull and push — see
-// docs/tbd.md:151-169). On rejection, runs `git pull --rebase` and retries.
-// Non-rejection errors (auth, network, etc.) are not retried — another pull
-// won't fix them.
-func pushWithRebaseRetry(repo string) error {
-	return pushWithPullRetry(repo, pullRebaseUpstream)
-}
-
-// pushWithPullRetry is pushWithRebaseRetry with the retry pull supplied by
-// the caller: pullRebaseUpstream for a clean tree, pullRebaseUpstreamAutostash
-// for a --paths commit whose tree is still dirty outside --paths.
+// docs/tbd.md). On rejection it runs pull and retries. Non-rejection errors
+// (auth, network, etc.) are not retried — another pull won't fix them.
 func pushWithPullRetry(repo string, pull func(string) error) error {
 	if err := mainForcePushGuard(repo); err != nil {
 		return err
@@ -1756,37 +1779,6 @@ func (e *autostashConflictError) Error() string {
 		e.repo, ref, e.repo)
 }
 
-// pullRebaseUpstreamAutostash is pullRebaseUpstream with --autostash, for a
-// tree that still holds another session's uncommitted changes. A conflicting
-// autostash pop exits 0 in git, so it is detected by the stash ref moving (or
-// git's own message) and returned as *autostashConflictError.
-func pullRebaseUpstreamAutostash(repo string) error {
-	remote, branch, err := upstreamRemoteBranch(repo)
-	if err != nil {
-		return err
-	}
-	before, err := stashTip(repo)
-	if err != nil {
-		return err
-	}
-	target, err := fetchUpstreamRef(repo, remote, branch)
-	if err != nil {
-		return err
-	}
-	stderr, err := runGitTeeStderr(repo, "rebase", "--autostash", target)
-	if err != nil {
-		return fmt.Errorf("git rebase --autostash %s in %s: %w", target, repo, err)
-	}
-	after, err := stashTip(repo)
-	if err != nil {
-		return err
-	}
-	if (after != "" && after != before) || strings.Contains(stderr, "Applying autostash resulted in conflicts") {
-		return &autostashConflictError{repo: repo, stashSHA: after}
-	}
-	return nil
-}
-
 // stashTip returns the object name refs/stash points at, or "" when the repo
 // has no stash.
 func stashTip(repo string) (string, error) {
@@ -1795,29 +1787,6 @@ func stashTip(repo string) (string, error) {
 		return "", fmt.Errorf("git for-each-ref refs/stash in %s: %w", repo, err)
 	}
 	return strings.TrimSpace(out), nil
-}
-
-// headContainsUpstream fetches the current branch's upstream into its
-// remote-tracking ref (fetchUpstreamRef, as in pullRebaseUpstream) and reports whether HEAD already
-// contains it — i.e. a push needs no pull first.
-func headContainsUpstream(repo string) (bool, error) {
-	remote, branch, err := upstreamRemoteBranch(repo)
-	if err != nil {
-		return false, err
-	}
-	target, err := fetchUpstreamRef(repo, remote, branch)
-	if err != nil {
-		return false, err
-	}
-	err = exec.Command("git", "-C", repo, "merge-base", "--is-ancestor", target, "HEAD").Run()
-	if err == nil {
-		return true, nil
-	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == 1 {
-		return false, nil
-	}
-	return false, fmt.Errorf("git merge-base --is-ancestor %s HEAD in %s: %w", target, repo, err)
 }
 
 // pullRebaseUpstream is the pull --rebase of the current branch, split into
@@ -1986,7 +1955,7 @@ func tbdModeBanner(repo string) string {
 // local has diverged from the upstream in a way that would require a
 // force-push (commits on both sides of HEAD...@{u}). Defense-in-depth for
 // docs/tbd.md's "never force-push main" rule — the retry loop in
-// pushWithRebaseRetry brings origin into local on a normal non-fast-forward
+// pushWithPullRetry brings origin into local on a normal non-fast-forward
 // rejection, so this guard only fires for the actually-dangerous case
 // (e.g. an accidental `git reset` of an already-pushed main).
 func mainForcePushGuard(repo string) error {
@@ -2029,22 +1998,6 @@ func captureGit(repo string, args ...string) (string, error) {
 	cmd := exec.Command("git", full...)
 	out, err := cmd.Output()
 	return string(out), err
-}
-
-// gitCachedClean returns true when `git diff --cached --quiet` exits zero —
-// i.e. nothing is staged.
-func gitCachedClean(repo string) (bool, error) {
-	full := []string{"-C", repo, "diff", gitFlagCached, gitFlagQuiet}
-	cmd := exec.Command("git", full...)
-	err := cmd.Run()
-	if err == nil {
-		return true, nil
-	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == 1 {
-		return false, nil
-	}
-	return false, err
 }
 
 // hasUpstream reports whether the repo's current branch has a remote tracking
@@ -2109,6 +2062,10 @@ func splitPaths(values ...string) []string {
 func pathsToAdd(repo string, paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
+		if st, err := os.Lstat(filepath.Join(repo, p)); err == nil && !st.IsDir() {
+			out = append(out, p)
+			continue
+		}
 		present, err := captureGit(repo, "ls-files", gitFlagCached, "--others", "--", p)
 		if err != nil {
 			return nil, fmt.Errorf("git ls-files %s in %s: %w", p, repo, err)
@@ -2129,12 +2086,44 @@ func pathsToAdd(repo string, paths []string) ([]string, error) {
 
 // hasPaths reports whether --paths named at least one path.
 func (o commitOptions) hasPaths() bool {
-	return len(splitPaths(o.Paths...)) > 0
+	return len(o.paths()) > 0
+}
+
+// paths is the --paths and --paths-from list.
+func (o commitOptions) paths() []string {
+	return append(splitPaths(o.Paths...), o.listedPaths...)
+}
+
+// loadPathsFrom reads the --paths-from file, one path per line. A list that
+// names no path is an error: it must not turn into a commit of everything.
+func (o *commitOptions) loadPathsFrom(stdin io.Reader) error {
+	if o.PathsFrom == "" {
+		return nil
+	}
+	var data []byte
+	var err error
+	if o.PathsFrom == "-" {
+		data, err = io.ReadAll(stdin)
+	} else {
+		data, err = os.ReadFile(o.PathsFrom)
+	}
+	if err != nil {
+		return fmt.Errorf("read --paths-from %s: %w", o.PathsFrom, err)
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if line = strings.TrimSuffix(line, "\r"); line != "" {
+			o.listedPaths = append(o.listedPaths, line)
+		}
+	}
+	if len(o.listedPaths) == 0 {
+		return fmt.Errorf("--paths-from %s names no path", o.PathsFrom)
+	}
+	return nil
 }
 
 // pathsLabel renders the --paths list space-separated for status lines.
 func (o commitOptions) pathsLabel() string {
-	return strings.Join(splitPaths(o.Paths...), " ")
+	return strings.Join(o.paths(), " ")
 }
 
 // repoBaseName returns the last path segment of repo for --repo matching.

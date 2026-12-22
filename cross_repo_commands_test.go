@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -589,7 +588,7 @@ func initBareAndClone(t *testing.T) (origin, clone string) {
 	return origin, clone
 }
 
-func TestPushWithRebaseRetry_LosesRace_RecoversAndPushes(t *testing.T) {
+func TestPushWithPullRetry_LosesRace_RecoversAndPushes(t *testing.T) {
 	origin, a := initBareAndClone(t)
 
 	// Second clone simulates a teammate / bot pushing first.
@@ -616,8 +615,8 @@ func TestPushWithRebaseRetry_LosesRace_RecoversAndPushes(t *testing.T) {
 
 	// `a`'s push should now fail non-fast-forward, the retry loop should
 	// rebase onto origin/main and push again.
-	if err := pushWithRebaseRetry(a); err != nil {
-		t.Fatalf("pushWithRebaseRetry: %v", err)
+	if err := pushWithPullRetry(a, pullRebaseUpstream); err != nil {
+		t.Fatalf("pushWithPullRetry: %v", err)
 	}
 
 	// Both commits should be reachable from origin/main now.
@@ -794,20 +793,20 @@ func TestReportSyncFailure_ChecksRemoteRef(t *testing.T) {
 	mustGit(t, a, "commit", "-q", "-m", "mine")
 
 	var c commitCounts
-	reportSyncFailure(a, "pull/rebase", true, errors.New("boom"), &c)
+	reportSyncFailure(a, true, syncResult{state: syncFailed, msg: "boom"}, &c)
 	if c.committedNotPushed != 1 || c.pushed != 0 {
 		t.Fatalf("unpushed commit: want committedNotPushed=1 pushed=0, got %+v", c)
 	}
 
 	mustGit(t, a, "push", "-q", "origin", "main")
 	c = commitCounts{}
-	reportSyncFailure(a, "pull/rebase", true, errors.New("boom"), &c)
+	reportSyncFailure(a, true, syncResult{state: syncFailed, msg: "boom"}, &c)
 	if c.pushed != 1 || c.committed != 1 || c.committedNotPushed != 0 {
 		t.Fatalf("commit already on the remote: want pushed=1 committedNotPushed=0, got %+v", c)
 	}
 
 	c = commitCounts{}
-	reportSyncFailure(a, "pull/rebase", false, errors.New("boom"), &c)
+	reportSyncFailure(a, false, syncResult{state: syncFailed, msg: "boom"}, &c)
 	if c.syncFailed != 1 {
 		t.Fatalf("clean repo pull failure must stay a sync failure, got %+v", c)
 	}

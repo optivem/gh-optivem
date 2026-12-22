@@ -1005,7 +1005,9 @@ The default branch is never force-pushed. A repo with uncommitted changes to tra
 
 While it pulls and pushes, `sync` holds the clone's lock (`optivem.lock/pid` in the common git dir), shared with the optivem plugin's scripts: a second sync waits for the first, and a lock whose process is gone, or still held after `OPTIVEM_LOCK_STALE` seconds (default 120), is taken over. A clone owned by another implement run (`optivem-owner` in the git dir) prints a note and still syncs.
 
-`commit` and `sync` pull each repo with `git fetch <remote> <branch>` then `git rebase <remote>/<branch>` (`--autostash` for a `--paths` commit next to other uncommitted changes), never through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-fetch) cannot make the pull fail with "Cannot rebase onto multiple branches". A conflict still fails the repo and the run. When a pull or push fails, `commit` checks the remote ref: a commit that is already on the remote branch counts as pushed, not as "NOT pushed"; `sync` prints the same note when its own pull or push fails. On `main` each repo's status line reads ``trunk-based (on `main`)``; on another branch it reads ``trunk-based with short-lived PRs (on `<branch>`)``.
+`commit` commits first, then integrates with the same code as `sync`: the same strategies, added-lines rule and exit codes, all under the clone's lock. A clone with no `origin`, a detached HEAD or a `rehearsal/*` branch is committed locally only. With `scaled-trunk-based` or `feature-branching`, a commit on the default branch is refused (exit 7), naming the work branch to create. An existing `.git/index.lock` fails the repo with the fix in the message and is never removed. With `--paths`, uncommitted changes outside the paths ride through the pull in an autostash, and what was staged outside them is left out of the commit; a mode change staged with `git update-index --chmod` is committed when only the listed paths are staged. `--paths-from <file|->` reads one path per line, names with spaces included, with no limit on the list's length.
+
+The pull never goes through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-fetch) cannot make it fail with "Cannot rebase onto multiple branches". When a pull or push fails, `commit` checks the remote ref: a commit that is already on the remote branch counts as pushed, not as "NOT pushed"; `sync` prints the same note when its own pull or push fails.
 
 ```bash
 gh optivem commit "Update settings"                                     # stage, commit, pull, push the current repo
@@ -1016,6 +1018,7 @@ gh optivem commit --repo myrepo --paths "a b" "fix"                     # same a
 gh optivem commit --repo myrepo --paths "old new" "rename"              # --paths stages adds, edits and deletes under the paths (git add -A); an already staged git mv / git rm is accepted
 gh optivem commit --yes --all "Sync .claude"                            # skip the y/N confirmation; --all opts in to the blanket git add -A sweep
 gh optivem commit --yes "Sync .claude"                                  # ERROR: --yes refuses a blanket stage without --all (use --paths or --all)
+gh optivem commit --repo myrepo --paths-from files.txt "fix"            # the same from a file, or - for stdin: one path per line, spaces allowed
 gh optivem commit --repo myrepo --paths "a.go b.go" --no-push "fix"     # commit locally only: no pull, no push (review the commit before pushing)
 gh optivem commit --repo myrepo --paths "src" --files-only "fix"        # ERROR: --files-only refuses a directory in --paths (list the files instead)
 gh optivem sync                                                         # pull + push every repo in scope (no commit)
