@@ -25,6 +25,19 @@ import (
 const (
 	CtxKeyOpenQuestions      = "open-questions"
 	CtxKeyRefinementFeedback = "refinement-feedback"
+	// CtxKeyRefinementAnswered tells whether CtxKeyRefinementFeedback holds an
+	// answer of the Three Amigos: only then does the next round write up the
+	// criteria. Otherwise it prepares again on the open questions
+	// (optivem/gh-optivem#569).
+	CtxKeyRefinementAnswered = "refinement-answered"
+	// CtxKeyRefinementPrepared tells whether the preparer ran this round; false
+	// when the person declined its dispatch.
+	CtxKeyRefinementPrepared = "refinement-prepared"
+	// CtxKeyCriteriaAgreed is GATE_CRITERIA_AGREED's binding: the approved
+	// ticket holds its acceptance criteria.
+	CtxKeyCriteriaAgreed = "criteria-agreed"
+	// ctxKeyRefinementDiscovered is set by the first answer and stays set.
+	ctxKeyRefinementDiscovered = "refinement-discovered"
 )
 
 // refinementFeedbackPrompt is asked after the Three Amigos answer "no" at the
@@ -40,10 +53,22 @@ const refinementFeedbackPrompt = "The Three Amigos have not agreed yet. What did
 // open-questions is cleared: it is an optional output, so a value left over
 // from this round would otherwise be reported again after a round that raised
 // none.
+//
+// A round whose dispatch was declined prepared nothing, so there is nothing to
+// answer: the next round starts as this one did.
 func (a actions) recordRefinementFeedback(ctx *statemachine.Context) statemachine.Outcome {
+	if ctx.Get(CtxKeyRefinementPrepared) != true {
+		fmt.Fprintln(a.deps.Out.Phase, "The acceptance criteria preparer did not run, so its round starts again.")
+		return statemachine.Outcome{}
+	}
 	answer, err := a.deps.Prompter.Ask(refinementFeedbackPrompt)
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("record-refinement-feedback: read feedback: %w", err)}
+	}
+	answered := strings.TrimSpace(answer) != ""
+	ctx.Set(CtxKeyRefinementAnswered, answered)
+	if answered {
+		ctx.Set(ctxKeyRefinementDiscovered, true)
 	}
 	ctx.Set(CtxKeyRefinementFeedback, renderRefinementFeedback(answer, ctx.GetString(CtxKeyOpenQuestions)))
 	ctx.Unset(CtxKeyOpenQuestions)

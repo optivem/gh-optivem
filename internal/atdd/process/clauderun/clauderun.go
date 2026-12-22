@@ -239,6 +239,11 @@ type Options struct {
 	// section then renders as nothing.
 	RefinementFeedback string
 
+	// RefinementAnswered tells whether RefinementFeedback holds an answer of
+	// the Three Amigos ("refinement-answered" in ctx.State): the agent then
+	// writes up the criteria, else it prepares again.
+	RefinementAnswered bool
+
 	// Feedback is what the operator said should change when they answered
 	// "no" at an approve gate that redoes a step (`ask-for-changes: "true"`;
 	// plan 20261110-1130, Step 3a), stamped into ctx.State as "feedback" and
@@ -1076,7 +1081,7 @@ func renderPrompt(opts Options) (string, error) {
 	params["review-findings-section"] = renderReviewFindingsSection(opts.ReviewFindings)
 	// Always registered: empty (renders nothing) on the refiner's first round
 	// (plan 20261109-1255).
-	params["refinement-feedback-section"] = renderRefinementFeedbackSection(opts.RefinementFeedback)
+	params["refinement-feedback-section"] = renderRefinementFeedbackSection(opts.RefinementFeedback, opts.RefinementAnswered)
 	// Always registered: empty (renders nothing) unless the operator answered
 	// "no" at a redo gate and said what should change (plan 20261110-1130).
 	params["feedback-section"] = renderFeedbackSection(opts.Feedback)
@@ -1555,14 +1560,18 @@ func renderTraceabilitySection(scenarioCriteria string) string {
 
 // renderRefinementFeedbackSection renders the previous Align round's feedback
 // for the acceptance-criteria-preparer (plan 20261109-1255). Empty on the
-// first round, so the prompt shows no section.
-func renderRefinementFeedbackSection(feedback string) string {
+// first round, so the prompt shows no section. Only an answer of the Three
+// Amigos (answered) asks for the write-up; without one the agent prepares again
+// (optivem/gh-optivem#569).
+func renderRefinementFeedbackSection(feedback string, answered bool) string {
 	if strings.TrimSpace(feedback) == "" {
 		return ""
 	}
-	return "### Feedback from the previous round\n\n" +
-		"This is a refine round: the Three Amigos have met and have not approved yet. The feedback is what they settled in their discovery, or what they want changed in the criteria you wrote; anything you wrote is already in the parsed-concepts file. Write up the acceptance criteria from it and change nothing else; a question it does not answer stays an open question.\n\n" +
-		strings.TrimSpace(feedback) + "\n"
+	lead := "The Three Amigos have not answered yet. Prepare again: check the open questions below once more against the product, and apply the routine rule as in a first round. Write no criteria unless the story is routine.\n\n"
+	if answered {
+		lead = "This is a refine round: the Three Amigos have met and have not approved yet. The feedback is what they settled in their discovery, or what they want changed in the criteria you wrote; anything you wrote is already in the parsed-concepts file. Write up the acceptance criteria from it and change nothing else; a question it does not answer stays an open question.\n\n"
+	}
+	return "### Feedback from the previous round\n\n" + lead + strings.TrimSpace(feedback) + "\n"
 }
 
 // renderReferenceSection renders the pointer to the reference implementation

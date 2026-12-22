@@ -253,7 +253,10 @@ processes:
 	wrapHeadlessGateNames(eng)
 
 	for _, id := range []string{"HUMAN_REVIEW", "RECORD_REFINEMENT_FEEDBACK"} {
-		out := eng.Processes["main"].Nodes[id].Fn(statemachine.NewContext())
+		ctx := statemachine.NewContext()
+		// The feedback is only asked for after a round that prepared.
+		ctx.Set(actions.CtxKeyRefinementPrepared, true)
+		out := eng.Processes["main"].Nodes[id].Fn(ctx)
 		var pending *PendingHumanError
 		if !errors.Is(out.Err, ErrPendingHuman) || !errors.As(out.Err, &pending) || pending.Gate != id || pending.Question == "" {
 			t.Errorf("%s: want PendingHumanError naming the node with its question, got %v", id, out.Err)

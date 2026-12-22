@@ -175,15 +175,16 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("request-review-revision", a.requestReviewRevision)
 	r.Register("summarize-review", a.summarizeReview)
 	// Align loop in refine-backlog-item (plan 20261109-1255). record-
-	// refinement-feedback hands the Three Amigos' answer and the refiner's
+	// refinement-feedback hands the Three Amigos' answer and the preparer's
 	// open questions to the next round; report-unresolved-refinement prints
 	// them when the round cap halts the loop. See refinement.go.
 	r.Register("write-refinement-file", a.writeRefinementFile)
 	r.Register("write-agreed-criteria", a.writeAgreedCriteria)
+	r.Register("record-preparation", a.recordPreparation)
 	r.Register("record-refinement-feedback", a.recordRefinementFeedback)
 	r.Register("report-unresolved-refinement", a.reportUnresolvedRefinement)
 	// refine-ticket's use case proposal (optivem/gh-optivem#297): the person
-	// confirms or corrects the refiner's use case and close ready stories.
+	// confirms or corrects the preparer's use case and close ready stories.
 	r.Register("confirm-use-case-and-related", a.confirmUseCaseAndRelated)
 	// refine-ticket's coverage check (optivem/gh-optivem#298): a story whose
 	// use case has no acceptance tests is blocked on a cover-legacy task.

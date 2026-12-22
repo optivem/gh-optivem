@@ -3,13 +3,16 @@ package process_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process"
 	"github.com/optivem/gh-optivem/internal/atdd/process/actions"
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/atdd/process/gates"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -70,7 +73,7 @@ func runRefineLoop(t *testing.T, disagreeRounds int) refineLoopRun {
 				ctx.Set("outputs-and-scopes-valid", true)
 				return statemachine.Outcome{}
 			}
-		case "record-refinement-feedback", "report-unresolved-refinement", "write-refinement-file", "write-agreed-criteria":
+		case "record-refinement-feedback", "report-unresolved-refinement", "write-refinement-file", "write-agreed-criteria", "record-preparation":
 			return realActions.Lookup(name)
 		default:
 			return func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} }
@@ -81,6 +84,7 @@ func runRefineLoop(t *testing.T, disagreeRounds int) refineLoopRun {
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			switch n {
 			case "acceptance-criteria-preparer":
+				prepare(ctx)
 				run.preparerCalls++
 				run.feedbackSeen = append(run.feedbackSeen, ctx.GetString("refinement-feedback"))
 				ctx.Set("open-questions", "Is the fee waived for orders over $100?")
@@ -225,6 +229,9 @@ func TestExecuteAgent_PostRejectionStillHalts(t *testing.T) {
 // The other methods are never reached by refine-ticket's body steps.
 type bodyTracker struct {
 	body   string
+	cs     []tracker.Comment
+	csErr  error
+	kind   string // "" is a story
 	writes int
 	gh     *github.Tracker
 }
@@ -243,7 +250,27 @@ func (b *bodyTracker) SetStatus(context.Context, string, string) error     { ret
 func (b *bodyTracker) Claim(context.Context, string, string, string) error { return nil }
 func (b *bodyTracker) Verify(context.Context) error                        { return nil }
 func (b *bodyTracker) Classify(context.Context, tracker.Issue) (string, bool, error) {
+	if b.kind != "" {
+		return b.kind, true, nil
+	}
 	return "story", true, nil
+}
+func (b *bodyTracker) Comments(context.Context, string) ([]tracker.Comment, error) {
+	return b.cs, b.csErr
+}
+func (b *bodyTracker) AddComment(_ context.Context, _, body string) (tracker.Comment, error) {
+	c := tracker.Comment{ID: strconv.Itoa(len(b.cs) + 1), Body: body}
+	b.cs = append(b.cs, c)
+	return c, nil
+}
+func (b *bodyTracker) EditComment(_ context.Context, _, id, body string) (tracker.Comment, error) {
+	for i := range b.cs {
+		if b.cs[i].ID == id {
+			b.cs[i].Body = body
+			return b.cs[i], nil
+		}
+	}
+	return tracker.Comment{}, errors.New("no comment " + id)
 }
 func (b *bodyTracker) Subtypes(context.Context, tracker.Issue) ([]string, error) { return nil, nil }
 func (b *bodyTracker) ReadBody(context.Context, tracker.Issue) (string, error)   { return b.body, nil }
@@ -284,6 +311,222 @@ func refineTicketRun(t *testing.T, useCase, related string, answers ...string) (
 	dir := t.TempDir()
 	writeAcceptanceTest(t, dir, "@UC-012 @UC-007")
 	return refineTicketRunIn(t, dir, &fakeGh{}, useCase, related, answers...)
+}
+
+// prepare sets the preparer's required outputs.
+func prepare(ctx *statemachine.Context) {
+	ctx.Set("product-today", "Checkout charges a delivery fee per order.")
+	ctx.Set("story-changes", "The fee becomes $6.")
+}
+
+// refineRig walks refine-backlog-item with the real refinement actions and
+// gates. preApprove and postApprove answer the two approvals of each round (1
+// is the first dispatch attempt); agent is the preparer's round; answers are
+// the person's answers to "what did the discovery settle".
+type refineRig struct {
+	tk                     *bodyTracker
+	preApprove, postReject func(round int) bool
+	agent                  func(round int, ctx *statemachine.Context)
+	answers                []string
+
+	asked  []string
+	stderr string
+	ctx    *statemachine.Context
+}
+
+func (r *refineRig) run(t *testing.T) error {
+	t.Helper()
+	eng, err := process.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	prompter := &queuePrompter{answers: r.answers}
+	var stderr bytes.Buffer
+	realActions := actions.New()
+	actions.RegisterAll(realActions, actions.Deps{Stdout: &bytes.Buffer{}, Stderr: &stderr, Prompter: prompter, Tracker: r.tk})
+	realGates := gates.New()
+	gates.RegisterAll(realGates, gates.Deps{})
+	eng.ActionFn = func(name string) statemachine.NodeFn {
+		if name == "validate-outputs-and-scopes" || name == "snapshot-working-tree" {
+			return func(ctx *statemachine.Context) statemachine.Outcome {
+				ctx.Set("outputs-and-scopes-valid", true)
+				return statemachine.Outcome{}
+			}
+		}
+		return realActions.Lookup(name)
+	}
+	pre, post, agents := 0, 0, 0
+	eng.AgentFn = func(name string) statemachine.NodeFn {
+		return func(ctx *statemachine.Context) statemachine.Outcome {
+			switch {
+			case name == "acceptance-criteria-preparer":
+				agents++
+				prepare(ctx)
+				r.agent(agents, ctx)
+			case name == "human" && strings.HasPrefix(ctx.Params["question"], "Approve output"):
+				post++
+				ctx.Set("approval-outcome", "approved")
+				if r.postReject != nil && r.postReject(post) {
+					ctx.Set("approval-outcome", "rejected")
+				}
+			case name == "human":
+				pre++
+				ctx.Set("approval-outcome", "approved")
+				if r.preApprove != nil && !r.preApprove(pre) {
+					ctx.Set("approval-outcome", "rejected")
+				}
+			}
+			return statemachine.Outcome{}
+		}
+	}
+	eng.GateFn = func(name string) statemachine.NodeFn {
+		switch name {
+		case "scope-exception-requested", "outputs-and-scopes-valid":
+			return capLoopGateFn()(name)
+		}
+		return realGates.Lookup(name)
+	}
+	if err := eng.Bind(); err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+	r.ctx = refineContext(t)
+	err = eng.RunProcess("refine-backlog-item", r.ctx)
+	r.asked, r.stderr = prompter.questions, stderr.String()
+	return err
+}
+
+// feedbackPrompt is the feedback section of the preparer's prompt for the
+// round, "" when there is none.
+func feedbackPrompt(t *testing.T, ctx *statemachine.Context) string {
+	t.Helper()
+	answered, _ := ctx.Get("refinement-answered").(bool)
+	prompt, err := clauderun.RenderPrompt(clauderun.Options{Agent: "acceptance-criteria-preparer", IssueNum: 42, ParsedConcepts: "x.md",
+		RefinementFeedback: ctx.GetString("refinement-feedback"), RefinementAnswered: answered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(prompt, "### Feedback from the previous round")
+	section, _, _ = strings.Cut(section, "## Outputs")
+	return section
+}
+
+const writeUp = "Write up the acceptance criteria"
+
+// Only a real answer sends the next round to the write-up: after an empty
+// answer it prepares again, after a declined dispatch it starts as round one
+// (optivem/gh-optivem#569).
+func TestRefineBacklogItem_OnlyAnAnswerLeadsToTheWriteUp(t *testing.T) {
+	first := func(round int) bool { return round == 1 }
+	run := func(answers []string, pre, reject func(int) bool) (sections []string, r *refineRig) {
+		r = &refineRig{tk: &bodyTracker{body: refineStoryBody}, preApprove: pre, postReject: reject, answers: answers}
+		r.agent = func(_ int, ctx *statemachine.Context) {
+			sections = append(sections, feedbackPrompt(t, ctx))
+			ctx.Set("open-questions", "Is the fee waived over $100?")
+		}
+		if err := r.run(t); err != nil {
+			t.Fatal(err)
+		}
+		return sections, r
+	}
+
+	s, _ := run([]string{"  "}, nil, first)
+	if len(s) != 2 || strings.Contains(s[1], writeUp) || !strings.Contains(s[1], "Prepare again") || !strings.Contains(s[1], "Is the fee waived over $100?") {
+		t.Errorf("empty answer: round 2 is told\n%s", s)
+	}
+	s, r := run(nil, func(round int) bool { return round != 1 }, nil)
+	if len(s) != 1 || s[0] != "" || len(r.asked) != 0 {
+		t.Errorf("declined dispatch: the round is told %q, asked %q; want a first round and no question", s, r.asked)
+	}
+	s, _ = run([]string{"the fee is $6"}, nil, first)
+	if len(s) != 2 || !strings.Contains(s[1], writeUp) || !strings.Contains(s[1], "the fee is $6") {
+		t.Errorf("an answer: round 2 is told\n%s", s)
+	}
+}
+
+// The preparation is one comment on the ticket, replaced by the next round,
+// and the ticket's body is not touched by it.
+func TestRefineBacklogItem_ThePreparationIsOnTheTicket(t *testing.T) {
+	mine := tracker.Comment{ID: "1", Body: "A person's comment."}
+	r := &refineRig{tk: &bodyTracker{body: refineStoryBody, cs: []tracker.Comment{mine}}, answers: []string{"yes, waived"}}
+	r.postReject = func(round int) bool { return round == 1 }
+	r.agent = func(round int, ctx *statemachine.Context) {
+		if round == 1 {
+			ctx.Set("conflicts", "UC-012.3 waives the fee over $50")
+			ctx.Set("open-questions", "Is the fee waived over $100?")
+			return
+		}
+		if len(r.tk.cs) != 2 {
+			t.Fatalf("the preparation is not on the ticket: %+v", r.tk.cs)
+		}
+		first := r.tk.cs[1].Body
+		for _, want := range []string{"Checkout charges a delivery fee", "The fee becomes $6.", "UC-012.3 waives", "Is the fee waived over $100?", "Routine: no"} {
+			if !strings.Contains(first, want) {
+				t.Errorf("the preparation lacks %q:\n%s", want, first)
+			}
+		}
+	}
+	if err := r.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.tk.cs) != 2 || r.tk.cs[0] != mine {
+		t.Fatalf("comments %+v", r.tk.cs)
+	}
+	// Discovered, so not routine, though nothing is open any more.
+	if b := r.tk.cs[1].Body; strings.Contains(b, "Is the fee waived over $100?") || !strings.Contains(b, "Routine: no") {
+		t.Errorf("the second round did not replace the preparation:\n%s", b)
+	}
+	if r.tk.body != refineStoryBody {
+		t.Errorf("the body changed:\n%s", r.tk.body)
+	}
+
+	routine := &refineRig{tk: &bodyTracker{body: refineStoryBody}, agent: func(int, *statemachine.Context) {}}
+	if err := routine.run(t); err != nil || len(routine.tk.cs) != 1 || !strings.Contains(routine.tk.cs[0].Body, "Routine: yes") {
+		t.Errorf("%v, comments %+v; want a routine preparation", err, routine.tk.cs)
+	}
+
+	broken := &refineRig{tk: &bodyTracker{body: refineStoryBody, csErr: errors.New("HTTP 403")}, agent: func(int, *statemachine.Context) {}}
+	if err := broken.run(t); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Errorf("err = %v; a preparation that cannot be written stops the run", err)
+	}
+}
+
+const noCriteriaBody = "## Description\n\nCustomers pay a delivery fee per order.\n"
+
+// A "yes" on a story with no acceptance criteria is not an agreement: the flow
+// says why and goes back to the feedback, within the round cap.
+func TestRefineBacklogItem_NoCriteriaIsNotApproved(t *testing.T) {
+	r := &refineRig{tk: &bodyTracker{body: noCriteriaBody}, answers: []string{"fee $6"}}
+	r.agent = func(round int, ctx *statemachine.Context) {
+		ctx.Set("open-questions", "Which fee?")
+		if round == 2 {
+			path := ctx.GetString("parsed_concepts")
+			if err := os.WriteFile(path, []byte(refineStoryBody), 0o644); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := r.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.asked) != 1 || !strings.Contains(r.stderr, "no acceptance criteria") || !strings.Contains(r.tk.body, "Scenario: fee per order") {
+		t.Errorf("asked %q, stderr %q, ticket:\n%s", r.asked, r.stderr, r.tk.body)
+	}
+
+	never := &refineRig{tk: &bodyTracker{body: noCriteriaBody}, agent: func(int, *statemachine.Context) {}}
+	if err := never.run(t); err == nil || !strings.Contains(err.Error(), "AC_REFINEMENT_EXHAUSTED") {
+		t.Errorf("err = %v, want the round cap", err)
+	}
+
+	gone := &refineRig{tk: &bodyTracker{body: refineStoryBody}}
+	gone.agent = func(_ int, ctx *statemachine.Context) { _ = os.Remove(ctx.GetString("parsed_concepts")) }
+	if err := gone.run(t); err == nil || strings.Contains(err.Error(), "EXHAUSTED") {
+		t.Errorf("err = %v, want an error: whether criteria exist cannot be told", err)
+	}
+
+	task := &refineRig{tk: &bodyTracker{body: "## Checklist\n\n- [ ] x\n", kind: "task"}, agent: func(int, *statemachine.Context) {}}
+	if err := task.run(t); err != nil {
+		t.Errorf("a task needs no acceptance criteria: %v", err)
+	}
 }
 
 // preparer, when set, is what the synthetic preparer does in its round.
@@ -352,7 +595,7 @@ func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, relate
 				ctx.Set("outputs-and-scopes-valid", true)
 				return statemachine.Outcome{}
 			}
-		case "confirm-use-case-and-related", "check-use-case-coverage", "write-refinement-file", "write-agreed-criteria":
+		case "confirm-use-case-and-related", "check-use-case-coverage", "write-refinement-file", "write-agreed-criteria", "record-preparation":
 			return realActions.Lookup(name)
 		default:
 			return func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} }
@@ -363,6 +606,7 @@ func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, relate
 		return func(ctx *statemachine.Context) statemachine.Outcome {
 			switch n {
 			case "acceptance-criteria-preparer":
+				prepare(ctx)
 				if preparer != nil {
 					preparer(ctx)
 				}

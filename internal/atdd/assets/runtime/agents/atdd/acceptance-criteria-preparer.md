@@ -19,16 +19,19 @@ ${refinement-feedback-section}
 
 ## Outputs
 
-- A **preparation report** in your final message (and in `${parsed-concepts}`
-  under a `Preparation` note, without touching the criteria already there):
-  - what the product does today, around this story;
-  - what the story would change;
-  - each conflict with an existing business rule, use case or acceptance test;
-  - your open questions, each one the Three Amigos can answer with a rule or
-    an example;
-  - `Routine: yes` or `Routine: no`, with the reason in one line.
-- `open-questions`: one line per open question and one per conflict. Omit it
-  only when there are none.
+- The **preparation**, in every round. gh optivem puts it on the ticket, where a
+  later round replaces it; do not write it there yourself. Show it in your final
+  message too:
+  - `product-today`: what the product does today, around this story;
+  - `story-changes`: what the story would change;
+  - `conflicts` (optional): one line per conflict with an existing business
+    rule, use case or acceptance test. Omit it when there is none;
+  - `open-questions` (optional): one line per question still open, each one the
+    Three Amigos can answer with a rule or an example. Omit it when there is
+    none.
+
+  A first preparation with no `conflicts` and no `open-questions` makes the
+  story routine: never omit one to get there.
 - Only for a routine story, or when writing up what the Three Amigos settled:
   the acceptance criteria, in `${parsed-concepts}`, in place. Existing criteria
   are edited, missing scenarios added, Gherkin GIVEN-WHEN-THEN form enforced
@@ -55,8 +58,9 @@ ${expected-outputs}
 
 1. Read `${parsed-concepts}`, your working copy of the ticket. Only its
    `## Acceptance Criteria` section goes back to the ticket, once the Three
-   Amigos agree; change nothing else in it. When a "Feedback from the previous round" section
-   is shown above, the Three Amigos have already met: go to step 6.
+   Amigos agree; change nothing else in it. When a "Feedback from the previous round" section is
+   shown above, do what it says: write up what the Three Amigos settled (go to
+   step 6), or prepare again on the open questions (steps 2 to 5).
 2. Read the story against the product: the use case it changes, the business
    rules around it and the existing acceptance tests. Write down what the
    product does today and what the story would change.
@@ -75,8 +79,9 @@ ${expected-outputs}
    - **Not routine**: write no acceptance criteria. Report the preparation. If
      the Three Amigos are in this chat, run the discovery with them (see
      "Discovery" below) and write up its result as in step 6. Otherwise stop:
-     there is nothing to approve yet, so tell them to answer "no" at the
-     approval and to give the outcome of their discovery as the feedback.
+     there is nothing to approve yet (gh optivem refuses a "yes" without
+     criteria), so tell them to answer "no" at the approval and to give the
+     outcome of their discovery as the feedback.
 6. Write up the criteria from what was settled:
    - cover the rubric in Additional Notes, and give every business rule a
      concrete example (see "Concrete example per business rule" below);
@@ -168,8 +173,8 @@ no built criteria, skip this check.
   they verify. Those tests would break if the story were implemented as
   written.
 - Do not edit the use cases and do not resolve the contradiction yourself.
-  Add an `open-questions` line for each one, naming the scenario or rule and
-  the criterion id.
+  Add a `conflicts` line for each one, naming the scenario or rule and the
+  criterion id.
 
 ### Use case and close ready stories
 

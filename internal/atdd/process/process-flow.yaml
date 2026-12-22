@@ -518,13 +518,17 @@ processes:
   # the run, and GATE_AC_AGREED routes on the same approval-outcome:
   #
   #   agreed      -> WRITE_AGREED_CRITERIA puts the criteria on the ticket
-  #                  (refine-ticket then marks READY)
+  #                  (refine-ticket then marks READY); a story with none is
+  #                  not agreed and takes the "not agreed" path
   #   not agreed  -> RECORD_REFINEMENT_FEEDBACK asks what they settled and
   #                  hands it, with the preparer's open questions, to the next
   #                  round's ${refinement-feedback}; then loops back.
   #
-  # A declined PRE approval also leaves approval-outcome "rejected", so it
-  # counts as "not agreed": READY is set only after a "yes".
+  # Only an answer of the Three Amigos sends the next round to the write-up; an
+  # empty one makes the agent prepare again on the open questions. A declined
+  # PRE approval also leaves approval-outcome "rejected": nothing was prepared,
+  # so no question is asked and the round starts again. READY is set only after
+  # a "yes" on written criteria.
   #
   # Loop cap: 5 refinement rounds (max-visits on REFINE_ACCEPTANCE_CRITERIA).
   # The 6th arrival skips the preparer and goes to REPORT_UNRESOLVED_REFINEMENT,
@@ -548,6 +552,13 @@ processes:
         max-visits: 5
         on-max-visits: REPORT_UNRESOLVED_REFINEMENT
 
+      # The preparation goes on the ticket as one comment, replaced each round
+      # (optivem/gh-optivem#569).
+      - id: RECORD_PREPARATION
+        type: service-task
+        action: record-preparation
+        name: "Write the Preparation on the Ticket"
+
       - id: GATE_AC_AGREED
         type: branch
         binding: approval-outcome
@@ -570,6 +581,12 @@ processes:
         action: write-agreed-criteria
         name: "Write the Agreed Criteria to the Ticket"
 
+      # A "yes" on a story with no acceptance criteria is no agreement.
+      - id: GATE_CRITERIA_AGREED
+        type: branch
+        binding: criteria-agreed
+        name: "Acceptance Criteria Written?"
+
       - id: REFINE_BACKLOG_ITEM_END
         type: end-event
         name: "Backlog Item Refined"
@@ -582,9 +599,12 @@ processes:
 
     sequence-flows:
       - {from: WRITE_REFINEMENT_FILE,        to: REFINE_ACCEPTANCE_CRITERIA}
-      - {from: REFINE_ACCEPTANCE_CRITERIA,   to: GATE_AC_AGREED}
+      - {from: REFINE_ACCEPTANCE_CRITERIA,   to: RECORD_PREPARATION}
+      - {from: RECORD_PREPARATION,           to: GATE_AC_AGREED}
       - {from: GATE_AC_AGREED,               to: WRITE_AGREED_CRITERIA,      when: "approval-outcome == approved"}
-      - {from: WRITE_AGREED_CRITERIA,        to: REFINE_BACKLOG_ITEM_END}
+      - {from: WRITE_AGREED_CRITERIA,        to: GATE_CRITERIA_AGREED}
+      - {from: GATE_CRITERIA_AGREED,         to: REFINE_BACKLOG_ITEM_END,    when: "criteria-agreed == true"}
+      - {from: GATE_CRITERIA_AGREED,         to: RECORD_REFINEMENT_FEEDBACK, when: "criteria-agreed == false"}
       - {from: GATE_AC_AGREED,               to: RECORD_REFINEMENT_FEEDBACK, when: "approval-outcome == rejected"}
       - {from: RECORD_REFINEMENT_FEEDBACK,   to: REFINE_ACCEPTANCE_CRITERIA}
       - {from: REPORT_UNRESOLVED_REFINEMENT, to: AC_REFINEMENT_EXHAUSTED}
@@ -4977,6 +4997,15 @@ processes:
     name: "Refine Acceptance Criteria"
     start: EXECUTE_AGENT
     outputs:
+      # The preparation, put on the ticket by RECORD_PREPARATION
+      # (optivem/gh-optivem#569).
+      - key: product-today
+        type: string
+      - key: story-changes
+        type: string
+      - key: conflicts
+        type: string
+        optional: true
       - key: open-questions
         type: string
         optional: true

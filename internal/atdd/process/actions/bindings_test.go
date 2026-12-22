@@ -1489,12 +1489,12 @@ func TestRunCommand_Success_ClearsPriorFailureDiagnostics(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestValidateOutputsAndScopes_NoOutputs_NoScopes_IsValid(t *testing.T) {
-	// refine-acceptance-criteria carries no outputs and no inline scope
+	// write-legacy-use-case-diagram carries no outputs and no inline scope
 	// (declares scope: none in prompt frontmatter) — the validation must
 	// pass trivially.
 	a := newActions(Deps{Stderr: &bytes.Buffer{}, Engine: loadTestEngine(t)})
 	ctx := statemachine.NewContext()
-	ctx.Params["task-name"] = "refine-acceptance-criteria"
+	ctx.Params["task-name"] = "write-legacy-use-case-diagram"
 	out := a.validateOutputsAndScopes(ctx)
 	if out.Err != nil {
 		t.Fatalf("unexpected err: %v", out.Err)
@@ -1533,11 +1533,11 @@ func TestValidateOutputsAndScopes_MissingOutput_FlagsAndKind(t *testing.T) {
 
 func TestValidateOutputsAndScopes_OutputsPresent_NoScope_IsValid(t *testing.T) {
 	// A task-name with no outputs declared and no inline scope (e.g.
-	// refine-acceptance-criteria) is the trivial-pass path: nothing to
+	// write-legacy-use-case-diagram) is the trivial-pass path: nothing to
 	// check, validation succeeds.
 	a := newActions(Deps{Stderr: &bytes.Buffer{}, Engine: loadTestEngine(t)})
 	ctx := statemachine.NewContext()
-	ctx.Params["task-name"] = "refine-acceptance-criteria"
+	ctx.Params["task-name"] = "write-legacy-use-case-diagram"
 	out := a.validateOutputsAndScopes(ctx)
 	if out.Err != nil {
 		t.Fatalf("unexpected err: %v", out.Err)
@@ -2094,7 +2094,7 @@ func TestValidateOutputsAndScopes_JSONL_FlattenedIntoState(t *testing.T) {
 	ctx := statemachine.NewContext()
 	// write-acceptance-tests has scope read/write declared but the test
 	// fixture doesn't seed gh-optivem.yaml or the snapshot, so we use
-	// refine-acceptance-criteria's no-scope path. That MID has no
+	// write-legacy-use-case-diagram's no-scope path. That MID has no
 	// outputs declared either — but the reader still flattens whatever
 	// the JSONL holds (the presence-check is empty, so anything
 	// undeclared passes through as-is).
@@ -2102,9 +2102,9 @@ func TestValidateOutputsAndScopes_JSONL_FlattenedIntoState(t *testing.T) {
 	// To exercise the full flatten + presence-check happy path we point
 	// at write-acceptance-tests but use a no-scope task by overriding
 	// outputs-source: we set the engine entry indirectly. Instead, the
-	// cleanest setup uses refine-acceptance-criteria (no presence-check
+	// cleanest setup uses write-legacy-use-case-diagram (no presence-check
 	// pressure) and verifies the flatten worked end-to-end.
-	ctx.Params["task-name"] = "refine-acceptance-criteria"
+	ctx.Params["task-name"] = "write-legacy-use-case-diagram"
 	ctx.State["output-file-path"] = jsonl
 	out := a.validateOutputsAndScopes(ctx)
 	if out.Err != nil {
@@ -2116,7 +2116,7 @@ func TestValidateOutputsAndScopes_JSONL_FlattenedIntoState(t *testing.T) {
 	gotNames, ok := ctx.Get("test-names").([]any)
 	if !ok {
 		// declared-type-aware coercion only applies to keys in the MID's
-		// outputs list. refine-acceptance-criteria has none, so the
+		// outputs list. write-legacy-use-case-diagram has none, so the
 		// reader passes []any through. That's acceptable for this
 		// fixture; a declared key gets the typed shape, which the next
 		// test covers.
@@ -2200,12 +2200,12 @@ func TestValidateOutputsAndScopes_JSONL_EnvelopeKeysCoercedForNoOutputsMID(t *te
 	)
 	a := newActions(Deps{Stderr: &bytes.Buffer{}, Engine: loadTestEngine(t)})
 	ctx := statemachine.NewContext()
-	// refine-acceptance-criteria carries no outputs and no inline scope —
+	// write-legacy-use-case-diagram carries no outputs and no inline scope —
 	// stand-in for any no-outputs MID at the validator layer; the
 	// envelope-coercion behaviour is MID-agnostic. Using refine-* skips
 	// the scope check (Engine.Scope returns ok=false) so the test pins
 	// only the coercer behaviour.
-	ctx.Params["task-name"] = "refine-acceptance-criteria"
+	ctx.Params["task-name"] = "write-legacy-use-case-diagram"
 	ctx.State["output-file-path"] = jsonl
 	out := a.validateOutputsAndScopes(ctx)
 	if out.Err != nil {
@@ -2235,7 +2235,7 @@ func TestValidateOutputsAndScopes_JSONL_LastWriteWinsAcrossLines(t *testing.T) {
 	)
 	a := newActions(Deps{Stderr: &bytes.Buffer{}, Engine: loadTestEngine(t)})
 	ctx := statemachine.NewContext()
-	ctx.Params["task-name"] = "refine-acceptance-criteria"
+	ctx.Params["task-name"] = "write-legacy-use-case-diagram"
 	ctx.State["output-file-path"] = jsonl
 	out := a.validateOutputsAndScopes(ctx)
 	if out.Err != nil {
@@ -2257,7 +2257,7 @@ func TestValidateOutputsAndScopes_JSONL_BlankLinesTolerated(t *testing.T) {
 	)
 	a := newActions(Deps{Stderr: &bytes.Buffer{}, Engine: loadTestEngine(t)})
 	ctx := statemachine.NewContext()
-	ctx.Params["task-name"] = "refine-acceptance-criteria"
+	ctx.Params["task-name"] = "write-legacy-use-case-diagram"
 	ctx.State["output-file-path"] = jsonl
 	out := a.validateOutputsAndScopes(ctx)
 	if out.Err != nil {
@@ -2277,7 +2277,7 @@ func TestValidateOutputsAndScopes_JSONL_MalformedLineHardErrors(t *testing.T) {
 	)
 	a := newActions(Deps{Stderr: &bytes.Buffer{}, Engine: loadTestEngine(t)})
 	ctx := statemachine.NewContext()
-	ctx.Params["task-name"] = "refine-acceptance-criteria"
+	ctx.Params["task-name"] = "write-legacy-use-case-diagram"
 	ctx.State["output-file-path"] = jsonl
 	out := a.validateOutputsAndScopes(ctx)
 	if out.Err == nil {
@@ -2294,7 +2294,7 @@ func TestValidateOutputsAndScopes_JSONL_MissingFileIsNoOp(t *testing.T) {
 	// presence-check still fires for any required outputs.
 	a := newActions(Deps{Stderr: &bytes.Buffer{}, Engine: loadTestEngine(t)})
 	ctx := statemachine.NewContext()
-	ctx.Params["task-name"] = "refine-acceptance-criteria"
+	ctx.Params["task-name"] = "write-legacy-use-case-diagram"
 	ctx.State["output-file-path"] = filepath.Join(t.TempDir(), "does-not-exist.jsonl")
 	out := a.validateOutputsAndScopes(ctx)
 	if out.Err != nil {

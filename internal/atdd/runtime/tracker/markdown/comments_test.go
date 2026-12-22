@@ -3,6 +3,7 @@ package markdown
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -48,5 +49,33 @@ func TestComments_AddEditAndStatus(t *testing.T) {
 	}
 	if _, err := tr.Status(ctx, filepath.Join(root, "acceptance-criteria-approved", "nope.md")); err == nil {
 		t.Error("a ticket in no status folder: want an error")
+	}
+}
+
+// TestWritePreparation: the preparation is one comment of a markdown ticket,
+// replaced by the next round; the file is not touched (optivem/gh-optivem#569).
+func TestWritePreparation(t *testing.T) {
+	ctx := context.Background()
+	const file = "# Pay\n"
+	board := newBoard(t, map[string]string{"selected/001-pay.md": file})
+	tr, err := New(board, newFakeGit(t, board))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, err := tr.FindIssue(ctx, "001-pay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, today := range []string{"first round", "second round"} {
+		if err := tracker.WritePreparation(ctx, tr, i.Handle, tracker.Preparation{Today: today}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cs, err := tr.Comments(ctx, i.Handle)
+	if err != nil || len(cs) != 1 || !strings.Contains(cs[0].Body, "second round") || strings.Contains(cs[0].Body, "first round") {
+		t.Errorf("comments %+v, %v", cs, err)
+	}
+	if body, err := tr.ReadBody(ctx, i); err != nil || body != file {
+		t.Errorf("body %q, %v", body, err)
 	}
 }

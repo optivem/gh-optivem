@@ -210,23 +210,28 @@ flowchart TD
 flowchart TD
     WRITE_REFINEMENT_FILE[[Write the Agent's Copy of the Ticket]]
     REFINE_ACCEPTANCE_CRITERIA[Refine Acceptance Criteria]
+    RECORD_PREPARATION[[Write the Preparation on the Ticket]]
     GATE_AC_AGREED{Three Amigos Agreed?}
     WRITE_AGREED_CRITERIA[[Write the Agreed Criteria to the Ticket]]
     RECORD_REFINEMENT_FEEDBACK[[Record the Three Amigos' Feedback]]
+    GATE_CRITERIA_AGREED{Acceptance Criteria Written?}
     REFINE_BACKLOG_ITEM_END(( ))
     AC_REFINEMENT_EXHAUSTED((⚡))
     REPORT_UNRESOLVED_REFINEMENT[[Report Unresolved Questions]]
 
     WRITE_REFINEMENT_FILE --> REFINE_ACCEPTANCE_CRITERIA
-    REFINE_ACCEPTANCE_CRITERIA --> GATE_AC_AGREED
+    REFINE_ACCEPTANCE_CRITERIA --> RECORD_PREPARATION
+    RECORD_PREPARATION --> GATE_AC_AGREED
     GATE_AC_AGREED -- Approved --> WRITE_AGREED_CRITERIA
-    WRITE_AGREED_CRITERIA --> REFINE_BACKLOG_ITEM_END
+    WRITE_AGREED_CRITERIA --> GATE_CRITERIA_AGREED
+    GATE_CRITERIA_AGREED -- Yes --> REFINE_BACKLOG_ITEM_END
+    GATE_CRITERIA_AGREED -- No --> RECORD_REFINEMENT_FEEDBACK
     GATE_AC_AGREED -- Rejected --> RECORD_REFINEMENT_FEEDBACK
     RECORD_REFINEMENT_FEEDBACK --> REFINE_ACCEPTANCE_CRITERIA
     REPORT_UNRESOLVED_REFINEMENT --> AC_REFINEMENT_EXHAUSTED
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class RECORD_REFINEMENT_FEEDBACK,REPORT_UNRESOLVED_REFINEMENT,WRITE_AGREED_CRITERIA,WRITE_REFINEMENT_FILE serviceNode
+    class RECORD_PREPARATION,RECORD_REFINEMENT_FEEDBACK,REPORT_UNRESOLVED_REFINEMENT,WRITE_AGREED_CRITERIA,WRITE_REFINEMENT_FILE serviceNode
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
     class AC_REFINEMENT_EXHAUSTED errorEndNode
@@ -885,7 +890,7 @@ flowchart TD
     REFINE_AC_END(( ))
 
     EXECUTE_AGENT --> REFINE_AC_END
-    REFINE-ACCEPTANCE-CRITERIA_OUTPUTS[/"open-questions?: string<br/>use-case?: string<br/>use-case-why?: string<br/>related-stories?: string<br/>design-boundaries?: string"/]
+    REFINE-ACCEPTANCE-CRITERIA_OUTPUTS[/"product-today: string<br/>story-changes: string<br/>conflicts?: string<br/>open-questions?: string<br/>use-case?: string<br/>use-case-why?: string<br/>related-stories?: string<br/>design-boundaries?: string"/]
     REFINE_AC_END -. produces .-> REFINE-ACCEPTANCE-CRITERIA_OUTPUTS
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
