@@ -406,26 +406,14 @@ func TestCommitPaths_FreshRepoWithoutIndex(t *testing.T) {
 	}
 }
 
-// TestSyncOneRepo_FailurePrintsHeadHint drives the sync per-repo step with a
-// failing pull on a repo whose HEAD is already on the remote.
-func TestSyncOneRepo_FailurePrintsHeadHint(t *testing.T) {
-	_, a := initBareAndClone(t)
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	old := os.Stdout
-	os.Stdout = w
-	defer func() { os.Stdout = old }()
-	ok := syncOneRepo(a, func(string) error { return errors.New("boom") }, func(string) error { return nil })
-	os.Stdout = old
-	w.Close()
-	buf, _ := io.ReadAll(r)
-	if ok {
-		t.Fatalf("a failing pull must report failure")
-	}
-	if !strings.Contains(string(buf), "already on the remote branch") {
-		t.Errorf("want the head-on-remote hint, got:\n%s", buf)
+// TestSyncRepo_FailurePrintsHeadHint: a failed sync of a repo whose HEAD is
+// already on the remote says so.
+func TestSyncRepo_FailurePrintsHeadHint(t *testing.T) {
+	_, a, _ := syncClones(t, "gitflow")
+	var r syncResult
+	out := captureStdout(t, func() { r = syncRepo(a) })
+	if r.state != syncFailed || !strings.Contains(out, "already on the remote branch") {
+		t.Errorf("want a failure with the head-on-remote hint, got state %d:\n%s", r.state, out)
 	}
 }
 
@@ -1359,19 +1347,19 @@ func TestValidateTrailers(t *testing.T) {
 
 // ── #189: default scope is the current repo ─────────────────────────────
 
-func TestCommitWorkspaceFlag(t *testing.T) {
+func TestRepoWorkspaceFlag(t *testing.T) {
 	old := workspaceFlagValue
 	defer func() { workspaceFlagValue = old }()
 
 	workspaceFlagValue = ""
-	if got := commitWorkspaceFlag(commitOptions{}); got != "" {
+	if got := repoWorkspaceFlag(nil); got != "" {
 		t.Errorf("no flag, no --repo: want single-repo default (empty), got %q", got)
 	}
-	if got := commitWorkspaceFlag(commitOptions{Repos: []string{"x"}}); got != workspace.FlagAll {
+	if got := repoWorkspaceFlag([]string{"x"}); got != workspace.FlagAll {
 		t.Errorf("--repo must widen to the workspace, got %q", got)
 	}
 	workspaceFlagValue = "/some/dir"
-	if got := commitWorkspaceFlag(commitOptions{Repos: []string{"x"}}); got != "/some/dir" {
+	if got := repoWorkspaceFlag([]string{"x"}); got != "/some/dir" {
 		t.Errorf("--workspace <dir> must be kept, got %q", got)
 	}
 }
@@ -1819,21 +1807,6 @@ func TestCommitAndSyncRepo_PushHold_CommitsWithoutPullOrPush(t *testing.T) {
 	}
 }
 
-func TestSyncHeldOrOne_PushHold_RefusesPullAndPush(t *testing.T) {
-	_, a := initBareAndClone(t)
-	writePushHold(t, a, "implement run o/r#2")
-	called := false
-	step := func(string) error { called = true; return nil }
-	var got syncOutcome
-	out := captureStdout(t, func() { got = syncHeldOrOne(a, step, step) })
-	if got != syncHeld || called {
-		t.Fatalf("want syncHeld with no pull or push, got %v called=%v", got, called)
-	}
-	if !strings.Contains(out, "pull held by implement run o/r#2") {
-		t.Errorf("want the holder named, got:\n%s", out)
-	}
-}
-
 // writeUnreadablePushHold puts a directory where the hold file belongs, so
 // reading the hold fails for a reason other than its absence.
 func writeUnreadablePushHold(t *testing.T, repo string) {
@@ -1875,28 +1848,6 @@ func TestCommitAndSyncRepo_UnreadablePushHold_FailsWithoutPullOrPush(t *testing.
 	b := cloneOf(t, origin, "b")
 	if log := captureGitOut(t, b, "log", "--pretty=%s", "HEAD"); strings.Contains(log, "feat: mine") {
 		t.Errorf("an unreadable hold must not push, origin log:\n%s", log)
-	}
-}
-
-func TestSyncHeldOrOne_UnreadablePushHold_Fails(t *testing.T) {
-	_, a := initBareAndClone(t)
-	writeUnreadablePushHold(t, a)
-	called := false
-	step := func(string) error { called = true; return nil }
-	var got syncOutcome
-	captureStdout(t, func() { got = syncHeldOrOne(a, step, step) })
-	if got != syncFailed || called {
-		t.Fatalf("want syncFailed with no pull or push, got %v called=%v", got, called)
-	}
-}
-
-func TestSyncHeldOrOne_NoHold_Syncs(t *testing.T) {
-	_, a := initBareAndClone(t)
-	ok := func(string) error { return nil }
-	var got syncOutcome
-	captureStdout(t, func() { got = syncHeldOrOne(a, ok, ok) })
-	if got != syncDone {
-		t.Fatalf("want syncDone, got %v", got)
 	}
 }
 

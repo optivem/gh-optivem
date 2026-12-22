@@ -26,7 +26,7 @@ import (
 
 const errorFormat = "ERROR: %v\n"
 
-// exitOnError prints a formatted error to stderr and exits with status 1 when
+// exitOnError prints a formatted error to stderr and exits with exitCodeOf when
 // err is non-nil. Used by every runner subcommand to keep the load/run
 // boilerplate terse.
 func exitOnError(err error) {
@@ -35,7 +35,27 @@ func exitOnError(err error) {
 	}
 	fmt.Fprintf(os.Stderr, errorFormat, err)
 	runExitHooks()
-	os.Exit(exitCodeFor())
+	os.Exit(exitCodeOf(err))
+}
+
+// codedError is an error whose command exits with a status of its own instead
+// of 1.
+type codedError struct {
+	code int
+	err  error
+}
+
+func (e *codedError) Error() string { return e.err.Error() }
+func (e *codedError) Unwrap() error { return e.err }
+
+// exitCodeOf is the exit status for err: the interrupt's when the command was
+// interrupted, a codedError's own, else 1.
+func exitCodeOf(err error) int {
+	var ce *codedError
+	if code := exitCodeFor(); code != 1 || !errors.As(err, &ce) {
+		return code
+	}
+	return ce.code
 }
 
 // exitOnSystemError is exitOnError for the compose lifecycle commands: a

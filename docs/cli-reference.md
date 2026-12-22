@@ -974,7 +974,7 @@ The per-command `--yes` flag on `commit` skips the per-repo confirmation directl
 
 - `--workspace` (no value) — widen to every folder of the workspace file, found via the `$GH_OPTIVEM_WORKSPACE` env var (which only locates the file; it never widens the scope by itself) or a walk-up from the current directory. With no workspace file found, it fails with an error saying how to fix it.
 - `--workspace <dir>` — widen to the workspace file in that directory.
-- `--repo <name|path>` (`commit`) — pick one repo of the workspace, by name or by the path of a workspace clone; it implies `--workspace`. A value matching no workspace repo fails with an error listing the workspace repos. `--paths` still requires `--repo`.
+- `--repo <name|path>` (`commit`, `sync`; repeatable) — pick one repo of the workspace, by name or by the path of a workspace clone; it implies `--workspace`. A value matching no workspace repo fails with an error listing the workspace repos. `--paths` still requires `--repo`.
 
 `rate-limit` is a single API call with no scope.
 
@@ -993,6 +993,18 @@ code-review:
   days: 14     # days since the tagged commit (default 14)
 ```
 
+`sync` integrates each repo the way its `branchingStrategy` setting says (`.claude/optivem.json` in the repo, then `~/.claude/optivem.json`, default `trunk-based`):
+
+| `branchingStrategy` | On a work branch | On the default branch |
+|---|---|---|
+| `trunk-based` | pull `--rebase`, then push; a branch with no upstream is pushed with its upstream set (`rehearsal/*` never is) | the same |
+| `scaled-trunk-based` | rebase on the default branch, then push; `--force-with-lease` when that rewrote pushed commits, refused when some are by someone else | pull only; local commits are refused |
+| `feature-branching` | merge the remote branch and the default branch in, then push | pull only; local commits are refused |
+
+The default branch is never force-pushed. A repo with uncommitted changes to tracked files, with no `origin`, or whose pushes another run holds is skipped with a line saying so. In a pull `--rebase`, a conflict where both sides only added lines at the same place keeps both, the remote's lines first, and names the file; any other conflict is aborted, leaves the repo as it was and names the files. `sync` exits 0 (skipped repos included), 1 when a repo failed, 6 on a conflict, 7 when a repo was refused; with several repos 6 wins over 7, and 7 over 1.
+
+While it pulls and pushes, `sync` holds the clone's lock (`optivem.lock/pid` in the common git dir), shared with the optivem plugin's scripts: a second sync waits for the first, and a lock whose process is gone, or still held after `OPTIVEM_LOCK_STALE` seconds (default 120), is taken over. A clone owned by another implement run (`optivem-owner` in the git dir) prints a note and still syncs.
+
 `commit` and `sync` pull each repo with `git fetch <remote> <branch>` then `git rebase <remote>/<branch>` (`--autostash` for a `--paths` commit next to other uncommitted changes), never through FETCH_HEAD, so a concurrent fetch (e.g. an IDE auto-fetch) cannot make the pull fail with "Cannot rebase onto multiple branches". A conflict still fails the repo and the run. When a pull or push fails, `commit` checks the remote ref: a commit that is already on the remote branch counts as pushed, not as "NOT pushed"; `sync` prints the same note when its own pull or push fails. On `main` each repo's status line reads ``trunk-based (on `main`)``; on another branch it reads ``trunk-based with short-lived PRs (on `<branch>`)``.
 
 ```bash
@@ -1007,6 +1019,7 @@ gh optivem commit --yes "Sync .claude"                                  # ERROR:
 gh optivem commit --repo myrepo --paths "a.go b.go" --no-push "fix"     # commit locally only: no pull, no push (review the commit before pushing)
 gh optivem commit --repo myrepo --paths "src" --files-only "fix"        # ERROR: --files-only refuses a directory in --paths (list the files instead)
 gh optivem sync                                                         # pull + push every repo in scope (no commit)
+gh optivem sync --repo shop --repo gh-optivem                           # only these repos (looked up in the workspace)
 gh optivem actions status                                               # latest run of every workflow in every repo in scope
 gh optivem actions status --repo shop                                   # only that repo (<name> or <owner/repo>; implies --workspace)
 gh optivem rate-limit                                                   # current GitHub API rate limits and reset times

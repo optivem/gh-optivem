@@ -466,17 +466,17 @@ func remoteHasHeadHint(known, on bool) string {
 	return ""
 }
 
-// commitWorkspaceFlag is the effective --workspace value for commit: --repo
-// names a repo of the workspace, so it implies the widened lookup.
-func commitWorkspaceFlag(opts commitOptions) string {
-	if workspaceFlagValue == "" && len(opts.Repos) > 0 {
+// repoWorkspaceFlag is the effective --workspace value for commit and sync:
+// --repo names a repo of the workspace, so it implies the widened lookup.
+func repoWorkspaceFlag(repos []string) string {
+	if workspaceFlagValue == "" && len(repos) > 0 {
 		return workspace.FlagAll
 	}
 	return workspaceFlagValue
 }
 
 func runCommit(msg string, opts commitOptions) error {
-	scope, err := workspace.Resolve(commitWorkspaceFlag(opts))
+	scope, err := workspace.Resolve(repoWorkspaceFlag(opts.Repos))
 	if err != nil {
 		return err
 	}
@@ -992,107 +992,121 @@ func validateTrailers(trailers []string) error {
 // ── sync ────────────────────────────────────────────────────────────────
 
 func newSyncCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:     "sync",
-		Short:   "Pull and push every repo in scope (no commit)",
-		Example: `  gh optivem sync`,
-		Args:    cobra.NoArgs,
+	var repos []string
+	cmd := &cobra.Command{
+		Use:   "sync [--repo <name|path>]...",
+		Short: "Pull and push every repo in scope (no commit)",
+		Long: `Pull and push every repo in scope (the current repo by default; every
+workspace folder with --workspace). The clone's branchingStrategy setting
+(.claude/optivem.json, then ~/.claude/optivem.json) decides how:
+
+  trunk-based (default)  pull --rebase, then push. A branch without an upstream
+                         is pushed with its upstream set (rehearsal/* branches
+                         never are).
+  scaled-trunk-based     on a work branch: rebase on the default branch and
+                         push; when that rewrote pushed commits, with
+                         --force-with-lease and only when they are all yours.
+  feature-branching      on a work branch: merge the remote branch and the
+                         default branch in, and push.
+
+With the last two, the default branch itself is only pulled: local commits on
+it are refused, they go in through a PR. The default branch is never
+force-pushed.
+
+A repo with uncommitted changes to tracked files is skipped, and so is a clone
+whose pushes another run holds. In a pull --rebase, a conflict where both sides
+only added lines at the same place keeps both, the remote's lines first, and
+names the file; any other conflict is aborted, leaves the repo as it was and
+names the files.
+
+Each clone is locked while it is pulled and pushed. A lock whose process is
+gone, or still held after OPTIVEM_LOCK_STALE seconds (default 120), is taken
+over.
+
+Exit codes: 0 ok (skipped repos included), 1 a repo failed, 6 a conflict,
+7 refused. With several repos: 6 if any conflicted, else 7, else 1.`,
+		Example: `  gh optivem sync
+  gh optivem sync --repo shop --repo gh-optivem
+  gh optivem --workspace sync`,
+		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			exitOnError(runSync())
+			exitOnError(runSync(repos))
 		},
 	}
+	cmd.Flags().StringArrayVar(&repos, "repo", nil, "Only sync the named repo; repeatable; a workspace repo name or the path of a workspace clone; an unknown value fails before any repo is touched (implies --workspace)")
+	return cmd
 }
 
-// printSyncHeadHint, after a failed sync step, says so when HEAD is already
-// on the remote branch (the same check and wording as commit).
-func printSyncHeadHint(repo string) {
-	on, known := headOnRemote(repo)
-	if hint := remoteHasHeadHint(known, on); hint != "" {
-		fmt.Println(hint)
-	}
-}
-
-// syncOneRepo pulls then pushes one repo, printing the outcome. On failure it
-// also says whether HEAD is already on the remote. Returns true on success.
-func syncOneRepo(repo string, pull, push func(string) error) bool {
-	if err := pull(repo); err != nil {
-		fmt.Printf("  ⚠ Not synced — pull/rebase failed: %v\n", err)
-		printSyncHeadHint(repo)
-		return false
-	}
-	if err := push(repo); err != nil {
-		fmt.Printf("  ⚠ Not synced — push failed: %v\n", err)
-		printSyncHeadHint(repo)
-		return false
-	}
-	fmt.Println("  ✓ Pulled and pushed")
-	return true
-}
-
-type syncOutcome int
-
-const (
-	syncDone syncOutcome = iota
-	syncFailed
-	syncHeld
-)
-
-// syncHeldOrOne refuses to pull or push a held clone (see pushHold), naming
-// the holder; otherwise it syncs the repo with syncOneRepo.
-func syncHeldOrOne(repo string, pull, push func(string) error) syncOutcome {
-	holder, path, held, err := pushHold(repo)
+// syncRepo integrates one repo under its clone lock and prints the outcome.
+func syncRepo(repo string) syncResult {
+	release, err := lockClone(repo)
 	if err != nil {
-		fmt.Printf("  ⚠ Not synced — the push hold could not be checked: %v\n", err)
-		return syncFailed
+		r := syncResult{state: syncFailed, msg: err.Error()}
+		fmt.Printf("  ⚠ Not synced — %s\n", r.line())
+		return r
 	}
-	if held {
-		fmt.Printf("  ⚠ %s\n", pushHoldLine(holder, path))
-		return syncHeld
+	defer release()
+	r := integrateRepo(repo, false)
+	switch {
+	case r.state == syncDone:
+		fmt.Printf("  ✓ %s\n", r.line())
+	case r.ok():
+		fmt.Printf("  ⏭ %s\n", r.line())
+	default:
+		fmt.Printf("  ⚠ Not synced — %s\n", r.line())
+		on, known := headOnRemote(repo)
+		if hint := remoteHasHeadHint(known, on); hint != "" {
+			fmt.Println(hint)
+		}
 	}
-	if syncOneRepo(repo, pull, push) {
-		return syncDone
-	}
-	return syncFailed
+	return r
 }
 
-func runSync() error {
-	scope, err := workspace.Resolve(workspaceFlagValue)
+func runSync(repos []string) error {
+	scope, err := workspace.Resolve(repoWorkspaceFlag(repos))
+	if err != nil {
+		return err
+	}
+	folders, err := selectCommitRepos(scope.Folders, repos)
 	if err != nil {
 		return err
 	}
 
 	fmt.Println(workspaceSeparator)
 	fmt.Printf("  %s\n", scopeBannerLine(scope))
-	fmt.Println("  Sync All Repos")
+	if len(repos) > 0 {
+		fmt.Printf("  Sync: %s\n", strings.Join(repos, ", "))
+	} else {
+		fmt.Println("  Sync All Repos")
+	}
 	fmt.Println(workspaceSeparator)
+	return syncFolders(folders)
+}
 
-	synced, skipped, failed := 0, 0, 0
-	for _, repo := range scope.Folders {
-		if !hasUpstream(repo) {
-			skipped++
-			continue
-		}
+// syncFolders syncs each folder and prints the summary; the error carries the
+// exit code.
+func syncFolders(folders []string) error {
+	synced, skipped := 0, 0
+	var tally syncTally
+	for _, repo := range folders {
 		fmt.Println()
 		fmt.Printf("--- %s ---\n", relOrSelf(repo))
-		fmt.Printf("  %s\n", tbdModeBanner(repo))
-		switch syncHeldOrOne(repo, pullRebaseUpstream, pushWithRebaseRetry) {
-		case syncHeld:
-			skipped++
-		case syncDone:
+		fmt.Printf("  %s\n", syncModeBanner(repo))
+		r := syncRepo(repo)
+		switch {
+		case r.state == syncDone:
 			synced++
-		default:
-			failed++
+		case r.ok():
+			skipped++
 		}
+		tally.add(r.state)
 	}
 
 	fmt.Println()
 	fmt.Println(workspaceSeparator)
-	fmt.Printf("  Done. %d synced, %d skipped (no remote or held), %d failed.\n", synced, skipped, failed)
+	fmt.Printf("  Done. %d synced, %d skipped, %d conflict(s), %d refused, %d failed.\n", synced, skipped, tally.conflicts, tally.refused, tally.failed)
 	fmt.Println(workspaceSeparator)
-	if failed > 0 {
-		return fmt.Errorf("%d repo(s) failed to sync — see the per-repo warnings above", failed)
-	}
-	return nil
+	return tally.err()
 }
 
 // ── actions (noun-verb) ─────────────────────────────────────────────────
