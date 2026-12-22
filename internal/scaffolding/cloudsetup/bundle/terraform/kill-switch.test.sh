@@ -110,4 +110,43 @@ link_case "a failed log read is reported" "fail new" 0 1 "Could not read the kil
 link_case "a log that stays unreadable fails" "fail" 1 1 "3 times in a row"
 link_case "a cost over the new limit fails" "over" 1 1 "over the new limit 10"
 
+echo "restore_billing_if_killed: a restore that was not confirmed is finished by the next run"
+# gh is stubbed: $WORK/marker holds the KILL_SWITCH_UNCONFIRMED variable (no file: not set)
+gh() {
+  case "$*" in
+    "variable get GCP_PROJECT_ID "*) echo shop-1 ;;
+    "variable get SYSTEM_NAME "*) echo shop ;;
+    "variable get KILL_SWITCH_UNCONFIRMED "*) if [[ -f "$WORK/marker" ]]; then cat "$WORK/marker"; else echo "variable KILL_SWITCH_UNCONFIRMED was not found" >&2; return 1; fi ;;
+    "variable set KILL_SWITCH_UNCONFIRMED "*) echo "${@: -1}" > "$WORK/marker" ;;
+    "variable delete KILL_SWITCH_UNCONFIRMED "*) rm -f "$WORK/marker" ;;
+    *) echo "unexpected gh $*" >&2; return 1 ;;
+  esac
+}
+eval "$(declare -f gcloud | sed '1s/^gcloud/_gcloud_watch/')"
+gcloud() {
+  case "$*" in
+    "billing budgets list "*) printf 'budget-1\tshop kill-switch\n' ;;
+    "billing budgets describe "*units*) cat "$WORK/budget" ;;
+    "billing budgets describe "*) echo EUR ;;
+    "billing budgets update "*) echo 10 > "$WORK/budget" ;;
+    *) _gcloud_watch "$@" ;;
+  esac
+}
+# restore_case <name> <reads> <expected rc> <marker afterwards: set|unset> <text the output must hold>
+restore_case() {
+  echo "$2" > "$WORK/reads"; : > "$WORK/links"; : > "$WORK/logreads"
+  local out rc=0 marker=unset
+  out=$(REPO=o/r; restore_billing_if_killed ACCOUNT STATE 10 true 2>&1) || rc=$?
+  [[ -f "$WORK/marker" ]] && marker=set
+  if [[ "$rc" == "$3" && "$marker" == "$4" && "$out" == *"$5"* ]]; then echo "  ✅ $1"
+  else echo "  ❌ $1: expected rc=$3 marker $4 and '$5', got rc=$rc marker $marker"; echo "$out" | tail -8; FAILED=1; fi
+}
+echo 5 > "$WORK/budget"; : > "$WORK/unlinked"; rm -f "$WORK/marker"
+restore_case "a restore that times out is remembered" "none" 1 set "new limit 10 is not confirmed yet"
+restore_case "a second run waits again and fails with the same message" "none" 1 set "new limit 10 is not confirmed yet"
+restore_case "a second run succeeds once the notice with the new limit arrives" "none new" 0 unset "new limit 10 is confirmed"
+restore_case "a run after a confirmed restore returns at once" "none" 0 unset "Billing linked on shop-1"
+echo shop-old > "$WORK/marker"
+restore_case "an unconfirmed restore of an older project is ignored" "none" 0 set "Billing linked on shop-1"
+
 exit "$FAILED"

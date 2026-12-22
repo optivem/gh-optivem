@@ -26,11 +26,13 @@ _wait_for_billing() {
 # Args: billing account, billing project (for gcloud quota), amount, auto-approve (true/false), and the
 # environment (--env; empty: the whole system). With an environment the project is that GitHub Environment's
 # GCP_PROJECT_ID (its own project), else the repo-level one (optivem/shop#457).
-# No-op on first setup (no GCP_PROJECT_ID variable yet) or while billing is still linked.
+# No-op on first setup (no GCP_PROJECT_ID variable yet) or while billing is linked and no restore is unconfirmed.
+# The KILL_SWITCH_UNCONFIRMED variable (on the environment with --env) holds the project of a restore whose new
+# limit no budget notice has carried yet, so the next run waits for it again although billing is linked.
 # Reads the variables of REPO (owner/repo), which setup-gcp.sh sets.
 restore_billing_if_killed() {
   local billing_account="$1" billing_project="$2" amount="$3" auto_approve="$4" environment="${5:-}"
-  local project system_name enabled budget budget_units currency answer
+  local project system_name enabled budget budget_units currency answer unconfirmed
   local var_args=(GCP_PROJECT_ID ${environment:+--env "$environment"})
 
   # A missing variable means first setup; any other gh failure (auth, network) must not pass as that
@@ -43,12 +45,24 @@ restore_billing_if_killed() {
     return 1
   fi
   enabled=$(gcloud billing projects describe "$project" --billing-project="$billing_project" --format="value(billingEnabled)")
+  local marker_args=(KILL_SWITCH_UNCONFIRMED ${environment:+--env "$environment"})
   if [[ "$enabled" == "True" ]]; then
-    echo "  ✅ Billing linked on $project"
-    return 0
+    if ! unconfirmed=$(gh variable get "${marker_args[@]}" -R "$REPO" 2>&1); then
+      if [[ "$unconfirmed" != *"not found"* ]]; then
+        echo "❌ 'gh variable get ${marker_args[*]}' failed: $unconfirmed" >&2
+        return 1
+      fi
+      unconfirmed=""
+    fi
+    # The marker of another (older) project does not count
+    if [[ "$unconfirmed" != "$project" ]]; then
+      echo "  ✅ Billing linked on $project"
+      return 0
+    fi
+    echo "  ⚠️  Billing is linked on $project, but an earlier restore did not confirm the new limit: waiting for it again"
+  else
+    echo "  ⚠️  Billing is unlinked on $project: the kill-switch has fired (or billing was removed by hand)"
   fi
-
-  echo "  ⚠️  Billing is unlinked on $project: the kill-switch has fired (or billing was removed by hand)"
   system_name=$(gh variable get SYSTEM_NAME -R "$REPO")
   if [[ -n "$environment" ]]; then
     # Every environment's budget has the same display name, so pick the one whose filter holds this project
@@ -81,6 +95,9 @@ restore_billing_if_killed() {
   local limit="$amount"   # the limit the notices will carry
   if (( amount <= budget_units )); then
     limit="$budget_units"   # the budget is not updated, so it keeps its own
+  fi
+  # Linked here means an unconfirmed restore: its limit was accepted then, so nothing to warn about or ask
+  if (( amount <= budget_units )) && [[ "$enabled" != "True" ]]; then
     echo ""
     echo "⚠️  The limit stays at $amount $currency. If this month's cost is already over it, the next budget notice"
     echo "   unlinks billing again within minutes. Raise it, e.g.: BILLING_KILL_SWITCH_AMOUNT=$((budget_units * 5)) ./setup-gcp.sh"
@@ -89,12 +106,16 @@ restore_billing_if_killed() {
       ask "Link billing again at $amount $currency anyway? (yes/no) " answer || answer=""
       [[ "$answer" == "yes" ]] || { echo "Aborted."; return 1; }
     fi
-  else
+  fi
+  # Set before anything changes, so that a run stopped at any later point leaves it behind
+  gh variable set KILL_SWITCH_UNCONFIRMED -R "$REPO" ${environment:+--env "$environment"} --body "$project" || return 1
+  if (( amount > budget_units )); then
     echo "  Raising the kill-switch limit: $budget_units -> $amount $currency..."
     gcloud billing budgets update "$budget" --billing-project="$billing_project" --budget-amount="${amount}${currency}"
   fi
 
-  _link_until_it_holds "$project" "$billing_account" "$billing_project" "$limit" "$environment"
+  _link_until_it_holds "$project" "$billing_account" "$billing_project" "$limit" "$environment" || return 1
+  gh variable delete KILL_SWITCH_UNCONFIRMED -R "$REPO" ${environment:+--env "$environment"}
 }
 
 # Links the project to the billing account and waits until billing answers
