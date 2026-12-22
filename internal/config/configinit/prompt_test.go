@@ -33,31 +33,31 @@ func stubExistenceChecks(t *testing.T, owner func(string) error) {
 // is a promptio y/n.
 func monolithAnswers() []string {
 	return []string{
-		"acme",        // owner
-		"page-turner", // repo
-		"Page Turner", // system-name
-		"1",           // arch → monolith
-		"1",           // repo-strategy → monorepo
-		"2",           // monolith-lang → java (template.yaml order: dotnet, java, typescript)
-		"3",           // test-lang → typescript
-		"y",           // project-url gate → yes
+		"acme",                         // owner
+		"page-turner",                  // repo
+		"Page Turner",                  // system-name
+		"1",                            // arch → monolith
+		"1",                            // repo-strategy → monorepo
+		"2",                            // monolith-lang → java (template.yaml order: dotnet, java, typescript)
+		"3",                            // test-lang → typescript
+		"y",                            // project-url gate → yes
 		"https://github.com/acme/shop", // project-url
-		"", // license → ENTER = mit (keys are sorted; mit is not [1])
+		"",                             // license → ENTER = mit (keys are sorted; mit is not [1])
 	}
 }
 
 func multitierAnswers() []string {
 	return []string{
-		"acme",        // owner
-		"page-turner", // repo
-		"Page Turner", // system-name
-		"2",           // arch → multitier
-		"2",           // repo-strategy → multirepo
-		"1",           // backend-lang → dotnet
-		"2",           // test-lang → java
-		"y",           // project-url gate → yes
+		"acme",                          // owner
+		"page-turner",                   // repo
+		"Page Turner",                   // system-name
+		"2",                             // arch → multitier
+		"2",                             // repo-strategy → multirepo
+		"1",                             // backend-lang → dotnet
+		"2",                             // test-lang → java
+		"y",                             // project-url gate → yes
 		"https://github.com/acme/other", // project-url
-		"", // license → ENTER = mit (keys are sorted; mit is not [1])
+		"",                              // license → ENTER = mit (keys are sorted; mit is not [1])
 	}
 }
 

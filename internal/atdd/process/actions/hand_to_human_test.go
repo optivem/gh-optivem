@@ -204,11 +204,11 @@ func TestMaskFailure_MasksBeforeTheTail(t *testing.T) {
 		keeps string
 	}{
 		"PEM block cut by the tail": {b.String(), keyLines, "after the key"},
-		"dangling PEM, no BEGIN": {"log line\n" + strings.Join(keyLines, "\n") + "\n-----END RSA PRIVATE KEY-----\nnext", keyLines, "log line"},
-		"certificate PEM": {"-----BEGIN CERTIFICATE-----\n" + keyLines[0] + "\n-----END CERTIFICATE-----\nok", keyLines[:1], "ok"},
-		"JSON-quoted secrets": {`{"password":"hunter22","api_token": "tok-abc123", "Secret": 12345678, "name":"keep"}`, []string{"hunter22", "tok-abc123", "12345678"}, `"name":"keep"`},
-		"Authorization headers": {"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\nauthorization: Basic dXNlcjpwYXNzd29yZA==\nplain", []string{"eyJhbGciOiJIUzI1NiJ9", "dXNlcjpwYXNzd29yZA=="}, "plain"},
-		"bare bearer token": {`curl -H "X: Bearer abcdefgh12345678" failed`, []string{"abcdefgh12345678"}, "failed"},
+		"dangling PEM, no BEGIN":    {"log line\n" + strings.Join(keyLines, "\n") + "\n-----END RSA PRIVATE KEY-----\nnext", keyLines, "log line"},
+		"certificate PEM":           {"-----BEGIN CERTIFICATE-----\n" + keyLines[0] + "\n-----END CERTIFICATE-----\nok", keyLines[:1], "ok"},
+		"JSON-quoted secrets":       {`{"password":"hunter22","api_token": "tok-abc123", "Secret": 12345678, "name":"keep"}`, []string{"hunter22", "tok-abc123", "12345678"}, `"name":"keep"`},
+		"Authorization headers":     {"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\nauthorization: Basic dXNlcjpwYXNzd29yZA==\nplain", []string{"eyJhbGciOiJIUzI1NiJ9", "dXNlcjpwYXNzd29yZA=="}, "plain"},
+		"bare bearer token":         {`curl -H "X: Bearer abcdefgh12345678" failed`, []string{"abcdefgh12345678"}, "failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := maskFailure(tc.in)
