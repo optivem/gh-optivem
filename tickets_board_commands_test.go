@@ -69,7 +69,7 @@ type fakeIssue struct {
 }
 
 func (i fakeIssue) json() string {
-	m := map[string]any{"number": i.n, "title": i.title, "body": i.body, "state": "open", "created_at": i.created, "updated_at": i.created,
+	m := map[string]any{"id": 1000 + i.n, "number": i.n, "title": i.title, "body": i.body, "state": "open", "created_at": i.created, "updated_at": i.created,
 		"author_association": "OWNER", "user": map[string]string{"login": i.login},
 		"sub_issues_summary":         map[string]int{"total": i.subTotal, "completed": i.subDone},
 		"issue_dependencies_summary": map[string]int{"blocked_by": i.blockedBy}}

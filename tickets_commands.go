@@ -60,7 +60,8 @@ func newTicketsCmd() *cobra.Command {
 		Use:   "tickets",
 		Short: "List tickets and move them through the native issue statuses",
 	}
-	cmd.AddCommand(newTicketsAcceptanceCmd(), newTicketsListCmd(), newTicketsStatusCmd(), newTicketsMoveCmd(), newTicketsEpicsCmd())
+	cmd.AddCommand(newTicketsAcceptanceCmd(), newTicketsListCmd(), newTicketsStatusCmd(), newTicketsMoveCmd(), newTicketsEpicsCmd(),
+		newTicketsLinkCmd(), newTicketsUnlinkCmd(), newTicketsLinksCmd())
 	return cmd
 }
 

@@ -77,6 +77,8 @@ func ParseIssueRef(s, defaultRepo string) (Ref, error) {
 
 // boardIssue is one issue as the REST issue and listing endpoints return it.
 type boardIssue struct {
+	ID            int64           `json:"id"`
+	StateReason   *string         `json:"state_reason"`
 	Number        int             `json:"number"`
 	Title         string          `json:"title"`
 	Body          string          `json:"body"`
