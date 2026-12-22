@@ -31,6 +31,16 @@ resource "google_billing_budget" "kill_switch" {
     }
   }
 
+  # Each threshold emails the billing account's admins; 50% and 80% leave time to react. They never
+  # unlink billing: the function compares the cost with the full budget (billing-kill-switch/main.py).
+  threshold_rules {
+    threshold_percent = 0.5
+  }
+
+  threshold_rules {
+    threshold_percent = 0.8
+  }
+
   threshold_rules {
     threshold_percent = 1.0
   }
