@@ -138,7 +138,7 @@ With ` + pathsFlag + `, changes outside the paths (e.g. another session's work i
 the same clone) stay uncommitted and do not block the push: the upstream is
 fetched and, when it has nothing new, the commit is pushed with no pull;
 otherwise the rebase or merge runs with ` + "`--autostash`" + `. Changes already staged
-outside the paths stay staged. If
+outside the paths stay out of the commit; an autostash brings them back unstaged. If
 re-applying the autostash conflicts, git keeps the stash; the stash ref is
 reported and the repo counts as committed but NOT pushed.
 
@@ -402,6 +402,9 @@ func reportSyncFailure(repo string, didCommit bool, r syncResult, c *commitCount
 	// earlier run) even though this pull or push failed.
 	on, known := headOnRemote(repo)
 	if didCommit && known && on {
+		if r.stashKept {
+			c.tally.add(r.state)
+		}
 		c.committed++
 		c.pushed++
 		fmt.Printf("  ⚠ %s\n", r.line())
@@ -453,11 +456,31 @@ func runCommit(msg string, opts commitOptions) error {
 	}
 
 	printCommitBanner(scope, msg, opts)
+	return commitFolders(folders, msg, opts)
+}
 
+// commitFolders commits each repo and exits per the tally of all of them: a
+// repo that fails neither stops the others nor hides an earlier conflict.
+func commitFolders(folders []string, msg string, opts commitOptions) error {
 	var c commitCounts
+	var failed []error
 	for _, repo := range folders {
-		if err := commitAndSyncRepo(repo, msg, opts, &c); err != nil {
-			return err
+		err := commitAndSyncRepo(repo, msg, opts, &c)
+		if err == nil {
+			continue
+		}
+		failed = append(failed, err)
+		c.notCommitted++
+		state := syncFailed
+		switch exitCodeOf(err) {
+		case exitConflict:
+			state = syncConflict
+		case exitRefused:
+			state = syncRefused
+		}
+		c.tally.add(state)
+		if len(folders) > 1 {
+			fmt.Printf("  ⚠ %s: not committed — %v\n", relOrSelf(repo), err)
 		}
 	}
 
@@ -467,7 +490,11 @@ func runCommit(msg string, opts commitOptions) error {
 	fmt.Println(workspaceSeparator)
 	// Fail loud on any stranded/failed repo so scripted callers see a
 	// non-zero exit — the per-repo warnings above name each one.
-	return c.tally.err()
+	err := c.tally.err()
+	if len(failed) > 0 {
+		return &codedError{code: exitCodeOf(err), err: errors.Join(failed...)}
+	}
+	return err
 }
 
 // selectCommitRepos narrows folders to the repos named by --repo (none keeps

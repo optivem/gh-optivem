@@ -199,3 +199,49 @@ func TestCommit_StagedModeOnlyChange(t *testing.T) {
 		t.Errorf("the mode was not committed: %q", got)
 	}
 }
+
+// A repo that fails to commit neither stops the repos after it nor hides the
+// conflict of the one before it.
+func TestCommitFolders_GoesOnAfterAFailure(t *testing.T) {
+	_, conflicted, other := syncClones(t, "")
+	pushFrom(t, other, "seed.txt", "theirs\n", "from other")
+	writeFile(t, filepath.Join(conflicted, "seed.txt"), "ours\n")
+	_, rejected := initBareAndClone(t)
+	hook := filepath.Join(rejected, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(rejected, "seed.txt"), "x\n")
+	origin, fine := initBareAndClone(t)
+	writeFile(t, filepath.Join(fine, "seed.txt"), "y\n")
+
+	var err error
+	out := captureStdout(t, func() {
+		err = commitFolders([]string{conflicted, rejected, fine}, "feat: everywhere", commitOptions{Yes: true, All: true})
+	})
+	if err == nil || exitCodeOf(err) != exitConflict {
+		t.Errorf("want exit %d, got %v\n%s", exitConflict, err, out)
+	}
+	if !strings.Contains(out, "1 NOT committed") {
+		t.Errorf("the rejected repo is not in the summary:\n%s", out)
+	}
+	if got := gitLine(t, origin, "log", "-1", "--format=%s", "main"); got != "feat: everywhere" {
+		t.Errorf("the last repo was not committed: %q", got)
+	}
+}
+
+func TestReportSyncFailure_AKeptStashIsAFailure(t *testing.T) {
+	_, a, _ := syncClones(t, "")
+	for _, kept := range []bool{false, true} {
+		var c commitCounts
+		captureStdout(t, func() {
+			reportSyncFailure(a, true, syncResult{state: syncFailed, msg: "x", stashKept: kept}, &c)
+		})
+		if failed := c.tally.err() != nil; failed != kept {
+			t.Errorf("stash kept %v: failed %v", kept, failed)
+		}
+	}
+}

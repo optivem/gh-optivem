@@ -53,6 +53,8 @@ type syncResult struct {
 	state    syncState
 	msg      string
 	resolved []string // files whose added-lines conflict was resolved
+	// stashKept: local changes were left in a git stash and need restoring.
+	stashKept bool
 }
 
 func (r syncResult) ok() bool { return r.state <= syncHeld }
@@ -407,7 +409,9 @@ func (s *repoIntegration) bringIn(op, target string, resolveAdded bool) (_ syncR
 			return s.result(syncFailed, "%v", err), false
 		}
 		if after != "" && after != stashBefore {
-			return s.result(syncFailed, "%v", &autostashConflictError{repo: s.repo, stashSHA: after}), false
+			r := s.result(syncFailed, "%v", &autostashConflictError{repo: s.repo, stashSHA: after})
+			r.stashKept = true
+			return r, false
 		}
 	}
 	return syncResult{}, true
