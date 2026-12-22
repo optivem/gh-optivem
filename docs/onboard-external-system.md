@@ -131,4 +131,5 @@ The pipeline deploys the system to Cloud Run twice: the acceptance stage (agains
 - `docker compose -f <file> config` passes for every compose file you changed.
 - The system tests compile (`gh optivem compile`).
 - `gh optivem system start` (stub) brings the stub up healthy, and `gh optivem system-test run --suite contract-stub` runs.
-- A story whose External System Contract Criteria name `External System: email` passes `validate-external-systems-registered`.
+- `gh optivem config check-external-system email --all-configs` passes: the same check as `validate-external-systems-registered`, run without a story. It exits non-zero and names what is missing. In a repo with one `gh-optivem.yaml`, leave out `--all-configs`.
+- A story whose External System Contract Criteria name `External System: email` then passes `validate-external-systems-registered` too.

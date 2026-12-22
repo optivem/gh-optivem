@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // CtxKeyTicketHasESCC is the bool parse-ticket stamps when the ticket declares
@@ -102,18 +104,52 @@ func (a actions) validateExternalSystemsRegistered(ctx *statemachine.Context) st
 	if cfg == nil {
 		return statemachine.Outcome{Err: fmt.Errorf("validate-external-systems-registered: gh-optivem.yaml not loaded — driver must inject actions.Deps.Config")}
 	}
+	root, err := externalDriverPortRoot(cfg)
+	if err != nil {
+		return statemachine.Outcome{Err: err}
+	}
+	source := "the external-driver-port change touches"
+	if hasESCC, _ := ctx.State[CtxKeyTicketHasESCC].(bool); hasESCC {
+		source = "the ticket's External System Contract Criteria name"
+	}
+	if err := unregisteredExternalSystemsError(cfg, touchedExternalSystemNames(ctx, root), source); err != nil {
+		return statemachine.Outcome{Err: err}
+	}
+	return statemachine.Outcome{}
+}
+
+// CheckExternalSystemRegistered runs the validate-external-systems-registered
+// check for one named external system, without a story: the external driver
+// port must be configured and the system registered. The error names every
+// missing piece at once.
+func CheckExternalSystemRegistered(cfg *projectconfig.Config, name string) error {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return fmt.Errorf("validate-external-systems-registered: the external system name is empty")
+	}
+	_, rootErr := externalDriverPortRoot(cfg)
+	return errors.Join(rootErr, unregisteredExternalSystemsError(cfg, map[string]struct{}{name: {}}, "you named"))
+}
+
+// externalDriverPortRoot resolves the one folder whose subfolders are the
+// external systems.
+func externalDriverPortRoot(cfg *projectconfig.Config) (string, error) {
 	roots, err := ResolveLayerPaths([]string{"external-system-driver-port"}, cfg)
 	if err != nil {
-		return statemachine.Outcome{Err: fmt.Errorf("validate-external-systems-registered: %w", err)}
+		return "", fmt.Errorf("validate-external-systems-registered: %w", err)
 	}
 	if len(roots) == 0 {
 		// Runs only when external systems exist; no driver-port root then means
 		// the config is inconsistent, so fail loud rather than index roots[0].
-		return statemachine.Outcome{Err: fmt.Errorf("validate-external-systems-registered: layer \"external-system-driver-port\" resolves to no path (system-test.paths.external-system-driver-port) - configure it or declare no external-systems:")}
+		return "", fmt.Errorf("validate-external-systems-registered: layer \"external-system-driver-port\" resolves to no path (system-test.paths.external-system-driver-port) - configure it or declare no external-systems:")
 	}
-	hasESCC, _ := ctx.State[CtxKeyTicketHasESCC].(bool)
-	names := touchedExternalSystemNames(ctx, roots[0])
+	return roots[0], nil
+}
 
+// unregisteredExternalSystemsError returns an error listing the names absent
+// from the external-systems: registry, nil when all are registered. source is
+// the clause saying where the names come from.
+func unregisteredExternalSystemsError(cfg *projectconfig.Config, names map[string]struct{}, source string) error {
 	unregistered := map[string]struct{}{}
 	for name := range names {
 		if _, ok := cfg.ExternalSystems[name]; !ok {
@@ -121,13 +157,9 @@ func (a actions) validateExternalSystemsRegistered(ctx *statemachine.Context) st
 		}
 	}
 	if len(unregistered) > 0 {
-		source := "the external-driver-port change touches"
-		if hasESCC {
-			source = "the ticket's External System Contract Criteria name"
-		}
-		return statemachine.Outcome{Err: fmt.Errorf("validate-external-systems-registered: %s external system(s) %s not registered in gh-optivem.yaml external-systems: — onboard them (declaring their real-kind) before running the contract-test cycle, following %s", source, strings.Join(sortedSetKeys(unregistered), ", "), OnboardExternalSystemGuideURL)}
+		return fmt.Errorf("validate-external-systems-registered: %s external system(s) %s not registered in gh-optivem.yaml external-systems: — onboard them (declaring their real-kind) before running the contract-test cycle, following %s", source, strings.Join(sortedSetKeys(unregistered), ", "), OnboardExternalSystemGuideURL)
 	}
-	return statemachine.Outcome{}
+	return nil
 }
 
 // validateRedesignExternalRequiresESCC is the upfront no-silent-no-op guard for

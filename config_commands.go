@@ -7,6 +7,7 @@
 //	gh optivem config validate  — parse <CWD>/gh-optivem.yaml and validate it
 //	gh optivem config preflight — validate + check on-disk layout exists
 //	gh optivem config migrate   — upgrade an outdated config to the current schema-version
+//	gh optivem config check-external-system — check an external system is registered
 //
 // `config init` reuses the same render path as `gh optivem init`
 // (steps.WriteOptivemYAMLToPath / config.ValidateAndDeriveForYAML) so a new
@@ -54,6 +55,7 @@ non-scaffolded repo, or re-validating after a hand edit).`,
 		newConfigValidateCmd(),
 		newConfigPreflightCmd(),
 		newConfigMigrateCmd(),
+		newConfigCheckExternalSystemCmd(),
 	)
 	return cmd
 }
