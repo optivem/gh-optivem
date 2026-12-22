@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -740,7 +741,10 @@ func (r *Real) Launch(ctx context.Context, job Job) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	_ = os.Remove(opts.OutputFilePath)
+	// A previous attempt's outputs must never be read as this agent's.
+	if err := os.Remove(opts.OutputFilePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Report{}, fmt.Errorf("remove the previous outputs %s: %w", opts.OutputFilePath, err)
+	}
 	if _, contract := contractAgents[job.Setting.Instructions]; job.Setting.Agent == AcceptanceTestsWriter || contract {
 		restore, err := r.hideSystemCode(ctx)
 		if err != nil {
