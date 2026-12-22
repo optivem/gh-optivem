@@ -36,7 +36,8 @@ set -euo pipefail
 #
 # The repo variable for a domain is set only once its mapping is Ready (certificate issued), so the
 # stage never targets a domain that doesn't serve yet. Optional overrides: PROJECT_ID,
-# REGION, SYSTEM (default: the GCP_PROJECT_ID, GCP_REGION and SYSTEM_NAME repo variables).
+# REGION, SYSTEM (default: the GCP_PROJECT_ID, GCP_REGION and SYSTEM_NAME repo variables), REPO (owner/repo,
+# default: the repo of the folder it runs for).
 #
 # GH_ENVS (optional, a newline-separated list of GitHub Environments): an environment in its own GCP project
 # (setup-gcp.sh --env <env> passes the environment's GitHub Environments). KEYCLOAK_DOMAIN is then that project's
@@ -51,14 +52,17 @@ set -euo pipefail
 # changed): it deletes that mapping and creates the new one. Google then issues a new certificate,
 # so the domain doesn't serve for the 15-60 minutes that takes.
 
-PROJECT_ID="${PROJECT_ID:-$(gh variable get GCP_PROJECT_ID)}"
-REGION="${REGION:-$(gh variable get GCP_REGION)}"
-SYSTEM="${SYSTEM:-$(gh variable get SYSTEM_NAME)}"
+# Every gh variable call names the repo, so none depends on the current folder. setup-gcp.sh passes REPO; a run on
+# its own reads it from the repo folder.
+REPO="${REPO:-$(cd "${CLOUD_REPO_ROOT:-.}" && gh repo view --json nameWithOwner -q .nameWithOwner)}"
+PROJECT_ID="${PROJECT_ID:-$(gh variable get GCP_PROJECT_ID -R "$REPO")}"
+REGION="${REGION:-$(gh variable get GCP_REGION -R "$REPO")}"
+SYSTEM="${SYSTEM:-$(gh variable get SYSTEM_NAME -R "$REPO")}"
 # The reference variant; its stage workflows read the *_DOMAIN variables.
 FLAVOR=multitier-typescript
 REMAP="${REMAP:-}"
 GH_ENVS="${GH_ENVS:-}"
-MAIN_PROJECT_ID="${MAIN_PROJECT_ID:-$(gh variable get GCP_PROJECT_ID 2> /dev/null || true)}"
+MAIN_PROJECT_ID="${MAIN_PROJECT_ID:-$(gh variable get GCP_PROJECT_ID -R "$REPO" 2> /dev/null || true)}"
 PENDING=0
 
 # Sets the GitHub variable $1 to $2: on each GitHub Environment of GH_ENVS for KEYCLOAK_DOMAIN when it is set,
@@ -68,11 +72,11 @@ set_variable() {
   if [[ "$var" == KEYCLOAK_DOMAIN && -n "$GH_ENVS" ]]; then
     while IFS= read -r gh_env <&3; do   # fd 3: gh must not read the list
       [[ -n "$gh_env" ]] || continue
-      gh variable set "$var" --env "$gh_env" --body "$value"
+      gh variable set "$var" -R "$REPO" --env "$gh_env" --body "$value"
     done 3<<< "$GH_ENVS"
     echo "     $var set on the GitHub Environments: ${GH_ENVS//$'\n'/, }"
   else
-    gh variable set "$var" --body "$value"
+    gh variable set "$var" -R "$REPO" --body "$value"
   fi
 }
 

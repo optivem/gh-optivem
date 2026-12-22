@@ -27,13 +27,14 @@ _wait_for_billing() {
 # environment (--env; empty: the whole system). With an environment the project is that GitHub Environment's
 # GCP_PROJECT_ID (its own project), else the repo-level one (optivem/shop#457).
 # No-op on first setup (no GCP_PROJECT_ID variable yet) or while billing is still linked.
+# Reads the variables of REPO (owner/repo), which setup-gcp.sh sets.
 restore_billing_if_killed() {
   local billing_account="$1" billing_project="$2" amount="$3" auto_approve="$4" environment="${5:-}"
   local project system_name enabled budget budget_units currency answer
   local var_args=(GCP_PROJECT_ID ${environment:+--env "$environment"})
 
   # A missing variable means first setup; any other gh failure (auth, network) must not pass as that
-  if ! project=$(gh variable get "${var_args[@]}" 2>&1); then
+  if ! project=$(gh variable get "${var_args[@]}" -R "$REPO" 2>&1); then
     if [[ "$project" == *"not found"* ]]; then
       echo "  ✅ No existing project yet (first setup${environment:+ of $environment})"
       return 0
@@ -48,7 +49,7 @@ restore_billing_if_killed() {
   fi
 
   echo "  ⚠️  Billing is unlinked on $project: the kill-switch has fired (or billing was removed by hand)"
-  system_name=$(gh variable get SYSTEM_NAME)
+  system_name=$(gh variable get SYSTEM_NAME -R "$REPO")
   if [[ -n "$environment" ]]; then
     # Every environment's budget has the same display name, so pick the one whose filter holds this project
     # (optivem/shop#470); none, or more than one, is an error.

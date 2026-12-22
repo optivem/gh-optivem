@@ -254,10 +254,10 @@ echo ""
 step_start "Configuring the GitHub repository"
 echo "Configuring GitHub repository..."
 if [[ -z "$ENVIRONMENT" ]]; then
-  gh variable set GCP_PROJECT_ID --body "$PROJECT_ID"
-  gh variable set GCP_REGION --body "$REGION"
-  gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --body "$WIF_PROVIDER"
-  gh variable set GCP_SERVICE_ACCOUNT --body "$SA_EMAIL"
+  gh variable set GCP_PROJECT_ID -R "$REPO" --body "$PROJECT_ID"
+  gh variable set GCP_REGION -R "$REPO" --body "$REGION"
+  gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER -R "$REPO" --body "$WIF_PROVIDER"
+  gh variable set GCP_SERVICE_ACCOUNT -R "$REPO" --body "$SA_EMAIL"
 else
   # The environment's own project: variables go on each GitHub Environment of the stage (created when missing)
   GH_ENVS=$(github_environments_for "$ENVIRONMENT" "${SELECTED_FLAVORS[@]}")   # a failure stops here (set -e)
@@ -272,14 +272,14 @@ else
         exit 1
       fi
     fi
-    gh variable set GCP_PROJECT_ID --env "$gh_env" --body "$PROJECT_ID"
-    gh variable set GCP_REGION --env "$gh_env" --body "$REGION"
-    gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --env "$gh_env" --body "$WIF_PROVIDER"
-    gh variable set GCP_SERVICE_ACCOUNT --env "$gh_env" --body "$SA_EMAIL"
+    gh variable set GCP_PROJECT_ID -R "$REPO" --env "$gh_env" --body "$PROJECT_ID"
+    gh variable set GCP_REGION -R "$REPO" --env "$gh_env" --body "$REGION"
+    gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER -R "$REPO" --env "$gh_env" --body "$WIF_PROVIDER"
+    gh variable set GCP_SERVICE_ACCOUNT -R "$REPO" --env "$gh_env" --body "$SA_EMAIL"
     echo "  ✅ GitHub Environment $gh_env: GCP_PROJECT_ID, GCP_REGION, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT"
   done 3<<< "$GH_ENVS"
 fi
-gh variable set SYSTEM_NAME --body "$SYSTEM"
+gh variable set SYSTEM_NAME -R "$REPO" --body "$SYSTEM"
 
 echo "  ✅ GCP_PROJECT_ID = $PROJECT_ID"
 echo "  ✅ GCP_REGION = $REGION"
@@ -358,7 +358,7 @@ if [[ -n "${ACC_DOMAIN:-}${E2E_DOMAIN:-}${QA_DOMAIN:-}${PROD_DOMAIN:-}${KEYCLOAK
   export ACC_DOMAIN E2E_DOMAIN QA_DOMAIN PROD_DOMAIN KEYCLOAK_DOMAIN
   # With --env, KEYCLOAK_DOMAIN goes on the environment's GitHub Environments (GH_ENVS, set above), so the stage's
   # jobs there sign in against this project's Keycloak; the repo variable stays for the main project's environments
-  PROJECT_ID="$PROJECT_ID" REGION="$REGION" SYSTEM="$SYSTEM" GH_ENVS="${GH_ENVS:-}" \
+  REPO="$REPO" PROJECT_ID="$PROJECT_ID" REGION="$REGION" SYSTEM="$SYSTEM" GH_ENVS="${GH_ENVS:-}" \
     ../setup-custom-domains.sh   # cwd is terraform/ (see above)
 fi
 
@@ -366,7 +366,7 @@ fi
 echo ""
 step_start "Checking the GitHub secrets"
 MISSING_GH_SECRETS=()
-repo_secrets=$(gh secret list --json name --jq '.[].name')
+repo_secrets=$(gh secret list -R "$REPO" --json name --jq '.[].name')
 # Organization secrets shared with this repo satisfy the workflows too (best-effort: user repos have none)
 org_secrets=$(gh api "repos/$REPO/actions/organization-secrets" --paginate --jq '.secrets[].name' 2> /dev/null) || org_secrets=""
 GH_SECRETS=(GHCR_TOKEN WORKFLOW_TOKEN)

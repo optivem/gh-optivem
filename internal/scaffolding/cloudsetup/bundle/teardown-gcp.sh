@@ -97,7 +97,7 @@ VARIABLES_SCOPE="${VARIABLES_SCOPE:-repo}"
 LEFTOVER_VARIABLES=()
 if [[ -z "$ENVIRONMENT" ]]; then
   GH_VARIABLES=(GCP_PROJECT_ID GCP_REGION GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT SYSTEM_NAME ACC_DOMAIN E2E_DOMAIN QA_DOMAIN PROD_DOMAIN KEYCLOAK_DOMAIN)
-  EXISTING_VARIABLES=$(gh variable list --json name -q '.[].name')
+  EXISTING_VARIABLES=$(gh variable list -R "$REPO" --json name -q '.[].name')
   for v in "${GH_VARIABLES[@]}"; do
     grep -qx "$v" <<< "$EXISTING_VARIABLES" && LEFTOVER_VARIABLES+=("$v")
   done
@@ -109,7 +109,7 @@ else
   GH_ENVS=$(github_environments_for "$ENVIRONMENT" "${ALL_FLAVORS[@]}")   # a failure stops here (set -e)
   while IFS= read -r gh_env <&3; do   # fd 3: the gh calls inside must not read the list
     # A GitHub Environment that does not exist (HTTP 404) has no variables; any other failure stops here
-    if ! env_vars=$(gh variable list --env "$gh_env" --json name -q '.[].name' 2>&1); then
+    if ! env_vars=$(gh variable list -R "$REPO" --env "$gh_env" --json name -q '.[].name' 2>&1); then
       if [[ "$env_vars" == *"HTTP 404"* || "$env_vars" == *"not found"* ]]; then env_vars=""
       else echo "❌ Could not list the variables of GitHub Environment $gh_env: $env_vars" >&2; exit 1; fi
     fi
@@ -219,7 +219,7 @@ delete_gh_thing() {
   local name="$2"
   local gh_env="${3:-}"  # GitHub Environment (--env); empty = repo level
   local err rc
-  err=$(gh "$kind" delete "$name" ${gh_env:+--env "$gh_env"} 2>&1) && return 0
+  err=$(gh "$kind" delete "$name" -R "$REPO" ${gh_env:+--env "$gh_env"} 2>&1) && return 0
   rc=$?
   if [[ "$err" == *"could not find"* || "$err" == *"not found"* || "$err" == *"HTTP 404"* ]]; then
     echo "  (skipped $kind $name: not present)"
