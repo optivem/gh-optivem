@@ -348,14 +348,25 @@ func ghcrOCITokenExchange(client *http.Client, token, scopeOwner string) error {
 	}
 	_ = json.Unmarshal(respBody, &body)
 	if body.Token == "" {
-		return fmt.Errorf("Failed to obtain a GHCR registry token from ghcr.io (HTTP %d) — the OCI token "+
+		err := fmt.Errorf("Failed to obtain a GHCR registry token from ghcr.io (HTTP %d) — the OCI token "+
 			"exchange the runtime pipelines depend on returned no bearer.\n    "+
 			"Verify GHCR_TOKEN carries write:packages + read:packages + delete:packages scopes and is not expired/revoked\n    "+
 			"at https://github.com/settings/tokens\n    Response: %s",
 			statusCode, truncate(string(respBody), 200))
+		// Only an answer about the token itself says it is bad; a 5xx or a
+		// rate limit leaves its state unknown.
+		switch statusCode {
+		case http.StatusOK, http.StatusUnauthorized, http.StatusForbidden:
+			return ghcrTokenRefused{err}
+		}
+		return err
 	}
 	return nil
 }
+
+// ghcrTokenRefused marks a token exchange that ghcr.io answered by refusing
+// the token.
+type ghcrTokenRefused struct{ error }
 
 // githubTokenExpirationHeader is set by GitHub on classic-PAT responses
 // (absent for fine-grained tokens and OAuth apps).

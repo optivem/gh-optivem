@@ -98,7 +98,13 @@ gh optivem environment verify --lang java,dotnet,typescript
 
 The link opens GitHub's new classic token form with the right scopes ticked.
 
-For every token that is not valid (expiring included), `setup` prints the same state and link and asks for the new token; the input is hidden, and pressing Enter skips it. The new token is checked with GitHub before it is stored: one that is rejected, lacks a scope or expires within 14 days is not saved. It is stored as a user environment variable (Windows: your user environment; macOS and Linux: an `export` line in your shell profile, `~/.zshrc`, `~/.bashrc`, `~/.bash_profile` or `~/.profile`; fish is not supported). Then restart VS Code and your terminals.
+For every token that is not valid (expiring included), `setup` prints the same state and link and asks for the new token; the input is hidden, and pressing Enter skips it. It also asks for a new `GHCR_TOKEN` when the stored one passes GitHub but ghcr.io refuses it in the token exchange; a network error or 5xx there is reported as a failed check, not as a bad token. The new token is checked with GitHub before it is stored: one that is rejected, lacks a scope, expires within 14 days or cannot be checked is not saved. Then restart VS Code and your terminals.
+
+Where it is stored:
+
+- **Windows** — your user environment.
+- **macOS and Linux** — an `export` line in your shell profile: `~/.zshrc` (zsh), `~/.bashrc` (bash on Linux), `~/.profile` (sh, dash, ksh). Bash on macOS gets the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that exists, else a new `~/.bash_profile`. An existing line that only exports that token is replaced; a line that also sets something else is left, and the new export at the end wins. Since the file now holds a token, group and other access to it is removed, and `setup` says so.
+- **Other shells** (fish, tcsh, nushell, pwsh) or an unset `SHELL` — `setup` asks for nothing: it prints the states and links, and how to set the variable by hand.
 
 The hidden prompt needs a real terminal. In mintty (the Git Bash window) run `winpty gh optivem environment setup`.
 

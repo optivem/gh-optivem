@@ -229,7 +229,8 @@ one that is not set, rejected, lacks a scope or expires within 14 days it prints
 a link to the new-token form with the scopes ticked and asks for the new token
 (hidden input; Enter skips). A new token is checked before it is stored, as a
 user environment variable (Windows) or in your shell profile (macOS, Linux);
-restart your terminals afterwards. Without a terminal it only reports.
+restart your terminals afterwards. Without a terminal, or in a shell it cannot
+write for (fish, tcsh, ...), it only reports.
 
 It finishes by running 'verify' and listing only what a human must still do:
 Docker Desktop, 'gh auth login', signing in to Claude Code, and credentials.

@@ -33,8 +33,11 @@ type tokenSetup struct {
 	interactive func() bool
 	// readSecret reads one line without echoing it.
 	readSecret func(prompt string) (string, error)
-	// store persists the variable for new shells and says where.
-	store func(name, value string) (where string, err error)
+	// canStore fails when the user's shell is one the store cannot write for.
+	canStore func() error
+	// store persists the variable for new shells and says where; note, when
+	// not empty, is something else it changed.
+	store func(name, value string) (where, note string, err error)
 	// setenv makes the new value visible to the rest of this run.
 	setenv func(name, value string) error
 	say    func(format string, args ...any)
@@ -42,6 +45,7 @@ type tokenSetup struct {
 
 func newTokenSetup(say func(format string, args ...any)) tokenSetup {
 	fd := int(os.Stdin.Fd())
+	store := newTokenStore()
 	return tokenSetup{
 		client:      &http.Client{Timeout: tokenAuthTimeout},
 		value:       os.Getenv,
@@ -52,9 +56,10 @@ func newTokenSetup(say func(format string, args ...any)) tokenSetup {
 			fmt.Fprintln(os.Stderr)
 			return string(b), err
 		},
-		store:  newTokenStore().save,
-		setenv: os.Setenv,
-		say:    say,
+		canStore: store.supported,
+		store:    store.save,
+		setenv:   os.Setenv,
+		say:      say,
 	}
 }
 
@@ -67,25 +72,48 @@ func (t tokenSetup) run() error {
 	var where string
 	interactive := t.interactive()
 	needsTerminal := false
+	unsupported := t.canStore()
+	var byHand []string
 	for _, spec := range githubTokenSpecs {
 		name := spec.name
-		st, err := checkGitHubToken(t.client, name, t.value(name))
+		current := t.value(name)
+		st, err := checkGitHubToken(t.client, name, current)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: could not check it: %w", name, err))
 			continue
 		}
-		t.say("  %s: %s", name, st.describe())
-		if st.state == tokenValid {
+		state := st.describe()
+		renew := st.state != tokenValid
+		// GitHub's answer is not enough for GHCR_TOKEN: verify also runs the
+		// ghcr.io exchange, so setup offers to renew one that only fails there.
+		if name == "GHCR_TOKEN" && !renew {
+			err := ghcrTokenExchange(t.client, current, st.login)
+			var refused ghcrTokenRefused
+			switch {
+			case errors.As(err, &refused):
+				state, renew = "refused by the ghcr.io token exchange", true
+			case err != nil:
+				failures = append(failures, fmt.Errorf("%s: could not check it: %w", name, err))
+				continue
+			}
+		}
+		t.say("  %s: %s", name, state)
+		if !renew {
 			continue
 		}
 		t.say("    Make a new token (classic), the scopes are ticked: %s", newTokenLink(name))
+		if unsupported != nil {
+			byHand = append(byHand, name)
+			continue
+		}
 		if !interactive {
 			needsTerminal = true
 			continue
 		}
 		value, err := t.readSecret(fmt.Sprintf("    Paste the new %s, or press Enter to skip it: ", name))
 		if err != nil {
-			return errors.Join(append(failures, fmt.Errorf("%s: could not read the token: %w", name, err))...)
+			failures = append(failures, fmt.Errorf("%s: could not read the token: %w", name, err))
+			break
 		}
 		if value = strings.TrimSpace(value); value == "" {
 			t.say("    %s skipped.", name)
@@ -96,14 +124,25 @@ func (t tokenSetup) run() error {
 			t.say("    %s: not saved.", name)
 			continue
 		}
-		if where, err = t.store(name, value); err != nil {
-			return errors.Join(append(failures, fmt.Errorf("%s: could not store it: %w", name, err))...)
+		at, note, err := t.store(name, value)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: could not store it: %w", name, err))
+			break
 		}
-		if err := t.setenv(name, value); err != nil {
-			return errors.Join(append(failures, fmt.Errorf("%s: stored, but not set for this run: %w", name, err))...)
-		}
+		where = at
 		t.say("    %s saved.", name)
+		if note != "" {
+			t.say("    %s", note)
+		}
 		saved = append(saved, name)
+		if err := t.setenv(name, value); err != nil {
+			failures = append(failures, fmt.Errorf("%s: stored, but not set for this run: %w", name, err))
+			break
+		}
+	}
+	if len(byHand) > 0 {
+		t.say("  No token was asked for, because it could not be saved: %v.", unsupported)
+		t.say("  Set %s by hand with the link(s) above, then restart your terminals.", strings.Join(byHand, ", "))
 	}
 	if needsTerminal {
 		t.say("  Standard input is not a terminal, so no token was asked for. Run `gh optivem environment setup` in a terminal (in mintty: `winpty gh optivem environment setup`).")
@@ -156,23 +195,61 @@ func newTokenStore() tokenStore {
 	}
 }
 
+// supported fails, before any token is asked for, when new shells would not
+// read what save writes; the error says how to set a variable by hand.
+func (s tokenStore) supported() error {
+	if s.goos == "windows" {
+		return nil
+	}
+	if s.shell == "" {
+		return errors.New("SHELL is not set, so your shell is unknown: add `export NAME=<token>` (or its equivalent) to the file your shell reads at startup")
+	}
+	shell := filepath.Base(s.shell)
+	switch shell {
+	case "zsh", "bash", "sh", "dash", "ksh":
+		return nil
+	}
+	byHand := "set NAME in the file it reads at startup"
+	switch shell {
+	case "fish":
+		byHand = "run `set -Ux NAME <token>`"
+	case "csh", "tcsh":
+		byHand = "add `setenv NAME <token>` to ~/.cshrc or ~/.tcshrc"
+	case "nu":
+		byHand = "add `$env.NAME = \"<token>\"` to config.nu"
+	case "pwsh":
+		byHand = "add `$env:NAME = '<token>'` to your $PROFILE"
+	}
+	return fmt.Errorf("the shell %s is not supported: %s", shell, byHand)
+}
+
 // save stores the variable and says where. value has passed githubTokenShape.
-func (s tokenStore) save(name, value string) (string, error) {
+func (s tokenStore) save(name, value string) (where, note string, err error) {
 	if s.goos == "windows" {
 		// The value goes in on stdin, so it is never in the process's arguments
 		// (which is why this is not setx).
 		script := `$ErrorActionPreference='Stop'; ` +
 			`[Environment]::SetEnvironmentVariable('` + name + `', [Console]::In.ReadLine(), 'User')`
 		if out, err := s.run(value+"\n", powershellExe, powershellNoProfile, powershellCommand, script); err != nil {
-			return "", fmt.Errorf("writing the user environment variable: %w\n%s", err, strings.TrimSpace(out))
+			return "", "", fmt.Errorf("writing the user environment variable: %w\n%s", err, strings.TrimSpace(out))
 		}
-		return "your user environment", nil
+		return "your user environment", "", nil
+	}
+	if err := s.supported(); err != nil {
+		return "", "", err
 	}
 	path, err := s.profilePath()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return path, writeProfileExport(path, name, value)
+	tightened, err := writeProfileExport(path, name, value)
+	if err != nil {
+		return "", "", err
+	}
+	if tightened {
+		note = "The permissions of " + path + " were tightened so that only you can read it."
+	}
+	return path, note, nil
 }
 
 // profilePath is the file new shells of the user's $SHELL read.
@@ -190,24 +267,53 @@ func (s tokenStore) profilePath() (string, error) {
 	case "bash":
 		// Terminals on macOS start login shells, which skip .bashrc.
 		if s.goos == "darwin" {
-			return filepath.Join(home, ".bash_profile"), nil
+			return bashLoginProfile(home)
 		}
 		return filepath.Join(home, ".bashrc"), nil
-	case "fish":
-		return "", errors.New("fish does not read `export` lines: set it yourself with `set -Ux NAME <token>`")
 	}
 	return filepath.Join(home, ".profile"), nil
 }
 
+// bashLoginProfile is the one file a bash login shell reads: the first of
+// .bash_profile, .bash_login and .profile that exists. Creating .bash_profile
+// beside one of the others would stop bash reading it.
+func bashLoginProfile(home string) (string, error) {
+	for _, file := range []string{".bash_profile", ".bash_login", ".profile"} {
+		path := filepath.Join(home, file)
+		_, err := os.Stat(path)
+		if err == nil {
+			return path, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("reading %s: %w", path, err)
+		}
+	}
+	return filepath.Join(home, ".bash_profile"), nil
+}
+
+// onlyExport matches a line that does nothing but export name, so replacing it
+// loses no other setting.
+func onlyExport(name string) *regexp.Regexp {
+	return regexp.MustCompile(`^[ \t]*export[ \t]+` + regexp.QuoteMeta(name) +
+		`=("[^"$\x60\\]*"|'[^']*'|[A-Za-z0-9_./-]*)([ \t]+#.*)?[ \t]*\r?\n?$`)
+}
+
+// continues reports whether the line runs on into the next one.
+func continues(line string) bool {
+	return strings.HasSuffix(strings.TrimRight(line, "\r\n"), `\`)
+}
+
 // writeProfileExport replaces the variable's export line in the profile, or
-// appends one. The file is replaced in one rename, keeping its mode, so a
-// failed write cannot leave a truncated profile.
-func writeProfileExport(path, name, value string) error {
+// appends one; a line that also sets something else is left, and the appended
+// export wins over it. The profile now holds a token, so group and others lose
+// their access (tightened reports that they had some). The file is replaced in
+// one rename, so a failed write cannot leave a truncated profile.
+func writeProfileExport(path, name, value string) (tightened bool, err error) {
 	// A symlinked profile (dotfiles repos) is written through, not replaced.
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("resolving %s: %w", path, err)
+		return false, fmt.Errorf("resolving %s: %w", path, err)
 	}
 	mode := os.FileMode(0o600)
 	old, err := os.ReadFile(path)
@@ -215,36 +321,44 @@ func writeProfileExport(path, name, value string) error {
 	case err == nil:
 		info, err := os.Stat(path)
 		if err != nil {
-			return fmt.Errorf("reading %s: %w", path, err)
+			return false, fmt.Errorf("reading %s: %w", path, err)
 		}
-		mode = info.Mode().Perm()
+		mode = info.Mode().Perm() & 0o700
+		tightened = info.Mode().Perm() != mode
 	case !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("reading %s: %w", path, err)
+		return false, fmt.Errorf("reading %s: %w", path, err)
 	}
 
 	var b strings.Builder
+	exportLine := onlyExport(name)
+	continued := false
 	for _, line := range strings.SplitAfter(string(old), "\n") {
-		if strings.HasPrefix(line, "export "+name+"=") {
-			continue
+		drop := !continued && exportLine.MatchString(line)
+		continued = continues(line)
+		if !drop {
+			b.WriteString(line)
 		}
-		b.WriteString(line)
 	}
 	if b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
+		b.WriteString("\n")
+	}
+	// A dangling backslash on the last line would swallow the new export.
+	if continues(b.String()) {
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "export %s=%s\n", name, value)
 
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".gh-optivem-*")
 	if err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
+		return false, fmt.Errorf("writing %s: %w", path, err)
 	}
 	defer os.Remove(tmp.Name())
 	_, werr := tmp.WriteString(b.String())
 	if err := errors.Join(werr, tmp.Chmod(mode), tmp.Close()); err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
+		return false, fmt.Errorf("writing %s: %w", path, err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("writing %s: %w", path, err)
+		return false, fmt.Errorf("writing %s: %w", path, err)
 	}
-	return nil
+	return tightened, nil
 }
