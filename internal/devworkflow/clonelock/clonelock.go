@@ -129,7 +129,7 @@ func readLock(pidPath string) (os.FileInfo, string, error) {
 	return info, string(content), err
 }
 
-// takeOver removes the lock file if it still is the judged one: another waiter
+// takeOver removes the lock file if it still is the judged one: another process
 // may have replaced it meanwhile.
 func takeOver(pidPath string, judged os.FileInfo) bool {
 	now, _, err := readLock(pidPath)
@@ -171,9 +171,10 @@ func tryAcquire(dir string) (*Lock, error) {
 		return nil, fmt.Errorf("create the clone lock %s: %w", pidPath, err)
 	}
 	_, werr := f.WriteString(content)
-	info, serr := f.Stat()
 	cerr := f.Close()
-	if err := errors.Join(werr, serr, cerr); err != nil {
+	// Read after the close: on Windows the time is final only then.
+	info, _, rerr := readLock(pidPath)
+	if err := errors.Join(werr, cerr, rerr); err != nil {
 		os.Remove(pidPath)
 		removeMarker(marker)
 		return nil, fmt.Errorf("write the clone lock %s: %w", pidPath, err)
@@ -187,9 +188,7 @@ func (l *Lock) Release() {
 		return
 	}
 	pidPath := filepath.Join(l.dir, "pid")
-	if now, err := os.Stat(pidPath); err == nil && os.SameFile(l.info, now) {
-		removeLockFile(pidPath)
-	}
+	takeOver(pidPath, l.info)
 	// The marker goes after the pid file, so a held lock always has one.
 	removeMarker(l.marker)
 	os.Remove(l.dir) // only when empty
