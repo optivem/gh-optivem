@@ -169,6 +169,18 @@ func TestInstallHint_NamesTheManifestVersion(t *testing.T) {
 	}
 }
 
+// winget may have no package for the wanted Node.js version, so the hint names
+// no winget command.
+func TestInstallHint_NodeOnWindowsNamesSetup(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the hint names winget packages on Windows only")
+	}
+	hint := toolchainsFor([]string{projectconfig.LangTypescript})[0].installHint(testTemplateManifest(t))
+	if strings.Contains(hint, "winget install") || !strings.Contains(hint, "gh optivem environment setup --lang typescript") || !strings.Contains(hint, "version 26") {
+		t.Errorf("hint = %s", hint)
+	}
+}
+
 // nodeMachine is a Windows machine with Node.js 22, whose winget has the
 // packages given as id -> newest version.
 func nodeMachine(packages map[string]string, version *string, installed *[]string) *installer {

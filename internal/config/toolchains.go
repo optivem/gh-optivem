@@ -158,11 +158,12 @@ func (tc toolchain) installHint(m *TemplateManifest) string {
 	}
 	major := tc.major(m.Toolchains)
 	what := fmt.Sprintf("%s, version %d", tc.what, major)
-	winget := forMajor(tc.winget, major)
 	if tc.wingetCurrent != "" && runtime.GOOS == "windows" {
-		what += fmt.Sprintf(" (package %s while winget has no %s)", tc.wingetCurrent, winget)
+		// Which package holds this version changes over time; setup asks winget.
+		return "Install " + what + ": gh optivem environment setup --lang " + tc.lang + "   (then restart the terminal)\n    " +
+			"Download: " + tc.docURL
 	}
-	return toolInstallHint(runtime.GOOS, what, winget, forMajor(tc.brew, major), tc.docURL)
+	return toolInstallHint(runtime.GOOS, what, forMajor(tc.winget, major), forMajor(tc.brew, major), tc.docURL)
 }
 
 // verifyInstalled checks that the toolchain's binary is on PATH.
