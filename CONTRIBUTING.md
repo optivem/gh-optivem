@@ -671,11 +671,11 @@ Triggers the Release workflow (GoReleaser builds binaries for all platforms and 
 
 The **pick gate** diffs the last release tag against `HEAD` and picks a track (path rules: `internal/releasetrack`):
 
-- **full:** runs the smoke and acceptance matrices and releases against the latest optivem/greeter `meta-v*` release (or the given `shop-tag`).
+- **full:** runs the smoke and acceptance matrices and releases against the latest optivem/greeter `meta-v*` release (or the given `shop-tag`). The matrices are skipped when this `HEAD` already passed the acceptance stage for the same greeter commit, also with `force-full`.
 - **fast:** an ATDD-only diff. Skips both matrices and keeps the previous release's template pin, so the commit stage is the only gate.
 - **none:** nothing to release (nightly: no new greeter release and no scaffolding or shared-core change). Every later job skips.
 
-The **smoke** job and the **acceptance matrix** (the `run` job) test `gh optivem init` end to end against greeter, each with one combo: multitier, monorepo, TypeScript (system and tests). So a change that breaks `init` or the test action (`.github/actions/acceptance-test/`) fails a full-track release.
+The **smoke** job and the **acceptance matrix** (the `run` job) test `gh optivem init` end to end against greeter, each with one combo: multitier, monorepo, TypeScript (system and tests). So a change that breaks `init` for that combo, or the test action (`.github/actions/acceptance-test/`), fails a full-track release; a break in another architecture or language is not caught here.
 
 The **mode inputs**:
 
