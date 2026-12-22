@@ -613,6 +613,7 @@ Each agent is a setting of the one loop:
 | `--wip-limit` | review limit | Tickets waiting for review before the acceptance tests writer takes another |
 | `--parallel` | 1 | Most tickets worked at once, each in its own checkout (a worktree per repo next to the main one, as `implement`'s batch), containers and ports; tickets on one use case run one after the other, and one ticket's failure never stops the others |
 | `--json` | off | Print the result (each ticket's outcome, attempts, time, tokens and cost, the contract cycle's and the tidy-up's agents included) as JSON |
+| `--trunk` | origin/HEAD | Branch to work on and push to instead of the clone's `origin/HEAD`, e.g. a `rehearsal/**` branch for a trial; the checkout must be on it, it must exist on origin (else the run stops before claiming), and it needs `--parallel 1` |
 | `--workspace` | parent of CWD | Workspace root with one clone per repo |
 
 ## Developer Session (`session developer`)
@@ -643,6 +644,7 @@ gh optivem session developer --max-tickets 1  # one ticket, then stop
 | `--max-tickets` | 0 | End the session after this many tickets (0: until no ticket waits or you stop) |
 | `--as` | gh login | Who works the session, written in each pick-up |
 | `--json` | off | Print the result (each ticket's review, outcome and status) as JSON |
+| `--trunk` | origin/HEAD | Branch the approve step pushes to and checks the commit stage on, instead of the clone's `origin/HEAD`, e.g. a `rehearsal/**` branch; the checkout must be on it and it must exist on origin |
 | `--workspace` | parent of CWD | Workspace root with one clone per repo |
 
 ### Design review
@@ -1070,8 +1072,8 @@ gh optivem dashboard --from out/index.html.json -o out/index.html       # render
 `gh optivem cleanup <verb>` bulk-deletes remote artifacts. Each subcommand pre-flights `gh api rate_limit` before every destructive call and sleeps `--delay-seconds` (default 10) after each delete to stay under GitHub's 80-mutating-calls/minute secondary limit. Always pass `--dry-run` first to preview.
 
 ```bash
-gh optivem cleanup releases optivem/greeter-java --dry-run
-gh optivem cleanup releases optivem/greeter-java optivem/greeter-dotnet
+gh optivem cleanup releases myorg/myrepo --dry-run
+gh optivem cleanup releases myorg/myrepo myorg/other-repo
 gh optivem cleanup packages myorg/myrepo --before-date 2026-01-01
 gh optivem cleanup repos valentinajemuovic --prefix course-tester- --dry-run
 gh optivem cleanup sonar-projects myorg --prefix myorg_course-tester- --dry-run

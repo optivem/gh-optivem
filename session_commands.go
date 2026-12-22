@@ -47,6 +47,7 @@ type sessionFlags struct {
 	maxTickets int
 	as         string
 	json       bool
+	trunk      string
 }
 
 func newSessionDeveloperCmd() *cobra.Command {
@@ -106,6 +107,7 @@ to trunk.`,
 	cmd.Flags().IntVar(&f.maxTickets, "max-tickets", 0, "End the session after this many tickets (0: until no ticket waits or you stop)")
 	cmd.Flags().StringVar(&f.as, "as", "", "Who works the session, written in each pick-up (default: your GitHub login, else your git user name)")
 	cmd.Flags().BoolVar(&f.json, "json", false, "Print the session's result as JSON on stdout")
+	cmd.Flags().StringVar(&f.trunk, "trunk", "", "Branch to work on and push to instead of origin/HEAD, e.g. a rehearsal/** branch (the checkout must be on it)")
 	return cmd
 }
 
@@ -147,6 +149,10 @@ func runSessionDeveloper(cmd *cobra.Command, f *sessionFlags) (int, error) {
 		Self:    self,
 		LogDir:  filepath.Join(os.TempDir(), "gh-optivem", "session", time.Now().Format("20060102-150405")),
 		Out:     cmd.ErrOrStderr(),
+		Trunk:   f.trunk,
+	}
+	if err := real.CheckTrunk(ctx); err != nil {
+		return 1, err
 	}
 	work, err := humansession.NewWork(real)
 	if err != nil {

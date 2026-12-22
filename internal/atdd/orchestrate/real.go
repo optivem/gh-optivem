@@ -105,6 +105,10 @@ type Real struct {
 	// CommitStageWait is how long the code writer waits for the commit stage
 	// run of its push to start; the stories.commit-stage-timeout setting when 0.
 	CommitStageWait time.Duration
+	// Trunk is the branch the session works on and pushes to, in place of
+	// the clone's origin/HEAD (--trunk, for a rehearsal/** branch); empty for
+	// origin/HEAD.
+	Trunk string
 }
 
 // Deps returns the loop's dependencies.
@@ -487,12 +491,36 @@ func short(sha string) string {
 	return sha
 }
 
+// trunk is the branch the session works on: Trunk when set (--trunk), else
+// the clone's origin/HEAD.
 func (r *Real) trunk(ctx context.Context) (string, error) {
+	if r.Trunk != "" {
+		return r.Trunk, nil
+	}
 	out, err := r.git(ctx, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
 	if err != nil {
 		return "", fmt.Errorf("find the default branch (run `git remote set-head origin --auto`): %w", err)
 	}
 	return strings.TrimPrefix(strings.TrimSpace(out), "origin/"), nil
+}
+
+// CheckTrunk fails when Trunk is set and names no branch on origin, so a
+// mistyped --trunk stops the session before any ticket is claimed.
+func (r *Real) CheckTrunk(ctx context.Context) error {
+	if r.Trunk == "" {
+		return nil
+	}
+	if r.Exec == nil {
+		r.Exec = envExec(r.Env)
+	}
+	out, err := r.git(ctx, "ls-remote", "--heads", "origin", "refs/heads/"+r.Trunk)
+	if err != nil {
+		return fmt.Errorf("check --trunk %s on origin: %w", r.Trunk, err)
+	}
+	if strings.TrimSpace(out) == "" {
+		return fmt.Errorf("--trunk %s: origin has no branch %s (push it first, or check the name)", r.Trunk, r.Trunk)
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

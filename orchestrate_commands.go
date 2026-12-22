@@ -33,6 +33,7 @@ type orchestrateFlags struct {
 	wipLimit   int
 	parallel   int
 	json       bool
+	trunk      string
 }
 
 func newOrchestrateCmd() *cobra.Command {
@@ -101,12 +102,16 @@ commits and pushes to trunk.`,
 	cmd.Flags().IntVar(&f.wipLimit, "wip-limit", 0, "Most tickets whose tests may wait for review before the acceptance tests writer takes another (default: stories.review-limit x stories.reviewers)")
 	cmd.Flags().IntVar(&f.parallel, "parallel", 1, "Most tickets worked at once, each in its own checkout, containers and ports; tickets on one use case run one after the other")
 	cmd.Flags().BoolVar(&f.json, "json", false, "Print the run's result as JSON on stdout")
+	cmd.Flags().StringVar(&f.trunk, "trunk", "", "Branch to work on and push to instead of origin/HEAD, e.g. a rehearsal/** branch (the checkout must be on it)")
 	return cmd
 }
 
 func runOrchestrate(cmd *cobra.Command, f *orchestrateFlags) (int, error) {
 	if f.retries < 0 || f.maxTickets < 0 || f.wipLimit < 0 || f.parallel < 1 {
 		return 2, fmt.Errorf("--retries, --max-tickets and --wip-limit cannot be negative, and --parallel is at least 1")
+	}
+	if f.trunk != "" && f.parallel > 1 {
+		return 2, fmt.Errorf("--trunk works with --parallel 1 only: the per-ticket checkouts start from origin/HEAD")
 	}
 	resolved, _ := projectconfig.ResolvePath(projectConfigPath)
 	exportConfigForShellOuts(resolved)
@@ -136,6 +141,10 @@ func runOrchestrate(cmd *cobra.Command, f *orchestrateFlags) (int, error) {
 		LogDir:   filepath.Join(os.TempDir(), "gh-optivem", "orchestrate", time.Now().Format("20060102-150405")),
 		Out:      cmd.ErrOrStderr(),
 		Parallel: f.parallel,
+		Trunk:    f.trunk,
+	}
+	if err := real.CheckTrunk(ctx); err != nil {
+		return 1, err
 	}
 	deps, err := real.Deps()
 	if err != nil {
