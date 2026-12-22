@@ -117,8 +117,9 @@ message. Then pull and push exactly as ` + "`gh optivem sync`" + ` does: the clo
 branchingStrategy setting decides how, a conflict where both sides only added
 lines keeps both, any other conflict is aborted and the commit stays local. When
 a pull or push fails, the remote ref is checked: a commit already on it counts
-as pushed. A clone with no origin, a detached HEAD or a rehearsal/* branch is
-committed locally only. With scaled-trunk-based or feature-branching, a commit on
+as pushed. A clone with no origin or a rehearsal/* branch is committed locally
+only. On a detached HEAD, and during a stopped rebase, nothing is committed
+(exit 7): the commit would be on no branch. With scaled-trunk-based or feature-branching, a commit on
 the default branch is refused, naming the work branch to create.
 
 Staging, commit, pull and push run under the clone's lock, shared with
@@ -133,6 +134,8 @@ caller's job (put it in the message or pass it with ` + "`--trailer`" + `).
 ` + pathsFlag + ` stages adds, edits and deletions under the named paths
 (` + "`git add -A -- <paths>`" + `); a path whose rename or delete is already
 staged (` + "`git mv`" + `, ` + "`git rm`" + `) is accepted and committed as staged.
+A path under which nothing changed is named and nothing is committed (exit 7),
+on a clean tree too.
 
 With ` + pathsFlag + `, changes outside the paths (e.g. another session's work in
 the same clone) stay uncommitted and do not block the push: the upstream is
@@ -253,7 +256,12 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 	if err != nil {
 		return fmt.Errorf("git status in %s: %w", repo, err)
 	}
-	if workingClean && opts.NoPush {
+	detached := currentBranch(repo) == "HEAD"
+	rebasing := detached && inProgress(repo, "rebase")
+	// A clean repo with no --paths has nothing to commit, detached or not; only
+	// a stopped rebase is refused there too.
+	wanted := !workingClean || opts.hasPaths() || rebasing
+	if !wanted && opts.NoPush {
 		c.idle++
 		return nil
 	}
@@ -262,12 +270,22 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 	fmt.Printf("--- %s ---\n", relOrSelf(repo))
 	fmt.Printf("  %s\n", syncModeBanner(repo))
 
-	if !workingClean {
-		if r := commitBlocked(repo, msg); !r.ok() {
-			c.notCommitted++
-			c.tally.add(r.state)
-			fmt.Printf("  ⚠ Not committed — %s\n", r.msg)
-			return nil
+	var blocked syncResult
+	switch {
+	case wanted && detached:
+		blocked = detachedRefusal(repo, rebasing)
+	case !workingClean:
+		blocked = commitBlocked(repo, msg)
+	}
+	if !blocked.ok() {
+		c.notCommitted++
+		c.tally.add(blocked.state)
+		fmt.Printf("  ⚠ Not committed — %s\n", blocked.msg)
+		return nil
+	}
+	if opts.hasPaths() {
+		if err := refuseUnchangedPaths(repo, opts.paths()); err != nil {
+			return err
 		}
 	}
 	didCommit, err := commitOneRepo(repo, msg, opts)
@@ -310,6 +328,49 @@ func commitBlocked(repo, msg string) syncResult {
 		return syncResult{state: syncFailed, msg: fmt.Sprintf("%s exists. If no git process is running in this clone, remove it (rm %q) and run again; otherwise wait for that process", lock, lock)}
 	}
 	return syncResult{}
+}
+
+// detachedRefusal is why nothing is committed on a detached HEAD: the commit
+// would be on no branch, so the next checkout could lose it.
+func detachedRefusal(repo string, rebasing bool) syncResult {
+	if rebasing {
+		return syncResult{state: syncRefused, msg: fmt.Sprintf("refused: a rebase is stopped in %s, so nothing is committed; finish it (git -C %q rebase --continue) or drop it (git -C %q rebase --abort), then run again", repo, repo, repo)}
+	}
+	return syncResult{state: syncRefused, msg: fmt.Sprintf("refused: HEAD is detached, so a commit would be on no branch and nothing is committed; switch to a branch first: git -C %q switch <branch> (or switch -c <new-branch> to start one here), then run again", repo)}
+}
+
+// refuseUnchangedPaths is an error naming every --paths entry under which git
+// sees no change: a typo, the wrong clone or work already committed must not
+// read as success.
+func refuseUnchangedPaths(repo string, paths []string) error {
+	all, err := captureGit(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+	if err != nil {
+		return fmt.Errorf("git status in %s: %w", repo, err)
+	}
+	changed := map[string]bool{}
+	for _, e := range splitNul(all) {
+		if len(e) > 3 {
+			changed[e[3:]] = true
+		}
+	}
+	var unchanged []string
+	for _, p := range paths {
+		// A directory, a glob or another spelling of a file is git's to match.
+		if changed[p] {
+			continue
+		}
+		out, err := captureGit(repo, "status", "--porcelain", "--", p)
+		if err != nil {
+			return fmt.Errorf("git status %s in %s: %w", p, repo, err)
+		}
+		if strings.TrimSpace(out) == "" {
+			unchanged = append(unchanged, fmt.Sprintf("%q", p))
+		}
+	}
+	if len(unchanged) > 0 {
+		return &codedError{code: exitRefused, err: fmt.Errorf("nothing was committed in %s: --paths %s match no changed file (mistyped, the wrong clone, ignored, or already committed)", repo, strings.Join(unchanged, ", "))}
+	}
+	return nil
 }
 
 var (

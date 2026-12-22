@@ -54,15 +54,13 @@ func TestCommit_IntegratesLikeSync(t *testing.T) {
 			t.Error("want origin/main merged in")
 		}
 	})
-	t.Run("a detached HEAD or rehearsal branch commits locally only", func(t *testing.T) {
+	t.Run("a rehearsal branch commits locally only", func(t *testing.T) {
 		origin, a, _ := syncClones(t, "")
-		for i, args := range [][]string{{"--detach"}, {"-c", "rehearsal/1"}} {
-			mustGit(t, a, append([]string{"switch", "-q"}, args...)...)
-			writeFile(t, filepath.Join(a, "a.txt"), fmt.Sprintln(i))
-			c, _, err := commitQuiet(t, a, "feat: a", pathsCommitOpts(a, "a.txt"))
-			if err != nil || c.localOnly != 1 || c.tally.err() != nil {
-				t.Fatalf("%v: got %+v, %v", args, c, err)
-			}
+		mustGit(t, a, "switch", "-q", "-c", "rehearsal/1")
+		writeFile(t, filepath.Join(a, "a.txt"), "a\n")
+		c, _, err := commitQuiet(t, a, "feat: a", pathsCommitOpts(a, "a.txt"))
+		if err != nil || c.localOnly != 1 || c.tally.err() != nil {
+			t.Fatalf("got %+v, %v", c, err)
 		}
 		if got := gitLine(t, origin, "for-each-ref", "--format=%(refname:short)"); got != "main" {
 			t.Errorf("origin refs: %q", got)
@@ -87,6 +85,88 @@ func TestCommit_PRStrategiesRefuseTheDefaultBranch(t *testing.T) {
 	}
 	if got := workBranchName("no ticket"); got != "issue-<N>-<slug>" {
 		t.Errorf("no ticket named: got %q", got)
+	}
+}
+
+func TestCommit_RefusesADetachedHEAD(t *testing.T) {
+	for name, opts := range map[string]func(string) commitOptions{
+		"paths":        func(a string) commitOptions { return pathsCommitOpts(a, "seed.txt") },
+		"all":          func(string) commitOptions { return commitOptions{Yes: true, All: true} },
+		"all, no push": func(string) commitOptions { return commitOptions{Yes: true, All: true, NoPush: true} },
+	} {
+		_, a, _ := syncClones(t, "")
+		mustGit(t, a, "switch", "-q", "--detach")
+		head := gitLine(t, a, "rev-parse", "HEAD")
+		writeFile(t, filepath.Join(a, "seed.txt"), "changed\n")
+		c, out, err := commitQuiet(t, a, "feat: x", opts(a))
+		if err != nil || c.committed != 0 || exitCodeOf(c.tally.err()) != exitRefused {
+			t.Fatalf("%s: got %+v, %v", name, c, err)
+		}
+		if !strings.Contains(out, "HEAD is detached") || !strings.Contains(out, " switch <branch>") {
+			t.Errorf("%s: want why and the fix, got:\n%s", name, out)
+		}
+		if got := gitLine(t, a, "rev-parse", "HEAD"); got != head {
+			t.Errorf("%s: HEAD moved", name)
+		}
+		if got := gitLine(t, a, "status", "--porcelain", "-uno"); got != "M seed.txt" {
+			t.Errorf("%s: nothing may be staged, got %q", name, got)
+		}
+	}
+}
+
+func TestCommit_RefusesAStoppedRebase(t *testing.T) {
+	_, a, _ := syncClones(t, "")
+	writeFile(t, filepath.Join(a, "a.txt"), "a\n")
+	mustGit(t, a, "add", "a.txt")
+	mustGit(t, a, "commit", "-q", "-m", "a")
+	// Stops on the last commit, with a clean tree and a detached HEAD.
+	mustGit(t, a, "-c", "sequence.editor=sed -i -e s/^pick/edit/", "rebase", "-q", "-i", "HEAD~1")
+	head := gitLine(t, a, "rev-parse", "HEAD")
+	for _, dirty := range []bool{false, true} {
+		if dirty {
+			writeFile(t, filepath.Join(a, "a.txt"), "changed\n")
+		}
+		for _, noPush := range []bool{false, true} {
+			c, out, err := commitQuiet(t, a, "feat: x", commitOptions{Yes: true, All: true, NoPush: noPush})
+			if err != nil || c.committed != 0 || exitCodeOf(c.tally.err()) != exitRefused {
+				t.Fatalf("dirty %v: got %+v, %v\n%s", dirty, c, err, out)
+			}
+			if !strings.Contains(out, "rebase --continue") {
+				t.Errorf("want the fix, got:\n%s", out)
+			}
+		}
+	}
+	if got := gitLine(t, a, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD moved")
+	}
+}
+
+func TestCommit_PathsThatMatchNoChangeAreRefused(t *testing.T) {
+	_, a, _ := syncClones(t, "")
+	head := gitLine(t, a, "rev-parse", "HEAD")
+	check := func(paths string, want ...string) {
+		t.Helper()
+		for _, noPush := range []bool{false, true} {
+			opts := pathsCommitOpts(a, paths)
+			opts.NoPush = noPush
+			c, _, err := commitQuiet(t, a, "feat: x", opts)
+			if err == nil || exitCodeOf(err) != exitRefused || c.committed != 0 {
+				t.Fatalf("%s: got %+v, %v", paths, c, err)
+			}
+			for _, w := range want {
+				if !strings.Contains(err.Error(), fmt.Sprintf("%q", w)) {
+					t.Errorf("%s: %s is not named: %v", paths, w, err)
+				}
+			}
+		}
+	}
+	// A clean tree: an unchanged file and a mistyped one.
+	check("seed.txt nope.txt", "seed.txt", "nope.txt")
+	// A changed file does not carry a mistyped one.
+	writeFile(t, filepath.Join(a, "new.txt"), "x\n")
+	check("new.txt nope.txt", "nope.txt")
+	if got := gitLine(t, a, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD moved")
 	}
 }
 
