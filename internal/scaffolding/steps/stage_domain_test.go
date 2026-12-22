@@ -65,3 +65,27 @@ func TestEnsureStageDomains_KeepsExistingDomain(t *testing.T) {
 		t.Errorf("prod-stage.yml passes the domain %d times, want 1:\n%s", n, prod)
 	}
 }
+
+// Only the stage job's own `domain:` input counts: one elsewhere in the
+// caller still leaves the stage without its domain.
+func TestEnsureStageDomains_UnrelatedDomainKey(t *testing.T) {
+	cases := map[string]string{
+		"workflow_dispatch input": "on:\n  workflow_dispatch:\n    inputs:\n      domain:\n        type: string\n\n" + stageCallerWithoutDomain,
+		"another job":             stageCallerWithoutDomain + "    with:\n      domain: example.com\n      version: ${{ inputs.version }}\n",
+		"another job first": strings.Replace(stageCallerWithoutDomain, "jobs:\n",
+			"jobs:\n  check:\n    uses: ./.github/workflows/check.yml\n    with:\n      domain: example.com\n      version: ${{ inputs.version }}\n\n", 1),
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			qa := writeStageCaller(t, repo, "qa-stage.yml", body)
+			writeStageCaller(t, repo, "prod-stage.yml", strings.ReplaceAll(body, "qa-stage", "prod-stage"))
+			ensureStageDomains(repo)
+			data, _ := os.ReadFile(qa)
+			want := "      architecture: multitier\n      version: ${{ inputs.version }}\n      # `gh optivem cloud domains` sets this once the domain mapping is ready.\n      domain: ${{ vars.QA_DOMAIN }}\n"
+			if !strings.Contains(string(data), want) {
+				t.Errorf("the stage job does not pass vars.QA_DOMAIN:\n%s", data)
+			}
+		})
+	}
+}
