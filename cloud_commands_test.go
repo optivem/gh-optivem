@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/optivem/gh-optivem/internal/devworkflow/workspace"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -56,7 +58,7 @@ func TestCloudRepoFlavor_NoConfig(t *testing.T) {
 			"env":  func() { projectConfigPath = ""; t.Setenv(projectconfig.EnvVar, missing) },
 		} {
 			set()
-			if _, _, err := cloudRepoFlavor(); err == nil || !strings.Contains(err.Error(), missing) {
+			if _, _, err := cloudRepoFlavor(t.TempDir()); err == nil || !strings.Contains(err.Error(), missing) {
 				t.Errorf("%s: want an error naming %s, got %v", name, missing, err)
 			}
 		}
@@ -64,8 +66,7 @@ func TestCloudRepoFlavor_NoConfig(t *testing.T) {
 
 	t.Run("not explicit and missing", func(t *testing.T) {
 		projectConfigPath = ""
-		t.Chdir(t.TempDir())
-		arch, lang, err := cloudRepoFlavor()
+		arch, lang, err := cloudRepoFlavor(t.TempDir())
 		if err != nil || arch != "" || lang != "" {
 			t.Errorf("want no flavor and no error, got %q %q %v", arch, lang, err)
 		}
@@ -78,13 +79,12 @@ func TestCloudRepoFlavor_NoConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		projectConfigPath = ""
-		t.Chdir(dir)
-		if _, _, err := cloudRepoFlavor(); err == nil || !strings.Contains(err.Error(), projectconfig.Path) {
+		if _, _, err := cloudRepoFlavor(dir); err == nil || !strings.Contains(err.Error(), projectconfig.Path) {
 			t.Errorf("want an error naming the path, got %v", err)
 		}
 		// A path the file system rejects fails the check itself.
 		projectConfigPath = "gh-optivem\x00.yaml"
-		if _, _, err := cloudRepoFlavor(); err == nil {
+		if _, _, err := cloudRepoFlavor(dir); err == nil {
 			t.Error("a path that cannot be checked is an error")
 		}
 	})
@@ -95,7 +95,7 @@ func TestCloudRepoFlavor_NoConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		projectConfigPath = broken
-		if _, _, err := cloudRepoFlavor(); err == nil {
+		if _, _, err := cloudRepoFlavor(t.TempDir()); err == nil {
 			t.Error("broken config: want an error, never a silent run without rewrites")
 		}
 	})
@@ -132,5 +132,101 @@ func TestRunCloudSettings_WritesStepOutputs(t *testing.T) {
 	}
 	if string(data) != "earlier=1\n"+out.String() {
 		t.Errorf("GITHUB_OUTPUT: want the earlier line plus the printed settings, got:\n%s", data)
+	}
+}
+
+// cloudFixture is a workspace of made-up repos (greeter and shop with a
+// cloud.yaml, notes without) and a fake setup script printing where it runs.
+func cloudFixture(t *testing.T) (root string, bundle fstest.MapFS) {
+	t.Helper()
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not on PATH")
+	}
+	prev := projectConfigPath
+	t.Cleanup(func() { projectConfigPath = prev })
+	projectConfigPath = ""
+	t.Setenv(projectconfig.EnvVar, "")
+
+	root = t.TempDir()
+	for _, repo := range []string{"greeter", "shop", "notes"} {
+		if err := os.MkdirAll(filepath.Join(root, repo, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if repo == "notes" {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(root, repo, "cloud.yaml"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws := `{"folders":[{"path":"greeter"},{"path":"shop"},{"path":"notes"}]}`
+	if err := os.WriteFile(filepath.Join(root, "made-up.code-workspace"), []byte(ws), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(workspace.EnvVar, root)
+	script := "echo \"ran in $(basename \"$PWD\") on $(basename \"$CLOUD_REPO_ROOT\") args: $*\"\n"
+	return root, fstest.MapFS{"setup-gcp.sh": {Data: []byte(script)}, "view-everything.sh": {Data: []byte(script)}}
+}
+
+func TestRunCloudScript_SelectedSystem(t *testing.T) {
+	root, bundle := cloudFixture(t)
+	t.Chdir(filepath.Join(root, "greeter"))
+
+	run := func(args []string, input string, terminal bool) (string, error) {
+		var out strings.Builder
+		err := runCloudScript("setup", args, cloudRun{bundle: bundle, interactive: terminal,
+			stdin: strings.NewReader(input), stdout: &out, stderr: &out})
+		return out.String(), err
+	}
+
+	out, err := run(nil, "2\n", true)
+	if err != nil || !strings.Contains(out, "System: shop (") || !strings.Contains(out, "ran in shop on shop args: \n") {
+		t.Errorf("selection: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "notes") {
+		t.Errorf("a repo without cloud.yaml is offered:\n%s", out)
+	}
+	out, err = run([]string{"--system", "shop", "--yes"}, "", false)
+	if err != nil || !strings.Contains(out, "ran in shop on shop args: --yes\n") {
+		t.Errorf("flag: %v\n%s", err, out)
+	}
+	for name, c := range map[string]struct {
+		args     []string
+		input    string
+		terminal bool
+		want     string
+	}{
+		"empty answer":                {input: "\n", terminal: true, want: "no system selected"},
+		"unknown system":              {args: []string{"--system", "notes"}, want: "unknown system"},
+		"no terminal":                 {input: "1\n", want: "--system"},
+		"--yes does not skip the ask": {args: []string{"--yes"}, want: "--system"},
+	} {
+		out, err := run(c.args, c.input, c.terminal)
+		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(out, "ran in") {
+			t.Errorf("%s: want an error with %q and no run, got %v\n%s", name, c.want, err, out)
+		}
+	}
+}
+
+func TestRunCloudScript_AccountWideAsksNothing(t *testing.T) {
+	root, bundle := cloudFixture(t)
+	t.Chdir(filepath.Join(root, "notes"))
+	var out strings.Builder
+	err := runCloudScript("view-all", nil, cloudRun{bundle: bundle, stdin: strings.NewReader(""), stdout: &out, stderr: &out})
+	if err != nil || !strings.HasPrefix(out.String(), "ran in notes") {
+		t.Errorf("view-all: %v\n%s", err, out.String())
+	}
+}
+
+func TestCloudSystems_NoWorkspace(t *testing.T) {
+	t.Setenv(workspace.EnvVar, "")
+	repo := filepath.Join(t.TempDir(), "greeter")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	systems, err := cloudSystems()
+	if err != nil || len(systems) != 1 || systems[0].Name != "greeter" {
+		t.Errorf("want only the current repo, got %v %v", systems, err)
 	}
 }

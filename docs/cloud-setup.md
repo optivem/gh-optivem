@@ -20,6 +20,8 @@ The setup is scripted, and gh-optivem carries the scripts: your repo holds no co
 - `gh optivem cloud domains` runs `setup-custom-domains.sh`, multitier flavors only (see [Custom domains](#custom-domains-optional-multitier-only)).
 - `gh optivem cloud settings --env <environment>` prints that environment's `cloud.yaml` settings; the pipelines read them through it (see [cli-reference.md](cli-reference.md#cloud-setup-cloud)).
 
+`setup`, `teardown` and `domains` first ask which system to work on, every time and with no default: a workspace repo that has a `cloud.yaml`, or, without a workspace, the current repo. Pass `--system <name>` (the repo's folder name) to answer for scripts; with no terminal it is required, and `--yes` does not skip it. The chosen repo is used whatever folder you are in. An empty answer stops the command before anything is created or deleted.
+
 Arguments after the command go to the script (`gh optivem cloud setup --yes`), and so do environment variables (`FLAVORS=multitier-java gh optivem cloud setup`). The scripts use Terraform configuration and helper scripts (`terraform/`); the bundled [`terraform/README.md`](../internal/scaffolding/cloudsetup/bundle/terraform/README.md) is the deep reference for naming, state, cost and troubleshooting.
 
 Run every command below from the root of the repo that holds `acceptance-stage.yml`.
@@ -75,7 +77,7 @@ system: bookshop
 ## 3. Run `gh optivem cloud setup`
 
 ```bash
-gh optivem cloud setup            # add --yes to apply plans that change or delete resources without asking
+gh optivem cloud setup            # asks which system; add --yes to apply plans that change or delete resources without asking
 ```
 
 Optional environment variables:

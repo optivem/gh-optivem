@@ -178,10 +178,11 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 
 ## Cloud setup (`cloud`)
 
-`gh optivem cloud setup`, `cloud teardown` and `cloud domains` set up and remove the Google Cloud environment (Cloud Run, Neon, the repo's GCP variables) the cloud acceptance, QA and production stages deploy to. They run shop's `setup-gcp.sh`, `teardown-gcp.sh` and `setup-custom-domains.sh`, which gh-optivem bundles, so a scaffold carries no copy of them (`init` writes no cloud scripts and no `terraform/`).
+`gh optivem cloud setup`, `cloud teardown` and `cloud domains` set up and remove a system's Google Cloud environment (Cloud Run, Neon, the repo's GCP variables) the cloud acceptance, QA and production stages deploy to. They run shop's `setup-gcp.sh`, `teardown-gcp.sh` and `setup-custom-domains.sh`, which gh-optivem bundles, so a scaffold carries no copy of them (`init` writes no cloud scripts and no `terraform/`).
 
 ```bash
-gh optivem cloud setup                          # in the repo; add --yes to apply changing plans without asking
+gh optivem cloud setup                          # asks which system; add --yes to apply changing plans without asking
+gh optivem cloud setup --system shop --yes      # for scripts: no question about the system
 SYSTEM_NAME=bookshop gh optivem cloud setup     # environment variables reach the script
 gh optivem cloud setup --env qa                 # arguments after the command go to the script
 ACC_DOMAIN=bookshop-acc.example.com gh optivem cloud domains
@@ -190,7 +191,9 @@ gh optivem cloud teardown-all                   # dry run: every GCP and Neon pr
 gh optivem cloud view-all                       # read-only: every GCP and Neon project of the account
 ```
 
-Each run extracts the bundle to a fresh temp folder, runs the script with the current repo as working directory and `CLOUD_REPO_ROOT` (so it reads the repo's `cloud.yaml` and local hooks), and deletes the folder; Terraform state is remote. With a `gh-optivem.yaml`, its architecture and language name the repo's Cloud Run services in the scripts' hints and in `domains`. A plain `go build` bundles nothing: install a release, or build with `scripts/install.sh`, which bundles the files from the latest `meta-v*` tag of optivem/shop. The step-by-step guide is [cloud-setup.md](cloud-setup.md).
+Each run extracts the bundle to a fresh temp folder, runs the script with the system's repo (`view-all`, `teardown-all`: the current repo) as working directory and `CLOUD_REPO_ROOT` (so it reads that repo's `cloud.yaml` and local hooks), and deletes the folder; Terraform state is remote. With a `gh-optivem.yaml`, its architecture and language name the repo's Cloud Run services in the scripts' hints and in `domains`. A plain `go build` bundles nothing: install a release, or build with `scripts/install.sh`, which bundles the files from the latest `meta-v*` tag of optivem/shop. The step-by-step guide is [cloud-setup.md](cloud-setup.md).
+
+**Selecting the system.** `cloud setup`, `cloud teardown` and `cloud domains` ask which system to work on every time, before anything is created or deleted, with nothing preselected: an empty answer stops the command. The list holds the workspace repos that have a `cloud.yaml` (the workspace file found through `$GH_OPTIVEM_WORKSPACE` or above the current folder); without a workspace, only the current repo. `--system <name>` (the repo's folder name) answers instead. With no terminal and no `--system` the command stops with an error, and `--yes` does not skip the choice. The chosen repo is used whatever the current folder is (its `cloud.yaml`, `gh-optivem.yaml`, local hooks, Terraform state and GitHub variables), and its name is shown before the run goes on.
 
 `gh optivem cloud settings` is the `cloud.yaml` reader the pipelines use (the repo's `cloud-settings` and `detect-keycloak` actions): it reads one environment's settings with the same reader, defaults and errors as `cloud setup`, and prints one `name=value` line per setting (`system`, `file-present`, `database-provider`, `database-region`, `auth-provider`, `auth-domain`, `has-keycloak`, `kill-switch-amount`, `gcp-region`, `memory`, `cpu`, `min-instances`). In a GitHub Actions step the same lines are appended to `$GITHUB_OUTPUT`, so they are the step's outputs. Without `cloud.yaml` every setting is its default; an invalid file exits non-zero with the reason.
 

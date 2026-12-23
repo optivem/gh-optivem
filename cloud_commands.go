@@ -11,9 +11,13 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
+
+	"github.com/optivem/gh-optivem/internal/devworkflow/workspace"
 
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/scaffolding/cloudsetup"
@@ -23,13 +27,19 @@ import (
 func newCloudCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cloud",
-		Short: "Set up or tear down the repo's Google Cloud (Cloud Run + Neon) environment",
-		Long: `Set up or tear down the Google Cloud environment the repo's cloud acceptance,
+		Short: "Set up or tear down a system's Google Cloud (Cloud Run + Neon) environment",
+		Long: `Set up or tear down the Google Cloud environment a system's cloud acceptance,
 QA and production stages deploy to. Each command runs the GCP setup script
-gh-optivem bundles, from a fresh temp dir, in the current repo: the script
+gh-optivem bundles, from a fresh temp dir, in the system's repo: the script
 reads the repo's cloud.yaml and local hooks (setup-gcp.local.sh,
 teardown-gcp.local.sh) through CLOUD_REPO_ROOT. Terraform state is remote, so
 nothing is kept locally.
+
+setup, teardown and domains ask which system to work on every time, with no
+default: one of the workspace repos that have a cloud.yaml, or, without a
+workspace, the current repo. --system <name> (the repo's folder name) answers
+for scripts; without a terminal it is required, and --yes does not skip it.
+view-all and teardown-all work on the whole account and ask for no system.
 
   setup     setup-gcp.sh: create the GCP project, Neon databases and repo variables
   teardown  teardown-gcp.sh: remove what setup created
@@ -116,58 +126,153 @@ func runCloudSettings(env, path string, out io.Writer, githubOutput string) erro
 	return f.Close()
 }
 
+// cloudSystemCommands are the cloud commands that work on one system, chosen
+// on every run. view-all and teardown-all cover the whole account.
+var cloudSystemCommands = map[string]bool{"setup": true, "teardown": true, "domains": true}
+
 // newCloudScriptCmd builds one `gh optivem cloud <name>` command. Flag
-// parsing is off so every argument reaches the script.
+// parsing is off so every argument but --system reaches the script.
 func newCloudScriptCmd(name string) *cobra.Command {
 	script, _ := cloudsetup.ScriptFor(name)
-	return &cobra.Command{
-		Use:                name + " [script args...]",
-		Short:              "Run the bundled " + script + " in the current repo",
+	use, short := name+" [script args...]", "Run the bundled "+script+" in the current repo"
+	example := fmt.Sprintf("  gh optivem cloud %s\n  gh optivem cloud %s --yes", name, name)
+	if cloudSystemCommands[name] {
+		use = name + " [--system <name>] [script args...]"
+		short = "Run the bundled " + script + " for the system you select"
+		example = fmt.Sprintf("  gh optivem cloud %s\n  gh optivem cloud %s --system shop --yes", name, name)
+	}
+	cmd := &cobra.Command{
+		Use:                use,
+		Short:              short,
 		DisableFlagParsing: true,
-		Example:            fmt.Sprintf("  gh optivem cloud %s\n  SYSTEM_NAME=bookshop gh optivem cloud %s --yes", name, name),
+		Example:            example,
 		Run: func(c *cobra.Command, args []string) {
 			if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 				_ = c.Help()
 				return
 			}
-			os.Exit(cloudExitCode(runCloudScript(name, args)))
+			bundle, ok := cloudsetup.Bundle()
+			if !ok {
+				os.Exit(cloudExitCode(cloudsetup.ErrNotBundled))
+			}
+			fd := os.Stdin.Fd()
+			os.Exit(cloudExitCode(runCloudScript(name, args, cloudRun{
+				bundle:      bundle,
+				interactive: isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd),
+				stdin:       os.Stdin,
+				stdout:      os.Stdout,
+				stderr:      os.Stderr,
+			})))
 		},
 	}
+	if cloudSystemCommands[name] {
+		// Listed in --help; runCloudScript reads it, as flag parsing is off.
+		cmd.Flags().String(strings.TrimPrefix(cloudsetup.SystemFlag, "--"), "", "system (repo folder name) to work on, instead of being asked")
+	}
+	return cmd
 }
 
-// runCloudScript runs the bundled script of name in the current directory,
-// with the rewrites the repo's gh-optivem.yaml calls for.
-func runCloudScript(name string, args []string) error {
-	bundle, ok := cloudsetup.Bundle()
-	if !ok {
-		return cloudsetup.ErrNotBundled
+// cloudRun is what one cloud script run reads and writes.
+type cloudRun struct {
+	bundle         fs.FS
+	interactive    bool
+	stdin          io.Reader
+	stdout, stderr io.Writer
+}
+
+// runCloudScript runs the bundled script of name, with the rewrites the repo's
+// gh-optivem.yaml calls for. setup, teardown and domains run in the repo of the
+// selected system, the others in the current directory.
+func runCloudScript(name string, args []string, r cloudRun) error {
+	var repo string
+	if cloudSystemCommands[name] {
+		system, rest, err := selectCloudSystem(name, args, r)
+		if err != nil {
+			return err
+		}
+		repo, args = system.Dir, rest
+		fmt.Fprintf(r.stdout, "System: %s (%s)\n", system.Name, system.Dir)
+	} else {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		repo = cwd
 	}
-	cwd, err := os.Getwd()
+	arch, lang, err := cloudRepoFlavor(repo)
 	if err != nil {
 		return err
 	}
-	arch, lang, err := cloudRepoFlavor()
-	if err != nil {
-		return err
-	}
-	return cloudsetup.Run(bundle, cloudsetup.RunOptions{
+	return cloudsetup.Run(r.bundle, cloudsetup.RunOptions{
 		Command:  name,
-		RepoDir:  cwd,
+		RepoDir:  repo,
 		Args:     args,
 		Rewrites: cloudsetup.Rewrites(arch, lang),
-		Stdin:    os.Stdin,
-		Stdout:   os.Stdout,
-		Stderr:   os.Stderr,
+		Stdin:    r.stdin,
+		Stdout:   r.stdout,
+		Stderr:   r.stderr,
 	})
 }
 
+// selectCloudSystem returns the system the command works on and the arguments
+// left for the script.
+func selectCloudSystem(name string, args []string, r cloudRun) (cloudsetup.System, []string, error) {
+	wanted, rest, err := cloudsetup.SplitSystemFlag(args)
+	if err != nil {
+		return cloudsetup.System{}, nil, err
+	}
+	systems, err := cloudSystems()
+	if err != nil {
+		return cloudsetup.System{}, nil, err
+	}
+	system, err := cloudsetup.SelectSystem(cloudsetup.SelectOptions{
+		Command:     name,
+		Systems:     systems,
+		Name:        wanted,
+		Interactive: r.interactive,
+		In:          r.stdin,
+		Out:         r.stdout,
+	})
+	return system, rest, err
+}
+
+// cloudSystems returns the systems to choose from: the workspace repos that
+// have a cloud.yaml, or the current repo when there is no workspace.
+func cloudSystems() ([]cloudsetup.System, error) {
+	scope, err := workspace.Resolve(workspace.FlagAll)
+	if errors.Is(err, workspace.ErrNoWorkspaceFile) {
+		scope, err = workspace.Resolve("")
+		if err != nil {
+			return nil, err
+		}
+		return []cloudsetup.System{cloudsetup.SystemOf(scope.Root)}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	systems, err := cloudsetup.SystemsWithSettings(scope.Folders)
+	if err != nil {
+		return nil, err
+	}
+	if len(systems) == 0 {
+		return nil, fmt.Errorf("no repo of %s has a cloud.yaml: add one to the system's repo (see docs/cloud-setup.md)", scope.SourceFile)
+	}
+	return systems, nil
+}
+
 // cloudRepoFlavor returns the architecture and (multitier: backend) language
-// of the repo's gh-optivem.yaml, or "" when there is none (a repo of many
-// configs, such as shop, runs the scripts as they are). A config the user
-// named that is missing, and any config that does not load, is an error,
-// never a silent run without rewrites.
-func cloudRepoFlavor() (arch, lang string, err error) {
+// of the gh-optivem.yaml of the repo at repo, or "" when there is none (a repo
+// of many configs, such as shop, runs the scripts as they are). A relative
+// config the user named is read in that repo. A named config that is missing,
+// and any config that does not load, is an error, never a silent run without
+// rewrites.
+func cloudRepoFlavor(repo string) (arch, lang string, err error) {
 	path, explicit := projectconfig.ResolvePath(projectConfigPath)
+	if !explicit {
+		path = filepath.Join(repo, projectconfig.Path)
+	} else if !filepath.IsAbs(path) {
+		path = filepath.Join(repo, path)
+	}
 	cfg, err := projectconfig.LoadFromPath(path)
 	if !explicit && errors.Is(err, fs.ErrNotExist) {
 		return "", "", nil
