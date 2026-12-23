@@ -46,7 +46,7 @@ func newFakeTokenSetup(t *testing.T, env map[string]string, answers ...string) *
 			w.Header().Set("X-OAuth-Scopes", "repo, workflow, write:packages, delete:packages")
 			_, _ = io.WriteString(w, `{"login":"test-user"}`)
 		}),
-		current:     func(name string) (string, bool, error) { return env[name], false, nil },
+		current:     func(name string) (string, string, error) { return env[name], "", nil },
 		interactive: func() bool { return true },
 		readSecret: func(string) (string, error) {
 			if f.prompts >= len(answers) {
@@ -456,33 +456,33 @@ func TestTokenSetup_NotSetLinksTheNewTokenForm(t *testing.T) {
 
 func TestTokenSetup_UnreadableSavedValueFails(t *testing.T) {
 	f := newFakeTokenSetup(t, nil)
-	f.current = func(string) (string, bool, error) { return "", false, errors.New("registry: access denied") }
+	f.current = func(string) (string, string, error) { return "", "", errors.New("registry: access denied") }
 	if err := f.run(); err == nil || !strings.Contains(err.Error(), "access denied") || f.prompts != 0 {
 		t.Errorf("error = %v, prompts = %d; want the reason and no prompt", err, f.prompts)
 	}
 }
 
 func TestTokenStore_CurrentReadsTheUserEnvironmentOnWindows(t *testing.T) {
-	store := func(goos, saved string, readErr error) tokenStore {
-		return tokenStore{goos: goos, getenv: func(string) string { return oldToken },
+	store := func(goos, env, saved string, readErr error) tokenStore {
+		return tokenStore{goos: goos, getenv: func(string) string { return env },
 			read: func(string, ...string) (string, error) { return saved, readErr }}
 	}
 	cases := []struct {
-		name, goos, saved, want string
-		stale                   bool
+		name, goos, env, saved, want, note string
 	}{
-		{"newer saved value", "windows", goodToken, goodToken, true},
-		{"same value", "windows", oldToken, oldToken, false},
-		{"no user variable", "windows", "", oldToken, false},
-		{"not Windows", "linux", goodToken, oldToken, false},
+		{"newer saved value", "windows", oldToken, goodToken, goodToken, "another copy"},
+		{"same value", "windows", oldToken, oldToken, oldToken, ""},
+		{"no user variable", "windows", oldToken, "", oldToken, "not saved in your user environment"},
+		{"not set anywhere", "windows", "", "", "", ""},
+		{"not Windows", "linux", oldToken, goodToken, oldToken, ""},
 	}
 	for _, c := range cases {
-		got, stale, err := store(c.goos, c.saved, nil).current("REPO_TOKEN")
-		if err != nil || got != c.want || stale != c.stale {
-			t.Errorf("%s: stale = %v, err = %v, right value = %v", c.name, stale, err, got == c.want)
+		got, note, err := store(c.goos, c.env, c.saved, nil).current("REPO_TOKEN")
+		if err != nil || got != c.want || (c.note == "") != (note == "") || !strings.Contains(note, c.note) {
+			t.Errorf("%s: note = %q, err = %v, right value = %v", c.name, note, err, got == c.want)
 		}
 	}
-	if _, _, err := store("windows", "", errors.New("access denied")).current("REPO_TOKEN"); err == nil || !strings.Contains(err.Error(), "access denied") {
+	if _, _, err := store("windows", "", "", errors.New("access denied")).current("REPO_TOKEN"); err == nil || !strings.Contains(err.Error(), "access denied") {
 		t.Errorf("unreadable: error = %v", err)
 	}
 }
@@ -504,4 +504,125 @@ func TestUseSavedTokens(t *testing.T) {
 func TestVerifyTokenMessages(t *testing.T) {
 	msg := rejectedTokenError("REPO_TOKEN").Error()
 	wantAll(t, msg, "may still show the token as valid", `click REPO_TOKEN -> "Regenerate token"`, "stops the old value everywhere")
+}
+
+func TestTokenSetup_UncheckableCurrentValueGetsNoRegenerateAdvice(t *testing.T) {
+	const current = "ghp_currentSECRET"
+	cases := []struct {
+		name     string
+		github   int
+		ghcr     int
+		network  bool
+		tokenVar string
+	}{
+		{name: "network", network: true, tokenVar: "WORKFLOW_TOKEN"},
+		{name: "unexpected status", github: http.StatusForbidden, tokenVar: "WORKFLOW_TOKEN"},
+		{name: "ghcr.io 5xx", ghcr: http.StatusBadGateway, tokenVar: "GHCR_TOKEN"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := map[string]string{"WORKFLOW_TOKEN": goodToken, "REPO_TOKEN": goodToken, "GHCR_TOKEN": goodToken}
+			env[c.tokenVar] = oldToken
+			f := newFakeTokenSetup(t, env, current)
+			happy := f.client.Transport
+			f.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				_, password, _ := req.BasicAuth()
+				rec := httptest.NewRecorder()
+				switch {
+				case req.URL.Host == "ghcr.io" && password == current:
+					rec.WriteHeader(c.ghcr)
+				case req.Header.Get("Authorization") != "Bearer "+current:
+					return happy.RoundTrip(req)
+				case c.network:
+					return nil, errors.New("connection refused")
+				case c.github != 0:
+					rec.WriteHeader(c.github)
+				default:
+					rec.Header().Set("X-OAuth-Scopes", "write:packages, delete:packages")
+					_, _ = io.WriteString(rec, `{"login":"test-user"}`)
+				}
+				return rec.Result(), nil
+			})}
+			err := f.run()
+			if err == nil || !strings.Contains(err.Error(), c.tokenVar+": could not check") || len(f.stored) != 0 || f.prompts != 1 {
+				t.Errorf("err = %v, stored %d, prompts %d; want one prompt, nothing stored and a failure", err, len(f.stored), f.prompts)
+			}
+			wantAll(t, f.output.String(), "could not be checked")
+			if strings.Contains(f.output.String(), "Regenerat") {
+				t.Errorf("advised to regenerate a value that may be good:\n%s", f.output.String())
+			}
+			f.assertNoSecret(t, err)
+		})
+	}
+}
+
+func TestUseSavedTokens_AnnouncesTheTerminalsCopy(t *testing.T) {
+	s := tokenStore{goos: "windows", getenv: func(string) string { return oldToken },
+		read: func(string, ...string) (string, error) { return "", nil }}
+	var warned []string
+	if err := useSavedTokens(s, func(string, string) error { return nil }, func(w string) { warned = append(warned, w) }); err != nil {
+		t.Fatal(err)
+	}
+	wantAll(t, strings.Join(warned, "\n"), "REPO_TOKEN is not saved in your user environment; checking this terminal's copy")
+}
+
+func TestUseSavedTokens_UnreadableValueFails(t *testing.T) {
+	s := tokenStore{goos: "windows", getenv: func(string) string { return oldToken },
+		read: func(string, ...string) (string, error) { return "", errors.New("access denied") }}
+	err := useSavedTokens(s, func(string, string) error { t.Error("nothing may be set"); return nil }, func(string) {})
+	if err == nil || !strings.Contains(err.Error(), "access denied") {
+		t.Errorf("error = %v, want the reason", err)
+	}
+}
+
+func TestTokenSetup_UsesTheSavedValueOfAStaleTerminal(t *testing.T) {
+	f := newFakeTokenSetup(t, nil)
+	f.current = tokenStore{goos: "windows", getenv: func(string) string { return oldToken },
+		read: func(string, ...string) (string, error) { return goodToken, nil }}.current
+	set := map[string]string{}
+	f.setenv = func(name, value string) error { set[name] = value; return nil }
+	err := f.run()
+	if err != nil || f.prompts != 0 || set["REPO_TOKEN"] != goodToken {
+		t.Fatalf("err = %v, prompts = %d; want the saved value checked and used", err, f.prompts)
+	}
+	wantAll(t, f.output.String(), "REPO_TOKEN: this terminal has another copy than the saved value")
+	f.assertNoSecret(t, err)
+}
+
+func TestVerifyMessages_MissingScopeExpiringNotSetAndRefused(t *testing.T) {
+	stubShellSleep(t)
+	var warn, ok string
+	underScoped := githubAnswer(200, map[string]string{"X-OAuth-Scopes": "repo"})
+	err := verifyGitHubToken(underScoped, "t", "WORKFLOW_TOKEN", &warn, &ok)
+	if err == nil {
+		t.Fatal("missing scope: want an error")
+	}
+	wantAll(t, err.Error(), "Tick the missing scope(s) workflow on the existing token first", "click WORKFLOW_TOKEN")
+	if err = verifyGHCRToken(underScoped, "t", &warn, &ok); err == nil {
+		t.Fatal("GHCR missing scope: want an error")
+	}
+	wantAll(t, err.Error(), "on the existing token first", "click GHCR_TOKEN")
+
+	expiry := time.Now().Add(5 * 24 * time.Hour).UTC().Format(githubTokenExpirationLayout)
+	expiring := githubAnswer(200, map[string]string{"X-OAuth-Scopes": "repo", githubTokenExpirationHeader: expiry})
+	if err := verifyGitHubToken(expiring, "t", "REPO_TOKEN", &warn, &ok); err != nil {
+		t.Fatal(err)
+	}
+	wantAll(t, warn, `click REPO_TOKEN -> "Regenerate token"`, "stops the old value everywhere")
+
+	wantAll(t, missingEnvHint("REPO_TOKEN"), "not found on this computer", newTokenLink("REPO_TOKEN"))
+
+	happy := newFakeTokenSetup(t, nil).client
+	refusing := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "ghcr.io" {
+			return happy.Transport.RoundTrip(req)
+		}
+		rec := httptest.NewRecorder()
+		rec.WriteHeader(http.StatusForbidden)
+		return rec.Result(), nil
+	})}
+	if err = verifyGHCRToken(refusing, goodToken, &warn, &ok); err == nil {
+		t.Fatal("refused: want an error")
+	}
+	wantAll(t, err.Error(), `click GHCR_TOKEN -> "Regenerate token"`, "stops the old value everywhere")
 }

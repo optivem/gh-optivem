@@ -30,8 +30,9 @@ var githubTokenShape = regexp.MustCompile(`^(ghp_|github_pat_)[A-Za-z0-9_]+$`)
 // fakes for GitHub, the prompt and the store.
 type tokenSetup struct {
 	client *http.Client
-	// current is the saved token, and whether this terminal holds another copy.
-	current     func(name string) (value string, stale bool, err error)
+	// current is the saved token, and what to say when it is not simply the one
+	// this terminal holds.
+	current     func(name string) (value, note string, err error)
 	interactive func() bool
 	// readSecret reads one line without echoing it.
 	readSecret func(prompt string) (string, error)
@@ -65,21 +66,25 @@ func newTokenSetup(say func(format string, args ...any)) tokenSetup {
 	}
 }
 
-// staleNote says that the saved value of name is used, not the terminal's.
-const staleNote = "%s: this terminal has another copy than the saved value; the saved one is checked. Restart VS Code and your terminals."
+// staleNote says that the saved value of name is used, not the terminal's;
+// terminalNote that there is no saved one, so the terminal's is used.
+const (
+	staleNote    = "%s: this terminal has another copy than the saved value; the saved one is checked. Restart VS Code and your terminals."
+	terminalNote = "%s is not saved in your user environment; checking this terminal's copy."
+)
 
 // useSavedTokens puts the saved value of each GitHub token into this run's
 // environment, so `verify` checks what new terminals get.
 func useSavedTokens(s tokenStore, setenv func(name, value string) error, warn func(string)) error {
 	for _, spec := range githubTokenSpecs {
-		value, stale, err := s.current(spec.name)
+		value, note, err := s.current(spec.name)
 		if err != nil {
 			return err
 		}
-		if !stale {
+		if note == "" {
 			continue
 		}
-		warn(fmt.Sprintf(staleNote, spec.name))
+		warn(note)
 		if err := setenv(spec.name, value); err != nil {
 			return fmt.Errorf("%s: using the saved value: %w", spec.name, err)
 		}
@@ -89,22 +94,29 @@ func useSavedTokens(s tokenStore, setenv func(name, value string) error, warn fu
 
 // current returns the value new terminals get. On Windows that is the user
 // environment variable, which is newer than this terminal's copy after a
-// change; without one, and elsewhere, it is this process's environment. stale
-// is true when the saved value differs from this process's.
-func (s tokenStore) current(name string) (value string, stale bool, err error) {
+// change; without one, and elsewhere, it is this process's environment (a CI
+// runner, a machine variable, the .env file). note announces a saved value
+// that differs from this process's, and the fallback on Windows.
+func (s tokenStore) current(name string) (value, note string, err error) {
 	env := s.getenv(name)
 	if s.goos != "windows" {
-		return env, false, nil
+		return env, "", nil
 	}
 	script := `$ErrorActionPreference='Stop'; [Console]::Out.Write([Environment]::GetEnvironmentVariable('` + name + `', 'User'))`
 	out, err := s.read(powershellExe, powershellNoProfile, powershellCommand, script)
 	if err != nil {
-		return "", false, fmt.Errorf("reading %s from your user environment: %w", name, err)
+		return "", "", fmt.Errorf("reading %s from your user environment: %w", name, err)
 	}
-	if saved := strings.TrimSpace(out); saved != "" {
-		return saved, saved != env, nil
+	switch saved := strings.TrimSpace(out); {
+	case saved == "" && env != "":
+		return env, fmt.Sprintf(terminalNote, name), nil
+	case saved == "":
+		return "", "", nil
+	case saved != env:
+		return saved, fmt.Sprintf(staleNote, name), nil
+	default:
+		return saved, "", nil
 	}
-	return env, false, nil
 }
 
 // run checks every GitHub token and renews those that need it. A token the
@@ -121,13 +133,13 @@ func (t tokenSetup) run() error {
 	var byHand []string
 	for _, spec := range githubTokenSpecs {
 		name := spec.name
-		current, stale, err := t.current(name)
+		current, note, err := t.current(name)
 		if err != nil {
 			failures = append(failures, err)
 			break
 		}
-		if stale {
-			t.say("  "+staleNote, name)
+		if note != "" {
+			t.say("  %s", note)
 			if err := t.setenv(name, current); err != nil {
 				failures = append(failures, fmt.Errorf("%s: using the saved value: %w", name, err))
 				break
@@ -221,6 +233,13 @@ func (t tokenSetup) run() error {
 					}
 					continue
 				}
+				// Without an answer about the value it may be good, and
+				// regenerating would revoke it everywhere.
+				if !refusesValue(value, got, err) {
+					failures = append(failures, fmt.Errorf("%s: could not check the current value: %w", name, err))
+					t.say("    %s: the value could not be checked, so it was not saved. Run this again later.", name)
+					continue
+				}
 				t.say("    That value is not saved: %v.", err)
 				if got.state == tokenMissingScope {
 					st = got
@@ -281,6 +300,14 @@ func (t tokenSetup) check(name, value string) (st githubTokenStatus, warning str
 		return st, warning, ghcrTokenExchange(t.client, value, st.login)
 	}
 	return st, warning, nil
+}
+
+// refusesValue tells whether check's error is an answer about the value (wrong
+// shape, 401, missing scope, refused by ghcr.io), not a failure to get one.
+func refusesValue(value string, st githubTokenStatus, err error) bool {
+	var refused ghcrTokenRefused
+	return !githubTokenShape.MatchString(value) || st.state == tokenRejected ||
+		st.state == tokenMissingScope || errors.As(err, &refused)
 }
 
 // tokenStore persists a variable for new shells: in the user environment on

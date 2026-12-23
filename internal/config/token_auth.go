@@ -294,7 +294,13 @@ func verifyGHCRToken(client *http.Client, token string, warn, ok *string) error 
 
 	*warn = expiryWarning(st, name)
 	*ok = st.expiry()
-	return ghcrTokenExchange(client, token, st.login)
+	err = ghcrTokenExchange(client, token, st.login)
+	// Only a refusal is about the token; then it is renewed like any other.
+	var refused ghcrTokenRefused
+	if errors.As(err, &refused) {
+		return fmt.Errorf("%w\n    %s", err, adviceBlock(name, st))
+	}
+	return err
 }
 
 // ghcrTokenExchange runs ghcrOCITokenExchange for the token's account.
@@ -722,7 +728,7 @@ func truncate(s string, n int) string {
 }
 
 const (
-	envRequiredSuffix = " environment variable is required.\n"
+	envRequiredSuffix = " environment variable is required: it was not found on this computer.\n"
 )
 
 // missingEnvHint returns a multi-line hint explaining what the named env var
