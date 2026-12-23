@@ -138,9 +138,13 @@ the CLI consumes is present and accepted by its provider.
   WORKFLOW_TOKEN      — GET api.github.com/user (and repo + workflow scopes)
   REPO_TOKEN          — GET api.github.com/user (and repo scope)
                         For the three GitHub tokens a passing line says until
-                        when the token is valid; one that is not set, rejected,
-                        lacks a scope or expires within 14 days comes with a
-                        link to GitHub's new-token form, scopes ticked
+                        when the token is valid; one that is rejected or expires
+                        within 14 days comes with advice to regenerate it, one
+                        that lacks a scope with advice to tick it on the
+                        existing token, and one that is not set with a link to
+                        GitHub's new-token form, scopes ticked. On Windows the
+                        value saved in your user environment is checked, not
+                        this terminal's older copy
   npm                 — required when a config (or --lang) uses typescript
   dotnet              — required when a config (or --lang) uses dotnet
   java                — required when a config (or --lang) uses java
@@ -237,8 +241,10 @@ prints the manual install pointer for each missing tool.
 
 It then checks GHCR_TOKEN, WORKFLOW_TOKEN and REPO_TOKEN with GitHub. For each
 one that is not set, rejected, lacks a scope or expires within 14 days it prints
-a link to the new-token form with the scopes ticked and asks for the new token
-(hidden input; Enter skips). A new token is checked before it is stored, as a
+what to do on GitHub (regenerate the token, tick the missing scope, or create it
+when it is not set) and asks for the new token (hidden input; Enter skips). For a
+rejected one it asks for the token's current value first, because regenerating
+stops the old value everywhere. A new token is checked before it is stored, as a
 user environment variable (Windows) or in your shell profile (macOS, Linux);
 restart your terminals afterwards. Without a terminal, or in a shell it cannot
 write for (fish, tcsh, ...), it only reports.
