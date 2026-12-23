@@ -138,7 +138,7 @@ func (a actions) loadPreparation(ctx *statemachine.Context) statemachine.Outcome
 	ctx.Set(ctxKeyTicketAnswered, p.Answered)
 	ctx.Unset(CtxKeyRefinementFeedback)
 	if earlierMap != "" {
-		ctx.Set(CtxKeyRefinementFeedback, "The ticket has an example map of an earlier discovery, which a person may have edited. Take over what the map in your file lacks:\n\n"+earlierMap)
+		ctx.Set(CtxKeyRefinementFeedback, earlierMapNote(ctx))
 	}
 	ctx.Set(ctxKeyKnownQuestions, p.OpenQuestions)
 	ctx.Set(ctxKeyKnownConflicts, p.Conflicts)
@@ -148,6 +148,16 @@ func (a actions) loadPreparation(ctx *statemachine.Context) statemachine.Outcome
 	ctx.Set(CtxKeyRelatedStories, p.RelatedStories)
 	ctx.Set(CtxKeyDesignBoundaries, p.Boundaries)
 	return statemachine.Outcome{}
+}
+
+// earlierMapNote shows the session the example map comment on the ticket, "" for
+// none. Each session is a new agent, so every round's feedback holds it.
+func earlierMapNote(ctx *statemachine.Context) string {
+	m := ctx.GetString(ctxKeyTicketMap)
+	if m == "" {
+		return ""
+	}
+	return "The ticket has an example map of an earlier discovery, which a person may have edited. Take over what the map in your file lacks:\n\n" + m + "\n"
 }
 
 // keepDiscovery reads the session's example map and keeps it on the ticket, in
@@ -289,7 +299,7 @@ func (a actions) checkDiscovery(ctx *statemachine.Context) statemachine.Outcome 
 		return fail(err)
 	}
 	if edited != "" {
-		notes = append(notes, "A person changed the example map comment on the ticket during the session. Take over what the map in the file lacks:\n\n"+edited)
+		notes = append(notes, "A person changed the example map comment on the ticket during the session.")
 	}
 	if len(missing)+len(notes) > 0 {
 		text := "The discovery cannot end yet:\n" + dashed(missing) + strings.Join(notes, "\n\n") + "\n"
@@ -297,7 +307,7 @@ func (a actions) checkDiscovery(ctx *statemachine.Context) statemachine.Outcome 
 			text += "An answered question or conflict is one line, its text unchanged: `<question> - <answer>`, with no other \" - \" in the answer.\n"
 		}
 		fmt.Fprint(a.deps.Stderr, text)
-		ctx.Set(CtxKeyRefinementFeedback, text)
+		ctx.Set(CtxKeyRefinementFeedback, text+"\n"+earlierMapNote(ctx))
 		return statemachine.Outcome{}
 	}
 	ctx.Unset(CtxKeyRefinementFeedback)
