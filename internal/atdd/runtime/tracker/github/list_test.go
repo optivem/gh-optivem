@@ -36,16 +36,16 @@ func TestListByStatus_ReadsTheStatusLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string][]string{
-		tracker.StatusBacklog:         {"13"},
-		tracker.StatusInRefinement:    {"8"},
-		tracker.StatusReady:           {"3"},
-		tracker.StatusTestsInProgress: {"9"},
-		tracker.StatusTestsInReview:   {"5"},
-		tracker.StatusTestsApproved:   {"10"},
-		tracker.StatusCodeInProgress:  {"11"},
-		tracker.StatusDevelopmentDone: {"6"},
-		tracker.StatusInAcceptance:    {"12"},
-		tracker.StatusDone:            nil,
+		tracker.StatusBacklog:                      {"13"},
+		tracker.StatusAcceptanceCriteriaInProgress: {"8"},
+		tracker.StatusReady:                        {"3"},
+		tracker.StatusTestsInProgress:              {"9"},
+		tracker.StatusTestsInReview:                {"5"},
+		tracker.StatusTestsApproved:                {"10"},
+		tracker.StatusCodeInProgress:               {"11"},
+		tracker.StatusDevelopmentDone:              {"6"},
+		tracker.StatusInAcceptance:                 {"12"},
+		tracker.StatusDone:                         nil,
 	}
 	// Every other status lists nothing.
 	for _, status := range tracker.Statuses {

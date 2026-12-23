@@ -50,7 +50,9 @@ func TestCanonical(t *testing.T) {
 	want := []string{
 		// queues and the statuses that hold a ticket between them
 		"Backlog", "Selection In Review", "Selected",
-		"Acceptance Criteria In Progress", "Acceptance Criteria Prepared",
+		"Business Needs In Preparation", "Business Needs Prepared",
+		"Business Needs In Discovery", "Business Needs Discovered",
+		"Acceptance Criteria In Progress", "Acceptance Criteria Drafted",
 		"Acceptance Criteria In Review", "Acceptance Criteria Approved",
 		"Acceptance Tests In Progress", "Acceptance Tests Drafted",
 		"Acceptance Tests In Review", "Acceptance Tests Blocked",
@@ -70,9 +72,9 @@ func TestCanonical(t *testing.T) {
 			}
 		}
 	}
-	// The old name of a status that was only renamed stays readable (#569).
-	if got, err := tracker.Canonical(" acceptance criteria drafted "); err != nil || got != tracker.StatusAcceptanceCriteriaPrepared {
-		t.Errorf("Canonical(Acceptance Criteria Drafted) = %q, %v; want Acceptance Criteria Prepared", got, err)
+	// The old name of a status that was only renamed stays readable (#587).
+	if got, err := tracker.Canonical(" acceptance criteria prepared "); err != nil || got != tracker.StatusBusinessNeedsPrepared {
+		t.Errorf("Canonical(Acceptance Criteria Prepared) = %q, %v; want Business Needs Prepared", got, err)
 	}
 	for _, old := range []string{"Todo", "In progress", "In review", "In review (tests)", "In review (code)", "tests", "code", "",
 		"Ready", "In Refinement", "Tests In Progress", "Tests In Review", "Tests Approved", "In Acceptance"} {
@@ -101,7 +103,7 @@ func TestRenamedStatuses(t *testing.T) {
 		"In Acceptance":     "In Acceptance Stage",
 		"In Refinement":     "Acceptance Criteria In Progress",
 
-		"Acceptance Criteria Drafted": "Acceptance Criteria Prepared",
+		"Acceptance Criteria Prepared": "Business Needs Prepared",
 	}
 	if len(tracker.RenamedStatuses) != len(want) {
 		t.Fatalf("RenamedStatuses has %d entries, want %d", len(tracker.RenamedStatuses), len(want))

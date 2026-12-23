@@ -50,6 +50,16 @@ func TestMigrateStatuses_MovesRenamedStatusLabels(t *testing.T) {
 	}
 }
 
+// Acceptance Criteria Drafted is a live status again (optivem/gh-optivem#587),
+// so a ticket there is not moved.
+func TestMigrateStatuses_DraftedCriteriaStay(t *testing.T) {
+	gh := newFakeRunner(t)
+	gh.on(listArgs, []byte(`{"number":42,"title":"a","html_url":"u/42","labels":[{"name":"status:acceptance-criteria-drafted"}]}`+"\n"), nil)
+	if n, err := mustNew(t, repoURL, gh).MigrateStatuses(context.Background(), &strings.Builder{}); err != nil || n != 0 || len(gh.calls) != 1 {
+		t.Errorf("MigrateStatuses = %d, %v, calls %v; want nothing moved", n, err, gh.calls)
+	}
+}
+
 // Every renamed status's old label is migrated to its new status.
 func TestMigrateStatuses_EveryRenamedStatus(t *testing.T) {
 	for _, r := range tracker.RenamedStatuses {

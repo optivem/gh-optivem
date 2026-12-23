@@ -287,8 +287,8 @@ no Acceptance Criteria Blocked.
 
 | Kind | Statuses |
 |---|---|
-| Queues | Backlog, Selected, Acceptance Criteria Prepared, Acceptance Criteria Approved, Acceptance Tests Drafted, Acceptance Tests Blocked, Acceptance Tests Approved, Design Drafted, Design Approved, Code Blocked, Development Done, Acceptance Stage Passed, QA Stage Passed, Done (in production) |
-| Held | Selection In Review, Acceptance Criteria In Progress, Acceptance Criteria In Review, Acceptance Tests In Progress, Acceptance Tests In Review, Acceptance Tests Fix In Progress, Design In Review, Code In Progress, Code Fix In Progress, In Acceptance Stage, In QA Stage, In Production Stage |
+| Queues | Backlog, Selected, Business Needs Prepared, Business Needs Discovered, Acceptance Criteria Drafted, Acceptance Criteria Approved, Acceptance Tests Drafted, Acceptance Tests Blocked, Acceptance Tests Approved, Design Drafted, Design Approved, Code Blocked, Development Done, Acceptance Stage Passed, QA Stage Passed, Done (in production) |
+| Held | Selection In Review, Business Needs In Preparation, Business Needs In Discovery, Acceptance Criteria In Progress, Acceptance Criteria In Review, Acceptance Tests In Progress, Acceptance Tests In Review, Acceptance Tests Fix In Progress, Design In Review, Code In Progress, Code Fix In Progress, In Acceptance Stage, In QA Stage, In Production Stage |
 
 The three Design statuses are optional (optivem/gh-optivem#557): only a story that
 changes a boundary goes through them, between Acceptance Tests Approved and Code In
@@ -306,12 +306,13 @@ Tests Approved are Acceptance Tests In Progress / In Review / Approved, and In
 Acceptance is In Acceptance Stage. Backlog, Code In Progress, Development Done and Done
 keep their names. The story workflow below (process-flow.yaml) still uses the old
 names, each meaning its new status, until it is removed after the trial.
-Acceptance Criteria Drafted became Acceptance Criteria Prepared later
-(optivem/gh-optivem#569): the agent prepares the discovery instead of drafting first.
-Its old name still works where a status is named. Nothing sets Acceptance Criteria
-Prepared yet: the `refine-ticket` process (no command enters it yet) holds the story in
-Acceptance Criteria In Progress from the preparation to the approval; the status is for
-the autonomous preparer of #456.
+Before the acceptance tests a story goes through, in this order: Selected, Business Needs
+In Preparation, Business Needs Prepared, Business Needs In Discovery, Business Needs
+Discovered, Acceptance Criteria In Progress, Acceptance Criteria Drafted, Acceptance
+Criteria In Review, Acceptance Criteria Approved (optivem/gh-optivem#587).
+Acceptance Criteria Prepared became Business Needs Prepared; its old name still works
+where a status is named. The `refine-ticket` process (no command enters it yet) holds the
+story in Business Needs In Preparation from the preparation to the approval.
 `gh optivem migrate statuses` moves an existing board's tickets to the new names
 (GitHub: the `status:` label and native status of each open issue; markdown: the
 status folders); a GitHub ticket still at an old label fails a claim with a pointer to
@@ -337,7 +338,7 @@ the status is the lock. `Tracker.Claim(handle, from, to)` moves the ticket only 
 stands at `from`, else the step fails with the ticket, the status expected and the one
 found ("US-142 is Acceptance Tests In Progress, expected Acceptance Criteria Approved: another run may have claimed it"),
 before any agent work and with the ticket unchanged. Claims are made where the side is
-known: refine-ticket's `MARK_IN_REFINEMENT` (Backlog → In Refinement); implement-ticket's
+known: refine-ticket's `MARK_IN_REFINEMENT` (Selected → Business Needs In Preparation); implement-ticket's
 `MARK_IN_PROGRESS` for a bug or task (Ready → Tests In Progress; a story is left alone
 there, its side is not known yet); after `story-stage`, the
 tests side Ready → Tests In Progress and the code side Tests Approved →

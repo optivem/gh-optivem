@@ -63,7 +63,7 @@ func newMigrateStatusesCmd() *cobra.Command {
 Approved, Tests In Progress is Acceptance Tests In Progress, Tests In Review is
 Acceptance Tests In Review, Tests Approved is Acceptance Tests Approved, In
 Acceptance is In Acceptance Stage, In Refinement is Acceptance Criteria In
-Progress and Acceptance Criteria Drafted is Acceptance Criteria Prepared.
+Progress and Acceptance Criteria Prepared is Business Needs Prepared.
 Backlog, Code In Progress, Development Done and Done keep their names.
 
 This command moves every ticket of the project's board (project in

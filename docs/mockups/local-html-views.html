@@ -275,8 +275,8 @@ const UC=[
 const M=u=>G()?u.g:u.l;
 // greenfield tickets: [ref, title, use case, status, extra]
 const TK=[
- ["#40","Deposit charged twice on rebooking","UC-004","Acceptance Criteria Prepared","P0 · bug QA found in 1.8.0-rc.2"],
- ["#36","Weekly occupancy report","UC-008","Acceptance Criteria Prepared",""],
+ ["#40","Deposit charged twice on rebooking","UC-004","Business Needs Prepared","P0 · bug QA found in 1.8.0-rc.2"],
+ ["#36","Weekly occupancy report","UC-008","Business Needs Prepared",""],
  ["#38","Late checkout fee","UC-007","Backlog",""],
  ["#39","Group bookings","UC-004","Backlog",""],
  ["#30","Early check-in fee","UC-006","Acceptance Tests Drafted",""],
@@ -469,7 +469,7 @@ const FLOW={
   left:`<b>About 4 steps left.</b> <span class="muted">After 2 attempts the test is marked failing and the run moves on; it never changes the system to make a test pass.</span>`,
   tl:[["09:15","setup-tests","service","","1m12s"],["09:17","criteria-writer","sonnet · medium","","1m20s"],["09:33","contract-test-writer","sonnet · high","","3m41s"],["09:38","swappability","sonnet · high","","1m05s"],["09:46","acceptance-test-writer","opus · high · all layers","","8m13s"],["10:04","diagnose","sonnet · medium","system ignores the deposit","1m10s"],["10:06","test-fixer","sonnet · attempt 1/2","still red","2m40s"],["10:09","test-fixer","opus · attempt 2/2","running…","3m05s"]],
   kpi:["54m 37s","$2.48","0.95M","10"]}};
-const TRAIL=[["Backlog → Selected","Three Amigos, together · 12 Dec",""],["Acceptance Criteria Prepared","acceptance-criteria-preparer · 12 Dec · context, 1 conflict and 2 open questions on the ticket",""],
+const TRAIL=[["Backlog → Selected","Three Amigos, together · 12 Dec",""],["Business Needs Prepared","acceptance-criteria-preparer · 12 Dec · context, 1 conflict and 2 open questions on the ticket",""],
  ["Acceptance Criteria Approved","Three Amigos · 15 Dec",""],["Acceptance Tests Drafted","acceptance-tests-writer · 15 Dec · 4 tests fail for the right reason; a script disabled them with reason #31",""],
  ["Acceptance Tests Approved","Developer Session · 16 Dec",""],["Code In Progress","code-writer · now","now"],["Development Done","after the Commit Stage","wait"],["Acceptance Stage Passed → QA Stage Passed → Done","pipeline, QA engineers, Production Stage","wait"]];
 function nodeHtml(n){
@@ -635,8 +635,8 @@ function viewCoverage(){
 // greenfield: the 12 statuses of the AI SDLC; s = who pulls: amigos, dev, qa, prod (people) or ai, pipe
 const QG=[
  {q:"Backlog",to:"Selected",s:"amigos",who:"Three Amigos · selection",what:"Choose and order the next stories, together"},
- {q:"Selected",to:"Acceptance Criteria Prepared",s:"ai",who:"acceptance-criteria-preparer"},
- {q:"Acceptance Criteria Prepared",to:"Acceptance Criteria Approved",s:"amigos",who:"Three Amigos · criteria review",what:"Discover the acceptance criteria, then approve the write-up and the screen mockup"},
+ {q:"Selected",to:"Business Needs Prepared",s:"ai",who:"acceptance-criteria-preparer"},
+ {q:"Business Needs Prepared",to:"Acceptance Criteria Approved",s:"amigos",who:"Three Amigos · criteria review",what:"Discover the acceptance criteria, then approve the write-up and the screen mockup"},
  {q:"Acceptance Criteria Approved",to:"Acceptance Tests Drafted",s:"ai",who:"acceptance-tests-writer · WIP limit 3"},
  {q:"Acceptance Tests Blocked",to:"Acceptance Tests Drafted",s:"dev",who:"Developer Session",what:"Guide AI to fix tests that don't fail for the right reason"},
  {q:"Acceptance Tests Drafted",to:"Acceptance Tests Approved",s:"dev",who:"Developer Session",what:"Review the acceptance tests, DSL and drivers"},

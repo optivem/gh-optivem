@@ -71,7 +71,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    MARK_IN_REFINEMENT[[Mark IN REFINEMENT]]
+    MARK_IN_REFINEMENT[[Mark BUSINESS NEEDS IN PREPARATION]]
     REFINE_BACKLOG_ITEM[Refine Backlog Item]
     CONFIRM_USE_CASE_AND_RELATED[[Confirm Use Case and Close Stories]]
     CHECK_USE_CASE_COVERAGE[[Block on Cover-Legacy If the Use Case Has No Tests]]

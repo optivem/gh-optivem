@@ -132,6 +132,9 @@ func TestMigrateStatuses_MovesLegacyStatusDirs(t *testing.T) {
 	write("ready/008-h.md") // todo/ was renamed to its canonical dir: items moved
 	write("tests-approved/009-i.md")
 	write("in-acceptance/010-j.md")
+	// Business Needs Prepared (optivem/gh-optivem#587); a drafted ticket stays.
+	write("acceptance-criteria-prepared/011-k.md")
+	write("acceptance-criteria-drafted/012-l.md")
 
 	if _, err := MigrateStatuses(root, &out); err != nil {
 		t.Fatalf("MigrateStatuses: %v", err)
@@ -142,12 +145,13 @@ func TestMigrateStatuses_MovesLegacyStatusDirs(t *testing.T) {
 		"development-done/005-e.md", "done/006-f.md",
 		"acceptance-criteria-in-progress/007-g.md", "acceptance-criteria-approved/008-h.md",
 		"acceptance-tests-approved/009-i.md", "in-acceptance-stage/010-j.md",
+		"business-needs-prepared/011-k.md", "acceptance-criteria-drafted/012-l.md",
 	} {
 		if _, err := os.Stat(filepath.Join(root, want)); err != nil {
 			t.Errorf("after migration %s: %v", want, err)
 		}
 	}
-	for _, gone := range []string{"todo", "in-progress", "in-review-tests", "in-review-code", "in-refinement", "ready", "tests-approved", "in-acceptance"} {
+	for _, gone := range []string{"todo", "in-progress", "in-review-tests", "in-review-code", "in-refinement", "ready", "tests-approved", "in-acceptance", "acceptance-criteria-prepared"} {
 		if _, err := os.Stat(filepath.Join(root, gone)); err == nil {
 			t.Errorf("legacy directory %s/ still exists", gone)
 		}
@@ -789,7 +793,7 @@ func (g racingGit) Run(_ context.Context, args ...string) ([]byte, error) {
 func TestClaim_RaceCaughtOnTheReRead(t *testing.T) {
 	root := newBoard(t, map[string]string{"backlog/7.md": "# idea\n"})
 	tr, _ := New(root, racingGit{boardDir: root, elsewhere: "acceptance-criteria-approved"})
-	err := tr.Claim(context.Background(), filepath.Join(root, "backlog", "7.md"), tracker.StatusBacklog, tracker.StatusInRefinement)
+	err := tr.Claim(context.Background(), filepath.Join(root, "backlog", "7.md"), tracker.StatusBacklog, tracker.StatusAcceptanceCriteriaInProgress)
 	if !errors.Is(err, tracker.ErrClaimLost) || !strings.Contains(err.Error(), "7 is Acceptance Criteria Approved, expected Acceptance Criteria In Progress") {
 		t.Fatalf("err = %v, want the race caught on the re-read", err)
 	}
@@ -823,7 +827,7 @@ func TestHandle_FollowsAStatusMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{tracker.StatusAcceptanceCriteriaInProgress, tracker.StatusAcceptanceCriteriaPrepared, tracker.StatusAcceptanceCriteriaPrepared} {
+	for _, s := range []string{tracker.StatusBusinessNeedsInPreparation, tracker.StatusBusinessNeedsPrepared, tracker.StatusBusinessNeedsPrepared} {
 		if err := tr.SetStatus(ctx, i.Handle, s); err != nil {
 			t.Fatalf("SetStatus(%s) with the first handle: %v", s, err)
 		}

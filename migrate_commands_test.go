@@ -150,7 +150,7 @@ func TestRunMigrateSpec_MergesThenReportsAlreadyMigrated(t *testing.T) {
 // story flow renamed (optivem/gh-optivem#468); a second run changes nothing.
 func TestMigrateStatuses_MarkdownBoard(t *testing.T) {
 	board := t.TempDir()
-	for _, rel := range []string{"ready/001-a.md", "in-acceptance/002-b.md", "code-in-progress/003-c.md"} {
+	for _, rel := range []string{"ready/001-a.md", "in-acceptance/002-b.md", "code-in-progress/003-c.md", "acceptance-criteria-prepared/004-d.md"} {
 		p := filepath.Join(board, rel)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -164,12 +164,12 @@ func TestMigrateStatuses_MarkdownBoard(t *testing.T) {
 	if err := runMigrateStatuses(context.Background(), project, nil, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"acceptance-criteria-approved/001-a.md", "in-acceptance-stage/002-b.md", "code-in-progress/003-c.md"} {
+	for _, rel := range []string{"acceptance-criteria-approved/001-a.md", "in-acceptance-stage/002-b.md", "code-in-progress/003-c.md", "business-needs-prepared/004-d.md"} {
 		if _, err := os.Stat(filepath.Join(board, rel)); err != nil {
 			t.Errorf("after migration %s: %v", rel, err)
 		}
 	}
-	if !strings.Contains(out.String(), "Moved 2 ticket(s)") {
+	if !strings.Contains(out.String(), "Moved 3 ticket(s)") {
 		t.Errorf("output = %q", out.String())
 	}
 	out.Reset()

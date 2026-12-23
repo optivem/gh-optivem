@@ -287,8 +287,12 @@ func TestSetStatus_EveryStatus(t *testing.T) {
 		tracker.StatusBacklog:                      {"Backlog", ""},
 		tracker.StatusSelectionInReview:            {"In review", "status:selection-in-review"},
 		tracker.StatusSelected:                     {"Todo", "status:selected"},
+		tracker.StatusBusinessNeedsInPreparation:   {"In progress", "status:business-needs-in-preparation"},
+		tracker.StatusBusinessNeedsPrepared:        {"In review", "status:business-needs-prepared"},
+		tracker.StatusBusinessNeedsInDiscovery:     {"In review", "status:business-needs-in-discovery"},
+		tracker.StatusBusinessNeedsDiscovered:      {"Todo", "status:business-needs-discovered"},
 		tracker.StatusAcceptanceCriteriaInProgress: {"In progress", "status:acceptance-criteria-in-progress"},
-		tracker.StatusAcceptanceCriteriaPrepared:   {"In review", "status:acceptance-criteria-prepared"},
+		tracker.StatusAcceptanceCriteriaDrafted:    {"In review", "status:acceptance-criteria-drafted"},
 		tracker.StatusAcceptanceCriteriaInReview:   {"In review", "status:acceptance-criteria-in-review"},
 		tracker.StatusAcceptanceCriteriaApproved:   {"Todo", "status:acceptance-criteria-approved"},
 		tracker.StatusAcceptanceTestsInProgress:    {"In progress", "status:acceptance-tests-in-progress"},
@@ -775,7 +779,7 @@ func TestClaim_FromBacklogReadsTheNativeStatus(t *testing.T) {
 	gh := claimRunner(t, nativeIssueJSON("Backlog"), issueJSON(42, "status:acceptance-criteria-in-progress"))
 	gh.on(patchStatusArgs("In progress"), nativeIssueJSON("Backlog"), nil)
 	gh.on(addLabelArgs("status:acceptance-criteria-in-progress"), []byte(`{}`), nil)
-	if err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusBacklog, tracker.StatusInRefinement); err != nil {
+	if err := mustNew(t, repoURL, gh).Claim(context.Background(), "optivem/shop#42", tracker.StatusBacklog, tracker.StatusAcceptanceCriteriaInProgress); err != nil {
 		t.Fatal(err)
 	}
 }

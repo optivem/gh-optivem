@@ -23,8 +23,8 @@ const CtxKeyIssueHandle = "issue-handle"
 // ---------------------------------------------------------------------------
 
 // moveToInRefinement claims the picked issue for refinement: Tracker.Claim
-// moves it Backlog -> In Refinement, failing when it is no longer in Backlog
-// (another run claimed it, optivem/gh-optivem#390). Wired to the
+// moves it Selected -> Business Needs In Preparation, failing when it is no
+// longer Selected (another run claimed it, optivem/gh-optivem#390). Wired to the
 // MARK_IN_REFINEMENT node at the start of refine-ticket, before any agent
 // work, so a lost claim stops the run with the ticket unchanged.
 func (a actions) moveToInRefinement(ctx *statemachine.Context) statemachine.Outcome {
@@ -32,13 +32,13 @@ func (a actions) moveToInRefinement(ctx *statemachine.Context) statemachine.Outc
 	if handle == "" {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: issue-handle not in Context")}
 	}
-	if err := a.guardRegression(handle, tracker.StatusBacklog); err != nil {
+	if err := a.guardRegression(handle, tracker.StatusSelected); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: %w", err)}
 	}
-	if err := a.deps.Tracker.Claim(context.Background(), handle, tracker.StatusBacklog, tracker.StatusInRefinement); err != nil {
+	if err := a.deps.Tracker.Claim(context.Background(), handle, tracker.StatusSelected, tracker.StatusBusinessNeedsInPreparation); err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("move-to-in-refinement: %w", err)}
 	}
-	fmt.Fprintln(a.deps.Out.Phase, "Claimed the card: moved it from "+tracker.StatusBacklog+" to "+tracker.StatusInRefinement+".")
+	fmt.Fprintln(a.deps.Out.Phase, "Claimed the card: moved it from "+tracker.StatusSelected+" to "+tracker.StatusBusinessNeedsInPreparation+".")
 	return statemachine.Outcome{}
 }
 
@@ -122,13 +122,13 @@ func (a actions) claim(handle, from, to string) statemachine.Outcome {
 	return statemachine.Outcome{}
 }
 
-// guardRegression refuses a claim that starts new story work (from Backlog or
-// Ready) while a regression bug is open (optivem/gh-optivem#395), before
+// guardRegression refuses a claim that starts new story work (from Backlog,
+// Selected or Ready) while a regression bug is open (optivem/gh-optivem#395), before
 // anything moves. The regression bug itself, sent-back stories and Tests
 // Approved -> Code In Progress pass without a read. A tracker that cannot list
 // regressions, or a failed read, is an error, never "none open".
 func (a actions) guardRegression(handle, from string) error {
-	if from != tracker.StatusBacklog && from != tracker.StatusReady {
+	if from != tracker.StatusBacklog && from != tracker.StatusSelected && from != tracker.StatusReady {
 		return nil
 	}
 	open, err := tracker.OpenRegressions(context.Background(), a.deps.Tracker)

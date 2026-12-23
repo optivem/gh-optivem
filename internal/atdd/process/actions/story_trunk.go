@@ -70,14 +70,18 @@ func (a actions) storyTicketStatus(ctx *statemachine.Context) (string, error) {
 // (optivem/gh-optivem#392). done is false for a status past the tests (Tests
 // Approved and on): the code side reads its PRs as before.
 //
-//   - Backlog, In Refinement, Ready: write the tests (the claim from Ready
-//     fails for the others);
+//   - Backlog up to Ready (Acceptance Criteria Approved): write the tests (the
+//     claim from Ready fails for the others);
 //   - Tests In Progress: sent back (sentBack), or another run writes them;
 //   - Acceptance Tests Drafted, Tests In Review: the run ends waiting for
 //     test review.
 func (a actions) testSideStage(ctx *statemachine.Context, status string) (done bool, err error) {
 	switch status {
-	case tracker.StatusBacklog, tracker.StatusInRefinement, tracker.StatusReady:
+	case tracker.StatusBacklog, tracker.StatusSelected,
+		tracker.StatusBusinessNeedsInPreparation, tracker.StatusBusinessNeedsPrepared,
+		tracker.StatusBusinessNeedsInDiscovery, tracker.StatusBusinessNeedsDiscovered,
+		tracker.StatusAcceptanceCriteriaInProgress, tracker.StatusAcceptanceCriteriaDrafted,
+		tracker.StatusAcceptanceCriteriaInReview, tracker.StatusReady:
 		ctx.Set(CtxKeyStoryStage, prstep.StageTests)
 		ctx.Set(CtxKeyStoryFixRun, false)
 		fmt.Fprintf(a.deps.Out.Phase, "Story #%s: %s, tests stage.\n", strings.TrimPrefix(ctx.GetString("ticket-id"), "#"), status)

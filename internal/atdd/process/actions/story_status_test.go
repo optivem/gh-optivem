@@ -134,7 +134,7 @@ func TestClaims_LostClaimStopsTheRun(t *testing.T) {
 	}
 }
 
-// Refinement claims the ticket Backlog -> In Refinement; the Ready and
+// Refinement claims the ticket Selected -> Business Needs In Preparation; the Ready and
 // acceptance moves are plain SetStatus moves on the canonical statuses.
 func TestMoveToRefinementReadyAcceptance_CanonicalStatuses(t *testing.T) {
 	a, tk := newStatusActions()
@@ -145,14 +145,14 @@ func TestMoveToRefinementReadyAcceptance_CanonicalStatuses(t *testing.T) {
 			t.Fatal(out.Err)
 		}
 	}
-	want := []string{"claim o/r#1 " + tracker.StatusBacklog + " -> " + tracker.StatusInRefinement, "o/r#1 " + tracker.StatusReady, "o/r#1 " + tracker.StatusInAcceptance}
+	want := []string{"claim o/r#1 " + tracker.StatusSelected + " -> " + tracker.StatusBusinessNeedsInPreparation, "o/r#1 " + tracker.StatusReady, "o/r#1 " + tracker.StatusInAcceptance}
 	if !reflect.DeepEqual(tk.statuses, want) {
 		t.Errorf("statuses = %q, want %q", tk.statuses, want)
 	}
 }
 
 // While a regression bug is open no new story work starts
-// (optivem/gh-optivem#395): a claim from Backlog or Ready is refused, naming
+// (optivem/gh-optivem#395): a claim from Selected or Ready is refused, naming
 // the regression, with nothing moved. The regression bug itself, a story
 // already approved (Tests Approved -> Code In Progress) are still claimed.
 func TestClaims_OpenRegressionBlocksNewWork(t *testing.T) {
@@ -163,7 +163,7 @@ func TestClaims_OpenRegressionBlocksNewWork(t *testing.T) {
 		stage        string
 		blocked      bool
 	}{
-		{"refinement from Backlog", "o/r#1", actions.moveToInRefinement, "", true},
+		{"refinement from Selected", "o/r#1", actions.moveToInRefinement, "", true},
 		{"story tests side from Ready", "o/r#1", actions.moveToInProgress, "tests", true},
 		{"bug from Ready", "o/r#1", actions.moveToInProgress, "", true},
 		{"the regression bug itself", "o/r#9", actions.moveToInProgress, "", false},

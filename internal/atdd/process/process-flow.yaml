@@ -191,7 +191,7 @@ processes:
       - {from: START,            to: IMPLEMENT_TICKET}
       - {from: IMPLEMENT_TICKET, to: END}
 
-  # Backlog grooming entry. Marks the ticket IN REFINEMENT, runs the
+  # Backlog grooming entry. Marks the ticket BUSINESS NEEDS IN PREPARATION, runs the
   # refine-backlog-item cycle to produce Gherkin acceptance criteria +
   # classify the ticket-kind, then marks READY. The READY state is the
   # precondition for `implement-ticket`.
@@ -200,13 +200,13 @@ processes:
     diagram-section-order: 2
     start: MARK_IN_REFINEMENT
     nodes:
-      # The claim (optivem/gh-optivem#390): Backlog -> In Refinement only if
-      # the ticket is still in Backlog; otherwise the run stops here, before
+      # The claim (optivem/gh-optivem#390): Selected -> Business Needs In
+      # Preparation only if the ticket is still Selected; otherwise the run stops here, before
       # any agent work, with the ticket unchanged.
       - id: MARK_IN_REFINEMENT
         type: service-task
         action: move-to-in-refinement
-        name: "Mark IN REFINEMENT"
+        name: "Mark BUSINESS NEEDS IN PREPARATION"
 
       - id: REFINE_BACKLOG_ITEM
         type: sub-flow

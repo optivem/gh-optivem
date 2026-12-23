@@ -44,8 +44,12 @@ const (
 	StatusBacklog                      = "Backlog"
 	StatusSelectionInReview            = "Selection In Review"
 	StatusSelected                     = "Selected"
+	StatusBusinessNeedsInPreparation   = "Business Needs In Preparation"
+	StatusBusinessNeedsPrepared        = "Business Needs Prepared"
+	StatusBusinessNeedsInDiscovery     = "Business Needs In Discovery"
+	StatusBusinessNeedsDiscovered      = "Business Needs Discovered"
 	StatusAcceptanceCriteriaInProgress = "Acceptance Criteria In Progress"
-	StatusAcceptanceCriteriaPrepared   = "Acceptance Criteria Prepared"
+	StatusAcceptanceCriteriaDrafted    = "Acceptance Criteria Drafted"
 	StatusAcceptanceCriteriaInReview   = "Acceptance Criteria In Review"
 	StatusAcceptanceCriteriaApproved   = "Acceptance Criteria Approved"
 	StatusAcceptanceTestsInProgress    = "Acceptance Tests In Progress"
@@ -72,7 +76,6 @@ const (
 // The names the story workflow (process-flow.yaml) still uses, each the new
 // status of the same meaning. They go when that workflow is removed.
 const (
-	StatusInRefinement    = StatusAcceptanceCriteriaInProgress
 	StatusReady           = StatusAcceptanceCriteriaApproved
 	StatusTestsInProgress = StatusAcceptanceTestsInProgress
 	StatusTestsInReview   = StatusAcceptanceTestsInReview
@@ -83,7 +86,9 @@ const (
 // Statuses lists every canonical status, in flow order.
 var Statuses = []string{
 	StatusBacklog, StatusSelectionInReview, StatusSelected,
-	StatusAcceptanceCriteriaInProgress, StatusAcceptanceCriteriaPrepared,
+	StatusBusinessNeedsInPreparation, StatusBusinessNeedsPrepared,
+	StatusBusinessNeedsInDiscovery, StatusBusinessNeedsDiscovered,
+	StatusAcceptanceCriteriaInProgress, StatusAcceptanceCriteriaDrafted,
 	StatusAcceptanceCriteriaInReview, StatusAcceptanceCriteriaApproved,
 	StatusAcceptanceTestsInProgress, StatusAcceptanceTestsDrafted,
 	StatusAcceptanceTestsInReview, StatusAcceptanceTestsBlocked,
@@ -100,9 +105,9 @@ type StatusRename struct{ Old, New string }
 
 // RenamedStatuses maps the statuses of a board made before the story flow
 // (optivem/gh-optivem#468) to the new ones. Code In Progress, Development
-// Done, Backlog and Done keep their names. Acceptance Criteria Drafted became
-// Acceptance Criteria Prepared later, when the agent stopped drafting first
-// (optivem/gh-optivem#569). `gh optivem migrate statuses`
+// Done, Backlog and Done keep their names. Acceptance Criteria Prepared became
+// Business Needs Prepared later, when the business needs discovery came before
+// the criteria (optivem/gh-optivem#587). `gh optivem migrate statuses`
 // moves an existing board's tickets with it.
 var RenamedStatuses = []StatusRename{
 	{"In Refinement", StatusAcceptanceCriteriaInProgress},
@@ -111,16 +116,16 @@ var RenamedStatuses = []StatusRename{
 	{"Tests In Review", StatusAcceptanceTestsInReview},
 	{"Tests Approved", StatusAcceptanceTestsApproved},
 	{"In Acceptance", StatusInAcceptanceStage},
-	{legacyAcceptanceCriteriaDrafted, StatusAcceptanceCriteriaPrepared},
+	{legacyAcceptanceCriteriaPrepared, StatusBusinessNeedsPrepared},
 }
 
-const legacyAcceptanceCriteriaDrafted = "Acceptance Criteria Drafted"
+const legacyAcceptanceCriteriaPrepared = "Acceptance Criteria Prepared"
 
 // aliases are the old names Canonical still accepts, each the status it
 // became. Only a pure rename belongs here: the other RenamedStatuses are names
 // of an older flow and stay unknown.
 var aliases = map[string]string{
-	legacyAcceptanceCriteriaDrafted: StatusAcceptanceCriteriaPrepared,
+	legacyAcceptanceCriteriaPrepared: StatusBusinessNeedsPrepared,
 }
 
 // Slug is the lowercase, hyphenated form of a status name ("Tests In Review"
@@ -138,7 +143,7 @@ var ErrUnknownStatus = errors.New("unknown status")
 
 // Canonical returns the canonical status named by status, matched
 // case-insensitively and ignoring surrounding space; an alias (Acceptance
-// Criteria Drafted) gives the status it became. Anything else, the
+// Criteria Prepared) gives the status it became. Anything else, the
 // retired names included, is ErrUnknownStatus with an error naming every
 // canonical status.
 func Canonical(status string) (string, error) {
@@ -359,11 +364,11 @@ func RegressionBlockedError(open []Issue) error {
 }
 
 // BlocksNewWork reports whether claiming the ticket handle, from the status
-// from, is refused while regressions are open: a claim from Backlog or Ready
+// from, is refused while regressions are open: a claim from Backlog, Selected or Ready
 // starts new work, except for a regression bug itself. Tests Approved -> Code
 // In Progress (a story already approved) and sent-back stories are not new work.
 func BlocksNewWork(from, handle string, open []Issue) bool {
-	if from != StatusBacklog && from != StatusReady {
+	if from != StatusBacklog && from != StatusSelected && from != StatusReady {
 		return false
 	}
 	for _, i := range open {
