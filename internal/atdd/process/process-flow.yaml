@@ -207,12 +207,18 @@ processes:
         process: prepare-business-needs
         name: "Prepare Business Needs"
 
+      - id: DISCOVER_BUSINESS_NEEDS
+        type: sub-flow
+        process: discover-business-needs
+        name: "Discover Business Needs"
+
       - id: REFINE_TICKET_END
         type: end-event
-        name: "Business Needs Prepared"
+        name: "Business Needs Discovered"
 
     sequence-flows:
-      - {from: PREPARE_BUSINESS_NEEDS, to: REFINE_TICKET_END}
+      - {from: PREPARE_BUSINESS_NEEDS,  to: DISCOVER_BUSINESS_NEEDS}
+      - {from: DISCOVER_BUSINESS_NEEDS, to: REFINE_TICKET_END}
 
   # Per-ticket execution. Marks IN PROGRESS, picks a CYCLE via a
   # hierarchical two-level branch (type → subtype), runs the chosen
@@ -539,6 +545,120 @@ processes:
       - {from: RECORD_PREPARATION,           to: MARK_BUSINESS_NEEDS_PREPARED}
       - {from: MARK_BUSINESS_NEEDS_PREPARED, to: PREPARE_BUSINESS_NEEDS_END}
       - {from: RETURN_TO_SELECTED,           to: PREPARATION_DECLINED}
+
+  # The discovery (optivem/gh-optivem#587): the Three Amigos and AI, in the
+  # /discover-business-needs session, settle the preparation's open questions.
+  # It ends only with no open question left. Its one output is the example map
+  # (rules, examples, answered questions), one marked comment on the ticket: the
+  # Three Amigos then move on, and the criteria writer works from the map alone.
+  #
+  #   discovery done -> CHECK_DISCOVERY. With a question or a conflict open, or
+  #                     a rule with no example, it refuses, names it, and the
+  #                     session opens again with it.
+  #   not done       -> what is settled and what is open stay on the ticket, and
+  #                     the story goes back to Business Needs Prepared.
+  #
+  # Loop cap: 5 sessions (max-visits on HOLD_DISCOVERY); the 6th arrival ends
+  # like "not done".
+  discover-business-needs:
+    name: "Discover Business Needs"
+    start: LOAD_PREPARATION
+    nodes:
+      # Before the claim, so a story with no preparation stays where it is.
+      - id: LOAD_PREPARATION
+        type: service-task
+        action: load-preparation
+        name: "Read the Preparation from the Ticket"
+
+      - id: CLAIM_BUSINESS_NEEDS_DISCOVERY
+        type: service-task
+        action: claim-business-needs-discovery
+        name: "Mark BUSINESS NEEDS IN DISCOVERY"
+
+      - id: HOLD_DISCOVERY
+        type: sub-flow
+        process: hold-business-needs-discovery
+        name: "Hold the Discovery"
+        max-visits: 5
+        on-max-visits: KEEP_UNFINISHED_DISCOVERY
+
+      - id: GATE_DISCOVERY_ENDED
+        type: branch
+        binding: approval-outcome
+        name: "Three Amigos Say It Is Done?"
+
+      - id: CHECK_DISCOVERY
+        type: service-task
+        action: check-discovery
+        name: "Check That Nothing Is Open"
+
+      - id: GATE_DISCOVERY_COMPLETE
+        type: branch
+        binding: discovery-complete
+        name: "No Open Question Left?"
+
+      # The person confirms or corrects the preparer's proposed use case
+      # (UC-NNN) and the close ready stories in the same sitting; the close
+      # stories go on a `Related:` line in the ticket body, the use case into
+      # the example map (optivem/gh-optivem#297). No proposal: nothing to
+      # confirm.
+      - id: CONFIRM_USE_CASE_AND_RELATED
+        type: service-task
+        action: confirm-use-case-and-related
+        name: "Confirm Use Case and Close Stories"
+
+      # A confirmed use case with no acceptance tests (no test carries its
+      # UC-NNN tag) gets a cover-legacy task that blocks the story, unless the
+      # person declines; the decline goes under the story's Decisions
+      # (optivem/gh-optivem#298).
+      - id: CHECK_USE_CASE_COVERAGE
+        type: service-task
+        action: check-use-case-coverage
+        name: "Block on Cover-Legacy If the Use Case Has No Tests"
+
+      - id: RECORD_EXAMPLE_MAP
+        type: service-task
+        action: record-example-map
+        name: "Write the Example Map on the Ticket"
+
+      - id: MARK_BUSINESS_NEEDS_DISCOVERED
+        type: service-task
+        action: mark-business-needs-discovered
+        name: "Mark BUSINESS NEEDS DISCOVERED"
+
+      - id: DISCOVER_BUSINESS_NEEDS_END
+        type: end-event
+        name: "Business Needs Discovered"
+
+      - id: KEEP_UNFINISHED_DISCOVERY
+        type: service-task
+        action: keep-unfinished-discovery
+        name: "Keep What Is Settled and Open on the Ticket"
+
+      - id: RETURN_TO_BUSINESS_NEEDS_PREPARED
+        type: service-task
+        action: return-to-business-needs-prepared
+        name: "Return to BUSINESS NEEDS PREPARED"
+
+      - id: DISCOVERY_NOT_FINISHED
+        type: halt
+        name: "Discovery not finished: the story is Business Needs Prepared again, with its open questions on the ticket"
+
+    sequence-flows:
+      - {from: LOAD_PREPARATION,                  to: CLAIM_BUSINESS_NEEDS_DISCOVERY}
+      - {from: CLAIM_BUSINESS_NEEDS_DISCOVERY,    to: HOLD_DISCOVERY}
+      - {from: HOLD_DISCOVERY,                    to: GATE_DISCOVERY_ENDED}
+      - {from: GATE_DISCOVERY_ENDED,              to: CHECK_DISCOVERY,              when: "approval-outcome == approved"}
+      - {from: GATE_DISCOVERY_ENDED,              to: KEEP_UNFINISHED_DISCOVERY,    when: "approval-outcome == rejected"}
+      - {from: CHECK_DISCOVERY,                   to: GATE_DISCOVERY_COMPLETE}
+      - {from: GATE_DISCOVERY_COMPLETE,           to: CONFIRM_USE_CASE_AND_RELATED, when: "discovery-complete == true"}
+      - {from: GATE_DISCOVERY_COMPLETE,           to: HOLD_DISCOVERY,               when: "discovery-complete == false"}
+      - {from: CONFIRM_USE_CASE_AND_RELATED,      to: CHECK_USE_CASE_COVERAGE}
+      - {from: CHECK_USE_CASE_COVERAGE,           to: RECORD_EXAMPLE_MAP}
+      - {from: RECORD_EXAMPLE_MAP,                to: MARK_BUSINESS_NEEDS_DISCOVERED}
+      - {from: MARK_BUSINESS_NEEDS_DISCOVERED,    to: DISCOVER_BUSINESS_NEEDS_END}
+      - {from: KEEP_UNFINISHED_DISCOVERY,         to: RETURN_TO_BUSINESS_NEEDS_PREPARED}
+      - {from: RETURN_TO_BUSINESS_NEEDS_PREPARED, to: DISCOVERY_NOT_FINISHED}
 
   # Classic red-green-REFACTOR triad (Q33). Step 3 runs
   # `refactor-system-structure` only when a static signal fires on the
@@ -4970,6 +5090,33 @@ processes:
 
     sequence-flows:
       - {from: EXECUTE_AGENT, to: FIND_OPEN_QUESTIONS_END}
+
+  # The /discover-business-needs session: a live conversation, so the human tier
+  # (always asked, never answered by --auto). It keeps the example map in its
+  # working file; CHECK_DISCOVERY reads it.
+  hold-business-needs-discovery:
+    name: "Hold Business Needs Discovery"
+    start: EXECUTE_AGENT
+    nodes:
+      - id: EXECUTE_AGENT
+        type: sub-flow
+        process: execute-agent
+        name: "Open the Session"
+        params:
+          task-name: hold-business-needs-discovery
+          agent: discover-business-needs
+          category: human
+          # "Not done yet" gives the story back to its queue instead of halting
+          # with the story held.
+          return-on-post-rejection: "true"
+        scope: none
+
+      - id: HOLD_BUSINESS_NEEDS_DISCOVERY_END
+        type: end-event
+        name: "Session Ended"
+
+    sequence-flows:
+      - {from: EXECUTE_AGENT, to: HOLD_BUSINESS_NEEDS_DISCOVERY_END}
 
   # Story branch of implement-ticket: merge the story's Gherkin scenarios into
   # the use cases (narrative + UC-NNN.M criteria) before any test is written.

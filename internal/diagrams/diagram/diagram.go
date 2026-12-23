@@ -62,6 +62,7 @@ var processOrder = []string{
 	"characterize",
 	// CYCLE
 	"prepare-business-needs",
+	"discover-business-needs",
 	"change-system-behavior",
 	"cover-system-behavior",
 	"redesign-system-structure",
@@ -93,6 +94,7 @@ var processOrder = []string{
 	"refactor-tests",
 	"refactor-system",
 	"find-open-questions",
+	"hold-business-needs-discovery",
 	// MID — command tasks
 	"compile-tests",
 	"build-system",

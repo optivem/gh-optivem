@@ -42,16 +42,19 @@ func (a actions) moveToInRefinement(ctx *statemachine.Context) statemachine.Outc
 	return statemachine.Outcome{}
 }
 
-// heldMoves are the moves out of the statuses the refine-ticket processes hold
-// a story in, by service task: on to the next queue, or back to the one it came
-// from.
+// heldMoves are the moves of the refine-ticket processes, by service task: a
+// claim takes a story from a queue, and from the status that holds it, it goes
+// on to the next queue or back to the one it came from.
 var heldMoves = map[string]struct{ from, to string }{
 	"mark-business-needs-prepared": {tracker.StatusBusinessNeedsInPreparation, tracker.StatusBusinessNeedsPrepared},
 	"return-to-selected":           {tracker.StatusBusinessNeedsInPreparation, tracker.StatusSelected},
+
+	"claim-business-needs-discovery":    {tracker.StatusBusinessNeedsPrepared, tracker.StatusBusinessNeedsInDiscovery},
+	"mark-business-needs-discovered":    {tracker.StatusBusinessNeedsInDiscovery, tracker.StatusBusinessNeedsDiscovered},
+	"return-to-business-needs-prepared": {tracker.StatusBusinessNeedsInDiscovery, tracker.StatusBusinessNeedsPrepared},
 }
 
-// moveHeld returns the service task step that moves the ticket from the status
-// this run holds it in to to. It moves only a ticket that still stands at from,
+// moveHeld returns the service task step that moves the ticket from from to to. It moves only a ticket that still stands at from,
 // so a move a person made meanwhile is never undone.
 func (a actions) moveHeld(step, from, to string) statemachine.NodeFn {
 	return func(ctx *statemachine.Context) statemachine.Outcome {

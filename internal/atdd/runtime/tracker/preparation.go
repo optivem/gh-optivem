@@ -3,7 +3,6 @@ package tracker
 import (
 	"context"
 	"fmt"
-	"strings"
 )
 
 // preparationMarker marks the comment that holds the business needs
@@ -23,16 +22,13 @@ type Preparation struct {
 	// close ready stories and Boundaries the boundaries the story changes, one
 	// per line; "" for none. A person confirms all three.
 	UseCase, RelatedStories, Boundaries string
+	// Rules and Answered are the example map so far of a discovery that is not
+	// finished (ExampleMap), "" before one.
+	Rules, Answered string
 }
 
-type preparationPart struct {
-	title string
-	text  *string
-	list  bool // one item per line
-}
-
-func (p *Preparation) parts() []preparationPart {
-	return []preparationPart{
+func (p *Preparation) parts() []commentPart {
+	return []commentPart{
 		{"What the product does today", &p.Today, false},
 		{"What the story changes", &p.Changes, false},
 		{"Conflicts", &p.Conflicts, true},
@@ -40,74 +36,14 @@ func (p *Preparation) parts() []preparationPart {
 		{"Proposed use case", &p.UseCase, true},
 		{"Close ready stories", &p.RelatedStories, true},
 		{"Boundaries the story changes", &p.Boundaries, true},
+		{"Rules and examples so far", &p.Rules, false},
+		{"Questions answered so far", &p.Answered, true},
 	}
 }
-
-const noPart = "None."
 
 // String is the preparation as its comment.
 func (p Preparation) String() string {
-	var b strings.Builder
-	b.WriteString(preparationMarker + "\n" + preparationHeading + "\n")
-	for _, part := range p.parts() {
-		text := strings.TrimSpace(*part.text)
-		if part.list {
-			text = bullets(text)
-		}
-		if text == "" {
-			text = noPart
-		}
-		b.WriteString("\n**" + part.title + "**\n\n" + text + "\n")
-	}
-	return b.String()
-}
-
-// parsePreparation reads a preparation back from its comment. A part that is
-// gone (a person edited it out) is an error: its conflicts or questions must
-// not count as settled.
-func parsePreparation(body string) (Preparation, error) {
-	var p Preparation
-	parts := p.parts()
-	rest := body
-	for i, part := range parts {
-		_, after, ok := strings.Cut(rest, "\n**"+part.title+"**\n")
-		if !ok {
-			return Preparation{}, fmt.Errorf("the ticket's preparation comment lacks its part %q", part.title)
-		}
-		rest = after
-		text := after
-		if i+1 < len(parts) {
-			text, _, _ = strings.Cut(after, "\n**"+parts[i+1].title+"**\n")
-		}
-		if text = strings.TrimSpace(text); text == noPart {
-			text = ""
-		}
-		if part.list {
-			text = strings.Join(items(text), "\n")
-		}
-		*part.text = text
-	}
-	return p, nil
-}
-
-// items are the lines of text without their list markers, the blank ones left
-// out.
-func items(text string) []string {
-	var out []string
-	for line := range strings.SplitSeq(text, "\n") {
-		if line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*")); line != "" {
-			out = append(out, line)
-		}
-	}
-	return out
-}
-
-func bullets(lines string) string {
-	var out []string
-	for _, line := range items(lines) {
-		out = append(out, "- "+line)
-	}
-	return strings.Join(out, "\n")
+	return partsComment(preparationMarker, preparationHeading, p.parts())
 }
 
 // ReadPreparation returns the preparation on the ticket identified by handle;
@@ -117,8 +53,10 @@ func ReadPreparation(ctx context.Context, t Tracker, handle string) (p Preparati
 	if err != nil || !ok {
 		return Preparation{}, false, err
 	}
-	p, err = parsePreparation(c.Body)
-	return p, err == nil, err
+	if err := parseParts(c.Body, "preparation", p.parts()); err != nil {
+		return Preparation{}, false, err
+	}
+	return p, true, nil
 }
 
 // WritePreparation puts p on the ticket identified by handle: it replaces the

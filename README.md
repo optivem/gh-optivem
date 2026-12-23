@@ -210,7 +210,7 @@ gh optivem --auto --confirm=command implement 56 --headless         # narrowest:
 | `test-agent` | execute-agent for tests (`write-*-tests`, `refactor-tests`) and for the business needs preparation (`find-open-questions`). Tests-as-contract — ranked above `system-agent` because broken tests mask regressions. |
 | `system-commit` | commit node after a production-agent phase. Persistent git write. |
 | `test-commit` | commit node after a test-agent phase. Persistent git write of the test contract. |
-| `human` | fix-`*` agents, workflow STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
+| `human` | fix-`*` agents, the business needs discovery session, workflow STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
 
 Default when `--auto` is set and `--confirm` is omitted: `human`. See [Auto-approve](docs/cli-reference.md#auto-approve) for env-var overrides and more detail.
 

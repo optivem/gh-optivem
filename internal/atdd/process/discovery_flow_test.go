@@ -1,0 +1,229 @@
+package process_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
+	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+)
+
+const (
+	waived      = "Is the fee waived over $100?"
+	conflict    = "UC-012.3 waives the fee over $50"
+	feeRule     = "Rule: The fee is $6 per order\n- Example: 3 items, the fee is $6"
+	settledMap  = "## Example Map\n\n### Rules and examples\n\n" + feeRule + "\n\n### Answered questions\n\n- " + waived + " - no\n- " + conflict + " - that rule goes\n\n### Open questions\n\n### Conflicts\n"
+	discoverers = "discover-business-needs"
+)
+
+// preparedStory is a story in Business Needs Prepared with one open question
+// and one conflict.
+func preparedStory(t *testing.T) *bodyTracker {
+	t.Helper()
+	tk := &bodyTracker{status: tracker.StatusBusinessNeedsPrepared, body: refineStoryBody}
+	p := tracker.Preparation{Today: "A fee per order.", Changes: "The fee is $6.", OpenQuestions: waived, Conflicts: conflict, UseCase: "UC-012 - it prices the order"}
+	if err := tracker.WritePreparation(context.Background(), tk, "h", p); err != nil {
+		t.Fatal(err)
+	}
+	return tk
+}
+
+// setMap replaces the example map in the session's working file.
+func setMap(t *testing.T, ctx *statemachine.Context, m string) {
+	t.Helper()
+	above, _, ok := strings.Cut(readWorkingFile(t, ctx), "## Example Map\n")
+	if !ok {
+		t.Fatal("the working file has no example map")
+	}
+	writeWorkingFile(t, ctx, above+m)
+}
+
+func session(t *testing.T, maps ...string) map[string]func(int, *statemachine.Context) {
+	return map[string]func(int, *statemachine.Context){discoverers: func(round int, ctx *statemachine.Context) {
+		if round <= len(maps) {
+			setMap(t, ctx, maps[round-1])
+		}
+	}}
+}
+
+// commentWith returns the ticket's comment headed heading, "" for none.
+func commentWith(tk *bodyTracker, heading string) string {
+	for _, c := range tk.cs {
+		if strings.Contains(c.Body, "-->\n### "+heading+"\n") {
+			return c.Body
+		}
+	}
+	return ""
+}
+
+// A discovery with nothing open ends: the example map is one marked comment and
+// the story is Business Needs Discovered (optivem/gh-optivem#591).
+func TestDiscoverBusinessNeeds_WritesTheExampleMap(t *testing.T) {
+	tk := preparedStory(t)
+	r := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){discoverers: func(_ int, ctx *statemachine.Context) {
+		if tk.status != tracker.StatusBusinessNeedsInDiscovery {
+			t.Errorf("the session runs in %q", tk.status)
+		}
+		for _, want := range []string{"Customers pay a delivery fee", "A fee per order.", "### Open questions\n\n- " + waived, "### Conflicts\n\n- " + conflict} {
+			if got := readWorkingFile(t, ctx); !strings.Contains(got, want) {
+				t.Errorf("the session is not told %q:\n%s", want, got)
+			}
+		}
+		setMap(t, ctx, settledMap)
+	}}}
+	if err := r.run(t, "discover-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	wantMoves(t, tk, tracker.StatusBusinessNeedsInDiscovery, tracker.StatusBusinessNeedsDiscovered)
+	m, err := tracker.ReadExampleMap(context.Background(), tk, "h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tracker.ExampleMap{UseCase: "UC-012", Rules: feeRule, Answered: waived + " - no\n" + conflict + " - that rule goes"}
+	if m != want {
+		t.Errorf("example map %+v, want %+v", m, want)
+	}
+	if len(r.asked) != 2 { // the use case and the close stories
+		t.Errorf("asked %q", r.asked)
+	}
+}
+
+// With something open the discovery refuses to end, names it, and the session
+// goes on with it; what the session just drops counts as open.
+func TestDiscoverBusinessNeeds_RefusesToEnd(t *testing.T) {
+	edit := func(old, new string) string { return strings.Replace(settledMap, old, new, 1) }
+	for name, tc := range map[string]struct{ first, named string }{
+		"an open question":           {edit("### Open questions\n", "### Open questions\n\n- Which currency?\n"), "open question: Which currency?"},
+		"a question that is dropped": {edit("- "+waived+" - no\n", ""), "open question: " + waived},
+		"a question with no answer":  {edit(waived+" - no", waived+" -"), "open question: " + waived},
+		"a conflict that is dropped": {edit("- "+conflict+" - that rule goes\n", ""), "conflict not settled: " + conflict},
+		"a rule with no example":     {edit("\n- Example: 3 items, the fee is $6", ""), `the rule "The fee is $6 per order" has no example`},
+		"no rule":                    {edit(feeRule, ""), "the example map has no rule"},
+		"a heading that is gone":     {edit("### Conflicts\n", ""), `no "### Conflicts" heading`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tk := preparedStory(t)
+			var told string
+			r := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){discoverers: func(round int, ctx *statemachine.Context) {
+				if round == 1 {
+					setMap(t, ctx, tc.first)
+					return
+				}
+				told = ctx.GetString("refinement-feedback")
+				if tk.status != tracker.StatusBusinessNeedsInDiscovery || commentWith(tk, "Example map") != "" {
+					t.Errorf("the discovery ended: %q, comments %+v", tk.status, tk.cs)
+				}
+				settled := strings.Replace(settledMap, "### Open questions", "- Which currency? - EUR\n\n### Open questions", 1)
+				setMap(t, ctx, settled)
+			}}}
+			if err := r.run(t, "discover-business-needs"); err != nil {
+				t.Fatal(err)
+			}
+			if r.runs[discoverers] != 2 || !strings.Contains(r.stderr, tc.named) || !strings.Contains(told, tc.named) {
+				t.Errorf("%d sessions; %q is not named:\nperson: %s\nsession: %s", r.runs[discoverers], tc.named, r.stderr, told)
+			}
+			wantMoves(t, tk, tracker.StatusBusinessNeedsInDiscovery, tracker.StatusBusinessNeedsDiscovered)
+		})
+	}
+}
+
+// A discovery the people leave unfinished, or that never settles, keeps what is
+// settled and what is open on the ticket, for the next one, and gives the story
+// back to its queue.
+func TestDiscoverBusinessNeeds_NotFinishedGoesBack(t *testing.T) {
+	half := strings.Replace(settledMap, "- "+waived+" - no\n", "", 1)
+	half = strings.Replace(half, "### Open questions\n", "### Open questions\n\n- "+waived+"\n", 1)
+	for name, tc := range map[string]struct {
+		reject   func(string, int) bool
+		sessions int
+	}{
+		"not finished":  {always, 1},
+		"never settled": {nil, 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tk := preparedStory(t)
+			r := &refineRig{tk: tk, agents: session(t, half), reject: tc.reject}
+			if err := r.run(t, "discover-business-needs"); err == nil || !strings.Contains(err.Error(), "DISCOVERY_NOT_FINISHED") {
+				t.Fatalf("err = %v", err)
+			}
+			wantMoves(t, tk, tracker.StatusBusinessNeedsInDiscovery, tracker.StatusBusinessNeedsPrepared)
+			if r.runs[discoverers] != tc.sessions || !strings.Contains(r.stderr, waived) || commentWith(tk, "Example map") != "" {
+				t.Errorf("%d sessions, stderr %q, comments %+v", r.runs[discoverers], r.stderr, tk.cs)
+			}
+			next := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){discoverers: func(_ int, ctx *statemachine.Context) {
+				got := readWorkingFile(t, ctx)
+				for _, want := range []string{feeRule, "- " + conflict + " - that rule goes", "### Open questions\n\n- " + waived} {
+					if !strings.Contains(got, want) {
+						t.Errorf("the next session lacks %q:\n%s", want, got)
+					}
+				}
+				setMap(t, ctx, settledMap)
+			}}}
+			if err := next.run(t, "discover-business-needs"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Nothing a person wrote is lost: the body stays, and a question they add to
+// the preparation comment during the session is open too.
+func TestDiscoverBusinessNeeds_APersonsTextIsKept(t *testing.T) {
+	tk := preparedStory(t)
+	mine := tracker.Comment{ID: "9", Body: "### Example map\n\nMy own map."}
+	tk.cs = append(tk.cs, mine)
+	r := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){discoverers: func(round int, ctx *statemachine.Context) {
+		if round == 1 {
+			setMap(t, ctx, settledMap)
+			tk.cs[0].Body = strings.Replace(tk.cs[0].Body, "- "+waived, "- "+waived+"\n- Which currency?", 1)
+			tk.cs[0].Body = strings.Replace(tk.cs[0].Body, "A fee per order.", "A fee per order, says Ann.", 1)
+			return
+		}
+		setMap(t, ctx, strings.Replace(settledMap, "- "+waived, "- Which currency? - EUR\n- "+waived, 1))
+	}}}
+	if err := r.run(t, "discover-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.stderr, "open question: Which currency?") {
+		t.Errorf("stderr %q", r.stderr)
+	}
+	if !strings.Contains(tk.cs[0].Body, "says Ann") || tk.cs[1] != mine {
+		t.Errorf("comments %+v", tk.cs)
+	}
+	if want := strings.Replace(refineStoryBody, "Scenario:", "@UC-012\nScenario:", 1); tk.body != want {
+		t.Errorf("body, want only the use case tag the person confirmed:\n%s", tk.body)
+	}
+}
+
+func TestDiscoverBusinessNeeds_StopsBeforeTheClaim(t *testing.T) {
+	r := &refineRig{tk: &bodyTracker{status: tracker.StatusBusinessNeedsPrepared, body: refineStoryBody}}
+	if err := r.run(t, "discover-business-needs"); err == nil || !strings.Contains(err.Error(), "no business needs preparation") {
+		t.Errorf("err = %v", err)
+	}
+	wantMoves(t, r.tk)
+	taken := preparedStory(t)
+	taken.status = tracker.StatusBusinessNeedsInDiscovery
+	r = &refineRig{tk: taken}
+	if err := r.run(t, "discover-business-needs"); !errors.Is(err, tracker.ErrClaimLost) {
+		t.Errorf("err = %v, want the lost claim", err)
+	}
+}
+
+// The session's prompt says who decides, and shows what an earlier round left.
+func TestDiscoverBusinessNeeds_Prompt(t *testing.T) {
+	prompt, err := clauderun.RenderPrompt(clauderun.Options{Agent: discoverers, IssueNum: 42, IssueTitle: "Fee", ParsedConcepts: "x.md", RefinementFeedback: "open question: Which currency?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"only the Three Amigos do", "Write no acceptance criteria", "never answer an open question for them", "Example Mapping", "open question: Which currency?"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(prompt, "one-shot dispatch") {
+		t.Error("a live session is told to do its work without asking anybody")
+	}
+}

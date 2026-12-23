@@ -47,3 +47,76 @@ func writeMarked(ctx context.Context, t Tracker, handle, marker, body string) er
 	}
 	return err
 }
+
+// commentPart is one titled part of a marked comment.
+type commentPart struct {
+	title string
+	text  *string
+	list  bool // one item per line
+}
+
+const noPart = "None."
+
+// partsComment renders a marked comment that holds parts, an empty one as
+// "None.".
+func partsComment(marker, heading string, parts []commentPart) string {
+	var b strings.Builder
+	b.WriteString(marker + "\n" + heading + "\n")
+	for _, part := range parts {
+		text := strings.TrimSpace(*part.text)
+		if part.list {
+			text = bullets(text)
+		}
+		if text == "" {
+			text = noPart
+		}
+		b.WriteString("\n**" + part.title + "**\n\n" + text + "\n")
+	}
+	return b.String()
+}
+
+// parseParts reads the parts of a marked comment (what names it) back. A part
+// that is gone (a person edited it out) is an error: what it held must not
+// count as settled.
+func parseParts(body, what string, parts []commentPart) error {
+	rest := body
+	for i, part := range parts {
+		_, after, ok := strings.Cut(rest, "\n**"+part.title+"**\n")
+		if !ok {
+			return fmt.Errorf("the ticket's %s comment lacks its part %q", what, part.title)
+		}
+		rest = after
+		text := after
+		if i+1 < len(parts) {
+			text, _, _ = strings.Cut(after, "\n**"+parts[i+1].title+"**\n")
+		}
+		if text = strings.TrimSpace(text); text == noPart {
+			text = ""
+		}
+		if part.list {
+			text = strings.Join(items(text), "\n")
+		}
+		*part.text = text
+	}
+	return nil
+}
+
+// items are the lines of text without their list markers, the blank ones left
+// out.
+func items(text string) []string {
+	var out []string
+	for line := range strings.SplitSeq(text, "\n") {
+		if line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*")); line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func bullets(lines string) string {
+	var out []string
+	for _, line := range items(lines) {
+		out = append(out, "- "+line)
+	}
+	return strings.Join(out, "\n")
+}

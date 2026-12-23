@@ -182,6 +182,12 @@ func RegisterAll(r *Registry, deps Deps) {
 	// GATE_RETURN_ON_POST_REJECTION in execute-agent (plan 20261109-1255):
 	// true iff the caller owns a POST "no" (the refine-ticket processes).
 	r.Register("return-on-post-rejection", b.returnOnPostRejection)
+	// GATE_DISCOVERY_COMPLETE in discover-business-needs
+	// (optivem/gh-optivem#587): false while a question is open. Strict on unset
+	// (check-discovery runs immediately upstream).
+	r.Register("discovery-complete", func(ctx *statemachine.Context) statemachine.Outcome {
+		return boolStateGate(ctx, "discovery-complete")
+	})
 	r.Register(stateReviewHasBlockingFindings, b.reviewHasBlockingFindings)
 	// Port-changed verdicts: the writing-agent output flags consumed by the
 	// per-test-layer fanout in implement-and-verify-dsl and the parent re-gates.

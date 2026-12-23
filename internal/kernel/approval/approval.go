@@ -39,7 +39,8 @@ import (
 //	                Persistent git write of the test contract.
 //	human       — always-prompts, operator-uncontrollable. Covers
 //	              fix-* agents (signals of upstream defect),
-//	              workflow STOP nodes, release.
+//	              the business needs discovery session, workflow STOP
+//	              nodes, release.
 //
 // `--confirm=<tier>` uses threshold semantics: this tier becomes
 // the floor. Tiers at or above the floor still prompt; tiers

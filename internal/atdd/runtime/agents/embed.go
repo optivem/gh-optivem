@@ -12,6 +12,7 @@ import (
 
 const (
 	defaultAgentsDir      = "runtime/agents/atdd"
+	sessionAgentsDir      = "runtime/agents/session"
 	preamblePath          = "runtime/shared/preamble.md"
 	scopePath             = "runtime/shared/scope.md"
 	fixerPreamblePath     = "runtime/shared/fixer-preamble.md"
@@ -103,6 +104,18 @@ func mustReadAsset(path string) string {
 type AgentSet struct {
 	fsys fs.FS
 	root string
+	// skills are the agents that are a live session with people. Their prompts
+	// are in sessionAgentsDir and stand alone: the shared preamble tells an
+	// agent to do its work without asking anybody.
+	skills map[string]bool
+}
+
+// path is the prompt file of the named agent.
+func (s *AgentSet) path(name string) string {
+	if s.skills[name] {
+		return sessionAgentsDir + "/" + name + ".md"
+	}
+	return s.root + "/" + name + ".md"
 }
 
 // NewAgentSet binds an alternate agent set rooted at the given directory
@@ -128,7 +141,9 @@ func NewAgentSetFS(fsys fs.FS, root string) *AgentSet {
 // callers use this; only tests (and future alternate processes) bind a
 // different set.
 func DefaultAgentSet() *AgentSet {
-	return NewAgentSet(defaultAgentsDir)
+	s := NewAgentSet(defaultAgentsDir)
+	s.skills = map[string]bool{"discover-business-needs": true}
+	return s
 }
 
 // Tuning is the per-agent claude-CLI tuning declared in the prompt's
@@ -188,12 +203,15 @@ type Tuning struct {
 // ticket context before passing the result to `claude -p`.
 func (s *AgentSet) Prompt(name string) (string, error) {
 	name = CanonicalName(name)
-	data, err := fs.ReadFile(s.fsys, s.root+"/"+name+".md")
+	data, err := fs.ReadFile(s.fsys, s.path(name))
 	if err != nil {
 		return "", fmt.Errorf("agents: no embedded prompt for %q", name)
 	}
 	_, body := splitFrontmatter(string(data))
 	body = strings.TrimRight(body, "\n")
+	if s.skills[name] {
+		return body + "\n", nil
+	}
 	prompt := sharedPreamble + "\n\n" + sharedScope + "\n\n"
 	if isFixer(name) {
 		prompt += fixerPreamble + "\n\n"
@@ -274,7 +292,7 @@ func (s *AgentSet) HeadlessSuffix() string { return headlessSuffix }
 // this whole mechanism was added to prevent.
 func (s *AgentSet) LoadTuning(name string) (Tuning, error) {
 	name = CanonicalName(name)
-	data, err := fs.ReadFile(s.fsys, s.root+"/"+name+".md")
+	data, err := fs.ReadFile(s.fsys, s.path(name))
 	if err != nil {
 		return Tuning{}, fmt.Errorf("agents: no embedded prompt for %q", name)
 	}
@@ -395,6 +413,9 @@ func (s *AgentSet) Names() []string {
 		if name == e.Name() {
 			continue
 		}
+		names = append(names, name)
+	}
+	for name := range s.skills {
 		names = append(names, name)
 	}
 	sort.Strings(names)

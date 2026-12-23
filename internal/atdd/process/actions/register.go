@@ -178,6 +178,13 @@ func RegisterAll(r *Registry, deps Deps) {
 	// of the ticket and its findings, put on the ticket. See refinement_file.go.
 	r.Register("write-refinement-file", a.writeRefinementFile)
 	r.Register("record-preparation", a.recordPreparation)
+	// discover-business-needs (optivem/gh-optivem#587): the session's working
+	// file, the check that nothing is open, and the example map. See
+	// discovery.go.
+	r.Register("load-preparation", a.loadPreparation)
+	r.Register("check-discovery", a.checkDiscovery)
+	r.Register("keep-unfinished-discovery", a.keepUnfinishedDiscovery)
+	r.Register("record-example-map", a.recordExampleMap)
 	for step, m := range heldMoves {
 		r.Register(step, a.moveHeld(step, m.from, m.to))
 	}

@@ -17,8 +17,7 @@ import (
 const ctxKeyParsedConcepts = "parsed_concepts"
 
 // CtxKeyRefinementFeedback is what a session's next round must take up, its
-// ${refinement-feedback-section}. No process sets it until the discovery is in
-// the flow (optivem/gh-optivem#591).
+// ${refinement-feedback-section}.
 const CtxKeyRefinementFeedback = "refinement-feedback"
 
 // writeRefinementFile is prepare-business-needs' WRITE_REFINEMENT_FILE service
@@ -107,6 +106,7 @@ func (a actions) recordPreparation(ctx *statemachine.Context) statemachine.Outco
 		return fail(err)
 	}
 	p.Conflicts = unsettled(earlier.Conflicts, ctx.GetString("conflicts"))
+	p.Rules, p.Answered = earlier.Rules, earlier.Answered
 	p.OpenQuestions = unsettled(earlier.OpenQuestions, ctx.GetString(CtxKeyOpenQuestions))
 	if err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p); err != nil {
 		return fail(err)

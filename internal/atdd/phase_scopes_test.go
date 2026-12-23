@@ -7,6 +7,8 @@
 package atdd
 
 import (
+	"errors"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -421,11 +423,20 @@ func findPlaceholderRefs(body string) []string {
 	}
 }
 
+// readPrompt reads the named agent's prompt file, or the session skill's.
+func readPrompt(name string) ([]byte, error) {
+	data, err := assets.FS.ReadFile("runtime/agents/atdd/" + name + ".md")
+	if errors.Is(err, fs.ErrNotExist) {
+		return assets.FS.ReadFile("runtime/agents/session/" + name + ".md")
+	}
+	return data, err
+}
+
 // readPromptBody returns the prompt's markdown body (without the YAML
 // frontmatter). Fatals on a missing prompt.
 func readPromptBody(t *testing.T, name string) string {
 	t.Helper()
-	data, err := assets.FS.ReadFile("runtime/agents/atdd/" + name + ".md")
+	data, err := readPrompt(name)
 	if err != nil {
 		t.Fatalf("read embedded prompt %q: %v", name, err)
 	}
@@ -449,7 +460,7 @@ func readPromptBody(t *testing.T, name string) string {
 // expected prompt is unreadable.
 func readPromptFrontmatter(t *testing.T, name string) string {
 	t.Helper()
-	data, err := assets.FS.ReadFile("runtime/agents/atdd/" + name + ".md")
+	data, err := readPrompt(name)
 	if err != nil {
 		t.Fatalf("read embedded prompt %q: %v", name, err)
 	}

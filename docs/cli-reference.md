@@ -658,10 +658,10 @@ gh optivem session developer --max-tickets 1  # one ticket, then stop
 
 A story that changes a boundary has its design approved before any code is written (optivem/gh-optivem#557). A boundary change is a new module or package, a new external dependency, a changed public contract (API, action input, CLI flag) or a changed architecture rule. Every other story goes from Acceptance Tests Approved straight to Code In Progress.
 
-- **Flag**: the acceptance criteria preparer lists the boundaries the story changes, and `refine` asks you `Review its design before the code is written? [Y/n]`. Yes writes a `## Design Note` section on the ticket, which is the flag; no leaves the ticket without it. Until its design is approved, you can still add or remove that section by hand.
+- **Flag**: the acceptance criteria preparer lists the boundaries the story changes, and the business needs discovery asks you `Review its design before the code is written? [Y/n]`. Yes writes a `## Design Note` section on the ticket, which is the flag; no leaves the ticket without it. Until its design is approved, you can still add or remove that section by hand.
 - **Flow**: Acceptance Tests Approved → Design Drafted → Design In Review → Design Approved → Code In Progress. `gh optivem` moves the story to Design Drafted when you approve its tests in the Developer Session, or when `orchestrate` or `implement` would have started its code.
 - **Design note**: three sections, Boundaries, Dependencies and Test strategy. It starts with the flagged boundaries. When you take the story in the Developer Session, an agent drafts the empty parts before the review opens (optivem/gh-optivem#563): it reads the ticket, the approved tests and the code, changes nothing itself, and its draft goes on the ticket, unapproved. Text already in the note is kept, also what you write on the ticket while the agent works. The agent reads only files in the checkout and has 5 minutes. You then review and change the draft with Claude in the file `docs/adr/<ticket>-<title>.md`; only you approve it. When the drafter fails, the session says so and the review opens with the parts still empty.
-- **Approve** checks that the three sections are filled in and that no other file changed, writes the note to the ticket, commits and pushes the file as an ADR, marks the note `Approved:` and sets Design Approved. When the push fails, the design is not approved: approve again to retry, in the same session or a later one. An approved design is reviewed again only when a later `refine` finds a boundary change and you answer yes.
+- **Approve** checks that the three sections are filled in and that no other file changed, writes the note to the ticket, commits and pushes the file as an ADR, marks the note `Approved:` and sets Design Approved. When the push fails, the design is not approved: approve again to retry, in the same session or a later one. An approved design is reviewed again only when a later preparation finds a boundary change and you answer yes.
 - **Not finished** writes the note back to the ticket, removes the file from your checkout and returns the ticket to Design Drafted.
 
 ## Legacy baseline (`characterize`)
@@ -955,7 +955,7 @@ gh optivem --auto --confirm=system-agent implement 42    # narrower still: promp
 | `test-agent` | execute-agent for tests (`write-*-tests`, `refactor-tests`) and for the business needs preparation (`find-open-questions`). Tests-as-contract — ranked above `system-agent` because broken tests mask regressions. |
 | `system-commit` | commit node after a production-agent phase. Persistent git write. |
 | `test-commit` | commit node after a test-agent phase. Persistent git write of the test contract. |
-| `human` | fix-`*` agents, workflow STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
+| `human` | fix-`*` agents, the business needs discovery session, workflow STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
 
 Default `--confirm` when `--auto` is set and `--confirm` is omitted: `human` — i.e. truly autonomous, everything below the human tier auto-yeses. Pass a lower tier to keep prompting on it and everything above it.
 

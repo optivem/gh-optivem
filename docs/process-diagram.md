@@ -72,9 +72,11 @@ flowchart TD
 ```mermaid
 flowchart TD
     PREPARE_BUSINESS_NEEDS[Prepare Business Needs]
+    DISCOVER_BUSINESS_NEEDS[Discover Business Needs]
     REFINE_TICKET_END(( ))
 
-    PREPARE_BUSINESS_NEEDS --> REFINE_TICKET_END
+    PREPARE_BUSINESS_NEEDS --> DISCOVER_BUSINESS_NEEDS
+    DISCOVER_BUSINESS_NEEDS --> REFINE_TICKET_END
 ```
 
 ## Implement Ticket
@@ -221,6 +223,47 @@ flowchart TD
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
     class PREPARATION_DECLINED errorEndNode
+```
+
+## Discover Business Needs
+
+```mermaid
+flowchart TD
+    LOAD_PREPARATION[[Read the Preparation from the Ticket]]
+    CLAIM_BUSINESS_NEEDS_DISCOVERY[[Mark BUSINESS NEEDS IN DISCOVERY]]
+    HOLD_DISCOVERY[Hold the Discovery — see § hold-business-needs-discovery]
+    GATE_DISCOVERY_ENDED{Three Amigos Say It Is Done?}
+    CHECK_DISCOVERY[[Check That Nothing Is Open]]
+    KEEP_UNFINISHED_DISCOVERY[[Keep What Is Settled and Open on the Ticket]]
+    GATE_DISCOVERY_COMPLETE{No Open Question Left?}
+    RETURN_TO_BUSINESS_NEEDS_PREPARED[[Return to BUSINESS NEEDS PREPARED]]
+    CONFIRM_USE_CASE_AND_RELATED[[Confirm Use Case and Close Stories]]
+    DISCOVERY_NOT_FINISHED((⚡))
+    CHECK_USE_CASE_COVERAGE[[Block on Cover-Legacy If the Use Case Has No Tests]]
+    RECORD_EXAMPLE_MAP[[Write the Example Map on the Ticket]]
+    MARK_BUSINESS_NEEDS_DISCOVERED[[Mark BUSINESS NEEDS DISCOVERED]]
+    DISCOVER_BUSINESS_NEEDS_END(( ))
+
+    LOAD_PREPARATION --> CLAIM_BUSINESS_NEEDS_DISCOVERY
+    CLAIM_BUSINESS_NEEDS_DISCOVERY --> HOLD_DISCOVERY
+    HOLD_DISCOVERY --> GATE_DISCOVERY_ENDED
+    GATE_DISCOVERY_ENDED -- Approved --> CHECK_DISCOVERY
+    GATE_DISCOVERY_ENDED -- Rejected --> KEEP_UNFINISHED_DISCOVERY
+    CHECK_DISCOVERY --> GATE_DISCOVERY_COMPLETE
+    GATE_DISCOVERY_COMPLETE -- Yes --> CONFIRM_USE_CASE_AND_RELATED
+    GATE_DISCOVERY_COMPLETE -- No --> HOLD_DISCOVERY
+    CONFIRM_USE_CASE_AND_RELATED --> CHECK_USE_CASE_COVERAGE
+    CHECK_USE_CASE_COVERAGE --> RECORD_EXAMPLE_MAP
+    RECORD_EXAMPLE_MAP --> MARK_BUSINESS_NEEDS_DISCOVERED
+    MARK_BUSINESS_NEEDS_DISCOVERED --> DISCOVER_BUSINESS_NEEDS_END
+    KEEP_UNFINISHED_DISCOVERY --> RETURN_TO_BUSINESS_NEEDS_PREPARED
+    RETURN_TO_BUSINESS_NEEDS_PREPARED --> DISCOVERY_NOT_FINISHED
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class CHECK_DISCOVERY,CHECK_USE_CASE_COVERAGE,CLAIM_BUSINESS_NEEDS_DISCOVERY,CONFIRM_USE_CASE_AND_RELATED,KEEP_UNFINISHED_DISCOVERY,LOAD_PREPARATION,MARK_BUSINESS_NEEDS_DISCOVERED,RECORD_EXAMPLE_MAP,RETURN_TO_BUSINESS_NEEDS_PREPARED serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class DISCOVERY_NOT_FINISHED errorEndNode
 ```
 
 ## Change System Behavior
@@ -881,6 +924,16 @@ flowchart TD
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
     class FIND-OPEN-QUESTIONS_OUTPUTS outputNode
+```
+
+## Hold Business Needs Discovery
+
+```mermaid
+flowchart TD
+    EXECUTE_AGENT["Open the Session — see § execute-agent<br/>agent = discover-business-needs<br/>category = human<br/>return-on-post-rejection = true<br/>task-name = hold-business-needs-discovery"]
+    HOLD_BUSINESS_NEEDS_DISCOVERY_END(( ))
+
+    EXECUTE_AGENT --> HOLD_BUSINESS_NEEDS_DISCOVERY_END
 ```
 
 ## Compile Tests
