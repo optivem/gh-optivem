@@ -85,6 +85,10 @@ type toolchain struct {
 	versionCmd   []string
 	versionRegex *regexp.Regexp // group 1: the major version
 
+	// searchInstalled: another major version on PATH does not mean the required
+	// one is missing from the machine (JDKs install side by side).
+	searchInstalled bool
+
 	winget string
 	// wingetCurrent is the winget package that carries the major version while
 	// winget has no package of its own for it. Empty when every major has one.
@@ -115,6 +119,7 @@ var toolchains = []toolchain{
 		probe: []string{"java", "-version"}, versionCmd: []string{"java", "-version"},
 		versionRegex: regexp.MustCompile(`version "(\d+)`),
 		winget:       "EclipseAdoptium.Temurin.%d.JDK", brew: "--cask temurin@%d", docURL: javaInstallURL,
+		searchInstalled: true,
 	},
 }
 
@@ -174,12 +179,26 @@ func (tc toolchain) verifyInstalled(m *TemplateManifest) error {
 	return nil
 }
 
+// remedy is what to do about a missing or wrong-version toolchain: use an
+// installed one that matches, else install it.
+func (tc toolchain) remedy(m *TemplateManifest) string {
+	if !tc.searchInstalled {
+		return tc.installHint(m)
+	}
+	major := tc.major(m.Toolchains)
+	return findJDK(major).hint(major, tc.installHint(m))
+}
+
 // verifyVersion checks that the toolchain is on PATH in the version m names.
 func (tc toolchain) verifyVersion(m *TemplateManifest) error {
-	if err := tc.verifyInstalled(m); err != nil {
-		return err
+	if _, err := exec.LookPath(tc.bin); err != nil {
+		return errors.New(tc.bin + " not found on PATH.\n    " + tc.remedy(m))
 	}
 	if err := tc.version(m).run(execRun); err != nil {
+		var mismatch *versionMismatchError
+		if errors.As(err, &mismatch) {
+			return fmt.Errorf("%w.\n    %s", err, tc.remedy(m))
+		}
 		return fmt.Errorf("%w.\n    %s", err, tc.installHint(m))
 	}
 	return nil

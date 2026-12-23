@@ -60,6 +60,8 @@ Name only the languages you scaffold with — each one installs a multi-gigabyte
 
 It installs, when missing: Git Bash, Go, actionlint, [Claude Code](https://claude.com/claude-code) and the `--lang` toolchains (a Java JDK, the .NET SDK, Node.js), in the versions the project template needs. To see which versions those are, and whether you have them, run `gh optivem environment verify --lang java,dotnet,typescript`. Where an upstream installer declines to edit `PATH` — Claude Code's `%USERPROFILE%\.local\bin`, Go's `$(go env GOPATH)/bin` — setup adds the directory to your user `PATH` itself and prints exactly what it changed.
 
+Another major version of Java on `PATH` does not mean the required JDK is missing. Then, and when there is no `java` at all, `verify` and `setup` look for an installed JDK of the required version: in `~/.jdks` (where IntelliJ puts them), and on Windows in the JDK vendor folders under Program Files (and a per-user Eclipse Adoptium), on macOS in the JavaVirtualMachines folders, on Linux in `/usr/lib/jvm`, `/usr/lib64/jvm` and `/usr/java`. When one is found, `verify` still fails (`init` would run with the wrong Java) and `setup` installs no second copy; both print the lines that use it (`export JAVA_HOME=...`, `export PATH="$JAVA_HOME/bin:$PATH"`) and leave your default Java as it is. A folder that cannot be read is named.
+
 Automated on Windows, via `winget`. On macOS and Linux it installs nothing and prints each missing tool's install pointer. Open a fresh shell afterwards so every program sees the new `PATH`.
 
 It then runs `verify` and lists what is left, which is only what a human can do:

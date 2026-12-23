@@ -104,6 +104,8 @@ type installTool struct {
 	version *versionCheck
 	// wingetCurrent is an alternative to winget; see toolchain.wingetCurrent.
 	wingetCurrent string
+	// searchInstalled: see toolchain.searchInstalled.
+	searchInstalled bool
 }
 
 // claudeBinDir is where claude.ai/install.ps1 drops claude.exe without
@@ -154,7 +156,7 @@ func installTable(langs []string, m *TemplateManifest) []installTool {
 		major := tc.major(m.Toolchains)
 		t := installTool{label: fmt.Sprintf("%s %d", tc.label, major), probe: tc.probe, tier: tierAuto,
 			kind: installWinget, winget: forMajor(tc.winget, major), wingetCurrent: tc.wingetCurrent,
-			docURL: tc.docURL, version: tc.version(m)}
+			docURL: tc.docURL, version: tc.version(m), searchInstalled: tc.searchInstalled}
 		tools = append(tools, t)
 	}
 	return tools
@@ -172,6 +174,9 @@ const (
 	// caller prints the manual-install pointer. Not a failure: `verify`
 	// reports the true state afterwards.
 	outcomeManual
+	// outcomeElsewhere: the version is installed but is not the default; setup
+	// installs no second copy and leaves the default alone.
+	outcomeElsewhere
 )
 
 // installer carries the seams setup runs through, so the install flow can be
@@ -193,6 +198,10 @@ type installer struct {
 	say func(format string, args ...any)
 	// tokens checks and renews the GitHub tokens; nil skips the step.
 	tokens func() error
+	// findJDK looks for an installed JDK that is not the default.
+	findJDK func(major int) jdkResult
+	// elsewhere holds the lines for each tool found but not the default.
+	elsewhere []string
 }
 
 func execRun(name string, args ...string) (string, error) {
@@ -271,8 +280,15 @@ func (r *installer) packageInstalled(id string) bool {
 //     that ran it) and re-probe. Success is asserted by a tool that runs,
 //     never inferred from an exit code or a database row.
 func (r *installer) ensure(t installTool) (installOutcome, error) {
-	if r.probe(t) == nil {
+	perr := r.probe(t)
+	if perr == nil {
 		return outcomeAlreadyInstalled, nil
+	}
+	if t.searchInstalled && r.findJDK != nil {
+		outcome, done, err := r.useInstalled(t)
+		if done || err != nil {
+			return outcome, err
+		}
 	}
 	if r.goos != "windows" {
 		return outcomeManual, nil
@@ -318,6 +334,35 @@ func (r *installer) ensure(t installTool) (installOutcome, error) {
 			t.label, perr, runErr, strings.TrimSpace(out), t.docURL)
 	}
 	return outcomeInstalled, nil
+}
+
+// useInstalled looks for an installed JDK of t's version. done is true when
+// there is nothing to install: one was found, or the PATH refresh showed that
+// the default is right after all.
+func (r *installer) useInstalled(t installTool) (outcome installOutcome, done bool, err error) {
+	res := r.findJDK(t.version.want)
+	for _, p := range res.problems {
+		r.say("%s: %s", t.label, p)
+	}
+	if res.home == "" {
+		return 0, false, nil
+	}
+	// A terminal opened before an install has an old PATH.
+	if r.goos == "windows" {
+		if err := r.refreshPath(); err != nil {
+			return 0, false, fmt.Errorf("%s: could not refresh PATH: %w", t.label, err)
+		}
+		if r.probe(t) == nil {
+			return outcomeAlreadyInstalled, true, nil
+		}
+	}
+	lines := append([]string{fmt.Sprintf("%s: %s It is not the default, which is left as it is; nothing was installed. To use it, in bash (Git Bash on Windows):",
+		t.label, res.found(t.version.want))}, res.exportLines()...)
+	for _, line := range lines {
+		r.say("%s", line)
+	}
+	r.elsewhere = append(r.elsewhere, strings.Join(lines, "\n      "))
+	return outcomeElsewhere, true, nil
 }
 
 // recoverExisting makes an already-installed but unrunnable t runnable without
@@ -387,6 +432,7 @@ func newInstaller(say func(format string, args ...any)) *installer {
 		refreshPath: refreshProcessPath,
 		persistPath: persistUserPath,
 		say:         say,
+		findJDK:     findJDK,
 	}
 }
 
@@ -558,6 +604,8 @@ func setupEnvironment(r *installer, langs []string, m *TemplateManifest, verify 
 		case outcome == outcomeManual:
 			manual = append(manual, t)
 			log.Warnf("  %s: not automated on %s", t.label, r.goos)
+		case outcome == outcomeElsewhere:
+			log.Warnf("  %s: installed, not the default", t.label)
 		}
 	}
 
@@ -594,6 +642,9 @@ func printOutstanding(r *installer, manual []installTool, skipClaude bool, verif
 			hint = t.unixHint
 		}
 		item("Install %s (not automated on %s): %s", t.label, r.goos, hint)
+	}
+	for _, lines := range r.elsewhere {
+		item("%s", lines)
 	}
 	if verifyDockerInstalled() != nil || verifyDockerRunning() != nil {
 		item("Docker: install and start Docker Desktop - setup never installs it (licence acceptance, WSL2, reboot): %s", "https://www.docker.com/products/docker-desktop")

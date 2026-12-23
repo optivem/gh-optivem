@@ -148,6 +148,14 @@ the CLI consumes is present and accepted by its provider.
                         toolchains: block of optivem/greeter's template.yaml
                         names (read from GitHub; a failed read fails the check)
 
+When java is missing or another major version, verify looks for an installed
+JDK of the required one: in ~/.jdks (where IntelliJ puts them), and on Windows
+in the JDK vendor folders under Program Files (and a per-user Eclipse
+Adoptium), on macOS in the JavaVirtualMachines folders, on Linux in
+/usr/lib/jvm, /usr/lib64/jvm and /usr/java. When it finds one the check still
+fails, and prints the export lines that use it (the newest of several) instead
+of the install line. A folder it cannot read is named.
+
 All checks run in parallel; on any failure the command prints every broken
 check and exits non-zero, so the user fixes them in one pass instead of
 fix-one-retry-discover-next.
@@ -217,7 +225,10 @@ is left for you to do. Unlike 'verify', this command WRITES to your machine.
 Installs, when missing: Git Bash, Go, actionlint, Claude Code, and (with
 --lang) Node.js, the .NET SDK and a Java JDK, in the versions the toolchains:
 block of optivem/greeter's template.yaml names. A toolchain in another major
-version counts as missing. Where an installer declines to
+version counts as missing. But when a JDK of the required version is installed
+and is not the default (searched as 'environment verify --help' says), setup
+installs no second copy: it prints the export lines that use it and leaves your
+default Java as it is. Where an installer declines to
 edit PATH (Claude Code's %USERPROFILE%\.local\bin, Go's GOPATH/bin), setup adds
 the directory to your user PATH and prints exactly what it changed.
 
