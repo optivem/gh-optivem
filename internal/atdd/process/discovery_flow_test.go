@@ -25,7 +25,7 @@ func preparedStory(t *testing.T) *bodyTracker {
 	t.Helper()
 	tk := &bodyTracker{status: tracker.StatusBusinessNeedsPrepared, body: refineStoryBody}
 	p := tracker.Preparation{Today: "A fee per order.", Changes: "The fee is $6.", OpenQuestions: waived, Conflicts: conflict, UseCase: "UC-012 - it prices the order"}
-	if _, err := tracker.WritePreparation(context.Background(), tk, "h", p); err != nil {
+	if _, err := tracker.WritePreparation(context.Background(), tk, "h", p, ""); err != nil {
 		t.Fatal(err)
 	}
 	return tk
@@ -383,5 +383,41 @@ func TestDiscoverBusinessNeeds_NotesOutsideThePartsAreKept(t *testing.T) {
 	}
 	if r.runs[discoverers] != 2 || !strings.Contains(r.stderr, "The bank decides.") {
 		t.Errorf("%d sessions, stderr %q", r.runs[discoverers], r.stderr)
+	}
+}
+
+// The discovery replaces its own writes of the preparation comment in place,
+// round after round. An edit a person makes between two of them stays as they
+// left it, and the comment that goes on holds it too (optivem/gh-optivem#590).
+func TestDiscoverBusinessNeeds_OnlyAnEditLeavesAReplacedPreparation(t *testing.T) {
+	const said = "A fee per order, says Ann."
+	open := func(q string) string {
+		return strings.Replace(settledMap, "### Open questions\n", "### Open questions\n\n- "+q+"\n", 1)
+	}
+	answered := strings.Replace(settledMap, "- "+waived, "- Which currency? - EUR\n- Which bank? - ours\n- "+waived, 1)
+	for name, edited := range map[string]bool{"no edit": false, "an edit in the second round": true} {
+		t.Run(name, func(t *testing.T) {
+			tk := preparedStory(t)
+			maps := []string{open("Which currency?"), open("Which bank?"), answered}
+			r := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){discoverers: func(round int, ctx *statemachine.Context) {
+				setMap(t, ctx, maps[round-1])
+				if edited && round == 2 {
+					tk.cs[0].Body = strings.Replace(tk.cs[0].Body, "A fee per order.", said, 1)
+				}
+			}}}
+			if err := r.run(t, "discover-business-needs"); err != nil {
+				t.Fatal(err)
+			}
+			want := 2 // the preparation and the example map
+			if edited {
+				want = 3
+				if !strings.Contains(commentWith(tk, "Business needs preparation (replaced)"), said) || !strings.Contains(commentWith(tk, "Business needs preparation"), said) || !strings.Contains(r.stderr, `headed "(replaced)"`) {
+					t.Errorf("the edit is not kept: stderr %q, comments %+v", r.stderr, tk.cs)
+				}
+			}
+			if r.runs[discoverers] != 3 || len(tk.cs) != want {
+				t.Errorf("%d sessions, %d comments, want %d: %+v", r.runs[discoverers], len(tk.cs), want, tk.cs)
+			}
+		})
 	}
 }

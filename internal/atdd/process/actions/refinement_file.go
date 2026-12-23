@@ -32,11 +32,11 @@ func (a actions) writeRefinementFile(ctx *statemachine.Context) statemachine.Out
 	if err != nil {
 		return fail(err)
 	}
-	p, ok, err := tracker.ReadPreparation(context.Background(), a.deps.Tracker, ctx.GetString(CtxKeyIssueHandle))
+	p, comment, err := tracker.ReadPreparation(context.Background(), a.deps.Tracker, ctx.GetString(CtxKeyIssueHandle))
 	if err != nil {
 		return fail(err)
 	}
-	if ok {
+	if comment != "" {
 		body = strings.TrimRight(body, "\n") + "\n\n" + p.String()
 	}
 	if err := writeWorkingFile(ctx, body); err != nil {
@@ -116,7 +116,9 @@ func (a actions) recordPreparation(ctx *statemachine.Context) statemachine.Outco
 	p.Conflicts = unsettled(earlier.Conflicts, ctx.GetString("conflicts"))
 	p.Rules, p.Answered = earlier.Rules, earlier.Answered
 	p.OpenQuestions = unsettled(earlier.OpenQuestions, ctx.GetString(CtxKeyOpenQuestions))
-	kept, err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p)
+	// Whether a person edited the earlier preparation cannot be told, and its
+	// text is replaced: it stays on the ticket unless p is the same.
+	kept, err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p, "")
 	if err != nil {
 		return fail(err)
 	}

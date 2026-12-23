@@ -46,29 +46,27 @@ func (p Preparation) String() string {
 	return partsComment(preparationMarker, preparationHeading, p.parts())
 }
 
-// ReadPreparation returns the preparation on the ticket identified by handle;
-// ok is false when it has none.
-func ReadPreparation(ctx context.Context, t Tracker, handle string) (p Preparation, ok bool, err error) {
+// ReadPreparation returns the preparation on the ticket identified by handle and
+// its comment as it is there, which WritePreparation takes to replace it. The
+// comment is "" when the ticket has none.
+func ReadPreparation(ctx context.Context, t Tracker, handle string) (p Preparation, comment string, err error) {
 	c, ok, err := readMarked(ctx, t, handle, preparationMarker)
 	if err != nil || !ok {
-		return Preparation{}, false, err
+		return Preparation{}, "", err
 	}
 	if err := parseParts(c.Body, "preparation", p.parts()); err != nil {
-		return Preparation{}, false, err
+		return Preparation{}, "", err
 	}
-	return p, true, nil
+	return p, c.Body, nil
 }
 
-// WritePreparation puts p on the ticket identified by handle: it replaces the
-// ticket's preparation comment, or adds one when there is none. One that holds
-// text outside its parts stays on the ticket and kept says so (replaceMarked).
-// The body is never touched.
-func WritePreparation(ctx context.Context, t Tracker, handle string, p Preparation) (kept string, err error) {
-	old, _, err := readMarked(ctx, t, handle, preparationMarker)
-	if err == nil {
-		kept, err = replaceMarked(ctx, t, handle, preparationKind, p.String(), old.Body)
-	}
-	if err != nil {
+// WritePreparation puts p on the ticket identified by handle. It replaces the
+// preparation there only when that one still reads known, the comment the
+// caller read or last wrote; any other may hold a person's edits, so it stays on
+// the ticket as a replaced preparation, p is a new comment and kept says so
+// (replaceMarked). The body is never touched.
+func WritePreparation(ctx context.Context, t Tracker, handle string, p Preparation, known string) (kept string, err error) {
+	if kept, err = replaceMarked(ctx, t, handle, preparationKind, p.String(), known); err != nil {
 		return "", fmt.Errorf("write the preparation on the ticket: %w", err)
 	}
 	return kept, nil

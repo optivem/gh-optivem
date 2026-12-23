@@ -359,10 +359,7 @@ func TestPrepareBusinessNeeds_UnsettledIsKept(t *testing.T) {
 		if err := r.run(t, "prepare-business-needs"); err != nil {
 			t.Fatal(err)
 		}
-		if len(tk.cs) != 1 {
-			t.Fatalf("comments %+v", tk.cs)
-		}
-		return tk.cs[0].Body
+		return commentWith(tk, "Business needs preparation")
 	}
 	prepare(map[string]string{"conflicts": conflict, "open-questions": question})
 	silent := preparer(nil)["acceptance-criteria-preparer"]
@@ -376,11 +373,46 @@ func TestPrepareBusinessNeeds_UnsettledIsKept(t *testing.T) {
 	if err := r.run(t, "prepare-business-needs"); err != nil {
 		t.Fatal(err)
 	}
-	if b := tk.cs[0].Body; !strings.Contains(b, conflict) || !strings.Contains(b, question) {
+	if b := commentWith(tk, "Business needs preparation"); !strings.Contains(b, conflict) || !strings.Contains(b, question) {
 		t.Errorf("dropped:\n%s", b)
 	}
 	if b := prepare(map[string]string{"conflicts": "none", "open-questions": "none"}); strings.Contains(b, conflict) || strings.Contains(b, question) {
 		t.Errorf("settled, but still there:\n%s", b)
+	}
+}
+
+// Preparing a story again never overwrites what a person wrote inside the parts
+// of the earlier preparation: that comment stays, headed as replaced. One that
+// would not change is left alone (optivem/gh-optivem#590).
+func TestPrepareBusinessNeeds_APersonsEditsAreKept(t *testing.T) {
+	tk := &bodyTracker{status: tracker.StatusSelected, body: refineStoryBody}
+	outputs := map[string]string{"use-case": "UC-012", "use-case-why": "it prices the order", "design-boundaries": "a new provider"}
+	prepare := func() *refineRig {
+		t.Helper()
+		tk.status = tracker.StatusSelected
+		r := &refineRig{tk: tk, agents: preparer(outputs)}
+		if err := r.run(t, "prepare-business-needs"); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	prepare()
+	if r := prepare(); len(tk.cs) != 1 || r.stderr != "" {
+		t.Fatalf("the same preparation: stderr %q, comments %+v", r.stderr, tk.cs)
+	}
+	edits := []string{"fee per order, says Ann.", "UC-007 - says Bob", "no provider, says Cat"}
+	for i, old := range []string{"fee per order.", "UC-012 - it prices the order", "a new provider"} {
+		tk.cs[0].Body = strings.Replace(tk.cs[0].Body, old, edits[i], 1)
+	}
+	r := prepare()
+	kept := commentWith(tk, "Business needs preparation (replaced)")
+	for _, want := range edits {
+		if !strings.Contains(kept, want) {
+			t.Errorf("the edit %q is gone: %+v", want, tk.cs)
+		}
+	}
+	if len(tk.cs) != 2 || !strings.Contains(r.stderr, `headed "(replaced)"`) {
+		t.Errorf("stderr %q, comments %+v", r.stderr, tk.cs)
 	}
 }
 

@@ -43,13 +43,13 @@ func TestPreparation_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 	mine := tracker.Comment{ID: "1", Body: "### Business needs preparation\n\nMy own notes."}
 	tk := &commentTracker{cs: []tracker.Comment{mine}}
-	if _, ok, err := tracker.ReadPreparation(ctx, tk, "h"); ok || err != nil {
-		t.Fatalf("a person's comment is read as the preparation: %v, %v", ok, err)
+	if _, comment, err := tracker.ReadPreparation(ctx, tk, "h"); comment != "" || err != nil {
+		t.Fatalf("a person's comment is read as the preparation: %q, %v", comment, err)
 	}
 	want := tracker.Preparation{Today: "A fee per order.\n\nNo waiver.", Changes: "The fee is $6.", Conflicts: "UC-012.3 waives it\nBR-2 too",
 		OpenQuestions: "Which fee?", UseCase: "UC-012 - checkout", Boundaries: "a new provider"}
 	for range 2 { // the second write replaces the comment
-		if _, err := tracker.WritePreparation(ctx, tk, "h", want); err != nil {
+		if _, err := tracker.WritePreparation(ctx, tk, "h", want, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -57,8 +57,8 @@ func TestPreparation_RoundTrip(t *testing.T) {
 		t.Fatalf("comments %+v", tk.cs)
 	}
 	tk.cs[1].Body = strings.ReplaceAll(tk.cs[1].Body, "\n", "\r\n")
-	if got, ok, err := tracker.ReadPreparation(ctx, tk, "h"); err != nil || !ok || got != want {
-		t.Errorf("read back %+v, %v, %v", got, ok, err)
+	if got, comment, err := tracker.ReadPreparation(ctx, tk, "h"); err != nil || comment == "" || got != want {
+		t.Errorf("read back %+v, %q, %v", got, comment, err)
 	}
 	tk.cs[1].Body = strings.Replace(tk.cs[1].Body, "**Conflicts**", "", 1)
 	if _, _, err := tracker.ReadPreparation(ctx, tk, "h"); err == nil || !strings.Contains(err.Error(), `"Conflicts"`) {
@@ -68,7 +68,7 @@ func TestPreparation_RoundTrip(t *testing.T) {
 	if _, _, err := tracker.ReadPreparation(ctx, tk, "h"); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("err = %v; a failed read is never \"no preparation\"", err)
 	}
-	if _, err := tracker.WritePreparation(ctx, fakeTracker{}, "h", want); err == nil {
+	if _, err := tracker.WritePreparation(ctx, fakeTracker{}, "h", want, ""); err == nil {
 		t.Error("a tracker with no comments must refuse")
 	}
 }
@@ -92,7 +92,11 @@ func TestMarkedComments_KeepTextOutsideTheirParts(t *testing.T) {
 		write   func(tk *commentTracker) error
 	}{
 		"preparation": {"### Business needs preparation", func(tk *commentTracker) error {
-			_, err := tracker.WritePreparation(ctx, tk, "h", tracker.Preparation{Today: "A fee."})
+			_, known, err := tracker.ReadPreparation(ctx, tk, "h")
+			if err != nil {
+				return err
+			}
+			_, err = tracker.WritePreparation(ctx, tk, "h", tracker.Preparation{Today: "A fee."}, known)
 			return err
 		}},
 		"example map": {"### Example map", func(tk *commentTracker) error {

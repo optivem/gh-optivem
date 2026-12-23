@@ -30,6 +30,9 @@ const (
 	// is on the ticket.
 	ctxKeyMapRules    = "discovery-rules"
 	ctxKeyMapAnswered = "discovery-answered"
+	// ctxKeyPreparationComment is the preparation comment as gh optivem last read
+	// or wrote it in this discovery (WritePreparation's known).
+	ctxKeyPreparationComment = "discovery-preparation-comment"
 	// ctxKeyTicketRules, ctxKeyTicketAnswered and ctxKeyTicketMap are the rules
 	// and answers in the preparation comment, and the example map comment, as gh
 	// optivem last read or wrote them: a text that differs was changed by a
@@ -117,11 +120,11 @@ func (a actions) loadPreparation(ctx *statemachine.Context) statemachine.Outcome
 	fail := func(err error) statemachine.Outcome {
 		return statemachine.Outcome{Err: fmt.Errorf("load-preparation: %w", err)}
 	}
-	p, ok, err := tracker.ReadPreparation(context.Background(), a.deps.Tracker, ctx.GetString(CtxKeyIssueHandle))
+	p, comment, err := tracker.ReadPreparation(context.Background(), a.deps.Tracker, ctx.GetString(CtxKeyIssueHandle))
 	if err != nil {
 		return fail(err)
 	}
-	if !ok {
+	if comment == "" {
 		return fail(errors.New("the ticket has no business needs preparation: prepare the story first"))
 	}
 	body, err := a.ticketBody(ctx)
@@ -137,6 +140,7 @@ func (a actions) loadPreparation(ctx *statemachine.Context) statemachine.Outcome
 		return fail(err)
 	}
 	ctx.Set(ctxKeyTicketMap, earlierMap)
+	ctx.Set(ctxKeyPreparationComment, comment)
 	ctx.Set(ctxKeyTicketRules, p.Rules)
 	ctx.Set(ctxKeyTicketAnswered, p.Answered)
 	ctx.Unset(CtxKeyRefinementFeedback)
@@ -178,11 +182,11 @@ func (a actions) keepDiscovery(ctx *statemachine.Context) (d discovery, note str
 		return d, "", &unreadableMapError{err}
 	}
 	handle := ctx.GetString(CtxKeyIssueHandle)
-	p, ok, err := tracker.ReadPreparation(context.Background(), a.deps.Tracker, handle)
+	p, comment, err := tracker.ReadPreparation(context.Background(), a.deps.Tracker, handle)
 	if err != nil {
 		return d, "", err
 	}
-	if !ok {
+	if comment == "" {
 		return d, "", errors.New("the ticket's preparation comment is gone, so what is still open cannot be told")
 	}
 	if p.Rules != ctx.GetString(ctxKeyTicketRules) || p.Answered != ctx.GetString(ctxKeyTicketAnswered) {
@@ -203,15 +207,16 @@ func (a actions) keepDiscovery(ctx *statemachine.Context) (d discovery, note str
 	d.conflicts = keep(ctxKeyKnownConflicts, p.Conflicts, d.conflicts)
 	p.Rules, p.Answered = d.rules, d.answered
 	p.OpenQuestions, p.Conflicts = strings.Join(d.open, "\n"), strings.Join(d.conflicts, "\n")
-	kept, err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p)
+	kept, err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p, ctx.GetString(ctxKeyPreparationComment))
 	if err != nil {
 		return d, "", err
 	}
 	a.sayKept(kept)
 	// Read back: the comment holds the lists in its own form.
-	if p, _, err = tracker.ReadPreparation(context.Background(), a.deps.Tracker, handle); err != nil {
+	if p, comment, err = tracker.ReadPreparation(context.Background(), a.deps.Tracker, handle); err != nil {
 		return d, "", err
 	}
+	ctx.Set(ctxKeyPreparationComment, comment)
 	ctx.Set(ctxKeyTicketRules, p.Rules)
 	ctx.Set(ctxKeyTicketAnswered, p.Answered)
 	return d, note, nil
