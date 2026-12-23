@@ -71,21 +71,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    MARK_IN_REFINEMENT[[Mark BUSINESS NEEDS IN PREPARATION]]
-    REFINE_BACKLOG_ITEM[Refine Backlog Item]
-    CONFIRM_USE_CASE_AND_RELATED[[Confirm Use Case and Close Stories]]
-    CHECK_USE_CASE_COVERAGE[[Block on Cover-Legacy If the Use Case Has No Tests]]
-    MARK_READY[[Mark READY]]
+    PREPARE_BUSINESS_NEEDS[Prepare Business Needs]
     REFINE_TICKET_END(( ))
 
-    MARK_IN_REFINEMENT --> REFINE_BACKLOG_ITEM
-    REFINE_BACKLOG_ITEM --> CONFIRM_USE_CASE_AND_RELATED
-    CONFIRM_USE_CASE_AND_RELATED --> CHECK_USE_CASE_COVERAGE
-    CHECK_USE_CASE_COVERAGE --> MARK_READY
-    MARK_READY --> REFINE_TICKET_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class CHECK_USE_CASE_COVERAGE,CONFIRM_USE_CASE_AND_RELATED,MARK_IN_REFINEMENT,MARK_READY serviceNode
+    PREPARE_BUSINESS_NEEDS --> REFINE_TICKET_END
 ```
 
 ## Implement Ticket
@@ -204,37 +193,34 @@ flowchart TD
     class CHECK_BASELINE_TESTS,FIND_COVERAGE_GAP,PICK_USE_CASE,READ_COVERAGE_BASELINE,RECORD_START_COMMITS serviceNode
 ```
 
-## Refine Backlog Item
+## Prepare Business Needs
 
 ```mermaid
 flowchart TD
+    MARK_IN_REFINEMENT[[Mark BUSINESS NEEDS IN PREPARATION]]
     WRITE_REFINEMENT_FILE[[Write the Agent's Copy of the Ticket]]
-    REFINE_ACCEPTANCE_CRITERIA[Refine Acceptance Criteria]
+    FIND_OPEN_QUESTIONS[Find Open Questions]
+    GATE_PREPARATION_APPROVED{Preparation Done?}
     RECORD_PREPARATION[[Write the Preparation on the Ticket]]
-    GATE_AC_AGREED{Three Amigos Agreed?}
-    WRITE_AGREED_CRITERIA[[Write the Agreed Criteria to the Ticket]]
-    RECORD_REFINEMENT_FEEDBACK[[Record the Three Amigos' Feedback]]
-    GATE_CRITERIA_AGREED{Acceptance Criteria Written?}
-    REFINE_BACKLOG_ITEM_END(( ))
-    AC_REFINEMENT_EXHAUSTED((⚡))
-    REPORT_UNRESOLVED_REFINEMENT[[Report Unresolved Questions]]
+    RETURN_TO_SELECTED[[Return to SELECTED]]
+    MARK_BUSINESS_NEEDS_PREPARED[[Mark BUSINESS NEEDS PREPARED]]
+    PREPARATION_DECLINED((⚡))
+    PREPARE_BUSINESS_NEEDS_END(( ))
 
-    WRITE_REFINEMENT_FILE --> REFINE_ACCEPTANCE_CRITERIA
-    REFINE_ACCEPTANCE_CRITERIA --> RECORD_PREPARATION
-    RECORD_PREPARATION --> GATE_AC_AGREED
-    GATE_AC_AGREED -- Approved --> WRITE_AGREED_CRITERIA
-    WRITE_AGREED_CRITERIA --> GATE_CRITERIA_AGREED
-    GATE_CRITERIA_AGREED -- Yes --> REFINE_BACKLOG_ITEM_END
-    GATE_CRITERIA_AGREED -- No --> RECORD_REFINEMENT_FEEDBACK
-    GATE_AC_AGREED -- Rejected --> RECORD_REFINEMENT_FEEDBACK
-    RECORD_REFINEMENT_FEEDBACK --> REFINE_ACCEPTANCE_CRITERIA
-    REPORT_UNRESOLVED_REFINEMENT --> AC_REFINEMENT_EXHAUSTED
+    MARK_IN_REFINEMENT --> WRITE_REFINEMENT_FILE
+    WRITE_REFINEMENT_FILE --> FIND_OPEN_QUESTIONS
+    FIND_OPEN_QUESTIONS --> GATE_PREPARATION_APPROVED
+    GATE_PREPARATION_APPROVED -- Approved --> RECORD_PREPARATION
+    GATE_PREPARATION_APPROVED -- Rejected --> RETURN_TO_SELECTED
+    RECORD_PREPARATION --> MARK_BUSINESS_NEEDS_PREPARED
+    MARK_BUSINESS_NEEDS_PREPARED --> PREPARE_BUSINESS_NEEDS_END
+    RETURN_TO_SELECTED --> PREPARATION_DECLINED
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class RECORD_PREPARATION,RECORD_REFINEMENT_FEEDBACK,REPORT_UNRESOLVED_REFINEMENT,WRITE_AGREED_CRITERIA,WRITE_REFINEMENT_FILE serviceNode
+    class MARK_BUSINESS_NEEDS_PREPARED,MARK_IN_REFINEMENT,RECORD_PREPARATION,RETURN_TO_SELECTED,WRITE_REFINEMENT_FILE serviceNode
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
-    class AC_REFINEMENT_EXHAUSTED errorEndNode
+    class PREPARATION_DECLINED errorEndNode
 ```
 
 ## Change System Behavior
@@ -882,19 +868,19 @@ flowchart TD
     EXECUTE_AGENT --> REFACTOR_SYS_END
 ```
 
-## Refine Acceptance Criteria
+## Find Open Questions
 
 ```mermaid
 flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-criteria-preparer<br/>category = human<br/>return-on-post-rejection = true<br/>task-name = refine-acceptance-criteria"]
-    REFINE_AC_END(( ))
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-criteria-preparer<br/>category = test-agent<br/>return-on-post-rejection = true<br/>task-name = find-open-questions"]
+    FIND_OPEN_QUESTIONS_END(( ))
 
-    EXECUTE_AGENT --> REFINE_AC_END
-    REFINE-ACCEPTANCE-CRITERIA_OUTPUTS[/"product-today: string<br/>story-changes: string<br/>conflicts?: string<br/>open-questions?: string<br/>use-case?: string<br/>use-case-why?: string<br/>related-stories?: string<br/>design-boundaries?: string"/]
-    REFINE_AC_END -. produces .-> REFINE-ACCEPTANCE-CRITERIA_OUTPUTS
+    EXECUTE_AGENT --> FIND_OPEN_QUESTIONS_END
+    FIND-OPEN-QUESTIONS_OUTPUTS[/"product-today: string<br/>story-changes: string<br/>conflicts?: string<br/>open-questions?: string<br/>use-case?: string<br/>use-case-why?: string<br/>related-stories?: string<br/>design-boundaries?: string"/]
+    FIND_OPEN_QUESTIONS_END -. produces .-> FIND-OPEN-QUESTIONS_OUTPUTS
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
-    class REFINE-ACCEPTANCE-CRITERIA_OUTPUTS outputNode
+    class FIND-OPEN-QUESTIONS_OUTPUTS outputNode
 ```
 
 ## Compile Tests

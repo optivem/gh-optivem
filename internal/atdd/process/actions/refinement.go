@@ -16,124 +16,10 @@ import (
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
-// State keys of the Align loop in refine-backlog-item (plan 20261109-1255).
-//
-// CtxKeyOpenQuestions is the preparer's optional `open-questions` output: what
-// it could not settle alone (a rule without an agreed example, a contradiction
-// with a use case). CtxKeyRefinementFeedback is what the next round
-// reads as ${refinement-feedback}.
-const (
-	CtxKeyOpenQuestions      = "open-questions"
-	CtxKeyRefinementFeedback = "refinement-feedback"
-	// CtxKeyRefinementAnswered tells whether CtxKeyRefinementFeedback holds an
-	// answer of the Three Amigos: only then does the next round write up the
-	// criteria. Otherwise it prepares again on the open questions
-	// (optivem/gh-optivem#569).
-	CtxKeyRefinementAnswered = "refinement-answered"
-	// CtxKeyRefinementPrepared tells whether the preparer ran this round; false
-	// when the person declined its dispatch.
-	CtxKeyRefinementPrepared = "refinement-prepared"
-	// CtxKeyCriteriaAgreed is GATE_CRITERIA_AGREED's binding: the approved
-	// ticket holds its acceptance criteria.
-	CtxKeyCriteriaAgreed = "criteria-agreed"
-	// ctxKeyRefinementDiscovered is set by the first answer and stays set.
-	ctxKeyRefinementDiscovered = "refinement-discovered"
-)
-
-// refinementFeedbackPrompt is asked after the Three Amigos answer "no" at the
-// refiner's POST approval.
-const refinementFeedbackPrompt = "The Three Amigos have not agreed yet. What did their discovery settle, or what should change in the acceptance criteria? (one line; empty re-runs on the open questions only): "
-
-// recordRefinementFeedback is refine-backlog-item's RECORD_REFINEMENT_FEEDBACK
-// service task, on GATE_AC_AGREED's "not agreed" branch before the loop back
-// to REFINE_ACCEPTANCE_CRITERIA. It asks the operator what should change and
-// stores that answer, with the open questions the preparer raised this round,
-// as the next round's refinement-feedback.
-//
-// open-questions is cleared: it is an optional output, so a value left over
-// from this round would otherwise be reported again after a round that raised
-// none.
-//
-// A round whose dispatch was declined prepared nothing, so there is nothing to
-// answer: the next round starts as this one did.
-//
-// The agent's copy is brought up to date with the ticket last, after the
-// person's answer, so the next round starts from what the ticket says then.
-func (a actions) recordRefinementFeedback(ctx *statemachine.Context) statemachine.Outcome {
-	if ctx.Get(CtxKeyRefinementPrepared) != true {
-		fmt.Fprintln(a.deps.Out.Phase, "The acceptance criteria preparer did not run, so its round starts again.")
-		return a.startNextRound(ctx)
-	}
-	answer, err := a.deps.Prompter.Ask(refinementFeedbackPrompt)
-	if err != nil {
-		return statemachine.Outcome{Err: fmt.Errorf("record-refinement-feedback: read feedback: %w", err)}
-	}
-	answered := strings.TrimSpace(answer) != ""
-	ctx.Set(CtxKeyRefinementAnswered, answered)
-	if answered {
-		ctx.Set(ctxKeyRefinementDiscovered, true)
-	}
-	ctx.Set(CtxKeyRefinementFeedback, renderRefinementFeedback(answer, ctx.GetString(CtxKeyOpenQuestions), ctx.GetString(ctxKeyConflicts)))
-	ctx.Unset(CtxKeyOpenQuestions)
-	return a.startNextRound(ctx)
-}
-
-// startNextRound brings the working copy up to date with the ticket and adds
-// what the agent must know about it to the feedback.
-func (a actions) startNextRound(ctx *statemachine.Context) statemachine.Outcome {
-	changed, err := a.syncWorkingCopy(ctx)
-	if err != nil {
-		return statemachine.Outcome{Err: fmt.Errorf("record-refinement-feedback: %w", err)}
-	}
-	if changed {
-		fmt.Fprintln(a.deps.Out.Phase, "The acceptance criteria changed on the ticket; the next round works from them.")
-	}
-	if note := ctx.GetString(ctxKeyCriteriaNote); note != "" {
-		ctx.Set(CtxKeyRefinementFeedback, strings.TrimSpace(ctx.GetString(CtxKeyRefinementFeedback)+"\n\n"+note))
-		ctx.Unset(ctxKeyCriteriaNote)
-	}
-	return statemachine.Outcome{}
-}
-
-// reportUnresolvedRefinement is refine-backlog-item's
-// REPORT_UNRESOLVED_REFINEMENT service task, reached when the loop cap on
-// REFINE_ACCEPTANCE_CRITERIA fires. It prints what is still unresolved (the
-// last round's feedback, open questions and conflicts) so the halt at
-// AC_REFINEMENT_EXHAUSTED names it.
-func (a actions) reportUnresolvedRefinement(ctx *statemachine.Context) statemachine.Outcome {
-	fmt.Fprintln(a.deps.Stderr, "refine-backlog-item: the Three Amigos did not agree on the acceptance criteria within the refinement round cap. Unresolved:")
-	for line := range strings.SplitSeq(ctx.GetString(CtxKeyRefinementFeedback), "\n") {
-		fmt.Fprintln(a.deps.Stderr, "  "+line)
-	}
-	return statemachine.Outcome{}
-}
-
-// renderRefinementFeedback formats one round's feedback for the preparer.
-func renderRefinementFeedback(answer, openQuestions, conflicts string) string {
-	var b strings.Builder
-	b.WriteString("Three Amigos feedback: ")
-	if answer = strings.TrimSpace(answer); answer != "" {
-		b.WriteString(answer)
-	} else {
-		b.WriteString("(none given)")
-	}
-	list := func(title, lines string) {
-		b.WriteString("\n" + title + ":")
-		wrote := false
-		for line := range strings.SplitSeq(lines, "\n") {
-			if line = strings.TrimSpace(line); line != "" {
-				b.WriteString("\n- " + strings.TrimLeft(line, "-* "))
-				wrote = true
-			}
-		}
-		if !wrote {
-			b.WriteString(" none")
-		}
-	}
-	list("Open questions from the previous round", openQuestions)
-	list("Conflicts not settled yet", conflicts)
-	return b.String()
-}
+// CtxKeyOpenQuestions is an optional agent output: one line per question it
+// could not settle (a rule without an agreed example, a contradiction with a
+// use case).
+const CtxKeyOpenQuestions = "open-questions"
 
 // State keys of the use case proposal in refine-ticket (optivem/gh-optivem#297).
 //
@@ -173,8 +59,8 @@ var (
 )
 
 // confirmUseCaseAndRelated is refine-ticket's CONFIRM_USE_CASE_AND_RELATED
-// service task, after the Three Amigos agreed on the criteria. It shows the
-// refiner's proposed use case and close ready stories, each with its line of
+// service task, with the Three Amigos. It shows the
+// preparer's proposed use case and close ready stories, each with its line of
 // why, and lets the person confirm or correct both in the same sitting. It
 // then writes the result onto the ticket: the confirmed `@UC-NNN` tag on every
 // scenario of the Acceptance Criteria, and a `Related:` line with the close

@@ -318,7 +318,7 @@ func TestPromptFrontmatter_NoScopeField(t *testing.T) {
 // fix-missing-output, fix-scope-diff) — they have no MID of their own
 // and the scope union spans whichever caller dispatched them.
 //
-// Skipped for `scope: none` prompts (refine-acceptance-criteria) —
+// Skipped for `scope: none` prompts (find-open-questions) —
 // those bodies, by contract, cannot annotate any layer.
 func TestPromptInlineScopeKeys_MatchPhaseScope(t *testing.T) {
 	eng := loadEngine(t)

@@ -180,14 +180,8 @@ func RegisterAll(r *Registry, deps Deps) {
 	// reviewer's required bool verdict, strict like the port-changed flags.
 	r.Register("reviewer-configured", b.reviewerConfigured)
 	// GATE_RETURN_ON_POST_REJECTION in execute-agent (plan 20261109-1255):
-	// true iff the caller owns a POST "no" (refine-acceptance-criteria).
+	// true iff the caller owns a POST "no" (the refine-ticket processes).
 	r.Register("return-on-post-rejection", b.returnOnPostRejection)
-	// GATE_CRITERIA_AGREED in refine-backlog-item (optivem/gh-optivem#569):
-	// false when an approved story has no acceptance criteria. Strict on unset
-	// (write-agreed-criteria runs immediately upstream).
-	r.Register("criteria-agreed", func(ctx *statemachine.Context) statemachine.Outcome {
-		return boolStateGate(ctx, "criteria-agreed")
-	})
 	r.Register(stateReviewHasBlockingFindings, b.reviewHasBlockingFindings)
 	// Port-changed verdicts: the writing-agent output flags consumed by the
 	// per-test-layer fanout in implement-and-verify-dsl and the parent re-gates.
@@ -556,7 +550,7 @@ func (b bindings) fixOnFailureEnabled(ctx *statemachine.Context) statemachine.Ou
 
 // returnOnPostRejection is GATE_RETURN_ON_POST_REJECTION in execute-agent
 // (plan 20261109-1255). Reads the `return-on-post-rejection` param; unset
-// means false, so every call site except refine-acceptance-criteria keeps
+// means false, so every call site except the refine-ticket processes keeps
 // the hard halt on a rejected output.
 func (b bindings) returnOnPostRejection(ctx *statemachine.Context) statemachine.Outcome {
 	raw := strings.TrimSpace(ctx.Params["return-on-post-rejection"])

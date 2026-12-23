@@ -230,19 +230,11 @@ type Options struct {
 	// Empty on every first dispatch; the section then renders as nothing.
 	ReviewFindings string
 
-	// RefinementFeedback carries the Three Amigos' answer and the refiner's
-	// open questions from the previous Align round (plan 20261109-1255),
-	// stamped by refine-backlog-item's RECORD_REFINEMENT_FEEDBACK into
-	// ctx.State as "refinement-feedback". Rendered into
-	// ${refinement-feedback-section} so the acceptance-criteria-preparer
-	// knows it is on a refine round. Empty on the first (draft) round; the
-	// section then renders as nothing.
+	// RefinementFeedback is what a session with the Three Amigos must take up
+	// from its round before ("refinement-feedback" in ctx.State). Rendered into
+	// ${refinement-feedback-section}. Empty on a first round; the section then
+	// renders as nothing.
 	RefinementFeedback string
-
-	// RefinementAnswered tells whether RefinementFeedback holds an answer of
-	// the Three Amigos ("refinement-answered" in ctx.State): the agent then
-	// writes up the criteria, else it prepares again.
-	RefinementAnswered bool
 
 	// Feedback is what the operator said should change when they answered
 	// "no" at an approve gate that redoes a step (`ask-for-changes: "true"`;
@@ -258,15 +250,11 @@ type Options struct {
 	// ${coverage-gap-section}; empty on a first diagram of a blank slate.
 	CoverageGap string
 
-	// ParsedConcepts is the absolute path to the parsed-concepts artifact
-	// materialize_parsed_concepts writes at the start of the
-	// backlog_refinement sub-process. Substituted into
-	// refine-acceptance-criteria's ${parsed-concepts} placeholder so the
-	// agent has a stable file path for the parsed ACs across the
-	// CONFIRM_REFINEMENT human gate. Load-bearing: only registered when
-	// non-empty so an absent value surfaces via
-	// findUnfilledPlaceholders rather than silently substituting "" —
-	// same rationale as Language / AcceptanceCriteria.
+	// ParsedConcepts is the absolute path of the working file of an agent of
+	// the refine-ticket processes ("parsed_concepts" in ctx.State), its
+	// ${parsed-concepts}. Load-bearing: only registered when non-empty so an
+	// absent value surfaces via findUnfilledPlaceholders rather than silently
+	// substituting "" (same rationale as Language / AcceptanceCriteria).
 	ParsedConcepts string
 
 	// VerifyFailureOutput is the captured stdout/stderr tail from the most
@@ -1081,7 +1069,7 @@ func renderPrompt(opts Options) (string, error) {
 	params["review-findings-section"] = renderReviewFindingsSection(opts.ReviewFindings)
 	// Always registered: empty (renders nothing) on the refiner's first round
 	// (plan 20261109-1255).
-	params["refinement-feedback-section"] = renderRefinementFeedbackSection(opts.RefinementFeedback, opts.RefinementAnswered)
+	params["refinement-feedback-section"] = renderRefinementFeedbackSection(opts.RefinementFeedback)
 	// Always registered: empty (renders nothing) unless the operator answered
 	// "no" at a redo gate and said what should change (plan 20261110-1130).
 	params["feedback-section"] = renderFeedbackSection(opts.Feedback)
@@ -1101,7 +1089,7 @@ func renderPrompt(opts Options) (string, error) {
 	// "". Catches the bug class where parse-ticket failed to populate or
 	// the ticket-kind expected a Checklist but the body declared AC.
 	registerIfNonEmpty(params, "checklist", opts.Checklist)
-	// ParsedConcepts is load-bearing for refine-acceptance-criteria —
+	// ParsedConcepts is load-bearing for the refine-ticket agents —
 	// same rationale as AcceptanceCriteria. Only registered when
 	// non-empty so an absent value surfaces via findUnfilledPlaceholders.
 	registerIfNonEmpty(params, "parsed-concepts", opts.ParsedConcepts)
@@ -1558,20 +1546,13 @@ func renderTraceabilitySection(scenarioCriteria string) string {
 	return b.String()
 }
 
-// renderRefinementFeedbackSection renders the previous Align round's feedback
-// for the acceptance-criteria-preparer (plan 20261109-1255). Empty on the
-// first round, so the prompt shows no section. Only an answer of the Three
-// Amigos (answered) asks for the write-up; without one the agent prepares again
-// (optivem/gh-optivem#569).
-func renderRefinementFeedbackSection(feedback string, answered bool) string {
+// renderRefinementFeedbackSection renders what the session's round before left,
+// or "" on a first round.
+func renderRefinementFeedbackSection(feedback string) string {
 	if strings.TrimSpace(feedback) == "" {
 		return ""
 	}
-	lead := "The Three Amigos have not answered yet. Prepare again: check the open questions and conflicts below once more against the product, and apply the routine rule as in a first round. Write no criteria unless the story is routine.\n\n"
-	if answered {
-		lead = "This is a refine round: the Three Amigos have met and have not approved yet. The feedback is what they settled in their discovery, or what they want changed in the criteria you wrote; anything you wrote is already in the parsed-concepts file. Write up the acceptance criteria from it and change nothing else; a question it does not answer stays an open question, and a conflict it does not settle stays a conflict.\n\n"
-	}
-	return "### Feedback from the previous round\n\n" + lead + strings.TrimSpace(feedback) + "\n"
+	return "### Feedback from the previous round\n\n" + strings.TrimSpace(feedback) + "\n"
 }
 
 // renderReferenceSection renders the pointer to the reference implementation

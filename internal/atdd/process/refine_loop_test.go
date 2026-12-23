@@ -6,13 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process"
 	"github.com/optivem/gh-optivem/internal/atdd/process/actions"
-	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/atdd/process/gates"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
@@ -21,159 +21,8 @@ import (
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
-// scriptedPrompter answers every Ask with the same line and counts the calls.
-type scriptedPrompter struct {
-	answer string
-	asks   int
-}
-
-func (p *scriptedPrompter) Ask(string) (string, error) {
-	p.asks++
-	return p.answer + "\n", nil
-}
-
-// refineLoopRun is the observable trail of one refine-backlog-item walk with
-// the Align loop (plan 20261109-1255).
-type refineLoopRun struct {
-	preparerCalls int
-	feedbackSeen  []string // refinement-feedback at each preparer dispatch
-	feedbackAsks  int
-	stderr        string
-	finalFeedback string
-	err           error
-}
-
-// runRefineLoop drives refine-backlog-item with a synthetic preparer that
-// always raises one open question. The Three Amigos decline the preparer's
-// POST approval on the first `disagreeRounds` rounds and agree after. The
-// two Align gates and the two Align actions are the real implementations, so
-// the test pins the YAML wiring and the Go code together. Loop-hazard audit:
-// the reachable back-edges are FIX -> RUN_AGENT (never taken: validation
-// passes), REQUEST_REVISION -> RUN_AGENT (never taken: no reviewer) and
-// RECORD_REFINEMENT_FEEDBACK -> REFINE_ACCEPTANCE_CRITERIA (max-visits 5), so
-// the walk is bounded for any stub verdict.
-func runRefineLoop(t *testing.T, disagreeRounds int) refineLoopRun {
-	t.Helper()
-	eng, err := process.Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	prompter := &scriptedPrompter{answer: "the fee applies per order, not per item"}
-	var stderr bytes.Buffer
-	realActions := actions.New()
-	actions.RegisterAll(realActions, actions.Deps{Stdout: &bytes.Buffer{}, Stderr: &stderr, Prompter: prompter, Tracker: &bodyTracker{body: refineStoryBody}})
-	realGates := gates.New()
-	gates.RegisterAll(realGates, gates.Deps{})
-
-	var run refineLoopRun
-	eng.ActionFn = func(name string) statemachine.NodeFn {
-		switch name {
-		case "validate-outputs-and-scopes":
-			return func(ctx *statemachine.Context) statemachine.Outcome {
-				ctx.Set("outputs-and-scopes-valid", true)
-				return statemachine.Outcome{}
-			}
-		case "record-refinement-feedback", "report-unresolved-refinement", "write-refinement-file", "write-agreed-criteria", "record-preparation":
-			return realActions.Lookup(name)
-		default:
-			return func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} }
-		}
-	}
-	eng.AgentFn = func(name string) statemachine.NodeFn {
-		n := name
-		return func(ctx *statemachine.Context) statemachine.Outcome {
-			switch n {
-			case "acceptance-criteria-preparer":
-				prepare(ctx)
-				run.preparerCalls++
-				run.feedbackSeen = append(run.feedbackSeen, ctx.GetString("refinement-feedback"))
-				ctx.Set("open-questions", "Is the fee waived for orders over $100?")
-			case "human":
-				outcome := "approved"
-				if strings.HasPrefix(ctx.Params["question"], "Approve output") && run.preparerCalls <= disagreeRounds {
-					outcome = "rejected"
-				}
-				ctx.Set("approval-outcome", outcome)
-			}
-			return statemachine.Outcome{}
-		}
-	}
-	eng.GateFn = func(name string) statemachine.NodeFn {
-		switch name {
-		case "approval-outcome", "return-on-post-rejection", "reviewer-configured":
-			return realGates.Lookup(name)
-		default:
-			return capLoopGateFn()(name)
-		}
-	}
-	if err := eng.Bind(); err != nil {
-		t.Fatalf("Bind: %v", err)
-	}
-
-	ctx := refineContext(t)
-	run.err = eng.RunProcess("refine-backlog-item", ctx)
-	run.feedbackAsks = prompter.asks
-	run.stderr = stderr.String()
-	run.finalFeedback = ctx.GetString("refinement-feedback")
-	return run
-}
-
-// TestRefineBacklogItem_AgreedFirstRound: the Three Amigos agree on the
-// first draft — one preparer dispatch, no feedback prompt, no feedback shown.
-func TestRefineBacklogItem_AgreedFirstRound(t *testing.T) {
-	run := runRefineLoop(t, 0)
-	if run.err != nil {
-		t.Fatalf("RunProcess: %v", run.err)
-	}
-	if run.preparerCalls != 1 || run.feedbackAsks != 0 {
-		t.Errorf("preparer=%d asks=%d, want 1/0", run.preparerCalls, run.feedbackAsks)
-	}
-	if run.feedbackSeen[0] != "" {
-		t.Errorf("first round saw feedback %q, want none", run.feedbackSeen[0])
-	}
-}
-
-// TestRefineBacklogItem_LoopsUntilAgreed: a "no" at the preparer's POST
-// approval returns instead of halting; the next round sees the operator's
-// feedback and the previous round's open questions; the loop ends on "yes".
-func TestRefineBacklogItem_LoopsUntilAgreed(t *testing.T) {
-	run := runRefineLoop(t, 2)
-	if run.err != nil {
-		t.Fatalf("RunProcess: %v", run.err)
-	}
-	if run.preparerCalls != 3 || run.feedbackAsks != 2 {
-		t.Errorf("preparer=%d asks=%d, want 3/2", run.preparerCalls, run.feedbackAsks)
-	}
-	for _, want := range []string{"per order, not per item", "- Is the fee waived for orders over $100?"} {
-		if !strings.Contains(run.feedbackSeen[1], want) {
-			t.Errorf("second round feedback missing %q:\n%s", want, run.feedbackSeen[1])
-		}
-	}
-}
-
-// TestRefineBacklogItem_RoundCapHalts: Three Amigos that never agree get
-// exactly 5 refinement rounds, then the run halts at AC_REFINEMENT_EXHAUSTED
-// with the unresolved questions printed.
-func TestRefineBacklogItem_RoundCapHalts(t *testing.T) {
-	run := runRefineLoop(t, 99)
-	if run.err == nil {
-		t.Fatal("RunProcess returned nil; want halt at AC_REFINEMENT_EXHAUSTED")
-	}
-	if !strings.Contains(run.err.Error(), "AC_REFINEMENT_EXHAUSTED") {
-		t.Fatalf("error = %q, want it to reference AC_REFINEMENT_EXHAUSTED", run.err.Error())
-	}
-	if run.preparerCalls != 5 {
-		t.Errorf("preparer=%d, want 5 rounds", run.preparerCalls)
-	}
-	for _, want := range []string{"did not agree", "per order, not per item", "Is the fee waived"} {
-		if !strings.Contains(run.stderr, want) {
-			t.Errorf("stderr missing %q:\n%s", want, run.stderr)
-		}
-	}
-}
-
 // TestExecuteAgent_PostRejectionStillHalts: without return-on-post-rejection
-// (every call site but refine-acceptance-criteria), a rejected output still
+// (every call site but the refine-ticket processes), a rejected output still
 // halts at EXECUTE_AGENT_OUTPUT_REJECTED_END.
 func TestExecuteAgent_PostRejectionStillHalts(t *testing.T) {
 	eng, err := process.Load()
@@ -226,9 +75,12 @@ func TestExecuteAgent_PostRejectionStillHalts(t *testing.T) {
 // bodyTracker is a tracker.Tracker holding one ticket body: ReadBody returns
 // it and WriteBody replaces it, counting the writes. CreateIssue and
 // LinkBlocker go to the real github adapter over gh (the cover-legacy step).
-// The other methods are never reached by refine-ticket's body steps.
+// A claim moves it only from the status it stands at. The other methods are
+// never reached by the refine-ticket processes.
 type bodyTracker struct {
 	body   string
+	status string
+	moves  []string // the statuses it moved to, in order
 	cs     []tracker.Comment
 	csErr  error
 	kind   string // "" is a story
@@ -246,9 +98,18 @@ func (b *bodyTracker) LinkBlocker(ctx context.Context, blocked, blocker string) 
 func (b *bodyTracker) FindIssue(context.Context, string) (tracker.Issue, error) {
 	return tracker.Issue{}, nil
 }
-func (b *bodyTracker) SetStatus(context.Context, string, string) error     { return nil }
-func (b *bodyTracker) Claim(context.Context, string, string, string) error { return nil }
-func (b *bodyTracker) Verify(context.Context) error                        { return nil }
+func (b *bodyTracker) SetStatus(_ context.Context, _, to string) error {
+	b.status, b.moves = to, append(b.moves, to)
+	return nil
+}
+func (b *bodyTracker) Claim(ctx context.Context, handle, from, to string) error {
+	if b.status != from {
+		return tracker.ClaimLostError(handle, b.status, from)
+	}
+	return b.SetStatus(ctx, handle, to)
+}
+func (b *bodyTracker) OpenRegressions(context.Context) ([]tracker.Issue, error) { return nil, nil }
+func (b *bodyTracker) Verify(context.Context) error                             { return nil }
 func (b *bodyTracker) Classify(context.Context, tracker.Issue) (string, bool, error) {
 	if b.kind != "" {
 		return b.kind, true, nil
@@ -299,51 +160,39 @@ func (q *queuePrompter) Ask(question string) (string, error) {
 const refineStoryBody = "## Description\n\nCustomers pay a delivery fee per order.\n\n" +
 	"## Acceptance Criteria\n\nScenario: fee per order\n  Given an order of 3 items\n  When the customer checks out\n  Then the fee is $5\n"
 
-// refineTicketRun drives refine-ticket end to end with a synthetic preparer
-// that proposes useCase and related (its optional outputs), Three Amigos who
-// agree at once, and the real confirm-use-case-and-related action against a
-// tracker holding refineStoryBody. answers are the person's answers at the
-// confirm step.
-func refineTicketRun(t *testing.T, useCase, related string, answers ...string) (*bodyTracker, *queuePrompter, *statemachine.Context, string) {
-	t.Helper()
-	// The acceptance tests already carry every use case tag the tests
-	// below confirm, so the coverage check files nothing.
-	dir := t.TempDir()
-	writeAcceptanceTest(t, dir, "@UC-012 @UC-007")
-	return refineTicketRunIn(t, dir, &fakeGh{}, useCase, related, answers...)
-}
-
-// prepare sets the preparer's required outputs.
-func prepare(ctx *statemachine.Context) {
-	ctx.Set("product-today", "Checkout charges a delivery fee per order.")
-	ctx.Set("story-changes", "The fee becomes $6.")
-}
-
-// refineRig walks refine-backlog-item with the real refinement actions and
-// gates. preApprove and postApprove answer the two approvals of each round (1
-// is the first dispatch attempt); agent is the preparer's round; answers are
-// the person's answers to "what did the discovery settle".
+// refineRig walks one of the refine-ticket processes with the real actions and
+// gates, a stubbed agent and a stubbed person.
 type refineRig struct {
-	tk                     *bodyTracker
-	preApprove, postReject func(round int) bool
-	agent                  func(round int, ctx *statemachine.Context)
-	answers                []string
+	tk *bodyTracker
+	// agents are the stubbed agents by name; round 1 is an agent's first run.
+	agents map[string]func(round int, ctx *statemachine.Context)
+	// decline answers no to the approval before an agent runs, reject to the
+	// one after it; round 1 is the first time that agent's approval is asked.
+	decline, reject func(agentTask string, round int) bool
+	// answers are the person's answers to the questions of the actions.
+	answers []string
 
+	runs   map[string]int
 	asked  []string
+	stdout string
 	stderr string
 	ctx    *statemachine.Context
 }
 
-func (r *refineRig) run(t *testing.T) error {
+func (r *refineRig) run(t *testing.T, processName string) error {
 	t.Helper()
 	eng, err := process.Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
+	repo := t.TempDir()
+	writeAcceptanceTest(t, repo, "@UC-012 @UC-007")
+	cfg := &projectconfig.Config{}
+	cfg.SystemTest.Paths = map[string]string{"at-test": "system-test/acceptance"}
 	prompter := &queuePrompter{answers: r.answers}
-	var stderr bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	realActions := actions.New()
-	actions.RegisterAll(realActions, actions.Deps{Stdout: &bytes.Buffer{}, Stderr: &stderr, Prompter: prompter, Tracker: r.tk})
+	actions.RegisterAll(realActions, actions.Deps{Stdout: &stdout, Stderr: &stderr, Prompter: prompter, Tracker: r.tk, Config: cfg, RepoPath: repo})
 	realGates := gates.New()
 	gates.RegisterAll(realGates, gates.Deps{})
 	eng.ActionFn = func(name string) statemachine.NodeFn {
@@ -355,26 +204,28 @@ func (r *refineRig) run(t *testing.T) error {
 		}
 		return realActions.Lookup(name)
 	}
-	pre, post, agents := 0, 0, 0
+	r.runs = map[string]int{}
+	asks := map[string]int{}
 	eng.AgentFn = func(name string) statemachine.NodeFn {
 		return func(ctx *statemachine.Context) statemachine.Outcome {
-			switch {
-			case name == "acceptance-criteria-preparer":
-				agents++
-				prepare(ctx)
-				r.agent(agents, ctx)
-			case name == "human" && strings.HasPrefix(ctx.Params["question"], "Approve output"):
-				post++
-				ctx.Set("approval-outcome", "approved")
-				if r.postReject != nil && r.postReject(post) {
-					ctx.Set("approval-outcome", "rejected")
+			if name != "human" {
+				agent, ok := r.agents[name]
+				if !ok {
+					t.Fatalf("agent %q ran", name)
 				}
-			case name == "human":
-				pre++
-				ctx.Set("approval-outcome", "approved")
-				if r.preApprove != nil && !r.preApprove(pre) {
-					ctx.Set("approval-outcome", "rejected")
-				}
+				r.runs[name]++
+				agent(r.runs[name], ctx)
+				return statemachine.Outcome{}
+			}
+			answer, when := r.decline, "before "
+			if strings.HasPrefix(ctx.Params["question"], "Approve output") {
+				answer, when = r.reject, "after "
+			}
+			task := ctx.Params["task-name"]
+			asks[when+task]++
+			ctx.Set("approval-outcome", "approved")
+			if answer != nil && answer(task, asks[when+task]) {
+				ctx.Set("approval-outcome", "rejected")
 			}
 			return statemachine.Outcome{}
 		}
@@ -390,264 +241,10 @@ func (r *refineRig) run(t *testing.T) error {
 		t.Fatalf("Bind: %v", err)
 	}
 	r.ctx = refineContext(t)
-	err = eng.RunProcess("refine-backlog-item", r.ctx)
-	r.asked, r.stderr = prompter.questions, stderr.String()
+	err = eng.RunProcess(processName, r.ctx)
+	r.asked, r.stdout, r.stderr = prompter.questions, stdout.String(), stderr.String()
 	return err
 }
-
-// feedbackPrompt is the feedback section of the preparer's prompt for the
-// round, "" when there is none.
-func feedbackPrompt(t *testing.T, ctx *statemachine.Context) string {
-	t.Helper()
-	answered, _ := ctx.Get("refinement-answered").(bool)
-	prompt, err := clauderun.RenderPrompt(clauderun.Options{Agent: "acceptance-criteria-preparer", IssueNum: 42, ParsedConcepts: "x.md",
-		RefinementFeedback: ctx.GetString("refinement-feedback"), RefinementAnswered: answered})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, _ := strings.Cut(prompt, "### Feedback from the previous round")
-	section, _, _ = strings.Cut(section, "## Outputs")
-	return section
-}
-
-const writeUp = "Write up the acceptance criteria"
-
-// Only a real answer sends the next round to the write-up: after an empty
-// answer it prepares again, after a declined dispatch it starts as round one
-// (optivem/gh-optivem#569).
-func TestRefineBacklogItem_OnlyAnAnswerLeadsToTheWriteUp(t *testing.T) {
-	first := func(round int) bool { return round == 1 }
-	run := func(answers []string, pre, reject func(int) bool) (sections []string, r *refineRig) {
-		r = &refineRig{tk: &bodyTracker{body: refineStoryBody}, preApprove: pre, postReject: reject, answers: answers}
-		r.agent = func(_ int, ctx *statemachine.Context) {
-			sections = append(sections, feedbackPrompt(t, ctx))
-			ctx.Set("open-questions", "Is the fee waived over $100?")
-		}
-		if err := r.run(t); err != nil {
-			t.Fatal(err)
-		}
-		return sections, r
-	}
-
-	s, _ := run([]string{"  "}, nil, first)
-	if len(s) != 2 || strings.Contains(s[1], writeUp) || !strings.Contains(s[1], "Prepare again") || !strings.Contains(s[1], "Is the fee waived over $100?") {
-		t.Errorf("empty answer: round 2 is told\n%s", s)
-	}
-	s, r := run(nil, func(round int) bool { return round != 1 }, nil)
-	if len(s) != 1 || s[0] != "" || len(r.asked) != 0 {
-		t.Errorf("declined dispatch: the round is told %q, asked %q; want a first round and no question", s, r.asked)
-	}
-	s, _ = run([]string{"the fee is $6"}, nil, first)
-	if len(s) != 2 || !strings.Contains(s[1], writeUp) || !strings.Contains(s[1], "the fee is $6") {
-		t.Errorf("an answer: round 2 is told\n%s", s)
-	}
-}
-
-// The preparation is one comment on the ticket, replaced by the next round,
-// and the ticket's body is not touched by it.
-func TestRefineBacklogItem_ThePreparationIsOnTheTicket(t *testing.T) {
-	mine := tracker.Comment{ID: "1", Body: "A person's comment."}
-	r := &refineRig{tk: &bodyTracker{body: refineStoryBody, cs: []tracker.Comment{mine}}, answers: []string{"yes, waived"}}
-	r.postReject = func(round int) bool { return round == 1 }
-	r.agent = func(round int, ctx *statemachine.Context) {
-		if round == 1 {
-			ctx.Set("conflicts", "UC-012.3 waives the fee over $50")
-			ctx.Set("open-questions", "Is the fee waived over $100?")
-			return
-		}
-		if len(r.tk.cs) != 2 {
-			t.Fatalf("the preparation is not on the ticket: %+v", r.tk.cs)
-		}
-		first := r.tk.cs[1].Body
-		for _, want := range []string{"Checkout charges a delivery fee", "The fee becomes $6.", "UC-012.3 waives", "Is the fee waived over $100?", "Routine: no"} {
-			if !strings.Contains(first, want) {
-				t.Errorf("the preparation lacks %q:\n%s", want, first)
-			}
-		}
-	}
-	if err := r.run(t); err != nil {
-		t.Fatal(err)
-	}
-	if len(r.tk.cs) != 2 || r.tk.cs[0] != mine {
-		t.Fatalf("comments %+v", r.tk.cs)
-	}
-	// Discovered, so not routine, though nothing is open any more.
-	if b := r.tk.cs[1].Body; strings.Contains(b, "Is the fee waived over $100?") || !strings.Contains(b, "Routine: no") {
-		t.Errorf("the second round did not replace the preparation:\n%s", b)
-	}
-	if r.tk.body != refineStoryBody {
-		t.Errorf("the body changed:\n%s", r.tk.body)
-	}
-
-	routine := &refineRig{tk: &bodyTracker{body: refineStoryBody}, agent: func(int, *statemachine.Context) {}}
-	if err := routine.run(t); err != nil || len(routine.tk.cs) != 1 || !strings.Contains(routine.tk.cs[0].Body, "Routine: yes") {
-		t.Errorf("%v, comments %+v; want a routine preparation", err, routine.tk.cs)
-	}
-
-	broken := &refineRig{tk: &bodyTracker{body: refineStoryBody, csErr: errors.New("HTTP 403")}, agent: func(int, *statemachine.Context) {}}
-	if err := broken.run(t); err == nil || !strings.Contains(err.Error(), "403") {
-		t.Errorf("err = %v; a preparation that cannot be written stops the run", err)
-	}
-}
-
-const noCriteriaBody = "## Description\n\nCustomers pay a delivery fee per order.\n"
-
-// A "yes" on a story with no acceptance criteria is not an agreement: the flow
-// says why and goes back to the feedback, within the round cap.
-func TestRefineBacklogItem_NoCriteriaIsNotApproved(t *testing.T) {
-	r := &refineRig{tk: &bodyTracker{body: noCriteriaBody}, answers: []string{"fee $6"}}
-	r.agent = func(round int, ctx *statemachine.Context) {
-		ctx.Set("open-questions", "Which fee?")
-		if round == 2 {
-			path := ctx.GetString("parsed_concepts")
-			if err := os.WriteFile(path, []byte(refineStoryBody), 0o644); err != nil {
-				t.Error(err)
-			}
-		}
-	}
-	if err := r.run(t); err != nil {
-		t.Fatal(err)
-	}
-	if len(r.asked) != 1 || !strings.Contains(r.stderr, "no acceptance criteria") || !strings.Contains(r.tk.body, "Scenario: fee per order") {
-		t.Errorf("asked %q, stderr %q, ticket:\n%s", r.asked, r.stderr, r.tk.body)
-	}
-
-	never := &refineRig{tk: &bodyTracker{body: noCriteriaBody}, agent: func(int, *statemachine.Context) {}}
-	if err := never.run(t); err == nil || !strings.Contains(err.Error(), "AC_REFINEMENT_EXHAUSTED") {
-		t.Errorf("err = %v, want the round cap", err)
-	}
-
-	gone := &refineRig{tk: &bodyTracker{body: refineStoryBody}}
-	gone.agent = func(_ int, ctx *statemachine.Context) { _ = os.Remove(ctx.GetString("parsed_concepts")) }
-	if err := gone.run(t); err == nil || strings.Contains(err.Error(), "EXHAUSTED") {
-		t.Errorf("err = %v, want an error: whether criteria exist cannot be told", err)
-	}
-
-	task := &refineRig{tk: &bodyTracker{body: "## Checklist\n\n- [ ] x\n", kind: "task"}, agent: func(int, *statemachine.Context) {}}
-	if err := task.run(t); err != nil {
-		t.Errorf("a task needs no acceptance criteria: %v", err)
-	}
-}
-
-// Criteria a person changes on the ticket during the rounds are never
-// overwritten: a "yes" is refused with the reason, and the agent's copy and its
-// own version go into the next round (optivem/gh-optivem#569).
-func TestRefineBacklogItem_APersonsCriteriaAreKept(t *testing.T) {
-	setFee := func(s, fee string) string { return strings.Replace(s, "fee is $5", "fee is "+fee, 1) }
-	readCopy := func(ctx *statemachine.Context) string {
-		raw, err := os.ReadFile(ctx.GetString("parsed_concepts"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	for name, tc := range map[string]struct {
-		ticket, person string
-		agentWrites    bool
-		reject         bool // the first round ends with a "no"
-		refused        bool
-	}{
-		"the agent wrote nothing":           {ticket: refineStoryBody, person: setFee(refineStoryBody, "$7"), refused: true},
-		"a person added the first criteria": {ticket: noCriteriaBody, person: setFee(refineStoryBody, "$7"), refused: true},
-		"both wrote":                        {ticket: refineStoryBody, person: setFee(refineStoryBody, "$7"), agentWrites: true, refused: true},
-		"only the ticket, after a no":       {ticket: refineStoryBody, person: setFee(refineStoryBody, "$7"), reject: true},
-		"both wrote, after a no":            {ticket: refineStoryBody, person: setFee(refineStoryBody, "$7"), agentWrites: true, reject: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var second, told string
-			r := &refineRig{tk: &bodyTracker{body: tc.ticket}, answers: []string{"see the ticket"}}
-			r.postReject = func(round int) bool { return tc.reject && round == 1 }
-			r.agent = func(round int, ctx *statemachine.Context) {
-				if round == 2 {
-					second, told = readCopy(ctx), feedbackPrompt(t, ctx)
-				}
-				if round != 1 {
-					return
-				}
-				if tc.agentWrites {
-					if err := os.WriteFile(ctx.GetString("parsed_concepts"), []byte(setFee(readCopy(ctx), "$6")), 0o644); err != nil {
-						t.Error(err)
-					}
-				}
-				r.tk.body = tc.person
-			}
-			if err := r.run(t); err != nil {
-				t.Fatal(err)
-			}
-			if r.tk.body != tc.person || r.tk.writes != 0 {
-				t.Errorf("%d writes; the person's text is lost:\n%s", r.tk.writes, r.tk.body)
-			}
-			if !strings.Contains(second, "fee is $7") || len(r.asked) != 1 {
-				t.Errorf("asked %q; round 2 works from\n%s", r.asked, second)
-			}
-			if tc.agentWrites != strings.Contains(told, "fee is $6") {
-				t.Errorf("the agent's own version, in round 2's feedback:\n%s", told)
-			}
-			if got := strings.Contains(r.stderr, "not approved") && strings.Contains(r.stderr, "changed on the ticket"); got != tc.refused {
-				t.Errorf("refused %v, want %v: %q", got, tc.refused, r.stderr)
-			}
-		})
-	}
-}
-
-// A conflict stays on the ticket and in the feedback until a round says it is
-// settled; leaving it out does not settle it (optivem/gh-optivem#569).
-func TestRefineBacklogItem_ConflictsAreCarried(t *testing.T) {
-	const conflict = "UC-012.3 waives the fee over $50"
-	var told, comments []string
-	r := &refineRig{tk: &bodyTracker{body: refineStoryBody}, answers: []string{"the fee is $6", "UC-012.3 goes"}}
-	r.postReject = func(round int) bool { return round < 3 }
-	r.agent = func(round int, ctx *statemachine.Context) {
-		told = append(told, feedbackPrompt(t, ctx))
-		if round > 1 {
-			comments = append(comments, r.tk.cs[0].Body)
-		}
-		switch round {
-		case 1:
-			ctx.Set("conflicts", conflict)
-		case 3:
-			ctx.Set("conflicts", "none")
-		}
-	}
-	if err := r.run(t); err != nil {
-		t.Fatal(err)
-	}
-	for i, c := range comments {
-		if !strings.Contains(c, conflict) || !strings.Contains(told[i+1], conflict) {
-			t.Errorf("round %d: the conflict is lost; told\n%s\nticket\n%s", i+2, told[i+1], c)
-		}
-	}
-	if b := r.tk.cs[0].Body; strings.Contains(b, conflict) {
-		t.Errorf("the settled conflict is still there:\n%s", b)
-	}
-
-	never := &refineRig{tk: &bodyTracker{body: refineStoryBody}, postReject: func(int) bool { return true }}
-	never.agent = func(round int, ctx *statemachine.Context) {
-		if round == 1 {
-			ctx.Set("conflicts", conflict)
-		}
-	}
-	if err := never.run(t); err == nil || !strings.Contains(never.stderr, conflict) {
-		t.Errorf("err %v; the round-cap report lacks the conflict:\n%s", err, never.stderr)
-	}
-}
-
-// Only the process's own comment is replaced, not a person's under the same
-// heading.
-func TestRefineBacklogItem_APersonsCommentIsNotThePreparation(t *testing.T) {
-	mine := tracker.Comment{ID: "1", Body: "### Acceptance criteria preparation\n\nMy own notes."}
-	r := &refineRig{tk: &bodyTracker{body: refineStoryBody, cs: []tracker.Comment{mine}}, agent: func(int, *statemachine.Context) {}}
-	r.postReject = func(round int) bool { return round == 1 }
-	if err := r.run(t); err != nil {
-		t.Fatal(err)
-	}
-	if len(r.tk.cs) != 2 || r.tk.cs[0] != mine {
-		t.Errorf("comments %+v", r.tk.cs)
-	}
-}
-
-// preparer, when set, is what the synthetic preparer does in its round.
-var preparer func(ctx *statemachine.Context)
 
 // refineContext is the Context a refinement starts with.
 func refineContext(t *testing.T) *statemachine.Context {
@@ -660,38 +257,176 @@ func refineContext(t *testing.T) *statemachine.Context {
 	return ctx
 }
 
-// TestRefineTicket_TheAgentsCriteriaReachTheTicket: the preparer gets the
-// ticket as a file, and the criteria it writes there are on the ticket once the
-// Three Amigos agreed; nothing else of its copy is (optivem/gh-optivem#569).
-func TestRefineTicket_TheAgentsCriteriaReachTheTicket(t *testing.T) {
-	preparer = func(ctx *statemachine.Context) {
-		path := ctx.GetString("parsed_concepts")
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Errorf("the agent has no copy of the ticket (%q): %v", path, err)
-			return
-		}
-		s := strings.Replace(string(raw), "fee is $5", "fee is $6", 1)
-		s = strings.Replace(s, "Customers pay", "Nobody pays", 1)
-		if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
-			t.Error(err)
-		}
+func always(string, int) bool { return true }
+
+// readWorkingFile is what the agent finds in its working file.
+func readWorkingFile(t *testing.T, ctx *statemachine.Context) string {
+	t.Helper()
+	raw, err := os.ReadFile(ctx.GetString("parsed_concepts"))
+	if err != nil {
+		t.Fatalf("the agent has no working file: %v", err)
 	}
-	defer func() { preparer = nil }()
-	tk, _, _, _ := refineTicketRun(t, "", "")
-	if !strings.Contains(tk.body, "fee is $6") || !strings.Contains(tk.body, "Customers pay") {
-		t.Errorf("ticket:\n%s", tk.body)
+	return string(raw)
+}
+
+func writeWorkingFile(t *testing.T, ctx *statemachine.Context, s string) {
+	t.Helper()
+	if err := os.WriteFile(ctx.GetString("parsed_concepts"), []byte(s), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// refineTicketRunIn is refineTicketRun against the repo at repoDir (whose
-// acceptance tests are under at-test) and the gh fake gh.
-func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, related string, answers ...string) (*bodyTracker, *queuePrompter, *statemachine.Context, string) {
+func preparer(outputs map[string]string) map[string]func(int, *statemachine.Context) {
+	return map[string]func(int, *statemachine.Context){"acceptance-criteria-preparer": func(_ int, ctx *statemachine.Context) {
+		ctx.Set("product-today", "Checkout charges a delivery fee per order.")
+		ctx.Set("story-changes", "The fee becomes $6.")
+		for k, v := range outputs {
+			ctx.Set(k, v)
+		}
+	}}
+}
+
+func wantMoves(t *testing.T, tk *bodyTracker, want ...string) {
 	t.Helper()
-	eng, err := process.Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+	if !slices.Equal(tk.moves, want) {
+		t.Errorf("status moves %q, want %q", tk.moves, want)
 	}
+}
+
+// The preparer's questions go on the ticket as one comment and the story
+// becomes Business Needs Prepared, with or without an open question
+// (optivem/gh-optivem#587).
+func TestPrepareBusinessNeeds_EveryStoryGoesToTheDiscovery(t *testing.T) {
+	for name, tc := range map[string]struct {
+		outputs map[string]string
+		want    []string
+	}{
+		"open questions": {map[string]string{"open-questions": "Is the fee waived over $100?", "conflicts": "UC-012.3 waives the fee over $50", "use-case": "UC-012", "use-case-why": "it prices the order"},
+			[]string{"- Is the fee waived over $100?", "- UC-012.3 waives the fee over $50", "- UC-012 - it prices the order"}},
+		"no open question": {nil, []string{"**Open questions**\n\nNone.", "**Conflicts**\n\nNone."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mine := tracker.Comment{ID: "1", Body: "### Business needs preparation\n\nMy own notes."}
+			r := &refineRig{tk: &bodyTracker{status: tracker.StatusSelected, body: refineStoryBody, cs: []tracker.Comment{mine}}, agents: preparer(tc.outputs)}
+			if err := r.run(t, "prepare-business-needs"); err != nil {
+				t.Fatal(err)
+			}
+			wantMoves(t, r.tk, tracker.StatusBusinessNeedsInPreparation, tracker.StatusBusinessNeedsPrepared)
+			if len(r.tk.cs) != 2 || r.tk.cs[0] != mine {
+				t.Fatalf("comments %+v", r.tk.cs)
+			}
+			for _, want := range append(tc.want, "Checkout charges a delivery fee", "The fee becomes $6.") {
+				if !strings.Contains(r.tk.cs[1].Body, want) {
+					t.Errorf("the preparation lacks %q:\n%s", want, r.tk.cs[1].Body)
+				}
+			}
+			if r.tk.writes != 0 || len(r.asked) != 0 {
+				t.Errorf("%d body writes, asked %q; want neither", r.tk.writes, r.asked)
+			}
+		})
+	}
+}
+
+// Criteria a preparer writes against its instructions never reach the ticket.
+func TestPrepareBusinessNeeds_CriteriaNeverReachTheTicket(t *testing.T) {
+	r := &refineRig{tk: &bodyTracker{status: tracker.StatusSelected, body: noCriteriaBody}, agents: preparer(nil)}
+	report := r.agents["acceptance-criteria-preparer"]
+	r.agents["acceptance-criteria-preparer"] = func(round int, ctx *statemachine.Context) {
+		report(round, ctx)
+		if got := readWorkingFile(t, ctx); got != noCriteriaBody {
+			t.Errorf("the agent's copy of the ticket:\n%s", got)
+		}
+		writeWorkingFile(t, ctx, refineStoryBody)
+	}
+	if err := r.run(t, "prepare-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	if r.tk.body != noCriteriaBody || strings.Contains(r.tk.cs[0].Body, "Scenario") {
+		t.Errorf("criteria on the ticket:\n%s\n%s", r.tk.body, r.tk.cs[0].Body)
+	}
+}
+
+// A conflict or question of an earlier preparation stays on the ticket until
+// the preparer says it is settled; leaving it out settles nothing
+// (optivem/gh-optivem#569).
+func TestPrepareBusinessNeeds_UnsettledIsKept(t *testing.T) {
+	const conflict, question = "UC-012.3 waives the fee over $50", "Which currency?"
+	tk := &bodyTracker{body: refineStoryBody}
+	prepare := func(outputs map[string]string) string {
+		t.Helper()
+		tk.status = tracker.StatusSelected
+		r := &refineRig{tk: tk, agents: preparer(outputs)}
+		if err := r.run(t, "prepare-business-needs"); err != nil {
+			t.Fatal(err)
+		}
+		if len(tk.cs) != 1 {
+			t.Fatalf("comments %+v", tk.cs)
+		}
+		return tk.cs[0].Body
+	}
+	prepare(map[string]string{"conflicts": conflict, "open-questions": question})
+	silent := preparer(nil)["acceptance-criteria-preparer"]
+	tk.status = tracker.StatusSelected
+	r := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){"acceptance-criteria-preparer": func(round int, ctx *statemachine.Context) {
+		if got := readWorkingFile(t, ctx); !strings.Contains(got, conflict) || !strings.Contains(got, question) {
+			t.Errorf("the agent is not told what is still open:\n%s", got)
+		}
+		silent(round, ctx)
+	}}}
+	if err := r.run(t, "prepare-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	if b := tk.cs[0].Body; !strings.Contains(b, conflict) || !strings.Contains(b, question) {
+		t.Errorf("dropped:\n%s", b)
+	}
+	if b := prepare(map[string]string{"conflicts": "none", "open-questions": "none"}); strings.Contains(b, conflict) || strings.Contains(b, question) {
+		t.Errorf("settled, but still there:\n%s", b)
+	}
+}
+
+// A preparation the person declines gives the story back; one that cannot be
+// written, or a story someone else took, stops the run before the next status.
+func TestPrepareBusinessNeeds_Stops(t *testing.T) {
+	r := &refineRig{tk: &bodyTracker{status: tracker.StatusSelected, body: refineStoryBody}, agents: preparer(nil), decline: always}
+	if err := r.run(t, "prepare-business-needs"); err == nil || !strings.Contains(err.Error(), "PREPARATION_DECLINED") {
+		t.Errorf("err = %v", err)
+	}
+	wantMoves(t, r.tk, tracker.StatusBusinessNeedsInPreparation, tracker.StatusSelected)
+	if r.runs["acceptance-criteria-preparer"] != 0 || len(r.tk.cs) != 0 {
+		t.Errorf("agent runs %v, comments %+v", r.runs, r.tk.cs)
+	}
+
+	r = &refineRig{tk: &bodyTracker{status: tracker.StatusSelected, body: refineStoryBody, csErr: errors.New("HTTP 403")}, agents: preparer(nil)}
+	if err := r.run(t, "prepare-business-needs"); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Errorf("err = %v; a preparation that cannot be written stops the run", err)
+	}
+	wantMoves(t, r.tk, tracker.StatusBusinessNeedsInPreparation)
+
+	r = &refineRig{tk: &bodyTracker{status: tracker.StatusBusinessNeedsPrepared, body: refineStoryBody}, agents: preparer(nil)}
+	if err := r.run(t, "prepare-business-needs"); !errors.Is(err, tracker.ErrClaimLost) {
+		t.Errorf("err = %v, want the lost claim", err)
+	}
+	wantMoves(t, r.tk)
+}
+
+const noCriteriaBody = "## Description\n\nCustomers pay a delivery fee per order.\n"
+
+// confirmRun runs the two steps where the person confirms the preparer's
+// proposal, against a tracker holding refineStoryBody. answers are the
+// person's answers.
+func confirmRun(t *testing.T, useCase, related string, answers ...string) (*bodyTracker, *queuePrompter, *statemachine.Context, string) {
+	t.Helper()
+	// The acceptance tests already carry every use case tag the tests
+	// below confirm, so the coverage check files nothing.
+	dir := t.TempDir()
+	writeAcceptanceTest(t, dir, "@UC-012 @UC-007")
+	return confirmRunIn(t, dir, &fakeGh{}, useCase, related, answers...)
+}
+
+// confirmRunIn is confirmRun against the repo at repoDir (whose acceptance
+// tests are under at-test) and the gh fake gh.
+func confirmRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, related string, answers ...string) (*bodyTracker, *queuePrompter, *statemachine.Context, string) {
+	t.Helper()
 	ghTracker, err := github.New("https://github.com/example/shop", gh)
 	if err != nil {
 		t.Fatal(err)
@@ -699,70 +434,31 @@ func refineTicketRunIn(t *testing.T, repoDir string, gh *fakeGh, useCase, relate
 	tk := &bodyTracker{body: refineStoryBody, gh: ghTracker}
 	prompter := &queuePrompter{answers: answers}
 	var stdout bytes.Buffer
-	realActions := actions.New()
 	cfg := &projectconfig.Config{}
 	cfg.SystemTest.Paths = map[string]string{"at-test": "system-test/acceptance"}
-	actions.RegisterAll(realActions, actions.Deps{Stdout: &stdout, Stderr: &bytes.Buffer{}, Prompter: prompter, Tracker: tk, Gh: gh, Config: cfg, RepoPath: repoDir})
-	realGates := gates.New()
-	gates.RegisterAll(realGates, gates.Deps{})
-	eng.ActionFn = func(name string) statemachine.NodeFn {
-		switch name {
-		case "validate-outputs-and-scopes":
-			return func(ctx *statemachine.Context) statemachine.Outcome {
-				ctx.Set("outputs-and-scopes-valid", true)
-				return statemachine.Outcome{}
-			}
-		case "confirm-use-case-and-related", "check-use-case-coverage", "write-refinement-file", "write-agreed-criteria", "record-preparation":
-			return realActions.Lookup(name)
-		default:
-			return func(ctx *statemachine.Context) statemachine.Outcome { return statemachine.Outcome{} }
-		}
-	}
-	eng.AgentFn = func(name string) statemachine.NodeFn {
-		n := name
-		return func(ctx *statemachine.Context) statemachine.Outcome {
-			switch n {
-			case "acceptance-criteria-preparer":
-				prepare(ctx)
-				if preparer != nil {
-					preparer(ctx)
-				}
-				if useCase != "" {
-					ctx.Set("use-case", useCase)
-					ctx.Set("use-case-why", "the story changes how checkout prices an order")
-				}
-				if related != "" {
-					ctx.Set("related-stories", related)
-				}
-			case "human":
-				ctx.Set("approval-outcome", "approved")
-			}
-			return statemachine.Outcome{}
-		}
-	}
-	eng.GateFn = func(name string) statemachine.NodeFn {
-		switch name {
-		case "approval-outcome", "return-on-post-rejection", "reviewer-configured":
-			return realGates.Lookup(name)
-		default:
-			return capLoopGateFn()(name)
-		}
-	}
-	if err := eng.Bind(); err != nil {
-		t.Fatalf("Bind: %v", err)
-	}
+	real := actions.New()
+	actions.RegisterAll(real, actions.Deps{Stdout: &stdout, Stderr: &bytes.Buffer{}, Prompter: prompter, Tracker: tk, Gh: gh, Config: cfg, RepoPath: repoDir})
 	ctx := refineContext(t)
-	if err := eng.RunProcess("refine-ticket", ctx); err != nil {
-		t.Fatalf("RunProcess(refine-ticket): %v", err)
+	if useCase != "" {
+		ctx.Set("use-case", useCase)
+		ctx.Set("use-case-why", "the story changes how checkout prices an order")
+	}
+	if related != "" {
+		ctx.Set("related-stories", related)
+	}
+	for _, step := range []string{"confirm-use-case-and-related", "check-use-case-coverage"} {
+		if out := real.Lookup(step)(ctx); out.Err != nil {
+			t.Fatalf("%s: %v", step, out.Err)
+		}
 	}
 	return tk, prompter, ctx, stdout.String()
 }
 
-// TestRefineTicket_ProposesUseCaseAndRelated: the preparer's proposal is shown
+// TestConfirmUseCase_ProposesUseCaseAndRelated: the preparer's proposal is shown
 // with its lines of why, the person keeps it, the criteria get the @UC tag and
 // the body a Related: line that RelatedRefs reads back.
-func TestRefineTicket_ProposesUseCaseAndRelated(t *testing.T) {
-	tk, prompter, ctx, out := refineTicketRun(t, "UC-012",
+func TestConfirmUseCase_ProposesUseCaseAndRelated(t *testing.T) {
+	tk, prompter, ctx, out := confirmRun(t, "UC-012",
 		"#17 - also changes the checkout fee\n#23 - same use case, the fee waiver", "", "")
 	for _, want := range []string{"UC-012 - the story changes how checkout prices an order", "#17 - also changes the checkout fee", "#23 - same use case"} {
 		if !strings.Contains(out, want) {
@@ -789,10 +485,10 @@ func TestRefineTicket_ProposesUseCaseAndRelated(t *testing.T) {
 	}
 }
 
-// TestRefineTicket_PersonCorrectsProposal: the person corrects the use case
+// TestConfirmUseCase_PersonCorrectsProposal: the person corrects the use case
 // and the close stories in the same sitting; the corrections are written.
-func TestRefineTicket_PersonCorrectsProposal(t *testing.T) {
-	tk, _, _, _ := refineTicketRun(t, "UC-012", "#17 - also changes the checkout fee", "UC-007", "#31, #40")
+func TestConfirmUseCase_PersonCorrectsProposal(t *testing.T) {
+	tk, _, _, _ := confirmRun(t, "UC-012", "#17 - also changes the checkout fee", "UC-007", "#31, #40")
 	if !strings.Contains(tk.body, "@UC-007\nScenario:") || strings.Contains(tk.body, "UC-012") {
 		t.Errorf("criteria not retagged @UC-007:\n%s", tk.body)
 	}
@@ -801,27 +497,27 @@ func TestRefineTicket_PersonCorrectsProposal(t *testing.T) {
 	}
 }
 
-// TestRefineTicket_NoCloseStoryNoRelatedLine: a story with no close ready
+// TestConfirmUseCase_NoCloseStoryNoRelatedLine: a story with no close ready
 // story gets no Related: line (it runs with k = 1); so does one whose close
 // stories the person removes with "-".
-func TestRefineTicket_NoCloseStoryNoRelatedLine(t *testing.T) {
-	tk, _, _, _ := refineTicketRun(t, "UC-012", "", "", "")
+func TestConfirmUseCase_NoCloseStoryNoRelatedLine(t *testing.T) {
+	tk, _, _, _ := confirmRun(t, "UC-012", "", "", "")
 	if strings.Contains(tk.body, "Related:") || actions.RelatedRefs(tk.body) != nil {
 		t.Errorf("body has a Related: line with no close story:\n%s", tk.body)
 	}
 	if !strings.Contains(tk.body, "@UC-012") {
 		t.Errorf("criteria not tagged:\n%s", tk.body)
 	}
-	tk, _, _, _ = refineTicketRun(t, "UC-012", "#17 - close", "", "-")
+	tk, _, _, _ = confirmRun(t, "UC-012", "#17 - close", "", "-")
 	if strings.Contains(tk.body, "Related:") {
 		t.Errorf("Related: line kept after the person answered '-':\n%s", tk.body)
 	}
 }
 
-// TestRefineTicket_NoProposalTouchesNothing: a bug or task refinement
+// TestConfirmUseCase_NoProposalTouchesNothing: a bug or task refinement
 // proposes no use case; the confirm step asks nothing and writes nothing.
-func TestRefineTicket_NoProposalTouchesNothing(t *testing.T) {
-	tk, prompter, _, _ := refineTicketRun(t, "", "")
+func TestConfirmUseCase_NoProposalTouchesNothing(t *testing.T) {
+	tk, prompter, _, _ := confirmRun(t, "", "")
 	if len(prompter.questions) != 0 || tk.writes != 0 {
 		t.Errorf("asked %d, wrote %d; want 0/0", len(prompter.questions), tk.writes)
 	}
@@ -882,14 +578,14 @@ func (g *fakeGh) called(prefix string) string {
 	return ""
 }
 
-// TestRefineTicket_UntestedUseCaseFilesCoverLegacy: no acceptance test
+// TestConfirmUseCase_UntestedUseCaseFilesCoverLegacy: no acceptance test
 // carries UC-012, the person takes the recommendation, so a cover-legacy Task
 // is filed for UC-012 and linked as blocking the story.
-func TestRefineTicket_UntestedUseCaseFilesCoverLegacy(t *testing.T) {
+func TestConfirmUseCase_UntestedUseCaseFilesCoverLegacy(t *testing.T) {
 	dir := t.TempDir()
 	writeAcceptanceTest(t, dir, "@UC-0123 @UC-007.2")
 	gh := &fakeGh{}
-	tk, prompter, _, out := refineTicketRunIn(t, dir, gh, "UC-012", "", "", "", "")
+	tk, prompter, _, out := confirmRunIn(t, dir, gh, "UC-012", "", "", "", "")
 	if !strings.Contains(out, "UC-012 has no acceptance tests") || !strings.Contains(out, "Recommended: cover UC-012 first") {
 		t.Errorf("recommendation not shown:\n%s", out)
 	}
@@ -910,11 +606,11 @@ func TestRefineTicket_UntestedUseCaseFilesCoverLegacy(t *testing.T) {
 	}
 }
 
-// TestRefineTicket_UntestedUseCaseFindsOpenCoverLegacy: an open cover-legacy
+// TestConfirmUseCase_UntestedUseCaseFindsOpenCoverLegacy: an open cover-legacy
 // Task for the use case already exists, so it is linked, not filed again.
-func TestRefineTicket_UntestedUseCaseFindsOpenCoverLegacy(t *testing.T) {
+func TestConfirmUseCase_UntestedUseCaseFindsOpenCoverLegacy(t *testing.T) {
 	gh := &fakeGh{openTasks: `[{"id":700,"number":33,"title":"Cover UC-012 with acceptance tests","body":""}]`}
-	refineTicketRunIn(t, t.TempDir(), gh, "UC-012", "", "", "", "y")
+	confirmRunIn(t, t.TempDir(), gh, "UC-012", "", "", "", "y")
 	if c := gh.called("api -X POST repos/example/shop/issues "); c != "" {
 		t.Errorf("filed a second task: %q", c)
 	}
@@ -923,11 +619,11 @@ func TestRefineTicket_UntestedUseCaseFindsOpenCoverLegacy(t *testing.T) {
 	}
 }
 
-// TestRefineTicket_UntestedUseCaseDeclined: the person declines to cover
+// TestConfirmUseCase_UntestedUseCaseDeclined: the person declines to cover
 // first; nothing is filed and the decline is written under Decisions.
-func TestRefineTicket_UntestedUseCaseDeclined(t *testing.T) {
+func TestConfirmUseCase_UntestedUseCaseDeclined(t *testing.T) {
 	gh := &fakeGh{}
-	tk, _, _, _ := refineTicketRunIn(t, t.TempDir(), gh, "UC-012", "", "", "", "n", "the change is a copy fix")
+	tk, _, _, _ := confirmRunIn(t, t.TempDir(), gh, "UC-012", "", "", "", "n", "the change is a copy fix")
 	if len(gh.calls) != 0 {
 		t.Errorf("gh called after a decline: %v", gh.calls)
 	}
@@ -939,13 +635,13 @@ func TestRefineTicket_UntestedUseCaseDeclined(t *testing.T) {
 	}
 }
 
-// TestRefineTicket_TestedUseCaseFilesNothing: a use case that already has
+// TestConfirmUseCase_TestedUseCaseFilesNothing: a use case that already has
 // acceptance tests asks nothing more and files nothing.
-func TestRefineTicket_TestedUseCaseFilesNothing(t *testing.T) {
+func TestConfirmUseCase_TestedUseCaseFilesNothing(t *testing.T) {
 	dir := t.TempDir()
 	writeAcceptanceTest(t, dir, "@UC-012.3")
 	gh := &fakeGh{}
-	_, prompter, _, out := refineTicketRunIn(t, dir, gh, "UC-012", "", "", "")
+	_, prompter, _, out := confirmRunIn(t, dir, gh, "UC-012", "", "", "")
 	if len(gh.calls) != 0 || len(prompter.questions) != 2 || strings.Contains(out, "no acceptance tests") {
 		t.Errorf("gh calls %v, questions %d, output:\n%s", gh.calls, len(prompter.questions), out)
 	}

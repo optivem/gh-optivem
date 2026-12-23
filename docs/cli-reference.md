@@ -952,10 +952,10 @@ gh optivem --auto --confirm=system-agent implement 42    # narrower still: promp
 |---|---|
 | `command` | execute-command workflow nodes (compile / build / start / test run). Cheap, no AI cost, no global state mutation. |
 | `system-agent` | execute-agent for production code (`implement-*`, `update-*`, `refactor-system`). AI cost; produces reviewable diffs. |
-| `test-agent` | execute-agent for tests (`write-*-tests`, `refactor-tests`). Tests-as-contract — ranked above `system-agent` because broken tests mask regressions. |
+| `test-agent` | execute-agent for tests (`write-*-tests`, `refactor-tests`) and for the business needs preparation (`find-open-questions`). Tests-as-contract — ranked above `system-agent` because broken tests mask regressions. |
 | `system-commit` | commit node after a production-agent phase. Persistent git write. |
 | `test-commit` | commit node after a test-agent phase. Persistent git write of the test contract. |
-| `human` | fix-`*` agents, `refine-acceptance-criteria`, workflow STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
+| `human` | fix-`*` agents, workflow STOP nodes, release. Top tier — always prompts, cannot be auto-yes'd at any reachable floor. |
 
 Default `--confirm` when `--auto` is set and `--confirm` is omitted: `human` — i.e. truly autonomous, everything below the human tier auto-yeses. Pass a lower tier to keep prompting on it and everything above it.
 

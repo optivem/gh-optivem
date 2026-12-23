@@ -558,7 +558,7 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	seedScopeState(sCtx, cfg)
 	// Per-run artifact directory — used by service tasks that materialize
 	// inter-phase artifacts (e.g. materialize_parsed_concepts writing
-	// <run_dir>/parsed-concepts.md for refine-acceptance-criteria).
+	// <run_dir>/parsed-concepts.md for the refine-ticket agents).
 	sCtx.Set("run_dir", filepath.Join(repoPath, ghOptivemDir, "runs", runState.runTimestamp))
 
 	// Run-end tail: stamp the overall verdict into runState, then write the
@@ -1700,7 +1700,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 		// readOutputsJSONL recognises the envelope key types as built-in
 		// facts (statemachine.EnvelopeOutputSpecs), so the absent declared
 		// list does not lose type fidelity. scope: none dispatches
-		// (refine-acceptance-criteria) stay exempt.
+		// (find-open-questions) stay exempt.
 		outputKeysSpec, expectedOutputs, outputFilePath := wireOutputChannel(eng, ctx, scopeKey, outputFilePath, noDeclaredScope)
 
 		nodeDescription, err := statemachine.ExpandParams(raw.Name, ctx.Params, ctx.State)
@@ -1750,7 +1750,6 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			ScenarioCriteria:    ctx.GetString("scenario-criteria"),
 			ReviewFindings:      ctx.GetString("review-revision-findings"),
 			RefinementFeedback:  ctx.GetString(actions.CtxKeyRefinementFeedback),
-			RefinementAnswered:  ctx.Get(actions.CtxKeyRefinementAnswered) == true,
 			Feedback:            ctx.GetString(stateFeedback),
 			CoverageGap:         ctx.GetString(actions.CtxKeyCoverageGap),
 			ParsedConcepts:      ctx.GetString("parsed_concepts"),
@@ -1767,7 +1766,7 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			OverrideText:        extraText,
 			RawPrompt:           replaceText,
 			PromptOverride:      opts.TaskPromptOverrides[agentName],
-			// human-tier dispatches (fix-* agents, refine-acceptance-criteria)
+			// human-tier dispatches (fix-* agents)
 			// always launch interactively so the operator can drive the
 			// conversation — mirrors approval.go's "human tier never bypasses"
 			// rule on the dispatch side.

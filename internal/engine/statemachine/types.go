@@ -191,7 +191,7 @@ func (e *Engine) Outputs(processName string) ([]OutputSpec, bool) {
 // Returns ok == false when the named process does not exist, when it has
 // no EXECUTE_AGENT sub-flow node (e.g. command-only MIDs like
 // compile, build-system, run-tests, commit), or when that node carries
-// neither Read nor Write (e.g. refine-acceptance-criteria — declares
+// neither Read nor Write (e.g. find-open-questions — declares
 // `scope: none` on the workflow node; check IsScopeNone separately).
 func (e *Engine) Scope(processName string) (read, write []string, ok bool) {
 	proc, exists := e.Processes[processName]

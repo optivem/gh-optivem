@@ -370,16 +370,22 @@ func TestRenamedAgents(t *testing.T) {
 	}
 }
 
-// TestPrompt_PreparerDraftsOnlyRoutineStories pins the order of the acceptance
-// criteria step: prepare, discover, write up, approve.
-func TestPrompt_PreparerDraftsOnlyRoutineStories(t *testing.T) {
+// TestPrompt_PreparerWritesOnlyQuestions: the preparer never drafts acceptance
+// criteria, also not for a story with no open question
+// (optivem/gh-optivem#587).
+func TestPrompt_PreparerWritesOnlyQuestions(t *testing.T) {
 	p, err := DefaultAgentSet().Prompt("acceptance-criteria-preparer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"**Not routine**: write no acceptance criteria", "**no open question and no\nconflict**", "You never approve"} {
+	for _, want := range []string{"You write open questions, never acceptance criteria", "A story with no open\nquestion goes to them all the same", "Change nothing in it"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"outine", "Write up", "GIVEN-WHEN-THEN", "Tag every"} {
+		if strings.Contains(p, banned) {
+			t.Errorf("the prompt still says %q", banned)
 		}
 	}
 }

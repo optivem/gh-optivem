@@ -25,7 +25,7 @@ const CtxKeyIssueHandle = "issue-handle"
 // moveToInRefinement claims the picked issue for refinement: Tracker.Claim
 // moves it Selected -> Business Needs In Preparation, failing when it is no
 // longer Selected (another run claimed it, optivem/gh-optivem#390). Wired to the
-// MARK_IN_REFINEMENT node at the start of refine-ticket, before any agent
+// MARK_IN_REFINEMENT node at the start of prepare-business-needs, before any agent
 // work, so a lost claim stops the run with the ticket unchanged.
 func (a actions) moveToInRefinement(ctx *statemachine.Context) statemachine.Outcome {
 	handle := ctx.GetString(CtxKeyIssueHandle)
@@ -42,9 +42,34 @@ func (a actions) moveToInRefinement(ctx *statemachine.Context) statemachine.Outc
 	return statemachine.Outcome{}
 }
 
+// heldMoves are the moves out of the statuses the refine-ticket processes hold
+// a story in, by service task: on to the next queue, or back to the one it came
+// from.
+var heldMoves = map[string]struct{ from, to string }{
+	"mark-business-needs-prepared": {tracker.StatusBusinessNeedsInPreparation, tracker.StatusBusinessNeedsPrepared},
+	"return-to-selected":           {tracker.StatusBusinessNeedsInPreparation, tracker.StatusSelected},
+}
+
+// moveHeld returns the service task step that moves the ticket from the status
+// this run holds it in to to. It moves only a ticket that still stands at from,
+// so a move a person made meanwhile is never undone.
+func (a actions) moveHeld(step, from, to string) statemachine.NodeFn {
+	return func(ctx *statemachine.Context) statemachine.Outcome {
+		handle := ctx.GetString(CtxKeyIssueHandle)
+		if handle == "" {
+			return statemachine.Outcome{Err: fmt.Errorf("%s: issue-handle not in Context", step)}
+		}
+		if err := a.deps.Tracker.Claim(context.Background(), handle, from, to); err != nil {
+			return statemachine.Outcome{Err: fmt.Errorf("%s: %w", step, err)}
+		}
+		fmt.Fprintf(a.deps.Out.Phase, "Moved the card from %s to %s.\n", from, to)
+		return statemachine.Outcome{}
+	}
+}
+
 // moveToReady flips the picked issue's status to "Ready" via
-// Tracker.SetStatus. Wired to the MARK_READY node at the end of
-// refine-ticket.
+// Tracker.SetStatus. No node uses it until the acceptance
+// criteria review is in the flow (optivem/gh-optivem#593).
 func (a actions) moveToReady(ctx *statemachine.Context) statemachine.Outcome {
 	handle := ctx.GetString(CtxKeyIssueHandle)
 	if handle == "" {

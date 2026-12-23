@@ -154,9 +154,9 @@ processes:
 
   # scope: none MID — the doctrinal exemption from inline read/write (see
   # runtime/shared/scope.md and Engine.IsScopeNone). Mirrors production
-  # refine-acceptance-criteria; the envelope-seeding gate keys off this so
+  # find-open-questions; the envelope-seeding gate keys off this so
   # scope: none dispatches stay exempt from the scope-exception channel.
-  refine-acceptance-criteria:
+  find-open-questions:
     name: "Refine Acceptance Criteria"
     start: EXECUTE_AGENT
     nodes:
@@ -165,7 +165,7 @@ processes:
         process: execute-agent
         name: "Dispatch the Agent"
         params:
-          task-name: refine-acceptance-criteria
+          task-name: find-open-questions
           agent: acceptance-criteria-preparer
           category: human
         scope: none
@@ -455,7 +455,7 @@ func TestClaudeRunDispatch_ReplaceOverrideShortCircuitsTemplate(t *testing.T) {
 
 func TestClaudeRunDispatch_HumanCategoryForcesInteractive(t *testing.T) {
 	// Even when --headless is set on the parent `gh optivem implement` run,
-	// a category=human dispatch (fix-* agents, refine-acceptance-criteria)
+	// a category=human dispatch (fix-* agents, find-open-questions)
 	// must launch interactively so the operator can drive the conversation.
 	// `go test` has no TTY, so force the interactive branch (plan
 	// 20260615-1845 Step 1 yields to pending-human only when stdin is NOT a
@@ -1553,7 +1553,7 @@ func testScopedEnvelopeSeeding(t *testing.T, category string) {
 }
 
 func TestClaudeRunDispatch_ScopeNoneDispatch_DoesNotSeedEnvelope(t *testing.T) {
-	// Plan 20260606-1539: a `scope: none` dispatch (refine-acceptance-criteria)
+	// Plan 20260606-1539: a `scope: none` dispatch (find-open-questions)
 	// declares no read/write contract, so it has nothing to violate and stays
 	// exempt — the envelope channel is NOT wired and GH_OPTIVEM_OUTPUT_* stay
 	// unset. This is the one tier the scope-based gate still excludes.
@@ -1583,7 +1583,7 @@ func TestClaudeRunDispatch_ScopeNoneDispatch_DoesNotSeedEnvelope(t *testing.T) {
 
 	ctx := newCtxWithIssue()
 	// Point the scope lookup (scopeKey = task-name) at the scope: none MID.
-	ctx.Params["task-name"] = "refine-acceptance-criteria"
+	ctx.Params["task-name"] = "find-open-questions"
 	ctx.Params["category"] = "human"
 	// acceptance-criteria-preparer's body references ${parsed-concepts}
 	// (load-bearing); parse-ticket seeds it in production.

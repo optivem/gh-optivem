@@ -133,6 +133,8 @@ func TestRegisterAll_AllActionsRegistered(t *testing.T) {
 		"validate-channels-registered",
 		"resolve-channel",
 		"move-to-in-refinement",
+		"mark-business-needs-prepared",
+		"return-to-selected",
 		"move-to-ready",
 		"move-to-in-progress",
 		"move-to-in-acceptance",

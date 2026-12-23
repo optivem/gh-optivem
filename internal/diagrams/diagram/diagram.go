@@ -61,7 +61,7 @@ var processOrder = []string{
 	// TOP — legacy baseline (`gh optivem characterize`)
 	"characterize",
 	// CYCLE
-	"refine-backlog-item",
+	"prepare-business-needs",
 	"change-system-behavior",
 	"cover-system-behavior",
 	"redesign-system-structure",
@@ -92,7 +92,7 @@ var processOrder = []string{
 	"fix-unexpected-failing-tests",
 	"refactor-tests",
 	"refactor-system",
-	"refine-acceptance-criteria",
+	"find-open-questions",
 	// MID — command tasks
 	"compile-tests",
 	"build-system",

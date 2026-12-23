@@ -14,12 +14,9 @@ package orchestrate
 import "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 
 // The agents of the autonomous session. There is none for the acceptance
-// criteria yet (#456 step 6), so nothing takes a story from Selected or sets
-// Business Needs Prepared. The refine-ticket process (process-flow.yaml,
-// optivem/gh-optivem#569) does the step in one go, though no command enters it
-// yet: it holds the story in Business Needs In Preparation while an agent
-// prepares, the Three Amigos discover, the agent writes up what they settled
-// and they approve, then sets Acceptance Criteria Approved, the queue the
+// criteria yet (#456 step 6): the refine-ticket process (process-flow.yaml,
+// optivem/gh-optivem#587) takes a story from Selected, though no command enters
+// it yet. Its last status, Acceptance Criteria Approved, is the queue the
 // acceptance tests writer below takes from.
 const (
 	AcceptanceTestsWriter = "acceptance-tests-writer"

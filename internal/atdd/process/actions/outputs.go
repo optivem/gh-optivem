@@ -166,7 +166,7 @@ func (a actions) validateOutputsAndScopes(ctx *statemachine.Context) statemachin
 	}
 
 	// 3. Scope check (no-op when the dispatching node is not a
-	// writing-agent MID — refine-acceptance-criteria declares
+	// writing-agent MID — find-open-questions declares
 	// scope: none in prompt frontmatter and has no inline read/write,
 	// so Engine.Scope returns ok=false and the scope check is skipped).
 	_, write, ok := a.deps.Engine.Scope(taskName)

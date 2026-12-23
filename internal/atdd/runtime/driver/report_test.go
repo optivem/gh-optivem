@@ -215,8 +215,8 @@ func (f *failOnRead) Read([]byte) (int, error) {
 	return 0, errors.New("stdin read in headless run")
 }
 
-// #182: the service tasks that ask a human (HUMAN_REVIEW, record-refinement-
-// feedback) must end the headless run with needs-approval naming the node,
+// #182: the service tasks that ask a human (HUMAN_REVIEW, confirm-use-case-
+// and-related) must end the headless run with needs-approval naming the node,
 // never read stdin (EOF would read as "no issues").
 func TestHeadlessPrompter_ServiceTasksEndNeedsApprovalNamingNode(t *testing.T) {
 	const src = `
@@ -229,16 +229,16 @@ processes:
         type: service-task
         action: record-human-review-issues
         name: "Human Review"
-      - id: RECORD_REFINEMENT_FEEDBACK
+      - id: CONFIRM_USE_CASE
         type: service-task
-        action: record-refinement-feedback
-        name: "Feedback"
+        action: confirm-use-case-and-related
+        name: "Confirm"
       - id: END
         type: end-event
         name: "End"
     sequence-flows:
-      - {from: HUMAN_REVIEW, to: RECORD_REFINEMENT_FEEDBACK}
-      - {from: RECORD_REFINEMENT_FEEDBACK, to: END}
+      - {from: HUMAN_REVIEW, to: CONFIRM_USE_CASE}
+      - {from: CONFIRM_USE_CASE, to: END}
 `
 	eng, err := statemachine.LoadBytes([]byte(src))
 	if err != nil {
@@ -252,10 +252,10 @@ processes:
 	}
 	wrapHeadlessGateNames(eng)
 
-	for _, id := range []string{"HUMAN_REVIEW", "RECORD_REFINEMENT_FEEDBACK"} {
+	for _, id := range []string{"HUMAN_REVIEW", "CONFIRM_USE_CASE"} {
 		ctx := statemachine.NewContext()
-		// The feedback is only asked for after a round that prepared.
-		ctx.Set(actions.CtxKeyRefinementPrepared, true)
+		// The person is only asked about a use case somebody proposed.
+		ctx.Set(actions.CtxKeyUseCase, "UC-012")
 		out := eng.Processes["main"].Nodes[id].Fn(ctx)
 		var pending *PendingHumanError
 		if !errors.Is(out.Err, ErrPendingHuman) || !errors.As(out.Err, &pending) || pending.Gate != id || pending.Question == "" {

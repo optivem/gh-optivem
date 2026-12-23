@@ -174,15 +174,13 @@ func RegisterAll(r *Registry, deps Deps) {
 	// next pass or phase. See review.go.
 	r.Register("request-review-revision", a.requestReviewRevision)
 	r.Register("summarize-review", a.summarizeReview)
-	// Align loop in refine-backlog-item (plan 20261109-1255). record-
-	// refinement-feedback hands the Three Amigos' answer and the preparer's
-	// open questions to the next round; report-unresolved-refinement prints
-	// them when the round cap halts the loop. See refinement.go.
+	// prepare-business-needs (optivem/gh-optivem#569, #587): the preparer's copy
+	// of the ticket and its findings, put on the ticket. See refinement_file.go.
 	r.Register("write-refinement-file", a.writeRefinementFile)
-	r.Register("write-agreed-criteria", a.writeAgreedCriteria)
 	r.Register("record-preparation", a.recordPreparation)
-	r.Register("record-refinement-feedback", a.recordRefinementFeedback)
-	r.Register("report-unresolved-refinement", a.reportUnresolvedRefinement)
+	for step, m := range heldMoves {
+		r.Register(step, a.moveHeld(step, m.from, m.to))
+	}
 	// refine-ticket's use case proposal (optivem/gh-optivem#297): the person
 	// confirms or corrects the preparer's use case and close ready stories.
 	r.Register("confirm-use-case-and-related", a.confirmUseCaseAndRelated)
