@@ -156,15 +156,27 @@ const javaHomeLine = `export JAVA_HOME="/c/Program Files/Java/jdk-25"`
 
 func TestVerifyVersion_PointsAtTheInstalledJDK(t *testing.T) {
 	foundJDK(t)
-	// No java on PATH at all.
-	t.Setenv("PATH", t.TempDir())
-	err := toolchainsFor([]string{projectconfig.LangJava})[0].verifyVersion(testTemplateManifest(t))
-	if err == nil {
-		t.Fatal("the check still fails")
+	cases := []struct{ name, stub, want string }{
+		{"no java on PATH", "", "java not found on PATH"},
+		{"another version", `echo 'openjdk version "21.0.2"'`, "found version 21, need 25"},
+		// macOS has a java on PATH that only fails when no JDK is registered.
+		{"a java that does not run", "echo Unable to locate a Java Runtime.\nexit 1", "Unable to locate a Java Runtime"},
 	}
-	wantAll(t, err.Error(), "java not found on PATH", javaHomeLine, `export PATH="$JAVA_HOME/bin:$PATH"`)
-	if strings.Contains(err.Error(), "Download:") || strings.Contains(err.Error(), "winget") {
-		t.Errorf("still says to install:\n%s", err)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := mkPathDir(t)
+			if c.stub != "" {
+				writeStub(t, dir, "java", c.stub)
+			}
+			err := toolchainsFor([]string{projectconfig.LangJava})[0].verifyVersion(testTemplateManifest(t))
+			if err == nil {
+				t.Fatal("the check still fails")
+			}
+			wantAll(t, err.Error(), c.want, javaHomeLine, `export PATH="$JAVA_HOME/bin:$PATH"`)
+			if strings.Contains(err.Error(), "Download:") || strings.Contains(err.Error(), "winget") {
+				t.Errorf("still says to install:\n%s", err)
+			}
+		})
 	}
 }
 

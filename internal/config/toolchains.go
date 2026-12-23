@@ -195,11 +195,7 @@ func (tc toolchain) verifyVersion(m *TemplateManifest) error {
 		return errors.New(tc.bin + " not found on PATH.\n    " + tc.remedy(m))
 	}
 	if err := tc.version(m).run(execRun); err != nil {
-		var mismatch *versionMismatchError
-		if errors.As(err, &mismatch) {
-			return fmt.Errorf("%w.\n    %s", err, tc.remedy(m))
-		}
-		return fmt.Errorf("%w.\n    %s", err, tc.installHint(m))
+		return fmt.Errorf("%w.\n    %s", err, tc.remedy(m))
 	}
 	return nil
 }
