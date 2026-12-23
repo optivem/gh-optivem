@@ -150,3 +150,8 @@ func FailingTests(cfg *projectconfig.Config, repoPath string, since time.Time) (
 	}
 	return names, nil
 }
+
+// BrokenEnvironment tells whether a failing test's message shows a broken test
+// environment (a browser that did not launch, a crash, an unreachable system),
+// and names it: then it says nothing about the system or the tests.
+func BrokenEnvironment(detail string) (label string, broken bool) { return matchCrash(detail) }

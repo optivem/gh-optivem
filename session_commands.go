@@ -95,11 +95,14 @@ to an agent.
 Before a ticket enters Acceptance Tests In Review, the switched-on system tests
 must pass on its draft. localStackGate in .claude/optivem.json says where: run
 runs them here, on the draft commit; ci (the default) waits up to 3 hours for
-every acceptance stage workflow to pass on the draft commit, or on a later
-trunk commit that holds it. Red on the draft commit: the ticket goes back to
-Acceptance Criteria Approved with the failing tests named, for the acceptance
-tests writer. No result, or red only on a later commit: the session stops with
-an error and the ticket stays where it is. It never starts a workflow.
+the acceptance stage to pass on the draft commit, or on a later trunk commit
+that holds it: the workflows of the system test language when the draft changed
+only the project's test folders, else every one. Red on the draft commit: the
+ticket goes back to Acceptance Criteria Approved with the failing tests named,
+for the acceptance tests writer. No result, or a red the draft may not have
+caused (on a later commit, in tests that failed before it, on a broken
+environment): the session stops with an error and the ticket stays where it is.
+It never starts a workflow.
 
 The checkout must be clean before a new ticket; the session commits and pushes
 to trunk.`,

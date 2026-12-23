@@ -1523,7 +1523,7 @@ func (r *Real) recordTests(ctx context.Context, job *Job) error {
 		return fmt.Errorf("read the comments of #%s: %w", job.Ticket.ID, err)
 	}
 	var names []string
-	for _, n := range strings.Split(job.Values[OutputTestNames], ",") {
+	for _, n := range testNames(job) {
 		if n = strings.TrimSpace(n); n != "" {
 			names = append(names, n)
 		}
@@ -1601,6 +1601,8 @@ func (r *Real) resume(ctx context.Context, job *Job) error {
 				return fmt.Errorf("the pushed commit %s of #%s disables no test with the reason %s, so its tests cannot be recorded", short(sha), job.Ticket.ID, disabledtests.Reason(job.Ticket.ID))
 			}
 			job.Values[OutputTestNames] = strings.Join(names, ",")
+			// The list itself: a name may hold a comma.
+			job.Outputs = map[string][]string{OutputTestNames: names}
 		}
 		fmt.Fprintf(r.Out, "#%s: its %s commit %s is on %s.\n", job.Ticket.ID, strings.ToLower(what), short(sha), trunk)
 		return nil

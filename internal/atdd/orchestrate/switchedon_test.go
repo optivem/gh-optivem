@@ -18,8 +18,9 @@ import (
 // run are stubbed, git is real.
 type draftRig struct {
 	*Real
-	board        *boardStub
-	draft, later string
+	board *boardStub
+	// before is the trunk commit before the draft.
+	before, draft, later string
 	// runs per workflow (gh run list), junit per run id ("" : no artifact).
 	workflows string
 	runs      map[string]string
@@ -62,6 +63,7 @@ func newDraftRig(t *testing.T, setting string) *draftRig {
 	}
 	write(t, d.Dir, "tests.yaml", "suites:\n  - id: acceptance\n    name: acceptance\n    command: x\n    path: .\n    testReportPath: r\n    testCountPath: report.xml\n")
 	write(t, d.Dir, ".gitignore", "report.xml\n")
+	d.before = pushCommit(t, d.Real, "system-test/Base.java", "class Base {}", "Before")
 	d.draft = pushCommit(t, d.Real, "system-test/PayTest.java", draftTest, "Acceptance tests for #4 Pay")
 	d.later = pushCommit(t, d.Real, "other.txt", "x", "Acceptance tests for #41 Other")
 	d.pause = func(context.Context, time.Duration) error { d.waits++; return nil }
@@ -121,7 +123,7 @@ func ghRunJSON(id int, sha, conclusion string) string {
 
 const (
 	junitGreen = `<testsuite><testcase name="viewOrder" classname="OrderTest"/></testsuite>`
-	junitRed   = `<testsuite><testcase name="viewOrder" classname="OrderTest"><failure/></testcase><testcase name="ok"/></testsuite>`
+	junitRed   = `<testsuite><testcase name="viewOrder" classname="OrderTest"><failure message="Timeout 30000ms exceeded"/></testcase><testcase name="ok"/></testsuite>`
 	composeWF  = "java-acceptance-stage-docker-compose"
 )
 
@@ -164,13 +166,29 @@ func TestSwitchedOnTests_InThePipeline(t *testing.T) {
 			d.junit["1"] = "<testsuite>"
 		}},
 		"runs that cannot be listed": {wantErr: "HTTP 502", set: func(d *draftRig) { d.ghErr["run list"] = errors.New("HTTP 502") }},
-		"one variant has not run": {wantErr: "dotnet-acceptance-stage", set: func(d *draftRig) {
-			d.workflows = strings.Replace(d.workflows, "[", `[{"name":"dotnet-acceptance-stage","state":"active"},`, 1)
+		"one required variant has not run": {wantErr: "multitier-java-acceptance-stage", set: func(d *draftRig) {
+			d.workflows = strings.Replace(d.workflows, "[", `[{"name":"multitier-java-acceptance-stage","state":"active"},`, 1)
 			d.runs[composeWF] = "[" + ghRunJSON(1, d.draft, "success") + "]"
 			d.junit["1"] = junitGreen
 		}},
 		"a disabled variant": {wantErr: "not active", set: func(d *draftRig) {
 			d.workflows = strings.Replace(d.workflows, "active", "disabled_manually", 1)
+		}},
+		"only skipped tests": {wantErr: "hold no test that ran", set: func(d *draftRig) {
+			d.runs[composeWF] = "[" + ghRunJSON(1, d.draft, "success") + "]"
+			d.junit["1"] = `<testsuite><testcase name="viewOrder"><skipped/></testcase></testsuite>`
+		}},
+		"only tests that failed before the draft": {wantErr: "already failed before the draft", set: func(d *draftRig) {
+			d.runs[composeWF] = "[" + ghRunJSON(5, d.draft, "failure") + "," + ghRunJSON(4, d.before, "success") + "," + ghRunJSON(3, d.before, "failure") + "]"
+			d.junit["5"], d.junit["3"] = junitRed, junitRed
+		}},
+		"failed before the draft, but green on a later commit": {set: func(d *draftRig) {
+			d.runs[composeWF] = "[" + ghRunJSON(6, d.later, "success") + "," + ghRunJSON(5, d.draft, "failure") + "," + ghRunJSON(3, d.before, "failure") + "]"
+			d.junit["6"], d.junit["5"], d.junit["3"] = junitGreen, junitRed, junitRed
+		}},
+		"infrastructure is not blamed on the draft": {wantErr: "connection refused", set: func(d *draftRig) {
+			d.runs[composeWF] = "[" + ghRunJSON(1, d.draft, "failure") + "]"
+			d.junit["1"] = `<testsuite><testcase name="viewOrder"><error message="java.net.ConnectException: no"/></testcase></testsuite>`
 		}},
 		"no acceptance stage": {wantErr: "no workflow", set: func(d *draftRig) { d.workflows = `[{"name":"commit-stage","state":"active"}]` }},
 	} {
@@ -332,5 +350,151 @@ func TestResume_ARedraftThatChangedOnlyADriver(t *testing.T) {
 	job := &Job{Setting: Setting{Agent: AcceptanceTestsWriter}, Ticket: Ticket{ID: "4"}, Values: map[string]string{}}
 	if err := d.resume(context.Background(), job); err != nil || job.Values[OutputTestNames] != "shouldPay" {
 		t.Errorf("names = %q, %v", job.Values[OutputTestNames], err)
+	}
+}
+
+func workflowsJSON(names ...string) string {
+	var out []string
+	for _, n := range names {
+		out = append(out, fmt.Sprintf(`{"name":%q,"state":"active"}`, n))
+	}
+	return "[" + strings.Join(out, ",") + "]"
+}
+
+// The pipeline skips a variant whose tests and images did not change, so a
+// draft that changed only this project's tests needs only the variants its
+// tests run on; the others would never have a result.
+func TestSwitchedOnTests_OnlyTheVariantsTheDraftCanChange(t *testing.T) {
+	const mono, multi, other = "monolith-java-acceptance-stage-docker-compose", "multitier-java-acceptance-stage-docker-compose", "monolith-dotnet-acceptance-stage-docker-compose"
+	green := func(d *draftRig, wfs ...string) {
+		for i, wf := range wfs {
+			d.runs[wf] = "[" + ghRunJSON(i+1, d.draft, "success") + "]"
+			d.junit[fmt.Sprint(i+1)] = junitGreen
+		}
+	}
+	t.Run("only its own tests changed", func(t *testing.T) {
+		d := newDraftRig(t, "")
+		var out strings.Builder
+		d.Out = &out
+		d.workflows = strings.Replace(workflowsJSON(mono, multi, other), `"monolith-dotnet-acceptance-stage-docker-compose","state":"active"`, `"monolith-dotnet-acceptance-stage-docker-compose","state":"disabled_manually"`, 1)
+		green(d, mono)
+		if err := d.check(); err == nil || !strings.Contains(err.Error(), multi) || strings.Contains(err.Error(), other) {
+			t.Fatalf("both java variants are required: %v", err)
+		}
+		green(d, mono, multi)
+		if err := d.check(); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), other) || !strings.Contains(out.String(), "java") {
+			t.Errorf("the variants left out are named: %s", out.String())
+		}
+	})
+	t.Run("a file elsewhere changed", func(t *testing.T) {
+		d := newDraftRig(t, "")
+		d.workflows = workflowsJSON(mono, other)
+		// Two commits of one push: only the first changed a file elsewhere.
+		pushCommit(t, d.Real, "docker/stub.json", "{}", "Stub for #4")
+		d.draft = pushCommit(t, d.Real, "system-test/B.java", "class B {}", "Acceptance tests for #4 Pay")
+		green(d, mono)
+		if err := d.check(); err == nil || !strings.Contains(err.Error(), other) {
+			t.Fatalf("every variant is required: %v", err)
+		}
+	})
+	t.Run("no variant names the language", func(t *testing.T) {
+		d := newDraftRig(t, "")
+		d.workflows = workflowsJSON("a-acceptance-stage", "b-acceptance-stage")
+		green(d, "a-acceptance-stage")
+		if err := d.check(); err == nil || !strings.Contains(err.Error(), "b-acceptance-stage") {
+			t.Fatalf("every variant is required: %v", err)
+		}
+	})
+}
+
+func TestSwitchedOnTests_OnlyTheTestsTheDraftBrokeAreSentBack(t *testing.T) {
+	d := newDraftRig(t, "")
+	d.runs[composeWF] = "[" + ghRunJSON(5, d.draft, "failure") + "," + ghRunJSON(3, d.before, "failure") + "]"
+	d.junit["3"] = junitRed
+	d.junit["5"] = `<testsuite><testcase name="viewOrder" classname="OrderTest"><failure message="x"/></testcase><testcase name="pay"><failure message="x"/></testcase></testsuite>`
+	f, red := IsRed(d.check())
+	if !red || !strings.Contains(f.Reason, "- pay in") || strings.Contains(f.Reason, "viewOrder") {
+		t.Errorf("failure = %v", f)
+	}
+}
+
+// A second draft that leaves the first one's tests broken goes back again: they
+// did fail before it, but by the ticket's own doing.
+func TestSwitchedOnTests_ASecondDraftStillRedIsSentBackAgain(t *testing.T) {
+	d := newDraftRig(t, "")
+	first := d.draft
+	sentBackJob(d)
+	d.draft = pushCommit(t, d.Real, "system-test/Driver.java", "class Driver {}", "Acceptance tests for #4 Pay")
+	d.runs[composeWF] = "[" + ghRunJSON(7, d.draft, "failure") + "," + ghRunJSON(6, d.later, "failure") + "," + ghRunJSON(5, first, "failure") + "," + ghRunJSON(3, d.before, "success") + "]"
+	d.junit["7"], d.junit["6"], d.junit["5"], d.junit["3"] = junitRed, junitRed, junitRed, junitGreen
+	if f, red := IsRed(d.check()); !red || !strings.Contains(f.Reason, "viewOrder") || !strings.Contains(f.Reason, d.draft) {
+		t.Errorf("failure = %v", f)
+	}
+}
+
+func sentBackJob(d *draftRig) *Job {
+	f, _ := IsRed(brokenByDraft(d.draft, []string{"viewOrder"}))
+	d.board.timed = []tracker.Comment{{Body: SentBack(f)}}
+	return &Job{Setting: Setting{Agent: AcceptanceTestsWriter}, Ticket: Ticket{ID: "4"}, Values: map[string]string{}}
+}
+
+// A Playwright title may hold a comma: it is one name on the whole way back,
+// so its test never reaches trunk enabled.
+func TestReopenDraft_ATitleWithACommaIsOneName(t *testing.T) {
+	d := newDraftRig(t, "")
+	var out strings.Builder
+	d.Out = &out
+	spec := "test('pays, then ships', async () => {\n    test.skip(true, '#4');\n    go();\n});\n"
+	d.draft = pushCommit(t, d.Real, "system-test/pay.spec.ts", spec, "Acceptance tests for #4 Pay")
+	j := sentBackJob(d)
+	if err := d.reopenDraft(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	// As the writer's output command splits it.
+	names, err := d.withReopened(*j, []string{"pays", "then ships"})
+	if err != nil || strings.Join(names, "|") != "shouldPay|pays, then ships" {
+		t.Fatalf("names = %q, %v", names, err)
+	}
+	j.Outputs = map[string][]string{OutputTestNames: names}
+	if err := d.disableTests(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	if src, _ := os.ReadFile(filepath.Join(d.Dir, "system-test", "pay.spec.ts")); string(src) != spec {
+		t.Errorf("not disabled again:\n%s", src)
+	}
+	d.board.timed = nil
+	if err := d.recordTests(context.Background(), j); err != nil || !strings.Contains(d.board.timed[0].Body, "\npays, then ships\n") {
+		t.Errorf("recorded %v, %v", d.board.timed, err)
+	}
+	if err := os.Remove(filepath.Join(d.Dir, "system-test", "pay.spec.ts")); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := d.withReopened(*j, nil); err != nil || strings.Join(names, "|") != "shouldPay" || !strings.Contains(out.String(), "pays, then ships") {
+		t.Errorf("a removed test is stated: %q, %v\n%s", names, err, out.String())
+	}
+}
+
+func TestReopenDraft_ContinuesFromTestsAlreadyEnabled(t *testing.T) {
+	d := newDraftRig(t, "")
+	enabled := strings.Replace(draftTest, "    @Disabled(\"#4\")\n", "", 1)
+	write(t, d.Dir, "system-test/PayTest.java", enabled)
+	j := sentBackJob(d)
+	if err := d.reopenDraft(context.Background(), j); err != nil || j.Failure == "" || j.Values[OutputTestNames] != "shouldPay" {
+		t.Errorf("enabled and uncommitted: continue: %+v, %v", j, err)
+	}
+	if _, err := d.git(context.Background(), "commit", "-q", "-am", "local"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.reopenDraft(context.Background(), sentBackJob(d)); err == nil || !strings.Contains(err.Error(), "enabled in a commit") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := d.git(context.Background(), "reset", "-q", "--hard", d.before); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.reopenDraft(context.Background(), sentBackJob(d)); err == nil || !strings.Contains(err.Error(), "pull trunk") {
+		t.Errorf("err = %v", err)
 	}
 }
