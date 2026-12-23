@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mattn/go-isatty"
@@ -139,7 +140,11 @@ func newCloudScriptCmd(name string) *cobra.Command {
 	if cloudSystemCommands[name] {
 		use = name + " [--system <name>] [script args...]"
 		short = "Run the bundled " + script + " for the system you select"
-		example = fmt.Sprintf("  gh optivem cloud %s\n  gh optivem cloud %s --system shop --yes", name, name)
+		example = fmt.Sprintf("  gh optivem cloud %s\n  gh optivem cloud %s --system shop", name, name)
+		// Only the setup script takes --yes: teardown-gcp.sh rejects it.
+		if name == "setup" {
+			example += " --yes"
+		}
 	}
 	cmd := &cobra.Command{
 		Use:                use,
@@ -185,7 +190,13 @@ type cloudRun struct {
 // selected system, the others in the current directory.
 func runCloudScript(name string, args []string, r cloudRun) error {
 	var repo string
+	var env []string
 	if cloudSystemCommands[name] {
+		// Checked before the question: these would override its answer.
+		var err error
+		if env, err = cloudsetup.SystemEnv(os.Environ()); err != nil {
+			return err
+		}
 		system, rest, err := selectCloudSystem(name, args, r)
 		if err != nil {
 			return err
@@ -199,7 +210,7 @@ func runCloudScript(name string, args []string, r cloudRun) error {
 		}
 		repo = cwd
 	}
-	arch, lang, err := cloudRepoFlavor(repo)
+	arch, lang, err := cloudRepoFlavor(repo, cloudSystemCommands[name])
 	if err != nil {
 		return err
 	}
@@ -207,6 +218,7 @@ func runCloudScript(name string, args []string, r cloudRun) error {
 		Command:  name,
 		RepoDir:  repo,
 		Args:     args,
+		Env:      env,
 		Rewrites: cloudsetup.Rewrites(arch, lang),
 		Stdin:    r.stdin,
 		Stdout:   r.stdout,
@@ -221,7 +233,7 @@ func selectCloudSystem(name string, args []string, r cloudRun) (cloudsetup.Syste
 	if err != nil {
 		return cloudsetup.System{}, nil, err
 	}
-	systems, err := cloudSystems()
+	systems, err := cloudSystems(r.stdout)
 	if err != nil {
 		return cloudsetup.System{}, nil, err
 	}
@@ -237,8 +249,9 @@ func selectCloudSystem(name string, args []string, r cloudRun) (cloudsetup.Syste
 }
 
 // cloudSystems returns the systems to choose from: the workspace repos that
-// have a cloud.yaml, or the current repo when there is no workspace.
-func cloudSystems() ([]cloudsetup.System, error) {
+// have a cloud.yaml, or the current repo when there is no workspace. It says on
+// out when the current repo is a workspace repo left out.
+func cloudSystems(out io.Writer) ([]cloudsetup.System, error) {
 	scope, err := workspace.Resolve(workspace.FlagAll)
 	if errors.Is(err, workspace.ErrNoWorkspaceFile) {
 		scope, err = workspace.Resolve("")
@@ -254,10 +267,32 @@ func cloudSystems() ([]cloudsetup.System, error) {
 	if err != nil {
 		return nil, err
 	}
+	sayCurrentRepoLeftOut(out, scope.Folders, systems)
 	if len(systems) == 0 {
 		return nil, fmt.Errorf("no repo of %s has a cloud.yaml: add one to the system's repo (see docs/cloud-setup.md)", scope.SourceFile)
 	}
 	return systems, nil
+}
+
+// sayCurrentRepoLeftOut says why the current folder's repo is not offered when
+// it is a workspace repo without a cloud.yaml.
+func sayCurrentRepoLeftOut(out io.Writer, folders []string, offered []cloudsetup.System) {
+	current, err := workspace.Resolve("")
+	if err != nil {
+		return // not in a git repo: there is no current repo to miss
+	}
+	here, err := os.Stat(current.Root)
+	if err != nil {
+		return
+	}
+	isHere := func(dir string) bool {
+		info, err := os.Stat(dir)
+		return err == nil && os.SameFile(here, info)
+	}
+	if slices.ContainsFunc(offered, func(s cloudsetup.System) bool { return isHere(s.Dir) }) || !slices.ContainsFunc(folders, isHere) {
+		return
+	}
+	fmt.Fprintf(out, "%s (the current repo) is not offered: it has no cloud.yaml.\n", filepath.Base(current.Root))
 }
 
 // cloudRepoFlavor returns the architecture and (multitier: backend) language
@@ -265,13 +300,19 @@ func cloudSystems() ([]cloudsetup.System, error) {
 // of many configs, such as shop, runs the scripts as they are). A relative
 // config the user named is read in that repo. A named config that is missing,
 // and any config that does not load, is an error, never a silent run without
-// rewrites.
-func cloudRepoFlavor(repo string) (arch, lang string, err error) {
+// rewrites. With ownRepoOnly (a run on one chosen system), a named config
+// outside that repo is an error: it describes another system.
+func cloudRepoFlavor(repo string, ownRepoOnly bool) (arch, lang string, err error) {
 	path, explicit := projectconfig.ResolvePath(projectConfigPath)
 	if !explicit {
 		path = filepath.Join(repo, projectconfig.Path)
 	} else if !filepath.IsAbs(path) {
 		path = filepath.Join(repo, path)
+	}
+	if explicit && ownRepoOnly {
+		if rel, err := filepath.Rel(repo, path); err != nil || !filepath.IsLocal(rel) {
+			return "", "", fmt.Errorf("the config %s (--config or $%s) is outside %s, the repo of the chosen system, so nothing was run: unset it, or name a config inside that repo", path, projectconfig.EnvVar, repo)
+		}
 	}
 	cfg, err := projectconfig.LoadFromPath(path)
 	if !explicit && errors.Is(err, fs.ErrNotExist) {

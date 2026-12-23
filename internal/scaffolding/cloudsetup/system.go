@@ -18,6 +18,47 @@ const SystemFlag = "--system"
 // settingsFile is the file that marks a repo as set up for the cloud.
 const settingsFile = "cloud.yaml"
 
+// retargetingEnv are the variables the bundled scripts, or gh, take instead of
+// what they read from the repo: each can point a run at another system.
+var retargetingEnv = []string{"GH_REPO", "REPO", "PROJECT_ID", "MAIN_PROJECT_ID", "SYSTEM", "REGION", "CLOUD_SETTINGS_FILE"}
+
+// gitRepoEnv are the variables that make git, and so gh, work on another repo
+// than the current folder's (a git hook sets them).
+var gitRepoEnv = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"}
+
+// SystemEnv returns the environment of a run on one chosen system: environ
+// without the git variables. A set variable that would override the choice is
+// an error naming it, never dropped silently.
+func SystemEnv(environ []string) ([]string, error) {
+	// Windows matches variable names whatever their case.
+	is := func(name string, names []string) string {
+		for _, n := range names {
+			if n == name || (goos == "windows" && strings.EqualFold(n, name)) {
+				return n
+			}
+		}
+		return ""
+	}
+	var out, set []string
+	for _, kv := range environ {
+		name, value, _ := strings.Cut(kv, "=")
+		if is(name, gitRepoEnv) != "" {
+			continue
+		}
+		// The scripts read an empty variable as unset.
+		if found := is(name, retargetingEnv); found != "" && value != "" {
+			set = append(set, found)
+		}
+		out = append(out, kv)
+	}
+	if len(set) > 0 {
+		sort.Strings(set)
+		return nil, fmt.Errorf("%s set in the environment would point the script at another system than the one you choose, so nothing was run: unset %s and run again",
+			strings.Join(set, ", "), strings.Join(set, " "))
+	}
+	return out, nil
+}
+
 // System is one system a cloud command can work on: a repo, named by its folder.
 type System struct {
 	Name string

@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -235,6 +236,8 @@ type RunOptions struct {
 	RepoDir string
 	// Args are passed to the script unchanged.
 	Args []string
+	// Env is the script's environment (SystemEnv); nil: this process's.
+	Env []string
 	// Rewrites are applied while extracting (Rewrites).
 	Rewrites [][2]string
 	// Bash is the bash to run the script with; "" looks it up on PATH.
@@ -283,7 +286,11 @@ func Run(bundle fs.FS, o RunOptions) error {
 	}
 	cmd := exec.Command(bash, append([]string{filepath.ToSlash(filepath.Join(tmp, script))}, o.Args...)...)
 	cmd.Dir = repo
-	cmd.Env = append(os.Environ(), RepoRootEnv+"="+filepath.ToSlash(repo))
+	env := o.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	cmd.Env = append(slices.Clip(env), RepoRootEnv+"="+filepath.ToSlash(repo))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = o.Stdin, o.Stdout, o.Stderr
 	return cmd.Run()
 }

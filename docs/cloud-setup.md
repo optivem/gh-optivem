@@ -11,7 +11,7 @@ A repo scaffolded by `gh optivem init` runs its commit stage and Docker Compose 
 
 Until you finish this guide, those stages fail at their first GCP step, and `init` skips verifying them (see [Troubleshooting](#troubleshooting)).
 
-The setup is scripted, and gh-optivem carries the scripts: your repo holds no copy of them. Each command runs the script gh-optivem bundles from a fresh temp folder, against the repo you run it in (its `cloud.yaml` and local hooks). Terraform state is remote, so nothing is kept locally:
+The setup is scripted, and gh-optivem carries the scripts: your repo holds no copy of them. Each command runs the script gh-optivem bundles from a fresh temp folder, against the repo of the system you select (`view-all` and `teardown-all`: the current repo), using its `cloud.yaml` and local hooks. Terraform state is remote, so nothing is kept locally:
 
 - `gh optivem cloud setup` runs `setup-gcp.sh`, which creates everything below.
 - `gh optivem cloud teardown` runs `teardown-gcp.sh`, which removes it all again.
@@ -24,7 +24,9 @@ The setup is scripted, and gh-optivem carries the scripts: your repo holds no co
 
 Arguments after the command go to the script (`gh optivem cloud setup --yes`), and so do environment variables (`FLAVORS=multitier-java gh optivem cloud setup`). The scripts use Terraform configuration and helper scripts (`terraform/`); the bundled [`terraform/README.md`](../internal/scaffolding/cloudsetup/bundle/terraform/README.md) is the deep reference for naming, state, cost and troubleshooting.
 
-Run every command below from the root of the repo that holds `acceptance-stage.yml`.
+Run every `gh` command below from the root of the repo that holds `acceptance-stage.yml`; `gh optivem cloud setup`, `teardown` and `domains` ask which system, so they work from any folder. With a workspace, the repo must have a `cloud.yaml` before it is offered (for example just `system: <name>`, see [step 2](#2-choose-the-system-name)), also to tear down a system set up earlier without one.
+
+So that the environment cannot override your choice, those three commands drop the git variables (`GIT_DIR`, `GIT_WORK_TREE`, ...) and stop with an error when `GH_REPO`, `REPO`, `PROJECT_ID`, `MAIN_PROJECT_ID`, `SYSTEM`, `REGION` or `CLOUD_SETTINGS_FILE` is set, or when `--config` / `$GH_OPTIVEM_CONFIG` names a file outside the chosen repo.
 
 ## 1. Prerequisites
 
@@ -60,7 +62,7 @@ By default, the name comes from the **GitHub repo name**, not from `init --syste
 system: bookshop
 ```
 
-`cloud.yaml` is optional and also sets the database, sign-in, region, kill-switch amount, Cloud Run sizes and custom domains; every key and its default is under [Cloud settings](../internal/scaffolding/cloudsetup/bundle/terraform/README.md#cloud-settings-cloudyaml).
+Without a workspace, `cloud.yaml` is optional; with one, the repo needs it to be offered. It also sets the database, sign-in, region, kill-switch amount, Cloud Run sizes and custom domains; every key and its default is under [Cloud settings](../internal/scaffolding/cloudsetup/bundle/terraform/README.md#cloud-settings-cloudyaml).
 
 **Keep it short.** Cloud Run limits service names to 49 characters, and the longest name is the production frontend:
 
