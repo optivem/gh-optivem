@@ -60,11 +60,22 @@ func ReadPreparation(ctx context.Context, t Tracker, handle string) (p Preparati
 }
 
 // WritePreparation puts p on the ticket identified by handle: it replaces the
-// ticket's preparation comment, or adds one when there is none. The body is
-// never touched.
-func WritePreparation(ctx context.Context, t Tracker, handle string, p Preparation) error {
-	if err := writeMarked(ctx, t, handle, preparationMarker, p.String()); err != nil {
-		return fmt.Errorf("write the preparation on the ticket: %w", err)
+// ticket's preparation comment, or adds one when there is none. One that holds
+// text outside its parts stays on the ticket and kept says so (replaceMarked).
+// The body is never touched.
+func WritePreparation(ctx context.Context, t Tracker, handle string, p Preparation) (kept string, err error) {
+	old, _, err := readMarked(ctx, t, handle, preparationMarker)
+	if err == nil {
+		kept, err = replaceMarked(ctx, t, handle, preparationKind, p.String(), old.Body)
 	}
-	return nil
+	if err != nil {
+		return "", fmt.Errorf("write the preparation on the ticket: %w", err)
+	}
+	return kept, nil
 }
+
+var preparationKind = markedKind{preparationMarker, preparationHeading, func(body string) (string, error) {
+	var p Preparation
+	err := parseParts(body, "preparation", p.parts())
+	return p.String(), err
+}}

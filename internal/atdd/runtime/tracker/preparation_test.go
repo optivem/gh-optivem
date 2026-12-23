@@ -49,7 +49,7 @@ func TestPreparation_RoundTrip(t *testing.T) {
 	want := tracker.Preparation{Today: "A fee per order.\n\nNo waiver.", Changes: "The fee is $6.", Conflicts: "UC-012.3 waives it\nBR-2 too",
 		OpenQuestions: "Which fee?", UseCase: "UC-012 - checkout", Boundaries: "a new provider"}
 	for range 2 { // the second write replaces the comment
-		if err := tracker.WritePreparation(ctx, tk, "h", want); err != nil {
+		if _, err := tracker.WritePreparation(ctx, tk, "h", want); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -68,7 +68,78 @@ func TestPreparation_RoundTrip(t *testing.T) {
 	if _, _, err := tracker.ReadPreparation(ctx, tk, "h"); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("err = %v; a failed read is never \"no preparation\"", err)
 	}
-	if err := tracker.WritePreparation(ctx, fakeTracker{}, "h", want); err == nil {
+	if _, err := tracker.WritePreparation(ctx, fakeTracker{}, "h", want); err == nil {
 		t.Error("a tracker with no comments must refuse")
 	}
+}
+
+// Text a person wrote where gh optivem keeps none stays on the ticket, in the
+// comment as they left it, headed as replaced. A comment with nothing of the
+// kind, also one a person edited within its parts, is replaced in place
+// (optivem/gh-optivem#593).
+func TestMarkedComments_KeepTextOutsideTheirParts(t *testing.T) {
+	ctx := context.Background()
+	draft := func(tk *commentTracker) error {
+		_, known, err := tracker.ReadCriteriaDraft(ctx, tk, "h")
+		if err != nil {
+			known = ""
+		}
+		_, err = tracker.WriteCriteriaDraft(ctx, tk, "h", tracker.CriteriaDraft{Criteria: "Scenario: a\n  Given b"}, known)
+		return err
+	}
+	for name, tc := range map[string]struct {
+		heading string
+		write   func(tk *commentTracker) error
+	}{
+		"preparation": {"### Business needs preparation", func(tk *commentTracker) error {
+			_, err := tracker.WritePreparation(ctx, tk, "h", tracker.Preparation{Today: "A fee."})
+			return err
+		}},
+		"example map": {"### Example map", func(tk *commentTracker) error {
+			_, err := tracker.WriteExampleMap(ctx, tk, "h", tracker.ExampleMap{Rules: "Rule: a\n- Example: b"})
+			return err
+		}},
+		"criteria draft": {"### Acceptance criteria draft", draft},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tk := &commentTracker{}
+			for range 2 {
+				if err := tc.write(tk); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(tk.cs) != 1 {
+				t.Fatalf("an unedited comment is not replaced in place: %+v", tk.cs)
+			}
+			tk.cs[0].Body = strings.Replace(tk.cs[0].Body, tc.heading+"\n", tc.heading+"\n\nAnn: ask the bank first.\n", 1)
+			for range 2 {
+				if err := tc.write(tk); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(tk.cs) != 2 || !strings.Contains(tk.cs[0].Body, "Ann: ask the bank first.") || !strings.Contains(tk.cs[0].Body, tc.heading+" (replaced)\n") || strings.Contains(tk.cs[1].Body, "Ann") {
+				t.Errorf("comments %+v", tk.cs)
+			}
+		})
+	}
+	t.Run("after the criteria", func(t *testing.T) {
+		tk := &commentTracker{}
+		if err := draft(tk); err != nil {
+			t.Fatal(err)
+		}
+		tk.cs[0].Body += "\nAnn: ask the bank first.\n"
+		d, known, err := tracker.ReadCriteriaDraft(ctx, tk, "h")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(d.Criteria, "\n```\n\nAnn: ask the bank first.") {
+			t.Errorf("the note reads as Gherkin:\n%s", d.Criteria)
+		}
+		if _, err := tracker.WriteCriteriaDraft(ctx, tk, "h", d, known); err != nil {
+			t.Fatal(err)
+		}
+		if again, _, err := tracker.ReadCriteriaDraft(ctx, tk, "h"); err != nil || again != d {
+			t.Errorf("%+v, %v", again, err)
+		}
+	})
 }

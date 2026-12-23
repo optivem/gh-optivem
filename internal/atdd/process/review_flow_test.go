@@ -25,7 +25,7 @@ func draftedStory(t *testing.T, body string) *bodyTracker {
 	t.Helper()
 	tk := discoveredStory(t)
 	tk.body, tk.status = body, tracker.StatusAcceptanceCriteriaDrafted
-	if err := tracker.WriteCriteriaDraft(context.Background(), tk, "h", tracker.CriteriaDraft{Mockups: draftMockup, Criteria: taggedCriteria}, ""); err != nil {
+	if _, err := tracker.WriteCriteriaDraft(context.Background(), tk, "h", tracker.CriteriaDraft{Mockups: draftMockup, Criteria: taggedCriteria}, ""); err != nil {
 		t.Fatal(err)
 	}
 	return tk
@@ -300,5 +300,51 @@ func TestReviewAcceptanceCriteria_Prompt(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q", want)
 		}
+	}
+}
+
+// A note a person writes in the draft comment, where the draft has no text,
+// survives whatever the review does with the draft.
+func TestReviewAcceptanceCriteria_ANoteInTheDraftCommentIsKept(t *testing.T) {
+	const heading, note = "### Acceptance criteria draft\n", "Ann: ask the bank first."
+	add := func(tk *bodyTracker) {
+		tk.cs[1].Body = strings.Replace(tk.cs[1].Body, heading, heading+"\n"+note+"\n", 1)
+	}
+	revise := change("one fee for", "a single fee for")
+	for name, tc := range map[string]struct {
+		during  bool // the note is written while the session is open
+		edit    func(string) string
+		reject  func(string, int) bool
+		answers []string
+	}{
+		"an approval":              {edit: revise},
+		"a revise":                 {edit: revise, reject: func(_ string, round int) bool { return round == 1 }, answers: []string{"more"}},
+		"a change made meanwhile":  {edit: revise, during: true},
+		"an approval, no revision": {edit: change("-", "-")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tk := draftedStory(t, noCriteriaBody)
+			if !tc.during {
+				add(tk)
+			}
+			r := &refineRig{tk: tk, reject: tc.reject, answers: tc.answers, agents: map[string]func(int, *statemachine.Context){reviewer: func(round int, ctx *statemachine.Context) {
+				if round > 1 {
+					return
+				}
+				writeWorkingFile(t, ctx, tc.edit(readWorkingFile(t, ctx)))
+				if tc.during {
+					add(tk)
+				}
+			}}}
+			if err := r.run(t, reviewProcess); err != nil {
+				t.Fatal(err)
+			}
+			if kept := commentWith(tk, "Acceptance criteria draft (replaced)"); !strings.Contains(kept, note) || len(tk.cs) != 3 {
+				t.Errorf("the note is gone: %+v", tk.cs)
+			}
+			if !strings.Contains(r.stderr, `headed "(replaced)"`) {
+				t.Errorf("nobody is told: %q", r.stderr)
+			}
+		})
 	}
 }

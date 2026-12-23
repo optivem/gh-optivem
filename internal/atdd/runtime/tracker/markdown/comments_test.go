@@ -67,7 +67,7 @@ func TestWritePreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, today := range []string{"first round", "second round"} {
-		if err := tracker.WritePreparation(ctx, tr, i.Handle, tracker.Preparation{Today: today}); err != nil {
+		if _, err := tracker.WritePreparation(ctx, tr, i.Handle, tracker.Preparation{Today: today}); err != nil {
 			t.Fatal(err)
 		}
 	}

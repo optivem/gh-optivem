@@ -168,9 +168,11 @@ func (a actions) recordDraft(ctx *statemachine.Context) statemachine.Outcome {
 	if d.Criteria, err = tagCriteria(d.Criteria, m.UseCase); err != nil {
 		return fail(err)
 	}
-	if err := tracker.WriteCriteriaDraft(context.Background(), a.deps.Tracker, handle, d, ""); err != nil {
+	kept, err := tracker.WriteCriteriaDraft(context.Background(), a.deps.Tracker, handle, d, "")
+	if err != nil {
 		return fail(err)
 	}
+	a.sayKept(kept)
 	fmt.Fprintln(a.deps.Out.Phase, "Wrote the acceptance criteria draft on the ticket.")
 	return statemachine.Outcome{}
 }

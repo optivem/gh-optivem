@@ -22,7 +22,7 @@ const (
 func discoveredStory(t *testing.T) *bodyTracker {
 	t.Helper()
 	tk := &bodyTracker{status: tracker.StatusBusinessNeedsDiscovered, body: refineStoryBody}
-	if err := tracker.WriteExampleMap(context.Background(), tk, "h", tracker.ExampleMap{UseCase: "UC-012", Rules: feeRule, Answered: waived + " - no"}); err != nil {
+	if _, err := tracker.WriteExampleMap(context.Background(), tk, "h", tracker.ExampleMap{UseCase: "UC-012", Rules: feeRule, Answered: waived + " - no"}); err != nil {
 		t.Fatal(err)
 	}
 	return tk

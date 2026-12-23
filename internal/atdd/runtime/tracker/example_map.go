@@ -108,11 +108,17 @@ func ExampleMapText(ctx context.Context, t Tracker, handle string) (string, erro
 
 // WriteExampleMap puts m on the ticket identified by handle as its one example
 // map comment. A different one of an earlier discovery may hold a person's
-// edits, so it stays on the ticket as a replaced map. The body is never
-// touched.
-func WriteExampleMap(ctx context.Context, t Tracker, handle string, m ExampleMap) error {
-	if err := replaceMarked(ctx, t, handle, exampleMapMarker, exampleMapHeading, m.String(), ""); err != nil {
-		return fmt.Errorf("write the example map on the ticket: %w", err)
+// edits, so it stays on the ticket as a replaced map and kept says so
+// (replaceMarked). The body is never touched.
+func WriteExampleMap(ctx context.Context, t Tracker, handle string, m ExampleMap) (kept string, err error) {
+	if kept, err = replaceMarked(ctx, t, handle, exampleMapKind, m.String(), ""); err != nil {
+		return "", fmt.Errorf("write the example map on the ticket: %w", err)
 	}
-	return nil
+	return kept, nil
 }
+
+var exampleMapKind = markedKind{exampleMapMarker, exampleMapHeading, func(body string) (string, error) {
+	var m ExampleMap
+	err := parseParts(body, "example map", m.parts())
+	return m.String(), err
+}}

@@ -45,6 +45,14 @@ func (a actions) writeRefinementFile(ctx *statemachine.Context) statemachine.Out
 	return statemachine.Outcome{}
 }
 
+// sayKept tells the person about a comment that stays on the ticket as replaced,
+// "" for none.
+func (a actions) sayKept(kept string) {
+	if kept != "" {
+		fmt.Fprintln(a.deps.Stderr, kept)
+	}
+}
+
 // ticketBody is the ticket's body, line endings normalized.
 func (a actions) ticketBody(ctx *statemachine.Context) (string, error) {
 	issue, err := issueFromContext(ctx)
@@ -108,9 +116,11 @@ func (a actions) recordPreparation(ctx *statemachine.Context) statemachine.Outco
 	p.Conflicts = unsettled(earlier.Conflicts, ctx.GetString("conflicts"))
 	p.Rules, p.Answered = earlier.Rules, earlier.Answered
 	p.OpenQuestions = unsettled(earlier.OpenQuestions, ctx.GetString(CtxKeyOpenQuestions))
-	if err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p); err != nil {
+	kept, err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p)
+	if err != nil {
 		return fail(err)
 	}
+	a.sayKept(kept)
 	for _, k := range []string{"product-today", "story-changes", "conflicts", CtxKeyOpenQuestions, CtxKeyUseCase, CtxKeyUseCaseWhy, CtxKeyRelatedStories, CtxKeyDesignBoundaries} {
 		ctx.Unset(k)
 	}

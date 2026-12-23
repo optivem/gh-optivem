@@ -48,23 +48,60 @@ func writeMarked(ctx context.Context, t Tracker, handle, marker, body string) er
 	return err
 }
 
+// markedKind is one of the comments people edit. render reads a comment of the
+// kind into its parts and writes them back: what gh optivem carries over.
+type markedKind struct {
+	marker, heading string
+	render          func(body string) (string, error)
+}
+
 // replaceMarked is writeMarked for a comment people edit: it replaces the marked
-// comment only when that one still reads known, the text the caller last saw.
-// Any other may hold a person's edits, so it stays on the ticket, marked and
-// headed as replaced, and body is a new comment.
-func replaceMarked(ctx context.Context, t Tracker, handle, marker, heading, body, known string) error {
-	old, ok, err := readMarked(ctx, t, handle, marker)
+// comment only when that one still reads known, the text the caller last saw,
+// and holds no text outside its parts, which the caller never saw. Any other
+// stays on the ticket, marked and headed as replaced, and body is a new
+// comment; kept then says so, for the person who runs gh optivem.
+func replaceMarked(ctx context.Context, t Tracker, handle string, k markedKind, body, known string) (kept string, err error) {
+	old, ok, err := readMarked(ctx, t, handle, k.marker)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if now := strings.TrimSpace(old.Body); ok && now != strings.TrimSpace(known) && now != strings.TrimSpace(body) {
-		kept := strings.Replace(old.Body, marker, strings.TrimSuffix(marker, " -->")+"-replaced -->", 1)
-		kept = strings.Replace(kept, heading+"\n", heading+" (replaced)\n", 1)
-		if _, err := t.(Commenter).EditComment(ctx, handle, old.ID, kept); err != nil {
-			return err
+	now := strings.TrimSpace(old.Body)
+	if ok && now != strings.TrimSpace(body) {
+		outside := outsideParts(old.Body, k)
+		if now != strings.TrimSpace(known) || len(outside) > 0 {
+			replaced := strings.Replace(old.Body, k.marker, strings.TrimSuffix(k.marker, " -->")+"-replaced -->", 1)
+			replaced = strings.Replace(replaced, k.heading+"\n", k.heading+" (replaced)\n", 1)
+			if _, err := t.(Commenter).EditComment(ctx, handle, old.ID, replaced); err != nil {
+				return "", err
+			}
+			kept = fmt.Sprintf("The ticket's earlier comment %q stays on it, headed \"(replaced)\": a person may have edited it.", strings.TrimLeft(k.heading, "# "))
+			if len(outside) > 0 {
+				kept += " It holds text gh optivem does not carry over:\n" + bullets(strings.Join(outside, "\n"))
+			}
 		}
 	}
-	return writeMarked(ctx, t, handle, marker, body)
+	return kept, writeMarked(ctx, t, handle, k.marker, body)
+}
+
+// outsideParts are the lines of body that rendering its parts again would drop,
+// all of them when the parts cannot be read.
+func outsideParts(body string, k markedKind) []string {
+	lines := items(body)
+	rendered, err := k.render(body)
+	if err != nil {
+		return lines
+	}
+	left := map[string]int{}
+	for _, line := range items(rendered) {
+		left[line]++
+	}
+	var out []string
+	for _, line := range lines {
+		if left[line]--; left[line] < 0 {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // commentPart is one titled part of a marked comment.

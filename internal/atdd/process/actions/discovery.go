@@ -85,6 +85,9 @@ func parseDiscovery(file string) (discovery, error) {
 		if !ok {
 			return discovery{}, fmt.Errorf("the example map in the working file has no %q heading", heading)
 		}
+		if stray := strings.TrimSpace(strings.TrimPrefix(rest[:len(rest)-len(after)-len(heading)-1], mapHeading)); i == 0 && stray != "" {
+			return discovery{}, fmt.Errorf("the example map in the working file has text above %q, which belongs under one of its headings: %s", heading, stray)
+		}
 		rest = "\n" + after
 		text := rest
 		if i+1 < len(mapSections) {
@@ -200,9 +203,11 @@ func (a actions) keepDiscovery(ctx *statemachine.Context) (d discovery, note str
 	d.conflicts = keep(ctxKeyKnownConflicts, p.Conflicts, d.conflicts)
 	p.Rules, p.Answered = d.rules, d.answered
 	p.OpenQuestions, p.Conflicts = strings.Join(d.open, "\n"), strings.Join(d.conflicts, "\n")
-	if err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p); err != nil {
+	kept, err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p)
+	if err != nil {
 		return d, "", err
 	}
+	a.sayKept(kept)
 	// Read back: the comment holds the lists in its own form.
 	if p, _, err = tracker.ReadPreparation(context.Background(), a.deps.Tracker, handle); err != nil {
 		return d, "", err
@@ -342,9 +347,11 @@ func (a actions) keepUnfinishedDiscovery(ctx *statemachine.Context) statemachine
 // confirmed.
 func (a actions) recordExampleMap(ctx *statemachine.Context) statemachine.Outcome {
 	m := tracker.ExampleMap{UseCase: ctx.GetString(CtxKeyUseCase), Rules: ctx.GetString(ctxKeyMapRules), Answered: ctx.GetString(ctxKeyMapAnswered)}
-	if err := tracker.WriteExampleMap(context.Background(), a.deps.Tracker, ctx.GetString(CtxKeyIssueHandle), m); err != nil {
+	kept, err := tracker.WriteExampleMap(context.Background(), a.deps.Tracker, ctx.GetString(CtxKeyIssueHandle), m)
+	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("record-example-map: %w", err)}
 	}
+	a.sayKept(kept)
 	fmt.Fprintln(a.deps.Out.Phase, "Wrote the example map on the ticket.")
 	return statemachine.Outcome{}
 }

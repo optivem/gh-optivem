@@ -25,7 +25,7 @@ func preparedStory(t *testing.T) *bodyTracker {
 	t.Helper()
 	tk := &bodyTracker{status: tracker.StatusBusinessNeedsPrepared, body: refineStoryBody}
 	p := tracker.Preparation{Today: "A fee per order.", Changes: "The fee is $6.", OpenQuestions: waived, Conflicts: conflict, UseCase: "UC-012 - it prices the order"}
-	if err := tracker.WritePreparation(context.Background(), tk, "h", p); err != nil {
+	if _, err := tracker.WritePreparation(context.Background(), tk, "h", p); err != nil {
 		t.Fatal(err)
 	}
 	return tk
@@ -364,5 +364,24 @@ func TestDiscoverBusinessNeeds_TheEarlierMapIsShownInEveryRound(t *testing.T) {
 	}
 	if r.runs[discoverers] != 3 {
 		t.Errorf("%d sessions", r.runs[discoverers])
+	}
+}
+
+// The same for a note in the preparation comment, and for text the session
+// writes in its map outside the four headings.
+func TestDiscoverBusinessNeeds_NotesOutsideThePartsAreKept(t *testing.T) {
+	const heading, note = "### Business needs preparation\n", "Ann: ask the bank first."
+	tk := preparedStory(t)
+	tk.cs[0].Body = strings.Replace(tk.cs[0].Body, heading, heading+"\n"+note+"\n", 1)
+	stray := strings.Replace(settledMap, "## Example Map\n", "## Example Map\n\nThe bank decides.\n", 1)
+	r := &refineRig{tk: tk, agents: session(t, stray, settledMap)}
+	if err := r.run(t, "discover-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	if kept := commentWith(tk, "Business needs preparation (replaced)"); !strings.Contains(kept, note) || !strings.Contains(r.stderr, `headed "(replaced)"`) {
+		t.Errorf("the note is gone: %+v\nstderr %q", tk.cs, r.stderr)
+	}
+	if r.runs[discoverers] != 2 || !strings.Contains(r.stderr, "The bank decides.") {
+		t.Errorf("%d sessions, stderr %q", r.runs[discoverers], r.stderr)
 	}
 }

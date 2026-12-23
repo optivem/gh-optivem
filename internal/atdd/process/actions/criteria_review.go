@@ -116,9 +116,11 @@ func (a actions) keepReview(ctx *statemachine.Context) (d tracker.CriteriaDraft,
 		}
 	}
 	if d.String() != comment {
-		if err := tracker.WriteCriteriaDraft(context.Background(), a.deps.Tracker, handle, d, comment); err != nil {
+		kept, err := tracker.WriteCriteriaDraft(context.Background(), a.deps.Tracker, handle, d, comment)
+		if err != nil {
 			return d, "", err
 		}
+		a.sayKept(kept)
 		// Read back: the tracker may store the text a little differently.
 		if _, comment, err = tracker.ReadCriteriaDraft(context.Background(), a.deps.Tracker, handle); err != nil {
 			return d, "", err

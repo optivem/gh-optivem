@@ -37,7 +37,7 @@ const gherkinFence = "```gherkin\n"
 
 // String is the draft as its comment.
 func (d CriteriaDraft) String() string {
-	if d.Criteria != "" && !strings.HasPrefix(d.Criteria, "```") {
+	if d.Criteria != "" && !strings.Contains(d.Criteria, "```") {
 		d.Criteria = gherkinFence + d.Criteria + "\n```"
 	}
 	return partsComment(criteriaDraftMarker, criteriaDraftHeading, d.parts())
@@ -63,22 +63,38 @@ func ReadCriteriaDraft(ctx context.Context, t Tracker, handle string) (d Criteri
 	if !ok {
 		return CriteriaDraft{}, "", errors.New("the ticket has no acceptance criteria draft: the acceptance criteria writer writes it from the example map")
 	}
-	if err := parseParts(c.Body, "acceptance criteria draft", d.parts()); err != nil {
-		return CriteriaDraft{}, "", err
-	}
-	if inner, ok := strings.CutPrefix(d.Criteria, gherkinFence); ok {
-		d.Criteria = strings.TrimSpace(strings.TrimSuffix(inner, "```"))
-	}
-	return d, c.Body, nil
+	d, err = parseCriteriaDraft(c.Body)
+	return d, c.Body, err
 }
+
+// parseCriteriaDraft reads the draft's comment back. The fence around the
+// criteria is taken off only when nothing else is there: text a person wrote
+// next to it stays with the criteria, whose check then names it.
+func parseCriteriaDraft(body string) (d CriteriaDraft, err error) {
+	if err := parseParts(body, "acceptance criteria draft", d.parts()); err != nil {
+		return CriteriaDraft{}, err
+	}
+	inner, opened := strings.CutPrefix(d.Criteria, gherkinFence)
+	inner, closed := strings.CutSuffix(inner, "```")
+	if opened && closed && !strings.Contains(inner, "```") {
+		d.Criteria = strings.TrimSpace(inner)
+	}
+	return d, nil
+}
+
+var criteriaDraftKind = markedKind{criteriaDraftMarker, criteriaDraftHeading, func(body string) (string, error) {
+	d, err := parseCriteriaDraft(body)
+	return d.String(), err
+}}
 
 // WriteCriteriaDraft puts d on the ticket identified by handle. It replaces the
 // draft there only when that one still reads known, the comment the caller
 // read; any other may hold a person's edits, so it stays on the ticket as a
-// replaced draft and d is a new comment. The ticket's body is never touched.
-func WriteCriteriaDraft(ctx context.Context, t Tracker, handle string, d CriteriaDraft, known string) error {
-	if err := replaceMarked(ctx, t, handle, criteriaDraftMarker, criteriaDraftHeading, d.String(), known); err != nil {
-		return fmt.Errorf("write the acceptance criteria draft on the ticket: %w", err)
+// replaced draft, d is a new comment and kept says so (replaceMarked). The
+// ticket's body is never touched.
+func WriteCriteriaDraft(ctx context.Context, t Tracker, handle string, d CriteriaDraft, known string) (kept string, err error) {
+	if kept, err = replaceMarked(ctx, t, handle, criteriaDraftKind, d.String(), known); err != nil {
+		return "", fmt.Errorf("write the acceptance criteria draft on the ticket: %w", err)
 	}
-	return nil
+	return kept, nil
 }
