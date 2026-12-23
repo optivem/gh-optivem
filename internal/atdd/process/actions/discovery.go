@@ -30,6 +30,13 @@ const (
 	// is on the ticket.
 	ctxKeyMapRules    = "discovery-rules"
 	ctxKeyMapAnswered = "discovery-answered"
+	// ctxKeyTicketRules, ctxKeyTicketAnswered and ctxKeyTicketMap are the rules
+	// and answers in the preparation comment, and the example map comment, as gh
+	// optivem last read or wrote them: a text that differs was changed by a
+	// person since.
+	ctxKeyTicketRules    = "discovery-ticket-rules"
+	ctxKeyTicketAnswered = "discovery-ticket-answered"
+	ctxKeyTicketMap      = "discovery-ticket-map"
 )
 
 // mapHeading starts the example map in the session's working file.
@@ -122,6 +129,17 @@ func (a actions) loadPreparation(ctx *statemachine.Context) statemachine.Outcome
 	if err := writeWorkingFile(ctx, strings.TrimRight(body, "\n")+"\n\n"+p.String()+"\n"+d.String()); err != nil {
 		return fail(err)
 	}
+	earlierMap, err := tracker.ExampleMapText(context.Background(), a.deps.Tracker, ctx.GetString(CtxKeyIssueHandle))
+	if err != nil {
+		return fail(err)
+	}
+	ctx.Set(ctxKeyTicketMap, earlierMap)
+	ctx.Set(ctxKeyTicketRules, p.Rules)
+	ctx.Set(ctxKeyTicketAnswered, p.Answered)
+	ctx.Unset(CtxKeyRefinementFeedback)
+	if earlierMap != "" {
+		ctx.Set(CtxKeyRefinementFeedback, "The ticket has an example map of an earlier discovery, which a person may have edited. Take over what the map in your file lacks:\n\n"+earlierMap)
+	}
 	ctx.Set(ctxKeyKnownQuestions, p.OpenQuestions)
 	ctx.Set(ctxKeyKnownConflicts, p.Conflicts)
 	useCase, why, _ := strings.Cut(p.UseCase, " - ")
@@ -135,25 +153,28 @@ func (a actions) loadPreparation(ctx *statemachine.Context) statemachine.Outcome
 // keepDiscovery reads the session's example map and keeps it on the ticket, in
 // the preparation comment, so a discovery that ends here can go on later. A
 // question or conflict known before (also one a person added to the comment
-// meanwhile) that is neither open nor answered in the map is put back.
-func (a actions) keepDiscovery(ctx *statemachine.Context) (discovery, error) {
-	path := ctx.GetString(ctxKeyParsedConcepts)
-	raw, err := os.ReadFile(path)
+// meanwhile) that is neither open nor answered in the map is put back. Rules or
+// answers a person changed in the comment since are never overwritten: theirs
+// then replace the session's, and note holds the session's own.
+func (a actions) keepDiscovery(ctx *statemachine.Context) (d discovery, note string, err error) {
+	file, err := readDiscoveryFile(ctx)
 	if err != nil {
-		return discovery{}, fmt.Errorf("read the example map: %w", err)
+		return d, "", err
 	}
-	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	d, err := parseDiscovery(file)
-	if err != nil {
-		return discovery{}, &unreadableMapError{err}
+	if d, err = parseDiscovery(file); err != nil {
+		return d, "", &unreadableMapError{err}
 	}
 	handle := ctx.GetString(CtxKeyIssueHandle)
 	p, ok, err := tracker.ReadPreparation(context.Background(), a.deps.Tracker, handle)
 	if err != nil {
-		return discovery{}, err
+		return d, "", err
 	}
 	if !ok {
-		return discovery{}, errors.New("the ticket's preparation comment is gone, so what is still open cannot be told")
+		return d, "", errors.New("the ticket's preparation comment is gone, so what is still open cannot be told")
+	}
+	if p.Rules != ctx.GetString(ctxKeyTicketRules) || p.Answered != ctx.GetString(ctxKeyTicketAnswered) {
+		note = "A person changed the rules or answers in the ticket's preparation comment during the session, and theirs are kept. The session's own, which are not on the ticket:\n\n" + d.rules + "\n\n" + d.answered
+		d.rules, d.answered = p.Rules, p.Answered
 	}
 	keep := func(key, onTicket string, open []string) []string {
 		known := nonEmptyLines(ctx.GetString(key) + "\n" + onTicket + "\n" + strings.Join(open, "\n"))
@@ -170,22 +191,57 @@ func (a actions) keepDiscovery(ctx *statemachine.Context) (discovery, error) {
 	p.Rules, p.Answered = d.rules, d.answered
 	p.OpenQuestions, p.Conflicts = strings.Join(d.open, "\n"), strings.Join(d.conflicts, "\n")
 	if err := tracker.WritePreparation(context.Background(), a.deps.Tracker, handle, p); err != nil {
-		return discovery{}, err
+		return d, "", err
+	}
+	// Read back: the comment holds the lists in its own form.
+	if p, _, err = tracker.ReadPreparation(context.Background(), a.deps.Tracker, handle); err != nil {
+		return d, "", err
+	}
+	ctx.Set(ctxKeyTicketRules, p.Rules)
+	ctx.Set(ctxKeyTicketAnswered, p.Answered)
+	return d, note, nil
+}
+
+func readDiscoveryFile(ctx *statemachine.Context) (string, error) {
+	raw, err := os.ReadFile(ctx.GetString(ctxKeyParsedConcepts))
+	if err != nil {
+		return "", fmt.Errorf("read the example map: %w", err)
+	}
+	return strings.ReplaceAll(string(raw), "\r\n", "\n"), nil
+}
+
+// putBackMap replaces the example map in the session's working file with d.
+func putBackMap(ctx *statemachine.Context, d discovery) error {
+	file, err := readDiscoveryFile(ctx)
+	if err != nil {
+		return err
 	}
 	at := strings.LastIndex("\n"+file, "\n"+mapHeading+"\n")
-	return d, os.WriteFile(path, []byte(file[:at]+d.String()), 0o644)
+	return writeWorkingFile(ctx, file[:at]+d.String())
+}
+
+// editedMap is the example map comment when a person changed it since gh
+// optivem last read it, else "".
+func (a actions) editedMap(ctx *statemachine.Context) (string, error) {
+	now, err := tracker.ExampleMapText(context.Background(), a.deps.Tracker, ctx.GetString(CtxKeyIssueHandle))
+	if err != nil || now == ctx.GetString(ctxKeyTicketMap) {
+		return "", err
+	}
+	ctx.Set(ctxKeyTicketMap, now)
+	return now, nil
 }
 
 // unreadableMapError is a working file whose example map lost its headings: the
 // session can repair it.
 type unreadableMapError struct{ error }
 
-// answeredIn tells whether a line of answered holds question followed by an
-// answer.
+// answeredIn tells whether a line of answered is exactly "<question> -
+// <answer>". A line with another " - " in the answer may be about a longer
+// question that starts with this one, so it does not count.
 func answeredIn(answered, question string) bool {
-	q := folded(question)
 	for _, line := range listed(answered) {
-		if _, answer, ok := strings.Cut(folded(line), q); ok && strings.Trim(answer, " -:.?!*") != "" {
+		answer, ok := strings.CutPrefix(folded(line), folded(question)+" - ")
+		if ok && !strings.Contains(answer, " - ") && strings.Trim(answer, " -.?!*") != "" {
 			return true
 		}
 	}
@@ -201,15 +257,21 @@ func folded(s string) string { return strings.ToLower(strings.Join(strings.Field
 // missing, and the session goes on with it.
 func (a actions) checkDiscovery(ctx *statemachine.Context) statemachine.Outcome {
 	ctx.Set(CtxKeyDiscoveryComplete, false)
+	fail := func(err error) statemachine.Outcome {
+		return statemachine.Outcome{Err: fmt.Errorf("check-discovery: %w", err)}
+	}
 	var missing []string
-	d, err := a.keepDiscovery(ctx)
+	d, note, err := a.keepDiscovery(ctx)
 	var unreadable *unreadableMapError
 	switch {
 	case errors.As(err, &unreadable):
 		missing = []string{unreadable.Error()}
 	case err != nil:
-		return statemachine.Outcome{Err: fmt.Errorf("check-discovery: %w", err)}
+		return fail(err)
 	default:
+		if err := putBackMap(ctx, d); err != nil {
+			return fail(err)
+		}
 		for _, q := range d.open {
 			missing = append(missing, "open question: "+q)
 		}
@@ -218,8 +280,22 @@ func (a actions) checkDiscovery(ctx *statemachine.Context) statemachine.Outcome 
 		}
 		missing = append(missing, tracker.ExampleMap{Rules: d.rules}.Gaps()...)
 	}
-	if len(missing) > 0 {
-		text := "The discovery cannot end yet:\n" + dashed(missing)
+	var notes []string
+	if note != "" {
+		notes = append(notes, note)
+	}
+	edited, err := a.editedMap(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	if edited != "" {
+		notes = append(notes, "A person changed the example map comment on the ticket during the session. Take over what the map in the file lacks:\n\n"+edited)
+	}
+	if len(missing)+len(notes) > 0 {
+		text := "The discovery cannot end yet:\n" + dashed(missing) + strings.Join(notes, "\n\n") + "\n"
+		if len(d.open)+len(d.conflicts) > 0 {
+			text += "An answered question or conflict is one line, its text unchanged: `<question> - <answer>`, with no other \" - \" in the answer.\n"
+		}
 		fmt.Fprint(a.deps.Stderr, text)
 		ctx.Set(CtxKeyRefinementFeedback, text)
 		return statemachine.Outcome{}
@@ -235,7 +311,7 @@ func (a actions) checkDiscovery(ctx *statemachine.Context) statemachine.Outcome 
 // service task, when the discovery stops with something open: what it settled
 // and what is still open stay on the ticket for the next one.
 func (a actions) keepUnfinishedDiscovery(ctx *statemachine.Context) statemachine.Outcome {
-	d, err := a.keepDiscovery(ctx)
+	d, note, err := a.keepDiscovery(ctx)
 	var unreadable *unreadableMapError
 	if errors.As(err, &unreadable) {
 		fmt.Fprintf(a.deps.Stderr, "The example map of this session is not on the ticket: %v. It is still in %s.\n", unreadable, ctx.GetString(ctxKeyParsedConcepts))
@@ -243,6 +319,9 @@ func (a actions) keepUnfinishedDiscovery(ctx *statemachine.Context) statemachine
 	}
 	if err != nil {
 		return statemachine.Outcome{Err: fmt.Errorf("keep-unfinished-discovery: %w", err)}
+	}
+	if note != "" {
+		fmt.Fprintf(a.deps.Stderr, "%s\n\nThe session's file is still %s.\n", note, ctx.GetString(ctxKeyParsedConcepts))
 	}
 	fmt.Fprint(a.deps.Stderr, "The discovery is not finished. Still open:\n"+dashed(append(d.open, d.conflicts...)))
 	return statemachine.Outcome{}

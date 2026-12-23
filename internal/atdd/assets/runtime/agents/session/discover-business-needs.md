@@ -38,7 +38,8 @@ thing they settle, not only at the end.
   and under it one `- Example:` line per example, with the concrete numbers they
   used. Every rule needs an example.
 - `### Answered questions`: one line per settled question or conflict: its text
-  as it was, then ` - `, then the answer in their words.
+  as it was, then ` - `, then the answer in their words, with no other ` - ` in
+  it.
 - `### Open questions`: one line per question nobody has answered yet.
 - `### Conflicts`: one line per conflict with an existing rule, use case or
   acceptance test that is not settled yet.

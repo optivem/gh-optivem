@@ -227,3 +227,108 @@ func TestDiscoverBusinessNeeds_Prompt(t *testing.T) {
 		t.Error("a live session is told to do its work without asking anybody")
 	}
 }
+
+// An answered question settles only the known question it names in full: one
+// that is a part of a longer question stays open.
+func TestDiscoverBusinessNeeds_APartOfAQuestionIsNotAnswered(t *testing.T) {
+	for name, answered := range map[string]string{
+		"the start of a longer one":          waived + " And for members? - no",
+		"the start, with the same separator": waived + " - for members? - no",
+		"inside a longer one":                "Ann asks: " + waived + " - no",
+	} {
+		t.Run(name, func(t *testing.T) {
+			tk := preparedStory(t)
+			longer := strings.Replace(settledMap, waived+" - no", answered, 1)
+			r := &refineRig{tk: tk, agents: session(t, longer, settledMap)}
+			if err := r.run(t, "discover-business-needs"); err != nil {
+				t.Fatal(err)
+			}
+			if r.runs[discoverers] != 2 || !strings.Contains(r.stderr, "open question: "+waived) {
+				t.Errorf("%d sessions, stderr %q", r.runs[discoverers], r.stderr)
+			}
+		})
+	}
+}
+
+// The rules and answers a person edits in the preparation comment during a
+// session win over the session's, which goes to the next one as feedback, or
+// stays in its file when the discovery stops there.
+func TestDiscoverBusinessNeeds_APersonsRulesAreKept(t *testing.T) {
+	const annsRule = "Rule: Ann says the fee is $7 per order\n- Example: 3 items, the fee is $7"
+	edit := func(tk *bodyTracker) {
+		tk.cs[0].Body = strings.Replace(tk.cs[0].Body, "**Rules and examples so far**\n\nNone.", "**Rules and examples so far**\n\n"+annsRule, 1)
+	}
+	tk := preparedStory(t)
+	var told, file string
+	r := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){discoverers: func(round int, ctx *statemachine.Context) {
+		if round == 1 {
+			setMap(t, ctx, settledMap)
+			edit(tk)
+			return
+		}
+		told, file = ctx.GetString("refinement-feedback"), readWorkingFile(t, ctx)
+		setMap(t, ctx, strings.Replace(settledMap, feeRule, annsRule, 1))
+	}}}
+	if err := r.run(t, "discover-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(file, annsRule) || !strings.Contains(told, feeRule) || !strings.Contains(told, waived+" - no") {
+		t.Errorf("told %q\nfile:\n%s", told, file)
+	}
+	if m, err := tracker.ReadExampleMap(context.Background(), tk, "h"); err != nil || m.Rules != annsRule {
+		t.Errorf("example map %+v, %v", m, err)
+	}
+
+	tk = preparedStory(t)
+	r = &refineRig{tk: tk, reject: always, agents: map[string]func(int, *statemachine.Context){discoverers: func(_ int, ctx *statemachine.Context) {
+		setMap(t, ctx, settledMap)
+		edit(tk)
+	}}}
+	if err := r.run(t, "discover-business-needs"); err == nil || !strings.Contains(err.Error(), "DISCOVERY_NOT_FINISHED") {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(tk.cs[0].Body, annsRule) || !strings.Contains(r.stderr, "A person changed the rules or answers") || !strings.Contains(readWorkingFile(t, r.ctx), feeRule) {
+		t.Errorf("preparation:\n%s\nstderr %q", tk.cs[0].Body, r.stderr)
+	}
+}
+
+// A second discovery starts from an example map a person edited and keeps that
+// text on the ticket; so does one whose map is edited during the session.
+func TestDiscoverBusinessNeeds_AnEditedExampleMapIsKept(t *testing.T) {
+	const byAnn = "Rule: The fee is $6 per order, says Ann"
+	tk := preparedStory(t)
+	if err := (&refineRig{tk: tk, agents: session(t, settledMap)}).run(t, "discover-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	edit := func(old, new string) {
+		for i := range tk.cs {
+			if strings.Contains(tk.cs[i].Body, "### Example map\n") {
+				tk.cs[i].Body = strings.Replace(tk.cs[i].Body, old, new, 1)
+			}
+		}
+	}
+	edit("Rule: The fee is $6 per order", byAnn)
+	tk.status = tracker.StatusBusinessNeedsPrepared
+	var first, second string
+	r := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){discoverers: func(round int, ctx *statemachine.Context) {
+		if round == 1 {
+			first = ctx.GetString("refinement-feedback")
+			edit("the fee is $6", "Bob: the fee is $6")
+		} else {
+			second = ctx.GetString("refinement-feedback")
+		}
+		setMap(t, ctx, settledMap)
+	}}}
+	if err := r.run(t, "discover-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(first, byAnn) || r.runs[discoverers] != 2 || !strings.Contains(second, "Bob: the fee is $6") {
+		t.Errorf("%d sessions; told first %q, then %q", r.runs[discoverers], first, second)
+	}
+	if old := commentWith(tk, "Example map (replaced)"); !strings.Contains(old, byAnn) || !strings.Contains(old, "Bob: the fee is $6") {
+		t.Errorf("the edited map is gone: %+v", tk.cs)
+	}
+	if m, err := tracker.ReadExampleMap(context.Background(), tk, "h"); err != nil || m.Rules != feeRule {
+		t.Errorf("example map %+v, %v", m, err)
+	}
+}

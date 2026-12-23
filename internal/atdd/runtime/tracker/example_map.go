@@ -99,10 +99,19 @@ func ReadExampleMap(ctx context.Context, t Tracker, handle string) (ExampleMap, 
 	return m, nil
 }
 
+// ExampleMapText returns the example map comment on the ticket identified by
+// handle without its marker, "" when there is none.
+func ExampleMapText(ctx context.Context, t Tracker, handle string) (string, error) {
+	c, _, err := readMarked(ctx, t, handle, exampleMapMarker)
+	return strings.TrimSpace(strings.TrimPrefix(c.Body, exampleMapMarker)), err
+}
+
 // WriteExampleMap puts m on the ticket identified by handle as its one example
-// map comment. The body is never touched.
+// map comment. A different one of an earlier discovery may hold a person's
+// edits, so it stays on the ticket as a replaced map. The body is never
+// touched.
 func WriteExampleMap(ctx context.Context, t Tracker, handle string, m ExampleMap) error {
-	if err := writeMarked(ctx, t, handle, exampleMapMarker, m.String()); err != nil {
+	if err := replaceMarked(ctx, t, handle, exampleMapMarker, exampleMapHeading, m.String(), ""); err != nil {
 		return fmt.Errorf("write the example map on the ticket: %w", err)
 	}
 	return nil
