@@ -52,6 +52,10 @@ var heldMoves = map[string]struct{ from, to string }{
 	"claim-business-needs-discovery":    {tracker.StatusBusinessNeedsPrepared, tracker.StatusBusinessNeedsInDiscovery},
 	"mark-business-needs-discovered":    {tracker.StatusBusinessNeedsInDiscovery, tracker.StatusBusinessNeedsDiscovered},
 	"return-to-business-needs-prepared": {tracker.StatusBusinessNeedsInDiscovery, tracker.StatusBusinessNeedsPrepared},
+
+	"claim-acceptance-criteria":           {tracker.StatusBusinessNeedsDiscovered, tracker.StatusAcceptanceCriteriaInProgress},
+	"mark-acceptance-criteria-drafted":    {tracker.StatusAcceptanceCriteriaInProgress, tracker.StatusAcceptanceCriteriaDrafted},
+	"return-to-business-needs-discovered": {tracker.StatusAcceptanceCriteriaInProgress, tracker.StatusBusinessNeedsDiscovered},
 }
 
 // moveHeld returns the service task step that moves the ticket from from to to. It moves only a ticket that still stands at from,

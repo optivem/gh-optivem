@@ -212,13 +212,19 @@ processes:
         process: discover-business-needs
         name: "Discover Business Needs"
 
+      - id: WRITE_ACCEPTANCE_CRITERIA
+        type: sub-flow
+        process: write-acceptance-criteria
+        name: "Write Acceptance Criteria"
+
       - id: REFINE_TICKET_END
         type: end-event
-        name: "Business Needs Discovered"
+        name: "Acceptance Criteria Drafted"
 
     sequence-flows:
-      - {from: PREPARE_BUSINESS_NEEDS,  to: DISCOVER_BUSINESS_NEEDS}
-      - {from: DISCOVER_BUSINESS_NEEDS, to: REFINE_TICKET_END}
+      - {from: PREPARE_BUSINESS_NEEDS,    to: DISCOVER_BUSINESS_NEEDS}
+      - {from: DISCOVER_BUSINESS_NEEDS,   to: WRITE_ACCEPTANCE_CRITERIA}
+      - {from: WRITE_ACCEPTANCE_CRITERIA, to: REFINE_TICKET_END}
 
   # Per-ticket execution. Marks IN PROGRESS, picks a CYCLE via a
   # hierarchical two-level branch (type → subtype), runs the chosen
@@ -659,6 +665,89 @@ processes:
       - {from: MARK_BUSINESS_NEEDS_DISCOVERED,    to: DISCOVER_BUSINESS_NEEDS_END}
       - {from: KEEP_UNFINISHED_DISCOVERY,         to: RETURN_TO_BUSINESS_NEEDS_PREPARED}
       - {from: RETURN_TO_BUSINESS_NEEDS_PREPARED, to: DISCOVERY_NOT_FINISHED}
+
+  # The write-up (optivem/gh-optivem#587): an autonomous agent turns the example
+  # map, and nothing else, into UI mockups and acceptance criteria. The draft is
+  # one marked comment: the ticket's own criteria change only when a person
+  # approves it.
+  #
+  #   CHECK_DRAFT compares the draft with the map (its rules, a scenario each,
+  #   valid Gherkin, a mockup for a story with a UI). Not complete -> the writer
+  #   gets one more round with what is wrong (max-visits 2 on DRAFT); then, or
+  #   when a person declines the draft, the story goes back to Business Needs
+  #   Discovered.
+  write-acceptance-criteria:
+    name: "Write Acceptance Criteria"
+    start: LOAD_EXAMPLE_MAP
+    nodes:
+      # Before the claim, so a story with no example map stays where it is.
+      - id: LOAD_EXAMPLE_MAP
+        type: service-task
+        action: load-example-map
+        name: "Read the Example Map from the Ticket"
+
+      - id: CLAIM_ACCEPTANCE_CRITERIA
+        type: service-task
+        action: claim-acceptance-criteria
+        name: "Mark ACCEPTANCE CRITERIA IN PROGRESS"
+
+      - id: DRAFT_ACCEPTANCE_CRITERIA
+        type: sub-flow
+        process: draft-acceptance-criteria
+        name: "Draft Mockups and Criteria"
+        max-visits: 2
+        on-max-visits: RETURN_TO_BUSINESS_NEEDS_DISCOVERED
+
+      - id: GATE_DRAFT_ACCEPTED
+        type: branch
+        binding: approval-outcome
+        name: "Agent's Work Accepted?"
+
+      - id: CHECK_DRAFT
+        type: service-task
+        action: check-acceptance-criteria-draft
+        name: "Check the Draft Against the Example Map"
+
+      - id: GATE_DRAFT_COMPLETE
+        type: branch
+        binding: draft-complete
+        name: "Draft Complete?"
+
+      - id: RECORD_DRAFT
+        type: service-task
+        action: record-acceptance-criteria-draft
+        name: "Write the Draft on the Ticket"
+
+      - id: MARK_ACCEPTANCE_CRITERIA_DRAFTED
+        type: service-task
+        action: mark-acceptance-criteria-drafted
+        name: "Mark ACCEPTANCE CRITERIA DRAFTED"
+
+      - id: WRITE_ACCEPTANCE_CRITERIA_END
+        type: end-event
+        name: "Acceptance Criteria Drafted"
+
+      - id: RETURN_TO_BUSINESS_NEEDS_DISCOVERED
+        type: service-task
+        action: return-to-business-needs-discovered
+        name: "Return to BUSINESS NEEDS DISCOVERED"
+
+      - id: DRAFT_NOT_WRITTEN
+        type: halt
+        name: "No acceptance criteria draft: the story is Business Needs Discovered again"
+
+    sequence-flows:
+      - {from: LOAD_EXAMPLE_MAP,                    to: CLAIM_ACCEPTANCE_CRITERIA}
+      - {from: CLAIM_ACCEPTANCE_CRITERIA,           to: DRAFT_ACCEPTANCE_CRITERIA}
+      - {from: DRAFT_ACCEPTANCE_CRITERIA,           to: GATE_DRAFT_ACCEPTED}
+      - {from: GATE_DRAFT_ACCEPTED,                 to: CHECK_DRAFT,                         when: "approval-outcome == approved"}
+      - {from: GATE_DRAFT_ACCEPTED,                 to: RETURN_TO_BUSINESS_NEEDS_DISCOVERED, when: "approval-outcome == rejected"}
+      - {from: CHECK_DRAFT,                         to: GATE_DRAFT_COMPLETE}
+      - {from: GATE_DRAFT_COMPLETE,                 to: RECORD_DRAFT,                        when: "draft-complete == true"}
+      - {from: GATE_DRAFT_COMPLETE,                 to: DRAFT_ACCEPTANCE_CRITERIA,           when: "draft-complete == false"}
+      - {from: RECORD_DRAFT,                        to: MARK_ACCEPTANCE_CRITERIA_DRAFTED}
+      - {from: MARK_ACCEPTANCE_CRITERIA_DRAFTED,    to: WRITE_ACCEPTANCE_CRITERIA_END}
+      - {from: RETURN_TO_BUSINESS_NEEDS_DISCOVERED, to: DRAFT_NOT_WRITTEN}
 
   # Classic red-green-REFACTOR triad (Q33). Step 3 runs
   # `refactor-system-structure` only when a static signal fires on the
@@ -5117,6 +5206,37 @@ processes:
 
     sequence-flows:
       - {from: EXECUTE_AGENT, to: HOLD_BUSINESS_NEEDS_DISCOVERY_END}
+
+  # The acceptance criteria writer. It writes only its working file, so it has no
+  # repo scope; CHECK_DRAFT reads the file.
+  draft-acceptance-criteria:
+    name: "Draft Acceptance Criteria"
+    start: EXECUTE_AGENT
+    outputs:
+      # Whether the draft needs a UI mockup.
+      - key: has-ui
+        type: bool
+    nodes:
+      - id: EXECUTE_AGENT
+        type: sub-flow
+        process: execute-agent
+        name: "Dispatch the Agent"
+        params:
+          task-name: draft-acceptance-criteria
+          agent: acceptance-criteria-writer
+          # An autonomous agent: with --auto nobody is asked.
+          category: test-agent
+          # A "no" gives the story back to its queue instead of halting with
+          # the story held.
+          return-on-post-rejection: "true"
+        scope: none
+
+      - id: DRAFT_ACCEPTANCE_CRITERIA_END
+        type: end-event
+        name: "Draft Written"
+
+    sequence-flows:
+      - {from: EXECUTE_AGENT, to: DRAFT_ACCEPTANCE_CRITERIA_END}
 
   # Story branch of implement-ticket: merge the story's Gherkin scenarios into
   # the use cases (narrative + UC-NNN.M criteria) before any test is written.

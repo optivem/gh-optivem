@@ -6,7 +6,7 @@ the inner / contract loop (see `escc-format.md`). It states user-observable,
 end-to-end behaviour in Gherkin `Given` / `When` / `Then` form.
 
 This file is the canonical, pinned vocabulary. Authors write it directly; the
-agent that writes up the criteria and the `acceptance-test-writer`
+`acceptance-criteria-writer` and the `acceptance-test-writer`
 (translator) are the only interpreters. `parse-ticket` stays dumb — it reads
 only the section's *presence* and passes the body through verbatim; it does not
 interpret the `Feature` / `Rule` / `Scenario` structure (it only validates the
@@ -120,11 +120,10 @@ forChannels(ChannelType.UI, ChannelType.API)(() => {
 
 ## Criteria writer ↔ test writer contract
 
-- **The agent that writes up the criteria** — **preserves** author-written `Rule:`
-  grouping. It never flattens a rule into a bare scenario list, places every
-  edited/added scenario under the correct `Rule:`, and applies its coverage
-  rubric and `@isolated` tagging *within* rules. In v1 it does **not** invent
-  new rules or auto-group existing flat scenarios.
+- **`acceptance-criteria-writer`** — writes one `Rule:` per rule of the story's
+  example map, its text unchanged, and one `Scenario:` per example under it. It
+  applies `@isolated` tagging *within* rules and does **not** invent rules or
+  scenarios the map does not hold.
 - **`acceptance-test-writer`** — translates each `Rule:` into the grouping
   convention above (comment block + name prefix), composing with the channel
   wrapper. Scenarios under a rule become its grouped tests; flat ACs stay flat.

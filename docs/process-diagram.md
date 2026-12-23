@@ -73,10 +73,12 @@ flowchart TD
 flowchart TD
     PREPARE_BUSINESS_NEEDS[Prepare Business Needs]
     DISCOVER_BUSINESS_NEEDS[Discover Business Needs]
+    WRITE_ACCEPTANCE_CRITERIA[Write Acceptance Criteria]
     REFINE_TICKET_END(( ))
 
     PREPARE_BUSINESS_NEEDS --> DISCOVER_BUSINESS_NEEDS
-    DISCOVER_BUSINESS_NEEDS --> REFINE_TICKET_END
+    DISCOVER_BUSINESS_NEEDS --> WRITE_ACCEPTANCE_CRITERIA
+    WRITE_ACCEPTANCE_CRITERIA --> REFINE_TICKET_END
 ```
 
 ## Implement Ticket
@@ -264,6 +266,41 @@ flowchart TD
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
     class DISCOVERY_NOT_FINISHED errorEndNode
+```
+
+## Write Acceptance Criteria
+
+```mermaid
+flowchart TD
+    LOAD_EXAMPLE_MAP[[Read the Example Map from the Ticket]]
+    CLAIM_ACCEPTANCE_CRITERIA[[Mark ACCEPTANCE CRITERIA IN PROGRESS]]
+    DRAFT_ACCEPTANCE_CRITERIA[Draft Mockups and Criteria — see § draft-acceptance-criteria]
+    GATE_DRAFT_ACCEPTED{Agent's Work Accepted?}
+    CHECK_DRAFT[[Check the Draft Against the Example Map]]
+    RETURN_TO_BUSINESS_NEEDS_DISCOVERED[[Return to BUSINESS NEEDS DISCOVERED]]
+    GATE_DRAFT_COMPLETE{Draft Complete?}
+    DRAFT_NOT_WRITTEN((⚡))
+    RECORD_DRAFT[[Write the Draft on the Ticket]]
+    MARK_ACCEPTANCE_CRITERIA_DRAFTED[[Mark ACCEPTANCE CRITERIA DRAFTED]]
+    WRITE_ACCEPTANCE_CRITERIA_END(( ))
+
+    LOAD_EXAMPLE_MAP --> CLAIM_ACCEPTANCE_CRITERIA
+    CLAIM_ACCEPTANCE_CRITERIA --> DRAFT_ACCEPTANCE_CRITERIA
+    DRAFT_ACCEPTANCE_CRITERIA --> GATE_DRAFT_ACCEPTED
+    GATE_DRAFT_ACCEPTED -- Approved --> CHECK_DRAFT
+    GATE_DRAFT_ACCEPTED -- Rejected --> RETURN_TO_BUSINESS_NEEDS_DISCOVERED
+    CHECK_DRAFT --> GATE_DRAFT_COMPLETE
+    GATE_DRAFT_COMPLETE -- Yes --> RECORD_DRAFT
+    GATE_DRAFT_COMPLETE -- No --> DRAFT_ACCEPTANCE_CRITERIA
+    RECORD_DRAFT --> MARK_ACCEPTANCE_CRITERIA_DRAFTED
+    MARK_ACCEPTANCE_CRITERIA_DRAFTED --> WRITE_ACCEPTANCE_CRITERIA_END
+    RETURN_TO_BUSINESS_NEEDS_DISCOVERED --> DRAFT_NOT_WRITTEN
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class CHECK_DRAFT,CLAIM_ACCEPTANCE_CRITERIA,LOAD_EXAMPLE_MAP,MARK_ACCEPTANCE_CRITERIA_DRAFTED,RECORD_DRAFT,RETURN_TO_BUSINESS_NEEDS_DISCOVERED serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class DRAFT_NOT_WRITTEN errorEndNode
 ```
 
 ## Change System Behavior
@@ -934,6 +971,21 @@ flowchart TD
     HOLD_BUSINESS_NEEDS_DISCOVERY_END(( ))
 
     EXECUTE_AGENT --> HOLD_BUSINESS_NEEDS_DISCOVERY_END
+```
+
+## Draft Acceptance Criteria
+
+```mermaid
+flowchart TD
+    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = acceptance-criteria-writer<br/>category = test-agent<br/>return-on-post-rejection = true<br/>task-name = draft-acceptance-criteria"]
+    DRAFT_ACCEPTANCE_CRITERIA_END(( ))
+
+    EXECUTE_AGENT --> DRAFT_ACCEPTANCE_CRITERIA_END
+    DRAFT-ACCEPTANCE-CRITERIA_OUTPUTS[/has-ui: bool/]
+    DRAFT_ACCEPTANCE_CRITERIA_END -. produces .-> DRAFT-ACCEPTANCE-CRITERIA_OUTPUTS
+
+    classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
+    class DRAFT-ACCEPTANCE-CRITERIA_OUTPUTS outputNode
 ```
 
 ## Compile Tests

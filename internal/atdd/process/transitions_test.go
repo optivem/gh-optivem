@@ -36,6 +36,7 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		// CYCLE
 		"prepare-business-needs",
 		"discover-business-needs",
+		"write-acceptance-criteria",
 		"change-system-behavior",
 		"cover-system-behavior",
 		"redesign-system-structure",
@@ -84,6 +85,7 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		"update-guidelines",
 		"find-open-questions",
 		"hold-business-needs-discovery",
+		"draft-acceptance-criteria",
 		"merge-story-into-use-cases",
 		"merge-use-cases",
 		"write-legacy-use-case-diagram",
@@ -1616,12 +1618,16 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		"execute-command: FIX -> RUN_COMMAND":                                                       true,
 		// The discovery refused to end (optivem/gh-optivem#587): capped by
 		// max-visits 5 on HOLD_DISCOVERY, then the story goes back to its queue.
-		"discover-business-needs: GATE_DISCOVERY_COMPLETE -> HOLD_DISCOVERY":        true,
-		"refactor: REDESIGN_EXTERNAL_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE": true,
-		"refactor: REDESIGN_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":          true,
-		"refactor: REFACTOR_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":          true,
-		"refactor: REFACTOR_TEST_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":            true,
-		"refactor: REVIEW_CODE_AND_ARCHITECTURE -> GATE_REFACTOR_TYPE_CHOICE":       true,
+		"discover-business-needs: GATE_DISCOVERY_COMPLETE -> HOLD_DISCOVERY": true,
+		// A draft that does not match the example map (optivem/gh-optivem#587):
+		// capped by max-visits 2 on DRAFT_ACCEPTANCE_CRITERIA, then the story
+		// goes back to its queue.
+		"write-acceptance-criteria: GATE_DRAFT_COMPLETE -> DRAFT_ACCEPTANCE_CRITERIA": true,
+		"refactor: REDESIGN_EXTERNAL_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":   true,
+		"refactor: REDESIGN_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":            true,
+		"refactor: REFACTOR_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":            true,
+		"refactor: REFACTOR_TEST_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":              true,
+		"refactor: REVIEW_CODE_AND_ARCHITECTURE -> GATE_REFACTOR_TYPE_CHOICE":         true,
 		// Guidelines loop (plan 20261109-1259): capped by max-visits 3 on
 		// UPDATE_GUIDELINES, then GUIDELINES_LOOP_EXHAUSTED.
 		"review-code-and-architecture: COMMIT_GUIDELINES -> HUMAN_REVIEW": true,

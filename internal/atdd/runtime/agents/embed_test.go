@@ -390,6 +390,21 @@ func TestPrompt_PreparerWritesOnlyQuestions(t *testing.T) {
 	}
 }
 
+// TestPrompt_CriteriaWriterWorksFromTheExampleMap: the acceptance criteria
+// writer gets the example map only, and a gap is a question for the reviewer
+// (optivem/gh-optivem#592).
+func TestPrompt_CriteriaWriterWorksFromTheExampleMap(t *testing.T) {
+	p, err := DefaultAgentSet().Prompt("acceptance-criteria-writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"is your only source of what the story", "Do not read the ticket", "never something you fill in", "one `Rule:` per rule of the map", "one `Scenario:` per example", "wireframe"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+}
+
 // TestPrompt_DriverWritersUseSoftReads: every agent that writes the system
 // drivers (and the DSL over them) reads a UI element the story hasn't built
 // yet without waiting, so the switched-on tests that share the method keep

@@ -48,6 +48,25 @@ func writeMarked(ctx context.Context, t Tracker, handle, marker, body string) er
 	return err
 }
 
+// replaceMarked is writeMarked for a comment people edit: it replaces the marked
+// comment only when that one still reads known, the text the caller last saw.
+// Any other may hold a person's edits, so it stays on the ticket, marked and
+// headed as replaced, and body is a new comment.
+func replaceMarked(ctx context.Context, t Tracker, handle, marker, heading, body, known string) error {
+	old, ok, err := readMarked(ctx, t, handle, marker)
+	if err != nil {
+		return err
+	}
+	if now := strings.TrimSpace(old.Body); ok && now != strings.TrimSpace(known) && now != strings.TrimSpace(body) {
+		kept := strings.Replace(old.Body, marker, strings.TrimSuffix(marker, " -->")+"-replaced -->", 1)
+		kept = strings.Replace(kept, heading+"\n", heading+" (replaced)\n", 1)
+		if _, err := t.(Commenter).EditComment(ctx, handle, old.ID, kept); err != nil {
+			return err
+		}
+	}
+	return writeMarked(ctx, t, handle, marker, body)
+}
+
 // commentPart is one titled part of a marked comment.
 type commentPart struct {
 	title string

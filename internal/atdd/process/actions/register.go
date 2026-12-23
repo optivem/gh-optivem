@@ -185,6 +185,12 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("check-discovery", a.checkDiscovery)
 	r.Register("keep-unfinished-discovery", a.keepUnfinishedDiscovery)
 	r.Register("record-example-map", a.recordExampleMap)
+	// write-acceptance-criteria (optivem/gh-optivem#587): the writer's working
+	// file, the check of its draft against the example map, and the draft's
+	// comment. See criteria_draft.go.
+	r.Register("load-example-map", a.loadExampleMap)
+	r.Register("check-acceptance-criteria-draft", a.checkDraft)
+	r.Register("record-acceptance-criteria-draft", a.recordDraft)
 	for step, m := range heldMoves {
 		r.Register(step, a.moveHeld(step, m.from, m.to))
 	}

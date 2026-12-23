@@ -188,6 +188,12 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("discovery-complete", func(ctx *statemachine.Context) statemachine.Outcome {
 		return boolStateGate(ctx, "discovery-complete")
 	})
+	// GATE_DRAFT_COMPLETE in write-acceptance-criteria: false while the draft
+	// does not match the example map. Strict on unset
+	// (check-acceptance-criteria-draft runs immediately upstream).
+	r.Register("draft-complete", func(ctx *statemachine.Context) statemachine.Outcome {
+		return boolStateGate(ctx, "draft-complete")
+	})
 	r.Register(stateReviewHasBlockingFindings, b.reviewHasBlockingFindings)
 	// Port-changed verdicts: the writing-agent output flags consumed by the
 	// per-test-layer fanout in implement-and-verify-dsl and the parent re-gates.
