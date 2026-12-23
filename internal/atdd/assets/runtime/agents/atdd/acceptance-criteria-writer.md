@@ -26,7 +26,7 @@ ${refinement-feedback-section}
 
 ${expected-outputs}
 
-gh optivem puts your draft on the ticket as one comment; do not write it there
+Your draft goes on the ticket as one comment, put there by gh optivem; do not write it
 yourself.
 
 ## Steps

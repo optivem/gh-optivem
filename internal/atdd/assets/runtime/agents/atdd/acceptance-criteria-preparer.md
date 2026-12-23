@@ -16,7 +16,7 @@ question goes to them all the same.
 
 ## Outputs
 
-gh optivem puts them on the ticket as one comment; do not write it there
+They go on the ticket as one comment, put there by gh optivem; do not write it
 yourself.
 
 - `product-today`: what the product does today, around this story;

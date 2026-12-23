@@ -25,7 +25,7 @@ ${refinement-feedback-section}
   for or agrees to. Keep its three headings, in their order, and change nothing
   above them.
 - Never answer an open question for them. Remove one only when they settled it.
-  gh optivem does not take an approval while one is open.
+  An approval is not taken by gh optivem while one is open.
 
 ## Steps
 
