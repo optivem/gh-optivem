@@ -134,18 +134,18 @@ func TestClaims_LostClaimStopsTheRun(t *testing.T) {
 	}
 }
 
-// Refinement claims the ticket Selected -> Business Needs In Preparation; the Ready and
-// acceptance moves are plain SetStatus moves on the canonical statuses.
-func TestMoveToRefinementReadyAcceptance_CanonicalStatuses(t *testing.T) {
+// Refinement claims the ticket Selected -> Business Needs In Preparation; the
+// acceptance move is a plain SetStatus on the canonical status.
+func TestMoveToRefinementAcceptance_CanonicalStatuses(t *testing.T) {
 	a, tk := newStatusActions()
 	ctx := statemachine.NewContext()
 	ctx.Set(CtxKeyIssueHandle, "o/r#1")
-	for _, move := range []func(*statemachine.Context) statemachine.Outcome{a.moveToInRefinement, a.moveToReady, a.moveToInAcceptance} {
+	for _, move := range []func(*statemachine.Context) statemachine.Outcome{a.moveToInRefinement, a.moveToInAcceptance} {
 		if out := move(ctx); out.Err != nil {
 			t.Fatal(out.Err)
 		}
 	}
-	want := []string{"claim o/r#1 " + tracker.StatusSelected + " -> " + tracker.StatusBusinessNeedsInPreparation, "o/r#1 " + tracker.StatusReady, "o/r#1 " + tracker.StatusInAcceptance}
+	want := []string{"claim o/r#1 " + tracker.StatusSelected + " -> " + tracker.StatusBusinessNeedsInPreparation, "o/r#1 " + tracker.StatusInAcceptance}
 	if !reflect.DeepEqual(tk.statuses, want) {
 		t.Errorf("statuses = %q, want %q", tk.statuses, want)
 	}

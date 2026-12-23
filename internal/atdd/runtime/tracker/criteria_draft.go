@@ -43,6 +43,15 @@ func (d CriteriaDraft) String() string {
 	return partsComment(criteriaDraftMarker, criteriaDraftHeading, d.parts())
 }
 
+// ReplacedCriteria is the comment that keeps the criteria a ticket had before
+// approved ones replaced them.
+func ReplacedCriteria(criteria string) string {
+	if !strings.HasPrefix(criteria, "```") {
+		criteria = gherkinFence + criteria + "\n```"
+	}
+	return "### Acceptance criteria before the approved ones\n\n" + criteria + "\n"
+}
+
 // ReadCriteriaDraft returns the draft on the ticket identified by handle and
 // its comment as it is there, which WriteCriteriaDraft takes to replace it. A
 // ticket with no draft is an error.

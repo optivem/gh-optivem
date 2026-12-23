@@ -56,6 +56,10 @@ var heldMoves = map[string]struct{ from, to string }{
 	"claim-acceptance-criteria":           {tracker.StatusBusinessNeedsDiscovered, tracker.StatusAcceptanceCriteriaInProgress},
 	"mark-acceptance-criteria-drafted":    {tracker.StatusAcceptanceCriteriaInProgress, tracker.StatusAcceptanceCriteriaDrafted},
 	"return-to-business-needs-discovered": {tracker.StatusAcceptanceCriteriaInProgress, tracker.StatusBusinessNeedsDiscovered},
+
+	"claim-acceptance-criteria-review":      {tracker.StatusAcceptanceCriteriaDrafted, tracker.StatusAcceptanceCriteriaInReview},
+	"mark-acceptance-criteria-approved":     {tracker.StatusAcceptanceCriteriaInReview, tracker.StatusAcceptanceCriteriaApproved},
+	"return-to-acceptance-criteria-drafted": {tracker.StatusAcceptanceCriteriaInReview, tracker.StatusAcceptanceCriteriaDrafted},
 }
 
 // moveHeld returns the service task step that moves the ticket from from to to. It moves only a ticket that still stands at from,
@@ -72,21 +76,6 @@ func (a actions) moveHeld(step, from, to string) statemachine.NodeFn {
 		fmt.Fprintf(a.deps.Out.Phase, "Moved the card from %s to %s.\n", from, to)
 		return statemachine.Outcome{}
 	}
-}
-
-// moveToReady flips the picked issue's status to "Ready" via
-// Tracker.SetStatus. No node uses it until the acceptance
-// criteria review is in the flow (optivem/gh-optivem#593).
-func (a actions) moveToReady(ctx *statemachine.Context) statemachine.Outcome {
-	handle := ctx.GetString(CtxKeyIssueHandle)
-	if handle == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("move-to-ready: issue-handle not in Context")}
-	}
-	if err := a.deps.Tracker.SetStatus(context.Background(), handle, tracker.StatusReady); err != nil {
-		return statemachine.Outcome{Err: fmt.Errorf("move-to-ready: %w", err)}
-	}
-	fmt.Fprintln(a.deps.Out.Phase, "Moved card to Ready.")
-	return statemachine.Outcome{}
 }
 
 // moveToInProgress marks the picked issue in progress, claiming it where the

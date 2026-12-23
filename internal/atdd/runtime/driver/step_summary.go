@@ -472,7 +472,7 @@ func commandWorkflowStep(ctx *statemachine.Context) string {
 var serviceStepActions = map[string]bool{
 	"parse-ticket":                         true,
 	"move-to-in-refinement":                true,
-	"move-to-ready":                        true,
+	"mark-acceptance-criteria-approved":    true,
 	"move-to-in-progress":                  true,
 	"move-to-in-acceptance":                true,
 	"validate-external-systems-registered": true,

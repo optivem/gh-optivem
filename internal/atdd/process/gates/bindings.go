@@ -194,6 +194,13 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("draft-complete", func(ctx *statemachine.Context) statemachine.Outcome {
 		return boolStateGate(ctx, "draft-complete")
 	})
+	// GATE_CRITERIA_AGREED and GATE_CHANGES_REQUESTED in
+	// review-acceptance-criteria: whether the person's approval was written to
+	// the ticket, and whether they named a change. Strict on unset (the service
+	// tasks that set them run immediately upstream).
+	for _, key := range []string{"criteria-agreed", "changes-requested"} {
+		r.Register(key, func(ctx *statemachine.Context) statemachine.Outcome { return boolStateGate(ctx, key) })
+	}
 	r.Register(stateReviewHasBlockingFindings, b.reviewHasBlockingFindings)
 	// Port-changed verdicts: the writing-agent output flags consumed by the
 	// per-test-layer fanout in implement-and-verify-dsl and the parent re-gates.

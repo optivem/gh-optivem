@@ -45,7 +45,7 @@ const (
 	SectionDecisions = "Decisions"
 	// SectionDesignNote flags a story that changes a boundary and holds its
 	// design note (optivem/gh-optivem#557). No Issue Form declares it: the
-	// person's confirmation at the criteria review writes it, and the design
-	// review completes it (package tracker, design.go).
+	// person's confirmation after the business needs discovery writes it, and
+	// the design review completes it (package tracker, design.go).
 	SectionDesignNote = "Design Note"
 )

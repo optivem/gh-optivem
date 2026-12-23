@@ -217,14 +217,20 @@ processes:
         process: write-acceptance-criteria
         name: "Write Acceptance Criteria"
 
+      - id: REVIEW_ACCEPTANCE_CRITERIA
+        type: sub-flow
+        process: review-acceptance-criteria
+        name: "Review Acceptance Criteria"
+
       - id: REFINE_TICKET_END
         type: end-event
-        name: "Acceptance Criteria Drafted"
+        name: "Acceptance Criteria Approved"
 
     sequence-flows:
-      - {from: PREPARE_BUSINESS_NEEDS,    to: DISCOVER_BUSINESS_NEEDS}
-      - {from: DISCOVER_BUSINESS_NEEDS,   to: WRITE_ACCEPTANCE_CRITERIA}
-      - {from: WRITE_ACCEPTANCE_CRITERIA, to: REFINE_TICKET_END}
+      - {from: PREPARE_BUSINESS_NEEDS,     to: DISCOVER_BUSINESS_NEEDS}
+      - {from: DISCOVER_BUSINESS_NEEDS,    to: WRITE_ACCEPTANCE_CRITERIA}
+      - {from: WRITE_ACCEPTANCE_CRITERIA,  to: REVIEW_ACCEPTANCE_CRITERIA}
+      - {from: REVIEW_ACCEPTANCE_CRITERIA, to: REFINE_TICKET_END}
 
   # Per-ticket execution. Marks IN PROGRESS, picks a CYCLE via a
   # hierarchical two-level branch (type → subtype), runs the chosen
@@ -748,6 +754,99 @@ processes:
       - {from: RECORD_DRAFT,                        to: MARK_ACCEPTANCE_CRITERIA_DRAFTED}
       - {from: MARK_ACCEPTANCE_CRITERIA_DRAFTED,    to: WRITE_ACCEPTANCE_CRITERIA_END}
       - {from: RETURN_TO_BUSINESS_NEEDS_DISCOVERED, to: DRAFT_NOT_WRITTEN}
+
+  # The review (optivem/gh-optivem#587): a person goes through the draft in the
+  # /review-acceptance-criteria session, where AI revises it. Only their "yes"
+  # after the session leads to Acceptance Criteria Approved.
+  #
+  #   yes -> the criteria replace the ticket's own; refused, and the session
+  #          opens again, while a question is open, the criteria are not valid
+  #          or a person changed the ticket meanwhile.
+  #   no  -> the revised draft stays on the ticket and gh optivem asks what
+  #          should change: the session opens again with it. No answer gives the
+  #          story back to Acceptance Criteria Drafted.
+  #
+  # Loop cap: 5 sessions (max-visits on HOLD_REVIEW); the 6th arrival gives the
+  # story back.
+  review-acceptance-criteria:
+    name: "Review Acceptance Criteria"
+    start: LOAD_DRAFT
+    nodes:
+      # Before the claim, so a story with no draft stays where it is.
+      - id: LOAD_DRAFT
+        type: service-task
+        action: load-acceptance-criteria-draft
+        name: "Read the Draft from the Ticket"
+
+      - id: CLAIM_ACCEPTANCE_CRITERIA_REVIEW
+        type: service-task
+        action: claim-acceptance-criteria-review
+        name: "Mark ACCEPTANCE CRITERIA IN REVIEW"
+
+      - id: HOLD_REVIEW
+        type: sub-flow
+        process: hold-acceptance-criteria-review
+        name: "Hold the Review"
+        max-visits: 5
+        on-max-visits: RETURN_TO_ACCEPTANCE_CRITERIA_DRAFTED
+
+      - id: GATE_CRITERIA_APPROVED
+        type: branch
+        binding: approval-outcome
+        name: "Person Approves?"
+
+      - id: WRITE_APPROVED_CRITERIA
+        type: service-task
+        action: write-approved-criteria
+        name: "Write the Approved Criteria to the Ticket"
+
+      - id: GATE_CRITERIA_AGREED
+        type: branch
+        binding: criteria-agreed
+        name: "Criteria on the Ticket?"
+
+      - id: MARK_ACCEPTANCE_CRITERIA_APPROVED
+        type: service-task
+        action: mark-acceptance-criteria-approved
+        name: "Mark ACCEPTANCE CRITERIA APPROVED"
+
+      - id: REVIEW_ACCEPTANCE_CRITERIA_END
+        type: end-event
+        name: "Acceptance Criteria Approved"
+
+      - id: ASK_FOR_CHANGES
+        type: service-task
+        action: ask-for-criteria-changes
+        name: "Keep the Draft and Ask What Should Change"
+
+      - id: GATE_CHANGES_REQUESTED
+        type: branch
+        binding: changes-requested
+        name: "Change Requested?"
+
+      - id: RETURN_TO_ACCEPTANCE_CRITERIA_DRAFTED
+        type: service-task
+        action: return-to-acceptance-criteria-drafted
+        name: "Return to ACCEPTANCE CRITERIA DRAFTED"
+
+      - id: CRITERIA_NOT_APPROVED
+        type: halt
+        name: "Acceptance criteria not approved: the story is Acceptance Criteria Drafted again, with the revised draft on the ticket"
+
+    sequence-flows:
+      - {from: LOAD_DRAFT,                            to: CLAIM_ACCEPTANCE_CRITERIA_REVIEW}
+      - {from: CLAIM_ACCEPTANCE_CRITERIA_REVIEW,      to: HOLD_REVIEW}
+      - {from: HOLD_REVIEW,                           to: GATE_CRITERIA_APPROVED}
+      - {from: GATE_CRITERIA_APPROVED,                to: WRITE_APPROVED_CRITERIA,               when: "approval-outcome == approved"}
+      - {from: GATE_CRITERIA_APPROVED,                to: ASK_FOR_CHANGES,                       when: "approval-outcome == rejected"}
+      - {from: WRITE_APPROVED_CRITERIA,               to: GATE_CRITERIA_AGREED}
+      - {from: GATE_CRITERIA_AGREED,                  to: MARK_ACCEPTANCE_CRITERIA_APPROVED,     when: "criteria-agreed == true"}
+      - {from: GATE_CRITERIA_AGREED,                  to: HOLD_REVIEW,                           when: "criteria-agreed == false"}
+      - {from: MARK_ACCEPTANCE_CRITERIA_APPROVED,     to: REVIEW_ACCEPTANCE_CRITERIA_END}
+      - {from: ASK_FOR_CHANGES,                       to: GATE_CHANGES_REQUESTED}
+      - {from: GATE_CHANGES_REQUESTED,                to: HOLD_REVIEW,                           when: "changes-requested == true"}
+      - {from: GATE_CHANGES_REQUESTED,                to: RETURN_TO_ACCEPTANCE_CRITERIA_DRAFTED, when: "changes-requested == false"}
+      - {from: RETURN_TO_ACCEPTANCE_CRITERIA_DRAFTED, to: CRITERIA_NOT_APPROVED}
 
   # Classic red-green-REFACTOR triad (Q33). Step 3 runs
   # `refactor-system-structure` only when a static signal fires on the
@@ -5237,6 +5336,32 @@ processes:
 
     sequence-flows:
       - {from: EXECUTE_AGENT, to: DRAFT_ACCEPTANCE_CRITERIA_END}
+
+  # The /review-acceptance-criteria session. The human tier: the approval after
+  # it is always asked, never answered by --auto, and is the only approval of
+  # the criteria.
+  hold-acceptance-criteria-review:
+    name: "Hold Acceptance Criteria Review"
+    start: EXECUTE_AGENT
+    nodes:
+      - id: EXECUTE_AGENT
+        type: sub-flow
+        process: execute-agent
+        name: "Open the Session"
+        params:
+          task-name: hold-acceptance-criteria-review
+          agent: review-acceptance-criteria
+          category: human
+          # "No" asks what should change instead of halting with the story held.
+          return-on-post-rejection: "true"
+        scope: none
+
+      - id: HOLD_ACCEPTANCE_CRITERIA_REVIEW_END
+        type: end-event
+        name: "Session Ended"
+
+    sequence-flows:
+      - {from: EXECUTE_AGENT, to: HOLD_ACCEPTANCE_CRITERIA_REVIEW_END}
 
   # Story branch of implement-ticket: merge the story's Gherkin scenarios into
   # the use cases (narrative + UC-NNN.M criteria) before any test is written.

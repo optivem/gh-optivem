@@ -121,27 +121,6 @@ func TestPickedUpBy(t *testing.T) {
 
 // A value holding ${...} (a check's output, a test name) is kept as it is,
 // never expanded again nor taken for an unfilled placeholder.
-// TestRenderSkill_AcceptanceCriteriaReview: the people discover first, then AI
-// writes up, then they approve (optivem/gh-optivem#569).
-func TestRenderSkill_AcceptanceCriteriaReview(t *testing.T) {
-	r := Review{Skill: "review-acceptance-criteria", Held: tracker.StatusAcceptanceCriteriaInReview}
-	text, err := RenderSkill(r, &orchestrate.Job{Ticket: orchestrate.Ticket{ID: "7"}, Values: map[string]string{}}, "ann")
-	if err != nil {
-		t.Fatal(err)
-	}
-	last := -1
-	for _, step := range []string{"**Discovery** (Example Mapping)", "**Write-up**", "**Approval.**"} {
-		at := strings.Index(text, step)
-		if at <= last {
-			t.Errorf("%q is missing or out of order", step)
-		}
-		last = at
-	}
-	if !strings.Contains(text, "You never approve") {
-		t.Error("the skill must say AI never approves")
-	}
-}
-
 func TestRenderSkill_ValuesWithPlaceholdersAreKept(t *testing.T) {
 	job := &orchestrate.Job{Ticket: orchestrate.Ticket{ID: "12", Title: "Total is ${ticket}"},
 		Values: map[string]string{orchestrate.OutputTestNames: "a.${x}"}, Failure: "expected ${price} but was ${person}"}

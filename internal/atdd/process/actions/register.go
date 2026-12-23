@@ -98,7 +98,6 @@ func RegisterAll(r *Registry, deps Deps) {
 	// canonical state maps to. Tracker.SetStatus is stringly-typed for
 	// now; a typed state enum is separate future work.
 	r.Register("move-to-in-refinement", a.moveToInRefinement)
-	r.Register("move-to-ready", a.moveToReady)
 	r.Register("move-to-in-progress", a.moveToInProgress)
 	r.Register("move-to-in-acceptance", a.moveToInAcceptance)
 	// Story statuses (optivem/gh-optivem#346): In review (tests|code) as a
@@ -191,6 +190,11 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("load-example-map", a.loadExampleMap)
 	r.Register("check-acceptance-criteria-draft", a.checkDraft)
 	r.Register("record-acceptance-criteria-draft", a.recordDraft)
+	// review-acceptance-criteria (optivem/gh-optivem#587): a person approves the
+	// draft or asks for changes. See criteria_review.go.
+	r.Register("load-acceptance-criteria-draft", a.loadDraft)
+	r.Register("write-approved-criteria", a.writeApprovedCriteria)
+	r.Register("ask-for-criteria-changes", a.askForChanges)
 	for step, m := range heldMoves {
 		r.Register(step, a.moveHeld(step, m.from, m.to))
 	}

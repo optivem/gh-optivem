@@ -74,11 +74,13 @@ flowchart TD
     PREPARE_BUSINESS_NEEDS[Prepare Business Needs]
     DISCOVER_BUSINESS_NEEDS[Discover Business Needs]
     WRITE_ACCEPTANCE_CRITERIA[Write Acceptance Criteria]
+    REVIEW_ACCEPTANCE_CRITERIA[Review Acceptance Criteria]
     REFINE_TICKET_END(( ))
 
     PREPARE_BUSINESS_NEEDS --> DISCOVER_BUSINESS_NEEDS
     DISCOVER_BUSINESS_NEEDS --> WRITE_ACCEPTANCE_CRITERIA
-    WRITE_ACCEPTANCE_CRITERIA --> REFINE_TICKET_END
+    WRITE_ACCEPTANCE_CRITERIA --> REVIEW_ACCEPTANCE_CRITERIA
+    REVIEW_ACCEPTANCE_CRITERIA --> REFINE_TICKET_END
 ```
 
 ## Implement Ticket
@@ -301,6 +303,44 @@ flowchart TD
 
     classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
     class DRAFT_NOT_WRITTEN errorEndNode
+```
+
+## Review Acceptance Criteria
+
+```mermaid
+flowchart TD
+    LOAD_DRAFT[[Read the Draft from the Ticket]]
+    CLAIM_ACCEPTANCE_CRITERIA_REVIEW[[Mark ACCEPTANCE CRITERIA IN REVIEW]]
+    HOLD_REVIEW[Hold the Review — see § hold-acceptance-criteria-review]
+    GATE_CRITERIA_APPROVED{Person Approves?}
+    WRITE_APPROVED_CRITERIA[[Write the Approved Criteria to the Ticket]]
+    ASK_FOR_CHANGES[[Keep the Draft and Ask What Should Change]]
+    GATE_CRITERIA_AGREED{Criteria on the Ticket?}
+    GATE_CHANGES_REQUESTED{Change Requested?}
+    MARK_ACCEPTANCE_CRITERIA_APPROVED[[Mark ACCEPTANCE CRITERIA APPROVED]]
+    RETURN_TO_ACCEPTANCE_CRITERIA_DRAFTED[[Return to ACCEPTANCE CRITERIA DRAFTED]]
+    REVIEW_ACCEPTANCE_CRITERIA_END(( ))
+    CRITERIA_NOT_APPROVED((⚡))
+
+    LOAD_DRAFT --> CLAIM_ACCEPTANCE_CRITERIA_REVIEW
+    CLAIM_ACCEPTANCE_CRITERIA_REVIEW --> HOLD_REVIEW
+    HOLD_REVIEW --> GATE_CRITERIA_APPROVED
+    GATE_CRITERIA_APPROVED -- Approved --> WRITE_APPROVED_CRITERIA
+    GATE_CRITERIA_APPROVED -- Rejected --> ASK_FOR_CHANGES
+    WRITE_APPROVED_CRITERIA --> GATE_CRITERIA_AGREED
+    GATE_CRITERIA_AGREED -- Yes --> MARK_ACCEPTANCE_CRITERIA_APPROVED
+    GATE_CRITERIA_AGREED -- No --> HOLD_REVIEW
+    MARK_ACCEPTANCE_CRITERIA_APPROVED --> REVIEW_ACCEPTANCE_CRITERIA_END
+    ASK_FOR_CHANGES --> GATE_CHANGES_REQUESTED
+    GATE_CHANGES_REQUESTED -- Yes --> HOLD_REVIEW
+    GATE_CHANGES_REQUESTED -- No --> RETURN_TO_ACCEPTANCE_CRITERIA_DRAFTED
+    RETURN_TO_ACCEPTANCE_CRITERIA_DRAFTED --> CRITERIA_NOT_APPROVED
+
+    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
+    class ASK_FOR_CHANGES,CLAIM_ACCEPTANCE_CRITERIA_REVIEW,LOAD_DRAFT,MARK_ACCEPTANCE_CRITERIA_APPROVED,RETURN_TO_ACCEPTANCE_CRITERIA_DRAFTED,WRITE_APPROVED_CRITERIA serviceNode
+
+    classDef errorEndNode fill:#ffffff,stroke:#dc3545,stroke-width:2px,color:#000000
+    class CRITERIA_NOT_APPROVED errorEndNode
 ```
 
 ## Change System Behavior
@@ -986,6 +1026,16 @@ flowchart TD
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
     class DRAFT-ACCEPTANCE-CRITERIA_OUTPUTS outputNode
+```
+
+## Hold Acceptance Criteria Review
+
+```mermaid
+flowchart TD
+    EXECUTE_AGENT["Open the Session — see § execute-agent<br/>agent = review-acceptance-criteria<br/>category = human<br/>return-on-post-rejection = true<br/>task-name = hold-acceptance-criteria-review"]
+    HOLD_ACCEPTANCE_CRITERIA_REVIEW_END(( ))
+
+    EXECUTE_AGENT --> HOLD_ACCEPTANCE_CRITERIA_REVIEW_END
 ```
 
 ## Compile Tests

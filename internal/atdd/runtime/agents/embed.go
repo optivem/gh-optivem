@@ -142,7 +142,7 @@ func NewAgentSetFS(fsys fs.FS, root string) *AgentSet {
 // different set.
 func DefaultAgentSet() *AgentSet {
 	s := NewAgentSet(defaultAgentsDir)
-	s.skills = map[string]bool{"discover-business-needs": true}
+	s.skills = map[string]bool{"discover-business-needs": true, "review-acceptance-criteria": true}
 	return s
 }
 

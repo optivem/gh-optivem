@@ -37,6 +37,7 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		"prepare-business-needs",
 		"discover-business-needs",
 		"write-acceptance-criteria",
+		"review-acceptance-criteria",
 		"change-system-behavior",
 		"cover-system-behavior",
 		"redesign-system-structure",
@@ -86,6 +87,7 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		"find-open-questions",
 		"hold-business-needs-discovery",
 		"draft-acceptance-criteria",
+		"hold-acceptance-criteria-review",
 		"merge-story-into-use-cases",
 		"merge-use-cases",
 		"write-legacy-use-case-diagram",
@@ -1623,11 +1625,16 @@ func TestBackEdgesAreAudited(t *testing.T) {
 		// capped by max-visits 2 on DRAFT_ACCEPTANCE_CRITERIA, then the story
 		// goes back to its queue.
 		"write-acceptance-criteria: GATE_DRAFT_COMPLETE -> DRAFT_ACCEPTANCE_CRITERIA": true,
-		"refactor: REDESIGN_EXTERNAL_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":   true,
-		"refactor: REDESIGN_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":            true,
-		"refactor: REFACTOR_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":            true,
-		"refactor: REFACTOR_TEST_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":              true,
-		"refactor: REVIEW_CODE_AND_ARCHITECTURE -> GATE_REFACTOR_TYPE_CHOICE":         true,
+		// The review goes on, after a refused approval or a change the person
+		// asked for (optivem/gh-optivem#587): both capped by max-visits 5 on
+		// HOLD_REVIEW, then the story goes back to its queue.
+		"review-acceptance-criteria: GATE_CRITERIA_AGREED -> HOLD_REVIEW":           true,
+		"review-acceptance-criteria: GATE_CHANGES_REQUESTED -> HOLD_REVIEW":         true,
+		"refactor: REDESIGN_EXTERNAL_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE": true,
+		"refactor: REDESIGN_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":          true,
+		"refactor: REFACTOR_SYSTEM_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":          true,
+		"refactor: REFACTOR_TEST_STRUCTURE -> GATE_REFACTOR_TYPE_CHOICE":            true,
+		"refactor: REVIEW_CODE_AND_ARCHITECTURE -> GATE_REFACTOR_TYPE_CHOICE":       true,
 		// Guidelines loop (plan 20261109-1259): capped by max-visits 3 on
 		// UPDATE_GUIDELINES, then GUIDELINES_LOOP_EXHAUSTED.
 		"review-code-and-architecture: COMMIT_GUIDELINES -> HUMAN_REVIEW": true,
