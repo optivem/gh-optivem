@@ -332,3 +332,37 @@ func TestDiscoverBusinessNeeds_AnEditedExampleMapIsKept(t *testing.T) {
 		t.Errorf("example map %+v, %v", m, err)
 	}
 }
+
+// Every session is a new agent, so an example map of an earlier discovery is
+// shown in each round until the discovery ends, whatever the refusal was about.
+func TestDiscoverBusinessNeeds_TheEarlierMapIsShownInEveryRound(t *testing.T) {
+	const byAnn = "Rule: The fee is $6 per order, says Ann"
+	tk := preparedStory(t)
+	if err := (&refineRig{tk: tk, agents: session(t, settledMap)}).run(t, "discover-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	last := len(tk.cs) - 1
+	tk.cs[last].Body = strings.Replace(tk.cs[last].Body, "Rule: The fee is $6 per order", byAnn, 1)
+	tk.status = tracker.StatusBusinessNeedsPrepared
+	open := strings.Replace(settledMap, "### Open questions\n", "### Open questions\n\n- Which currency?\n", 1)
+	r := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){discoverers: func(round int, ctx *statemachine.Context) {
+		told := ctx.GetString("refinement-feedback")
+		if !strings.Contains(told, byAnn) {
+			t.Errorf("session %d is not shown the edited map: %q", round, told)
+		}
+		if round < 3 {
+			setMap(t, ctx, open)
+			return
+		}
+		if !strings.Contains(told, "open question: Which currency?") {
+			t.Errorf("session %d is not told the refusal: %q", round, told)
+		}
+		setMap(t, ctx, strings.Replace(settledMap, "- "+waived, "- Which currency? - EUR\n- "+waived, 1))
+	}}}
+	if err := r.run(t, "discover-business-needs"); err != nil {
+		t.Fatal(err)
+	}
+	if r.runs[discoverers] != 3 {
+		t.Errorf("%d sessions", r.runs[discoverers])
+	}
+}
