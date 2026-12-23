@@ -183,3 +183,33 @@ func TestWriteAcceptanceCriteria_Declined(t *testing.T) {
 		t.Errorf("comments %+v", tk.cs)
 	}
 }
+
+// A line that starts with # ends the ticket's Acceptance Criteria section, so a
+// draft with one is refused, naming the line, instead of losing what is below
+// it.
+func TestWriteAcceptanceCriteria_NothingBelowACommentIsLost(t *testing.T) {
+	const second = "\n\n    Scenario: one fee for one item\n      Given 1 item\n      When I check out\n      Then the delivery fee is $6\n"
+	for name, comment := range map[string]string{"indented": "    # the clock is shared", "not indented": "# the clock is shared", "a deep heading": "###### the clock is shared"} {
+		t.Run(name, func(t *testing.T) {
+			whole := strings.TrimRight(fullDraft, "\n") + second
+			commented := strings.TrimRight(fullDraft, "\n") + "\n\n" + comment + second
+			tk := discoveredStory(t)
+			var told string
+			r := &refineRig{tk: tk, agents: writes(t, commented, whole)}
+			write := r.agents[writer]
+			r.agents[writer] = func(round int, ctx *statemachine.Context) {
+				told = ctx.GetString("refinement-feedback")
+				write(round, ctx)
+			}
+			if err := r.run(t, "write-acceptance-criteria"); err != nil {
+				t.Fatal(err)
+			}
+			if r.runs[writer] != 2 || !strings.Contains(told, strings.TrimSpace(comment)) {
+				t.Errorf("%d runs; the writer is told %q", r.runs[writer], told)
+			}
+			if d, _, err := tracker.ReadCriteriaDraft(context.Background(), tk, "h"); err != nil || !strings.Contains(d.Criteria, "one fee for the whole order") || !strings.Contains(d.Criteria, "one fee for one item") {
+				t.Errorf("draft %+v, %v", d, err)
+			}
+		})
+	}
+}

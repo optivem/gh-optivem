@@ -66,7 +66,8 @@ yourself.
   get the tag. The reviewer may add or remove it.
 - Write no use case tag: gh optivem tags the scenarios with the confirmed use
   case.
-- Start no line of the criteria with `#`: the ticket would read it as a heading.
+- Start no line of the criteria with `#`, a Gherkin comment included: the ticket
+  would read it as a heading and lose what is below it.
 
 ### `Rule:` grouping
 

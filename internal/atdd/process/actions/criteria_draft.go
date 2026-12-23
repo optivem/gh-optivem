@@ -165,7 +165,9 @@ func (a actions) recordDraft(ctx *statemachine.Context) statemachine.Outcome {
 	if err = errors.Join(malformed, err); err != nil {
 		return fail(err)
 	}
-	d.Criteria = criteriaSection(tagScenarios(criteriaBody(d.Criteria), m.UseCase))
+	if d.Criteria, err = tagCriteria(d.Criteria, m.UseCase); err != nil {
+		return fail(err)
+	}
 	if err := tracker.WriteCriteriaDraft(context.Background(), a.deps.Tracker, handle, d, ""); err != nil {
 		return fail(err)
 	}
@@ -180,11 +182,44 @@ func criteriaSection(body string) string {
 	return intake.ExtractSection(body, intake.SectionAcceptanceCriteria).Body
 }
 
+// tagCriteria tags the scenarios of criteria with useCase. Criteria that would
+// lose a rule or a scenario in a ticket's section are an error.
+func tagCriteria(criteria, useCase string) (string, error) {
+	tagged := criteriaSection(tagScenarios(criteriaBody(criteria), useCase))
+	if before, after := rulesAndScenarios(criteria), rulesAndScenarios(tagged); before != after {
+		return "", fmt.Errorf("the acceptance criteria have %d rules and scenarios, and a ticket's section would keep only %d of them", before, after)
+	}
+	return tagged, nil
+}
+
+func rulesAndScenarios(criteria string) (n int) {
+	for line := range strings.SplitSeq(criteria, "\n") {
+		if scenarioRE.MatchString(line) || strings.HasPrefix(strings.TrimSpace(line), "Rule:") {
+			n++
+		}
+	}
+	return n
+}
+
 // criteriaProblems says why criteria cannot be a ticket's Acceptance Criteria
 // section, nil when they can.
 func criteriaProblems(criteria string) []string {
 	if !hasScenario(criteria) {
 		return []string{"the acceptance criteria have no scenario"}
+	}
+	// A ticket reads such a line, a Gherkin comment too, as a heading: the
+	// section would end there.
+	var headings []string
+	for line := range strings.SplitSeq(criteria, "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "#") {
+			headings = append(headings, fmt.Sprintf("the acceptance criteria have the line %q: no line may start with #, a ticket reads it as a heading and loses what is below it", line))
+		}
+	}
+	if len(headings) > 0 {
+		return headings
+	}
+	if criteriaSection(criteriaBody(criteria)) != strings.Trim(criteria, "\n") {
+		return []string{"a ticket's Acceptance Criteria section would not hold the acceptance criteria whole"}
 	}
 	if _, err := intake.Parse(criteriaBody(criteria)); err != nil {
 		return []string{"the acceptance criteria are not valid: " + err.Error()}
