@@ -91,14 +91,16 @@ gh optivem environment verify --lang java,dotnet,typescript
 | State | What `verify` shows |
 |---|---|
 | Valid | until when (or that it has no expiry date); passes |
-| Expiring within 14 days | the expiry and a new-token link, as a warning; still passes |
-| Not set | the state and a new-token link; fails |
-| Expired or revoked (GitHub says 401) | the state and a new-token link; fails |
-| Missing a needed scope | the scopes and a new-token link; fails |
+| Expiring within 14 days | the expiry and to regenerate the token, as a warning; still passes |
+| Not set | not found on this computer, with a new-token link; fails |
+| Expired or revoked (GitHub says 401) | to regenerate the token; the token list may still show it as valid, and then this computer holds an old value to replace; fails |
+| Missing a needed scope | to tick that scope on the existing token first; fails |
 
-The link opens GitHub's new classic token form with the right scopes ticked.
+To regenerate: <https://github.com/settings/tokens>, click the token's name, **Regenerate token**. It keeps its name and scopes, but the old value stops working everywhere (other computers, GitHub Actions secrets). The new-token link opens GitHub's new classic token form with the right scopes ticked; it is for a token that is not set, or no longer in the list.
 
-For every token that is not valid (expiring included), `setup` prints the same state and link and asks for the new token; the input is hidden, and pressing Enter skips it. It also asks for a new `GHCR_TOKEN` when the stored one passes GitHub but ghcr.io refuses it in the token exchange; a network error or 5xx there is reported as a failed check, not as a bad token. The new token is checked with GitHub before it is stored: one that is rejected, lacks a scope, expires within 14 days or cannot be checked is not saved. Then restart VS Code and your terminals.
+On Windows both commands check the value saved in your user environment, not the terminal's older copy (they say so when the two differ), and fail with the reason when it cannot be read.
+
+For every token that is not valid (expiring included), `setup` prints the same state and advice and asks for the new value; the input is hidden, and pressing Enter skips it. For a rejected one it first asks for the token's current value (another computer, password manager), before advising to regenerate. It also asks for a new `GHCR_TOKEN` when the stored one passes GitHub but ghcr.io refuses it in the token exchange; a network error or 5xx there is reported as a failed check, not as a bad token. The new token is checked with GitHub before it is stored: one that is rejected, lacks a scope or cannot be checked is not saved; one that is valid but expires within 14 days is saved with a warning. Then restart VS Code and your terminals.
 
 Where it is stored:
 

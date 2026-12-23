@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -45,7 +46,7 @@ func newFakeTokenSetup(t *testing.T, env map[string]string, answers ...string) *
 			w.Header().Set("X-OAuth-Scopes", "repo, workflow, write:packages, delete:packages")
 			_, _ = io.WriteString(w, `{"login":"test-user"}`)
 		}),
-		value:       func(name string) string { return env[name] },
+		current:     func(name string) (string, bool, error) { return env[name], false, nil },
 		interactive: func() bool { return true },
 		readSecret: func(string) (string, error) {
 			if f.prompts >= len(answers) {
@@ -86,7 +87,7 @@ func TestTokenSetup_StoresACheckedToken(t *testing.T) {
 	if len(f.stored) != 1 || f.stored["WORKFLOW_TOKEN"] != goodToken || f.prompts != 1 {
 		t.Errorf("stored %d token(s) after %d prompt(s), want only WORKFLOW_TOKEN", len(f.stored), f.prompts)
 	}
-	for _, want := range []string{newTokenLink("WORKFLOW_TOKEN"), "Restart VS Code and your terminals"} {
+	for _, want := range []string{"this computer holds an old value", "Restart VS Code and your terminals"} {
 		if !strings.Contains(f.output.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, f.output.String())
 		}
@@ -362,3 +363,145 @@ func TestTokenSetup_StoreFailureStillReportsTheSavedOnes(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// wantAll fails for each of wants that out lacks.
+func wantAll(t *testing.T, out string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// answerFor makes GitHub answer the token value with answer, any other as before.
+func (f *fakeTokenSetup) answerFor(value string, answer func(w http.ResponseWriter)) {
+	happy := f.client.Transport
+	f.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "ghcr.io" || req.Header.Get("Authorization") != "Bearer "+value {
+			return happy.RoundTrip(req)
+		}
+		rec := httptest.NewRecorder()
+		answer(rec)
+		return rec.Result(), nil
+	})}
+}
+
+func expiringAnswer(w http.ResponseWriter) {
+	w.Header().Set("X-OAuth-Scopes", "repo, workflow")
+	w.Header().Set(githubTokenExpirationHeader, time.Now().Add(5*24*time.Hour).UTC().Format(githubTokenExpirationLayout))
+	_, _ = io.WriteString(w, `{"login":"test-user"}`)
+}
+
+func TestTokenSetup_RejectedAsksForTheCurrentValueThenAdvisesRegenerating(t *testing.T) {
+	env := allButWorkflow()
+	env["WORKFLOW_TOKEN"] = oldToken
+	f := newFakeTokenSetup(t, env)
+	var prompts []string
+	f.readSecret = func(prompt string) (string, error) {
+		prompts = append(prompts, prompt)
+		if len(prompts) == 2 && !strings.Contains(f.output.String(), "Regenerate token") {
+			t.Error("no regenerate advice before the second prompt")
+		}
+		if len(prompts) == 1 && strings.Contains(f.output.String(), "Regenerate token") {
+			t.Error("advised to regenerate before asking for the current value")
+		}
+		return "", nil
+	}
+	if err := f.run(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(prompts) != 2 || !strings.Contains(prompts[0], "current value of WORKFLOW_TOKEN") {
+		t.Errorf("prompts = %q", prompts)
+	}
+	wantAll(t, f.output.String(), "may still show the token as valid", tokensURL+" -> click WORKFLOW_TOKEN", "stops the old value everywhere", "GitHub Actions secrets")
+	f.assertNoSecret(t, nil)
+}
+
+func TestTokenSetup_MissingScopeSaysToTickItFirst(t *testing.T) {
+	env := allButWorkflow()
+	env["WORKFLOW_TOKEN"] = badToken
+	f := newFakeTokenSetup(t, env, "")
+	f.answerFor(badToken, func(w http.ResponseWriter) { w.Header().Set("X-OAuth-Scopes", "repo") })
+	if err := f.run(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	wantAll(t, f.output.String(), "Tick the missing scope(s) workflow on the existing token first", "click WORKFLOW_TOKEN", "stops the old value everywhere")
+	f.assertNoSecret(t, nil)
+}
+
+func TestTokenSetup_ExpiringAdvisesRegeneratingAndSavesAnExpiringNewValue(t *testing.T) {
+	env := allButWorkflow()
+	env["WORKFLOW_TOKEN"] = badToken
+	f := newFakeTokenSetup(t, env, badToken)
+	f.answerFor(badToken, expiringAnswer)
+	err := f.run()
+	if err != nil || f.stored["WORKFLOW_TOKEN"] != badToken {
+		t.Fatalf("run: %v, stored %d token(s); want the expiring one saved", err, len(f.stored))
+	}
+	wantAll(t, f.output.String(), `click WORKFLOW_TOKEN -> "Regenerate token"`, "Warning: WORKFLOW_TOKEN expires within 14 days")
+	f.assertNoSecret(t, err)
+}
+
+func TestTokenSetup_NotSetLinksTheNewTokenForm(t *testing.T) {
+	f := newFakeTokenSetup(t, allButWorkflow(), "")
+	if err := f.run(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	wantAll(t, f.output.String(), "WORKFLOW_TOKEN was not found on this computer", newTokenLink("WORKFLOW_TOKEN"))
+	if strings.Contains(f.output.String(), "Regenerat") {
+		t.Errorf("advised to regenerate a token that is not set:\n%s", f.output.String())
+	}
+}
+
+func TestTokenSetup_UnreadableSavedValueFails(t *testing.T) {
+	f := newFakeTokenSetup(t, nil)
+	f.current = func(string) (string, bool, error) { return "", false, errors.New("registry: access denied") }
+	if err := f.run(); err == nil || !strings.Contains(err.Error(), "access denied") || f.prompts != 0 {
+		t.Errorf("error = %v, prompts = %d; want the reason and no prompt", err, f.prompts)
+	}
+}
+
+func TestTokenStore_CurrentReadsTheUserEnvironmentOnWindows(t *testing.T) {
+	store := func(goos, saved string, readErr error) tokenStore {
+		return tokenStore{goos: goos, getenv: func(string) string { return oldToken },
+			read: func(string, ...string) (string, error) { return saved, readErr }}
+	}
+	cases := []struct {
+		name, goos, saved, want string
+		stale                   bool
+	}{
+		{"newer saved value", "windows", goodToken, goodToken, true},
+		{"same value", "windows", oldToken, oldToken, false},
+		{"no user variable", "windows", "", oldToken, false},
+		{"not Windows", "linux", goodToken, oldToken, false},
+	}
+	for _, c := range cases {
+		got, stale, err := store(c.goos, c.saved, nil).current("REPO_TOKEN")
+		if err != nil || got != c.want || stale != c.stale {
+			t.Errorf("%s: stale = %v, err = %v, right value = %v", c.name, stale, err, got == c.want)
+		}
+	}
+	if _, _, err := store("windows", "", errors.New("access denied")).current("REPO_TOKEN"); err == nil || !strings.Contains(err.Error(), "access denied") {
+		t.Errorf("unreadable: error = %v", err)
+	}
+}
+
+func TestUseSavedTokens(t *testing.T) {
+	s := tokenStore{goos: "windows", getenv: func(string) string { return oldToken },
+		read: func(string, ...string) (string, error) { return goodToken, nil }}
+	set := map[string]string{}
+	var warned []string
+	err := useSavedTokens(s, func(name, value string) error { set[name] = value; return nil }, func(w string) { warned = append(warned, w) })
+	if err != nil || len(set) != 3 || set["REPO_TOKEN"] != goodToken || len(warned) != 3 {
+		t.Errorf("err = %v, set %d, warned %d", err, len(set), len(warned))
+	}
+	if strings.Contains(strings.Join(warned, " "), "SECRET") {
+		t.Error("a token value leaked")
+	}
+}
+
+func TestVerifyTokenMessages(t *testing.T) {
+	msg := rejectedTokenError("REPO_TOKEN").Error()
+	wantAll(t, msg, "may still show the token as valid", `click REPO_TOKEN -> "Regenerate token"`, "stops the old value everywhere")
+}

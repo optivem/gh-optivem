@@ -43,6 +43,35 @@ func newTokenLink(name string) string {
 		strings.Join(githubTokenScopes(name), ","), url.PathEscape(name+" for gh optivem"))
 }
 
+// tokensURL lists the user's classic tokens, where one is edited or regenerated.
+const tokensURL = "https://github.com/settings/tokens"
+
+// rejectedNote explains a 401: it is about the stored value, not the token.
+const rejectedNote = "GitHub rejects the value stored on this computer. The token list may still show the token as valid: " +
+	"then this computer holds an old value to replace."
+
+// renewAdvice says, line by line, what to do about the named token in state
+// st. A token that exists is regenerated (it keeps its name and scopes) or
+// given the missing scope; only one that is not set starts from the new-token
+// form.
+func renewAdvice(name string, st githubTokenStatus) []string {
+	if st.state == tokenNotSet {
+		return []string{fmt.Sprintf("%s was not found on this computer. Make a new one, the scopes are ticked: %s", name, newTokenLink(name))}
+	}
+	var lines []string
+	if st.state == tokenMissingScope {
+		lines = append(lines,
+			fmt.Sprintf("Tick the missing scope(s) %s on the existing token first: %s -> click %s -> tick them -> Update token (the value stays the same).",
+				strings.Join(st.missing, ", "), tokensURL, name),
+			`Don't have its value? Then click "Regenerate token" there.`)
+	} else {
+		lines = append(lines, fmt.Sprintf(`Regenerate the existing token (it keeps its name and scopes): %s -> click %s -> "Regenerate token".`, tokensURL, name))
+	}
+	return append(lines,
+		"Regenerating stops the old value everywhere: update your other computers and any GitHub Actions secrets that use it.",
+		fmt.Sprintf("No %s in the list? Make a new one, the scopes are ticked: %s", name, newTokenLink(name)))
+}
+
 // tokenState is what GitHub says about a token.
 type tokenState int
 

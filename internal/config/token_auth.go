@@ -29,6 +29,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -242,19 +243,23 @@ func verifyGitHubToken(client *http.Client, token, name string, warn, ok *string
 	case tokenRejected:
 		return rejectedTokenError(name)
 	case tokenMissingScope:
-		return fmt.Errorf("%s is missing required scope(s) %s (current scopes: %s).\n    "+
-			"Regenerate it here, with the scopes ticked: %s",
-			name, strings.Join(st.missing, " + "), orNone(st.scopes), newTokenLink(name))
+		return fmt.Errorf("%s is missing required scope(s) %s (current scopes: %s).\n    %s",
+			name, strings.Join(st.missing, " + "), orNone(st.scopes), adviceBlock(name, st))
 	}
 	*warn = expiryWarning(st, name)
 	*ok = st.expiry()
 	return nil
 }
 
+// adviceBlock is renewAdvice as the indented lines of an error or warning.
+func adviceBlock(name string, st githubTokenStatus) string {
+	return strings.Join(renewAdvice(name, st), "\n    ")
+}
+
 func rejectedTokenError(name string) error {
-	return fmt.Errorf("GitHub rejected %s (HTTP 401 — token expired or revoked).\n    "+
-		"Create a new Personal Access Token (classic) here, with the scopes ticked:\n    "+
-		"%s\n    and set it as %s, or run `gh optivem environment setup`", name, newTokenLink(name), name)
+	return fmt.Errorf("GitHub rejected %s (HTTP 401 — token expired or revoked).\n    %s\n    %s\n    "+
+		"Then set it as %s, or run `gh optivem environment setup`",
+		name, rejectedNote, adviceBlock(name, githubTokenStatus{state: tokenRejected}), name)
 }
 
 // verifyGHCRToken validates the GHCR_TOKEN as a GitHub PAT via the GitHub
@@ -280,13 +285,11 @@ func verifyGHCRToken(client *http.Client, token string, warn, ok *string) error 
 		// token; without delete:packages its real (non-dry-run) deletes get a 403.
 		if len(st.missing) == 1 && st.missing[0] == "delete:packages" {
 			return fmt.Errorf("GHCR_TOKEN is missing the delete:packages scope (current scopes: %s).\n    "+
-				"The scaffolded cleanup workflow deletes GHCR package versions with it.\n    "+
-				"Edit the token at https://github.com/settings/tokens, tick delete:packages, and save (the token value stays the same),\n    "+
-				"or make a new one: %s", orNone(st.scopes), newTokenLink(name))
+				"The scaffolded cleanup workflow deletes GHCR package versions with it.\n    %s",
+				orNone(st.scopes), adviceBlock(name, st))
 		}
-		return fmt.Errorf("GHCR_TOKEN is missing required package scopes %s (current scopes: %s).\n    "+
-			"Regenerate it here, with the scopes ticked: %s",
-			strings.Join(st.missing, " + "), orNone(st.scopes), newTokenLink(name))
+		return fmt.Errorf("GHCR_TOKEN is missing required package scopes %s (current scopes: %s).\n    %s",
+			strings.Join(st.missing, " + "), orNone(st.scopes), adviceBlock(name, st))
 	}
 
 	*warn = expiryWarning(st, name)
@@ -383,7 +386,7 @@ const githubTokenExpirationLayout = "2006-01-02 15:04:05 MST"
 const expiryWarnThreshold = 30 * 24 * time.Hour
 
 // expiryWarning returns a warning message once the token is within
-// expiryWarnThreshold of expiring — escalated, with the new-token link, inside
+// expiryWarnThreshold of expiring — escalated, with the renewal advice, inside
 // tokenExpiringWindow. Returns "" when there's nothing to report: no expiry
 // (never expires, fine-grained token, unreadable header) or one still further
 // out than the threshold.
@@ -403,8 +406,8 @@ func expiryWarning(st githubTokenStatus, name string) string {
 	}
 	if st.state == tokenExpiring {
 		return fmt.Sprintf("%s expires %s (in %s) — rotate it soon; this backs a cron-scheduled pipeline "+
-			"that will start failing silently once it lapses.\n  New token: %s",
-			name, st.expiresAt.Format("2006-01-02"), until.Round(time.Hour), newTokenLink(name))
+			"that will start failing silently once it lapses.\n    %s",
+			name, st.expiresAt.Format("2006-01-02"), until.Round(time.Hour), adviceBlock(name, st))
 	}
 	return fmt.Sprintf("%s expires %s.", name, st.expiresAt.Format("2006-01-02"))
 }
@@ -444,6 +447,9 @@ func expiryWarning(st githubTokenStatus, name string) string {
 // failure. On nil return, prints one success line per check via the log
 // package (caller is responsible for log.Init).
 func VerifyEnvironment(langs []string) error {
+	if err := useSavedTokens(newTokenStore(), os.Setenv, log.Warn); err != nil {
+		return err
+	}
 	return verifyEnvironmentWithClient(toolchainChecks(langs), &http.Client{Timeout: tokenAuthTimeout})
 }
 
@@ -587,7 +593,7 @@ func verifyEnvironmentWithClient(langChecks []check, client *http.Client) error 
 		log.Section("Environment variables:")
 	}
 	for _, name := range unsetTokens {
-		log.Errorf("  %s: not set - create one: %s", name, newTokenLink(name))
+		log.Errorf("  %s: not found on this computer - create one: %s", name, newTokenLink(name))
 	}
 
 	envFailures := runChecks(envChecks)

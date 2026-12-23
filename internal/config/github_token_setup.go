@@ -1,6 +1,8 @@
 // The token half of `environment setup`: for each GitHub token that is not set,
-// rejected, lacks a scope or is about to expire, ask for a new one (hidden),
-// check it with GitHub, and only then store it as a user environment variable.
+// rejected, lacks a scope or is about to expire, say how to renew it, ask for
+// the value (hidden), check it with GitHub, and only then store it as a user
+// environment variable. For a rejected one the current value is asked first:
+// this computer may only hold an old one.
 //
 // A token value is never printed, logged, put in an error or passed as a
 // process argument.
@@ -28,8 +30,8 @@ var githubTokenShape = regexp.MustCompile(`^(ghp_|github_pat_)[A-Za-z0-9_]+$`)
 // fakes for GitHub, the prompt and the store.
 type tokenSetup struct {
 	client *http.Client
-	// value is the token the environment holds now.
-	value       func(name string) string
+	// current is the saved token, and whether this terminal holds another copy.
+	current     func(name string) (value string, stale bool, err error)
 	interactive func() bool
 	// readSecret reads one line without echoing it.
 	readSecret func(prompt string) (string, error)
@@ -48,7 +50,7 @@ func newTokenSetup(say func(format string, args ...any)) tokenSetup {
 	store := newTokenStore()
 	return tokenSetup{
 		client:      &http.Client{Timeout: tokenAuthTimeout},
-		value:       os.Getenv,
+		current:     store.current,
 		interactive: func() bool { return term.IsTerminal(fd) },
 		readSecret: func(prompt string) (string, error) {
 			fmt.Fprint(os.Stderr, prompt)
@@ -63,12 +65,55 @@ func newTokenSetup(say func(format string, args ...any)) tokenSetup {
 	}
 }
 
+// staleNote says that the saved value of name is used, not the terminal's.
+const staleNote = "%s: this terminal has another copy than the saved value; the saved one is checked. Restart VS Code and your terminals."
+
+// useSavedTokens puts the saved value of each GitHub token into this run's
+// environment, so `verify` checks what new terminals get.
+func useSavedTokens(s tokenStore, setenv func(name, value string) error, warn func(string)) error {
+	for _, spec := range githubTokenSpecs {
+		value, stale, err := s.current(spec.name)
+		if err != nil {
+			return err
+		}
+		if !stale {
+			continue
+		}
+		warn(fmt.Sprintf(staleNote, spec.name))
+		if err := setenv(spec.name, value); err != nil {
+			return fmt.Errorf("%s: using the saved value: %w", spec.name, err)
+		}
+	}
+	return nil
+}
+
+// current returns the value new terminals get. On Windows that is the user
+// environment variable, which is newer than this terminal's copy after a
+// change; without one, and elsewhere, it is this process's environment. stale
+// is true when the saved value differs from this process's.
+func (s tokenStore) current(name string) (value string, stale bool, err error) {
+	env := s.getenv(name)
+	if s.goos != "windows" {
+		return env, false, nil
+	}
+	script := `$ErrorActionPreference='Stop'; [Console]::Out.Write([Environment]::GetEnvironmentVariable('` + name + `', 'User'))`
+	out, err := s.read(powershellExe, powershellNoProfile, powershellCommand, script)
+	if err != nil {
+		return "", false, fmt.Errorf("reading %s from your user environment: %w", name, err)
+	}
+	if saved := strings.TrimSpace(out); saved != "" {
+		return saved, saved != env, nil
+	}
+	return env, false, nil
+}
+
 // run checks every GitHub token and renews those that need it. A token the
 // user skips stays outstanding and is not an error; a new token that is
 // rejected, or a state that cannot be determined, is.
 func (t tokenSetup) run() error {
 	var failures []error
 	var saved []string
+	var stop bool
 	var where string
 	interactive := t.interactive()
 	needsTerminal := false
@@ -76,7 +121,18 @@ func (t tokenSetup) run() error {
 	var byHand []string
 	for _, spec := range githubTokenSpecs {
 		name := spec.name
-		current := t.value(name)
+		current, stale, err := t.current(name)
+		if err != nil {
+			failures = append(failures, err)
+			break
+		}
+		if stale {
+			t.say("  "+staleNote, name)
+			if err := t.setenv(name, current); err != nil {
+				failures = append(failures, fmt.Errorf("%s: using the saved value: %w", name, err))
+				break
+			}
+		}
 		st, err := checkGitHubToken(t.client, name, current)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: could not check it: %w", name, err))
@@ -101,48 +157,99 @@ func (t tokenSetup) run() error {
 		if !renew {
 			continue
 		}
-		t.say("    Make a new token (classic), the scopes are ticked: %s", newTokenLink(name))
+		advise := func(st githubTokenStatus) {
+			for _, line := range renewAdvice(name, st) {
+				t.say("    %s", line)
+			}
+		}
+		if st.state == tokenRejected {
+			t.say("    %s", rejectedNote)
+		}
 		if unsupported != nil {
+			advise(st)
 			byHand = append(byHand, name)
 			continue
 		}
 		if !interactive {
+			advise(st)
 			needsTerminal = true
 			continue
 		}
-		value, err := t.readSecret(fmt.Sprintf("    Paste the new %s, or press Enter to skip it: ", name))
-		if err != nil {
-			failures = append(failures, fmt.Errorf("%s: could not read the token: %w", name, err))
+		// save stores a checked value; stop is set when nothing more can be saved.
+		save := func(value, warning string) {
+			at, note, err := t.store(name, value)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("%s: could not store it: %w", name, err))
+				stop = true
+				return
+			}
+			where = at
+			if warning != "" {
+				t.say("    Warning: %s", warning)
+			}
+			t.say("    %s saved.", name)
+			if note != "" {
+				t.say("    %s", note)
+			}
+			saved = append(saved, name)
+			if err := t.setenv(name, value); err != nil {
+				failures = append(failures, fmt.Errorf("%s: stored, but not set for this run: %w", name, err))
+				stop = true
+			}
+		}
+		ask := func(prompt string) (string, bool) {
+			value, err := t.readSecret(prompt)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("%s: could not read the token: %w", name, err))
+				stop = true
+				return "", false
+			}
+			return strings.TrimSpace(value), true
+		}
+
+		if st.state == tokenRejected {
+			value, ok := ask(fmt.Sprintf("    If you have the current value of %s (another computer, password manager), paste it, or press Enter: ", name))
+			if !ok {
+				break
+			}
+			if value != "" {
+				got, warning, err := t.check(name, value)
+				if err == nil {
+					save(value, warning)
+					if stop {
+						break
+					}
+					continue
+				}
+				t.say("    That value is not saved: %v.", err)
+				if got.state == tokenMissingScope {
+					st = got
+				}
+			}
+		}
+		advise(st)
+		value, ok := ask(fmt.Sprintf("    Paste the new %s, or press Enter to skip it: ", name))
+		if !ok {
 			break
 		}
-		if value = strings.TrimSpace(value); value == "" {
+		if value == "" {
 			t.say("    %s skipped.", name)
 			continue
 		}
-		if err := t.check(name, value); err != nil {
+		_, warning, err := t.check(name, value)
+		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: the new token was not saved: %w", name, err))
 			t.say("    %s: not saved.", name)
 			continue
 		}
-		at, note, err := t.store(name, value)
-		if err != nil {
-			failures = append(failures, fmt.Errorf("%s: could not store it: %w", name, err))
-			break
-		}
-		where = at
-		t.say("    %s saved.", name)
-		if note != "" {
-			t.say("    %s", note)
-		}
-		saved = append(saved, name)
-		if err := t.setenv(name, value); err != nil {
-			failures = append(failures, fmt.Errorf("%s: stored, but not set for this run: %w", name, err))
+		save(value, warning)
+		if stop {
 			break
 		}
 	}
 	if len(byHand) > 0 {
 		t.say("  No token was asked for, because it could not be saved: %v.", unsupported)
-		t.say("  Set %s by hand with the link(s) above, then restart your terminals.", strings.Join(byHand, ", "))
+		t.say("  Set %s by hand with the advice above, then restart your terminals.", strings.Join(byHand, ", "))
 	}
 	if needsTerminal {
 		t.say("  Standard input is not a terminal, so no token was asked for. Run `gh optivem environment setup` in a terminal (in mintty: `winpty gh optivem environment setup`).")
@@ -153,22 +260,27 @@ func (t tokenSetup) run() error {
 	return errors.Join(failures...)
 }
 
-// check accepts a new token only when GitHub reports it valid for name.
-func (t tokenSetup) check(name, value string) error {
+// check accepts a value GitHub reports valid for name. One that expires soon
+// is accepted with a warning. The status is what GitHub said, when it did.
+func (t tokenSetup) check(name, value string) (st githubTokenStatus, warning string, err error) {
 	if !githubTokenShape.MatchString(value) {
-		return errors.New("it does not look like a GitHub token (it should start with ghp_ or github_pat_)")
+		return st, "", errors.New("it does not look like a GitHub token (it should start with ghp_ or github_pat_)")
 	}
-	st, err := checkGitHubToken(t.client, name, value)
+	st, err = checkGitHubToken(t.client, name, value)
 	if err != nil {
-		return err
+		return st, "", err
 	}
-	if st.state != tokenValid {
-		return errors.New(st.describe())
+	switch st.state {
+	case tokenValid:
+	case tokenExpiring:
+		warning = fmt.Sprintf("%s %s.", name, st.describe())
+	default:
+		return st, "", errors.New(st.describe())
 	}
 	if name == "GHCR_TOKEN" {
-		return ghcrTokenExchange(t.client, value, st.login)
+		return st, warning, ghcrTokenExchange(t.client, value, st.login)
 	}
-	return nil
+	return st, warning, nil
 }
 
 // tokenStore persists a variable for new shells: in the user environment on
@@ -176,6 +288,10 @@ func (t tokenSetup) check(name, value string) error {
 type tokenStore struct {
 	goos, shell, zdotdir string
 	homeDir              func() (string, error)
+	getenv               func(string) string
+	// read executes a command and returns its standard output only; a failure
+	// carries what it wrote to standard error.
+	read func(name string, args ...string) (string, error)
 	// run executes a command with stdin and returns its combined output.
 	run func(stdin, name string, args ...string) (string, error)
 }
@@ -186,6 +302,15 @@ func newTokenStore() tokenStore {
 		shell:   os.Getenv("SHELL"),
 		zdotdir: os.Getenv("ZDOTDIR"),
 		homeDir: os.UserHomeDir,
+		getenv:  os.Getenv,
+		read: func(name string, args ...string) (string, error) {
+			out, err := exec.Command(name, args...).Output()
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+			}
+			return string(out), err
+		},
 		run: func(stdin, name string, args ...string) (string, error) {
 			cmd := exec.Command(name, args...)
 			cmd.Stdin = strings.NewReader(stdin)
