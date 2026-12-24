@@ -109,6 +109,9 @@ type view struct {
 	Question     string   `json:"question,omitempty"` // a yes/no question of the flow
 	AskZip       bool     `json:"askZip,omitempty"`   // pick a zip with the user's own mockups
 	MaxZip       int64    `json:"maxZip,omitempty"`   // how large it may be, in bytes
+	// Replaces says that there are mockups, so the terminal takes others only
+	// with --redo mockup --from-scratch.
+	Replaces bool `json:"replaces,omitempty"`
 	// StartOver says that the question belongs to "Start the mockups again":
 	// "stop" goes back to the review.
 	StartOver bool   `json:"startOver,omitempty"`
@@ -161,7 +164,7 @@ type session struct {
 	said      string        // the output since the last answer or agent
 	at        kickoff.Phase // the step the flow works on; "" is none
 	comments  *commentStore
-	upload    string // the picked zip, until its content was copied or refused
+	uploads   []string // the picked zips that are still on disk
 
 	// What the current attempt already did; only the flow's goroutine uses it.
 	stopped      bool     // the user pressed Stop

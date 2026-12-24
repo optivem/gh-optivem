@@ -32,7 +32,8 @@ func MaxZipBytes() int64 { return maxZipBytes }
 var uploadRe = regexp.MustCompile(`^upload-\d+\.zip$`)
 
 // SaveMockupsUpload writes a zip the user picked on the review page to a new
-// file in mockupsUploads and returns its path. On an error nothing is left.
+// file in mockupsUploads. The caller removes path with RemoveMockupsUpload,
+// after an error too: it is only empty when no file was made.
 func SaveMockupsUpload(l Layout, r io.Reader) (path string, err error) {
 	if err := makeRunDataDir(l); err != nil {
 		return "", err
@@ -46,10 +47,7 @@ func SaveMockupsUpload(l Layout, r io.Reader) (path string, err error) {
 		return "", err
 	}
 	_, err = io.Copy(f, r)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return "", errors.Join(err, RemoveMockupsUpload(f.Name()))
-	}
-	return f.Name(), nil
+	return f.Name(), errors.Join(err, f.Close())
 }
 
 // RemoveMockupsUpload removes a file of SaveMockupsUpload, and its folder when

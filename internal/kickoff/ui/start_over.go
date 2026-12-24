@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/optivem/gh-optivem/internal/kickoff"
@@ -27,10 +28,13 @@ func (s *session) mockupsZip(ctx context.Context) (kickoff.MockupsSource, error)
 	if err != nil {
 		return kickoff.MockupsSource{}, err
 	}
+	if v.Replaces, err = kickoff.HasMockups(s.layout); err != nil {
+		return kickoff.MockupsSource{}, err
+	}
 	v.AskZip, v.MaxZip, v.StartOver, v.Notes = true, maxUpload, s.startingOver, s.saidSoFar()
 	answer, err := s.ask(ctx, v, func(_ *view, r request) error {
 		if r.Answer == answerZip && r.upload != "" {
-			s.upload = r.upload
+			s.uploads = append(s.uploads, r.upload)
 			return nil
 		}
 		return only(answerStop)(nil, r)
@@ -42,23 +46,37 @@ func (s *session) mockupsZip(ctx context.Context) (kickoff.MockupsSource, error)
 		s.stopped = true
 		return kickoff.MockupsSource{}, nil
 	}
-	return kickoff.MockupsSource{Path: answer.upload, Name: "the file you picked", Done: s.removeUpload}, nil
+	return kickoff.MockupsSource{Path: answer.upload, Name: "the file you picked", Done: func() { s.removeUpload(answer.upload) }}, nil
 }
 
-// removeUpload removes the picked zip, if there is one. After a failure the
-// end of the run tries once more, and then the next start.
-func (s *session) removeUpload() {
-	s.mu.Lock()
-	var err error
-	if s.upload != "" {
-		if err = kickoff.RemoveMockupsUpload(s.upload); err == nil {
-			s.upload = ""
-		}
-	}
-	s.mu.Unlock()
+// removeUpload removes one picked zip, never another that is still in use.
+// When it can't, it says so and keeps the zip in the list: the end of the run
+// tries again, and then the next start.
+func (s *session) removeUpload(path string) error {
+	err := kickoff.RemoveMockupsUpload(path)
 	if err != nil {
 		fmt.Fprintf(s.out, "Warning: %v.\n", err)
+		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.uploads = slices.DeleteFunc(s.uploads, func(p string) bool { return p == path })
+	return nil
+}
+
+// dropUpload removes a zip that did not become an answer. It returns message,
+// with why the zip is still there if it can't be removed.
+func (s *session) dropUpload(path, message string) string {
+	if path == "" {
+		return message
+	}
+	s.mu.Lock()
+	s.uploads = append(s.uploads, path)
+	s.mu.Unlock()
+	if err := s.removeUpload(path); err != nil {
+		message += fmt.Sprintf(" (and kickoff could not %v; it tries again when it ends)", err)
+	}
+	return message
 }
 
 // takesUpload reports whether question number ask is open and takes a zip.
@@ -94,15 +112,15 @@ func (s *server) postMockups(w http.ResponseWriter, r *http.Request) {
 	path, err := kickoff.SaveMockupsUpload(s.session.layout, http.MaxBytesReader(w, r.Body, maxUpload))
 	var large *http.MaxBytesError
 	if errors.As(err, &large) {
-		fail(w, http.StatusRequestEntityTooLarge, tooLarge)
+		fail(w, http.StatusRequestEntityTooLarge, s.session.dropUpload(path, tooLarge))
 		return
 	}
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the file could not be saved: "+err.Error())
+		fail(w, http.StatusInternalServerError, s.session.dropUpload(path, "the file could not be saved: "+err.Error()))
 		return
 	}
 	if err := s.session.submit(request{Ask: ask, Answer: answerZip, upload: path}); err != nil {
-		fail(w, http.StatusConflict, errors.Join(err, kickoff.RemoveMockupsUpload(path)).Error())
+		fail(w, http.StatusConflict, s.session.dropUpload(path, err.Error()))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -114,5 +132,10 @@ func (s *server) closeUploads() {
 	s.uploads.Lock()
 	s.closed = true
 	s.uploads.Unlock()
-	s.session.removeUpload()
+	s.session.mu.Lock()
+	left := slices.Clone(s.session.uploads)
+	s.session.mu.Unlock()
+	for _, path := range left {
+		s.session.removeUpload(path)
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -375,9 +376,11 @@ func TestClosingRemovesAZipNobodyUsed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if srv.session.upload, err = kickoff.SaveMockupsUpload(p.opts.Layout, strings.NewReader("x")); err != nil {
+	zip, err := kickoff.SaveMockupsUpload(p.opts.Layout, strings.NewReader("x"))
+	if err != nil {
 		t.Fatal(err)
 	}
+	srv.session.uploads = []string{zip}
 	srv.close()
 	p.wantNoUpload()
 }
@@ -400,5 +403,91 @@ func TestUploadsOfAKilledRunAreRemovedAtTheNextStart(t *testing.T) {
 	now := p.files()
 	if _, ok := now[uploads+"/upload-123.zip"]; ok || now[uploads+"/mine.zip"] != "the user's" {
 		t.Errorf("want only kickoff's own file removed: %v", now)
+	}
+}
+
+// holdUpload makes the file that is being received impossible to remove until
+// release is called.
+func holdUpload(t *testing.T, path string) (release func()) {
+	t.Helper()
+	if runtime.GOOS == "windows" { // an open file can't be removed
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func() { f.Close() }
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	return func() { os.Chmod(dir, 0o755) }
+}
+
+// A part that can't be removed is reported, and removed at the end of the run.
+func TestAnUploadThatCannotBeRemovedIsReported(t *testing.T) {
+	old := maxUpload
+	maxUpload = 5000
+	t.Cleanup(func() { maxUpload = old })
+	p := describedProject(t)
+	b := p.open()
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	v := b.yes()
+	body, file := io.Pipe()
+	released := make(chan func(), 1)
+	go func() {
+		defer file.Close()
+		if _, err := io.WriteString(file, "the first part"); err != nil {
+			t.Error(err)
+		}
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if found, _ := filepath.Glob(filepath.Join(p.root, filepath.FromSlash(uploads), "upload-*.zip")); len(found) == 1 {
+				released <- holdUpload(t, found[0])
+				io.WriteString(file, strings.Repeat("a", 5001))
+				return
+			}
+		}
+		t.Error("the upload was never saved")
+		released <- func() {}
+	}()
+	code, answer := b.request("POST", b.base+"/api/mockups?ask="+strconv.Itoa(v.Ask), b.secret, "", func(r *http.Request) {
+		r.Body, r.ContentLength = body, -1
+	})
+	release := <-released
+	defer release()
+	if code != http.StatusRequestEntityTooLarge || !strings.Contains(answer, "too large") || !strings.Contains(answer, "remove the copy of the zip you picked") {
+		t.Errorf("%d %s", code, answer)
+	}
+	release()
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
+	p.wantNoUpload()
+}
+
+// With mockups in place the terminal takes --mockups only when it starts over.
+func TestTheZipQuestionKnowsWhetherThereAreMockups(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.yes()
+	if _, state := b.request("GET", b.base+"/api/state", b.secret, "", nil); !strings.Contains(state, `"askZip":true`) || strings.Contains(state, `"replaces":true`) {
+		t.Errorf("without mockups: %s", state)
+	}
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, p.root, "docs/mockups/index.html", "old")
+	p.opts.Redo, p.opts.FromScratch = kickoff.PhaseMockup, true
+	b = p.open()
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.yes()
+	b.yes()
+	if _, state := b.request("GET", b.base+"/api/state", b.secret, "", nil); !strings.Contains(state, `"askZip":true`) || !strings.Contains(state, `"replaces":true`) {
+		t.Errorf("with mockups: %s", state)
 	}
 }

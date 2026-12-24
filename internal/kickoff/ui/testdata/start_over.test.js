@@ -52,6 +52,27 @@ const dropped = /you typed at the last step/;
     assert.ok(!texts(b.document.body).includes("Start the mockups again"));
   }
 
+  { // Starting again failed, so nothing was replaced: "Try again" keeps what was typed.
+    const b = browser.open(pages());
+    b.render(review());
+    const box = b.document.getElementById("text");
+    box.value = "faster";
+    box.oninput();
+    b.render(state({ ask: 2, status: "failed", error: "a file is open" }));
+    b.button("Try again").click();
+    await settled();
+    assert.equal(b.calls[0].answer, "retry");
+    b.render(review({ ask: 3 }));
+    assert.equal(b.document.getElementById("text").value, "faster", "typed before the failure");
+  }
+
+  { // The command for a folder works: with mockups in place it has to start over.
+    const page = dom.open();
+    const text = (more) => page.run("askZip")(state({ askZip: true, ...more })).filter(Boolean).map((e) => e.textContent).join("\n");
+    assert.match(text({}), /kickoff --ui --mockups <folder>/);
+    assert.match(text({ replaces: true }), /kickoff --ui --redo mockup --from-scratch --mockups <folder>/);
+  }
+
   { // Browse opens the file dialog and sends the file as it is, without its name.
     const calls = [];
     let answer = { status: 204 };

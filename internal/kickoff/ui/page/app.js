@@ -58,8 +58,9 @@ async function send(state, answer, text, comment) {
   buttons.forEach((b) => { b.disabled = true; });
   try {
     await call("/api/answer", { method: "POST", body: JSON.stringify({ ask: state.ask, answer, text: text || "", comment }) });
-    // Starting the mockups again keeps it until they are replaced: the user can go back.
-    if (answer !== "start-over" && !state.startOver) delete drafts[state.phase];
+    // Starting the mockups again keeps it until they are replaced: the user can
+    // go back, or try again after a failure.
+    if (answer !== "start-over" && answer !== "retry" && !state.startOver) delete drafts[state.phase];
     return true;
   } catch (e) {
     notice(e.status ? e.message : "Kickoff did not answer. Is the command still running in the terminal?");
@@ -252,7 +253,7 @@ function typedNote(state) {
 }
 
 function askZip(state) {
-  const command = "gh optivem kickoff --ui" + (state.startOver ? " --redo mockup --from-scratch" : "") + " --mockups <folder>";
+  const command = "gh optivem kickoff --ui" + (state.replaces ? " --redo mockup --from-scratch" : "") + " --mockups <folder>";
   const picker = h("input", { type: "file", accept: ".zip", hidden: true, onchange: () => {
     const [file] = picker.files;
     picker.value = ""; // so the same file can be picked again

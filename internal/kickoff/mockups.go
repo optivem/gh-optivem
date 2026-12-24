@@ -67,6 +67,13 @@ func captureMockups(l Layout, src string) (placed bool, err error) {
 	return true, nil
 }
 
+// HasMockups reports whether docs/mockups holds a file, so that other mockups
+// are only taken by starting over.
+func HasMockups(l Layout) (bool, error) {
+	files, err := walkFiles(l.Abs(MockupsDir))
+	return len(files) > 0, err
+}
+
 // installMockups renames a staged copy to docs/mockups, which must not hold
 // any file.
 func installMockups(l Layout, staged string) error {
