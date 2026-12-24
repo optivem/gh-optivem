@@ -237,7 +237,7 @@ func (a actions) loadCoverageModel() (CoverageModel, error) {
 		}
 		// A hand-written diagram: every UC-NNN id it names is in it, with no
 		// priority.
-		m.DiagramNote = fmt.Sprintf("The use case diagram %s has no priorities table that parses (%v); its use cases are read without priorities.", file, perr)
+		m.DiagramNote = fmt.Sprintf("The priorities of the use case diagram %s can't be used (%v); its use cases are read without priorities.", file, perr)
 		for _, id := range spec.ParseUseCaseDiagram(string(data)).Mentioned {
 			get(id).InDiagram = true
 		}

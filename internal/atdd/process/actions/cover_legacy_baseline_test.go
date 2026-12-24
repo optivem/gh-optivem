@@ -84,7 +84,7 @@ func TestReadCoverageBaseline_HandWrittenDiagram(t *testing.T) {
 	if got := m.IDs(); !slices.Equal(got, []string{"UC-001", "UC-002"}) {
 		t.Errorf("use cases = %q", got)
 	}
-	if m.DiagramNote == "" || !strings.Contains(m.Render(), "no priorities table") {
+	if m.DiagramNote == "" || !strings.Contains(m.Render(), "can't be used (no \"## Use case priorities\" section)") {
 		t.Errorf("render = %q, want the note on the missing priorities", m.Render())
 	}
 }
