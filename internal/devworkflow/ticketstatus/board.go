@@ -397,7 +397,7 @@ func trustedAuthor(i boardIssue) bool {
 
 // held reports whether a label keeps the ticket from a worker.
 func held(i boardIssue) bool {
-	if i.hasAnyLabel("deferred", "parked", "stuck", "human", "run", "epic") {
+	if i.hasAnyLabel("deferred", "parked", "stuck", "human", "run", "epic", "pending-verification") {
 		return true
 	}
 	return i.hasAnyLabel("decision", "discussion") && !noLongerDecision(i.Body)

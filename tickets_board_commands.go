@@ -183,8 +183,8 @@ below it) does not make its epic in flight.
 --json prints one JSON object per line with number, title, priority, labels,
 assignees, created_at, updated_at, ref, status, workable, open_sub_issues,
 parent, epic, in_flight, order, not_before, author_association and outside.
-workable: unassigned, not labelled deferred, human, stuck, run, epic or
-decision, opened by the repo's own people, and (except for intake) with no open
+workable: unassigned, not labelled deferred, human, stuck, run, epic,
+pending-verification or decision, opened by the repo's own people, and (except for intake) with no open
 sub-issue.`,
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {

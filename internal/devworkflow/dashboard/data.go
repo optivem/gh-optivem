@@ -68,6 +68,9 @@ type Ticket struct {
 	PipelineRed bool      `json:"pipelineRed"`
 	Blockers    []Blocker `json:"blockers,omitempty"`
 	StuckSince  *string   `json:"stuckSince,omitempty"`
+	// Set only on a ticket that waits for its reporter (pending-verification).
+	Assignees    []string `json:"assignees,omitempty"`
+	PendingSince *string  `json:"pendingSince,omitempty"`
 }
 
 // Blocker is an open blocker of a ticket.

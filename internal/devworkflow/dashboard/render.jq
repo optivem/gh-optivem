@@ -1,12 +1,13 @@
 # The dashboard page: the collected data (data.json) -> one self-contained HTML page. $now is the time ages are
 # counted from. The part up to the checks list also yields checks.json (render.go).
 
-def blocks_kind: IN("needs-you", "needs-refining", "unknown", "parked");
+def blocks_kind: IN("needs-you", "needs-refining", "unknown", "parked", "reporter");
 def blocker_kind:
   ((.labels // []) | map(if type == "object" then (.name // "") else . end | ascii_downcase)) as $l
   | ((.status // "") | if type == "object" then (.name // "") else . end | ascii_downcase) as $s
   | if ((.state // "open") | ascii_downcase) == "closed" then "closed"
     elif $l | index("live-check") then "live-check"
+    elif $l | index("pending-verification") then "reporter"
     elif any($l[]; IN("deferred", "parked")) then "parked"
     elif any($l[]; IN("human", "decision", "discussion", "stuck")) or (.stuck // false) or ((.title // "") | test("^Decide:"; "i")) then "needs-you"
     elif any($l[]; . == "spike") or (.outside // false) then "needs-refining"
@@ -16,7 +17,7 @@ def blocker_kind:
     else "needs-refining" end;
 def ticket_block_kind:
   [.[] | blocker_kind] as $k
-  | first(("needs-you", "needs-refining", "unknown", "parked", "queue-wait", "live-check") as $x | select($k | index($x)) | $x) // "none";
+  | first(("needs-you", "needs-refining", "unknown", "parked", "reporter", "queue-wait", "live-check") as $x | select($k | index($x)) | $x) // "none";
 def watcher_problem($now):
   if (.enabled | not) then "disabled" elif .state == "fail" then "failed"
   elif .at != null and (($now | fromdateiso8601) - (.at | fromdateiso8601)) > 168 * 3600 then "silent" else null end;
@@ -52,6 +53,7 @@ def tlist($rows): "<ul class=\"t\">" + ([$rows[] | "<li><a href=\"\(.url | e)\">
 # read), unknown, parked (behind deferred work), queue-wait (every blocker Ready or In progress: not blocked) or
 # live-check (only live checks: never blocks). chainBlocked: the ticket is held and counts as Blocked (needs-you,
 # needs-refining or unknown); a parked ticket is held too but waits on a deferral by the user: its own grey line.
+# reporter: behind a ticket that waits for its reporter (optivem/gh-optivem#601), held like a parked one.
 | ($tk | map({key: "\(.repo)#\(.n)", value: .}) | from_entries) as $byRef
 | ([$d.repos[].repo]) as $read
 | def bkind($seen):
@@ -64,7 +66,11 @@ def tlist($rows): "<ul class=\"t\">" + ([$rows[] | "<li><a href=\"\(.url | e)\">
            inherited: (if $x and $x.blocked and (any($seen[]; . == $b.ref) | not) then ($x | bkind($seen + [$b.ref])) else null end)}]
       | ticket_block_kind end;
   ($tk | map(. + {blockKind: bkind(["\(.repo)#\(.n)"])})
-  | map(. + {held: ((.blockKind // "none") | blocks_kind), chainBlocked: ((.blockKind // "none") | blocks_kind and . != "parked"), liveCheck: ((.labels // []) | index("live-check") != null)})) as $tk
+  | map(. + {held: ((.blockKind // "none") | blocks_kind), chainBlocked: ((.blockKind // "none") | blocks_kind and . != "parked" and . != "reporter"), liveCheck: ((.labels // []) | index("live-check") != null)})) as $tk
+# A pending-verification ticket is fixed and waits for its reporter to confirm (optivem/gh-optivem#601): no open work,
+# so it is left out of every check and count and listed in its own row.
+| ($tk | map(select((.labels // []) | index("pending-verification") != null))) as $waiting
+| ($tk | map(select((.labels // []) | index("pending-verification") == null))) as $tk
 # How long a stuck ticket has been stuck (optivem/claude-skills#717): since its last Stuck: / Not refined: comment, else its
 # last update; `over` past the stuckFlagHours setting.
 | ($d.stuckHours // 4) as $sh
@@ -103,6 +109,7 @@ def tlist($rows): "<ul class=\"t\">" + ([$rows[] | "<li><a href=\"\(.url | e)\">
 | ($tk | map(select((.deferred | not) and (.labels | index("p0") != null)
     and (.liveCheck | not) and (.decision or .human or .stuck or (.pipelineRed and .blockKind == "needs-you"))))) as $wP0
 | ($tk | map(select(.deferred and (.notBefore == null or ((.notBefore | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) and .notBefore <= ($now[:10])))))) as $due
+| ($tk | map(select(.blockKind == "reporter" and (.deferred | not)))) as $behindReporter
 | [
   {nm: "Setup", s: (if ($setupBad | length) + ($readBad | length) > 0 then "red" else "green" end),
    one: ((if ($setupBad | length) > 0 then "\($setupBad | length) of \($d.repos | length) repos need setup" else "All \($d.repos | length) repos set up" end)
@@ -180,6 +187,14 @@ def tlist($rows): "<ul class=\"t\">" + ([$rows[] | "<li><a href=\"\(.url | e)\">
    one: (if ($due | length) > 0 then "\(plural($due | length; "deferred ticket")) due or with no Not before line" else "None due" end),
    fix: (if ($due | length) > 0 then cmd("/optivem:triage") else null end),
    body: (if ($due | length) == 0 then null else tlist([$due[] | (if .notBefore then "due \(.notBefore)" else "no Not before" end) as $k | tick | .note = $k]) end)},
+  (if ($waiting | length) + ($behindReporter | length) == 0 then empty else
+  {nm: "Waiting for the reporter", s: "green",
+   one: "\(plural($waiting | length; "ticket")) waiting for the reporter to confirm: nothing to do\(if ($behindReporter | length) > 0 then "; \($behindReporter | length) waiting on such a ticket" else "" end)",
+   fix: null,
+   body: tlist([$waiting | sort_by(.pendingSince // "")[] | (.assignees // []) as $a | (.pendingSince // null) as $s | tick
+             | .note = "\(if ($a | length) > 0 then $a | join(", ") else "no assignee" end) · \(if $s then plural(hours($s) / 24 | floor; "day") else "days unknown" end)"]
+           + [$behindReporter | sort_by(.updated)[] | ((.blockers // []) | map(.ref | short) | join(", ")) as $by | tick
+             | .note = "waiting on a ticket that waits for its reporter\(if $by != "" then " (\($by))" else "" end) · \(.note)"])} end),
   {nm: "To refine", s: (if ($ready | length) < $d.readyLow then "yellow" else "green" end),
    one: (if ($ready | length) < $d.readyLow then "\($ready | length) Ready, below \($d.readyLow)" else "\($ready | length) Ready is enough for now" end),
    fix: (if ($ready | length) < $d.readyLow then cmd("/optivem:refine") else null end), body: null},
@@ -194,8 +209,8 @@ def tlist($rows): "<ul class=\"t\">" + ([$rows[] | "<li><a href=\"\(.url | e)\">
   ] as $checks
 | ($checks | map(select(.s == "red")) | length) as $nr | ($checks | map(select(.s == "yellow")) | length) as $ny
 | (if $nr > 0 then "\(plural($nr; "check")) red" elif $ny > 0 then "\(plural($ny; "check")) waiting on you" else "All clear" end) as $headline
-| def bar($xs): {n: ($xs | length), plain: ($xs | map(select((.deferred or .blockKind == "parked" or .decision or .human or .stuck or .chainBlocked) | not)) | length),
-    deferred: ($xs | map(select(.deferred or ((.decision or .human or .stuck) | not) and .blockKind == "parked")) | length), dh: ($xs | map(select((.deferred | not) and (.decision or .human))) | length),
+| def bar($xs): {n: ($xs | length), plain: ($xs | map(select((.deferred or .blockKind == "parked" or .blockKind == "reporter" or .decision or .human or .stuck or .chainBlocked) | not)) | length),
+    deferred: ($xs | map(select(.deferred or ((.decision or .human or .stuck) | not) and (.blockKind == "parked" or .blockKind == "reporter"))) | length), dh: ($xs | map(select((.deferred | not) and (.decision or .human))) | length),
     stuck: ($xs | map(select((.deferred | not) and ((.decision or .human) | not) and .stuck)) | length),
     blocked: ($xs | map(select((.deferred | not) and ((.decision or .human or .stuck) | not) and .chainBlocked)) | length)};
   def seg($b): [["plain", $b.plain], ["deferred", $b.deferred], ["dh", $b.dh], ["blocked", $b.blocked], ["stuck", $b.stuck]] | map(select(.[1] > 0));

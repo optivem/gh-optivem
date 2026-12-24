@@ -356,3 +356,26 @@ func TestTicketsIgnoreLabelFlagIsRepeatable(t *testing.T) {
 		}
 	}
 }
+
+// A ticket that waits for its reporter is nobody's work, like a deferred one
+// (optivem/gh-optivem#601).
+func TestTicketsListPendingVerificationIsNotWorkable(t *testing.T) {
+	c, out, _ := ticketsCliFor(&restFakeGh{routes: map[string]string{openList: lines(
+		fakeIssue{n: 1, status: "Todo", created: "2026-01-01", labels: []string{"pending-verification"}},
+		fakeIssue{n: 2, status: "Todo", created: "2026-01-02"},
+	)}})
+	if err := c.list(context.Background(), "", "ready", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	workable := map[float64]any{}
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatal(err)
+		}
+		workable[m["number"].(float64)] = m["workable"]
+	}
+	if workable[1] != false || workable[2] != true {
+		t.Errorf("workable: %v", workable)
+	}
+}

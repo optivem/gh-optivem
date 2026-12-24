@@ -1063,7 +1063,7 @@ Each run prints a `Mode:` banner showing the resolved scope — `Mode: workspace
 
 ## Dashboard page (`dashboard`)
 
-`gh optivem dashboard` writes the Optivem Flow page: one static HTML file of what needs doing across the repos. A table of checks (setup, watchers, red pipelines, blocked, stale, untriaged and deferred tickets, what to refine and build) gives each a color, a status line and the command that fixes it; the ticket counts follow. It shows the current state only and needs no Claude.
+`gh optivem dashboard` writes the Optivem Flow page: one static HTML file of what needs doing across the repos. A table of checks (setup, watchers, red pipelines, blocked, stale, untriaged and deferred tickets, what to refine and build) gives each a color, a status line and the command that fixes it; the ticket counts follow. It shows the current state only and needs no Claude. A ticket labelled `pending-verification` (fixed, waiting for its reporter to confirm) is left out of the checks and counts and listed in its own row, **Waiting for the reporter**, with its assignee and the days since the label was set.
 
 ```bash
 gh optivem dashboard -o site/index.html                                 # the repos of scope.json, else the current repo

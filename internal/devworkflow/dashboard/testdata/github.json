@@ -205,6 +205,9 @@
   },
   {
    "name": "run"
+  },
+  {
+   "name": "pending-verification"
   }
  ],
  "repos/o/web/issues?state=open&per_page=100&page=1": [
@@ -304,6 +307,9 @@
   },
   {
    "name": "run"
+  },
+  {
+   "name": "pending-verification"
   }
  ],
  "repos/o/api/issues?state=open&labels=run&per_page=100": [

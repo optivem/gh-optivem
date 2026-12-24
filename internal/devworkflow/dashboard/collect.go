@@ -23,10 +23,13 @@ const (
 	// minRefreshRuns is how many past builds a refresh estimate needs.
 	minRefreshRuns = 3
 	timeLayout     = "2006-01-02T15:04:05Z"
+	// pendingLabel marks a fixed ticket that stays open until its reporter
+	// confirms the fix (optivem/gh-optivem#601).
+	pendingLabel = "pending-verification"
 )
 
 // neededLabels are the labels the workflow uses.
-var neededLabels = []string{"p0", "p1", "p2", "p3", "decision", "spike", "human", "deferred", "live-check", "setup", "stuck", "run"}
+var neededLabels = []string{"p0", "p1", "p2", "p3", "decision", "spike", "human", "deferred", "live-check", "setup", "stuck", "run", pendingLabel}
 
 // GitHub answers the calls of a build.
 type GitHub struct {
@@ -176,14 +179,17 @@ type label struct {
 }
 
 type issue struct {
-	Number      int             `json:"number"`
-	Title       string          `json:"title"`
-	Body        string          `json:"body"`
-	Status      *label          `json:"status"`
-	Labels      []label         `json:"labels"`
-	Updated     string          `json:"updated_at"`
-	Closed      string          `json:"closed_at"`
-	State       string          `json:"state"`
+	Number    int     `json:"number"`
+	Title     string  `json:"title"`
+	Body      string  `json:"body"`
+	Status    *label  `json:"status"`
+	Labels    []label `json:"labels"`
+	Updated   string  `json:"updated_at"`
+	Closed    string  `json:"closed_at"`
+	State     string  `json:"state"`
+	Assignees []struct {
+		Login string `json:"login"`
+	} `json:"assignees"`
 	RepoURL     string          `json:"repository_url"`
 	PullRequest json.RawMessage `json:"pull_request"`
 	Deps        struct {
@@ -229,6 +235,7 @@ func (c *collector) repo(r Repo) RepoData {
 	d.Issues = c.tickets(r.Slug, ignored, fail)
 	c.blockers(r.Slug, d.Issues, fail)
 	c.stuckTimes(r.Slug, d.Issues, fail)
+	c.pendingTimes(r.Slug, d.Issues, fail)
 	d.ClosedStuck = c.closedStuck(r.Slug, ignored, fail)
 	d.Rounds = c.rounds(r.Slug, fail)
 
@@ -281,6 +288,11 @@ func (c *collector) ticket(i issue, l []string) Ticket {
 	}
 	if i.Status != nil {
 		t.Status = &i.Status.Name
+	}
+	if hasAny(l, pendingLabel) {
+		for _, a := range i.Assignees {
+			t.Assignees = append(t.Assignees, a.Login)
+		}
 	}
 	if m := notBeforeRe.FindStringSubmatch(i.Body); m != nil {
 		t.NotBefore = &m[1]
@@ -378,6 +390,49 @@ func (c *collector) stuckTimes(repo string, tickets []Ticket, fail failFunc) {
 	}
 }
 
+// pendingTimes sets since when each ticket that waits for its reporter has had
+// the label: the last time it was added. A ticket whose time cannot be read is
+// an error and keeps none, so the page shows it as unknown.
+func (c *collector) pendingTimes(repo string, tickets []Ticket, fail failFunc) {
+	for i, t := range tickets {
+		if t.Run || !hasAny(t.Labels, pendingLabel) {
+			continue
+		}
+		since, err := c.labelledAt(repo, t.N, pendingLabel)
+		switch {
+		case err != nil:
+			fail("could not read the events of #%d: %v", t.N, err)
+		case since == "":
+			fail("#%d has no event that added the %s label", t.N, pendingLabel)
+		default:
+			tickets[i].PendingSince = &since
+		}
+	}
+}
+
+// labelledAt is when label was last added to the issue, "" when no event says.
+func (c *collector) labelledAt(repo string, num int, label string) (string, error) {
+	since := ""
+	for page := 1; ; page++ {
+		path := fmt.Sprintf("repos/%s/issues/%d/events?per_page=100", repo, num)
+		if page > 1 {
+			path += fmt.Sprintf("&page=%d", page)
+		}
+		var events []event
+		if err := c.get(path, &events); err != nil {
+			return "", err
+		}
+		for _, e := range events {
+			if e.Event == "labeled" && strings.EqualFold(e.Label.Name, label) {
+				since = e.Created
+			}
+		}
+		if len(events) < 100 {
+			return since, nil
+		}
+	}
+}
+
 // closedStuck lists the closed tickets still labelled stuck, in nobody's queue.
 func (c *collector) closedStuck(repo string, ignored []string, fail failFunc) []ClosedTicket {
 	out := []ClosedTicket{}
@@ -397,6 +452,7 @@ func (c *collector) closedStuck(repo string, ignored []string, fail failFunc) []
 // event is an issue event. GitHub names a status by a string or an object.
 type event struct {
 	Event          string          `json:"event"`
+	Created        string          `json:"created_at"`
 	Label          label           `json:"label"`
 	To             json.RawMessage `json:"to"`
 	ToStatus       json.RawMessage `json:"to_status"`
