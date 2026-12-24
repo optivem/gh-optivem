@@ -104,8 +104,16 @@ Each time you approve a step, kickoff tells you which files it is about to commi
 
 An agent builds dynamic, throwaway HTML mockups, which takes a few minutes. When it stops, open `docs/mockups/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/mockups/screens.html` lists every screen, including the error and empty states. Then answer the question in the terminal:
 
-- `y` approves the mockups, commits them and goes on to the next phase.
-- Anything else you type is feedback in plain language, e.g. `show the stock on the book page`. The agent changes the mockups and asks again, as often as you like.
+```text
+What do you think of the mockups?
+  y            approve them, commit them and go to the next step
+  any text     tell the agent what to change, then review again
+  Enter        stop for now and continue later
+>
+```
+
+- `y` (or `yes`) approves the mockups, commits them and goes on to the next step.
+- Any text is feedback in plain language: type it straight after the `>`, e.g. `show the stock on the book page`. The agent changes the mockups and kickoff asks again, as often as you like. A bare `ok`, `n` or `no` is not feedback: kickoff asks again.
 - Enter stops, so you can review later. Run `gh optivem kickoff` again to come back to the same question.
 
 **3. Review the use case diagram**

@@ -210,19 +210,13 @@ func approveDescription(o Options, given bool, approveBudget *bool) (bool, error
 		return false, fmt.Errorf("read %s: %w", ProductFile, err)
 	}
 	fmt.Fprintf(o.Stdout, "\nYour description (%s):\n\n%s\n\n", ProductFile, strings.TrimSpace(string(data)))
-	for {
-		fmt.Fprintf(o.Stdout, "Approve description? [y] approve and commit it, or press Enter to stop and edit %s: ", ProductFile)
-		answer, err := readAnswer(o)
-		if err != nil {
-			return false, err
-		}
-		switch strings.ToLower(answer) {
-		case "y", "yes":
-			return false, commitPhase(o, PhaseDescription)
-		case "":
-			fmt.Fprintf(o.Stdout, "Stopped. Edit %s, then re-run `gh optivem kickoff` to continue.\n", ProductFile)
-			return true, checkpointYield(o, PhaseDescription)
-		}
-		fmt.Fprintln(o.Stdout, "Please answer y, or press Enter to stop.")
+	answer, _, err := askApproval(o, PhaseDescription)
+	if err != nil {
+		return false, err
 	}
+	if answer == answerApprove {
+		return false, commitPhase(o, PhaseDescription)
+	}
+	fmt.Fprintf(o.Stdout, "Stopped. Edit %s, then re-run `gh optivem kickoff` to continue.\n", ProductFile)
+	return true, checkpointYield(o, PhaseDescription)
 }

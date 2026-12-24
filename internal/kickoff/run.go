@@ -261,19 +261,19 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			fmt.Fprintf(o.Stdout, "Review it, then run `gh optivem kickoff --approve` to approve %s, or `gh optivem kickoff --feedback \"...\"` to change it.\n", ph)
 			return true, checkpointYield(o, ph)
 		}
-		answer, err := askApproval(o, ph)
+		answer, text, err := askApproval(o, ph)
 		if err != nil {
 			return false, err
 		}
-		switch strings.ToLower(answer) {
-		case "":
+		switch answer {
+		case answerStop:
 			fmt.Fprintln(o.Stdout, "Stopped. Re-run `gh optivem kickoff` to continue.")
 			return true, checkpointYield(o, ph)
-		case "y", "yes":
+		case answerApprove:
 			return false, approve(o, prog, ph)
 		}
-		fmt.Fprintf(o.Stdout, "Running the %s agent with your feedback ...\n", agentFor(ph))
-		if err := runPhaseAgent(ctx, o, prog, ph, answer); err != nil {
+		sayAgentRuns(o, agentFor(ph), text)
+		if err := runPhaseAgent(ctx, o, prog, ph, text); err != nil {
 			return false, err
 		}
 	}
@@ -308,7 +308,7 @@ func generatePhase(ctx context.Context, o Options, prog *Progress, ph Phase, sta
 			return err
 		}
 	}
-	fmt.Fprintf(o.Stdout, "Running the %s agent ...\n", agentFor(ph))
+	sayAgentRuns(o, agentFor(ph), *feedback)
 	if err := runPhaseAgent(ctx, o, prog, ph, *feedback); err != nil {
 		return err
 	}
@@ -335,10 +335,13 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 	return nil
 }
 
-// askApproval prompts at the checkpoint and returns the trimmed answer.
-func askApproval(o Options, ph Phase) (string, error) {
-	fmt.Fprintf(o.Stdout, "Approve %s? [y] approve and commit, type feedback for the agent, or press Enter to stop and review later: ", ph)
-	return readAnswer(o)
+// sayAgentRuns says which agent starts, with the feedback it gets.
+func sayAgentRuns(o Options, agent, feedback string) {
+	if feedback == "" {
+		fmt.Fprintf(o.Stdout, "Running the %s agent ...\n", agent)
+		return
+	}
+	fmt.Fprintf(o.Stdout, "Running the %s agent with your feedback: %s\n", agent, feedback)
 }
 
 // readAnswer reads one trimmed line from the user.
