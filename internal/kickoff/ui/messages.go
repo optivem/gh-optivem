@@ -131,7 +131,7 @@ func (s *session) deliver(agent clauderun.Deliverer, m message) {
 	defer s.delivery.Unlock()
 	s.mu.Lock()
 	now, err := s.chat.find(m.ID)
-	gone := err != nil || now.State != messageQueued // taken back meanwhile
+	gone := err != nil || now.State != messageQueued || s.stopping // taken back meanwhile, or for the next run
 	s.mu.Unlock()
 	if gone {
 		return
@@ -193,15 +193,25 @@ func (s *session) takeBack(id int) error {
 	return err
 }
 
-// haltAgent stops the running agent. Its messages are kept.
+// haltAgent stops the running agent. Its messages are kept, also the waiting
+// ones. A message the user sends after the stop is for the next run.
 func (s *session) haltAgent() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.halt == nil {
 		return errors.New("no agent is running")
 	}
+	if !s.stopping {
+		s.stopping, s.held = true, s.chat.ids(s.view.Phase, messageQueued)
+	}
 	s.halt(errHalted)
 	return nil
+}
+
+func (s *session) heldBack() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.held)
 }
 
 // chatInput is the page's side of a running agent.
@@ -338,7 +348,8 @@ func (s *session) sendingFeedback() string {
 func (s *session) endRun(failure error) {
 	sending := len(s.sending()) > 0
 	s.mu.Lock()
-	s.agent, s.halt = nil, nil
+	held := s.held
+	s.agent, s.halt, s.stopping, s.held = nil, nil, false, nil
 	var problems []error
 	c := s.chat
 	if c.busy {
@@ -355,8 +366,8 @@ func (s *session) endRun(failure error) {
 		sending = sending && err == nil && !changed
 	}
 	c.busy = false
-	if sending {
-		if err := c.roundDone(failure); err != nil {
+	if sending || len(held) > 0 {
+		if err := c.roundDone(failure, held); err != nil {
 			problems = append(problems, fmt.Errorf("%w. The page shows them, with the replies of this round, as long as this command runs", err))
 		}
 	}

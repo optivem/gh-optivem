@@ -275,6 +275,110 @@ func TestStoppingTheAgentKeepsTheMessage(t *testing.T) {
 	}
 }
 
+func TestAStopStartsNoRunForTheWaitingMessages(t *testing.T) {
+	for name, finished := range map[string]bool{"stopped": false, "finished at the same moment": true} {
+		t.Run(name, func(t *testing.T) {
+			p := describedProject(t)
+			b := p.open()
+			b.mockups()
+			agent, hold := &liveAgent{read: map[string]bool{}}, make(chan struct{})
+			p.agents.set(func() {
+				p.agents.gate, p.agents.live, p.agents.linger, p.agents.finish = make(chan struct{}), agent, hold, finished
+			})
+			b.send("first")
+			b.working(kickoff.PhaseMockup)
+			b.send("second")
+			b.send("third")
+			b.untilMessages("1 sending: first\n2 queued: second\n3 queued: third")
+			if code, body := b.halt(); code != http.StatusNoContent {
+				t.Fatalf("%d %s", code, body)
+			}
+			// The agent has not ended yet: a waiting message can be taken back.
+			b.mustPost(messageRequest{Action: messageBack, ID: 3})
+			p.agents.set(func() { p.agents.gate = nil })
+			close(hold)
+			v := b.until(statusWaiting, kickoff.PhaseMockup)
+			first := "1 new: first ! You stopped the agent."
+			if finished {
+				first = "1 unanswered: first ! The agent finished without writing any reply."
+			}
+			wantMessages(t, v, first+"\n2 new: second ! You stopped the agent.")
+			time.Sleep(200 * time.Millisecond)
+			if v = b.refresh(); v.Status != statusWaiting || strings.Count(p.agents.ran(), "ux-prototyper: ") != 2 {
+				t.Errorf("the stop started a run: %+v\n%s", v, p.agents.ran())
+			}
+			p.agents.set(func() { p.agents.replies = `{"2": "ok"}` })
+			b.mustPost(messageRequest{Action: messageAgain, ID: 2})
+			wantMessages(t, b.until(statusWaiting, kickoff.PhaseMockup), first+"\n2 answered: second = ok")
+		})
+	}
+}
+
+// A message the user sends after the stop is a new wish, also when the agent
+// has not ended yet.
+func TestAMessageSentAfterTheStopIsForTheNextRun(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	agent, hold := &liveAgent{read: map[string]bool{}}, make(chan struct{})
+	p.agents.set(func() { p.agents.gate, p.agents.live, p.agents.linger = make(chan struct{}), agent, hold })
+	b.send("first")
+	b.working(kickoff.PhaseMockup)
+	b.send("waits")
+	b.untilMessages("1 sending: first\n2 queued: waits")
+	if code, body := b.halt(); code != http.StatusNoContent {
+		t.Fatalf("%d %s", code, body)
+	}
+	b.send("do this instead")
+	if got := agent.sent(); got != "2" {
+		t.Errorf("the stopped agent got %q", got)
+	}
+	p.agents.set(func() { p.agents.gate, p.agents.replies = nil, `{"3": "ok"}` })
+	close(hold)
+	wantMessages(t, b.until(statusWaiting, kickoff.PhaseMockup), "1 new: first ! You stopped the agent.\n2 new: waits ! You stopped the agent.\n3 answered: do this instead = ok")
+	if got := p.agents.lastRun(); strings.Contains(got, "waits") {
+		t.Errorf("the next run got the message that waited at the stop:\n%s", got)
+	}
+}
+
+// The user goes back to the mockups while messages about the diagram wait.
+func TestDiagramMessagesSurviveTheApprovalOfTheMockups(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.toDiagram()
+	b.halted("add the bank")
+	b.stopWithCommit("")
+	write(t, p.root, "docs/mockups/index.html", "edited")
+	b = p.open()
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	p.agents.set(func() { p.agents.replies = `{"2": "blue"}` })
+	b.send("blue")
+	const kept = "1 new: add the bank ! You stopped the agent."
+	v := b.until(statusWaiting, kickoff.PhaseMockup)
+	wantMessages(t, v, kept+"\n2 answered: blue = blue")
+	if slices.Contains(v.Files, kickoff.ChatFile) || !slices.Contains(v.Unfinished, kickoff.ChatFile) {
+		t.Errorf("the approval commits %v, and Commit and stop %v", v.Files, v.Unfinished)
+	}
+	b.mustAnswer(answerApprove, "")
+	v = b.until(statusWaiting, kickoff.PhaseDiagram)
+	wantMessages(t, v, kept)
+	if got := git(t, p.root, "show", "--format=%s", "--name-only", "HEAD"); !strings.Contains(got, "approve mockup") || strings.Contains(got, kickoff.ChatFile) {
+		t.Errorf("the approval's commit:\n%s", got)
+	}
+	p.agents.set(func() { p.agents.replies = `{"1": "It is there."}` })
+	b.mustPost(messageRequest{Action: messageAgain, ID: 1})
+	v = b.until(statusWaiting, kickoff.PhaseDiagram)
+	wantMessages(t, v, "1 answered: add the bank = It is there.")
+	if !slices.Contains(v.Files, kickoff.ChatFile) {
+		t.Errorf("the last approval removes the committed messages, but lists %v", v.Files)
+	}
+	b.mustAnswer(answerApprove, "")
+	b.until(statusDone, "")
+	if got := git(t, p.root, "ls-files", kickoff.ChatFile); got != "" {
+		t.Errorf("the messages are still in git")
+	}
+}
+
 // Nothing was made before the first run was stopped, so there is nothing to
 // review.
 func TestStoppingTheFirstRunCanBeStartedAgain(t *testing.T) {

@@ -474,14 +474,14 @@ func TestPrompt_PrototyperKeepsItsRulesInLaterRounds(t *testing.T) {
 	}
 }
 
-// TestPrompt_PrototyperRepliesToComments: the replies file is the one place
+// TestPrompt_PrototyperRepliesToMessages: the replies file is the one place
 // outside the mockups it may write (optivem/gh-optivem#627).
-func TestPrompt_PrototyperRepliesToComments(t *testing.T) {
+func TestPrompt_PrototyperRepliesToMessages(t *testing.T) {
 	p, err := NewAgentSet("runtime/agents/kickoff").Prompt("ux-prototyper")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"goes here and nowhere else, except the replies file", "Write it only when the feedback holds numbered comments", "the reviewer's comments are pinned to them"} {
+	for _, want := range []string{"goes here and nowhere else, except the replies file", "Write it only when the feedback holds numbered messages", "the reviewer's messages point at them"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the prompt lacks %q", want)
 		}

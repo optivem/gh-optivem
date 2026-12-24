@@ -174,6 +174,8 @@ type session struct {
 	chat      *chatStore
 	agent     clauderun.Deliverer     // takes messages for the running agent, nil when none runs
 	halt      context.CancelCauseFunc // stops the running agent, nil when none runs
+	stopping  bool                    // the user stopped the running agent, and it did not end yet
+	held      []int                   // the messages that waited at that moment: no run starts for them by itself
 	uploads   []string                // the picked zips that are still on disk
 
 	// delivery is locked, before mu, while a message goes to a running agent or
@@ -880,7 +882,7 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil && errors.Is(context.Cause(ctx), errHalted) {
 		err = errHalted
 	}
-	last.sent = a.s.sending() // with the ones it read during its work
+	last.sent = append(a.s.sending(), a.s.heldBack()...) // with the ones it read during its work
 	a.s.endRun(err)
 	return err
 }

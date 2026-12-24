@@ -83,7 +83,10 @@ type chatFile struct {
 // maxID is far above any real message number, so the next one always fits.
 const maxID = 1 << 30
 
-const interrupted = "Kickoff ended before the agent was done with this message."
+const (
+	interrupted = "Kickoff ended before the agent was done with this message."
+	stoppedNote = "You stopped the agent."
+)
 
 // loadChat reads the messages an earlier run kept. The ones the agent did not
 // finish wait for the user, so opening the page never starts an agent.
@@ -325,8 +328,9 @@ func parseReplies(data []byte) (replies, problems map[int]string, err error) {
 }
 
 // roundDone stores the outcome of an agent's run: the replies, or why it did
-// not get to its end. A message it has not read stays queued.
-func (c *chatStore) roundDone(failure error) error {
+// not get to its end. A message it has not read stays queued, unless it is in
+// held: those waited when the user stopped the agent, and stay with the user.
+func (c *chatStore) roundDone(failure error, held []int) error {
 	replies, problem := map[int]string{}, map[int]string{}
 	general := ""
 	if failure == nil {
@@ -344,13 +348,16 @@ func (c *chatStore) roundDone(failure error) error {
 	}
 	for i := range c.list {
 		m := &c.list[i]
+		if m.State == messageQueued && slices.Contains(held, m.ID) {
+			m.State, m.Note = messageNew, stoppedNote
+		}
 		if m.State != messageSending {
 			continue
 		}
 		reply, ok := replies[m.ID]
 		switch {
 		case errors.Is(failure, errHalted):
-			m.State, m.Note = messageNew, "You stopped the agent."
+			m.State, m.Note = messageNew, stoppedNote
 		case failure != nil:
 			m.State, m.Note = messageNew, "The agent failed before it was done with this message."
 		case ok:

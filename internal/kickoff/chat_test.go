@@ -207,8 +207,11 @@ func TestTheMockupsApprovalRemovesTheChat(t *testing.T) {
 		prepare func(o Options)
 		status  string // of the chat in the approval's commit
 	}{
-		"committed":          {func(o Options) { commitAndStop(t, o) }, "D\t" + ChatFile},
-		"committed, changed": {func(o Options) { commitAndStop(t, o); write(t, o.Layout.Root, ChatFile, "newer") }, "D\t" + ChatFile},
+		"committed": {func(o Options) { commitAndStop(t, o) }, "D\t" + ChatFile},
+		"committed, changed": {func(o Options) {
+			commitAndStop(t, o)
+			write(t, o.Layout.Root, ChatFile, `{"next": 5, "messages": [{"id": 4, "step": "mockup"}]}`)
+		}, "D\t" + ChatFile},
 		"never committed":    {func(Options) {}, ""},
 		"staged by the user": {func(o Options) { gitRun(t, o.Layout.Root, "add", ChatFile) }, ""},
 		"committed, no list": {func(o Options) { commitAndStop(t, o); os.Remove(o.Layout.Abs(ChatFile)) }, "D\t" + ChatFile},
@@ -241,6 +244,40 @@ func TestTheMockupsApprovalRemovesTheChat(t *testing.T) {
 				t.Errorf("the list before the answer:\n%s", listed)
 			}
 		})
+	}
+}
+
+func TestAnApprovalKeepsTheOtherStepsMessages(t *testing.T) {
+	l := Layout{Root: t.TempDir()}
+	const both = `{"next": 9, "messages": [{"id": 1, "step": "mockup", "text": "a"}, {"id": 2, "step": "use-case-diagram", "text": "b <c>"}]}`
+	write(t, l.Root, ChatFile, both)
+	undo, err := removeApprovedChat(l, PhaseMockup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := ReadChat(l)
+	var got struct {
+		Next     int
+		Messages []struct {
+			ID   int
+			Text string
+		}
+	}
+	if err != nil || json.Unmarshal(data, &got) != nil || got.Next != 9 || len(got.Messages) != 1 || got.Messages[0].ID != 2 || got.Messages[0].Text != "b <c>" {
+		t.Errorf("after the approval of the mockups: %s %v", data, err)
+	}
+	if err := undo(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err = ReadChat(l); err != nil || string(data) != both {
+		t.Errorf("after undo: %s %v", data, err)
+	}
+	write(t, l.Root, ChatFile, "damaged")
+	if _, err := removeApprovedChat(l, PhaseMockup); err == nil || !strings.Contains(err.Error(), ChatFile) {
+		t.Errorf("a damaged file: %v", err)
+	}
+	if data, err = ReadChat(l); err != nil || string(data) != "damaged" {
+		t.Errorf("the damaged file is gone: %s %v", data, err)
 	}
 }
 

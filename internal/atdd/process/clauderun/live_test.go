@@ -56,6 +56,8 @@ func fakeLiveClaude(mode string) int {
 		case m.Request.Subtype == "interrupt":
 			say(`{"type":"result","is_error":true,"result":"stopped with %d"}`, len(queue))
 			return 1
+		case m.Request.Subtype == "cancel_async_message" && mode == "error":
+			say(`{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"no such request"}}`, m.RequestID)
 		case m.Request.Subtype == "cancel_async_message":
 			found := false
 			for i := range queue {
@@ -64,7 +66,7 @@ func fakeLiveClaude(mode string) int {
 					break
 				}
 			}
-			say(`{"type":"control_response","response":{"request_id":"%s","response":{"cancelled":%v}}}`, m.RequestID, found)
+			say(`{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"cancelled":%v}}}`, m.RequestID, found)
 		case m.Type == "user":
 			queue = append(queue, m)
 			text := m.Message.Content[0].Text
@@ -198,6 +200,23 @@ func TestLive_AWaitingMessageIsTakenBackOrNeverReportedAsRead(t *testing.T) {
 	case id := <-r.read:
 		t.Errorf("message %s is called read, but claude never said so", id)
 	default:
+	}
+}
+
+// Claude's error is not an answer: the message may be read or not.
+func TestLive_ARefusedTakeBackIsAnError(t *testing.T) {
+	_, d, wait, _ := startFakeLive(t, context.Background(), "error", "work")
+	if err := d.Deliver("1", "waits"); err != nil {
+		t.Fatal(err)
+	}
+	if taken, err := d.TakeBack("1"); taken || err == nil || !strings.Contains(err.Error(), "no such request") {
+		t.Errorf("%v %v", taken, err)
+	}
+	if err := d.Deliver("2", "finish"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wait(); err != nil {
+		t.Fatal(err)
 	}
 }
 

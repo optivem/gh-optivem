@@ -2,6 +2,7 @@ package kickoff
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -371,8 +372,8 @@ func sayChatGoes(o Options, ph Phase) error {
 	if ph == PhaseDescription {
 		return nil
 	}
-	exists, err := fileExists(o.Layout.Abs(ChatFile))
-	if err == nil && exists {
+	data, rest, err := chatWithout(o.Layout, ph)
+	if err == nil && !bytes.Equal(data, rest) {
 		fmt.Fprintf(o.Stdout, "Approving also removes the messages to the agent and its replies (%s).\n", ChatFile)
 	}
 	return err
@@ -500,7 +501,7 @@ func approve(o Options, prog *Progress, ph Phase) error {
 	undo := func() error { return nil }
 	if ph != PhaseDescription {
 		var err error
-		if undo, err = removeApprovedChat(o.Layout); err != nil {
+		if undo, err = removeApprovedChat(o.Layout, ph); err != nil {
 			return err
 		}
 	}

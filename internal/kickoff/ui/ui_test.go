@@ -49,6 +49,8 @@ type fakeAgents struct {
 	fail    error
 	gate    chan struct{} // when set, an agent runs until it is closed
 	replies string        // what the agent answers to the messages
+	linger  chan struct{} // when set, a stopped run ends only when it is closed
+	finish  bool          // a stopped run gets to its end after all
 	live    *liveAgent    // when set, the next run takes messages while it works
 	remove  string        // a mockup the mockup agent deletes
 }
@@ -57,8 +59,8 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 	f.mu.Lock()
 	f.runs = append(f.runs, name+": "+vars["feedback"])
 	n, err, gate := len(f.runs), f.fail, f.gate
-	replies, remove, live := f.replies, f.remove, f.live
-	f.fail, f.replies, f.remove, f.live = nil, "", "", nil
+	replies, remove, live, linger, finish := f.replies, f.remove, f.live, f.linger, f.finish
+	f.fail, f.replies, f.remove, f.live, f.linger, f.finish = nil, "", "", nil, nil, false
 	f.mu.Unlock()
 	if live != nil {
 		live.input = kickoff.InputOf(ctx)
@@ -69,7 +71,12 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return ctx.Err()
+			if linger != nil {
+				<-linger
+			}
+			if !finish {
+				return ctx.Err()
+			}
 		}
 	}
 	if replies != "" {

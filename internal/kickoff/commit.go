@@ -136,7 +136,8 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	} else if ok {
 		paths = append(paths, ProductFile)
 	}
-	// An approval removes the chat about its step.
+	// An approval removes the chat about its step. While the file still holds
+	// messages about the other one, only "Commit and stop" commits it.
 	moved := []string{LegacyPrototypeDir, ChatFile}
 	if ph != PhaseMockup {
 		paths = append(paths, o.Layout.DiagramFile())
@@ -233,7 +234,7 @@ func refuseIgnored(o Options, ph Phase) error {
 
 // filesToApprove lists the files that approving ph will commit, sorted. The
 // approval itself changes the progress file, so that one is always in, and the
-// approval removes the chat about its step.
+// approval removes the chat, unless the other step has messages in it.
 func filesToApprove(o Options, ph Phase) ([]string, error) {
 	files, err := phaseFiles(o, ph)
 	if err != nil {
@@ -243,9 +244,13 @@ func filesToApprove(o Options, ph Phase) ([]string, error) {
 		files = append(files, ProgressFile)
 	}
 	if ph != PhaseDescription && !slices.Contains(files, ChatFile) {
+		_, rest, err := chatWithout(o.Layout, ph)
+		if err != nil {
+			return nil, err
+		}
 		if committed, err := o.Commits.Tracked(ChatFile); err != nil {
 			return nil, fmt.Errorf("list the %s files to commit: %w", ph, err)
-		} else if committed {
+		} else if committed && rest == nil {
 			files = append(files, ChatFile)
 		}
 	}

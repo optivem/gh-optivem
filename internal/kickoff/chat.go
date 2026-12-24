@@ -173,12 +173,55 @@ func isChatFile(rel string) bool {
 	return rel == ChatFile || strings.HasPrefix(rel, "."+ChatFile+"-")
 }
 
-// removeApprovedChat removes the messages about a step that is approved now,
-// and returns how to put them back.
-func removeApprovedChat(l Layout) (undo func() error, err error) {
-	data, err := ReadChat(l)
-	if err == nil {
+// chatWithout returns ChatFile as it is now and without the messages about ph:
+// rest is nil when the approval of ph leaves none.
+func chatWithout(l Layout, ph Phase) (data, rest []byte, err error) {
+	if data, err = ReadChat(l); err != nil || data == nil {
+		return nil, nil, err
+	}
+	var f struct {
+		Next     int               `json:"next"`
+		Messages []json.RawMessage `json:"messages"`
+	}
+	unreadable := func(err error) error {
+		return fmt.Errorf("read the messages to the agent: %w (repair %s, or delete it to go on without them)", err, ChatFile)
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, nil, unreadable(err)
+	}
+	var kept []json.RawMessage
+	for _, raw := range f.Messages {
+		var m struct{ Step Phase }
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return nil, nil, unreadable(err)
+		}
+		if m.Step != ph {
+			kept = append(kept, raw)
+		}
+	}
+	switch len(kept) {
+	case 0:
+		return data, nil, nil
+	case len(f.Messages):
+		return data, data, nil
+	}
+	f.Messages = kept
+	if rest, err = json.MarshalIndent(f, "", "  "); err != nil {
+		return nil, nil, err
+	}
+	return data, append(rest, '\n'), nil
+}
+
+// removeApprovedChat removes the messages about the step ph, which is approved
+// now, and returns how to put them back. The other step's messages stay.
+func removeApprovedChat(l Layout, ph Phase) (undo func() error, err error) {
+	data, rest, err := chatWithout(l, ph)
+	switch {
+	case err != nil:
+	case rest == nil:
 		err = removeFile(l, ChatFile)
+	case !bytes.Equal(rest, data):
+		err = WriteChat(l, rest)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("remove the chat about the approved step: %w", err)

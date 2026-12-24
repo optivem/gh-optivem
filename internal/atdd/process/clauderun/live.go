@@ -69,10 +69,17 @@ type live struct {
 	mu     sync.Mutex
 	stdin  io.WriteCloser
 	closed bool
-	sent   map[string]string    // the uuid claude knows an unread message by, to the caller's id
-	read   map[string]bool      // the ids of the messages the agent has read
-	asked  map[string]chan bool // take-backs that wait for claude's answer
-	line   []byte               // the start of a line that is not complete
+	sent   map[string]string       // the uuid claude knows an unread message by, to the caller's id
+	read   map[string]bool         // the ids of the messages the agent has read
+	asked  map[string]chan removal // take-backs that wait for claude's answer
+	line   []byte                  // the start of a line that is not complete
+}
+
+// removal is claude's answer to a take-back. err says that claude could not
+// tell, so the message may be read or not.
+type removal struct {
+	taken bool
+	err   error
 }
 
 // startLive connects cmd to input. Call begin after cmd started and end after
@@ -82,7 +89,7 @@ func startLive(cmd *exec.Cmd, input Input) (*live, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &live{input: input, stdin: stdin, sent: map[string]string{}, read: map[string]bool{}, asked: map[string]chan bool{}}
+	l := &live{input: input, stdin: stdin, sent: map[string]string{}, read: map[string]bool{}, asked: map[string]chan removal{}}
 	// A killed claude can leave a child process behind that goes on writing, so
 	// it is asked to stop first.
 	cmd.Cancel = func() error {
@@ -173,7 +180,7 @@ func (l *live) TakeBack(id string) (bool, error) {
 		defer l.mu.Unlock()
 		return !l.read[id], nil
 	}
-	request, answer := uuid.NewString(), make(chan bool, 1)
+	request, answer := uuid.NewString(), make(chan removal, 1)
 	if err := l.writeLocked(control(request, "cancel_async_message", key)); err != nil {
 		l.mu.Unlock()
 		return false, err
@@ -181,16 +188,16 @@ func (l *live) TakeBack(id string) (bool, error) {
 	l.asked[request] = answer
 	l.mu.Unlock()
 	select {
-	case taken, ok := <-answer:
+	case got, ok := <-answer:
 		if !ok {
 			return false, ErrInputClosed
 		}
-		if taken {
+		if got.taken {
 			l.mu.Lock()
 			delete(l.sent, key)
 			l.mu.Unlock()
 		}
-		return taken, nil
+		return got.taken, got.err
 	case <-time.After(takeBackWait):
 		return false, errors.New("claude did not say whether the agent read the message")
 	}
@@ -243,9 +250,11 @@ func (l *live) event(line []byte) {
 		UUID     string `json:"uuid"`
 		IsReplay bool   `json:"isReplay"`
 		Response struct {
+			Subtype   string `json:"subtype"`
 			RequestID string `json:"request_id"`
+			Error     string `json:"error"`
 			Response  struct {
-				Cancelled bool `json:"cancelled"`
+				Cancelled *bool `json:"cancelled"`
 			} `json:"response"`
 		} `json:"response"`
 	}
@@ -265,7 +274,16 @@ func (l *live) event(line []byte) {
 	case e.Type == "control_response":
 		l.mu.Lock()
 		if answer, ok := l.asked[e.Response.RequestID]; ok {
-			answer <- e.Response.Response.Cancelled
+			var got removal
+			switch cancelled := e.Response.Response.Cancelled; {
+			case e.Response.Subtype == "error":
+				got.err = fmt.Errorf("claude could not take the message back: %s", e.Response.Error)
+			case cancelled == nil:
+				got.err = errors.New("claude did not say whether it took the message back")
+			default:
+				got.taken = *cancelled
+			}
+			answer <- got
 			delete(l.asked, e.Response.RequestID)
 		}
 		l.mu.Unlock()

@@ -20,11 +20,11 @@ const (
 	// MockupsSession remembers the Claude session that made the mockups, so the
 	// next feedback round continues it. Local run data, never committed.
 	MockupsSession = ".gh-optivem/kickoff/mockups-session.json"
-	// ChatFile holds the review page's chat about the current step: the user's
+	// ChatFile holds the review page's chat about the mockups and the diagram: the user's
 	// messages and the agent's replies. It is the only copy: "Commit and stop" commits this very
 	// file, so git itself keeps an older version from replacing a newer one. It
 	// is outside MockupsDir, so it doesn't change what an approval covers, and
-	// the approval of the step removes it.
+	// the approval of a step removes the messages about it.
 	ChatFile = "gh-optivem-chat.json"
 	// ChatAside keeps a version of ChatFile that an agent or
 	// something else wrote while the agent ran.
