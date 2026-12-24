@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kickoff review page mockup</title>
+<style>
+:root { color-scheme: light; --ink: #17191f; --soft: #565b69; --line: #dcdee5; --edge: #868c9c; --blue: #1f4fbf; --pale: #e6edff; --stage: #e4e6ec; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: #fff; }
+button, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; min-height: 44px; padding: 0 16px; border: 1px solid var(--edge); border-radius: 8px; background: #fff; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+button.main { min-height: 48px; width: 100%; border: 0; background: var(--blue); color: #fff; font-size: 16px; }
+button.link { min-height: 28px; padding: 0 4px; border: 0; background: none; color: var(--blue); font-weight: 400; font-size: 14px; text-decoration: underline; }
+:focus-visible { outline: 3px solid #7aa5ff; outline-offset: 2px; }
+h1, h2, p { margin: 0; }
+textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; font-size: 16px; resize: vertical; }
+.soft { color: var(--soft); font-size: 14px; }
+[hidden] { display: none !important; }
+
+/* top bar */
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; padding: 8px 20px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 17px; }
+#steps { flex: 1 1 420px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#steps button { border: 0; border-radius: 22px; font-weight: 400; color: var(--soft); background: none; }
+#steps button.done { color: var(--ink); }
+#steps button.now { background: var(--pale); color: #163a8f; font-weight: 600; }
+#steps i { width: 24px; height: 1px; background: #b9bdc9; }
+details.menu { position: relative; }
+details.menu summary { display: flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid #b9bdc9; border-radius: 8px; cursor: pointer; list-style: none; }
+details.menu > div { position: absolute; z-index: 9; right: 0; top: 50px; width: min(330px, 88vw); padding: 8px; background: #fff; border: 1px solid #cfd2db; border-radius: 12px; box-shadow: 0 12px 32px #17191f2e; }
+details.menu > div button { width: 100%; padding: 10px 12px; border: 0; text-align: left; }
+details.menu > div button:hover { background: #f1f2f6; }
+details.menu span { display: block; font-weight: 400; }
+
+/* the same three columns at every step */
+main { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr) var(--panel, 340px); }
+#nav { padding: 16px 12px; overflow-y: auto; }
+#nav h2 { margin: 0 12px 4px; font-size: 13px; font-weight: 500; color: var(--soft); }
+#nav h2:not(:first-child) { margin-top: 18px; }
+#nav button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0 12px; border: 0; font-weight: 400; text-align: left; background: none; }
+#nav button:hover { background: #f1f2f6; }
+#nav button[aria-current] { background: #e9ebf0; font-weight: 600; }
+#nav .toggle { margin: 0 0 14px; background: #eceef3; } #nav .toggle button { flex: 1; justify-content: center; min-height: 34px; padding: 0 6px; font-weight: 600; font-size: 14px; }
+#nav .toggle [aria-pressed="true"] { background: var(--ink); }
+#nav .slim { min-height: 34px; } #nav .add { color: var(--blue); font-size: 14px; }
+#nav .area-name { margin-top: 8px; font-weight: 600; } #nav .area-name:first-child { margin-top: 0; } #nav [data-pick] { padding-left: 24px; min-height: 32px; }
+.badge { flex: none; padding: 1px 7px; border-radius: 5px; font-size: 13px; font-weight: 500; background: #eceef3; color: #3e434f; }
+.badge.done { background: #17191f; color: #fff; } .badge.building { background: var(--pale); color: #163a8f; }
+.sum { margin: 0 12px 14px; font-size: 14px; } .sum progress { height: 6px; margin: 6px 0 0; }
+.built { flex-basis: 100%; font-size: 14px; color: #3e434f; }
+#path { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#path strong { margin-right: 6px; } #path button { min-height: 32px; padding: 0 12px; border-color: transparent; font-weight: 400; background: #ffffff8c; }
+#path [aria-current] { background: #fff; border-color: var(--blue); font-weight: 600; }
+.dot { flex: none; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; background: var(--blue); color: #fff; font: 700 13px/24px system-ui, sans-serif; text-align: center; }
+.dot.done { background: var(--ink); } .dot.queued { background: var(--soft); } .dot.failed, .dot.stopped { background: #a32217; }
+#middle { display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 20px; background: var(--stage); min-height: 0; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; min-height: 50px; }
+.toggle { display: flex; padding: 3px; border-radius: 10px; background: #fff; }
+.toggle button { border: 0; background: none; }
+.toggle [aria-pressed="true"] { background: var(--ink); color: #fff; }
+#stage { position: relative; flex: 1; min-height: 0; overflow: auto; border-radius: 10px; background: #fff; box-shadow: 0 8px 28px #17191f1f; }
+#stage.pick [data-el] { cursor: crosshair; }
+#stage.pick [data-el]:hover, [data-el].on { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+#stage .next { box-shadow: 0 0 0 4px #ffd21f, 0 0 0 5px #7a5c00; border-radius: 6px; background-color: #fff6cc; color: #12262c; }
+mark { padding: 2px 8px; border-radius: 5px; background: #ffd21f; color: var(--ink); font-weight: 600; }
+.shop .also { margin: 8px 0 0 6px; }
+.pin { position: absolute; z-index: 3; pointer-events: none; }
+
+/* feedback panel: the same at the mockups and the diagram */
+#panel { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 16px 20px 20px; min-height: 0; }
+#panel h2 { font-size: 17px; }
+#list { flex: 1; min-height: 60px; overflow-y: auto; padding-right: 4px; }
+#list article { padding-bottom: 20px; overflow-wrap: anywhere; }
+#list .mine { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #f4f5f8; }
+#list .reply { padding: 8px 12px 0; }
+#list .foot { padding: 6px 12px 0; }
+.activity { padding: 10px 12px 0; font-size: 14px; color: var(--soft); }
+.activity .row { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.activity strong { font-weight: 600; }
+.activity ul { list-style: none; margin: 0; padding: 0; }
+.activity li { position: relative; padding: 3px 0 3px 24px; }
+.activity li::before { position: absolute; left: 2px; content: "○"; }
+.activity .ok::before { content: "✓"; color: var(--ink); }
+.activity .now { color: var(--ink); font-weight: 600; }
+.activity .now::before, .spin { content: ""; flex: none; width: 13px; height: 13px; border: 2px solid #b9c8ee; border-top-color: var(--blue); border-radius: 50%; animation: turn 1s linear infinite; }
+.activity .now::before { top: 7px; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .activity .now::before, .spin { animation: none; } }
+#compose { padding: 10px; border: 1px solid var(--edge); border-radius: 14px; box-shadow: 0 2px 10px #17191f14; }
+#compose:focus-within { border-color: var(--blue); }
+#compose textarea { display: block; min-height: 52px; max-height: 40vh; field-sizing: content; padding: 8px 4px; border: 0; outline: 0; resize: none; }
+.bar { display: flex; align-items: center; gap: 6px; } .bar .soft { flex: 1; font-size: 13px; line-height: 1.3; }
+.round { flex: none; display: grid; place-items: center; width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 50%; }
+.round:hover { background: #eceef3; }
+.round.go { background: var(--blue); color: #fff; } .round.go:disabled { background: #c9cdd8; opacity: 1; }
+.round.live { background: #a32217; color: #fff; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: flex; max-width: 100%; align-items: center; min-height: 28px; padding: 0 10px; border-radius: 7px; background: var(--pale); color: #163a8f; font-size: 14px; }
+.chip.page { background: #eceef3; color: var(--ink); }
+.chip button { flex: none; width: 26px; min-height: 28px; margin-right: -8px; padding: 0; border: 0; background: none; font-size: 18px; }
+.tools p { flex: 1 1 200px; } .tools .main { width: auto; min-height: 44px; padding: 0 20px; font-size: 15px; }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.warn { margin-top: 8px; padding: 12px 14px; border-radius: 8px; background: #fdeceb; color: #8c1d14; }
+.warn button { margin-top: 8px; color: var(--ink); }
+.cell { min-height: 28px; padding: 0; border: 0; background: none; font-weight: 400; text-align: left; }
+
+/* progress */
+progress { display: block; width: 100%; height: 10px; margin: 10px 0 8px; appearance: none; border: 0; border-radius: 5px; overflow: hidden; background: #c4d3f7; }
+progress::-webkit-progress-bar { background: #c4d3f7; }
+progress::-webkit-progress-value { background: var(--blue); }
+progress::-moz-progress-bar { background: var(--blue); }
+.big { height: 100%; display: grid; place-items: center; padding: 24px; }
+.big 
+dialog { width: min(440px, 92vw); padding: 24px; border: 0; border-radius: 14px; box-shadow: 0 20px 60px #17191f55; }
+dialog::backdrop { background: #17191f66; }
+dialog h2 { margin-bottom: 8px; font-size: 19px; }
+dialog ul { margin: 14px 0 20px; padding: 12px 12px 12px 30px; border-radius: 8px; background: #f1f2f6; overflow-wrap: anywhere; }
+dialog div { display: flex; gap: 10px; } dialog div button:first-child { flex: none; } dialog div button { min-height: 48px; white-space: nowrap; }
+.tight { padding-block: 10px; } .tight td, .tight th { padding: 3px 10px !important; } .area { padding-top: 10px !important; font-weight: 600; }
+.shop [data-open] { cursor: pointer; }
+
+/* the product being reviewed (sample) */
+.shop { min-height: 100%; color: #12262c; background: #ffffff; }
+.shop .top { display: flex; align-items: center; justify-content: space-between; padding: 12px 28px; background: #0f4c5c; color: #fff; font: 19px system-ui, sans-serif; }
+.shop .top button { background: none; border-color: #c99aae; color: #fff; font: 600 15px system-ui, sans-serif; }
+.shop .in { padding: 24px 28px 30px; max-width: 760px; }
+.shop h3 { display: inline-block; margin: 0 0 20px; font: 27px/1.25 system-ui, sans-serif; }
+.rows { max-width: 620px; margin-bottom: 20px; }
+.rows div { display: flex; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid #d6e0e3; }
+.shop .go { background: #0f4c5c; color: #fff; border: 0; }
+.doc { padding: 24px 28px; }
+.doc table { width: 100%; border-collapse: collapse; }
+.doc th, .doc td { padding: 12px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.doc svg { display: block; width: 100%; max-width: 820px; margin: auto; }
+.doc svg text { font: 15px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; }
+.write { height: 100%; display: flex; flex-direction: column; padding: 24px 28px; }
+.write textarea { flex: 1; min-height: 240px; margin-top: 8px; font-size: 17px; line-height: 1.6; }
+footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; padding: 1px 20px; background: var(--ink); color: #dfe2ea; font-size: 13px; }
+footer .demo { margin-left: auto; } footer button.link { color: #b9ccff; font-size: 13px; }
+#drag { position: absolute; z-index: 4; top: 0; bottom: 0; right: calc(var(--panel, 340px) - 5px); width: 10px; cursor: col-resize; touch-action: none; }
+#drag:hover, #drag:focus-visible { background: #7aa5ff; outline: 0; }
+@media (max-width: 1150px) { #drag { right: calc(var(--panel, 300px) - 5px); } }
+@media (max-width: 900px) { #drag { display: none; } }
+@media (min-width: 901px) { body { overflow: hidden; } }
+@media (max-width: 1150px) { main { grid-template-columns: 160px minmax(0, 1fr) var(--panel, 300px); } }
+@media (max-width: 900px) {
+  html, body { height: auto; }
+  main { display: flex; flex-direction: column; }
+  #nav { display: flex; flex-wrap: wrap; gap: 4px; } #nav h2 { flex-basis: 100%; margin-top: 4px !important; } #nav button { width: auto; gap: 8px; }
+  #stage { min-height: 420px; overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Kickoff</h1>
+  <nav id="steps" aria-label="Steps"></nav>
+  <details class="menu"><summary>Stop or start again</summary><div>
+    <button type="button">Save my progress and stop<span class="soft">Commits the unfinished work and your comments, so you can go on from any computer.</span></button>
+    <button type="button">Just stop<span class="soft">Everything stays on this computer. Nothing is committed.</span></button>
+    <button type="button" data-do="everything">Redo everything<span class="soft">Starts at the description again. Shows what will be deleted and asks first.</span></button>
+    <button type="button" id="again">Start the mockups again<span class="soft">Shows what will be deleted and asks first.</span></button>
+  </div></details>
+</header>
+<main>
+  <nav id="nav" aria-label="Pages of this step"></nav>
+  <section id="middle"><div class="tools" id="tools"></div><nav id="path" aria-label="Screens of this use case" hidden></nav><div id="stage"></div></section>
+  <aside id="panel" aria-label="Feedback"></aside>
+  <div id="drag" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the feedback panel" aria-valuemin="280" aria-valuemax="640" aria-valuenow="340"></div>
+</main>
+<dialog id="ask" aria-labelledby="askTitle"><h2 id="askTitle"></h2><p id="askText"></p><ul id="files"></ul>
+  <div><button type="button" data-do="cancel">Go back</button><button type="button" class="main" id="askGo" data-do="approve">Approve and commit</button></div></dialog>
+<div id="live" class="sr" role="status"></div>
+<footer><span>meetup-planner</span><span>Branch: main</span><span id="agent"></span><span>Runs only on this computer</span><span class="demo">Sample content, simulated agent (1 s = 20 s) <button type="button" class="link" data-do="later">Show it 3 months later</button> <button type="button" class="link" data-do="fail">Let the agent fail</button></span></footer>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const areas = {
+  planning: ["Planning", [["001", "Track meetup progress", "Organizer", "Meetups, Meetup"], ["002", "Plan meetup", "Organizer", "New meetup"], ["003", "Edit meetup", "Organizer", "New meetup"]]],
+  speakers: ["Speakers", [["004", "Invite speaker", "Organizer", "Invite speaker"], ["006", "Resend invitation", "Organizer", "Meetup"], ["007", "Remove speaker", "Organizer", "Meetup"], ["008", "Remind speakers", "Organizer", "Meetup"]]],
+  talks: ["Talks", [["005", "Reschedule talk", "Organizer", "Invite speaker"], ["009", "Review talk", "Organizer", "Review talk"], ["012", "View my talks", "Speaker", "My talks"], ["013", "Submit talk", "Speaker", "Talk"]]],
+  publishing: ["Publishing", [["010", "Publish meetup", "Organizer", "Meetup"], ["011", "Unpublish meetup", "Organizer", "Meetup"], ["014", "View published meetups", "Visitor", "Published meetups"]]],
+};
+const steps = {
+  description: { name: "Description", what: "description", files: ["docs/product.md"], nav: [] },
+  mockups: { name: "Mockups", what: "mockups", files: ["docs/mockups/ (11 files)", "gh-optivem-progress.yaml"], page: "meetups",
+    nav: [["As an organizer", [["meetups", "Meetups"], ["new", "New meetup"], ["meetup", "Meetup"], ["invite", "Invite speaker"], ["review", "Review talk"]]], ["As a speaker", [["mine", "My talks"], ["talk", "Talk"]]], ["As a visitor", [["public", "Published meetups"]]]],
+    messages: [{ id: 1, page: "meetups", targets: [{ el: "title", name: "Heading" }], where: "Heading · Meetups", text: "Call it “Your meetups”.", status: "done", steps: ["", "", "", ""], sec: 74, reply: "Done. The heading and the title of the page now say “Your meetups”." }],
+    use: "001", targets: [{ el: "r0", name: "January meetup" }], draft: "Show how many speakers have confirmed." },
+  diagram: { name: "Use case diagram", what: "diagram", files: ["docs/use-cases/use-cases.md", "gh-optivem-progress.yaml"], page: "planning",
+    nav: [["Diagram by area", Object.entries(areas).map(([id, a]) => [id, a[0]])], ["Lists", [["all", "All use cases"], ["systems", "External systems"]]]],
+ },
+};
+const order = Object.keys(steps);
+const s = { step: "mockups", mode: "comment", reached: 1, changed: false, by: "uses",
+  text: "A tool for organizing meetups. The organizer plans a meetup, invites speakers and publishes it. Speakers submit the details of their talks. Visitors see the published meetups." };
+for (const k of order) steps[k] = { draft: "", targets: [], messages: [], approved: k === "description", ...steps[k] };
+const cur = () => steps[s.step];
+
+const app = (title, inner) => `<div class="shop"><div class="top"><span>Meetup Planner</span></div><div class="in"><h3 data-el="title" data-name="Heading">${title}</h3>${inner}</div></div>`;
+const rows = (list) => `<div class="rows">${list.map(([a, b, go], i) => `<div data-el="r${i}" data-name="${a}" ${go ? `data-open="${go}"` : ""}><span>${a}</span><strong>${b}</strong></div>`).join("")}</div>`;
+const act = (label, go) => `<button type="button" class="go" data-el="go" data-name="${label}" data-go="${go}">${label}</button>`;
+const more = (el, label, go) => ` <button type="button" class="also" data-el="${el}" data-name="${label}" ${go ? `data-go="${go}"` : ""}>${label}</button>`;
+const useCase = (u, y) => `<g data-el="u${u[0]}" data-name="${u[1]}"><ellipse cx="410" cy="${y}" rx="145" ry="35" fill="#e6edff" stroke="#1f4fbf"/><text x="410" y="${y - 3}">${u[1]}</text><text x="410" y="${y + 16}" style="font-size:12px">UC-${u[0]}</text></g>`;
+const actor = (x, y, name) => `<g data-el="a${name}" data-name="${name}"><rect x="${x - 50}" y="${y - 48}" width="100" height="104" fill="#fff"/><g fill="none" stroke="#17191f" stroke-width="2"><circle cx="${x}" cy="${y - 32}" r="11"/><path d="M${x} ${y - 21}v28M${x - 18} ${y - 10}h36M${x - 14} ${y + 26}L${x} ${y + 7}l14 19"/></g><text x="${x}" y="${y + 48}">${name}</text></g>`;
+function areaView(id) {
+  const [name, cases] = areas[id], h = cases.length * 92 + 60, y = (i) => 92 + i * 92;
+  const who = [...new Set(cases.map((c) => c[2]))].map((w) => { const at = cases.flatMap((c, i) => (c[2] === w ? [y(i)] : [])); return [w, at.reduce((a, b) => a + b) / at.length, at]; });
+  return `<div class="doc"><svg viewBox="0 0 640 ${h + 20}" style="max-width:700px" role="img" aria-label="Use case diagram: ${name}"><rect x="230" y="10" width="360" height="${h}" rx="8" fill="#fafbfd" stroke="#868c9c"/><text x="410" y="38" style="font-weight:600">${name}</text>
+    <g stroke="#868c9c" stroke-width="1.5">${who.map(([, a, at]) => at.map((b) => `<path d="M125 ${a}L265 ${b}"/>`).join("")).join("")}</g>${cases.map((c, i) => useCase(c, y(i))).join("")}${who.map(([w, a]) => actor(75, a, w)).join("")}</svg></div>`;
+}
+const views = {
+  meetups: () => app("Your meetups", rows([["January meetup", s.changed ? "2 of 3 speakers confirmed" : "Planning", "meetup"], ["February meetup", s.changed ? "0 of 2 speakers confirmed" : "Planning", "meetup"], ["December meetup", "Published", "meetup"]]) + act("Plan a meetup", "new")),
+  new: () => app("Plan a meetup", rows([["Name", "March meetup"], ["Date", "18 March, 18:30"], ["Place", "City library"]]) + act("Save the meetup", "meetup")),
+  meetup: () => app("January meetup", rows([["Testing without fear", "Talk to review", "review"], ["Small steps", "Invited, no answer"]]) + act("Invite a speaker", "invite") + more("edit", "Edit the meetup", "new") + more("resend", "Resend the invitation") + more("remind", "Remind the speakers") + more("remove", "Remove a speaker") + more("publish", s.published ? "Unpublish" : "Publish")),
+  invite: () => app("Invite a speaker", rows([["Speaker", "speaker@example.com"], ["Start of the talk", "19:15"], ["Length", "30 minutes"]]) + act("Send the invitation", "meetup")),
+  review: () => app("Review the talk", rows([["Title", "Small steps"], ["Summary", "Why short cycles win"]]) + act("Accept the talk", "meetup")),
+  mine: () => app("My talks", rows([["Small steps", "Details needed", "talk"], ["Testing without fear", "Accepted", "talk"]])),
+  talk: () => app("Your talk", rows([["Title", "Small steps"], ["Summary", "Why short cycles win"]]) + act("Submit the talk", "mine")),
+  public: () => app("Coming meetups", rows([["January meetup", "21 January, City library"], ["December meetup", "10 December, City library"]])),
+  all: () => `<div class="doc tight"><table><thead><tr><th>Use case</th><th>Who</th><th>Screens</th></tr></thead>${Object.values(areas).map(([name, cases]) => `<tbody><tr><th colspan="3" class="area">${name}</th></tr>${cases.map((c) => `<tr data-el="l${c[0]}" data-name="${c[1]}"><td><button type="button" class="cell"><span class="soft">UC-${c[0]}</span> ${c[1]}</button></td><td>${c[2]}</td><td>${c[3]}</td></tr>`).join("")}</tbody>`).join("")}</table></div>`,
+  systems: () => `<div class="doc"><table><thead><tr><th>External system</th><th>Used for</th></tr></thead><tbody><tr data-el="p1" data-name="Email service"><td><button type="button" class="cell">Email service</button></td><td>Sending invitations and reminders to speakers</td></tr></tbody></table></div>`,
+};
+for (const id in areas) views[id] = () => areaView(id);
+
+// A use case is a path through whole screens; screens are shared by use cases.
+const paths = { "001": ["meetups", "meetup"], "002": ["meetups", "new", "meetup"], "003": ["meetup", "new"], "004": ["meetup", "invite"], "005": ["meetup", "invite"], "006": ["meetup"], "007": ["meetup"], "008": ["meetup"], "009": ["meetup", "review"], "010": ["meetup"], "011": ["meetup"], "012": ["mine"], "013": ["mine", "talk"], "014": ["public"] };
+const ends = { "002": "", "003": "go", "004": "go", "005": "go", "006": "resend", "007": "remove", "008": "remind", "009": "go", "010": "publish", "011": "publish", "013": "go" }; // the last click of a route
+// The part to click next on the route, or null when there is none on this screen.
+function nextClick(st) {
+  const path = paths[st.use], i = path.indexOf(st.page);
+  if (i < 0) return null;
+  return i + 1 < path.length ? $("stage").querySelector(`[data-go="${path[i + 1]}"], [data-open="${path[i + 1]}"]`) : ends[st.use] && !st.ended ? $("stage").querySelector(`[data-el="${ends[st.use]}"]`) : null;
+}
+const uses = Object.values(areas).flatMap((a) => a[1]).sort((a, b) => a[0] - b[0]);
+const useNav = (st, w) => ["Organizer", "Speaker", "Visitor"].map((who) => `<h2>${who}</h2>` + uses.filter((u) => u[2] === who).map((u) => `<button type="button" class="slim" data-use="${u[0]}" ${st.use === u[0] ? 'aria-current="page"' : ""}>${u[1]}${badge(u[0])}</button>`).join("") + `<button type="button" class="slim add" data-new="${who}">+ Add a use case</button>`).join("");
+// Months later: how far each use case is, read from its story tickets.
+const status = { "001": "Done", "002": "Done", "003": "Done", "004": "Done", "012": "Done", "005": "Building", "006": "Building", "009": "Stories", "013": "Stories" };
+const badge = (id) => (s.later && status[id] ? `<span class="badge ${status[id].toLowerCase()}">${status[id]}</span>` : "");
+const summary = () => { if (!s.later) return ""; const n = Object.values(status).filter((x) => x === "Done").length;
+  return `<div class="sum"><strong>${n} of ${uses.length} use cases done</strong><progress max="${uses.length}" value="${n}" aria-label="Use cases done"></progress></div>`; };
+const allApproved = () => order.every((k) => steps[k].approved);
+// Changing an approved step reopens it and every later one.
+const reopen = (st) => { for (const k of order.slice(order.indexOf(s.step))) steps[k].approved = false; };
+const reopens = (st) => (st.approved ? s.step === "diagram" ? "Sending a change reopens the diagram for approval." : "Sending a change reopens the mockups and the diagram for approval." : "");
+// The diagram step has the same list, by area; a click shows the use case in its diagram.
+const areaNav = (st) => Object.entries(areas).map(([id, [name, cases]]) => `<button type="button" class="slim area-name" data-page="${id}" ${st.page === id && !st.targets.length ? 'aria-current="page"' : ""}>${name}</button>` + cases.map((u) => `<button type="button" class="slim" data-pick="${u[0]}" data-area="${id}" ${st.page === id && st.targets.some((x) => x.el === "u" + u[0]) ? 'aria-current="page"' : ""}>${u[1]}${badge(u[0])}</button>`).join("")).join("")
+  + '<button type="button" class="slim add" data-new="">+ Add a use case</button>'
+  + `<h2>Lists</h2>` + [["all", "All use cases"], ["systems", "External systems"]].map(([id, label]) => `<button type="button" class="slim" data-page="${id}" ${st.page === id ? 'aria-current="page"' : ""}>${label}</button>`).join("");
+const time = (sec) => Math.floor(sec / 60) + ":" + String(Math.floor(sec % 60)).padStart(2, "0");
+const icon = (d) => `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const icons = { send: icon('<path d="M9 15V3M4 8l5-5 5 5"/>'), stop: icon('<rect x="4.5" y="4.5" width="9" height="9" rx="1.5" fill="currentColor"/>'), mic: icon('<rect x="6.5" y="1.5" width="5" height="9" rx="2.5"/><path d="M3.5 8.5a5.5 5.5 0 0 0 11 0M9 14v2.5"/>') };
+const busy = (st) => st.messages.some((m) => m.status === "queued" || m.status === "working");
+const where = (st, targets, page) => targets.some((t) => !t.el) ? targets.map((t) => t.name).join(", ") : targets.length ? targets.map((t) => t.name).join(", ") + " · " + pageLabel(st, page) : "Whole page · " + pageLabel(st, page);
+const pageLabel = (st, page) => st.nav.flatMap((g) => g[1]).find((p) => p[0] === page)?.[1];
+const say = (text) => { $("live").textContent = text; };
+
+// The agent names its steps first, so progress is counted, not guessed.
+function plan(st, m) {
+  if (m.first) return ["Read the mockups", "Find the use cases", "Group them by area", "Draw the diagrams"];
+  const page = pageLabel(st, m.page);
+  if (m.targets.some((t) => !t.el)) return ["Read the screens", "Add the use case", "Draw or change its screens", "Check that all pages match"];
+  return s.step === "diagram" ? ["Read the diagram", `Change “${page}”`, "Check it against the mockups"] : ["Read the page", `Change “${page}”`, "Change the pages that show the same data", "Check that all pages match"];
+}
+function start(st, m) { m.status = "working"; m.steps = m.steps || plan(st, m); m.sec = 0; say("The agent started."); }
+function next(st) { const m = st.messages.find((x) => x.status === "queued"); if (m) start(st, m); }
+const working = (st) => st.messages.find((m) => m.status === "working");
+const STEP = 32; // simulated seconds a step takes
+const doneSteps = (m) => Math.min(m.steps.length, Math.floor(m.sec / STEP));
+setInterval(() => {
+  for (const k of order) {
+    const st = steps[k], m = working(st);
+    if (!m) continue;
+    const before = doneSteps(m);
+    m.sec += 4;
+    if (doneSteps(m) === m.steps.length) {
+      m.status = "done";
+      if (k === "mockups" && /speaker/i.test(m.text)) { s.changed = true; m.reply = "The planned meetups now show how many speakers have confirmed. I changed the Meetups page and left the published ones as they were."; }
+      else m.reply = m.first ? "The diagram is ready: 14 use cases in 4 areas. Click anything that is not right and tell me." : "Sample reply: here the agent says what it changed, and where.";
+      say(m.reply); next(st);
+    }
+    if (s.step === k && (before !== doneSteps(m) || m.status === "done")) draw(); else if (s.step === k && $("clock")) $("clock").textContent = time(m.sec);
+  }
+}, 200);
+
+function drawPins() {
+  for (const p of $("stage").querySelectorAll(".pin")) p.remove();
+  const st = cur(), box = $("stage").getBoundingClientRect();
+  st.messages.forEach((m, i) => {
+    if (m.page !== st.page || m.first || !(m.status !== "done" || i === st.messages.length - 1)) return;
+    for (const t of m.targets) {
+      const r = $("stage").querySelector(`[data-el="${t.el}"]`)?.getBoundingClientRect();
+      if (!r) continue;
+      const pin = document.createElement("span");
+      pin.className = "dot pin " + m.status; pin.textContent = { done: "✓", working: "…", queued: "…", stopped: "!", failed: "!" }[m.status];
+      pin.style.left = r.right - box.left + $("stage").scrollLeft - 12 + "px"; pin.style.top = Math.max(2, r.top - box.top + $("stage").scrollTop - 12) + "px";
+      $("stage").append(pin);
+    }
+  });
+}
+
+const activity = (m) => { const n = doneSteps(m), all = m.steps.length;
+  return `<div class="activity"><p class="row"><strong>${m.status === "working" ? `Step ${Math.min(n + 1, all)} of ${all}` : m.status === "done" ? `${all} steps` : `Stopped at step ${n + 1} of ${all}`}</strong><span ${m.status === "working" ? 'id="clock"' : ""}>${time(m.sec)}</span></p>
+    ${m.status === "working" ? `<progress max="${all}" value="${n}" aria-label="Steps done"></progress>` : ""}
+    ${m.status === "done" ? "" : `<ul>${m.steps.map((x, i) => `<li class="${i < n ? "ok" : i === n && m.status === "working" ? "now" : "todo"}">${esc(x)}</li>`).join("")}</ul>`}</div>`; };
+const message = (m) => `<article>${m.first ? "" : `<div class="mine"><p class="soft">${esc(m.where)}</p><p>${esc(m.text)}</p></div>`}
+  ${m.steps ? activity(m) : ""}${m.reply ? `<p class="reply">${esc(m.reply)}</p>` : ""}
+  ${m.status === "queued" ? `<p class="foot soft">Waiting for its turn <button type="button" class="link" data-cancel="${m.id}">Take it back</button></p>` : ""}
+  ${m.status === "stopped" ? `<p class="foot soft">You stopped the agent. <button type="button" class="link" data-again="${m.id}">Send it again</button></p>` : ""}
+  ${m.status === "failed" ? `<div class="warn" role="alert"><strong>Claude could not be reached</strong><p>Nothing was committed. Your message is kept.</p><button type="button" data-again="${m.id}">Try again</button></div>` : ""}</article>`;
+
+function hold() { // a redraw keeps the place of whoever is typing or using the keyboard
+  const a = document.activeElement, el = a?.closest?.("#stage [data-el]");
+  if (!a || a === document.body) return null;
+  const by = a.id ? "#" + a.id : el ? `#stage [data-el="${el.dataset.el}"]` : ["step", "use", "pick", "new", "by", "page", "mode", "do"].filter((k) => a.dataset[k]).map((k) => `[data-${k}="${a.dataset[k]}"]`)[0];
+  return by && { by, from: a.selectionStart, to: a.selectionEnd };
+}
+function refocus(h) {
+  let el = h && document.querySelector(h.by);
+  if (!el) return;
+  if (el.matches("tr")) el = el.querySelector("button");
+  el.focus({ preventScroll: true });
+  if (el.matches("textarea")) el.setSelectionRange(h.from, h.to);
+}
+function draw() {
+  const held = hold(), st = cur(), w = working(st), first = w?.first, at = order.indexOf(s.step), after = steps[order[at + 1]], canTry = s.step === "mockups", picking = st.nav.length && !(canTry && s.mode === "try");
+  $("steps").innerHTML = order.map((k, i) => `<button type="button" data-step="${k}" ${i > s.reached ? "disabled" : ""} ${k === s.step ? 'aria-current="step"' : ""} class="${k === s.step ? "now" : steps[k].approved ? "done" : ""}">${steps[k].approved ? "✓ " : ""}${steps[k].name}</button>`).join("<i></i>");
+  $("nav").innerHTML = canTry ? `<div class="toggle" role="group" aria-label="List by"><button type="button" data-by="uses" aria-pressed="${s.by === "uses"}">Use cases</button><button type="button" data-by="screens" aria-pressed="${s.by !== "uses"}">Screens</button></div>` : "";
+  if (canTry && s.by === "uses") $("nav").innerHTML += useNav(st, w);
+  else if (s.step === "diagram") $("nav").innerHTML = first ? '<p class="soft" style="padding:0 12px">The use cases appear here with the diagram.</p>' : areaNav(st);
+  else $("nav").innerHTML += st.nav.length ? st.nav.map(([name, pages]) => `<h2>${name}</h2>` + pages.map(([id, label]) => `<button type="button" data-page="${id}" ${first ? "disabled" : ""} ${id === st.page ? 'aria-current="page"' : ""}>${label}${w && !first && w.page === id ? '<span class="spin" title="The agent is changing this page"></span>' : ""}</button>`).join("")).join("") : `<p class="soft" style="padding:0 12px">Everything else is built on this text.</p>`;
+  $("tools").innerHTML = (canTry ? `<div class="toggle" role="group" aria-label="What a click does"><button type="button" data-mode="try" title="Ctrl+I" aria-pressed="${s.mode === "try"}">Try it</button><button type="button" data-mode="comment" title="Ctrl+I" aria-pressed="${s.mode !== "try"}">Point at it</button></div>` : "")
+    + `<p>${!st.nav.length ? "Who uses it, what do they do with it, and what is out of scope?" : first ? "" : picking ? "Click a part to talk about it. Ctrl+click adds more parts." : "Click through it as a real user would."}</p>`
+    + (st.approved ? `<strong role="status">✓ Approved and committed</strong>${after ? `<button type="button" class="main" data-step="${order[at + 1]}">Go to the ${after.what}</button>` : '<span class="soft">Come back any time with <code>gh optivem kickoff</code></span>'}` : `<button type="button" class="main" data-do="ask" ${busy(st) ? 'disabled title="Wait until the agent is done"' : ""}>Approve the ${st.what}</button>`);
+  const use = canTry && s.by === "uses" && uses.find((u) => u[0] === st.use);
+  if (st.nav.length && !first) $("nav").insertAdjacentHTML("afterbegin", summary());
+  $("path").hidden = !use;
+  if (use) $("path").innerHTML = `<strong>${use[1]}</strong>${paths[use[0]].map((id, i) => `${i ? '<span aria-hidden="true">→</span>' : ""}<button type="button" data-page="${id}" ${id === st.page ? 'aria-current="step"' : ""}>${pageLabel(st, id)}</button>`).join("")}${s.later && status[use[0]] === "Done" ? '<span class="built">Built. This mockup was the plan; the real product may look different by now.</span>' : ""}`;
+  $("stage").className = picking && !first ? "pick" : "";
+  $("stage").innerHTML = first ? `<div class="big"><p class="soft">The use case diagram appears here when the agent has drawn it.</p></div>` : st.nav.length ? views[st.page]() : `<div class="write"><label for="product">Your product in a few sentences</label><textarea id="product">${esc(s.text)}</textarea></div>`;
+  if (use && s.mode === "try" && !first) {
+    const el = nextClick(st), off = !paths[st.use].includes(st.page);
+    el?.classList.add("next");
+    $("tools").querySelector("p").innerHTML = el ? `Next: click <mark>${esc(el.dataset.name)}</mark>` : off ? "You left this use case. Click one of its screens to go back." : "That is the whole use case. Is anything missing?";
+  }
+  for (const t of st.targets) $("stage").querySelector(`[data-el="${t.el}"]`)?.classList.add("on");
+  const list = $("list"), key = s.step + st.messages.length, end = !list || list.dataset.of !== key || list.scrollHeight - list.scrollTop - list.clientHeight < 60, top = list?.scrollTop;
+  const stopping = w && !st.draft.trim();
+  $("panel").innerHTML = `<div id="list" data-of="${key}">${st.messages.map(message).join("") || `<div class="hello"><h2>${st.nav.length ? "What should change?" : "Change the text yourself"}</h2><p class="soft">${st.nav.length ? "Point at a part of the page, or just write." : "No agent works on the description. Edit it in the middle, then approve it."}</p></div>`}</div>`
+    + (st.nav.length ? `<div id="compose"><div class="chips">${st.targets.length ? st.targets.map((t, i) => `<span class="chip"><span>${esc(t.name)}</span><button type="button" data-untarget="${i}" aria-label="Remove ${esc(t.name)}">×</button></span>`).join("") : `<span class="chip page">${esc(pageLabel(st, st.page))}</span>`}</div>
+      <label for="draft" class="sr">Message to the agent</label><textarea id="draft" rows="2" placeholder="${s.listening ? "Listening ..." : w ? "Add another message, it waits its turn" : "Ask for a change ..."}">${esc(st.draft)}</textarea>
+      <div class="bar"><span class="soft" id="hint">${s.voice ? esc(s.voice) : s.listening ? "Listening. Click the microphone to stop." : w ? "Esc stops the agent" : reopens(st)}</span><button type="button" class="round ${s.listening ? "live" : ""}" id="mic" data-do="mic" aria-pressed="${!!s.listening}" aria-label="Dictate" title="Dictate">${icons.mic}</button><button type="button" class="round go" id="send" data-do="${stopping ? "halt" : "send"}" aria-label="${stopping ? "Stop the agent" : "Send"}" title="${stopping ? "Stop the agent (Esc)" : "Send (Enter)"}" ${!stopping && !st.draft.trim() ? "disabled" : ""}>${stopping ? icons.stop : icons.send}</button></div></div>` : "");
+  $("list").scrollTop = end ? $("list").scrollHeight : top;
+  for (const el of $("stage").querySelectorAll("[data-el]")) {
+    if (el.matches("button") || el.querySelector("button") || !(picking || el.dataset.open)) continue;
+    el.setAttribute("tabindex", 0); el.setAttribute("role", "button"); el.setAttribute("aria-label", (picking ? "Point at " : "Open ") + el.dataset.name);
+  }
+  $("again").hidden = !st.nav.length;
+  $("agent").textContent = w ? "Agent: working" : st.approved ? "Step approved" : "Waiting for you";
+  document.title = (w ? "Working: " : st.approved ? "" : "(!) ") + "Kickoff";
+  drawPins(); refocus(held);
+}
+function send(st) {
+  const text = st.draft.trim();
+  if (!text) return;
+  stopListening(); s.voice = "";
+  st.messages.push({ id: ++ids, page: st.page, targets: st.targets, where: where(st, st.targets, st.page), text, status: "queued" });
+  st.draft = ""; st.targets = []; reopen(st);
+  if (!working(st)) next(st);
+}
+function halt(st, status) { const m = working(st); if (m && !m.first) { m.status = status; next(st); } }
+let ids = 10;
+
+// Dictation uses the browser's own speech recognition and asks for the microphone.
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+let speech = null;
+function stopListening() { s.listening = false; speech?.stop(); speech = null; }
+function dictate(st) {
+  s.voice = "";
+  if (s.listening) return stopListening();
+  if (!Speech) { s.voice = "This browser can't dictate. Try Chrome or Edge."; return; }
+  const mine = speech = new Speech(), before = st.draft ? st.draft.trim() + " " : "";
+  Object.assign(mine, { continuous: true, interimResults: true, lang: navigator.language });
+  mine.onresult = (e) => { if (speech !== mine) return; st.draft = before + [...e.results].map((r) => r[0].transcript).join(""); draw(); };
+  mine.onerror = (e) => { s.voice = e.error === "not-allowed" ? "Allow the microphone in your browser first." : `Dictation stopped (${e.error}).`; };
+  mine.onend = () => { if (speech === mine || !speech) { s.listening = false; speech = null; draw(); } };
+  s.listening = true;
+  try { mine.start(); } catch (e) { stopListening(); s.voice = "Dictation could not start: " + e.message; }
+}
+
+document.addEventListener("input", (e) => {
+  const st = cur();
+  if (e.target.id === "draft") { const had = !!st.draft.trim(); st.draft = e.target.value; if (had !== !!st.draft.trim()) draw(); }
+  if (e.target.id === "product") { s.text = e.target.value; if (st.approved) { reopen(st); draw(); } }
+});
+document.addEventListener("keydown", (e) => {
+  const st = cur(), menu = document.querySelector(".menu");
+  if (e.key === "Escape" && !$("ask").open) { if (menu.open) { menu.open = false; menu.querySelector("summary").focus(); } else if (s.listening) { stopListening(); draw(); } else if (working(st)) { halt(st, "stopped"); draw(); } else if (st.targets.length) { st.targets = []; draw(); } }
+  if (e.key.toLowerCase() === "i" && e.ctrlKey && !e.shiftKey && s.step === "mockups") { e.preventDefault(); s.mode = s.mode === "try" ? "comment" : "try"; st.targets = []; draw(); }
+  if (e.target.id === "draft" && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(st); draw(); $("draft").focus(); }
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches('#stage [data-el][role="button"]')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: e.ctrlKey })); }
+});
+document.addEventListener("click", (e) => {
+  const st = cur(), b = e.target.closest("button"), d = b?.dataset || {}, el = e.target.closest("#stage [data-el]");
+  if (el?.classList.contains("next") && paths[st.use].at(-1) === st.page && $("stage").className !== "pick") { st.ended = true; if (!d.go) { draw(); return; } st.targets = []; draw(); return; }
+  if (!e.target.closest(".menu")) document.querySelector(".menu").open = false;
+  if (el && $("stage").className === "pick") {
+    const t = { el: el.dataset.el, name: el.dataset.name }, there = st.targets.some((x) => x.el === t.el);
+    st.targets = e.ctrlKey || e.metaKey ? (there ? st.targets.filter((x) => x.el !== t.el) : [...st.targets, t]) : [t];
+    draw(); $("draft").focus(); return;
+  }
+  const find = (id) => st.messages.find((m) => m.id === +id);
+  if (!b && el?.dataset.open) { st.page = el.dataset.open; st.targets = []; }
+  else if (d.go) { st.page = d.go; st.targets = []; }
+  else if (d.step) { stopListening(); s.step = d.step; }
+  else if (d.page) { st.page = d.page; st.targets = []; }
+  else if (d.mode) { s.mode = d.mode; st.targets = []; }
+  else if (d.by) s.by = d.by;
+  else if (d.use) { st.use = d.use; st.ended = false; s.published = d.use === "011"; s.mode = "try"; st.page = paths[d.use][0]; st.targets = []; }
+  else if (d.pick) { st.page = d.area; st.targets = [{ el: "u" + d.pick, name: uses.find((u) => u[0] === d.pick)[1] }]; }
+  else if ("new" in d) { st.targets = [{ el: "", name: "New use case" + (d.new && " for the " + d.new.toLowerCase()) }]; draw(); $("draft").focus(); return; }
+  else if (d.untarget) { st.targets = st.targets.filter((_, i) => i !== +d.untarget); draw(); $("draft").focus(); return; }
+  else if (d.cancel) { const m = find(d.cancel); st.messages = st.messages.filter((x) => x !== m); st.draft = [st.draft.trim(), m.text].filter(Boolean).join("\n"); st.page = m.page; st.targets = m.targets; }
+  else if (d.again) { const m = find(d.again); st.messages = [...st.messages.filter((x) => x !== m), { ...m, status: "queued", steps: null }]; if (!working(st)) next(st); }
+  else if (d.do === "send") { send(st); draw(); $("draft").focus(); return; }
+  else if (d.do === "halt") halt(st, "stopped");
+  else if (d.do === "mic") dictate(st);
+  else if (d.do === "later") {
+    s.later = true; s.reached = 2; s.changed = true; s.step = "mockups"; s.mode = "try";
+    for (const k of order) Object.assign(steps[k], { approved: true, draft: "", targets: [], messages: steps[k].messages.filter((m) => m.status === "done") });
+    steps.mockups.use = "002"; steps.mockups.page = "new";
+  }
+  else if (d.do === "fail") { if (working(st) && !working(st).first) halt(st, "failed"); else { s.voice = "Send a message first, then let the agent fail."; } }
+  else if (d.do === "ask") {
+    if (st.draft.trim()) { s.voice = "Send this message or clear it before you approve."; draw(); $("draft").focus(); return; }
+    $("askText").textContent = "These files are committed on this computer. Nothing is pushed."; $("askGo").textContent = "Approve and commit"; $("askGo").dataset.do = "approve";
+    $("askTitle").textContent = `Approve the ${st.what}?`; $("files").innerHTML = st.files.map((f) => `<li>${f}</li>`).join(""); $("ask").showModal(); return;
+  } else if (d.do === "everything") {
+    document.querySelector(".menu").open = false;
+    $("askTitle").textContent = "Redo everything?"; $("askText").textContent = "These are deleted and made again. What you committed stays in git, and use cases you already wrote stay as they are.";
+    $("files").innerHTML = order.slice(1).flatMap((k) => steps[k].files.slice(0, 1)).map((f) => `<li>${f}</li>`).join("") + "<li>The description stays, for you to edit</li>";
+    $("askGo").textContent = "Delete and start again"; $("askGo").dataset.do = "wipe"; $("ask").showModal(); return;
+  } else if (d.do === "wipe") {
+    $("ask").close(); s.step = "description"; s.reached = 0; s.later = false; s.changed = false;
+    for (const k of order) Object.assign(steps[k], { approved: false, messages: [], targets: [], draft: "" });
+  } else if (d.do === "cancel") { $("ask").close(); return; }
+  else if (d.do === "approve") {
+    $("ask").close(); st.approved = true; const i = order.indexOf(s.step);
+    if (i + 1 < order.length && !steps[order[i + 1]].approved) {
+      s.reached = Math.max(s.reached, i + 1); s.step = order[i + 1];
+      if (s.step === "diagram") { const m = { id: ++ids, first: true, page: "", targets: [], text: "", status: "queued" }; cur().messages.push(m); start(cur(), m); }
+    }
+  } else return;
+  if (d.do !== "mic" && d.do !== "fail") s.voice = "";
+  draw();
+});
+const wide = (px) => { const w = Math.round(Math.max(280, Math.min(640, innerWidth * .5, px))); document.documentElement.style.setProperty("--panel", w + "px"); $("drag").setAttribute("aria-valuenow", w); drawPins(); };
+$("drag").addEventListener("pointerdown", (e) => { e.preventDefault(); $("drag").setPointerCapture(e.pointerId); $("drag").onpointermove = (m) => wide(innerWidth - m.clientX); });
+for (const done of ["pointerup", "pointercancel"]) $("drag").addEventListener(done, () => { $("drag").onpointermove = null; });
+$("drag").addEventListener("keydown", (e) => { const by = { ArrowLeft: 20, ArrowRight: -20 }[e.key]; if (by) { e.preventDefault(); wide($("panel").offsetWidth + by); } });
+addEventListener("resize", drawPins);
+draw();
+}
+</script>
+</body>
+</html>
