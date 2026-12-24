@@ -288,7 +288,7 @@ func TestCommentsChangedWhileTheAgentRanAreKeptAside(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(p.root, filepath.FromSlash(kickoff.MockupCommentsAside))); err != nil || string(data) != "another version" {
 		t.Errorf("the other version: %q %v", data, err)
 	}
-	if !strings.Contains(v.Log, kickoff.MockupCommentsAside) {
-		t.Errorf("it is not said:\n%s", v.Log)
+	if said := history(t, v, kickoff.PhaseMockup); !strings.Contains(said, kickoff.MockupCommentsAside) {
+		t.Errorf("it is not said:\n%s", said)
 	}
 }

@@ -38,6 +38,9 @@ type Options struct {
 	// StartedOver, when set, is called after AnswerStartOver replaced the
 	// mockups.
 	StartedOver func()
+	// OnPhase, when set, is told which phase the run works on from now on, so
+	// what it says and does can be shown there; "" is after the last phase.
+	OnPhase func(Phase)
 
 	Redo      Phase  // reopen this approval phase (and invalidate every later one)
 	Approve   bool   // approve the pending phase without prompting
@@ -113,9 +116,13 @@ func Run(ctx context.Context, o Options) error {
 		if err != nil {
 			return err
 		}
+		o.at(st.Next)
 		done, err := resolveStoriesPhase(probes, &st)
 		if err != nil {
 			return err
+		}
+		if done {
+			o.at("")
 		}
 		if done || st.Next == PhaseStories {
 			if err := checkUncommitted(o); err != nil {
@@ -129,8 +136,12 @@ func Run(ctx context.Context, o Options) error {
 		if st.Next == PhaseDescription {
 			described = true
 		} else {
+			o.at(PhaseDescription)
 			stop, err = approveDescription(ctx, o, prog, described, &approveBudget)
 			described = false // a later edit is not the text they gave
+			if err == nil && !stop {
+				o.at(st.Next)
+			}
 		}
 		if err == nil && !stop && askMockups && st.Next == PhaseMockup && !st.Status(PhaseMockup).Generated {
 			askMockups = false
@@ -149,6 +160,13 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	return errors.New("kickoff did not converge after 64 steps: this is a bug")
+}
+
+// at tells OnPhase that the run works on ph from now on.
+func (o Options) at(ph Phase) {
+	if o.OnPhase != nil {
+		o.OnPhase(ph)
+	}
 }
 
 // withRunDefaults fills in the clock, stdin and the buffered reader Run uses.
@@ -193,6 +211,7 @@ func reopenPhase(o Options, prog *Progress) (Phase, error) {
 	if o.Redo == "" {
 		return "", nil
 	}
+	o.at(o.Redo)
 	prog.Invalidate(o.Redo)
 	if err := prog.Save(o.Layout); err != nil {
 		return "", err
@@ -369,6 +388,7 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 				*askMockups = false
 				return false, nil
 			}
+			o.at(ph) // back from the mockups
 			continue
 		}
 		sayAgentRuns(o, agentFor(ph), reply.Feedback)

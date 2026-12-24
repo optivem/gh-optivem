@@ -49,6 +49,17 @@ type step struct {
 	Title  string        `json:"title"`
 	Status string        `json:"status"` // done, waiting, running, failed or todo
 	Detail string        `json:"detail,omitempty"`
+	// Who approved it before this run, and when (RFC 3339).
+	ApprovedBy string `json:"approvedBy,omitempty"`
+	ApprovedAt string `json:"approvedAt,omitempty"`
+}
+
+// entry is one thing that happened in this run.
+type entry struct {
+	Phase kickoff.Phase `json:"phase,omitempty"` // the step it belongs to; "" is before the first or after the last
+	At    int64         `json:"at"`              // Unix ms
+	Text  string        `json:"text"`
+	Error bool          `json:"error,omitempty"`
 }
 
 // doc is a text file to review.
@@ -87,7 +98,7 @@ type view struct {
 
 	Describe bool     `json:"describe,omitempty"` // no description yet: ask for one
 	Commits  bool     `json:"commits,omitempty"`  // an approval also commits
-	Files    []string `json:"files,omitempty"`    // what an approval commits
+	Files    []string `json:"files,omitempty"`    // what an approval commits; at the end, what the user has to commit
 	// Unfinished is what "Commit and stop" commits; CommentsFile is added to it
 	// when the user typed a comment and did not save it.
 	Unfinished   []string `json:"unfinished,omitempty"`
@@ -105,7 +116,7 @@ type view struct {
 
 	MockupsURL string    `json:"mockupsUrl"`
 	Comments   []comment `json:"comments,omitempty"` // on the mockups, of every step
-	Log        string    `json:"log"`
+	Log        []entry   `json:"log"`
 	MockupSet  int       `json:"mockupSet,omitempty"` // rises when the mockups were started again
 }
 
@@ -147,7 +158,8 @@ type session struct {
 	changed   chan struct{} // closed on every change of view
 	delivered int           // the newest version a browser received
 	pending   *pending
-	said      string // the output since the last answer or agent
+	said      string        // the output since the last answer or agent
+	at        kickoff.Phase // the step the flow works on; "" is none
 	comments  *commentStore
 	upload    string // the picked zip, until its content was copied or refused
 
@@ -161,6 +173,10 @@ type session struct {
 	feedback     string   // the feedback the next agent run gets
 	startingOver bool     // the questions of "Start the mockups again" are asked
 	last         *lastRun // an agent run whose output the user has not reviewed
+
+	// The approvals recorded before this run, also of steps that wait for an
+	// earlier one.
+	earlier map[kickoff.Phase]kickoff.Approval
 }
 
 type lastRun struct {
@@ -210,6 +226,7 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	o.Description.Prompt = func() (string, error) { return s.describe(ctx) }
 	o.MockupsPath = func() (kickoff.MockupsSource, error) { return s.mockupsZip(ctx) }
 	o.StartedOver = s.startedOver
+	o.OnPhase = s.setPhase
 	o.Confirm = func(question string) (bool, error) {
 		if question == kickoff.CreateStoriesQuestion {
 			return s.confirmStories(ctx)
@@ -221,8 +238,14 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	s.fillSteps()
 	var err error
 	for {
+		var left []string
+		var ignored string
 		if err == nil {
+			s.setPhase("")
 			err = kickoff.Run(ctx, o)
+		}
+		if err == nil && o.NoCommit && !s.stopped && !s.declined {
+			left, ignored, err = kickoff.LeftToCommit(o)
 		}
 		switch {
 		case ctx.Err() != nil:
@@ -236,11 +259,12 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			}
 			return nil
 		case err == nil:
-			s.finish(statusDone, "")
+			s.finish(statusDone, ignored, left...)
 			return nil
 		}
 		s.unsend(err)
 		fmt.Fprintf(out, "Kickoff failed: %v\nTry again or stop on the review page.\n", err)
+		s.record(err.Error(), true)
 		retry, askErr := s.askRetry(ctx, err)
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
@@ -535,12 +559,12 @@ func (s *session) saidSoFar() string {
 	return strings.TrimSpace(s.said)
 }
 
-// askRetry shows why the run failed. The steps stay as they were, because the
-// failure may be in reading them.
+// askRetry shows why the run failed, at the step that failed. The other steps
+// stay as they were, because the failure may be in reading them.
 func (s *session) askRetry(ctx context.Context, failure error) (bool, error) {
 	s.fillSteps()
 	s.mu.Lock()
-	v := view{Status: statusFailed, Phase: s.view.Phase, Agent: s.view.Agent, Error: failure.Error(), Steps: withStatus(s.view.Steps, s.view.Phase, statusFailed)}
+	v := view{Status: statusFailed, Phase: s.at, Agent: s.view.Agent, Error: failure.Error(), Steps: withStatus(s.view.Steps, s.at, statusFailed)}
 	s.mu.Unlock()
 	answer, err := s.ask(ctx, v, only(answerRetry, answerStop))
 	return answer.Answer == answerRetry, err
@@ -598,13 +622,13 @@ func (s *session) submit(r request) error {
 	return nil
 }
 
-// finish shows the end of the run, with notes on it, and gives an open page a
-// moment to get it.
-func (s *session) finish(status, notes string) {
+// finish shows the end of the run, with notes on it and the files left to
+// commit, and gives an open page a moment to get it.
+func (s *session) finish(status, notes string, left ...string) {
 	s.fillSteps()
 	var version int
 	s.show(func(v *view) {
-		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits, Notes: notes}, *v)
+		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits, Notes: notes, Files: left}, *v)
 		switch status {
 		case statusDone:
 			for _, st := range v.Steps {
@@ -681,12 +705,28 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 		return view{}, err
 	}
 	v := view{Status: status, Phase: ph}
-	for _, p := range st.Statuses {
-		state := "todo"
-		if p.Done {
-			state = "done"
+	if s.earlier == nil { // the first look, before anything can be approved
+		s.earlier = map[kickoff.Phase]kickoff.Approval{}
+		for p, a := range prog.Approvals {
+			s.earlier[kickoff.Phase(p)] = a
 		}
-		v.Steps = append(v.Steps, step{Phase: p.Phase, Title: titles[p.Phase], Status: state, Detail: p.Detail})
+		if prog.Description != nil {
+			s.earlier[kickoff.PhaseDescription] = *prog.Description
+		}
+	}
+	for _, p := range st.Statuses {
+		next := step{Phase: p.Phase, Title: titles[p.Phase], Status: "todo", Detail: p.Detail}
+		if p.Done {
+			next.Status = "done"
+			a, err := prog.Approved(s.layout, p.Phase)
+			if err != nil {
+				return view{}, err
+			}
+			if a != nil && s.earlier[p.Phase] == *a {
+				next.ApprovedBy, next.ApprovedAt = a.By, a.At
+			}
+		}
+		v.Steps = append(v.Steps, next)
 	}
 	v.Steps = withStatus(v.Steps, ph, status)
 	return v, nil
@@ -763,22 +803,39 @@ func (a shownAgents) run(ctx context.Context, name string, ph kickoff.Phase, var
 		*cur = keepRunData(v, *cur)
 		a.s.said = ""
 	})
-	return a.next.Run(kickoff.WithCommentsGuard(ctx, a.s.guardComments), name, vars)
+	if err := a.next.Run(kickoff.WithCommentsGuard(ctx, a.s.guardComments), name, vars); err != nil {
+		return err
+	}
+	a.s.record(fmt.Sprintf("The %s agent finished.", name), false)
+	return nil
 }
 
-// maxLog is how much of the run's output the page keeps, in bytes.
-const maxLog = 20000
+// setPhase says which step what happens from now on belongs to.
+func (s *session) setPhase(ph kickoff.Phase) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.at = ph
+}
 
-// logWriter copies the run's output to the page.
+// record puts what the terminal doesn't say, or says in other words, in the
+// history of the current step. An error outside the steps is only shown as the
+// page's error.
+func (s *session) record(text string, isError bool) {
+	s.show(func(v *view) {
+		if s.at != "" {
+			v.Log = append(v.Log, entry{Phase: s.at, At: time.Now().UnixMilli(), Text: text, Error: isError})
+		}
+	})
+}
+
+// logWriter copies the run's output to the history of the step it belongs to.
 type logWriter struct{ s *session }
 
 func (w logWriter) Write(p []byte) (int, error) {
 	w.s.show(func(v *view) {
-		v.Log += string(p)
 		w.s.said += string(p)
-		if cut := len(v.Log) - maxLog; cut > 0 {
-			v.Log = v.Log[cut:]
-			v.Log = v.Log[strings.Index(v.Log, "\n")+1:]
+		if text := strings.Trim(string(p), "\n"); strings.TrimSpace(text) != "" {
+			v.Log = append(v.Log, entry{Phase: w.s.at, At: time.Now().UnixMilli(), Text: text})
 		}
 	})
 	return len(p), nil

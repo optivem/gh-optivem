@@ -176,12 +176,12 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	return files, nil
 }
 
-// refuseIgnored returns an error that names the files of the steps up to ph
-// that git ignores: a commit would leave them out without a word, and a fresh
-// clone would miss them. System files are left out on purpose.
-func refuseIgnored(o Options, ph Phase) error {
-	failed := func(err error) error {
-		return fmt.Errorf("check whether git ignores a %s file: %w", ph, err)
+// ignoredFiles returns the files of the steps up to ph that git ignores: a
+// commit would leave them out without a word, and a fresh clone would miss
+// them. System files are left out on purpose.
+func ignoredFiles(o Options, ph Phase) ([]string, error) {
+	failed := func(err error) ([]string, error) {
+		return nil, fmt.Errorf("check whether git ignores a %s file: %w", ph, err)
 	}
 	files := []string{ProductFile, ProgressFile}
 	folders := []string{MockupsDir}
@@ -210,14 +210,28 @@ func refuseIgnored(o Options, ph Phase) error {
 	if err != nil {
 		return failed(err)
 	}
+	return ignored, nil
+}
+
+// sayIgnored names the ignored files and how to stop that; "" for none.
+func sayIgnored(ignored []string) string {
 	if len(ignored) == 0 {
-		return nil
+		return ""
 	}
 	names := strings.Join(ignored[:min(len(ignored), manyFiles)], ", ")
 	if more := len(ignored) - manyFiles; more > 0 {
 		names += fmt.Sprintf(" and %d more", more)
 	}
-	return fmt.Errorf("git ignores %s, so the commit would miss it. Change the rule that ignores it (`git check-ignore -v %s` shows it), then answer again", names, ignored[0])
+	return fmt.Sprintf("git ignores %s, so the commit would miss it. Change the rule that ignores it (`git check-ignore -v %s` shows it)", names, ignored[0])
+}
+
+// refuseIgnored returns an error that names the files of ignoredFiles.
+func refuseIgnored(o Options, ph Phase) error {
+	ignored, err := ignoredFiles(o, ph)
+	if err != nil || len(ignored) == 0 {
+		return err
+	}
+	return errors.New(sayIgnored(ignored) + ", then answer again")
 }
 
 // filesToApprove lists the files that approving ph will commit, sorted. The
@@ -374,16 +388,9 @@ func checkUncommitted(o Options) error {
 	if !o.commitsOnApproval() {
 		return nil
 	}
-	files, err := phaseFiles(o, PhaseUseCases)
+	files, err := uncommitted(o)
 	if err != nil {
-		return fmt.Errorf("list the approved files that are not committed: %w", err)
-	}
-	if !slices.Contains(files, ProgressFile) {
-		// The approvals are committed, and the sample's renumbering with them:
-		// changes to its files since then are the user's own work.
-		files = slices.DeleteFunc(files, func(f string) bool {
-			return strings.HasPrefix(f, SystemTestDir+"/") || strings.HasPrefix(f, path.Join(o.Layout.UseCasesRel(), renumberedSampleFolder)+"/")
-		})
+		return err
 	}
 	if len(files) == 0 {
 		return nil
@@ -393,6 +400,36 @@ func checkUncommitted(o Options) error {
 	}
 	fmt.Fprintf(o.Stdout, "Approved, but not committed yet. Commit these files yourself:\n%s", fileList(o.Layout, files))
 	return nil
+}
+
+// uncommitted lists the approved files that no commit holds.
+func uncommitted(o Options) ([]string, error) {
+	files, err := phaseFiles(o, PhaseUseCases)
+	if err != nil {
+		return nil, fmt.Errorf("list the approved files that are not committed: %w", err)
+	}
+	if !slices.Contains(files, ProgressFile) {
+		// The approvals are committed, and the sample's renumbering with them:
+		// changes to its files since then are the user's own work.
+		files = slices.DeleteFunc(files, func(f string) bool {
+			return strings.HasPrefix(f, SystemTestDir+"/") || strings.HasPrefix(f, path.Join(o.Layout.UseCasesRel(), renumberedSampleFolder)+"/")
+		})
+	}
+	return files, nil
+}
+
+// LeftToCommit names the approved files the user still has to commit, a folder
+// with many of them once. problem says which ones git ignores, so that a commit
+// would miss them; "" for none.
+func LeftToCommit(o Options) (files []string, problem string, err error) {
+	if o.Commits == nil {
+		return nil, "", nil
+	}
+	if files, err = uncommitted(o); err != nil {
+		return nil, "", err
+	}
+	ignored, err := ignoredFiles(o, PhaseUseCases)
+	return fileLines(o.Layout, files), sayIgnored(ignored), err
 }
 
 // manyFiles is how many files of one folder are named before the folder gets

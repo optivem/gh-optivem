@@ -5,7 +5,17 @@ h1 { font-size: 1.3rem; margin: 0 0 .5rem; }
 h2 { margin: 0 0 .5rem; }
 [hidden] { display: none !important; }
 #steps { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; margin: 0 0 1rem; padding: 0; }
-#steps li { flex: 1 1 10rem; padding: .5rem .75rem; background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--line); border-radius: 6px; }
+header { position: relative; }
+#steps li { flex: 1 1 10rem; display: flex; background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--line); border-radius: 6px; }
+#steps button { flex: 1; padding: .5rem .75rem; border: 0; background: none; color: inherit; text-align: left; }
+#steps button:hover, #steps [aria-expanded="true"] { background: #e3edfb; }
+/* The history opens over the page, so it moves nothing and adds no scrollbar. */
+#history { position: absolute; z-index: 2; top: 100%; left: 0; right: 0; max-height: 50vh; overflow: auto; background: #fff; border: 1px solid #8b98a8; border-radius: 6px; padding: .75rem 1.25rem; box-shadow: 0 4px 16px #0003; }
+#history h2 { font-size: 1.1rem; }
+#history ol { list-style: none; margin: 0; padding: 0; }
+#history li { display: flex; gap: 1rem; margin: .3rem 0; }
+#history time { flex: 0 0 6rem; font-size: .875rem; color: var(--soft); }
+#history pre { flex: 1; min-width: 0; margin: 0; }
 #steps small { display: block; color: var(--soft); }
 #steps .done { border-top-color: var(--ok); }
 #steps .done .state { color: var(--ok); }
@@ -13,9 +23,9 @@ h2 { margin: 0 0 .5rem; }
 #steps .waiting .state, #steps .running .state { color: var(--accent); font-weight: 600; }
 #steps .failed { border-top-color: var(--bad); }
 #steps .failed .state { color: var(--bad); font-weight: 600; }
-main, #log { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 1rem 1.25rem; }
-#log { margin-top: 1rem; }
-#log pre, .error { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
+main, #general { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 1rem 1.25rem; }
+#general { margin: 1rem 0 0; }
+#general, #history pre, .error { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
 #notice, .error { background: #fdeceb; border: 1px solid var(--bad); border-radius: 6px; padding: .6rem .9rem; }
 textarea, input { width: 100%; font: inherit; padding: .6rem; border: 1px solid #8b98a8; border-radius: 6px; resize: vertical; }
 label { display: block; font-weight: 600; margin: 1rem 0 .3rem; }
@@ -23,7 +33,7 @@ label { display: block; font-weight: 600; margin: 1rem 0 .3rem; }
 button { font: inherit; padding: .5rem 1rem; border: 1px solid #8b98a8; border-radius: 6px; background: #fff; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
-button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
+button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible, #history:focus-visible, summary:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
 iframe { border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 article { border: 1px solid var(--line); border-radius: 6px; padding: .5rem 1rem; margin: .75rem 0; overflow-x: auto; }
 article h2, article h3, article h4 { margin: 1rem 0 .3rem; }
@@ -47,7 +57,7 @@ svg .label { font-size: 11px; fill: var(--soft); }
 .mockup-step { display: flex; flex-direction: column; max-width: none; height: 100vh; height: 100dvh; padding: .6rem 1rem; }
 .mockup-step header { display: flex; gap: 1rem; }
 .mockup-step #steps { flex: 1; margin-bottom: .6rem; }
-.mockup-step #steps li { padding: .2rem .6rem; font-size: .875rem; }
+.mockup-step #steps button { padding: .2rem .6rem; font-size: .875rem; }
 .mockup-step #notice { margin: 0 0 .6rem; }
 .mockup-step main { flex: 1 0 auto; display: grid; grid-template: "notes notes" auto "pages mockup" minmax(0, 1fr) "pages answers" auto / 17rem minmax(0, 1fr); column-gap: 1rem; padding: .6rem 1rem; }
 .mockup-step main > .error { grid-area: notes; margin: 0 0 .6rem; }
@@ -92,10 +102,10 @@ svg .label { font-size: 11px; fill: var(--soft); }
 .answers label { grid-area: 2 / 1; margin: 0; }
 .answers .tools { grid-column: 2; margin: 0; justify-content: flex-end; }
 .answers textarea { grid-column: 1; height: 4rem; max-height: 30vh; }
-.answers .commit summary, .mockup-step #log summary { cursor: pointer; }
+.answers .commit summary { cursor: pointer; }
 /* These open over the mockup instead of pushing the page longer. */
-.answers .commit ul, .mockup-step #log pre { position: absolute; z-index: 1; left: 0; right: 0; bottom: 100%; margin: 0; max-height: 40vh; overflow: auto; background: #fff; border: 1px solid #8b98a8; border-radius: 6px; padding: .6rem 2rem; box-shadow: 0 -4px 16px #0003; }
-.mockup-step #log { position: relative; margin-top: .6rem; padding: .3rem 1rem; }
+.answers .commit ul { position: absolute; z-index: 1; left: 0; right: 0; bottom: 100%; margin: 0; max-height: 40vh; overflow: auto; background: #fff; border: 1px solid #8b98a8; border-radius: 6px; padding: .6rem 2rem; box-shadow: 0 -4px 16px #0003; }
+.mockup-step #general { flex: none; max-height: 6rem; overflow: auto; margin-top: .6rem; padding: .3rem 1rem; }
 @media (max-width: 800px) {
   .mockup-step header { display: block; }
   .mockup-step main { grid-template: "notes" auto "pages" auto "mockup" minmax(0, 1fr) "answers" auto / minmax(0, 1fr); }

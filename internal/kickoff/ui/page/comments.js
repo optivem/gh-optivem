@@ -189,7 +189,7 @@ function mockupBoard(state) {
     writing = comment;
     const area = h("textarea", { id: "comment", rows: 3, value: comment.text, oninput: () => { comment.text = area.value; counts(); },
       onkeydown: (e) => {
-        if (e.key === "Escape" && !area.value.trim()) close();
+        if (e.key === "Escape" && !area.value.trim()) { e.stopPropagation(); close(); } // an open history stays
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save();
       } });
     box.replaceChildren(h("label", { htmlFor: "comment" }, (comment.id ? `Comment ${comment.id}: ` : "Comment on ") + whereOf(comment)), area,

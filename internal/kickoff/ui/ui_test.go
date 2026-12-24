@@ -808,6 +808,171 @@ func TestABrokenServerEndsTheRun(t *testing.T) {
 	}
 }
 
+// history is what the page shows for a step; "" is what belongs to no step.
+func history(t *testing.T, v view, ph kickoff.Phase) string {
+	t.Helper()
+	var out []string
+	last := int64(1)
+	for _, e := range v.Log {
+		if e.At < last {
+			t.Errorf("out of order, or without a time: %+v", e)
+		}
+		last = e.At
+		if e.Phase == ph {
+			out = append(out, map[bool]string{true: "ERROR "}[e.Error]+e.Text)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// inOrder checks that text holds every want, one after the other.
+func inOrder(t *testing.T, text string, want ...string) {
+	t.Helper()
+	rest := text
+	for _, w := range want {
+		_, after, ok := strings.Cut(rest, w)
+		if !ok {
+			t.Fatalf("no %q in its place in:\n%s", w, text)
+		}
+		rest = after
+	}
+}
+
+func TestEachStepHasItsOwnHistory(t *testing.T) {
+	p := newProject(t)
+	b := p.open()
+	b.until(statusWaiting, kickoff.PhaseDescription)
+	b.mustAnswer(answerDescribe, product)
+	b.until(statusWaiting, kickoff.PhaseDescription)
+	b.mustAnswer(answerApprove, product)
+	v := b.mockups()
+	if got := history(t, v, kickoff.PhaseDiagram); got != "" {
+		t.Errorf("a step that did not start has a history:\n%s", got)
+	}
+	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
+	b.mustAnswer(answerFeedback, "show the seats")
+	b.until(statusFailed, kickoff.PhaseMockup)
+	b.mustAnswer(answerRetry, "")
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.mustAnswer(answerApprove, "")
+	v = b.until(statusWaiting, kickoff.PhaseDiagram)
+
+	inOrder(t, history(t, v, kickoff.PhaseDescription), "Wrote docs/product.md", "Committing the approved description", "Committed ")
+	mockup := history(t, v, kickoff.PhaseMockup)
+	inOrder(t, mockup, "Running the "+kickoff.AgentPrototyper, "The "+kickoff.AgentPrototyper+" agent finished.", "your feedback: Comment 1", "> show the seats",
+		"ERROR the usage limit is reached", "your feedback: Comment 1", "> show the seats", "agent finished.", "Approved mockup", "Committed ")
+	if n := strings.Count(mockup, "agent finished."); n != 2 {
+		t.Errorf("%d runs finished, want 2 of 3:\n%s", n, mockup)
+	}
+	diagram := history(t, v, kickoff.PhaseDiagram)
+	inOrder(t, diagram, "Running the "+kickoff.AgentDiagramWriter, "agent finished.")
+	if strings.Contains(diagram, "mockup agent") || strings.Contains(mockup, kickoff.AgentDiagramWriter) {
+		t.Errorf("mixed steps:\n%s\n---\n%s", mockup, diagram)
+	}
+	if got := history(t, v, ""); got != "" {
+		t.Errorf("belongs to no step:\n%s", got)
+	}
+	if v.Steps[1].ApprovedBy != "" {
+		t.Errorf("approved in this run, shown as earlier: %+v", v.Steps[1])
+	}
+	if out := p.opts.Stdout.(*bytes.Buffer).String(); strings.Contains(out, "agent finished") {
+		t.Errorf("the terminal output changed:\n%s", out)
+	}
+}
+
+func TestAnEarlierApprovalSaysWhoAndWhen(t *testing.T) {
+	p := newProject(t)
+	p.opts.NoCommit = true // the progress file then records the description too
+	p.opts.Now = func() time.Time { return time.Date(2026, 5, 4, 10, 0, 0, 0, time.UTC) }
+	write(t, p.root, kickoff.ProductFile, product)
+	b := p.open()
+	b.until(statusWaiting, kickoff.PhaseDescription)
+	b.mustAnswer(answerApprove, product)
+	b.mockups()
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
+
+	p.opts.Now = nil
+	b = p.open()
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.mustAnswer(answerApprove, "")
+	v := b.until(statusWaiting, kickoff.PhaseUseCases)
+	for i, want := range []string{"tester 2026-05-04T10:00:00Z", "tester 2026-05-04T10:00:00Z", " ", " ", " "} {
+		if got := v.Steps[i].ApprovedBy + " " + v.Steps[i].ApprovedAt; got != want {
+			t.Errorf("%s: approved earlier by %q, want %q", v.Steps[i].Title, got, want)
+		}
+	}
+	if got := history(t, v, kickoff.PhaseMockup); got != "" {
+		t.Errorf("nothing happened at the mockups in this run:\n%s", got)
+	}
+}
+
+// The mockups changed between the runs, so the diagram is only done again once
+// they are approved again: by its approval of the earlier run.
+func TestAnEarlierApprovalCountsAfterAnEarlierStepIsApprovedAgain(t *testing.T) {
+	p := describedProject(t)
+	p.opts.Now = func() time.Time { return time.Date(2026, 5, 4, 10, 0, 0, 0, time.UTC) }
+	b := p.open()
+	b.toUseCases()
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
+	write(t, p.root, "docs/mockups/index.html", "edited")
+
+	p.opts.Now = nil
+	b = p.open()
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); v.Steps[2].Status != "todo" {
+		t.Fatalf("the diagram must wait for the mockups: %+v", v.Steps[2])
+	}
+	b.mustAnswer(answerApprove, "")
+	v := b.until(statusWaiting, kickoff.PhaseUseCases)
+	if d := v.Steps[2]; d.Status != "done" || d.ApprovedBy != "tester" || d.ApprovedAt != "2026-05-04T10:00:00Z" {
+		t.Errorf("the diagram's earlier approval is not shown: %+v", d)
+	}
+	if m := v.Steps[1]; m.ApprovedBy != "" {
+		t.Errorf("approved in this run, shown as earlier: %+v", m)
+	}
+}
+
+func TestWhatIsLeftToDoIsShownAtTheEnd(t *testing.T) {
+	for _, noCommit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("no commit %v", noCommit), func(t *testing.T) {
+			p := describedProject(t)
+			p.opts.NoCommit = true
+			b := p.open()
+			b.toUseCases()
+			b.mustAnswer(answerApprove, "")
+			b.until(statusWaiting, kickoff.PhaseStories)
+			b.mustAnswer(answerStop, "")
+			if err := b.ended(); err != nil {
+				t.Fatal(err)
+			}
+			p.opts.NoCommit = noCommit
+			b = p.open()
+			b.until(statusWaiting, kickoff.PhaseStories)
+			b.mustAnswer(answerApprove, "")
+			v := b.until(statusDone, "")
+			left := history(t, v, "")
+			inOrder(t, left, "All kickoff phases are done")
+			if noCommit {
+				left = strings.Join(v.Files, "\n")
+			} else {
+				inOrder(t, left, "Commit these files yourself")
+			}
+			inOrder(t, left, "docs/mockups/index.html", kickoff.ProgressFile)
+			inOrder(t, history(t, v, kickoff.PhaseStories), "Created 1 Book a class")
+			if err := b.ended(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestStepsAreShownWhenNothingWasAsked(t *testing.T) {
 	p := describedProject(t)
 	p.opts.Mockups = filepath.Join(p.root, "nowhere")

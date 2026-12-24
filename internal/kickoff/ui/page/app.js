@@ -78,12 +78,10 @@ const agentNames = {
 
 function render(state) {
   if ((state.mockupSet || 0) !== mockupSet) forgetOldMockups(state);
-  $("steps").replaceChildren(...(state.steps || []).map((s, i) => h("li", { className: s.status },
-    h("strong", {}, `${i + 1}. ${s.title}`),
-    h("small", { className: "state" }, stateNames[s.status]),
-    s.detail ? h("small", {}, s.detail) : null)));
-  $("log").hidden = !state.log;
-  document.querySelector("#log pre").textContent = state.log;
+  drawSteps(state);
+  const general = (state.log || []).filter((e) => !e.phase); // from before the first step or after the last
+  $("general").hidden = !general.length;
+  $("general").textContent = general.map((e) => e.text).join("\n");
   // Redraw only for a new question, so typing isn't interrupted.
   const key = [state.status, state.ask, state.agent, state.started].join("|");
   const fresh = key !== shown;
@@ -106,10 +104,70 @@ function render(state) {
   }
   if (!fresh) return;
   board = null;
-  if (state.status === "done") $("log").open = true; // it names what is left to do, e.g. files to commit
   document.body.classList.remove("mockup-step");
   $("main").replaceChildren(...views[state.status](state).filter(Boolean));
 }
+
+let current = {};       // the newest state
+let openStep = "";      // the step whose history is open
+let shownHistory = "";  // what the history panel shows now
+
+// drawSteps keeps the buttons it made, so a new state doesn't take the focus.
+function drawSteps(state) {
+  current = state;
+  const steps = state.steps || [], items = $("steps").children;
+  if (items.length !== steps.length) $("steps").replaceChildren(...steps.map((s) => {
+    const step = h("button", { type: "button", onclick: () => showHistory(openStep === s.phase ? "" : s.phase) });
+    step.setAttribute("aria-controls", "history");
+    return h("li", {}, step);
+  }));
+  steps.forEach((s, i) => {
+    items[i].className = s.status;
+    items[i].firstChild.replaceChildren(h("strong", {}, `${i + 1}. ${s.title}`),
+      h("small", { className: "state" }, stateNames[s.status]), ...(s.detail ? [h("small", {}, s.detail)] : []));
+  });
+  drawHistory();
+}
+
+function showHistory(phase) {
+  openStep = phase;
+  drawHistory();
+}
+
+// drawHistory fills the panel under the steps. It never touches the open
+// question, so typed text and the mockup stay as they are.
+function drawHistory() {
+  const steps = current.steps || [], panel = $("history");
+  steps.forEach((s, i) => $("steps").children[i].firstChild.setAttribute("aria-expanded", String(s.phase === openStep)));
+  const step = steps.find((s) => s.phase === openStep);
+  panel.hidden = !step;
+  if (!step) { shownHistory = ""; return; }
+  const entries = (current.log || []).filter((e) => e.phase === openStep);
+  const now = [openStep, entries.length, step.status, step.approvedAt].join("|");
+  if (now === shownHistory) return;
+  const top = shownHistory.startsWith(openStep + "|") ? panel.scrollTop : 0;
+  shownHistory = now;
+  panel.setAttribute("aria-label", "History of " + step.title);
+  let last = "";
+  const rows = entries.map((e) => {
+    const time = new Date(e.at).toLocaleTimeString();
+    const row = h("li", {}, h("time", {}, time === last ? "" : time), h("pre", { className: e.error ? "error" : "" }, e.text));
+    last = time;
+    return row;
+  });
+  panel.replaceChildren(h("h2", {}, step.title),
+    ...(step.approvedAt ? [h("p", {}, `Approved in an earlier run by ${step.approvedBy}, ${new Date(step.approvedAt).toLocaleString()}.`)] : []),
+    rows.length ? h("ol", {}, rows) : h("p", {}, "Nothing happened in this step in this run."
+      + (step.status === "done" && !step.approvedAt ? " It was done before; the progress file doesn't record who approved it." : "")));
+  panel.scrollTop = top;
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !openStep) return;
+  const at = (current.steps || []).findIndex((s) => s.phase === openStep);
+  showHistory("");
+  if (at >= 0) $("steps").children[at].firstChild.focus();
+});
 
 function elapsed(started) {
   const s = Math.max(0, Math.round((Date.now() - started) / 1000));
@@ -141,7 +199,9 @@ const views = {
     h("p", {}, "The stories are in your tracker. Build them one at a time from the terminal:"),
     h("pre", {}, "gh optivem implement <issue>"),
     h("p", {}, (state.commits ? "The commits are only on this computer until you run git push."
-      : "Commit the approved files yourself.") + " You can close this page.")],
+      : "Commit the approved files yourself.") + " You can close this page."),
+    state.files ? h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))) : null,
+    state.notes ? h("p", { className: "error" }, state.notes) : null],
   waiting(state) {
     if (state.describe) return describe(state);
     if (state.stories) return stories(state);

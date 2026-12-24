@@ -162,7 +162,7 @@ To review in the browser instead of the terminal, run:
 gh optivem kickoff --ui
 ```
 
-The page shows the steps and, for the one that waits for you, the description (which you can edit there), the mockups, the diagram, the use cases or the stories, with the buttons **Approve and commit** and **Send feedback**. At the mockups, a list on the left names every page by its title, grouped by kind of user. The mockup fills the rest of the window and is the only part that scrolls, so the feedback box and the buttons stay in sight.
+The page shows the steps and, for the one that waits for you, the description (which you can edit there), the mockups, the diagram, the use cases or the stories, with the buttons **Approve and commit** and **Send feedback**. Click a step at the top to see its history in this run: the agent runs, your feedback, approvals, commits and errors. At the mockups, a list on the left names every page by its title, grouped by kind of user. The mockup fills the rest of the window and is the only part that scrolls, so the feedback box and the buttons stay in sight.
 
 To say what should change in a mockup, press **Comment on the mockup** and click the element you mean: your comment becomes a numbered pin there and an entry in the list of comments. For a comment about no element, use the box below the mockup. **Send** gives all new comments to the agent in one go. You can keep looking around and add comments while it works. When it is done, the mockup is loaded again where you were, and each comment shows the agent's reply. Resolve it, or comment again.
 

@@ -187,6 +187,7 @@ func startOverHere(o Options, prog *Progress) (done bool, err error) {
 // tryStartOver does the work of startOver; done is false when the user decided
 // against it.
 func tryStartOver(o Options, prog *Progress) (done bool, err error) {
+	o.at(PhaseMockup) // whichever step it was started from
 	if err := RefuseLinkedMockups(o.Layout); err != nil {
 		return false, err
 	}

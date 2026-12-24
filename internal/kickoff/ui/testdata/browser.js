@@ -16,8 +16,6 @@ exports.open = function open(pages) {
   const calls = [], tasks = [], loads = [];
   const page = dom.open({ fetch: (to, options) => { calls.push({ to, ...JSON.parse(options.body) }); return Promise.resolve({ status: 204 }); } });
   const { document } = page, Element = document.body.constructor;
-  const log = document.getElementById("log");
-  if (log && !log.querySelector("pre")) log.append(document.createElement("pre")); // dom.js makes only elements with an id
   const reviewListeners = [];
   let inside = null; // the mockup in the frame
 
@@ -137,6 +135,6 @@ exports.open = function open(pages) {
   page.run("(f) => { addEventListener = f; }")((type, f) => { if (type === "message") reviewListeners.push(f); });
   page.run(fs.readFileSync(path.join(__dirname, "../page/comments.js"), "utf8"));
   const render = (state) => { page.run("render")(state); settle(); };
-  return { document, calls, loads, render, settle, mockup: () => inside, run: page.run,
+  return { document, calls, loads, render, settle, mockup: () => inside, run: page.run, key: page.key, html: page.html,
     button: (text) => document.querySelectorAll("button").find((b) => b.textContent === text) };
 };

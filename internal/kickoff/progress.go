@@ -129,6 +129,21 @@ func (p *Progress) ApproveDescription(l Layout, by string, now time.Time) error 
 	return nil
 }
 
+// Approved is the recorded approval of a phase that is done, or nil when none
+// is recorded: a committed description is approved by its commit.
+func (p *Progress) Approved(l Layout, ph Phase) (*Approval, error) {
+	if ph == PhaseDescription {
+		if ok, err := p.descriptionApproved(l); err != nil || !ok {
+			return nil, err
+		}
+		return p.Description, nil
+	}
+	if a, ok := p.Approvals[string(ph)]; ok {
+		return &a, nil
+	}
+	return nil, nil
+}
+
 // descriptionApproved reports whether docs/product.md is still as it was when
 // its approval was recorded.
 func (p *Progress) descriptionApproved(l Layout) (bool, error) {
