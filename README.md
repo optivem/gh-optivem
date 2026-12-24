@@ -102,7 +102,7 @@ Each time you approve a step, kickoff tells you which files it is about to commi
 
 **2. Review the mockups**
 
-An agent builds dynamic, throwaway HTML mockups, which takes a few minutes. When it stops, open `docs/mockups/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/mockups/screens.html` lists every screen, including the error and empty states. Then answer the question in the terminal:
+An agent builds dynamic, throwaway HTML mockups, which takes a few minutes. When it stops, open `docs/mockups/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/mockups/screens.html` lists every screen, including the error and empty states. All screens share one style (colours, fonts, spacing and common parts such as buttons and forms), which the agent checks before you review them. Then answer the question in the terminal:
 
 ```text
 What do you think of the mockups?

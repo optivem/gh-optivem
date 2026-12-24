@@ -423,3 +423,24 @@ func TestPrompt_DriverWritersUseSoftReads(t *testing.T) {
 		}
 	}
 }
+
+// TestPrompt_PrototyperKeepsOneSharedStyle: the mockups are made consistent
+// before the user approves them (optivem/gh-optivem#617).
+func TestPrompt_PrototyperKeepsOneSharedStyle(t *testing.T) {
+	p, err := NewAgentSet("runtime/agents/kickoff").Prompt("ux-prototyper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"common parts (buttons, forms, tables, messages, page layout) once in `style.css`",
+		"use only those on every screen: no inline styles and no one-off colours or sizes",
+		"keep their style",
+		"use the most common variant and name the differences in your final message",
+		"also after feedback, compare all screens and fix what is inconsistent",
+		"Say in your final message what you fixed",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+}

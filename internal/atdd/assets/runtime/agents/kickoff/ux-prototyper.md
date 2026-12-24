@@ -30,6 +30,12 @@ ${feedback}
 
 When the mockups folder exists, build ON those mockups instead of inventing your own layout: reproduce each mockup as a screen (same structure, labels, flow and visual style), then add the linked screens, the behaviour above, and the edge and empty states the mockups do not show. Keep the scripts the user's mockups already have, and keep their own entry page and file layout. Where a mockup and the description disagree, follow the mockup and say so in your final message. You may refine the user's mockups in place. When it is `(none)`, design the screens yourself from the description.
 
+## One shared style
+
+- Define the colours, fonts, spacing and common parts (buttons, forms, tables, messages, page layout) once in `style.css`, and use only those on every screen: no inline styles and no one-off colours or sizes.
+- When the user's own mockups are built on, take these from them and keep their style. Where they disagree with each other, use the most common variant and name the differences in your final message.
+- Before you finish, also after feedback, compare all screens and fix what is inconsistent, even on screens the feedback did not touch. Say in your final message what you fixed.
+
 ## Rules
 
 - This is a throwaway specification, not the start of the real frontend: do not reuse or modify any file outside `${mockups-dir}`.
