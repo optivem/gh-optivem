@@ -3,7 +3,10 @@ package kickoff
 import (
 	"bytes"
 	"context"
+	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -120,5 +123,94 @@ func TestRun_FailedCommitIsReported(t *testing.T) {
 	write(t, root, ".git/index.lock", "")
 	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "commit the approved description") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+const shopDescription = "An online shop for a small bookstore where customers order books."
+
+func TestRun_NonInteractiveUnapprovedDescriptionStops(t *testing.T) {
+	var out bytes.Buffer
+	o, fa, root := newCommitFlow(t, &out, "")
+	o.Interactive = false
+	write(t, root, ProductFile, shopDescription)
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(t, root); got != "scaffold" || len(fa.ran) != 0 {
+		t.Fatalf("commits %q, agents %v", got, fa.ran)
+	}
+	if !strings.Contains(out.String(), "--approve") {
+		t.Errorf("the stop does not say how to approve:\n%s", out.String())
+	}
+	// --approve covers the description only, not the mockups made after it.
+	o.Approve = true
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(t, root); got != "scaffold\nKickoff: approve description" {
+		t.Fatalf("commits:\n%s", got)
+	}
+}
+
+func TestRun_AutopilotStopAtDescriptionNeedsApproval(t *testing.T) {
+	for _, interactive := range []bool{true, false} {
+		var out bytes.Buffer
+		o, _, root := newCommitFlow(t, &out, "\n")
+		o.Interactive, o.Autopilot = interactive, true
+		write(t, root, ProductFile, shopDescription)
+		var na *NeedsApprovalError
+		if err := Run(context.Background(), o); !errors.As(err, &na) || na.Gate != string(PhaseDescription) {
+			t.Errorf("interactive=%v: got %v", interactive, err)
+		}
+	}
+}
+
+func TestRun_DescriptionEditedAtALaterCheckpointIsAskedAbout(t *testing.T) {
+	var out bytes.Buffer
+	o, fa, root := newCommitFlow(t, &out, "y\ny\n\n") // description, mockups, then stop at the edited description
+	write(t, root, ProductFile, shopDescription)
+	generate := fa.onRun
+	fa.onRun = func(name string) {
+		generate(name)
+		write(t, root, ProductFile, shopDescription+" Edited.")
+	}
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.HasPrefix(got, "Kickoff: approve mockup") || strings.Contains(got, ProductFile) {
+		t.Fatalf("last commit:\n%s", got)
+	}
+	if got := gitRun(t, root, "status", "--porcelain", "--", ProductFile); got != "M "+ProductFile {
+		t.Errorf("the edit must stay uncommitted: %q", got)
+	}
+}
+
+func TestGitCommitter_CommitsAnAlreadyStagedDeletion(t *testing.T) {
+	var out bytes.Buffer
+	o, _, root := newCommitFlow(t, &out, "")
+	gitRun(t, root, "rm", "-q", "system-test/greet.ts")
+	if _, err := o.Commits.Commit([]string{"system-test/greet.ts"}, "remove"); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitRun(t, root, "show", "--format=", "--name-status", "HEAD"); got != "D\tsystem-test/greet.ts" {
+		t.Fatalf("commit holds %q", got)
+	}
+}
+
+func TestPhaseFiles_IncludesTheRemovalOfMovedFiles(t *testing.T) {
+	var out bytes.Buffer
+	o, _, root := newCommitFlow(t, &out, "")
+	write(t, root, LegacyPrototypeDir+"/index.html", "proto")
+	gitRun(t, root, "add", LegacyPrototypeDir)
+	gitRun(t, root, "commit", "-q", "-m", "legacy", "--", LegacyPrototypeDir)
+	if err := os.Rename(filepath.Join(root, LegacyPrototypeDir), filepath.Join(root, MockupsDir)); err != nil {
+		t.Fatal(err)
+	}
+	files, err := phaseFiles(o, PhaseMockup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(files, " "); !strings.Contains(got, LegacyPrototypeDir+"/index.html") || !strings.Contains(got, MockupsDir+"/index.html") {
+		t.Fatalf("files %q", got)
 	}
 }

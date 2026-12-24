@@ -55,13 +55,24 @@ func (g GitCommitter) Dirty(paths []string) ([]string, error) {
 
 func (g GitCommitter) Commit(files []string, message string) (string, error) {
 	// The list goes through stdin: a long one does not fit a Windows command line.
-	var spec strings.Builder
+	// Only existing files are added: git refuses to add a deletion that is
+	// already staged, and the commit picks up every listed deletion by itself.
+	var spec, existing strings.Builder
 	for _, f := range files {
-		spec.WriteString(":(top,literal)" + f + "\x00")
+		entry := ":(top,literal)" + f + "\x00"
+		spec.WriteString(entry)
+		_, err := os.Lstat(filepath.Join(g.Root, filepath.FromSlash(f)))
+		if err == nil {
+			existing.WriteString(entry)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("check %s: %w", f, err)
+		}
 	}
 	fromStdin := []string{"--pathspec-from-file=-", "--pathspec-file-nul"}
-	if _, err := g.git(spec.String(), append([]string{"add", "-A"}, fromStdin...)...); err != nil {
-		return "", err
+	if existing.Len() > 0 {
+		if _, err := g.git(existing.String(), append([]string{"add"}, fromStdin...)...); err != nil {
+			return "", err
+		}
 	}
 	if _, err := g.git(spec.String(), append([]string{"commit", "-m", message}, fromStdin...)...); err != nil {
 		return "", err
@@ -71,14 +82,26 @@ func (g GitCommitter) Commit(files []string, message string) (string, error) {
 }
 
 // phaseFiles lists the uncommitted files an approval of ph covers. Earlier
-// phases are included, so a commit that failed is caught up by the next one.
+// approved phases are included, so a commit that failed is caught up by the
+// next one. The description is only in its own: an edit made meanwhile has not
+// been approved, and approveDescription asks about it.
 func phaseFiles(o Options, ph Phase) ([]string, error) {
-	paths := []string{ProductFile}
-	if ph != PhaseDescription {
-		paths = append(paths, ProgressFile, MockupsDir)
+	if ph == PhaseDescription {
+		return o.Commits.Dirty([]string{ProductFile})
 	}
-	if ph == PhaseDiagram {
+	paths := []string{ProgressFile, MockupsDir}
+	moved := []string{LegacyPrototypeDir}
+	if ph != PhaseMockup {
 		paths = append(paths, o.Layout.DiagramFile())
+		moved = append(moved, LegacyDiagramFile)
+	}
+	// A file moved from its old place is committed together with its removal there.
+	for _, p := range moved {
+		if _, err := os.Lstat(o.Layout.Abs(p)); errors.Is(err, os.ErrNotExist) {
+			paths = append(paths, p)
+		} else if err != nil {
+			return nil, fmt.Errorf("check %s: %w", p, err)
+		}
 	}
 	if ph != PhaseUseCases {
 		return o.Commits.Dirty(paths)
@@ -128,7 +151,7 @@ func commitPhase(o Options, ph Phase) error {
 	fmt.Fprintf(o.Stdout, "Committing the approved %s: %s\n", ph, summarizeFiles(files))
 	id, err := o.Commits.Commit(files, message)
 	if err != nil {
-		return fmt.Errorf("commit the approved %s (it stays approved; fix the cause and commit it yourself, or the next approval includes it): %w", ph, err)
+		return fmt.Errorf("commit the approved %s (fix the cause, then commit these files yourself: %s): %w", ph, summarizeFiles(files), err)
 	}
 	fmt.Fprintf(o.Stdout, "Committed %s %q. It is not pushed: run `git push` when you want to share it.\n", id, message)
 	return nil
@@ -159,8 +182,9 @@ func summarizeFiles(files []string) string {
 // approveDescription is the description's checkpoint: while docs/product.md
 // has uncommitted changes, the user approves it before anything is built on
 // it. It returns stop=true when they want to edit it first. Without a terminal
-// the description was given explicitly, so it is committed as is.
-func approveDescription(o Options) (bool, error) {
+// only a description given to this run (given) or --approve approves it;
+// otherwise the run stops for the user to review it.
+func approveDescription(o Options, given bool, approveBudget *bool) (bool, error) {
 	if o.Commits == nil {
 		return false, nil
 	}
@@ -172,6 +196,13 @@ func approveDescription(o Options) (bool, error) {
 		return false, nil
 	}
 	if !o.Interactive {
+		if !given {
+			if !*approveBudget {
+				fmt.Fprintf(o.Stdout, "%s has changes you have not approved. Review it, then run `gh optivem kickoff --approve` to approve and commit it.\n", ProductFile)
+				return true, checkpointYield(o, PhaseDescription)
+			}
+			*approveBudget = false
+		}
 		return false, commitPhase(o, PhaseDescription)
 	}
 	data, err := os.ReadFile(o.Layout.Abs(ProductFile))
@@ -190,7 +221,7 @@ func approveDescription(o Options) (bool, error) {
 			return false, commitPhase(o, PhaseDescription)
 		case "":
 			fmt.Fprintf(o.Stdout, "Stopped. Edit %s, then re-run `gh optivem kickoff` to continue.\n", ProductFile)
-			return true, nil
+			return true, checkpointYield(o, PhaseDescription)
 		}
 		fmt.Fprintln(o.Stdout, "Please answer y, or press Enter to stop.")
 	}

@@ -79,6 +79,7 @@ func Run(ctx context.Context, o Options) error {
 		StoriesCreated: storiesCreatedProbe(ctx, o),
 	}
 
+	described := false // this run wrote the description the user gave it
 	for step := 0; step < 64; step++ {
 		st, err := Detect(o.Layout, prog, Probes{
 			// Stories are only probed once the earlier phases are done, so an
@@ -96,8 +97,11 @@ func Run(ctx context.Context, o Options) error {
 			return finish(ctx, o, st)
 		}
 		stop := false
-		if st.Next != PhaseDescription {
-			stop, err = approveDescription(o)
+		if st.Next == PhaseDescription {
+			described = true
+		} else {
+			stop, err = approveDescription(o, described, &approveBudget)
+			described = false // a later edit is not the text they gave
 		}
 		if err == nil && !stop {
 			stop, err = runNextPhase(ctx, o, prog, st, &pendingFeedback, &approveBudget, &forceRegenerate)
@@ -228,6 +232,8 @@ func agentVars(l Layout, feedback string) map[string]string {
 
 func reviewHint(l Layout, ph Phase) string {
 	switch ph {
+	case PhaseDescription:
+		return "Review your description in " + ProductFile + "."
 	case PhaseMockup:
 		return "Open " + MockupsDir + "/index.html in a browser and click through the mockups."
 	case PhaseDiagram:
@@ -280,7 +286,11 @@ func checkpointYield(o Options, ph Phase) error {
 	if !o.Autopilot {
 		return nil
 	}
-	return &NeedsApprovalError{Gate: string(ph), Question: reviewHint(o.Layout, ph) + " Then run `gh optivem kickoff --approve`, or give `--feedback`."}
+	next := " Then run `gh optivem kickoff --approve`, or give `--feedback`."
+	if ph == PhaseDescription { // no agent writes it, so there is no feedback to give
+		next = " Edit it if needed, then run `gh optivem kickoff --approve`."
+	}
+	return &NeedsApprovalError{Gate: string(ph), Question: reviewHint(o.Layout, ph) + next}
 }
 
 // generatePhase runs the phase agent when the output is missing, was reopened,
