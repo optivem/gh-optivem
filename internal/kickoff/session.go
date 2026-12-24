@@ -35,6 +35,14 @@ type mockupSession struct {
 // the stored session stays for the next try.
 func (r AgentRunner) runMockupRound(ctx context.Context, opts clauderun.RunOpts, feedback string) (string, error) {
 	say := notices(ctx, r.Stdout)
+	toFix := ""
+	if mockupsVar(r.Layout) != mockupsNone {
+		var err error
+		if toFix, err = routesToFix(r.Layout); err != nil {
+			return "", err
+		}
+	}
+	opts.Prompt += toFix
 	if feedback != noFeedback && mockupsVar(r.Layout) != mockupsNone {
 		last, why := loadMockupSession(r.Layout)
 		if last != nil {
@@ -44,7 +52,7 @@ func (r AgentRunner) runMockupRound(ctx context.Context, opts clauderun.RunOpts,
 			}
 			fmt.Fprintln(say, "It continues the Claude session of the last round.")
 			round := opts
-			round.Prompt, round.ResumeSession = continuedRound(feedback, changed), last.ID
+			round.Prompt, round.ResumeSession = continuedRound(feedback, changed)+toFix, last.ID
 			res, err := r.Claude.Run(ctx, round)
 			switch {
 			case err == nil:

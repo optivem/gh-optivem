@@ -171,7 +171,7 @@ func TestCommitAndStop_AFreshCloneStartsANewSession(t *testing.T) {
 	id := c.last().SessionID
 	write(t, c.root, ChatFile, `{"next": 1, "messages": []}`)
 	commitAndStop(t, o)
-	if got := gitRun(t, c.root, "show", "--format=%s", "--name-only", "HEAD"); got != "Kickoff: mockup in progress\n\n"+MockupsDir+"/index.html\n"+ChatFile+"\n"+ProgressFile {
+	if got := gitRun(t, c.root, "show", "--format=%s", "--name-only", "HEAD"); got != "Kickoff: mockup in progress\n\n"+MockupsDir+"/index.html\n"+RoutesFile+"\n"+ChatFile+"\n"+ProgressFile {
 		t.Fatalf("the commit holds:\n%s", got)
 	}
 	if got := gitRun(t, c.root, "log", "-p", "--all"); strings.Contains(got, id) {
@@ -316,7 +316,7 @@ func TestCommitAndStop_ProblemsKeepTheCheckpoint(t *testing.T) {
 		change  func(o Options)
 		problem string
 	}{
-		"ignored chat": {func(o Options) { write(t, o.Layout.Root, ".gitignore", "*.json\n") }, "git ignores " + ChatFile},
+		"ignored chat": {func(o Options) { write(t, o.Layout.Root, ".gitignore", ChatFile+"\n") }, "git ignores " + ChatFile},
 		"new file":     {func(o Options) { write(t, o.Layout.Root, MockupsDir+"/late.html", "x") }, "the files changed while you were reviewing"},
 		"locked":       {func(o Options) { write(t, o.Layout.Root, ".git/index.lock", "") }, "index.lock"},
 	} {

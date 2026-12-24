@@ -1,8 +1,8 @@
 "use strict";
 // The mockups in the middle: the open mockup in its frame, and what a click in
 // it does. A mockup is not trusted. Its messages can say which page is shown,
-// how far it is scrolled, which part the user pointed at, and that they pressed
-// Esc or Ctrl+I; every other thing is done with this page's own buttons. Their
+// how far it is scrolled, which part the user pointed at, that they clicked the
+// marked part, and that they pressed Esc or Ctrl+I; every other thing is done with this page's own buttons. Their
 // text only becomes text nodes. The left navigation is in nav_mockups.js.
 
 // mockupMessage returns a checked copy of a message from a mockup, or null.
@@ -15,6 +15,7 @@ function mockupMessage(event, frame, origin) {
   const page = text(d.page, 2000) ? pageOf(d.page) : null;
   if (!page) return null;
   if (d.type === "escape" || d.type === "mode") return { type: d.type, page };
+  if (d.type === "next") return text(d.element, 2000) ? { type: "next", page, element: d.element } : null;
   if (d.type === "pick") {
     if (!text(d.element, 2000) || !text(d.label, 200) || !number(d.x, 0, 1) || !number(d.y, 0, 1) || typeof d.add !== "boolean") return null;
     return { type: "pick", page, element: d.element, label: d.label, x: d.x, y: d.y, add: d.add };
@@ -52,7 +53,7 @@ let place = null;    // the page the user is on: { file, query, scroll }
 let pointing = true; // a click points at a part instead of using the mockup
 let board = null;    // the view, while it is on screen
 
-function forgetMockupPlace() { place = null; }
+function forgetMockupPlace() { place = null; routes.chosen = null; }
 const titleOfMockup = (file) => (current.mockups || []).find((p) => p.file === file)?.title || file;
 const hasMockup = (file) => Boolean(board) && (current.mockups || []).some((p) => p.file === file);
 const isMockupOpen = (m) => Boolean(place) && samePage({ file: m.page, query: m.query || "" }, place);
@@ -95,6 +96,7 @@ function mockupsView(state) {
 
   function moved() {
     mockupNav.mark(place?.file);
+    routes.arrived(place?.file);
     if (place) link.href = addressOf(place) + place.query;
     drawParts();
   }
@@ -114,10 +116,11 @@ function mockupsView(state) {
     point.setAttribute("aria-pressed", String(pointing));
     about.textContent = pointing ? "Click a part to talk about it. Ctrl+click adds more."
       : "Click through it as a real user would.";
+    if (!pointing) routes.tellNext(about);
     if (!place || !frame.contentWindow) return;
     const chosen = partsNow().map((t) => ({ element: t.element, x: t.x, y: t.y }));
     // Only a page from the mockups' address gets it.
-    frame.contentWindow.postMessage({ type: "show", pointing, pins: pins(), chosen, ...more }, state.mockupsUrl);
+    frame.contentWindow.postMessage({ type: "show", pointing, pins: pins(), chosen, next: pointing ? "" : routes.next()?.element || "", ...more }, state.mockupsUrl);
   }
 
   function hear(event) {
@@ -125,6 +128,10 @@ function mockupsView(state) {
     if (!m) return;
     if (m.type === "escape") { escapePressed(document.activeElement === frame); return; }
     if (m.type === "mode") { toggleMode(); return; }
+    if (m.type === "next") {
+      if (!pointing && place && m.page.file === place.file) { routes.clicked(m.element); tell(); }
+      return;
+    }
     if (m.type === "pick") {
       if (pointing) pickPart({ element: m.element, label: m.label, x: m.x, y: m.y }, m.add);
       return;
@@ -147,7 +154,7 @@ function mockupsView(state) {
     if (next.mark === mark) { tell(); return; }
     // The agent, or the user in an editor, changed the mockups.
     mark = next.mark;
-    mockupNav.draw(next.mockups, (page) => { find = null; open(page); });
+    routes.draw(next, { open: (page) => { find = null; open(page); }, use: () => setMode(false), tell: () => tell() });
     const start = next.mockups.find((p) => p.start) || next.mockups[0];
     none.hidden = Boolean(start);
     frame.hidden = modes.hidden = link.hidden = !start;
@@ -168,7 +175,7 @@ function mockupsView(state) {
       open({ file: m.page, query: m.query || "" });
       find = part;
     },
-    close() { removeEventListener("message", hear); board = null; },
+    close() { removeEventListener("message", hear); routes.close(); board = null; },
   };
   return board;
 }

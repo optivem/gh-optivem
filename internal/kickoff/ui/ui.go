@@ -114,11 +114,12 @@ type view struct {
 	// leaves them as they are.
 	Written []string `json:"written,omitempty"`
 	// Next is what to do after kickoff, at the end.
-	Next     *kickoff.Next `json:"next,omitempty"`
-	Mockups  []mockup      `json:"mockups"`            // in the order of the list, a group's pages together; null when they are not shown
-	Question string        `json:"question,omitempty"` // a yes/no question of the flow
-	AskZip   bool          `json:"askZip,omitempty"`   // pick a zip with the user's own mockups
-	MaxZip   int64         `json:"maxZip,omitempty"`   // how large it may be, in bytes
+	Next    *kickoff.Next `json:"next,omitempty"`
+	Mockups []mockup      `json:"mockups"` // in the order of the list, a group's pages together; null when they are not shown
+	routesView
+	Question string `json:"question,omitempty"` // a yes/no question of the flow
+	AskZip   bool   `json:"askZip,omitempty"`   // pick a zip with the user's own mockups
+	MaxZip   int64  `json:"maxZip,omitempty"`   // how large it may be, in bytes
 	// Replaces says that there are mockups, so the terminal takes others only
 	// with --redo mockup --from-scratch.
 	Replaces bool `json:"replaces,omitempty"`
@@ -547,7 +548,9 @@ func (s *session) fillContent(v *view) error {
 	case kickoff.PhaseDescription:
 		v.Mark = v.Docs[0].Text
 	case kickoff.PhaseMockup:
-		v.Mockups, err = mockupFiles(s.layout)
+		if v.Mockups, err = mockupFiles(s.layout); err == nil {
+			v.routesView, err = checkedRoutes(s.layout)
+		}
 	case kickoff.PhaseDiagram:
 		v.diagramPages = diagramPagesOf(v.Docs[0].Text)
 	}
@@ -719,6 +722,7 @@ func (s *session) submitLocked(r request) error {
 	next := view{Ask: s.view.Ask, Status: statusRunning, Phase: s.view.Phase, Steps: withStatus(s.view.Steps, s.view.Phase, statusRunning)}
 	if r.Answer == answerFeedback || r.Answer == answerRetry && s.view.Chat {
 		next.Mockups, next.Docs, next.Mark, next.Chat = s.view.Mockups, s.view.Docs, s.view.Mark, true
+		next.routesView = s.view.routesView
 	}
 	s.view = keepRunData(next, s.view)
 	s.bump()

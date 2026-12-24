@@ -1,8 +1,8 @@
 "use strict";
 // Added to every mockup page while kickoff serves it; the files on disk never
-// change. It shows where the messages point, lets the user pick a part, and
-// tells the review page which page is shown, how far it is scrolled and that Esc
-// or Ctrl+I was pressed. It can do nothing else: the review page checks every
+// change. It shows where the messages point and what to click next, lets the user
+// pick a part, and tells the review page which page is shown, how far it is
+// scrolled, that the marked part was clicked and that Esc or Ctrl+I was pressed. It can do nothing else: the review page checks every
 // message, and a mockup's own scripts could send the same ones.
 (() => {
   document.currentScript?.remove();
@@ -13,7 +13,7 @@
 
   const image = document.documentElement.hasAttribute("data-kickoff-image");
   const settle = 3000; // how long a page may take to draw itself, in ms
-  let pointing = false, pins = [], chosen = [], at = null, restore = null, wanted = null, sent = "", waiting = false;
+  let pointing = false, pins = [], chosen = [], at = null, restore = null, wanted = null, next = "", sent = "", waiting = false;
   const scrollers = new Set(); // elements that were scrolled
 
   const find = (selector) => {
@@ -60,7 +60,16 @@
     return image ? (el?.localName === "img" ? el : null) : el;
   }
 
+  // The part to click next, by its id. An image has none.
+  const nextPart = () => (next && !image && !pointing ? find("#" + CSS.escape(next)) : null);
   const partOf = (part) => (image ? document.querySelector("img") : part.element ? find(part.element) : null);
+
+  function drawNext() {
+    const el = nextPart(), box = el?.getBoundingClientRect();
+    if (!box || !box.width || !box.height || el.checkVisibility?.({ visibilityProperty: true }) === false) return [];
+    return [make({ position: "fixed", boxSizing: "border-box", border: "4px solid #ffd21f", borderRadius: "6px", background: "#ffd21f33", boxShadow: "0 0 0 1px #7a5c00",
+      left: box.left - 4 + "px", top: box.top - 4 + "px", width: box.width + 8 + "px", height: box.height + 8 + "px" })];
+  }
 
   function draw() {
     const placed = (list, mark) => list.flatMap((part) => {
@@ -78,6 +87,7 @@
     const frame = (box, border) => make({ position: "fixed", boxSizing: "border-box", border, borderRadius: "4px",
       left: box.left - 3 + "px", top: box.top - 3 + "px", width: box.width + 6 + "px", height: box.height + 6 + "px" });
     marks.replaceChildren(
+      ...drawNext(),
       // On an image the attached part is a place, not all of it.
       ...placed(chosen, (part, box) => (image ? round("+", part, box, { background: "#1f4fbf" }) : frame(box, "3px solid #1f4fbf"))),
       ...placed(wanted ? [wanted] : [], (part, box) => (image ? round("", part, box, { background: "#f5b301" }) : frame(box, "4px solid #f5b301"))),
@@ -155,6 +165,10 @@
       if (type === "click") pick(under(e.clientX, e.clientY), e.clientX, e.clientY, Boolean(e.ctrlKey || e.metaKey));
     }, true);
   }
+  addEventListener("click", (e) => {
+    const el = nextPart();
+    if (el && e.isTrusted && e.composedPath().includes(el)) tell({ type: "next", page: pageOf(), element: next });
+  }, true);
   addEventListener("pointermove", (e) => {
     if (pointing) surround(at = under(e.clientX, e.clientY));
   }, true);
@@ -197,6 +211,10 @@
     if (!pointing) outline.style.display = "none";
     pins = show.pins;
     chosen = show.chosen;
+    if (next !== show.next) {
+      next = show.next;
+      if (!show.scroll?.length) nextPart()?.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
     if (show.scroll) {
       restore = { scroll: show.scroll, until: Date.now() + settle };
       setTimeout(later, settle + 100);

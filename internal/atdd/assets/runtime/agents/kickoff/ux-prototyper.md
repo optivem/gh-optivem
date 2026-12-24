@@ -20,6 +20,7 @@ ${feedback}
 - Plain HTML, CSS and JavaScript. No build step, no framework, no libraries, no network access. The result must open by double-clicking `index.html` (a `file://` page), so use classic `<script src>` files: no ES modules, no `fetch`.
 - `index.html` is where the user starts trying the product: the product name, a one-line summary, and one clear start link per actor (e.g. "Continue as customer"), each opening that actor's first real screen. It is not a list of screens.
 - `screens.html` lists a link to every screen and state, for reviewing them one by one. Link to it from the footer of every page as "All screens (prototype only)".
+- All of it is one prototype in which each screen exists once: use cases that need the same screen share its file, never a copy per use case.
 - One `.html` file per screen, every screen linked from where a user would reach it, so the whole set of mockups can be clicked through. Share one `style.css`. Keep each screen's headings, labels, fields and buttons in its own HTML file and use JavaScript only for data and state: the next phases read the files without running them.
 - Make the main flows work from start to end. Forms validate and save; what was saved shows up in the lists, detail pages and counts; an action changes the status everywhere it appears; and one actor's action is visible to the other actors.
 - Keep the data and the shared logic in one `prototype.js`: realistic made-up sample data (never real people), saved in `localStorage` under a key prefix unique to the product. When `localStorage` is unavailable, the pages must still open and show the sample data.
@@ -31,6 +32,37 @@ ${feedback}
 ## Mockups
 
 When the mockups folder exists, build ON those mockups instead of inventing your own layout: reproduce each mockup as a screen (same structure, labels, flow and visual style), then add the linked screens, the behaviour above, and the edge and empty states the mockups do not show. Keep the scripts the user's mockups already have, and keep their own entry page and file layout. Where a mockup and the description disagree, follow the mockup and say so in your final message. You may refine the user's mockups in place. When it is `(none)`, design the screens yourself from the description.
+
+## The list of use cases
+
+Also write `${mockups-output-dir}/use-cases.json`: every kind of user of the product with their use cases, and per use case its route through the screens. The reviewer follows these routes one click at a time, and the use case diagram starts from this list.
+
+```json
+{
+  "actors": [
+    {
+      "name": "Customer",
+      "useCases": [
+        {
+          "title": "Place Order",
+          "route": [
+            { "screen": "books.html", "clicks": [{ "element": "book-list", "label": "a book in the list" }] },
+            { "screen": "book.html", "clicks": [{ "element": "quantity", "label": "Quantity" }, { "element": "order", "label": "Order this book" }] },
+            { "screen": "order-placed.html" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- List every use case the screens support, under the kind of user who does it. `name` is the actor of the `<!-- actor: ... -->` comments. `title` is a verb phrase for the user's goal, in English and without a number.
+- A route starts at the screen where the user begins and ends at the screen that shows the result. `screen` is the file name, with a query only when the screen must open in that state.
+- `clicks` are the parts to click on that screen, in order; the last one leads to the next screen of the route. Only the last screen may have none.
+- `element` is the `id` of the part, without `#`, in the HTML of that screen's own file. Give every part a route clicks an `id`. When a script makes the part, such as a row of a list, use the `id` of the element in the HTML that holds it. `label` is what the user reads on it, or a few words that say what to click.
+- Use only these fields, and keep the file valid JSON.
+- Follow every route through the screens before you finish, also after feedback, and bring the file up to date with every screen, `id` and flow you changed.
 
 ## One shared style
 

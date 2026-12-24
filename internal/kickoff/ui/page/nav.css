@@ -6,6 +6,18 @@
 #nav button:hover { background: #f1f2f6; }
 #nav button[aria-current] { background: #e9ebf0; font-weight: 600; }
 #nav .slim { min-height: 34px; }
+#nav .add { color: var(--blue); }
+#nav .toggle { margin-bottom: 16px; padding: 3px; background: #eceef3; }
+#nav .toggle button { flex: 1; justify-content: center; font-weight: 600; }
+#nav .toggle [aria-pressed="true"] { background: var(--ink); }
+#nav .warn { margin-bottom: 16px; font-size: 14px; overflow-wrap: anywhere; }
+#nav .warn ul { margin: 6px 0; padding-left: 18px; }
+#nav .warn button { width: auto; min-height: 34px; border: 1px solid var(--edge); color: var(--ink); background: #fff; }
+#path { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#path button:not(.link) { min-height: 34px; padding: 0 10px; border: 0; background: none; font-weight: 400; }
+#path button[aria-current] { background: #fff; font-weight: 600; }
+#path .link { margin-left: auto; }
+mark { padding: 2px 8px; border-radius: 5px; background: #ffd21f; color: var(--ink); font-weight: 600; }
 @media (max-width: 900px) {
   #nav { display: flex; flex-wrap: wrap; gap: 4px; max-height: 40vh; }
   #nav h2 { flex-basis: 100%; margin-top: 4px !important; }

@@ -121,6 +121,8 @@ exports.open = function open(pages) {
     win.pins = () => win.layer.children[2].children.filter((m) => m.textContent).map((m) => `${m.textContent} ${parseFloat(m.style.left)},${parseFloat(m.style.top)}`);
     // The frames around the attached parts, as "<left>,<top>".
     win.chosen = () => win.layer.children[2].children.filter((m) => !m.textContent).map((m) => `${parseFloat(m.style.left) + 3},${parseFloat(m.style.top) + 3}`);
+    // The yellow mark of the next click, as "<left>,<top>".
+    win.next = () => win.layer.children[2].children.filter((m) => /#ffd21f/.test(m.style.border)).map((m) => `${parseFloat(m.style.left) + 4},${parseFloat(m.style.top) + 4}`).join(" ");
     win.shade = () => win.layer.children[0].style.display;
     win.go = (address) => { frame.src = new URL(address, url).href; tasks.push(() => load(frame)); settle(); };
 

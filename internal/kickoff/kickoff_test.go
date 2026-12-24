@@ -294,8 +294,9 @@ func TestAgentRunnerEnforcesScope(t *testing.T) {
 // optivem/gh-optivem#338: a kickoff agent runs with the PreToolUse path hook,
 // whose write paths are the agent's write scope.
 func TestAgentRunnerPassesWriteGuardHook(t *testing.T) {
-	fc := &fakeClaude{}
-	r := AgentRunner{Layout: Layout{Root: t.TempDir()}, Claude: fc, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{},
+	fc, root := &fakeClaude{}, t.TempDir()
+	write(t, root, RoutesFile, goodRoutes)
+	r := AgentRunner{Layout: Layout{Root: root}, Claude: fc, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{},
 		Snapshot: func(string) (map[string]string, error) { return map[string]string{}, nil }}
 	if err := r.Run(context.Background(), AgentPrototyper, agentVars(Layout{}, "")); err != nil {
 		t.Fatal(err)

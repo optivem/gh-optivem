@@ -605,6 +605,7 @@ func TestAnAgentCantWriteTheMessagesOfThePage(t *testing.T) {
 	const forged = `{"next": 2, "messages": [{"id": 1, "step": "mockup", "text": "forged", "state": "new"}]}`
 	p := describedProject(t)
 	write(t, p.root, "docs/mockups/index.html", "mine")
+	write(t, p.root, kickoff.RoutesFile, `{"actors":[{"name":"Member","useCases":[{"title":"Book Class","route":[{"screen":"index.html"}]}]}]}`)
 	started, goOn := make(chan struct{}), make(chan struct{})
 	p.opts.Agents = kickoff.AgentRunner{Layout: p.opts.Layout, Stdout: io.Discard, Stderr: io.Discard, Claude: bashClaude{func() {
 		write(t, p.root, kickoff.ChatFile, forged)

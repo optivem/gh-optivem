@@ -207,6 +207,11 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if len(out) > 0 {
 		return fmt.Errorf("agent %s changed files outside its scope (%s): %s", name, strings.Join(scope, ", "), strings.Join(out, ", "))
 	}
+	if name == AgentPrototyper {
+		if _, err := ReadRoutes(r.Layout); err != nil {
+			return fmt.Errorf("agent %s left no list of use cases: %w", name, err)
+		}
+	}
 	if session != "" {
 		r.keepMockupSession(ctx, session)
 	}

@@ -104,7 +104,7 @@ Before you answer at any step, kickoff lists the files that approving will commi
 
 Kickoff first asks whether you already have mockups of your own. If you do, give it the folder or `.zip` file, and choose whether to use them exactly as they are or let an agent build on them.
 
-Otherwise an agent builds dynamic, throwaway HTML mockups, which takes a few minutes. When it stops, open `docs/mockups/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/mockups/screens.html` lists every screen, including the error and empty states. All screens share one style (colours, fonts, spacing and common parts such as buttons and forms), which the agent checks before you review them. Then answer the question in the terminal:
+Otherwise an agent builds dynamic, throwaway HTML mockups, which takes a few minutes. When it stops, open `docs/mockups/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/mockups/screens.html` lists every screen, including the error and empty states. It is one prototype in which each screen exists once. The agent also lists the use cases of each kind of user in `docs/mockups/use-cases.json`, each with its route: the screens and what is clicked on each. With `--ui` you can follow a use case click by click, with the next click marked in yellow, so you notice what is missing. All screens share one style (colours, fonts, spacing and common parts such as buttons and forms), which the agent checks before you review them. Then answer the question in the terminal:
 
 ```text
 What do you think of the mockups?
@@ -120,7 +120,7 @@ What do you think of the mockups?
 
 **3. Review the use case diagram**
 
-The agent derives it from the approved mockups. Check the use case table, the diagram of each area of the product and the external systems in `docs/use-cases/use-cases.md`, and answer the same question.
+The agent derives it from the approved mockups and starts from their list of use cases. Check the use case table, the diagram of each area of the product and the external systems in `docs/use-cases/use-cases.md`, and answer the same question.
 
 When you approve it, kickoff is done and names the first use case to go on with.
 

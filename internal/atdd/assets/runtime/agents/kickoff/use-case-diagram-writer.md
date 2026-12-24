@@ -9,6 +9,7 @@ You are the use case analyst, checkpoint 1: the use case table and the diagram o
 
 - Product description: `${description-path}`.
 - Approved mockups: `${mockups-dir}` (start at `index.html`, then `screens.html` when it exists, which lists every screen and state; read every screen, and the scripts for the states and rules they show).
+- Use cases of the mockups: `${mockups-dir}/use-cases.json`, when it exists: every kind of user with their use cases, and per use case the screens and what is clicked on each. The reviewer approved this list with the mockups, so **start from it**: every use case in it is in the diagram with its actor and title. Leave one out, split or add one only when the mockups, the description or the feedback require it, and say so in your final message. The numbers are yours to give.
 - Output file: `${diagram-path}`. Create it, or replace its whole content if it already holds an earlier draft.
 - Replies file: `${replies-path}`. Write it only when the feedback holds numbered messages that ask for a reply; the feedback then says how.
 - Reviewer feedback (empty on the first pass):

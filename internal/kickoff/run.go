@@ -293,6 +293,9 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 		if err := sayWrittenUseCases(o, ph); err != nil {
 			return false, err
 		}
+		if err := sayRouteProblems(o, ph); err != nil {
+			return false, err
+		}
 		shown, err := showFilesToApprove(o, ph)
 		if err != nil {
 			return false, err

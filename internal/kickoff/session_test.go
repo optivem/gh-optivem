@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,12 +14,13 @@ import (
 
 // sessionClaude keeps the sessions it ran, as the claude CLI does.
 type sessionClaude struct {
-	t     *testing.T
-	root  string
-	known map[string]bool
-	runs  []clauderun.RunOpts
-	edit  func() // what the next run writes; a new index.html when nil
-	fail  error  // fails the next run, after it wrote its output
+	t        *testing.T
+	root     string
+	known    map[string]bool
+	runs     []clauderun.RunOpts
+	edit     func() // what the next run writes; a new index.html when nil
+	noRoutes bool   // it leaves out the list of use cases
+	fail     error  // fails the next run, after it wrote its output
 }
 
 func (c *sessionClaude) Run(_ context.Context, o clauderun.RunOpts) (clauderun.RunResult, error) {
@@ -34,6 +36,9 @@ func (c *sessionClaude) Run(_ context.Context, o clauderun.RunOpts) (clauderun.R
 		edit()
 	} else {
 		write(c.t, c.root, MockupsDir+"/index.html", strings.Repeat("x", len(c.runs)))
+	}
+	if has, err := fileExists(filepath.Join(c.root, RoutesFile)); err != nil || !has && !c.noRoutes {
+		write(c.t, c.root, RoutesFile, goodRoutes)
 	}
 	return clauderun.RunResult{SessionID: id}, fail
 }
