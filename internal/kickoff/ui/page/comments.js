@@ -1,8 +1,9 @@
 "use strict";
 // The mockup step of the review page: the pages, the shown mockup and the
 // comments on it. A mockup is not trusted. Its messages can say which page is
-// shown, how far it is scrolled and where the user clicked; every other thing
-// is done with this page's own buttons. Their text only becomes text nodes.
+// shown, how far it is scrolled, where the user clicked and that they pressed
+// Esc, which only closes an open history; every other thing is done with this
+// page's own buttons. Their text only becomes text nodes.
 
 // mockupMessage returns a checked copy of a message from a mockup, or null.
 function mockupMessage(event, frame, origin) {
@@ -13,6 +14,7 @@ function mockupMessage(event, frame, origin) {
   const number = (v, min, max) => typeof v === "number" && v >= min && v <= max;
   const page = text(d.page, 2000) ? pageOf(d.page) : null;
   if (!page) return null;
+  if (d.type === "escape") return { type: "escape", page };
   if (d.type === "pick") {
     if (!text(d.element, 2000) || !text(d.label, 200) || !number(d.x, 0, 1) || !number(d.y, 0, 1) || !number(d.left, 0, 1e5) || !number(d.top, 0, 1e5)) return null;
     return { type: "pick", page, element: d.element, label: d.label, x: d.x, y: d.y, left: d.left, top: d.top };
@@ -164,6 +166,7 @@ function mockupBoard(state) {
     if (board?.frame !== frame) return; // an older board
     const m = mockupMessage(event, frame, current.mockupsUrl);
     if (!m) return;
+    if (m.type === "escape") { closeHistory(); return; }
     if (m.type === "pick") {
       if (!commenting) return;
       // A click never throws away what was typed.

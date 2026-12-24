@@ -684,7 +684,9 @@ func TestInvalidDraftsOfAnEarlierRunAreWrittenAgainOnRetry(t *testing.T) {
 	b.toUseCases()
 	write(t, p.root, kickoff.StoriesDraft+"/001-book.md", "no story")
 	b.mustAnswer(answerApprove, "")
-	b.until(statusFailed, "")
+	if v := b.until(statusFailed, kickoff.PhaseStories); stepStatuses(v) != "done done done done failed" {
+		t.Errorf("steps: %s", stepStatuses(v))
+	}
 	b.mustAnswer(answerRetry, "")
 	b.until(statusWaiting, kickoff.PhaseStories)
 }

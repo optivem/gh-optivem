@@ -87,6 +87,22 @@ steps()[3].click();
 assert.match($("history").textContent, /Nothing happened in this step in this run\.$/);
 untouched("other steps");
 
+// Esc in the mockup reaches the page too, and closes an open history. The
+// mockup still gets the key, for its own dialogs.
+const mockup = page.mockup();
+steps()[1].click();
+frame.focus();
+assert.equal(mockup.fire("keydown", { key: "a" }), true);
+assert.equal($("history").hidden, false, "only Esc closes it from the mockup");
+assert.equal(mockup.fire("keydown", { key: "Escape" }), true, "the mockup did not get its Esc");
+assert.equal($("history").hidden, true, "Esc in the mockup");
+assert.equal(document.activeElement, steps()[1]);
+frame.focus();
+mockup.fire("keydown", { key: "Escape" });
+assert.equal(document.activeElement, frame, "Esc in the mockup with nothing open moved the focus");
+assert.deepEqual(page.calls, [], "a mockup's Esc sent something");
+untouched("Esc in the mockup");
+
 // The section at the bottom is gone; what belongs to no step is on the page.
 assert.doesNotMatch(page.html, /<details|did so far/);
 assert.equal($("general").hidden, false);

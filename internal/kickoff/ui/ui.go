@@ -180,6 +180,9 @@ type session struct {
 	// The approvals recorded before this run, also of steps that wait for an
 	// earlier one.
 	earlier map[kickoff.Phase]kickoff.Approval
+
+	steps    []step // as last read from the files, whatever the page shows as running
+	finished bool   // the last step is done too; the files don't say so
 }
 
 type lastRun struct {
@@ -229,7 +232,10 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	o.Description.Prompt = func() (string, error) { return s.describe(ctx) }
 	o.MockupsPath = func() (kickoff.MockupsSource, error) { return s.mockupsZip(ctx) }
 	o.StartedOver = s.startedOver
-	o.OnPhase = s.setPhase
+	o.OnPhase = func(ph kickoff.Phase) {
+		s.finished = ph == ""
+		s.setPhase(ph)
+	}
 	o.Confirm = func(question string) (bool, error) {
 		if question == kickoff.CreateStoriesQuestion {
 			return s.confirmStories(ctx)
@@ -244,6 +250,7 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 		var left []string
 		var ignored string
 		if err == nil {
+			s.finished = false
 			s.setPhase("")
 			err = kickoff.Run(ctx, o)
 		}
@@ -563,11 +570,15 @@ func (s *session) saidSoFar() string {
 }
 
 // askRetry shows why the run failed, at the step that failed. The other steps
-// stay as they were, because the failure may be in reading them.
+// are read again: the page may still show the one before it as running. When
+// they can't be read, which may be the failure itself, they are as last read.
 func (s *session) askRetry(ctx context.Context, failure error) (bool, error) {
-	s.fillSteps()
+	steps := s.steps
+	if now, err := s.phaseView("", statusFailed); err == nil {
+		steps = now.Steps
+	}
 	s.mu.Lock()
-	v := view{Status: statusFailed, Phase: s.at, Agent: s.view.Agent, Error: failure.Error(), Steps: withStatus(s.view.Steps, s.at, statusFailed)}
+	v := view{Status: statusFailed, Phase: s.at, Agent: s.view.Agent, Error: failure.Error(), Steps: withStatus(steps, s.at, statusFailed)}
 	s.mu.Unlock()
 	answer, err := s.ask(ctx, v, only(answerRetry, answerStop))
 	return answer.Answer == answerRetry, err
@@ -719,7 +730,7 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 	}
 	for _, p := range st.Statuses {
 		next := step{Phase: p.Phase, Title: titles[p.Phase], Status: "todo", Detail: p.Detail}
-		if p.Done {
+		if p.Done || s.finished && p.Phase == kickoff.PhaseStories {
 			next.Status = "done"
 			a, err := prog.Approved(s.layout, p.Phase)
 			if err != nil {
@@ -731,6 +742,7 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 		}
 		v.Steps = append(v.Steps, next)
 	}
+	s.steps = v.Steps
 	v.Steps = withStatus(v.Steps, ph, status)
 	return v, nil
 }

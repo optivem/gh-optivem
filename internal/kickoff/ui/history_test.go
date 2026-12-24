@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,5 +77,52 @@ func TestTheEndNamesFilesACommitWouldMiss(t *testing.T) {
 	v := b.until(statusDone, "")
 	if !strings.Contains(v.Notes, "git ignores docs/use-cases/use-cases.md") || strings.Contains(strings.Join(v.Files, ","), "use-cases.md") {
 		t.Errorf("files %v, notes %q", v.Files, v.Notes)
+	}
+}
+
+type brokenTracker struct{ fakePublisher }
+
+func (brokenTracker) Existing(context.Context) ([]kickoff.Created, error) {
+	return nil, errors.New("the tracker does not answer")
+}
+
+// The step before the failed one was approved: it does not stay "running".
+func TestAFailureLeavesNoOtherStepRunning(t *testing.T) {
+	p := describedProject(t)
+	p.opts.Publisher = &brokenTracker{}
+	b := p.open()
+	b.toUseCases()
+	b.mustAnswer(answerApprove, "")
+	if v := b.until(statusFailed, kickoff.PhaseStories); stepStatuses(v) != "done done done done failed" {
+		t.Errorf("failed: %s", stepStatuses(v))
+	}
+	b.mustAnswer(answerStop, "")
+	if v := b.until(statusStopped, ""); stepStatuses(v) != "done done done done waiting" {
+		t.Errorf("stopped: %s", stepStatuses(v))
+	}
+	if err := b.ended(); err == nil || !strings.Contains(err.Error(), "the tracker does not answer") {
+		t.Errorf("ended with %v", err)
+	}
+}
+
+func TestAFailedStartAgainLeavesNoOtherStepRunning(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	mockups, moved := filepath.Join(p.root, "docs", "mockups"), filepath.Join(t.TempDir(), "mockups")
+	if err := os.Rename(mockups, moved); err != nil {
+		t.Fatal(err)
+	}
+	link(t, moved, mockups)
+	b.mustAnswer(answerOver, "")
+	v := b.until(statusFailed, kickoff.PhaseMockup)
+	if !strings.Contains(v.Error, "is a link") || stepStatuses(v) != "done failed todo todo todo" {
+		t.Errorf("failed: %s, %s", stepStatuses(v), v.Error)
+	}
+	b.mustAnswer(answerStop, "")
+	if v := b.until(statusStopped, ""); stepStatuses(v) != "done waiting todo todo todo" {
+		t.Errorf("stopped: %s", stepStatuses(v))
 	}
 }

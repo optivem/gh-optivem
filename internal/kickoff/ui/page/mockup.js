@@ -1,8 +1,8 @@
 "use strict";
 // Added to every mockup page while kickoff serves it; the files on disk never
 // change. It shows the pins of the comments, lets the user pick what a comment
-// is about, and tells the review page which page is shown and how far it is
-// scrolled. It can do nothing else: the review page checks every message, and
+// is about, and tells the review page which page is shown, how far it is
+// scrolled and that Esc was pressed. It can do nothing else: the review page checks every message, and
 // a mockup's own scripts could send the same ones.
 (() => {
   document.currentScript?.remove();
@@ -132,6 +132,9 @@
     outline.style.display = box ? "block" : "none";
     if (box) Object.assign(outline.style, { left: box.left + "px", top: box.top + "px", width: box.width + "px", height: box.height + "px" });
   }, true);
+
+  // The page still gets the key, e.g. to close a dialog of its own.
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && e.isTrusted) tell({ type: "escape", page: pageOf() }); }, true);
 
   // The user goes on by hand: don't pull the page back.
   for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) addEventListener(type, () => { restore = null; }, { capture: true, passive: true });

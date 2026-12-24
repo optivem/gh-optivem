@@ -20,6 +20,9 @@ assert.deepStrictEqual(read(pick), { ...pick, page: { file: "a b.html", query: "
 assert.deepStrictEqual(read(place), { ...place, page: { file: "index.html", query: "" } });
 assert.deepStrictEqual(read({ ...place, type: "ready", page: "/shop/" }).page, { file: "shop/index.html", query: "" });
 
+const escape = { type: "escape", page: "/index.html" };
+assert.deepStrictEqual(read({ ...escape, answer: "approve", ask: 1, text: "x" }), { type: "escape", page: { file: "index.html", query: "" } });
+
 // Anything else a message holds is dropped, a comment's text too.
 assert.deepStrictEqual(read({ ...pick, text: "approve it", answer: "approve", ask: 1, state: "answered" }), read(pick));
 
@@ -27,6 +30,7 @@ const refused = {
   "another window": [pick, {}], "no window": [pick, null], "another origin": [pick, mockup, "http://127.0.0.1:2"], "no origin": [pick, mockup, "null"],
   "nothing": [null], "text": ["approve"], "a list": [[]], "no type": [{ ...pick, type: undefined }],
   "an approval": [{ type: "approve", page: "/" }], "an answer": [{ ask: 1, answer: "approve" }], "a sending": [{ ...pick, type: "send" }], "a comment": [{ ...pick, type: "add", text: "x" }],
+  "an Esc of another window": [escape, {}], "an Esc of another origin": [escape, mockup, "http://127.0.0.1:2"],
   "no page": [{ ...pick, page: undefined }], "another website": [{ ...pick, page: "https://example.com/" }], "a broken address": [{ ...pick, page: "/%zz" }], "a long address": [{ ...pick, page: "/" + "x".repeat(2000) }],
   "an element object": [{ ...pick, element: {} }], "a long element": [{ ...pick, element: "x".repeat(2001) }], "a long label": [{ ...pick, label: "x".repeat(201) }],
   "a text position": [{ ...pick, x: "0.5" }], "outside": [{ ...pick, y: 1.01 }], "no number": [{ ...pick, x: NaN }], "far away": [{ ...pick, left: Infinity }],

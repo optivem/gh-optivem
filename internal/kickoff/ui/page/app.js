@@ -163,12 +163,14 @@ function drawHistory() {
   panel.scrollTop = top;
 }
 
-document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !openStep) return;
+// closeHistory is for Esc, pressed here or in the mockup.
+function closeHistory() {
+  if (!openStep) return;
   const at = (current.steps || []).findIndex((s) => s.phase === openStep);
   showHistory("");
   if (at >= 0) $("steps").children[at].firstChild.focus();
-});
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeHistory(); });
 
 function elapsed(started) {
   const s = Math.max(0, Math.round((Date.now() - started) / 1000));
