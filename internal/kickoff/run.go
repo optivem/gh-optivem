@@ -274,7 +274,7 @@ func agentFor(ph Phase) string {
 
 func agentVars(l Layout, feedback string) map[string]string {
 	if strings.TrimSpace(feedback) == "" {
-		feedback = "(none)"
+		feedback = noFeedback
 	}
 	return map[string]string{
 		"description-path":   ProductFile,
@@ -456,7 +456,7 @@ func outputContents(l Layout, ph Phase) (map[string]string, error) {
 // runPhaseAgent runs the phase's agent with feedback and, for use cases,
 // validates the narratives it wrote.
 func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
-	if err := o.Agents.Run(ctx, agentFor(ph), agentVars(o.Layout, feedback)); err != nil {
+	if err := o.Agents.Run(withNotices(ctx, o.Stdout), agentFor(ph), agentVars(o.Layout, feedback)); err != nil {
 		return err
 	}
 	if ph == PhaseMockup && !prog.MockupGenerated {

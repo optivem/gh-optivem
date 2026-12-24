@@ -459,6 +459,21 @@ func TestPrompt_DriverWritersUseSoftReads(t *testing.T) {
 	}
 }
 
+// TestPrompt_PrototyperKeepsItsRulesInLaterRounds: a continued feedback round
+// brings only the feedback and the changed files, so the first prompt has to
+// say that its rules stay (optivem/gh-optivem#629).
+func TestPrompt_PrototyperKeepsItsRulesInLaterRounds(t *testing.T) {
+	p, err := NewAgentSet("runtime/agents/kickoff").Prompt("ux-prototyper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"A later message in this session may bring only new feedback", "All these instructions still apply then", "Read those files again"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+}
+
 // TestPrompt_PrototyperKeepsOneSharedStyle: the mockups are made consistent
 // before the user approves them (optivem/gh-optivem#617).
 func TestPrompt_PrototyperKeepsOneSharedStyle(t *testing.T) {

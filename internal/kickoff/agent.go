@@ -115,7 +115,8 @@ type AgentRunner struct {
 }
 
 // Run renders the agent, runs it, and fails when it changed files outside its
-// write scope.
+// write scope. A round of feedback on the mockups continues the session of the
+// round before (runMockupRound).
 func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]string) error {
 	prompt, tuning, err := RenderAgent(name, vars)
 	if err != nil {
@@ -137,7 +138,7 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil {
 		return fmt.Errorf("agent %s: %w", name, err)
 	}
-	if _, err := r.Claude.Run(ctx, clauderun.RunOpts{
+	opts := clauderun.RunOpts{
 		Prompt:       prompt,
 		Headless:     true,
 		Model:        tuning.Model,
@@ -147,7 +148,14 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		Stdin:        os.Stdin,
 		Stdout:       r.Stdout,
 		Stderr:       r.Stderr,
-	}); err != nil {
+	}
+	session := ""
+	if name == AgentPrototyper {
+		session, err = r.runMockupRound(ctx, opts, vars["feedback"])
+	} else {
+		_, err = r.Claude.Run(ctx, opts)
+	}
+	if err != nil {
 		return fmt.Errorf("agent %s failed: %w", name, err)
 	}
 	after, err := snapshot(r.Layout.Root)
@@ -162,6 +170,9 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	}
 	if len(out) > 0 {
 		return fmt.Errorf("agent %s changed files outside its scope (%s): %s", name, strings.Join(scope, ", "), strings.Join(out, ", "))
+	}
+	if session != "" {
+		r.keepMockupSession(ctx, session)
 	}
 	return nil
 }

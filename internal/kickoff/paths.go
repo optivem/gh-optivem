@@ -17,6 +17,9 @@ const (
 	// StoriesDraft is gitignored local run data: the story-writer agent drops
 	// its drafts here and the command validates them before creating issues.
 	StoriesDraft = ".gh-optivem/kickoff/stories"
+	// MockupsSession remembers the Claude session that made the mockups, so the
+	// next feedback round continues it. Local run data, never committed.
+	MockupsSession = ".gh-optivem/kickoff/mockups-session.json"
 	// StoryLabel marks every issue kickoff creates, so "stories created" can be
 	// derived from the tracker and autopilot knows which issues to run.
 	StoryLabel = "kickoff"

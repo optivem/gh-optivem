@@ -603,8 +603,13 @@ type RunOpts struct {
 	Env []string
 	// SettingSources becomes `--setting-sources` when non-empty.
 	SettingSources string
-	Dir            string
-	Stdin          io.Reader
+	// SessionID, a new UUID, starts the session under that id; ResumeSession
+	// continues the session with that id (at most one of the two). When there
+	// is no such session the headless error is ErrSessionNotFound.
+	SessionID     string
+	ResumeSession string
+	Dir           string
+	Stdin         io.Reader
 	// Stdout is the writer the interactive (claude TUI) subprocess pipes
 	// its stdout into. For Detail-level routing in production, Dispatch
 	// passes opts.Out.Detail through this field; tests may pass any
@@ -658,9 +663,13 @@ type RunOpts struct {
 // operator sees the agent's final message inline. Structured outputs
 // flow through the per-dispatch JSONL channel
 // (GH_OPTIVEM_OUTPUT_FILE) — not through ResultText anymore.
+//
+// SessionID is the id of the session that ran, as claude reported it.
+// Headless mode only.
 type RunResult struct {
 	Usage      *TokenUsage
 	ResultText string
+	SessionID  string
 }
 
 // TokenUsage is the cost/throughput summary surfaced in the exit banner.
@@ -2385,6 +2394,7 @@ func claudeTuningArgs(opts RunOpts) []string {
 		args = append(args, "--settings", opts.settingsPath)
 	}
 	args = append(args, SettingSourcesArgs(opts.SettingSources)...)
+	args = append(args, sessionArgs(opts)...)
 	if opts.ReferenceDir != "" {
 		// The = form takes exactly one value: --add-dir is variadic and
 		// would otherwise swallow the positional prompt of an interactive run.
@@ -2507,6 +2517,13 @@ func runHeadless(ctx context.Context, opts RunOpts) (RunResult, error) {
 	defer closeText()
 	cmd.Stdout = io.MultiWriter(&captured, eventsSink, textSink)
 	cmd.Stderr = opts.Stderr
+	var resumeStderr bytes.Buffer
+	if opts.ResumeSession != "" {
+		cmd.Stderr = &resumeStderr
+		if opts.Stderr != nil {
+			cmd.Stderr = io.MultiWriter(opts.Stderr, &resumeStderr)
+		}
+	}
 	cmd.Env = subprocessEnv(opts)
 
 	// Split Run() into Start() + Wait() so we can capture the spawned
@@ -2530,6 +2547,10 @@ func runHeadless(ctx context.Context, opts RunOpts) (RunResult, error) {
 		removePidFile(opts.PidFilePath, opts.Stderr)
 	}
 
+	sessionID, notFound := sessionOutcome(captured.Bytes(), resumeStderr.Bytes(), opts.ResumeSession)
+	if runErr != nil && notFound {
+		return RunResult{}, fmt.Errorf("%w: %s", ErrSessionNotFound, opts.ResumeSession)
+	}
 	usage, resultText := parseClaudeStreamJSON(captured.Bytes())
 	if resultText != "" {
 		// The agent's final assistant message is the operator-facing
@@ -2545,7 +2566,7 @@ func runHeadless(ctx context.Context, opts RunOpts) (RunResult, error) {
 		// bytes so the operator sees whatever claude did print.
 		opts.Stdout.Write(captured.Bytes())
 	}
-	return RunResult{Usage: usage, ResultText: resultText}, runErr
+	return RunResult{Usage: usage, ResultText: resultText, SessionID: sessionID}, runErr
 }
 
 // dispatchCwd resolves the working directory recorded in the PID
