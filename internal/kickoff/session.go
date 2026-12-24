@@ -125,17 +125,7 @@ func saveMockupSession(l Layout, id string) error {
 	if err != nil {
 		return err
 	}
-	path := l.Abs(MockupsSession)
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	// `init` ignores .gh-optivem/ in the repo's .gitignore; this keeps the
-	// folder out of git where that line is missing, without changing the repo.
-	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), 0o644); err != nil {
-		return err
-	}
-	return replaceFile(path, append(data, '\n'))
+	return WriteRunData(l, MockupsSession, append(data, '\n'))
 }
 
 // dropMockupSession forgets the session, so the next round begins a new one.

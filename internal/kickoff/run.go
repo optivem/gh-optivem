@@ -283,6 +283,7 @@ func agentVars(l Layout, feedback string) map[string]string {
 		"stories-dir":        StoriesDraft,
 		"mockups-dir":        mockupsVar(l),
 		"mockups-output-dir": MockupsDir,
+		"replies-path":       MockupReplies,
 		"feedback":           feedback,
 	}
 }

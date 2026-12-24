@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id);
 const drafts = {}; // unsent text per phase, kept when the page redraws
 let shown = "";    // the question and status on screen
 let clock = 0;
+let board = null;  // the mockup step (comments.js), while it is on screen
 
 function h(tag, props, ...children) {
   const el = Object.assign(document.createElement(tag), props);
@@ -57,9 +58,11 @@ async function send(state, answer, text) {
   try {
     await call("/api/answer", { method: "POST", body: JSON.stringify({ ask: state.ask, answer, text: text || "" }) });
     delete drafts[state.phase];
+    return true;
   } catch (e) {
     notice(e.status ? e.message : "Kickoff did not answer. Is the command still running in the terminal?");
     buttons.forEach((b) => { b.disabled = false; });
+    return false;
   }
 }
 
@@ -80,24 +83,41 @@ function render(state) {
   document.querySelector("#log pre").textContent = state.log;
   // Redraw only for a new question, so typing isn't interrupted.
   const key = [state.status, state.ask, state.agent, state.started].join("|");
-  if (key === shown) return;
-  shown = key;
-  clearInterval(clock);
-  document.title = (state.status === "waiting" ? "(!) " : "") + "Kickoff";
+  const fresh = key !== shown;
+  if (fresh) {
+    shown = key;
+    clearInterval(clock);
+    document.title = (state.status === "waiting" ? "(!) " : "") + "Kickoff";
+  }
+  // The mockups stay on screen while the agent works on them.
+  if (state.mockups) {
+    const first = !board;
+    if (first) {
+      board = mockupBoard(state);
+      document.body.classList.add("mockup-step");
+      $("main").replaceChildren(...board.nodes);
+    }
+    board.update(state, fresh || first);
+    if (first) board.resume();
+    return;
+  }
+  if (!fresh) return;
+  board = null;
   if (state.status === "done") $("log").open = true; // it names what is left to do, e.g. files to commit
-  // The mockups use the whole window; only the mockup itself scrolls.
-  document.body.classList.toggle("mockup-step", state.status === "waiting" && Boolean(state.mockups));
+  document.body.classList.remove("mockup-step");
   $("main").replaceChildren(...views[state.status](state).filter(Boolean));
+}
+
+function elapsed(started) {
+  const s = Math.max(0, Math.round((Date.now() - started) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 const views = {
   running(state) {
     if (!state.agent) return [h("h2", {}, "Working ...")];
     const time = h("span", {});
-    const tick = () => {
-      const s = Math.max(0, Math.round((Date.now() - state.started) / 1000));
-      time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    };
+    const tick = () => { time.textContent = elapsed(state.started); };
     tick();
     clock = setInterval(tick, 1000);
     return [h("h2", {}, agentNames[state.phase] + " ..."),
@@ -107,6 +127,8 @@ const views = {
   failed: (state) => [h("h2", {}, "Something went wrong"),
     h("pre", { className: "error" }, state.error),
     h("p", {}, "Every step you approved is kept."),
+    state.phase === "mockup" && (state.comments || []).some((c) => c.state === "new")
+      ? h("p", {}, "Your comments are kept too. “Try again” sends the same ones again.") : null,
     h("div", { className: "actions" }, button("Try again", () => send(state, "retry"), true), stopButton(state))],
   stopped: (state) => [h("h2", {}, "Stopped"),
     h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"),
@@ -127,7 +149,6 @@ const views = {
 
 function review(state) {
   if (state.phase === "description") return description(state);
-  if (state.phase === "mockup") return mockups(state);
   if (state.phase === "use-case-diagram") return [h("h2", {}, "Check the use case diagram"),
     h("p", {}, "Check the screen to use case table, the diagram and the external systems."),
     ...state.docs.map((d) => article(d, true)), ...answers(state)];
@@ -194,13 +215,20 @@ function commitNote(state) {
     h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))));
 }
 
-function answers(state) {
-  const box = h("textarea", { id: "text", rows: 3, value: drafts[state.phase] || "", oninput: () => { drafts[state.phase] = box.value; } });
+// decide holds the buttons that end a step. refuse returns why it can't be
+// approved yet, or "".
+function decide(state, refuse) {
   return [commitNote(state),
     h("div", { className: "actions" }, button(approveText(state), () => {
-      if (box.value.trim()) { notice("You wrote feedback that was not sent. Send it, or clear the box to approve."); return; }
+      const why = refuse();
+      if (why) { notice(why); return; }
       send(state, "approve");
-    }, true), stopButton(state)),
+    }, true), stopButton(state))];
+}
+
+function answers(state) {
+  const box = h("textarea", { id: "text", rows: 3, value: drafts[state.phase] || "", oninput: () => { drafts[state.phase] = box.value; } });
+  return [...decide(state, () => (box.value.trim() ? "You wrote feedback that was not sent. Send it, or clear the box to approve." : "")),
     h("label", { htmlFor: "text" }, "What should change?"), box,
     h("div", { className: "actions" }, button("Send feedback", () => send(state, "feedback", box.value)))];
 }
@@ -211,47 +239,6 @@ function stories(state) {
     ...state.stories.map((s, i) => h("article", {}, h("details", {},
       h("summary", {}, `${i + 1}. ${s.title} (covers ${s.covers.join(", ")})`), markdown(s.body)))),
     h("div", { className: "actions" }, button("Create the stories", () => send(state, "approve"), true), stopButton(state))];
-}
-
-// mockups shows the list of pages on the left, the chosen page, and the
-// answers below it.
-function mockups(state) {
-  const heading = h("h2", {}, "Try the mockups");
-  const intro = h("p", {}, "Use the product as each kind of user. The mockups are throwaway: they show what to build.");
-  const pages = state.mockups || [];
-  if (!pages.length) return [heading, intro, h("p", {}, "docs/mockups holds no page or image."), ...answers(state)];
-  const address = (file) => state.mockupsUrl + "/" + file.split("/").map(encodeURIComponent).join("/");
-  const frame = h("iframe", { title: "Mockup" });
-  // No top navigation: a mockup can't replace this page.
-  frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-modals allow-popups");
-  const link = h("a", { target: "_blank", rel: "noopener noreferrer" }, "Open in its own tab");
-  const sidebar = h("nav", { className: "pages", ariaLabel: "Mockup pages" });
-  const entries = new Map(); // the button of each file
-  let list, group;
-  for (const page of pages) {
-    if (page.group !== group) {
-      group = page.group;
-      list = h("ul", {});
-      sidebar.append(h("h3", {}, group), list);
-    }
-    const entry = h("button", { type: "button", title: page.file, onclick: () => open(page.file) }, page.title);
-    entries.set(page.file, entry);
-    list.append(h("li", {}, entry));
-  }
-  function mark(file) {
-    for (const [f, entry] of entries) {
-      if (f === file) entry.setAttribute("aria-current", "page");
-      else entry.removeAttribute("aria-current");
-    }
-  }
-  function open(file) {
-    frame.src = link.href = address(file);
-    mark(file);
-  }
-  open((pages.find((p) => p.start) || pages[0]).file);
-  return [sidebar,
-    h("section", { className: "mockup" }, h("div", { className: "bar" }, heading, intro, link), frame),
-    h("section", { className: "answers" }, ...answers(state))];
 }
 
 function article(doc, open) {

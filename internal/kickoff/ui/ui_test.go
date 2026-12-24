@@ -63,13 +63,16 @@ type fakeAgents struct {
 	fail    error
 	stories string        // what the story writer writes; storyText when empty
 	gate    chan struct{} // when set, an agent runs until it is closed
+	replies string        // what the mockup agent answers to the comments
+	remove  string        // a mockup the mockup agent deletes
 }
 
 func (f *fakeAgents) Run(_ context.Context, name string, vars map[string]string) error {
 	f.mu.Lock()
 	f.runs = append(f.runs, name+": "+vars["feedback"])
 	n, err, gate, text := len(f.runs), f.fail, f.gate, f.stories
-	f.fail, f.stories = nil, ""
+	replies, remove := f.replies, f.remove
+	f.fail, f.stories, f.replies, f.remove = nil, "", "", ""
 	if text == "" {
 		text = storyText
 	}
@@ -80,6 +83,14 @@ func (f *fakeAgents) Run(_ context.Context, name string, vars map[string]string)
 	switch name {
 	case kickoff.AgentPrototyper:
 		write(f.t, f.root, "docs/mockups/index.html", fmt.Sprintf("<h1>version %d</h1>", n))
+		if replies != "" {
+			write(f.t, f.root, kickoff.MockupReplies, replies)
+		}
+		if remove != "" {
+			if err := os.Remove(filepath.Join(f.root, "docs", "mockups", remove)); err != nil {
+				f.t.Error(err)
+			}
+		}
 	case kickoff.AgentDiagramWriter:
 		write(f.t, f.root, "docs/use-cases/use-cases.md", "the diagram")
 	case kickoff.AgentUseCaseWriter:
@@ -335,7 +346,7 @@ func TestFeedbackRunsTheAgentAgain(t *testing.T) {
 	b.mustAnswer(answerFeedback, "show the seats")
 	for b.until(statusRunning, kickoff.PhaseMockup).Agent == "" {
 	}
-	if v := b.view; v.Agent != kickoff.AgentPrototyper || v.Feedback != "show the seats" || v.Started == 0 || stepStatuses(v) != "done running todo todo todo" {
+	if v := b.view; v.Agent != kickoff.AgentPrototyper || v.Feedback != oneComment(1, "show the seats") || v.Started == 0 || stepStatuses(v) != "done running todo todo todo" {
 		t.Errorf("while the agent runs: %+v", v)
 	}
 	b.view = first
@@ -344,15 +355,20 @@ func TestFeedbackRunsTheAgentAgain(t *testing.T) {
 	}
 	close(gate)
 	v := b.until(statusWaiting, kickoff.PhaseMockup)
-	if _, body := b.request("GET", v.MockupsURL+"/", "", "", nil); body != "<h1>version 2</h1>" {
+	if _, body := b.request("GET", v.MockupsURL+"/", "", "", nil); !strings.HasPrefix(body, "<h1>version 2</h1>") {
 		t.Errorf("mockup after the feedback: %s", body)
 	}
-	if got := p.agents.ran(); got != kickoff.AgentPrototyper+": (none)\n"+kickoff.AgentPrototyper+": show the seats" {
+	if got := p.agents.ran(); got != kickoff.AgentPrototyper+": (none)\n"+kickoff.AgentPrototyper+": "+oneComment(1, "show the seats")+"\n\n"+replyInstructions {
 		t.Errorf("agents:\n%s", got)
 	}
 	if got := p.subjects(); got != "scaffold\ndescription" {
 		t.Errorf("feedback committed something:\n%s", got)
 	}
+}
+
+// oneComment is the feedback of one general comment.
+func oneComment(id int, text string) string {
+	return fmt.Sprintf("Comment %d, on the mockups as a whole:\n> %s", id, text)
 }
 
 func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
@@ -367,7 +383,7 @@ func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 	}
 	b.mustAnswer(answerRetry, "")
 	b.until(statusWaiting, kickoff.PhaseMockup)
-	if got := p.agents.ran(); !strings.HasSuffix(got, "show the seats\n"+kickoff.AgentPrototyper+": show the seats") {
+	if got := p.agents.ran(); strings.Count(got, kickoff.AgentPrototyper+": "+oneComment(1, "show the seats")) != 2 {
 		t.Errorf("the retry must repeat the feedback:\n%s", got)
 	}
 
@@ -471,14 +487,18 @@ func TestOnlyThePageCanAnswer(t *testing.T) {
 		secret string
 		change func(*http.Request)
 	}{
-		"no secret":       {"", nil},
-		"wrong secret":    {strings.Repeat("0", 64), nil},
-		"another website": {b.secret, func(r *http.Request) { r.Header.Set("Origin", "https://example.com") }},
-		"a mockup":        {b.secret, func(r *http.Request) { r.Header.Set("Origin", v.MockupsURL) }},
-		"another host":    {b.secret, func(r *http.Request) { r.Host = "example.com" }},
+		"no secret":        {"", nil},
+		"wrong secret":     {strings.Repeat("0", 64), nil},
+		"another website":  {b.secret, func(r *http.Request) { r.Header.Set("Origin", "https://example.com") }},
+		"a mockup, no key": {"", func(r *http.Request) { r.Header.Set("Origin", v.MockupsURL) }},
+		"a mockup":         {b.secret, func(r *http.Request) { r.Header.Set("Origin", v.MockupsURL) }},
+		"another host":     {b.secret, func(r *http.Request) { r.Host = "example.com" }},
 	} {
 		if code, _ := b.request("POST", b.base+"/api/answer", tc.secret, approve, tc.change); code != http.StatusForbidden {
 			t.Errorf("%s: answer got %d, want 403", name, code)
+		}
+		if code, _ := b.request("POST", b.base+"/api/comment", tc.secret, `{"action":"add","text":"hi"}`, tc.change); code != http.StatusForbidden {
+			t.Errorf("%s: comment got %d, want 403", name, code)
 		}
 	}
 	if code, _ := b.request("GET", b.base+"/api/state", "", "", nil); code != http.StatusForbidden {

@@ -20,6 +20,16 @@ const (
 	// MockupsSession remembers the Claude session that made the mockups, so the
 	// next feedback round continues it. Local run data, never committed.
 	MockupsSession = ".gh-optivem/kickoff/mockups-session.json"
+	// MockupComments holds the review page's comments on the mockups, with the
+	// agent's replies. Local run data, never committed.
+	MockupComments = ".gh-optivem/kickoff/mockup-comments.json"
+	// MockupReplies is where the mockup agent writes its replies to the
+	// comments of one round. It is read and removed after the round.
+	MockupReplies = ".gh-optivem/kickoff/mockup-replies.json"
+	// runDataDir holds the local run data above; runDataIgnore is the content
+	// of its .gitignore.
+	runDataDir    = ".gh-optivem/kickoff"
+	runDataIgnore = "*\n"
 	// StoryLabel marks every issue kickoff creates, so "stories created" can be
 	// derived from the tracker and autopilot knows which issues to run.
 	StoryLabel = "kickoff"

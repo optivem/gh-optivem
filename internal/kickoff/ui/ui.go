@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -85,14 +87,15 @@ type view struct {
 	Commits  bool     `json:"commits,omitempty"`  // an approval also commits
 	Files    []string `json:"files,omitempty"`    // what an approval commits
 	Docs     []doc    `json:"docs,omitempty"`
-	Mockups  []mockup `json:"mockups,omitempty"` // in the order of the list, a group's pages together
+	Mockups  []mockup `json:"mockups"` // in the order of the list, a group's pages together; null when they are not shown
 	Stories  []story  `json:"stories,omitempty"`
 	Question string   `json:"question,omitempty"` // a yes/no question of the flow
 	AskPath  bool     `json:"askPath,omitempty"`  // where are the user's own mockups?
 	Notes    string   `json:"notes,omitempty"`    // what to know before answering, e.g. the files a yes deletes
 
-	MockupsURL string `json:"mockupsUrl"`
-	Log        string `json:"log"`
+	MockupsURL string    `json:"mockupsUrl"`
+	Comments   []comment `json:"comments,omitempty"` // on the mockups, of every step
+	Log        string    `json:"log"`
 }
 
 // request is one answer of the user, as the page posts it.
@@ -122,6 +125,7 @@ type pending struct {
 type session struct {
 	layout  kickoff.Layout
 	commits bool // approvals of this run also commit
+	out     io.Writer
 
 	mu        sync.Mutex
 	view      view
@@ -129,6 +133,7 @@ type session struct {
 	delivered int           // the newest version a browser received
 	pending   *pending
 	said      string // the output since the last answer or agent
+	comments  *commentStore
 
 	// What the current attempt already did; only the flow's goroutine uses it.
 	stopped  bool     // the user pressed Stop
@@ -143,10 +148,16 @@ type session struct {
 type lastRun struct {
 	phase    kickoff.Phase
 	feedback string
+	sent     []int // the comments in the feedback
 }
 
-func newSession(l kickoff.Layout, mockupsURL string) *session {
-	return &session{layout: l, changed: make(chan struct{}), view: view{Status: statusRunning, MockupsURL: mockupsURL}}
+func newSession(l kickoff.Layout, mockupsURL string) (*session, error) {
+	comments, err := loadComments(l)
+	if err != nil {
+		return nil, err
+	}
+	return &session{layout: l, out: io.Discard, changed: make(chan struct{}), comments: comments,
+		view: view{Status: statusRunning, MockupsURL: mockupsURL, Comments: comments.list}}, nil
 }
 
 // Run runs kickoff with its checkpoints on a local page, which it opens with
@@ -171,6 +182,7 @@ func Run(ctx context.Context, o kickoff.Options, open func(url string) error) er
 func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	out, agents := o.Stdout, o.Agents
 	o.Stdout = io.MultiWriter(out, logWriter{s})
+	s.out = o.Stdout
 	o.Interactive, o.Stdin = false, nil // the terminal is asked nothing
 	o.Reviewer = s
 	o.Agents = shownAgents{s, agents}
@@ -248,6 +260,15 @@ func (s *session) nextAttempt(o kickoff.Options, failure error) (kickoff.Options
 	}
 	if s.last != nil && kickoff.NeedsApproval(s.last.phase) {
 		o.Redo, o.Feedback = s.last.phase, s.last.feedback
+		if len(s.last.sent) > 0 {
+			feedback, err := s.resend(s.last.sent)
+			if err != nil {
+				return o, err
+			}
+			if o.Feedback = feedback; feedback == "" { // all deleted meanwhile
+				o.Redo = ""
+			}
+		}
 	}
 	s.asked, s.agentRan, s.last, s.stopped, s.feedback = false, false, nil, false, o.Feedback
 	return o, nil
@@ -264,6 +285,9 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	if r.Phase != kickoff.PhaseDescription {
 		s.feedback = "" // the agent has used it
 	}
+	if err := s.syncComments(); err != nil {
+		return kickoff.Reply{}, err
+	}
 	v, mark, err := s.reviewView(r)
 	if err != nil {
 		return kickoff.Reply{}, err
@@ -274,6 +298,12 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	answer, err := s.ask(ctx, v, func(shown *view, req request) error {
 		switch {
 		case req.Answer == answerStop && (r.Phase != kickoff.PhaseDescription || strings.TrimSpace(req.Text) == ""):
+			return nil
+		case req.Answer == answerFeedback && r.Phase == kickoff.PhaseMockup:
+			if err := s.comments.send(req.Text); err != nil {
+				return err
+			}
+			shown.Comments = slices.Clone(s.comments.list)
 			return nil
 		case req.Answer == answerFeedback && r.Phase != kickoff.PhaseDescription:
 			if strings.TrimSpace(req.Text) == "" {
@@ -290,9 +320,13 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 		}
 		if nowMark != mark {
 			mark = nowMark
-			now.Ask, now.Log, now.MockupsURL = shown.Ask+1, shown.Log, shown.MockupsURL
+			now = keepRunData(now, *shown)
+			now.Ask = shown.Ask + 1
 			*shown = now
 			return errors.New("the files changed since this page showed them: check the new version, then answer again")
+		}
+		if r.Phase == kickoff.PhaseMockup && req.Answer == answerApprove {
+			return s.comments.refuseUnsent()
 		}
 		if r.Phase == kickoff.PhaseDescription && !sameText(req.Text, now.Docs[0].Text) {
 			return kickoff.ReviseDescription(s.layout, req.Text)
@@ -308,6 +342,11 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 		return kickoff.Reply{Answer: kickoff.AnswerApprove}, nil
 	case answerFeedback:
 		s.feedback = strings.TrimSpace(answer.Text)
+		if r.Phase == kickoff.PhaseMockup {
+			s.mu.Lock()
+			s.feedback = s.comments.feedback()
+			s.mu.Unlock()
+		}
 		return kickoff.Reply{Answer: kickoff.AnswerFeedback, Feedback: s.feedback}, nil
 	}
 	s.stopped = true
@@ -512,8 +551,13 @@ func (s *session) submit(r request) error {
 	}
 	s.pending.answer <- r
 	s.pending, s.said = nil, ""
-	// The question is gone until the flow shows what comes next.
-	s.view = keepRunData(view{Ask: s.view.Ask, Status: statusRunning, Phase: s.view.Phase, Steps: withStatus(s.view.Steps, s.view.Phase, statusRunning)}, s.view)
+	// The question is gone until the flow shows what comes next. The mockups
+	// stay while the agent works on them.
+	next := view{Ask: s.view.Ask, Status: statusRunning, Phase: s.view.Phase, Steps: withStatus(s.view.Steps, s.view.Phase, statusRunning)}
+	if r.Answer == answerFeedback {
+		next.Mockups = s.view.Mockups
+	}
+	s.view = keepRunData(next, s.view)
 	s.bump()
 	return nil
 }
@@ -570,7 +614,7 @@ func (s *session) wake() {
 
 // keepRunData copies what belongs to the whole run from cur to v.
 func keepRunData(v, cur view) view {
-	v.Version, v.Log, v.MockupsURL = cur.Version, cur.Log, cur.MockupsURL
+	v.Version, v.Log, v.MockupsURL, v.Comments = cur.Version, cur.Log, cur.MockupsURL, cur.Comments
 	return v
 }
 
@@ -654,7 +698,18 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil {
 		return err
 	}
-	a.s.asked, a.s.agentRan, a.s.last = true, true, &lastRun{ph, a.s.feedback}
+	a.s.asked, a.s.agentRan, a.s.last = true, true, &lastRun{phase: ph, feedback: a.s.feedback}
+	if ph == kickoff.PhaseMockup {
+		if v.Mockups, err = shownMockups(a.s.layout); err != nil {
+			return err
+		}
+		feedback, sent, err := a.s.beginRound(vars["feedback"])
+		if err != nil {
+			return err
+		}
+		vars = maps.Clone(vars)
+		vars["feedback"], a.s.last.sent = feedback, sent
+	}
 	a.s.declined, a.s.approved = false, false
 	v.Agent, v.Feedback, v.Started = name, a.s.feedback, time.Now().UnixMilli()
 	a.s.show(func(cur *view) {
@@ -662,7 +717,11 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 		*cur = keepRunData(v, *cur)
 		a.s.said = ""
 	})
-	return a.next.Run(ctx, name, vars)
+	err = a.next.Run(ctx, name, vars)
+	if ph == kickoff.PhaseMockup {
+		a.s.endRound(err)
+	}
+	return err
 }
 
 // maxLog is how much of the run's output the page keeps, in bytes.

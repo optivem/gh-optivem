@@ -126,6 +126,9 @@ func recordPlaced(l Layout, prog *Progress, asIs bool) error {
 	if err := dropMockupSession(l); err != nil { // it knows other mockups
 		return err
 	}
+	if err := dropMockupComments(l); err != nil { // they are about other mockups
+		return err
+	}
 	next, err := prog.withNewMockups(l, asIs)
 	if err != nil {
 		return err
@@ -315,6 +318,12 @@ func replaceMockups(o Options, prog *Progress, m ownMockups) (err error) {
 	// The next agent run begins a new session: the old one knows the old mockups.
 	if err := move(l.Abs(MockupsSession), filepath.Join(aside, "session.json")); err != nil {
 		return err
+	}
+	// The comments and replies are about the old mockups.
+	for i, rel := range []string{MockupComments, MockupReplies} {
+		if err := move(l.Abs(rel), filepath.Join(aside, fmt.Sprintf("comments-%d.json", i))); err != nil {
+			return err
+		}
 	}
 	// Story drafts made from the old use cases would be picked up as they are.
 	if err := move(l.Abs(StoriesDraft), l.Abs(draftsAside(o.Now()))); err != nil {

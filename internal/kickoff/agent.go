@@ -36,11 +36,12 @@ const (
 var AgentNames = []string{AgentPrototyper, AgentDiagramWriter, AgentUseCaseWriter, AgentStoryWriter}
 
 // agentWriteScope is where each agent may write, as repo-relative slash-form
-// path prefixes. A run that changes anything else fails: the prompt states the
-// scope, and this check enforces it.
+// paths: a folder ends in "/", anything else is that one file. A run that
+// changes anything else fails: the prompt states the scope, and this check
+// enforces it.
 func agentWriteScope(l Layout) map[string][]string {
 	return map[string][]string{
-		AgentPrototyper:    {MockupsDir + "/"},
+		AgentPrototyper:    {MockupsDir + "/", MockupReplies},
 		AgentDiagramWriter: {l.DiagramFile()},
 		AgentUseCaseWriter: {l.UseCasesRel() + "/"},
 		AgentStoryWriter:   {StoriesDraft + "/"},
@@ -48,7 +49,9 @@ func agentWriteScope(l Layout) map[string][]string {
 }
 
 // RenderAgent returns the prompt for the named agent with vars substituted,
-// plus its model/effort tuning. A placeholder left unfilled is an error.
+// plus its model/effort tuning. A placeholder of the prompt that vars does not
+// fill is an error. The values are put in as they are: a ${name} in the user's
+// feedback stays text.
 func RenderAgent(name string, vars map[string]string) (string, agents.Tuning, error) {
 	set := agents.NewAgentSet(agentsDir)
 	tuning, err := set.LoadTuning(name)
@@ -64,6 +67,7 @@ func RenderAgent(name string, vars map[string]string) (string, agents.Tuning, er
 	for k, v := range vars {
 		merged[k] = v
 	}
+	var unfilled []string
 	if name == AgentStoryWriter {
 		for key, asset := range map[string]string{"ac-format": "runtime/shared/ac-format.md", "escc-format": "runtime/shared/escc-format.md"} {
 			chunk, err := fs.ReadFile(assets.FS, asset)
@@ -71,21 +75,23 @@ func RenderAgent(name string, vars map[string]string) (string, agents.Tuning, er
 				return "", agents.Tuning{}, fmt.Errorf("kickoff: read %s: %w", asset, err)
 			}
 			merged[key] = strings.TrimRight(string(chunk), "\n")
+			unfilled = append(unfilled, expand.FindUnfilled(merged[key])...)
 		}
 	}
-	// Substitute the shared chunks last so a chunk's own text is never re-expanded.
-	chunks := map[string]string{}
-	for _, k := range []string{"ac-format", "escc-format"} {
-		if v, ok := merged[k]; ok {
-			chunks[k] = v
-			delete(merged, k)
+	var pairs []string
+	for k, v := range merged {
+		pairs = append(pairs, "${"+k+"}", v)
+	}
+	for _, p := range expand.FindUnfilled(body) {
+		if _, ok := merged[strings.Trim(p, "${}")]; !ok {
+			unfilled = append(unfilled, p)
 		}
 	}
-	rendered := expand.Apply(body, merged)
-	rendered = expand.Apply(rendered, chunks)
-	if unfilled := expand.FindUnfilled(rendered); len(unfilled) > 0 {
+	if len(unfilled) > 0 {
 		return "", agents.Tuning{}, fmt.Errorf("kickoff: agent %s has unfilled placeholders: %s", name, strings.Join(unfilled, ", "))
 	}
+	// One pass, so no value is ever expanded again.
+	rendered := strings.NewReplacer(pairs...).Replace(body)
 	return strings.TrimRight(rendered, "\n") + "\n", tuning, nil
 }
 
@@ -126,7 +132,14 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if snapshot == nil {
 		snapshot = snapshotTree
 	}
-	before, err := snapshot(r.Layout.Root)
+	read := func() (map[string]string, error) {
+		snap, err := snapshot(r.Layout.Root)
+		if err != nil {
+			return nil, err
+		}
+		return addRunData(r.Layout.Root, snap)
+	}
+	before, err := read()
 	if err != nil {
 		return fmt.Errorf("snapshot before %s: %w", name, err)
 	}
@@ -158,9 +171,12 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil {
 		return fmt.Errorf("agent %s failed: %w", name, err)
 	}
-	after, err := snapshot(r.Layout.Root)
+	after, err := read()
 	if err != nil {
 		return fmt.Errorf("snapshot after %s: %w", name, err)
+	}
+	if _, ok := after[MockupsSession]; !ok {
+		delete(before, MockupsSession) // runMockupRound drops it for a new session
 	}
 	out := outOfScope(before, after, scope)
 	// The use case diagram sits inside the use cases folder, but it is the

@@ -66,7 +66,11 @@ func startServer(l kickoff.Layout, fail func(error)) (*server, error) {
 		return nil, fmt.Errorf("start the mockups' address: %w", err)
 	}
 	reviewURL, mockupsURL := "http://"+reviewL.Addr().String(), "http://"+mockupsL.Addr().String()
-	s := &server{session: newSession(l, mockupsURL), secret: hex.EncodeToString(raw)}
+	session, err := newSession(l, mockupsURL)
+	if err != nil {
+		return nil, errors.Join(err, reviewL.Close(), mockupsL.Close())
+	}
+	s := &server{session: session, secret: hex.EncodeToString(raw)}
 	// The part after the # stays in the browser: it is in no request, no log
 	// and no referrer.
 	s.url = reviewURL + "/#" + s.secret
@@ -110,9 +114,10 @@ func onlyHost(host string, next http.Handler) http.Handler {
 func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
 	mux := http.NewServeMux()
 	for route, file := range map[string][2]string{
-		"GET /{$}":       {"index.html", "text/html; charset=utf-8"},
-		"GET /app.js":    {"app.js", "text/javascript; charset=utf-8"},
-		"GET /style.css": {"style.css", "text/css; charset=utf-8"},
+		"GET /{$}":         {"index.html", "text/html; charset=utf-8"},
+		"GET /app.js":      {"app.js", "text/javascript; charset=utf-8"},
+		"GET /comments.js": {"comments.js", "text/javascript; charset=utf-8"},
+		"GET /style.css":   {"style.css", "text/css; charset=utf-8"},
 	} {
 		mux.HandleFunc(route, func(w http.ResponseWriter, _ *http.Request) {
 			data, err := page.ReadFile("page/" + file[0])
@@ -126,6 +131,7 @@ func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
 	}
 	mux.HandleFunc("GET /api/state", s.withSecret(self, s.getState))
 	mux.HandleFunc("POST /api/answer", s.withSecret(self, s.postAnswer))
+	mux.HandleFunc("POST /api/comment", s.withSecret(self, s.postComment))
 	policy := "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src " + mockupsURL +
 		"; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +233,7 @@ var mockupTypes = map[string]string{
 
 // mockupsHandler serves the files in docs/mockups and nothing else: os.Root
 // refuses a path or a link that leads outside the folder, and the folder
-// itself must not be a link.
+// itself must not be a link. Its pages get the comment script on the way.
 func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -246,6 +252,9 @@ func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
 		}
 		defer root.Close()
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' "+reviewURL)
+		if serveCommented(w, r, root, reviewURL) {
+			return
+		}
 		if t := mockupTypes[strings.ToLower(path.Ext(r.URL.Path))]; t != "" {
 			w.Header().Set("Content-Type", t)
 		}
