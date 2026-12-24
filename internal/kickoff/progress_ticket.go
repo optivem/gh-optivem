@@ -40,7 +40,7 @@ type TicketTracker interface {
 	Where() string
 	// Get reads a ticket; nil when the tracker says it does not exist.
 	Get(ctx context.Context, ref string) (*Ticket, error)
-	// Find returns the ticket that carries the marker, nil when none does.
+	// Find returns the ticket that starts with the marker, nil when none does.
 	Find(ctx context.Context, marker string) (*Ticket, error)
 	Create(ctx context.Context, title, body string) (*Ticket, error)
 	// Update replaces the body, and closes or reopens the ticket.
@@ -69,7 +69,15 @@ func NewProgressTicket(pub Publisher) *ProgressTicket {
 // said and nothing else: the next step tries again.
 func (o Options) showProgress(ctx context.Context, prog *Progress, ph Phase, waiting bool) {
 	p := o.Ticket
-	if p == nil || ph == "" && prog.Ticket == "" { // finished before there were progress tickets
+	if p == nil {
+		return
+	}
+	st, err := Detect(o.Layout, prog)
+	if err != nil {
+		fmt.Fprintf(o.Stdout, "The progress ticket was not updated: %v\n", err)
+		return
+	}
+	if st.Next == "" && prog.Ticket == "" { // finished before there were progress tickets
 		return
 	}
 	if p.Tracker == nil {
@@ -79,7 +87,7 @@ func (o Options) showProgress(ctx context.Context, prog *Progress, ph Phase, wai
 		}
 		return
 	}
-	body := progressTicketBody(ph, waiting)
+	body := progressTicketBody(st, ph, waiting)
 	if body == p.shown {
 		return
 	}
@@ -153,8 +161,9 @@ func sameText(a, b string) bool {
 	return plain(a) == plain(b)
 }
 
-// progressTicketBody renders the three steps with the flow at ph.
-func progressTicketBody(ph Phase, waiting bool) string {
+// progressTicketBody renders the three steps with the flow at ph. A later step
+// can be done already: an edited description does not undo its approval.
+func progressTicketBody(st State, ph Phase, waiting bool) string {
 	names := map[Phase]string{PhaseDescription: "Description", PhaseMockup: "Mockups", PhaseDiagram: "Use case diagram"}
 	at := slices.Index(Phases, ph)
 	if ph == "" {
@@ -171,6 +180,8 @@ func progressTicketBody(ph Phase, waiting bool) string {
 			status = "waiting for approval"
 		case i == at:
 			status = "in progress"
+		case st.Status(step).Done:
+			mark, status = "x", "done"
 		}
 		fmt.Fprintf(&b, "- [%s] %s: %s\n", mark, names[step], status)
 	}
@@ -245,9 +256,10 @@ func (g GitHubTickets) Get(ctx context.Context, ref string) (*Ticket, error) {
 
 // Find reads every issue instead of searching: GitHub's search finds a new
 // issue only after a while. An issue of somebody outside the project does not
-// count, because anyone can write the marker in a public repo.
+// count, because anyone can write the marker in a public repo, and neither does
+// one that has the marker further down: it only quotes the ticket.
 func (g GitHubTickets) Find(ctx context.Context, marker string) (*Ticket, error) {
-	filter := fmt.Sprintf(`.[] | select(.pull_request == null and ((.body // "") | contains(%q)) and (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))) | {number, url, html_url, body, state}`, marker)
+	filter := fmt.Sprintf(`.[] | select(.pull_request == null and ((.body // "") | startswith(%q)) and (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))) | {number, url, html_url, body, state}`, marker)
 	out, err := g.GH.Run(ctx, "", "api", "--paginate", "repos/"+g.Repo+"/issues?state=all&sort=created&direction=asc&per_page=100", "--jq", filter)
 	if err != nil {
 		return nil, err

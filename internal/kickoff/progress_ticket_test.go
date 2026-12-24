@@ -46,7 +46,7 @@ func (f *fakeTickets) Find(_ context.Context, marker string) (*Ticket, error) {
 		return nil, err
 	}
 	for _, t := range f.tickets {
-		if t != nil && strings.Contains(t.Body, marker) {
+		if t != nil && strings.HasPrefix(t.Body, marker) {
 			c := *t
 			return &c, nil
 		}
@@ -283,6 +283,54 @@ func TestProgressTicket_NoneForAKickoffThatWasDone(t *testing.T) {
 	}
 }
 
+// An edit of the description leaves the later approvals as they are.
+func TestProgressTicket_AnEditedDescriptionKeepsTheLaterSteps(t *testing.T) {
+	f := newUseCaseFlow(t)
+	tickets := &fakeTickets{}
+	if _, err := tickets.Create(context.Background(), "", progressTicketMarker); err != nil {
+		t.Fatal(err)
+	}
+	tickets.tickets[0].Open, tickets.history = false, nil
+	prog := mustLoadProgress(t, f.Layout)
+	prog.Ticket = "acme/shop#1"
+	if err := prog.Save(f.Layout); err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.Layout.Root, ProductFile, goodDescription+"\nAlso for schools.\n")
+	run(t, nextRun(f.Options, tickets, "\n")) // stopped at the description
+	wantHistory(t, tickets, "open | waiting for approval | done | done")
+	run(t, nextRun(f.Options, tickets, "y\n"))
+	wantHistory(t, tickets, stDone)
+}
+
+func TestProgressTicket_NoneForAnEditedDescriptionOfADoneKickoff(t *testing.T) {
+	f := newUseCaseFlow(t)
+	tickets := &fakeTickets{}
+	write(t, f.Layout.Root, ProductFile, goodDescription+"\nAlso for schools.\n")
+	run(t, nextRun(f.Options, tickets, "y\n"))
+	if len(tickets.tickets) != 0 || mustLoadProgress(t, f.Layout).Ticket != "" {
+		t.Errorf("%d tickets\n%s", len(tickets.tickets), f.out.String())
+	}
+}
+
+// An issue that only quotes the ticket is somebody's own text.
+func TestGitHubTickets_FindSkipsAnIssueThatQuotesTheTicket(t *testing.T) {
+	var filter string
+	g := GitHubTickets{Repo: "acme/shop", GH: ghFunc(func(args string) (string, error) {
+		filter = args
+		return "", nil
+	})}
+	if _, err := g.Find(context.Background(), progressTicketMarker); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(filter, "startswith(") || strings.Contains(filter, "contains(") {
+		t.Errorf("filter %s", filter)
+	}
+	if !strings.HasPrefix(progressTicketBody(State{}, PhaseMockup, false), progressTicketMarker) {
+		t.Error("the ticket does not start with its marker")
+	}
+}
+
 func TestProgressTicket_WithoutGitHubSaysSoOnce(t *testing.T) {
 	var out bytes.Buffer
 	o, _, root := newCommitFlow(t, &out, "y\ny\ny\n")
@@ -344,7 +392,7 @@ func (g *issuesGH) Run(_ context.Context, stdin string, args ...string) ([]byte,
 	case strings.Contains(line, "--paginate"):
 		var out bytes.Buffer
 		for _, i := range g.issues {
-			if strings.HasSuffix(line, "--jq .[]") || strings.Contains(fmt.Sprint(i["body"]), progressTicketMarker) {
+			if strings.HasSuffix(line, "--jq .[]") || strings.HasPrefix(fmt.Sprint(i["body"]), progressTicketMarker) {
 				if err := json.NewEncoder(&out).Encode(i); err != nil {
 					return nil, err
 				}
@@ -368,14 +416,14 @@ func TestGitHubTickets(t *testing.T) {
 	if got, err := g.Find(ctx, progressTicketMarker); got != nil || err != nil {
 		t.Fatalf("find in an empty repo: %v, %v", got, err)
 	}
-	made, err := g.Create(ctx, "title", progressTicketBody(PhaseMockup, false))
+	made, err := g.Create(ctx, "title", progressTicketBody(State{}, PhaseMockup, false))
 	if err != nil || made.Ref != "acme/shop#1" || !made.Open || made.URL != "https://github.com/acme/shop/issues/1" {
 		t.Fatalf("created %+v, %v", made, err)
 	}
 	if got, err := g.Find(ctx, progressTicketMarker); err != nil || got == nil || got.Ref != made.Ref {
 		t.Fatalf("found %+v, %v", got, err)
 	}
-	if err := g.Update(ctx, made, progressTicketBody("", false), false); err != nil {
+	if err := g.Update(ctx, made, progressTicketBody(State{}, "", false), false); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := g.Get(ctx, made.Ref); err != nil || got.Open || !strings.Contains(got.Body, "Use case diagram: done") {
