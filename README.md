@@ -102,7 +102,9 @@ Each time you approve a step, kickoff tells you which files it is about to commi
 
 **2. Review the mockups**
 
-An agent builds dynamic, throwaway HTML mockups, which takes a few minutes. When it stops, open `docs/mockups/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/mockups/screens.html` lists every screen, including the error and empty states. All screens share one style (colours, fonts, spacing and common parts such as buttons and forms), which the agent checks before you review them. Then answer the question in the terminal:
+Kickoff first asks whether you already have mockups of your own. If you do, give it the folder or `.zip` file, and choose whether to use them exactly as they are or let an agent build on them.
+
+Otherwise an agent builds dynamic, throwaway HTML mockups, which takes a few minutes. When it stops, open `docs/mockups/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/mockups/screens.html` lists every screen, including the error and empty states. All screens share one style (colours, fonts, spacing and common parts such as buttons and forms), which the agent checks before you review them. Then answer the question in the terminal:
 
 ```text
 What do you think of the mockups?
@@ -148,8 +150,11 @@ Useful at any point:
 
 ```bash
 gh optivem kickoff --status        # show progress
-gh optivem kickoff --redo mockup   # reopen the mockups; later approvals are dropped
+gh optivem kickoff --redo mockup   # improve the mockups; later approvals are dropped
+gh optivem kickoff --redo mockup --from-scratch   # delete the mockups and start again, or switch to your own
 ```
+
+Starting from scratch lists every file it will delete, points out the ones git can't restore, and asks first. The use case diagram and the use cases are then written again from the new mockups.
 
 The approvals are always yours: `--auto` never approves for you. The greeting sample stays: kickoff renumbers it from UC-001 to UC-000 so your use cases start at UC-001. Once your first story is green, remove it with `gh optivem kickoff remove-sample` when you no longer need it as a reference. All phases, flags and files, including `--autopilot` to build every story unattended, are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
 

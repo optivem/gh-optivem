@@ -23,10 +23,14 @@ type Approval struct {
 // approvals; every other fact about progress is derived from the files.
 type Progress struct {
 	Approvals map[string]Approval `yaml:"approvals,omitempty"`
-	// MockupGenerated records that the mockup agent has produced output. It is
-	// stored rather than derived from docs/mockups, which also holds the
-	// user's own mockups.
+	// MockupGenerated records that the mockups are ready for approval: the
+	// mockup agent has produced output, or the user wants their own used as
+	// they are. It is stored rather than derived from docs/mockups, which also
+	// holds the user's own mockups the agent still has to build on.
 	MockupGenerated bool `yaml:"mockup-generated,omitempty"`
+	// Outdated lists the phases whose output on disk was made from mockups
+	// that were replaced since: their agent runs again.
+	Outdated []Phase `yaml:"outdated,omitempty"`
 }
 
 // LoadProgress reads the progress file. A missing file is an empty Progress;
@@ -63,7 +67,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && !p.MockupGenerated {
+	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}

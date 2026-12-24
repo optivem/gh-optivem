@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -73,6 +74,8 @@ func Detect(l Layout, prog *Progress, probes Probes) (State, error) {
 		}
 		ps := PhaseStatus{Phase: ph, Generated: gen}
 		switch {
+		case slices.Contains(prog.Outdated, ph):
+			ps.Detail = "made from mockups you replaced; it runs again"
 		case !gen:
 		case !earlierApproved:
 			ps.Detail = "an earlier phase is not approved"
@@ -120,6 +123,17 @@ func generated(l Layout, prog *Progress, ph Phase) (bool, error) {
 		// user's own mockups. An existing approval counts as generated.
 		_, approved := prog.Approvals[string(PhaseMockup)]
 		return prog.MockupGenerated || approved, nil
+	}
+	if slices.Contains(prog.Outdated, ph) {
+		return false, nil
+	}
+	return outputExists(l, ph)
+}
+
+// outputExists reports whether the files of a phase after the mockups exist,
+// up to date or not.
+func outputExists(l Layout, ph Phase) (bool, error) {
+	switch ph {
 	case PhaseDiagram:
 		return fileExists(l.Abs(l.DiagramFile()))
 	case PhaseUseCases:

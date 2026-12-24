@@ -1,14 +1,12 @@
 package kickoff
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
@@ -30,153 +28,82 @@ var mockupExts = map[string]bool{
 	".html": true, ".htm": true,
 }
 
-// CaptureMockups validates the user's mockups folder and copies it to
-// docs/mockups. The folder must hold at least one image or HTML file. The copy
-// goes to a temporary sibling folder and is renamed into place, so docs/mockups
-// is never partial. When docs/mockups already holds exactly the same files, it
-// counts as already captured (a re-run of the same command); different content
-// is refused: edit docs/mockups directly instead.
+// CaptureMockups checks the user's mockups (a folder or a .zip file) and copies
+// them to docs/mockups. They must hold at least one image or HTML file. The
+// copy goes to a temporary sibling folder and is renamed into place, so
+// docs/mockups is never partial. When docs/mockups already holds exactly the
+// same files, it counts as already captured (a re-run of the same command);
+// different content is refused: edit docs/mockups directly or start over.
 func CaptureMockups(l Layout, src string) error {
 	if src == "" {
 		return nil
 	}
-	info, err := os.Stat(src)
+	staged, err := stageMockups(l, src)
 	if err != nil {
-		return fmt.Errorf("--mockups %s: %w", src, err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("--mockups %s: not a directory (pass a folder of images or HTML files)", src)
-	}
-	var files []string
-	found := false
-	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !d.Type().IsRegular() {
-			return nil
-		}
-		files = append(files, p)
-		if mockupExts[strings.ToLower(filepath.Ext(p))] {
-			found = true
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("read --mockups %s: %w", src, err)
-	}
-	if !found {
-		return fmt.Errorf("--mockups %s holds no image (png, jpg, gif, webp, svg) or HTML file", src)
+		return fmt.Errorf("--mockups %w", err)
 	}
 	dst := l.Abs(MockupsDir)
-	if _, err := os.Stat(dst); err == nil {
-		same, err := sameFiles(src, files, dst)
+	if have, err := walkFiles(dst); err != nil {
+		return errors.Join(fmt.Errorf("check %s: %w", MockupsDir, err), os.RemoveAll(staged))
+	} else if len(have) > 0 {
+		same, err := sameFiles(staged, dst)
 		if err != nil {
-			return fmt.Errorf("compare %s with --mockups %s: %w", MockupsDir, src, err)
+			err = fmt.Errorf("compare %s with --mockups %s: %w", MockupsDir, src, err)
+		} else if !same {
+			err = fmt.Errorf("%s already exists with different content than --mockups %s: edit it directly, or replace it with `gh optivem kickoff --redo mockup --from-scratch --mockups ...`", MockupsDir, src)
 		}
-		if same {
-			return nil
-		}
-		return fmt.Errorf("%s already exists with different content than --mockups %s: edit it directly, or remove it to capture again", MockupsDir, src)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("check %s: %w", MockupsDir, err)
+		return errors.Join(err, os.RemoveAll(staged))
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+	if err := installMockups(l, staged); err != nil {
+		return errors.Join(err, os.RemoveAll(staged))
 	}
-	tmp, err := os.MkdirTemp(filepath.Dir(dst), ".mockups-tmp-")
-	if err != nil {
-		return err
+	return nil
+}
+
+// installMockups renames a staged copy to docs/mockups, which must not hold
+// any file.
+func installMockups(l Layout, staged string) error {
+	dst := l.Abs(MockupsDir)
+	if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove the empty %s: %w", MockupsDir, err)
 	}
-	for _, p := range files {
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			os.RemoveAll(tmp)
-			return err
-		}
-		if err := copyFile(p, filepath.Join(tmp, rel)); err != nil {
-			os.RemoveAll(tmp)
-			return fmt.Errorf("copy mockup %s: %w", rel, err)
-		}
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		os.RemoveAll(tmp)
+	if err := os.Rename(staged, dst); err != nil {
 		return fmt.Errorf("move mockups into %s: %w", MockupsDir, err)
 	}
 	return nil
 }
 
-// sameFiles reports whether dst holds exactly the regular files of src
-// (same relative paths, same bytes).
-func sameFiles(src string, srcFiles []string, dst string) (bool, error) {
-	have := map[string]bool{}
-	err := filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
+// sameFiles reports whether two folders hold the same files (same relative
+// paths, same bytes), system files aside.
+func sameFiles(a, b string) (bool, error) {
+	contents := func(dir string) (map[string]string, error) {
+		files, err := folderFiles(dir)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if !d.IsDir() && d.Type().IsRegular() {
-			rel, err := filepath.Rel(dst, p)
+		out := map[string]string{}
+		for _, f := range files {
+			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f.rel)))
 			if err != nil {
-				return err
+				return nil, err
 			}
-			have[rel] = true
+			out[f.rel] = string(data)
 		}
-		return nil
-	})
+		return out, nil
+	}
+	x, err := contents(a)
 	if err != nil {
 		return false, err
 	}
-	if len(have) != len(srcFiles) {
-		return false, nil
-	}
-	for _, p := range srcFiles {
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return false, err
-		}
-		if !have[rel] {
-			return false, nil
-		}
-		a, err := os.ReadFile(p)
-		if err != nil {
-			return false, err
-		}
-		b, err := os.ReadFile(filepath.Join(dst, rel))
-		if err != nil {
-			return false, err
-		}
-		if !bytes.Equal(a, b) {
-			return false, nil
-		}
-	}
-	return true, nil
+	y, err := contents(b)
+	return maps.Equal(x, y), err
 }
 
-func copyFile(from, to string) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		return err
-	}
-	out, err := os.Create(to)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
-}
-
-// mockupsVar is the "mockups" prompt value: the folder when it exists, else
-// "(none)".
+// mockupsVar is the "mockups-dir" prompt value: the folder when it holds a
+// file, else "(none)".
 func mockupsVar(l Layout) string {
-	if info, err := os.Stat(l.Abs(MockupsDir)); err == nil && info.IsDir() {
-		return MockupsDir
+	if files, err := walkFiles(l.Abs(MockupsDir)); err == nil && len(files) == 0 {
+		return mockupsNone
 	}
-	return mockupsNone
+	return MockupsDir
 }

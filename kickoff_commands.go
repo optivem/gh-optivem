@@ -32,6 +32,9 @@ type kickoffFlags struct {
 	description     string
 	descriptionFile string
 	mockups         string
+	mockupsAsIs     bool
+	fromScratch     bool
+	yes             bool
 	feedback        string
 	approve         bool
 	redo            string
@@ -54,6 +57,12 @@ next phase. Each phase ends at a checkpoint where you review and approve.
   3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): screen to use case table, use case diagram, external systems
   4. use-cases         docs/use-cases/UC-NNN-<slug>.md with UC-NNN.M acceptance criteria
   5. stories           one ticket per use case slice, ready for 'gh optivem implement'
+
+When there are no mockups yet, kickoff asks whether you already have your own,
+in a folder or a .zip file, and whether to use them as they are or to build on
+them (without a terminal: --mockups and --mockups-as-is). '--redo mockup'
+improves the mockups you have; '--redo mockup --from-scratch' lists them,
+deletes them once you confirm, and asks the same question again.
 
 The greeting sample stays: before the use cases are written it is renumbered
 from UC-001 to UC-000 (its use case folder, the ids inside it and its test
@@ -88,6 +97,7 @@ JSON line its 'implement' child printed before this final one.`,
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
   gh optivem kickoff --feedback "show the stock on the book page"
   gh optivem kickoff --redo mockup                # reopen the mockups; later approvals are dropped
+  gh optivem kickoff --redo mockup --from-scratch # delete the mockups and start them again, or switch to your own
   gh optivem kickoff --autopilot                  # build all stories unattended
   gh optivem kickoff --status                     # show progress only
   gh optivem kickoff remove-sample                # remove the greeting sample once your first story is green`,
@@ -109,7 +119,10 @@ JSON line its 'implement' child printed before this final one.`,
 	}
 	cmd.Flags().StringVar(&f.description, "description", "", "Product description (a few informal sentences); written to docs/product.md")
 	cmd.Flags().StringVar(&f.descriptionFile, "description-file", "", "Read the product description from this file (a few sentences, or a raw idea transcript such as a voice note or meeting); written to docs/product.md")
-	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder of your own mockups (images or HTML), copied to docs/mockups; the mockups are built on them")
+	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder or .zip file of your own mockups (images or HTML), copied to docs/mockups; the mockups are built on them")
+	cmd.Flags().BoolVar(&f.mockupsAsIs, "mockups-as-is", false, "With --mockups: use your mockups exactly as they are, no agent changes them")
+	cmd.Flags().BoolVar(&f.fromScratch, "from-scratch", false, "With --redo mockup: delete the mockups (your own included, after you confirm) and start them again")
+	cmd.Flags().BoolVar(&f.yes, "yes", false, "With --from-scratch: delete the listed mockups without asking (required without a terminal)")
 	cmd.Flags().StringVar(&f.feedback, "feedback", "", "Feedback for the agent of the phase waiting at its checkpoint, in plain language")
 	cmd.Flags().BoolVar(&f.approve, "approve", false, "Approve the phase waiting at its checkpoint without prompting")
 	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (mockup, use-case-diagram, use-cases); every later approval is dropped")
@@ -299,6 +312,9 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Autopilot:   f.autopilot,
 		Description: kickoff.DescriptionInput{Text: f.description, File: f.descriptionFile},
 		Mockups:     f.mockups,
+		MockupsAsIs: f.mockupsAsIs,
+		FromScratch: f.fromScratch,
+		Yes:         f.yes,
 		Agents: kickoff.AgentRunner{
 			Layout: layout,
 			Claude: clauderun.NewClaudeRunner(),

@@ -1,0 +1,374 @@
+package kickoff
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// zipOf writes a zip with the given entries, in name=content pairs.
+func zipOf(t *testing.T, edit func(*zip.FileHeader), pairs ...string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "mine.zip")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := zip.NewWriter(f)
+	for i := 0; i < len(pairs); i += 2 {
+		h := &zip.FileHeader{Name: pairs[i], Method: zip.Deflate}
+		if edit != nil {
+			edit(h)
+		}
+		e, err := w.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Write([]byte(pairs[i+1]))
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	return p
+}
+
+// treeOf lists the files under docs, with their content.
+func treeOf(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files, err := walkFiles(filepath.Join(root, "docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, f := range files {
+		data, _ := os.ReadFile(f)
+		rel, _ := filepath.Rel(root, f)
+		out[filepath.ToSlash(rel)] = string(data)
+	}
+	return out
+}
+
+func names(tree map[string]string, prefix string) string {
+	var out []string
+	for f := range tree {
+		if rest, ok := strings.CutPrefix(f, prefix); ok {
+			out = append(out, rest)
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
+func TestCaptureMockups_Zip(t *testing.T) {
+	for name, tc := range map[string]struct{ zip, want string }{
+		"flat":               {zipOf(t, nil, "index.html", "a", "img/x.png", "b"), "img/x.png index.html"},
+		"one top folder":     {zipOf(t, nil, "Shop/", "", "Shop/index.html", "a", "Shop/img/x.png", "b"), "img/x.png index.html"},
+		"system files":       {zipOf(t, nil, "Shop/index.html", "a", "__MACOSX/Shop/._index.html", "x", "Shop/.DS_Store", "x"), "index.html"},
+		"windows separators": {zipOf(t, nil, `Shop\index.html`, "a"), "index.html"},
+		"two folders":        {zipOf(t, nil, "a/1.html", "a", "b/2.html", "b"), "a/1.html b/2.html"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for i := 0; i < 2; i++ { // the second time it is already captured
+				if err := CaptureMockups(Layout{Root: root}, tc.zip); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tree := treeOf(t, root)
+			if got := names(tree, MockupsDir+"/"); got != tc.want || len(tree) != len(strings.Fields(tc.want)) {
+				t.Errorf("files %q in %v, want %q", got, tree, tc.want)
+			}
+		})
+	}
+}
+
+func TestStartOver_RefusedMockupsChangeNothing(t *testing.T) {
+	oldBytes, oldFiles := maxZipBytes, maxZipFiles
+	maxZipBytes, maxZipFiles = 1000, 5
+	t.Cleanup(func() { maxZipBytes, maxZipFiles = oldBytes, oldFiles })
+
+	notZip := filepath.Join(t.TempDir(), "broken.zip")
+	os.WriteFile(notZip, []byte("not a zip"), 0o644)
+	// The content no longer matches its checksum.
+	damaged := zipOf(t, func(h *zip.FileHeader) { h.Method = zip.Store }, "index.html", "hello mockup")
+	data, _ := os.ReadFile(damaged)
+	os.WriteFile(damaged, bytes.Replace(data, []byte("hello"), []byte("jello"), 1), 0o644)
+	// The headers claim one byte, the content is far more.
+	lying := zipOf(t, nil, "index.html", strings.Repeat("a", 5000))
+	data, _ = os.ReadFile(lying)
+	os.WriteFile(lying, bytes.ReplaceAll(data, []byte{0x88, 0x13, 0, 0}, []byte{1, 0, 0, 0}), 0o644)
+
+	for name, tc := range map[string]struct{ src, want string }{
+		"missing folder": {filepath.Join(t.TempDir(), "nope"), "nope"},
+		"not a zip":      {notZip, "damaged"},
+		"bad checksum":   {damaged, "checksum"},
+		"password":       {zipOf(t, func(h *zip.FileHeader) { h.Flags |= 1 }, "index.html", "x"), "password"},
+		"too large":      {zipOf(t, nil, "index.html", strings.Repeat("a", 5000)), "too large"},
+		"lying headers":  {lying, "mine.zip"},
+		"too many files": {zipOf(t, nil, "1.html", "", "2.html", "", "3.html", "", "4.html", "", "5.html", "", "6.html", ""), "too large"},
+		"no mockup":      {zipOf(t, nil, "notes.txt", "x"), "no image"},
+		"outside":        {zipOf(t, nil, "index.html", "x", "../evil.html", "x"), "outside"},
+		"outside, back":  {zipOf(t, nil, "index.html", "x", `a\..\..\evil.html`, "x"), "outside"},
+		"absolute":       {zipOf(t, nil, "/evil.html", "x"), "outside"},
+		"drive":          {zipOf(t, nil, "C:/evil.html", "x"), "outside"},
+		"link":           {zipOf(t, func(h *zip.FileHeader) { h.SetMode(os.ModeSymlink | 0o777) }, "index.html", "/etc"), "link"},
+		"same name":      {zipOf(t, nil, "index.html", "x", "index.html", "y"), "index.html"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, fa, root := newStartOver(t, &out)
+			before := treeOf(t, root)
+			o.Mockups, o.Yes = tc.src, true
+			err := Run(context.Background(), o)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "nothing was deleted") {
+				t.Fatalf("error %v, want %q", err, tc.want)
+			}
+			if got := treeOf(t, root); !maps.Equal(got, before) || len(fa.ran) != 0 {
+				t.Errorf("something changed: %v, agents %v", got, fa.ran)
+			}
+			if prog := mustLoadProgress(t, o.Layout); len(prog.Approvals) != 3 {
+				t.Errorf("approvals dropped: %v", prog.Approvals)
+			}
+		})
+	}
+}
+
+// newStartOver is a flow where every step was approved and committed on
+// generated mockups, plus one mockup never committed, started with
+// --redo mockup --from-scratch.
+func newStartOver(t *testing.T, out *bytes.Buffer) (Options, *fakeAgents, string) {
+	t.Helper()
+	o, fa, root := newCommitFlow(t, out, "")
+	write(t, root, ProductFile, goodDescription)
+	write(t, root, MockupsDir+"/index.html", "old")
+	write(t, root, MockupsDir+"/list.html", "old list")
+	write(t, root, Layout{}.DiagramFile(), "old diagram")
+	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
+	write(t, root, "docs/use-cases/UC-002-old.md", "old use case")
+	prog := approved(t, o.Layout, PhaseMockup, PhaseDiagram, PhaseUseCases)
+	prog.MockupGenerated = true
+	if err := prog.Save(o.Layout); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "docs", ProgressFile)
+	gitRun(t, root, "commit", "-q", "-m", "kickoff", "--", "docs", ProgressFile)
+	write(t, root, MockupsDir+"/list.html", "changed list")
+	write(t, root, MockupsDir+"/own.png", "mine")
+	if err := prog.Approve(o.Layout, PhaseMockup, "tester", o.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := prog.Save(o.Layout); err != nil {
+		t.Fatal(err)
+	}
+	o.Interactive, o.Redo, o.FromScratch = false, PhaseMockup, true
+	return o, fa, root
+}
+
+// attended answers the yes/no questions in order and types lines at the rest.
+func attended(o Options, out *bytes.Buffer, typed string, yesNo ...bool) Options {
+	o.Interactive = true
+	o.Stdin = strings.NewReader(typed)
+	o.Confirm = func(prompt string) (bool, error) {
+		out.WriteString(prompt + "\n")
+		answer := yesNo[0]
+		yesNo = yesNo[1:]
+		return answer, nil
+	}
+	return o
+}
+
+func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
+	var out bytes.Buffer
+	o, fa, root := newStartOver(t, &out)
+	write(t, root, StoriesDraft+"/001-book.md", "old draft")
+	seen := map[string]map[string]string{}
+	var mockupsAtStart string
+	o.Agents = agentFunc(func(name string, vars map[string]string) error {
+		if name == AgentPrototyper {
+			mockupsAtStart = names(treeOf(t, root), MockupsDir+"/")
+		}
+		seen[name] = vars
+		return fa.Run(context.Background(), name, vars)
+	})
+	// Delete: yes; own mockups: no. Then approve the mockups and the diagram, stop.
+	o = attended(o, &out, "y\ny\n\n", true, false)
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(fa.ran, ","); got != AgentPrototyper+","+AgentDiagramWriter+","+AgentUseCaseWriter {
+		t.Fatalf("agents %s", got)
+	}
+	if mockupsAtStart != "" || seen[AgentPrototyper]["mockups-dir"] != "(none)" {
+		t.Errorf("the mockup agent saw the old mockups: %q, %v", mockupsAtStart, seen[AgentPrototyper])
+	}
+	if !strings.Contains(seen[AgentDiagramWriter]["feedback"], "came from the old mockups") {
+		t.Errorf("the diagram agent is not told that its input changed: %v", seen[AgentDiagramWriter])
+	}
+	for _, want := range []string{
+		"  docs/mockups/index.html\n",
+		"docs/mockups/own.png (never committed to git",
+		"docs/mockups/list.html (has changes not committed",
+		"Delete these files (3, of which 2 can't",
+		"check that they fit the new ones: docs/use-cases/UC-001-book.md, docs/use-cases/UC-002-old.md",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	prog := mustLoadProgress(t, o.Layout)
+	if len(prog.Outdated) != 0 || len(prog.Approvals) != 2 {
+		t.Errorf("progress %+v", prog)
+	}
+	if _, err := os.Stat(o.Layout.Abs(StoriesDraft)); !os.IsNotExist(err) {
+		t.Errorf("the old story drafts are still in use: %v", err)
+	}
+	if got := names(treeOf(t, root), "docs/.mockups"); got != "" {
+		t.Errorf("left behind: %s", got)
+	}
+}
+
+func TestStartOver_LaterAgentsStillRunInALaterRun(t *testing.T) {
+	var out bytes.Buffer
+	o, fa, _ := newStartOver(t, &out)
+	o.Yes = true
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Detect(o.Layout, mustLoadProgress(t, o.Layout), Probes{})
+	if err != nil || !strings.Contains(st.Describe(), "[ ] use-case-diagram (made from mockups you replaced") {
+		t.Errorf("status (err %v):\n%s", err, st.Describe())
+	}
+	o.Redo, o.FromScratch, o.Yes, o.Approve = "", false, false, true
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(fa.ran, ","); got != AgentPrototyper+","+AgentDiagramWriter {
+		t.Fatalf("agents %s", got)
+	}
+}
+
+func TestStartOver_SwitchesToOwnMockups(t *testing.T) {
+	own := zipOf(t, nil, "Shop/home.png", "img")
+	t.Run("question", func(t *testing.T) {
+		var out bytes.Buffer
+		o, fa, root := newStartOver(t, &out)
+		// A wrong path is asked again; quotes come from dragging the file in.
+		o = attended(o, &out, "nope\n\""+own+"\"\n\n", true, true, true)
+		if err := Run(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(treeOf(t, root), MockupsDir+"/"); got != "home.png" || len(fa.ran) != 0 {
+			t.Fatalf("mockups %q, agents %v", got, fa.ran)
+		}
+		for _, want := range []string{"can't be used", "Review the mockups in docs/mockups/.", "What do you think of the mockups?"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("output lacks %q:\n%s", want, out.String())
+			}
+		}
+	})
+	t.Run("flags, build on them", func(t *testing.T) {
+		var out bytes.Buffer
+		o, fa, _ := newStartOver(t, &out)
+		o.Mockups, o.Yes = own, true
+		if err := Run(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(fa.ran, ","); got != AgentPrototyper {
+			t.Fatalf("agents %s", got)
+		}
+	})
+}
+
+func TestStartOver_NothingChangesWithoutAYes(t *testing.T) {
+	for name, run := range map[string]func(o Options, out *bytes.Buffer) (Options, string){
+		"answered no":      func(o Options, out *bytes.Buffer) (Options, string) { return attended(o, out, "", false), "" },
+		"stopped at path":  func(o Options, out *bytes.Buffer) (Options, string) { return attended(o, out, "\n", true, true), "" },
+		"no terminal":      func(o Options, _ *bytes.Buffer) (Options, string) { return o, "--yes" },
+		"another step":     func(o Options, _ *bytes.Buffer) (Options, string) { o.Redo = PhaseDiagram; return o, "--redo mockup" },
+		"without redo":     func(o Options, _ *bytes.Buffer) (Options, string) { o.Redo = ""; return o, "--redo mockup" },
+		"as is, no folder": func(o Options, _ *bytes.Buffer) (Options, string) { o.MockupsAsIs = true; return o, "--mockups" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, fa, root := newStartOver(t, &out)
+			before, status := treeOf(t, root), gitRun(t, root, "status", "--porcelain")
+			o, want := run(o, &out)
+			err := Run(context.Background(), o)
+			if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+				t.Fatalf("error %v, want %q", err, want)
+			}
+			if got := treeOf(t, root); !maps.Equal(got, before) || gitRun(t, root, "status", "--porcelain") != status || len(fa.ran) != 0 {
+				t.Errorf("something changed: %v, agents %v", got, fa.ran)
+			}
+		})
+	}
+}
+
+func TestStartOver_RefusesALinkedMockupsFolder(t *testing.T) {
+	var out bytes.Buffer
+	o, _, root := newStartOver(t, &out)
+	elsewhere := t.TempDir()
+	write(t, elsewhere, "keep.html", "x")
+	if err := os.RemoveAll(filepath.Join(root, MockupsDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(root, MockupsDir)); err != nil {
+		t.Skip("no symlinks here")
+	}
+	o.Yes = true
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "link") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestMockupStep_AsksAboutOwnMockups(t *testing.T) {
+	folder := t.TempDir()
+	write(t, folder, "home.png", "img")
+	for name, tc := range map[string]struct {
+		yesNo  []bool
+		typed  string
+		agents string
+	}{
+		"none":     {[]bool{false}, "\n", AgentPrototyper},
+		"as is":    {[]bool{true, true}, folder + "\n\n", ""},
+		"build on": {[]bool{true, false}, folder + "\n\n", AgentPrototyper},
+		"stop":     {[]bool{true}, "\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, fa, root := newCommitFlow(t, &out, "")
+			write(t, root, ProductFile, goodDescription)
+			o = attended(o, &out, "y\n"+tc.typed, tc.yesNo...)
+			if err := Run(context.Background(), o); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(fa.ran, ","); got != tc.agents {
+				t.Errorf("agents %q, want %q", got, tc.agents)
+			}
+			if name != "stop" && !strings.Contains(out.String(), "What do you think of the mockups?") {
+				t.Errorf("no approval question:\n%s", out.String())
+			}
+		})
+	}
+}
+
+func TestMockupsAsIs_WithoutATerminal(t *testing.T) {
+	var out bytes.Buffer
+	o, fa, root := newCommitFlow(t, &out, "")
+	o.Interactive = false
+	o.Description = DescriptionInput{Text: goodDescription}
+	o.Mockups, o.MockupsAsIs = zipOf(t, nil, "index.html", "mine"), true
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if got := treeOf(t, root)[MockupsDir+"/index.html"]; got != "mine" || len(fa.ran) != 0 {
+		t.Fatalf("mockup %q, agents %v", got, fa.ran)
+	}
+}

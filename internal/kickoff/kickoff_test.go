@@ -851,6 +851,14 @@ func TestMockupsReachMockupAndDiagramPrompts(t *testing.T) {
 		t.Fatalf("no mockups: got %q", got)
 	}
 	os.MkdirAll(l.Abs(MockupsDir), 0o755)
+	if got := agentVars(l, "")["mockups-dir"]; got != "(none)" {
+		t.Fatalf("an empty folder holds no mockups: got %q", got)
+	}
+	prompt, _, err := RenderAgent(AgentPrototyper, agentVars(l, ""))
+	if err != nil || !strings.Contains(prompt, "Output folder: `docs/mockups/`") || !strings.Contains(prompt, "outside `docs/mockups/`") {
+		t.Fatalf("the first run must name the output folder (err %v):\n%s", err, prompt)
+	}
+	write(t, root, MockupsDir+"/own.png", "img")
 	if got := agentVars(l, "")["mockups-dir"]; got != MockupsDir {
 		t.Fatalf("mockups present: got %q", got)
 	}

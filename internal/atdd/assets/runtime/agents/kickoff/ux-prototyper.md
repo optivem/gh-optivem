@@ -8,7 +8,8 @@ You are the UX mockup writer. Turn the product description into dynamic HTML moc
 ## Inputs
 
 - Product description: `${description-path}`. Read it first.
-- Mockups directory: `${mockups-dir}` (`(none)` when it does not exist yet). When it is a folder, read every file in it first (view the images, read the HTML): any files already there are the user's own design. Everything you write goes here and nowhere else.
+- Output folder: `${mockups-output-dir}/`. Create it when it does not exist. Everything you write goes here and nowhere else.
+- Existing mockups: `${mockups-dir}` (`(none)` when there are none yet). When it is a folder, read every file in it first (view the images, read the HTML): any files already there are the user's own design.
 - Reviewer feedback (empty on the first pass): 
 
 ${feedback}
@@ -38,7 +39,7 @@ When the mockups folder exists, build ON those mockups instead of inventing your
 
 ## Rules
 
-- This is a throwaway specification, not the start of the real frontend: do not reuse or modify any file outside `${mockups-dir}`.
+- This is a throwaway specification, not the start of the real frontend: do not reuse or modify any file outside `${mockups-output-dir}/`.
 - When feedback is given, edit the existing screens to apply it; do not regenerate screens the feedback does not touch. Keep screen file names stable.
 - Do not commit. Do not run git commands that change state.
 - Finish with a short list of the screens you wrote or changed.
