@@ -250,7 +250,7 @@ type RunOptions struct {
 // Run extracts bundle to a fresh temp dir, runs the command's script from it
 // with the repo as working directory and CLOUD_REPO_ROOT, and removes the
 // temp dir. Terraform state is remote, so nothing in the temp dir has to
-// outlive the run. The environment (SYSTEM_NAME, FLAVORS, ...) is passed on.
+// outlive the run. The environment (FLAVORS, ...) is passed on.
 // A script that exits non-zero returns its *exec.ExitError.
 func Run(bundle fs.FS, o RunOptions) error {
 	script, ok := ScriptFor(o.Command)

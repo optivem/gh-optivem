@@ -138,7 +138,7 @@ func TestRunCloudSettings_WritesStepOutputs(t *testing.T) {
 
 // The variables the tests clear and set, listed apart from the code under test.
 var (
-	retargetingVars = []string{"GH_REPO", "REPO", "PROJECT_ID", "MAIN_PROJECT_ID", "SYSTEM", "REGION", "CLOUD_SETTINGS_FILE"}
+	retargetingVars = []string{"GH_REPO", "REPO", "PROJECT_ID", "MAIN_PROJECT_ID", "SYSTEM", "SYSTEM_NAME", "REGION", "CLOUD_SETTINGS_FILE"}
 	gitVars         = []string{"GIT_DIR", "GIT_WORK_TREE"}
 )
 
@@ -302,5 +302,20 @@ func TestRunCloudScript_SaysWhyTheCurrentRepoIsNotOffered(t *testing.T) {
 	out, err := runFake("setup", bundle, []string{"--system", "shop"}, "", false)
 	if err != nil || !strings.Contains(out, "notes (the current repo) is not offered: it has no cloud.yaml") {
 		t.Errorf("want the current repo's absence explained, got %v\n%s", err, out)
+	}
+}
+
+// SYSTEM_NAME looks like a way to name the system, so its refusal says where
+// the name comes from.
+func TestRunCloudScript_SystemNameComesFromCloudYaml(t *testing.T) {
+	root, bundle := cloudFixture(t)
+	t.Chdir(filepath.Join(root, "greeter"))
+	t.Setenv("SYSTEM_NAME", "bookshop")
+
+	for command := range systemScripts {
+		out, err := runFake(command, bundle, []string{"--system", "shop"}, "", false)
+		if err == nil || !strings.Contains(err.Error(), "SYSTEM_NAME") || !strings.Contains(err.Error(), "cloud.yaml") || strings.Contains(out, "ran in") {
+			t.Errorf("%s: want an error naming SYSTEM_NAME and cloud.yaml and no run, got %v\n%s", command, err, out)
+		}
 	}
 }

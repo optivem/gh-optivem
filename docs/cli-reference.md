@@ -183,7 +183,7 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 ```bash
 gh optivem cloud setup                          # asks which system; add --yes to apply changing plans without asking
 gh optivem cloud setup --system shop --yes      # for scripts: no question about the system
-SYSTEM_NAME=bookshop gh optivem cloud setup     # environment variables reach the script
+FLAVORS=multitier-java gh optivem cloud setup   # environment variables reach the script
 gh optivem cloud setup --env qa                 # arguments after the command go to the script
 ACC_DOMAIN=bookshop-acc.example.com gh optivem cloud domains
 gh optivem cloud teardown

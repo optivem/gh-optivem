@@ -50,7 +50,7 @@ view-all and teardown-all work on the whole account and ask for no system.
   settings  print one environment's cloud.yaml settings (for the pipelines)
 
 Arguments after setup, teardown, domains, view-all and teardown-all go to the script unchanged (e.g. --yes, --env qa),
-and the environment is passed on (SYSTEM_NAME, FLAVORS, ACC_DOMAIN, ...).
+and the environment is passed on (FLAVORS, ACC_DOMAIN, ...).
 See docs/cloud-setup.md.`,
 	}
 	for _, name := range cloudsetup.Commands() {

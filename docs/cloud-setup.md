@@ -26,7 +26,7 @@ Arguments after the command go to the script (`gh optivem cloud setup --yes`), a
 
 Run every `gh` command below from the root of the repo that holds `acceptance-stage.yml`; `gh optivem cloud setup`, `teardown` and `domains` ask which system, so they work from any folder. With a workspace, the repo must have a `cloud.yaml` before it is offered (for example just `system: <name>`, see [step 2](#2-choose-the-system-name)), also to tear down a system set up earlier without one.
 
-So that the environment cannot override your choice, those three commands drop the git variables (`GIT_DIR`, `GIT_WORK_TREE`, ...) and stop with an error when `GH_REPO`, `REPO`, `PROJECT_ID`, `MAIN_PROJECT_ID`, `SYSTEM`, `REGION` or `CLOUD_SETTINGS_FILE` is set, or when `--config` / `$GH_OPTIVEM_CONFIG` names a file outside the chosen repo.
+So that the environment cannot override your choice, those three commands drop the git variables (`GIT_DIR`, `GIT_WORK_TREE`, ...) and stop with an error when `GH_REPO`, `REPO`, `PROJECT_ID`, `MAIN_PROJECT_ID`, `SYSTEM`, `SYSTEM_NAME`, `REGION` or `CLOUD_SETTINGS_FILE` is set, or when `--config` / `$GH_OPTIVEM_CONFIG` names a file outside the chosen repo.
 
 ## 1. Prerequisites
 

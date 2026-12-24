@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ const settingsFile = "cloud.yaml"
 
 // retargetingEnv are the variables the bundled scripts, or gh, take instead of
 // what they read from the repo: each can point a run at another system.
-var retargetingEnv = []string{"GH_REPO", "REPO", "PROJECT_ID", "MAIN_PROJECT_ID", "SYSTEM", "REGION", "CLOUD_SETTINGS_FILE"}
+var retargetingEnv = []string{"GH_REPO", "REPO", "PROJECT_ID", "MAIN_PROJECT_ID", "SYSTEM", "SYSTEM_NAME", "REGION", "CLOUD_SETTINGS_FILE"}
 
 // gitRepoEnv are the variables that make git, and so gh, work on another repo
 // than the current folder's (a git hook sets them).
@@ -53,8 +54,12 @@ func SystemEnv(environ []string) ([]string, error) {
 	}
 	if len(set) > 0 {
 		sort.Strings(set)
-		return nil, fmt.Errorf("%s set in the environment would point the script at another system than the one you choose, so nothing was run: unset %s and run again",
-			strings.Join(set, ", "), strings.Join(set, " "))
+		hint := ""
+		if slices.Contains(set, "SYSTEM_NAME") {
+			hint = " (the system name comes from system in the chosen repo's cloud.yaml)"
+		}
+		return nil, fmt.Errorf("%s set in the environment would point the script at another system than the one you choose, so nothing was run: unset %s and run again%s",
+			strings.Join(set, ", "), strings.Join(set, " "), hint)
 	}
 	return out, nil
 }
