@@ -146,6 +146,8 @@ type request struct {
 	// Step is what answerReopen changes, and Mark the content the page showed.
 	Step kickoff.Phase `json:"step"`
 	Mark string        `json:"mark"`
+	// Ignore are the messages an approval leaves behind.
+	Ignore []int `json:"ignore"`
 
 	upload string // the saved file of answerZip
 }
@@ -185,7 +187,6 @@ type session struct {
 	agent     clauderun.Deliverer     // takes messages for the running agent, nil when none runs
 	halt      context.CancelCauseFunc // stops the running agent, nil when none runs
 	stopping  bool                    // the user stopped the running agent, and it did not end yet
-	held      []int                   // the messages that waited at that moment: no run starts for them by itself
 	uploads   []string                // the picked zips that are still on disk
 
 	// delivery is locked, before mu, while a message goes to a running agent or
@@ -377,8 +378,11 @@ func (s *session) nextAttempt(o kickoff.Options) (kickoff.Options, error) {
 	if s.agentRan {
 		o.Redo, o.Feedback = "", ""
 	}
+	o.MockupsAsked = false
 	if s.last != nil {
 		o.Redo, o.Feedback = s.last.phase, s.last.feedback
+		// Before them kickoff asks nothing again that the user has answered.
+		o.MockupsAsked = s.waiting(s.last.phase)
 		messages, err := s.takeQueued(s.last.phase, s.last.sent)
 		if err != nil {
 			return o, err
@@ -469,7 +473,7 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			return errors.New("you wrote a message that was not sent. Send it, or clear it to approve")
 		}
 		if chats && req.Answer == answerApprove {
-			return s.chat.refuseUnsent(r.Phase)
+			return s.approveWithout(shown, r.Phase, req.Ignore)
 		}
 		if r.Phase == kickoff.PhaseDescription && !sameText(req.Text, now.Docs[0].Text) {
 			return kickoff.ReviseDescription(s.layout, req.Text)
@@ -680,7 +684,7 @@ func (s *session) ask(ctx context.Context, v view, check func(*view, request) er
 		*cur = keepRunData(v, *cur)
 		cur.agentWork = s.works[v.Phase] // also after an answer that led back here
 		s.pending = p
-		if cur.Status == statusWaiting { // what waited for the end of the last run
+		if cur.Status == statusWaiting || cur.Halted { // what waited for the end of the last run
 			queuedErr = s.startRound()
 		}
 	})
@@ -888,7 +892,7 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil && errors.Is(context.Cause(ctx), errHalted) {
 		err = errHalted
 	}
-	last.sent = append(a.s.sending(ph), a.s.heldBack()...) // with the ones it read during its work
+	last.sent = a.s.sending(ph) // with the ones it read during its work
 	a.s.endRun(ph, err)
 	a.s.endWork(ph, err)
 	return err

@@ -23,6 +23,9 @@ const (
 	messageSending    = kickoff.MessageSending // the agent has it
 	messageAnswered   = "answered"             // the agent replied
 	messageUnanswered = "unanswered"           // the agent is done, but there is no usable reply
+	messageStopping   = "stopping"             // the agent has it, and the user stopped the agent, which did not end yet
+	messageStopped    = "stopped"              // the user stopped the agent before it was done with it
+	messageIgnored    = "ignored"              // the user approved without it
 )
 
 // Limits of what a message and a reply hold, in characters.
@@ -123,7 +126,7 @@ func loadChat(l kickoff.Layout) (*chatStore, error) {
 			err = errors.New("the number is used twice")
 		} else if utf8.RuneCountInString(m.Reply) > 2*maxReplyText || utf8.RuneCountInString(m.Note) > 2*maxReplyText {
 			err = errors.New("the reply is too long")
-		} else if !slices.Contains([]string{messageNew, messageQueued, messageSending, messageAnswered, messageUnanswered}, m.State) || m.ID < 1 || m.ID > maxID {
+		} else if !slices.Contains([]string{messageNew, messageQueued, messageSending, messageAnswered, messageUnanswered, messageStopping, messageStopped, messageIgnored}, m.State) || m.ID < 1 || m.ID > maxID {
 			err = errors.New("unknown state or number")
 		} else {
 			err = m.check()
@@ -133,6 +136,8 @@ func loadChat(l kickoff.Layout) (*chatStore, error) {
 		}
 		if m.State == messageSending || m.State == messageQueued {
 			m.State, m.Note = messageNew, interrupted
+		} else if m.State == messageStopping { // kickoff ended before the agent did
+			m.State, m.Note = messageStopped, stoppedNote
 		}
 		c.list = append(c.list, m)
 		c.next = max(c.next, m.ID+1)
@@ -287,16 +292,18 @@ func (m *message) check() error {
 // did not work on.
 func (c *chatStore) refuseUnsent(ph kickoff.Phase) error {
 	n := 0
-	for _, state := range []string{messageNew, messageQueued, messageSending} {
-		n += len(c.ids(ph, state))
+	for _, m := range c.list {
+		if m.Step == ph && kickoff.Unsent(m.State) {
+			n++
+		}
 	}
 	switch n {
 	case 0:
 		return nil
 	case 1:
-		return errors.New("the agent did not work on 1 of your messages. Send it again, or take it back to approve")
+		return errors.New("the agent did not work on 1 of your messages. Send it again, take it back or ignore it to approve")
 	default:
-		return fmt.Errorf("the agent did not work on %d of your messages. Send them again, or take them back to approve", n)
+		return fmt.Errorf("the agent did not work on %d of your messages. Send them again, take them back or ignore them to approve", n)
 	}
 }
 
@@ -328,10 +335,10 @@ func parseReplies(data []byte) (replies, problems map[int]string, err error) {
 }
 
 // roundDone stores the outcome of an agent's run: the replies, or why it did
-// not get to its end. A message it has not read stays queued, unless it is in
-// held: those waited when the user stopped the agent, and stay with the user.
+// not get to its end. A message it has not read stays queued, also when the user
+// stopped the agent: it is for the next run.
 // One to another step than ph stays as it is; "" is every step.
-func (c *chatStore) roundDone(ph kickoff.Phase, failure error, held []int) error {
+func (c *chatStore) roundDone(ph kickoff.Phase, failure error) error {
 	replies, problem := map[int]string{}, map[int]string{}
 	general := ""
 	if failure == nil {
@@ -349,16 +356,13 @@ func (c *chatStore) roundDone(ph kickoff.Phase, failure error, held []int) error
 	}
 	for i := range c.list {
 		m := &c.list[i]
-		if m.State == messageQueued && slices.Contains(held, m.ID) {
-			m.State, m.Note = messageNew, stoppedNote
-		}
-		if m.State != messageSending || ph != "" && m.Step != ph {
+		if m.State != messageSending && m.State != messageStopping || ph != "" && m.Step != ph {
 			continue
 		}
 		reply, ok := replies[m.ID]
 		switch {
-		case errors.Is(failure, errHalted):
-			m.State, m.Note = messageNew, stoppedNote
+		case failure != nil && (m.State == messageStopping || errors.Is(failure, errHalted)):
+			m.State, m.Note = messageStopped, stoppedNote
 		case failure != nil:
 			m.State, m.Note = messageNew, "The agent failed before it was done with this message."
 		case ok:

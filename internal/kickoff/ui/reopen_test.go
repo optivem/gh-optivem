@@ -262,10 +262,14 @@ func TestRefusedChanges(t *testing.T) {
 	b.mustReopen(kickoff.PhaseDiagram, "add the bank")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 	refused(b.look(kickoff.PhaseDiagram), "more", "not an approved step")
-	p.agents.set(func() { p.agents.gate = make(chan struct{}) })
+	p.agents.set(func() { p.agents.fail = errors.New("no network") })
 	b.send("add the bank clerk")
-	b.working(kickoff.PhaseDiagram)
-	b.halt()
+	b.until(statusFailed, kickoff.PhaseDiagram)
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err == nil {
+		t.Fatal("the command must end with the failure")
+	}
+	b = p.open()
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 	refused(prototype, "blue", "messages about the use case diagram")
 }

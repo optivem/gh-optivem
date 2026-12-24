@@ -10,7 +10,9 @@ const draft = h("textarea", { id: "draft", rows: 2, oninput: () => { drafts[curr
 const hint = h("span", { id: "hint", className: "soft" });
 const sendIcon = icon("M9 15V3M4 8l5-5 5 5"), stopIcon = icon("M5 5h8v8H5z");
 const round = button("", () => (stops(current) ? haltAgent() : sendBox()), "round go");
-const boxButtons = h("div", { className: "bar" }, hint, round);
+const stopAndSend = button("Stop and send", () => { sendBox("stop"); focusBox(); }, "instead");
+stopAndSend.title = "Stop the agent and give it this message first";
+const boxButtons = h("div", { className: "bar" }, hint, stopAndSend, round);
 round.id = "send";
 hint.setAttribute("role", "status");
 // The page records nothing: the computer's own dictation types into the box.
@@ -42,6 +44,8 @@ function drawBox(state) {
   draft.placeholder = agentWorks(state) ? "Add another message ..." : "Ask for a change ...";
   boxHint(hinted);
   const stop = stops(state), name = stop ? "Stop the agent" : "Send";
+  stopAndSend.hidden = !agentWorks(state) || stop || Boolean(state.opened);
+  stopAndSend.disabled = sending;
   round.disabled = !stop && (!draft.value.trim() || sending);
   if (round.getAttribute("aria-label") !== name) {
     round.setAttribute("aria-label", name);
@@ -100,14 +104,16 @@ function clearBox(step, text) {
   drawBox(current);
 }
 
-async function sendBox() {
+// sendBox sends the text in the box. With "stop" the agent stops what it is
+// doing and gets this message first.
+async function sendBox(action = "send") {
   if (current.opened) { sendChange(); return; }
   const message = typedMessage(), step = current.phase;
   if (!message || sending) return;
   sending = true;
   boxHint("");
   try {
-    await call("/api/message", { method: "POST", body: JSON.stringify(message) });
+    await call("/api/message", { method: "POST", body: JSON.stringify({ ...message, action }) });
     clearBox(step, message.text);
   } catch (e) {
     boxHint(why(e));

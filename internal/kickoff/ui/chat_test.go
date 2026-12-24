@@ -256,61 +256,18 @@ func TestStoppingTheAgentKeepsTheMessage(t *testing.T) {
 		t.Errorf("stopping when no agent runs: %d", code)
 	}
 	v := b.halted("show the seats")
-	wantMessages(t, v, "1 new: show the seats ! You stopped the agent.")
+	wantMessages(t, v, "1 stopped: show the seats ! You stopped the agent.")
 	if v.Error != "" || len(v.Prototype) != 1 || stepStatuses(v) != "done waiting todo" {
 		t.Errorf("after the stop: %+v", v)
 	}
 	if out := p.opts.Stdout.(fmt.Stringer).String(); strings.Contains(out, "Kickoff failed") {
 		t.Errorf("a stop is shown as a failure:\n%s", out)
 	}
-	if code, body := b.answer(answerApprove, ""); code != http.StatusBadRequest || !strings.Contains(body, "did not work on 1 of your messages") {
-		t.Errorf("approving with an unfinished message: %d %s", code, body)
-	}
-	b.refresh()
 	p.agents.set(func() { p.agents.replies = `{"1": "ok"}` })
 	b.mustPost(messageRequest{Action: messageAgain, ID: 1})
 	wantMessages(t, b.until(statusWaiting, kickoff.PhasePrototype), "1 answered: show the seats = ok")
 	if code, _ := b.post(messageRequest{Action: messageAgain, ID: 1}); code != http.StatusBadRequest {
 		t.Errorf("sending an answered message again: %d", code)
-	}
-}
-
-func TestAStopStartsNoRunForTheWaitingMessages(t *testing.T) {
-	for name, finished := range map[string]bool{"stopped": false, "finished at the same moment": true} {
-		t.Run(name, func(t *testing.T) {
-			p := describedProject(t)
-			b := p.open()
-			b.prototype()
-			agent, hold := &liveAgent{read: map[string]bool{}}, make(chan struct{})
-			p.agents.set(func() {
-				p.agents.gate, p.agents.live, p.agents.linger, p.agents.finish = make(chan struct{}), agent, hold, finished
-			})
-			b.send("first")
-			b.working(kickoff.PhasePrototype)
-			b.send("second")
-			b.send("third")
-			b.untilMessages("1 sending: first\n2 queued: second\n3 queued: third")
-			if code, body := b.halt(); code != http.StatusNoContent {
-				t.Fatalf("%d %s", code, body)
-			}
-			// The agent has not ended yet: a waiting message can be taken back.
-			b.mustPost(messageRequest{Action: messageBack, ID: 3})
-			p.agents.set(func() { p.agents.gate = nil })
-			close(hold)
-			v := b.until(statusWaiting, kickoff.PhasePrototype)
-			first := "1 new: first ! You stopped the agent."
-			if finished {
-				first = "1 unanswered: first ! The agent finished without writing any reply."
-			}
-			wantMessages(t, v, first+"\n2 new: second ! You stopped the agent.")
-			time.Sleep(200 * time.Millisecond)
-			if v = b.refresh(); v.Status != statusWaiting || strings.Count(p.agents.ran(), "ux-prototyper: ") != 2 {
-				t.Errorf("the stop started a run: %+v\n%s", v, p.agents.ran())
-			}
-			p.agents.set(func() { p.agents.replies = `{"2": "ok"}` })
-			b.mustPost(messageRequest{Action: messageAgain, ID: 2})
-			wantMessages(t, b.until(statusWaiting, kickoff.PhasePrototype), first+"\n2 answered: second = ok")
-		})
 	}
 }
 
@@ -333,11 +290,11 @@ func TestAMessageSentAfterTheStopIsForTheNextRun(t *testing.T) {
 	if got := agent.sent(); got != "2" {
 		t.Errorf("the stopped agent got %q", got)
 	}
-	p.agents.set(func() { p.agents.gate, p.agents.replies = nil, `{"3": "ok"}` })
+	p.agents.set(func() { p.agents.gate, p.agents.replies = nil, `{"2": "ok", "3": "ok"}` })
 	close(hold)
-	wantMessages(t, b.until(statusWaiting, kickoff.PhasePrototype), "1 new: first ! You stopped the agent.\n2 new: waits ! You stopped the agent.\n3 answered: do this instead = ok")
-	if got := p.agents.lastRun(); strings.Contains(got, "waits") {
-		t.Errorf("the next run got the message that waited at the stop:\n%s", got)
+	wantMessages(t, b.until(statusWaiting, kickoff.PhasePrototype), "1 stopped: first ! You stopped the agent.\n2 answered: waits = ok\n3 answered: do this instead = ok")
+	if got := p.agents.lastRun(); strings.Contains(got, "> first") {
+		t.Errorf("the next run got the message that was stopped:\n%s", got)
 	}
 }
 
@@ -353,7 +310,7 @@ func TestDiagramMessagesSurviveTheApprovalOfThePrototype(t *testing.T) {
 	b.until(statusWaiting, kickoff.PhasePrototype)
 	p.agents.set(func() { p.agents.replies = `{"2": "blue"}` })
 	b.send("blue")
-	const kept = "1 new: add the bank ! You stopped the agent."
+	const kept = "1 stopped: add the bank ! You stopped the agent."
 	v := b.until(statusWaiting, kickoff.PhasePrototype)
 	wantMessages(t, v, kept+"\n2 answered: blue = blue")
 	if slices.Contains(v.Files, kickoff.ChatFile) || !slices.Contains(v.Unfinished, kickoff.ChatFile) {
@@ -568,7 +525,7 @@ func TestMessagesAreSendableAfterAnyFailure(t *testing.T) {
 }
 
 func TestAnApprovalNeedsEveryMessageDone(t *testing.T) {
-	for state, refused := range map[string]bool{messageNew: true, messageQueued: true, messageSending: true, messageAnswered: false, messageUnanswered: false} {
+	for state, refused := range map[string]bool{messageNew: true, messageQueued: true, messageSending: true, messageAnswered: false, messageUnanswered: false, messageStopped: false, messageIgnored: false} {
 		c := chatStore{list: []message{{ID: 1, Step: kickoff.PhasePrototype, State: state}}}
 		if err := c.refuseUnsent(kickoff.PhasePrototype); (err != nil) != refused {
 			t.Errorf("%s: %v", state, err)

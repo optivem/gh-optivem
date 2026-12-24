@@ -20,6 +20,7 @@ const (
 	messageSend  = "send"  // a new one
 	messageAgain = "again" // one the agent did not finish
 	messageBack  = "back"  // take it back
+	messageStop  = "stop"  // a new one, "Stop and send": it is the first the agent gets after the stop
 )
 
 // messageRequest is what the page posts to send a message or take one back.
@@ -48,7 +49,7 @@ func (s *server) postMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	switch req.Action {
-	case messageSend, messageAgain:
+	case messageSend, messageAgain, messageStop:
 		err = s.session.sendMessage(req)
 	case messageBack:
 		err = s.session.takeBack(req.ID)
@@ -80,16 +81,20 @@ func (s *session) sendMessage(r messageRequest) error {
 		return errors.New("no agent takes messages at this point")
 	}
 	var sent message
+	var warning error
 	err := s.chat.change(func(c *chatStore) error {
-		if r.Action == messageSend {
+		if r.Action != messageAgain {
 			err := c.add(r.message(s.view.Phase, messageQueued))
 			if err == nil {
 				sent = c.list[len(c.list)-1]
+				if r.Action == messageStop {
+					c.putFirst(sent)
+				}
 			}
 			return err
 		}
 		m, err := c.find(r.ID)
-		if err == nil && (m.State != messageNew || m.Step != s.view.Phase) {
+		if err == nil && (!waitsForUser(m.State) || m.Step != s.view.Phase) {
 			err = fmt.Errorf("message %d can't be sent again now", r.ID)
 		}
 		if err != nil {
@@ -97,14 +102,19 @@ func (s *session) sendMessage(r messageRequest) error {
 		}
 		m.State, m.Note = messageQueued, ""
 		sent = *m
+		c.putLast(sent)
 		return nil
 	})
+	if err == nil && r.Action == messageStop && s.halt != nil {
+		warning = s.haltLocked()
+	}
 	if err == nil {
 		err = s.startRound()
 	}
 	s.showChat() // also after an error: the file may have been changed elsewhere
 	agent := s.agent
 	s.mu.Unlock()
+	s.warnUnsaved(warning)
 	if err == nil && agent != nil {
 		s.deliver(agent, sent)
 	}
@@ -150,7 +160,7 @@ func (s *session) takeBack(id int) error {
 	m, err := s.chat.find(id)
 	var agent clauderun.Deliverer
 	if err == nil {
-		if m.State != messageNew && m.State != messageQueued {
+		if !waitsForUser(m.State) && m.State != messageQueued {
 			err = fmt.Errorf("the agent already has message %d", id)
 		} else if m.State == messageQueued {
 			agent = s.agent
@@ -180,7 +190,7 @@ func (s *session) takeBack(id int) error {
 		if err != nil {
 			return err
 		}
-		if m.State != messageNew && m.State != messageQueued {
+		if !waitsForUser(m.State) && m.State != messageQueued {
 			return fmt.Errorf("the agent already has message %d", id)
 		}
 		c.list = slices.DeleteFunc(c.list, func(m message) bool { return m.ID == id })
@@ -193,25 +203,19 @@ func (s *session) takeBack(id int) error {
 	return err
 }
 
-// haltAgent stops the running agent. Its messages are kept, also the waiting
-// ones. A message the user sends after the stop is for the next run.
+// haltAgent stops the running agent. The messages it has read are stopped; the
+// waiting ones, and what the user sends after the stop, are for the next run.
 func (s *session) haltAgent() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.halt == nil {
+		s.mu.Unlock()
 		return errors.New("no agent is running")
 	}
-	if !s.stopping {
-		s.stopping, s.held = true, s.chat.ids(s.view.Phase, messageQueued)
-	}
-	s.halt(errHalted)
+	warning := s.haltLocked()
+	s.showChat()
+	s.mu.Unlock()
+	s.warnUnsaved(warning)
 	return nil
-}
-
-func (s *session) heldBack() []int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.held)
 }
 
 // chatInput is the page's side of a running agent.
@@ -240,19 +244,17 @@ func (c chatInput) Read(id string) {
 	if err != nil {
 		return // not a message of the page
 	}
-	read := func(c *chatStore) error {
+	s.mu.Lock()
+	err = s.note(func(c *chatStore) error {
 		m, err := c.find(n)
 		if err == nil {
 			m.State = messageSending
+			if s.stopping { // it read this at the moment of the stop
+				m.State = messageStopping
+			}
 		}
 		return err
-	}
-	s.mu.Lock()
-	if err = s.chat.change(read); err != nil {
-		// The agent has it, also when that can't be saved now: the end of the run
-		// saves the list again.
-		err = errors.Join(err, read(s.chat))
-	}
+	})
 	s.showChat()
 	s.mu.Unlock()
 	if err != nil {
@@ -313,9 +315,12 @@ func (s *session) takeQueued(ph kickoff.Phase, ids []int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err := s.chat.change(func(c *chatStore) error {
+		alone := len(c.ids(ph, messageQueued)) == 0
 		for i := range c.list {
 			m := &c.list[i]
-			if m.Step == ph && (m.State == messageQueued || m.State == messageNew && slices.Contains(ids, m.ID)) {
+			// One the user stopped goes along only with "Start it again".
+			again := slices.Contains(ids, m.ID) && (m.State == messageNew || m.State == messageStopped && alone)
+			if m.Step == ph && (m.State == messageQueued || again) {
 				m.State, m.Note = messageSending, ""
 			}
 		}
@@ -333,10 +338,13 @@ func (s *session) takeQueued(ph kickoff.Phase, ids []int) (string, error) {
 func (s *session) sending(ph kickoff.Phase) []int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if ph != "" {
-		return s.chat.ids(ph, messageSending)
+	var out []int
+	for _, m := range s.chat.list {
+		if (ph == "" || m.Step == ph) && (m.State == messageSending || m.State == messageStopping) {
+			out = append(out, m.ID)
+		}
 	}
-	return append(s.chat.ids(kickoff.PhasePrototype, messageSending), s.chat.ids(kickoff.PhaseDiagram, messageSending)...)
+	return out
 }
 
 // sendingFeedback is what the agent of ph was told about those messages.
@@ -353,8 +361,7 @@ func (s *session) sendingFeedback(ph kickoff.Phase) string {
 func (s *session) endRun(ph kickoff.Phase, failure error) {
 	sending := len(s.sending(ph)) > 0
 	s.mu.Lock()
-	held := s.held
-	s.agent, s.halt, s.stopping, s.held = nil, nil, false, nil
+	s.agent, s.halt, s.stopping = nil, nil, false
 	var problems []error
 	c := s.chat
 	if c.busy {
@@ -371,8 +378,8 @@ func (s *session) endRun(ph kickoff.Phase, failure error) {
 		sending = sending && err == nil && !changed
 	}
 	c.busy = false
-	if sending || len(held) > 0 {
-		if err := c.roundDone(ph, failure, held); err != nil {
+	if sending {
+		if err := c.roundDone(ph, failure); err != nil {
 			problems = append(problems, fmt.Errorf("%w. The page shows them, with the replies of this round, as long as this command runs", err))
 		}
 	}

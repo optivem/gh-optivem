@@ -10,6 +10,8 @@ header { position: relative; flex: none; display: flex; flex-wrap: wrap; align-i
 
 /* "Approve", or what can be done with an opened step. */
 #approve { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#blocked { flex: 1 1 100%; max-width: 460px; font-size: 14px; color: var(--bad); }
+#blocked ul { max-height: 6.5rem; overflow-y: auto; margin: 0; padding: 3px 0 0 20px; }
 
 /* The history opens over the page, so it moves nothing and adds no scrollbar. */
 #history { position: absolute; z-index: 9; top: 100%; left: 20px; right: 20px; max-height: 50vh; overflow: auto; padding: 12px 20px; background: #fff; border: 1px solid #cfd2db; border-radius: 12px; box-shadow: 0 12px 32px #17191f2e; }

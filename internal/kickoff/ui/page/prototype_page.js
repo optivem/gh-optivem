@@ -112,8 +112,8 @@
       // On an image the attached part is a place, not all of it.
       ...placed(chosen, (part, box) => (image ? round("+", part, box, { background: "#1f4fbf" }) : frame(box, "3px solid #1f4fbf"))),
       ...placed(wanted ? [wanted] : [], (part, box) => (image ? round("", part, box, { background: "#f5b301" }) : frame(box, "4px solid #f5b301"))),
-      ...placed(pins, (pin, box) => round({ answered: "✓", unanswered: "!", new: "!" }[pin.state] || "…", pin, box,
-        { background: { answered: "#17191f", unanswered: "#a32217", new: "#a32217", queued: "#565b69" }[pin.state] || "#1f4fbf" })));
+      ...placed(pins, (pin, box) => round({ answered: "✓", unanswered: "!", new: "!", stopped: "!", ignored: "!" }[pin.state] || "…", pin, box,
+        { background: { answered: "#17191f", unanswered: "#a32217", new: "#a32217", queued: "#565b69", stopped: "#565b69", ignored: "#565b69" }[pin.state] || "#1f4fbf" })));
   }
 
   // back scrolls to where the user was. The page may still be drawing itself,

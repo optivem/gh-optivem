@@ -29,6 +29,13 @@ const (
 	MessageSending = "sending" // the agent has it, and its run is not over
 )
 
+// Unsent reports whether a message in state still needs the user before the
+// approval: the agent did not work on it, and the user did not stop or ignore
+// it.
+func Unsent(state string) bool {
+	return state == MessageNew || state == MessageQueued || state == MessageSending
+}
+
 // WriteRunData replaces a file of the kickoff run-data folder at once, so a
 // failed write leaves the old one as it was.
 func WriteRunData(l Layout, rel string, data []byte) error {
@@ -243,7 +250,7 @@ func dropChat(l Layout) error {
 	return nil
 }
 
-// unsentMessages counts the messages in ChatFile the agent did not work on.
+// unsentMessages counts the messages in ChatFile that are Unsent.
 func unsentMessages(l Layout) (int, error) {
 	data, err := ReadChat(l)
 	if err != nil || data == nil {
@@ -255,7 +262,7 @@ func unsentMessages(l Layout) (int, error) {
 	}
 	n := 0
 	for _, c := range f.Messages {
-		if c.State == MessageNew || c.State == MessageQueued || c.State == MessageSending {
+		if Unsent(c.State) {
 			n++
 		}
 	}

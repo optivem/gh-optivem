@@ -26,6 +26,12 @@ class Element {
       this.set([...this.nodes, n instanceof Element ? n : String(n)]);
     }
   }
+  insertBefore(n, next) {
+    n.remove();
+    n.parent = this;
+    const at = next ? this.nodes.indexOf(next) : this.nodes.length;
+    this.set([...this.nodes.slice(0, at), n, ...this.nodes.slice(at)]);
+  }
   remove() { if (this.parent) this.parent.set(this.parent.nodes.filter((n) => n !== this)); this.parent = null; }
   replaceChildren(...nodes) { [...this.children].forEach((c) => c.remove()); this.set([]); this.append(...nodes); }
   setAttribute(name, value) { this.attributes[name] = String(value); }

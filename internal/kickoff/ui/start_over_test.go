@@ -128,7 +128,7 @@ func TestStartThePrototypeAgainOnThePage(t *testing.T) {
 	}
 
 	v := b.startOver()
-	for _, want := range []string{"docs/prototype/index.html (never committed to git, can't be restored)", kickoff.ChatFile + " (the agent did not work on 1 message; never committed"} {
+	for _, want := range []string{"docs/prototype/index.html (never committed to git, can't be restored)", kickoff.ChatFile + " (never committed"} {
 		if !strings.Contains(v.Notes, want) {
 			t.Errorf("the list misses %q:\n%s", want, v.Notes)
 		}

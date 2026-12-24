@@ -23,7 +23,7 @@ const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "protot
     b.render(state());
     shows("");
     assert.equal($("draft").getAttribute("aria-describedby"), "dictate");
-    assert.deepEqual($("compose").querySelectorAll("button").map((e) => e.getAttribute("aria-label")), ["Send"], "a button besides Send");
+    assert.deepEqual($("compose").querySelectorAll("button").filter((e) => !e.hidden).map((e) => e.getAttribute("aria-label")), ["Send"], "a button besides Send");
 
     // An error.
     $("draft").value = "larger";

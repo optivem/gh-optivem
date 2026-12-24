@@ -89,7 +89,7 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 		t.Errorf("an approval was recorded:\n%s", got)
 	}
 
-	const list = "1 answered: make it blue\nand larger = It is blue.\n2 new: waits ! You stopped the agent.\n3 new: and faster ! " + savedNote
+	const list = "1 answered: make it blue\nand larger = It is blue.\n2 stopped: waits ! You stopped the agent.\n3 new: and faster ! " + savedNote
 	other := p.clone()
 	b = other.open()
 	v = b.until(statusWaiting, kickoff.PhasePrototype)
@@ -125,7 +125,7 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 	git(t, p.root, "pull", "-q", "--ff-only", other.root, "HEAD")
 	b = p.open()
 	v = b.until(statusWaiting, kickoff.PhasePrototype)
-	wantMessages(t, v, "1 answered: make it blue\nand larger = It is blue.\n2 new: waits ! You stopped the agent.")
+	wantMessages(t, v, "1 answered: make it blue\nand larger = It is blue.\n2 stopped: waits ! You stopped the agent.")
 	b.mustPost(messageRequest{Action: messageBack, ID: 2})
 	if v = b.refresh(); strings.Join(v.Files, ",") != kickoff.ChatFile+","+kickoff.ProgressFile {
 		t.Errorf("the approval's files: %v", v.Files)

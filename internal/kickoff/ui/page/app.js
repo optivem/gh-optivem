@@ -99,7 +99,7 @@ function escapePressed(mayStop) {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !e.isComposing) escapePressed(true);
+  if (e.key === "Escape" && !e.isComposing && !e.repeat) escapePressed(true);
   if (e.key?.toLowerCase() === "i" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && shownName === "prototype") {
     e.preventDefault();
     toggleMode();

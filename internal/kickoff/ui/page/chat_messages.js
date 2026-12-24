@@ -11,14 +11,17 @@ function drawMessages(state) {
   for (const [id, item] of messageItems) {
     if (!all.some((m) => m.id === id)) { item.el.remove(); messageItems.delete(id); }
   }
+  let place = 0;
   for (const m of all) {
     const key = JSON.stringify([m, whereOf(m), state.status === "failed", Boolean(state.chat)]);
     let item = messageItems.get(m.id);
     if (!item) {
       item = { el: h("article", {}) };
       messageItems.set(m.id, item);
-      $("messages").append(item.el);
     }
+    // A message can move before the ones that wait. The others stay where they
+    // are, so a focused button keeps its focus.
+    if ($("messages").children[place++] !== item.el) placeMessage(item.el, place - 1);
     if (item.key === key) continue;
     if (m.reply && item.key) say(m.reply);
     item.key = key;
@@ -27,6 +30,20 @@ function drawMessages(state) {
   }
   drawHello(state, all.length);
   return atEnd || all.length > before;
+}
+
+function placeMessage(el, at) {
+  const box = $("messages"), others = [...box.children].filter((other) => other !== el);
+  box.insertBefore(el, others[at] || null);
+}
+
+// showMessage scrolls the chat to a message.
+function showMessage(id) {
+  const el = messageItems.get(id)?.el;
+  if (!el) return;
+  el.tabIndex = -1;
+  el.scrollIntoView({ block: "center" });
+  el.focus({ preventScroll: true });
 }
 
 // whereOf says what a message is about.
@@ -42,6 +59,9 @@ function messageNodes(m, state) {
   const again = state.chat && !state.opened && state.status !== "failed" ? button("Send it again", () => changeMessage({ action: "again", id: m.id }), "link") : null;
   const back = state.chat ? button("Take it back", () => takeBack(m), "link") : null;
   const foot = {
+    stopping: ["Stopping ..."],
+    stopped: [m.note + " ", again, " ", back],
+    ignored: ["Ignored: the agent does not get it. ", again, " ", back],
     queued: ["Waiting for the agent. ", back],
     sending: ["The agent has it."],
     new: [(m.note || "Not sent.") + " ", again, " ", back],

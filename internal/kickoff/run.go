@@ -53,6 +53,8 @@ type Options struct {
 	// case diagram agents read them. Empty means none given.
 	Mockups     string
 	MockupsAsIs bool // use Mockups as they are: no agent runs on them
+	// MockupsAsked says that the user was asked about their own mockups already.
+	MockupsAsked bool
 	// FromScratch, with Redo set to the prototype, replaces them instead of
 	// improving them; Yes confirms the deletion without a question.
 	FromScratch bool
@@ -100,7 +102,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil || stop {
 		return err
 	}
-	askMockups := o.Mockups == "" && !o.FromScratch // starting over has asked already
+	askMockups := o.Mockups == "" && !o.FromScratch && !o.MockupsAsked // starting over has asked already
 
 	described := false // this run wrote the description the user gave it
 	for step := 0; step < 64; step++ {
