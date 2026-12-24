@@ -537,6 +537,11 @@ func approve(o Options, prog *Progress, ph Phase) error {
 	if o.User == "" {
 		return errNoApprover
 	}
+	if o.commitsOnApproval() {
+		if err := refuseIgnored(o, ph); err != nil {
+			return fmt.Errorf("%s is not approved: %w", ph, err)
+		}
+	}
 	if err := prog.Approve(o.Layout, ph, o.User, o.Now()); err != nil {
 		return err
 	}

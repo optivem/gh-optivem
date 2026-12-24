@@ -24,6 +24,9 @@ type Committer interface {
 	Commit(files []string, message string) (string, error)
 	// Tracked reports whether git knows the file.
 	Tracked(file string) (bool, error)
+	// Ignored returns those of the repo-relative files, existing or not, that
+	// git ignores and doesn't track, so a commit leaves them out.
+	Ignored(files []string) ([]string, error)
 }
 
 // GitCommitter is the Committer over the project's git clone.
@@ -61,6 +64,18 @@ func (g GitCommitter) Dirty(paths []string) ([]string, error) {
 func (g GitCommitter) Tracked(file string) (bool, error) {
 	out, err := g.git("", "ls-files", "-z", "--", ":(top,literal)"+file)
 	return out != "", err
+}
+
+func (g GitCommitter) Ignored(files []string) ([]string, error) {
+	out, err := g.git(strings.Join(files, "\x00"), "check-ignore", "-z", "--stdin")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 { // none of them
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), nil
 }
 
 func (g GitCommitter) Commit(files []string, message string) (string, error) {
@@ -161,6 +176,50 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	return files, nil
 }
 
+// refuseIgnored returns an error that names the files of the steps up to ph
+// that git ignores: a commit would leave them out without a word, and a fresh
+// clone would miss them. System files are left out on purpose.
+func refuseIgnored(o Options, ph Phase) error {
+	failed := func(err error) error {
+		return fmt.Errorf("check whether git ignores a %s file: %w", ph, err)
+	}
+	files := []string{ProductFile, ProgressFile}
+	folders := []string{MockupsDir}
+	if ph != PhaseMockup {
+		files = append(files, o.Layout.DiagramFile())
+	}
+	if ph == PhaseUseCases {
+		folders = append(folders, o.Layout.UseCasesRel())
+	}
+	for _, dir := range folders {
+		found, err := walkFiles(o.Layout.Abs(dir))
+		if err != nil {
+			return failed(err)
+		}
+		for _, f := range found {
+			rel, err := filepath.Rel(o.Layout.Root, f)
+			if err != nil {
+				return failed(err)
+			}
+			if rel = filepath.ToSlash(rel); !isSystemFile(strings.TrimPrefix(rel, dir+"/")) {
+				files = append(files, rel)
+			}
+		}
+	}
+	ignored, err := o.Commits.Ignored(files)
+	if err != nil {
+		return failed(err)
+	}
+	if len(ignored) == 0 {
+		return nil
+	}
+	names := strings.Join(ignored[:min(len(ignored), manyFiles)], ", ")
+	if more := len(ignored) - manyFiles; more > 0 {
+		names += fmt.Sprintf(" and %d more", more)
+	}
+	return fmt.Errorf("git ignores %s, so the commit would miss it. Change the rule that ignores it (`git check-ignore -v %s` shows it), then answer again", names, ignored[0])
+}
+
 // filesToApprove lists the files that approving ph will commit, sorted. The
 // approval itself changes the progress file, so that one is always in, and the
 // approval of the mockups removes the comments on them.
@@ -210,6 +269,9 @@ func commitUnfinished(o Options, ph Phase, shown []string) (problem string) {
 		problem := fmt.Sprintf("Nothing was committed, so kickoff did not stop: %v", err)
 		fmt.Fprintln(o.Stdout, problem)
 		return problem
+	}
+	if err := refuseIgnored(o, ph); err != nil {
+		return failed(err)
 	}
 	files, err := unfinishedFiles(o, ph)
 	if err != nil {
