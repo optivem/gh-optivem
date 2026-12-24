@@ -9,8 +9,8 @@ import (
 )
 
 // How far each use case is, from its story tickets. The tickets are read when
-// the page is loaded and when a step is opened, never while the page waits for
-// news.
+// the page is loaded and when a step is opened. While the page waits for news
+// they are read only once: when the diagram gets its first use cases.
 
 // Variables so tests can change them.
 var (
@@ -73,12 +73,14 @@ func (s *session) readStories() {
 	}()
 }
 
-// useCaseStates reads the files as they are now, and no tickets.
+// useCaseStates reads the files as they are now, and starts reading the tickets
+// when that never happened.
 func (s *session) useCaseStates() useCaseStates {
 	s.mu.Lock()
 	r := s.stories
 	s.mu.Unlock()
 	if !r.have {
+		s.readStories()
 		return useCaseStates{}
 	}
 	if there, err := kickoff.NumberedUseCases(s.layout); err == nil && !there {

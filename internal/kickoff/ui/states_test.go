@@ -2,7 +2,9 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -107,5 +109,27 @@ func TestTicketsAreNotReadBeforeThereAreUseCases(t *testing.T) {
 	b := p.open()
 	if v := b.mockups(); gh.called() != 0 || v.UseCases != nil || v.Unread != "" {
 		t.Errorf("%d calls, %+v", gh.called(), v.useCaseStates)
+	}
+}
+
+func TestTheStatesComeWhenTheDiagramIsMade(t *testing.T) {
+	p := describedProject(t)
+	p.opts.Publisher = kickoff.GitHubPublisher{GH: &storyGH{out: doneStory}, Repo: "acme/shop"}
+	b := p.open()
+	v := b.mockups()
+	b.mustAnswer(answerApprove, "")
+	// The page only waits for news: it is not loaded again and opens no step.
+	for deadline := time.Now().Add(30 * time.Second); len(v.UseCases) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatalf("no states at %s %s: %+v", v.Status, v.Phase, v.useCaseStates)
+		}
+		code, body := b.request("GET", fmt.Sprintf("%s/api/state?seen=%d", b.base, v.Version), b.secret, "", nil)
+		v = view{}
+		if err := json.Unmarshal([]byte(body), &v); code != 200 || err != nil {
+			t.Fatalf("state: %d %s (%v)", code, body, err)
+		}
+	}
+	if v.UseCases[0].ID != "UC-001" {
+		t.Errorf("states: %+v", v.useCaseStates)
 	}
 }
