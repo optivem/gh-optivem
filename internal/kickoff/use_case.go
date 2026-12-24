@@ -152,19 +152,24 @@ func RunNarrative(ctx context.Context, o Options, id string) error {
 }
 
 // loadUseCaseProgress loads the approvals, with an earlier kickoff's one
-// approval over all use cases recorded for each of them. That is saved right
-// away: building a story changes its use case, and the others have to stay
-// approved then.
+// approval over all use cases, or its mark that they come from replaced mockups,
+// recorded for each of them. That is saved right away: building a story changes
+// its use case, and the others have to stay approved then; and a use case
+// written from now on does not come from the replaced mockups.
 func loadUseCaseProgress(o Options) (*Progress, error) {
 	prog, err := LoadProgress(o.Layout)
 	if err != nil {
 		return nil, err
 	}
 	split, err := prog.splitUseCases(o.Layout)
-	if err != nil || !split {
+	if err != nil || !split && !prog.converted {
 		return prog, err
 	}
-	fmt.Fprintf(o.Stdout, "Recorded kickoff's approval of the use cases for each of them in %s; it goes with your next commit.\n", ProgressFile)
+	if split {
+		fmt.Fprintf(o.Stdout, "Recorded kickoff's approval of the use cases for each of them in %s; it goes with your next commit.\n", ProgressFile)
+	} else {
+		fmt.Fprintf(o.Stdout, "Recorded which use cases come from earlier mockups in %s; it goes with your next commit.\n", ProgressFile)
+	}
 	return prog, prog.Save(o.Layout)
 }
 

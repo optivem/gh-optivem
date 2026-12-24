@@ -176,6 +176,9 @@ func TestRedoDiagram_LeavesTheUseCasesAlone(t *testing.T) {
 	if strings.Join(f.ran, ",") != AgentDiagramWriter || !strings.Contains(f.out.String(), "still fit the diagram: docs/use-cases/UC-001-book.md\n") {
 		t.Fatalf("agents %v\n%s", f.ran, f.out.String())
 	}
+	if !strings.Contains(f.vars["feedback"], "keeps its UC-NNN number") { // the approvals are kept by number
+		t.Errorf("the agent may renumber the use cases: %q", f.vars["feedback"])
+	}
 	if prog := mustLoadProgress(t, l); prog.UseCases["UC-001"].By != "anna" || len(prog.Approvals) != 1 {
 		t.Errorf("progress %+v", prog)
 	}

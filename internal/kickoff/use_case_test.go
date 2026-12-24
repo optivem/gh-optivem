@@ -604,6 +604,37 @@ func TestNarrative_SaysThatItComesFromReplacedMockups(t *testing.T) {
 	f.mustRun(t, RunNarrative, "UC-001", "")
 }
 
+// A use case written now comes from the current mockups, also when an earlier
+// kickoff left its use cases marked as outdated.
+func TestNarrative_NewUseCaseIsNotFromReplacedMockups(t *testing.T) {
+	const notice = "from earlier mockups"
+	f := outdatedUseCases(t)
+	if err := os.Remove(f.Layout.Abs("docs/use-cases/UC-003-book.md")); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(t, RunNarrative, "UC-003", "\n") // written, and stopped at the question
+	f.Approve, f.Interactive = true, false
+	if out := f.mustRun(t, RunNarrative, "UC-003", ""); strings.Contains(out, notice) || !strings.Contains(out, "Approved UC-003") {
+		t.Errorf("not approved as current:\n%s", out)
+	}
+	_, err := f.run(RunNarrative, "UC-001", "")
+	wantRefusal(t, err, notice, "--approve")
+}
+
+// The approval's commit would miss the file.
+func TestNarrative_IsNotApprovedWhenGitIgnoresIt(t *testing.T) {
+	const file = "docs/use-cases/UC-003-book.md"
+	f := newUseCaseFlow(t)
+	write(t, f.Layout.Root, file, narrativeOf("UC-003"))
+	write(t, f.Layout.Root, ".git/info/exclude", "UC-003-*.md\n")
+	f.Approve, f.Interactive = true, false
+	_, err := f.run(RunNarrative, "UC-003", "")
+	wantRefusal(t, err, "UC-003 is not approved", "git ignores "+file)
+	if prog := mustLoadProgress(t, f.Layout); len(prog.UseCases) != 0 {
+		t.Errorf("approved: %+v", prog.UseCases)
+	}
+}
+
 func TestUseCase_SaysWhyKickoffsApprovalNoLongerCounts(t *testing.T) {
 	f := newUseCaseFlow(t)
 	l := f.Layout

@@ -47,6 +47,9 @@ type Progress struct {
 	OldMockups []string `yaml:"use-cases-from-old-mockups,omitempty"`
 	// Ticket is the ticket that shows the progress, as owner/repo#number.
 	Ticket string `yaml:"progress-ticket,omitempty"`
+	// converted is true when LoadProgress turned an earlier kickoff's outdated
+	// use cases into OldMockups and the file does not say so yet.
+	converted bool
 }
 
 // LoadProgress reads the progress file. A missing file is an empty Progress;
@@ -87,6 +90,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 	}
 	if i := slices.Index(p.Outdated, Phase(legacyUseCases)); i >= 0 { // noted for each use case instead
 		p.Outdated = slices.Delete(p.Outdated, i, i+1)
+		p.converted = true
 		if err := p.markOldMockups(l); err != nil {
 			return nil, err
 		}

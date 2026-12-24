@@ -401,6 +401,10 @@ func generatePhase(ctx context.Context, o Options, prog *Progress, ph Phase, sta
 	return nil
 }
 
+// keepNumbers goes to the diagram's agent: approvals of use cases are kept by
+// their number.
+const keepNumbers = "A use case that is still in the diagram keeps its UC-NNN number, and a new one gets a number that was never used."
+
 // remakeDiagram runs the diagram's agent again on the mockups that changed
 // since it was made, and says so when the agent left it as it was.
 func remakeDiagram(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
@@ -409,7 +413,7 @@ func remakeDiagram(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 		return err
 	}
 	fmt.Fprintln(o.Stdout, "It makes the use case diagram again, because the mockups changed.")
-	note := "The mockups changed. The existing use case diagram came from the old mockups: write all of it again from the current ones and keep nothing that only the old mockups showed. A use case that is still in it keeps its UC-NNN number, and a new one gets a number that was never used."
+	note := "The mockups changed. The existing use case diagram came from the old mockups: write all of it again from the current ones and keep nothing that only the old mockups showed. " + keepNumbers
 	if err := runPhaseAgent(ctx, o, prog, ph, strings.TrimSpace(note+"\n\n"+feedback)); err != nil {
 		return err
 	}
@@ -427,6 +431,15 @@ func remakeDiagram(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 // runPhaseAgent runs the phase's agent with feedback.
 func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
 	o.showProgress(ctx, prog, ph, false)
+	if ph == PhaseDiagram && !strings.Contains(feedback, keepNumbers) {
+		written, err := WrittenUseCases(o.Layout)
+		if err != nil {
+			return err
+		}
+		if len(written) > 0 {
+			feedback = strings.TrimSpace(feedback + "\n\n" + keepNumbers)
+		}
+	}
 	if err := o.Agents.Run(withNotices(ctx, o.Stdout), agentFor(ph), agentVars(o.Layout, feedback)); err != nil {
 		return err
 	}
