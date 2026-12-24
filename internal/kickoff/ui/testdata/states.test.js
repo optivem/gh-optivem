@@ -26,8 +26,8 @@ function open(at, more) {
   b.draw(more);
   return b;
 }
-const atMockups = ["place  order, Done", "Pay, Building", "Log In", "Send Gift", "Track Order", "Log In", "Change Price, Nothing yet"];
-const atDiagram = ["Place Order, Done", "Pay, Building", "Log In, Stories", "Change Price, Nothing yet", "Track Order, Done", "Track Order"];
+const atMockups = ["place  order, Done", "Pay, Building", "Log In", "Send Gift", "Track Order", "Log In", "Change Price, No stories yet"];
+const atDiagram = ["Place Order, Done", "Pay, Building", "Log In, Stories", "Change Price, No stories yet", "Track Order, Done", "Track Order"];
 
 (async () => {
   { // At the mockups. A title that is on one side more than once, or not on the other, gets no state.
@@ -56,6 +56,27 @@ const atDiagram = ["Place Order, Done", "Pay, Building", "Log In, Stories", "Cha
     await settled();
     b.settle();
     assert.deepEqual(b.uses(), atMockups);
+  }
+
+  for (const at of [mockups, diagram]) { // No use case has a story: no states and no count, until one has.
+    const none = useCases.map(({ id, titles }) => ({ id, titles, state: "none" })), b = open(at), plain = b.uses();
+    b.draw({ version: 2, useCases: none });
+    assert.deepEqual(b.uses(), plain);
+    assert.equal(b.document.querySelector("#nav .badge"), null);
+    assert.doesNotMatch(b.text("nav"), /use cases done|stories/i);
+
+    b.draw({ version: 3, useCases: [...none.slice(0, 5), useCases[5]], useCasesUnclear: ["The state of UC-006 can't be told: x."] });
+    assert.deepEqual(b.uses(), plain);
+    assert.match(b.text("nav"), /The state of UC-006 can't be told: x\./);
+    assert.doesNotMatch(b.text("nav"), /use cases done/);
+
+    b.draw({ version: 4, useCases: none, useCasesUnread: "gh issue list: no network" });
+    assert.deepEqual(b.uses(), plain);
+    assert.match(b.text("nav"), /The story tickets could not be read.*no network/s);
+
+    b.draw({ version: 5, useCases: [none[0], { ...none[1], state: "stories" }, ...none.slice(2)] });
+    assert.ok(b.uses().includes("Pay, Stories") && b.uses().includes("Change Price, No stories yet"));
+    assert.match(b.text("nav"), /0 of 6 use cases done/);
   }
 
   for (const at of [mockups, diagram]) { // The tickets arrive, and then can't be read any more.

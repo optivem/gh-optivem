@@ -4,7 +4,7 @@
 // every step, also at an opened one.
 
 const progressWords = {
-  none: ["Nothing yet", "No stories are written yet"],
+  none: ["No stories yet", "No story ticket exists for it yet"],
   stories: ["Stories", "Its stories are written, none is started"],
   building: ["Building", "It is being built"],
   done: ["Done", "Every story is done. The mockup was the plan; the real product may look different by now"],
@@ -23,9 +23,13 @@ function useCaseOf(title) {
 
 const useCaseById = (id) => (current.useCases || []).find((u) => u.id === id);
 
+// anyStories tells whether a use case has a story ticket. Until then every
+// state would be the same, so the page shows none.
+const anyStories = () => (current.useCases || []).some((u) => u.state && u.state !== "none");
+
 // addState puts the state of a use case at its button; without one it adds nothing.
 function addState(entry, useCase) {
-  const words = progressWords[useCase?.state];
+  const words = anyStories() && progressWords[useCase?.state];
   if (words) entry.append(h("span", { className: "badge " + useCase.state, title: words[1] + "." }, h("span", { className: "sr" }, ", "), words[0]));
   return entry;
 }
@@ -37,11 +41,11 @@ function progressSummary() {
       h("p", {}, "So the page can't show how far each use case is. Load the page again to try it once more."), h("pre", {}, current.useCasesUnread))];
   }
   const all = current.useCases || [], done = all.filter((u) => u.state === "done").length;
-  if (!all.length) return [];
+  const unclear = (current.useCasesUnclear || []).map((why) => h("p", { className: "soft" }, why));
+  if (!anyStories()) return unclear.length ? [h("div", { className: "sum" }, unclear)] : [];
   const bar = h("progress", { max: all.length, value: done });
   bar.setAttribute("aria-label", "Use cases done");
-  return [h("div", { className: "sum" }, h("strong", {}, `${done} of ${all.length} use cases done`), bar,
-    (current.useCasesUnclear || []).map((why) => h("p", { className: "soft" }, why)))];
+  return [h("div", { className: "sum" }, h("strong", {}, `${done} of ${all.length} use cases done`), bar, unclear)];
 }
 
 // planNote is for the mockups of a use case that is built.
