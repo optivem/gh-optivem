@@ -85,7 +85,10 @@ jobs:
   #          smoke + acceptance matrices (the greeter `init` tests) as requested.
   #   fast — ATDD-only diff since the last release: release with the previous
   #          release's shop pin, so `init` output never changes on the fast
-  #          track. The commit stage (incl. the testdata/ fixture checks) runs.
+  #          track. Only the fast-release job runs: it takes the result of
+  #          the commit stage's push run (incl. the testdata/ fixture checks)
+  #          and releases without an RC (optivem/gh-optivem#608). A nightly
+  #          run never picks fast, so fast releases start by hand only.
   #   none — nothing to do: no releasable change (manual) or, nightly, no new
   #          shop release and no scaffolding/shared change. Every later job skips.
   # Path rules live in internal/releasetrack (unit-tested in the commit stage).
@@ -311,7 +314,7 @@ jobs:
               echo "- Full track: the shop pin moves (to shop-tag, else the latest optivem/greeter meta-v* release)."
             fi
             if [ "$TRACK" = "fast" ]; then
-              echo "- Runs: commit stage only (the fast track skips the smoke + acceptance matrices)."
+              echo "- Runs: fast release only (no RC, no smoke + acceptance matrices): the commit stage must have passed on the push of this commit."
             elif [ "$TRACK" = "full" ]; then
               echo "- Runs: commit stage, then the smoke + acceptance matrices (the \`init\` tests against greeter) as requested."
             fi
@@ -323,7 +326,7 @@ jobs:
   preflight:
     name: Preflight
     needs: pick-gate
-    if: ${{ !inputs.debug-shop-head && needs.pick-gate.outputs.track != 'none' }}
+    if: ${{ !inputs.debug-shop-head && needs.pick-gate.outputs.track == 'full' }}
     runs-on: ubuntu-latest
     outputs:
       shop-release-exists: ${{ steps.check-shop.outputs.exists }}
@@ -338,11 +341,11 @@ jobs:
   # Source-health gate: build, vet, and unit-test gh-optivem itself before
   # burning the smoke/acceptance matrices. Catches things like unresolved
   # merge-conflict markers on main that would otherwise fail every matrix leg
-  # at the build step.
+  # at the build step. The fast track doesn't run it again (see fast-release).
   commit-stage:
     name: Commit Stage
     needs: pick-gate
-    if: needs.pick-gate.outputs.track != 'none'
+    if: needs.pick-gate.outputs.track == 'full'
     uses: ./.github/workflows/gh-commit-stage.yml
     permissions:
       contents: read
@@ -354,7 +357,7 @@ jobs:
     if: >-
       ${{ !failure() && !cancelled() &&
       needs.pick-gate.result == 'success' &&
-      needs.pick-gate.outputs.track != 'none' &&
+      needs.pick-gate.outputs.track == 'full' &&
       (inputs.debug-shop-head || needs.preflight.outputs.shop-release-exists == 'true') }}
     runs-on: ubuntu-latest
     permissions:
@@ -588,34 +591,24 @@ jobs:
 
       - name: Resolve latest meta-v* shop tag
         id: shop-tag-latest
-        if: inputs.shop-tag == '' && steps.mode.outputs.head-mode != 'true' && needs.pick-gate.outputs.track != 'fast'
+        if: inputs.shop-tag == '' && steps.mode.outputs.head-mode != 'true'
         uses: optivem/actions/resolve-latest-prerelease-tag@v1
         with:
           repository: optivem/greeter
           tag-prefix: meta-v
 
-      # Fast track keeps the previous release's shop pin (read by the pick
-      # gate from that release's commit statuses) instead of moving to the
-      # latest meta-v* release, so a fast release never changes what `init`
-      # scaffolds. The pinned tag may be empty; the SHA is what gets baked in.
       - id: shop-tag
         if: steps.mode.outputs.head-mode != 'true'
         shell: bash
         env:
-          FAST: ${{ needs.pick-gate.outputs.track == 'fast' }}
-          PINNED: ${{ needs.pick-gate.outputs.pinned-shop-tag }}
           EXPLICIT: ${{ inputs.shop-tag }}
           LATEST: ${{ steps.shop-tag-latest.outputs.tag }}
         run: |
-          if [ "$FAST" = "true" ]; then
-            TAG="$PINNED"
-          else
-            TAG="${EXPLICIT:-$LATEST}"
-          fi
+          TAG="${EXPLICIT:-$LATEST}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - id: shop-sha-resolved
-        if: steps.mode.outputs.head-mode != 'true' && needs.pick-gate.outputs.track != 'fast'
+        if: steps.mode.outputs.head-mode != 'true'
         uses: optivem/actions/resolve-commit@v1
         with:
           repository: optivem/greeter
@@ -625,18 +618,11 @@ jobs:
         if: steps.mode.outputs.head-mode != 'true'
         shell: bash
         env:
-          FAST: ${{ needs.pick-gate.outputs.track == 'fast' }}
-          PINNED: ${{ needs.pick-gate.outputs.pinned-shop-sha }}
-          RESOLVED: ${{ steps.shop-sha-resolved.outputs.sha }}
+          SHA: ${{ steps.shop-sha-resolved.outputs.sha }}
         run: |
           set -euo pipefail
-          if [ "$FAST" = "true" ]; then
-            SHA="$PINNED"
-          else
-            SHA="$RESOLVED"
-          fi
           if [ -z "$SHA" ]; then
-            echo "::error::Shop SHA is empty (fast track: $FAST). The pick gate or resolve-commit should have produced one."
+            echo "::error::Shop SHA is empty. The resolve-commit step should have produced one."
             exit 1
           fi
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
@@ -659,11 +645,10 @@ jobs:
       #   binary-level regressions are caught by gh-post-release-stage.yml's
       #   cross-OS install matrix; Windows hosted runners have no Docker so
       #   they cannot exercise the docker-compose-based local-test path anyway.
-      # Fast track (pick gate) forces both matrix modes to none.
       - id: smoke-matrix
         shell: bash
         env:
-          MODE: ${{ needs.pick-gate.outputs.track == 'fast' && 'none' || inputs.smoke-mode }}
+          MODE: ${{ inputs.smoke-mode }}
         run: |
           set -euo pipefail
           case "$MODE" in
@@ -691,7 +676,7 @@ jobs:
       - id: matrix
         shell: bash
         env:
-          MODE: ${{ needs.pick-gate.outputs.track == 'fast' && 'none' || inputs.acceptance-mode }}
+          MODE: ${{ inputs.acceptance-mode }}
           SMOKE_MATRIX: ${{ steps.smoke-matrix.outputs.matrix }}
           LEVEL: ${{ inputs.verify-level }}
           SMOKE_LEVEL: ${{ inputs.smoke-verify-level }}
@@ -836,12 +821,11 @@ jobs:
   create-prerelease:
     name: Create Prerelease
     needs: [pick-gate, commit-stage, check, smoke, run]
-    # !failure() && !cancelled() (not success()) so smoke and run can be skipped (smoke-mode=none, acceptance-mode=none, fast track)
+    # !failure() && !cancelled() (not success()) so smoke and run can be skipped (smoke-mode=none, acceptance-mode=none)
     # when the shop-tag has already been verified manually or when recovering from a
     # stuck release. needs.check.outputs.release-mode is the single "should publish"
     # signal: false in HEAD mode, at non-release verify-levels, or when skip-prerelease=true.
-    # commit-stage must have passed: on the fast track it (with the testdata/
-    # fixture checks) is the only gate.
+    # commit-stage must have passed; it is skipped on the fast track, which cuts no RC (see fast-release).
     if: >-
       ${{ !failure() && !cancelled() &&
       needs.commit-stage.result == 'success' &&
@@ -934,8 +918,8 @@ jobs:
   # GoReleaser step would otherwise race with gh-release-stage's own GoReleaser
   # and bump-version push-to-main.
   # Releases are automatic on purpose (continuous deployment): the full acceptance pipeline is the gate,
-  # and no human approves the release. On the pick gate's fast track (ATDD-only changes), and with
-  # debug-skip-tests, the `init` tests are skipped, so the commit stage is the gate there.
+  # and no human approves the release. With debug-skip-tests the `init` tests are skipped, so the commit
+  # stage is the gate there. The fast track releases from its own job (fast-release), without an RC.
   # Needs a PAT (WORKFLOW_TOKEN) — GITHUB_TOKEN cannot start downstream workflow runs.
   trigger-gh-release-stage:
     name: Trigger gh-release-stage
@@ -960,9 +944,102 @@ jobs:
             echo "- version: \`${RC_VERSION}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The fast track, in one job to save runner startups: releases this commit without building an RC first
+  # (optivem/gh-optivem#608). The gate is the push run of gh-commit-stage on exactly this commit.
+  # The two commit statuses hold the template pin: gh-release-stage bakes it into the binary and refuses a commit
+  # without them, and the next pick gate reads them. So they are recorded only after the commit stage passed.
+  fast-release:
+    name: Fast Release
+    needs: pick-gate
+    if: needs.pick-gate.outputs.track == 'fast'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+      statuses: write
+    steps:
+      - name: Ensure Environment Variables Defined
+        uses: optivem/actions/validate-env-vars-defined@v1
+        with:
+          names: |
+            WORKFLOW_TOKEN
+        env:
+          WORKFLOW_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
+
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Require the commit stage's push run to have passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/require-commit-stage.sh "$GITHUB_SHA"
+
+      # As in check on the full track: nothing is released at another verify-level or with skip-prerelease, and an
+      # already released VERSION ends the run without failing it.
+      - name: Check version not already released
+        id: version
+        shell: bash
+        env:
+          PUBLISH: ${{ inputs.verify-level == 'release' && !inputs.skip-prerelease }}
+        run: |
+          set -euo pipefail
+          tag="v$(tr -d '[:space:]' < VERSION)"
+          existing=$(git tag -l "$tag")
+          release=true
+          if [ "$PUBLISH" != "true" ]; then
+            release=false
+            reason="the caller asked for no release (verify-level or skip-prerelease)"
+          elif [ -n "$existing" ]; then
+            release=false
+            reason="version $tag (from VERSION) is already released; VERSION is bumped automatically after a release"
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          if [ "$release" = "false" ]; then
+            echo "Nothing released: $reason." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Nothing released: $reason."
+          fi
+
+      - name: Resolve Shop Tag
+        id: shop-tag
+        if: steps.version.outputs.release == 'true'
+        uses: optivem/actions/resolve-latest-tag-from-sha@v1
+        with:
+          repository: optivem/greeter
+          commit-sha: ${{ needs.pick-gate.outputs.pinned-shop-sha }}
+          pattern: 'meta-v*'
+
+      - name: Record Acceptance-Stage Passed
+        if: steps.version.outputs.release == 'true'
+        uses: optivem/actions/create-commit-status@v1
+        with:
+          context: acceptance-stage
+          description: ${{ needs.pick-gate.outputs.pinned-shop-sha }}
+
+      - name: Record Shop Tag
+        if: steps.version.outputs.release == 'true'
+        uses: optivem/actions/create-commit-status@v1
+        with:
+          context: shop-tag
+          description: ${{ steps.shop-tag.outputs.tag }}
+
+      # A PAT, as in trigger-gh-release-stage.
+      - name: Dispatch gh-release-stage
+        if: steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "Dispatching gh-release-stage.yml with commit=${GITHUB_SHA}"
+          gh workflow run gh-release-stage.yml -f commit="${GITHUB_SHA}"
+          echo "Dispatched gh-release-stage for commit \`${GITHUB_SHA}\` (no RC)." >> "$GITHUB_STEP_SUMMARY"
+
   summary:
     name: Summary
-    needs: [smoke, run, create-prerelease]
+    needs: [smoke, run, create-prerelease, fast-release]
     if: always()
     runs-on: ubuntu-latest
     permissions:

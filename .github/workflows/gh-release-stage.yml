@@ -1,15 +1,23 @@
 name: gh-release-stage
 
-# Promotes an RC prerelease to a final release. Releases are automatic on purpose (continuous deployment):
+# Promotes an RC prerelease to a final release, or on the fast track releases a commit that has no RC (input `commit`,
+# optivem/gh-optivem#608). Releases are automatic on purpose (continuous deployment):
 # _gh-acceptance-pipeline dispatches this workflow after every RC prerelease. The full acceptance pipeline is
-# the gate, and no human approves the release. That pipeline's fast track (ATDD-only changes) and its
-# debug-skip-tests input skip the `init` tests, so the commit stage is the gate there.
+# the gate, and no human approves the release. Its debug-skip-tests input skips the `init` tests, so the commit stage
+# is the gate there. Its fast track (ATDD-only changes, started by hand) dispatches this workflow with the commit once
+# the commit stage passed on it. Either way the template pin comes from the commit's statuses, which that pipeline
+# records only after its gate passed; a commit without them is refused.
 
 on:
   workflow_dispatch:
     inputs:
       version:
         description: 'RC version to promote (e.g., v1.3.2-rc.1). Empty = latest RC.'
+        required: false
+        default: ''
+        type: string
+      commit:
+        description: 'Fast track: full SHA of the commit to release as the version in its VERSION file, without an RC. Set by gh-acceptance-stage; excludes version.'
         required: false
         default: ''
         type: string
@@ -40,14 +48,38 @@ jobs:
         env:
           WORKFLOW_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}
 
+      # On the fast track the commit itself, for its VERSION. Empty = the ref this run started on.
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit }}
 
+      # On the fast track there is no RC: version is the final version and sha the commit.
       - id: rc
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_COMMIT: ${{ inputs.commit }}
         run: |
+          if [ -n "$INPUT_COMMIT" ]; then
+            if [ -n "$INPUT_VERSION" ]; then
+              echo "::error::Give either version (promote an RC) or commit (release without an RC), not both."
+              exit 1
+            fi
+            if ! [[ "$INPUT_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::commit must be a full commit SHA, got '$INPUT_COMMIT'."
+              exit 1
+            fi
+            VERSION="v$(tr -d '[:space:]' < VERSION)"
+            if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::VERSION at $INPUT_COMMIT does not hold a MAJOR.MINOR.PATCH version (got '$VERSION')."
+              exit 1
+            fi
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "sha=$INPUT_COMMIT" >> "$GITHUB_OUTPUT"
+            echo "Fast track, no RC: $VERSION ($INPUT_COMMIT)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           source .github/scripts/gh-retry.sh
           source .github/scripts/gh-rate-limit.sh
           if [ -n "$INPUT_VERSION" ]; then
@@ -72,6 +104,7 @@ jobs:
           echo "RC: $RC ($SHA)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check RC Exists
+        if: inputs.commit == ''
         uses: optivem/actions/validate-tag-exists@v1
         with:
           tag: ${{ steps.rc.outputs.version }}
@@ -144,7 +177,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout RC commit
+      - name: Checkout RC commit (fast track - the given commit)
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.check.outputs.rc-sha }}

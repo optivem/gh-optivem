@@ -1,12 +1,16 @@
 name: gh-acceptance-stage
 
-# What this runs: pick-gate -> preflight -> commit-stage -> check -> smoke ->
+# What this runs on the full track: pick-gate -> preflight -> commit-stage -> check -> smoke ->
 # run -> create-prerelease. smoke and run test `gh optivem init` end to end
 # against greeter (the template init copies) in one combo: multitier,
 # monorepo, typescript (optivem/gh-optivem#230); run is skipped when smoke
-# already ran that combo at the same verify level. The pick gate's full track
-# runs them and releases against the latest optivem/greeter meta-v* release; the
-# fast track skips them and keeps the previous release's pin.
+# already ran that combo at the same verify level. The full track releases
+# against the latest optivem/greeter meta-v* release.
+#
+# The fast track (ATDD-only diff) runs pick-gate -> fast-release: once the
+# commit stage's push run passed on this commit, it releases without an RC and
+# keeps the previous release's pin. It starts by hand only: a nightly run takes
+# the full track or does nothing.
 
 run-name: >-
   gh Acceptance Stage${{ github.event_name == 'schedule' && ' [nightly]' || '' }}${{ inputs.force-full && ' [force-full]' || '' }}${{ inputs.debug-shop-head && ' [debug-shop-head]' || '' }}${{ inputs.debug-skip-tests && ' [debug-skip-tests]' || '' }}

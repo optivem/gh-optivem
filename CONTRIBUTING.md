@@ -667,13 +667,27 @@ Triggers the Release workflow (GoReleaser builds binaries for all platforms and 
 
 ### What the acceptance stage runs today
 
-`gh-acceptance-stage` (nightly at 02:00 UTC, or run by hand) calls `_gh-acceptance-pipeline.yml`: pick gate, preflight, commit stage, check, smoke, run, create prerelease. After creating the RC prerelease it triggers `gh-release-stage`.
+`gh-acceptance-stage` (nightly at 02:00 UTC, or run by hand) calls `_gh-acceptance-pipeline.yml`. On the full track that runs: pick gate, preflight, commit stage, check, smoke, run, create prerelease. After creating the RC prerelease it triggers `gh-release-stage`. The fast track runs only the pick gate and the fast release.
 
 The **pick gate** diffs the last release tag against `HEAD` and picks a track (path rules: `internal/releasetrack`):
 
 - **full:** runs the smoke and acceptance matrices and releases against the latest optivem/greeter `meta-v*` release (or the given `shop-tag`). The matrices are skipped when this `HEAD` already passed the acceptance stage for the same greeter commit, also with `force-full`.
-- **fast:** an ATDD-only diff. Skips both matrices and keeps the previous release's template pin, so the commit stage is the only gate.
+- **fast:** an ATDD-only diff (agent instructions, docs). Releases without a release candidate and keeps the previous release's template pin; see [The fast track](#the-fast-track).
 - **none:** nothing to release (nightly: no new greeter release and no scaffolding or shared-core change). Every later job skips.
+
+#### The fast track
+
+Start it by hand, once the change is on `main`: `gh workflow run gh-acceptance-stage.yml`. No fast release starts on a push or at night: the nightly run takes the full track or does nothing.
+
+The commit stage is the only gate, and it isn't run again. The `fast-release` job looks up the run of `gh-commit-stage` that the push of this exact commit started (`.github/scripts/require-commit-stage.sh`):
+
+- **passed:** the release goes on.
+- **queued or running:** the job waits for it, 30 minutes at most.
+- **failed, cancelled or never ran, or its result can't be read:** nothing is released, and the job fails with the reason. The commit stage never runs on the automatic `VERSION` bump, so when that bump is the newest commit and changes from before it are still unreleased, push another commit or use `force-full`.
+
+It then records the template pin on the commit and starts `gh-release-stage` with `commit` instead of an RC version. That releases the version in `VERSION`, unless it is already released, and bumps `VERSION` afterwards, as on the full track.
+
+#### The full track
 
 The **smoke** job and the **acceptance matrix** (the `run` job) test `gh optivem init` end to end against greeter, each with one combo: multitier, monorepo, TypeScript (system and tests). So a change that breaks `init` for that combo, or the test action (`.github/actions/acceptance-test/`), fails a full-track release; a break in another architecture or language is not caught here.
 
