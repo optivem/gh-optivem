@@ -926,7 +926,15 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 			return false, fmt.Errorf("git add in %s: %w", repo, err)
 		}
 	}
-	mine, foreign, modeChange, err := splitStaged(repo, pathArgs)
+	// Another process may stage a file in this clone at any time, so what is
+	// checked here is a private copy of the index, and it is what gets
+	// committed (optivem/gh-optivem#600).
+	private, err := copyIndex(indexPath)
+	if err != nil {
+		return false, fmt.Errorf("copying the index of %s: %w", repo, err)
+	}
+	defer os.Remove(private)
+	mine, foreign, modeChange, err := splitStaged(repo, private, pathArgs)
 	if err != nil {
 		return false, err
 	}
@@ -963,7 +971,9 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 			err = fmt.Errorf("git commit in %s: %w", repo, err)
 		}
 	} else {
-		err = runGitCommit(repo, msg, opts.Trailers)
+		// Not --only: git refuses it during a merge, and it would drop a mode
+		// staged with core.filemode=false.
+		err = commitIndex(repo, private, commitMessage(msg, opts.Trailers))
 	}
 	if err != nil {
 		return false, err
@@ -972,18 +982,69 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 	return true, nil
 }
 
+// copyIndex copies the index at path to a new file beside it and returns that
+// file's absolute path. No index yet leaves no file, which git reads as empty.
+func copyIndex(path string) (string, error) {
+	data, readErr := os.ReadFile(path)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return "", readErr
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "index.paths-*")
+	if err != nil {
+		return "", err
+	}
+	_, werr := f.Write(data)
+	err = errors.Join(werr, f.Close())
+	if readErr != nil {
+		err = errors.Join(err, os.Remove(f.Name()))
+	}
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(f.Name())
+}
+
+// commitIndex commits the content of the private index file. A file that a
+// commit hook changed on the way is then reset in the repo's own index, which
+// would otherwise still stage its content from before the hook.
+func commitIndex(repo, index, msg string) error {
+	tree, err := captureGitIndex(repo, index, "write-tree")
+	if err != nil {
+		return fmt.Errorf("git write-tree in %s: %w", repo, err)
+	}
+	cmd := exec.Command("git", "-C", repo, "commit", "-m", msg)
+	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	out, err := captureGit(repo, "diff-tree", "-r", "--no-renames", gitFlagNameOnly, "-z", strings.TrimSpace(tree), "HEAD")
+	if err != nil {
+		return fmt.Errorf("committed, but git diff-tree in %s failed: %w", repo, err)
+	}
+	if out == "" {
+		return nil
+	}
+	if err := runGitPaths(repo, strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), "--literal-pathspecs", "reset", "-q"); err != nil {
+		return fmt.Errorf("committed, but the files a commit hook changed could not be reset in the index of %s: %w", repo, err)
+	}
+	return nil
+}
+
 // splitStaged splits the staged files of repo into those under paths (mine)
-// and the rest (foreign). modeChange names a file of mine whose executable bit
-// is staged but not visible in the working tree (core.filemode=false), or "".
-func splitStaged(repo string, paths []string) (mine, foreign []string, modeChange string, err error) {
+// and the rest (foreign), reading the index file index. modeChange names a
+// file of mine whose executable bit is staged but not visible in the working
+// tree (core.filemode=false), or "".
+func splitStaged(repo, index string, paths []string) (mine, foreign []string, modeChange string, err error) {
 	args := []string{"diff", gitFlagCached, "--no-renames", "--raw", "-z"}
-	all, err := captureGit(repo, args...)
+	all, err := captureGitIndex(repo, index, args...)
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("git diff --cached in %s: %w", repo, err)
 	}
 	listed := map[string]bool{}
 	for chunk := range slices.Chunk(paths, pathChunk) {
-		out, err := captureGit(repo, append(append(args, "--"), chunk...)...)
+		out, err := captureGitIndex(repo, index, append(append(args, "--"), chunk...)...)
 		if err != nil {
 			return nil, nil, "", fmt.Errorf("git diff --cached in %s: %w", repo, err)
 		}
@@ -2114,6 +2175,14 @@ func isNonFastForwardRejection(stderr string) bool {
 func captureGit(repo string, args ...string) (string, error) {
 	full := append([]string{"-C", repo}, args...)
 	cmd := exec.Command("git", full...)
+	out, err := cmd.Output()
+	return string(out), err
+}
+
+// captureGitIndex is captureGit reading the index file index.
+func captureGitIndex(repo, index string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
 	out, err := cmd.Output()
 	return string(out), err
 }

@@ -554,3 +554,96 @@ func TestSelectRepos_OutsideClonesComeAfterTheWorkspaceOnce(t *testing.T) {
 		t.Error("sync --repo takes workspace clones only")
 	}
 }
+
+// Another process staging a file between the staged-files check and the commit
+// must not get it into a --paths commit (optivem/gh-optivem#600). The confirm
+// step sits between the two, so the test stages from there.
+func TestCommit_PathsLeaveOutAFileStagedWhileItRuns(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, repo string) // leaves a change to seed.txt
+		mode  string                          // of seed.txt in the commit
+	}{
+		{"content", func(t *testing.T, repo string) {
+			writeFile(t, filepath.Join(repo, "seed.txt"), "mine\n")
+		}, "100644"},
+		{"staged mode change, core.filemode=false", func(t *testing.T, repo string) {
+			mustGit(t, repo, "config", "core.filemode", "false")
+			mustGit(t, repo, "update-index", "--chmod=+x", "seed.txt")
+		}, "100755"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, repo, _ := syncClones(t, "")
+			c.setup(t, repo)
+			orig := confirmCommit
+			t.Cleanup(func() { confirmCommit = orig })
+			confirmCommit = func(string, commitOptions) (bool, error) {
+				writeFile(t, filepath.Join(repo, "other.txt"), "theirs\n")
+				mustGit(t, repo, "add", "other.txt")
+				return true, nil
+			}
+			opts := pathsCommitOpts(repo, "seed.txt")
+			opts.NoPush = true
+			if counts, out, err := commitQuiet(t, repo, "feat: mine", opts); err != nil || counts.committed != 1 {
+				t.Fatalf("got %+v, %v\n%s", counts, err, out)
+			}
+			if got := gitLine(t, repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"); got != "seed.txt" {
+				t.Errorf("the commit holds %q, want only seed.txt", got)
+			}
+			if got := gitLine(t, repo, "ls-tree", "HEAD", "seed.txt"); !strings.HasPrefix(got, c.mode) {
+				t.Errorf("seed.txt in the commit: %q, want mode %s", got, c.mode)
+			}
+			if got := gitLine(t, repo, "diff", "--cached", "--name-only"); got != "other.txt" {
+				t.Errorf("staged afterwards: %q, want other.txt", got)
+			}
+		})
+	}
+}
+
+// git refuses a commit limited to paths during a merge, so naming every merged
+// file must still conclude it.
+func TestCommit_PathsConcludeAMerge(t *testing.T) {
+	_, repo, _ := syncClones(t, "")
+	mustGit(t, repo, "switch", "-q", "-c", "side")
+	writeFile(t, filepath.Join(repo, "side.txt"), "side\n")
+	mustGit(t, repo, "add", "side.txt")
+	mustGit(t, repo, "commit", "-q", "-m", "side")
+	mustGit(t, repo, "switch", "-q", "main")
+	mustGit(t, repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+	opts := pathsCommitOpts(repo, "side.txt")
+	opts.NoPush = true
+	if counts, out, err := commitQuiet(t, repo, "feat: merge side", opts); err != nil || counts.committed != 1 {
+		t.Fatalf("got %+v, %v\n%s", counts, err, out)
+	}
+	if got := gitLine(t, repo, "rev-list", "--parents", "-n1", "HEAD"); len(strings.Fields(got)) != 3 {
+		t.Errorf("want a merge commit, got %q", got)
+	}
+	if got := gitLine(t, repo, "status", "--porcelain"); got != "" {
+		t.Errorf("left over: %q", got)
+	}
+}
+
+// A pre-commit hook that reformats and re-adds a file must not leave the old
+// content staged.
+func TestCommit_PathsKeepWhatAHookStaged(t *testing.T) {
+	_, repo, _ := syncClones(t, "")
+	hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho formatted > seed.txt\ngit add seed.txt\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "seed.txt"), "mine\n")
+	opts := pathsCommitOpts(repo, "seed.txt")
+	opts.NoPush = true
+	if counts, out, err := commitQuiet(t, repo, "feat: mine", opts); err != nil || counts.committed != 1 {
+		t.Fatalf("got %+v, %v\n%s", counts, err, out)
+	}
+	if got := gitLine(t, repo, "show", "HEAD:seed.txt"); got != "formatted" {
+		t.Errorf("committed %q", got)
+	}
+	if got := gitLine(t, repo, "status", "--porcelain"); got != "" {
+		t.Errorf("left over: %q", got)
+	}
+}
