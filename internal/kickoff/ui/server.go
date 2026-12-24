@@ -185,11 +185,15 @@ func (s *server) getState(w http.ResponseWriter, r *http.Request) {
 	}
 	timeout := time.After(pollWait)
 	se := s.session
+	if seen < 0 { // the page was loaded
+		se.readStories()
+	}
 	for waited := false; ; {
 		se.mu.Lock()
 		v, changed := se.view, se.changed
 		se.mu.Unlock()
 		if v.Version != seen || waited {
+			v.useCaseStates = se.useCaseStates()
 			data, err := json.Marshal(v)
 			if err != nil {
 				fail(w, http.StatusInternalServerError, err.Error())

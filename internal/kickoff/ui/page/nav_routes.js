@@ -62,7 +62,7 @@ const routes = {
     toggle.setAttribute("role", "group");
     toggle.setAttribute("aria-label", "List by");
     top.push(toggle);
-    $("nav").replaceChildren(...top, ...(this.list === "uses" ? this.uses(found) : $("nav").children));
+    $("nav").replaceChildren(...top, ...(this.list === "uses" ? [...progressSummary(), ...this.uses(found)] : $("nav").children));
     this.mark();
   },
 
@@ -73,7 +73,7 @@ const routes = {
       return [h("h2", {}, actor.name), ...(actor.useCases || []).map((use) => {
         const entry = button(use.title, () => this.choose(actor.name, use), "slim");
         this.entries.push([entry, actor.name, use.title]);
-        return entry;
+        return addState(entry, useCaseOf(use.title));
       }), add];
     });
   },
@@ -178,7 +178,7 @@ const routes = {
     const use = this.now();
     $("path").hidden = !use;
     if (!use) { this.pathKey = ""; return; }
-    const key = JSON.stringify([use, this.state.mark]);
+    const key = JSON.stringify([use, this.state.mark, useCaseOf(use.title)?.state]);
     if (key !== this.pathKey) {
       this.pathKey = key;
       this.path = [];
@@ -193,7 +193,7 @@ const routes = {
         if (at) nodes.push(h("span", { ariaHidden: "true" }, "→"));
         nodes.push(b);
       });
-      $("path").replaceChildren(...nodes, button("Leave the use case", () => this.leave(), "link"));
+      $("path").replaceChildren(...nodes, button("Leave the use case", () => this.leave(), "link"), planNote(use.title) || "");
     }
     for (const { button: b, from, to, file } of this.path) {
       if (this.at >= from && this.at <= to && file === place?.file) b.setAttribute("aria-current", "step");

@@ -9,7 +9,7 @@ const diagramNav = {
   // pick(part, page, add) attaches a use case to the message and shows it.
   draw(pages, open, pick) {
     this.entries = [];
-    const nodes = [];
+    const nodes = progressSummary();
     const entry = (page, text, onclick, className, element = "") => {
       const el = button(text, onclick, "slim " + className);
       this.entries.push({ page, button: el, element });
@@ -21,7 +21,9 @@ const diagramNav = {
     for (const page of areas) {
       entry(page, page.label, () => open(page), "area-name");
       for (const part of page.useCaseParts) {
-        entry(page, part.label.replace(/^UC-\d+[\s:]+/, ""), (e) => pick(part, page, Boolean(e?.ctrlKey || e?.metaKey)), "in-area", part.element).title = part.label;
+        const el = entry(page, part.label.replace(/^UC-\d+[\s:]+/, ""), (e) => pick(part, page, Boolean(e?.ctrlKey || e?.metaKey)), "in-area", part.element);
+        el.title = part.label;
+        addState(el, useCaseById(part.element.replace("use case ", "")));
       }
     }
     if (lists.length) nodes.push(h("h2", {}, "Lists"));

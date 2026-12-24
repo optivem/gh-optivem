@@ -5,7 +5,7 @@
 // at. The left navigation is in nav_diagram.js.
 
 function diagramView() {
-  let mark = null, shown = null, notes = [];
+  let mark = null, shown = null, notes = [], pages = [];
   let parts = new Map(); // element → { part, els }, of all pages
   const content = h("div", { className: "doc" });
 
@@ -55,15 +55,20 @@ function diagramView() {
     if (state.problems?.length) notes.push(h("p", {}, "Every use case has to be in one area. Ask for a change of these:"), h("ul", {}, state.problems.map((p) => h("li", {}, p))));
     if (state.written?.length) notes.push(h("p", {}, "These use cases are already written, and kickoff leaves them as they are. Check that they still fit the diagram:"),
       h("ul", {}, state.written.map((f) => h("li", {}, h("code", {}, f)))));
-    const pages = diagramPages(state, parts, register);
+    pages = diagramPages(state, parts, register);
     const page = pages.find((p) => shown && p.name === shown.name) || pages.find((p) => p.useCases) || pages[0];
     const stays = Boolean(shown && page && page.name === shown.name);
-    diagramNav.draw(pages, open, pick);
+    drawNav();
     open(page);
     if (stays) $("stage").scrollTop = top;
     if (focused) page?.found.find((f) => f.part.element === focused)?.el.focus({ preventScroll: true });
     // Parts that are gone can't be pointed at any more.
     setParts(partsNow().filter((t) => parts.has(t.element) || pages.some((p) => p.name && t.element === sectionPart(p).element)));
+  }
+
+  function drawNav() {
+    diagramNav.draw(pages, open, pick);
+    diagramNav.mark(partsNow(), shown);
   }
 
   function showParts(targets) {
@@ -81,7 +86,7 @@ function diagramView() {
   const sectionPart = (page) => ({ element: ("section " + page.name).slice(0, 300), label: page.name.slice(0, 200), x: 0, y: 0 });
   const about = () => (shown?.name ? { name: shown.name, targets: [sectionPart(shown)] } : { name: "Use case diagram" });
 
-  return { nodes: [content], tools: "Click a part to talk about it. Ctrl+click adds more.", update, mark: showParts, about };
+  return { nodes: [content], tools: "Click a part to talk about it. Ctrl+click adds more.", update, drawNav, mark: showParts, about };
 }
 
 // markdown draws the parts of Markdown the kickoff files use, and gives

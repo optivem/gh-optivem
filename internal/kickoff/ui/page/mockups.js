@@ -167,7 +167,7 @@ function mockupsView(state) {
   }
 
   board = {
-    frame, nodes: [none], tools: [modes, about, link], update, setMode, mark: () => tell(),
+    frame, nodes: [none], tools: [modes, about, link], update, setMode, drawNav: () => { routes.drawNav(); routes.drawPath(); }, mark: () => tell(),
     about: () => (place ? { page: place.file, query: isImage(place.file) ? "" : place.query, name: titleOfMockup(place.file) } : { name: "The mockups" }),
     show(m) {
       const part = (m.targets || [])[0] || null;

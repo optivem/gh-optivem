@@ -114,6 +114,7 @@ type view struct {
 	// Written are the use cases that are written already, at the diagram: kickoff
 	// leaves them as they are.
 	Written []string `json:"written,omitempty"`
+	useCaseStates
 	// Next is what to do after kickoff, when every step is approved.
 	Next    *kickoff.Next `json:"next,omitempty"`
 	Mockups []mockup      `json:"mockups"` // in the order of the list, a group's pages together; null when they are not shown
@@ -212,6 +213,8 @@ type session struct {
 	steps []step // as last read from the files, whatever the page shows as running
 
 	works map[kickoff.Phase]agentWork // the last run at each step, once it ended; under mu
+
+	stories storyReader // under mu
 }
 
 type lastRun struct {
@@ -257,6 +260,7 @@ func Run(ctx context.Context, o kickoff.Options, open func(url string) error) er
 		return err
 	}
 	defer srv.close()
+	srv.session.readStoriesFrom(ctx, o.Publisher)
 	if err := kickoff.RemoveOldMockupsUploads(o.Layout); err != nil {
 		fmt.Fprintf(o.Stdout, "Warning: a zip an earlier run left behind is still there: %v.\n", err)
 	}

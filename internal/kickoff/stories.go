@@ -324,20 +324,21 @@ func (p GitHubPublisher) Finish(ctx context.Context, id string) error {
 }
 
 type ghIssue struct {
-	Number int    `json:"number"`
-	Title  string `json:"title"`
-	URL    string `json:"url"`
-	Body   string `json:"body"`
+	Number      int    `json:"number"`
+	Title       string `json:"title"`
+	URL         string `json:"url"`
+	Body        string `json:"body"`
+	State       string `json:"state"`
+	StateReason string `json:"stateReason"`
+	Labels      []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
 }
 
 func (p GitHubPublisher) list(ctx context.Context, state string) ([]Created, error) {
-	out, err := p.GH.Run(ctx, "", "issue", "list", "--repo", p.Repo, "--label", StoryLabel, "--state", state, "--limit", "500", "--json", "number,title,url,body")
+	issues, err := p.issues(ctx, state)
 	if err != nil {
 		return nil, err
-	}
-	var issues []ghIssue
-	if err := json.Unmarshal(out, &issues); err != nil {
-		return nil, fmt.Errorf("parse gh issue list: %w", err)
 	}
 	sort.Slice(issues, func(i, j int) bool { return issues[i].Number < issues[j].Number })
 	var res []Created

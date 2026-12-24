@@ -13,6 +13,14 @@
 #nav .warn { margin-bottom: 16px; font-size: 14px; overflow-wrap: anywhere; }
 #nav .warn ul { margin: 6px 0; padding-left: 18px; }
 #nav .warn button { width: auto; min-height: 34px; border: 1px solid var(--edge); color: var(--ink); background: #fff; }
+.badge { flex: none; margin-left: 8px; padding: 1px 7px; border-radius: 5px; font-size: 13px; font-weight: 500; background: #eceef3; color: #3e434f; }
+.badge.none { padding: 0; background: none; color: var(--soft); font-weight: 400; }
+.badge.building { background: var(--pale); color: #163a8f; }
+.badge.done { background: var(--ink); color: #fff; }
+#nav .sum { margin: 0 12px 14px; font-size: 14px; }
+#nav .sum p { padding: 0; margin-top: 6px; overflow-wrap: anywhere; }
+.sum progress { display: block; width: 100%; height: 6px; margin: 6px 0 0; }
+.built { flex-basis: 100%; font-size: 14px; color: #3e434f; }
 #path { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 #path button:not(.link) { min-height: 34px; padding: 0 10px; border: 0; background: none; font-weight: 400; }
 #path button[aria-current] { background: #fff; font-weight: 600; }

@@ -91,6 +91,7 @@ func (s *server) getStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.agentWork = s.session.workAt(ph)
+	s.session.readStories()
 	data, err := json.Marshal(c)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())

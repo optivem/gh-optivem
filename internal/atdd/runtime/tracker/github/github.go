@@ -298,10 +298,8 @@ func (t *Tracker) issueStatus(ctx context.Context, repo string, num int) (string
 	}
 	switch len(labels) {
 	case 1:
-		for status, m := range statusMap {
-			if m.label == labels[0] {
-				return status, nil
-			}
+		if status, ok := StatusOfLabel(labels[0]); ok {
+			return status, nil
 		}
 		if _, ok := renamedLabel(labels[0]); ok {
 			return "", fmt.Errorf("github: issue %s#%d has the status label %q of a renamed status: run `gh optivem migrate statuses`", repo, num, labels[0])
@@ -385,6 +383,16 @@ var statusMap = func() map[string]struct{ native, label string } {
 	}
 	return m
 }()
+
+// StatusOfLabel is the canonical status whose `status:` label this is.
+func StatusOfLabel(label string) (string, bool) {
+	for status, m := range statusMap {
+		if label != "" && m.label == label {
+			return status, true
+		}
+	}
+	return "", false
+}
 
 // renamedLabel is the `status:` label of a status renamed by
 // tracker.RenamedStatuses ("status:ready"), mapped to the new status.
