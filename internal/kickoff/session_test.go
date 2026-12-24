@@ -141,7 +141,7 @@ func TestSession_RoundsAtTheCheckpointContinue(t *testing.T) {
 	for name, set := range map[string]func(*Options){
 		"terminal": func(o *Options) { o.Interactive, o.Stdin = true, strings.NewReader("add a footer\nand a header\n\n") },
 		"--ui": func(o *Options) {
-			o.Reviewer = &reviewer{[]Reply{{AnswerFeedback, "add a footer"}, {AnswerFeedback, "and a header"}, {Answer: AnswerStop}}}
+			o.Reviewer = &reviewer{[]Reply{{Answer: AnswerFeedback, Feedback: "add a footer"}, {Answer: AnswerFeedback, Feedback: "and a header"}, {Answer: AnswerStop}}}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -1,0 +1,216 @@
+package ui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"slices"
+
+	"github.com/optivem/gh-optivem/internal/kickoff"
+)
+
+// Going back: every step can be looked at at any time, and at a review or when
+// every step is approved, an approved step can be changed.
+
+// Answers that go back.
+const (
+	answerReopen     = "reopen"          // a change of the approved step request.Step
+	answerEverything = "redo-everything" // "Redo everything"
+)
+
+// reopening is the part of a view about going back.
+type reopening struct {
+	// Reopen says that the open question also takes a change of an approved
+	// step.
+	Reopen bool `json:"reopen,omitempty"`
+	// Everything says that a question with StartOver belongs to "Redo
+	// everything".
+	Everything bool `json:"everything,omitempty"`
+	// Closed says that the run ended with every step approved.
+	Closed bool `json:"closed,omitempty"`
+}
+
+// content is what a step holds, to look at without a question.
+type content struct {
+	Phase   kickoff.Phase `json:"phase"`
+	Docs    []doc         `json:"docs,omitempty"`
+	Mockups []mockup      `json:"mockups,omitempty"`
+	Mark    string        `json:"mark"`
+	Written []string      `json:"written,omitempty"`
+}
+
+// errNothingMade is the answer for a step without content.
+var errNothingMade = errors.New("there is nothing to look at yet in this step")
+
+// contentOf reads what a step holds now. It only reads files, so it needs no
+// lock and works while an agent runs.
+func (s *session) contentOf(ph kickoff.Phase) (content, error) {
+	v := view{Phase: ph}
+	if ph == kickoff.PhaseDescription {
+		if _, err := os.Stat(s.layout.Abs(kickoff.ProductFile)); errors.Is(err, fs.ErrNotExist) {
+			return content{}, errNothingMade
+		}
+		if err := s.fillContent(&v); err != nil {
+			return content{}, err
+		}
+	} else if err := s.fillMade(&v); err != nil {
+		return content{}, err
+	}
+	if v.Mark == "" {
+		return content{}, errNothingMade
+	}
+	c := content{Phase: ph, Docs: v.Docs, Mockups: v.Mockups, Mark: v.Mark}
+	var err error
+	if ph == kickoff.PhaseDiagram {
+		c.Written, err = kickoff.WrittenUseCases(s.layout)
+	}
+	return c, err
+}
+
+// getStep answers with what ?phase holds.
+func (s *server) getStep(w http.ResponseWriter, r *http.Request) {
+	ph, err := kickoff.ParsePhase(r.URL.Query().Get("phase"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	c, err := s.session.contentOf(ph)
+	if errors.Is(err, errNothingMade) {
+		fail(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(data)
+}
+
+// finished shows that every step is approved and waits until the user goes back
+// to one or closes kickoff.
+func (s *session) finished(ctx context.Context, o kickoff.Options) (kickoff.Reply, error) {
+	s.asked, s.last, s.stopped, s.commit, s.startingOver, s.feedback = true, nil, false, false, false, ""
+	if err := s.syncChat(); err != nil {
+		return kickoff.Reply{}, err
+	}
+	v, err := s.phaseView("", statusDone)
+	if err != nil {
+		return kickoff.Reply{}, err
+	}
+	prog, err := kickoff.LoadProgress(s.layout)
+	if err != nil {
+		return kickoff.Reply{}, err
+	}
+	next, err := kickoff.NextStep(s.layout, prog)
+	if err != nil {
+		return kickoff.Reply{}, err
+	}
+	v.Commits, v.Next, v.Reopen = s.commits, &next, true
+	if o.NoCommit {
+		if v.Files, v.Notes, err = kickoff.LeftToCommit(o); err != nil {
+			return kickoff.Reply{}, err
+		}
+	}
+	answer, err := s.ask(ctx, v, func(shown *view, r request) error {
+		if r.Answer == answerReopen {
+			return s.checkReopen(shown, r, "")
+		}
+		return only(answerStop, answerOver, answerEverything)(nil, r)
+	})
+	if err != nil {
+		return kickoff.Reply{}, err
+	}
+	if answer.Answer == answerStop {
+		s.closed = true
+		return kickoff.Reply{Answer: kickoff.AnswerStop}, nil
+	}
+	s.show(func(v *view) { // what was said at the end holds no more
+		v.Log = slices.DeleteFunc(slices.Clone(v.Log), func(e entry) bool { return e.Phase == "" })
+	})
+	return s.goBack(answer)
+}
+
+// goBack turns an answer that goes back into kickoff's.
+func (s *session) goBack(answer request) (kickoff.Reply, error) {
+	switch answer.Answer {
+	case answerOver, answerEverything:
+		s.startingOver, s.everything = true, answer.Answer == answerEverything
+		if s.everything {
+			return kickoff.Reply{Answer: kickoff.AnswerRedoEverything}, nil
+		}
+		return kickoff.Reply{Answer: kickoff.AnswerStartOver}, nil
+	case answerReopen:
+		reply := kickoff.Reply{Answer: kickoff.AnswerReopen, Phase: answer.Step, Feedback: answer.Text}
+		if answer.Step == kickoff.PhaseDescription {
+			return reply, nil
+		}
+		var err error
+		s.feedback, err = s.takeQueued(answer.Step, nil)
+		reply.Feedback = s.feedback
+		return reply, err
+	}
+	return kickoff.Reply{}, fmt.Errorf("the answer %q does not go back: this is a bug", answer.Answer)
+}
+
+// checkReopen accepts a change of an approved step before the step at, and
+// keeps its message; at is "" when every step is approved. The caller holds the
+// lock.
+func (s *session) checkReopen(shown *view, r request, at kickoff.Phase) error {
+	step, end := slices.Index(kickoff.Phases, r.Step), len(kickoff.Phases)
+	if at != "" {
+		end = slices.Index(kickoff.Phases, at)
+	}
+	if step < 0 || step >= end {
+		return fmt.Errorf("%q is not an approved step", r.Step)
+	}
+	// Never change content the page did not show.
+	now, err := s.contentOf(r.Step)
+	if err != nil {
+		return err
+	}
+	if now.Mark != r.Mark {
+		return errors.New("the files of this step changed since this page showed them: check the new version, then send your change again")
+	}
+	// The next approval of the mockups removes every message.
+	if at == kickoff.PhaseDiagram && s.chat.refuseUnsent(at) != nil {
+		return errors.New("the agent did not work on all of your messages about the use case diagram. Send them again or take them back there first")
+	}
+	if r.Step == kickoff.PhaseDescription {
+		if sameText(r.Text, now.Docs[0].Text) {
+			return errors.New("the description is as it was: change the text first")
+		}
+		return kickoff.ValidateDescription(r.Text)
+	}
+	if r.Message == nil {
+		return errors.New("write a message first")
+	}
+	err = s.chat.change(func(c *chatStore) error { return c.add(r.Message.message(r.Step, messageQueued)) })
+	shown.Messages = slices.Clone(s.chat.list)
+	return err
+}
+
+// showReopened gives next, the view until the flow shows what comes, the step
+// that was reopened.
+func (s *session) showReopened(next *view, ph kickoff.Phase) {
+	next.Phase, next.Steps = ph, withStatus(s.steps, ph, statusRunning)
+	for _, later := range kickoff.Phases[slices.Index(kickoff.Phases, ph)+1:] {
+		next.Steps = withStatus(next.Steps, later, "todo")
+	}
+	if ph == kickoff.PhaseDescription {
+		return
+	}
+	next.Chat = true
+	if err := s.fillMade(next); err != nil { // the run reads them too, and reports it
+		next.Mockups, next.Docs, next.Mark = nil, nil, ""
+	}
+}

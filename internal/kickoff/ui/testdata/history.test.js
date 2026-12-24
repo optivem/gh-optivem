@@ -76,16 +76,16 @@ box.focus();
 page.key("Escape");
 assert.equal(document.activeElement, box, "Esc with nothing open moved the focus");
 
-// Another step replaces it. A step without a history says so, and who approved
-// it in an earlier run.
-steps()[1].click();
-steps()[2].click();
+// A step without a history says so, and who approved it in an earlier run. That
+// another step is opened first is in opened.test.js.
+page.run("showHistory")("use-case-diagram");
 assert.equal(open(), "false false true false");
 assert.match($("history").textContent, /Approved in an earlier run by tester, .*2026/);
 assert.match($("history").textContent, /Nothing happened in this step in this run/);
-steps()[3].click();
+page.run("showHistory")("later");
 assert.match($("history").textContent, /Nothing happened in this step in this run\.$/);
 untouched("other steps");
+page.run("showHistory")("");
 
 // Esc in the mockup reaches the page too, and closes an open history. The
 // mockup still gets the key, for its own dialogs.

@@ -28,6 +28,14 @@ const (
 	// nothing is changed and the same checkpoint is asked again. Never given for
 	// the description.
 	AnswerStartOver
+	// AnswerReopen changes the approved step Reply.Phase: its agent gets
+	// Reply.Feedback, or for the description that is the new text. The step and
+	// every later one need approval again.
+	AnswerReopen
+	// AnswerRedoEverything goes back to the description, after Options.Confirm
+	// asked about the files it deletes. When the user answers no or goes back,
+	// nothing is changed and the same question is asked again.
+	AnswerRedoEverything
 )
 
 // ErrBack is what Options.Confirm returns when the user leaves the questions
@@ -38,6 +46,7 @@ var ErrBack = errors.New("back to the review")
 type Reply struct {
 	Answer   Answer
 	Feedback string
+	Phase    Phase // the step of AnswerReopen
 }
 
 // Review is what the user is asked to review at a checkpoint.

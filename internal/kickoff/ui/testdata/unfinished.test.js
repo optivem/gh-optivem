@@ -14,7 +14,7 @@ const settled = () => new Promise(setImmediate);
   const press = (root, name) => root.querySelectorAll("button").find((e) => e.nodes[0] === name).click();
 
   b.render(state());
-  assert.deepEqual(entries(), ["Commit and stop", "Stop for now", "Start the mockups again"]);
+  assert.deepEqual(entries(), ["Commit and stop", "Stop for now", "Start the mockups again", "Redo everything"]);
   press($("menu"), "Commit and stop");
   assert.deepEqual(files(), ["docs/mockups/index.html", "gh-optivem-progress.yaml"]);
   assert.match($("ask").textContent, /without an approval\. Nothing is pushed/);
@@ -44,7 +44,7 @@ const settled = () => new Promise(setImmediate);
   assert.equal($("ask").open, false);
 
   b.render(state({ version: 4, commits: false }));
-  assert.deepEqual(entries(), ["Stop for now", "Start the mockups again"], "with --no-commit");
+  assert.deepEqual(entries(), ["Stop for now", "Start the mockups again", "Redo everything"], "with --no-commit");
   b.render(state({ version: 5, status: "running", agent: "ux-prototyper", started: 1 }));
   assert.deepEqual(entries(), []);
   assert.match($("menu").textContent, /Wait until the agent is done/);

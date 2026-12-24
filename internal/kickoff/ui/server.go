@@ -121,6 +121,7 @@ func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { servePage(w, "index.html") })
 	mux.HandleFunc("GET /{file}", func(w http.ResponseWriter, r *http.Request) { servePage(w, r.PathValue("file")) })
 	mux.HandleFunc("GET /api/state", s.withSecret(self, s.getState))
+	mux.HandleFunc("GET /api/step", s.withSecret(self, s.getStep))
 	mux.HandleFunc("POST /api/answer", s.withSecret(self, s.postAnswer))
 	mux.HandleFunc("POST /api/message", s.withSecret(self, s.postMessage))
 	mux.HandleFunc("POST /api/halt", s.withSecret(self, s.postHalt))

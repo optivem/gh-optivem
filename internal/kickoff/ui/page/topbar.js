@@ -11,7 +11,7 @@ let shownMenu = "";
 function drawSteps(state) {
   const steps = state.steps || [], items = $("steps").children;
   if (items.length !== steps.length) $("steps").replaceChildren(...steps.map((s) => {
-    const step = button("", () => showHistory(openStep === s.phase ? "" : s.phase));
+    const step = button("", () => clickStep(s.phase));
     step.setAttribute("aria-controls", "history");
     return h("li", {}, step);
   }));
@@ -20,7 +20,7 @@ function drawSteps(state) {
     items[i].className = s.status;
     if (s.phase === state.phase) step.setAttribute("aria-current", "step");
     else step.removeAttribute("aria-current");
-    step.title = `${stateNames[s.status]}${s.detail ? ": " + s.detail : ""}. Click to see what happened.`;
+    step.title = `${stateNames[s.status]}${s.detail ? ": " + s.detail : ""}. ${s.phase === state.phase ? "Click to see what happened." : "Click to open it."}`;
     step.replaceChildren((s.status === "done" ? "✓ " : "") + s.title, h("span", { className: "sr" }, ", " + stateNames[s.status]));
   });
   drawHistory();
@@ -80,15 +80,20 @@ function closeMenu() {
 function drawMenu(state) {
   const items = [];
   const item = (name, about, onclick) => {
-    const b = button(name, () => { $("menu").open = false; onclick(); });
+    const b = button(name, () => { $("menu").open = false; if (opened) closeOpened(); onclick(); });
     b.append(h("span", { className: "soft" }, about));
     items.push(b);
   };
+  const finished = state.status === "done";
   const canStop = state.status === "failed" || state.status === "waiting" && !state.startOver;
   if (reviewing(state) && state.commits) item("Commit and stop", "Commits the unfinished work and your messages, without an approval. Run git push after it to go on from another computer.", commitAndStop);
   if (canStop) item("Stop for now", "Everything stays on this computer. Nothing is committed.", () => answer(current, "stop", typedDescription()));
-  if (reviewing(state)) item("Start the mockups again", "Shows what will be deleted and asks first.", () => answer(current, "start-over"));
-  const over = state.status === "done" || state.status === "stopped";
+  if (reviewing(state) || finished) {
+    item("Start the mockups again", "Shows what will be deleted and asks first.", () => answer(current, "start-over"));
+    item("Redo everything", "Starts at the description again. Shows what will be deleted and asks first.", () => answer(current, "redo-everything"));
+  }
+  if (finished) item("Close kickoff", "Ends the command. Open it again at any time.", () => answer(current, "stop"));
+  const over = state.status === "stopped";
   const now = JSON.stringify([over, items.map((b) => b.textContent)]);
   if (now === shownMenu) return;
   shownMenu = now;

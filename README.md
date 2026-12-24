@@ -164,6 +164,7 @@ In a project with a GitHub tracker, kickoff also shows its three steps on one ti
 Useful at any point:
 
 ```bash
+gh optivem kickoff                 # with every step approved: open the page to look at them or change them
 gh optivem kickoff --status        # show progress
 gh optivem kickoff --redo mockup   # improve the mockups; the diagram is made again
 gh optivem kickoff --redo mockup --from-scratch   # delete the mockups and start again, or switch to your own
@@ -177,7 +178,7 @@ To review in the browser instead of the terminal, run:
 gh optivem kickoff --ui
 ```
 
-The page looks the same at every step: on the left what there is to look at (the mockups by kind of user, or the use cases of the diagram), in the middle the mockup or the diagram, on the right a chat with the agent, and at the bottom the project, the branch and whether the agent works. The description has no chat, because no agent writes it: you edit it in the middle. Only these panels scroll, and you can drag the edge of the chat to make it wider. Click a step at the top to see its history in this run: the agent runs, your messages, approvals, commits and errors.
+The page looks the same at every step: on the left what there is to look at (the mockups by kind of user, or the use cases of the diagram), in the middle the mockup or the diagram, on the right a chat with the agent, and at the bottom the project, the branch and whether the agent works. The description has no chat, because no agent writes it: you edit it in the middle. Only these panels scroll, and you can drag the edge of the chat to make it wider. Click a step at the top to open it, at any time, and click it again to see its history in this run: the agent runs, your messages, approvals, commits and errors.
 
 To ask for a change, write in the chat and press Enter (Shift+Enter starts a new line). To say which part you mean, click it in the mockup or the diagram first; Ctrl+click adds more parts. Without a part, the message is about the whole page. In a mockup, switch with **Try it** and **Point at it**, or Ctrl+I, between using the mockup and pointing at it. You can write on while the agent works: it picks up your message during its work when it can, and otherwise in its next run. Until the agent has read a message you can take it back. Esc, or the stop button, stops the agent and keeps your message. If the agent fails, the chat shows why, with **Try again**.
 
@@ -186,6 +187,10 @@ When you are satisfied, press **Approve** at the top. It lists the files it comm
 To save unfinished work in git, open **Stop or start again** at the top and choose **Commit and stop**, at the mockups or the diagram. It lists the files, commits them without an approval, and ends the command. Your messages and the agent's replies are committed too, also text you did not send yet, so in a public repo anyone can read them; the approval removes them from the files, but not from the git history. To continue on another computer, run `git push` here, get the commits there, and run `gh optivem kickoff --ui` again. **Stop for now** in the same menu commits nothing.
 
 To throw the mockups away and begin again, or to switch to your own, choose **Start the mockups again** in that menu. The page lists the files it will delete, marks the ones git can't restore, and asks first; you can go back at every question, and nothing is changed until you answered the last one. For your own mockups, **Browse** picks a `.zip` file. Zip a folder first, or give it with `--mockups` when you start kickoff.
+
+Kickoff doesn't close after the last approval. Open a step at the top to look at it, or change it: send a message at the mockups or the diagram, or edit the description and press **Change the description**. The page first says which steps you have to approve again, and reopens them once you confirm. A changed mockup leads to a new diagram; use cases you already wrote stay as they are. When you are done, choose **Close kickoff** in the menu. Come back at any time, also months later, with `gh optivem kickoff`: with every step approved it opens this page, runs no agent and changes no file.
+
+To begin from the start, choose **Redo everything** in the menu. It lists the files it will delete (the mockups, the diagram and your messages), marks the ones git can't restore, and asks first. The description stays for you to edit, and use cases you already wrote are not touched.
 
 The page ends at the diagram; use cases and stories are approved in the terminal. Leave the command running while you use it. The page is served only on your computer. You can close it or stop the command at any time: approved steps are kept, and the same command continues at the same step.
 

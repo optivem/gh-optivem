@@ -304,9 +304,7 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 	if v.Next == nil || v.Next.Command != "gh optivem use-case UC-001" {
 		t.Errorf("next: %+v", v.Next)
 	}
-	if err := b.ended(); err != nil {
-		t.Fatal(err)
-	}
+	b.close()
 	want := "scaffold\nKickoff: approve description\nKickoff: approve mockup\nKickoff: approve use-case-diagram"
 	if got := p.subjects(); got != want {
 		t.Errorf("commits:\n%s", got)
@@ -837,9 +835,7 @@ func TestAnEarlierApprovalCountsAfterAnEarlierStepIsApprovedAgain(t *testing.T) 
 	b.toDiagram()
 	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
-	if err := b.ended(); err != nil {
-		t.Fatal(err)
-	}
+	b.close()
 	write(t, p.root, "docs/mockups/index.html", "edited")
 
 	p.opts.Now = nil
@@ -866,9 +862,7 @@ func TestWhatIsLeftToDoIsShownAtTheEnd(t *testing.T) {
 			b.toDiagram()
 			b.mustAnswer(answerApprove, "")
 			b.until(statusDone, "")
-			if err := b.ended(); err != nil {
-				t.Fatal(err)
-			}
+			b.close()
 			p.opts.NoCommit = noCommit
 			b = p.open()
 			v := b.until(statusDone, "")
@@ -880,9 +874,7 @@ func TestWhatIsLeftToDoIsShownAtTheEnd(t *testing.T) {
 				inOrder(t, left, "Commit these files yourself")
 			}
 			inOrder(t, left, "docs/mockups/index.html", kickoff.ProgressFile)
-			if err := b.ended(); err != nil {
-				t.Fatal(err)
-			}
+			b.close()
 		})
 	}
 }

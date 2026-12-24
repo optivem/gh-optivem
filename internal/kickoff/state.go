@@ -15,7 +15,7 @@ import (
 type PhaseStatus struct {
 	Phase Phase
 	// Generated is true once the phase's output exists on disk (approval
-	// phases only; for the description it equals Done).
+	// phases only; for the description, once it is written).
 	Generated bool
 	// Done is true when the phase is complete: derived from the files, or for
 	// approval phases, approved with a matching fingerprint.
@@ -58,9 +58,12 @@ func Detect(l Layout, prog *Progress) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	add(PhaseStatus{Phase: PhaseDescription, Generated: descDone, Done: descDone, Detail: descDetail})
+	earlierApproved := descDone && !prog.DescriptionReopened
+	if descDone && !earlierApproved {
+		descDetail = "opened again; it needs approval"
+	}
+	add(PhaseStatus{Phase: PhaseDescription, Generated: descDone, Done: earlierApproved, Detail: descDetail})
 
-	earlierApproved := descDone
 	for _, ph := range approvalPhases {
 		gen, err := generated(l, prog, ph)
 		if err != nil {

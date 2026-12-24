@@ -35,6 +35,10 @@ type Options struct {
 	// StartedOver, when set, is called after AnswerStartOver replaced the
 	// mockups.
 	StartedOver func()
+	// Finished, when set, is asked when every step is approved, instead of
+	// ending the run: AnswerStop ends it, and AnswerReopen, AnswerStartOver and
+	// AnswerRedoEverything go back.
+	Finished func(ctx context.Context) (Reply, error)
 	// OnPhase, when set, is told which phase the run works on from now on, so
 	// what it says and does can be shown there; "" is after the last phase.
 	OnPhase func(Phase)
@@ -106,13 +110,17 @@ func Run(ctx context.Context, o Options) error {
 		}
 		o.at(st.Next)
 		stop := false
-		if st.Next == PhaseDescription {
+		reopened := prog.DescriptionReopened && st.Status(PhaseDescription).Generated
+		if st.Next == PhaseDescription && !reopened {
 			described = true
 		} else {
 			o.at(PhaseDescription)
 			stop, err = approveDescription(ctx, o, prog, described, &approveBudget)
 			described = false // a later edit is not the text they gave
 			if err == nil && !stop {
+				if reopened { // approved now, so another step is next
+					continue
+				}
 				o.at(st.Next)
 			}
 		}
@@ -132,7 +140,11 @@ func Run(ctx context.Context, o Options) error {
 					return errors.New("kickoff is done, so no step takes the --feedback: use `gh optivem kickoff --redo use-case-diagram --feedback \"...\"` for the diagram, or `gh optivem use-case narrative UC-NNN --feedback \"...\"` for a use case")
 				}
 				o.showProgress(ctx, prog, "", false)
-				return finish(o, prog, st)
+				if err = finish(o, prog, st); err != nil || o.Finished == nil {
+					return err
+				}
+				step = 0 // the user answered, so this is no endless loop
+				stop, err = askFinished(ctx, o, prog, &pendingFeedback, &forceRegenerate, &askMockups)
 			case PhaseDescription:
 				err = runDescription(o)
 			default:
@@ -342,14 +354,11 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 				return false, approve(o, prog, ph)
 			}
 			continue
-		case AnswerStartOver:
-			if done, err := startOverHere(o, prog); err != nil {
+		case AnswerStartOver, AnswerReopen, AnswerRedoEverything:
+			if done, err := goBack(o, prog, reply, feedback, force, askMockups); err != nil || done {
 				return false, err
-			} else if done {
-				*askMockups = false
-				return false, nil
 			}
-			o.at(ph) // back from the mockups
+			o.at(ph) // back from the questions
 			continue
 		}
 		sayAgentRuns(o, agentFor(ph), reply.Feedback)
@@ -444,7 +453,16 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 			return err
 		}
 		if len(written) > 0 {
-			feedback = strings.TrimSpace(feedback + "\n\n" + keepNumbers)
+			note, err := numberNote(o.Layout, written)
+			if err != nil {
+				return err
+			}
+			feedback = strings.TrimSpace(feedback + "\n\n" + note)
+		}
+	}
+	if ph == PhaseMockup {
+		if err := mockupsWillChange(o.Layout, prog); err != nil {
+			return err
 		}
 	}
 	run := func() error {

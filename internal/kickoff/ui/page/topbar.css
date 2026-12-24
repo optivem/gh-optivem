@@ -8,6 +8,9 @@ header { position: relative; flex: none; display: flex; flex-wrap: wrap; align-i
 #steps [aria-current] { background: var(--pale); color: #163a8f; font-weight: 600; }
 #steps .failed button { color: var(--bad); }
 
+/* "Approve", or what can be done with an opened step. */
+#approve { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
 /* The history opens over the page, so it moves nothing and adds no scrollbar. */
 #history { position: absolute; z-index: 9; top: 100%; left: 20px; right: 20px; max-height: 50vh; overflow: auto; padding: 12px 20px; background: #fff; border: 1px solid #cfd2db; border-radius: 12px; box-shadow: 0 12px 32px #17191f2e; }
 #history ol { list-style: none; margin: 0; padding: 0; }

@@ -39,7 +39,7 @@ function whereOf(m) {
 function messageNodes(m, state) {
   const where = m.page && hasMockup(m.page) ? Object.assign(button(whereOf(m), () => showMockup(m), "link"), { title: "Show it in the mockup" })
     : h("p", { className: "soft" }, whereOf(m) + (m.page && state.mockups ? " (this page is gone)" : ""));
-  const again = state.chat && state.status !== "failed" ? button("Send it again", () => changeMessage({ action: "again", id: m.id }), "link") : null;
+  const again = state.chat && !state.opened && state.status !== "failed" ? button("Send it again", () => changeMessage({ action: "again", id: m.id }), "link") : null;
   const back = state.chat ? button("Take it back", () => takeBack(m), "link") : null;
   const foot = {
     queued: ["Waiting for the agent. ", back],

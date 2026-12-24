@@ -1,0 +1,179 @@
+"use strict";
+// Opening another step from the top of the page, and changing an approved one.
+const assert = require("node:assert/strict");
+const browser = require("./browser.js");
+
+const pages = { "index.html": (add) => { add("p", { text: "Hello", box: [0, 0, 100, 20] }); } };
+const contents = {
+  description: { phase: "description", mark: "A shop.\n", docs: [{ path: "docs/product.md", text: "A shop.\n" }] },
+  mockup: { phase: "mockup", mark: "m1", mockups: [{ file: "index.html", title: "Home", group: "General", start: true }] },
+  "use-case-diagram": { phase: "use-case-diagram", mark: "d1", docs: [{ path: "docs/use-cases/use-cases.md", text: "# Use cases\n" }] },
+};
+const titles = { description: "Description", mockup: "Mockups", "use-case-diagram": "Use case diagram" };
+const steps = (...statuses) => Object.keys(titles).map((phase, i) => ({ phase, title: titles[phase], status: statuses[i] }));
+const finished = (more) => ({ version: 1, ask: 1, status: "done", reopen: true, commits: true, steps: steps("done", "done", "done"), log: [], messages: [],
+  mockupsUrl: browser.mockups, mockups: null, next: { text: "The next one:", command: "gh optivem use-case UC-001" }, ...more });
+const atDiagram = (more) => finished({ status: "waiting", chat: true, phase: "use-case-diagram", steps: steps("done", "done", "waiting"), next: null,
+  docs: contents["use-case-diagram"].docs, mark: "d1", files: ["docs/use-cases/use-cases.md"], ...more });
+const settled = () => new Promise((done) => setTimeout(done, 0));
+
+function open(state) {
+  const b = browser.open(pages);
+  const $ = b.document.getElementById.bind(b.document);
+  browser.reply = undefined;
+  b.render(state);
+  const click = async (step) => {
+    browser.reply = { status: 200, ok: true, json: async () => contents[step] };
+    b.document.querySelectorAll("#steps button")[Object.keys(titles).indexOf(step)].click();
+    await settled();
+    await settled();
+    b.settle();
+    browser.reply = undefined;
+  };
+  const type = (text) => { const box = $("draft"); box.value = text; box.oninput(); };
+  const confirm = async () => { $("ask").querySelectorAll("button").at(-1).click(); await settled(); b.settle(); };
+  const menu = (name) => $("menu").querySelectorAll("button").find((e) => e.textContent.startsWith(name));
+  const shown = () => b.document.querySelectorAll("#steps button").findIndex((s) => s.getAttribute("aria-current") === "step");
+  return { ...b, $, click, type, confirm, menu, shown };
+}
+
+(async () => {
+  { // With everything approved every step opens, and looking sends nothing.
+    const b = open(finished());
+    assert.match(b.$("stage").textContent, /All steps are done.*Open a step.*gh optivem use-case UC-001/s);
+    assert.equal(b.shown(), -1);
+    await b.click("mockup");
+    assert.equal(b.shown(), 1);
+    assert.ok(b.document.querySelector("iframe"));
+    assert.match(b.$("approve").textContent, /✓ Approved.*Back to the overview/);
+    await b.click("use-case-diagram");
+    assert.match(b.$("stage").textContent, /Use cases/);
+    await b.click("description");
+    assert.equal(b.$("text").value, "A shop.\n");
+    assert.deepEqual(b.calls.map((c) => c.to), ["mockup", "use-case-diagram", "description"].map((s) => "/api/step?phase=" + s));
+
+    // A click on the open step shows its history; another step closes it.
+    await b.click("description");
+    assert.equal(b.$("history").hidden, false);
+    assert.equal(b.calls.length, 3);
+    await b.click("mockup");
+    assert.equal(b.$("history").hidden, true);
+    b.button("Back to the overview").click();
+    assert.match(b.$("stage").textContent, /All steps are done/);
+  }
+
+  { // A change of an approved step first says what has to be approved again.
+    const b = open(finished());
+    await b.click("mockup");
+    assert.match(b.$("hint").textContent, /Sending a change reopens the mockups and the use case diagram for approval/);
+    b.type("blue");
+    b.$("send").click();
+    assert.equal(b.$("ask").open, true);
+    assert.match(b.$("ask").textContent, /The mockups and the use case diagram have to be approved again.*diagram is made again/);
+    assert.equal(b.calls.length, 1, "sent before the answer");
+    b.$("ask").querySelectorAll("button").find((e) => e.textContent === "Go back").click();
+    assert.equal(b.$("draft").value, "blue");
+    b.$("send").click();
+    await b.confirm();
+    const { ask, answer, step, mark, message } = b.calls[1];
+    assert.deepEqual([b.calls[1].to, ask, answer, step, mark, message.text, message.page], ["/api/answer", 1, "reopen", "mockup", "m1", "blue", "index.html"]);
+    assert.equal(b.$("draft").value, "");
+    // The server is at that step now, so it is no longer only opened.
+    b.render(finished({ version: 2, status: "running", phase: "mockup", agent: "ux-prototyper", chat: true, reopen: false, mockups: contents.mockup.mockups, mark: "m1", steps: steps("done", "running", "todo") }));
+    assert.doesNotMatch(b.$("approve").textContent, /Back to|Go to/);
+    assert.equal(b.button("Approve the mockups").disabled, true);
+  }
+
+  { // The diagram alone.
+    const b = open(finished());
+    await b.click("use-case-diagram");
+    b.type("add the bank");
+    b.$("send").click();
+    assert.match(b.$("ask").textContent, /The use case diagram has to be approved again\./);
+  }
+
+  { // The description is changed in the middle.
+    const b = open(finished());
+    await b.click("description");
+    assert.equal(b.$("compose").hidden, true);
+    b.button("Change the description").click();
+    assert.match(b.$("notice").textContent, /Change the text first/);
+    b.$("text").value = "A better shop.";
+    b.$("text").oninput();
+    b.button("Change the description").click();
+    assert.match(b.$("ask").textContent, /The description, the mockups and the use case diagram have to be approved again/);
+    await b.confirm();
+    assert.deepEqual([b.calls[1].answer, b.calls[1].step, b.calls[1].mark, b.calls[1].text], ["reopen", "description", "A shop.\n", "A better shop."]);
+  }
+
+  { // At a review: the earlier steps open, and what is typed there stays.
+    const b = open(atDiagram());
+    b.type("add the bank");
+    await b.click("mockup");
+    assert.equal(b.$("draft").value, "");
+    b.type("blue");
+    b.$("send").click();
+    assert.match(b.$("ask").textContent, /The mockups have to be approved again/);
+    b.$("ask").close();
+    // The menu is about the step kickoff is at, not the opened one.
+    b.menu("Commit and stop").click();
+    assert.equal(b.shown(), 2);
+    assert.equal(b.$("draft").value, "add the bank");
+    b.$("ask").close();
+    await b.click("mockup");
+    assert.equal(b.$("draft").value, "blue");
+    b.button("Go to the use case diagram").click();
+    assert.equal(b.$("draft").value, "add the bank");
+    assert.ok(b.button("Approve the use case diagram"));
+  }
+
+  { // While an agent works a step is only looked at. Its files are read again after it.
+    const b = open(atDiagram({ status: "running", agent: "use-case-diagram-writer", started: 1, reopen: false, steps: steps("done", "done", "running") }));
+    await b.click("mockup");
+    assert.equal(b.$("compose").hidden, true);
+    assert.match(b.$("approve").textContent, /when the agent is done/);
+    assert.match(b.$("status").textContent, /Agent: working/);
+    await b.click("description");
+    assert.equal(b.$("text").readOnly, true);
+    const before = b.calls.length;
+    browser.reply = { status: 200, ok: true, json: async () => contents.description };
+    b.render(atDiagram({ version: 2, ask: 2 }));
+    await settled();
+    assert.equal(b.calls.length, before + 1);
+    assert.equal(b.shown(), 0);
+    assert.equal(b.$("text").readOnly, false);
+  }
+
+  { // A step without content says so, and the page stays where it is.
+    const b = open(atDiagram({ phase: "mockup", mockups: contents.mockup.mockups, docs: null, mark: "m1", steps: steps("done", "waiting", "todo") }));
+    browser.reply = { status: 404, ok: false, json: async () => ({ error: "there is nothing to look at yet in this step" }) };
+    b.document.querySelectorAll("#steps button")[2].click();
+    await settled();
+    await settled();
+    assert.match(b.$("notice").textContent, /nothing to look at yet/);
+    assert.equal(b.shown(), 1);
+  }
+
+  { // Redo everything, and closing, from the menu.
+    const b = open(finished());
+    b.menu("Redo everything").click();
+    await settled();
+    assert.equal(b.calls[0].answer, "redo-everything");
+    b.render(finished({ version: 2, ask: 2, status: "waiting", phase: "description", startOver: true, everything: true, question: "Delete these files (2)?", notes: "  docs/mockups/index.html" }));
+    assert.match(b.$("stage").textContent, /Redo everything.*docs\/mockups\/index\.html.*Delete these files/s);
+    assert.ok(b.button("Go back, change nothing"));
+    b.render(finished({ version: 3, ask: 3 }));
+    b.menu("Close kickoff").click();
+    await settled();
+    assert.equal(b.calls[1].answer, "stop");
+    b.render(finished({ version: 4, status: "stopped", closed: true, reopen: false }));
+    assert.match(b.$("stage").textContent, /Kickoff is closed.*gh optivem kickoff$/s);
+    assert.equal(b.$("menu").hidden, true);
+  }
+
+  { // The description that was opened again is approved as it is.
+    const b = open(finished({ status: "waiting", reopen: false, phase: "description", steps: steps("waiting", "todo", "todo"), docs: contents.description.docs, mark: "A shop.\n" }));
+    b.button("Approve the description").click();
+    assert.match(b.$("ask").textContent, /Nothing is committed, because the last commit has it/);
+  }
+})().catch((e) => { console.error(e); process.exit(1); });

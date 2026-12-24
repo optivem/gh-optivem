@@ -5,6 +5,11 @@ const approveNames = { description: "Approve the description", mockup: "Approve 
 let approveButton = null, approveAt = "";
 
 function drawApprove(state) {
+  if (state.opened) {
+    approveButton = null;
+    drawOpened(state);
+    return;
+  }
   const name = approveNames[state.phase];
   const review = reviewing(state) || state.status === "waiting" && state.phase === "description" && !state.describe;
   const working = state.status === "running" && Boolean(state.chat);
@@ -32,7 +37,7 @@ function approve() {
   const text = typedDescription(), what = approveNames[state.phase].replace("Approve ", "");
   openAsk(state, {
     title: `Approve ${what}?`,
-    text: state.commits ? "These files are committed on this computer. Nothing is pushed." : "The approval is recorded. Nothing is committed, because kickoff runs with --no-commit.",
+    text: state.commits ? (state.files ? "These files are committed on this computer. Nothing is pushed." : "Nothing is committed, because the last commit has it as it is.") : "The approval is recorded. Nothing is committed, because kickoff runs with --no-commit.",
     files: state.files, go: state.commits ? "Approve and commit" : "Approve",
     run: () => answer(state, "approve", text),
   });

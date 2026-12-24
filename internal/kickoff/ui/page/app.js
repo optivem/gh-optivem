@@ -45,8 +45,8 @@ function redrawMiddle() {
   drawMiddle(current);
 }
 
-function render(state) {
-  current = state;
+function render(newest) {
+  const state = current = shownState(newest);
   if ((state.mockupSet || 0) !== mockupSet) {
     mockupSet = state.mockupSet || 0;
     for (const step of chatSteps) { delete drafts[step]; delete attached[step]; }
@@ -55,7 +55,7 @@ function render(state) {
     shownKey = "";
   }
   drawSteps(state);
-  drawMenu(state);
+  drawMenu(newest);
   drawAsk(state);
   drawMiddle(state);
   drawApprove(state);
@@ -63,7 +63,7 @@ function render(state) {
   drawWork(state);
   drawBox(state);
   if (toEnd) $("list").scrollTop = $("list").scrollHeight;
-  drawStatus(state);
+  drawStatus(newest);
   const general = (state.log || []).filter((e) => !e.phase); // from before the first step or after the last
   $("general").hidden = !general.length;
   $("general").textContent = general.map((e) => e.text).join("\n");
@@ -78,14 +78,14 @@ async function poll() {
     } catch (e) {
       if (e.status) { notice(e.message); return; }
       if (++failures < 3) { await new Promise((r) => setTimeout(r, 1000)); continue; }
-      render({ ...current, status: "stopped", chat: false, notes: "" });
+      render({ ...server, status: "stopped", chat: false, notes: "" });
       $("stage").replaceChildren(...questionViews.gone().nodes);
       return;
     }
     failures = 0;
     seen = state.version;
     render(state);
-    if (state.status === "done" || state.status === "stopped") return;
+    if (state.status === "stopped") return;
   }
 }
 

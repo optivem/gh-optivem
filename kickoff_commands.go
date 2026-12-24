@@ -57,9 +57,13 @@ next phase. Each phase ends at a checkpoint where you review and approve.
   2. mockup            dynamic HTML mockups in docs/mockups/ you can try out; give feedback until you approve it
   3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): use case table, one diagram per area of the product, external systems
 
-It ends when you approve the diagram, and names the first use case to go on
-with. Use cases and stories are written one use case at a time, just before you
-build them: see 'gh optivem use-case --help'.
+When you approved the diagram, it names the first use case to go on with. Use
+cases and stories are written one use case at a time, just before you build
+them: see 'gh optivem use-case --help'.
+
+Once every step is approved, 'gh optivem kickoff' opens the page of --ui with
+all steps to look at. It runs no agent and changes nothing until you send a
+change to a step there, or choose "Redo everything".
 
 When there are no mockups yet, kickoff asks whether you already have your own,
 in a folder or a .zip file, and whether to use them as they are or to build on
@@ -91,7 +95,7 @@ and approve or send feedback. The page is served only on this computer, for as
 long as the command runs.`,
 		Example: `  gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
   gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
-  gh optivem kickoff                              # resume at the next phase
+  gh optivem kickoff                              # resume at the next phase; with every phase approved, open the page to look at them
   gh optivem kickoff --ui                         # review and approve in the browser
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
   gh optivem kickoff --no-commit                  # approve without committing
@@ -279,10 +283,28 @@ func runKickoff(cmd *cobra.Command, f *kickoffFlags) error {
 		printSampleReminder(cmd, cmd.OutOrStdout(), opts.Layout, opts.Publisher)
 		return nil
 	}
-	if f.ui {
+	page := f.ui
+	if !page {
+		if page, err = opensFinished(f, opts); err != nil {
+			return err
+		}
+	}
+	if page {
 		return ui.Run(cmd.Context(), opts, openInBrowser)
 	}
 	return kickoff.Run(cmd.Context(), opts)
+}
+
+// opensFinished reports whether a plain `gh optivem kickoff` opens the page:
+// every step is approved, so there is nothing to ask in the terminal, only
+// steps to look at. A run without a terminal has nobody to open it for.
+func opensFinished(f *kickoffFlags, o kickoff.Options) (bool, error) {
+	plain := *f
+	plain.noCommit = false
+	if !o.Interactive || plain != (kickoffFlags{}) {
+		return false, nil
+	}
+	return kickoff.AllApproved(o)
 }
 
 func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, error) {

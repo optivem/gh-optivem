@@ -30,7 +30,7 @@ const (
 	statusWaiting = "waiting" // the user's answer is needed
 	statusFailed  = "failed"  // something failed; the user can try again
 	statusStopped = "stopped" // the command ended for the user to continue later
-	statusDone    = "done"    // every phase is done
+	statusDone    = "done"    // every step is approved; the user can go back to one
 )
 
 // Answers the page sends.
@@ -86,6 +86,7 @@ type view struct {
 	Ask     int    `json:"ask"`     // identifies the open question; an answer names it
 	Status  string `json:"status"`
 	Steps   []step `json:"steps"`
+	reopening
 
 	Project string `json:"project"` // the folder's name
 	Branch  string `json:"branch"`  // "" when it is not known
@@ -101,7 +102,7 @@ type view struct {
 
 	Describe bool     `json:"describe,omitempty"` // no description yet: ask for one
 	Commits  bool     `json:"commits,omitempty"`  // an approval also commits
-	Files    []string `json:"files,omitempty"`    // what an approval commits; at the end, what the user has to commit
+	Files    []string `json:"files,omitempty"`    // what an approval commits; when all is approved, what the user has to commit
 	// Unfinished is what "Commit and stop" commits; ChatFile is added to it when
 	// the user typed a message and did not send it.
 	Unfinished []string `json:"unfinished,omitempty"`
@@ -113,7 +114,7 @@ type view struct {
 	// Written are the use cases that are written already, at the diagram: kickoff
 	// leaves them as they are.
 	Written []string `json:"written,omitempty"`
-	// Next is what to do after kickoff, at the end.
+	// Next is what to do after kickoff, when every step is approved.
 	Next    *kickoff.Next `json:"next,omitempty"`
 	Mockups []mockup      `json:"mockups"` // in the order of the list, a group's pages together; null when they are not shown
 	routesView
@@ -141,6 +142,9 @@ type request struct {
 	Text   string `json:"text"`
 	// Message is what is typed in the chat's box, for "Commit and stop".
 	Message *messageRequest `json:"message"`
+	// Step is what answerReopen changes, and Mark the content the page showed.
+	Step kickoff.Phase `json:"step"`
+	Mark string        `json:"mark"`
 
 	upload string // the saved file of answerZip
 }
@@ -193,7 +197,9 @@ type session struct {
 	asked        bool     // a checkpoint or an agent was reached: the inputs are saved
 	agentRan     bool     // --redo and --feedback were used
 	feedback     string   // the feedback the next agent run gets
-	startingOver bool     // the questions of "Start the mockups again" are asked
+	startingOver bool     // the questions of "Start the mockups again" or "Redo everything" are asked
+	everything   bool     // they are those of "Redo everything"
+	closed       bool     // the user closed kickoff with every step approved
 	last         *lastRun // an agent run whose output the user has not reviewed
 
 	// The approvals recorded before this run, also of steps that wait for an
@@ -237,7 +243,7 @@ func branchOf(l kickoff.Layout) string {
 }
 
 // Run runs kickoff with its checkpoints on a local page, which it opens with
-// open. It returns when kickoff is done, failed or stopped.
+// open. It returns when kickoff failed or the user stopped it.
 func Run(ctx context.Context, o kickoff.Options, open func(url string) error) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -256,7 +262,7 @@ func Run(ctx context.Context, o kickoff.Options, open func(url string) error) er
 	return srv.session.run(ctx, o)
 }
 
-// run repeats kickoff until it is done or the user stops: a failure is shown
+// run repeats kickoff until the user stops it: a failure is shown
 // on the page, where the user can try again.
 func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	out, agents := o.Stdout, o.Agents
@@ -269,20 +275,16 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	o.MockupsPath = func() (kickoff.MockupsSource, error) { return s.mockupsZip(ctx) }
 	o.StartedOver = s.startedOver
 	o.OnPhase = s.setPhase
+	o.Finished = func(ctx context.Context) (kickoff.Reply, error) { return s.finished(ctx, o) }
 	o.Confirm = func(question string) (bool, error) { return s.yesNo(ctx, question) }
 	s.commits = o.Commits != nil && !o.NoCommit
 	s.feedback = o.Feedback
 	s.fillSteps()
 	var err error
 	for {
-		var left []string
-		var ignored string
 		if err == nil {
 			s.setPhase("")
 			err = kickoff.Run(ctx, o)
-		}
-		if err == nil && o.NoCommit && !s.stopped && !s.declined {
-			left, ignored, err = kickoff.LeftToCommit(o)
 		}
 		switch {
 		case ctx.Err() != nil:
@@ -296,10 +298,9 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			}
 			return nil
 		case err == nil:
-			if err = s.showNext(); err == nil {
-				s.finish(statusDone, ignored, left...)
-				return nil
-			}
+			fmt.Fprintln(out, "Closed. Run `gh optivem kickoff` to open it again at any time.")
+			s.finish(statusStopped, "")
+			return nil
 		}
 		s.unsend(err)
 		if errors.Is(err, errHalted) {
@@ -353,25 +354,6 @@ func (s *session) madeBefore() (bool, error) {
 		return false, err
 	}
 	return st.Status(s.last.phase).Generated, nil
-}
-
-// showNext gives the view what to do after kickoff, and the steps as the files
-// now have them.
-func (s *session) showNext() error {
-	prog, err := kickoff.LoadProgress(s.layout)
-	if err != nil {
-		return err
-	}
-	next, err := kickoff.NextStep(s.layout, prog)
-	if err != nil {
-		return err
-	}
-	end, err := s.phaseView("", statusDone)
-	if err != nil {
-		return err
-	}
-	s.show(func(v *view) { v.Next, v.Steps = &next, end.Steps })
-	return nil
 }
 
 // nextAttempt drops the inputs the failed attempt already used, and runs the
@@ -441,9 +423,11 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			}
 		}
 		switch {
+		case req.Answer == answerReopen:
+			return s.checkReopen(shown, req, r.Phase)
 		case req.Answer == answerStop && (chats || strings.TrimSpace(req.Text) == ""):
 			return nil
-		case req.Answer == answerOver && chats:
+		case (req.Answer == answerOver || req.Answer == answerEverything) && chats:
 			return nil // it lists the files as they are then
 		case req.Answer == answerFeedback && len(s.chat.ids(r.Phase, messageQueued)) > 0:
 			return nil
@@ -497,9 +481,8 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	case answerCommit:
 		s.stopped, s.commit = true, true
 		return kickoff.Reply{Answer: kickoff.AnswerCommitAndStop}, nil
-	case answerOver:
-		s.startingOver = true
-		return kickoff.Reply{Answer: kickoff.AnswerStartOver}, nil
+	case answerOver, answerEverything, answerReopen:
+		return s.goBack(answer)
 	}
 	s.stopped = true
 	return kickoff.Reply{Answer: kickoff.AnswerStop}, nil
@@ -522,7 +505,7 @@ func (s *session) reviewView(r kickoff.Review) (view, string, error) {
 		}
 	}
 	if r.Phase != kickoff.PhaseDescription {
-		v.Chat, v.ChatFile = true, kickoff.ChatFile
+		v.Chat, v.ChatFile, v.Reopen = true, kickoff.ChatFile, true
 	}
 	return v, v.Mark, nil
 }
@@ -616,11 +599,15 @@ func (s *session) describe(ctx context.Context) (string, error) {
 // yesNo asks a question of the flow about the user's mockups, with what the
 // flow said just before it, such as the files it would delete.
 func (s *session) yesNo(ctx context.Context, question string) (bool, error) {
-	v, err := s.phaseView(kickoff.PhaseMockup, statusWaiting)
+	ph, everything := kickoff.PhaseMockup, s.startingOver && s.everything
+	if everything {
+		ph = kickoff.PhaseDescription
+	}
+	v, err := s.phaseView(ph, statusWaiting)
 	if err != nil {
 		return false, err
 	}
-	v.Question, v.Notes, v.StartOver = question, s.saidSoFar(), s.startingOver
+	v.Question, v.Notes, v.StartOver, v.Everything = question, s.saidSoFar(), s.startingOver, everything
 	answer, err := s.ask(ctx, v, only(answerYes, answerNo, answerStop))
 	if err != nil {
 		return false, err
@@ -724,26 +711,22 @@ func (s *session) submitLocked(r request) error {
 		next.Mockups, next.Docs, next.Mark, next.Chat = s.view.Mockups, s.view.Docs, s.view.Mark, true
 		next.routesView = s.view.routesView
 	}
+	if r.Answer == answerReopen {
+		s.showReopened(&next, r.Step)
+	}
 	s.view = keepRunData(next, s.view)
 	s.bump()
 	return nil
 }
 
-// finish shows the end of the run, with notes on it and the files left to
-// commit, and gives an open page a moment to get it.
-func (s *session) finish(status, notes string, left ...string) {
+// finish shows the end of the run, with notes on it, and gives an open page a
+// moment to get it.
+func (s *session) finish(status, notes string) {
 	s.fillSteps()
 	var version int
 	s.show(func(v *view) {
-		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits, Notes: notes, Files: left, Next: v.Next}, *v)
-		switch status {
-		case statusDone:
-			for _, st := range v.Steps {
-				v.Steps = withStatus(v.Steps, st.Phase, "done")
-			}
-		case statusStopped:
-			v.Steps = withStatus(v.Steps, v.Phase, statusWaiting)
-		}
+		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits, Notes: notes, reopening: reopening{Closed: s.closed}}, *v)
+		v.Steps = withStatus(v.Steps, v.Phase, statusWaiting)
 		version = v.Version + 1
 	})
 	deadline := time.After(3 * time.Second)

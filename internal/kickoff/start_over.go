@@ -233,7 +233,7 @@ func tryStartOver(o Options, prog *Progress) (done bool, err error) {
 	if !ok || stop {
 		return false, nil
 	}
-	if err := replaceMockups(o, prog, m); err != nil {
+	if err := replaceMockups(o, prog, m, false); err != nil {
 		return false, err
 	}
 	fmt.Fprintln(o.Stdout, "Started the mockups again; later approvals need to be given again. Stories already created in the tracker are not changed.")
@@ -258,19 +258,29 @@ func RefuseLinkedMockups(l Layout) error {
 	return nil
 }
 
-// confirmDeletion lists every file in docs/mockups and the file with the
-// chat about them, and asks before they are deleted. Without a terminal only
+// confirmDeletion lists every file in docs/mockups, those of also that exist and
+// the file with the chat about them, and asks before they are deleted. Without a terminal only
 // --yes answers it.
-func confirmDeletion(o Options) (bool, error) {
+func confirmDeletion(o Options, also ...string) (bool, error) {
 	files, err := walkFiles(o.Layout.Abs(MockupsDir))
 	if err != nil {
 		return false, err
 	}
+	var others []string
+	for _, f := range also {
+		there, err := fileExists(o.Layout.Abs(f))
+		if err != nil {
+			return false, err
+		}
+		if there {
+			others = append(others, f)
+		}
+	}
 	chat, err := fileExists(o.Layout.Abs(ChatFile))
-	if err != nil || len(files) == 0 && !chat {
+	if err != nil || len(files)+len(others) == 0 && !chat {
 		return err == nil, err
 	}
-	committed, changed, err := committedMockups(o.Layout.Root)
+	committed, changed, err := committedMockups(o.Layout.Root, others...)
 	if err != nil {
 		return false, err
 	}
@@ -290,8 +300,8 @@ func confirmDeletion(o Options) (bool, error) {
 		}
 		fmt.Fprintf(o.Stdout, "  %s%s\n", rel, note)
 	}
-	total := len(files)
-	if total > 0 {
+	total := len(files) + len(others)
+	if len(files) > 0 {
 		fmt.Fprintf(o.Stdout, "Starting again deletes every file in %s/:\n", MockupsDir)
 	}
 	for _, f := range files {
@@ -300,6 +310,12 @@ func confirmDeletion(o Options) (bool, error) {
 			return false, err
 		}
 		list(filepath.ToSlash(rel))
+	}
+	if len(others) > 0 {
+		fmt.Fprintln(o.Stdout, "Starting again also deletes:")
+	}
+	for _, f := range others {
+		list(f)
 	}
 	if chat {
 		total++
@@ -328,11 +344,11 @@ func confirmDeletion(o Options) (bool, error) {
 }
 
 // committedMockups returns which files of docs/mockups, and whether the
-// chat about them, are in the last commit, and the ones that differ from it.
-func committedMockups(root string) (committed, changed map[string]bool, err error) {
+// chat about them and the files of also, are in the last commit, and the ones that differ from it.
+func committedMockups(root string, also ...string) (committed, changed map[string]bool, err error) {
 	g := GitCommitter{Root: root}
 	list := func(args ...string) (map[string]bool, error) {
-		out, err := g.git("", append(args, "--", MockupsDir, ChatFile)...)
+		out, err := g.git("", append(append(args, "--", MockupsDir, ChatFile), also...)...)
 		if err != nil {
 			return nil, fmt.Errorf("check which mockups are committed: %w", err)
 		}
@@ -358,8 +374,9 @@ func committedMockups(root string) (committed, changed map[string]bool, err erro
 
 // replaceMockups moves the old mockups aside, puts the user's own in their
 // place, records that every later step has to run again, and only then deletes
-// the old ones. A failure on the way puts everything back.
-func replaceMockups(o Options, prog *Progress, m ownMockups) (err error) {
+// the old ones. With everything, the diagram goes too and the description is
+// open again. A failure on the way puts everything back.
+func replaceMockups(o Options, prog *Progress, m ownMockups, everything bool) (err error) {
 	l := o.Layout
 	var undo []func() error
 	defer func() {
@@ -393,6 +410,11 @@ func replaceMockups(o Options, prog *Progress, m ownMockups) (err error) {
 			return err
 		}
 	}
+	if everything {
+		if err := move(l.Abs(l.DiagramFile()), filepath.Join(aside, "diagram.md")); err != nil {
+			return err
+		}
+	}
 	// The next agent run begins a new session: the old one knows the old mockups.
 	if err := move(l.Abs(MockupsSession), filepath.Join(aside, "session.json")); err != nil {
 		return err
@@ -408,13 +430,16 @@ func replaceMockups(o Options, prog *Progress, m ownMockups) (err error) {
 	if err != nil {
 		return err
 	}
+	if everything {
+		next.Description, next.DescriptionReopened = nil, true
+	}
 	if err := next.Save(l); err != nil {
 		return err
 	}
 	*prog = next
 	undo = nil
 	if err := os.RemoveAll(aside); err != nil {
-		return fmt.Errorf("the mockups were started again, but the old ones are still in %s; delete that folder yourself: %w", aside, err)
+		return fmt.Errorf("the mockups were started again, but the deleted files are still in %s; delete that folder yourself: %w", aside, err)
 	}
 	return nil
 }

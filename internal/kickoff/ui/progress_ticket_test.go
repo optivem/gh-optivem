@@ -61,9 +61,7 @@ func TestTheProgressTicketFollowsThePage(t *testing.T) {
 	tracker.fail = nil
 	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
-	if err := b.ended(); err != nil {
-		t.Fatal(err)
-	}
+	b.close()
 	if tracker.ticket.Open || tracker.created != 1 {
 		t.Errorf("at the end: %+v, created %d", tracker.ticket, tracker.created)
 	}

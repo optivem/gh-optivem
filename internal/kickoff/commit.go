@@ -139,7 +139,9 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	// An approval removes the chat about its step. While the file still holds
 	// messages about the other one, only "Commit and stop" commits it.
 	moved := []string{LegacyPrototypeDir, ChatFile}
-	if ph != PhaseMockup {
+	if ph == PhaseMockup {
+		moved = append(moved, o.Layout.DiagramFile()) // "Redo everything" deletes it
+	} else {
 		paths = append(paths, o.Layout.DiagramFile())
 		moved = append(moved, LegacyDiagramFile)
 	}
@@ -334,6 +336,10 @@ func showFilesToApprove(o Options, ph Phase) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(files) == 0 { // the description was opened again and is as it was
+		fmt.Fprintln(o.Stdout, "\nApproving commits nothing: the last commit has it as it is.")
+		return nil, nil
+	}
 	fmt.Fprintf(o.Stdout, "\nApproving commits these files (they are not pushed):\n%s", fileList(o.Layout, files))
 	return files, nil
 }
@@ -456,30 +462,34 @@ func fileList(l Layout, files []string) string {
 }
 
 // approveDescription is the description's checkpoint: while docs/product.md
-// has uncommitted changes, the user approves it before anything is built on
-// it. It returns stop=true when they want to edit it first. Without a terminal
-// only a description given to this run (given) or --approve approves it;
-// otherwise the run stops for the user to review it.
+// has uncommitted changes or was opened again, the user approves it before
+// anything is built on it. It returns stop=true when they want to edit it
+// first. Without a terminal only a description given to this run (given) or
+// --approve approves it; otherwise the run stops for the user to review it.
 func approveDescription(ctx context.Context, o Options, prog *Progress, given bool, approveBudget *bool) (bool, error) {
-	if o.Commits == nil {
+	changed := "has changes you have not approved"
+	if prog.DescriptionReopened {
+		changed = "is open again"
+	} else if o.Commits == nil {
 		return false, nil
-	}
-	files, err := o.Commits.Dirty([]string{ProductFile})
-	if err != nil {
-		return false, fmt.Errorf("check %s for uncommitted changes: %w", ProductFile, err)
-	}
-	if len(files) == 0 {
-		return false, nil
-	}
-	// Approved in a run with --no-commit: the next step's commit includes it.
-	if ok, err := prog.descriptionApproved(o.Layout); err != nil || ok {
-		return false, err
+	} else {
+		files, err := o.Commits.Dirty([]string{ProductFile})
+		if err != nil {
+			return false, fmt.Errorf("check %s for uncommitted changes: %w", ProductFile, err)
+		}
+		if len(files) == 0 {
+			return false, nil
+		}
+		// Approved in a run with --no-commit: the next step's commit includes it.
+		if ok, err := prog.descriptionApproved(o.Layout); err != nil || ok {
+			return false, err
+		}
 	}
 	o.showProgress(ctx, prog, PhaseDescription, true)
 	if !o.canAsk() {
 		if !given {
 			if !*approveBudget {
-				fmt.Fprintf(o.Stdout, "%s has changes you have not approved. Review it, then run `gh optivem kickoff --approve` to approve%s it.\n", ProductFile, map[bool]string{true: " and commit"}[o.commitsOnApproval()])
+				fmt.Fprintf(o.Stdout, "%s %s. Review it, then run `gh optivem kickoff --approve` to approve%s it.\n", ProductFile, changed, map[bool]string{true: " and commit"}[o.commitsOnApproval()])
 				return true, nil
 			}
 			*approveBudget = false
@@ -524,6 +534,9 @@ func descriptionApprovedNow(o Options, prog *Progress) error {
 		if err := prog.ApproveDescription(o.Layout, o.User, o.Now()); err != nil {
 			return err
 		}
+	}
+	if o.NoCommit || prog.DescriptionReopened {
+		prog.DescriptionReopened = false
 		if err := prog.Save(o.Layout); err != nil {
 			return err
 		}

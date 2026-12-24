@@ -8,7 +8,7 @@ const onTerminal = "gh optivem kickoff --ui";
 
 // The text of the description's box, when it is on screen.
 let descriptionBox = null;
-const typedDescription = () => (current.phase === "description" && !current.describe && descriptionBox ? descriptionBox.value : "");
+const typedDescription = () => (current.phase === "description" && !current.describe && !current.opened && descriptionBox ? descriptionBox.value : "");
 
 const questionViews = {
   describe(state) {
@@ -30,7 +30,7 @@ const questionViews = {
       nodes: [h("div", { className: "write" }, changed, h("label", { htmlFor: "text" }, "Your product in a few sentences (", h("code", {}, state.docs[0].path), ")"), box)] };
   },
 
-  question: (state) => plain([h("h2", {}, state.startOver ? "Start the mockups again" : "Your mockups"),
+  question: (state) => plain([h("h2", {}, state.everything ? "Redo everything" : state.startOver ? "Start the mockups again" : "Your mockups"),
     state.notes ? h("pre", {}, state.notes) : null, h("p", {}, state.question),
     h("div", { className: "actions" }, button("Yes", () => answer(state, "yes")), button("No", () => answer(state, "no")), leaveButton(state)), typedNote(state)]),
 
@@ -39,12 +39,14 @@ const questionViews = {
   failed: (state) => plain([h("h2", {}, "Something went wrong"), h("pre", { className: "error" }, state.error), h("p", {}, "Every step you approved is kept."),
     h("div", { className: "actions" }, button("Try again", () => answer(state, "retry"), "main"), button("Stop for now", () => answer(state, "stop")))]),
 
-  stopped: (state) => plain([h("h2", {}, "Stopped"), state.notes ? h("pre", {}, state.notes) : null,
+  stopped: (state) => plain(state.closed ? [h("h2", {}, "Kickoff is closed"),
+    h("p", {}, "Every step is approved. To open it again at any time, run this in the terminal:"), h("pre", {}, "gh optivem kickoff")] : [h("h2", {}, "Stopped"), state.notes ? h("pre", {}, state.notes) : null,
     h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"), h("pre", {}, onTerminal)]),
 
   done: (state) => plain([h("h2", {}, "All steps are done"),
+    h("p", {}, "Open a step at the top of the page to look at it or to change it. Come back at any time with ", h("code", {}, "gh optivem kickoff"), "."),
     ...(state.next ? [h("p", {}, state.next.text), h("pre", {}, state.next.command)] : []),
-    h("p", {}, (state.commits ? "The commits are only on this computer until you run git push." : "Commit the approved files yourself.") + " You can close this page."),
+    h("p", {}, (state.commits ? "The commits are only on this computer until you run git push." : "Commit the approved files yourself.")),
     state.files ? h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))) : null,
     state.notes ? h("p", { className: "error" }, state.notes) : null]),
 

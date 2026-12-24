@@ -21,7 +21,7 @@ const stops = (state) => agentWorks(state) && !draft.value.trim(); // what the r
 
 function boxHint(text) {
   hinted = text;
-  hint.textContent = text || (agentWorks(current) ? "Esc stops the agent" : "");
+  hint.textContent = text || (agentWorks(current) ? "Esc stops the agent" : reopenHint(current));
 }
 const focusBox = () => draft.focus();
 
@@ -96,6 +96,7 @@ function clearBox(step, text) {
 }
 
 async function sendBox() {
+  if (current.opened) { sendChange(); return; }
   const message = typedMessage(), step = current.phase;
   if (!message || sending) return;
   sending = true;

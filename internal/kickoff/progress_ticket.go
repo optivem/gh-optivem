@@ -105,8 +105,8 @@ func (o Options) showProgress(ctx context.Context, prog *Progress, ph Phase, wai
 }
 
 func (p *ProgressTicket) update(ctx context.Context, o Options, prog *Progress, body string, open bool) error {
-	t, err := p.current(ctx, o, prog, body)
-	if err != nil {
+	t, err := p.current(ctx, o, prog, body, open)
+	if err != nil || t == nil {
 		return err
 	}
 	if t.Open == open && sameText(t.Body, body) {
@@ -125,12 +125,16 @@ func (p *ProgressTicket) update(ctx context.Context, o Options, prog *Progress, 
 }
 
 // current returns the noted ticket. Without a note, or when the noted one was
-// deleted, it looks for the ticket by its marker, and only then creates one.
-func (p *ProgressTicket) current(ctx context.Context, o Options, prog *Progress, body string) (*Ticket, error) {
+// deleted, it looks for the ticket by its marker, and only then creates one. A
+// deleted one that only had to be closed is left deleted: nil.
+func (p *ProgressTicket) current(ctx context.Context, o Options, prog *Progress, body string, open bool) (*Ticket, error) {
 	old := prog.Ticket
 	if old != "" {
 		if t, err := p.Tracker.Get(ctx, old); err != nil || t != nil {
 			return t, err
+		}
+		if !open {
+			return nil, nil
 		}
 	}
 	t, err := p.Tracker.Find(ctx, progressTicketMarker)

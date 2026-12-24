@@ -30,6 +30,9 @@ type Progress struct {
 	// Description records the approval of docs/product.md under --no-commit.
 	// Otherwise committing it is its approval, and nothing is stored.
 	Description *Approval `yaml:"description,omitempty"`
+	// DescriptionReopened records that the user went back to the description: it
+	// needs approval also when its text is as it was.
+	DescriptionReopened bool `yaml:"description-reopened,omitempty"`
 	// MockupGenerated records that the mockups are ready for approval: the
 	// mockup agent has produced output, or the user wants their own used as
 	// they are. It is stored rather than derived from docs/mockups, which also
@@ -105,7 +108,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && !p.MockupGenerated && !p.MockupsByAgent && len(p.Outdated) == 0 && p.Description == nil && len(p.UseCases) == 0 && len(p.OldMockups) == 0 && p.Ticket == "" {
+	if len(p.Approvals) == 0 && !p.MockupGenerated && !p.MockupsByAgent && len(p.Outdated) == 0 && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.OldMockups) == 0 && p.Ticket == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}
@@ -306,7 +309,7 @@ func (p *Progress) descriptionApproved(l Layout) (bool, error) {
 // is made again when there is one. The approved description stays, and so do the
 // use cases: their approvals hold as long as their files are the same.
 func (p *Progress) withNewMockups(l Layout, ready bool) (Progress, error) {
-	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, MockupGenerated: ready,
+	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, DescriptionReopened: p.DescriptionReopened, MockupGenerated: ready,
 		UseCases: maps.Clone(p.UseCases), OldMockups: slices.Clone(p.OldMockups), Ticket: p.Ticket}
 	if a, ok := p.Approvals[legacyUseCases]; ok {
 		next.Approvals[legacyUseCases] = a
