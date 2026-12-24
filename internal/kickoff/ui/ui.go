@@ -342,7 +342,13 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 		}
 		next, prepErr := s.nextAttempt(o)
 		if prepErr != nil {
-			err = errors.Join(err, prepErr) // shown on the page, to try again
+			if errors.Is(err, errHalted) {
+				// A failure now, no stop: the page says why and waits for the user,
+				// and ask doesn't start the agent for the waiting messages again.
+				err = prepErr
+			} else {
+				err = errors.Join(err, prepErr) // shown on the page, to try again
+			}
 			continue
 		}
 		o, err = next, nil

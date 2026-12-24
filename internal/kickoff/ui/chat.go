@@ -198,6 +198,9 @@ func (c *chatStore) change(f func(*chatStore) error) error {
 	return nil
 }
 
+// writeChat is a variable so tests can break the saving.
+var writeChat = kickoff.WriteChat
+
 func (c *chatStore) save() error {
 	list := c.list
 	if list == nil {
@@ -206,7 +209,7 @@ func (c *chatStore) save() error {
 	data, err := json.MarshalIndent(chatFile{c.next, list}, "", "  ")
 	if err == nil {
 		data = append(data, '\n')
-		err = kickoff.WriteChat(c.layout, data)
+		err = writeChat(c.layout, data)
 	}
 	if err != nil {
 		return fmt.Errorf("save your messages to the agent: %w", err)
