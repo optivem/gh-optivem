@@ -784,7 +784,7 @@ func keepRunData(v, cur view) view {
 		v.Branch = cur.Branch
 	}
 	v.MockupSet = cur.MockupSet
-	if v.Phase == cur.Phase {
+	if v.Phase == cur.Phase && v.Status != statusRunning { // a new run begins without the earlier steps
 		v.agentWork = cur.agentWork
 	}
 	return v

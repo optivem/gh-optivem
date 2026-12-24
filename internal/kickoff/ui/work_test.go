@@ -128,3 +128,14 @@ func TestTheStepsOfAStoppedAndAFailedRunAreKept(t *testing.T) {
 	close(gate)
 	b.wantWork(b.until(statusFailed, kickoff.PhaseMockup), "failed: "+twoStepsShown)
 }
+
+func TestANewRunBeginsWithoutTheEarlierSteps(t *testing.T) {
+	cur := view{Status: statusWaiting, Phase: kickoff.PhaseMockup, agentWork: agentWork{AgentSteps: twoSteps, Ended: workStopped, Took: 5}}
+	// Between the message and the start of its agent.
+	if v := keepRunData(view{Status: statusRunning, Phase: kickoff.PhaseMockup}, cur); workOf(v) != ": " || v.Took != 0 {
+		t.Errorf("a new run shows the work of the one before: %+v", v.agentWork)
+	}
+	if v := keepRunData(view{Status: statusWaiting, Phase: kickoff.PhaseMockup}, cur); workOf(v) != "stopped: "+twoStepsShown {
+		t.Errorf("the review lost what the agent did: %+v", v.agentWork)
+	}
+}
