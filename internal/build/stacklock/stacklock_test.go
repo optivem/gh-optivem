@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -398,4 +400,93 @@ func TestWaitTimeoutBehindEarlierWaiterNamesNoHolder(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "still queued behind earlier waiters") || strings.Contains(err.Error(), "pid 0") {
 		t.Fatalf("got %v", err)
 	}
+}
+
+// Windows refuses to remove a file another process has open, and waiters read
+// the lock while its holder releases it (optivem/gh-optivem#604).
+func TestReleaseWhileTheLockIsBeingReadRemovesIt(t *testing.T) {
+	dir := t.TempDir()
+	release, err := Acquire(dir, []string{"shop"}, holder(100, "x"), Options{Alive: alive(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(Path(dir, "shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		time.Sleep(100 * time.Millisecond)
+		_ = f.Close()
+	}()
+	release()
+	<-closed
+	if _, err := os.Stat(Path(dir, "shop")); !os.IsNotExist(err) {
+		t.Fatal("release must remove a lock that was only being read")
+	}
+}
+
+// A release that cannot remove its lock says so.
+func TestReleaseThatCannotRemoveSaysSo(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	release, err := Acquire(dir, []string{"shop"}, holder(100, "x"), Options{Alive: alive(100), Out: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := removeFile
+	t.Cleanup(func() { removeFile = orig })
+	removeFile = func(string) error { return errors.New("disk on fire") }
+	release()
+	for _, want := range []string{"shop.lock", "disk on fire", "by hand"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("notice %q should mention %q", out.String(), want)
+		}
+	}
+}
+
+// The last waiter to leave removes the queue folder; one that joins at that
+// moment must put it back rather than fail.
+func TestWaiterJoiningSurvivesTheQueueBeingRemoved(t *testing.T) {
+	dir := t.TempDir()
+	orig := mkdirAll
+	t.Cleanup(func() { mkdirAll = orig })
+	left := false
+	mkdirAll = func(path string, perm os.FileMode) error {
+		err := orig(path, perm)
+		if err == nil && !left && strings.HasSuffix(path, ".queue") {
+			left = true
+			err = os.Remove(path)
+		}
+		return err
+	}
+	release, err := Acquire(dir, []string{"shop"}, holder(200, "y"), Options{Wait: true, Alive: alive(200), Out: &bytes.Buffer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
+// Windows denies creating a file whose removal is still in progress.
+func TestWaiterSurvivesALockStillBeingRemoved(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a removed file is gone at once elsewhere; access denied is final there")
+	}
+	dir := t.TempDir()
+	orig := openFile
+	t.Cleanup(func() { openFile = orig })
+	denied := 0
+	openFile = func(path string, flag int, perm os.FileMode) (*os.File, error) {
+		if strings.HasSuffix(path, ".lock") && denied < 3 {
+			denied++
+			return nil, &os.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+		}
+		return orig(path, flag, perm)
+	}
+	release, err := Acquire(dir, []string{"shop"}, holder(200, "y"), Options{Wait: true, Alive: alive(200), Out: &bytes.Buffer{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
 }

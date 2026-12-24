@@ -17,14 +17,63 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
+
+// The filesystem calls a test stands in for, to put another process's step at
+// a known point.
+var (
+	mkdirAll   = os.MkdirAll
+	openFile   = os.OpenFile
+	removeFile = os.Remove
+)
+
+// busyWait bounds how long a filesystem call is repeated while another
+// process is in its way, which lasts as long as one read of a small file.
+const (
+	busyWait = 2 * time.Second
+	busyStep = 5 * time.Millisecond
+)
+
+// fileBusy reports an error that clears once another process is done with the
+// file. Windows refuses to remove a file that is open (sharing violation) and
+// to create one whose removal is still in progress (access denied); elsewhere
+// neither happens and an error is final.
+func fileBusy(err error) bool {
+	const sharingViolation = syscall.Errno(32)
+	return runtime.GOOS == "windows" && (errors.Is(err, fs.ErrPermission) || errors.Is(err, sharingViolation))
+}
+
+// retry repeats op while it fails with an error again accepts, for at most
+// busyWait, and returns its last error.
+func retry(again func(error) bool, op func() error) error {
+	end := time.Now().Add(busyWait)
+	for {
+		err := op()
+		if err == nil || !again(err) || time.Now().After(end) {
+			return err
+		}
+		time.Sleep(busyStep)
+	}
+}
+
+// remove removes path, waiting out readers; a path already gone is no error.
+func remove(path string) error {
+	err := retry(fileBusy, func() error { return removeFile(path) })
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
 
 // Holder is the content of a lock (and of a queue ticket).
 type Holder struct {
@@ -98,7 +147,9 @@ func Acquire(dir string, keys []string, self Holder, opts Options) (func(), erro
 	var held []string
 	release := func() {
 		for _, p := range held {
-			removeIfOwned(p, self.Pid)
+			if err := removeIfOwned(p, self.Pid); err != nil {
+				fmt.Fprintf(opts.Out, "ERROR: could not release lock %s: %v; it is taken over once pid %d exits, or remove it by hand when no command is using the stack.\n", p, err, self.Pid)
+			}
 		}
 	}
 	for _, key := range sorted {
@@ -151,15 +202,15 @@ func acquireNoWait(dir, key, path string, self Holder, opts Options) (string, er
 // takes the lock, until opts.Timeout when set.
 func acquireQueued(key, path string, self Holder, opts Options) (string, error) {
 	queue := path + ".queue"
-	if err := os.MkdirAll(queue, 0o755); err != nil {
-		return "", fmt.Errorf("create lock queue %s: %w", queue, err)
-	}
 	ticket := filepath.Join(queue, fmt.Sprintf("%020d-%d", time.Now().UnixNano(), self.Pid))
-	if err := writeJSON(ticket, self); err != nil {
+	if err := joinQueue(queue, ticket, self); err != nil {
 		return "", err
 	}
 	defer func() {
-		_ = os.Remove(ticket)
+		// A ticket left behind blocks every later waiter while this pid lives.
+		if err := remove(ticket); err != nil {
+			fmt.Fprintf(opts.Out, "ERROR: could not leave the lock queue: %v; remove %s by hand.\n", err, ticket)
+		}
 		_ = os.Remove(queue) // only succeeds once no other waiter is queued
 	}()
 	announced := false
@@ -220,6 +271,18 @@ type attemptResult struct {
 	holder Holder // otherwise, who was found holding it
 }
 
+// joinQueue writes the ticket into the queue folder. A waiter that leaves at
+// the same moment removes the folder it found empty, so it is then made again.
+func joinQueue(queue, ticket string, self Holder) error {
+	leaving := func(err error) bool { return errors.Is(err, os.ErrNotExist) || fileBusy(err) }
+	return retry(leaving, func() error {
+		if err := mkdirAll(queue, 0o755); err != nil {
+			return fmt.Errorf("create lock queue %s: %w", queue, err)
+		}
+		return writeJSON(ticket, self)
+	})
+}
+
 // queuedAttempt is one turn of the waiter at the head of the queue: it takes
 // the lock, reclaims a stale one, or reports who holds it.
 func queuedAttempt(key, path string, self Holder, opts Options) (attemptResult, error) {
@@ -275,7 +338,11 @@ func firstInQueue(queue, ticket string, opts Options) bool {
 // tryCreate atomically creates the lock file holding self; ok is false when
 // it already exists.
 func tryCreate(path string, self Holder) (bool, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	var f *os.File
+	err := retry(fileBusy, func() (err error) {
+		f, err = openFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		return err
+	})
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return false, nil
@@ -375,15 +442,23 @@ func removeGuardIfOwned(guard string, token []byte) {
 
 // removeIfOwned removes the lock only while it still names pid, so a release
 // never deletes a lock another process took over after a stale reclaim.
-func removeIfOwned(path string, pid int) {
-	data, err := os.ReadFile(path)
+func removeIfOwned(path string, pid int) error {
+	var data []byte
+	err := retry(fileBusy, func() (err error) {
+		data, err = os.ReadFile(path)
+		return err
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return
+		return err
 	}
 	var h Holder
-	if json.Unmarshal(data, &h) == nil && h.Pid == pid {
-		_ = os.Remove(path)
+	if json.Unmarshal(data, &h) != nil || h.Pid != pid {
+		return nil
 	}
+	return remove(path)
 }
 
 func writeJSON(path string, v any) error {
