@@ -1,13 +1,13 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"math"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,6 +64,7 @@ type commentStore struct {
 	layout kickoff.Layout
 	next   int
 	list   []comment
+	saved  []byte // the file as it was last read or written, nil without one
 }
 
 type commentsFile struct {
@@ -71,14 +72,17 @@ type commentsFile struct {
 	Comments []comment `json:"comments"`
 }
 
+// maxID is far above any real comment number, so the next one always fits.
+const maxID = 1 << 30
+
 const interrupted = "Kickoff ended before the agent was done with this comment. The next Send sends it again."
 
 // loadComments reads the comments an earlier run kept. The ones it had sent
 // without getting to the end of the round can be sent again.
 func loadComments(l kickoff.Layout) (*commentStore, error) {
 	c := &commentStore{layout: l, next: 1}
-	data, err := os.ReadFile(l.Abs(kickoff.MockupComments))
-	if errors.Is(err, fs.ErrNotExist) {
+	data, err := kickoff.ReadMockupComments(l)
+	if err == nil && data == nil {
 		return c, nil
 	}
 	var f commentsFile
@@ -88,13 +92,27 @@ func loadComments(l kickoff.Layout) (*commentStore, error) {
 	unreadable := func(err error) error {
 		return fmt.Errorf("read the comments on the mockups: %w (repair %s, or delete it to go on without them)", err, kickoff.MockupComments)
 	}
+	switch {
+	case err != nil:
+	case f.Comments == nil:
+		err = errors.New("it holds no list of comments")
+	case len(f.Comments) > maxComments:
+		err = fmt.Errorf("it holds more than %d comments", maxComments)
+	case f.Next < 0 || f.Next > maxID+1:
+		err = errors.New("its next number is not usable")
+	}
 	if err != nil {
 		return nil, unreadable(err)
 	}
+	c.saved = data
 	for _, m := range f.Comments {
-		// The file can come from elsewhere, so it has to hold the same as what
-		// the page accepts.
-		if !slices.Contains([]string{commentNew, commentSending, commentAnswered, commentUnanswered, commentResolved}, m.State) || m.ID < 1 {
+		// The file can come from a clone, so it has to hold the same as what the
+		// page accepts.
+		if _, twice := c.find(m.ID); twice == nil {
+			err = errors.New("the number is used twice")
+		} else if utf8.RuneCountInString(m.Reply) > 2*maxReplyText || utf8.RuneCountInString(m.Note) > 2*maxReplyText {
+			err = errors.New("the reply is too long")
+		} else if !slices.Contains([]string{commentNew, commentSending, commentAnswered, commentUnanswered, commentResolved}, m.State) || m.ID < 1 || m.ID > maxID || m.After < 0 {
 			err = errors.New("unknown state or number")
 		} else {
 			err = m.check()
@@ -112,9 +130,43 @@ func loadComments(l kickoff.Layout) (*commentStore, error) {
 	return c, nil
 }
 
+// refresh reads the list again when something else changed the file, such as a
+// git pull or kickoff itself, which removes it when the mockups are approved or
+// started again. The file is the truth, so the page never writes over a
+// version it has not read.
+func (c *commentStore) refresh() (changed bool, err error) {
+	data, err := kickoff.ReadMockupComments(c.layout)
+	if err != nil {
+		return false, fmt.Errorf("read the comments on the mockups: %w", err)
+	}
+	if (data == nil) == (c.saved == nil) && bytes.Equal(data, c.saved) {
+		return false, nil
+	}
+	now, err := loadComments(c.layout)
+	if err != nil {
+		return false, err
+	}
+	now.next = max(now.next, c.next)
+	*c = *now
+	return true, nil
+}
+
+// refuseChanged refuses to go on when something else changed the file. The
+// list is up to date after it.
+func (c *commentStore) refuseChanged() error {
+	changed, err := c.refresh()
+	if err == nil && changed {
+		err = fmt.Errorf("%s was changed outside this page, e.g. by git pull. The page shows its comments now: check them, then do it again", kickoff.MockupComments)
+	}
+	return err
+}
+
 // change applies f to a copy of the list and saves it. When f or the saving
 // fails, nothing changes.
 func (c *commentStore) change(f func(*commentStore) error) error {
+	if err := c.refuseChanged(); err != nil {
+		return err
+	}
 	next := *c
 	next.list = slices.Clone(c.list)
 	if err := f(&next); err != nil {
@@ -128,28 +180,39 @@ func (c *commentStore) change(f func(*commentStore) error) error {
 }
 
 func (c *commentStore) save() error {
-	data, err := json.MarshalIndent(commentsFile{c.next, c.list}, "", "  ")
+	list := c.list
+	if list == nil {
+		list = []comment{}
+	}
+	data, err := json.MarshalIndent(commentsFile{c.next, list}, "", "  ")
 	if err == nil {
-		err = kickoff.WriteRunData(c.layout, kickoff.MockupComments, append(data, '\n'))
+		data = append(data, '\n')
+		err = kickoff.WriteMockupComments(c.layout, data)
 	}
 	if err != nil {
 		return fmt.Errorf("save the comments on the mockups: %w", err)
 	}
+	c.saved = data
 	return nil
 }
 
-// forgetDropped empties the list when kickoff dropped the file, because the
-// mockups were started again or replaced.
-func (c *commentStore) forgetDropped() error {
-	if len(c.list) == 0 {
-		return nil
+// saveRound saves the list at the end of a round. A version of the file that
+// something else wrote meanwhile is kept aside, never replaced silently.
+func (c *commentStore) saveRound() error {
+	data, err := kickoff.ReadMockupComments(c.layout)
+	if err == nil && (data == nil || bytes.Equal(data, c.saved)) {
+		return c.save()
 	}
-	_, err := os.Stat(c.layout.Abs(kickoff.MockupComments))
-	if errors.Is(err, fs.ErrNotExist) {
-		c.list = nil
-		return nil
+	if err == nil {
+		err = kickoff.WriteRunData(c.layout, kickoff.MockupCommentsAside, data)
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("keep the changed %s: %w", kickoff.MockupComments, err)
+	}
+	if err := c.save(); err != nil {
+		return err
+	}
+	return fmt.Errorf("%s was changed while the agent ran. The page saved its own comments again; the other version is in %s", kickoff.MockupComments, kickoff.MockupCommentsAside)
 }
 
 func (c *commentStore) find(id int) (*comment, error) {
@@ -243,6 +306,28 @@ func (c *commentStore) send(text string) error {
 		}
 		c.mark(ids)
 		return nil
+	})
+}
+
+// keep saves what the user typed and did not save yet as unsent comments: the
+// open comment box, if any, and the box for a general comment.
+func (c *commentStore) keep(box *commentRequest, text string) error {
+	if box != nil && box.Action != "add" && box.Action != "edit" {
+		return fmt.Errorf("%q can't be done with an open comment", box.Action)
+	}
+	if box == nil && strings.TrimSpace(text) == "" {
+		return nil
+	}
+	return c.change(func(c *commentStore) error {
+		if box != nil {
+			if err := c.do(*box); err != nil {
+				return err
+			}
+		}
+		if strings.TrimSpace(text) == "" {
+			return nil
+		}
+		return c.add(comment{Text: text})
 	})
 }
 
@@ -343,7 +428,7 @@ func (c *commentStore) roundDone(failure error) error {
 		}
 	}
 	// The outcome stays on the page even when it can't be saved.
-	return c.save()
+	return c.saveRound()
 }
 
 // parseReplies reads the agent's replies by comment number. It returns why a
@@ -388,36 +473,39 @@ type commentRequest struct {
 }
 
 func (c *commentStore) apply(r commentRequest) error {
-	return c.change(func(c *commentStore) error {
-		switch r.Action {
-		case "add":
-			return c.add(comment{Text: r.Text, Page: r.Page, Query: r.Query, Element: r.Element, Label: r.Label, X: r.X, Y: r.Y, After: r.After})
-		case "edit":
-			m, err := c.unsent(r.ID)
-			if err != nil {
-				return err
-			}
-			m.Text = r.Text
-			return m.check()
-		case "delete":
-			if _, err := c.unsent(r.ID); err != nil {
-				return err
-			}
-			c.list = slices.DeleteFunc(c.list, func(m comment) bool { return m.ID == r.ID })
-			return nil
-		case "resolve":
-			m, err := c.find(r.ID)
-			if err != nil {
-				return err
-			}
-			if m.State != commentAnswered && m.State != commentUnanswered {
-				return fmt.Errorf("comment %d can't be resolved: the agent is not done with it", r.ID)
-			}
-			m.State = commentResolved
-			return nil
+	return c.change(func(c *commentStore) error { return c.do(r) })
+}
+
+// do is one change of the list; change saves it.
+func (c *commentStore) do(r commentRequest) error {
+	switch r.Action {
+	case "add":
+		return c.add(comment{Text: r.Text, Page: r.Page, Query: r.Query, Element: r.Element, Label: r.Label, X: r.X, Y: r.Y, After: r.After})
+	case "edit":
+		m, err := c.unsent(r.ID)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("%q can't be done with a comment", r.Action)
-	})
+		m.Text = r.Text
+		return m.check()
+	case "delete":
+		if _, err := c.unsent(r.ID); err != nil {
+			return err
+		}
+		c.list = slices.DeleteFunc(c.list, func(m comment) bool { return m.ID == r.ID })
+		return nil
+	case "resolve":
+		m, err := c.find(r.ID)
+		if err != nil {
+			return err
+		}
+		if m.State != commentAnswered && m.State != commentUnanswered {
+			return fmt.Errorf("comment %d can't be resolved: the agent is not done with it", r.ID)
+		}
+		m.State = commentResolved
+		return nil
+	}
+	return fmt.Errorf("%q can't be done with a comment", r.Action)
 }
 
 // postComment changes the comment list. It never answers the open question:
@@ -443,11 +531,13 @@ func (s *session) changeComments(r commentRequest) error {
 	if s.view.Mockups == nil {
 		return errors.New("the page does not show the mockups now, so their comments can't be changed")
 	}
-	if err := s.comments.apply(r); err != nil {
-		return err
+	err := s.comments.apply(r)
+	if s.view.CommentsFile != "" && s.view.Status == statusWaiting && err == nil && !slices.Contains(s.view.Unfinished, s.view.CommentsFile) {
+		s.view.Unfinished = append(slices.Clone(s.view.Unfinished), s.view.CommentsFile)
+		slices.Sort(s.view.Unfinished)
 	}
-	s.showComments()
-	return nil
+	s.showComments() // also after an error: the file may have been changed elsewhere
+	return err
 }
 
 // showComments puts the comments on the page. The caller holds the lock.
@@ -456,11 +546,11 @@ func (s *session) showComments() {
 	s.bump()
 }
 
-// syncComments forgets the comments kickoff dropped.
+// syncComments forgets the comments kickoff removed.
 func (s *session) syncComments() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.comments.forgetDropped(); err != nil {
+	if _, err := s.comments.refresh(); err != nil {
 		return err
 	}
 	s.showComments()
@@ -520,7 +610,7 @@ func (s *session) endRound(failure error) {
 	s.showComments()
 	s.mu.Unlock()
 	if err != nil {
-		fmt.Fprintf(s.out, "Warning: %v. They are on the page as long as this command runs.\n", err)
+		fmt.Fprintf(s.out, "Warning: %v. The page shows the comments and replies of this round as long as this command runs.\n", err)
 	}
 }
 

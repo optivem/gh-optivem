@@ -22,6 +22,10 @@ const (
 	// AnswerFeedback sends Reply.Feedback to the phase's agent. The description
 	// takes none, because no agent writes it.
 	AnswerFeedback
+	// AnswerCommitAndStop commits the unfinished work of the phase without an
+	// approval and ends the run. Only given when Review.Commits is true, and
+	// never for the description.
+	AnswerCommitAndStop
 )
 
 // Reply is a Reviewer's answer to one Review.
@@ -38,6 +42,11 @@ type Review struct {
 	// Files names what an approval commits, for the user to read: a file, or
 	// a folder with its file count. Empty when it commits nothing.
 	Files []string
+	// Unfinished names what AnswerCommitAndStop commits, like Files.
+	Unfinished []string
+	// Problem is why the last answer to this checkpoint did nothing, "" when
+	// there is none.
+	Problem string
 }
 
 // Reviewer asks the user for the answer at a checkpoint. The flow records the
@@ -49,13 +58,11 @@ type Reviewer interface {
 // canAsk reports whether somebody is there to answer a checkpoint.
 func (o Options) canAsk() bool { return o.Interactive || o.Reviewer != nil }
 
-// askReview asks o.Reviewer, or the terminal when there is none, about ph.
-// files is what an approval commits.
-func askReview(ctx context.Context, o Options, ph Phase, files []string) (Reply, error) {
-	r := Review{Phase: ph, Commits: o.commitsOnApproval()}
-	if r.Commits {
-		r.Files = fileLines(o.Layout, files)
-	}
+// askReview asks o.Reviewer, or the terminal when there is none. r holds the
+// phase, every file to commit by its full name, and the problem.
+func askReview(ctx context.Context, o Options, r Review) (Reply, error) {
+	r.Commits = o.commitsOnApproval()
+	r.Files, r.Unfinished = fileLines(o.Layout, r.Files), fileLines(o.Layout, r.Unfinished)
 	if o.Reviewer != nil {
 		return o.Reviewer.Review(ctx, r)
 	}

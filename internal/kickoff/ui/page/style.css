@@ -86,7 +86,8 @@ svg .label { font-size: 11px; fill: var(--soft); }
 .answers { grid-area: answers; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .3rem .6rem; margin-top: .5rem; }
 .answers .actions { grid-column: 2; margin: 0; justify-content: flex-end; }
 .decide { display: contents; }
-.answers .commit { grid-area: 1 / 1; margin: 0; }
+.answers .commits { grid-area: 1 / 1; font-size: .875rem; }
+.answers .commit { margin: 0; }
 .answers .working { grid-area: 1 / 1 / 2 / 3; margin: 0; }
 .answers label { grid-area: 2 / 1; margin: 0; }
 .answers .tools { grid-column: 2; margin: 0; justify-content: flex-end; }

@@ -242,6 +242,11 @@ func snapshotTree(root string) (map[string]string, error) {
 		if status[0] == 'R' || status[0] == 'C' {
 			i++ // the original path follows as its own entry
 		}
+		if isMockupComments(path) {
+			// The review page saves comments while the agent runs, and saves its
+			// own copy again after the run.
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
 		if err != nil {
 			snap[path] = ""

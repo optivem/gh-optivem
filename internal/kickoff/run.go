@@ -312,10 +312,14 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 		return false, err
 	}
 
+	problem := "" // why the last answer did nothing
 	for {
 		fmt.Fprintf(o.Stdout, "\n%s\n", reviewHint(o.Layout, ph))
 		shown, err := showFilesToApprove(o, ph)
 		if err != nil {
+			return false, err
+		}
+		if err := sayCommentsGo(o, ph); err != nil {
 			return false, err
 		}
 		fmt.Fprintln(o.Stdout)
@@ -327,11 +331,23 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			fmt.Fprintf(o.Stdout, "Review it, then run `gh optivem kickoff --approve` to approve %s, or `gh optivem kickoff --feedback \"...\"` to change it.\n", ph)
 			return true, checkpointYield(o, ph)
 		}
-		reply, err := askReview(ctx, o, ph, shown)
+		var unfinished []string
+		if o.Reviewer != nil && o.commitsOnApproval() {
+			if unfinished, err = unfinishedFiles(o, ph); err != nil {
+				return false, err
+			}
+		}
+		reply, err := askReview(ctx, o, Review{Phase: ph, Files: shown, Unfinished: unfinished, Problem: problem})
 		if err != nil {
 			return false, err
 		}
+		problem = ""
 		switch reply.Answer {
+		case AnswerCommitAndStop:
+			if problem = commitUnfinished(o, ph, unfinished); problem == "" {
+				return true, checkpointYield(o, ph)
+			}
+			continue
 		case AnswerStop:
 			fmt.Fprintln(o.Stdout, "Stopped. Re-run `gh optivem kickoff` to continue.")
 			return true, checkpointYield(o, ph)
@@ -348,6 +364,19 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			return false, err
 		}
 	}
+}
+
+// sayCommentsGo says before the approval of the mockups that it removes the
+// comments on them, also where they are not shown (without --ui).
+func sayCommentsGo(o Options, ph Phase) error {
+	if ph != PhaseMockup {
+		return nil
+	}
+	exists, err := fileExists(o.Layout.Abs(MockupComments))
+	if err == nil && exists {
+		fmt.Fprintf(o.Stdout, "Approving also removes the comments on the mockups (%s).\n", MockupComments)
+	}
+	return err
 }
 
 // checkpointYield is what a stop at a checkpoint returns: nothing for an
@@ -499,8 +528,15 @@ func approve(o Options, prog *Progress, ph Phase) error {
 	if err := prog.Approve(o.Layout, ph, o.User, o.Now()); err != nil {
 		return err
 	}
+	undo := func() error { return nil }
+	if ph == PhaseMockup {
+		var err error
+		if undo, err = removeApprovedComments(o.Layout); err != nil {
+			return err
+		}
+	}
 	if err := prog.Save(o.Layout); err != nil {
-		return err
+		return errors.Join(err, undo())
 	}
 	fmt.Fprintf(o.Stdout, "Approved %s (recorded in %s).\n", ph, ProgressFile)
 	return commitPhase(o, ph)

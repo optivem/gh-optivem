@@ -230,11 +230,29 @@ func TestCommentsOfAKilledRunAreSentAgain(t *testing.T) {
 	if err := c.send("next"); err != nil || c.list[2].ID != 9 {
 		t.Errorf("a number was used again: %+v %v", c.list, err)
 	}
-	for _, damaged := range []string{`{`, `{"comments": [{"id": 1, "text": "x", "state": "approved"}]}`, `{"comments": [{"id": 1, "text": "x", "state": "new", "page": "../x"}]}`} {
+	long := strings.Repeat("x", 2*maxReplyText+1)
+	for _, damaged := range []string{
+		``, `{`, `null`, `{}`, `[]`, `{"next": 1}`, "<<<<<<< HEAD\n{}",
+		`{"comments": [{"id": 1, "text": "x", "state": "approved"}]}`,
+		`{"comments": [{"id": 1, "text": "x", "state": "new", "page": "../x"}]}`,
+		`{"comments": [{"id": 1, "text": "x", "state": "new"}, {"id": 1, "text": "y", "state": "new"}]}`,
+		`{"comments": [{"id": 9223372036854775807, "text": "x", "state": "new"}]}`,
+		`{"next": 9223372036854775807, "comments": []}`,
+		`{"comments": [{"id": 1, "text": "x", "state": "answered", "reply": "` + long + `"}]}`,
+		`{"comments": [` + strings.Repeat(`{"id": 1, "text": "x", "state": "new"},`, maxComments) + `{"id": 2, "text": "x", "state": "new"}]}`,
+	} {
 		write(t, root, kickoff.MockupComments, damaged)
 		if _, err := loadComments(l); err == nil || !strings.Contains(err.Error(), kickoff.MockupComments) {
-			t.Errorf("%s: %v", damaged, err)
+			t.Errorf("%.80s: %v", damaged, err)
 		}
+	}
+	if err := os.Remove(l.Abs(kickoff.MockupComments)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "elsewhere.json", `{"next": 1, "comments": []}`)
+	link(t, filepath.Join(root, "elsewhere.json"), l.Abs(kickoff.MockupComments))
+	if _, err := loadComments(l); err == nil || !strings.Contains(err.Error(), kickoff.MockupComments) {
+		t.Errorf("a link: %v", err)
 	}
 }
 
@@ -367,13 +385,30 @@ func TestTheScriptIsAddedOnlyWhileServing(t *testing.T) {
 	}
 }
 
+// needNode finds Node for a test of the page's own code. CI has to run these
+// tests, so there a missing Node is a failure.
+func needNode(t *testing.T) string {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("this test of the page's own code needs node: %v", err)
+		}
+		t.Skipf("the page's own code is not tested here, that needs node: %v", err)
+	}
+	return node
+}
+
+func TestCommitAndStopKeepsTypedText(t *testing.T) {
+	if out, err := exec.Command(needNode(t), filepath.Join("testdata", "unfinished.test.js")).CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
 // The page's own check of what a mockup sends runs in Node, which the page
 // itself doesn't need.
 func TestThePageAcceptsOnlyPlacesFromAMockup(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not installed: the check of the mockups' messages is not tested here")
-	}
+	node := needNode(t)
 	for name := range map[string]bool{"app.js": true, "comments.js": true, "mockup.js": true} {
 		if out, err := exec.Command(node, "--check", filepath.Join("page", name)).CombinedOutput(); err != nil {
 			t.Errorf("%s: %v\n%s", name, err, out)

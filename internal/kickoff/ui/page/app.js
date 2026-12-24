@@ -51,12 +51,12 @@ async function poll() {
   }
 }
 
-async function send(state, answer, text) {
+async function send(state, answer, text, comment) {
   notice("");
   const buttons = [...document.querySelectorAll(".actions button")];
   buttons.forEach((b) => { b.disabled = true; });
   try {
-    await call("/api/answer", { method: "POST", body: JSON.stringify({ ask: state.ask, answer, text: text || "" }) });
+    await call("/api/answer", { method: "POST", body: JSON.stringify({ ask: state.ask, answer, text: text || "", comment }) });
     delete drafts[state.phase];
     return true;
   } catch (e) {
@@ -131,6 +131,7 @@ const views = {
       ? h("p", {}, "Your comments are kept too. “Try again” sends the same ones again.") : null,
     h("div", { className: "actions" }, button("Try again", () => send(state, "retry"), true), stopButton(state))],
   stopped: (state) => [h("h2", {}, "Stopped"),
+    state.notes ? h("pre", {}, state.notes) : null,
     h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"),
     h("pre", {}, "gh optivem kickoff --ui")],
   done: (state) => [h("h2", {}, "All steps are done"),
@@ -215,21 +216,38 @@ function commitNote(state) {
     h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))));
 }
 
+// unfinishedNote lists what "Commit and stop" commits; show brings it up to date.
+function unfinishedNote() {
+  const summary = h("summary", {}), list = h("ul", {});
+  return { el: h("details", { className: "commit" }, summary, list),
+    show(files) {
+      summary.textContent = files.length ? `“Commit and stop” commits ${files.length} file${files.length === 1 ? "" : "s"} without an approval. To continue on another computer, run git push after it.`
+        : "“Commit and stop”: nothing to commit now";
+      list.replaceChildren(...files.map((f) => h("li", {}, h("code", {}, f))));
+    } };
+}
+
 // decide holds the buttons that end a step. refuse returns why it can't be
-// approved yet, or "".
-function decide(state, refuse) {
-  return [commitNote(state),
+// approved yet, or "". unfinished is "Commit and stop": its note and what the
+// button does. It is only there when kickoff commits.
+function decide(state, refuse, unfinished) {
+  return [h("div", { className: "commits" }, commitNote(state), state.commits ? unfinished.note.el : null),
     h("div", { className: "actions" }, button(approveText(state), () => {
       const why = refuse();
       if (why) { notice(why); return; }
       send(state, "approve");
-    }, true), stopButton(state))];
+    }, true), state.commits ? button("Commit and stop", unfinished.commit) : null, stopButton(state))];
 }
 
 function answers(state) {
   const box = h("textarea", { id: "text", rows: 3, value: drafts[state.phase] || "", oninput: () => { drafts[state.phase] = box.value; } });
-  return [...decide(state, () => (box.value.trim() ? "You wrote feedback that was not sent. Send it, or clear the box to approve." : "")),
+  const note = unfinishedNote();
+  note.show(state.unfinished || []);
+  // The server refuses "Commit and stop" while the box holds text.
+  return [...decide(state, () => (box.value.trim() ? "You wrote feedback that was not sent. Send it, or clear the box to approve." : ""),
+    { note, commit: () => send(state, "commit", box.value) }),
     h("label", { htmlFor: "text" }, "What should change?"), box,
+    state.commits ? h("p", { className: "soft" }, "Text in this box is only on this page until you send it. “Commit and stop” does not keep it, so it asks you to send it or clear the box first.") : null,
     h("div", { className: "actions" }, button("Send feedback", () => send(state, "feedback", box.value)))];
 }
 

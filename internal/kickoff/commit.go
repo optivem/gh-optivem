@@ -22,6 +22,8 @@ type Committer interface {
 	// Commit commits exactly those files, whatever else is changed or staged,
 	// and returns the short commit id.
 	Commit(files []string, message string) (string, error)
+	// Tracked reports whether git knows the file.
+	Tracked(file string) (bool, error)
 }
 
 // GitCommitter is the Committer over the project's git clone.
@@ -54,6 +56,11 @@ func (g GitCommitter) Dirty(paths []string) ([]string, error) {
 		}
 	}
 	return files, nil
+}
+
+func (g GitCommitter) Tracked(file string) (bool, error) {
+	out, err := g.git("", "ls-files", "-z", "--", ":(top,literal)"+file)
+	return out != "", err
 }
 
 func (g GitCommitter) Commit(files []string, message string) (string, error) {
@@ -109,7 +116,8 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	} else if ok {
 		paths = append(paths, ProductFile)
 	}
-	moved := []string{LegacyPrototypeDir}
+	// The approval of the mockups removes the comments on them.
+	moved := []string{LegacyPrototypeDir, MockupComments}
 	if ph != PhaseMockup {
 		paths = append(paths, o.Layout.DiagramFile())
 		moved = append(moved, LegacyDiagramFile)
@@ -154,7 +162,8 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 }
 
 // filesToApprove lists the files that approving ph will commit, sorted. The
-// approval itself changes the progress file, so that one is always in.
+// approval itself changes the progress file, so that one is always in, and the
+// approval of the mockups removes the comments on them.
 func filesToApprove(o Options, ph Phase) ([]string, error) {
 	files, err := phaseFiles(o, ph)
 	if err != nil {
@@ -163,8 +172,78 @@ func filesToApprove(o Options, ph Phase) ([]string, error) {
 	if ph != PhaseDescription && !slices.Contains(files, ProgressFile) {
 		files = append(files, ProgressFile)
 	}
+	if ph == PhaseMockup && !slices.Contains(files, MockupComments) {
+		if committed, err := o.Commits.Tracked(MockupComments); err != nil {
+			return nil, fmt.Errorf("list the %s files to commit: %w", ph, err)
+		} else if committed {
+			files = append(files, MockupComments)
+		}
+	}
 	slices.Sort(files)
 	return files, nil
+}
+
+// unfinishedFiles lists the files "Commit and stop" commits at ph, sorted: the
+// uncommitted ones of phaseFiles, and at the mockups the comments on them.
+func unfinishedFiles(o Options, ph Phase) ([]string, error) {
+	files, err := phaseFiles(o, ph)
+	if err != nil {
+		return nil, fmt.Errorf("list the unfinished %s files: %w", ph, err)
+	}
+	if ph == PhaseMockup && !slices.Contains(files, MockupComments) {
+		comments, err := o.Commits.Dirty([]string{MockupComments})
+		if err != nil {
+			return nil, fmt.Errorf("list the unfinished %s files: %w", ph, err)
+		}
+		files = append(files, comments...)
+	}
+	slices.Sort(files)
+	return files, nil
+}
+
+// commitUnfinished commits what "Commit and stop" was asked for, without an
+// approval. problem says why it did not: the user stays at the checkpoint.
+// shown is the list they saw. The comments are left out of the comparison,
+// because they are written while it is shown.
+func commitUnfinished(o Options, ph Phase, shown []string) (problem string) {
+	failed := func(err error) string {
+		problem := fmt.Sprintf("Nothing was committed, so kickoff did not stop: %v", err)
+		fmt.Fprintln(o.Stdout, problem)
+		return problem
+	}
+	files, err := unfinishedFiles(o, ph)
+	if err != nil {
+		return failed(err)
+	}
+	withoutComments := func(files []string) []string {
+		return slices.DeleteFunc(slices.Clone(files), func(f string) bool { return f == MockupComments })
+	}
+	if !slices.Equal(withoutComments(files), withoutComments(shown)) {
+		return failed(errors.New("the files changed while you were reviewing. Check them, then answer again"))
+	}
+	if ph == PhaseMockup && !slices.Contains(files, MockupComments) {
+		exists, err := fileExists(o.Layout.Abs(MockupComments))
+		if err != nil {
+			return failed(err)
+		}
+		if tracked, err := o.Commits.Tracked(MockupComments); err != nil {
+			return failed(err)
+		} else if exists && !tracked {
+			return failed(fmt.Errorf("git ignores %s, which holds your comments. Remove the rule that ignores it (`git check-ignore -v %s` shows it), then answer again", MockupComments, MockupComments))
+		}
+	}
+	if len(files) == 0 {
+		fmt.Fprintf(o.Stdout, "Nothing to commit: the last commit already holds the %s as it is now. If you did not push it yet, run `git push` to continue on another computer.\n", ph)
+		return ""
+	}
+	message := fmt.Sprintf("Kickoff: %s in progress", ph)
+	fmt.Fprintf(o.Stdout, "Committing the unfinished %s, not approved: %s\n", ph, strings.Join(fileLines(o.Layout, files), ", "))
+	id, err := o.Commits.Commit(files, message)
+	if err != nil {
+		return failed(err)
+	}
+	fmt.Fprintf(o.Stdout, "Committed %s %q. It is not pushed: run `git push` to continue on another computer.\n", id, message)
+	return ""
 }
 
 // showFilesToApprove prints what approving ph will commit, before the user
@@ -330,7 +409,7 @@ func approveDescription(ctx context.Context, o Options, prog *Progress, given bo
 			return false, err
 		}
 		fmt.Fprintln(o.Stdout)
-		reply, err := askReview(ctx, o, PhaseDescription, shown)
+		reply, err := askReview(ctx, o, Review{Phase: PhaseDescription, Files: shown})
 		if err != nil {
 			return false, err
 		}

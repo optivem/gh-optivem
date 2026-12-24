@@ -82,13 +82,13 @@ func TestThePrototyperWritesOnlyItsMockupsAndReplies(t *testing.T) {
 func TestACommentSavedDuringARunIsNotTheAgents(t *testing.T) {
 	o, c, _ := newSessionFlow(t)
 	c.edit = func() {
-		if err := WriteRunData(o.Layout, MockupComments, []byte("{}")); err != nil {
+		if err := WriteMockupComments(o.Layout, []byte("{}")); err != nil {
 			t.Error(err)
 		}
 	}
 	feedbackRound(t, o, "add a footer")
-	if status := gitRun(t, o.Layout.Root, "status", "--porcelain", "-uall"); strings.Contains(status, ".gh-optivem") {
-		t.Errorf("git sees the comments:\n%s", status)
+	if status := gitRun(t, o.Layout.Root, "status", "--porcelain", "-uall"); strings.Contains(status, ".gh-optivem/") {
+		t.Errorf("git sees the run data:\n%s", status)
 	}
 }
 
@@ -148,3 +148,159 @@ func TestReplacedMockupsLoseTheirComments(t *testing.T) {
 		})
 	}
 }
+
+func commitAndStop(t *testing.T, o Options) *reviewer {
+	t.Helper()
+	r := &reviewer{replies: []Reply{{Answer: AnswerCommitAndStop}}}
+	o.Reviewer = r
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// The Claude session stays on this computer: no commit holds it, and the first
+// feedback in a clone starts a new one and says so.
+func TestCommitAndStop_AFreshCloneStartsANewSession(t *testing.T) {
+	o, c, _ := newSessionFlow(t)
+	id := c.last().SessionID
+	write(t, c.root, MockupComments, `{"next": 1, "comments": []}`)
+	commitAndStop(t, o)
+	if got := gitRun(t, c.root, "show", "--format=%s", "--name-only", "HEAD"); got != "Kickoff: mockup in progress\n\n"+MockupsDir+"/index.html\n"+MockupComments+"\n"+ProgressFile {
+		t.Fatalf("the commit holds:\n%s", got)
+	}
+	if got := gitRun(t, c.root, "log", "-p", "--all"); strings.Contains(got, id) {
+		t.Error("the id of the Claude session was committed")
+	}
+	if got := gitRun(t, c.root, "status", "--porcelain", "--", "staged.txt", "system-test"); got != "A  staged.txt\n M system-test/own.ts" {
+		t.Errorf("other work was touched: %q", got)
+	}
+
+	clone := t.TempDir()
+	gitRun(t, c.root, "clone", "-q", c.root, clone)
+	gitRun(t, clone, "config", "user.name", "other")
+	c.root, c.known = clone, map[string]bool{}
+	var out strings.Builder
+	o.Layout.Root, o.Stdout, o.Commits = clone, &out, GitCommitter{Root: clone}
+	o.Agents = AgentRunner{Layout: o.Layout, Claude: c, Stdout: &out, Stderr: &out}
+	runs := len(c.runs)
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.runs) != runs || !strings.Contains(out.String(), "Review it, then run") {
+		t.Fatalf("the clone must wait at the mockups without an agent:\n%s", out.String())
+	}
+	feedbackRound(t, o, "add a footer")
+	wantNew(t, c, "add a footer")
+	if !strings.Contains(out.String(), "no Claude session of an earlier round to continue on this computer") {
+		t.Errorf("the clone does not say that a new session starts:\n%s", out.String())
+	}
+}
+
+func TestTheMockupsApprovalRemovesTheComments(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare func(o Options)
+		status  string // of the comments in the approval's commit
+	}{
+		"committed":          {func(o Options) { commitAndStop(t, o) }, "D\t" + MockupComments},
+		"committed, changed": {func(o Options) { commitAndStop(t, o); write(t, o.Layout.Root, MockupComments, "newer") }, "D\t" + MockupComments},
+		"never committed":    {func(Options) {}, ""},
+		"staged by the user": {func(o Options) { gitRun(t, o.Layout.Root, "add", MockupComments) }, ""},
+		"committed, no list": {func(o Options) { commitAndStop(t, o); os.Remove(o.Layout.Abs(MockupComments)) }, "D\t" + MockupComments},
+		"started again since": {func(o Options) {
+			commitAndStop(t, o)
+			o.Redo, o.FromScratch, o.Yes = PhaseMockup, true, true
+			o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
+			run(t, o)
+		}, "D\t" + MockupComments},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o, c, out := newSessionFlow(t)
+			write(t, c.root, MockupComments, "{}")
+			tc.prepare(o)
+			o.Agents = agentFunc(func(string, map[string]string) error { return nil }) // the diagram comes next
+			o.Approve = true
+			out.Reset()
+			run(t, o)
+			commit := gitRun(t, c.root, "log", "-1", "--format=%s", "--name-status", "--grep=approve mockup")
+			if !strings.Contains(commit, "Kickoff: approve mockup") || strings.Contains(commit, MockupComments) != (tc.status != "") || !strings.Contains(commit, tc.status) {
+				t.Errorf("the approval's commit:\n%s", commit)
+			}
+			if exists, err := fileExists(o.Layout.Abs(MockupComments)); err != nil || exists {
+				t.Errorf("the comments stay: %v %v", exists, err)
+			}
+			if status := gitRun(t, c.root, "status", "--porcelain", "--", MockupComments); status != "" {
+				t.Errorf("status %q", status)
+			}
+			if listed := between(out.String(), "Approving commits", "Approving also"); strings.Contains(listed, MockupComments) != (tc.status != "") && name != "staged by the user" {
+				t.Errorf("the list before the answer:\n%s", listed)
+			}
+		})
+	}
+}
+
+func run(t *testing.T, o Options) {
+	t.Helper()
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ownMockupsFolder(t *testing.T) string {
+	dir := t.TempDir()
+	write(t, dir, "home.html", "my own")
+	return dir
+}
+
+// Without a commit the approval removes the comments too, and names their
+// removal as left to commit.
+func TestAnApprovalWithNoCommitRemovesTheComments(t *testing.T) {
+	o, c, out := newSessionFlow(t)
+	write(t, c.root, MockupComments, "{}")
+	commitAndStop(t, o)
+	o.Agents = agentFunc(func(string, map[string]string) error { return nil })
+	o.Approve, o.NoCommit = true, true
+	run(t, o)
+	if got := between(out.String(), "Files left to commit:", "Running"); !strings.Contains(got, MockupComments) {
+		t.Errorf("the removal is not named:\n%s", out)
+	}
+	if exists, err := fileExists(o.Layout.Abs(MockupComments)); err != nil || exists {
+		t.Errorf("the comments stay: %v %v", exists, err)
+	}
+}
+
+func TestCommitAndStop_ProblemsKeepTheCheckpoint(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change  func(o Options)
+		problem string
+	}{
+		"ignored comments": {func(o Options) { write(t, o.Layout.Root, ".gitignore", "*.json\n") }, "git ignores " + MockupComments},
+		"new file":         {func(o Options) { write(t, o.Layout.Root, MockupsDir+"/late.html", "x") }, "the files changed while you were reviewing"},
+		"locked":           {func(o Options) { write(t, o.Layout.Root, ".git/index.lock", "") }, "index.lock"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o, c, _ := newSessionFlow(t)
+			write(t, c.root, MockupComments, "{}")
+			before := subjects(t, c.root)
+			var seen []Review
+			o.Reviewer = reviewFunc(func(r Review) Reply {
+				if seen = append(seen, r); len(seen) > 1 {
+					return Reply{Answer: AnswerStop}
+				}
+				tc.change(o)
+				return Reply{Answer: AnswerCommitAndStop}
+			})
+			run(t, o)
+			if len(seen) != 2 || seen[0].Problem != "" || !strings.Contains(seen[1].Problem, tc.problem) || seen[1].Phase != PhaseMockup {
+				t.Errorf("reviews: %+v", seen)
+			}
+			if got := subjects(t, c.root); got != before {
+				t.Errorf("commits:\n%s", got)
+			}
+		})
+	}
+}
+
+type reviewFunc func(Review) Reply
+
+func (f reviewFunc) Review(_ context.Context, r Review) (Reply, error) { return f(r), nil }

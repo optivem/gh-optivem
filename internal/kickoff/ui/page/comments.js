@@ -45,6 +45,29 @@ const isImage = (file) => /\.(png|jpe?g|gif|webp|svg)$/i.test(file);
 // A plain anchor (#top) is the same page; an app's own address (#/orders) isn't.
 const samePage = (a, b) => a.file === b.file && a.query.replace(/#(?![/!]).*$/, "") === b.query.replace(/#(?![/!]).*$/, "");
 
+// boxRequest is what saving the open comment box asks for: { id, text, page,
+// query, element, label, x, y, after }.
+function boxRequest(w) {
+  const { id, text, page, query, element, label, x, y, after } = w;
+  return id ? { action: "edit", id, text } : { action: "add", text, page, query, element, label, x, y, after };
+}
+
+// typedComments is the text that is only on this page: the general box and the
+// open comment box. "Commit and stop" sends it along, to be kept.
+function typedComments(general, writing) {
+  const typed = {};
+  if (general.trim()) typed.text = general;
+  if (writing?.text.trim()) typed.comment = boxRequest(writing);
+  return typed;
+}
+
+// unfinishedFiles lists what "Commit and stop" commits: typed text is saved to
+// the comments file first.
+function unfinishedFiles(state, typed) {
+  const files = state.unfinished || [];
+  return (typed.text || typed.comment) && !files.includes(state.commentsFile) ? [...files, state.commentsFile].sort() : files;
+}
+
 // These outlive the board, e.g. when a failure takes its place on the page.
 let place = null;    // the page the user is on: { file, query, scroll }
 let writing = null;  // the open comment box: { id, text, page, query, element, label, x, y, after }
@@ -56,6 +79,7 @@ let commenting = false;
 function mockupBoard(state) {
   let current = state, files = new Map(), comments = [], drawn = "", back = null, find = 0, opened = false;
   let working = null; // the line that says the agent works
+  const stopping = { note: unfinishedNote(), commit: commitAndStop };
 
   const heading = h("h2", {}, "Try the mockups");
   const intro = h("p", {}, "Use the product as each kind of user. The mockups are throwaway: they show what to build.");
@@ -151,7 +175,7 @@ function mockupBoard(state) {
   // The box to write a comment in, over the mockup but not part of it.
   function write(comment, at) {
     writing = comment;
-    const area = h("textarea", { id: "comment", rows: 3, value: comment.text, oninput: () => { comment.text = area.value; },
+    const area = h("textarea", { id: "comment", rows: 3, value: comment.text, oninput: () => { comment.text = area.value; counts(); },
       onkeydown: (e) => {
         if (e.key === "Escape" && !area.value.trim()) close();
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save();
@@ -162,6 +186,7 @@ function mockupBoard(state) {
     box.hidden = false;
     box.style.left = Math.max(0, Math.min(at ? at.left + 12 : 12, stage.clientWidth - box.offsetWidth - 4)) + "px";
     box.style.top = Math.max(0, Math.min(at ? at.top + 12 : 12, stage.clientHeight - box.offsetHeight - 4)) + "px";
+    counts();
     focusBox();
   }
   const focusBox = () => box.querySelector("textarea")?.focus();
@@ -169,14 +194,13 @@ function mockupBoard(state) {
     writing = null;
     box.hidden = true;
     box.replaceChildren();
+    counts();
     mode.focus();
   }
   function save() {
     const w = writing;
     if (!w) return;
-    const { id, text, page, query, element, label, x, y, after } = w;
-    change(id ? { action: "edit", id, text } : { action: "add", text, page, query, element, label, x, y, after },
-      () => { if (writing === w) close(); });
+    change(boxRequest(w), () => { if (writing === w) close(); });
   }
 
   // change asks the server; the new list comes with the next state.
@@ -203,7 +227,13 @@ function mockupBoard(state) {
     else counts();
   }
 
+  async function commitAndStop() {
+    const w = writing, typed = typedComments(general.value, w);
+    if (await send(current, "commit", typed.text, typed.comment) && writing === w) writing = null; // it is in the list now
+  }
+
   function counts() {
+    stopping.note.show(unfinishedFiles(current, typedComments(general.value, writing)));
     const n = unsent() + (general.value.trim() ? 1 : 0);
     sendAll.textContent = n ? `Send ${n} comment${n === 1 ? "" : "s"}` : "Send";
     sendAll.disabled = !n || Boolean(working);
@@ -268,7 +298,7 @@ function mockupBoard(state) {
       const running = next.status === "running";
       working = running ? agentLine() : null;
       slot.replaceChildren(...(working ? [working] : decide(next, () => unfinished()
-        || (general.value.trim() ? "You wrote a general comment that was not sent. Send it, or clear the box to approve." : ""))).filter(Boolean));
+        || (general.value.trim() ? "You wrote a general comment that was not sent. Send it, or clear the box to approve." : ""), stopping)).filter(Boolean));
       if (!opened || !running) {
         setPages(next.mockups);
         const start = next.mockups.find((p) => p.start) || next.mockups[0];

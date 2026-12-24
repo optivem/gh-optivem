@@ -21,8 +21,14 @@ const (
 	// next feedback round continues it. Local run data, never committed.
 	MockupsSession = ".gh-optivem/kickoff/mockups-session.json"
 	// MockupComments holds the review page's comments on the mockups, with the
-	// agent's replies. Local run data, never committed.
-	MockupComments = ".gh-optivem/kickoff/mockup-comments.json"
+	// agent's replies. It is the only copy: "Commit and stop" commits this very
+	// file, so git itself keeps an older version from replacing a newer one. It
+	// is outside MockupsDir, so it doesn't change what an approval covers, and
+	// the approval of the mockups removes it.
+	MockupComments = "gh-optivem-mockup-comments.json"
+	// MockupCommentsAside keeps a version of MockupComments that something else
+	// wrote while an agent ran.
+	MockupCommentsAside = ".gh-optivem/kickoff/mockup-comments-aside.json"
 	// MockupReplies is where the mockup agent writes its replies to the
 	// comments of one round. It is read and removed after the round.
 	MockupReplies = ".gh-optivem/kickoff/mockup-replies.json"

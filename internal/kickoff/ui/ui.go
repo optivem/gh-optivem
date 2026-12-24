@@ -39,6 +39,7 @@ const (
 	answerNo       = "no"
 	answerPath     = "path"
 	answerStop     = "stop"
+	answerCommit   = "commit" // "Commit and stop"
 )
 
 // step is one kickoff phase in the page's progress bar.
@@ -86,12 +87,16 @@ type view struct {
 	Describe bool     `json:"describe,omitempty"` // no description yet: ask for one
 	Commits  bool     `json:"commits,omitempty"`  // an approval also commits
 	Files    []string `json:"files,omitempty"`    // what an approval commits
-	Docs     []doc    `json:"docs,omitempty"`
-	Mockups  []mockup `json:"mockups"` // in the order of the list, a group's pages together; null when they are not shown
-	Stories  []story  `json:"stories,omitempty"`
-	Question string   `json:"question,omitempty"` // a yes/no question of the flow
-	AskPath  bool     `json:"askPath,omitempty"`  // where are the user's own mockups?
-	Notes    string   `json:"notes,omitempty"`    // what to know before answering, e.g. the files a yes deletes
+	// Unfinished is what "Commit and stop" commits; CommentsFile is added to it
+	// when the user typed a comment and did not save it.
+	Unfinished   []string `json:"unfinished,omitempty"`
+	CommentsFile string   `json:"commentsFile,omitempty"`
+	Docs         []doc    `json:"docs,omitempty"`
+	Mockups      []mockup `json:"mockups"` // in the order of the list, a group's pages together; null when they are not shown
+	Stories      []story  `json:"stories,omitempty"`
+	Question     string   `json:"question,omitempty"` // a yes/no question of the flow
+	AskPath      bool     `json:"askPath,omitempty"`  // where are the user's own mockups?
+	Notes        string   `json:"notes,omitempty"`    // what to know before answering, e.g. the files a yes deletes
 
 	MockupsURL string    `json:"mockupsUrl"`
 	Comments   []comment `json:"comments,omitempty"` // on the mockups, of every step
@@ -103,6 +108,8 @@ type request struct {
 	Ask    int    `json:"ask"`
 	Answer string `json:"answer"`
 	Text   string `json:"text"`
+	// Comment is the open comment box at the mockups, for "Commit and stop".
+	Comment *commentRequest `json:"comment"`
 }
 
 // errStale refuses an answer to a question that is no longer open, such as a
@@ -137,6 +144,7 @@ type session struct {
 
 	// What the current attempt already did; only the flow's goroutine uses it.
 	stopped  bool     // the user pressed Stop
+	commit   bool     // it was "Commit and stop"
 	declined bool     // the last thing that happened was a "no"
 	approved bool     // the last thing that happened was an approval
 	asked    bool     // a checkpoint or an agent was reached: the inputs are saved
@@ -207,10 +215,14 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			return context.Cause(ctx) // stopped, or the page's server failed
 		case s.stopped && (err == nil || errors.Is(err, errStopped)), s.declined && err == nil:
 			fmt.Fprintln(out, "Stopped. Run `gh optivem kickoff --ui` again to continue at the same step.")
-			s.finish(statusStopped)
+			if s.commit { // what was committed, or that nothing was
+				s.finish(statusStopped, s.saidSoFar())
+			} else {
+				s.finish(statusStopped, "")
+			}
 			return nil
 		case err == nil:
-			s.finish(statusDone)
+			s.finish(statusDone, "")
 			return nil
 		}
 		fmt.Fprintf(out, "Kickoff failed: %v\nTry again or stop on the review page.\n", err)
@@ -222,7 +234,7 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			return askErr
 		}
 		if !retry {
-			s.finish(statusStopped)
+			s.finish(statusStopped, "")
 			return err
 		}
 		next, prepErr := s.nextAttempt(o, err)
@@ -281,7 +293,7 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	s.mu.Lock()
 	again := s.approved && s.view.Phase == r.Phase
 	s.mu.Unlock()
-	s.asked, s.last = true, nil
+	s.asked, s.last, s.stopped, s.commit = true, nil, false, false // a commit that failed doesn't stop
 	if r.Phase != kickoff.PhaseDescription {
 		s.feedback = "" // the agent has used it
 	}
@@ -295,7 +307,17 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	if again {
 		v.Notes = "Nothing is approved yet: the files changed while you were reviewing. Check them, then answer again."
 	}
+	if r.Problem != "" {
+		v.Notes = r.Problem
+	}
 	answer, err := s.ask(ctx, v, func(shown *view, req request) error {
+		commit := req.Answer == answerCommit && r.Commits && r.Phase != kickoff.PhaseDescription
+		if r.Phase == kickoff.PhaseMockup && req.Answer != answerStop {
+			if err := s.comments.refuseChanged(); err != nil {
+				shown.Comments = slices.Clone(s.comments.list)
+				return err
+			}
+		}
 		switch {
 		case req.Answer == answerStop && (r.Phase != kickoff.PhaseDescription || strings.TrimSpace(req.Text) == ""):
 			return nil
@@ -310,7 +332,7 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 				return errors.New("write what should change first")
 			}
 			return nil
-		case req.Answer != answerApprove && req.Answer != answerStop:
+		case req.Answer != answerApprove && req.Answer != answerStop && !commit:
 			return fmt.Errorf("%q is not an answer to this step", req.Answer)
 		}
 		// Never approve, or overwrite, content the page did not show.
@@ -321,9 +343,17 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 		if nowMark != mark {
 			mark = nowMark
 			now = keepRunData(now, *shown)
-			now.Ask = shown.Ask + 1
+			now.Ask, now.Unfinished = shown.Ask+1, shown.Unfinished
 			*shown = now
 			return errors.New("the files changed since this page showed them: check the new version, then answer again")
+		}
+		if commit && r.Phase == kickoff.PhaseMockup {
+			err := s.comments.keep(req.Comment, req.Text)
+			shown.Comments = slices.Clone(s.comments.list)
+			return err
+		}
+		if commit && strings.TrimSpace(req.Text) != "" {
+			return errors.New("“Commit and stop” does not keep the feedback you typed. Send it, or copy it and clear the box")
 		}
 		if r.Phase == kickoff.PhaseMockup && req.Answer == answerApprove {
 			return s.comments.refuseUnsent()
@@ -348,6 +378,9 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			s.mu.Unlock()
 		}
 		return kickoff.Reply{Answer: kickoff.AnswerFeedback, Feedback: s.feedback}, nil
+	case answerCommit:
+		s.stopped, s.commit = true, true
+		return kickoff.Reply{Answer: kickoff.AnswerCommitAndStop}, nil
 	}
 	s.stopped = true
 	return kickoff.Reply{Answer: kickoff.AnswerStop}, nil
@@ -360,7 +393,7 @@ func (s *session) reviewView(r kickoff.Review) (view, string, error) {
 	if err != nil {
 		return view{}, "", err
 	}
-	v.Commits, v.Files = r.Commits, r.Files
+	v.Commits, v.Files, v.Unfinished = r.Commits, r.Files, r.Unfinished
 	// The mark is taken before the content is read, so a change in between is
 	// noticed at the answer.
 	mark := ""
@@ -387,6 +420,7 @@ func (s *session) reviewView(r kickoff.Review) (view, string, error) {
 		if v.Mockups, err = mockupFiles(s.layout); err != nil {
 			return view{}, "", err
 		}
+		v.CommentsFile = kickoff.MockupComments
 	}
 	return v, mark, nil
 }
@@ -562,12 +596,13 @@ func (s *session) submit(r request) error {
 	return nil
 }
 
-// finish shows the end of the run and gives an open page a moment to get it.
-func (s *session) finish(status string) {
+// finish shows the end of the run, with notes on it, and gives an open page a
+// moment to get it.
+func (s *session) finish(status, notes string) {
 	s.fillSteps()
 	var version int
 	s.show(func(v *view) {
-		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits}, *v)
+		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits, Notes: notes}, *v)
 		switch status {
 		case statusDone:
 			for _, st := range v.Steps {
