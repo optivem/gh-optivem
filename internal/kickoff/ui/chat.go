@@ -330,7 +330,8 @@ func parseReplies(data []byte) (replies, problems map[int]string, err error) {
 // roundDone stores the outcome of an agent's run: the replies, or why it did
 // not get to its end. A message it has not read stays queued, unless it is in
 // held: those waited when the user stopped the agent, and stay with the user.
-func (c *chatStore) roundDone(failure error, held []int) error {
+// One to another step than ph stays as it is; "" is every step.
+func (c *chatStore) roundDone(ph kickoff.Phase, failure error, held []int) error {
 	replies, problem := map[int]string{}, map[int]string{}
 	general := ""
 	if failure == nil {
@@ -351,7 +352,7 @@ func (c *chatStore) roundDone(failure error, held []int) error {
 		if m.State == messageQueued && slices.Contains(held, m.ID) {
 			m.State, m.Note = messageNew, stoppedNote
 		}
-		if m.State != messageSending {
+		if m.State != messageSending || ph != "" && m.Step != ph {
 			continue
 		}
 		reply, ok := replies[m.ID]
@@ -375,12 +376,12 @@ func (c *chatStore) roundDone(failure error, held []int) error {
 	return c.save()
 }
 
-// feedback is what the agent is told about the messages it works on, "" when
-// there are none.
-func (c *chatStore) feedback(diagramFile string) string {
+// feedback is what the agent of ph is told about the messages it works on, ""
+// when there are none.
+func (c *chatStore) feedback(diagramFile string, ph kickoff.Phase) string {
 	var out []string
 	for _, m := range c.list {
-		if m.State == messageSending {
+		if m.State == messageSending && m.Step == ph {
 			out = append(out, m.forAgent(diagramFile))
 		}
 	}

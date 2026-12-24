@@ -290,7 +290,7 @@ func TestRedoEverything(t *testing.T) {
 		"docs/mockups/later.html (never committed to git, can't be restored)", "docs/mockups/new.html", "docs/use-cases/use-cases.md")
 	for _, no := range []string{answerNo, answerStop} {
 		b.mustAnswer(no, "")
-		b.until(statusDone, "")
+		b.until(statusWaiting, kickoff.PhaseMockup) // later.html is not approved
 		if now := p.files(); !maps.Equal(before, now) {
 			t.Fatalf("%s changed files:\n%v", no, now)
 		}

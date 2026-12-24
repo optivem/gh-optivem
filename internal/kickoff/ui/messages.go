@@ -325,28 +325,33 @@ func (s *session) takeQueued(ph kickoff.Phase, ids []int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return s.chat.feedback(s.layout.DiagramFile()), nil
+	return s.chat.feedback(s.layout.DiagramFile(), ph), nil
 }
 
-// sending is the numbers of the messages the agent has or gets next.
-func (s *session) sending() []int {
+// sending is the numbers of the messages the agent of ph has or gets next; of
+// any agent when ph is "".
+func (s *session) sending(ph kickoff.Phase) []int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ph != "" {
+		return s.chat.ids(ph, messageSending)
+	}
 	return append(s.chat.ids(kickoff.PhaseMockup, messageSending), s.chat.ids(kickoff.PhaseDiagram, messageSending)...)
 }
 
-// sendingFeedback is what the agent was told about those messages.
-func (s *session) sendingFeedback() string {
+// sendingFeedback is what the agent of ph was told about those messages.
+func (s *session) sendingFeedback(ph kickoff.Phase) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.chat.feedback(s.layout.DiagramFile())
+	return s.chat.feedback(s.layout.DiagramFile(), ph)
 }
 
-// endRun ends the run of any agent, also one that failed before it started:
-// the messages it had get their replies, or can be sent again. Its work is done
-// or failed already, so a list that can't be saved is said and fails nothing.
-func (s *session) endRun(failure error) {
-	sending := len(s.sending()) > 0
+// endRun ends the run of the agent of ph, or of any agent with "", also one
+// that failed before it started: the messages it had get their replies, or can
+// be sent again. Its work is done or failed already, so a list that can't be
+// saved is said and fails nothing.
+func (s *session) endRun(ph kickoff.Phase, failure error) {
+	sending := len(s.sending(ph)) > 0
 	s.mu.Lock()
 	held := s.held
 	s.agent, s.halt, s.stopping, s.held = nil, nil, false, nil
@@ -367,7 +372,7 @@ func (s *session) endRun(failure error) {
 	}
 	c.busy = false
 	if sending || len(held) > 0 {
-		if err := c.roundDone(failure, held); err != nil {
+		if err := c.roundDone(ph, failure, held); err != nil {
 			problems = append(problems, fmt.Errorf("%w. The page shows them, with the replies of this round, as long as this command runs", err))
 		}
 	}
@@ -381,7 +386,7 @@ func (s *session) endRun(failure error) {
 // unsend makes messages sendable again that no agent got, because the run
 // failed between sending them and the agent.
 func (s *session) unsend(failure error) {
-	if len(s.sending()) > 0 {
-		s.endRun(failure)
+	if len(s.sending("")) > 0 {
+		s.endRun("", failure)
 	}
 }

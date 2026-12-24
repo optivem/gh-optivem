@@ -12,27 +12,62 @@ import (
 // AllApproved reports whether every step is approved, so that there is nothing
 // left to ask.
 func AllApproved(o Options) (bool, error) {
-	prog, err := LoadProgress(o.Layout)
+	ph, err := NotApprovedBefore(o.Layout, o.Commits, "")
+	return err == nil && ph == "", err
+}
+
+// NotApprovedBefore is the first step before ph that is not approved as its
+// files are now, "" when there is none. With ph "" it looks at every step.
+func NotApprovedBefore(l Layout, commits Committer, ph Phase) (Phase, error) {
+	prog, err := LoadProgress(l)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	st, err := Detect(o.Layout, prog)
-	if err != nil || st.Next != "" || o.Commits == nil {
-		return st.Next == "" && err == nil, err
-	}
-	changed, err := o.Commits.Dirty([]string{ProductFile})
+	st, err := Detect(l, prog)
 	if err != nil {
-		return false, fmt.Errorf("check %s for uncommitted changes: %w", ProductFile, err)
+		return "", err
 	}
-	if len(changed) == 0 {
-		return true, nil
+	for _, step := range st.Statuses {
+		if step.Phase == ph {
+			break
+		}
+		if !step.Done {
+			return step.Phase, nil
+		}
+		if step.Phase != PhaseDescription || commits == nil {
+			continue
+		}
+		changed, err := commits.Dirty([]string{ProductFile})
+		if err != nil {
+			return "", fmt.Errorf("check %s for uncommitted changes: %w", ProductFile, err)
+		}
+		if len(changed) == 0 {
+			continue
+		}
+		if ok, err := prog.descriptionApproved(l); err != nil || !ok {
+			return step.Phase, err
+		}
 	}
-	return prog.descriptionApproved(o.Layout)
+	return "", nil
+}
+
+// stepFeedback is feedback that waits for an agent. With a phase it is only for
+// that step's agent; without one it is for the step that waits for it.
+type stepFeedback struct {
+	text  string
+	phase Phase
+}
+
+func (f stepFeedback) of(ph Phase) string {
+	if f.phase != "" && f.phase != ph {
+		return ""
+	}
+	return f.text
 }
 
 // askFinished asks o.Finished until the user goes back to a step or ends the
 // run.
-func askFinished(ctx context.Context, o Options, prog *Progress, feedback *string, force *Phase, askMockups *bool) (stop bool, err error) {
+func askFinished(ctx context.Context, o Options, prog *Progress, feedback *stepFeedback, force *Phase, askMockups *bool) (stop bool, err error) {
 	for {
 		reply, err := o.Finished(ctx)
 		if err != nil || reply.Answer == AnswerStop {
@@ -41,13 +76,17 @@ func askFinished(ctx context.Context, o Options, prog *Progress, feedback *strin
 		if done, err := goBack(o, prog, reply, feedback, force, askMockups); err != nil || done {
 			return false, err
 		}
+		// Nothing went back, but files can have changed while it was asked.
+		if changed, err := NotApprovedBefore(o.Layout, o.Commits, ""); err != nil || changed != "" {
+			return false, err
+		}
 		o.at("")
 	}
 }
 
 // goBack does what a reply says that goes back to earlier work. done is false
 // when the user decided against it; nothing is changed then.
-func goBack(o Options, prog *Progress, reply Reply, feedback *string, force *Phase, askMockups *bool) (done bool, err error) {
+func goBack(o Options, prog *Progress, reply Reply, feedback *stepFeedback, force *Phase, askMockups *bool) (done bool, err error) {
 	switch reply.Answer {
 	case AnswerReopen:
 		if reply.Phase == PhaseDescription {
@@ -57,7 +96,7 @@ func goBack(o Options, prog *Progress, reply Reply, feedback *string, force *Pha
 		if *force, err = reopenPhase(o, prog); err != nil {
 			return false, err
 		}
-		*feedback = reply.Feedback
+		*feedback = stepFeedback{reply.Feedback, reply.Phase}
 		return true, nil
 	case AnswerStartOver:
 		if done, err = startOverHere(o, prog); done {
@@ -66,7 +105,7 @@ func goBack(o Options, prog *Progress, reply Reply, feedback *string, force *Pha
 		return done, err
 	case AnswerRedoEverything:
 		if done, err = redoEverything(o, prog); done {
-			*feedback, *force, *askMockups = "", "", true
+			*feedback, *force, *askMockups = stepFeedback{}, "", true
 		}
 		return done, err
 	}
@@ -103,29 +142,36 @@ func reopenDescription(o Options, prog *Progress, text string) error {
 // The description and the use cases stay.
 func redoEverything(o Options, prog *Progress) (done bool, err error) {
 	o.at(PhaseDescription)
-	if err := RefuseLinkedMockups(o.Layout); err != nil {
-		return false, err
-	}
-	written, err := WrittenUseCases(o.Layout)
-	if err != nil {
-		return false, err
-	}
-	stays := ProductFile + ", for you to edit"
-	if len(written) > 0 {
-		stays += ", and the use cases that are already written (" + strings.Join(written, ", ") + ")"
-	}
-	fmt.Fprintf(o.Stdout, "These stay: %s.\n", stays)
 	o.Yes = false // it was for the start of the run
-	ok, err := confirmDeletion(o, o.Layout.DiagramFile())
-	if err != nil && !errors.Is(err, ErrBack) {
-		return false, err
-	}
-	if !ok || err != nil {
-		fmt.Fprintln(o.Stdout, "Nothing was deleted or changed.")
-		return false, nil
-	}
-	if err := replaceMockups(o, prog, ownMockups{}, true); err != nil {
-		return false, err
+	for {
+		if err := RefuseLinkedMockups(o.Layout); err != nil {
+			return false, err
+		}
+		written, err := WrittenUseCases(o.Layout)
+		if err != nil {
+			return false, err
+		}
+		stays := ProductFile + ", for you to edit"
+		if len(written) > 0 {
+			stays += ", and the use cases that are already written (" + strings.Join(written, ", ") + ")"
+		}
+		fmt.Fprintf(o.Stdout, "These stay: %s.\n", stays)
+		seen, ok, err := confirmDeletion(o, o.Layout.DiagramFile())
+		if err != nil && !errors.Is(err, ErrBack) {
+			return false, err
+		}
+		if !ok || err != nil {
+			fmt.Fprintln(o.Stdout, "Nothing was deleted or changed.")
+			return false, nil
+		}
+		err = replaceMockups(o, prog, ownMockups{}, true, seen)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errDeletionChanged) {
+			return false, err
+		}
+		sayDeletionChanged(o)
 	}
 	fmt.Fprintln(o.Stdout, "Everything starts again at the description. Stories already created in the tracker are not changed.")
 	if o.StartedOver != nil {

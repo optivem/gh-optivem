@@ -169,7 +169,9 @@ type pending struct {
 type session struct {
 	layout  kickoff.Layout
 	commits bool // approvals of this run also commit
-	out     io.Writer
+	// committer tells which files are not committed; nil in a run without git.
+	committer kickoff.Committer
+	out       io.Writer
 
 	mu        sync.Mutex
 	view      view
@@ -197,6 +199,7 @@ type session struct {
 	asked        bool     // a checkpoint or an agent was reached: the inputs are saved
 	agentRan     bool     // --redo and --feedback were used
 	feedback     string   // the feedback the next agent run gets
+	reserved     reserved // feedback only for one step's agent
 	startingOver bool     // the questions of "Start the mockups again" or "Redo everything" are asked
 	everything   bool     // they are those of "Redo everything"
 	closed       bool     // the user closed kickoff with every step approved
@@ -277,8 +280,8 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	o.OnPhase = s.setPhase
 	o.Finished = func(ctx context.Context) (kickoff.Reply, error) { return s.finished(ctx, o) }
 	o.Confirm = func(question string) (bool, error) { return s.yesNo(ctx, question) }
-	s.commits = o.Commits != nil && !o.NoCommit
-	s.feedback = o.Feedback
+	s.commits, s.committer = o.Commits != nil && !o.NoCommit, o.Commits
+	s.keepFeedback(o.Redo, o.Feedback)
 	s.fillSteps()
 	var err error
 	for {
@@ -385,7 +388,8 @@ func (s *session) nextAttempt(o kickoff.Options) (kickoff.Options, error) {
 	}
 	// last stays until a review or the next agent, so a failure before the agent
 	// starts loses nothing.
-	s.asked, s.agentRan, s.stopped, s.startingOver, s.feedback = false, false, false, false, o.Feedback
+	s.asked, s.agentRan, s.stopped, s.startingOver = false, false, false, false
+	s.keepFeedback(o.Redo, o.Feedback)
 	return o, nil
 }
 
@@ -867,8 +871,9 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 		return fmt.Errorf("the review page does not know the agent %q: this is a bug", name)
 	}
 	// Set first, so "Try again" sends the same messages whatever fails below.
-	last := &lastRun{phase: ph, feedback: a.s.feedback, sent: a.s.sending()}
-	last.other = strings.TrimSpace(strings.TrimSuffix(last.feedback, a.s.sendingFeedback()))
+	a.s.takeReserved(ph)
+	last := &lastRun{phase: ph, feedback: a.s.feedback, sent: a.s.sending(ph)}
+	last.other = strings.TrimSpace(strings.TrimSuffix(last.feedback, a.s.sendingFeedback(ph)))
 	a.s.asked, a.s.agentRan, a.s.last = true, true, last
 	ctx, halt := context.WithCancelCause(ctx)
 	defer halt(nil)
@@ -876,8 +881,8 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil && errors.Is(context.Cause(ctx), errHalted) {
 		err = errHalted
 	}
-	last.sent = append(a.s.sending(), a.s.heldBack()...) // with the ones it read during its work
-	a.s.endRun(err)
+	last.sent = append(a.s.sending(ph), a.s.heldBack()...) // with the ones it read during its work
+	a.s.endRun(ph, err)
 	a.s.endWork(err)
 	return err
 }

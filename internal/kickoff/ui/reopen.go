@@ -155,11 +155,35 @@ func (s *session) goBack(answer request) (kickoff.Reply, error) {
 			return reply, nil
 		}
 		var err error
-		s.feedback, err = s.takeQueued(answer.Step, nil)
-		reply.Feedback = s.feedback
+		reply.Feedback, err = s.takeQueued(answer.Step, nil)
+		s.keepFeedback(answer.Step, reply.Feedback)
 		return reply, err
 	}
 	return kickoff.Reply{}, fmt.Errorf("the answer %q does not go back: this is a bug", answer.Answer)
+}
+
+// reserved is feedback that only the agent of phase gets. Kickoff can come to
+// another step first, when its files changed meanwhile.
+type reserved struct {
+	phase kickoff.Phase
+	text  string
+}
+
+// keepFeedback notes what kickoff was given for the agent of ph, or for the
+// next one with "".
+func (s *session) keepFeedback(ph kickoff.Phase, text string) {
+	s.feedback, s.reserved = text, reserved{}
+	if ph != "" {
+		s.feedback, s.reserved = "", reserved{ph, text}
+	}
+}
+
+// takeReserved makes the feedback that waited for ph that of the run that
+// starts.
+func (s *session) takeReserved(ph kickoff.Phase) {
+	if s.reserved.phase == ph {
+		s.feedback, s.reserved = s.reserved.text, reserved{}
+	}
 }
 
 // checkReopen accepts a change of an approved step before the step at, and
@@ -180,6 +204,12 @@ func (s *session) checkReopen(shown *view, r request, at kickoff.Phase) error {
 	}
 	if now.Mark != r.Mark {
 		return errors.New("the files of this step changed since this page showed them: check the new version, then send your change again")
+	}
+	// Its agent works from the earlier steps, and kickoff asks about those first.
+	if changed, err := kickoff.NotApprovedBefore(s.layout, s.committer, r.Step); err != nil {
+		return err
+	} else if changed != "" {
+		return fmt.Errorf("the step %q changed on this computer after you approved it, so it needs your approval first. Stop kickoff from the menu and run it again: it asks about that step. Or undo the change to its files. Then send this again", titles[changed])
 	}
 	// The next approval of the mockups removes every message.
 	if at == kickoff.PhaseDiagram && s.chat.refuseUnsent(at) != nil {

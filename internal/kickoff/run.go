@@ -94,7 +94,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	pendingFeedback := o.Feedback
+	pendingFeedback := stepFeedback{o.Feedback, o.Redo}
 	approveBudget := o.Approve
 	forceRegenerate, stop, err := prepareRun(o, prog)
 	if err != nil || stop {
@@ -136,7 +136,7 @@ func Run(ctx context.Context, o Options) error {
 		if err == nil && !stop {
 			switch st.Next {
 			case "":
-				if pendingFeedback != "" {
+				if pendingFeedback.text != "" {
 					return errors.New("kickoff is done, so no step takes the --feedback: use `gh optivem kickoff --redo use-case-diagram --feedback \"...\"` for the diagram, or `gh optivem use-case narrative UC-NNN --feedback \"...\"` for a use case")
 				}
 				o.showProgress(ctx, prog, "", false)
@@ -155,6 +155,9 @@ func Run(ctx context.Context, o Options) error {
 			return err
 		}
 		if stop {
+			if f := pendingFeedback; f.phase != "" && f.text != "" {
+				fmt.Fprintf(o.Stdout, "Your feedback on the %s was not used, because an earlier step needs approval first. Give it again after that: %s\n", f.phase, f.text)
+			}
 			return nil
 		}
 	}
@@ -289,9 +292,9 @@ func reviewHint(l Layout, ph Phase) string {
 // checkpoint. It returns stop=true when the command should end for the user
 // to review. Starting the mockups again there sets askMockups to false: the
 // user was asked about their own mockups already.
-func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, feedback *string, approveBudget *bool, force *Phase, askMockups *bool) (bool, error) {
+func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, feedback *stepFeedback, approveBudget *bool, force *Phase, askMockups *bool) (bool, error) {
 	ph := st.Next
-	if err := restoreRoutes(ctx, o, prog, st.Status(ph), *feedback != "" || *force == ph, *approveBudget); err != nil {
+	if err := restoreRoutes(ctx, o, prog, st.Status(ph), feedback.of(ph) != "" || *force == ph, *approveBudget); err != nil {
 		return false, err
 	}
 	if err := generatePhase(ctx, o, prog, ph, st.Status(ph), feedback, force); err != nil {
@@ -396,24 +399,29 @@ func sayChatGoes(o Options, ph Phase) error {
 
 // generatePhase runs the phase agent when the output is missing, was reopened,
 // or has pending feedback; otherwise it reports the phase's status detail.
-func generatePhase(ctx context.Context, o Options, prog *Progress, ph Phase, status PhaseStatus, feedback *string, force *Phase) error {
-	regenerate := !status.Generated || *force == ph || *feedback != ""
+func generatePhase(ctx context.Context, o Options, prog *Progress, ph Phase, status PhaseStatus, feedback *stepFeedback, force *Phase) error {
+	text := feedback.of(ph)
+	regenerate := !status.Generated || *force == ph || text != ""
 	if !regenerate {
 		if status.Detail != "" {
 			fmt.Fprintf(o.Stdout, "%s: %s\n", ph, status.Detail)
 		}
 		return nil
 	}
-	sayAgentRuns(o, agentFor(ph), *feedback)
+	sayAgentRuns(o, agentFor(ph), text)
 	run := runPhaseAgent
 	if slices.Contains(prog.Outdated, ph) {
 		run = remakeDiagram
 	}
-	if err := run(ctx, o, prog, ph, *feedback); err != nil {
+	if err := run(ctx, o, prog, ph, text); err != nil {
 		return err
 	}
-	*feedback = ""
-	*force = ""
+	if text != "" {
+		*feedback = stepFeedback{}
+	}
+	if *force == ph {
+		*force = ""
+	}
 	return nil
 }
 
