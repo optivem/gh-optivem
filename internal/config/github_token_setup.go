@@ -74,7 +74,7 @@ const (
 )
 
 // useSavedTokens puts the saved value of each GitHub token into this run's
-// environment, so `verify` checks what new terminals get.
+// environment, so `verify` checks, and `init` uses, what new terminals get.
 func useSavedTokens(s tokenStore, setenv func(name, value string) error, warn func(string)) error {
 	for _, spec := range githubTokenSpecs {
 		value, note, err := s.current(spec.name)

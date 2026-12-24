@@ -845,6 +845,16 @@ func readEnvTokens() envTokens {
 	}
 }
 
+// readInitTokens returns the credentials init uses: the GitHub tokens are the
+// ones `environment verify` checks (useSavedTokens), not a terminal's older
+// copy, and they replace it in this run's environment.
+func readInitTokens(s tokenStore, setenv func(name, value string) error, warn func(string)) (envTokens, error) {
+	if err := useSavedTokens(s, setenv, warn); err != nil {
+		return envTokens{}, err
+	}
+	return readEnvTokens(), nil
+}
+
 // requiredEnvVar pairs a credential env-var name with its current value,
 // so presence checks and live-auth checks iterate the same source.
 type requiredEnvVar struct{ name, val string }
@@ -1196,7 +1206,10 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 
 	repoName := f.Repo
 
-	env := readEnvTokens()
+	env, err := readInitTokens(newTokenStore(), os.Setenv, log.Warn)
+	if err != nil {
+		log.FatalExit(err.Error())
+	}
 
 	mr := deriveMultirepoNames(f.RepoStrategy, f.Arch, f.Owner, repoName)
 

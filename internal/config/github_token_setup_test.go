@@ -626,3 +626,47 @@ func TestVerifyMessages_MissingScopeExpiringNotSetAndRefused(t *testing.T) {
 	}
 	wantAll(t, err.Error(), `click GHCR_TOKEN -> "Regenerate token"`, "stops the old value everywhere")
 }
+
+// initTokens runs readInitTokens in a terminal that holds oldToken as every
+// GitHub token, against a fake user environment answering saved and readErr.
+func initTokens(t *testing.T, saved string, readErr error) (envTokens, string, error) {
+	t.Helper()
+	for _, name := range []string{"GHCR_TOKEN", "WORKFLOW_TOKEN", "REPO_TOKEN"} {
+		t.Setenv(name, oldToken)
+	}
+	s := tokenStore{goos: "windows", getenv: os.Getenv,
+		read: func(string, ...string) (string, error) { return saved, readErr }}
+	var warned []string
+	e, err := readInitTokens(s, os.Setenv, func(w string) { warned = append(warned, w) })
+	return e, strings.Join(warned, "\n"), err
+}
+
+func TestReadInitTokens_UsesTheSavedValueOfAStaleTerminal(t *testing.T) {
+	e, warned, err := initTokens(t, goodToken, nil)
+	if err != nil || e.ghcrToken != goodToken || e.workflowToken != goodToken || e.repoToken != goodToken {
+		t.Errorf("err = %v; want the saved value of every GitHub token", err)
+	}
+	if os.Getenv("REPO_TOKEN") != goodToken {
+		t.Error("the rest of the run does not see the saved value")
+	}
+	wantAll(t, warned, "GHCR_TOKEN: this terminal has another copy than the saved value",
+		"WORKFLOW_TOKEN: this terminal has another copy", "REPO_TOKEN: this terminal has another copy")
+	if strings.Contains(warned, "SECRET") {
+		t.Error("a token value leaked")
+	}
+}
+
+func TestReadInitTokens_NoSavedValueKeepsTheProcessEnvironment(t *testing.T) {
+	e, warned, err := initTokens(t, "", nil)
+	if err != nil || e.ghcrToken != oldToken || e.workflowToken != oldToken || e.repoToken != oldToken {
+		t.Errorf("err = %v; want this process's values", err)
+	}
+	wantAll(t, warned, "REPO_TOKEN is not saved in your user environment")
+}
+
+func TestReadInitTokens_UnreadableValueFails(t *testing.T) {
+	e, _, err := initTokens(t, "", errors.New("access denied"))
+	if err == nil || !strings.Contains(err.Error(), "access denied") || e != (envTokens{}) {
+		t.Errorf("error = %v, want the reason and no tokens", err)
+	}
+}
