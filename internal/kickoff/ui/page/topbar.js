@@ -89,7 +89,7 @@ function drawMenu(state) {
   if (reviewing(state) && state.commits) item("Commit and stop", "Commits the unfinished work and your messages, without an approval. Run git push after it to go on from another computer.", commitAndStop);
   if (canStop) item("Stop for now", "Everything stays on this computer. Nothing is committed.", () => answer(current, "stop", typedDescription()));
   if (reviewing(state) || finished) {
-    item("Start the mockups again", "Shows what will be deleted and asks first.", () => answer(current, "start-over"));
+    item("Start the prototype again", "Shows what will be deleted and asks first.", () => answer(current, "start-over"));
     item("Redo everything", "Starts at the description again. Shows what will be deleted and asks first.", () => answer(current, "redo-everything"));
   }
   if (finished) item("Close kickoff", "Ends the command. Open it again at any time.", () => answer(current, "stop"));

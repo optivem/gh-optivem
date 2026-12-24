@@ -35,7 +35,7 @@ func (c *sessionClaude) Run(_ context.Context, o clauderun.RunOpts) (clauderun.R
 	if edit != nil {
 		edit()
 	} else {
-		write(c.t, c.root, MockupsDir+"/index.html", strings.Repeat("x", len(c.runs)))
+		write(c.t, c.root, PrototypeDir+"/index.html", strings.Repeat("x", len(c.runs)))
 	}
 	if has, err := fileExists(filepath.Join(c.root, RoutesFile)); err != nil || !has && !c.noRoutes {
 		write(c.t, c.root, RoutesFile, goodRoutes)
@@ -45,7 +45,7 @@ func (c *sessionClaude) Run(_ context.Context, o clauderun.RunOpts) (clauderun.R
 
 func (c *sessionClaude) last() clauderun.RunOpts { return c.runs[len(c.runs)-1] }
 
-// newSessionFlow is a flow in a git repo whose first round made the mockups.
+// newSessionFlow is a flow in a git repo whose first round made the prototype.
 func newSessionFlow(t *testing.T) (Options, *sessionClaude, *bytes.Buffer) {
 	t.Helper()
 	var out bytes.Buffer
@@ -59,7 +59,7 @@ func newSessionFlow(t *testing.T) (Options, *sessionClaude, *bytes.Buffer) {
 	}
 	o.Description = DescriptionInput{}
 	first := c.last()
-	if len(c.runs) != 1 || first.SessionID == "" || first.ResumeSession != "" || !strings.Contains(first.Prompt, "You are the UX mockup writer") {
+	if len(c.runs) != 1 || first.SessionID == "" || first.ResumeSession != "" || !strings.Contains(first.Prompt, "You are the UX prototype writer") {
 		t.Fatalf("the first round must start a session with the full instructions: %+v", c.runs)
 	}
 	out.Reset()
@@ -76,7 +76,7 @@ func feedbackRound(t *testing.T, o Options, feedback string) {
 
 func wantContinued(t *testing.T, c *sessionClaude, id string) {
 	t.Helper()
-	if r := c.last(); r.ResumeSession != id || r.SessionID != "" || strings.Contains(r.Prompt, "You are the UX mockup writer") {
+	if r := c.last(); r.ResumeSession != id || r.SessionID != "" || strings.Contains(r.Prompt, "You are the UX prototype writer") {
 		t.Fatalf("the round must continue session %s without the full instructions: %+v", id, r)
 	}
 }
@@ -84,7 +84,7 @@ func wantContinued(t *testing.T, c *sessionClaude, id string) {
 func wantNew(t *testing.T, c *sessionClaude, feedback string) {
 	t.Helper()
 	r := c.last()
-	if r.SessionID == "" || r.ResumeSession != "" || !strings.Contains(r.Prompt, "You are the UX mockup writer") || !strings.Contains(r.Prompt, feedback) {
+	if r.SessionID == "" || r.ResumeSession != "" || !strings.Contains(r.Prompt, "You are the UX prototype writer") || !strings.Contains(r.Prompt, feedback) {
 		t.Fatalf("the round must start a new session with the full instructions and the feedback: %+v", r)
 	}
 	for _, old := range c.runs[:len(c.runs)-1] {
@@ -99,28 +99,28 @@ func TestSession_LaterRunsContinueWithTheFeedbackAndTheChangedFiles(t *testing.T
 	o, c, out := newSessionFlow(t)
 	id := c.last().SessionID
 	c.edit = func() {
-		write(t, c.root, MockupsDir+"/list.html", "list")
-		write(t, c.root, MockupsDir+"/old.html", "old")
+		write(t, c.root, PrototypeDir+"/list.html", "list")
+		write(t, c.root, PrototypeDir+"/old.html", "old")
 	}
 	feedbackRound(t, o, "make the title blue")
 	wantContinued(t, c, id)
-	if p := c.last().Prompt; !strings.Contains(p, "make the title blue") || !strings.Contains(p, "None: every mockup file is as you left it.") {
+	if p := c.last().Prompt; !strings.Contains(p, "make the title blue") || !strings.Contains(p, "None: every prototype file is as you left it.") {
 		t.Errorf("prompt: %s", p)
 	}
 	if !strings.Contains(out.String(), "continues the Claude session") {
 		t.Errorf("output: %s", out)
 	}
 
-	write(t, c.root, MockupsDir+"/list.html", "list, by hand")
-	write(t, c.root, MockupsDir+"/own.png", "mine")
-	write(t, c.root, MockupsDir+"/.DS_Store", "system")
-	if err := os.Remove(o.Layout.Abs(MockupsDir + "/old.html")); err != nil {
+	write(t, c.root, PrototypeDir+"/list.html", "list, by hand")
+	write(t, c.root, PrototypeDir+"/own.png", "mine")
+	write(t, c.root, PrototypeDir+"/.DS_Store", "system")
+	if err := os.Remove(o.Layout.Abs(PrototypeDir + "/old.html")); err != nil {
 		t.Fatal(err)
 	}
 	feedbackRound(t, o, "add a footer")
 	wantContinued(t, c, id)
 	p := c.last().Prompt
-	if want := "\n- docs/mockups/list.html\n- docs/mockups/old.html (removed)\n- docs/mockups/own.png\n"; !strings.HasSuffix(p, want) {
+	if want := "\n- docs/prototype/list.html\n- docs/prototype/old.html (removed)\n- docs/prototype/own.png\n"; !strings.HasSuffix(p, want) {
 		t.Errorf("prompt must end with %q: %s", want, p)
 	}
 	if strings.Contains(p, "title blue") {
@@ -172,8 +172,8 @@ func TestSession_NewOneWhenItCannotBeContinued(t *testing.T) {
 			}
 		}, "There is no Claude session of an earlier round to continue on this computer", 2},
 		"damaged file": {func(t *testing.T, o Options, _ *sessionClaude) {
-			write(t, o.Layout.Root, MockupsSession, `{"session_id":"--help"}`)
-		}, MockupsSession + " can't be read", 2},
+			write(t, o.Layout.Root, PrototypeSession, `{"session_id":"--help"}`)
+		}, PrototypeSession + " can't be read", 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o, c, out := newSessionFlow(t)
@@ -204,7 +204,7 @@ func TestSession_AnotherFailureIsReportedAndTheSessionStays(t *testing.T) {
 	// What the failed round did write is named: the agent may not know it.
 	feedbackRound(t, o, "add a footer")
 	wantContinued(t, c, id)
-	if !strings.HasSuffix(c.last().Prompt, "\n- docs/mockups/index.html\n") {
+	if !strings.HasSuffix(c.last().Prompt, "\n- docs/prototype/index.html\n") {
 		t.Errorf("prompt: %s", c.last().Prompt)
 	}
 }
@@ -217,7 +217,7 @@ func TestSession_AFailedNewSessionIsNotStored(t *testing.T) {
 	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "no network") {
 		t.Fatalf("err = %v", err)
 	}
-	if ok, err := fileExists(o.Layout.Abs(MockupsSession)); ok || err != nil {
+	if ok, err := fileExists(o.Layout.Abs(PrototypeSession)); ok || err != nil {
 		t.Fatalf("stored = %v, %v", ok, err)
 	}
 	feedbackRound(t, o, "add a footer")
@@ -227,7 +227,7 @@ func TestSession_AFailedNewSessionIsNotStored(t *testing.T) {
 // The repo of the test has no .gitignore.
 func TestSession_IsNeverSeenByGit(t *testing.T) {
 	o, _, _ := newSessionFlow(t)
-	if ok, err := fileExists(o.Layout.Abs(MockupsSession)); !ok || err != nil {
+	if ok, err := fileExists(o.Layout.Abs(PrototypeSession)); !ok || err != nil {
 		t.Fatalf("stored = %v, %v", ok, err)
 	}
 	if status := gitRun(t, o.Layout.Root, "status", "--porcelain", "-uall"); strings.Contains(status, ".gh-optivem") {
@@ -235,7 +235,7 @@ func TestSession_IsNeverSeenByGit(t *testing.T) {
 	}
 }
 
-func TestSession_StartingTheMockupsAgainBeginsANewOne(t *testing.T) {
+func TestSession_StartingThePrototypeAgainBeginsANewOne(t *testing.T) {
 	for name, set := range map[string]func(*Options){
 		"from scratch": func(o *Options) { o.FromScratch, o.Yes = true, true },
 		"from scratch with own mockups": func(o *Options) {
@@ -245,7 +245,7 @@ func TestSession_StartingTheMockupsAgainBeginsANewOne(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			o, c, _ := newSessionFlow(t)
-			o.Redo = PhaseMockup
+			o.Redo = PhasePrototype
 			set(&o)
 			if err := Run(context.Background(), o); err != nil {
 				t.Fatal(err)
@@ -267,7 +267,7 @@ func TestSession_WriteLimitsHoldInAContinuedRound(t *testing.T) {
 		t.Fatalf("want an out-of-scope error naming README.md, got %v", err)
 	}
 	wantContinued(t, c, id)
-	if s := c.last().HookSettings; !strings.Contains(s, clauderun.HookCommandName) || !strings.Contains(s, MockupsDir) {
+	if s := c.last().HookSettings; !strings.Contains(s, clauderun.HookCommandName) || !strings.Contains(s, PrototypeDir) {
 		t.Errorf("no write hook: %s", s)
 	}
 }

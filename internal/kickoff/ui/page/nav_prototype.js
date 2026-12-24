@@ -1,7 +1,7 @@
 "use strict";
-// The left navigation at the mockups: the pages, by kind of user.
+// The left navigation at the prototype: the pages, by kind of user.
 
-const mockupNav = {
+const prototypeNav = {
   entries: new Map(), // the button per file
 
   // draw lists the pages; open(page) shows one.

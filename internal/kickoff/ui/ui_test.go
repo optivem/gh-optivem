@@ -52,7 +52,7 @@ type fakeAgents struct {
 	linger  chan struct{} // when set, a stopped run ends only when it is closed
 	finish  bool          // a stopped run gets to its end after all
 	live    *liveAgent    // when set, the next run takes messages while it works
-	remove  string        // a mockup the mockup agent deletes
+	remove  string        // a prototype the prototype agent deletes
 }
 
 func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]string) error {
@@ -84,12 +84,12 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 	}
 	switch name {
 	case kickoff.AgentPrototyper:
-		write(f.t, f.root, "docs/mockups/index.html", fmt.Sprintf("<h1>version %d</h1>", n))
+		write(f.t, f.root, "docs/prototype/index.html", fmt.Sprintf("<h1>version %d</h1>", n))
 		if _, err := os.Stat(filepath.Join(f.root, kickoff.RoutesFile)); err != nil {
 			write(f.t, f.root, kickoff.RoutesFile, goodRoutes)
 		}
 		if remove != "" {
-			if err := os.Remove(filepath.Join(f.root, "docs", "mockups", remove)); err != nil {
+			if err := os.Remove(filepath.Join(f.root, "docs", "prototype", remove)); err != nil {
 				f.t.Error(err)
 			}
 		}
@@ -251,14 +251,14 @@ func (b *browser) ended() error {
 	}
 }
 
-// mockups goes to the first review of the mockups: no own ones.
-func (b *browser) mockups() view {
+// prototype goes to the first review of the prototype: no own ones.
+func (b *browser) prototype() view {
 	b.t.Helper()
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); !strings.Contains(v.Question, "mockups of your own") {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); !strings.Contains(v.Question, "mockups of your own") {
 		b.t.Fatalf("want the question about own mockups: %+v", v)
 	}
 	b.mustAnswer(answerNo, "")
-	return b.until(statusWaiting, kickoff.PhaseMockup)
+	return b.until(statusWaiting, kickoff.PhasePrototype)
 }
 
 func stepStatuses(v view) string {
@@ -286,9 +286,9 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 	}
 	b.mustAnswer(answerApprove, product+" Not yet: payments.")
 
-	v = b.mockups()
-	if mockupList(v.Mockups) != "General: index.html = index.html" || strings.Join(v.Files, ",") != "docs/mockups/index.html,"+kickoff.RoutesFile+","+kickoff.ProgressFile {
-		t.Fatalf("mockups view: %+v", v)
+	v = b.prototype()
+	if prototypeList(v.Prototype) != "General: index.html = index.html" || strings.Join(v.Files, ",") != "docs/prototype/index.html,"+kickoff.RoutesFile+","+kickoff.ProgressFile {
+		t.Fatalf("prototype view: %+v", v)
 	}
 	if stepStatuses(v) != "done waiting todo" {
 		t.Errorf("steps: %s", stepStatuses(v))
@@ -305,7 +305,7 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 		t.Errorf("next: %+v", v.Next)
 	}
 	b.close()
-	want := "scaffold\nKickoff: approve description\nKickoff: approve mockup\nKickoff: approve use-case-diagram"
+	want := "scaffold\nKickoff: approve description\nKickoff: approve prototype\nKickoff: approve use-case-diagram"
 	if got := p.subjects(); got != want {
 		t.Errorf("commits:\n%s", got)
 	}
@@ -317,7 +317,7 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 func TestAMessageRunsTheAgentAgain(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.mockups()
+	b.prototype()
 	if code, _ := b.post(messageRequest{Action: messageSend, Text: "  "}); code != http.StatusBadRequest {
 		t.Fatalf("an empty message: %d", code)
 	}
@@ -328,7 +328,7 @@ func TestAMessageRunsTheAgentAgain(t *testing.T) {
 	p.agents.set(func() { p.agents.gate = gate })
 	first := b.view
 	b.send("show the seats")
-	for b.until(statusRunning, kickoff.PhaseMockup).Agent == "" {
+	for b.until(statusRunning, kickoff.PhasePrototype).Agent == "" {
 	}
 	if v := b.view; v.Agent != kickoff.AgentPrototyper || messages(v) != "1 sending: show the seats" || v.Started == 0 || stepStatuses(v) != "done running todo" {
 		t.Errorf("while the agent runs: %+v", v)
@@ -338,9 +338,9 @@ func TestAMessageRunsTheAgentAgain(t *testing.T) {
 		t.Errorf("a second answer to the same question: %d", code)
 	}
 	close(gate)
-	v := b.until(statusWaiting, kickoff.PhaseMockup)
-	if _, body := b.request("GET", v.MockupsURL+"/", "", "", nil); !strings.HasPrefix(body, "<h1>version 2</h1>") {
-		t.Errorf("mockup after the feedback: %s", body)
+	v := b.until(statusWaiting, kickoff.PhasePrototype)
+	if _, body := b.request("GET", v.PrototypeURL+"/", "", "", nil); !strings.HasPrefix(body, "<h1>version 2</h1>") {
+		t.Errorf("prototype after the feedback: %s", body)
 	}
 	if got := p.agents.ran(); got != kickoff.AgentPrototyper+": (none)\n"+kickoff.AgentPrototyper+": "+oneMessage(1, "show the seats")+"\n\n"+replyInstructions {
 		t.Errorf("agents:\n%s", got)
@@ -350,23 +350,23 @@ func TestAMessageRunsTheAgentAgain(t *testing.T) {
 	}
 }
 
-// oneMessage is the feedback of one message about the mockups.
+// oneMessage is the feedback of one message about the prototype.
 func oneMessage(id int, text string) string {
-	return fmt.Sprintf("Message %d, on the mockups as a whole:\n> %s", id, text)
+	return fmt.Sprintf("Message %d, on the prototype as a whole:\n> %s", id, text)
 }
 
 func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.mockups()
+	b.prototype()
 	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
 	b.send("show the seats")
-	v := b.until(statusFailed, kickoff.PhaseMockup)
+	v := b.until(statusFailed, kickoff.PhasePrototype)
 	if !strings.Contains(v.Error, "the usage limit is reached") || stepStatuses(v) != "done failed todo" {
 		t.Fatalf("failed view: %+v", v)
 	}
 	b.mustAnswer(answerRetry, "")
-	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	if got := p.agents.ran(); strings.Count(got, kickoff.AgentPrototyper+": "+oneMessage(1, "show the seats")) != 2 {
 		t.Errorf("the retry must repeat the feedback:\n%s", got)
 	}
@@ -378,7 +378,7 @@ func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 	if err := b.ended(); err == nil || !strings.Contains(err.Error(), "no network") {
 		t.Fatalf("the command must end with the failure, got %v", err)
 	}
-	if got := p.subjects(); got != "scaffold\ndescription\nKickoff: approve mockup" {
+	if got := p.subjects(); got != "scaffold\ndescription\nKickoff: approve prototype" {
 		t.Errorf("commits:\n%s", got)
 	}
 }
@@ -386,7 +386,7 @@ func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 func TestStoppingKeepsApprovedStepsAndResumes(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.mockups()
+	b.prototype()
 	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 	b.stop() // the command is stopped, with the page open
@@ -407,7 +407,7 @@ func TestStoppingKeepsApprovedStepsAndResumes(t *testing.T) {
 	if err := b.ended(); err != nil {
 		t.Fatalf("stop on the page: %v", err)
 	}
-	if got := p.subjects(); got != "scaffold\ndescription\nKickoff: approve mockup" {
+	if got := p.subjects(); got != "scaffold\ndescription\nKickoff: approve prototype" {
 		t.Errorf("commits:\n%s", got)
 	}
 }
@@ -442,18 +442,18 @@ func TestChangedFilesAreShownBeforeTheyAreApproved(t *testing.T) {
 func TestOnlyThePageCanAnswer(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	v := b.mockups()
+	v := b.prototype()
 	approve := fmt.Sprintf(`{"ask":%d,"answer":"approve"}`, v.Ask)
 	for name, tc := range map[string]struct {
 		secret string
 		change func(*http.Request)
 	}{
-		"no secret":        {"", nil},
-		"wrong secret":     {strings.Repeat("0", 64), nil},
-		"another website":  {b.secret, func(r *http.Request) { r.Header.Set("Origin", "https://example.com") }},
-		"a mockup, no key": {"", func(r *http.Request) { r.Header.Set("Origin", v.MockupsURL) }},
-		"a mockup":         {b.secret, func(r *http.Request) { r.Header.Set("Origin", v.MockupsURL) }},
-		"another host":     {b.secret, func(r *http.Request) { r.Host = "example.com" }},
+		"no secret":           {"", nil},
+		"wrong secret":        {strings.Repeat("0", 64), nil},
+		"another website":     {b.secret, func(r *http.Request) { r.Header.Set("Origin", "https://example.com") }},
+		"a prototype, no key": {"", func(r *http.Request) { r.Header.Set("Origin", v.PrototypeURL) }},
+		"a prototype":         {b.secret, func(r *http.Request) { r.Header.Set("Origin", v.PrototypeURL) }},
+		"another host":        {b.secret, func(r *http.Request) { r.Host = "example.com" }},
 	} {
 		if code, _ := b.request("POST", b.base+"/api/answer", tc.secret, approve, tc.change); code != http.StatusForbidden {
 			t.Errorf("%s: answer got %d, want 403", name, code)
@@ -468,8 +468,8 @@ func TestOnlyThePageCanAnswer(t *testing.T) {
 	if code, _ := b.request("GET", b.base+"/api/state", "", "", nil); code != http.StatusForbidden {
 		t.Errorf("state without the secret: %d", code)
 	}
-	if code, _ := b.request("GET", v.MockupsURL+"/", "", "", func(r *http.Request) { r.Host = "example.com" }); code != http.StatusForbidden {
-		t.Errorf("mockups through another host: %d", code)
+	if code, _ := b.request("GET", v.PrototypeURL+"/", "", "", func(r *http.Request) { r.Host = "example.com" }); code != http.StatusForbidden {
+		t.Errorf("prototype through another host: %d", code)
 	}
 	if _, body := b.request("GET", b.base+"/", "", "", nil); strings.Contains(body, b.secret) {
 		t.Error("the page gives the secret to anyone who opens it")
@@ -477,31 +477,31 @@ func TestOnlyThePageCanAnswer(t *testing.T) {
 	if got := p.subjects(); got != "scaffold\ndescription" {
 		t.Errorf("a refused answer committed:\n%s", got)
 	}
-	if !strings.HasPrefix(b.base, "http://127.0.0.1:") || !strings.HasPrefix(v.MockupsURL, "http://127.0.0.1:") || b.base == v.MockupsURL {
-		t.Errorf("addresses: %s and %s", b.base, v.MockupsURL)
+	if !strings.HasPrefix(b.base, "http://127.0.0.1:") || !strings.HasPrefix(v.PrototypeURL, "http://127.0.0.1:") || b.base == v.PrototypeURL {
+		t.Errorf("addresses: %s and %s", b.base, v.PrototypeURL)
 	}
 }
 
-func TestMockupsAddressServesOnlyTheMockups(t *testing.T) {
+func TestPrototypeAddressServesOnlyThePrototype(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	v := b.mockups()
-	write(t, p.root, "docs/mockups/shop/app.js", "let a;")
-	if code, body := b.request("GET", v.MockupsURL+"/shop/app.js", "", "", nil); code != 200 || body != "let a;" {
+	v := b.prototype()
+	write(t, p.root, "docs/prototype/shop/app.js", "let a;")
+	if code, body := b.request("GET", v.PrototypeURL+"/shop/app.js", "", "", nil); code != 200 || body != "let a;" {
 		t.Errorf("a file in a folder: %d %s", code, body)
 	}
-	linked := os.Symlink(filepath.Join(p.root, "own.txt"), filepath.Join(p.root, "docs", "mockups", "link.txt")) == nil
+	linked := os.Symlink(filepath.Join(p.root, "own.txt"), filepath.Join(p.root, "docs", "prototype", "link.txt")) == nil
 	for _, path := range []string{"/../product.md", "/%2e%2e/product.md", "/..%2fproduct.md", "/..%5cproduct.md", "/link.txt", "/C:/Windows/win.ini"} {
 		if path == "/link.txt" && !linked {
 			t.Log("links are not allowed on this computer: the link case is not checked")
 			continue
 		}
-		code, body := b.request("GET", v.MockupsURL+path, "", "", nil)
+		code, body := b.request("GET", v.PrototypeURL+path, "", "", nil)
 		if code == 200 || strings.Contains(body, "yoga") || strings.Contains(body, "mine") {
 			t.Errorf("%s: %d %s", path, code, body)
 		}
 	}
-	if code, _ := b.request("POST", v.MockupsURL+"/index.html", "", "", nil); code != http.StatusMethodNotAllowed {
+	if code, _ := b.request("POST", v.PrototypeURL+"/index.html", "", "", nil); code != http.StatusMethodNotAllowed {
 		t.Errorf("POST: %d", code)
 	}
 }
@@ -509,42 +509,42 @@ func TestMockupsAddressServesOnlyTheMockups(t *testing.T) {
 func TestOwnMockupsAreAskedForOnThePage(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.mustAnswer(answerYes, "")
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); !v.AskZip || v.MaxZip != maxUpload || v.StartOver {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); !v.AskZip || v.MaxZip != maxUpload || v.StartOver {
 		t.Fatalf("want the question for a zip: %+v", v)
 	}
 	b.mustUpload("no zip")
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); !v.AskZip || !strings.Contains(v.Notes, "can't be used: the file you picked is not a zip file") {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); !v.AskZip || !strings.Contains(v.Notes, "can't be used: the file you picked is not a zip file") {
 		t.Fatalf("a refused file must be reported and asked again: %+v", v)
 	}
 	p.wantNoUpload()
 	b.mustUpload(zipOf(t, "home.html", "my own"))
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); !strings.Contains(v.Question, "exactly as they are") {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); !strings.Contains(v.Question, "exactly as they are") {
 		t.Fatalf("want the question how to use them: %+v", v)
 	}
 	b.mustAnswer(answerYes, "")
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); mockupList(v.Mockups) != "General: home.html = home.html" || p.agents.ran() != "" {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); prototypeList(v.Prototype) != "General: home.html = home.html" || p.agents.ran() != "" {
 		t.Fatalf("own mockups: %+v; agents %q", v, p.agents.ran())
 	}
 	p.wantNoUpload()
 }
 
-func TestDeletingTheMockupsIsConfirmedOnThePage(t *testing.T) {
+func TestDeletingThePrototypeIsConfirmedOnThePage(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.mockups()
+	b.prototype()
 	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 	b.mustAnswer(answerStop, "")
 	if err := b.ended(); err != nil {
 		t.Fatal(err)
 	}
-	p.opts.Redo, p.opts.FromScratch = kickoff.PhaseMockup, true
+	p.opts.Redo, p.opts.FromScratch = kickoff.PhasePrototype, true
 
 	b = p.open()
-	v := b.until(statusWaiting, kickoff.PhaseMockup)
-	if !strings.Contains(v.Question, "Delete these files (2)") || !strings.Contains(v.Notes, "docs/mockups/index.html") {
+	v := b.until(statusWaiting, kickoff.PhasePrototype)
+	if !strings.Contains(v.Question, "Delete these files (2)") || !strings.Contains(v.Notes, "docs/prototype/index.html") {
 		t.Fatalf("want the files and the question: %+v", v)
 	}
 	b.mustAnswer(answerNo, "")
@@ -552,19 +552,19 @@ func TestDeletingTheMockupsIsConfirmedOnThePage(t *testing.T) {
 	if err := b.ended(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(p.root, "docs", "mockups", "index.html")); err != nil {
+	if _, err := os.Stat(filepath.Join(p.root, "docs", "prototype", "index.html")); err != nil {
 		t.Fatalf("no must delete nothing: %v", err)
 	}
 
 	b = p.open()
-	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.mustAnswer(answerYes, "")
 	p.agents.set(func() { p.agents.fail = errors.New("no network") })
-	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.mustAnswer(answerNo, "") // no own mockups
-	b.until(statusFailed, kickoff.PhaseMockup)
+	b.until(statusFailed, kickoff.PhasePrototype)
 	b.mustAnswer(answerRetry, "")
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); v.Question != "" || len(v.Mockups) != 1 {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); v.Question != "" || len(v.Prototype) != 1 {
 		t.Fatalf("a retry must not ask to delete again: %+v", v)
 	}
 }
@@ -578,8 +578,8 @@ func TestNoCommitMentionsNoCommit(t *testing.T) {
 		t.Fatalf("description view: %+v", v)
 	}
 	b.mustAnswer(answerApprove, product)
-	if v := b.mockups(); v.Commits || len(v.Files) != 0 {
-		t.Fatalf("mockups view: %+v", v)
+	if v := b.prototype(); v.Commits || len(v.Files) != 0 {
+		t.Fatalf("prototype view: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
@@ -593,10 +593,10 @@ func TestNoCommitMentionsNoCommit(t *testing.T) {
 func TestAnApprovalCommitsOnlyTheListedFiles(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.mockups()
+	b.prototype()
 	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
-	write(t, p.root, "docs/mockups/late.txt", "added meanwhile")
+	write(t, p.root, "docs/prototype/late.txt", "added meanwhile")
 	b.mustAnswer(answerApprove, "")
 	v := b.until(statusWaiting, kickoff.PhaseDiagram)
 	if !strings.Contains(v.Notes, "files changed") || !strings.Contains(strings.Join(v.Files, ","), "late.txt") || strings.Contains(p.subjects(), "use-case-diagram") {
@@ -618,8 +618,8 @@ func link(t *testing.T, target, at string) {
 	}
 }
 
-func TestALinkedMockupsFolderIsNotServed(t *testing.T) {
-	for _, linked := range []string{"docs", "docs/mockups"} {
+func TestALinkedPrototypeFolderIsNotServed(t *testing.T) {
+	for _, linked := range []string{"docs", "docs/prototype"} {
 		t.Run(linked, func(t *testing.T) {
 			outside, root := t.TempDir(), t.TempDir()
 			write(t, outside, "secret.html", "secret")
@@ -631,19 +631,19 @@ func TestALinkedMockupsFolderIsNotServed(t *testing.T) {
 			link(t, outside, at)
 			l := kickoff.Layout{Root: root}
 			rec := httptest.NewRecorder()
-			mockupsHandler(l, "").ServeHTTP(rec, httptest.NewRequest("GET", "/secret.html", nil))
+			prototypeHandler(l, "").ServeHTTP(rec, httptest.NewRequest("GET", "/secret.html", nil))
 			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "is a link") {
 				t.Errorf("served: %d %s", rec.Code, rec.Body)
 			}
-			if files, err := mockupFiles(l); err == nil {
+			if files, err := prototypePages(l); err == nil {
 				t.Errorf("listed %v", files)
 			}
 		})
 	}
 }
 
-// mockupList is the list as the sidebar shows it: "<group>: <file> = <title>".
-func mockupList(pages []mockup) string {
+// prototypeList is the list as the sidebar shows it: "<group>: <file> = <title>".
+func prototypeList(pages []prototypePage) string {
 	var out []string
 	for _, m := range pages {
 		out = append(out, m.Group+": "+m.File+" = "+m.Title)
@@ -651,7 +651,7 @@ func mockupList(pages []mockup) string {
 	return strings.Join(out, "\n")
 }
 
-func TestMockupsAreListedByTitleAndKindOfUser(t *testing.T) {
+func TestPrototypeAreListedByTitleAndKindOfUser(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files map[string]string
 		start string
@@ -685,13 +685,13 @@ func TestMockupsAreListedByTitleAndKindOfUser(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			for f, content := range tc.files {
-				write(t, root, kickoff.MockupsDir+"/"+f, content)
+				write(t, root, kickoff.PrototypeDir+"/"+f, content)
 			}
-			pages, err := mockupFiles(kickoff.Layout{Root: root})
+			pages, err := prototypePages(kickoff.Layout{Root: root})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := mockupList(pages); got != tc.want {
+			if got := prototypeList(pages); got != tc.want {
 				t.Errorf("list:\n%s\nwant:\n%s", got, tc.want)
 			}
 			for _, m := range pages {
@@ -704,7 +704,7 @@ func TestMockupsAreListedByTitleAndKindOfUser(t *testing.T) {
 }
 
 func TestABrokenServerEndsTheRun(t *testing.T) {
-	for i, what := range []string{"the review page", "the mockups"} {
+	for i, what := range []string{"the review page", "the prototype"} {
 		t.Run(what, func(t *testing.T) {
 			var listeners []net.Listener
 			listen = func(network, address string) (net.Listener, error) {
@@ -714,7 +714,7 @@ func TestABrokenServerEndsTheRun(t *testing.T) {
 			}
 			defer func() { listen = net.Listen }()
 			b := describedProject(t).open()
-			b.until(statusWaiting, kickoff.PhaseMockup)
+			b.until(statusWaiting, kickoff.PhasePrototype)
 			listeners[i].Close()
 			if err := b.ended(); err == nil || !strings.Contains(err.Error(), "server of "+what+" stopped working") {
 				t.Fatalf("error = %v", err)
@@ -760,29 +760,29 @@ func TestEachStepHasItsOwnHistory(t *testing.T) {
 	b.mustAnswer(answerDescribe, product)
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, product)
-	v := b.mockups()
+	v := b.prototype()
 	if got := history(t, v, kickoff.PhaseDiagram); got != "" {
 		t.Errorf("a step that did not start has a history:\n%s", got)
 	}
 	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
 	b.send("show the seats")
-	b.until(statusFailed, kickoff.PhaseMockup)
+	b.until(statusFailed, kickoff.PhasePrototype)
 	b.mustAnswer(answerRetry, "")
-	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.mustAnswer(answerApprove, "")
 	v = b.until(statusWaiting, kickoff.PhaseDiagram)
 
 	inOrder(t, history(t, v, kickoff.PhaseDescription), "Wrote docs/product.md", "Committing the approved description", "Committed ")
-	mockup := history(t, v, kickoff.PhaseMockup)
-	inOrder(t, mockup, "Running the "+kickoff.AgentPrototyper, "The "+kickoff.AgentPrototyper+" agent finished.", "your feedback: Message 1", "> show the seats",
-		"ERROR the usage limit is reached", "your feedback: Message 1", "> show the seats", "agent finished.", "Approved mockup", "Committed ")
-	if n := strings.Count(mockup, "agent finished."); n != 2 {
-		t.Errorf("%d runs finished, want 2 of 3:\n%s", n, mockup)
+	prototype := history(t, v, kickoff.PhasePrototype)
+	inOrder(t, prototype, "Running the "+kickoff.AgentPrototyper, "The "+kickoff.AgentPrototyper+" agent finished.", "your feedback: Message 1", "> show the seats",
+		"ERROR the usage limit is reached", "your feedback: Message 1", "> show the seats", "agent finished.", "Approved prototype", "Committed ")
+	if n := strings.Count(prototype, "agent finished."); n != 2 {
+		t.Errorf("%d runs finished, want 2 of 3:\n%s", n, prototype)
 	}
 	diagram := history(t, v, kickoff.PhaseDiagram)
 	inOrder(t, diagram, "Running the "+kickoff.AgentDiagramWriter, "agent finished.")
-	if strings.Contains(diagram, "mockup agent") || strings.Contains(mockup, kickoff.AgentDiagramWriter) {
-		t.Errorf("mixed steps:\n%s\n---\n%s", mockup, diagram)
+	if strings.Contains(diagram, "prototype agent") || strings.Contains(prototype, kickoff.AgentDiagramWriter) {
+		t.Errorf("mixed steps:\n%s\n---\n%s", prototype, diagram)
 	}
 	if got := history(t, v, ""); got != "" {
 		t.Errorf("belongs to no step:\n%s", got)
@@ -803,7 +803,7 @@ func TestAnEarlierApprovalSaysWhoAndWhen(t *testing.T) {
 	b := p.open()
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, product)
-	b.mockups()
+	b.prototype()
 	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 	b.mustAnswer(answerStop, "")
@@ -821,12 +821,12 @@ func TestAnEarlierApprovalSaysWhoAndWhen(t *testing.T) {
 			t.Errorf("%s: approved earlier by %q, want %q", v.Steps[i].Title, got, want)
 		}
 	}
-	if got := history(t, v, kickoff.PhaseMockup); got != "" {
-		t.Errorf("nothing happened at the mockups in this run:\n%s", got)
+	if got := history(t, v, kickoff.PhasePrototype); got != "" {
+		t.Errorf("nothing happened at the prototype in this run:\n%s", got)
 	}
 }
 
-// The mockups changed between the runs, so the diagram is only done again once
+// The prototype changed between the runs, so the diagram is only done again once
 // they are approved again: by its approval of the earlier run.
 func TestAnEarlierApprovalCountsAfterAnEarlierStepIsApprovedAgain(t *testing.T) {
 	p := describedProject(t)
@@ -836,12 +836,12 @@ func TestAnEarlierApprovalCountsAfterAnEarlierStepIsApprovedAgain(t *testing.T) 
 	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
 	b.close()
-	write(t, p.root, "docs/mockups/index.html", "edited")
+	write(t, p.root, "docs/prototype/index.html", "edited")
 
 	p.opts.Now = nil
 	b = p.open()
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); v.Steps[2].Status != "todo" {
-		t.Fatalf("the diagram must wait for the mockups: %+v", v.Steps[2])
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); v.Steps[2].Status != "todo" {
+		t.Fatalf("the diagram must wait for the prototype: %+v", v.Steps[2])
 	}
 	b.mustAnswer(answerApprove, "")
 	v := b.until(statusDone, "")
@@ -873,7 +873,7 @@ func TestWhatIsLeftToDoIsShownAtTheEnd(t *testing.T) {
 			} else {
 				inOrder(t, left, "Commit these files yourself")
 			}
-			inOrder(t, left, "docs/mockups/index.html", kickoff.ProgressFile)
+			inOrder(t, left, "docs/prototype/index.html", kickoff.ProgressFile)
 			b.close()
 		})
 	}
@@ -882,7 +882,7 @@ func TestWhatIsLeftToDoIsShownAtTheEnd(t *testing.T) {
 // toDiagram approves everything up to the review of the diagram.
 func (b *browser) toDiagram() view {
 	b.t.Helper()
-	b.mockups()
+	b.prototype()
 	b.mustAnswer(answerApprove, "")
 	return b.until(statusWaiting, kickoff.PhaseDiagram)
 }

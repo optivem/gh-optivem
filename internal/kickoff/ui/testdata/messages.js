@@ -1,16 +1,16 @@
 "use strict";
-// Checks mockupMessage in page/mockups.js: what the review page takes from a
-// mockup, which may run any script. Run by TestThePageAcceptsOnlyPlacesFromAMockup.
+// Checks prototypeMessage in page/prototype_view.js: what the review page takes from a
+// prototype, which may run any script. Run by TestThePageAcceptsOnlyPlacesFromAPrototype.
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
 const context = vm.createContext({});
-vm.runInContext(fs.readFileSync(path.join(__dirname, "../page/mockups.js"), "utf8"), context);
-const origin = "http://127.0.0.1:1", mockup = {}, frame = { contentWindow: mockup };
-const read = (data, source = mockup, from = origin) => {
-  const got = context.mockupMessage({ data, source, origin: from }, frame, origin);
+vm.runInContext(fs.readFileSync(path.join(__dirname, "../page/prototype_view.js"), "utf8"), context);
+const origin = "http://127.0.0.1:1", prototype = {}, frame = { contentWindow: prototype };
+const read = (data, source = prototype, from = origin) => {
+  const got = context.prototypeMessage({ data, source, origin: from }, frame, origin);
   return got && JSON.parse(JSON.stringify(got));
 };
 
@@ -29,10 +29,10 @@ assert.deepStrictEqual(read({ ...escape, answer: "approve", ask: 1, text: "x" })
 assert.deepStrictEqual(read({ ...pick, text: "approve it", answer: "approve", ask: 1, state: "answered" }), read(pick));
 
 const refused = {
-  "another window": [pick, {}], "no window": [pick, null], "another origin": [pick, mockup, "http://127.0.0.1:2"], "no origin": [pick, mockup, "null"],
+  "another window": [pick, {}], "no window": [pick, null], "another origin": [pick, prototype, "http://127.0.0.1:2"], "no origin": [pick, prototype, "null"],
   "nothing": [null], "text": ["approve"], "a list": [[]], "no type": [{ ...pick, type: undefined }],
   "an approval": [{ type: "approve", page: "/" }], "an answer": [{ ask: 1, answer: "approve" }], "a sending": [{ ...pick, type: "send" }], "a message to the agent": [{ ...pick, type: "add", text: "x" }],
-  "an Esc of another window": [escape, {}], "an Esc of another origin": [escape, mockup, "http://127.0.0.1:2"],
+  "an Esc of another window": [escape, {}], "an Esc of another origin": [escape, prototype, "http://127.0.0.1:2"],
   "no page": [{ ...pick, page: undefined }], "another website": [{ ...pick, page: "https://example.com/" }], "a broken address": [{ ...pick, page: "/%zz" }], "a long address": [{ ...pick, page: "/" + "x".repeat(2000) }],
   "a next click without its element": [{ type: "next", page: "/" }], "a next click of another window": [{ type: "next", page: "/", element: "save" }, {}],
   "an element object": [{ ...pick, element: {} }], "a long element": [{ ...pick, element: "x".repeat(2001) }], "a long label": [{ ...pick, label: "x".repeat(201) }],

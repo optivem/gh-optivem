@@ -591,9 +591,9 @@ const DbMigrationPathKey = "system-db-migration-path"
 
 // IsOptionalSystemPathKey reports whether key names an optional path: one a
 // project may lack because it has no such layer (a project with no migration
-// set has no system.db-migration-path, one without mockups no docs/mockups).
+// set has no system.db-migration-path, one without prototype no docs/prototype).
 func IsOptionalSystemPathKey(key string) bool {
-	return key == DbMigrationPathKey || key == MockupsPathKey
+	return key == DbMigrationPathKey || key == PrototypePathKey
 }
 
 // externalSystemOnlyPathKeys are the canonical Family B keys that exist only

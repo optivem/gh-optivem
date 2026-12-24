@@ -276,7 +276,7 @@ flowchart TD
 flowchart TD
     LOAD_EXAMPLE_MAP[[Read the Example Map from the Ticket]]
     CLAIM_ACCEPTANCE_CRITERIA[[Mark ACCEPTANCE CRITERIA IN PROGRESS]]
-    DRAFT_ACCEPTANCE_CRITERIA[Draft Mockups and Criteria — see § draft-acceptance-criteria]
+    DRAFT_ACCEPTANCE_CRITERIA[Draft Prototype and Criteria — see § draft-acceptance-criteria]
     GATE_DRAFT_ACCEPTED{Agent's Work Accepted?}
     CHECK_DRAFT[[Check the Draft Against the Example Map]]
     RETURN_TO_BUSINESS_NEEDS_DISCOVERED[[Return to BUSINESS NEEDS DISCOVERED]]

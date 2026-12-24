@@ -7,11 +7,11 @@ const progressWords = {
   none: ["No stories yet", "No story ticket exists for it yet"],
   stories: ["Stories", "Its stories are written, none is started"],
   building: ["Building", "It is being built"],
-  done: ["Done", "Every story is done. The mockup was the plan; the real product may look different by now"],
+  done: ["Done", "Every story is done. The prototype was the plan; the real product may look different by now"],
 };
 let shownProgress = ""; // what the navigation shows now
 
-// useCaseOf finds the use case of the diagram that is the mockups' use case
+// useCaseOf finds the use case of the diagram that is the prototype's use case
 // with this title. Its number is only given at the diagram, so it is null
 // unless exactly one on each side has the title.
 function useCaseOf(title) {
@@ -48,8 +48,8 @@ function progressSummary() {
   return [h("div", { className: "sum" }, h("strong", {}, `${done} of ${all.length} use cases done`), bar, unclear)];
 }
 
-// planNote is for the mockups of a use case that is built.
-const planNote = (title) => (useCaseOf(title)?.state === "done" ? h("span", { className: "built" }, "Built. This mockup was the plan; the real product may look different by now.") : null);
+// planNote is for the prototype of a use case that is built.
+const planNote = (title) => (useCaseOf(title)?.state === "done" ? h("span", { className: "built" }, "Built. This prototype was the plan; the real product may look different by now.") : null);
 
 // drawProgress draws the navigation again when the states changed, and keeps
 // the keyboard's place in it.

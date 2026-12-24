@@ -32,13 +32,13 @@ function drawMessages(state) {
 // whereOf says what a message is about.
 function whereOf(m) {
   const names = (m.targets || []).map((t) => t.label || "A place on the image").join(", ");
-  const page = m.step === "mockup" ? (m.page ? titleOfMockup(m.page) : "The mockups") : "Use case diagram";
+  const page = m.step === "prototype" ? (m.page ? titleOfPage(m.page) : "The prototype") : "Use case diagram";
   return (names || "Whole page") + " · " + page;
 }
 
 function messageNodes(m, state) {
-  const where = m.page && hasMockup(m.page) ? Object.assign(button(whereOf(m), () => showMockup(m), "link"), { title: "Show it in the mockup" })
-    : h("p", { className: "soft" }, whereOf(m) + (m.page && state.mockups ? " (this page is gone)" : ""));
+  const where = m.page && hasPage(m.page) ? Object.assign(button(whereOf(m), () => showPage(m), "link"), { title: "Show it in the prototype" })
+    : h("p", { className: "soft" }, whereOf(m) + (m.page && state.prototype ? " (this page is gone)" : ""));
   const again = state.chat && !state.opened && state.status !== "failed" ? button("Send it again", () => changeMessage({ action: "again", id: m.id }), "link") : null;
   const back = state.chat ? button("Take it back", () => takeBack(m), "link") : null;
   const foot = {

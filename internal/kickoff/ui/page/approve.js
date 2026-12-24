@@ -1,7 +1,7 @@
 "use strict";
 // "Approve", at the top and outside the chat.
 
-const approveNames = { description: "Approve the description", mockup: "Approve the mockups", "use-case-diagram": "Approve the use case diagram" };
+const approveNames = { description: "Approve the description", prototype: "Approve the prototype", "use-case-diagram": "Approve the use case diagram" };
 let approveButton = null, approveAt = "";
 
 function drawApprove(state) {

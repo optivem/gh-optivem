@@ -318,26 +318,26 @@ func TestPrompt_SystemImplementer_ContradictoryTestsHalt(t *testing.T) {
 	}
 }
 
-// The agents that draw and build a story's screens follow the approved mockups
-// (optivem/gh-optivem#616): the mockup decides the look, the story the behaviour.
-func TestPrompts_ScreensFollowTheApprovedMockups(t *testing.T) {
+// The agents that draw and build a story's screens follow the approved prototype
+// (optivem/gh-optivem#616): the prototype decides the look, the story the behaviour.
+func TestPrompts_ScreensFollowTheApprovedPrototype(t *testing.T) {
 	for agent, phrases := range map[string][]string{
 		"acceptance-criteria-writer": {
 			"name that file in the line above the wireframe",
-			"draw nothing that is only in the mockup",
-			"follows the style of the other mockups",
-			"the real screen wins over its mockup",
+			"draw nothing that is only in the prototype",
+			"follows the style of the prototype's other screens",
+			"the real screen wins over its prototype",
 		},
 		"system-implementer": {
 			"layout, colours, fonts, spacing and components",
-			"Add no behaviour that is only in a mockup",
-			"follow the style of the other mockups",
+			"Add no behaviour that is only in a prototype",
+			"follow the style of the prototype's other screens",
 			"use the most common variant",
 			"it keeps its look",
 			"shared parts of the system",
 			"add one only when none fits",
 			"build only what this story needs",
-			"Never copy mockup code as it is",
+			"Never copy the prototype's code as it is",
 		},
 	} {
 		body, err := DefaultAgentSet().Prompt(agent)
@@ -475,7 +475,7 @@ func TestPrompt_PrototyperKeepsItsRulesInLaterRounds(t *testing.T) {
 }
 
 // TestPrompt_PrototyperRepliesToMessages: the replies file is the one place
-// outside the mockups it may write (optivem/gh-optivem#627).
+// outside the prototype it may write (optivem/gh-optivem#627).
 func TestPrompt_PrototyperRepliesToMessages(t *testing.T) {
 	p, err := NewAgentSet("runtime/agents/kickoff").Prompt("ux-prototyper")
 	if err != nil {
@@ -488,7 +488,7 @@ func TestPrompt_PrototyperRepliesToMessages(t *testing.T) {
 	}
 }
 
-// TestPrompt_PrototyperKeepsOneSharedStyle: the mockups are made consistent
+// TestPrompt_PrototyperKeepsOneSharedStyle: the prototype is made consistent
 // before the user approves them (optivem/gh-optivem#617).
 func TestPrompt_PrototyperKeepsOneSharedStyle(t *testing.T) {
 	p, err := NewAgentSet("runtime/agents/kickoff").Prompt("ux-prototyper")

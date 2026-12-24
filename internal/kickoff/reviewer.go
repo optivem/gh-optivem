@@ -23,7 +23,7 @@ const (
 	// approval and ends the run. Only given when Review.Commits is true, and
 	// never for the description.
 	AnswerCommitAndStop
-	// AnswerStartOver starts the mockups again, after Options.Confirm asked the
+	// AnswerStartOver starts the prototype again, after Options.Confirm asked the
 	// questions of --from-scratch. When the user answers no or goes back,
 	// nothing is changed and the same checkpoint is asked again. Never given for
 	// the description.
@@ -128,7 +128,7 @@ func (t terminalReviewer) Review(_ context.Context, r Review) (Reply, error) {
 }
 
 // ReviewFiles lists the text files (repo-relative, slash form) the user reads
-// to review ph. The mockups are not text: they are the folder MockupsDir.
+// to review ph. The prototype is not text: it is the folder PrototypeDir.
 func ReviewFiles(l Layout, ph Phase) []string {
 	switch ph {
 	case PhaseDescription:

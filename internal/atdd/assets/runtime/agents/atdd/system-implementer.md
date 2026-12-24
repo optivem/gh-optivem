@@ -23,14 +23,14 @@ ${scope-block}
 
 ${inner-loop-section}
 
-<!-- if:mockups -->### Screens
+<!-- if:prototype -->### Screens
 
-The user approved the mockups in `${mockups-path}` (read-only; `screens.html` there lists the screens when it exists). A mockup decides only how a screen looks; the story and its tests decide what it does. Add no behaviour that is only in a mockup.
+The user approved the prototype in `${prototype-path}` (read-only; `screens.html` there lists the screens when it exists). A prototype decides only how a screen looks; the story and its tests decide what it does. Add no behaviour that is only in a prototype.
 
-- **New screen:** follow the layout, colours, fonts, spacing and components of the mockup that matches it. With no matching mockup, follow the style of the other mockups and of the screens already built. Where mockups disagree on a style, use the most common variant.
-- **Existing screen:** it keeps its look, also when a mockup shows another.
+- **New screen:** follow the layout, colours, fonts, spacing and components of the prototype that matches it. With no matching prototype, follow the style of the prototype's other screens and of the screens already built. Where prototype disagree on a style, use the most common variant.
+- **Existing screen:** it keeps its look, also when a prototype shows another.
 - **Shared parts:** keep the colours, fonts and spacing in one place, and build the buttons, forms and layout as shared parts of the system. Reuse the parts that exist, add one only when none fits, and build only what this story needs.
-- Build with the system's own UI technology. Never copy mockup code as it is.
+- Build with the system's own UI technology. Never copy the prototype's code as it is.
 <!-- end-if -->
 ## Steps
 

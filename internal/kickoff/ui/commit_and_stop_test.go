@@ -63,23 +63,23 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 	write(t, p.root, "staged.txt", "staged by the user")
 	git(t, p.root, "add", "staged.txt")
 	b := p.open()
-	v := b.mockups()
-	const mockupsOnly = "docs/mockups/index.html," + kickoff.RoutesFile + "," + kickoff.ProgressFile
-	if strings.Join(v.Unfinished, ",") != mockupsOnly || v.ChatFile != kickoff.ChatFile {
+	v := b.prototype()
+	const prototypeOnly = "docs/prototype/index.html," + kickoff.RoutesFile + "," + kickoff.ProgressFile
+	if strings.Join(v.Unfinished, ",") != prototypeOnly || v.ChatFile != kickoff.ChatFile {
 		t.Fatalf("the files before any message: %+v", v)
 	}
 	p.agents.set(func() { p.agents.replies = `{"1": "It is blue."}` })
 	b.mustPost(onButton)
-	const withChat = "docs/mockups/index.html," + kickoff.RoutesFile + "," + kickoff.ChatFile + "," + kickoff.ProgressFile
-	if v = b.until(statusWaiting, kickoff.PhaseMockup); strings.Join(v.Unfinished, ",") != withChat {
+	const withChat = "docs/prototype/index.html," + kickoff.RoutesFile + "," + kickoff.ChatFile + "," + kickoff.ProgressFile
+	if v = b.until(statusWaiting, kickoff.PhasePrototype); strings.Join(v.Unfinished, ",") != withChat {
 		t.Fatalf("the files with a message: %+v", v)
 	}
 	b.halted("waits")
 	v = b.stopWithCommit("and faster")
-	if !strings.Contains(v.Notes, `"Kickoff: mockup in progress"`) || !strings.Contains(v.Notes, "run `git push` to continue on another computer") {
+	if !strings.Contains(v.Notes, `"Kickoff: prototype in progress"`) || !strings.Contains(v.Notes, "run `git push` to continue on another computer") {
 		t.Errorf("the page at the end: %q", v.Notes)
 	}
-	if got := p.committed(); got != "Kickoff: mockup in progress\n\n"+strings.ReplaceAll(withChat, ",", "\n") {
+	if got := p.committed(); got != "Kickoff: prototype in progress\n\n"+strings.ReplaceAll(withChat, ",", "\n") {
 		t.Fatalf("the commit holds:\n%s", got)
 	}
 	if got := git(t, p.root, "status", "--porcelain"); got != "M own.txt\nA  staged.txt" {
@@ -92,13 +92,13 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 	const list = "1 answered: make it blue\nand larger = It is blue.\n2 new: waits ! You stopped the agent.\n3 new: and faster ! " + savedNote
 	other := p.clone()
 	b = other.open()
-	v = b.until(statusWaiting, kickoff.PhaseMockup)
+	v = b.until(statusWaiting, kickoff.PhasePrototype)
 	wantMessages(t, v, list)
-	if m := v.Messages[0]; m.Page != "order.html" || m.Targets[0].Element != "body > button" || v.Question != "" || len(v.Mockups) != 1 || len(v.Unfinished) != 0 {
+	if m := v.Messages[0]; m.Page != "order.html" || m.Targets[0].Element != "body > button" || v.Question != "" || len(v.Prototype) != 1 || len(v.Unfinished) != 0 {
 		t.Errorf("the page in the clone: %+v", v)
 	}
-	if code, body := b.request("GET", v.MockupsURL+"/index.html", "", "", nil); code != 200 || !strings.Contains(body, "version 2") {
-		t.Errorf("the mockup in the clone: %d %s", code, body)
+	if code, body := b.request("GET", v.PrototypeURL+"/index.html", "", "", nil); code != 200 || !strings.Contains(body, "version 2") {
+		t.Errorf("the prototype in the clone: %d %s", code, body)
 	}
 	if got := other.agents.ran(); got != "" {
 		t.Fatalf("the clone ran an agent:\n%s", got)
@@ -113,18 +113,18 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 	// A second round trip: a newer list replaces the first, and the approval
 	// removes the file in its own commit.
 	b = other.open()
-	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.mustPost(messageRequest{Action: messageBack, ID: 3})
 	if v = b.refresh(); strings.Join(v.Unfinished, ",") != kickoff.ChatFile {
 		t.Errorf("the files after a message was taken back: %v", v.Unfinished)
 	}
 	b.stopWithCommit("")
-	if got := other.committed(); got != "Kickoff: mockup in progress\n\n"+kickoff.ChatFile {
+	if got := other.committed(); got != "Kickoff: prototype in progress\n\n"+kickoff.ChatFile {
 		t.Fatalf("the second commit holds:\n%s", got)
 	}
 	git(t, p.root, "pull", "-q", "--ff-only", other.root, "HEAD")
 	b = p.open()
-	v = b.until(statusWaiting, kickoff.PhaseMockup)
+	v = b.until(statusWaiting, kickoff.PhasePrototype)
 	wantMessages(t, v, "1 answered: make it blue\nand larger = It is blue.\n2 new: waits ! You stopped the agent.")
 	b.mustPost(messageRequest{Action: messageBack, ID: 2})
 	if v = b.refresh(); strings.Join(v.Files, ",") != kickoff.ChatFile+","+kickoff.ProgressFile {
@@ -132,7 +132,7 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 	}
 	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
-	if got := git(t, p.root, "show", "--format=%s", "--name-status", "HEAD"); got != "Kickoff: approve mockup\n\nD\t"+kickoff.ChatFile+"\nM\t"+kickoff.ProgressFile {
+	if got := git(t, p.root, "show", "--format=%s", "--name-status", "HEAD"); got != "Kickoff: approve prototype\n\nD\t"+kickoff.ChatFile+"\nM\t"+kickoff.ProgressFile {
 		t.Errorf("the approval's commit:\n%s", got)
 	}
 	if got := git(t, p.root, "log", "--format=%H", "--all", "--", ".gh-optivem"); got != "" {
@@ -164,12 +164,12 @@ func TestCommitAndStopAtTheDiagram(t *testing.T) {
 func TestAFailedCommitAndStopStaysAtTheStep(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.mockups()
+	b.prototype()
 	write(t, p.root, ".git/index.lock", "")
 	if code, body := b.commitAndStop("keep me"); code != http.StatusNoContent {
 		t.Fatalf("%d %s", code, body)
 	}
-	v := b.until(statusWaiting, kickoff.PhaseMockup)
+	v := b.until(statusWaiting, kickoff.PhasePrototype)
 	if !strings.Contains(v.Notes, "Nothing was committed") || !strings.Contains(v.Notes, "index.lock") {
 		t.Fatalf("the page does not say why: %+v", v)
 	}
@@ -177,7 +177,7 @@ func TestAFailedCommitAndStopStaysAtTheStep(t *testing.T) {
 	if err := os.Remove(filepath.Join(p.root, ".git", "index.lock")); err != nil {
 		t.Fatal(err)
 	}
-	if v = b.stopWithCommit(""); !strings.Contains(v.Notes, "mockup in progress") {
+	if v = b.stopWithCommit(""); !strings.Contains(v.Notes, "prototype in progress") {
 		t.Errorf("the second try: %+v", v)
 	}
 }
@@ -186,7 +186,7 @@ func TestAFailedCommitAndStopStaysAtTheStep(t *testing.T) {
 func TestStopForNowCommitsNothing(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.mockups()
+	b.prototype()
 	b.halted("waits")
 	b.mustAnswer(answerStop, "")
 	if v := b.until(statusStopped, ""); v.Notes != "" {
@@ -217,7 +217,7 @@ func TestCommitAndStopIsRefusedWhereItIsNotOffered(t *testing.T) {
 	p = describedProject(t)
 	p.opts.NoCommit = true
 	b = p.open()
-	if v := b.mockups(); v.Commits || v.Unfinished != nil {
+	if v := b.prototype(); v.Commits || v.Unfinished != nil {
 		t.Errorf("with --no-commit: %+v", v)
 	}
 	if code, _ := b.commitAndStop("x"); code != http.StatusBadRequest {
@@ -232,7 +232,7 @@ const savedNote = "Saved with “Commit and stop”, not sent."
 
 // The file is the only copy, so what git pull brings is never written over.
 func TestMessagesChangedOutsideThePageAreShownFirst(t *testing.T) {
-	const pulled = `{"next": 8, "messages": [{"id": 7, "step": "mockup", "text": "from elsewhere", "state": "new"}]}`
+	const pulled = `{"next": 8, "messages": [{"id": 7, "step": "prototype", "text": "from elsewhere", "state": "new"}]}`
 	for name, act := range map[string]func(b *browser) (int, string){
 		"send":    func(b *browser) (int, string) { return b.post(messageRequest{Action: messageSend, Text: "mine"}) },
 		"approve": func(b *browser) (int, string) { return b.answer(answerApprove, "") },
@@ -241,7 +241,7 @@ func TestMessagesChangedOutsideThePageAreShownFirst(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := describedProject(t)
 			b := p.open()
-			b.mockups()
+			b.prototype()
 			b.halted("older")
 			ran := p.agents.ran()
 			write(t, p.root, kickoff.ChatFile, pulled)
@@ -254,7 +254,7 @@ func TestMessagesChangedOutsideThePageAreShownFirst(t *testing.T) {
 			}
 			p.agents.set(func() { p.agents.replies = `{"8": "ok"}` })
 			b.send("mine")
-			wantMessages(t, b.until(statusWaiting, kickoff.PhaseMockup), "7 new: from elsewhere\n8 answered: mine = ok")
+			wantMessages(t, b.until(statusWaiting, kickoff.PhasePrototype), "7 new: from elsewhere\n8 answered: mine = ok")
 		})
 	}
 }
@@ -262,19 +262,19 @@ func TestMessagesChangedOutsideThePageAreShownFirst(t *testing.T) {
 func TestMessagesChangedWhileTheAgentRanAreKeptAside(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.mockups()
+	b.prototype()
 	gate := make(chan struct{})
 	p.agents.set(func() { p.agents.gate, p.agents.replies = gate, `{"1": "done"}` })
 	b.send("first")
-	b.working(kickoff.PhaseMockup)
+	b.working(kickoff.PhasePrototype)
 	write(t, p.root, kickoff.ChatFile, "another version")
 	close(gate)
-	v := b.until(statusWaiting, kickoff.PhaseMockup)
+	v := b.until(statusWaiting, kickoff.PhasePrototype)
 	wantMessages(t, v, "1 answered: first = done")
 	if data, err := os.ReadFile(filepath.Join(p.root, filepath.FromSlash(kickoff.ChatAside))); err != nil || string(data) != "another version" {
 		t.Errorf("the other version: %q %v", data, err)
 	}
-	if said := history(t, v, kickoff.PhaseMockup); !strings.Contains(said, kickoff.ChatAside) {
+	if said := history(t, v, kickoff.PhasePrototype); !strings.Contains(said, kickoff.ChatAside) {
 		t.Errorf("it is not said:\n%s", said)
 	}
 }

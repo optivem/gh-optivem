@@ -11,30 +11,30 @@ import (
 	"time"
 )
 
-// mockupScript is added to every HTML page while it is served.
+// prototypeScript is added to every HTML page while it is served.
 const (
-	mockupScript    = "/__kickoff/mockup.js"
-	mockupScriptTag = `<script src="` + mockupScript + `"></script>`
-	imageQuery      = "kickoff-image" // asks for an image inside a page
+	prototypeScript    = "/__kickoff/prototype_page.js"
+	prototypeScriptTag = `<script src="` + prototypeScript + `"></script>`
+	imageQuery         = "kickoff-image" // asks for an image inside a page
 )
 
-// servePointed serves a mockup page with that script, so the user can point at
+// servePointed serves a prototype page with that script, so the user can point at
 // its parts. An image is served inside a page that has the script when it is
 // asked for with ?kickoff-image or fills a frame by itself, as after a click on
 // a link to it; an <img> gets the file. It returns false for every other
 // request. The file on disk is never changed.
 func servePointed(w http.ResponseWriter, r *http.Request, root *os.Root, reviewURL string) bool {
-	if r.URL.Path == mockupScript {
-		script, err := page.ReadFile("page/mockup.js")
+	if r.URL.Path == prototypeScript {
+		script, err := page.ReadFile("page/prototype_page.js")
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return true
 		}
-		w.Header().Set("Content-Type", mockupTypes[".js"])
+		w.Header().Set("Content-Type", prototypeTypes[".js"])
 		w.Write([]byte(strings.Replace(string(script), "REVIEW_ORIGIN", reviewURL, 1)))
 		return true
 	}
-	// A page that a mockup's own script reads as data stays as it is.
+	// A page that a prototype's own script reads as data stays as it is.
 	switch r.Header.Get("Sec-Fetch-Dest") {
 	case "", "document", "iframe", "frame":
 	default:
@@ -44,7 +44,7 @@ func servePointed(w http.ResponseWriter, r *http.Request, root *os.Root, reviewU
 	if strings.HasSuffix(r.URL.Path, "/") {
 		name = path.Join(name, "index.html")
 	}
-	kind := mockupKind(name)
+	kind := prototypeKind(name)
 	dest := r.Header.Get("Sec-Fetch-Dest")
 	if kind == "" || kind == kindImage && r.URL.RawQuery != imageQuery && dest != "iframe" && dest != "frame" {
 		return false
@@ -53,7 +53,7 @@ func servePointed(w http.ResponseWriter, r *http.Request, root *os.Root, reviewU
 	if err != nil || !info.Mode().IsRegular() {
 		return false // the file server says why
 	}
-	w.Header().Set("Content-Type", mockupTypes[".html"])
+	w.Header().Set("Content-Type", prototypeTypes[".html"])
 	if kind == kindImage {
 		serveBytes(w, r, imagePage(path.Base(name)))
 		return true
@@ -72,7 +72,7 @@ const (
 	kindImage = "image"
 )
 
-func mockupKind(name string) string {
+func prototypeKind(name string) string {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".html", ".htm":
 		return kindPage
@@ -89,7 +89,7 @@ func withScript(data []byte) []byte {
 	if bytes.HasPrefix(data, []byte{0xFE, 0xFF}) || bytes.HasPrefix(data, []byte{0xFF, 0xFE}) {
 		return data // UTF-16: the tag would be unreadable text at the end
 	}
-	return append(data[:len(data):len(data)], "\n"+mockupScriptTag...)
+	return append(data[:len(data):len(data)], "\n"+prototypeScriptTag...)
 }
 
 func imagePage(file string) []byte {

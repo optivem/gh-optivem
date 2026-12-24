@@ -44,8 +44,8 @@ func phaseSubject(ph Phase) (name, pronoun string) {
 	switch ph {
 	case PhaseDescription:
 		return "the description", "it"
-	case PhaseMockup:
-		return "the mockups", "them"
+	case PhasePrototype:
+		return "the prototype", "it"
 	}
 	return "the use case diagram", "it"
 }

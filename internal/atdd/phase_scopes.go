@@ -30,12 +30,12 @@ var NonWritingAgents = map[string]bool{
 // optional: a project with no migration set leaves it empty, and
 // ResolveLayerPaths then skips the layer as not applicable.
 //
-// `mockups-path` is the fixed docs/mockups folder, only ever read
+// `prototype-path` is the fixed docs/prototype folder, only ever read
 // (optivem/gh-optivem#616).
 var FamilyAPathKeysInScope = map[string]bool{
-	"system-path":                true,
-	"system-db-migration-path":   true,
-	projectconfig.MockupsPathKey: true,
+	"system-path":                  true,
+	"system-db-migration-path":     true,
+	projectconfig.PrototypePathKey: true,
 }
 
 // SystemImplementationPathKeys lists the scope keys naming the system's

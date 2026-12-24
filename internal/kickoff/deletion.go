@@ -12,13 +12,13 @@ import (
 
 // deletion is what a yes deletes, as it was when the user saw the list.
 type deletion struct {
-	also   []string          // files besides the mockups and the chat
-	files  []string          // the mockups
+	also   []string          // files besides the prototype and the chat
+	files  []string          // the prototype
 	others []string          // those of also that exist
 	chat   bool              // there is a chat file
 	state  map[string]string // per file its content and what git has of it
 
-	committed, changed map[string]bool // by git, as committedMockups returns them
+	committed, changed map[string]bool // by git, as committedPrototype returns them
 }
 
 // errDeletionChanged is why a deletion the user agreed to did not happen.
@@ -27,7 +27,7 @@ var errDeletionChanged = errors.New("the files changed after they were listed")
 // readDeletion reads what there is to delete now.
 func readDeletion(l Layout, also []string) (*deletion, error) {
 	d := &deletion{also: also, state: map[string]string{}}
-	found, err := walkFiles(l.Abs(MockupsDir))
+	found, err := walkFiles(l.Abs(PrototypeDir))
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func readDeletion(l Layout, also []string) (*deletion, error) {
 	}
 	// Asked after the content was read, so an edit in between shows in the next
 	// comparison.
-	if d.committed, d.changed, err = committedMockups(l.Root, d.others...); err != nil {
+	if d.committed, d.changed, err = committedPrototype(l.Root, d.others...); err != nil {
 		return nil, err
 	}
 	for _, rel := range all {
@@ -95,7 +95,7 @@ func (d *deletion) unchanged(l Layout) error {
 	if d == nil {
 		return nil
 	}
-	if err := RefuseLinkedMockups(l); err != nil {
+	if err := RefuseLinkedPrototype(l); err != nil {
 		return err
 	}
 	now, err := readDeletion(l, d.also)

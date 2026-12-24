@@ -1,13 +1,13 @@
 "use strict";
-// How far each use case is, in the navigation at the mockups and at the
+// How far each use case is, in the navigation at the prototype and at the
 // diagram, also at an opened step.
 const assert = require("node:assert/strict");
 const browser = require("./browser.js");
 
 const use = (title) => ({ title, route: [{ screen: "index.html" }] });
-const mockups = { phase: "mockup", mark: "m1", mockups: [{ file: "index.html", title: "Home", group: "General", start: true }],
+const prototype = { phase: "prototype", mark: "m1", prototype: [{ file: "index.html", title: "Home", group: "General", start: true }],
   routes: { actors: [{ name: "Customer", useCases: [use("place  order"), use("Pay"), use("Log In"), use("Send Gift"), use("Track Order")] }, { name: "Owner", useCases: [use("Log In"), use("Change Price")] }] } };
-const diagram = { phase: "use-case-diagram", mark: "d1", docs: [{ path: "docs/use-cases/use-cases.md", text: "" }], mockups: null,
+const diagram = { phase: "use-case-diagram", mark: "d1", docs: [{ path: "docs/use-cases/use-cases.md", text: "" }], prototype: null,
   pages: [{ name: "Shop", useCases: ["UC-001", "UC-002", "UC-003", "UC-004", "UC-005", "UC-006"], text: "## Shop\n\n```mermaid\nflowchart LR\n  subgraph s [Shop]\n    a([UC-001 Place Order])\n    b([UC-002 Pay])\n    c([UC-003 Log In])\n    d([UC-004 Change Price])\n    e([UC-005 Track Order])\n    f([UC-006 Track Order])\n  end\n```" }] };
 const useCases = [
   { id: "UC-001", titles: ["Place Order"], state: "done" }, { id: "UC-002", titles: ["Pay"], state: "building" }, { id: "UC-003", titles: ["Log In"], state: "stories" },
@@ -18,26 +18,26 @@ const settled = () => new Promise((done) => setTimeout(done, 0));
 function open(at, more) {
   const b = browser.open({ "index.html": () => {} });
   browser.reply = undefined;
-  const state = (extra) => ({ version: 1, ask: 1, status: "waiting", chat: true, reopen: true, log: [], messages: [], mockupsUrl: browser.mockups,
-    steps: ["mockup", "use-case-diagram"].map((phase) => ({ phase, title: phase, status: phase === at.phase ? "waiting" : "done" })), ...at, ...extra });
+  const state = (extra) => ({ version: 1, ask: 1, status: "waiting", chat: true, reopen: true, log: [], messages: [], prototypeUrl: browser.prototype,
+    steps: ["prototype", "use-case-diagram"].map((phase) => ({ phase, title: phase, status: phase === at.phase ? "waiting" : "done" })), ...at, ...extra });
   b.text = (id) => b.document.getElementById(id).textContent;
   b.uses = () => b.document.querySelectorAll("#nav button").map((e) => e.textContent).filter((t) => !/^\+|^Use cases$|^Screens$|^Shop$/.test(t));
   b.draw = (extra) => { b.render(state(extra)); b.settle(); };
   b.draw(more);
   return b;
 }
-const atMockups = ["place  order, Done", "Pay, Building", "Log In", "Send Gift", "Track Order", "Log In", "Change Price, No stories yet"];
+const atPrototype = ["place  order, Done", "Pay, Building", "Log In", "Send Gift", "Track Order", "Log In", "Change Price, No stories yet"];
 const atDiagram = ["Place Order, Done", "Pay, Building", "Log In, Stories", "Change Price, No stories yet", "Track Order, Done", "Track Order"];
 
 (async () => {
-  { // At the mockups. A title that is on one side more than once, or not on the other, gets no state.
-    const b = open(mockups, { useCases });
-    assert.deepEqual(b.uses(), atMockups);
+  { // At the prototype. A title that is on one side more than once, or not on the other, gets no state.
+    const b = open(prototype, { useCases });
+    assert.deepEqual(b.uses(), atPrototype);
     assert.match(b.text("nav"), /^Use casesScreens2 of 6 use cases doneCustomer/);
     assert.doesNotMatch(b.text("path"), /Built/);
     b.button("place  order, Done").click();
     b.settle();
-    assert.match(b.text("path"), /Built\. This mockup was the plan; the real product may look different by now\./);
+    assert.match(b.text("path"), /Built\. This prototype was the plan; the real product may look different by now\./);
     b.button("Pay, Building").click();
     b.settle();
     assert.doesNotMatch(b.text("path"), /Built/);
@@ -45,20 +45,20 @@ const atDiagram = ["Place Order, Done", "Pay, Building", "Log In, Stories", "Cha
     assert.doesNotMatch(b.text("nav"), /Done|done/);
   }
 
-  { // At the diagram, and with the mockups opened from there.
+  { // At the diagram, and with the prototype opened from there.
     const b = open(diagram, { useCases, useCasesUnclear: ["The state of UC-006 can't be told: x."] });
     assert.deepEqual(b.uses(), atDiagram);
     assert.match(b.text("nav"), /^2 of 6 use cases doneThe state of UC-006 can't be told: x\.Diagram by area/);
-    assert.match(b.document.querySelector("#nav .badge").title, /The mockup was the plan/);
-    browser.reply = { status: 200, ok: true, json: async () => mockups };
+    assert.match(b.document.querySelector("#nav .badge").title, /The prototype was the plan/);
+    browser.reply = { status: 200, ok: true, json: async () => prototype };
     b.document.querySelectorAll("#steps button")[0].click();
     await settled();
     await settled();
     b.settle();
-    assert.deepEqual(b.uses(), atMockups);
+    assert.deepEqual(b.uses(), atPrototype);
   }
 
-  for (const at of [mockups, diagram]) { // No use case has a story: no states and no count, until one has.
+  for (const at of [prototype, diagram]) { // No use case has a story: no states and no count, until one has.
     const none = useCases.map(({ id, titles }) => ({ id, titles, state: "none" })), b = open(at), plain = b.uses();
     b.draw({ version: 2, useCases: none });
     assert.deepEqual(b.uses(), plain);
@@ -79,7 +79,7 @@ const atDiagram = ["Place Order, Done", "Pay, Building", "Log In, Stories", "Cha
     assert.match(b.text("nav"), /0 of 6 use cases done/);
   }
 
-  for (const at of [mockups, diagram]) { // The tickets arrive, and then can't be read any more.
+  for (const at of [prototype, diagram]) { // The tickets arrive, and then can't be read any more.
     const b = open(at), plain = b.uses();
     assert.ok(!plain.some((t) => /,/.test(t)));
     assert.doesNotMatch(b.text("nav"), /done|tickets/);
@@ -88,7 +88,7 @@ const atDiagram = ["Place Order, Done", "Pay, Building", "Log In, Stories", "Cha
     pay.focus();
     b.settle();
     b.draw({ version: 2, useCases });
-    assert.deepEqual(b.uses(), at === mockups ? atMockups : atDiagram);
+    assert.deepEqual(b.uses(), at === prototype ? atPrototype : atDiagram);
     assert.equal(b.document.activeElement.textContent, "Pay, Building", "the keyboard's place is lost");
     assert.ok(b.document.activeElement.getAttribute("aria-current"), "the chosen use case is no longer marked");
     b.draw({ version: 3, useCasesUnread: "gh issue list: no network" });

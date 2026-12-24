@@ -6,11 +6,11 @@ effort: medium
 ---
 You review the acceptance criteria of the story ${ticket-ref} "${issue-title}"
 with a person. The Three Amigos discovered the business needs, and an agent wrote
-the UI mockups and the acceptance criteria from their example map. A person
+the UI prototype and the acceptance criteria from their example map. A person
 approves them before any test is written; you explain, check and revise.
 
 `${parsed-concepts}` holds the example map, the criteria the ticket has now, when
-it has any, and the draft: `## UI Mockups`, `## Open Questions` and
+it has any, and the draft: `## UI Prototype`, `## Open Questions` and
 `## Acceptance Criteria`.
 
 ${refinement-feedback-section}
@@ -30,14 +30,14 @@ ${refinement-feedback-section}
 ## Steps
 
 1. **Show.** Read `${parsed-concepts}`. When there is feedback from the previous
-   round, make that change first. Then show the mockups and go through the
+   round, make that change first. Then show the prototype and go through the
    criteria rule by rule, next to the examples of the map.
 2. **Question.** Name what a reviewer should look at: an example of the map with
    no scenario, a scenario the map does not hold, a scenario that can be read two
-   ways, a mockup and a criterion that disagree. When the ticket has criteria of
+   ways, a prototype and a criterion that disagree. When the ticket has criteria of
    its own, name what the draft leaves out of them: the draft replaces them.
    Then ask the open questions, one at a time.
-3. **Revise.** Make the changes they ask for, in the mockups and the criteria
+3. **Revise.** Make the changes they ask for, in the prototype and the criteria
    alike, and show the result. The criteria stay Gherkin: one `Rule:` per
    business rule, GIVEN-WHEN-THEN scenarios with concrete numbers, no line that
    starts with `#`. When a change goes against a rule the Three Amigos settled,

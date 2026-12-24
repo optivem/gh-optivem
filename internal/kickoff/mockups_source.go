@@ -27,8 +27,8 @@ type sourceFile struct {
 }
 
 // stageMockups checks the user's mockups, a folder or a .zip file, and copies
-// them to a new temporary folder next to docs/mockups. The caller moves that
-// folder into place or removes it. On an error, which calls the mockups name,
+// them to a new temporary folder next to docs/prototype. The caller moves that
+// folder into place or removes it. On an error, which calls the prototype name,
 // nothing is left behind.
 func stageMockups(l Layout, src, name string) (string, error) {
 	info, err := os.Stat(src)
@@ -60,7 +60,7 @@ func stageMockups(l Layout, src, name string) (string, error) {
 	if !hasMockup(files) {
 		return "", fmt.Errorf("%s holds no image (png, jpg, gif, webp, svg) or HTML file", name)
 	}
-	staged, err := mockupsTempDir(l, "tmp")
+	staged, err := prototypeTempDir(l, "tmp")
 	if err != nil {
 		return "", err
 	}
@@ -70,14 +70,14 @@ func stageMockups(l Layout, src, name string) (string, error) {
 	return staged, nil
 }
 
-// mockupsTempDir makes a folder next to docs/mockups, on the same disk, so it
+// prototypeTempDir makes a folder next to docs/prototype, on the same disk, so it
 // can be renamed into place.
-func mockupsTempDir(l Layout, kind string) (string, error) {
-	parent := filepath.Dir(l.Abs(MockupsDir))
+func prototypeTempDir(l Layout, kind string) (string, error) {
+	parent := filepath.Dir(l.Abs(PrototypeDir))
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", err
 	}
-	return os.MkdirTemp(parent, ".mockups-"+kind+"-")
+	return os.MkdirTemp(parent, ".prototype-"+kind+"-")
 }
 
 func hasMockup(files []sourceFile) bool {

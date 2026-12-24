@@ -87,18 +87,18 @@ func TestCaptureDescriptionSharesValidationAcrossSources(t *testing.T) {
 func TestFingerprintStableAcrossLineEndingsAndChangesOnEdit(t *testing.T) {
 	root := t.TempDir()
 	l := Layout{Root: root}
-	write(t, root, "docs/mockups/index.html", "<a>\n</a>\n")
-	a, err := Fingerprint(l, PhaseMockup)
+	write(t, root, "docs/prototype/index.html", "<a>\n</a>\n")
+	a, err := Fingerprint(l, PhasePrototype)
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, root, "docs/mockups/index.html", "<a>\r\n</a>\r\n")
-	b, _ := Fingerprint(l, PhaseMockup)
+	write(t, root, "docs/prototype/index.html", "<a>\r\n</a>\r\n")
+	b, _ := Fingerprint(l, PhasePrototype)
 	if a != b {
 		t.Fatal("CRLF must not change the fingerprint")
 	}
-	write(t, root, "docs/mockups/two.html", "x")
-	c, _ := Fingerprint(l, PhaseMockup)
+	write(t, root, "docs/prototype/two.html", "x")
+	c, _ := Fingerprint(l, PhasePrototype)
 	if a == c {
 		t.Fatal("adding a file must change the fingerprint")
 	}
@@ -108,7 +108,7 @@ func TestFingerprintStableAcrossLineEndingsAndChangesOnEdit(t *testing.T) {
 }
 
 func TestParseRedoPhase(t *testing.T) {
-	for _, ok := range []string{"mockup", "use-case-diagram"} {
+	for _, ok := range []string{"prototype", "use-case-diagram"} {
 		if _, err := ParseRedoPhase(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
@@ -148,24 +148,24 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 	}
 
 	write(t, root, ProductFile, goodDescription)
-	write(t, root, "docs/mockups/index.html", "v1")
+	write(t, root, "docs/prototype/index.html", "v1")
 	write(t, root, Layout{}.DiagramFile(), "diagram v1")
 	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 	write(t, root, Layout{}.sampleUseCaseFile(), shopSample(t))
 
-	prog := approved(t, l, PhaseMockup, PhaseDiagram)
+	prog := approved(t, l, PhasePrototype, PhaseDiagram)
 	st, _ = Detect(l, prog)
 	if st.Next != "" || len(st.Statuses) != 3 {
 		t.Fatalf("all approved: next=%q\n%s", st.Next, st.Describe())
 	}
 
-	write(t, root, "docs/mockups/index.html", "v2")
+	write(t, root, "docs/prototype/index.html", "v2")
 	st, _ = Detect(l, prog)
-	if st.Next != PhaseMockup {
-		t.Fatalf("edited mockups: next=%q", st.Next)
+	if st.Next != PhasePrototype {
+		t.Fatalf("edited prototype: next=%q", st.Next)
 	}
-	if !strings.Contains(st.Status(PhaseMockup).Detail, "re-approval") {
-		t.Fatalf("detail = %q", st.Status(PhaseMockup).Detail)
+	if !strings.Contains(st.Status(PhasePrototype).Detail, "re-approval") {
+		t.Fatalf("detail = %q", st.Status(PhasePrototype).Detail)
 	}
 	if st.Status(PhaseDiagram).Done {
 		t.Fatal("later approvals must be invalid once an earlier one is")
@@ -185,9 +185,9 @@ func TestSampleUseCaseIsNotACountedNarrative(t *testing.T) {
 func TestProgressSaveLoadAndInvalidate(t *testing.T) {
 	root := t.TempDir()
 	l := Layout{Root: root}
-	write(t, root, "docs/mockups/index.html", "v1")
+	write(t, root, "docs/prototype/index.html", "v1")
 	write(t, root, Layout{}.DiagramFile(), "d")
-	prog := approved(t, l, PhaseMockup, PhaseDiagram)
+	prog := approved(t, l, PhasePrototype, PhaseDiagram)
 	if err := prog.Save(l); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestProgressSaveLoadAndInvalidate(t *testing.T) {
 	if err != nil || len(loaded.Approvals) != 2 {
 		t.Fatalf("loaded=%v err=%v", loaded, err)
 	}
-	loaded.Invalidate(PhaseMockup)
+	loaded.Invalidate(PhasePrototype)
 	if len(loaded.Approvals) != 0 {
 		t.Fatalf("invalidate must drop later approvals too: %v", loaded.Approvals)
 	}
@@ -245,8 +245,8 @@ func TestRenderAgentRejectsUnknownAndUnfilled(t *testing.T) {
 
 func TestOutOfScope(t *testing.T) {
 	before := map[string]string{"a.txt": "1"}
-	after := map[string]string{"a.txt": "2", "docs/mockups/x.html": "h", "docs/other.md": "h"}
-	got := outOfScope(before, after, []string{MockupsDir + "/"})
+	after := map[string]string{"a.txt": "2", "docs/prototype/x.html": "h", "docs/other.md": "h"}
+	got := outOfScope(before, after, []string{PrototypeDir + "/"})
 	if strings.Join(got, ",") != "a.txt,docs/other.md" {
 		t.Fatalf("got %v", got)
 	}
@@ -304,7 +304,7 @@ func TestAgentRunnerPassesWriteGuardHook(t *testing.T) {
 	if len(fc.settings) != 1 {
 		t.Fatal("agent must have run once")
 	}
-	for _, want := range []string{"PreToolUse", clauderun.HookCommandName, `--write \"` + MockupsDir + `/\"`} {
+	for _, want := range []string{"PreToolUse", clauderun.HookCommandName, `--write \"` + PrototypeDir + `/\"`} {
 		if !strings.Contains(fc.settings[0], want) {
 			t.Errorf("hook settings %s lack %q", fc.settings[0], want)
 		}
@@ -330,7 +330,7 @@ func newFlowOptions(t *testing.T, root string, out *bytes.Buffer) (Options, *fak
 	fa.onRun = func(name string) {
 		switch name {
 		case AgentPrototyper:
-			write(t, root, "docs/mockups/index.html", "proto")
+			write(t, root, "docs/prototype/index.html", "proto")
 			write(t, root, RoutesFile, goodRoutes)
 		case AgentDiagramWriter:
 			write(t, root, Layout{}.DiagramFile(), useCaseDiagram)
@@ -408,17 +408,17 @@ func TestRunRedoDropsLaterApprovalsAndRegenerates(t *testing.T) {
 	o, fa, _ := newFlowOptions(t, root, &out)
 	l := o.Layout
 	write(t, root, ProductFile, goodDescription)
-	write(t, root, "docs/mockups/index.html", "proto")
+	write(t, root, "docs/prototype/index.html", "proto")
 	write(t, root, Layout{}.DiagramFile(), "diagram")
-	prog := approved(t, l, PhaseMockup, PhaseDiagram)
+	prog := approved(t, l, PhasePrototype, PhaseDiagram)
 	prog.Save(l)
 
-	o.Redo = PhaseMockup
+	o.Redo = PhasePrototype
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
 	if len(fa.ran) != 1 || fa.ran[0] != AgentPrototyper {
-		t.Fatalf("redo must regenerate the mockups only: %v", fa.ran)
+		t.Fatalf("redo must regenerate the prototype only: %v", fa.ran)
 	}
 	loaded, _ := LoadProgress(l)
 	if len(loaded.Approvals) != 0 {
@@ -725,7 +725,7 @@ func TestCaptureMockupsValidatesAndCopies(t *testing.T) {
 	if err := CaptureMockups(l, src); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{MockupsDir + "/home.PNG", MockupsDir + "/sub/form.html"} {
+	for _, rel := range []string{PrototypeDir + "/home.PNG", PrototypeDir + "/sub/form.html"} {
 		if _, err := os.Stat(l.Abs(rel)); err != nil {
 			t.Errorf("not copied: %s", rel)
 		}
@@ -737,7 +737,7 @@ func TestCaptureMockupsValidatesAndCopies(t *testing.T) {
 	os.MkdirAll(other, 0o755)
 	os.WriteFile(filepath.Join(other, "x.png"), []byte("different"), 0o644)
 	if err := CaptureMockups(l, other); err == nil {
-		t.Fatal("a different folder must not overwrite docs/mockups")
+		t.Fatal("a different folder must not overwrite docs/prototype")
 	}
 	os.WriteFile(filepath.Join(src, "home.PNG"), []byte("changed"), 0o644)
 	if err := CaptureMockups(l, src); err == nil {
@@ -745,60 +745,60 @@ func TestCaptureMockupsValidatesAndCopies(t *testing.T) {
 	}
 	entries, _ := os.ReadDir(filepath.Join(root, "docs"))
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".mockups-tmp-") {
+		if strings.HasPrefix(e.Name(), ".prototype-tmp-") {
 			t.Errorf("temp folder left behind: %s", e.Name())
 		}
 	}
 }
 
-func TestMockupsReachMockupAndDiagramPrompts(t *testing.T) {
+func TestPrototypeReachPrototypeAndDiagramPrompts(t *testing.T) {
 	root := t.TempDir()
 	l := Layout{Root: root}
-	if got := agentVars(l, "")["mockups-dir"]; got != "(none)" {
-		t.Fatalf("no mockups: got %q", got)
+	if got := agentVars(l, "")["prototype-dir"]; got != "(none)" {
+		t.Fatalf("no prototype: got %q", got)
 	}
-	os.MkdirAll(l.Abs(MockupsDir), 0o755)
-	if got := agentVars(l, "")["mockups-dir"]; got != "(none)" {
-		t.Fatalf("an empty folder holds no mockups: got %q", got)
+	os.MkdirAll(l.Abs(PrototypeDir), 0o755)
+	if got := agentVars(l, "")["prototype-dir"]; got != "(none)" {
+		t.Fatalf("an empty folder holds no prototype: got %q", got)
 	}
 	prompt, _, err := RenderAgent(AgentPrototyper, agentVars(l, ""))
-	if err != nil || !strings.Contains(prompt, "Output folder: `docs/mockups/`") || !strings.Contains(prompt, "outside `docs/mockups/`") {
+	if err != nil || !strings.Contains(prompt, "Output folder: `docs/prototype/`") || !strings.Contains(prompt, "outside `docs/prototype/`") {
 		t.Fatalf("the first run must name the output folder (err %v):\n%s", err, prompt)
 	}
-	write(t, root, MockupsDir+"/own.png", "img")
-	if got := agentVars(l, "")["mockups-dir"]; got != MockupsDir {
-		t.Fatalf("mockups present: got %q", got)
+	write(t, root, PrototypeDir+"/own.png", "img")
+	if got := agentVars(l, "")["prototype-dir"]; got != PrototypeDir {
+		t.Fatalf("prototype present: got %q", got)
 	}
 	for _, name := range []string{AgentPrototyper, AgentDiagramWriter} {
 		prompt, _, err := RenderAgent(name, agentVars(l, ""))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(prompt, "`"+MockupsDir+"`") {
-			t.Errorf("%s prompt does not name %s", name, MockupsDir)
+		if !strings.Contains(prompt, "`"+PrototypeDir+"`") {
+			t.Errorf("%s prompt does not name %s", name, PrototypeDir)
 		}
 	}
 }
 
-func TestRunPhaseCapturesMockups(t *testing.T) {
+func TestRunPhaseCapturesPrototype(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "src")
 	os.MkdirAll(src, 0o755)
 	os.WriteFile(filepath.Join(src, "home.png"), []byte("img"), 0o644)
 	var seen string
 	o := Options{Layout: Layout{Root: root}, Mockups: src, Agents: agentFunc(func(name string, vars map[string]string) error {
-		seen = vars["mockups-dir"]
+		seen = vars["prototype-dir"]
 		return nil
 	})}
-	if err := RunPhase(context.Background(), o, PhaseMockup); err != nil {
+	if err := RunPhase(context.Background(), o, PhasePrototype); err != nil {
 		t.Fatal(err)
 	}
-	if seen != MockupsDir {
-		t.Fatalf("mockup agent saw mockups-dir %q, want %q", seen, MockupsDir)
+	if seen != PrototypeDir {
+		t.Fatalf("prototype agent saw prototype-dir %q, want %q", seen, PrototypeDir)
 	}
 	o.Mockups = filepath.Join(root, "nope")
-	if err := RunPhase(context.Background(), o, PhaseMockup); err == nil {
-		t.Fatal("an invalid mockups folder must fail the run")
+	if err := RunPhase(context.Background(), o, PhasePrototype); err == nil {
+		t.Fatal("an invalid prototype folder must fail the run")
 	}
 }
 
@@ -825,8 +825,8 @@ func TestCaptureMockupsLeavesNoPartialFolderOnCopyError(t *testing.T) {
 	if err == nil {
 		t.Skip("cannot force a copy error on this platform")
 	}
-	if _, statErr := os.Stat(l.Abs(MockupsDir)); statErr == nil {
-		t.Fatal("a failed copy must not leave docs/mockups behind")
+	if _, statErr := os.Stat(l.Abs(PrototypeDir)); statErr == nil {
+		t.Fatal("a failed copy must not leave docs/prototype behind")
 	}
 	entries, _ := os.ReadDir(l.Abs("docs"))
 	if len(entries) != 0 {
@@ -837,13 +837,13 @@ func TestCaptureMockupsLeavesNoPartialFolderOnCopyError(t *testing.T) {
 func TestUserMockupsWithIndexAreNotGenerated(t *testing.T) {
 	root := t.TempDir()
 	l := Layout{Root: root}
-	write(t, root, "docs/mockups/index.html", "user's own")
+	write(t, root, "docs/prototype/index.html", "user's own")
 	prog := &Progress{Approvals: map[string]Approval{}}
-	if ok, err := generated(l, prog, PhaseMockup); err != nil || ok {
-		t.Fatalf("user mockups must not count as generated: ok=%v err=%v", ok, err)
+	if ok, err := generated(l, prog, PhasePrototype); err != nil || ok {
+		t.Fatalf("user prototype must not count as generated: ok=%v err=%v", ok, err)
 	}
-	prog.MockupGenerated = true
-	if ok, _ := generated(l, prog, PhaseMockup); !ok {
+	prog.PrototypeGenerated = true
+	if ok, _ := generated(l, prog, PhasePrototype); !ok {
 		t.Fatal("recorded output must count as generated")
 	}
 }

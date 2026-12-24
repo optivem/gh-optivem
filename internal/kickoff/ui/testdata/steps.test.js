@@ -5,8 +5,8 @@ const browser = require("./browser.js");
 
 const b = browser.open({ "index.html": () => {} }), $ = (id) => b.document.getElementById(id);
 let version = 0;
-const state = (more) => ({ version: ++version, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, mark: "1", chat: true, commits: true, messages: [],
-  project: "shop", branch: "main", mockups: [{ file: "index.html", title: "Home", group: "General", start: true }], ...more });
+const state = (more) => ({ version: ++version, ask: 1, status: "waiting", phase: "prototype", steps: [], log: [], prototypeUrl: browser.prototype, mark: "1", chat: true, commits: true, messages: [],
+  project: "shop", branch: "main", prototype: [{ file: "index.html", title: "Home", group: "General", start: true }], ...more });
 const running = (more) => state({ status: "running", agent: "ux-prototyper", started: Date.now() - 65000, ...more });
 const named = (...states) => states.map((how, i) => ({ name: "<b>part</b> " + (i + 1), state: how }));
 const items = () => $("work").querySelectorAll("li").map((li) => `${li.className} ${li.textContent}`);
@@ -14,7 +14,7 @@ const bar = () => $("work").querySelector("progress");
 const neverRemaining = () => assert.doesNotMatch($("work").textContent, /remain|left|about|minutes/i);
 
 // The first run of each step, so there is nothing to look at yet.
-for (const more of [{ mockups: null }, { mockups: null, phase: "use-case-diagram" }, {}]) {
+for (const more of [{ prototype: null }, { prototype: null, phase: "use-case-diagram" }, {}]) {
   b.render(running(more));
   assert.match($("work").textContent, /^The agent is working1:0\d$/);
   assert.equal(bar(), null, "a bar without steps");

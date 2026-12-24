@@ -9,10 +9,10 @@ const settled = () => new Promise(setImmediate);
   const b = browser.open({ "index.html": () => {} }), $ = (id) => b.document.getElementById(id), draft = $("draft"), round = $("send");
   let version = 0;
   const since = Date.now();
-  const state = (more) => ({ version: ++version, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, mark: "1", chat: true, commits: true, messages: [],
-    project: "shop", branch: "main", mockups: [{ file: "index.html", title: "Home", group: "General", start: true }], ...more });
+  const state = (more) => ({ version: ++version, ask: 1, status: "waiting", phase: "prototype", steps: [], log: [], prototypeUrl: browser.prototype, mark: "1", chat: true, commits: true, messages: [],
+    project: "shop", branch: "main", prototype: [{ file: "index.html", title: "Home", group: "General", start: true }], ...more });
   const running = (more) => state({ status: "running", agent: "ux-prototyper", started: since, ...more });
-  const message = (id, how, more) => ({ id, step: "mockup", text: "text " + id, page: "index.html", state: how, ...more });
+  const message = (id, how, more) => ({ id, step: "prototype", text: "text " + id, page: "index.html", state: how, ...more });
   const type = (text) => { draft.value = text; draft.oninput(); };
   const key = (more) => { let page = true; draft.onkeydown({ key: "Enter", preventDefault: () => { page = false; }, ...more }); return page; };
   const press = (id, name) => $(id).querySelectorAll("button").find((e) => e.textContent === name).click();
@@ -87,7 +87,7 @@ const settled = () => new Promise(setImmediate);
   b.render(state({ status: "failed", error: "You reached your usage limit", messages: [message(1, "new", { note: "The agent failed." })] }));
   assert.match($("work").textContent, /The agent failed.*You reached your usage limit.*Your messages are kept/);
   assert.equal(b.document.title, "(!) Kickoff");
-  assert.ok(b.mockup(), "the mockups are gone after a failure");
+  assert.ok(b.prototype(), "the prototype is gone after a failure");
   assert.doesNotMatch($("messages").textContent, /Send it again/);
   press("work", "Try again");
   await settled();
@@ -104,12 +104,12 @@ const settled = () => new Promise(setImmediate);
   assert.deepEqual([b.calls.at(-1).action, b.calls.at(-1).id], ["again", 1]);
 
   // Each step has its own text and messages; the description has no chat.
-  type("about the mockups");
-  b.render(state({ ask: 4, phase: "use-case-diagram", mockups: null, docs: [{ path: "x.md", text: "x" }], messages: [message(1, "answered")] }));
+  type("about the prototype");
+  b.render(state({ ask: 4, phase: "use-case-diagram", prototype: null, docs: [{ path: "x.md", text: "x" }], messages: [message(1, "answered")] }));
   assert.deepEqual([draft.value, $("messages").children.length], ["", 0]);
   b.render(state({ ask: 5, messages: [message(1, "answered")] }));
-  assert.deepEqual([draft.value, $("messages").children.length], ["about the mockups", 1]);
-  b.render(state({ ask: 6, phase: "description", chat: false, mockups: null, docs: [{ path: "docs/product.md", text: "A shop" }] }));
+  assert.deepEqual([draft.value, $("messages").children.length], ["about the prototype", 1]);
+  b.render(state({ ask: 6, phase: "description", chat: false, prototype: null, docs: [{ path: "docs/product.md", text: "A shop" }] }));
   assert.equal($("compose").hidden, true);
   assert.match($("hello").textContent, /No agent works on the description/);
 

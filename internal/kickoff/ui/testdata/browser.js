@@ -1,14 +1,14 @@
 "use strict";
-// The mockup step in a browser: the real scripts of the page, and in its frame
-// a window that runs the real mockup.js. It is only as much of a browser
+// The prototype step in a browser: the real scripts of the page, and in its frame
+// a window that runs the real prototype_page.js. It is only as much of a browser
 // as these scripts need: every element has a fixed box, and nothing is drawn.
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const dom = require("./dom.js");
 
-const review = "http://127.0.0.1:1", mockups = "http://127.0.0.1:2";
-exports.mockups = mockups;
+const review = "http://127.0.0.1:1", prototype = "http://127.0.0.1:2";
+exports.prototype = prototype;
 
-// open starts the review page. pages holds the mockups: the file's name, and
+// open starts the review page. pages holds the prototype: the file's name, and
 // build(add, page) that puts its elements in place with
 // add(tag, { id, text, box: [left, top, width, height], scrollHeight }).
 // A page's height is page.height; a window shows 500 of it.
@@ -21,7 +21,7 @@ exports.open = function open(pages, { userAgent } = {}) {
     fetch: (to, options) => { calls.push({ to, ...(options.body ? JSON.parse(options.body) : {}) }); return Promise.resolve(exports.reply || { status: 204 }); },
   });
   const { document } = page, Element = document.body.constructor;
-  let inside = null; // the mockup in the frame
+  let inside = null; // the prototype in the frame
 
   Object.assign(Element.prototype, { clientWidth: 1000, clientHeight: 500, offsetWidth: 300, offsetHeight: 150 });
   Element.prototype.prepend = function prepend(el) {
@@ -48,8 +48,8 @@ exports.open = function open(pages, { userAgent } = {}) {
       Object.assign(el, { scrollLeft: 0, scrollTo: (to) => { top = Math.max(0, Math.min(to.top, height() - visible)); } });
     };
     const win = { file, height: 500, root, frames };
-    const parent = { postMessage: (data, target) => { if (inside === win) post(() => reviewListeners, data, frame.contentWindow, { from: mockups, to: review }, target); } };
-    win.say = (data) => { parent.postMessage(data, review); settle(); }; // a message of the mockup's own script
+    const parent = { postMessage: (data, target) => { if (inside === win) post(() => reviewListeners, data, frame.contentWindow, { from: prototype, to: review }, target); } };
+    win.say = (data) => { parent.postMessage(data, review); settle(); }; // a message of the prototype's own script
     // Where an element is on the screen, with the page scrolled.
     const box = (el) => {
       const [left, top, width, height] = el.box || [0, 0, 0, 0];
@@ -130,10 +130,10 @@ exports.open = function open(pages, { userAgent } = {}) {
     win.shade = () => win.layer.children[0].style.display;
     win.go = (address) => { frame.src = new URL(address, url).href; tasks.push(() => load(frame)); settle(); };
 
-    frame.contentWindow = { postMessage: (data, target) => { if (inside === win) post(() => listeners.message || [], data, parent, { from: review, to: mockups }, target); } };
+    frame.contentWindow = { postMessage: (data, target) => { if (inside === win) post(() => listeners.message || [], data, parent, { from: review, to: prototype }, target); } };
     inside = win;
-    const script = fs.readFileSync(path.join(__dirname, "../page/mockup.js"), "utf8").replace("REVIEW_ORIGIN", review);
-    vm.runInContext(script, vm.createContext(window), { filename: "mockup.js" });
+    const script = fs.readFileSync(path.join(__dirname, "../page/prototype_page.js"), "utf8").replace("REVIEW_ORIGIN", review);
+    vm.runInContext(script, vm.createContext(window), { filename: "prototype_page.js" });
   }
 
   // settle runs what waits: loading pages, messages and drawing.
@@ -145,6 +145,6 @@ exports.open = function open(pages, { userAgent } = {}) {
   }
 
   const render = (state) => { page.run("render")(state); settle(); };
-  return { document, calls, loads, render, settle, mockup: () => inside, run: page.run, key: page.key, style: page.style, html: page.html,
+  return { document, calls, loads, render, settle, prototype: () => inside, run: page.run, key: page.key, style: page.style, html: page.html,
     button: (text) => document.querySelectorAll("button").find((b) => b.textContent === text) };
 };

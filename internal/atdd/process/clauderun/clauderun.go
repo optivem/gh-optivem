@@ -994,7 +994,7 @@ func renderPrompt(opts Options) (string, error) {
 			return "", err
 		}
 	}
-	opts, hasMockups, err := withMockups(opts)
+	opts, hasPrototype, err := withPrototype(opts)
 	if err != nil {
 		return "", err
 	}
@@ -1141,7 +1141,7 @@ func renderPrompt(opts Options) (string, error) {
 	params["expected-outputs"] = renderExpectedOutputs(opts.ExpectedOutputs)
 	body, err = applyConditionalSections(body, map[string]bool{
 		sectionExternalSystems: opts.HasExternalSystems,
-		sectionMockups:         hasMockups,
+		sectionPrototype:       hasPrototype,
 	})
 	if err != nil {
 		return "", fmt.Errorf("agent %q prompt: %w", opts.Agent, err)
@@ -3056,12 +3056,12 @@ var conditionalMarker = regexp.MustCompile(`<!-- if:([a-z-]+) -->|<!-- end-if --
 // The conditional sections of the agent prompts.
 const (
 	sectionExternalSystems = "external-systems"
-	sectionMockups         = "mockups"
+	sectionPrototype       = "prototype"
 )
 
 // applyConditionalSections keeps the content of every block whose name is true
 // in keep and drops the whole block when it is false, so a project with no
-// external systems (or no mockups) never sees prompt text naming their paths.
+// external systems (or no prototype) never sees prompt text naming their paths.
 // An unknown name and malformed markers (unterminated, stray end, nested) are
 // an error. A placeholder outside a block that is unfilled still fails loud in
 // findUnfilledPlaceholders.
@@ -3095,29 +3095,29 @@ func applyConditionalSections(body string, keep map[string]bool) (string, error)
 	}), nil
 }
 
-// withMockups gives the dispatch the approved mockups (optivem/gh-optivem#616)
-// by resolving the mockups-path key, and reports whether it did. The folder must
+// withPrototype gives the dispatch the approved prototype (optivem/gh-optivem#616)
+// by resolving the prototype-path key, and reports whether it did. The folder must
 // exist. A scoped dispatch must also list the key in its read: scope and build
 // the ui channel; an unscoped one (the criteria writer) may read it anyway.
 // Without them the key stays unresolved, so the scope block drops it.
-func withMockups(opts Options) (Options, bool, error) {
+func withPrototype(opts Options) (Options, bool, error) {
 	if len(opts.ScopeRead)+len(opts.ScopeWrite) > 0 &&
-		(!slices.Contains(opts.ScopeRead, projectconfig.MockupsPathKey) || !buildsUI(opts.NodeParams["channel"])) {
+		(!slices.Contains(opts.ScopeRead, projectconfig.PrototypePathKey) || !buildsUI(opts.NodeParams["channel"])) {
 		return opts, false, nil
 	}
-	info, err := os.Stat(filepath.Join(opts.RepoPath, filepath.FromSlash(projectconfig.MockupsPath)))
+	info, err := os.Stat(filepath.Join(opts.RepoPath, filepath.FromSlash(projectconfig.PrototypePath)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return opts, false, nil
 	}
 	if err != nil {
-		return opts, false, fmt.Errorf("look for the mockups in %s: %w", projectconfig.MockupsPath, err)
+		return opts, false, fmt.Errorf("look for the prototype in %s: %w", projectconfig.PrototypePath, err)
 	}
 	if !info.IsDir() {
 		return opts, false, nil
 	}
-	placeholders := map[string]string{projectconfig.MockupsPathKey: projectconfig.MockupsPath}
+	placeholders := map[string]string{projectconfig.PrototypePathKey: projectconfig.PrototypePath}
 	for k, v := range opts.Placeholders {
-		if k != projectconfig.MockupsPathKey {
+		if k != projectconfig.PrototypePathKey {
 			placeholders[k] = v
 		}
 	}

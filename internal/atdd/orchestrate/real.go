@@ -729,7 +729,7 @@ func (r *Real) Changed(ctx context.Context, since Snapshot) ([]string, error) {
 var (
 	testsWriterRead  = []string{"at-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter", "system-driver-adapter-shared", "external-system-driver-port", "common", "common-domain"}
 	testsWriterWrite = []string{"at-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter", "system-driver-adapter-shared", "common", "common-domain"}
-	codeWriterRead   = []string{"at-test", "ct-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter", "external-system-driver-port", "external-system-driver-adapter", "system-path", "system-db-migration-path", "common-domain", projectconfig.UseCasesPathKey, projectconfig.MockupsPathKey}
+	codeWriterRead   = []string{"at-test", "ct-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter", "external-system-driver-port", "external-system-driver-adapter", "system-path", "system-db-migration-path", "common-domain", projectconfig.UseCasesPathKey, projectconfig.PrototypePathKey}
 	codeWriterWrite  = []string{"system-path", "system-db-migration-path", projectconfig.UseCasesPathKey}
 )
 

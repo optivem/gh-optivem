@@ -24,7 +24,7 @@ ${refinement-feedback-section}
 - You never answer an open question for them, and never say the discovery is
   done: only the Three Amigos do. Say so when you see a rule or an example that
   is still missing.
-- Write no acceptance criteria and no mockup, and show no draft of one. Another
+- Write no acceptance criteria and no prototype, and show no draft of one. Another
   agent writes them later, from the example map only: what is not in the map is
   lost.
 
@@ -64,7 +64,7 @@ example.
    - Flag every example that conflicts with an existing rule or criterion,
      naming its id.
    - Ask what the user sees and does when the story has a UI, and put it in the
-     map as rules and examples too: the mockups are drawn from it.
+     map as rules and examples too: the prototype is drawn from it.
    - Add a question that comes up to the open questions. One that only the
      customer can answer stays there: the story then goes back to its queue with
      it, unless the customer joins now.

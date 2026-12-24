@@ -36,11 +36,11 @@ type reopening struct {
 
 // content is what a step holds, to look at without a question.
 type content struct {
-	Phase   kickoff.Phase `json:"phase"`
-	Docs    []doc         `json:"docs,omitempty"`
-	Mockups []mockup      `json:"mockups,omitempty"`
-	Mark    string        `json:"mark"`
-	Written []string      `json:"written,omitempty"`
+	Phase     kickoff.Phase   `json:"phase"`
+	Docs      []doc           `json:"docs,omitempty"`
+	Prototype []prototypePage `json:"prototype,omitempty"`
+	Mark      string          `json:"mark"`
+	Written   []string        `json:"written,omitempty"`
 	routesView
 	diagramPages
 	agentWork // the last run at this step; only getStep fills it
@@ -66,7 +66,7 @@ func (s *session) contentOf(ph kickoff.Phase) (content, error) {
 	if v.Mark == "" {
 		return content{}, errNothingMade
 	}
-	c := content{Phase: ph, Docs: v.Docs, Mockups: v.Mockups, Mark: v.Mark, routesView: v.routesView, diagramPages: v.diagramPages}
+	c := content{Phase: ph, Docs: v.Docs, Prototype: v.Prototype, Mark: v.Mark, routesView: v.routesView, diagramPages: v.diagramPages}
 	var err error
 	if ph == kickoff.PhaseDiagram {
 		c.Written, err = kickoff.WrittenUseCases(s.layout)
@@ -216,7 +216,7 @@ func (s *session) checkReopen(shown *view, r request, at kickoff.Phase) error {
 	} else if changed != "" {
 		return fmt.Errorf("the step %q changed on this computer after you approved it, so it needs your approval first. Stop kickoff from the menu and run it again: it asks about that step. Or undo the change to its files. Then send this again", titles[changed])
 	}
-	// The next approval of the mockups removes every message.
+	// The next approval of the prototype removes every message.
 	if at == kickoff.PhaseDiagram && s.chat.refuseUnsent(at) != nil {
 		return errors.New("the agent did not work on all of your messages about the use case diagram. Send them again or take them back there first")
 	}
@@ -246,7 +246,7 @@ func (s *session) showReopened(next *view, ph kickoff.Phase) {
 	}
 	next.Chat = true
 	if err := s.fillMade(next); err != nil { // the run reads them too, and reports it
-		next.Mockups, next.Docs, next.Mark = nil, nil, ""
+		next.Prototype, next.Docs, next.Mark = nil, nil, ""
 		next.routesView, next.diagramPages = routesView{}, diagramPages{}
 	}
 }

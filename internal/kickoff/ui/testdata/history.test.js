@@ -8,17 +8,17 @@ const $ = (id) => document.getElementById(id);
 
 const entry = (phase, text, error) => ({ phase, at: 1000, text, error });
 const state = (log) => ({
-  version: log.length, ask: 1, status: "waiting", phase: "mockup", commits: true, files: ["docs/mockups/index.html"], log,
-  mockupsUrl: browser.mockups, messages: [], mark: "1", chat: true, mockups: [{ file: "index.html", title: "Home", group: "General", start: true }],
+  version: log.length, ask: 1, status: "waiting", phase: "prototype", commits: true, files: ["docs/prototype/index.html"], log,
+  prototypeUrl: browser.prototype, messages: [], mark: "1", chat: true, prototype: [{ file: "index.html", title: "Home", group: "General", start: true }],
   steps: [
     { phase: "description", title: "Description", status: "done" },
-    { phase: "mockup", title: "Mockups", status: "waiting" },
+    { phase: "prototype", title: "Prototype", status: "waiting" },
     { phase: "use-case-diagram", title: "Use case diagram", status: "done", approvedBy: "tester", approvedAt: "2026-05-04T10:00:00Z" },
     { phase: "later", title: "Later", status: "todo" },
   ],
 });
 const { render } = page;
-const log = [entry("description", "Wrote docs/product.md."), entry("mockup", "Running <b>it</b>"), entry("mockup", "no network", true), entry("", "Belongs to no step.")];
+const log = [entry("description", "Wrote docs/product.md."), entry("prototype", "Running <b>it</b>"), entry("prototype", "no network", true), entry("", "Belongs to no step.")];
 render(state(log));
 
 const steps = () => document.querySelectorAll("#steps button");
@@ -30,7 +30,7 @@ box.oninput();
 const untouched = (when) => {
   assert.equal($("draft"), box, when + ": the text box was made again");
   assert.equal(box.value, "typed", when);
-  assert.equal(document.querySelector("iframe"), frame, when + ": the mockup was loaded again");
+  assert.equal(document.querySelector("iframe"), frame, when + ": the prototype was loaded again");
   assert.equal(statuses(), "done waiting done todo", when);
 };
 
@@ -54,7 +54,7 @@ untouched("opened");
 
 // It stays open, with the focus, while kickoff says more.
 const button = steps()[1];
-render(state([...log, entry("mockup", "The agent finished.")]));
+render(state([...log, entry("prototype", "The agent finished.")]));
 assert.equal(document.activeElement, button, "a new state took the focus");
 assert.equal($("history").querySelectorAll("pre").length, 3);
 untouched("new state");
@@ -87,21 +87,21 @@ assert.match($("history").textContent, /Nothing happened in this step in this ru
 untouched("other steps");
 page.run("showHistory")("");
 
-// Esc in the mockup reaches the page too, and closes an open history. The
-// mockup still gets the key, for its own dialogs.
-const mockup = page.mockup();
+// Esc in the prototype reaches the page too, and closes an open history. The
+// prototype still gets the key, for its own dialogs.
+const prototype = page.prototype();
 steps()[1].click();
 frame.focus();
-assert.equal(mockup.fire("keydown", { key: "a" }), true);
-assert.equal($("history").hidden, false, "only Esc closes it from the mockup");
-assert.equal(mockup.fire("keydown", { key: "Escape" }), true, "the mockup did not get its Esc");
-assert.equal($("history").hidden, true, "Esc in the mockup");
+assert.equal(prototype.fire("keydown", { key: "a" }), true);
+assert.equal($("history").hidden, false, "only Esc closes it from the prototype");
+assert.equal(prototype.fire("keydown", { key: "Escape" }), true, "the prototype did not get its Esc");
+assert.equal($("history").hidden, true, "Esc in the prototype");
 assert.equal(document.activeElement, steps()[1]);
 frame.focus();
-mockup.fire("keydown", { key: "Escape" });
-assert.equal(document.activeElement, frame, "Esc in the mockup with nothing open moved the focus");
-assert.deepEqual(page.calls, [], "a mockup's Esc sent something");
-untouched("Esc in the mockup");
+prototype.fire("keydown", { key: "Escape" });
+assert.equal(document.activeElement, frame, "Esc in the prototype with nothing open moved the focus");
+assert.deepEqual(page.calls, [], "a prototype's Esc sent something");
+untouched("Esc in the prototype");
 
 // What belongs to no step is on the page.
 assert.equal($("general").hidden, false);

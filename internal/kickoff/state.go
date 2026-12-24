@@ -72,7 +72,7 @@ func Detect(l Layout, prog *Progress) (State, error) {
 		ps := PhaseStatus{Phase: ph, Generated: gen}
 		switch {
 		case slices.Contains(prog.Outdated, ph):
-			ps.Detail = "made from earlier mockups; it is made again"
+			ps.Detail = "made from an earlier prototype; it is made again"
 		case !gen:
 		case !earlierApproved:
 			ps.Detail = "an earlier phase is not approved"
@@ -94,13 +94,13 @@ func approvedCurrent(l Layout, prog *Progress, ph Phase) (bool, string, error) {
 	if !ok {
 		return false, "", nil
 	}
-	if ph == PhaseMockup {
-		has, err := HasMockups(l)
+	if ph == PhasePrototype {
+		has, err := HasPrototype(l)
 		if err != nil {
 			return false, "", err
 		}
 		if !has {
-			return false, fmt.Sprintf("%s is missing or empty since approval by %s at %s; run `gh optivem kickoff --redo mockup` to make the mockups again", MockupsDir, a.By, a.At), nil
+			return false, fmt.Sprintf("%s is missing or empty since approval by %s at %s; run `gh optivem kickoff --redo prototype` to make the prototype again", PrototypeDir, a.By, a.At), nil
 		}
 	}
 	fp, err := Fingerprint(l, ph)
@@ -115,11 +115,11 @@ func approvedCurrent(l Layout, prog *Progress, ph Phase) (bool, string, error) {
 
 // generated reports whether the output of an approval phase exists.
 func generated(l Layout, prog *Progress, ph Phase) (bool, error) {
-	if ph == PhaseMockup {
-		// Stored, not derived from the files: docs/mockups also holds the
+	if ph == PhasePrototype {
+		// Stored, not derived from the files: docs/prototype also holds the
 		// user's own mockups. An existing approval counts as generated.
-		_, approved := prog.Approvals[string(PhaseMockup)]
-		return prog.MockupGenerated || approved, nil
+		_, approved := prog.Approvals[string(PhasePrototype)]
+		return prog.PrototypeGenerated || approved, nil
 	}
 	if slices.Contains(prog.Outdated, ph) {
 		return false, nil

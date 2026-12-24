@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 let current = {};  // the newest state from the server
 const drafts = {}; // text per step that is only on this page
 
-const chatSteps = ["mockup", "use-case-diagram"]; // the steps an agent works on
+const chatSteps = ["prototype", "use-case-diagram"]; // the steps an agent works on
 
 function h(tag, props, ...children) {
   const el = Object.assign(document.createElement(tag), props);

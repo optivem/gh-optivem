@@ -25,7 +25,7 @@ func draftedStory(t *testing.T, body string) *bodyTracker {
 	t.Helper()
 	tk := discoveredStory(t)
 	tk.body, tk.status = body, tracker.StatusAcceptanceCriteriaDrafted
-	if _, err := tracker.WriteCriteriaDraft(context.Background(), tk, "h", tracker.CriteriaDraft{Mockups: draftMockup, Criteria: taggedCriteria}, ""); err != nil {
+	if _, err := tracker.WriteCriteriaDraft(context.Background(), tk, "h", tracker.CriteriaDraft{Prototype: draftPrototype, Criteria: taggedCriteria}, ""); err != nil {
 		t.Fatal(err)
 	}
 	return tk
@@ -59,7 +59,7 @@ func TestReviewAcceptanceCriteria_Approve(t *testing.T) {
 			tk := draftedStory(t, tc.body)
 			r := &refineRig{tk: tk, agents: map[string]func(int, *statemachine.Context){reviewer: func(_ int, ctx *statemachine.Context) {
 				got := readWorkingFile(t, ctx)
-				if tk.status != tracker.StatusAcceptanceCriteriaInReview || !strings.Contains(got, draftMockup) || !strings.Contains(got, taggedCriteria) || !strings.Contains(got, feeRule) {
+				if tk.status != tracker.StatusAcceptanceCriteriaInReview || !strings.Contains(got, draftPrototype) || !strings.Contains(got, taggedCriteria) || !strings.Contains(got, feeRule) {
 					t.Errorf("the session in %q gets:\n%s", tk.status, got)
 				}
 			}}}

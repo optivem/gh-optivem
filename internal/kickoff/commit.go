@@ -126,7 +126,7 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 		}
 		return o.Commits.Dirty(paths)
 	}
-	paths := []string{ProgressFile, MockupsDir}
+	paths := []string{ProgressFile, PrototypeDir}
 	prog, err := LoadProgress(o.Layout)
 	if err != nil {
 		return nil, err
@@ -138,14 +138,15 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	}
 	// An approval removes the chat about its step. While the file still holds
 	// messages about the other one, only "Commit and stop" commits it.
-	moved := []string{LegacyPrototypeDir, ChatFile}
-	if ph == PhaseMockup {
+	moved := []string{ChatFile}
+	if ph == PhasePrototype {
 		moved = append(moved, o.Layout.DiagramFile()) // "Redo everything" deletes it
 	} else {
 		paths = append(paths, o.Layout.DiagramFile())
 		moved = append(moved, LegacyDiagramFile)
 	}
-	// A file moved from its old place is committed together with its removal there.
+	// A file that was deleted, or moved from its old place, is committed together
+	// with its removal there.
 	for _, p := range moved {
 		if _, err := os.Lstat(o.Layout.Abs(p)); errors.Is(err, os.ErrNotExist) {
 			paths = append(paths, p)
@@ -190,10 +191,10 @@ func ignoredFiles(o Options, ph Phase) ([]string, error) {
 		return nil, fmt.Errorf("check whether git ignores a %s file: %w", ph, err)
 	}
 	files := []string{ProductFile, ProgressFile}
-	if ph != PhaseMockup {
+	if ph != PhasePrototype {
 		files = append(files, o.Layout.DiagramFile())
 	}
-	found, err := walkFiles(o.Layout.Abs(MockupsDir))
+	found, err := walkFiles(o.Layout.Abs(PrototypeDir))
 	if err != nil {
 		return failed(err)
 	}
@@ -202,7 +203,7 @@ func ignoredFiles(o Options, ph Phase) ([]string, error) {
 		if err != nil {
 			return failed(err)
 		}
-		if rel = filepath.ToSlash(rel); !isSystemFile(strings.TrimPrefix(rel, MockupsDir+"/")) {
+		if rel = filepath.ToSlash(rel); !isSystemFile(strings.TrimPrefix(rel, PrototypeDir+"/")) {
 			files = append(files, rel)
 		}
 	}
@@ -433,7 +434,7 @@ const manyFiles = 3
 // fileLines names each file, and a folder with many files once, with its count.
 func fileLines(l Layout, files []string) []string {
 	folder := func(f string) string {
-		for _, dir := range []string{MockupsDir, l.UseCasesRel(), SystemTestDir} {
+		for _, dir := range []string{PrototypeDir, l.UseCasesRel(), SystemTestDir} {
 			if strings.HasPrefix(f, dir+"/") {
 				return dir + "/"
 			}

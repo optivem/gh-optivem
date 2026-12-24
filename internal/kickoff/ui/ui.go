@@ -44,7 +44,7 @@ const (
 	answerZip      = "zip" // a picked file, only through postMockups
 	answerStop     = "stop"
 	answerCommit   = "commit"     // "Commit and stop"
-	answerOver     = "start-over" // "Start the mockups again"
+	answerOver     = "start-over" // "Start the prototype again"
 )
 
 // step is one kickoff phase in the page's progress bar.
@@ -72,9 +72,9 @@ type doc struct {
 	Text string `json:"text"`
 }
 
-// mockup is a page or image to try, as the page's list shows it.
-type mockup struct {
-	File  string `json:"file"`            // relative to the mockups address
+// prototype is a page or image to try, as the page's list shows it.
+type prototypePage struct {
+	File  string `json:"file"`            // relative to the prototype address
 	Title string `json:"title"`           // the file when the page has no title
 	Group string `json:"group"`           // the kind of user it is for
 	Start bool   `json:"start,omitempty"` // shown first
@@ -109,31 +109,31 @@ type view struct {
 	ChatFile   string   `json:"chatFile,omitempty"`
 	Docs       []doc    `json:"docs,omitempty"`
 	diagramPages
-	// Mark changes with the content of Mockups or Docs.
+	// Mark changes with the content of Prototype or Docs.
 	Mark string `json:"mark,omitempty"`
 	// Written are the use cases that are written already, at the diagram: kickoff
 	// leaves them as they are.
 	Written []string `json:"written,omitempty"`
 	useCaseStates
 	// Next is what to do after kickoff, when every step is approved.
-	Next    *kickoff.Next `json:"next,omitempty"`
-	Mockups []mockup      `json:"mockups"` // in the order of the list, a group's pages together; null when they are not shown
+	Next      *kickoff.Next   `json:"next,omitempty"`
+	Prototype []prototypePage `json:"prototype"` // in the order of the list, a group's pages together; null when they are not shown
 	routesView
 	Question string `json:"question,omitempty"` // a yes/no question of the flow
 	AskZip   bool   `json:"askZip,omitempty"`   // pick a zip with the user's own mockups
 	MaxZip   int64  `json:"maxZip,omitempty"`   // how large it may be, in bytes
-	// Replaces says that there are mockups, so the terminal takes others only
-	// with --redo mockup --from-scratch.
+	// Replaces says that there is a prototype, so the terminal takes others only
+	// with --redo prototype --from-scratch.
 	Replaces bool `json:"replaces,omitempty"`
-	// StartOver says that the question belongs to "Start the mockups again":
+	// StartOver says that the question belongs to "Start the prototype again":
 	// "stop" goes back to the review.
 	StartOver bool   `json:"startOver,omitempty"`
 	Notes     string `json:"notes,omitempty"` // what to know before answering, e.g. the files a yes deletes
 
-	MockupsURL string    `json:"mockupsUrl"`
-	Messages   []message `json:"messages,omitempty"` // to the agent, of every step
-	Log        []entry   `json:"log"`
-	MockupSet  int       `json:"mockupSet,omitempty"` // rises when the mockups were started again
+	PrototypeURL string    `json:"prototypeUrl"`
+	Messages     []message `json:"messages,omitempty"` // to the agent, of every step
+	Log          []entry   `json:"log"`
+	PrototypeSet int       `json:"prototypeSet,omitempty"` // rises when the prototype was started again
 }
 
 // request is one answer of the user, as the page posts it.
@@ -201,7 +201,7 @@ type session struct {
 	agentRan     bool     // --redo and --feedback were used
 	feedback     string   // the feedback the next agent run gets
 	reserved     reserved // feedback only for one step's agent
-	startingOver bool     // the questions of "Start the mockups again" or "Redo everything" are asked
+	startingOver bool     // the questions of "Start the prototype again" or "Redo everything" are asked
 	everything   bool     // they are those of "Redo everything"
 	closed       bool     // the user closed kickoff with every step approved
 	last         *lastRun // an agent run whose output the user has not reviewed
@@ -224,13 +224,13 @@ type lastRun struct {
 	sent     []int  // the messages it got
 }
 
-func newSession(l kickoff.Layout, mockupsURL string) (*session, error) {
+func newSession(l kickoff.Layout, prototypeURL string) (*session, error) {
 	chat, err := loadChat(l)
 	if err != nil {
 		return nil, err
 	}
 	return &session{layout: l, out: io.Discard, changed: make(chan struct{}), chat: chat, works: map[kickoff.Phase]agentWork{},
-		view: view{Status: statusRunning, MockupsURL: mockupsURL, Messages: chat.list, Project: projectName(l), Branch: branchOf(l)}}, nil
+		view: view{Status: statusRunning, PrototypeURL: prototypeURL, Messages: chat.list, Project: projectName(l), Branch: branchOf(l)}}, nil
 }
 
 func projectName(l kickoff.Layout) string {
@@ -281,7 +281,7 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	o.Reviewer = s
 	o.Agents = shownAgents{s, agents}
 	o.Description.Prompt = func() (string, error) { return s.describe(ctx) }
-	o.MockupsPath = func() (kickoff.MockupsSource, error) { return s.mockupsZip(ctx) }
+	o.MockupsPath = func() (kickoff.MockupsSource, error) { return s.prototypeZip(ctx) }
 	o.StartedOver = s.startedOver
 	o.OnPhase = s.setPhase
 	o.Finished = func(ctx context.Context) (kickoff.Reply, error) { return s.finished(ctx, o) }
@@ -370,7 +370,7 @@ func (s *session) madeBefore() (bool, error) {
 func (s *session) nextAttempt(o kickoff.Options) (kickoff.Options, error) {
 	if s.asked {
 		o.Description.Text, o.Description.File, o.Mockups, o.MockupsAsIs = "", "", "", false
-		if o.FromScratch { // the mockups were already started again
+		if o.FromScratch { // the prototype was already started again
 			o.Redo, o.FromScratch, o.Yes = "", false, false
 		}
 	}
@@ -540,8 +540,8 @@ func (s *session) fillContent(v *view) error {
 	switch v.Phase {
 	case kickoff.PhaseDescription:
 		v.Mark = v.Docs[0].Text
-	case kickoff.PhaseMockup:
-		if v.Mockups, err = mockupFiles(s.layout); err == nil {
+	case kickoff.PhasePrototype:
+		if v.Prototype, err = prototypePages(s.layout); err == nil {
 			v.routesView, err = checkedRoutes(s.layout)
 		}
 	case kickoff.PhaseDiagram:
@@ -554,8 +554,8 @@ func (s *session) fillContent(v *view) error {
 // made nothing yet.
 func (s *session) fillMade(v *view) error {
 	switch v.Phase {
-	case kickoff.PhaseMockup:
-		pages, err := mockupFiles(s.layout)
+	case kickoff.PhasePrototype:
+		pages, err := prototypePages(s.layout)
 		if errors.Is(err, fs.ErrNotExist) || err == nil && len(pages) == 0 {
 			return nil
 		}
@@ -609,7 +609,7 @@ func (s *session) describe(ctx context.Context) (string, error) {
 // yesNo asks a question of the flow about the user's mockups, with what the
 // flow said just before it, such as the files it would delete.
 func (s *session) yesNo(ctx context.Context, question string) (bool, error) {
-	ph, everything := kickoff.PhaseMockup, s.startingOver && s.everything
+	ph, everything := kickoff.PhasePrototype, s.startingOver && s.everything
 	if everything {
 		ph = kickoff.PhaseDescription
 	}
@@ -652,7 +652,7 @@ func (s *session) askRetry(ctx context.Context, failure error) (bool, error) {
 	s.mu.Unlock()
 	v.Chat = s.last != nil && s.last.phase == v.Phase // its agent failed
 	if err := s.fillMade(&v); err != nil {
-		v.Mockups, v.Docs = nil, nil
+		v.Prototype, v.Docs = nil, nil
 		v.Error += "\n" + err.Error()
 	}
 	answer, err := s.ask(ctx, v, only(answerRetry, answerStop))
@@ -719,7 +719,7 @@ func (s *session) submitLocked(r request) error {
 	// stays while the agent works on it.
 	next := view{Ask: s.view.Ask, Status: statusRunning, Phase: s.view.Phase, Steps: withStatus(s.view.Steps, s.view.Phase, statusRunning)}
 	if r.Answer == answerFeedback || r.Answer == answerRetry && s.view.Chat {
-		next.Mockups, next.Docs, next.Mark, next.Chat = s.view.Mockups, s.view.Docs, s.view.Mark, true
+		next.Prototype, next.Docs, next.Mark, next.Chat = s.view.Prototype, s.view.Docs, s.view.Mark, true
 		next.routesView, next.diagramPages = s.view.routesView, s.view.diagramPages
 	}
 	if r.Answer == answerReopen {
@@ -776,12 +776,12 @@ func (s *session) wake() {
 
 // keepRunData copies what belongs to the whole run from cur to v.
 func keepRunData(v, cur view) view {
-	v.Version, v.Log, v.MockupsURL, v.Messages = cur.Version, cur.Log, cur.MockupsURL, cur.Messages
+	v.Version, v.Log, v.PrototypeURL, v.Messages = cur.Version, cur.Log, cur.PrototypeURL, cur.Messages
 	v.Project = cur.Project
 	if v.Branch == "" {
 		v.Branch = cur.Branch
 	}
-	v.MockupSet = cur.MockupSet
+	v.PrototypeSet = cur.PrototypeSet
 	if v.Phase == cur.Phase && v.Status != statusRunning { // a new run begins without the earlier steps
 		v.agentWork = cur.agentWork
 	}
@@ -843,7 +843,7 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 
 var titles = map[kickoff.Phase]string{
 	kickoff.PhaseDescription: "Description",
-	kickoff.PhaseMockup:      "Mockups",
+	kickoff.PhasePrototype:   "Prototype",
 	kickoff.PhaseDiagram:     "Use case diagram",
 }
 
@@ -868,7 +868,7 @@ type shownAgents struct {
 }
 
 var agentPhases = map[string]kickoff.Phase{
-	kickoff.AgentPrototyper:    kickoff.PhaseMockup,
+	kickoff.AgentPrototyper:    kickoff.PhasePrototype,
 	kickoff.AgentDiagramWriter: kickoff.PhaseDiagram,
 }
 

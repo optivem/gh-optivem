@@ -41,8 +41,8 @@ func TestAllApproved(t *testing.T) {
 	write(t, root, ProductFile, goodDescription+" Edited.")
 	want("a description that is not approved", false)
 	write(t, root, ProductFile, goodDescription+"\n")
-	write(t, root, MockupsDir+"/index.html", "edited")
-	want("an edited mockup", false)
+	write(t, root, PrototypeDir+"/index.html", "edited")
+	want("an edited prototype", false)
 }
 
 // A ticket that was deleted is not created again only to be closed: opening a

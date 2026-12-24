@@ -13,14 +13,14 @@ func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
 	p := describedProject(t)
 	inputs := p.watch()
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseMockup)
-	wantMockups := func(c content) {
+	b.until(statusWaiting, kickoff.PhasePrototype)
+	wantPrototype := func(c content) {
 		t.Helper()
 		if c.Routes == nil || c.Routes.Actors[0].UseCases[0].Title != "Book Class" || len(c.RouteProblems) != 1 || c.Pages != nil || c.Problems != nil {
-			t.Errorf("mockups: %+v", c)
+			t.Errorf("prototype: %+v", c)
 		}
 		if got := workOf(view{agentWork: c.agentWork}); got != "done: "+twoStepsShown || c.Took <= 0 {
-			t.Errorf("the mockups' run: %q, %d ms", got, c.Took)
+			t.Errorf("the prototype's run: %q, %d ms", got, c.Took)
 		}
 	}
 	wantDiagram := func(c content, work string) {
@@ -35,16 +35,16 @@ func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
 
 	gate := p.hold()
 	b.mustAnswer(answerNo, "")
-	b.working(kickoff.PhaseMockup)
+	b.working(kickoff.PhasePrototype)
 	(<-inputs).Steps(twoSteps)
 	b.wantWork(b.refresh(), ": "+twoStepsShown)
 	write(t, p.root, kickoff.RoutesFile, `{"actors":[{"name":"Member","useCases":[{"title":"Book Class","route":[{"screen":"gone.html"}]}]}]}`)
 	close(gate)
-	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 	<-inputs
-	wantMockups(b.look(kickoff.PhaseMockup))
+	wantPrototype(b.look(kickoff.PhasePrototype))
 
 	// The areas stay from the message to the end of its run.
 	gate = p.hold()
@@ -53,38 +53,38 @@ func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
 		t.Errorf("the areas are gone while the agent starts: %+v", v)
 	}
 	b.working(kickoff.PhaseDiagram)
-	wantMockups(b.look(kickoff.PhaseMockup))
+	wantPrototype(b.look(kickoff.PhasePrototype))
 	<-inputs
 	close(gate)
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 
-	// The other way round: the diagram from the reopened mockups.
+	// The other way round: the diagram from the reopened prototype.
 	gate = p.hold()
-	b.mustReopen(kickoff.PhaseMockup, "blue")
-	b.working(kickoff.PhaseMockup)
+	b.mustReopen(kickoff.PhasePrototype, "blue")
+	b.working(kickoff.PhasePrototype)
 	wantDiagram(b.look(kickoff.PhaseDiagram), "done: ")
 	<-inputs
 	close(gate)
-	v := b.until(statusWaiting, kickoff.PhaseMockup)
+	v := b.until(statusWaiting, kickoff.PhasePrototype)
 	if v.Routes == nil || v.Pages != nil {
-		t.Errorf("reopened mockups: %+v", v)
+		t.Errorf("reopened prototype: %+v", v)
 	}
 	wantDiagram(b.look(kickoff.PhaseDiagram), "done: ")
 
-	// Back at the mockups without a run there, their last one still shows.
+	// Back at the prototype without a run there, their last one still shows.
 	b.mustReopen(kickoff.PhaseDescription, product+" Payments too.")
 	v = b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, v.Docs[0].Text)
-	b.wantWork(b.until(statusWaiting, kickoff.PhaseMockup), "done: ")
+	b.wantWork(b.until(statusWaiting, kickoff.PhasePrototype), "done: ")
 
-	// The runs about mockups that were started again are forgotten.
+	// The runs about prototype that were started again are forgotten.
 	b.mustAnswer(answerEverything, "")
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerYes, "")
 	for v = b.until(statusWaiting, kickoff.PhaseDescription); v.Question != ""; v = b.until(statusWaiting, kickoff.PhaseDescription) {
 	}
 	b.mustAnswer(answerApprove, v.Docs[0].Text)
-	if v = b.until(statusWaiting, kickoff.PhaseMockup); v.Ended != "" || v.Routes != nil {
+	if v = b.until(statusWaiting, kickoff.PhasePrototype); v.Ended != "" || v.Routes != nil {
 		t.Errorf("started again: %+v", v)
 	}
 }

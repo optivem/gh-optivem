@@ -49,7 +49,7 @@ func TestKickoffRegisteredOnRoot(t *testing.T) {
 func TestKickoff_OpensThePageOnceEverythingIsApproved(t *testing.T) {
 	root := t.TempDir()
 	o := kickoff.Options{Layout: kickoff.Layout{Root: root}, Interactive: true, Commits: kickoff.GitCommitter{Root: root}}
-	for f, text := range map[string]string{kickoff.ProductFile: "A booking site for small yoga studios where members book classes.", kickoff.MockupsDir + "/index.html": "<h1>x</h1>", o.Layout.DiagramFile(): "UC-001"} {
+	for f, text := range map[string]string{kickoff.ProductFile: "A booking site for small yoga studios where members book classes.", kickoff.PrototypeDir + "/index.html": "<h1>x</h1>", o.Layout.DiagramFile(): "UC-001"} {
 		p := filepath.Join(root, filepath.FromSlash(f))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -71,7 +71,7 @@ func TestKickoff_OpensThePageOnceEverythingIsApproved(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	approve(kickoff.PhaseMockup)
+	approve(kickoff.PhasePrototype)
 	for _, args := range [][]string{{"init", "-q"}, {"add", "docs"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "docs"}} {
 		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -87,7 +87,7 @@ func TestKickoff_OpensThePageOnceEverythingIsApproved(t *testing.T) {
 	approve(kickoff.PhaseDiagram)
 	want("all approved", kickoffFlags{}, o, true)
 	want("--no-commit", kickoffFlags{noCommit: true}, o, true)
-	want("--redo", kickoffFlags{redo: "mockup"}, o, false)
+	want("--redo", kickoffFlags{redo: "prototype"}, o, false)
 	want("--feedback", kickoffFlags{feedback: "x"}, o, false)
 	want("--approve", kickoffFlags{approve: true}, o, false)
 	o.Interactive = false

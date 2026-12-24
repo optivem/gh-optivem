@@ -19,8 +19,8 @@ func TestThePageAsksAgainWhenTheFilesToDeleteChanged(t *testing.T) {
 			b.until(statusDone, "")
 			b.mustAnswer(flow, "")
 			b.until(statusWaiting, "")
-			write(t, p.root, "docs/mockups/new.html", "new")
-			write(t, p.root, "docs/mockups/index.html", "edited")
+			write(t, p.root, "docs/prototype/new.html", "new")
+			write(t, p.root, "docs/prototype/index.html", "edited")
 			b.mustAnswer(answerYes, "")
 			v := b.until(statusWaiting, "")
 			if flow == answerOver { // the question about own mockups is in between
@@ -30,10 +30,10 @@ func TestThePageAsksAgainWhenTheFilesToDeleteChanged(t *testing.T) {
 			if !v.StartOver || !strings.Contains(v.Question, "Delete these files") {
 				t.Fatalf("want the question again: %+v", v)
 			}
-			inOrder(t, v.Notes, "Nothing was deleted, because the files changed", "docs/mockups/index.html (has changes not committed", "docs/mockups/new.html (never committed")
+			inOrder(t, v.Notes, "Nothing was deleted, because the files changed", "docs/prototype/index.html (has changes not committed", "docs/prototype/new.html (never committed")
 			b.mustAnswer(answerNo, "")
-			b.until(statusWaiting, kickoff.PhaseMockup) // the edit needs an approval
-			if now := p.files(); now["docs/mockups/new.html"] != "new" || now["docs/mockups/index.html"] != "edited" || now["docs/use-cases/use-cases.md"] == "" {
+			b.until(statusWaiting, kickoff.PhasePrototype) // the edit needs an approval
+			if now := p.files(); now["docs/prototype/new.html"] != "new" || now["docs/prototype/index.html"] != "edited" || now["docs/use-cases/use-cases.md"] == "" {
 				t.Errorf("deleted: %v", now)
 			}
 		})
@@ -45,17 +45,17 @@ func TestAChangeWaitsForAnEarlierStepThatChanged(t *testing.T) {
 	b := p.open()
 	b.until(statusDone, "")
 	ran := p.agents.ran()
-	write(t, p.root, "docs/mockups/index.html", "edited")
+	write(t, p.root, "docs/prototype/index.html", "edited")
 	c := b.look(kickoff.PhaseDiagram)
-	if code, body := b.reopen(c, "add the bank"); code != http.StatusBadRequest || !strings.Contains(body, `\"Mockups\" changed`) || !strings.Contains(body, "run it again") {
-		t.Errorf("the mockups changed: %d %s", code, body)
+	if code, body := b.reopen(c, "add the bank"); code != http.StatusBadRequest || !strings.Contains(body, `\"Prototype\" changed`) || !strings.Contains(body, "run it again") {
+		t.Errorf("the prototype changed: %d %s", code, body)
 	}
 	write(t, p.root, kickoff.ProductFile, product+" Edited.")
 	b.refresh()
-	if code, body := b.reopen(b.look(kickoff.PhaseMockup), "blue"); code != http.StatusBadRequest || !strings.Contains(body, `\"Description\" changed`) {
+	if code, body := b.reopen(b.look(kickoff.PhasePrototype), "blue"); code != http.StatusBadRequest || !strings.Contains(body, `\"Description\" changed`) {
 		t.Errorf("the description changed: %d %s", code, body)
 	}
-	if p.agents.ran() != ran || p.files()["docs/mockups/index.html"] != "edited" {
+	if p.agents.ran() != ran || p.files()["docs/prototype/index.html"] != "edited" {
 		t.Errorf("agents:\n%s", p.agents.ran())
 	}
 }
@@ -75,7 +75,7 @@ func (c *changingCommitter) Dirty(paths []string) ([]string, error) {
 	return files, err
 }
 
-// The mockups change right after the check: the message still reaches only the
+// The prototype change right after the check: the message still reaches only the
 // diagram's agent, also when it fails and is tried again.
 func TestAMessageNeverReachesAnotherStepsAgent(t *testing.T) {
 	p := finishedProject(t)
@@ -85,18 +85,18 @@ func TestAMessageNeverReachesAnotherStepsAgent(t *testing.T) {
 	b.until(statusDone, "")
 	p.agents.set(func() { p.agents.runs = nil })
 	c := b.look(kickoff.PhaseDiagram)
-	commits.change = func() { write(t, p.root, "docs/mockups/index.html", "edited") }
+	commits.change = func() { write(t, p.root, "docs/prototype/index.html", "edited") }
 	if code, body := b.reopen(c, "add the bank"); code != http.StatusNoContent {
 		t.Fatalf("%d %s", code, body)
 	}
-	b.until(statusWaiting, kickoff.PhaseMockup)
-	if got := p.agents.ran(); got != "" || p.files()["docs/mockups/index.html"] != "edited" {
+	b.until(statusWaiting, kickoff.PhasePrototype)
+	if got := p.agents.ran(); got != "" || p.files()["docs/prototype/index.html"] != "edited" {
 		t.Fatalf("an agent ran:\n%s", got)
 	}
 	b.send("blue")
-	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	if got := p.agents.lastRun(); !strings.Contains(got, "> blue") || strings.Contains(got, "bank") {
-		t.Errorf("the mockups' agent got:\n%s", got)
+		t.Errorf("the prototype's agent got:\n%s", got)
 	}
 	p.agents.set(func() { p.agents.fail = errors.New("no network") })
 	b.mustAnswer(answerApprove, "")

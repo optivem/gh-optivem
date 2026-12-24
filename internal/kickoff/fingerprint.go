@@ -14,14 +14,14 @@ import (
 )
 
 // Fingerprint returns the approval fingerprint of the content ph produces:
-// the mockups directory or the use case diagram file. It is a SHA-256 over the sorted repo-relative paths and file
+// the prototype directory or the use case diagram file. It is a SHA-256 over the sorted repo-relative paths and file
 // contents, with line endings normalised so a checkout with autocrlf does not
 // invalidate an approval.
 func Fingerprint(l Layout, ph Phase) (string, error) {
 	var files []string
 	switch ph {
-	case PhaseMockup:
-		walked, err := walkFiles(l.Abs(MockupsDir))
+	case PhasePrototype:
+		walked, err := walkFiles(l.Abs(PrototypeDir))
 		if err != nil {
 			return "", err
 		}

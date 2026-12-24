@@ -10,8 +10,8 @@ const systems = [
   ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "To speak your message, click into the box and press the dictation key."],
   ["Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "To speak your message, click into the box and start your computer's own dictation."],
 ];
-const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, mark: "1", chat: true, commits: true, messages: [],
-  mockups: [{ file: "index.html", title: "Home", group: "General", start: true }], ...more });
+const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "prototype", steps: [], log: [], prototypeUrl: browser.prototype, mark: "1", chat: true, commits: true, messages: [],
+  prototype: [{ file: "index.html", title: "Home", group: "General", start: true }], ...more });
 
 (async () => {
   for (const [userAgent, tip] of systems) {
@@ -40,14 +40,14 @@ const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup
     shows("Esc stops the agent");
 
     // An approved step that is opened again.
-    const steps = [["description", "Description"], ["mockup", "Mockups"], ["use-case-diagram", "Use case diagram"]].map(([phase, title]) => ({ phase, title, status: "done" }));
-    b.render(state({ version: 3, status: "done", phase: "", chat: false, reopen: true, mockups: null, steps, next: { text: "The next one:", command: "gh optivem use-case UC-001" } }));
-    browser.reply = { status: 200, ok: true, json: async () => ({ phase: "mockup", mark: "m1", mockups: state().mockups }) };
+    const steps = [["description", "Description"], ["prototype", "Prototype"], ["use-case-diagram", "Use case diagram"]].map(([phase, title]) => ({ phase, title, status: "done" }));
+    b.render(state({ version: 3, status: "done", phase: "", chat: false, reopen: true, prototype: null, steps, next: { text: "The next one:", command: "gh optivem use-case UC-001" } }));
+    browser.reply = { status: 200, ok: true, json: async () => ({ phase: "prototype", mark: "m1", prototype: state().prototype }) };
     b.document.querySelectorAll("#steps button")[1].click();
     await settled();
     await settled();
     b.settle();
     browser.reply = undefined;
-    shows("Sending a change reopens the mockups and the use case diagram for approval.");
+    shows("Sending a change reopens the prototype and the use case diagram for approval.");
   }
 })().catch((e) => { console.error(e); process.exit(1); });

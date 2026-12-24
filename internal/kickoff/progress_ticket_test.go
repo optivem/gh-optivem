@@ -92,12 +92,12 @@ func (f *fakeTickets) note(t *Ticket) {
 }
 
 const (
-	stDescription = "open | waiting for approval | not started | not started"
-	stMockupsRun  = "open | done | in progress | not started"
-	stMockups     = "open | done | waiting for approval | not started"
-	stDiagramRun  = "open | done | done | in progress"
-	stDiagram     = "open | done | done | waiting for approval"
-	stDone        = "closed | done | done | done"
+	stDescription  = "open | waiting for approval | not started | not started"
+	stPrototypeRun = "open | done | in progress | not started"
+	stPrototype    = "open | done | waiting for approval | not started"
+	stDiagramRun   = "open | done | done | in progress"
+	stDiagram      = "open | done | done | waiting for approval"
+	stDone         = "closed | done | done | done"
 )
 
 func wantHistory(t *testing.T, f *fakeTickets, want ...string) {
@@ -122,7 +122,7 @@ func TestProgressTicket_FollowsTheWholeFlow(t *testing.T) {
 	o = nextRun(o, f, "y\nmake it blue\ny\ny\n")
 	o.Description.Prompt = func() (string, error) { return goodDescription, nil }
 	run(t, o)
-	wantHistory(t, f, "open | in progress | not started | not started", stDescription, stMockupsRun, stMockups, stMockupsRun, stMockups, stDiagramRun, stDiagram, stDone)
+	wantHistory(t, f, "open | in progress | not started | not started", stDescription, stPrototypeRun, stPrototype, stPrototypeRun, stPrototype, stDiagramRun, stDiagram, stDone)
 	if len(f.tickets) != 1 || !strings.Contains(out.String(), "Created the progress ticket acme/shop#1: https://github.com/acme/shop#1") || !strings.Contains(out.String(), "Closed the progress ticket acme/shop#1.") {
 		t.Errorf("%d tickets\n%s", len(f.tickets), out.String())
 	}
@@ -141,7 +141,7 @@ func TestProgressTicket_FollowsTheWholeFlow(t *testing.T) {
 	// Going back reopens the same ticket.
 	out.Reset()
 	o = nextRun(o, f, "y\ny\n")
-	o.Redo = PhaseMockup
+	o.Redo = PhasePrototype
 	run(t, o)
 	if len(f.tickets) != 1 || !strings.HasPrefix(f.history[0], "open | done | ") || !strings.Contains(out.String(), "Reopened the progress ticket acme/shop#1.") {
 		t.Errorf("%d tickets, %v\n%s", len(f.tickets), f.history, out.String())
@@ -167,7 +167,7 @@ func TestProgressTicket_StartingOverKeepsTheTicket(t *testing.T) {
 	o = nextRun(o, f, "")
 	o.Yes = true
 	run(t, o)
-	wantHistory(t, f, stMockupsRun, stMockups)
+	wantHistory(t, f, stPrototypeRun, stPrototype)
 	if got := mustLoadProgress(t, o.Layout).Ticket; got != "acme/shop#1" || len(f.tickets) != 1 {
 		t.Errorf("noted %q, %d tickets", got, len(f.tickets))
 	}
@@ -190,7 +190,7 @@ func TestProgressTicket_ResumesFromTheFiles(t *testing.T) {
 			o, fa, root := newCommitFlow(t, &out, "")
 			write(t, root, ProductFile, goodDescription)
 			f := &fakeTickets{}
-			run(t, nextRun(o, f, "y\n\n")) // stops at the mockups
+			run(t, nextRun(o, f, "y\n\n")) // stops at the prototype
 			prog := mustLoadProgress(t, o.Layout)
 			tc.change(f, prog)
 			if err := prog.Save(o.Layout); err != nil {
@@ -202,7 +202,7 @@ func TestProgressTicket_ResumesFromTheFiles(t *testing.T) {
 			last := f.tickets[len(f.tickets)-1]
 			f.history = nil
 			f.note(last)
-			wantHistory(t, f, stMockups)
+			wantHistory(t, f, stPrototype)
 			if len(f.tickets) != tc.tickets || len(fa.ran) != 0 || !strings.Contains(out.String(), tc.says) {
 				t.Errorf("%d tickets, agents %v\n%s", len(f.tickets), fa.ran, out.String())
 			}
@@ -226,7 +226,7 @@ func TestProgressTicket_AFailedUpdateStopsNothing(t *testing.T) {
 			write(t, root, ProductFile, goodDescription)
 			f := &fakeTickets{fail: map[string]error{call: offline}}
 			run(t, nextRun(o, f, "y\ny\n\n")) // stops at the diagram
-			if got := subjects(t, root); got != "scaffold\nKickoff: approve description\nKickoff: approve mockup" {
+			if got := subjects(t, root); got != "scaffold\nKickoff: approve description\nKickoff: approve prototype" {
 				t.Errorf("commits:\n%s", got)
 			}
 			name, tickets := "acme/shop#1", 1
@@ -326,7 +326,7 @@ func TestGitHubTickets_FindSkipsAnIssueThatQuotesTheTicket(t *testing.T) {
 	if !strings.Contains(filter, "startswith(") || strings.Contains(filter, "contains(") {
 		t.Errorf("filter %s", filter)
 	}
-	if !strings.HasPrefix(progressTicketBody(State{}, PhaseMockup, false), progressTicketMarker) {
+	if !strings.HasPrefix(progressTicketBody(State{}, PhasePrototype, false), progressTicketMarker) {
 		t.Error("the ticket does not start with its marker")
 	}
 }
@@ -416,7 +416,7 @@ func TestGitHubTickets(t *testing.T) {
 	if got, err := g.Find(ctx, progressTicketMarker); got != nil || err != nil {
 		t.Fatalf("find in an empty repo: %v, %v", got, err)
 	}
-	made, err := g.Create(ctx, "title", progressTicketBody(State{}, PhaseMockup, false))
+	made, err := g.Create(ctx, "title", progressTicketBody(State{}, PhasePrototype, false))
 	if err != nil || made.Ref != "acme/shop#1" || !made.Open || made.URL != "https://github.com/acme/shop/issues/1" {
 		t.Fatalf("created %+v, %v", made, err)
 	}

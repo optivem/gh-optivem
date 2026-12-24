@@ -20,8 +20,8 @@ func TestRenderAgentTakesFeedbackAsItIs(t *testing.T) {
 		}
 	}
 	vars := agentVars(Layout{}, feedback)
-	delete(vars, "mockups-dir")
-	if _, _, err := RenderAgent(AgentPrototyper, vars); err == nil || !strings.Contains(err.Error(), "${mockups-dir}") || strings.Contains(err.Error(), "${name}") {
+	delete(vars, "prototype-dir")
+	if _, _, err := RenderAgent(AgentPrototyper, vars); err == nil || !strings.Contains(err.Error(), "${prototype-dir}") || strings.Contains(err.Error(), "${name}") {
 		t.Errorf("a placeholder of the prompt itself must still fail: %v", err)
 	}
 }
@@ -48,14 +48,14 @@ func hookAllows(t *testing.T, l Layout, rel string) bool {
 
 // Git ignores .gh-optivem/, so the check after the run has to look there
 // itself.
-func TestThePrototyperWritesOnlyItsMockupsAndReplies(t *testing.T) {
+func TestThePrototyperWritesOnlyItsPrototypeAndReplies(t *testing.T) {
 	for rel, allowed := range map[string]bool{
 		AgentReplies:                     true,
-		MockupsDir + "/new.html":         true,
+		PrototypeDir + "/new.html":       true,
 		AgentReplies + ".bak":            false,
 		".gh-optivem/kickoff/other.json": false,
 		StoriesDraft + "/001-x.md":       false,
-		MockupsSession:                   false,
+		PrototypeSession:                 false,
 		"docs/replies.json":              false,
 	} {
 		t.Run(rel, func(t *testing.T) {
@@ -124,13 +124,13 @@ func TestReadReplies(t *testing.T) {
 	}
 }
 
-func TestReplacedMockupsLoseTheirChat(t *testing.T) {
+func TestReplacedPrototypeLoseTheirChat(t *testing.T) {
 	for name, tc := range map[string]struct {
 		run  func(Options) error
 		kept bool
 	}{
 		"from scratch": {func(o Options) error {
-			o.Redo, o.FromScratch, o.Yes = PhaseMockup, true, true
+			o.Redo, o.FromScratch, o.Yes = PhasePrototype, true, true
 			return Run(context.Background(), o)
 		}, false},
 		"own mockups placed": {func(o Options) error {
@@ -171,7 +171,7 @@ func TestCommitAndStop_AFreshCloneStartsANewSession(t *testing.T) {
 	id := c.last().SessionID
 	write(t, c.root, ChatFile, `{"next": 1, "messages": []}`)
 	commitAndStop(t, o)
-	if got := gitRun(t, c.root, "show", "--format=%s", "--name-only", "HEAD"); got != "Kickoff: mockup in progress\n\n"+MockupsDir+"/index.html\n"+RoutesFile+"\n"+ChatFile+"\n"+ProgressFile {
+	if got := gitRun(t, c.root, "show", "--format=%s", "--name-only", "HEAD"); got != "Kickoff: prototype in progress\n\n"+PrototypeDir+"/index.html\n"+RoutesFile+"\n"+ChatFile+"\n"+ProgressFile {
 		t.Fatalf("the commit holds:\n%s", got)
 	}
 	if got := gitRun(t, c.root, "log", "-p", "--all"); strings.Contains(got, id) {
@@ -193,7 +193,7 @@ func TestCommitAndStop_AFreshCloneStartsANewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(c.runs) != runs || !strings.Contains(out.String(), "Review it, then run") {
-		t.Fatalf("the clone must wait at the mockups without an agent:\n%s", out.String())
+		t.Fatalf("the clone must wait at the prototype without an agent:\n%s", out.String())
 	}
 	feedbackRound(t, o, "add a footer")
 	wantNew(t, c, "add a footer")
@@ -202,7 +202,7 @@ func TestCommitAndStop_AFreshCloneStartsANewSession(t *testing.T) {
 	}
 }
 
-func TestTheMockupsApprovalRemovesTheChat(t *testing.T) {
+func TestThePrototypeApprovalRemovesTheChat(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prepare func(o Options)
 		status  string // of the chat in the approval's commit
@@ -210,14 +210,14 @@ func TestTheMockupsApprovalRemovesTheChat(t *testing.T) {
 		"committed": {func(o Options) { commitAndStop(t, o) }, "D\t" + ChatFile},
 		"committed, changed": {func(o Options) {
 			commitAndStop(t, o)
-			write(t, o.Layout.Root, ChatFile, `{"next": 5, "messages": [{"id": 4, "step": "mockup"}]}`)
+			write(t, o.Layout.Root, ChatFile, `{"next": 5, "messages": [{"id": 4, "step": "prototype"}]}`)
 		}, "D\t" + ChatFile},
 		"never committed":    {func(Options) {}, ""},
 		"staged by the user": {func(o Options) { gitRun(t, o.Layout.Root, "add", ChatFile) }, ""},
 		"committed, no list": {func(o Options) { commitAndStop(t, o); os.Remove(o.Layout.Abs(ChatFile)) }, "D\t" + ChatFile},
 		"started again since": {func(o Options) {
 			commitAndStop(t, o)
-			o.Redo, o.FromScratch, o.Yes = PhaseMockup, true, true
+			o.Redo, o.FromScratch, o.Yes = PhasePrototype, true, true
 			o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
 			run(t, o)
 		}, "D\t" + ChatFile},
@@ -230,8 +230,8 @@ func TestTheMockupsApprovalRemovesTheChat(t *testing.T) {
 			o.Approve = true
 			out.Reset()
 			run(t, o)
-			commit := gitRun(t, c.root, "log", "-1", "--format=%s", "--name-status", "--grep=approve mockup")
-			if !strings.Contains(commit, "Kickoff: approve mockup") || strings.Contains(commit, ChatFile) != (tc.status != "") || !strings.Contains(commit, tc.status) {
+			commit := gitRun(t, c.root, "log", "-1", "--format=%s", "--name-status", "--grep=approve prototype")
+			if !strings.Contains(commit, "Kickoff: approve prototype") || strings.Contains(commit, ChatFile) != (tc.status != "") || !strings.Contains(commit, tc.status) {
 				t.Errorf("the approval's commit:\n%s", commit)
 			}
 			if exists, err := fileExists(o.Layout.Abs(ChatFile)); err != nil || exists {
@@ -249,9 +249,9 @@ func TestTheMockupsApprovalRemovesTheChat(t *testing.T) {
 
 func TestAnApprovalKeepsTheOtherStepsMessages(t *testing.T) {
 	l := Layout{Root: t.TempDir()}
-	const both = `{"next": 9, "messages": [{"id": 1, "step": "mockup", "text": "a"}, {"id": 2, "step": "use-case-diagram", "text": "b <c>"}]}`
+	const both = `{"next": 9, "messages": [{"id": 1, "step": "prototype", "text": "a"}, {"id": 2, "step": "use-case-diagram", "text": "b <c>"}]}`
 	write(t, l.Root, ChatFile, both)
-	undo, err := removeApprovedChat(l, PhaseMockup)
+	undo, err := removeApprovedChat(l, PhasePrototype)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestAnApprovalKeepsTheOtherStepsMessages(t *testing.T) {
 		}
 	}
 	if err != nil || json.Unmarshal(data, &got) != nil || got.Next != 9 || len(got.Messages) != 1 || got.Messages[0].ID != 2 || got.Messages[0].Text != "b <c>" {
-		t.Errorf("after the approval of the mockups: %s %v", data, err)
+		t.Errorf("after the approval of the prototype: %s %v", data, err)
 	}
 	if err := undo(); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestAnApprovalKeepsTheOtherStepsMessages(t *testing.T) {
 		t.Errorf("after undo: %s %v", data, err)
 	}
 	write(t, l.Root, ChatFile, "damaged")
-	if _, err := removeApprovedChat(l, PhaseMockup); err == nil || !strings.Contains(err.Error(), ChatFile) {
+	if _, err := removeApprovedChat(l, PhasePrototype); err == nil || !strings.Contains(err.Error(), ChatFile) {
 		t.Errorf("a damaged file: %v", err)
 	}
 	if data, err = ReadChat(l); err != nil || string(data) != "damaged" {
@@ -317,7 +317,7 @@ func TestCommitAndStop_ProblemsKeepTheCheckpoint(t *testing.T) {
 		problem string
 	}{
 		"ignored chat": {func(o Options) { write(t, o.Layout.Root, ".gitignore", ChatFile+"\n") }, "git ignores " + ChatFile},
-		"new file":     {func(o Options) { write(t, o.Layout.Root, MockupsDir+"/late.html", "x") }, "the files changed while you were reviewing"},
+		"new file":     {func(o Options) { write(t, o.Layout.Root, PrototypeDir+"/late.html", "x") }, "the files changed while you were reviewing"},
 		"locked":       {func(o Options) { write(t, o.Layout.Root, ".git/index.lock", "") }, "index.lock"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -333,7 +333,7 @@ func TestCommitAndStop_ProblemsKeepTheCheckpoint(t *testing.T) {
 				return Reply{Answer: AnswerCommitAndStop}
 			})
 			run(t, o)
-			if len(seen) != 2 || seen[0].Problem != "" || !strings.Contains(seen[1].Problem, tc.problem) || seen[1].Phase != PhaseMockup {
+			if len(seen) != 2 || seen[0].Problem != "" || !strings.Contains(seen[1].Problem, tc.problem) || seen[1].Phase != PhasePrototype {
 				t.Errorf("reviews: %+v", seen)
 			}
 			if got := subjects(t, c.root); got != before {
@@ -387,7 +387,7 @@ func TestTheIgnoreFileIsWrittenOnlyWhenNeeded(t *testing.T) {
 	path := l.Abs(runDataDir + "/.gitignore")
 	save := func() {
 		t.Helper()
-		if err := WriteRunData(l, MockupsSession, []byte("x")); err != nil {
+		if err := WriteRunData(l, PrototypeSession, []byte("x")); err != nil {
 			t.Fatal(err)
 		}
 		if data, err := os.ReadFile(path); err != nil || string(data) != runDataIgnore {

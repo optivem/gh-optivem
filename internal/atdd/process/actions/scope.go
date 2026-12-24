@@ -266,8 +266,8 @@ func resolveFamilyAPath(layer string, cfg *projectconfig.Config) (string, error)
 		return cfg.System.Path, nil
 	case "system-db-migration-path":
 		return cfg.System.DbMigrationPath, nil
-	case projectconfig.MockupsPathKey:
-		return projectconfig.MockupsPath, nil
+	case projectconfig.PrototypePathKey:
+		return projectconfig.PrototypePath, nil
 	default:
 		return "", fmt.Errorf("layer %q is in FamilyAPathKeysInScope but has no Config accessor", layer)
 	}

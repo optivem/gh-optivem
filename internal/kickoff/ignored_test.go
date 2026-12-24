@@ -16,10 +16,10 @@ func TestAnApprovalIsRefusedWhenGitIgnoresAFile(t *testing.T) {
 		file    string
 		step    Phase
 	}{
-		"mockup":            {"*.log", "y\n", MockupsDir + "/build/run.log", PhaseMockup},
-		"folder of mockups": {"build/", "y\n", MockupsDir + "/build/run.log", PhaseMockup},
-		"diagram":           {"use-cases.md", "y\ny\n", Layout{}.DiagramFile(), PhaseDiagram},
-		"approvals":         {"*.yaml", "y\n", ProgressFile, PhaseMockup},
+		"prototype":           {"*.log", "y\n", PrototypeDir + "/build/run.log", PhasePrototype},
+		"folder of prototype": {"build/", "y\n", PrototypeDir + "/build/run.log", PhasePrototype},
+		"diagram":             {"use-cases.md", "y\ny\n", Layout{}.DiagramFile(), PhaseDiagram},
+		"approvals":           {"*.yaml", "y\n", ProgressFile, PhasePrototype},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -57,9 +57,9 @@ func TestAnApprovalIsRefusedWhenGitIgnoresAFile(t *testing.T) {
 	}
 }
 
-func TestCommitAndStop_IsRefusedWhenGitIgnoresAMockup(t *testing.T) {
+func TestCommitAndStop_IsRefusedWhenGitIgnoresAPrototype(t *testing.T) {
 	o, c, _ := newSessionFlow(t)
-	write(t, c.root, MockupsDir+"/run.log", "x")
+	write(t, c.root, PrototypeDir+"/run.log", "x")
 	write(t, c.root, ".git/info/exclude", "*.log\n")
 	before := subjects(t, c.root)
 	var seen []Review
@@ -70,7 +70,7 @@ func TestCommitAndStop_IsRefusedWhenGitIgnoresAMockup(t *testing.T) {
 		return Reply{Answer: AnswerCommitAndStop}
 	})
 	run(t, o)
-	if len(seen) != 2 || !strings.Contains(seen[1].Problem, "git ignores "+MockupsDir+"/run.log") {
+	if len(seen) != 2 || !strings.Contains(seen[1].Problem, "git ignores "+PrototypeDir+"/run.log") {
 		t.Errorf("reviews: %+v", seen)
 	}
 	if got := subjects(t, c.root); got != before {
@@ -82,16 +82,16 @@ func TestCommitAndStop_IsRefusedWhenGitIgnoresAMockup(t *testing.T) {
 func TestAnApprovalAllowsIgnoredFilesThatNeedNoCommit(t *testing.T) {
 	for name, prepare := range map[string]func(t *testing.T, o *Options){
 		"system file": func(t *testing.T, o *Options) {
-			write(t, o.Layout.Root, MockupsDir+"/.DS_Store", "x")
+			write(t, o.Layout.Root, PrototypeDir+"/.DS_Store", "x")
 			write(t, o.Layout.Root, ".git/info/exclude", ".DS_Store\n")
 		},
 		"tracked file": func(t *testing.T, o *Options) {
-			write(t, o.Layout.Root, MockupsDir+"/run.log", "x")
-			gitRun(t, o.Layout.Root, "add", MockupsDir+"/run.log")
+			write(t, o.Layout.Root, PrototypeDir+"/run.log", "x")
+			gitRun(t, o.Layout.Root, "add", PrototypeDir+"/run.log")
 			write(t, o.Layout.Root, ".git/info/exclude", "*.log\n")
 		},
 		"--no-commit": func(t *testing.T, o *Options) {
-			write(t, o.Layout.Root, MockupsDir+"/run.log", "x")
+			write(t, o.Layout.Root, PrototypeDir+"/run.log", "x")
 			write(t, o.Layout.Root, ".git/info/exclude", "*.log\n")
 			o.NoCommit = true
 		},
@@ -103,8 +103,8 @@ func TestAnApprovalAllowsIgnoredFilesThatNeedNoCommit(t *testing.T) {
 			o.Approve = true
 			run(t, o)
 			data, err := os.ReadFile(o.Layout.Abs(ProgressFile))
-			if err != nil || !strings.Contains(string(data), "mockup:") {
-				t.Errorf("the mockups are not approved in %s: %s (%v)", c.root, data, err)
+			if err != nil || !strings.Contains(string(data), "prototype:") {
+				t.Errorf("the prototype is not approved in %s: %s (%v)", c.root, data, err)
 			}
 		})
 	}

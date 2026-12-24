@@ -673,12 +673,12 @@ processes:
       - {from: RETURN_TO_BUSINESS_NEEDS_PREPARED, to: DISCOVERY_NOT_FINISHED}
 
   # The write-up (optivem/gh-optivem#587): an autonomous agent turns the example
-  # map, and nothing else, into UI mockups and acceptance criteria. The draft is
+  # map, and nothing else, into UI prototype and acceptance criteria. The draft is
   # one marked comment: the ticket's own criteria change only when a person
   # approves it.
   #
   #   CHECK_DRAFT compares the draft with the map (its rules, a scenario each,
-  #   valid Gherkin, a mockup for a story with a UI). Not complete -> the writer
+  #   valid Gherkin, a prototype for a story with a UI). Not complete -> the writer
   #   gets one more round with what is wrong (max-visits 2 on DRAFT); then, or
   #   when a person declines the draft, the story goes back to Business Needs
   #   Discovered.
@@ -700,7 +700,7 @@ processes:
       - id: DRAFT_ACCEPTANCE_CRITERIA
         type: sub-flow
         process: draft-acceptance-criteria
-        name: "Draft Mockups and Criteria"
+        name: "Draft Prototype and Criteria"
         max-visits: 2
         on-max-visits: RETURN_TO_BUSINESS_NEEDS_DISCOVERED
 
@@ -4760,9 +4760,9 @@ processes:
         # implementer could read that vocabulary while implementing system-path.
         # They now live in their own shared layer; read access is preserved here
         # (production code never writes the testkit's common-domain).
-        # mockups-path (read-only): new screens follow the mockups approved in
-        # kickoff. Dropped unless the channel is ui and docs/mockups exists.
-        read:  [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, system-path, system-db-migration-path, common-domain, mockups-path]
+        # prototype-path (read-only): new screens follow the prototype approved in
+        # kickoff. Dropped unless the channel is ui and docs/prototype exists.
+        read:  [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, system-path, system-db-migration-path, common-domain, prototype-path]
         write: [system-path, system-db-migration-path]
 
       - id: IMPL_SYS_END
@@ -5314,7 +5314,7 @@ processes:
     name: "Draft Acceptance Criteria"
     start: EXECUTE_AGENT
     outputs:
-      # Whether the draft needs a UI mockup.
+      # Whether the draft needs a UI prototype.
       - key: has-ui
         type: bool
     nodes:

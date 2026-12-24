@@ -185,7 +185,7 @@ func pathKeys(cfg *projectconfig.Config) []string {
 }
 
 func createdOnDemand(key string) bool {
-	return atdd.GuidelinesPathKeysInScope[key] || atdd.UseCasesPathKeysInScope[key] || key == projectconfig.MockupsPathKey
+	return atdd.GuidelinesPathKeysInScope[key] || atdd.UseCasesPathKeysInScope[key] || key == projectconfig.PrototypePathKey
 }
 
 func assertFixtureDir(t *testing.T, f Fixture, key, rel string) {

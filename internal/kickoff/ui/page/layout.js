@@ -9,7 +9,7 @@ function setChatWidth(px) {
 
 $("drag").addEventListener("pointerdown", (e) => {
   e.preventDefault();
-  $("drag").setPointerCapture(e.pointerId); // also over the mockup's frame
+  $("drag").setPointerCapture(e.pointerId); // also over the prototype's frame
   $("drag").onpointermove = (m) => setChatWidth(innerWidth - m.clientX);
 });
 for (const end of ["pointerup", "pointercancel"]) $("drag").addEventListener(end, () => { $("drag").onpointermove = null; });

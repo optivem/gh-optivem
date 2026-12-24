@@ -68,30 +68,30 @@ func TestTheAgentsStepsAreShown(t *testing.T) {
 	p := describedProject(t)
 	inputs := p.watch()
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 
-	// The first run, before there are mockups.
+	// The first run, before there are prototype.
 	gate := p.hold()
 	b.mustAnswer(answerNo, "")
-	v := b.working(kickoff.PhaseMockup)
+	v := b.working(kickoff.PhasePrototype)
 	b.wantWork(v, ": ")
 	(<-inputs).Steps(twoSteps)
-	if v = b.refresh(); v.Mockups != nil {
-		t.Errorf("there are no mockups yet: %+v", v)
+	if v = b.refresh(); v.Prototype != nil {
+		t.Errorf("there are no prototype yet: %+v", v)
 	}
 	b.wantWork(v, ": "+twoStepsShown)
 	close(gate)
-	b.wantWork(b.until(statusWaiting, kickoff.PhaseMockup), "done: "+twoStepsShown)
+	b.wantWork(b.until(statusWaiting, kickoff.PhasePrototype), "done: "+twoStepsShown)
 
 	// The next run begins without the steps of the one before, and names none.
 	gate = p.hold()
 	b.send("larger")
-	b.wantWork(b.working(kickoff.PhaseMockup), ": ")
+	b.wantWork(b.working(kickoff.PhasePrototype), ": ")
 	<-inputs
 	close(gate)
-	b.wantWork(b.until(statusWaiting, kickoff.PhaseMockup), "done: ")
+	b.wantWork(b.until(statusWaiting, kickoff.PhasePrototype), "done: ")
 
-	// The first diagram: another step, so nothing of the mockups' run is left.
+	// The first diagram: another step, so nothing of the prototype's run is left.
 	gate = p.hold()
 	b.mustAnswer(answerApprove, "")
 	b.wantWork(b.working(kickoff.PhaseDiagram), ": ")
@@ -108,34 +108,34 @@ func TestTheStepsOfAStoppedAndAFailedRunAreKept(t *testing.T) {
 	p := describedProject(t)
 	inputs := p.watch()
 	b := p.open()
-	b.mockups()
+	b.prototype()
 	<-inputs
 
 	p.hold()
 	b.send("larger")
-	b.working(kickoff.PhaseMockup)
+	b.working(kickoff.PhasePrototype)
 	(<-inputs).Steps(twoSteps)
 	if code, body := b.halt(); code != http.StatusNoContent {
 		t.Fatalf("%d %s", code, body)
 	}
-	b.wantWork(b.until(statusWaiting, kickoff.PhaseMockup), "stopped: "+twoStepsShown)
+	b.wantWork(b.until(statusWaiting, kickoff.PhasePrototype), "stopped: "+twoStepsShown)
 
 	gate := p.hold()
 	p.agents.set(func() { p.agents.fail = errors.New("no network") })
 	b.send("faster")
-	b.wantWork(b.working(kickoff.PhaseMockup), ": ")
+	b.wantWork(b.working(kickoff.PhasePrototype), ": ")
 	(<-inputs).Steps(twoSteps)
 	close(gate)
-	b.wantWork(b.until(statusFailed, kickoff.PhaseMockup), "failed: "+twoStepsShown)
+	b.wantWork(b.until(statusFailed, kickoff.PhasePrototype), "failed: "+twoStepsShown)
 }
 
 func TestANewRunBeginsWithoutTheEarlierSteps(t *testing.T) {
-	cur := view{Status: statusWaiting, Phase: kickoff.PhaseMockup, agentWork: agentWork{AgentSteps: twoSteps, Ended: workStopped, Took: 5}}
+	cur := view{Status: statusWaiting, Phase: kickoff.PhasePrototype, agentWork: agentWork{AgentSteps: twoSteps, Ended: workStopped, Took: 5}}
 	// Between the message and the start of its agent.
-	if v := keepRunData(view{Status: statusRunning, Phase: kickoff.PhaseMockup}, cur); workOf(v) != ": " || v.Took != 0 {
+	if v := keepRunData(view{Status: statusRunning, Phase: kickoff.PhasePrototype}, cur); workOf(v) != ": " || v.Took != 0 {
 		t.Errorf("a new run shows the work of the one before: %+v", v.agentWork)
 	}
-	if v := keepRunData(view{Status: statusWaiting, Phase: kickoff.PhaseMockup}, cur); workOf(v) != "stopped: "+twoStepsShown {
+	if v := keepRunData(view{Status: statusWaiting, Phase: kickoff.PhasePrototype}, cur); workOf(v) != "stopped: "+twoStepsShown {
 		t.Errorf("the review lost what the agent did: %+v", v.agentWork)
 	}
 }

@@ -15,23 +15,23 @@ import (
 // unpacked. A variable so tests can lower it.
 var maxUpload = kickoff.MaxZipBytes()
 
-// startedOver tells the page that the mockups were replaced: what the user
+// startedOver tells the page that the prototype was replaced: what the user
 // typed about the old ones is forgotten.
 func (s *session) startedOver() {
 	s.startingOver = false
 	s.show(func(v *view) {
-		v.MockupSet++
+		v.PrototypeSet++
 		clear(s.works) // those runs were about the old ones
 	})
 }
 
-// mockupsZip asks for a zip with the user's own mockups; an empty path stops.
-func (s *session) mockupsZip(ctx context.Context) (kickoff.MockupsSource, error) {
-	v, err := s.phaseView(kickoff.PhaseMockup, statusWaiting)
+// prototypeZip asks for a zip with the user's own mockups; an empty path stops.
+func (s *session) prototypeZip(ctx context.Context) (kickoff.MockupsSource, error) {
+	v, err := s.phaseView(kickoff.PhasePrototype, statusWaiting)
 	if err != nil {
 		return kickoff.MockupsSource{}, err
 	}
-	if v.Replaces, err = kickoff.HasMockups(s.layout); err != nil {
+	if v.Replaces, err = kickoff.HasPrototype(s.layout); err != nil {
 		return kickoff.MockupsSource{}, err
 	}
 	v.AskZip, v.MaxZip, v.StartOver, v.Notes = true, maxUpload, s.startingOver, s.saidSoFar()

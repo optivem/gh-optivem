@@ -336,7 +336,7 @@ func (s *session) sending(ph kickoff.Phase) []int {
 	if ph != "" {
 		return s.chat.ids(ph, messageSending)
 	}
-	return append(s.chat.ids(kickoff.PhaseMockup, messageSending), s.chat.ids(kickoff.PhaseDiagram, messageSending)...)
+	return append(s.chat.ids(kickoff.PhasePrototype, messageSending), s.chat.ids(kickoff.PhaseDiagram, messageSending)...)
 }
 
 // sendingFeedback is what the agent of ph was told about those messages.

@@ -15,7 +15,7 @@ type Phase string
 
 const (
 	PhaseDescription Phase = "description"
-	PhaseMockup      Phase = "mockup"
+	PhasePrototype   Phase = "prototype"
 	PhaseDiagram     Phase = "use-case-diagram"
 )
 
@@ -26,16 +26,12 @@ const (
 	legacyStories  = "stories"
 )
 
-// legacyPrototypePhase is the old name of PhaseMockup: still accepted by
-// --redo and as an approval key in the progress file.
-const legacyPrototypePhase = "prototype"
-
 // Phases lists every phase in execution order.
-var Phases = []Phase{PhaseDescription, PhaseMockup, PhaseDiagram}
+var Phases = []Phase{PhaseDescription, PhasePrototype, PhaseDiagram}
 
 // approvalPhases are the phases that end at a user checkpoint and store an
 // approval fingerprint in the progress file.
-var approvalPhases = []Phase{PhaseMockup, PhaseDiagram}
+var approvalPhases = []Phase{PhasePrototype, PhaseDiagram}
 
 // NeedsApproval reports whether p ends at a stored user approval.
 func NeedsApproval(p Phase) bool {
@@ -63,9 +59,6 @@ func ParsePhase(s string) (Phase, error) {
 // ParseRedoPhase validates a --redo target. Only approval phases can be
 // reopened: the description is edited in place.
 func ParseRedoPhase(s string) (Phase, error) {
-	if s == legacyPrototypePhase {
-		s = string(PhaseMockup)
-	}
 	p, err := ParsePhase(s)
 	if err != nil {
 		return "", err

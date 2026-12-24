@@ -382,7 +382,7 @@ func narrativeBody(md string) string {
 }
 
 // siteCSS is the docs site's own part of the stylesheet, from the approved
-// mockup's docs wiki; the shell carries the shared part.
+// prototype's docs wiki; the shell carries the shared part.
 const siteCSS = `<style>
 .wiki{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}
 .side{position:sticky;top:12px;font-size:.86rem}

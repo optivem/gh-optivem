@@ -4,7 +4,7 @@
 
 let shownView = null; // the view in the middle: { nodes, nav, tools, update, mark, about }
 let shownName = "", shownKey = "";
-let mockupSet = 0;    // the mockups the typed text is about
+let prototypeSet = 0;    // the prototype the typed text is about
 
 function viewName(state) {
   if (state.status === "done" || state.status === "stopped") return state.status;
@@ -14,12 +14,12 @@ function viewName(state) {
     if (state.question) return "question";
     if (state.askZip) return "askZip";
   }
-  if (state.mockups) return "mockups";
+  if (state.prototype) return "prototype";
   if (state.docs && state.phase === "description") return "description";
   return state.docs ? "diagram" : "empty";
 }
 
-const contentViews = { mockups: mockupsView, diagram: diagramView }; // they stay, and are brought up to date
+const contentViews = { prototype: prototypeView, diagram: diagramView }; // they stay, and are brought up to date
 
 function drawMiddle(state) {
   const name = viewName(state), key = contentViews[name] ? name : [name, state.ask, state.phase, state.chat].join("|");
@@ -47,11 +47,11 @@ function redrawMiddle() {
 
 function render(newest) {
   const state = current = shownState(newest);
-  if ((state.mockupSet || 0) !== mockupSet) {
-    mockupSet = state.mockupSet || 0;
+  if ((state.prototypeSet || 0) !== prototypeSet) {
+    prototypeSet = state.prototypeSet || 0;
     for (const step of chatSteps) { delete drafts[step]; delete attached[step]; }
     boxStep = ""; // the box is filled again
-    forgetMockupPlace();
+    forgetPrototypePlace();
     shownKey = "";
   }
   drawSteps(state);
@@ -100,7 +100,7 @@ function escapePressed(mayStop) {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing) escapePressed(true);
-  if (e.key?.toLowerCase() === "i" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && shownName === "mockups") {
+  if (e.key?.toLowerCase() === "i" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && shownName === "prototype") {
     e.preventDefault();
     toggleMode();
   }

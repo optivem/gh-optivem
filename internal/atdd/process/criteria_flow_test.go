@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	writer        = "acceptance-criteria-writer"
-	draftCriteria = "Feature: Checkout\n  Rule: The fee is $6 per order\n\n    Scenario: one fee for the whole order\n      Given 3 items\n      When I check out\n      Then the delivery fee is $6"
-	draftMockup   = "Shows the fee:\n\n```\nDelivery fee: $6\n```"
-	fullDraft     = "## UI Mockups\n\n" + draftMockup + "\n\n## Open Questions\n\n- Is the fee taxed?\n\n## Acceptance Criteria\n\n" + draftCriteria + "\n"
+	writer         = "acceptance-criteria-writer"
+	draftCriteria  = "Feature: Checkout\n  Rule: The fee is $6 per order\n\n    Scenario: one fee for the whole order\n      Given 3 items\n      When I check out\n      Then the delivery fee is $6"
+	draftPrototype = "Shows the fee:\n\n```\nDelivery fee: $6\n```"
+	fullDraft      = "## UI Prototype\n\n" + draftPrototype + "\n\n## Open Questions\n\n- Is the fee taxed?\n\n## Acceptance Criteria\n\n" + draftCriteria + "\n"
 )
 
 // discoveredStory is a story in Business Needs Discovered with its example map.
@@ -31,9 +31,9 @@ func discoveredStory(t *testing.T) *bodyTracker {
 // setDraft replaces the draft in the writer's working file.
 func setDraft(t *testing.T, ctx *statemachine.Context, draft string) {
 	t.Helper()
-	above, _, ok := strings.Cut(readWorkingFile(t, ctx), "## UI Mockups\n")
+	above, _, ok := strings.Cut(readWorkingFile(t, ctx), "## UI Prototype\n")
 	if !ok {
-		t.Fatal("the working file has no place for the mockups")
+		t.Fatal("the working file has no place for the prototype")
 	}
 	writeWorkingFile(t, ctx, above+draft)
 }
@@ -45,7 +45,7 @@ func writes(t *testing.T, drafts ...string) map[string]func(int, *statemachine.C
 	}}
 }
 
-// The writer gets the example map and nothing else of the ticket; its mockups
+// The writer gets the example map and nothing else of the ticket; its prototype
 // and criteria become one marked comment and the story is Acceptance Criteria
 // Drafted (optivem/gh-optivem#592).
 func TestWriteAcceptanceCriteria_DraftsFromTheExampleMap(t *testing.T) {
@@ -75,7 +75,7 @@ func TestWriteAcceptanceCriteria_DraftsFromTheExampleMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := tracker.CriteriaDraft{Mockups: draftMockup, OpenQuestions: "Is the fee taxed?", Criteria: strings.Replace(draftCriteria, "    Scenario:", "    @UC-012\n    Scenario:", 1)}
+	want := tracker.CriteriaDraft{Prototype: draftPrototype, OpenQuestions: "Is the fee taxed?", Criteria: strings.Replace(draftCriteria, "    Scenario:", "    @UC-012\n    Scenario:", 1)}
 	if d != want {
 		t.Errorf("draft %+v\nwant %+v", d, want)
 	}
@@ -94,7 +94,7 @@ func TestWriteAcceptanceCriteria_ChecksTheDraft(t *testing.T) {
 		"a rule of its own":           {fullDraft + "\n  Rule: Fees are waived over $100\n    Scenario: waived\n      Then the fee is $0\n", `the rule "Fees are waived over $100" is not in the example map`},
 		"a rule with no scenario":     {edit(draftCriteria, "Feature: x\n  Scenario: a\n    Given b\n  Rule: The fee is $6 per order"), "has no scenario"},
 		"not Gherkin":                 {edit("Given 3 items", "Gven 3 items"), "not valid"},
-		"a UI with no mockup":         {edit(draftMockup, ""), "no UI mockup"},
+		"a UI with no prototype":      {edit(draftPrototype, ""), "no UI prototype"},
 		"a heading that is not there": {edit("## Open Questions\n", ""), `no "## Open Questions" heading`},
 	} {
 		t.Run(name, func(t *testing.T) {

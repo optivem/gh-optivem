@@ -33,29 +33,29 @@ type Progress struct {
 	// DescriptionReopened records that the user went back to the description: it
 	// needs approval also when its text is as it was.
 	DescriptionReopened bool `yaml:"description-reopened,omitempty"`
-	// MockupGenerated records that the mockups are ready for approval: the
-	// mockup agent has produced output, or the user wants their own used as
-	// they are. It is stored rather than derived from docs/mockups, which also
+	// PrototypeGenerated records that the prototype is ready for approval: the
+	// prototype agent has produced output, or the user wants their own used as
+	// they are. It is stored rather than derived from docs/prototype, which also
 	// holds the user's own mockups the agent still has to build on.
-	MockupGenerated bool `yaml:"mockup-generated,omitempty"`
-	// MockupsByAgent records that the mockup agent made or changed the mockups,
+	PrototypeGenerated bool `yaml:"prototype-generated,omitempty"`
+	// PrototypeByAgent records that the prototype agent made or changed the prototype,
 	// also in a run that failed, so they must have RoutesFile. The user's own
-	// mockups used as they are need none.
-	MockupsByAgent bool `yaml:"mockups-by-agent,omitempty"`
-	// Outdated lists the phases whose output on disk was made from mockups
-	// that were replaced since: their agent runs again.
+	// prototype used as they are need none.
+	PrototypeByAgent bool `yaml:"prototype-by-agent,omitempty"`
+	// Outdated lists the phases whose output on disk was made from a prototype
+	// that was replaced since: their agent runs again.
 	Outdated []Phase `yaml:"outdated,omitempty"`
 	// UseCases holds the approval of each use case on its own, by its UC-NNN
 	// id; its fingerprint covers only that use case's narrative.
 	UseCases map[string]Approval `yaml:"use-cases,omitempty"`
-	// OldMockups lists the use cases that are not approved and were written
-	// from mockups that were changed since. Approving one, or writing it
+	// OldPrototype lists the use cases that are not approved and were written
+	// from a prototype that was changed since. Approving one, or writing it
 	// again, takes it off the list.
-	OldMockups []string `yaml:"use-cases-from-old-mockups,omitempty"`
+	OldPrototype []string `yaml:"use-cases-from-old-prototype,omitempty"`
 	// Ticket is the ticket that shows the progress, as owner/repo#number.
 	Ticket string `yaml:"progress-ticket,omitempty"`
 	// converted is true when LoadProgress turned an earlier kickoff's outdated
-	// use cases into OldMockups and the file does not say so yet.
+	// use cases into OldPrototype and the file does not say so yet.
 	converted bool
 }
 
@@ -76,12 +76,6 @@ func LoadProgress(l Layout) (*Progress, error) {
 	if p.Approvals == nil {
 		p.Approvals = map[string]Approval{}
 	}
-	if a, ok := p.Approvals[legacyPrototypePhase]; ok {
-		if _, has := p.Approvals[string(PhaseMockup)]; !has {
-			p.Approvals[string(PhaseMockup)] = a
-		}
-		delete(p.Approvals, legacyPrototypePhase)
-	}
 	for k := range p.Approvals {
 		if k == legacyUseCases { // kept until every use case has its own
 			continue
@@ -98,7 +92,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 	if i := slices.Index(p.Outdated, Phase(legacyUseCases)); i >= 0 { // noted for each use case instead
 		p.Outdated = slices.Delete(p.Outdated, i, i+1)
 		p.converted = true
-		if err := p.markOldMockups(l); err != nil {
+		if err := p.markOldPrototype(l); err != nil {
 			return nil, err
 		}
 	}
@@ -108,7 +102,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && !p.MockupGenerated && !p.MockupsByAgent && len(p.Outdated) == 0 && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.OldMockups) == 0 && p.Ticket == "" {
+	if len(p.Approvals) == 0 && !p.PrototypeGenerated && !p.PrototypeByAgent && len(p.Outdated) == 0 && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.OldPrototype) == 0 && p.Ticket == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}
@@ -186,16 +180,16 @@ func (p *Progress) setUseCase(id string, a Approval) {
 		p.UseCases = map[string]Approval{}
 	}
 	p.UseCases[id] = a
-	p.clearOldMockups(id)
+	p.clearOldPrototype(id)
 }
 
-func (p *Progress) clearOldMockups(id string) {
-	p.OldMockups = slices.DeleteFunc(p.OldMockups, func(old string) bool { return old == id })
+func (p *Progress) clearOldPrototype(id string) {
+	p.OldPrototype = slices.DeleteFunc(p.OldPrototype, func(old string) bool { return old == id })
 }
 
-// markOldMockups notes every written use case that is not approved as made
-// from mockups that were changed since.
-func (p *Progress) markOldMockups(l Layout) error {
+// markOldPrototype notes every written use case that is not approved as made
+// from a prototype that was changed since.
+func (p *Progress) markOldPrototype(l Layout) error {
 	files, err := narrativeFiles(l)
 	if err != nil {
 		return err
@@ -205,8 +199,8 @@ func (p *Progress) markOldMockups(l Layout) error {
 		id := narrativeID(rel)
 		if _, ok, err := p.useCaseApproval(l, id, rel); err != nil {
 			return err
-		} else if !ok && !slices.Contains(p.OldMockups, id) {
-			p.OldMockups = append(p.OldMockups, id)
+		} else if !ok && !slices.Contains(p.OldPrototype, id) {
+			p.OldPrototype = append(p.OldPrototype, id)
 		}
 	}
 	return nil
@@ -304,23 +298,23 @@ func (p *Progress) descriptionApproved(l Layout) (bool, error) {
 	return err == nil && fp == p.Description.Fingerprint, err
 }
 
-// withNewMockups is the progress after new mockups took the place of none or
-// of the old ones: they and the diagram need approval again, and the diagram
+// withNewPrototype is the progress after a new prototype took the place of none or
+// of the old one: it and the diagram need approval again, and the diagram
 // is made again when there is one. The approved description stays, and so do the
 // use cases: their approvals hold as long as their files are the same.
-func (p *Progress) withNewMockups(l Layout, ready bool) (Progress, error) {
-	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, DescriptionReopened: p.DescriptionReopened, MockupGenerated: ready,
-		UseCases: maps.Clone(p.UseCases), OldMockups: slices.Clone(p.OldMockups), Ticket: p.Ticket}
+func (p *Progress) withNewPrototype(l Layout, ready bool) (Progress, error) {
+	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, DescriptionReopened: p.DescriptionReopened, PrototypeGenerated: ready,
+		UseCases: maps.Clone(p.UseCases), OldPrototype: slices.Clone(p.OldPrototype), Ticket: p.Ticket}
 	if a, ok := p.Approvals[legacyUseCases]; ok {
 		next.Approvals[legacyUseCases] = a
 	}
-	return next, next.mockupsChanged(l)
+	return next, next.prototypeChanged(l)
 }
 
-// mockupsChanged notes that what was made from the mockups until now does not
+// prototypeChanged notes that what was made from the prototype until now does not
 // come from the current ones: the diagram is made again, and a use case that is
 // not approved is pointed out to the user.
-func (p *Progress) mockupsChanged(l Layout) error {
+func (p *Progress) prototypeChanged(l Layout) error {
 	exists, err := fileExists(l.Abs(l.DiagramFile()))
 	if err != nil {
 		return err
@@ -328,7 +322,7 @@ func (p *Progress) mockupsChanged(l Layout) error {
 	if exists && !slices.Contains(p.Outdated, PhaseDiagram) {
 		p.Outdated = append(p.Outdated, PhaseDiagram)
 	}
-	return p.markOldMockups(l)
+	return p.markOldPrototype(l)
 }
 
 // Invalidate drops the approval of ph and of every later approval phase. The

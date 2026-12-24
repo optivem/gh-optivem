@@ -1,6 +1,6 @@
 // kickoff_commands.go wires `gh optivem kickoff`: the step after `init` that
 // takes a scaffolded repo from the shop sample to the user's own product. One
-// public command resumes at the next incomplete phase (description, mockup,
+// public command resumes at the next incomplete phase (description, prototype,
 // use case diagram); the phases are also reachable through the hidden
 // `kickoff phase <name>` subcommands for tests and debugging. It ends at the
 // approved diagram, where use_case_commands.go goes on.
@@ -54,7 +54,7 @@ One command, run repeatedly: it reads what is already done and continues at the
 next phase. Each phase ends at a checkpoint where you review and approve.
 
   1. description       docs/product.md: a few informal sentences about your product
-  2. mockup            dynamic HTML mockups in docs/mockups/ you can try out; give feedback until you approve it
+  2. prototype            throwaway HTML prototype in docs/prototype/ to agree on the screens, not the start of the product; try it, give feedback until you approve it
   3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): use case table, one diagram per area of the product, external systems
 
 When you approved the diagram, it names the first use case to go on with. Use
@@ -65,10 +65,10 @@ Once every step is approved, 'gh optivem kickoff' opens the page of --ui with
 all steps to look at. It runs no agent and changes nothing until you send a
 change to a step there, or choose "Redo everything".
 
-When there are no mockups yet, kickoff asks whether you already have your own,
+When there is no prototype yet, kickoff asks whether you already have your own,
 in a folder or a .zip file, and whether to use them as they are or to build on
-them (without a terminal: --mockups and --mockups-as-is). '--redo mockup'
-improves the mockups you have; '--redo mockup --from-scratch' lists them,
+them (without a terminal: --mockups and --mockups-as-is). '--redo prototype'
+improves the prototype you have; '--redo prototype --from-scratch' lists its files,
 deletes them once you confirm, and asks the same question again. The use case
 diagram is then made again; use cases you already wrote are left as they are,
 and kickoff names them so you can check them.
@@ -90,7 +90,7 @@ approved. It only shows the progress: editing or closing it changes nothing in
 kickoff, and a failed update is reported without stopping it.
 
 --ui asks the same questions on a page in your browser instead of the terminal:
-you see the steps, review the description, mockups and diagram there,
+you see the steps, review the description, prototype and diagram there,
 and approve or send feedback. The page is served only on this computer, for as
 long as the command runs.`,
 		Example: `  gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
@@ -100,8 +100,8 @@ long as the command runs.`,
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
   gh optivem kickoff --no-commit                  # approve without committing
   gh optivem kickoff --feedback "show the stock on the book page"
-  gh optivem kickoff --redo mockup                # reopen the mockups; later approvals are dropped
-  gh optivem kickoff --redo mockup --from-scratch # delete the mockups and start them again, or switch to your own
+  gh optivem kickoff --redo prototype                # reopen the prototype; later approvals are dropped
+  gh optivem kickoff --redo prototype --from-scratch # delete the prototype and start it again, or switch to your own
   gh optivem kickoff --status                     # show progress only
   gh optivem kickoff remove-sample                # remove the greeting sample once your first story is green`,
 		Args: cobra.NoArgs,
@@ -112,14 +112,14 @@ long as the command runs.`,
 	}
 	cmd.Flags().StringVar(&f.description, "description", "", "Product description (a few informal sentences); written to docs/product.md")
 	cmd.Flags().StringVar(&f.descriptionFile, "description-file", "", "Read the product description from this file (a few sentences, or a raw idea transcript such as a voice note or meeting); written to docs/product.md")
-	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder or .zip file of your own mockups (images or HTML), copied to docs/mockups; the mockups are built on them")
+	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder or .zip file of your own mockups (images or HTML), copied to docs/prototype; the prototype is built on them")
 	cmd.Flags().BoolVar(&f.mockupsAsIs, "mockups-as-is", false, "With --mockups: use your mockups exactly as they are, no agent changes them")
-	cmd.Flags().BoolVar(&f.fromScratch, "from-scratch", false, "With --redo mockup: delete the mockups (your own included, after you confirm) and start them again")
-	cmd.Flags().BoolVar(&f.yes, "yes", false, "With --from-scratch: delete the listed mockups without asking (required without a terminal)")
+	cmd.Flags().BoolVar(&f.fromScratch, "from-scratch", false, "With --redo prototype: delete the prototype (your own mockups included, after you confirm) and start it again")
+	cmd.Flags().BoolVar(&f.yes, "yes", false, "With --from-scratch: delete the listed files without asking (required without a terminal)")
 	cmd.Flags().StringVar(&f.feedback, "feedback", "", "Feedback for the agent of the phase waiting at its checkpoint, in plain language")
 	cmd.Flags().BoolVar(&f.approve, "approve", false, "Approve the phase waiting at its checkpoint without prompting")
 	cmd.Flags().BoolVar(&f.noCommit, "no-commit", false, "Record the approvals of this run without committing the approved files; commit them yourself")
-	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (mockup, use-case-diagram); every later approval is dropped")
+	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (prototype, use-case-diagram); every later approval is dropped")
 	cmd.Flags().BoolVar(&f.autopilot, "autopilot", false, "No longer builds anything: use 'gh optivem use-case' and 'gh optivem implement'")
 	if err := cmd.Flags().MarkHidden("autopilot"); err != nil {
 		panic(err) // the flag is defined on the line above
@@ -315,10 +315,6 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 	root := filepath.Dir(cfgPath)
 	layout := kickoff.Layout{Root: root, UseCases: cfg.UseCasesPath()}
 	if err := kickoff.MigrateLegacyDiagram(layout, cmd.OutOrStdout()); err != nil {
-		return kickoff.Options{}, err
-	}
-
-	if err := kickoff.MigrateLegacyPrototype(layout, cmd.OutOrStdout()); err != nil {
 		return kickoff.Options{}, err
 	}
 

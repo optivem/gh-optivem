@@ -25,7 +25,7 @@ const (
 
 // The draft's headings in the working file, in order.
 const (
-	mockupsHeading   = "## UI Mockups"
+	prototypeHeading = "## UI Prototype"
 	questionsHeading = "## Open Questions"
 	criteriaHeading  = "## Acceptance Criteria"
 )
@@ -34,7 +34,7 @@ const (
 func draftSections(d tracker.CriteriaDraft) string {
 	var b strings.Builder
 	for _, s := range []struct{ heading, text string }{
-		{mockupsHeading, d.Mockups}, {questionsHeading, dashed(nonEmptyLines(d.OpenQuestions))}, {criteriaHeading, d.Criteria},
+		{prototypeHeading, d.Prototype}, {questionsHeading, dashed(nonEmptyLines(d.OpenQuestions))}, {criteriaHeading, d.Criteria},
 	} {
 		b.WriteString(s.heading + "\n")
 		if text := strings.TrimSpace(s.text); text != "" {
@@ -68,7 +68,7 @@ func parseDraft(file string) (tracker.CriteriaDraft, error) {
 		return d, err
 	}
 	d.OpenQuestions = strings.Join(listed(questions), "\n")
-	d.Mockups, err = cut(mockupsHeading)
+	d.Prototype, err = cut(prototypeHeading)
 	return d, err
 }
 
@@ -112,7 +112,7 @@ func (a actions) loadExampleMap(ctx *statemachine.Context) statemachine.Outcome 
 
 // checkDraft is write-acceptance-criteria's CHECK_DRAFT service task. The draft
 // is complete when it holds exactly the map's rules, each with a scenario, in
-// valid Gherkin, and a mockup when the story has a UI. Otherwise the writer
+// valid Gherkin, and a prototype when the story has a UI. Otherwise the writer
 // gets the list of what is wrong.
 func (a actions) checkDraft(ctx *statemachine.Context) statemachine.Outcome {
 	fail := func(err error) statemachine.Outcome {
@@ -134,8 +134,8 @@ func (a actions) checkDraft(ctx *statemachine.Context) statemachine.Outcome {
 		if len(wrong) == 0 {
 			wrong = againstMap(d.Criteria, m)
 		}
-		if ctx.Get(ctxKeyHasUI) == true && d.Mockups == "" {
-			wrong = append(wrong, "the story has a UI, and the draft has no UI mockup")
+		if ctx.Get(ctxKeyHasUI) == true && d.Prototype == "" {
+			wrong = append(wrong, "the story has a UI, and the draft has no UI prototype")
 		}
 	}
 	ctx.Set(CtxKeyDraftComplete, len(wrong) == 0)

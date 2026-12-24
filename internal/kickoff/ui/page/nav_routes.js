@@ -1,7 +1,7 @@
 "use strict";
-// The use cases of the mockups in the left navigation, and the one the user
-// follows: its screens above the mockup, and what to click next. Only this page
-// knows the route; a mockup is told the one element to mark, and says when it
+// The use cases of the prototype in the left navigation, and the one the user
+// follows: its screens above the prototype, and what to click next. Only this page
+// knows the route; a prototype is told the one element to mark, and says when it
 // was clicked.
 
 const screenOf = (step) => {
@@ -25,10 +25,10 @@ const routes = {
   off: false,       // the user is on a page outside the route
   state: null, view: null,
   entries: [],      // [button, who, title] of the use cases
-  path: [], pathKey: "", // the buttons above the mockup, and what they are for
+  path: [], pathKey: "", // the buttons above the prototype, and what they are for
   said: "",
 
-  // draw lists the use cases or the screens. view is what the mockups can do:
+  // draw lists the use cases or the screens. view is what the prototype can do:
   // open(page), use() to click through them, and tell() to mark the next click.
   draw(state, view) {
     this.state = state;
@@ -38,18 +38,18 @@ const routes = {
   },
 
   drawNav() {
-    const { routes: found, routeProblems: problems, mockups } = this.state;
-    mockupNav.draw(mockups, this.view.open);
-    mockupNav.mark(place?.file);
+    const { routes: found, routeProblems: problems, prototype } = this.state;
+    prototypeNav.draw(prototype, this.view.open);
+    prototypeNav.mark(place?.file);
     this.entries = [];
     const top = [];
     if (problems?.length) {
-      top.push(h("div", { className: "warn" }, h("strong", {}, "The use cases don't fit the mockups"),
+      top.push(h("div", { className: "warn" }, h("strong", {}, "The use cases don't fit the prototype"),
         h("ul", {}, problems.map((p) => h("li", {}, p))),
         button("Ask the agent to fix it", () => startMessage("Fix the routes of the use cases."))));
     }
     if (!found) {
-      if (!problems?.length) top.push(h("p", { className: "soft" }, "These mockups come without a list of use cases."));
+      if (!problems?.length) top.push(h("p", { className: "soft" }, "This prototype comes without a list of use cases."));
       $("nav").replaceChildren(...top, ...$("nav").children);
       return;
     }
@@ -105,7 +105,7 @@ const routes = {
     const step = this.chosen.route[at];
     if (step) {
       const screen = screenOf(step);
-      if (hasMockup(screen.file)) this.view.open(screen);
+      if (hasPage(screen.file)) this.view.open(screen);
       else notice(`The screen ${screen.file} of this use case is missing.`);
     }
     this.changed();
@@ -186,8 +186,8 @@ const routes = {
       use.route.forEach((step, at) => {
         const { file } = screenOf(step);
         if (at && screenOf(use.route[at - 1]).file === file) { this.path.at(-1).to = at; return; }
-        const there = hasMockup(file);
-        const b = button(there ? titleOfMockup(file) : file + " (missing)", () => this.go(at));
+        const there = hasPage(file);
+        const b = button(there ? titleOfPage(file) : file + " (missing)", () => this.go(at));
         b.disabled = !there;
         this.path.push({ button: b, from: at, to: at, file });
         if (at) nodes.push(h("span", { ariaHidden: "true" }, "→"));
@@ -210,7 +210,7 @@ const routes = {
     else if (this.ended()) about.textContent = "That is the whole use case. Is anything missing?";
     else if (next) about.replaceChildren("Next: click ", h("mark", {}, next.label));
     else if (this.off || screenOf(use.route[this.at]).file !== place?.file || !after) about.textContent = "You left this use case. Click one of its screens to go back.";
-    else about.textContent = `Next: go to ${titleOfMockup(screenOf(after).file)}. The use case does not say what to click.`;
+    else about.textContent = `Next: go to ${titleOfPage(screenOf(after).file)}. The use case does not say what to click.`;
     if (about.textContent !== this.said) say(this.said = about.textContent);
   },
 

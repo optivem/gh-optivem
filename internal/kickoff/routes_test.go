@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// goodRoutes fits any mockups with an index.html.
+// goodRoutes fits any prototype with an index.html.
 const goodRoutes = `{"actors":[{"name":"Member","useCases":[{"title":"Book Class","route":[{"screen":"index.html"}]}]}]}`
 
 func routesOf(route string) string {
@@ -42,7 +42,7 @@ func TestCheckedRoutes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			l := Layout{Root: t.TempDir()}
 			for f, text := range pages {
-				write(t, l.Root, MockupsDir+"/"+f, text)
+				write(t, l.Root, PrototypeDir+"/"+f, text)
 			}
 			write(t, l.Root, RoutesFile, routesOf(tc.route))
 			r, problems, err := CheckedRoutes(l)
@@ -55,7 +55,7 @@ func TestCheckedRoutes(t *testing.T) {
 
 func TestReadRoutes_AFileThatCantBeUsedIsAnError(t *testing.T) {
 	l := Layout{Root: t.TempDir()}
-	write(t, l.Root, MockupsDir+"/index.html", "x")
+	write(t, l.Root, PrototypeDir+"/index.html", "x")
 	if _, err := ReadRoutes(l); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), RoutesFile) {
 		t.Errorf("missing: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestReadRoutes_AFileThatCantBeUsedIsAnError(t *testing.T) {
 	}
 }
 
-func TestTheMockupAgentMustLeaveTheUseCases(t *testing.T) {
+func TestThePrototypeAgentMustLeaveTheUseCases(t *testing.T) {
 	o, c, _ := newSessionFlow(t)
 	o.Feedback = "make it blue"
 	for name, edit := range map[string]func(){
@@ -140,7 +140,7 @@ func TestRouteProblemsAreToldToTheUserAndTheAgent(t *testing.T) {
 	} {
 		tc.break_()
 		c.edit = func() { write(t, c.root, RoutesFile, goodRoutes) }
-		o.Redo, o.Feedback = PhaseMockup, ""
+		o.Redo, o.Feedback = PhasePrototype, ""
 		run(t, o)
 		if p := c.last(); p.SessionID == "" || !strings.Contains(p.Prompt, tc.want) {
 			t.Errorf("%s: %+v", name, p)
@@ -148,12 +148,12 @@ func TestRouteProblemsAreToldToTheUserAndTheAgent(t *testing.T) {
 	}
 }
 
-func TestTheUseCasesAreApprovedAndCommittedWithTheMockups(t *testing.T) {
+func TestTheUseCasesAreApprovedAndCommittedWithThePrototype(t *testing.T) {
 	o, c, _ := newSessionFlow(t)
 	o.Agents = agentFunc(func(string, map[string]string) error { return nil })
 	o.Approve = true
 	run(t, o)
-	if got := gitRun(t, c.root, "ls-files", MockupsDir); !strings.Contains(got, RoutesFile) {
+	if got := gitRun(t, c.root, "ls-files", PrototypeDir); !strings.Contains(got, RoutesFile) {
 		t.Errorf("committed: %s", got)
 	}
 	write(t, c.root, RoutesFile, strings.Replace(goodRoutes, "Book Class", "Cancel Class", 1))
@@ -161,7 +161,7 @@ func TestTheUseCasesAreApprovedAndCommittedWithTheMockups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, err := Detect(o.Layout, prog); err != nil || st.Next != PhaseMockup {
+	if st, err := Detect(o.Layout, prog); err != nil || st.Next != PhasePrototype {
 		t.Errorf("a changed list keeps the approval: %+v %v", st, err)
 	}
 }
@@ -180,7 +180,7 @@ func TestOwnMockupsAsIsNeedNoUseCases(t *testing.T) {
 
 func TestThePromptsUseTheListOfUseCases(t *testing.T) {
 	l := Layout{Root: t.TempDir()}
-	write(t, l.Root, MockupsDir+"/index.html", "x")
+	write(t, l.Root, PrototypeDir+"/index.html", "x")
 	for name, wants := range map[string][]string{
 		AgentPrototyper:    {"Also write `" + RoutesFile + "`", "each screen exists once"},
 		AgentDiagramWriter: {"`" + RoutesFile + "`", "**start from it**"},
@@ -212,17 +212,17 @@ func TestALostListStaysAnErrorAfterARestart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o, c, out := newSessionFlow(t)
 			if own {
-				o.FromScratch, o.Redo, o.Yes = true, PhaseMockup, true
+				o.FromScratch, o.Redo, o.Yes = true, PhasePrototype, true
 				o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
 				run(t, o)
 				o.FromScratch, o.Redo, o.Yes, o.Mockups, o.MockupsAsIs = false, "", false, "", false
 				if len(c.runs) != 1 {
-					t.Fatal("an agent ran on mockups that are used as they are")
+					t.Fatal("an agent ran on prototype that are used as they are")
 				}
 			}
 			c.noRoutes = true
 			c.edit = func() {
-				write(t, c.root, MockupsDir+"/index.html", "blue")
+				write(t, c.root, PrototypeDir+"/index.html", "blue")
 				if err := os.Remove(o.Layout.Abs(RoutesFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					t.Error(err)
 				}
@@ -245,13 +245,13 @@ func TestALostListStaysAnErrorAfterARestart(t *testing.T) {
 			o.Approve, c.noRoutes = false, false
 			out.Reset()
 			run(t, o)
-			if len(c.runs) != runs+1 || !strings.Contains(c.last().Prompt, "Write "+RoutesFile+" again") || !strings.Contains(out.String(), "use cases of the mockups are lost") {
+			if len(c.runs) != runs+1 || !strings.Contains(c.last().Prompt, "Write "+RoutesFile+" again") || !strings.Contains(out.String(), "use cases of the prototype are lost") {
 				t.Errorf("the agent did not write the list again: %d runs\n%s", len(c.runs)-runs, out)
 			}
 			o.Approve = true
 			c.edit = func() { write(t, c.root, o.Layout.DiagramFile(), useCaseDiagram) }
 			run(t, o)
-			if got := gitRun(t, c.root, "ls-files", MockupsDir); !strings.Contains(got, RoutesFile) {
+			if got := gitRun(t, c.root, "ls-files", PrototypeDir); !strings.Contains(got, RoutesFile) {
 				t.Errorf("committed: %s", got)
 			}
 		})
@@ -277,13 +277,13 @@ func TestAnApprovalNeedsTheListOfTheAgent(t *testing.T) {
 
 func TestOwnMockupsStayTheUsersWhenTheAgentChangedNothing(t *testing.T) {
 	o, c, _ := newSessionFlow(t)
-	o.FromScratch, o.Redo, o.Yes = true, PhaseMockup, true
+	o.FromScratch, o.Redo, o.Yes = true, PhasePrototype, true
 	o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
 	run(t, o)
 	o.FromScratch, o.Redo, o.Yes, o.Mockups, o.MockupsAsIs = false, "", false, "", false
 	o.Feedback = "make it blue"
 	o.Agents = agentFunc(func(string, map[string]string) error {
-		if !mustLoadProgress(t, o.Layout).MockupsByAgent {
+		if !mustLoadProgress(t, o.Layout).PrototypeByAgent {
 			t.Error("not noted before the agent runs")
 		}
 		return errors.New("stopped")
@@ -296,7 +296,7 @@ func TestOwnMockupsStayTheUsersWhenTheAgentChangedNothing(t *testing.T) {
 	if err := Run(context.Background(), o); err != nil && strings.Contains(err.Error(), "not approved") {
 		t.Errorf("own mockups can't be approved: %v", err)
 	}
-	if _, ok := mustLoadProgress(t, o.Layout).Approvals[string(PhaseMockup)]; !ok {
+	if _, ok := mustLoadProgress(t, o.Layout).Approvals[string(PhasePrototype)]; !ok {
 		t.Errorf("not approved in %s", c.root)
 	}
 }

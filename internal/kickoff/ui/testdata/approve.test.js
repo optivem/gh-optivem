@@ -7,17 +7,17 @@ const settled = () => new Promise(setImmediate);
 
 (async () => {
   const b = browser.open({ "index.html": () => {} }), $ = (id) => b.document.getElementById(id);
-  const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, mark: "1", chat: true, commits: true, messages: [],
-    files: ["docs/mockups/ (11 files)", "gh-optivem-progress.yaml"], mockups: [{ file: "index.html", title: "Home", group: "General", start: true }], ...more });
+  const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "prototype", steps: [], log: [], prototypeUrl: browser.prototype, mark: "1", chat: true, commits: true, messages: [],
+    files: ["docs/prototype/ (11 files)", "gh-optivem-progress.yaml"], prototype: [{ file: "index.html", title: "Home", group: "General", start: true }], ...more });
   const approve = () => $("approve").querySelector("button");
   const go = () => $("ask").querySelectorAll("button")[1];
 
   b.render(state());
-  assert.equal(approve().textContent, "Approve the mockups");
+  assert.equal(approve().textContent, "Approve the prototype");
   approve().click();
   assert.equal($("ask").open, true);
   assert.deepEqual(b.calls, [], "it was approved without the popup");
-  assert.match($("ask").textContent, /Approve the mockups\?.*Nothing is pushed\..*docs\/mockups\/ \(11 files\).*gh-optivem-progress\.yaml/);
+  assert.match($("ask").textContent, /Approve the prototype\?.*Nothing is pushed\..*docs\/prototype\/ \(11 files\).*gh-optivem-progress\.yaml/);
   assert.equal(b.document.activeElement, go());
   go().click();
   await settled();
@@ -44,7 +44,7 @@ const settled = () => new Promise(setImmediate);
   assert.equal(go().textContent, "Approve");
 
   // The edited description goes with its approval.
-  b.render(state({ version: 5, ask: 3, phase: "description", chat: false, mockups: null, docs: [{ path: "docs/product.md", text: "A shop" }] }));
+  b.render(state({ version: 5, ask: 3, phase: "description", chat: false, prototype: null, docs: [{ path: "docs/product.md", text: "A shop" }] }));
   $("text").value = "A shop for books";
   $("text").oninput();
   approve().click();

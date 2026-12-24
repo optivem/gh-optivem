@@ -37,14 +37,14 @@ const secretHeader = "X-Kickoff-Secret"
 // pollWait is how long a state request waits for a change.
 const pollWait = 25 * time.Second
 
-// server is the review page and the mockups, each on its own port and so its
-// own origin: the scripts of a mockup can't reach the review page.
+// server is the review page and the prototype, each on its own port and so its
+// own origin: the scripts of a prototype can't reach the review page.
 type server struct {
-	session *session
-	url     string // the page's address, with the secret after the #
-	secret  string
-	review  *http.Server
-	mockups *http.Server
+	session   *session
+	url       string // the page's address, with the secret after the #
+	secret    string
+	review    *http.Server
+	prototype *http.Server
 
 	uploads sync.RWMutex // read-locked while a zip is received
 	closed  bool         // no more uploads
@@ -64,29 +64,29 @@ func startServer(l kickoff.Layout, fail func(error)) (*server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start the review page: %w", err)
 	}
-	mockupsL, err := listen("tcp", "127.0.0.1:0")
+	prototypeL, err := listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		reviewL.Close()
-		return nil, fmt.Errorf("start the mockups' address: %w", err)
+		return nil, fmt.Errorf("start the prototype's address: %w", err)
 	}
-	reviewURL, mockupsURL := "http://"+reviewL.Addr().String(), "http://"+mockupsL.Addr().String()
-	session, err := newSession(l, mockupsURL)
+	reviewURL, prototypeURL := "http://"+reviewL.Addr().String(), "http://"+prototypeL.Addr().String()
+	session, err := newSession(l, prototypeURL)
 	if err != nil {
-		return nil, errors.Join(err, reviewL.Close(), mockupsL.Close())
+		return nil, errors.Join(err, reviewL.Close(), prototypeL.Close())
 	}
 	s := &server{session: session, secret: hex.EncodeToString(raw)}
 	// The part after the # stays in the browser: it is in no request, no log
 	// and no referrer.
 	s.url = reviewURL + "/#" + s.secret
-	s.review = &http.Server{Handler: onlyHost(reviewL.Addr().String(), s.reviewHandler(reviewURL, mockupsURL)), ReadHeaderTimeout: 10 * time.Second}
-	s.mockups = &http.Server{Handler: onlyHost(mockupsL.Addr().String(), mockupsHandler(l, reviewURL)), ReadHeaderTimeout: 10 * time.Second}
+	s.review = &http.Server{Handler: onlyHost(reviewL.Addr().String(), s.reviewHandler(reviewURL, prototypeURL)), ReadHeaderTimeout: 10 * time.Second}
+	s.prototype = &http.Server{Handler: onlyHost(prototypeL.Addr().String(), prototypeHandler(l, reviewURL)), ReadHeaderTimeout: 10 * time.Second}
 	serve := func(srv *http.Server, l net.Listener, what string) {
 		if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 			fail(fmt.Errorf("the local server of %s stopped working: %w; approved steps are kept, run `gh optivem kickoff --ui` again to continue", what, err))
 		}
 	}
 	go serve(s.review, reviewL, "the review page")
-	go serve(s.mockups, mockupsL, "the mockups")
+	go serve(s.prototype, prototypeL, "the prototype")
 	return s, nil
 }
 
@@ -94,7 +94,7 @@ func startServer(l kickoff.Layout, fail func(error)) (*server, error) {
 func (s *server) close() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	for _, srv := range []*http.Server{s.review, s.mockups} {
+	for _, srv := range []*http.Server{s.review, s.prototype} {
 		if srv.Shutdown(ctx) != nil {
 			srv.Close()
 		}
@@ -116,7 +116,7 @@ func onlyHost(host string, next http.Handler) http.Handler {
 	})
 }
 
-func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
+func (s *server) reviewHandler(self, prototypeURL string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { servePage(w, "index.html") })
 	mux.HandleFunc("GET /{file}", func(w http.ResponseWriter, r *http.Request) { servePage(w, r.PathValue("file")) })
@@ -126,7 +126,7 @@ func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
 	mux.HandleFunc("POST /api/message", s.withSecret(self, s.postMessage))
 	mux.HandleFunc("POST /api/halt", s.withSecret(self, s.postHalt))
 	mux.HandleFunc("POST /api/mockups", s.withSecret(self, s.postMockups))
-	policy := "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src " + mockupsURL +
+	policy := "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src " + prototypeURL +
 		"; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", policy)
@@ -139,7 +139,7 @@ func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
 // servePage serves one file of the page folder; a new file there needs no
 // change here.
 func servePage(w http.ResponseWriter, name string) {
-	kind := mockupTypes[path.Ext(name)]
+	kind := prototypeTypes[path.Ext(name)]
 	data, err := page.ReadFile("page/" + name)
 	if err != nil || kind == "" {
 		http.Error(w, "there is no such file on this page", http.StatusNotFound)
@@ -235,30 +235,30 @@ func (s *server) postAnswer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// mockupTypes are set explicitly: on Windows the registry can give .js or
+// prototypeTypes are set explicitly: on Windows the registry can give .js or
 // .css a type the browser refuses.
-var mockupTypes = map[string]string{
+var prototypeTypes = map[string]string{
 	".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
 	".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
 }
 
-// mockupsHandler serves the files in docs/mockups and nothing else: os.Root
+// prototypeHandler serves the files in docs/prototype and nothing else: os.Root
 // refuses a path or a link that leads outside the folder, and the folder
 // itself must not be a link. Its pages get the script that points at parts on the way.
-func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
+func prototypeHandler(l kickoff.Layout, reviewURL string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "read only", http.StatusMethodNotAllowed)
 			return
 		}
-		if err := kickoff.RefuseLinkedMockups(l); err != nil {
+		if err := kickoff.RefuseLinkedPrototype(l); err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
 		// Opened per request: an open folder can't be replaced on Windows.
-		root, err := os.OpenRoot(l.Abs(kickoff.MockupsDir))
+		root, err := os.OpenRoot(l.Abs(kickoff.PrototypeDir))
 		if err != nil {
-			http.Error(w, "no mockups yet", http.StatusNotFound)
+			http.Error(w, "no prototype yet", http.StatusNotFound)
 			return
 		}
 		defer root.Close()
@@ -266,7 +266,7 @@ func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
 		if servePointed(w, r, root, reviewURL) {
 			return
 		}
-		if t := mockupTypes[strings.ToLower(path.Ext(r.URL.Path))]; t != "" {
+		if t := prototypeTypes[strings.ToLower(path.Ext(r.URL.Path))]; t != "" {
 			w.Header().Set("Content-Type", t)
 		}
 		http.FileServerFS(root.FS()).ServeHTTP(w, r)
@@ -276,13 +276,13 @@ func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
 // generalGroup holds the pages that name no kind of user.
 const generalGroup = "General"
 
-// mockupFiles lists the pages and images in docs/mockups, grouped by kind of
+// prototypePages lists the pages and images in docs/prototype, grouped by kind of
 // user: the general group first, then the others in the order of their pages.
-func mockupFiles(l kickoff.Layout) ([]mockup, error) {
-	if err := kickoff.RefuseLinkedMockups(l); err != nil {
+func prototypePages(l kickoff.Layout) ([]prototypePage, error) {
+	if err := kickoff.RefuseLinkedPrototype(l); err != nil {
 		return nil, err
 	}
-	dir := l.Abs(kickoff.MockupsDir)
+	dir := l.Abs(kickoff.PrototypeDir)
 	var files []string
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
@@ -299,7 +299,7 @@ func mockupFiles(l kickoff.Layout) ([]mockup, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list the mockups: %w", err)
+		return nil, fmt.Errorf("list the prototype: %w", err)
 	}
 	rank := func(f string) int {
 		switch {
@@ -313,14 +313,14 @@ func mockupFiles(l kickoff.Layout) ([]mockup, error) {
 		return 3
 	}
 	sort.SliceStable(files, func(i, j int) bool { return rank(files[i]) < rank(files[j]) })
-	pages := make([]mockup, 0, len(files))
+	pages := make([]prototypePage, 0, len(files))
 	groups := []string{generalGroup}
 	for i, f := range files {
-		m := mockup{File: f, Title: f, Group: generalGroup, Start: i == 0}
+		m := prototypePage{File: f, Title: f, Group: generalGroup, Start: i == 0}
 		if rank(f) < 3 {
 			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
 			if err != nil {
-				return nil, fmt.Errorf("read the title of the mockup %s: %w", f, err)
+				return nil, fmt.Errorf("read the title of the prototype %s: %w", f, err)
 			}
 			if t := pageTitle(string(data)); t != "" {
 				m.Title = t

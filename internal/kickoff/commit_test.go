@@ -55,7 +55,7 @@ func TestRun_CommitsEachStepOnApprovalAndSaysSoFirst(t *testing.T) {
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	want := "scaffold\nKickoff: approve description\nKickoff: approve mockup\nKickoff: approve use-case-diagram"
+	want := "scaffold\nKickoff: approve description\nKickoff: approve prototype\nKickoff: approve use-case-diagram"
 	if got := subjects(t, root); got != want {
 		t.Fatalf("commits:\n%s\nwant:\n%s", got, want)
 	}
@@ -70,15 +70,15 @@ func TestRun_CommitsEachStepOnApprovalAndSaysSoFirst(t *testing.T) {
 	if got := gitRun(t, root, "status", "--porcelain", "--", "staged.txt", "system-test"); got != "A  staged.txt\n M system-test/own.ts" {
 		t.Errorf("own work was touched: %q", got)
 	}
-	announced := strings.Index(out.String(), "Committing the approved mockup: ")
-	if done := strings.Index(out.String(), `"Kickoff: approve mockup"`); announced < 0 || done < announced {
+	announced := strings.Index(out.String(), "Committing the approved prototype: ")
+	if done := strings.Index(out.String(), `"Kickoff: approve prototype"`); announced < 0 || done < announced {
 		t.Errorf("commit not announced first:\n%s", out.String())
 	}
 }
 
 func TestRun_UnapprovedOutputIsNotCommitted(t *testing.T) {
 	var out bytes.Buffer
-	o, _, root := newCommitFlow(t, &out, "y\n\n") // approve the description, stop at the mockups
+	o, _, root := newCommitFlow(t, &out, "y\n\n") // approve the description, stop at the prototype
 	write(t, root, ProductFile, "An online shop for a small bookstore where customers order books.")
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestRun_NonInteractiveUnapprovedDescriptionStops(t *testing.T) {
 	if !strings.Contains(out.String(), "--approve") {
 		t.Errorf("the stop does not say how to approve:\n%s", out.String())
 	}
-	// --approve covers the description only, not the mockups made after it.
+	// --approve covers the description only, not the prototype made after it.
 	o.Approve = true
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestRun_NonInteractiveUnapprovedDescriptionStops(t *testing.T) {
 
 func TestRun_DescriptionEditedAtALaterCheckpointIsAskedAbout(t *testing.T) {
 	var out bytes.Buffer
-	o, fa, root := newCommitFlow(t, &out, "y\ny\n\n") // description, mockups, then stop at the edited description
+	o, fa, root := newCommitFlow(t, &out, "y\ny\n\n") // description, prototype, then stop at the edited description
 	write(t, root, ProductFile, shopDescription)
 	generate := fa.onRun
 	fa.onRun = func(name string) {
@@ -161,7 +161,7 @@ func TestRun_DescriptionEditedAtALaterCheckpointIsAskedAbout(t *testing.T) {
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.HasPrefix(got, "Kickoff: approve mockup") || strings.Contains(got, ProductFile) {
+	if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.HasPrefix(got, "Kickoff: approve prototype") || strings.Contains(got, ProductFile) {
 		t.Fatalf("last commit:\n%s", got)
 	}
 	if got := gitRun(t, root, "status", "--porcelain", "--", ProductFile); got != "M "+ProductFile {
@@ -184,17 +184,18 @@ func TestGitCommitter_CommitsAnAlreadyStagedDeletion(t *testing.T) {
 func TestPhaseFiles_IncludesTheRemovalOfMovedFiles(t *testing.T) {
 	var out bytes.Buffer
 	o, _, root := newCommitFlow(t, &out, "")
-	write(t, root, LegacyPrototypeDir+"/index.html", "proto")
-	gitRun(t, root, "add", LegacyPrototypeDir)
-	gitRun(t, root, "commit", "-q", "-m", "legacy", "--", LegacyPrototypeDir)
-	if err := os.Rename(filepath.Join(root, LegacyPrototypeDir), filepath.Join(root, MockupsDir)); err != nil {
+	write(t, root, LegacyDiagramFile, "old")
+	write(t, root, o.Layout.DiagramFile(), "new")
+	gitRun(t, root, "add", LegacyDiagramFile)
+	gitRun(t, root, "commit", "-q", "-m", "legacy", "--", LegacyDiagramFile)
+	if err := os.Remove(filepath.Join(root, filepath.FromSlash(LegacyDiagramFile))); err != nil {
 		t.Fatal(err)
 	}
-	files, err := phaseFiles(o, PhaseMockup)
+	files, err := phaseFiles(o, PhaseDiagram)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(files, " "); !strings.Contains(got, LegacyPrototypeDir+"/index.html") || !strings.Contains(got, MockupsDir+"/index.html") {
+	if got := strings.Join(files, " "); !strings.Contains(got, LegacyDiagramFile) || !strings.Contains(got, o.Layout.DiagramFile()) {
 		t.Fatalf("files %q", got)
 	}
 }

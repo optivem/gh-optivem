@@ -1,6 +1,6 @@
 "use strict";
-// The use cases of the mockups: the list, following a route click by click,
-// leaving it, and what the page says when a route doesn't fit the mockups.
+// The use cases of the prototype: the list, following a route click by click,
+// leaving it, and what the page says when a route doesn't fit the prototype.
 const assert = require("node:assert/strict");
 const browser = require("./browser.js");
 
@@ -11,7 +11,7 @@ const pages = () => ({
   "done.html": (add) => { add("button", { id: "print", text: "Print", box: [0, 40, 80, 30] }); },
 });
 const titles = { "index.html": "Shop", "books.html": "Books", "book.html": "Book", "done.html": "Ordered" };
-const mockups = Object.keys(titles).map((file, i) => ({ file, title: titles[file], group: "General", start: i === 0 }));
+const prototype = Object.keys(titles).map((file, i) => ({ file, title: titles[file], group: "General", start: i === 0 }));
 const order = { title: "Place Order", route: [
   { screen: "books.html?state=full", clicks: [{ element: "list", label: "a <b>book</b>" }] },
   { screen: "book.html", clicks: [{ element: "count", label: "Quantity" }, { element: "order", label: "Order" }] },
@@ -19,7 +19,7 @@ const order = { title: "Place Order", route: [
 ] };
 const price = { title: "Change Price", route: [{ screen: "gone.html", clicks: [{ element: "x", label: "X" }] }, { screen: "book.html" }] };
 const list = { actors: [{ name: "Customer", useCases: [order] }, { name: "Shop owner", useCases: [price] }] };
-const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, mockups, routes: list, messages: [], mark: "1", chat: true, ...more });
+const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "prototype", steps: [], log: [], prototypeUrl: browser.prototype, prototype, routes: list, messages: [], mark: "1", chat: true, ...more });
 
 function start(more) {
   const b = browser.open(pages());
@@ -28,8 +28,8 @@ function start(more) {
   b.words = () => b.document.querySelector("#tools p").textContent;
   b.nav = () => b.document.querySelectorAll("#nav button").map((e) => e.textContent);
   b.path = () => (b.document.getElementById("path").hidden ? null : b.document.querySelectorAll("#path button").map((e) => (e.getAttribute("aria-current") ? "*" : "") + e.textContent));
-  // A click of the user on an element of the mockup.
-  b.click = (id) => { const el = b.mockup().root.querySelectorAll("*").find((e) => e.id === id); b.mockup().fire("click", { composedPath: () => [el] }); };
+  // A click of the user on an element of the prototype.
+  b.click = (id) => { const el = b.prototype().root.querySelectorAll("*").find((e) => e.id === id); b.prototype().fire("click", { composedPath: () => [el] }); };
   b.notice = () => b.document.getElementById("notice").textContent;
   return b;
 }
@@ -43,50 +43,50 @@ function start(more) {
   assert.deepEqual(b.nav(), ["Use cases", "Screens", "Shop", "Books", "Book", "Ordered"]);
   assert.equal(b.document.activeElement.textContent, "Screens", "the keyboard's place is lost");
   b.press("Books");
-  assert.equal(b.mockup().file, "books.html");
+  assert.equal(b.prototype().file, "books.html");
   b.press("Use cases");
   assert.ok(b.button("Place Order"));
 }
 
 { // Following a route to its end.
   const b = start();
-  assert.equal(b.mockup().shade(), "block", "a click points at a part");
+  assert.equal(b.prototype().shade(), "block", "a click points at a part");
   b.press("Place Order");
   assert.equal(b.loads.at(-1), "/books.html?state=full");
-  assert.equal(b.mockup().shade(), "none", "a click uses the mockup");
+  assert.equal(b.prototype().shade(), "none", "a click uses the prototype");
   assert.deepEqual(b.path(), ["*Books", "Book", "Ordered", "Leave the use case"]);
   assert.equal(b.words(), "Next: click a <b>book</b>");
   assert.equal(b.document.querySelector("#tools mark").textContent, "a <b>book</b>");
   assert.equal(b.document.getElementById("live").textContent, "Next: click a <b>book</b>");
-  assert.equal(b.mockup().next(), "0,100");
+  assert.equal(b.prototype().next(), "0,100");
   assert.equal(b.button("Place Order").getAttribute("aria-current"), "page");
 
   // The last click of a screen counts when the next one opens.
   b.click("list");
   assert.equal(b.words(), "Next: click a <b>book</b>");
-  b.mockup().go("book.html?id=7");
+  b.prototype().go("book.html?id=7");
   assert.deepEqual(b.path(), ["Books", "*Book", "Ordered", "Leave the use case"]);
-  assert.equal(b.mockup().next(), "0,60");
+  assert.equal(b.prototype().next(), "0,60");
   b.click("order"); // not the marked one
   assert.equal(b.words(), "Next: click Quantity");
   b.click("count");
   assert.equal(b.words(), "Next: click Order");
-  assert.equal(b.mockup().next(), "0,100");
+  assert.equal(b.prototype().next(), "0,100");
 
   // While the user points, nothing is marked.
   b.press("Point at it");
-  assert.equal(b.mockup().next(), "");
+  assert.equal(b.prototype().next(), "");
   assert.match(b.words(), /Click a part to talk about it/);
   b.press("Try it");
-  assert.equal(b.mockup().next(), "0,100");
+  assert.equal(b.prototype().next(), "0,100");
 
   b.click("order");
-  b.mockup().go("done.html");
+  b.prototype().go("done.html");
   assert.equal(b.words(), "Next: click Print");
   b.click("print");
   assert.equal(b.words(), "That is the whole use case. Is anything missing?");
-  assert.equal(b.mockup().next(), "");
-  b.mockup().go("books.html"); // where the last click may lead
+  assert.equal(b.prototype().next(), "");
+  b.prototype().go("books.html"); // where the last click may lead
   assert.equal(b.words(), "That is the whole use case. Is anything missing?");
 
   // Again from one of its screens.
@@ -97,18 +97,18 @@ function start(more) {
 { // Leaving the route, and going back to it.
   const b = start();
   b.press("Place Order");
-  b.mockup().go("index.html");
+  b.prototype().go("index.html");
   assert.equal(b.words(), "You left this use case. Click one of its screens to go back.");
-  assert.equal(b.mockup().next(), "");
+  assert.equal(b.prototype().next(), "");
   b.press("Books");
-  assert.equal(b.mockup().file, "books.html");
+  assert.equal(b.prototype().file, "books.html");
   assert.equal(b.words(), "Next: click a <b>book</b>");
   b.press("Screens"); // the plain list has no route
-  assert.deepEqual([b.path(), b.mockup().next(), b.words()], [null, "", "Click through it as a real user would."]);
+  assert.deepEqual([b.path(), b.prototype().next(), b.words()], [null, "", "Click through it as a real user would."]);
   b.press("Use cases");
   assert.equal(b.words(), "Next: click a <b>book</b>");
   b.press("Leave the use case");
-  assert.deepEqual([b.path(), b.mockup().next(), b.words()], [null, "", "Click through it as a real user would."]);
+  assert.deepEqual([b.path(), b.prototype().next(), b.words()], [null, "", "Click through it as a real user would."]);
   assert.equal(b.button("Place Order").getAttribute("aria-current"), null);
 }
 
@@ -116,7 +116,7 @@ function start(more) {
   // follows the new list otherwise.
   const b = start();
   b.press("Place Order");
-  b.mockup().go("book.html");
+  b.prototype().go("book.html");
   b.click("count");
   b.render(state({ version: 2, mark: "2" }));
   assert.equal(b.words(), "Next: click Order");
@@ -144,23 +144,23 @@ function start(more) {
   assert.match(b.notice(), /The screen gone\.html of this use case is missing/);
   assert.deepEqual(b.path(), ["gone.html (missing)", "Book", "Leave the use case"]);
   b.press("Book");
-  assert.equal(b.mockup().file, "book.html");
+  assert.equal(b.prototype().file, "book.html");
   b.press("Ask the agent to fix it");
   assert.match(b.document.getElementById("draft").value, /Fix the routes/);
 }
 
-{ // Mockups without a list, such as the user's own: the plain list of screens.
+{ // Prototype without a list, such as the user's own: the plain list of screens.
   const b = start({ routes: undefined });
   assert.deepEqual(b.nav(), ["Shop", "Books", "Book", "Ordered"]);
   assert.match(b.document.querySelector("#nav p").textContent, /without a list of use cases/);
 }
 
-{ // A mockup's own script can't go on in the route with another element.
+{ // A prototype's own script can't go on in the route with another element.
   const b = start();
   b.press("Place Order");
-  b.mockup().go("book.html");
-  b.mockup().say({ type: "next", page: "/book.html", element: "order" });
-  b.mockup().say({ type: "next", page: "/done.html", element: "count" });
+  b.prototype().go("book.html");
+  b.prototype().say({ type: "next", page: "/book.html", element: "order" });
+  b.prototype().say({ type: "next", page: "/done.html", element: "count" });
   assert.equal(b.words(), "Next: click Quantity");
 }
 
@@ -169,8 +169,8 @@ function start(more) {
   for (const broken of [false, true]) {
     const b = start();
     b.press("Place Order");
-    b.mockup().go("book.html");
-    const m = b.mockup(), parts = m.root.children[0].children;
+    b.prototype().go("book.html");
+    const m = b.prototype(), parts = m.root.children[0].children;
     if (broken) m.root.children.at(-1).showPopover = () => { throw new Error("no popovers"); };
     assert.equal(m.raised, undefined);
     const dialog = m.add("dialog", { id: "sure", box: [0, 0, 300, 300] });

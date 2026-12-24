@@ -72,9 +72,9 @@ func newUseCaseFlow(t *testing.T) *useCaseFlow {
 	o.Publisher = f.tracker
 	f.Options = o
 	write(t, root, ProductFile, goodDescription)
-	write(t, root, "docs/mockups/index.html", "proto")
+	write(t, root, "docs/prototype/index.html", "proto")
 	write(t, root, o.Layout.DiagramFile(), useCaseDiagram)
-	if err := approved(t, o.Layout, PhaseMockup, PhaseDiagram).Save(o.Layout); err != nil {
+	if err := approved(t, o.Layout, PhasePrototype, PhaseDiagram).Save(o.Layout); err != nil {
 		t.Fatal(err)
 	}
 	gitRun(t, root, "add", "docs", ProgressFile)
@@ -560,7 +560,7 @@ func TestGitHubPublisher_FinishSetsOnlyAMissingStatus(t *testing.T) {
 	}
 }
 
-// outdatedUseCases is a kickoff whose mockups were replaced after UC-001 and
+// outdatedUseCases is a kickoff whose prototype was replaced after UC-001 and
 // UC-003 were written, with a new diagram approved since.
 func outdatedUseCases(t *testing.T) *useCaseFlow {
 	t.Helper()
@@ -576,8 +576,8 @@ func outdatedUseCases(t *testing.T) *useCaseFlow {
 	return f
 }
 
-func TestNarrative_SaysThatItComesFromReplacedMockups(t *testing.T) {
-	const notice = "from earlier mockups"
+func TestNarrative_SaysThatItComesFromReplacedPrototype(t *testing.T) {
+	const notice = "from an earlier prototype"
 	f := outdatedUseCases(t)
 	f.Approve, f.Interactive = true, false
 	_, err := f.run(RunNarrative, "UC-003", "")
@@ -593,7 +593,7 @@ func TestNarrative_SaysThatItComesFromReplacedMockups(t *testing.T) {
 	}
 	// Only that one is cleared; writing it again clears the other.
 	f.Feedback = "bring it in line"
-	if out = f.mustRun(t, RunNarrative, "UC-001", "\n"); !strings.Contains(f.vars["feedback"], "mockups changed") {
+	if out = f.mustRun(t, RunNarrative, "UC-001", "\n"); !strings.Contains(f.vars["feedback"], "prototype changed") {
 		t.Errorf("the agent is not told: %q", f.vars["feedback"])
 	}
 	f.Feedback = ""
@@ -604,10 +604,10 @@ func TestNarrative_SaysThatItComesFromReplacedMockups(t *testing.T) {
 	f.mustRun(t, RunNarrative, "UC-001", "")
 }
 
-// A use case written now comes from the current mockups, also when an earlier
+// A use case written now comes from the current prototype, also when an earlier
 // kickoff left its use cases marked as outdated.
-func TestNarrative_NewUseCaseIsNotFromReplacedMockups(t *testing.T) {
-	const notice = "from earlier mockups"
+func TestNarrative_NewUseCaseIsNotFromReplacedPrototype(t *testing.T) {
+	const notice = "from an earlier prototype"
 	f := outdatedUseCases(t)
 	if err := os.Remove(f.Layout.Abs("docs/use-cases/UC-003-book.md")); err != nil {
 		t.Fatal(err)

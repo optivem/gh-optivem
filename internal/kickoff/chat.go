@@ -235,10 +235,10 @@ func removeApprovedChat(l Layout, ph Phase) (undo func() error, err error) {
 }
 
 // dropChat forgets the messages and the replies to them, because they are
-// about mockups that were replaced.
+// about a prototype that was replaced.
 func dropChat(l Layout) error {
 	if err := errors.Join(removeFile(l, ChatFile), removeFile(l, AgentReplies)); err != nil {
-		return fmt.Errorf("forget the chat about the old mockups: %w", err)
+		return fmt.Errorf("forget the chat about the old prototype: %w", err)
 	}
 	return nil
 }

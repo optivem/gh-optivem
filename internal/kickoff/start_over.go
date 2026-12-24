@@ -14,10 +14,10 @@ import (
 // before anything is read or changed.
 func checkMockupFlags(o Options) error {
 	switch {
-	case o.FromScratch && o.Redo != PhaseMockup:
-		return errors.New("--from-scratch starts the mockups again: use it as `gh optivem kickoff --redo mockup --from-scratch`")
+	case o.FromScratch && o.Redo != PhasePrototype:
+		return errors.New("--from-scratch starts the prototype again: use it as `gh optivem kickoff --redo prototype --from-scratch`")
 	case o.Yes && !o.FromScratch:
-		return errors.New("--yes only confirms the deletion of --from-scratch: use it with --redo mockup --from-scratch")
+		return errors.New("--yes only confirms the deletion of --from-scratch: use it with --redo prototype --from-scratch")
 	case !o.MockupsAsIs:
 		return nil
 	case o.Mockups == "":
@@ -25,7 +25,7 @@ func checkMockupFlags(o Options) error {
 	case o.Feedback != "":
 		return errors.New("--mockups-as-is runs no agent, so --feedback can't be used with it")
 	case o.Redo != "" && !o.FromScratch:
-		return errors.New("--mockups-as-is replaces the mockups: with --redo mockup, add --from-scratch")
+		return errors.New("--mockups-as-is replaces the prototype: with --redo prototype, add --from-scratch")
 	}
 	return nil
 }
@@ -104,10 +104,10 @@ func typedPath(s string) string {
 	return s
 }
 
-// offerOwnMockups asks about the user's own mockups when the mockup step has
+// offerOwnMockups asks about the user's own mockups when the prototype step has
 // none yet, and puts them in place.
 func offerOwnMockups(o Options, prog *Progress) (stop bool, err error) {
-	files, err := walkFiles(o.Layout.Abs(MockupsDir))
+	files, err := walkFiles(o.Layout.Abs(PrototypeDir))
 	if err != nil || len(files) > 0 {
 		return false, err
 	}
@@ -125,20 +125,20 @@ func offerOwnMockups(o Options, prog *Progress) (stop bool, err error) {
 	if err := installMockups(o.Layout, m.staged); err != nil {
 		return false, errors.Join(err, m.discard())
 	}
-	fmt.Fprintf(o.Stdout, "Copied your mockups to %s/.\n", MockupsDir)
+	fmt.Fprintf(o.Stdout, "Copied your mockups to %s/.\n", PrototypeDir)
 	return false, recordPlaced(o.Layout, prog, m.asIs)
 }
 
 // recordPlaced records that the user's mockups were put where there were none,
 // ready for approval when they are used as they are.
 func recordPlaced(l Layout, prog *Progress, asIs bool) error {
-	if err := dropMockupSession(l); err != nil { // it knows other mockups
+	if err := dropPrototypeSession(l); err != nil { // it knows another prototype
 		return err
 	}
-	if err := dropChat(l); err != nil { // they are about other mockups
+	if err := dropChat(l); err != nil { // they are about another prototype
 		return err
 	}
-	next, err := prog.withNewMockups(l, asIs)
+	next, err := prog.withNewPrototype(l, asIs)
 	if err != nil {
 		return err
 	}
@@ -146,16 +146,16 @@ func recordPlaced(l Layout, prog *Progress, asIs bool) error {
 	return prog.Save(l)
 }
 
-// useAsIs records that the mockups are ready for approval without an agent.
+// useAsIs records that the prototype is ready for approval without an agent.
 func useAsIs(l Layout, prog *Progress, asIs bool) error {
-	if !asIs || prog.MockupGenerated && !prog.MockupsByAgent {
+	if !asIs || prog.PrototypeGenerated && !prog.PrototypeByAgent {
 		return nil
 	}
-	prog.MockupGenerated, prog.MockupsByAgent = true, false
+	prog.PrototypeGenerated, prog.PrototypeByAgent = true, false
 	return prog.Save(l)
 }
 
-// startOver replaces the mockups: it shows every file it will delete, asks,
+// startOver replaces the prototype: it shows every file it will delete, asks,
 // and asks about the user's own mockups. Nothing is changed before all of
 // that is answered and the user's own mockups are checked.
 func startOver(o Options, prog *Progress) (stop bool, err error) {
@@ -186,8 +186,8 @@ func startOverHere(o Options, prog *Progress) (done bool, err error) {
 // tryStartOver does the work of startOver; done is false when the user decided
 // against it.
 func tryStartOver(o Options, prog *Progress) (done bool, err error) {
-	o.at(PhaseMockup) // whichever step it was started from
-	if err := RefuseLinkedMockups(o.Layout); err != nil {
+	o.at(PhasePrototype) // whichever step it was started from
+	if err := RefuseLinkedPrototype(o.Layout); err != nil {
 		return false, err
 	}
 	m := ownMockups{asIs: o.MockupsAsIs}
@@ -235,7 +235,7 @@ func tryStartOver(o Options, prog *Progress) (done bool, err error) {
 		if !ok || stop {
 			return false, nil
 		}
-		err = replaceMockups(o, prog, m, false, seen)
+		err = replacePrototype(o, prog, m, false, seen)
 		if err == nil {
 			break
 		}
@@ -245,14 +245,14 @@ func tryStartOver(o Options, prog *Progress) (done bool, err error) {
 		sayDeletionChanged(o)
 		o.Yes = false // it was for the first list
 	}
-	fmt.Fprintln(o.Stdout, "Started the mockups again; later approvals need to be given again. Stories already created in the tracker are not changed.")
+	fmt.Fprintln(o.Stdout, "Started the prototype again; later approvals need to be given again. Stories already created in the tracker are not changed.")
 	return true, nil
 }
 
-// RefuseLinkedMockups makes sure deleting or serving docs/mockups can't reach
+// RefuseLinkedPrototype makes sure deleting or serving docs/prototype can't reach
 // files somewhere else.
-func RefuseLinkedMockups(l Layout) error {
-	for _, rel := range []string{filepath.ToSlash(filepath.Dir(MockupsDir)), MockupsDir} {
+func RefuseLinkedPrototype(l Layout) error {
+	for _, rel := range []string{filepath.ToSlash(filepath.Dir(PrototypeDir)), PrototypeDir} {
 		info, err := os.Lstat(l.Abs(rel))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -261,13 +261,13 @@ func RefuseLinkedMockups(l Layout) error {
 			return fmt.Errorf("check %s: %w", rel, err)
 		}
 		if !info.IsDir() || info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return fmt.Errorf("%s is a link or not a folder: kickoff only deletes or shows files inside the repo's own %s", rel, MockupsDir)
+			return fmt.Errorf("%s is a link or not a folder: kickoff only deletes or shows files inside the repo's own %s", rel, PrototypeDir)
 		}
 	}
 	return nil
 }
 
-// confirmDeletion lists every file in docs/mockups, those of also that exist and
+// confirmDeletion lists every file in docs/prototype, those of also that exist and
 // the file with the chat about them, and asks before they are deleted. Without a
 // terminal only --yes answers it. seen is what the user was shown, nil when
 // nobody is there to ask.
@@ -302,7 +302,7 @@ func confirmDeletion(o Options, also ...string) (seen *deletion, ok bool, err er
 	}
 	total := len(files) + len(others)
 	if len(files) > 0 {
-		fmt.Fprintf(o.Stdout, "Starting again deletes every file in %s/:\n", MockupsDir)
+		fmt.Fprintf(o.Stdout, "Starting again deletes every file in %s/:\n", PrototypeDir)
 	}
 	for _, f := range files {
 		list(f)
@@ -340,14 +340,14 @@ func confirmDeletion(o Options, also ...string) (seen *deletion, ok bool, err er
 	return seen, ok, err
 }
 
-// committedMockups returns which files of docs/mockups, and whether the
+// committedPrototype returns which files of docs/prototype, and whether the
 // chat about them and the files of also, are in the last commit, and the ones that differ from it.
-func committedMockups(root string, also ...string) (committed, changed map[string]bool, err error) {
+func committedPrototype(root string, also ...string) (committed, changed map[string]bool, err error) {
 	g := GitCommitter{Root: root}
 	list := func(args ...string) (map[string]bool, error) {
-		out, err := g.git("", append(append(args, "--", MockupsDir, ChatFile), also...)...)
+		out, err := g.git("", append(append(args, "--", PrototypeDir, ChatFile), also...)...)
 		if err != nil {
-			return nil, fmt.Errorf("check which mockups are committed: %w", err)
+			return nil, fmt.Errorf("check which prototype is committed: %w", err)
 		}
 		set := map[string]bool{}
 		for _, f := range strings.Split(out, "\x00") {
@@ -369,12 +369,12 @@ func committedMockups(root string, also ...string) (committed, changed map[strin
 	return committed, changed, err
 }
 
-// replaceMockups moves the old mockups aside, puts the user's own in their
+// replacePrototype moves the old prototype aside, puts the user's own in their
 // place, records that every later step has to run again, and only then deletes
 // the old ones. With everything, the diagram goes too and the description is
 // open again. A failure on the way puts everything back. When there is something
 // else to delete than the user has seen, it is errDeletionChanged.
-func replaceMockups(o Options, prog *Progress, m ownMockups, everything bool, seen *deletion) (err error) {
+func replacePrototype(o Options, prog *Progress, m ownMockups, everything bool, seen *deletion) (err error) {
 	l := o.Layout
 	var undo []func() error
 	defer func() {
@@ -395,7 +395,7 @@ func replaceMockups(o Options, prog *Progress, m ownMockups, everything bool, se
 		return nil
 	}
 
-	aside, err := mockupsTempDir(l, "old")
+	aside, err := prototypeTempDir(l, "old")
 	if err != nil {
 		return err
 	}
@@ -403,11 +403,11 @@ func replaceMockups(o Options, prog *Progress, m ownMockups, everything bool, se
 	if err := seen.unchanged(l); err != nil { // as late as possible
 		return err
 	}
-	if err := move(l.Abs(MockupsDir), filepath.Join(aside, "mockups")); err != nil {
+	if err := move(l.Abs(PrototypeDir), filepath.Join(aside, "prototype")); err != nil {
 		return err
 	}
 	if m.staged != "" {
-		if err := move(m.staged, l.Abs(MockupsDir)); err != nil {
+		if err := move(m.staged, l.Abs(PrototypeDir)); err != nil {
 			return err
 		}
 	}
@@ -416,18 +416,18 @@ func replaceMockups(o Options, prog *Progress, m ownMockups, everything bool, se
 			return err
 		}
 	}
-	// The next agent run begins a new session: the old one knows the old mockups.
-	if err := move(l.Abs(MockupsSession), filepath.Join(aside, "session.json")); err != nil {
+	// The next agent run begins a new session: the old one knows the old prototype.
+	if err := move(l.Abs(PrototypeSession), filepath.Join(aside, "session.json")); err != nil {
 		return err
 	}
-	// The messages and replies are about the old mockups.
+	// The messages and replies are about the old prototype.
 	for i, rel := range []string{ChatFile, AgentReplies} {
 		if err := move(l.Abs(rel), filepath.Join(aside, fmt.Sprintf("chat-%d.json", i))); err != nil {
 			return err
 		}
 	}
 
-	next, err := prog.withNewMockups(l, m.staged != "" && m.asIs)
+	next, err := prog.withNewPrototype(l, m.staged != "" && m.asIs)
 	if err != nil {
 		return err
 	}
@@ -440,7 +440,7 @@ func replaceMockups(o Options, prog *Progress, m ownMockups, everything bool, se
 	*prog = next
 	undo = nil
 	if err := os.RemoveAll(aside); err != nil {
-		return fmt.Errorf("the mockups were started again, but the deleted files are still in %s; delete that folder yourself: %w", aside, err)
+		return fmt.Errorf("the prototype was started again, but the deleted files are still in %s; delete that folder yourself: %w", aside, err)
 	}
 	return nil
 }

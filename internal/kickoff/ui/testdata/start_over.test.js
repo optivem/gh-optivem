@@ -1,22 +1,22 @@
 "use strict";
-// "Start the mockups again" and the "Browse" button: what the page asks, sends
+// "Start the prototype again" and the "Browse" button: what the page asks, sends
 // and keeps.
 const assert = require("node:assert/strict");
 const browser = require("./browser.js");
 const dom = require("./dom.js");
 
-const mockups = [{ file: "index.html", title: "Home", group: "General", start: true }];
+const prototype = [{ file: "index.html", title: "Home", group: "General", start: true }];
 const pages = () => ({ "index.html": (add) => { add("p", { text: "Hello", box: [0, 0, 100, 20] }); } });
-const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, ...more });
-const review = (more) => state({ mockups, mark: "1", chat: true, ...more });
+const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "prototype", steps: [], log: [], prototypeUrl: browser.prototype, ...more });
+const review = (more) => state({ prototype, mark: "1", chat: true, ...more });
 const texts = (root) => root.querySelectorAll("button").map((b) => b.textContent);
-const again = (b) => b.document.querySelectorAll("#menu button").find((e) => e.textContent.startsWith("Start the mockups again"));
+const again = (b) => b.document.querySelectorAll("#menu button").find((e) => e.textContent.startsWith("Start the prototype again"));
 const settled = () => new Promise((done) => setTimeout(done, 0));
 const main = (page) => page.document.getElementById("stage");
 const dropped = /you typed and did not send/;
 
 (async () => {
-  { // Going back keeps what was typed; replacing the mockups drops it.
+  { // Going back keeps what was typed; replacing the prototype drops it.
     const b = browser.open(pages());
     b.render(review());
     const type = (text) => { const box = b.document.getElementById("draft"); box.value = text; box.oninput(); };
@@ -24,8 +24,8 @@ const dropped = /you typed and did not send/;
     again(b).click();
     await settled();
     assert.deepEqual([b.calls[0].ask, b.calls[0].answer], [1, "start-over"]);
-    b.render(state({ ask: 2, startOver: true, question: "Delete these files (1)?", notes: "  docs/mockups/index.html" }));
-    assert.match(main(b).textContent, /docs\/mockups\/index\.html/);
+    b.render(state({ ask: 2, startOver: true, question: "Delete these files (1)?", notes: "  docs/prototype/index.html" }));
+    assert.match(main(b).textContent, /docs\/prototype\/index\.html/);
     assert.match(main(b).textContent, dropped);
     assert.ok(!texts(b.document.body).some((t) => t.startsWith("Stop for now")));
     b.button("Go back, change nothing").click();
@@ -37,7 +37,7 @@ const dropped = /you typed and did not send/;
     b.render(state({ ask: 4, startOver: true, question: "Delete these files (1)?" }));
     b.button("Yes").click();
     await settled();
-    b.render(review({ ask: 5, mockupSet: 1 }));
+    b.render(review({ ask: 5, prototypeSet: 1 }));
     assert.equal(b.document.getElementById("draft").value || "", "");
     b.render(state({ ask: 6, startOver: true, question: "Delete these files (1)?" }));
     assert.doesNotMatch(main(b).textContent, dropped);
@@ -67,11 +67,11 @@ const dropped = /you typed and did not send/;
     assert.equal(b.document.getElementById("draft").value, "faster", "typed before the failure");
   }
 
-  { // The command for a folder works: with mockups in place it has to start over.
+  { // The command for a folder works: with prototype in place it has to start over.
     const page = dom.open();
     const text = (more) => page.run("askZip")(state({ askZip: true, ...more })).nodes.map((e) => e.textContent).join("\n");
     assert.match(text({}), /kickoff --ui --mockups <folder>/);
-    assert.match(text({ replaces: true }), /kickoff --ui --redo mockup --from-scratch --mockups <folder>/);
+    assert.match(text({ replaces: true }), /kickoff --ui --redo prototype --from-scratch --mockups <folder>/);
   }
 
   { // Browse opens the file dialog and sends the file as it is, without its name.

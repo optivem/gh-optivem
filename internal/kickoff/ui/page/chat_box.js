@@ -82,7 +82,7 @@ function pickPart(part, add) {
 
 // aboutNow is the page the next message is about: { page, query, name, targets },
 // where targets stand for the page when no part of it is attached.
-const aboutNow = () => shownView?.about?.() || { name: current.phase === "mockup" ? "The mockups" : "Use case diagram" };
+const aboutNow = () => shownView?.about?.() || { name: current.phase === "prototype" ? "The prototype" : "Use case diagram" };
 
 // typedMessage is the text in the box with what it is about, or undefined.
 function typedMessage() {
@@ -129,7 +129,7 @@ async function haltAgent() {
 // are writing already.
 function putInBox(m) {
   if (m.step !== current.phase) return;
-  if (m.page && hasMockup(m.page) && !isMockupOpen(m)) showMockup(m);
+  if (m.page && hasPage(m.page) && !isPageOpen(m)) showPage(m);
   draft.value = [draft.value.trim(), m.text].filter(Boolean).join("\n");
   drafts[m.step] = draft.value;
   setParts(m.targets || []);

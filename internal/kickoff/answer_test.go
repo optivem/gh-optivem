@@ -41,18 +41,18 @@ func TestParseAnswer(t *testing.T) {
 }
 
 func TestApprovalQuestion(t *testing.T) {
-	want := `What do you think of the mockups?
-  y            approve them, commit them and go to the next step
+	want := `What do you think of the prototype?
+  y            approve it, commit it and go to the next step
   any text     tell the agent what to change, then review again
   Enter        stop for now and continue later
 > `
-	if got := approvalQuestion(PhaseMockup, true); got != want {
-		t.Errorf("mockups:\n%s\nwant:\n%s", got, want)
+	if got := approvalQuestion(PhasePrototype, true); got != want {
+		t.Errorf("prototype:\n%s\nwant:\n%s", got, want)
 	}
 	if got := approvalQuestion(PhaseDiagram, true); !strings.Contains(got, "any text") || !strings.Contains(got, "commit") {
 		t.Errorf("diagram:\n%s", got)
 	}
-	if got := approvalQuestion(PhaseMockup, false); strings.Contains(got, "commit") {
+	if got := approvalQuestion(PhasePrototype, false); strings.Contains(got, "commit") {
 		t.Errorf("nothing is committed, but the question says so:\n%s", got)
 	}
 	if got := approvalQuestion(PhaseDescription, true); strings.Contains(got, "agent") || !strings.Contains(got, "  y  ") || !strings.HasSuffix(got, "\n> ") {
@@ -76,8 +76,8 @@ func TestRun_UnclearAnswerAsksAgainWithoutTheAgent(t *testing.T) {
 	if got := strings.Count(out.String(), "did not understand"); got != 4 {
 		t.Errorf("said %d times it did not understand, want 4:\n%s", got, out.String())
 	}
-	if got := strings.Count(out.String(), "What do you think of the mockups?"); got != 3 {
-		t.Errorf("asked about the mockups %d times, want 3", got)
+	if got := strings.Count(out.String(), "What do you think of the prototype?"); got != 3 {
+		t.Errorf("asked about the prototype %d times, want 3", got)
 	}
 }
 

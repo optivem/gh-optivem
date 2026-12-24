@@ -84,14 +84,14 @@ func TestCaptureMockups_Zip(t *testing.T) {
 				}
 			}
 			tree := treeOf(t, root)
-			if got := names(tree, MockupsDir+"/"); got != tc.want || len(tree) != len(strings.Fields(tc.want)) {
+			if got := names(tree, PrototypeDir+"/"); got != tc.want || len(tree) != len(strings.Fields(tc.want)) {
 				t.Errorf("files %q in %v, want %q", got, tree, tc.want)
 			}
 		})
 	}
 }
 
-func TestStartOver_RefusedMockupsChangeNothing(t *testing.T) {
+func TestStartOver_RefusedPrototypeChangeNothing(t *testing.T) {
 	oldBytes, oldFiles := maxZipBytes, maxZipFiles
 	maxZipBytes, maxZipFiles = 1000, 5
 	t.Cleanup(func() { maxZipBytes, maxZipFiles = oldBytes, oldFiles })
@@ -99,7 +99,7 @@ func TestStartOver_RefusedMockupsChangeNothing(t *testing.T) {
 	notZip := filepath.Join(t.TempDir(), "broken.zip")
 	os.WriteFile(notZip, []byte("not a zip"), 0o644)
 	// The content no longer matches its checksum.
-	damaged := zipOf(t, func(h *zip.FileHeader) { h.Method = zip.Store }, "index.html", "hello mockup")
+	damaged := zipOf(t, func(h *zip.FileHeader) { h.Method = zip.Store }, "index.html", "hello prototype")
 	data, _ := os.ReadFile(damaged)
 	os.WriteFile(damaged, bytes.Replace(data, []byte("hello"), []byte("jello"), 1), 0o644)
 	// The headers claim one byte, the content is far more.
@@ -115,7 +115,7 @@ func TestStartOver_RefusedMockupsChangeNothing(t *testing.T) {
 		"too large":      {zipOf(t, nil, "index.html", strings.Repeat("a", 5000)), "too large"},
 		"lying headers":  {lying, "mine.zip"},
 		"too many files": {zipOf(t, nil, "1.html", "", "2.html", "", "3.html", "", "4.html", "", "5.html", "", "6.html", ""), "too large"},
-		"no mockup":      {zipOf(t, nil, "notes.txt", "x"), "no image"},
+		"no prototype":   {zipOf(t, nil, "notes.txt", "x"), "no image"},
 		"outside":        {zipOf(t, nil, "index.html", "x", "../evil.html", "x"), "outside"},
 		"outside, back":  {zipOf(t, nil, "index.html", "x", `a\..\..\evil.html`, "x"), "outside"},
 		"absolute":       {zipOf(t, nil, "/evil.html", "x"), "outside"},
@@ -143,36 +143,36 @@ func TestStartOver_RefusedMockupsChangeNothing(t *testing.T) {
 }
 
 // newStartOver is a flow where every step was approved and committed on
-// generated mockups, plus one mockup never committed, started with
-// --redo mockup --from-scratch.
+// generated prototype, plus one prototype never committed, started with
+// --redo prototype --from-scratch.
 func newStartOver(t *testing.T, out *bytes.Buffer) (Options, *fakeAgents, string) {
 	t.Helper()
 	o, fa, root := newCommitFlow(t, out, "")
 	write(t, root, ProductFile, goodDescription)
-	write(t, root, MockupsDir+"/index.html", "old")
-	write(t, root, MockupsDir+"/list.html", "old list")
+	write(t, root, PrototypeDir+"/index.html", "old")
+	write(t, root, PrototypeDir+"/list.html", "old list")
 	write(t, root, Layout{}.DiagramFile(), "old diagram")
 	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 	write(t, root, "docs/use-cases/UC-002-old.md", "old use case")
-	prog := approved(t, o.Layout, PhaseMockup, PhaseDiagram)
+	prog := approved(t, o.Layout, PhasePrototype, PhaseDiagram)
 	if err := prog.ApproveUseCase(o.Layout, "UC-001", "docs/use-cases/UC-001-book.md", "tester", o.Now()); err != nil {
 		t.Fatal(err)
 	}
-	prog.MockupGenerated = true
+	prog.PrototypeGenerated = true
 	if err := prog.Save(o.Layout); err != nil {
 		t.Fatal(err)
 	}
 	gitRun(t, root, "add", "docs", ProgressFile)
 	gitRun(t, root, "commit", "-q", "-m", "kickoff", "--", "docs", ProgressFile)
-	write(t, root, MockupsDir+"/list.html", "changed list")
-	write(t, root, MockupsDir+"/own.png", "mine")
-	if err := prog.Approve(o.Layout, PhaseMockup, "tester", o.Now()); err != nil {
+	write(t, root, PrototypeDir+"/list.html", "changed list")
+	write(t, root, PrototypeDir+"/own.png", "mine")
+	if err := prog.Approve(o.Layout, PhasePrototype, "tester", o.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := prog.Save(o.Layout); err != nil {
 		t.Fatal(err)
 	}
-	o.Interactive, o.Redo, o.FromScratch = false, PhaseMockup, true
+	o.Interactive, o.Redo, o.FromScratch = false, PhasePrototype, true
 	return o, fa, root
 }
 
@@ -194,15 +194,15 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 	o, fa, root := newStartOver(t, &out)
 	write(t, root, useCaseDrafts("UC-001")+"/001-book.md", "a draft")
 	seen := map[string]map[string]string{}
-	var mockupsAtStart string
+	var prototypeAtStart string
 	o.Agents = agentFunc(func(name string, vars map[string]string) error {
 		if name == AgentPrototyper {
-			mockupsAtStart = names(treeOf(t, root), MockupsDir+"/")
+			prototypeAtStart = names(treeOf(t, root), PrototypeDir+"/")
 		}
 		seen[name] = vars
 		return fa.Run(context.Background(), name, vars)
 	})
-	// Delete: yes; own mockups: no. Then approve the mockups and the diagram.
+	// Delete: yes; own mockups: no. Then approve the prototype and the diagram.
 	o = attended(o, &out, "y\ny\n", true, false)
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -210,16 +210,16 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 	if got := strings.Join(fa.ran, ","); got != AgentPrototyper+","+AgentDiagramWriter {
 		t.Fatalf("agents %s", got)
 	}
-	if mockupsAtStart != "" || seen[AgentPrototyper]["mockups-dir"] != "(none)" {
-		t.Errorf("the mockup agent saw the old mockups: %q, %v", mockupsAtStart, seen[AgentPrototyper])
+	if prototypeAtStart != "" || seen[AgentPrototyper]["prototype-dir"] != "(none)" {
+		t.Errorf("the prototype agent saw the old prototype: %q, %v", prototypeAtStart, seen[AgentPrototyper])
 	}
-	if !strings.Contains(seen[AgentDiagramWriter]["feedback"], "came from the old mockups") {
+	if !strings.Contains(seen[AgentDiagramWriter]["feedback"], "came from the old prototype") {
 		t.Errorf("the diagram agent is not told that its input changed: %v", seen[AgentDiagramWriter])
 	}
 	for _, want := range []string{
-		"  docs/mockups/index.html\n",
-		"docs/mockups/own.png (never committed to git",
-		"docs/mockups/list.html (has changes not committed",
+		"  docs/prototype/index.html\n",
+		"docs/prototype/own.png (never committed to git",
+		"docs/prototype/list.html (has changes not committed",
 		"Delete these files (3, of which 2 can't",
 		"Check that they still fit the diagram: docs/use-cases/UC-001-book.md, docs/use-cases/UC-002-old.md",
 	} {
@@ -229,7 +229,7 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 	}
 	prog := mustLoadProgress(t, o.Layout)
 	// What was written of the use cases is as it was: approved or not.
-	if len(prog.Outdated) != 0 || len(prog.Approvals) != 2 || prog.UseCases["UC-001"].By != "tester" || !slices.Equal(prog.OldMockups, []string{"UC-002"}) {
+	if len(prog.Outdated) != 0 || len(prog.Approvals) != 2 || prog.UseCases["UC-001"].By != "tester" || !slices.Equal(prog.OldPrototype, []string{"UC-002"}) {
 		t.Errorf("progress %+v", prog)
 	}
 	assertFiles(t, root, map[string]string{
@@ -237,7 +237,7 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 		"docs/use-cases/UC-002-old.md":           "old use case",
 		useCaseDrafts("UC-001") + "/001-book.md": "a draft",
 	})
-	if got := names(treeOf(t, root), "docs/.mockups"); got != "" {
+	if got := names(treeOf(t, root), "docs/.prototype"); got != "" {
 		t.Errorf("left behind: %s", got)
 	}
 }
@@ -250,7 +250,7 @@ func TestStartOver_LaterAgentsStillRunInALaterRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := Detect(o.Layout, mustLoadProgress(t, o.Layout))
-	if err != nil || !strings.Contains(st.Describe(), "[ ] use-case-diagram (made from earlier mockups") {
+	if err != nil || !strings.Contains(st.Describe(), "[ ] use-case-diagram (made from an earlier prototype") {
 		t.Errorf("status (err %v):\n%s", err, st.Describe())
 	}
 	o.Redo, o.FromScratch, o.Yes, o.Approve = "", false, false, true
@@ -272,10 +272,10 @@ func TestStartOver_SwitchesToOwnMockups(t *testing.T) {
 		if err := Run(context.Background(), o); err != nil {
 			t.Fatal(err)
 		}
-		if got := names(treeOf(t, root), MockupsDir+"/"); got != "home.png" || len(fa.ran) != 0 {
-			t.Fatalf("mockups %q, agents %v", got, fa.ran)
+		if got := names(treeOf(t, root), PrototypeDir+"/"); got != "home.png" || len(fa.ran) != 0 {
+			t.Fatalf("prototype %q, agents %v", got, fa.ran)
 		}
-		for _, want := range []string{"can't be used", "Review the mockups in docs/mockups/.", "What do you think of the mockups?"} {
+		for _, want := range []string{"can't be used", "Review the prototype in docs/prototype/.", "What do you think of the prototype?"} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("output lacks %q:\n%s", want, out.String())
 			}
@@ -296,11 +296,14 @@ func TestStartOver_SwitchesToOwnMockups(t *testing.T) {
 
 func TestStartOver_NothingChangesWithoutAYes(t *testing.T) {
 	for name, run := range map[string]func(o Options, out *bytes.Buffer) (Options, string){
-		"answered no":      func(o Options, out *bytes.Buffer) (Options, string) { return attended(o, out, "", false), "" },
-		"stopped at path":  func(o Options, out *bytes.Buffer) (Options, string) { return attended(o, out, "\n", true, true), "" },
-		"no terminal":      func(o Options, _ *bytes.Buffer) (Options, string) { return o, "--yes" },
-		"another step":     func(o Options, _ *bytes.Buffer) (Options, string) { o.Redo = PhaseDiagram; return o, "--redo mockup" },
-		"without redo":     func(o Options, _ *bytes.Buffer) (Options, string) { o.Redo = ""; return o, "--redo mockup" },
+		"answered no":     func(o Options, out *bytes.Buffer) (Options, string) { return attended(o, out, "", false), "" },
+		"stopped at path": func(o Options, out *bytes.Buffer) (Options, string) { return attended(o, out, "\n", true, true), "" },
+		"no terminal":     func(o Options, _ *bytes.Buffer) (Options, string) { return o, "--yes" },
+		"another step": func(o Options, _ *bytes.Buffer) (Options, string) {
+			o.Redo = PhaseDiagram
+			return o, "--redo prototype"
+		},
+		"without redo":     func(o Options, _ *bytes.Buffer) (Options, string) { o.Redo = ""; return o, "--redo prototype" },
 		"as is, no folder": func(o Options, _ *bytes.Buffer) (Options, string) { o.MockupsAsIs = true; return o, "--mockups" },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -319,15 +322,15 @@ func TestStartOver_NothingChangesWithoutAYes(t *testing.T) {
 	}
 }
 
-func TestStartOver_RefusesALinkedMockupsFolder(t *testing.T) {
+func TestStartOver_RefusesALinkedPrototypeFolder(t *testing.T) {
 	var out bytes.Buffer
 	o, _, root := newStartOver(t, &out)
 	elsewhere := t.TempDir()
 	write(t, elsewhere, "keep.html", "x")
-	if err := os.RemoveAll(filepath.Join(root, MockupsDir)); err != nil {
+	if err := os.RemoveAll(filepath.Join(root, PrototypeDir)); err != nil {
 		t.Fatal(err)
 	}
-	linkDir(t, elsewhere, filepath.Join(root, MockupsDir))
+	linkDir(t, elsewhere, filepath.Join(root, PrototypeDir))
 	o.Yes = true
 	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "link") {
 		t.Fatalf("got %v", err)
@@ -358,7 +361,7 @@ func TestMockupStep_AsksAboutOwnMockups(t *testing.T) {
 			if got := strings.Join(fa.ran, ","); got != tc.agents {
 				t.Errorf("agents %q, want %q", got, tc.agents)
 			}
-			if name != "stop" && !strings.Contains(out.String(), "What do you think of the mockups?") {
+			if name != "stop" && !strings.Contains(out.String(), "What do you think of the prototype?") {
 				t.Errorf("no approval question:\n%s", out.String())
 			}
 		})
@@ -374,8 +377,8 @@ func TestMockupsAsIs_WithoutATerminal(t *testing.T) {
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if got := treeOf(t, root)[MockupsDir+"/index.html"]; got != "mine" || len(fa.ran) != 0 {
-		t.Fatalf("mockup %q, agents %v", got, fa.ran)
+	if got := treeOf(t, root)[PrototypeDir+"/index.html"]; got != "mine" || len(fa.ran) != 0 {
+		t.Fatalf("prototype %q, agents %v", got, fa.ran)
 	}
 }
 
@@ -404,9 +407,9 @@ func TestCaptureMockups_RefusesAFolderWithALink(t *testing.T) {
 	}
 }
 
-// Mockups put where there were none make the steps after them outdated too:
-// here the user emptied docs/mockups by hand.
-func TestMockupsPlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
+// Prototype put where there were none make the steps after them outdated too:
+// here the user emptied docs/prototype by hand.
+func TestPrototypePlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
 	folder := t.TempDir()
 	write(t, folder, "home.png", "img")
 	for name, asked := range map[string]bool{"question": true, "flag": false} {
@@ -414,13 +417,13 @@ func TestMockupsPlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
 			var out bytes.Buffer
 			o, fa, root := newStartOver(t, &out)
 			o.Redo, o.FromScratch = "", false
-			if err := os.RemoveAll(filepath.Join(root, MockupsDir)); err != nil {
+			if err := os.RemoveAll(filepath.Join(root, PrototypeDir)); err != nil {
 				t.Fatal(err)
 			}
 			prog := mustLoadProgress(t, o.Layout)
 			if asked { // the question needs a step with no approval
-				prog.Invalidate(PhaseMockup)
-				prog.MockupGenerated = false
+				prog.Invalidate(PhasePrototype)
+				prog.PrototypeGenerated = false
 				o = attended(o, &out, folder+"\n\n", true, true)
 			} else {
 				o.Mockups, o.MockupsAsIs = folder, true
@@ -432,7 +435,7 @@ func TestMockupsPlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
 				t.Fatal(err)
 			}
 			prog = mustLoadProgress(t, o.Layout)
-			if !slices.Equal(prog.Outdated, []Phase{PhaseDiagram}) || len(prog.Approvals) != 0 || !prog.MockupGenerated || len(fa.ran) != 0 {
+			if !slices.Equal(prog.Outdated, []Phase{PhaseDiagram}) || len(prog.Approvals) != 0 || !prog.PrototypeGenerated || len(fa.ran) != 0 {
 				t.Errorf("progress %+v, agents %v", prog, fa.ran)
 			}
 		})
@@ -441,13 +444,13 @@ func TestMockupsPlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
 
 func TestProgressSave_ReplacesTheFileWhole(t *testing.T) {
 	l := Layout{Root: t.TempDir()}
-	prog := &Progress{MockupGenerated: true}
+	prog := &Progress{PrototypeGenerated: true}
 	for i := 0; i < 2; i++ {
 		if err := prog.Save(l); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !mustLoadProgress(t, l).MockupGenerated {
+	if !mustLoadProgress(t, l).PrototypeGenerated {
 		t.Error("not saved")
 	}
 	// A folder in its place makes the last step fail: the error is reported

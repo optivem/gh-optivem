@@ -13,10 +13,10 @@ import (
 // While the question is open, a file is added and a committed one is edited:
 // the yes was about another list, so nothing is deleted and it is asked again.
 func TestADeletionAsksAgainWhenTheFilesChanged(t *testing.T) {
-	const index, diagram = MockupsDir + "/index.html", "docs/use-cases/use-cases.md"
+	const index, diagram = PrototypeDir + "/index.html", "docs/use-cases/use-cases.md"
 	flows := map[string]func(o Options, out *bytes.Buffer) Options{
-		"start the mockups again": func(o Options, _ *bytes.Buffer) Options {
-			o.Redo, o.FromScratch = PhaseMockup, true
+		"start the prototype again": func(o Options, _ *bytes.Buffer) Options {
+			o.Redo, o.FromScratch = PhasePrototype, true
 			return o
 		},
 		"redo everything": func(o Options, _ *bytes.Buffer) Options {
@@ -25,7 +25,7 @@ func TestADeletionAsksAgainWhenTheFilesChanged(t *testing.T) {
 		},
 	}
 	changes := map[string]func(t *testing.T, root string){
-		"a file added":           func(t *testing.T, root string) { write(t, root, MockupsDir+"/new.html", "new") },
+		"a file added":           func(t *testing.T, root string) { write(t, root, PrototypeDir+"/new.html", "new") },
 		"a committed one edited": func(t *testing.T, root string) { write(t, root, index, "edited") },
 	}
 	for flow, start := range flows {
@@ -50,7 +50,7 @@ func TestADeletionAsksAgainWhenTheFilesChanged(t *testing.T) {
 				if asked != 2 || tree[index] == "" || tree[diagram] == "" || len(fa.ran) != 0 {
 					t.Fatalf("asked %d times, agents %v, left %v\n%s", asked, fa.ran, tree, out.String())
 				}
-				if name == "a file added" && tree[MockupsDir+"/new.html"] != "new" || name != "a file added" && tree[index] != "edited" {
+				if name == "a file added" && tree[PrototypeDir+"/new.html"] != "new" || name != "a file added" && tree[index] != "edited" {
 					t.Errorf("the change is gone: %v", tree)
 				}
 				_, again, ok := strings.Cut(out.String(), "Nothing was deleted, because the files changed")
@@ -75,10 +75,10 @@ func TestStartOver_FilesThatChangeAtALaterQuestion(t *testing.T) {
 	o.Confirm = func(prompt string) (bool, error) {
 		prompts = append(prompts, prompt)
 		if len(prompts) == 2 { // own mockups?
-			write(t, root, MockupsDir+"/late.html", "late")
+			write(t, root, PrototypeDir+"/late.html", "late")
 			return false, nil
 		}
-		if len(prompts) == 3 && treeOf(t, root)[MockupsDir+"/late.html"] != "late" {
+		if len(prompts) == 3 && treeOf(t, root)[PrototypeDir+"/late.html"] != "late" {
 			t.Error("deleted without being listed")
 		}
 		return true, nil
@@ -88,7 +88,7 @@ func TestStartOver_FilesThatChangeAtALaterQuestion(t *testing.T) {
 	if len(prompts) != 3 || !strings.Contains(prompts[2], "Delete these files") {
 		t.Errorf("asked %q", prompts)
 	}
-	if _, err := os.Stat(filepath.Join(root, "docs", "mockups", "late.html")); !errors.Is(err, os.ErrNotExist) || strings.Join(fa.ran, " ") != AgentPrototyper {
+	if _, err := os.Stat(filepath.Join(root, "docs", "prototype", "late.html")); !errors.Is(err, os.ErrNotExist) || strings.Join(fa.ran, " ") != AgentPrototyper {
 		t.Errorf("after the second yes: %v, agents %v", err, fa.ran)
 	}
 }
@@ -103,27 +103,27 @@ func TestNotApprovedBefore(t *testing.T) {
 		}
 	}
 	want("nothing changed", PhaseDiagram, "")
-	write(t, root, MockupsDir+"/index.html", "edited")
-	want("before the diagram", PhaseDiagram, PhaseMockup)
-	want("the step itself does not count", PhaseMockup, "")
+	write(t, root, PrototypeDir+"/index.html", "edited")
+	want("before the diagram", PhaseDiagram, PhasePrototype)
+	want("the step itself does not count", PhasePrototype, "")
 	write(t, root, ProductFile, goodDescription+" Edited.")
-	want("an edited description", PhaseMockup, PhaseDescription)
+	want("an edited description", PhasePrototype, PhaseDescription)
 }
 
-// The mockups change after the user sent feedback on the diagram: kickoff asks
+// The prototype change after the user sent feedback on the diagram: kickoff asks
 // about them first, and only the diagram's agent gets the feedback.
 func TestFeedbackReachesOnlyItsOwnStep(t *testing.T) {
 	for name, start := range map[string]func(o Options, root string) Options{
 		"a change of a finished kickoff": func(o Options, root string) Options {
 			o.Finished = func(context.Context) (Reply, error) {
-				write(t, root, MockupsDir+"/index.html", "edited")
+				write(t, root, PrototypeDir+"/index.html", "edited")
 				o.Finished = nil
 				return Reply{Answer: AnswerReopen, Phase: PhaseDiagram, Feedback: "add the bank"}, nil
 			}
 			return o
 		},
 		"--redo with --feedback": func(o Options, root string) Options {
-			write(t, root, MockupsDir+"/index.html", "edited")
+			write(t, root, PrototypeDir+"/index.html", "edited")
 			o.Redo, o.Feedback = PhaseDiagram, "add the bank"
 			return o
 		},
@@ -137,13 +137,13 @@ func TestFeedbackReachesOnlyItsOwnStep(t *testing.T) {
 				return fa.Run(context.Background(), agent, vars)
 			})
 			o = start(o, root)
-			o.Stdin = strings.NewReader("y\n\n") // approve the mockups, stop at the diagram
+			o.Stdin = strings.NewReader("y\n\n") // approve the prototype, stop at the diagram
 			run(t, o)
 			if len(got) != 1 || !strings.HasPrefix(got[0], AgentDiagramWriter+": ") || !strings.Contains(got[0], "add the bank") {
 				t.Errorf("agents got %q\n%s", got, out.String())
 			}
-			if treeOf(t, root)[MockupsDir+"/index.html"] != "edited" {
-				t.Error("the user's mockup was changed")
+			if treeOf(t, root)[PrototypeDir+"/index.html"] != "edited" {
+				t.Error("the user's prototype was changed")
 			}
 		})
 	}
@@ -152,7 +152,7 @@ func TestFeedbackReachesOnlyItsOwnStep(t *testing.T) {
 	var out bytes.Buffer
 	o, _, root := opened(t, &out)
 	o.Finished = nil
-	write(t, root, MockupsDir+"/index.html", "edited")
+	write(t, root, PrototypeDir+"/index.html", "edited")
 	o.Redo, o.Feedback, o.Stdin = PhaseDiagram, "add the bank", strings.NewReader("\n")
 	run(t, o)
 	if !strings.Contains(out.String(), "Your feedback on the use-case-diagram was not used") {

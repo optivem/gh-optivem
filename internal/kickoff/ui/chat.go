@@ -34,9 +34,9 @@ const (
 	maxMessages    = 1000
 )
 
-// target is a part of a mockup or of the diagram that a message is about.
+// target is a part of a prototype or of the diagram that a message is about.
 type target struct {
-	// Element is a CSS selector in a mockup, empty for a position on an image,
+	// Element is a CSS selector in a prototype, empty for a position on an image,
 	// and the page's own name of a part of the diagram. Label is the part's own
 	// text. X and Y are the place inside the element or image, from 0 to 1.
 	Element string  `json:"element,omitempty"`
@@ -52,9 +52,9 @@ type message struct {
 	ID   int           `json:"id"`
 	Step kickoff.Phase `json:"step"`
 	Text string        `json:"text"`
-	// Page is the mockup's file, relative to the mockups folder, and Query the
+	// Page is the prototype's file, relative to the prototype folder, and Query the
 	// rest of its address, e.g. "?state=empty". Both are empty at the diagram,
-	// and for a message sent before there were mockups.
+	// and for a message sent before there was a prototype.
 	Page  string `json:"page,omitempty"`
 	Query string `json:"query,omitempty"`
 	// Targets are the parts it is about; none is the whole page.
@@ -143,7 +143,7 @@ func loadChat(l kickoff.Layout) (*chatStore, error) {
 
 // refresh reads the list again when something else changed the file, such as a
 // git pull or kickoff itself, which removes it when the step is approved or the
-// mockups are started again. The file is the truth, so the page never writes
+// prototype is started again. The file is the truth, so the page never writes
 // over a version it has not read.
 func (c *chatStore) refresh() (changed bool, err error) {
 	data, err := kickoff.ReadChat(c.layout)
@@ -247,7 +247,7 @@ func (c *chatStore) add(m message) error {
 func (m *message) check() error {
 	m.Text = strings.TrimSpace(m.Text)
 	switch {
-	case m.Step != kickoff.PhaseMockup && m.Step != kickoff.PhaseDiagram:
+	case m.Step != kickoff.PhasePrototype && m.Step != kickoff.PhaseDiagram:
 		return fmt.Errorf("no agent works on the step %q", m.Step)
 	case m.Text == "":
 		return errors.New("write a message first")
@@ -255,10 +255,10 @@ func (m *message) check() error {
 		return fmt.Errorf("a message can be at most %d characters long", maxMessageText)
 	case len(m.Targets) > maxTargets:
 		return fmt.Errorf("a message can be about at most %d parts", maxTargets)
-	case m.Page == "" && (m.Query != "" || m.Step == kickoff.PhaseMockup && len(m.Targets) > 0):
+	case m.Page == "" && (m.Query != "" || m.Step == kickoff.PhasePrototype && len(m.Targets) > 0):
 		return errors.New("the message names a place but no page")
-	case m.Page != "" && m.Step != kickoff.PhaseMockup:
-		return errors.New("only a message about the mockups has a page")
+	case m.Page != "" && m.Step != kickoff.PhasePrototype:
+		return errors.New("only a message about the prototype has a page")
 	}
 	places := []string{m.Page, m.Query}
 	for _, t := range m.Targets {
@@ -278,7 +278,7 @@ func (m *message) check() error {
 		}
 	}
 	if m.Page != "" && (!fs.ValidPath(m.Page) || strings.Contains(m.Page, `\`) || m.Query != "" && !strings.ContainsAny(m.Query[:1], "?#")) {
-		return fmt.Errorf("%q is not a page of the mockups", m.Page+m.Query)
+		return fmt.Errorf("%q is not a page of the prototype", m.Page+m.Query)
 	}
 	return nil
 }
@@ -390,12 +390,12 @@ func (c *chatStore) feedback(diagramFile string, ph kickoff.Phase) string {
 
 // forAgent is the message with its number and what it is about.
 func (m message) forAgent(diagramFile string) string {
-	where := "on the mockups as a whole"
+	where := "on the prototype as a whole"
 	switch {
 	case m.Step == kickoff.PhaseDiagram:
 		where = "on " + diagramFile
 	case m.Page != "":
-		where = "on " + kickoff.MockupsDir + "/" + m.Page + m.Query
+		where = "on " + kickoff.PrototypeDir + "/" + m.Page + m.Query
 	}
 	var parts []string
 	for _, t := range m.Targets {

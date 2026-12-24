@@ -33,7 +33,7 @@ type Options struct {
 	// terminal; nil asks there.
 	MockupsPath func() (MockupsSource, error)
 	// StartedOver, when set, is called after AnswerStartOver replaced the
-	// mockups.
+	// prototype.
 	StartedOver func()
 	// Finished, when set, is asked when every step is approved, instead of
 	// ending the run: AnswerStop ends it, and AnswerReopen, AnswerStartOver and
@@ -49,11 +49,11 @@ type Options struct {
 
 	Description DescriptionInput
 	// Mockups is a folder or .zip file of the user's own mockups (images or
-	// HTML), copied to docs/mockups before the first phase; the mockups and use
+	// HTML), copied to docs/prototype before the first phase; the prototype and use
 	// case diagram agents read them. Empty means none given.
 	Mockups     string
 	MockupsAsIs bool // use Mockups as they are: no agent runs on them
-	// FromScratch, with Redo set to the mockups, replaces them instead of
+	// FromScratch, with Redo set to the prototype, replaces them instead of
 	// improving them; Yes confirms the deletion without a question.
 	FromScratch bool
 	Yes         bool
@@ -65,7 +65,7 @@ type Options struct {
 	// Ticket shows the progress on a ticket; nil shows it nowhere.
 	Ticket *ProgressTicket
 	// Confirm asks a yes/no question and gates irreversible actions (creating
-	// the stories of a use case, deleting mockups). It must not be
+	// the stories of a use case, deleting prototype). It must not be
 	// auto-approvable. Nil (tests) creates the stories, never deletes, and asks
 	// nothing about the user's own mockups.
 	Confirm func(prompt string) (bool, error)
@@ -127,10 +127,10 @@ func Run(ctx context.Context, o Options) error {
 		if err == nil && !stop && st.Next != "" {
 			o.showProgress(ctx, prog, st.Next, st.Status(st.Next).Generated)
 		}
-		if err == nil && !stop && askMockups && st.Next == PhaseMockup && !st.Status(PhaseMockup).Generated {
+		if err == nil && !stop && askMockups && st.Next == PhasePrototype && !st.Status(PhasePrototype).Generated {
 			askMockups = false
 			if stop, err = offerOwnMockups(o, prog); err == nil && !stop {
-				continue // the answer may have made the mockups ready for approval
+				continue // the answer may have made the prototype ready for approval
 			}
 		}
 		if err == nil && !stop {
@@ -215,8 +215,8 @@ func reopenPhase(o Options, prog *Progress) (Phase, error) {
 	}
 	o.at(o.Redo)
 	prog.Invalidate(o.Redo)
-	if o.Redo == PhaseMockup {
-		if err := prog.mockupsChanged(o.Layout); err != nil {
+	if o.Redo == PhasePrototype {
+		if err := prog.prototypeChanged(o.Layout); err != nil {
 			return "", err
 		}
 	}
@@ -254,7 +254,7 @@ func runDescription(o Options) error {
 }
 
 func agentFor(ph Phase) string {
-	if ph == PhaseMockup {
+	if ph == PhasePrototype {
 		return AgentPrototyper
 	}
 	return AgentDiagramWriter
@@ -265,13 +265,13 @@ func agentVars(l Layout, feedback string) map[string]string {
 		feedback = noFeedback
 	}
 	return map[string]string{
-		"description-path":   ProductFile,
-		"diagram-path":       l.DiagramFile(),
-		"use-cases-dir":      l.UseCasesRel(),
-		"mockups-dir":        mockupsVar(l),
-		"mockups-output-dir": MockupsDir,
-		"replies-path":       AgentReplies,
-		"feedback":           feedback,
+		"description-path":     ProductFile,
+		"diagram-path":         l.DiagramFile(),
+		"use-cases-dir":        l.UseCasesRel(),
+		"prototype-dir":        prototypeVar(l),
+		"prototype-output-dir": PrototypeDir,
+		"replies-path":         AgentReplies,
+		"feedback":             feedback,
 	}
 }
 
@@ -279,18 +279,18 @@ func reviewHint(l Layout, ph Phase) string {
 	switch ph {
 	case PhaseDescription:
 		return "Review your description in " + ProductFile + "."
-	case PhaseMockup:
-		if _, err := os.Stat(l.Abs(MockupsDir + "/index.html")); err != nil { // the user's own need not have one
-			return "Review the mockups in " + MockupsDir + "/."
+	case PhasePrototype:
+		if _, err := os.Stat(l.Abs(PrototypeDir + "/index.html")); err != nil { // the user's own need not have one
+			return "Review the prototype in " + PrototypeDir + "/."
 		}
-		return "Open " + MockupsDir + "/index.html in a browser and click through the mockups."
+		return "Open " + PrototypeDir + "/index.html in a browser and click through the prototype. It is a throwaway prototype to agree on the screens, not the start of the product."
 	}
 	return "Review " + l.DiagramFile() + ": the use case table, the diagram of each area and the external systems."
 }
 
 // runApprovalPhase generates the phase output when needed, then reaches the
 // checkpoint. It returns stop=true when the command should end for the user
-// to review. Starting the mockups again there sets askMockups to false: the
+// to review. Starting the prototype again there sets askMockups to false: the
 // user was asked about their own mockups already.
 func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, feedback *stepFeedback, approveBudget *bool, force *Phase, askMockups *bool) (bool, error) {
 	ph := st.Next
@@ -300,7 +300,7 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 	if err := generatePhase(ctx, o, prog, ph, st.Status(ph), feedback, force); err != nil {
 		return false, err
 	}
-	if err := refuseMissingMockups(o, prog, st.Status(ph)); err != nil {
+	if err := refuseMissingPrototype(o, prog, st.Status(ph)); err != nil {
 		return false, err
 	}
 
@@ -371,13 +371,13 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 	}
 }
 
-// refuseMissingMockups stops at approved mockups that are no longer there:
+// refuseMissingPrototype stops at an approved prototype that is no longer there:
 // there is nothing to review or approve.
-func refuseMissingMockups(o Options, prog *Progress, status PhaseStatus) error {
-	if _, approved := prog.Approvals[string(PhaseMockup)]; status.Phase != PhaseMockup || !approved {
+func refuseMissingPrototype(o Options, prog *Progress, status PhaseStatus) error {
+	if _, approved := prog.Approvals[string(PhasePrototype)]; status.Phase != PhasePrototype || !approved {
 		return nil
 	}
-	has, err := HasMockups(o.Layout)
+	has, err := HasPrototype(o.Layout)
 	if err != nil || has {
 		return err
 	}
@@ -429,15 +429,15 @@ func generatePhase(ctx context.Context, o Options, prog *Progress, ph Phase, sta
 // their number.
 const keepNumbers = "A use case that is still in the diagram keeps its UC-NNN number, and a new one gets a number that was never used."
 
-// remakeDiagram runs the diagram's agent again on the mockups that changed
+// remakeDiagram runs the diagram's agent again on the prototype that changed
 // since it was made, and says so when the agent left it as it was.
 func remakeDiagram(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
 	before, err := os.ReadFile(o.Layout.Abs(o.Layout.DiagramFile()))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	fmt.Fprintln(o.Stdout, "It makes the use case diagram again, because the mockups changed.")
-	note := "The mockups changed. The existing use case diagram came from the old mockups: write all of it again from the current ones and keep nothing that only the old mockups showed. " + keepNumbers
+	fmt.Fprintln(o.Stdout, "It makes the use case diagram again, because the prototype changed.")
+	note := "The prototype changed. The existing use case diagram came from the old prototype: write all of it again from the current one and keep nothing that only the old prototype showed. " + keepNumbers
 	if err := runPhaseAgent(ctx, o, prog, ph, strings.TrimSpace(note+"\n\n"+feedback)); err != nil {
 		return err
 	}
@@ -446,7 +446,7 @@ func remakeDiagram(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 		return err
 	}
 	if string(before) == string(after) {
-		fmt.Fprintf(o.Stdout, "Still as it was with the old mockups, check that it fits the new ones: %s\n", o.Layout.DiagramFile())
+		fmt.Fprintf(o.Stdout, "Still as it was with the old prototype, check that it fits the new one: %s\n", o.Layout.DiagramFile())
 	}
 	prog.Outdated = slices.DeleteFunc(prog.Outdated, func(p Phase) bool { return p == ph })
 	return prog.Save(o.Layout)
@@ -468,22 +468,22 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 			feedback = strings.TrimSpace(feedback + "\n\n" + note)
 		}
 	}
-	if ph == PhaseMockup {
-		if err := mockupsWillChange(o.Layout, prog); err != nil {
+	if ph == PhasePrototype {
+		if err := prototypeWillChange(o.Layout, prog); err != nil {
 			return err
 		}
 	}
 	run := func() error {
 		return o.Agents.Run(withNotices(ctx, o.Stdout), agentFor(ph), agentVars(o.Layout, feedback))
 	}
-	if ph == PhaseMockup {
+	if ph == PhasePrototype {
 		run = notingTheAgent(o.Layout, prog, run)
 	}
 	if err := run(); err != nil {
 		return err
 	}
-	if ph == PhaseMockup && !prog.MockupGenerated {
-		prog.MockupGenerated = true
+	if ph == PhasePrototype && !prog.PrototypeGenerated {
+		prog.PrototypeGenerated = true
 		if err := prog.Save(o.Layout); err != nil {
 			return err
 		}
@@ -531,7 +531,7 @@ func approve(o Options, prog *Progress, ph Phase) error {
 	if o.User == "" {
 		return errNoApprover
 	}
-	if ph == PhaseMockup {
+	if ph == PhasePrototype {
 		if lost, err := lostRoutes(o.Layout, prog); err != nil || lost != nil {
 			return errors.Join(err, notApprovable(lost))
 		}
@@ -571,7 +571,7 @@ func RunPhase(ctx context.Context, o Options, ph Phase) error {
 	switch ph {
 	case PhaseDescription:
 		return runDescription(o)
-	case PhaseMockup, PhaseDiagram:
+	case PhasePrototype, PhaseDiagram:
 		return o.Agents.Run(ctx, agentFor(ph), agentVars(o.Layout, o.Feedback))
 	}
 	return fmt.Errorf("unknown phase %q", ph)

@@ -43,7 +43,7 @@ var AgentNames = []string{AgentPrototyper, AgentDiagramWriter, AgentUseCaseWrite
 // enforces it. The agents of one use case have useCaseWriteScope.
 func agentWriteScope(l Layout) map[string][]string {
 	return map[string][]string{
-		AgentPrototyper:    {MockupsDir + "/", AgentReplies},
+		AgentPrototyper:    {PrototypeDir + "/", AgentReplies},
 		AgentDiagramWriter: {l.DiagramFile(), AgentReplies},
 	}
 }
@@ -121,8 +121,8 @@ type AgentRunner struct {
 }
 
 // Run renders the agent, runs it, and fails when it changed files outside its
-// write scope. A round of feedback on the mockups continues the session of the
-// round before (runMockupRound).
+// write scope. A round of feedback on the prototype continues the session of the
+// round before (runPrototypeRound).
 func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]string) error {
 	prompt, tuning, err := RenderAgent(name, vars)
 	if err != nil {
@@ -172,7 +172,7 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	}
 	session := ""
 	if name == AgentPrototyper {
-		session, err = r.runMockupRound(ctx, opts, vars["feedback"])
+		session, err = r.runPrototypeRound(ctx, opts, vars["feedback"])
 	} else {
 		_, err = r.Claude.Run(ctx, opts)
 	}
@@ -193,8 +193,8 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil {
 		return fmt.Errorf("snapshot after %s: %w", name, err)
 	}
-	if _, ok := after[MockupsSession]; !ok {
-		delete(before, MockupsSession) // runMockupRound drops it for a new session
+	if _, ok := after[PrototypeSession]; !ok {
+		delete(before, PrototypeSession) // runPrototypeRound drops it for a new session
 	}
 	if touched { // kickoff's own
 		delete(before, ChatAside)
@@ -213,7 +213,7 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		}
 	}
 	if session != "" {
-		r.keepMockupSession(ctx, session)
+		r.keepPrototypeSession(ctx, session)
 	}
 	return nil
 }

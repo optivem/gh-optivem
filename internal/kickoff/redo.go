@@ -113,19 +113,19 @@ func goBack(o Options, prog *Progress, reply Reply, feedback *stepFeedback, forc
 }
 
 // reopenDescription replaces the description with text. Every step needs
-// approval again. The mockups and the diagram stay as they are until the user
+// approval again. The prototype and the diagram stay as they are until the user
 // asks for a change.
 func reopenDescription(o Options, prog *Progress, text string) error {
 	o.at(PhaseDescription)
 	if err := ValidateDescription(text); err != nil {
 		return err
 	}
-	has, err := HasMockups(o.Layout)
+	has, err := HasPrototype(o.Layout)
 	if err != nil {
 		return err
 	}
-	prog.MockupGenerated = prog.MockupGenerated || has // approved, so there is no agent to run first
-	prog.Invalidate(PhaseMockup)
+	prog.PrototypeGenerated = prog.PrototypeGenerated || has // approved, so there is no agent to run first
+	prog.Invalidate(PhasePrototype)
 	prog.Description, prog.DescriptionReopened = nil, true
 	if err := prog.Save(o.Layout); err != nil {
 		return err
@@ -138,13 +138,13 @@ func reopenDescription(o Options, prog *Progress, text string) error {
 }
 
 // redoEverything goes back to the description: it lists the files it will
-// delete, asks, and deletes the mockups, the diagram and the chat about them.
+// delete, asks, and deletes the prototype, the diagram and the chat about them.
 // The description and the use cases stay.
 func redoEverything(o Options, prog *Progress) (done bool, err error) {
 	o.at(PhaseDescription)
 	o.Yes = false // it was for the start of the run
 	for {
-		if err := RefuseLinkedMockups(o.Layout); err != nil {
+		if err := RefuseLinkedPrototype(o.Layout); err != nil {
 			return false, err
 		}
 		written, err := WrittenUseCases(o.Layout)
@@ -164,7 +164,7 @@ func redoEverything(o Options, prog *Progress) (done bool, err error) {
 			fmt.Fprintln(o.Stdout, "Nothing was deleted or changed.")
 			return false, nil
 		}
-		err = replaceMockups(o, prog, ownMockups{}, true, seen)
+		err = replacePrototype(o, prog, ownMockups{}, true, seen)
 		if err == nil {
 			break
 		}
@@ -180,11 +180,11 @@ func redoEverything(o Options, prog *Progress) (done bool, err error) {
 	return true, nil
 }
 
-// mockupsWillChange notes, before the mockups' agent runs, that the diagram
-// there is comes from the mockups before that.
-func mockupsWillChange(l Layout, prog *Progress) error {
-	was := len(prog.Outdated) + len(prog.OldMockups)
-	if err := prog.mockupsChanged(l); err != nil || len(prog.Outdated)+len(prog.OldMockups) == was {
+// prototypeWillChange notes, before the prototype's agent runs, that the diagram
+// there is comes from the prototype before that.
+func prototypeWillChange(l Layout, prog *Progress) error {
+	was := len(prog.Outdated) + len(prog.OldPrototype)
+	if err := prog.prototypeChanged(l); err != nil || len(prog.Outdated)+len(prog.OldPrototype) == was {
 		return err
 	}
 	return prog.Save(l)

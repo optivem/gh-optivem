@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// criteriaDraftMarker marks the comment that holds a story's drafted UI mockups
+// criteriaDraftMarker marks the comment that holds a story's drafted UI prototype
 // and acceptance criteria (optivem/gh-optivem#587). They reach the ticket's
 // body only when a person approves them.
 const criteriaDraftMarker = "<!-- gh-optivem: acceptance-criteria-draft -->"
@@ -16,8 +16,8 @@ const criteriaDraftHeading = "### Acceptance criteria draft"
 
 // CriteriaDraft is what the acceptance criteria writer wrote, not approved yet.
 type CriteriaDraft struct {
-	// Mockups holds the UI mockups in markdown, "" for a story with no UI.
-	Mockups string
+	// Prototype holds the UI prototype in markdown, "" for a story with no UI.
+	Prototype string
 	// OpenQuestions holds the gaps the writer found, one per line.
 	OpenQuestions string
 	// Criteria is the Gherkin of the ticket's Acceptance Criteria section.
@@ -26,7 +26,7 @@ type CriteriaDraft struct {
 
 func (d *CriteriaDraft) parts() []commentPart {
 	return []commentPart{
-		{"UI mockups", &d.Mockups, false},
+		{"UI prototype", &d.Prototype, false},
 		{"Open questions", &d.OpenQuestions, true},
 		{"Acceptance criteria", &d.Criteria, false},
 	}

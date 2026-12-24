@@ -1,6 +1,6 @@
 // Package htmlview renders the shared HTML shell of the local HTML views
 // (run view, docs site, coverage; optivem/home#27): one page template and
-// one stylesheet, taken from the approved mockup
+// one stylesheet, taken from the approved prototype
 // (docs/mockups/local-html-views.html), with light/dark themes and Mermaid
 // diagrams. Each view renders its own body and hands it to Render.
 package htmlview

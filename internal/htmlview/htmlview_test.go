@@ -124,25 +124,25 @@ func TestRenderRejectsBadInput(t *testing.T) {
 	}
 }
 
-// The design lives in the approved mockup: its token blocks (light, dark by
+// The design lives in the approved design drawing: its token blocks (light, dark by
 // system setting, dark by data-theme) must stay identical in the stylesheet.
-func TestStylesheetTokensMatchMockup(t *testing.T) {
+func TestStylesheetTokensMatchDesign(t *testing.T) {
 	mock, err := os.ReadFile(filepath.Join("..", "..", "docs", "mockups", "local-html-views.html"))
 	if err != nil {
-		t.Fatalf("read mockup: %v", err)
+		t.Fatalf("read design: %v", err)
 	}
 	tokens := regexp.MustCompile(`(?s):root\{.*?\}|@media \(prefers-color-scheme:dark\)\{.*?\}\}|:root\[data-theme="dark"\]\{.*?\}`)
 	want := tokens.FindAllString(string(mock), -1)
 	got := tokens.FindAllString(Stylesheet(), -1)
 	if len(want) != 3 {
-		t.Fatalf("expected 3 token blocks in the mockup, found %d", len(want))
+		t.Fatalf("expected 3 token blocks in the design, found %d", len(want))
 	}
 	if len(got) != len(want) {
-		t.Fatalf("stylesheet has %d token blocks, mockup %d", len(got), len(want))
+		t.Fatalf("stylesheet has %d token blocks, design %d", len(got), len(want))
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Errorf("token block %d differs from the mockup:\nmockup: %s\nstyle:  %s", i, want[i], got[i])
+			t.Errorf("token block %d differs from the design:\ndesign: %s\nstyle:  %s", i, want[i], got[i])
 		}
 	}
 }

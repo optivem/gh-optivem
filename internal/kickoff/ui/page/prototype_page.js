@@ -1,14 +1,14 @@
 "use strict";
-// Added to every mockup page while kickoff serves it; the files on disk never
+// Added to every prototype page while kickoff serves it; the files on disk never
 // change. It shows where the messages point and what to click next, lets the user
 // pick a part, and tells the review page which page is shown, how far it is
 // scrolled, that the marked part was clicked and that Esc or Ctrl+I was pressed. It can do nothing else: the review page checks every
-// message, and a mockup's own scripts could send the same ones.
+// message, and a prototype's own scripts could send the same ones.
 (() => {
   document.currentScript?.remove();
   const review = "REVIEW_ORIGIN";
   // Only as the page inside the review page: not in its own tab, and not in a
-  // frame of a mockup.
+  // frame of a prototype.
   if (parent === window || parent !== top) return;
 
   const image = document.documentElement.hasAttribute("data-kickoff-image");

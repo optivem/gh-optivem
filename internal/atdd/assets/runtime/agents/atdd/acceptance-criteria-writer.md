@@ -1,10 +1,10 @@
 ---
-# Turns a settled example map into Gherkin and mockups; Sonnet handles the
+# Turns a settled example map into Gherkin and prototype; Sonnet handles the
 # translation at medium effort.
 model: sonnet
 effort: medium
 ---
-Write the UI mockups and the acceptance criteria of the story `${issue-title}`
+Write the UI prototype and the acceptance criteria of the story `${issue-title}`
 from its example map. The Three Amigos (product owner, developer, QA engineer)
 settled the map and moved on; a person reviews what you write.
 
@@ -33,18 +33,18 @@ yourself.
 
 1. Read `${parsed-concepts}`. Fill in its last three sections and change nothing
    above them. Keep the three headings as they are.
-2. `## UI Mockups`, when the story has a UI: each screen or state the map names,
+2. `## UI Prototype`, when the story has a UI: each screen or state the map names,
    as a text wireframe in a code block with a line above it that says which rule
    it shows. Only the fields, texts and buttons the rules need; an existing
    screen keeps its look. Without a UI, leave the section empty.
-   <!-- if:mockups -->Base the wireframe of a new screen on the approved mockup that matches it
-   in `${mockups-path}` (read it, never change it; `screens.html` there lists the
+   <!-- if:prototype -->Base the wireframe of a new screen on the approved prototype that matches it
+   in `${prototype-path}` (read it, never change it; `screens.html` there lists the
    screens when it exists), and name that file in the line above the wireframe,
-   e.g. `Mockup: ${mockups-path}/orders.html`. The mockup decides only how the
-   screen looks, the map what it does: draw nothing that is only in the mockup.
-   A new screen with no matching mockup follows the style of the other mockups
+   e.g. `Prototype: ${prototype-path}/orders.html`. The prototype decides only how the
+   screen looks, the map what it does: draw nothing that is only in the prototype.
+   A new screen with no matching prototype follows the style of the prototype's other screens
    and of the screens already built. For an existing screen, the real screen
-   wins over its mockup.<!-- end-if -->
+   wins over its prototype.<!-- end-if -->
 3. `## Open Questions`: one line per gap, or nothing.
 4. `## Acceptance Criteria`, the last section, only Gherkin:
    - one `Rule:` per rule of the map, in the map's order, its text unchanged on

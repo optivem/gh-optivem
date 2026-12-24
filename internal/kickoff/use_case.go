@@ -138,10 +138,10 @@ func RunNarrative(ctx context.Context, o Options, id string) error {
 }
 
 // loadUseCaseProgress loads the approvals, with an earlier kickoff's one
-// approval over all use cases, or its mark that they come from replaced mockups,
+// approval over all use cases, or its mark that they come from a replaced prototype,
 // recorded for each of them. That is saved right away: building a story changes
 // its use case, and the others have to stay approved then; and a use case
-// written from now on does not come from the replaced mockups.
+// written from now on does not come from the replaced prototype.
 func loadUseCaseProgress(o Options) (*Progress, error) {
 	prog, err := LoadProgress(o.Layout)
 	if err != nil {
@@ -154,7 +154,7 @@ func loadUseCaseProgress(o Options) (*Progress, error) {
 	if split {
 		fmt.Fprintf(o.Stdout, "Recorded kickoff's approval of the use cases for each of them in %s; it goes with your next commit.\n", ProgressFile)
 	} else {
-		fmt.Fprintf(o.Stdout, "Recorded which use cases come from earlier mockups in %s; it goes with your next commit.\n", ProgressFile)
+		fmt.Fprintf(o.Stdout, "Recorded which use cases come from an earlier prototype in %s; it goes with your next commit.\n", ProgressFile)
 	}
 	return prog, prog.Save(o.Layout)
 }
@@ -255,7 +255,7 @@ func runNarrative(ctx context.Context, o Options, id, cmd string) (bool, error) 
 			}
 		}
 	}
-	old := file != "" && !ok && slices.Contains(prog.OldMockups, id)
+	old := file != "" && !ok && slices.Contains(prog.OldPrototype, id)
 	approveNow := o.Approve
 	if file != "" && o.Feedback == "" {
 		if ok {
@@ -268,10 +268,10 @@ func runNarrative(ctx context.Context, o Options, id, cmd string) (bool, error) 
 			fmt.Fprintf(o.Stdout, "%s needs your approval: %s.\n", id, why)
 		}
 		if old && approveNow {
-			return false, fmt.Errorf("%s was written from earlier mockups, so --approve does not take it; bring it in line with `gh optivem use-case narrative %s --feedback \"...\"`, or review and approve it in a terminal without --approve", id, id)
+			return false, fmt.Errorf("%s was written from an earlier prototype, so --approve does not take it; bring it in line with `gh optivem use-case narrative %s --feedback \"...\"`, or review and approve it in a terminal without --approve", id, id)
 		}
 		if old {
-			fmt.Fprintf(o.Stdout, "%s was written from earlier mockups. Check that it fits the new ones; your feedback, here or with `--feedback \"...\"`, changes it.\n", id)
+			fmt.Fprintf(o.Stdout, "%s was written from an earlier prototype. Check that it fits the new one; your feedback, here or with `--feedback \"...\"`, changes it.\n", id)
 		}
 		if _, err := parseUseCase(o.Layout, id, file); err != nil {
 			return false, err
@@ -326,10 +326,10 @@ func writeNarrative(ctx context.Context, o Options, prog *Progress, id, file, fe
 	} else if err := renumberGreetingSample(l); err != nil {
 		return "", err
 	}
-	old := slices.Contains(prog.OldMockups, id)
+	old := slices.Contains(prog.OldPrototype, id)
 	told := feedback
 	if old && file != "" {
-		told = "The mockups changed after this use case was written: bring it in line with the current ones.\n\n" + feedback
+		told = "The prototype changed after this use case was written: bring it in line with the current one.\n\n" + feedback
 	}
 	vars := useCaseVars(l, id, file, told)
 	sayAgentRuns(o, AgentUseCaseWriter, feedback)
@@ -337,7 +337,7 @@ func writeNarrative(ctx context.Context, o Options, prog *Progress, id, file, fe
 		return "", err
 	}
 	if old {
-		prog.clearOldMockups(id)
+		prog.clearOldPrototype(id)
 		if err := prog.Save(l); err != nil {
 			return "", err
 		}

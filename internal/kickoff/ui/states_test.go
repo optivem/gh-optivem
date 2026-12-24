@@ -76,7 +76,7 @@ func TestThePageShowsHowFarAUseCaseIs(t *testing.T) {
 	for range 5 {
 		b.refresh()
 	}
-	b.look(kickoff.PhaseMockup)
+	b.look(kickoff.PhasePrototype)
 	if n := gh.called(); n != 1 {
 		t.Errorf("the tickets were read %d times", n)
 	}
@@ -107,7 +107,7 @@ func TestTicketsAreNotReadBeforeThereAreUseCases(t *testing.T) {
 	gh := &storyGH{out: doneStory}
 	p.opts.Publisher = kickoff.GitHubPublisher{GH: gh, Repo: "acme/shop"}
 	b := p.open()
-	if v := b.mockups(); gh.called() != 0 || v.UseCases != nil || v.Unread != "" {
+	if v := b.prototype(); gh.called() != 0 || v.UseCases != nil || v.Unread != "" {
 		t.Errorf("%d calls, %+v", gh.called(), v.useCaseStates)
 	}
 }
@@ -116,7 +116,7 @@ func TestTheStatesComeWhenTheDiagramIsMade(t *testing.T) {
 	p := describedProject(t)
 	p.opts.Publisher = kickoff.GitHubPublisher{GH: &storyGH{out: doneStory}, Repo: "acme/shop"}
 	b := p.open()
-	v := b.mockups()
+	v := b.prototype()
 	b.mustAnswer(answerApprove, "")
 	// The page only waits for news: it is not loaded again and opens no step.
 	for deadline := time.Now().Add(30 * time.Second); len(v.UseCases) == 0; {

@@ -1,12 +1,12 @@
 "use strict";
-// The mockups in the middle: the open mockup in its frame, and what a click in
-// it does. A mockup is not trusted. Its messages can say which page is shown,
+// The prototype in the middle: the open prototype in its frame, and what a click in
+// it does. A prototype is not trusted. Its messages can say which page is shown,
 // how far it is scrolled, which part the user pointed at, that they clicked the
 // marked part, and that they pressed Esc or Ctrl+I; every other thing is done with this page's own buttons. Their
-// text only becomes text nodes. The left navigation is in nav_mockups.js.
+// text only becomes text nodes. The left navigation is in nav_prototype.js.
 
-// mockupMessage returns a checked copy of a message from a mockup, or null.
-function mockupMessage(event, frame, origin) {
+// prototypeMessage returns a checked copy of a message from a prototype, or null.
+function prototypeMessage(event, frame, origin) {
   const d = event.data;
   if (!frame.contentWindow || event.source !== frame.contentWindow || event.origin !== origin) return null;
   if (d === null || typeof d !== "object") return null;
@@ -31,7 +31,7 @@ function mockupMessage(event, frame, origin) {
 }
 
 // pageOf splits an address such as "/shop/order.html?state=empty" into the
-// mockup's file and the rest, or returns null.
+// prototype's file and the rest, or returns null.
 function pageOf(address) {
   const m = /^\/([^?#]*)(.*)$/s.exec(address);
   if (!m) return null;
@@ -50,33 +50,33 @@ const samePage = (a, b) => a.file === b.file && a.query.replace(/#(?![/!]).*$/, 
 
 // These outlive the view, e.g. when a question takes its place on the page.
 let place = null;    // the page the user is on: { file, query, scroll }
-let pointing = true; // a click points at a part instead of using the mockup
+let pointing = true; // a click points at a part instead of using the prototype
 let board = null;    // the view, while it is on screen
 
-function forgetMockupPlace() { place = null; routes.chosen = null; }
-const titleOfMockup = (file) => (current.mockups || []).find((p) => p.file === file)?.title || file;
-const hasMockup = (file) => Boolean(board) && (current.mockups || []).some((p) => p.file === file);
-const isMockupOpen = (m) => Boolean(place) && samePage({ file: m.page, query: m.query || "" }, place);
+function forgetPrototypePlace() { place = null; routes.chosen = null; }
+const titleOfPage = (file) => (current.prototype || []).find((p) => p.file === file)?.title || file;
+const hasPage = (file) => Boolean(board) && (current.prototype || []).some((p) => p.file === file);
+const isPageOpen = (m) => Boolean(place) && samePage({ file: m.page, query: m.query || "" }, place);
 function toggleMode() { board?.setMode(!pointing); }
-// showMockup opens the page of a message and scrolls to the first part it is about.
-function showMockup(m) { board?.show(m); }
+// showPage opens the page of a message and scrolls to the first part it is about.
+function showPage(m) { board?.show(m); }
 
-function mockupsView(state) {
+function prototypeView(state) {
   let mark = null, back = null, find = null;
-  const frame = h("iframe", { title: "Mockup" });
-  // No top navigation: a mockup can't replace this page.
+  const frame = h("iframe", { title: "Prototype" });
+  // No top navigation: a prototype can't replace this page.
   frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-modals allow-popups");
   const tryIt = button("Try it", () => setMode(false)), point = button("Point at it", () => setMode(true));
   const modes = h("div", { className: "toggle" }, tryIt, point);
   modes.setAttribute("role", "group");
-  modes.setAttribute("aria-label", "What a click in the mockup does");
+  modes.setAttribute("aria-label", "What a click in the prototype does");
   tryIt.title = "Ctrl+I";
-  point.title = "Ctrl+I. With the keyboard: in the mockup, the arrow keys go through its parts and Enter picks one.";
+  point.title = "Ctrl+I. With the keyboard: in the prototype, the arrow keys go through its parts and Enter picks one.";
   const about = h("p", {});
   const link = h("a", { target: "_blank", rel: "noopener noreferrer" }, "Open in its own tab");
-  const none = h("p", { className: "big soft", hidden: true }, "docs/mockups holds no page or image.");
+  const none = h("p", { className: "big soft", hidden: true }, "docs/prototype holds no page or image.");
 
-  const addressOf = (page) => state.mockupsUrl + "/" + page.file.split("/").map(encodeURIComponent).join("/");
+  const addressOf = (page) => state.prototypeUrl + "/" + page.file.split("/").map(encodeURIComponent).join("/");
 
   function setMode(on) {
     pointing = on;
@@ -95,7 +95,7 @@ function mockupsView(state) {
   }
 
   function moved() {
-    mockupNav.mark(place?.file);
+    prototypeNav.mark(place?.file);
     routes.arrived(place?.file);
     if (place) link.href = addressOf(place) + place.query;
     drawParts();
@@ -104,12 +104,12 @@ function mockupsView(state) {
   // pins are where the messages on this page point: the ones the agent is not
   // done with, and the last one.
   function pins() {
-    const all = (current.messages || []).filter((m) => m.step === "mockup");
-    return all.filter((m, i) => m.page && isMockupOpen(m) && (m.state !== "answered" || i === all.length - 1))
+    const all = (current.messages || []).filter((m) => m.step === "prototype");
+    return all.filter((m, i) => m.page && isPageOpen(m) && (m.state !== "answered" || i === all.length - 1))
       .flatMap((m) => (m.targets || []).map((t) => ({ element: t.element || "", x: t.x, y: t.y, state: m.state })));
   }
 
-  // tell gives the mockup what it shows: the pins, the parts that are attached
+  // tell gives the prototype what it shows: the pins, the parts that are attached
   // and what a click does.
   function tell(more) {
     tryIt.setAttribute("aria-pressed", String(!pointing));
@@ -119,12 +119,12 @@ function mockupsView(state) {
     if (!pointing) routes.tellNext(about);
     if (!place || !frame.contentWindow) return;
     const chosen = partsNow().map((t) => ({ element: t.element, x: t.x, y: t.y }));
-    // Only a page from the mockups' address gets it.
-    frame.contentWindow.postMessage({ type: "show", pointing, pins: pins(), chosen, next: pointing ? "" : routes.next()?.element || "", ...more }, state.mockupsUrl);
+    // Only a page from the prototype's address gets it.
+    frame.contentWindow.postMessage({ type: "show", pointing, pins: pins(), chosen, next: pointing ? "" : routes.next()?.element || "", ...more }, state.prototypeUrl);
   }
 
   function hear(event) {
-    const m = mockupMessage(event, frame, state.mockupsUrl);
+    const m = prototypeMessage(event, frame, state.prototypeUrl);
     if (!m) return;
     if (m.type === "escape") { escapePressed(document.activeElement === frame); return; }
     if (m.type === "mode") { toggleMode(); return; }
@@ -152,13 +152,13 @@ function mockupsView(state) {
 
   function update(next) {
     if (next.mark === mark) { tell(); return; }
-    // The agent, or the user in an editor, changed the mockups.
+    // The agent, or the user in an editor, changed the prototype.
     mark = next.mark;
     routes.draw(next, { open: (page) => { find = null; open(page); }, use: () => setMode(false), tell: () => tell() });
-    const start = next.mockups.find((p) => p.start) || next.mockups[0];
+    const start = next.prototype.find((p) => p.start) || next.prototype[0];
     none.hidden = Boolean(start);
     frame.hidden = modes.hidden = link.hidden = !start;
-    const gone = place && !next.mockups.some((p) => p.file === place.file);
+    const gone = place && !next.prototype.some((p) => p.file === place.file);
     // The user may have gone on to a page that is not in the list yet.
     if (gone && start) notice(`The page ${place.file} is gone after the update, so this is the first page.`);
     if (!start) place = null;
@@ -168,10 +168,10 @@ function mockupsView(state) {
 
   board = {
     frame, nodes: [none], tools: [modes, about, link], update, setMode, drawNav: () => { routes.drawNav(); routes.drawPath(); }, mark: () => tell(),
-    about: () => (place ? { page: place.file, query: isImage(place.file) ? "" : place.query, name: titleOfMockup(place.file) } : { name: "The mockups" }),
+    about: () => (place ? { page: place.file, query: isImage(place.file) ? "" : place.query, name: titleOfPage(place.file) } : { name: "The prototype" }),
     show(m) {
       const part = (m.targets || [])[0] || null;
-      if (isMockupOpen(m)) { if (part) tell({ find: part }); return; }
+      if (isPageOpen(m)) { if (part) tell({ find: part }); return; }
       open({ file: m.page, query: m.query || "" });
       find = part;
     },

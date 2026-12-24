@@ -1,5 +1,5 @@
 /* Shared stylesheet of the local HTML views (optivem/home#27).
-   Taken from the approved mockup v3, docs/mockups/local-html-views.html:
+   Taken from the approved prototype v3, docs/mockups/local-html-views.html:
    its design tokens (light, dark, data-theme override) and the shell parts every view uses.
    View-specific styles (use case diagram, build board, wiki, ...) belong to each view's slice. */
 :root{

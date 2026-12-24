@@ -30,7 +30,7 @@ const questionViews = {
       nodes: [h("div", { className: "write" }, changed, h("label", { htmlFor: "text" }, "Your product in a few sentences (", h("code", {}, state.docs[0].path), ")"), box)] };
   },
 
-  question: (state) => plain([h("h2", {}, state.everything ? "Redo everything" : state.startOver ? "Start the mockups again" : "Your mockups"),
+  question: (state) => plain([h("h2", {}, state.everything ? "Redo everything" : state.startOver ? "Start the prototype again" : "Your mockups"),
     state.notes ? h("pre", {}, state.notes) : null, h("p", {}, state.question),
     h("div", { className: "actions" }, button("Yes", () => answer(state, "yes")), button("No", () => answer(state, "no")), leaveButton(state)), typedNote(state)]),
 
@@ -55,22 +55,22 @@ const questionViews = {
 
   // Nothing to review yet.
   empty(state) {
-    const what = { mockup: "The mockups appear here when the agent has made them.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it." }[state.phase];
+    const what = { prototype: "The prototype appears here when the agent has made it. It is a throwaway prototype to agree on the screens, not the start of the product.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it." }[state.phase];
     return { nodes: [h("p", { className: "big soft" }, state.chat && what ? what : "Working ...")] };
   },
 };
 
-// leaveButton ends the questions: the run, or only "Start the mockups again".
+// leaveButton ends the questions: the run, or only "Start the prototype again".
 const leaveButton = (state) => button(state.startOver ? "Go back, change nothing" : "Stop for now", () => answer(state, "stop"));
 
-// typedNote says what replacing the mockups also throws away.
+// typedNote says what replacing the prototype also throws away.
 function typedNote(state) {
   if (!state.startOver || !hasTyped()) return null;
-  return h("p", {}, "The message you typed and did not send is dropped too, once the mockups are replaced.");
+  return h("p", {}, "The message you typed and did not send is dropped too, once the prototype is replaced.");
 }
 
 function askZip(state) {
-  const command = onTerminal + (state.replaces ? " --redo mockup --from-scratch" : "") + " --mockups <folder>";
+  const command = onTerminal + (state.replaces ? " --redo prototype --from-scratch" : "") + " --mockups <folder>";
   const picker = h("input", { type: "file", accept: ".zip", hidden: true, onchange: () => {
     const [file] = picker.files;
     picker.value = ""; // so the same file can be picked again

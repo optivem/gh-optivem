@@ -49,8 +49,8 @@ func TestTheProgressTicketFollowsThePage(t *testing.T) {
 	b.startOver()
 	b.yes()
 	b.mustAnswer(answerNo, "") // no own mockups
-	b.until(statusWaiting, kickoff.PhaseMockup)
-	if !strings.Contains(tracker.ticket.Body, "Mockups: waiting for approval") || !strings.Contains(tracker.ticket.Body, "diagram: not started") {
+	b.until(statusWaiting, kickoff.PhasePrototype)
+	if !strings.Contains(tracker.ticket.Body, "Prototype: waiting for approval") || !strings.Contains(tracker.ticket.Body, "diagram: not started") {
 		t.Errorf("after starting again:\n%s", tracker.ticket.Body)
 	}
 

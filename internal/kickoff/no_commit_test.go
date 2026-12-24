@@ -25,7 +25,7 @@ func TestRun_ListsTheFilesBeforeEachAnswer(t *testing.T) {
 		generate(name)
 		if name == AgentPrototyper {
 			for _, f := range []string{"a", "b", "c", "img/d"} {
-				write(t, root, MockupsDir+"/"+f+".html", "x")
+				write(t, root, PrototypeDir+"/"+f+".html", "x")
 			}
 		}
 	}
@@ -35,7 +35,7 @@ func TestRun_ListsTheFilesBeforeEachAnswer(t *testing.T) {
 	const list = "Approving commits these files (they are not pushed):\n"
 	for subject, want := range map[string]string{
 		"the description":      "  docs/product.md\n\n",
-		"the mockups":          "  docs/mockups/ (6 files)\n  gh-optivem-progress.yaml\n\n",
+		"the prototype":        "  docs/prototype/ (6 files)\n  gh-optivem-progress.yaml\n\n",
 		"the use case diagram": "  docs/use-cases/use-cases.md\n  gh-optivem-progress.yaml\n\n",
 	} {
 		before, _, ok := strings.Cut(out.String(), "What do you think of "+subject+"?")
@@ -53,8 +53,8 @@ func TestRun_FilesChangedDuringTheReviewAreShownAgain(t *testing.T) {
 	o, _, root := newCommitFlow(t, &out, "")
 	write(t, root, ProductFile, goodDescription)
 	o.Stdin = &lineReader{lines: []string{"y\n", "y\n", "\n"}, before: func(i int) {
-		if i == 1 { // while the mockups are being reviewed
-			write(t, root, MockupsDir+"/late.html", "x")
+		if i == 1 { // while the prototype is being reviewed
+			write(t, root, PrototypeDir+"/late.html", "x")
 		}
 	}}
 	if err := Run(context.Background(), o); err != nil {
@@ -63,7 +63,7 @@ func TestRun_FilesChangedDuringTheReviewAreShownAgain(t *testing.T) {
 	if got := subjects(t, root); got != "scaffold\nKickoff: approve description" {
 		t.Fatalf("approved files the user had not seen:\n%s", got)
 	}
-	if !strings.Contains(out.String(), "the files changed while you were reviewing") || !strings.Contains(out.String(), "docs/mockups/late.html") {
+	if !strings.Contains(out.String(), "the files changed while you were reviewing") || !strings.Contains(out.String(), "docs/prototype/late.html") {
 		t.Errorf("output:\n%s", out.String())
 	}
 }
@@ -83,7 +83,7 @@ func (r *lineReader) Read(p []byte) (int, error) {
 
 func TestRun_NoCommitThenALaterRunCommitsWhatWaits(t *testing.T) {
 	var out bytes.Buffer
-	o, _, root := newCommitFlow(t, &out, "y\ny\n\n") // description, mockups, stop at the diagram
+	o, _, root := newCommitFlow(t, &out, "y\ny\n\n") // description, prototype, stop at the diagram
 	write(t, root, ProductFile, goodDescription)
 	o.NoCommit = true
 	if err := Run(context.Background(), o); err != nil {
@@ -95,7 +95,7 @@ func TestRun_NoCommitThenALaterRunCommitsWhatWaits(t *testing.T) {
 	if q := between(out.String(), "What do you think", ">"); strings.Contains(q, "commit") || strings.Contains(out.String(), "Approving commits") {
 		t.Errorf("the question mentions a commit:\n%s", out.String())
 	}
-	if got := between(out.String(), "Approved mockup", "What do you think"); !strings.Contains(got, "Files left to commit:\n  docs/mockups/index.html\n  docs/mockups/use-cases.json\n  docs/product.md\n  gh-optivem-progress.yaml\n") {
+	if got := between(out.String(), "Approved prototype", "What do you think"); !strings.Contains(got, "Files left to commit:\n  docs/product.md\n  docs/prototype/index.html\n  docs/prototype/use-cases.json\n  gh-optivem-progress.yaml\n") {
 		t.Errorf("the files left to commit are not named:\n%s", got)
 	}
 
@@ -108,13 +108,13 @@ func TestRun_NoCommitThenALaterRunCommitsWhatWaits(t *testing.T) {
 	if strings.Contains(out.String(), "What do you think of the description?") {
 		t.Errorf("asked about the approved description again:\n%s", out.String())
 	}
-	if got := between(out.String(), "Approving commits", "What do you think"); !strings.Contains(got, ProductFile) || !strings.Contains(got, MockupsDir+"/index.html") || !strings.Contains(got, "use-cases.md") {
+	if got := between(out.String(), "Approving commits", "What do you think"); !strings.Contains(got, ProductFile) || !strings.Contains(got, PrototypeDir+"/index.html") || !strings.Contains(got, "use-cases.md") {
 		t.Errorf("not every waiting file is listed:\n%s", got)
 	}
 	if got := subjects(t, root); got != "scaffold\nKickoff: approve use-case-diagram" {
 		t.Fatalf("commits:\n%s", got)
 	}
-	if got := gitRun(t, root, "show", "--format=", "--name-only", "HEAD"); !strings.Contains(got, ProductFile) || !strings.Contains(got, MockupsDir) {
+	if got := gitRun(t, root, "show", "--format=", "--name-only", "HEAD"); !strings.Contains(got, ProductFile) || !strings.Contains(got, PrototypeDir) {
 		t.Errorf("the commit misses a waiting file:\n%s", got)
 	}
 }
@@ -128,9 +128,9 @@ func TestRun_NoCommitDescriptionChangedAfterApprovalIsAskedAbout(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, root, ProductFile, goodDescription+" Changed.")
-	files, err := phaseFiles(o, PhaseMockup)
+	files, err := phaseFiles(o, PhasePrototype)
 	if err != nil || strings.Contains(strings.Join(files, " "), ProductFile) {
-		t.Errorf("an unapproved edit would be committed with the mockups: %v (%v)", files, err)
+		t.Errorf("an unapproved edit would be committed with the prototype: %v (%v)", files, err)
 	}
 	out.Reset()
 	o.Stdin = strings.NewReader("\n")
@@ -158,7 +158,7 @@ func TestRun_NoCommitWithoutATerminal(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ProgressFile)); err == nil || len(fa.ran) != 0 {
 		t.Fatalf("went on without an approval: %v", fa.ran)
 	}
-	run(true) // the description only, then the mockups are made
+	run(true) // the description only, then the prototype is made
 	if prog := mustLoadProgress(t, o.Layout); prog.Description == nil || len(prog.Approvals) != 0 {
 		t.Fatalf("progress %+v", prog)
 	}

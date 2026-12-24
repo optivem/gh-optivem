@@ -13,7 +13,7 @@ import (
 // recorded once the use cases were approved.
 func earlierKickoff(t *testing.T, l Layout) *Progress {
 	t.Helper()
-	prog := approved(t, l, PhaseMockup, PhaseDiagram)
+	prog := approved(t, l, PhasePrototype, PhaseDiagram)
 	fp, err := legacyUseCasesFingerprint(l)
 	if err != nil {
 		t.Fatal(err)
@@ -111,8 +111,8 @@ func TestRun_ContinuesWhatAnEarlierKickoffLeft(t *testing.T) {
 }
 
 // The approval of all use cases of an earlier kickoff survives going back to
-// the mockups, and so do the use cases.
-func TestRedoMockups_LeavesTheUseCasesAlone(t *testing.T) {
+// the prototype, and so do the use cases.
+func TestRedoPrototype_LeavesTheUseCasesAlone(t *testing.T) {
 	for name, scratch := range map[string]bool{"improve them": false, "from scratch": true} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -121,11 +121,11 @@ func TestRedoMockups_LeavesTheUseCasesAlone(t *testing.T) {
 			write(t, root, ProductFile, goodDescription)
 			gitRun(t, root, "add", ProductFile)
 			gitRun(t, root, "commit", "-q", "-m", "description", "--", ProductFile)
-			write(t, root, MockupsDir+"/index.html", "proto")
+			write(t, root, PrototypeDir+"/index.html", "proto")
 			write(t, root, l.DiagramFile(), "old diagram")
 			write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 			prog := earlierKickoff(t, l)
-			prog.MockupGenerated = true
+			prog.PrototypeGenerated = true
 			// Written after that approval, and not approved.
 			if _, err := prog.splitUseCases(l); err != nil {
 				t.Fatal(err)
@@ -134,10 +134,10 @@ func TestRedoMockups_LeavesTheUseCasesAlone(t *testing.T) {
 			if err := prog.Save(l); err != nil {
 				t.Fatal(err)
 			}
-			o.Redo, o.FromScratch, o.Yes, o.Interactive = PhaseMockup, scratch, scratch, false
+			o.Redo, o.FromScratch, o.Yes, o.Interactive = PhasePrototype, scratch, scratch, false
 			run(t, o)
 			o.Redo, o.FromScratch, o.Yes, o.Approve = "", false, false, true
-			run(t, o) // the mockups, then the diagram is made again
+			run(t, o) // the prototype, then the diagram is made again
 			if got := strings.Join(fa.ran, ","); got != AgentPrototyper+","+AgentDiagramWriter {
 				t.Fatalf("agents %s", got)
 			}
@@ -151,7 +151,7 @@ func TestRedoMockups_LeavesTheUseCasesAlone(t *testing.T) {
 				t.Errorf("the end does not name the use case that is not approved:\n%s", out.String())
 			}
 			prog = mustLoadProgress(t, l)
-			if prog.UseCases["UC-001"].By != "anna" || strings.Join(prog.OldMockups, ",") != "UC-003" || len(prog.Outdated) != 0 {
+			if prog.UseCases["UC-001"].By != "anna" || strings.Join(prog.OldPrototype, ",") != "UC-003" || len(prog.Outdated) != 0 {
 				t.Errorf("progress %+v", prog)
 			}
 			assertFiles(t, root, map[string]string{
@@ -224,9 +224,9 @@ func TestRemoveSample_AfterAStoryOfTheUseCaseCommand(t *testing.T) {
 	o.Now = func() time.Time { return time.Unix(0, 0) }
 	l := o.Layout
 	write(t, root, ProductFile, goodDescription)
-	write(t, root, MockupsDir+"/index.html", "proto")
+	write(t, root, PrototypeDir+"/index.html", "proto")
 	write(t, root, l.DiagramFile(), useCaseDiagram)
-	if err := approved(t, l, PhaseMockup, PhaseDiagram).Save(l); err != nil {
+	if err := approved(t, l, PhasePrototype, PhaseDiagram).Save(l); err != nil {
 		t.Fatal(err)
 	}
 	if err := RunUseCase(context.Background(), o, "UC-001"); err != nil {

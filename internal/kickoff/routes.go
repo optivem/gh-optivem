@@ -16,11 +16,11 @@ import (
 	"strings"
 )
 
-// RoutesFile lists the use cases of the mockups per kind of user, each with its
-// route: the screens and what is clicked on each. The mockup agent writes it; it
-// is approved and committed with the mockups. The user's own mockups that are
+// RoutesFile lists the use cases of the prototype per kind of user, each with its
+// route: the screens and what is clicked on each. The prototype agent writes it; it
+// is approved and committed with the prototype. The user's own mockups that are
 // used as they are have none.
-const RoutesFile = MockupsDir + "/use-cases.json"
+const RoutesFile = PrototypeDir + "/use-cases.json"
 
 const maxRoutes = 1 << 20
 
@@ -35,7 +35,7 @@ type RouteActor struct {
 	UseCases []RouteUseCase `json:"useCases"`
 }
 
-// RouteUseCase is a use case as a route through the mockups.
+// RouteUseCase is a use case as a route through the prototype.
 type RouteUseCase struct {
 	Title string        `json:"title"`
 	Route []RouteScreen `json:"route"`
@@ -44,7 +44,7 @@ type RouteUseCase struct {
 // RouteScreen is a screen of a route and what is clicked on it, in order. The
 // last click leads to the next screen of the route.
 type RouteScreen struct {
-	Screen string       `json:"screen"` // a file in MockupsDir, with an optional ?query or #part
+	Screen string       `json:"screen"` // a file in PrototypeDir, with an optional ?query or #part
 	Clicks []RouteClick `json:"clicks,omitempty"`
 }
 
@@ -57,7 +57,7 @@ type RouteClick struct {
 // ReadRoutes reads RoutesFile. A missing file is an fs.ErrNotExist error; a file
 // that lists no use case can't be used either.
 func ReadRoutes(l Layout) (*Routes, error) {
-	if err := RefuseLinkedMockups(l); err != nil {
+	if err := RefuseLinkedPrototype(l); err != nil {
 		return nil, err
 	}
 	data, err := readRegular(l, RoutesFile, maxRoutes)
@@ -127,10 +127,10 @@ func CheckedRoutes(l Layout) (*Routes, []string, error) {
 	return r, problems, err
 }
 
-// problems names every screen and element of a route that the mockups don't
+// problems names every screen and element of a route that the prototype doesn't
 // have, and every place where a route does not go on.
 func (r *Routes) problems(l Layout) ([]string, error) {
-	root, err := os.OpenRoot(l.Abs(MockupsDir)) // a link can't lead outside
+	root, err := os.OpenRoot(l.Abs(PrototypeDir)) // a link can't lead outside
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func elementIDs(page string) map[string]bool {
 	return out
 }
 
-// routesToFix tells the mockup agent what is wrong with the routes it works on,
+// routesToFix tells the prototype agent what is wrong with the routes it works on,
 // "" when nothing is.
 func routesToFix(l Layout) (string, error) {
 	r, problems, err := CheckedRoutes(l)
@@ -229,7 +229,7 @@ func routesToFix(l Layout) (string, error) {
 		return "", err
 	}
 	if r == nil && len(problems) == 0 {
-		problems = []string{RoutesFile + " is missing: write it for the mockups as they are after this round."}
+		problems = []string{RoutesFile + " is missing: write it for the prototype as it is after this round."}
 	}
 	if len(problems) == 0 {
 		return "", nil
@@ -237,10 +237,10 @@ func routesToFix(l Layout) (string, error) {
 	return "\n## Use case routes to fix in this round\n\n- " + strings.Join(problems, "\n- ") + "\n", nil
 }
 
-// sayRouteProblems names, before the approval of the mockups, the routes that
+// sayRouteProblems names, before the approval of the prototype, the routes that
 // can't be followed.
 func sayRouteProblems(o Options, ph Phase) error {
-	if ph != PhaseMockup {
+	if ph != PhasePrototype {
 		return nil
 	}
 	r, problems, err := CheckedRoutes(o.Layout)
@@ -248,20 +248,20 @@ func sayRouteProblems(o Options, ph Phase) error {
 	case err != nil:
 		return err
 	case len(problems) > 0:
-		fmt.Fprintf(o.Stdout, "Not right in the use cases of the mockups (the agent is told in the next round):\n  %s\n", strings.Join(problems, "\n  "))
+		fmt.Fprintf(o.Stdout, "Not right in the use cases of the prototype (the agent is told in the next round):\n  %s\n", strings.Join(problems, "\n  "))
 	case r == nil:
-		fmt.Fprintf(o.Stdout, "These mockups come without a list of use cases (%s).\n", RoutesFile)
+		fmt.Fprintf(o.Stdout, "This prototype comes without a list of use cases (%s).\n", RoutesFile)
 	}
 	return nil
 }
 
-// lostRoutes says why the use cases of mockups the agent made or changed can't
-// be used, nil when they can or when the mockups need none.
+// lostRoutes says why the use cases of prototype the agent made or changed can't
+// be used, nil when they can or when the prototype needs none.
 func lostRoutes(l Layout, prog *Progress) (lost, err error) {
-	if !prog.MockupsByAgent {
+	if !prog.PrototypeByAgent {
 		return nil, nil
 	}
-	if has, err := HasMockups(l); err != nil || !has {
+	if has, err := HasPrototype(l); err != nil || !has {
 		return nil, err
 	}
 	_, lost = ReadRoutes(l)
@@ -272,15 +272,15 @@ func notApprovable(lost error) error {
 	if lost == nil {
 		return nil
 	}
-	return fmt.Errorf("the mockups are not approved, their list of use cases is lost: %w (run `gh optivem kickoff` without --approve, and the agent writes it again)", lost)
+	return fmt.Errorf("the prototype is not approved, its list of use cases is lost: %w (run `gh optivem kickoff` without --approve, and the agent writes it again)", lost)
 }
 
-// restoreRoutes runs the mockup agent again when its list of use cases is lost,
+// restoreRoutes runs the prototype agent again when its list of use cases is lost,
 // e.g. because its last run failed on that. With --approve it is an error: the
 // user has not seen what the agent would make. willRun says that the agent runs
 // anyway.
 func restoreRoutes(ctx context.Context, o Options, prog *Progress, status PhaseStatus, willRun, approve bool) error {
-	if status.Phase != PhaseMockup || !status.Generated || willRun {
+	if status.Phase != PhasePrototype || !status.Generated || willRun {
 		return nil
 	}
 	lost, err := lostRoutes(o.Layout, prog)
@@ -290,23 +290,23 @@ func restoreRoutes(ctx context.Context, o Options, prog *Progress, status PhaseS
 	if approve {
 		return notApprovable(lost)
 	}
-	fmt.Fprintf(o.Stdout, "The use cases of the mockups are lost: %v.\n", lost)
+	fmt.Fprintf(o.Stdout, "The use cases of the prototype are lost: %v.\n", lost)
 	sayAgentRuns(o, AgentPrototyper, "")
-	return runPhaseAgent(ctx, o, prog, PhaseMockup, "The list of use cases is lost. Write "+RoutesFile+" again for the mockups as they are, and change nothing else.")
+	return runPhaseAgent(ctx, o, prog, PhasePrototype, "The list of use cases is lost. Write "+RoutesFile+" again for the prototype as it is, and change nothing else.")
 }
 
-// notingTheAgent records MockupsByAgent before the agent runs, so it is known
+// notingTheAgent records PrototypeByAgent before the agent runs, so it is known
 // however the run ends, and takes it back when a failed run changed nothing.
 func notingTheAgent(l Layout, prog *Progress, run func() error) func() error {
 	return func() error {
-		if prog.MockupsByAgent {
+		if prog.PrototypeByAgent {
 			return run()
 		}
-		before, err := mockupHashes(l)
+		before, err := prototypeHashes(l)
 		if err != nil {
 			return err
 		}
-		prog.MockupsByAgent = true
+		prog.PrototypeByAgent = true
 		if err := prog.Save(l); err != nil {
 			return err
 		}
@@ -314,9 +314,9 @@ func notingTheAgent(l Layout, prog *Progress, run func() error) func() error {
 		if failure == nil {
 			return nil
 		}
-		after, err := mockupHashes(l)
+		after, err := prototypeHashes(l)
 		if err == nil && maps.Equal(before, after) {
-			prog.MockupsByAgent = false
+			prog.PrototypeByAgent = false
 			err = prog.Save(l)
 		}
 		return errors.Join(failure, err)

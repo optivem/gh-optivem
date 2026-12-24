@@ -439,11 +439,11 @@ func TestWriteGuardHookSettings(t *testing.T) {
 	hookExecutable = func() (string, error) { return "/bin/gh-optivem", nil }
 	t.Cleanup(func() { hookExecutable = orig })
 	root := t.TempDir()
-	settings, err := WriteGuardHookSettings(root, []string{"mockups"})
+	settings, err := WriteGuardHookSettings(root, []string{"prototype"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{HookCommandName + ` ` + HookSubcommandName, `--write \"mockups\"`, `--root \"` + filepath.ToSlash(root)} {
+	for _, want := range []string{HookCommandName + ` ` + HookSubcommandName, `--write \"prototype\"`, `--root \"` + filepath.ToSlash(root)} {
 		if !strings.Contains(settings, want) {
 			t.Errorf("settings %s lack %q", settings, want)
 		}
