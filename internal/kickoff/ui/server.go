@@ -1,0 +1,274 @@
+package ui
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/optivem/gh-optivem/internal/kickoff"
+)
+
+//go:embed page
+var page embed.FS
+
+// secretHeader carries the run's secret. A page of another website can't send
+// it: it doesn't know the secret, and the browser refuses the header.
+const secretHeader = "X-Kickoff-Secret"
+
+// pollWait is how long a state request waits for a change.
+const pollWait = 25 * time.Second
+
+// server is the review page and the mockups, each on its own port and so its
+// own origin: the scripts of a mockup can't reach the review page.
+type server struct {
+	session *session
+	url     string // the page's address, with the secret after the #
+	secret  string
+	review  *http.Server
+	mockups *http.Server
+}
+
+// startServer listens on two free ports of this computer only.
+func startServer(l kickoff.Layout) (*server, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, fmt.Errorf("make the review page's secret: %w", err)
+	}
+	reviewL, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("start the review page: %w", err)
+	}
+	mockupsL, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		reviewL.Close()
+		return nil, fmt.Errorf("start the mockups' address: %w", err)
+	}
+	reviewURL, mockupsURL := "http://"+reviewL.Addr().String(), "http://"+mockupsL.Addr().String()
+	s := &server{session: newSession(l, mockupsURL), secret: hex.EncodeToString(raw)}
+	// The part after the # stays in the browser: it is in no request, no log
+	// and no referrer.
+	s.url = reviewURL + "/#" + s.secret
+	s.review = &http.Server{Handler: onlyHost(reviewL.Addr().String(), s.reviewHandler(reviewURL, mockupsURL)), ReadHeaderTimeout: 10 * time.Second}
+	s.mockups = &http.Server{Handler: onlyHost(mockupsL.Addr().String(), mockupsHandler(l, reviewURL)), ReadHeaderTimeout: 10 * time.Second}
+	go s.review.Serve(reviewL)
+	go s.mockups.Serve(mockupsL)
+	return s, nil
+}
+
+// close ends both servers, letting a response that is on its way arrive.
+func (s *server) close() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	for _, srv := range []*http.Server{s.review, s.mockups} {
+		if srv.Shutdown(ctx) != nil {
+			srv.Close()
+		}
+	}
+}
+
+// onlyHost refuses a request for another host name, so a website can't reach
+// this server through a name it points at 127.0.0.1 (DNS rebinding).
+func onlyHost(host string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != host {
+			http.Error(w, "unknown host: open the address kickoff printed in the terminal", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
+	mux := http.NewServeMux()
+	for route, file := range map[string][2]string{
+		"GET /{$}":       {"index.html", "text/html; charset=utf-8"},
+		"GET /app.js":    {"app.js", "text/javascript; charset=utf-8"},
+		"GET /style.css": {"style.css", "text/css; charset=utf-8"},
+	} {
+		mux.HandleFunc(route, func(w http.ResponseWriter, _ *http.Request) {
+			data, err := page.ReadFile("page/" + file[0])
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", file[1])
+			w.Write(data)
+		})
+	}
+	mux.HandleFunc("GET /api/state", s.withSecret(self, s.getState))
+	mux.HandleFunc("POST /api/answer", s.withSecret(self, s.postAnswer))
+	policy := "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src " + mockupsURL +
+		"; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", policy)
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// withSecret refuses a request without the run's secret, or one another
+// website sent.
+func (s *server) withSecret(self string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get(secretHeader)), []byte(s.secret)) != 1 {
+			fail(w, http.StatusForbidden, "this page has no valid key: open the address kickoff printed in the terminal")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && origin != self {
+			fail(w, http.StatusForbidden, "the request comes from another website")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func fail(w http.ResponseWriter, code int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": message})
+}
+
+// getState answers with the view once it is newer than ?seen=<version>, or
+// after pollWait with the same one.
+func (s *server) getState(w http.ResponseWriter, r *http.Request) {
+	seen := -1
+	if q := r.URL.Query().Get("seen"); q != "" {
+		n, err := strconv.Atoi(q)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "seen is not a number")
+			return
+		}
+		seen = n
+	}
+	timeout := time.After(pollWait)
+	se := s.session
+	for waited := false; ; {
+		se.mu.Lock()
+		v, changed := se.view, se.changed
+		se.mu.Unlock()
+		if v.Version != seen || waited {
+			data, err := json.Marshal(v)
+			if err != nil {
+				fail(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if _, err := w.Write(data); err != nil {
+				return // the page is gone; the next one asks again
+			}
+			se.mu.Lock()
+			se.delivered = max(se.delivered, v.Version)
+			se.wake()
+			se.mu.Unlock()
+			return
+		}
+		select {
+		case <-changed:
+		case <-timeout:
+			waited = true
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func (s *server) postAnswer(w http.ResponseWriter, r *http.Request) {
+	var req request
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, "unreadable answer: "+err.Error())
+		return
+	}
+	if err := s.session.submit(req); errors.Is(err, errStale) {
+		fail(w, http.StatusConflict, err.Error())
+		return
+	} else if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// mockupTypes are set explicitly: on Windows the registry can give .js or
+// .css a type the browser refuses.
+var mockupTypes = map[string]string{
+	".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
+	".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
+}
+
+// mockupsHandler serves the files in docs/mockups and nothing else: os.Root
+// refuses a path or a link that leads outside the folder.
+func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "read only", http.StatusMethodNotAllowed)
+			return
+		}
+		// Opened per request: an open folder can't be replaced on Windows.
+		root, err := os.OpenRoot(l.Abs(kickoff.MockupsDir))
+		if err != nil {
+			http.Error(w, "no mockups yet", http.StatusNotFound)
+			return
+		}
+		defer root.Close()
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' "+reviewURL)
+		if t := mockupTypes[strings.ToLower(path.Ext(r.URL.Path))]; t != "" {
+			w.Header().Set("Content-Type", t)
+		}
+		http.FileServerFS(root.FS()).ServeHTTP(w, r)
+	})
+}
+
+// mockupFiles lists the pages and images in docs/mockups, the page to start
+// with first.
+func mockupFiles(l kickoff.Layout) ([]string, error) {
+	dir := l.Abs(kickoff.MockupsDir)
+	var files []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return err
+			}
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the mockups: %w", err)
+	}
+	rank := func(f string) int {
+		switch {
+		case f == "index.html":
+			return 0
+		case f == "screens.html":
+			return 1
+		case strings.HasSuffix(strings.ToLower(f), ".html"), strings.HasSuffix(strings.ToLower(f), ".htm"):
+			return 2
+		}
+		return 3
+	}
+	sort.SliceStable(files, func(i, j int) bool { return rank(files[i]) < rank(files[j]) })
+	return files, nil
+}

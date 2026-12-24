@@ -1,0 +1,614 @@
+package ui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/optivem/gh-optivem/internal/kickoff"
+)
+
+// TestMain also plays the `gh optivem spec validate` child that kickoff starts
+// from its own binary: the use cases are invalid while the file "invalid"
+// exists.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "spec" {
+		if _, err := os.Stat("invalid"); err == nil {
+			fmt.Println("UC-001 has no criteria")
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+const (
+	product   = "A booking site for small yoga studios where members book and cancel classes."
+	narrative = "---\nid: UC-001\ntitle: Book Class\n---\n\n# UC-001 Book Class\n\n- UC-001.1: A class is booked.\n"
+	storyText = "# Book a class\n\n## Description\nA member books a class. Covers: UC-001.1\n\n## Acceptance Criteria\n@UC-001.1\nScenario: member books a class\n  Given a class with free seats\n  When a member books it\n  Then the booking is confirmed\n"
+)
+
+func write(t *testing.T, root, rel, content string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeAgents writes what the agents write. fail fails the next run, after it
+// wrote its output.
+type fakeAgents struct {
+	t    *testing.T
+	root string
+	mu   sync.Mutex
+	runs []string // "<agent>: <feedback>"
+	fail error
+	gate chan struct{} // when set, an agent runs until it is closed
+}
+
+func (f *fakeAgents) Run(_ context.Context, name string, vars map[string]string) error {
+	f.mu.Lock()
+	f.runs = append(f.runs, name+": "+vars["feedback"])
+	n, err, gate := len(f.runs), f.fail, f.gate
+	f.fail = nil
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	switch name {
+	case kickoff.AgentPrototyper:
+		write(f.t, f.root, "docs/mockups/index.html", fmt.Sprintf("<h1>version %d</h1>", n))
+	case kickoff.AgentDiagramWriter:
+		write(f.t, f.root, "docs/use-cases/use-cases.md", "the diagram")
+	case kickoff.AgentUseCaseWriter:
+		write(f.t, f.root, "docs/use-cases/UC-001-book.md", narrative)
+	case kickoff.AgentStoryWriter:
+		write(f.t, f.root, kickoff.StoriesDraft+"/001-book.md", storyText)
+	}
+	return err
+}
+
+func (f *fakeAgents) ran() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.runs, "\n")
+}
+
+func (f *fakeAgents) set(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
+}
+
+type fakePublisher struct{ created []kickoff.Created }
+
+func (p *fakePublisher) Publish(_ context.Context, d []kickoff.StoryDraft) ([]kickoff.Created, error) {
+	for _, s := range d {
+		p.created = append(p.created, kickoff.Created{ID: "1", Title: s.Title})
+	}
+	return p.created, nil
+}
+func (p *fakePublisher) Existing(context.Context) ([]kickoff.Created, error) { return p.created, nil }
+func (p *fakePublisher) Open(context.Context) ([]kickoff.Created, error)     { return p.created, nil }
+
+func git(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// project is a kickoff project in a real git repo.
+type project struct {
+	t      *testing.T
+	root   string
+	agents *fakeAgents
+	opts   kickoff.Options
+}
+
+func newProject(t *testing.T) *project {
+	root := t.TempDir()
+	git(t, root, "init", "-q")
+	for _, kv := range [][2]string{{"user.name", "tester"}, {"user.email", "tester@example.com"}, {"commit.gpgsign", "false"}, {"core.autocrlf", "false"}} {
+		git(t, root, "config", kv[0], kv[1])
+	}
+	write(t, root, "own.txt", "mine")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "scaffold")
+	fa := &fakeAgents{t: t, root: root}
+	return &project{t, root, fa, kickoff.Options{
+		Layout: kickoff.Layout{Root: root}, Stdout: &bytes.Buffer{}, Agents: fa, Publisher: &fakePublisher{},
+		Commits: kickoff.GitCommitter{Root: root}, User: "tester",
+	}}
+}
+
+// describedProject is one whose description is approved and committed.
+func describedProject(t *testing.T) *project {
+	p := newProject(t)
+	write(t, p.root, kickoff.ProductFile, product)
+	git(t, p.root, "add", "-A")
+	git(t, p.root, "commit", "-q", "-m", "description")
+	return p
+}
+
+func (p *project) subjects() string { return git(p.t, p.root, "log", "--reverse", "--format=%s") }
+
+// browser is a page open in a browser: it knows only the address.
+type browser struct {
+	t      *testing.T
+	base   string
+	secret string
+	view   view
+	done   chan error
+	stop   context.CancelFunc
+}
+
+func (p *project) open() *browser {
+	ctx, cancel := context.WithCancel(context.Background())
+	b := &browser{t: p.t, done: make(chan error, 1), stop: cancel}
+	url := make(chan string, 1)
+	go func() {
+		b.done <- Run(ctx, p.opts, func(u string) error { url <- u; return nil })
+	}()
+	p.t.Cleanup(cancel)
+	b.base, b.secret, _ = strings.Cut(<-url, "/#")
+	return b
+}
+
+func (b *browser) request(method, path, secret, body string, change func(*http.Request)) (int, string) {
+	b.t.Helper()
+	req, err := http.NewRequest(method, path, strings.NewReader(body))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if secret != "" {
+		req.Header.Set(secretHeader, secret)
+	}
+	if change != nil {
+		change(req)
+	}
+	client := http.Client{Timeout: 40 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	res, err := client.Do(req)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return res.StatusCode, string(data)
+}
+
+// until follows the state, as the page does, until it has status in phase.
+func (b *browser) until(status string, ph kickoff.Phase) view {
+	b.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for seen := -1; time.Now().Before(deadline); seen = b.view.Version {
+		code, body := b.request("GET", fmt.Sprintf("%s/api/state?seen=%d", b.base, seen), b.secret, "", nil)
+		b.view = view{}
+		if err := json.Unmarshal([]byte(body), &b.view); code != 200 || err != nil {
+			b.t.Fatalf("state: %d %s (%v)", code, body, err)
+		}
+		if b.view.Status == status && (ph == "" || b.view.Phase == ph) {
+			return b.view
+		}
+		if b.view.Status == statusFailed {
+			b.t.Fatalf("failed while waiting for %s %s: %s", status, ph, b.view.Error)
+		}
+	}
+	b.t.Fatalf("no %s %s within 30s; last %+v", status, ph, b.view)
+	return view{}
+}
+
+func (b *browser) answer(answer, text string) (int, string) {
+	b.t.Helper()
+	body, err := json.Marshal(request{Ask: b.view.Ask, Answer: answer, Text: text})
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return b.request("POST", b.base+"/api/answer", b.secret, string(body), nil)
+}
+
+func (b *browser) mustAnswer(answer, text string) {
+	b.t.Helper()
+	if code, body := b.answer(answer, text); code != http.StatusNoContent {
+		b.t.Fatalf("%s: %d %s", answer, code, body)
+	}
+}
+
+func (b *browser) ended() error {
+	b.t.Helper()
+	select {
+	case err := <-b.done:
+		return err
+	case <-time.After(20 * time.Second):
+		b.t.Fatal("kickoff did not end")
+		return nil
+	}
+}
+
+// mockups goes to the first review of the mockups: no own ones.
+func (b *browser) mockups() view {
+	b.t.Helper()
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); !strings.Contains(v.Question, "mockups of your own") {
+		b.t.Fatalf("want the question about own mockups: %+v", v)
+	}
+	b.mustAnswer(answerNo, "")
+	return b.until(statusWaiting, kickoff.PhaseMockup)
+}
+
+func stepStatuses(v view) string {
+	var out []string
+	for _, s := range v.Steps {
+		out = append(out, s.Status)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestApproveEveryStepOnThePage(t *testing.T) {
+	p := newProject(t)
+	b := p.open()
+	if v := b.until(statusWaiting, kickoff.PhaseDescription); !v.Describe || stepStatuses(v) != "waiting todo todo todo todo" {
+		t.Fatalf("first view: %+v", v)
+	}
+	if code, body := b.answer(answerDescribe, "tiny"); code != http.StatusBadRequest || !strings.Contains(body, "too short") {
+		t.Fatalf("a short description: %d %s", code, body)
+	}
+	b.mustAnswer(answerDescribe, product)
+
+	v := b.until(statusWaiting, kickoff.PhaseDescription)
+	if len(v.Docs) != 1 || strings.TrimSpace(v.Docs[0].Text) != product || !v.Commits || strings.Join(v.Files, ",") != kickoff.ProductFile {
+		t.Fatalf("description view: %+v", v)
+	}
+	b.mustAnswer(answerApprove, product+" Not yet: payments.")
+
+	v = b.mockups()
+	if strings.Join(v.Mockups, ",") != "index.html" || strings.Join(v.Files, ",") != "docs/mockups/index.html,"+kickoff.ProgressFile {
+		t.Fatalf("mockups view: %+v", v)
+	}
+	if stepStatuses(v) != "done waiting todo todo todo" {
+		t.Errorf("steps: %s", stepStatuses(v))
+	}
+	b.mustAnswer(answerApprove, "")
+	if v = b.until(statusWaiting, kickoff.PhaseDiagram); v.Docs[0].Text != "the diagram" {
+		t.Fatalf("diagram view: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	if v = b.until(statusWaiting, kickoff.PhaseUseCases); len(v.Docs) != 1 || v.Docs[0].Path != "docs/use-cases/UC-001-book.md" {
+		t.Fatalf("use cases view: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	if v = b.until(statusWaiting, kickoff.PhaseStories); len(v.Stories) != 1 || v.Stories[0].Title != "Book a class" {
+		t.Fatalf("stories view: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	if v = b.until(statusDone, ""); stepStatuses(v) != "done done done done done" {
+		t.Errorf("steps at the end: %s", stepStatuses(v))
+	}
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
+	want := "scaffold\nKickoff: approve description\nKickoff: approve mockup\nKickoff: approve use-case-diagram\nKickoff: approve use-cases"
+	if got := p.subjects(); got != want {
+		t.Errorf("commits:\n%s", got)
+	}
+	if got := git(t, p.root, "show", "HEAD~3:"+kickoff.ProductFile); got != product+" Not yet: payments." {
+		t.Errorf("the edit on the page was not committed: %q", got)
+	}
+}
+
+func TestFeedbackRunsTheAgentAgain(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	if code, _ := b.answer(answerFeedback, "  "); code != http.StatusBadRequest {
+		t.Fatalf("empty feedback: %d", code)
+	}
+	gate := make(chan struct{})
+	p.agents.set(func() { p.agents.gate = gate })
+	first := b.view
+	b.mustAnswer(answerFeedback, "show the seats")
+	for b.until(statusRunning, kickoff.PhaseMockup).Agent == "" {
+	}
+	if v := b.view; v.Agent != kickoff.AgentPrototyper || v.Feedback != "show the seats" || v.Started == 0 || stepStatuses(v) != "done running todo todo todo" {
+		t.Errorf("while the agent runs: %+v", v)
+	}
+	b.view = first
+	if code, _ := b.answer(answerApprove, ""); code != http.StatusConflict {
+		t.Errorf("a second answer to the same question: %d", code)
+	}
+	close(gate)
+	v := b.until(statusWaiting, kickoff.PhaseMockup)
+	if _, body := b.request("GET", v.MockupsURL+"/", "", "", nil); body != "<h1>version 2</h1>" {
+		t.Errorf("mockup after the feedback: %s", body)
+	}
+	if got := p.agents.ran(); got != kickoff.AgentPrototyper+": (none)\n"+kickoff.AgentPrototyper+": show the seats" {
+		t.Errorf("agents:\n%s", got)
+	}
+	if got := p.subjects(); got != "scaffold\ndescription" {
+		t.Errorf("feedback committed something:\n%s", got)
+	}
+}
+
+func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
+	b.mustAnswer(answerFeedback, "show the seats")
+	v := b.until(statusFailed, kickoff.PhaseMockup)
+	if !strings.Contains(v.Error, "the usage limit is reached") || stepStatuses(v) != "done failed todo todo todo" {
+		t.Fatalf("failed view: %+v", v)
+	}
+	b.mustAnswer(answerRetry, "")
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	if got := p.agents.ran(); !strings.HasSuffix(got, "show the seats\n"+kickoff.AgentPrototyper+": show the seats") {
+		t.Errorf("the retry must repeat the feedback:\n%s", got)
+	}
+
+	p.agents.set(func() { p.agents.fail = errors.New("no network") })
+	b.mustAnswer(answerApprove, "")
+	b.until(statusFailed, kickoff.PhaseDiagram)
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err == nil || !strings.Contains(err.Error(), "no network") {
+		t.Fatalf("the command must end with the failure, got %v", err)
+	}
+	if got := p.subjects(); got != "scaffold\ndescription\nKickoff: approve mockup" {
+		t.Errorf("commits:\n%s", got)
+	}
+}
+
+// Output that failed validation is not offered for approval: the retry writes
+// it again.
+func TestInvalidUseCasesAreWrittenAgainOnRetry(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	write(t, p.root, "invalid", "")
+	b.mustAnswer(answerApprove, "")
+	if v := b.until(statusFailed, kickoff.PhaseUseCases); !strings.Contains(v.Error, "UC-001 has no criteria") {
+		t.Fatalf("error: %s", v.Error)
+	}
+	if err := os.Remove(filepath.Join(p.root, "invalid")); err != nil {
+		t.Fatal(err)
+	}
+	b.mustAnswer(answerRetry, "")
+	b.until(statusWaiting, kickoff.PhaseUseCases)
+	if got := strings.Count(p.agents.ran(), kickoff.AgentUseCaseWriter); got != 2 {
+		t.Errorf("the use case writer ran %d times, want 2", got)
+	}
+}
+
+func TestStoppingKeepsApprovedStepsAndResumes(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.stop() // the command is stopped, with the page open
+	if err := b.ended(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stopped command: %v", err)
+	}
+	ran := p.agents.ran()
+
+	b = p.open()
+	if v := b.until(statusWaiting, kickoff.PhaseDiagram); stepStatuses(v) != "done done waiting todo todo" {
+		t.Fatalf("resumed at %s", stepStatuses(v))
+	}
+	if p.agents.ran() != ran {
+		t.Errorf("resuming ran an agent again:\n%s", p.agents.ran())
+	}
+	b.mustAnswer(answerStop, "")
+	b.until(statusStopped, "")
+	if err := b.ended(); err != nil {
+		t.Fatalf("stop on the page: %v", err)
+	}
+	if got := p.subjects(); got != "scaffold\ndescription\nKickoff: approve mockup" {
+		t.Errorf("commits:\n%s", got)
+	}
+}
+
+func TestChangedFilesAreShownBeforeTheyAreApproved(t *testing.T) {
+	p := newProject(t)
+	write(t, p.root, kickoff.ProductFile, product)
+	b := p.open()
+	b.until(statusWaiting, kickoff.PhaseDescription)
+	write(t, p.root, kickoff.ProductFile, product+" Edited in the editor.")
+	if code, body := b.answer(answerApprove, product); code != http.StatusBadRequest || !strings.Contains(body, "changed") {
+		t.Fatalf("approving old text: %d %s", code, body)
+	}
+	v := b.until(statusWaiting, kickoff.PhaseDescription)
+	if v.Docs[0].Text != product+" Edited in the editor." {
+		t.Fatalf("the page still shows %q", v.Docs[0].Text)
+	}
+	// Stopping saves an edit made on the page, and commits nothing.
+	b.mustAnswer(answerStop, product+" Edited on the page.")
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(p.root, "docs", "product.md"))
+	if err != nil || strings.TrimSpace(string(data)) != product+" Edited on the page." {
+		t.Errorf("saved %q (%v)", data, err)
+	}
+	if got := p.subjects(); got != "scaffold" {
+		t.Errorf("commits:\n%s", got)
+	}
+}
+
+func TestOnlyThePageCanAnswer(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	v := b.mockups()
+	approve := fmt.Sprintf(`{"ask":%d,"answer":"approve"}`, v.Ask)
+	for name, tc := range map[string]struct {
+		secret string
+		change func(*http.Request)
+	}{
+		"no secret":       {"", nil},
+		"wrong secret":    {strings.Repeat("0", 64), nil},
+		"another website": {b.secret, func(r *http.Request) { r.Header.Set("Origin", "https://example.com") }},
+		"a mockup":        {b.secret, func(r *http.Request) { r.Header.Set("Origin", v.MockupsURL) }},
+		"another host":    {b.secret, func(r *http.Request) { r.Host = "example.com" }},
+	} {
+		if code, _ := b.request("POST", b.base+"/api/answer", tc.secret, approve, tc.change); code != http.StatusForbidden {
+			t.Errorf("%s: answer got %d, want 403", name, code)
+		}
+	}
+	if code, _ := b.request("GET", b.base+"/api/state", "", "", nil); code != http.StatusForbidden {
+		t.Errorf("state without the secret: %d", code)
+	}
+	if code, _ := b.request("GET", v.MockupsURL+"/", "", "", func(r *http.Request) { r.Host = "example.com" }); code != http.StatusForbidden {
+		t.Errorf("mockups through another host: %d", code)
+	}
+	if _, body := b.request("GET", b.base+"/", "", "", nil); strings.Contains(body, b.secret) {
+		t.Error("the page gives the secret to anyone who opens it")
+	}
+	if got := p.subjects(); got != "scaffold\ndescription" {
+		t.Errorf("a refused answer committed:\n%s", got)
+	}
+	if !strings.HasPrefix(b.base, "http://127.0.0.1:") || !strings.HasPrefix(v.MockupsURL, "http://127.0.0.1:") || b.base == v.MockupsURL {
+		t.Errorf("addresses: %s and %s", b.base, v.MockupsURL)
+	}
+}
+
+func TestMockupsAddressServesOnlyTheMockups(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	v := b.mockups()
+	write(t, p.root, "docs/mockups/shop/app.js", "let a;")
+	if code, body := b.request("GET", v.MockupsURL+"/shop/app.js", "", "", nil); code != 200 || body != "let a;" {
+		t.Errorf("a file in a folder: %d %s", code, body)
+	}
+	linked := os.Symlink(filepath.Join(p.root, "own.txt"), filepath.Join(p.root, "docs", "mockups", "link.txt")) == nil
+	for _, path := range []string{"/../product.md", "/%2e%2e/product.md", "/..%2fproduct.md", "/..%5cproduct.md", "/link.txt", "/C:/Windows/win.ini"} {
+		if path == "/link.txt" && !linked {
+			t.Log("links are not allowed on this computer: the link case is not checked")
+			continue
+		}
+		code, body := b.request("GET", v.MockupsURL+path, "", "", nil)
+		if code == 200 || strings.Contains(body, "yoga") || strings.Contains(body, "mine") {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	if code, _ := b.request("POST", v.MockupsURL+"/index.html", "", "", nil); code != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d", code)
+	}
+}
+
+func TestOwnMockupsAreAskedForOnThePage(t *testing.T) {
+	p := describedProject(t)
+	own := t.TempDir()
+	write(t, own, "home.html", "my own")
+	b := p.open()
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.mustAnswer(answerYes, "")
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); !v.AskPath {
+		t.Fatalf("want the question where they are: %+v", v)
+	}
+	b.mustAnswer(answerPath, filepath.Join(own, "nowhere"))
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); !v.AskPath || !strings.Contains(v.Notes, "can't be used") {
+		t.Fatalf("a wrong path must be reported and asked again: %+v", v)
+	}
+	b.mustAnswer(answerPath, own)
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); !strings.Contains(v.Question, "exactly as they are") {
+		t.Fatalf("want the question how to use them: %+v", v)
+	}
+	b.mustAnswer(answerYes, "")
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); strings.Join(v.Mockups, ",") != "home.html" || p.agents.ran() != "" {
+		t.Fatalf("own mockups: %+v; agents %q", v, p.agents.ran())
+	}
+}
+
+func TestDeletingTheMockupsIsConfirmedOnThePage(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
+	p.opts.Redo, p.opts.FromScratch = kickoff.PhaseMockup, true
+
+	b = p.open()
+	v := b.until(statusWaiting, kickoff.PhaseMockup)
+	if !strings.Contains(v.Question, "Delete these files (1)") || !strings.Contains(v.Notes, "docs/mockups/index.html") {
+		t.Fatalf("want the files and the question: %+v", v)
+	}
+	b.mustAnswer(answerNo, "")
+	b.until(statusStopped, "")
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(p.root, "docs", "mockups", "index.html")); err != nil {
+		t.Fatalf("no must delete nothing: %v", err)
+	}
+
+	b = p.open()
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.mustAnswer(answerYes, "")
+	p.agents.set(func() { p.agents.fail = errors.New("no network") })
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	b.mustAnswer(answerNo, "") // no own mockups
+	b.until(statusFailed, kickoff.PhaseMockup)
+	b.mustAnswer(answerRetry, "")
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); v.Question != "" || len(v.Mockups) != 1 {
+		t.Fatalf("a retry must not ask to delete again: %+v", v)
+	}
+}
+
+func TestNoCommitMentionsNoCommit(t *testing.T) {
+	p := newProject(t)
+	p.opts.NoCommit = true
+	write(t, p.root, kickoff.ProductFile, product)
+	b := p.open()
+	if v := b.until(statusWaiting, kickoff.PhaseDescription); v.Commits || len(v.Files) != 0 {
+		t.Fatalf("description view: %+v", v)
+	}
+	b.mustAnswer(answerApprove, product)
+	if v := b.mockups(); v.Commits || len(v.Files) != 0 {
+		t.Fatalf("mockups view: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	if got := p.subjects(); got != "scaffold" {
+		t.Errorf("commits:\n%s", got)
+	}
+}
+
+// A file added after the list was shown is not committed unseen: kickoff
+// refuses the approval, and the page says why it asks again.
+func TestAnApprovalCommitsOnlyTheListedFiles(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	write(t, p.root, "docs/mockups/late.txt", "added meanwhile")
+	b.mustAnswer(answerApprove, "")
+	v := b.until(statusWaiting, kickoff.PhaseDiagram)
+	if !strings.Contains(v.Notes, "files changed") || !strings.Contains(strings.Join(v.Files, ","), "late.txt") || strings.Contains(p.subjects(), "use-case-diagram") {
+		t.Fatalf("after a late file: %+v", v)
+	}
+}

@@ -50,7 +50,7 @@ func (m ownMockups) discard() error {
 // It returns stop=true when the user gives no path. Without somebody to ask,
 // the answer is that there are none.
 func askOwnMockups(o Options) (m ownMockups, stop bool, err error) {
-	if !o.Interactive || o.Confirm == nil {
+	if !o.canAsk() || o.Confirm == nil {
 		return m, false, nil
 	}
 	fmt.Fprintln(o.Stdout)
@@ -59,8 +59,7 @@ func askOwnMockups(o Options) (m ownMockups, stop bool, err error) {
 		return m, false, err
 	}
 	for m.staged == "" {
-		fmt.Fprint(o.Stdout, "Type the folder or .zip file they are in, or press Enter to stop.\n> ")
-		line, err := readAnswer(o)
+		line, err := askMockupsPath(o)
 		if err != nil {
 			return m, false, err
 		}
@@ -228,7 +227,7 @@ func confirmDeletion(o Options) (bool, error) {
 	switch {
 	case o.Yes:
 		return true, nil
-	case !o.Interactive || o.Confirm == nil:
+	case !o.canAsk() || o.Confirm == nil:
 		return false, errors.New("nothing was deleted: without a terminal, add --yes to confirm that these files are deleted")
 	}
 	question := fmt.Sprintf("Delete these files (%d)?", len(files))

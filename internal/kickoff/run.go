@@ -30,6 +30,11 @@ type Options struct {
 	// Interactive is true when Stdin is a terminal: checkpoints then ask the
 	// user to approve, give feedback, or stop.
 	Interactive bool
+	// Reviewer answers the checkpoints instead of the terminal; nil asks there.
+	Reviewer Reviewer
+	// MockupsPath asks where the user's own mockups are ("" stops) instead of
+	// the terminal; nil asks there.
+	MockupsPath func() (string, error)
 
 	Redo      Phase  // reopen this approval phase (and invalidate every later one)
 	Approve   bool   // approve the pending phase without prompting
@@ -121,7 +126,7 @@ func Run(ctx context.Context, o Options) error {
 		if st.Next == PhaseDescription {
 			described = true
 		} else {
-			stop, err = approveDescription(o, prog, described, &approveBudget)
+			stop, err = approveDescription(ctx, o, prog, described, &approveBudget)
 			described = false // a later edit is not the text they gave
 		}
 		if err == nil && !stop && askMockups && st.Next == PhaseMockup && !st.Status(PhaseMockup).Generated {
@@ -317,19 +322,19 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 		case *approveBudget:
 			*approveBudget = false
 			return false, approve(o, prog, ph)
-		case !o.Interactive:
+		case !o.canAsk():
 			fmt.Fprintf(o.Stdout, "Review it, then run `gh optivem kickoff --approve` to approve %s, or `gh optivem kickoff --feedback \"...\"` to change it.\n", ph)
 			return true, checkpointYield(o, ph)
 		}
-		answer, text, err := askApproval(o, ph)
+		reply, err := askReview(ctx, o, ph, shown)
 		if err != nil {
 			return false, err
 		}
-		switch answer {
-		case answerStop:
+		switch reply.Answer {
+		case AnswerStop:
 			fmt.Fprintln(o.Stdout, "Stopped. Re-run `gh optivem kickoff` to continue.")
 			return true, checkpointYield(o, ph)
-		case answerApprove:
+		case AnswerApprove:
 			if ok, err := stillListed(o, ph, shown); err != nil {
 				return false, err
 			} else if ok {
@@ -337,8 +342,8 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			}
 			continue
 		}
-		sayAgentRuns(o, agentFor(ph), text)
-		if err := runPhaseAgent(ctx, o, prog, ph, text); err != nil {
+		sayAgentRuns(o, agentFor(ph), reply.Feedback)
+		if err := runPhaseAgent(ctx, o, prog, ph, reply.Feedback); err != nil {
 			return false, err
 		}
 	}
@@ -524,7 +529,7 @@ func runStories(ctx context.Context, o Options) error {
 		fmt.Fprintf(o.Stdout, "  %d. %s (covers %s)\n", i+1, d.Title, strings.Join(d.Covers, ", "))
 	}
 	if o.Confirm != nil {
-		ok, err := o.Confirm("Create these stories in the tracker?")
+		ok, err := o.Confirm(CreateStoriesQuestion)
 		if err != nil {
 			return err
 		}

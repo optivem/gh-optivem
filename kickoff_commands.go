@@ -26,6 +26,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/kickoff"
+	"github.com/optivem/gh-optivem/internal/kickoff/ui"
 )
 
 type kickoffFlags struct {
@@ -41,6 +42,7 @@ type kickoffFlags struct {
 	redo            string
 	autopilot       bool
 	status          bool
+	ui              bool
 }
 
 func newKickoffCmd() *cobra.Command {
@@ -76,6 +78,11 @@ you answer, and never pushes. --no-commit records the approvals of that run but
 leaves the commits to you. Approvals are recorded in gh-optivem-progress.yaml.
 Editing approved content later marks that phase and every later one as needing re-approval.
 
+--ui asks the same questions on a page in your browser instead of the terminal:
+you see the steps, review the description, mockups, diagram and use cases there,
+and approve or send feedback. The page is served only on this computer, for as
+long as the command runs.
+
 By default stories are then built one at a time with 'gh optivem implement'
 (attended). --autopilot instead runs every story unattended through the ATDD
 flow, stopping only on a failure.
@@ -96,6 +103,7 @@ JSON line its 'implement' child printed before this final one.`,
 		Example: `  gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
   gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
   gh optivem kickoff                              # resume at the next phase
+  gh optivem kickoff --ui                         # review and approve in the browser
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
   gh optivem kickoff --no-commit                  # approve without committing
   gh optivem kickoff --feedback "show the stock on the book page"
@@ -132,6 +140,10 @@ JSON line its 'implement' child printed before this final one.`,
 	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (mockup, use-case-diagram, use-cases); every later approval is dropped")
 	cmd.Flags().BoolVar(&f.autopilot, "autopilot", false, "After the stories exist, run every story through the ATDD flow unattended")
 	cmd.Flags().BoolVar(&f.status, "status", false, "Print the progress of each phase and exit")
+	cmd.Flags().BoolVar(&f.ui, "ui", false, "Review and approve each step on a local page in your browser instead of the terminal")
+	for _, other := range []string{"approve", "autopilot", "status"} {
+		cmd.MarkFlagsMutuallyExclusive("ui", other)
+	}
 
 	phase := &cobra.Command{
 		Use:    "phase <name>",
@@ -278,6 +290,9 @@ func runKickoff(cmd *cobra.Command, f *kickoffFlags) error {
 		fmt.Fprint(cmd.OutOrStdout(), st.Describe())
 		printSampleReminder(cmd, cmd.OutOrStdout(), opts.Layout, opts.Publisher)
 		return nil
+	}
+	if f.ui {
+		return ui.Run(cmd.Context(), opts, openInBrowser)
 	}
 	return kickoff.Run(cmd.Context(), opts)
 }

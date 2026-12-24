@@ -72,21 +72,3 @@ func approvalQuestion(ph Phase, commits bool) string {
 	b.WriteString("> ")
 	return b.String()
 }
-
-// askApproval asks the question of ph until the answer is clear. Where no
-// agent takes feedback, any other text is unclear too.
-func askApproval(o Options, ph Phase) (answerKind, string, error) {
-	for {
-		fmt.Fprint(o.Stdout, approvalQuestion(ph, o.commitsOnApproval()))
-		line, err := readAnswer(o)
-		if err != nil {
-			return answerStop, "", err
-		}
-		kind, text := parseAnswer(line)
-		if kind == answerUnclear || (kind == answerFeedback && ph == PhaseDescription) {
-			fmt.Fprintf(o.Stdout, "Sorry, I did not understand %q. Please choose one of these:\n\n", line)
-			continue
-		}
-		return kind, text, nil
-	}
-}

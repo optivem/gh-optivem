@@ -2,6 +2,7 @@ package kickoff
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -293,7 +294,7 @@ func fileList(l Layout, files []string) string {
 // it. It returns stop=true when they want to edit it first. Without a terminal
 // only a description given to this run (given) or --approve approves it;
 // otherwise the run stops for the user to review it.
-func approveDescription(o Options, prog *Progress, given bool, approveBudget *bool) (bool, error) {
+func approveDescription(ctx context.Context, o Options, prog *Progress, given bool, approveBudget *bool) (bool, error) {
 	if o.Commits == nil {
 		return false, nil
 	}
@@ -308,7 +309,7 @@ func approveDescription(o Options, prog *Progress, given bool, approveBudget *bo
 	if ok, err := prog.descriptionApproved(o.Layout); err != nil || ok {
 		return false, err
 	}
-	if !o.Interactive {
+	if !o.canAsk() {
 		if !given {
 			if !*approveBudget {
 				fmt.Fprintf(o.Stdout, "%s has changes you have not approved. Review it, then run `gh optivem kickoff --approve` to approve%s it.\n", ProductFile, map[bool]string{true: " and commit"}[o.commitsOnApproval()])
@@ -329,11 +330,11 @@ func approveDescription(o Options, prog *Progress, given bool, approveBudget *bo
 			return false, err
 		}
 		fmt.Fprintln(o.Stdout)
-		answer, _, err := askApproval(o, PhaseDescription)
+		reply, err := askReview(ctx, o, PhaseDescription, shown)
 		if err != nil {
 			return false, err
 		}
-		if answer != answerApprove {
+		if reply.Answer != AnswerApprove {
 			fmt.Fprintf(o.Stdout, "Stopped. Edit %s, then re-run `gh optivem kickoff` to continue.\n", ProductFile)
 			return true, checkpointYield(o, PhaseDescription)
 		}

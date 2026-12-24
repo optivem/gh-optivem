@@ -14,7 +14,7 @@ import (
 
 func TestKickoffCmdShape(t *testing.T) {
 	cmd := newKickoffCmd()
-	for _, flag := range []string{"description", "description-file", "mockups", "mockups-as-is", "from-scratch", "yes", "feedback", "approve", "no-commit", "redo", "autopilot", "status"} {
+	for _, flag := range []string{"description", "description-file", "mockups", "mockups-as-is", "from-scratch", "yes", "feedback", "approve", "no-commit", "redo", "autopilot", "status", "ui"} {
 		if cmd.Flags().Lookup(flag) == nil {
 			t.Errorf("missing --%s", flag)
 		}
@@ -22,6 +22,18 @@ func TestKickoffCmdShape(t *testing.T) {
 	phase, _, err := cmd.Find([]string{"phase"})
 	if err != nil || phase.Name() != "phase" || !phase.Hidden {
 		t.Fatalf("phase subcommand must exist and be hidden: %v", err)
+	}
+}
+
+func TestKickoffUI_RefusesTheUnattendedFlags(t *testing.T) {
+	for _, other := range []string{"--approve", "--autopilot", "--status"} {
+		cmd := newKickoffCmd()
+		cmd.SetArgs([]string{"--ui", other})
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "ui") {
+			t.Errorf("--ui %s: error = %v", other, err)
+		}
 	}
 }
 

@@ -1,0 +1,627 @@
+// Package ui is the review page of `gh optivem kickoff --ui`: a local web page
+// that answers kickoff's checkpoints instead of the terminal. It depends on
+// package kickoff, never the other way round: the flow, the approvals and the
+// commits stay there, and this package only shows what to review and passes
+// the answer on.
+package ui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/optivem/gh-optivem/internal/kickoff"
+)
+
+// Statuses of a view.
+const (
+	statusRunning = "running" // an agent or a commit is busy
+	statusWaiting = "waiting" // the user's answer is needed
+	statusFailed  = "failed"  // something failed; the user can try again
+	statusStopped = "stopped" // the command ended for the user to continue later
+	statusDone    = "done"    // every phase is done
+)
+
+// Answers the page sends.
+const (
+	answerApprove  = "approve"
+	answerFeedback = "feedback"
+	answerDescribe = "describe"
+	answerRetry    = "retry"
+	answerYes      = "yes"
+	answerNo       = "no"
+	answerPath     = "path"
+	answerStop     = "stop"
+)
+
+// step is one kickoff phase in the page's progress bar.
+type step struct {
+	Phase  kickoff.Phase `json:"phase"`
+	Title  string        `json:"title"`
+	Status string        `json:"status"` // done, waiting, running, failed or todo
+	Detail string        `json:"detail,omitempty"`
+}
+
+// doc is a text file to review.
+type doc struct {
+	Path string `json:"path"`
+	Text string `json:"text"`
+}
+
+// story is a story draft to review.
+type story struct {
+	Title  string   `json:"title"`
+	Body   string   `json:"body"`
+	Covers []string `json:"covers"`
+}
+
+// view is everything the page shows, as one JSON object.
+type view struct {
+	Version int    `json:"version"` // rises with every change
+	Ask     int    `json:"ask"`     // identifies the open question; an answer names it
+	Status  string `json:"status"`
+	Steps   []step `json:"steps"`
+
+	Phase    kickoff.Phase `json:"phase,omitempty"`
+	Agent    string        `json:"agent,omitempty"`    // the agent that is running
+	Feedback string        `json:"feedback,omitempty"` // what the user told it
+	Started  int64         `json:"started,omitempty"`  // when it started (Unix ms)
+	Error    string        `json:"error,omitempty"`
+
+	Describe bool     `json:"describe,omitempty"` // no description yet: ask for one
+	Commits  bool     `json:"commits,omitempty"`  // an approval also commits
+	Files    []string `json:"files,omitempty"`    // what an approval commits
+	Docs     []doc    `json:"docs,omitempty"`
+	Mockups  []string `json:"mockups,omitempty"` // relative to the mockups address
+	Stories  []story  `json:"stories,omitempty"`
+	Question string   `json:"question,omitempty"` // a yes/no question of the flow
+	AskPath  bool     `json:"askPath,omitempty"`  // where are the user's own mockups?
+	Notes    string   `json:"notes,omitempty"`    // what to know before answering, e.g. the files a yes deletes
+
+	MockupsURL string `json:"mockupsUrl"`
+	Log        string `json:"log"`
+}
+
+// request is one answer of the user, as the page posts it.
+type request struct {
+	Ask    int    `json:"ask"`
+	Answer string `json:"answer"`
+	Text   string `json:"text"`
+}
+
+// errStale refuses an answer to a question that is no longer open, such as a
+// second click or an old browser tab.
+var errStale = errors.New("this question was already answered; the page now shows the current step")
+
+// errStopped ends a run in which the user pressed Stop where kickoff itself
+// has no stop answer.
+var errStopped = errors.New("stopped on the review page")
+
+// pending is the question that waits for the user. check refuses an answer,
+// and may change the view when the reviewed files changed.
+type pending struct {
+	check  func(v *view, r request) error
+	answer chan request
+}
+
+// session connects one kickoff run to the page. The flow's goroutine calls it
+// to ask; the HTTP handlers read its view and hand in the answers.
+type session struct {
+	layout  kickoff.Layout
+	commits bool // approvals of this run also commit
+
+	mu        sync.Mutex
+	view      view
+	changed   chan struct{} // closed on every change of view
+	delivered int           // the newest version a browser received
+	pending   *pending
+	said      string // the output since the last answer or agent
+
+	// What the current attempt already did; only the flow's goroutine uses it.
+	stopped  bool     // the user pressed Stop
+	declined bool     // the last thing that happened was a "no"
+	approved bool     // the last thing that happened was an approval
+	asked    bool     // a checkpoint or an agent was reached: the inputs are saved
+	agentRan bool     // --redo and --feedback were used
+	feedback string   // the feedback the next agent run gets
+	last     *lastRun // an agent run whose output the user has not reviewed
+}
+
+type lastRun struct {
+	phase    kickoff.Phase
+	feedback string
+}
+
+func newSession(l kickoff.Layout, mockupsURL string) *session {
+	return &session{layout: l, changed: make(chan struct{}), view: view{Status: statusRunning, MockupsURL: mockupsURL}}
+}
+
+// Run runs kickoff with its checkpoints on a local page, which it opens with
+// open. It returns when kickoff is done, failed or stopped.
+func Run(ctx context.Context, o kickoff.Options, open func(url string) error) error {
+	srv, err := startServer(o.Layout)
+	if err != nil {
+		return err
+	}
+	defer srv.close()
+	fmt.Fprintf(o.Stdout, "Review page (only on this computer): %s\nLeave this command running while you use it. If you close the page, open the address again. Ctrl+C stops kickoff; approved steps are kept.\n", srv.url)
+	if err := open(srv.url); err != nil {
+		fmt.Fprintf(o.Stdout, "The browser did not open (%v): open the address above yourself.\n", err)
+	}
+	return srv.session.run(ctx, o)
+}
+
+// run repeats kickoff until it is done or the user stops: a failure is shown
+// on the page, where the user can try again.
+func (s *session) run(ctx context.Context, o kickoff.Options) error {
+	out, agents := o.Stdout, o.Agents
+	o.Stdout = io.MultiWriter(out, logWriter{s})
+	o.Interactive, o.Stdin = false, nil // the terminal is asked nothing
+	o.Reviewer = s
+	o.Agents = shownAgents{s, agents}
+	o.Description.Prompt = func() (string, error) { return s.describe(ctx) }
+	o.MockupsPath = func() (string, error) { return s.mockupsPath(ctx) }
+	o.Confirm = func(question string) (bool, error) {
+		if question == kickoff.CreateStoriesQuestion {
+			return s.confirmStories(ctx)
+		}
+		return s.yesNo(ctx, question)
+	}
+	s.commits = o.Commits != nil && !o.NoCommit
+	s.feedback = o.Feedback
+	for {
+		err := kickoff.Run(ctx, o)
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case s.stopped && (err == nil || errors.Is(err, errStopped)), s.declined && err == nil:
+			fmt.Fprintln(out, "Stopped. Run `gh optivem kickoff --ui` again to continue at the same step.")
+			s.finish(statusStopped)
+			return nil
+		case err == nil:
+			s.finish(statusDone)
+			return nil
+		}
+		fmt.Fprintf(out, "Kickoff failed: %v\nTry again or stop on the review page.\n", err)
+		retry, askErr := s.askRetry(ctx, err)
+		if askErr != nil {
+			return askErr
+		}
+		if !retry {
+			s.finish(statusStopped)
+			return err
+		}
+		o = s.nextAttempt(o)
+	}
+}
+
+// nextAttempt drops the inputs the failed attempt already used, and runs the
+// agent whose output nobody reviewed again, with the same feedback.
+func (s *session) nextAttempt(o kickoff.Options) kickoff.Options {
+	if s.asked {
+		o.Description.Text, o.Description.File, o.Mockups, o.MockupsAsIs = "", "", "", false
+		if o.FromScratch { // the mockups were already started again
+			o.Redo, o.FromScratch, o.Yes = "", false, false
+		}
+	}
+	if s.agentRan {
+		o.Redo, o.Feedback = "", ""
+	}
+	if s.last != nil && kickoff.NeedsApproval(s.last.phase) {
+		o.Redo, o.Feedback = s.last.phase, s.last.feedback
+	}
+	s.asked, s.agentRan, s.last, s.stopped, s.feedback = false, false, nil, false, o.Feedback
+	return o
+}
+
+// Review shows what ph holds and waits for the user's answer.
+func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, error) {
+	// Kickoff asks about the step it just got an approval for only when the
+	// files to commit changed meanwhile.
+	s.mu.Lock()
+	again := s.approved && s.view.Phase == r.Phase
+	s.mu.Unlock()
+	s.asked, s.last = true, nil
+	if r.Phase != kickoff.PhaseDescription {
+		s.feedback = "" // the agent has used it
+	}
+	v, mark, err := s.reviewView(r)
+	if err != nil {
+		return kickoff.Reply{}, err
+	}
+	if again {
+		v.Notes = "Nothing is approved yet: the files changed while you were reviewing. Check them, then answer again."
+	}
+	answer, err := s.ask(ctx, v, func(shown *view, req request) error {
+		switch {
+		case req.Answer == answerStop && (r.Phase != kickoff.PhaseDescription || strings.TrimSpace(req.Text) == ""):
+			return nil
+		case req.Answer == answerFeedback && r.Phase != kickoff.PhaseDescription:
+			if strings.TrimSpace(req.Text) == "" {
+				return errors.New("write what should change first")
+			}
+			return nil
+		case req.Answer != answerApprove && req.Answer != answerStop:
+			return fmt.Errorf("%q is not an answer to this step", req.Answer)
+		}
+		// Never approve, or overwrite, content the page did not show.
+		now, nowMark, err := s.reviewView(r)
+		if err != nil {
+			return err
+		}
+		if nowMark != mark {
+			mark = nowMark
+			now.Ask, now.Log, now.MockupsURL = shown.Ask+1, shown.Log, shown.MockupsURL
+			*shown = now
+			return errors.New("the files changed since this page showed them: check the new version, then answer again")
+		}
+		if r.Phase == kickoff.PhaseDescription && !sameText(req.Text, now.Docs[0].Text) {
+			return kickoff.ReviseDescription(s.layout, req.Text)
+		}
+		return nil
+	})
+	if err != nil {
+		return kickoff.Reply{}, err
+	}
+	switch answer.Answer {
+	case answerApprove:
+		s.approved = true
+		return kickoff.Reply{Answer: kickoff.AnswerApprove}, nil
+	case answerFeedback:
+		s.feedback = strings.TrimSpace(answer.Text)
+		return kickoff.Reply{Answer: kickoff.AnswerFeedback, Feedback: s.feedback}, nil
+	}
+	s.stopped = true
+	return kickoff.Reply{Answer: kickoff.AnswerStop}, nil
+}
+
+// reviewView is the view of a checkpoint, and a mark that changes with the
+// reviewed content.
+func (s *session) reviewView(r kickoff.Review) (view, string, error) {
+	v, err := s.phaseView(r.Phase, statusWaiting)
+	if err != nil {
+		return view{}, "", err
+	}
+	v.Commits, v.Files = r.Commits, r.Files
+	files, err := kickoff.ReviewFiles(s.layout, r.Phase)
+	if err != nil {
+		return view{}, "", err
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(s.layout.Abs(f))
+		if err != nil {
+			return view{}, "", fmt.Errorf("read %s: %w", f, err)
+		}
+		v.Docs = append(v.Docs, doc{Path: f, Text: string(data)})
+	}
+	if r.Phase == kickoff.PhaseDescription {
+		return v, v.Docs[0].Text, nil
+	}
+	if r.Phase == kickoff.PhaseMockup {
+		if v.Mockups, err = mockupFiles(s.layout); err != nil {
+			return view{}, "", err
+		}
+	}
+	mark, err := kickoff.Fingerprint(s.layout, r.Phase)
+	return v, mark, err
+}
+
+// sameText compares a file with what a browser's text box made of it. An
+// empty box is a change, so it is refused as an empty description.
+func sameText(box, file string) bool {
+	norm := func(t string) string { return strings.TrimSpace(strings.ReplaceAll(t, "\r\n", "\n")) }
+	return norm(box) == norm(file)
+}
+
+// describe asks for the product description when there is none yet.
+func (s *session) describe(ctx context.Context) (string, error) {
+	s.asked = true
+	v, err := s.phaseView(kickoff.PhaseDescription, statusWaiting)
+	if err != nil {
+		return "", err
+	}
+	v.Describe = true
+	answer, err := s.ask(ctx, v, func(_ *view, r request) error {
+		switch r.Answer {
+		case answerStop:
+			return nil
+		case answerDescribe:
+			return kickoff.ValidateDescription(r.Text)
+		}
+		return fmt.Errorf("%q is not an answer to this step", r.Answer)
+	})
+	if err != nil {
+		return "", err
+	}
+	if answer.Answer == answerStop {
+		s.stopped = true
+		return "", errStopped
+	}
+	return answer.Text, nil
+}
+
+// confirmStories shows the story drafts and asks before they are created.
+func (s *session) confirmStories(ctx context.Context) (bool, error) {
+	s.asked, s.last = true, nil
+	v, err := s.phaseView(kickoff.PhaseStories, statusWaiting)
+	if err != nil {
+		return false, err
+	}
+	drafts, err := kickoff.LoadStoryDrafts(s.layout)
+	if err != nil {
+		return false, err
+	}
+	for _, d := range drafts {
+		v.Stories = append(v.Stories, story{Title: d.Title, Body: d.Body, Covers: d.Covers})
+	}
+	answer, err := s.ask(ctx, v, only(answerApprove, answerStop))
+	if err != nil {
+		return false, err
+	}
+	if answer.Answer == answerStop {
+		s.stopped = true
+		return false, errStopped
+	}
+	return true, nil
+}
+
+// yesNo asks a question of the flow about the user's mockups, with what the
+// flow said just before it, such as the files it would delete.
+func (s *session) yesNo(ctx context.Context, question string) (bool, error) {
+	v, err := s.phaseView(kickoff.PhaseMockup, statusWaiting)
+	if err != nil {
+		return false, err
+	}
+	v.Question, v.Notes = question, s.saidSoFar()
+	answer, err := s.ask(ctx, v, only(answerYes, answerNo, answerStop))
+	if err != nil {
+		return false, err
+	}
+	if answer.Answer == answerStop {
+		s.stopped = true
+		return false, errStopped
+	}
+	s.declined = answer.Answer == answerNo
+	return !s.declined, nil
+}
+
+// mockupsPath asks where the user's own mockups are; "" stops.
+func (s *session) mockupsPath(ctx context.Context) (string, error) {
+	v, err := s.phaseView(kickoff.PhaseMockup, statusWaiting)
+	if err != nil {
+		return "", err
+	}
+	v.AskPath, v.Notes = true, s.saidSoFar()
+	answer, err := s.ask(ctx, v, func(_ *view, r request) error {
+		if r.Answer == answerPath && strings.TrimSpace(r.Text) == "" {
+			return errors.New("give the folder or .zip file your mockups are in")
+		}
+		return only(answerPath, answerStop)(nil, r)
+	})
+	if err != nil {
+		return "", err
+	}
+	if answer.Answer == answerStop {
+		s.stopped = true
+		return "", nil
+	}
+	return strings.TrimSpace(answer.Text), nil
+}
+
+func (s *session) saidSoFar() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.TrimSpace(s.said)
+}
+
+// askRetry shows why the run failed. The steps stay as they were, because the
+// failure may be in reading them.
+func (s *session) askRetry(ctx context.Context, failure error) (bool, error) {
+	s.mu.Lock()
+	v := view{Status: statusFailed, Phase: s.view.Phase, Agent: s.view.Agent, Error: failure.Error(), Steps: withStatus(s.view.Steps, s.view.Phase, statusFailed)}
+	s.mu.Unlock()
+	answer, err := s.ask(ctx, v, only(answerRetry, answerStop))
+	return answer.Answer == answerRetry, err
+}
+
+func only(answers ...string) func(*view, request) error {
+	return func(_ *view, r request) error {
+		for _, a := range answers {
+			if r.Answer == a {
+				return nil
+			}
+		}
+		return fmt.Errorf("%q is not an answer to this step", r.Answer)
+	}
+}
+
+// ask shows v and waits for an answer that check accepts.
+func (s *session) ask(ctx context.Context, v view, check func(*view, request) error) (request, error) {
+	s.declined, s.approved = false, false
+	p := &pending{check: check, answer: make(chan request, 1)}
+	s.show(func(cur *view) {
+		v.Ask = cur.Ask + 1
+		*cur = keepRunData(v, *cur)
+		s.pending = p
+	})
+	select {
+	case r := <-p.answer:
+		return r, nil
+	case <-ctx.Done():
+		return request{}, ctx.Err()
+	}
+}
+
+// submit hands in an answer from the page.
+func (s *session) submit(r request) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending == nil || r.Ask != s.view.Ask {
+		return errStale
+	}
+	if err := s.pending.check(&s.view, r); err != nil {
+		s.bump()
+		return err
+	}
+	s.pending.answer <- r
+	s.pending, s.said = nil, ""
+	// The question is gone until the flow shows what comes next.
+	s.view = keepRunData(view{Ask: s.view.Ask, Status: statusRunning, Phase: s.view.Phase, Steps: withStatus(s.view.Steps, s.view.Phase, statusRunning)}, s.view)
+	s.bump()
+	return nil
+}
+
+// finish shows the end of the run and gives an open page a moment to get it.
+func (s *session) finish(status string) {
+	var version int
+	s.show(func(v *view) {
+		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits}, *v)
+		switch status {
+		case statusDone:
+			for _, st := range v.Steps {
+				v.Steps = withStatus(v.Steps, st.Phase, "done")
+			}
+		case statusStopped:
+			v.Steps = withStatus(v.Steps, v.Phase, statusWaiting)
+		}
+		version = v.Version + 1
+	})
+	deadline := time.After(3 * time.Second)
+	for {
+		s.mu.Lock()
+		got, changed := s.delivered, s.changed
+		s.mu.Unlock()
+		if got >= version {
+			return
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			return
+		}
+	}
+}
+
+// show changes the view and wakes every waiting page.
+func (s *session) show(f func(v *view)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f(&s.view)
+	s.bump()
+}
+
+func (s *session) bump() {
+	s.view.Version++
+	s.wake()
+}
+
+func (s *session) wake() {
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+// keepRunData copies what belongs to the whole run from cur to v.
+func keepRunData(v, cur view) view {
+	v.Version, v.Log, v.MockupsURL = cur.Version, cur.Log, cur.MockupsURL
+	return v
+}
+
+// phaseView is a view with the progress read from the files; ph gets status.
+func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
+	prog, err := kickoff.LoadProgress(s.layout)
+	if err != nil {
+		return view{}, err
+	}
+	st, err := kickoff.Detect(s.layout, prog, kickoff.Probes{})
+	if err != nil {
+		return view{}, err
+	}
+	v := view{Status: status, Phase: ph}
+	for _, p := range st.Statuses {
+		state := "todo"
+		if p.Done {
+			state = "done"
+		}
+		v.Steps = append(v.Steps, step{Phase: p.Phase, Title: titles[p.Phase], Status: state, Detail: p.Detail})
+	}
+	v.Steps = withStatus(v.Steps, ph, status)
+	return v, nil
+}
+
+var titles = map[kickoff.Phase]string{
+	kickoff.PhaseDescription: "Description",
+	kickoff.PhaseMockup:      "Mockups",
+	kickoff.PhaseDiagram:     "Use case diagram",
+	kickoff.PhaseUseCases:    "Use cases",
+	kickoff.PhaseStories:     "Stories",
+}
+
+// withStatus returns a copy of steps in which ph has status.
+func withStatus(steps []step, ph kickoff.Phase, status string) []step {
+	out := append([]step(nil), steps...)
+	for i := range out {
+		if out[i].Phase == ph {
+			out[i].Status = status
+			if status == "done" {
+				out[i].Detail = ""
+			}
+		}
+	}
+	return out
+}
+
+// shownAgents shows on the page which agent is running.
+type shownAgents struct {
+	s    *session
+	next kickoff.AgentDispatcher
+}
+
+var agentPhases = map[string]kickoff.Phase{
+	kickoff.AgentPrototyper:    kickoff.PhaseMockup,
+	kickoff.AgentDiagramWriter: kickoff.PhaseDiagram,
+	kickoff.AgentUseCaseWriter: kickoff.PhaseUseCases,
+	kickoff.AgentStoryWriter:   kickoff.PhaseStories,
+}
+
+func (a shownAgents) Run(ctx context.Context, name string, vars map[string]string) error {
+	ph, ok := agentPhases[name]
+	if !ok {
+		return fmt.Errorf("the review page does not know the agent %q: this is a bug", name)
+	}
+	v, err := a.s.phaseView(ph, statusRunning)
+	if err != nil {
+		return err
+	}
+	a.s.asked, a.s.agentRan, a.s.last = true, true, &lastRun{ph, a.s.feedback}
+	a.s.declined, a.s.approved = false, false
+	v.Agent, v.Feedback, v.Started = name, a.s.feedback, time.Now().UnixMilli()
+	a.s.show(func(cur *view) {
+		v.Ask = cur.Ask
+		*cur = keepRunData(v, *cur)
+		a.s.said = ""
+	})
+	return a.next.Run(ctx, name, vars)
+}
+
+// maxLog is how much of the run's output the page keeps, in bytes.
+const maxLog = 20000
+
+// logWriter copies the run's output to the page.
+type logWriter struct{ s *session }
+
+func (w logWriter) Write(p []byte) (int, error) {
+	w.s.show(func(v *view) {
+		v.Log += string(p)
+		w.s.said += string(p)
+		if cut := len(v.Log) - maxLog; cut > 0 {
+			v.Log = v.Log[cut:]
+			v.Log = v.Log[strings.Index(v.Log, "\n")+1:]
+		}
+	})
+	return len(p), nil
+}
