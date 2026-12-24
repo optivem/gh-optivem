@@ -45,8 +45,9 @@ const (
 
 	// sampleUseCaseName is the file name of the shop sample's use case
 	// narrative inside the use cases folder. Its id (UC-001) would collide
-	// with the user's first use case, so the use-cases phase deletes it before
-	// the narratives are written.
+	// with the user's first use case, so it is deleted before that one is
+	// written. The user's own file can have this name too: sampleFileOrigin
+	// tells them apart.
 	sampleUseCaseName = "UC-001-place-order.md"
 
 	// greetingSampleFolder is the greeting sample's use case folder inside the

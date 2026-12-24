@@ -160,10 +160,14 @@ func narrativeFiles(l Layout) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	origin, err := sampleFileOrigin(l)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, f := range all {
 		switch {
-		case filepath.Clean(f) == filepath.Clean(l.Abs(l.sampleUseCaseFile())),
+		case origin == originSample && filepath.Clean(f) == filepath.Clean(l.Abs(l.sampleUseCaseFile())),
 			filepath.Clean(f) == filepath.Clean(l.Abs(l.DiagramFile())),
 			!narrativeNameRe.MatchString(filepath.Base(f)):
 			continue

@@ -200,12 +200,20 @@ func runNarrative(ctx context.Context, o Options, id, cmd string) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	approveNow := o.Approve
-	if file != "" && o.Feedback == "" {
-		a, ok, err := prog.useCaseApproval(o.Layout, id, file)
-		if err != nil {
+	var a *Approval
+	ok := false
+	if file != "" {
+		if a, ok, err = prog.useCaseApproval(o.Layout, id, file); err != nil {
 			return false, err
 		}
+		if a == nil {
+			if err := refuseUnclearSample(o.Layout, file); err != nil {
+				return false, err
+			}
+		}
+	}
+	approveNow := o.Approve
+	if file != "" && o.Feedback == "" {
 		if ok {
 			fmt.Fprintf(o.Stdout, "%s is approved (by %s at %s). To change it: `gh optivem use-case narrative %s --feedback \"...\"`\n", id, a.By, a.At, id)
 			return true, sayUseCaseUncommitted(o, prog, id)
@@ -228,12 +236,25 @@ func runNarrative(ctx context.Context, o Options, id, cmd string) (bool, error) 
 	return reviewNarrative(ctx, o, prog, id, file, cmd, approveNow)
 }
 
+// refuseUnclearSample stops at a file that may be the user's use case or a
+// changed copy of the shop sample: only the user can tell.
+func refuseUnclearSample(l Layout, file string) error {
+	if file != l.sampleUseCaseFile() {
+		return nil
+	}
+	origin, err := sampleFileOrigin(l)
+	if err != nil || origin != originUnclear {
+		return err
+	}
+	return fmt.Errorf("%s may be yours or the shop sample's: it has text of the sample, but was changed. It was left as it is. To keep it, rename it, e.g. to %s-order.md; if you don't need it, delete it. Then run the command again", file, narrativeID(file))
+}
+
 // writeNarrative runs the use case writer for one use case and returns the
 // file it wrote. file is the narrative there is, "" for none.
 func writeNarrative(ctx context.Context, o Options, id, file, feedback string) (string, error) {
 	l := o.Layout
-	if id == narrativeID(sampleUseCaseName) && file == "" {
-		if err := prepareSampleUseCases(l); err != nil { // the samples use this id
+	if id == narrativeID(sampleUseCaseName) { // the samples use this id
+		if err := prepareSampleUseCases(l); err != nil {
 			return "", err
 		}
 	} else if err := renumberGreetingSample(l); err != nil {
@@ -244,9 +265,6 @@ func writeNarrative(ctx context.Context, o Options, id, file, feedback string) (
 	vars["use-cases-to-write"] = fmt.Sprintf("Write only %s, in one file `%s-<slug>.md`. Leave every other file as it is, also when `gh optivem spec validate` reports an error in it.", id, id)
 	if file != "" {
 		vars["use-cases-to-write"] += fmt.Sprintf(" It exists: change `%s` as the feedback asks and keep the rest. A criterion whose number is missing there is built already and was deleted on purpose: don't add it back, and give a new criterion a number above every one in the file and in the output of `gh optivem spec generate --use-case %s`.", file, id)
-	}
-	if id == narrativeID(sampleUseCaseName) {
-		vars["use-cases-to-write"] += fmt.Sprintf(" Don't name the file `%s`: that name is reserved for a sample.", sampleUseCaseName)
 	}
 	vars["use-cases-rule"] = fmt.Sprintf("Write %s with its title from the approved diagram, and no other use case.", id)
 	sayAgentRuns(o, AgentUseCaseWriter, feedback)

@@ -144,7 +144,7 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 	write(t, root, "docs/mockups/index.html", "v1")
 	write(t, root, Layout{}.DiagramFile(), "diagram v1")
 	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
-	write(t, root, Layout{}.sampleUseCaseFile(), "sample")
+	write(t, root, Layout{}.sampleUseCaseFile(), shopSample(t))
 
 	prog := approved(t, l, PhaseMockup, PhaseDiagram, PhaseUseCases)
 	st, _ = Detect(l, prog, Probes{})
@@ -168,7 +168,7 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 func TestSampleUseCaseIsNotACountedNarrative(t *testing.T) {
 	root := t.TempDir()
 	l := Layout{Root: root}
-	write(t, root, Layout{}.sampleUseCaseFile(), "sample")
+	write(t, root, Layout{}.sampleUseCaseFile(), shopSample(t))
 	files, _ := narrativeFiles(l)
 	if len(files) != 0 {
 		t.Fatalf("sample counted as narrative: %v", files)
@@ -419,7 +419,7 @@ func TestRunFullFlowThroughStoriesAndAutopilot(t *testing.T) {
 	root := t.TempDir()
 	var out bytes.Buffer
 	o, fa, fp := newFlowOptions(t, root, &out)
-	write(t, root, Layout{}.sampleUseCaseFile(), "sample")
+	write(t, root, Layout{}.sampleUseCaseFile(), shopSample(t))
 	o.Description = DescriptionInput{Text: goodDescription}
 	var implemented []string
 	o.Implement = func(_ context.Context, s Created) error {
@@ -728,7 +728,7 @@ func TestConfiguredUseCasesFolder(t *testing.T) {
 		t.Fatalf("default UseCasesRel = %q, want %q", got, UseCasesDir)
 	}
 
-	write(t, root, dir+"/UC-001-place-order.md", "sample")
+	write(t, root, dir+"/UC-001-place-order.md", shopSample(t))
 	write(t, root, dir+"/UC-002-book.md", "narrative")
 	write(t, root, UseCasesDir+"/UC-003-ignored.md", "narrative")
 	if got, want := l.DiagramFile(), dir+"/use-cases.md"; got != want {

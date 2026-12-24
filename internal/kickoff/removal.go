@@ -2,6 +2,7 @@ package kickoff
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,20 +11,67 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // prepareSampleUseCases clears UC-001 for the user's first use case before
-// the narratives are written. The shop sample's narrative is deleted; the
-// greeting sample stays, renumbered to UC-000 (renumberGreetingSample). Both
-// are keyed on the sample's own name, so a second run or --feedback never
-// touches the product's own UC-001.
+// the narratives are written. The shop sample's narrative is deleted, but only
+// with the very text the scaffold shipped: the user's own first use case can
+// have the same file name. The greeting sample stays, renumbered to UC-000
+// (renumberGreetingSample).
 func prepareSampleUseCases(l Layout) error {
-	err := os.Remove(l.Abs(l.sampleUseCaseFile()))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("remove sample use case %s: %w", l.sampleUseCaseFile(), err)
+	origin, err := sampleFileOrigin(l)
+	if err != nil {
+		return err
+	}
+	if origin == originSample {
+		if err := os.Remove(l.Abs(l.sampleUseCaseFile())); err != nil {
+			return fmt.Errorf("remove sample use case %s: %w", l.sampleUseCaseFile(), err)
+		}
 	}
 	return renumberGreetingSample(l)
+}
+
+// fileOrigin is whose file has the name of the shop sample's use case.
+type fileOrigin int
+
+const (
+	originNone    fileOrigin = iota // there is no such file
+	originUser                      // the user's own
+	originSample                    // the shop sample as it was shipped
+	originUnclear                   // it has text of the sample, but was changed
+)
+
+// shopSampleHashes are the texts in which optivem/shop shipped the file, up to
+// its move to a folder per use case.
+var shopSampleHashes = []string{
+	"538d23bef215e3182a45cdb29bd1969882dc29f9b37fce7addb563abcb0f3b71", // optivem/shop@de8e76c24
+	"f45cf0dc7132275a8c9e6a9b323d5aab26d62cbce32b9a075a66a97a37fb8c0c", // optivem/shop@308306355
+}
+
+// shopSampleSteps is the first step of each of those texts.
+var shopSampleSteps = []string{
+	"1. Customer enters SKU, quantity, country (and optional coupon).",
+	"1. The customer submits an order for a product: its SKU, a quantity, a country and, optionally, a coupon code.",
+}
+
+func sampleFileOrigin(l Layout) (fileOrigin, error) {
+	data, err := os.ReadFile(l.Abs(l.sampleUseCaseFile()))
+	if errors.Is(err, fs.ErrNotExist) {
+		return originNone, nil
+	}
+	if err != nil {
+		return originNone, fmt.Errorf("check whether %s is the shop sample: %w", l.sampleUseCaseFile(), err)
+	}
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	if slices.Contains(shopSampleHashes, fmt.Sprintf("%x", sha256.Sum256([]byte(text)))) {
+		return originSample, nil
+	}
+	if slices.ContainsFunc(shopSampleSteps, func(step string) bool { return strings.Contains(text, step) }) {
+		return originUnclear, nil
+	}
+	return originUser, nil
 }
 
 var (

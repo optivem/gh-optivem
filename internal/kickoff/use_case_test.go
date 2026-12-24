@@ -446,3 +446,54 @@ func TestParseUseCaseID(t *testing.T) {
 		}
 	}
 }
+
+func shopSample(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile("testdata/shop-sample.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// The user's first use case can be "Place Order" too.
+func TestUseCase_KeepsTheUsersOwnFileNamedLikeTheSample(t *testing.T) {
+	own := narrativeOf("UC-001") + "\nMine.\n"
+	for name, tc := range map[string]struct {
+		text, answers, refusal string
+		sample                 bool
+	}{
+		"the user's own":     {text: own, answers: "y\n"},
+		"the shop sample":    {text: shopSample(t), answers: "y\n", sample: true},
+		"with CRLF":          {text: strings.ReplaceAll(shopSample(t), "\n", "\r\n"), answers: "y\n", sample: true},
+		"the sample, edited": {text: shopSample(t) + "- UC-001.15: Mine.\n", refusal: "may be yours or the shop sample's"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUseCaseFlow(t)
+			file := f.Layout.sampleUseCaseFile()
+			write(t, f.Layout.Root, file, tc.text)
+			_, err := f.run(RunNarrative, "UC-001", tc.answers)
+			if tc.refusal != "" {
+				wantRefusal(t, err, tc.refusal, file)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(f.Layout.Abs(file))
+			if kept := err == nil && string(got) == tc.text; kept == tc.sample {
+				t.Errorf("kept = %v, content now %q, %v", kept, got, err)
+			}
+			if ran := len(f.ran) > 0; ran != tc.sample {
+				t.Errorf("ran %v", f.ran)
+			}
+			if err := prepareSampleUseCases(f.Layout); err != nil {
+				t.Fatal(err)
+			}
+			if there, _ := fileExists(f.Layout.Abs(file)); there == tc.sample {
+				t.Errorf("kickoff's own preparation: file there = %v", there)
+			}
+			if !tc.sample && tc.refusal == "" {
+				f.mustRun(t, RunUseCaseStories, "UC-001", "")
+			}
+		})
+	}
+}
