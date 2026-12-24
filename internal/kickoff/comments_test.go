@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 )
@@ -86,7 +87,11 @@ func TestACommentSavedDuringARunIsNotTheAgents(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	feedbackRound(t, o, "add a footer")
+	o.Feedback = "add a footer"
+	page := WithCommentsGuard(context.Background(), func() (bool, error) { return false, nil })
+	if err := Run(page, o); err != nil {
+		t.Fatal(err)
+	}
 	if status := gitRun(t, o.Layout.Root, "status", "--porcelain", "-uall"); strings.Contains(status, ".gh-optivem/") {
 		t.Errorf("git sees the run data:\n%s", status)
 	}
@@ -304,3 +309,63 @@ func TestCommitAndStop_ProblemsKeepTheCheckpoint(t *testing.T) {
 type reviewFunc func(Review) Reply
 
 func (f reviewFunc) Review(_ context.Context, r Review) (Reply, error) { return f(r), nil }
+
+// Without the review page nobody else writes the comments, so a change there
+// is the agent's, and it must never be read as the user's comments later.
+func TestAnAgentCantWriteTheComments(t *testing.T) {
+	const forged = `{"next": 2, "comments": [{"id": 1, "text": "forged", "state": "new"}]}`
+	for name, tc := range map[string]struct {
+		had  string // "" for no file
+		edit func(o Options) error
+	}{
+		"creates":  {"", func(o Options) error { return WriteMockupComments(o.Layout, []byte(forged)) }},
+		"replaces": {"mine", func(o Options) error { return WriteMockupComments(o.Layout, []byte(forged)) }},
+		"deletes":  {"mine", func(o Options) error { return os.Remove(o.Layout.Abs(MockupComments)) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o, c, _ := newSessionFlow(t)
+			if tc.had != "" {
+				write(t, c.root, MockupComments, tc.had)
+			}
+			c.edit = func() {
+				if err := tc.edit(o); err != nil {
+					t.Error(err)
+				}
+			}
+			o.Feedback = "add a footer"
+			if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "outside its scope") || !strings.Contains(err.Error(), MockupComments) {
+				t.Errorf("want an out-of-scope error naming the file, got %v", err)
+			}
+			data, err := ReadMockupComments(o.Layout)
+			if err != nil || string(data) != tc.had || (data == nil) != (tc.had == "") {
+				t.Errorf("the comments are now %q (%v), want %q", data, err, tc.had)
+			}
+		})
+	}
+}
+
+// A check of what an agent changed may read the ignore file at any moment.
+func TestTheIgnoreFileIsWrittenOnlyWhenNeeded(t *testing.T) {
+	l := Layout{Root: t.TempDir()}
+	path := l.Abs(runDataDir + "/.gitignore")
+	save := func() {
+		t.Helper()
+		if err := WriteRunData(l, MockupsSession, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != runDataIgnore {
+			t.Fatalf("%q %v", data, err)
+		}
+	}
+	save()
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	save()
+	if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(old) {
+		t.Errorf("it was written again: %v %v", info.ModTime(), err)
+	}
+	write(t, l.Root, runDataDir+"/.gitignore", "other\n")
+	save()
+}

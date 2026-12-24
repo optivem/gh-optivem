@@ -18,8 +18,10 @@ const (
 	imageQuery       = "kickoff-image" // asks for an image inside a page
 )
 
-// serveCommented serves a mockup page with the comment script, and an image
-// asked for with ?kickoff-image inside a page that has it. It returns false
+// serveCommented serves a mockup page with the comment script. An image is
+// served inside a page that has the script when it is asked for with
+// ?kickoff-image or fills a frame by itself, as after a click on a link to it;
+// an <img> gets the file. It returns false
 // for every other request. The file on disk is never changed.
 func serveCommented(w http.ResponseWriter, r *http.Request, root *os.Root, reviewURL string) bool {
 	if r.URL.Path == commentScript {
@@ -43,7 +45,8 @@ func serveCommented(w http.ResponseWriter, r *http.Request, root *os.Root, revie
 		name = path.Join(name, "index.html")
 	}
 	kind := mockupKind(name)
-	if kind == "" || kind == kindImage && r.URL.RawQuery != imageQuery {
+	dest := r.Header.Get("Sec-Fetch-Dest")
+	if kind == "" || kind == kindImage && r.URL.RawQuery != imageQuery && dest != "iframe" && dest != "frame" {
 		return false
 	}
 	info, err := root.Stat(name)

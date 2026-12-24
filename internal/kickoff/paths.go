@@ -26,8 +26,8 @@ const (
 	// is outside MockupsDir, so it doesn't change what an approval covers, and
 	// the approval of the mockups removes it.
 	MockupComments = "gh-optivem-mockup-comments.json"
-	// MockupCommentsAside keeps a version of MockupComments that something else
-	// wrote while an agent ran.
+	// MockupCommentsAside keeps a version of MockupComments that an agent or
+	// something else wrote while the agent ran.
 	MockupCommentsAside = ".gh-optivem/kickoff/mockup-comments-aside.json"
 	// MockupReplies is where the mockup agent writes its replies to the
 	// comments of one round. It is read and removed after the round.

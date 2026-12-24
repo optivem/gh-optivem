@@ -65,6 +65,7 @@ type commentStore struct {
 	next   int
 	list   []comment
 	saved  []byte // the file as it was last read or written, nil without one
+	busy   bool   // an agent runs, so a change of the file can be the agent's
 }
 
 type commentsFile struct {
@@ -142,6 +143,9 @@ func (c *commentStore) refresh() (changed bool, err error) {
 	if (data == nil) == (c.saved == nil) && bytes.Equal(data, c.saved) {
 		return false, nil
 	}
+	if c.busy {
+		return false, fmt.Errorf("something other than this page changed %s while the agent works. Try again when the agent is done", kickoff.MockupComments)
+	}
 	now, err := loadComments(c.layout)
 	if err != nil {
 		return false, err
@@ -194,25 +198,6 @@ func (c *commentStore) save() error {
 	}
 	c.saved = data
 	return nil
-}
-
-// saveRound saves the list at the end of a round. A version of the file that
-// something else wrote meanwhile is kept aside, never replaced silently.
-func (c *commentStore) saveRound() error {
-	data, err := kickoff.ReadMockupComments(c.layout)
-	if err == nil && (data == nil || bytes.Equal(data, c.saved)) {
-		return c.save()
-	}
-	if err == nil {
-		err = kickoff.WriteRunData(c.layout, kickoff.MockupCommentsAside, data)
-	}
-	if err != nil {
-		return fmt.Errorf("keep the changed %s: %w", kickoff.MockupComments, err)
-	}
-	if err := c.save(); err != nil {
-		return err
-	}
-	return fmt.Errorf("%s was changed while the agent ran. The page saved its own comments again; the other version is in %s", kickoff.MockupComments, kickoff.MockupCommentsAside)
 }
 
 func (c *commentStore) find(id int) (*comment, error) {
@@ -428,7 +413,7 @@ func (c *commentStore) roundDone(failure error) error {
 		}
 	}
 	// The outcome stays on the page even when it can't be saved.
-	return c.saveRound()
+	return c.save()
 }
 
 // parseReplies reads the agent's replies by comment number. It returns why a
@@ -557,9 +542,10 @@ func (s *session) syncComments() error {
 	return nil
 }
 
-// refuseUnsent keeps an approval from leaving comments behind.
+// refuseUnsent keeps an approval from leaving comments behind that the agent
+// did not work on.
 func (c *commentStore) refuseUnsent() error {
-	switch n := len(c.ids(commentNew)); n {
+	switch n := len(c.ids(commentNew)) + len(c.ids(commentSending)); n {
 	case 0:
 		return nil
 	case 1:
@@ -569,22 +555,46 @@ func (c *commentStore) refuseUnsent() error {
 	}
 }
 
-// beginRound prepares a run of the mockup agent and returns its feedback, with
-// how to reply when it holds comments, and the numbers of those comments.
-func (s *session) beginRound(feedback string) (string, []int, error) {
-	if err := kickoff.PrepareReplies(s.layout); err != nil {
-		return "", nil, err
-	}
+// beginRun prepares a run of any agent.
+func (s *session) beginRun() error {
 	if err := s.syncComments(); err != nil {
-		return "", nil, err
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := s.comments.ids(commentSending)
-	if len(ids) > 0 {
+	s.comments.busy = true
+	return nil
+}
+
+// guardComments puts the page's own comments back when something else changed
+// the file while an agent ran.
+func (s *session) guardComments() (changed bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.comments.guard()
+}
+
+func (c *commentStore) guard() (changed bool, err error) {
+	return kickoff.RestoreMockupComments(c.layout, c.saved)
+}
+
+// beginRound prepares a run of the mockup agent and returns its feedback, with
+// how to reply when it works on comments.
+func (s *session) beginRound(feedback string, sent []int) (string, error) {
+	if err := kickoff.PrepareReplies(s.layout); err != nil {
+		return "", err
+	}
+	if len(sent) > 0 {
 		feedback += "\n\n" + replyInstructions
 	}
-	return feedback, ids, nil
+	return feedback, nil
+}
+
+// sending is the numbers of the comments the agent has or gets next.
+func (s *session) sending() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.comments.ids(commentSending)
 }
 
 // resend marks the comments of a failed round as with the agent again, and
@@ -599,18 +609,45 @@ func (s *session) resend(ids []int) (string, error) {
 	return s.comments.feedback(), nil
 }
 
-// endRound shows the replies of the round. Its work on the mockups is done or
-// failed already, so a list that can't be saved is said and fails nothing.
-func (s *session) endRound(failure error) {
+// endRun ends the run of any agent, also one that failed before it started:
+// the comments it had get their replies, or can be sent again. Its work is done
+// or failed already, so a list that can't be saved is said and fails nothing.
+func (s *session) endRun(failure error) {
 	s.mu.Lock()
-	var err error
-	if len(s.comments.list) > 0 {
-		err = s.comments.roundDone(failure)
+	var problems []error
+	c, sending := s.comments, false
+	if c.busy {
+		changed, err := c.guard()
+		if err == nil && changed {
+			err = fmt.Errorf("%s was changed while the agent ran. The page put its own comments back; the other version is in %s", kickoff.MockupComments, kickoff.MockupCommentsAside)
+		}
+		problems = append(problems, err)
+		sending = len(c.ids(commentSending)) > 0
+	} else {
+		// No agent ran, so a changed file is the user's: it is read, and its
+		// comments can be sent.
+		_, err := c.refresh()
+		problems = append(problems, err)
+		sending = err == nil && len(c.ids(commentSending)) > 0
+	}
+	c.busy = false
+	if sending {
+		if err := c.roundDone(failure); err != nil {
+			problems = append(problems, fmt.Errorf("%w. The page shows them, with the replies of this round, as long as this command runs", err))
+		}
 	}
 	s.showComments()
 	s.mu.Unlock()
-	if err != nil {
-		fmt.Fprintf(s.out, "Warning: %v. The page shows the comments and replies of this round as long as this command runs.\n", err)
+	if err := errors.Join(problems...); err != nil {
+		fmt.Fprintf(s.out, "Warning: %v.\n", err)
+	}
+}
+
+// unsend makes comments sendable again that no agent got, because the run
+// failed between Send and the agent.
+func (s *session) unsend(failure error) {
+	if len(s.sending()) > 0 {
+		s.endRun(failure)
 	}
 }
 

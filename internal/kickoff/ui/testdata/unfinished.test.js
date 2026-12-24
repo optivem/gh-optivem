@@ -1,6 +1,6 @@
 "use strict";
 // Checks what "Commit and stop" sends and lists at the mockups: text that is
-// only on the page counts too. Run by TestCommitAndStopKeepsTypedText.
+// only on the page counts too.
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 

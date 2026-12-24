@@ -225,6 +225,7 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			s.finish(statusDone, "")
 			return nil
 		}
+		s.unsend(err)
 		fmt.Fprintf(out, "Kickoff failed: %v\nTry again or stop on the review page.\n", err)
 		retry, askErr := s.askRetry(ctx, err)
 		if ctx.Err() != nil {
@@ -282,7 +283,9 @@ func (s *session) nextAttempt(o kickoff.Options, failure error) (kickoff.Options
 			}
 		}
 	}
-	s.asked, s.agentRan, s.last, s.stopped, s.feedback = false, false, nil, false, o.Feedback
+	// last stays until a review or the next agent, so a failure before the agent
+	// starts loses nothing.
+	s.asked, s.agentRan, s.stopped, s.feedback = false, false, false, o.Feedback
 	return o, nil
 }
 
@@ -729,21 +732,29 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 	if !ok {
 		return fmt.Errorf("the review page does not know the agent %q: this is a bug", name)
 	}
+	// Set first, so "Try again" sends the same comments whatever fails below.
+	a.s.asked, a.s.agentRan, a.s.last = true, true, &lastRun{phase: ph, feedback: a.s.feedback, sent: a.s.sending()}
+	err := a.run(ctx, name, ph, vars)
+	a.s.endRun(err)
+	return err
+}
+
+func (a shownAgents) run(ctx context.Context, name string, ph kickoff.Phase, vars map[string]string) error {
 	v, err := a.s.phaseView(ph, statusRunning)
 	if err != nil {
 		return err
 	}
-	a.s.asked, a.s.agentRan, a.s.last = true, true, &lastRun{phase: ph, feedback: a.s.feedback}
+	if err := a.s.beginRun(); err != nil {
+		return err
+	}
 	if ph == kickoff.PhaseMockup {
 		if v.Mockups, err = shownMockups(a.s.layout); err != nil {
 			return err
 		}
-		feedback, sent, err := a.s.beginRound(vars["feedback"])
-		if err != nil {
+		vars = maps.Clone(vars)
+		if vars["feedback"], err = a.s.beginRound(vars["feedback"], a.s.last.sent); err != nil {
 			return err
 		}
-		vars = maps.Clone(vars)
-		vars["feedback"], a.s.last.sent = feedback, sent
 	}
 	a.s.declined, a.s.approved = false, false
 	v.Agent, v.Feedback, v.Started = name, a.s.feedback, time.Now().UnixMilli()
@@ -752,11 +763,7 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 		*cur = keepRunData(v, *cur)
 		a.s.said = ""
 	})
-	err = a.next.Run(ctx, name, vars)
-	if ph == kickoff.PhaseMockup {
-		a.s.endRound(err)
-	}
-	return err
+	return a.next.Run(kickoff.WithCommentsGuard(ctx, a.s.guardComments), name, vars)
 }
 
 // maxLog is how much of the run's output the page keeps, in bytes.

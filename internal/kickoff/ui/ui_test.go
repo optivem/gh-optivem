@@ -816,3 +816,28 @@ func TestStepsAreShownWhenNothingWasAsked(t *testing.T) {
 		t.Errorf("steps: %q", stepStatuses(v))
 	}
 }
+
+// TestPage runs each testdata/*.test.js: the real page/app.js under node, with
+// the small document of testdata/dom.js.
+func TestPage(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("the page's tests need node: %v", err)
+		}
+		t.Skipf("the page's tests did not run, they need node: %v", err)
+	}
+	files, err := filepath.Glob(filepath.Join("testdata", "*.test.js"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no page tests found (%v)", err)
+	}
+	for _, f := range files {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if out, err := exec.CommandContext(ctx, node, f).CombinedOutput(); err != nil {
+				t.Errorf("%v\n%s", err, out)
+			}
+		})
+	}
+}

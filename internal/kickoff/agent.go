@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -143,6 +144,10 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil {
 		return fmt.Errorf("snapshot before %s: %w", name, err)
 	}
+	guard, err := guardComments(ctx, r.Layout)
+	if err != nil {
+		return fmt.Errorf("snapshot before %s: %w", name, err)
+	}
 	scope := agentWriteScope(r.Layout)[name]
 	// The PreToolUse path hook refuses an Edit/Write outside the agent's
 	// write scope as it happens (optivem/gh-optivem#338); the snapshot check
@@ -168,8 +173,18 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	} else {
 		_, err = r.Claude.Run(ctx, opts)
 	}
+	// Also after a failed run: the comments are the user's.
+	touched, guardErr := guard()
+	comments := MockupComments + " (your comments were put back; what it wrote, if anything, is in " + MockupCommentsAside + ")"
 	if err != nil {
-		return fmt.Errorf("agent %s failed: %w", name, err)
+		err = fmt.Errorf("agent %s failed: %w", name, err)
+		if touched {
+			err = fmt.Errorf("%w; it also changed %s", err, comments)
+		}
+		return errors.Join(err, guardErr)
+	}
+	if guardErr != nil {
+		return fmt.Errorf("agent %s: %w", name, guardErr)
 	}
 	after, err := read()
 	if err != nil {
@@ -178,11 +193,18 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if _, ok := after[MockupsSession]; !ok {
 		delete(before, MockupsSession) // runMockupRound drops it for a new session
 	}
+	if touched { // kickoff's own
+		delete(before, MockupCommentsAside)
+		delete(after, MockupCommentsAside)
+	}
 	out := outOfScope(before, after, scope)
 	// The use case diagram sits inside the use cases folder, but it is the
 	// diagram writer's output: the use case writer must not change it.
 	if diagram := r.Layout.DiagramFile(); name == AgentUseCaseWriter && before[diagram] != after[diagram] {
 		out = append(out, diagram)
+	}
+	if touched {
+		out = append(out, comments)
 	}
 	if len(out) > 0 {
 		return fmt.Errorf("agent %s changed files outside its scope (%s): %s", name, strings.Join(scope, ", "), strings.Join(out, ", "))
@@ -243,9 +265,7 @@ func snapshotTree(root string) (map[string]string, error) {
 			i++ // the original path follows as its own entry
 		}
 		if isMockupComments(path) {
-			// The review page saves comments while the agent runs, and saves its
-			// own copy again after the run.
-			continue
+			continue // the review page writes it during a run; see guardComments
 		}
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
 		if err != nil {

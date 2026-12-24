@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
@@ -121,6 +124,38 @@ func TestCommentsAreSentTogetherAndEachGetsItsReply(t *testing.T) {
 	}
 }
 
+func TestACommentOutlivesItsPage(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	write(t, p.root, "docs/mockups/order.html", "order")
+	b.mustComment(onButton)
+	b.refresh()
+	p.agents.set(func() { p.agents.replies, p.agents.remove = `{"1": "It is part of the list now."}`, "order.html" })
+	b.mustAnswer(answerFeedback, "")
+	v := b.until(statusWaiting, kickoff.PhaseMockup)
+	wantComments(t, v, "1 answered: make it blue\nand larger = It is part of the list now.")
+	if mockupList(v.Mockups) != "General: index.html = index.html" || v.Comments[0].Page != "order.html" {
+		t.Errorf("the page that is gone: %+v", v)
+	}
+}
+
+// Kickoff removed the comments with the approval. A failure before the next
+// agent must not bring them back.
+func TestAFailureAfterTheApprovalDoesNotBringTheCommentsBack(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	b.mustAnswer(answerFeedback, "blue")
+	b.until(statusWaiting, kickoff.PhaseMockup)
+	p.agents.set(func() { p.agents.fail = errors.New("no network") })
+	b.mustAnswer(answerApprove, "")
+	b.until(statusFailed, kickoff.PhaseDiagram)
+	if _, err := os.Stat(filepath.Join(p.root, kickoff.MockupComments)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the comments are back: %v", err)
+	}
+}
+
 func TestADamagedOrOldRepliesFileAnswersNothing(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
@@ -215,6 +250,102 @@ func TestAFailedRoundKeepsItsComments(t *testing.T) {
 	wantComments(t, b.until(statusWaiting, kickoff.PhaseMockup), "1 answered: make it blue\nand larger = blue")
 	if got := strings.Count(p.agents.ran(), "> make it blue"); got != 3 {
 		t.Errorf("the comment was sent %d times, want 3", got)
+	}
+}
+
+// The failure comes after Send and before the agent: its step can't be shown.
+func TestCommentsAreSendableAfterAnyFailure(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.mockups()
+	progress, err := os.ReadFile(filepath.Join(p.root, kickoff.ProgressFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, p.root, kickoff.ProgressFile, "approvals: [")
+	b.mustAnswer(answerFeedback, "make it blue")
+	v := b.until(statusFailed, kickoff.PhaseMockup)
+	if got := comments(v); !strings.HasPrefix(got, "1 new: make it blue ! ") {
+		t.Errorf("after the failure: %s", got)
+	}
+	b.mustAnswer(answerRetry, "") // it fails before the agent again
+	for ask := v.Ask; v.Ask == ask; v = b.until(statusFailed, "") {
+	}
+	write(t, p.root, kickoff.ProgressFile, string(progress))
+	p.agents.set(func() { p.agents.replies = `{"1": "blue"}` })
+	b.mustAnswer(answerRetry, "")
+	v = b.until(statusWaiting, kickoff.PhaseMockup)
+	wantComments(t, v, "1 answered: make it blue = blue")
+	if got := strings.Count(p.agents.ran(), "> make it blue"); got != 1 {
+		t.Errorf("the agent got the comment %d times", got)
+	}
+}
+
+func TestAnApprovalNeedsEveryCommentSentAndDone(t *testing.T) {
+	for state, refused := range map[string]bool{commentNew: true, commentSending: true, commentAnswered: false, commentUnanswered: false, commentResolved: false} {
+		c := commentStore{list: []comment{{ID: 1, State: state}}}
+		if err := c.refuseUnsent(); (err != nil) != refused {
+			t.Errorf("%s: %v", state, err)
+		}
+	}
+}
+
+// bashClaude is an agent whose Bash command writes where it must not. It runs
+// behind kickoff's own check.
+type bashClaude struct{ run func() }
+
+func (c bashClaude) Run(_ context.Context, o clauderun.RunOpts) (clauderun.RunResult, error) {
+	c.run()
+	return clauderun.RunResult{SessionID: o.SessionID + o.ResumeSession}, nil
+}
+
+func TestAnAgentCantWriteTheCommentsOfThePage(t *testing.T) {
+	const forged = `{"next": 2, "comments": [{"id": 1, "text": "forged", "state": "new"}]}`
+	for name, tc := range map[string]struct {
+		during string // a comment the user adds while the agent runs
+		want   string
+		fails  bool
+	}{
+		"empty list":      {"", "", true},
+		"the user writes": {"mine", "1 new: mine", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := describedProject(t)
+			write(t, p.root, "docs/mockups/index.html", "mine")
+			started, goOn := make(chan struct{}), make(chan struct{})
+			p.opts.Agents = kickoff.AgentRunner{Layout: p.opts.Layout, Stdout: io.Discard, Stderr: io.Discard, Claude: bashClaude{func() {
+				if tc.fails {
+					write(t, p.root, kickoff.MockupComments, forged)
+				}
+				close(started)
+				<-goOn
+			}}}
+			b := p.open()
+			<-started
+			b.until(statusRunning, kickoff.PhaseMockup)
+			if tc.fails { // the page must not take the agent's list as the user's
+				if code, body := b.comment(commentRequest{Action: "add", Text: "mine"}); code != http.StatusBadRequest {
+					t.Errorf("a comment on top of the agent's list: %d %s", code, body)
+				}
+			} else {
+				b.mustComment(commentRequest{Action: "add", Text: tc.during})
+			}
+			close(goOn)
+			status := statusWaiting
+			if tc.fails {
+				status = statusFailed
+			}
+			v := b.until(status, kickoff.PhaseMockup)
+			if tc.fails && (!strings.Contains(v.Error, "outside its scope") || !strings.Contains(v.Error, kickoff.MockupComments)) {
+				t.Errorf("the error: %s", v.Error)
+			}
+			wantComments(t, v, tc.want)
+			c, err := loadComments(p.opts.Layout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantComments(t, view{Comments: c.list}, tc.want)
+		})
 	}
 }
 
@@ -366,6 +497,12 @@ func TestTheScriptIsAddedOnlyWhileServing(t *testing.T) {
 	if got := get("/b.png?kickoff-image", nil); !strings.Contains(got, `<img src="./b.png"`) || !strings.HasSuffix(got, with) {
 		t.Errorf("an image to comment on: %s", got)
 	}
+	for dest, asPage := range map[string]bool{"iframe": true, "image": false, "document": false, "empty": false, "": false} {
+		got := get("/b.png", func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", dest) })
+		if strings.HasSuffix(got, with) != asPage || !asPage && got != files["b.png"] {
+			t.Errorf("an image asked for by %q: %q", dest, got)
+		}
+	}
 	for f := range files {
 		if strings.HasSuffix(f, ".svg") && !strings.Contains(string(imagePage(f)), `<img src="./`) || strings.Contains(string(imagePage(f)), `alt="o"`) {
 			t.Errorf("image page of %s: %s", f, imagePage(f))
@@ -397,12 +534,6 @@ func needNode(t *testing.T) string {
 		t.Skipf("the page's own code is not tested here, that needs node: %v", err)
 	}
 	return node
-}
-
-func TestCommitAndStopKeepsTypedText(t *testing.T) {
-	if out, err := exec.Command(needNode(t), filepath.Join("testdata", "unfinished.test.js")).CombinedOutput(); err != nil {
-		t.Errorf("%v\n%s", err, out)
-	}
 }
 
 // The page's own check of what a mockup sends runs in Node, which the page

@@ -1,6 +1,8 @@
 package kickoff
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -32,7 +34,13 @@ func makeRunDataDir(l Layout) error {
 	}
 	// `init` ignores .gh-optivem/ in the repo's .gitignore; this keeps the
 	// folder out of git where that line is missing, without changing the repo.
-	return os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(runDataIgnore), 0o644)
+	// It is only written when needed, and at once: a check of what an agent
+	// changed may be reading it.
+	ignore := filepath.Join(dir, ".gitignore")
+	if data, err := os.ReadFile(ignore); err == nil && string(data) == runDataIgnore {
+		return nil
+	}
+	return replaceFile(ignore, []byte(runDataIgnore))
 }
 
 // PrepareReplies makes the place for the agent's replies to the comments on
@@ -82,6 +90,56 @@ func ReadMockupComments(l Layout) ([]byte, error) {
 // WriteMockupComments replaces MockupComments at once.
 func WriteMockupComments(l Layout, data []byte) error {
 	return replaceFile(l.Abs(MockupComments), data)
+}
+
+// RestoreMockupComments puts want (nil for no file) back when MockupComments
+// holds something else after an agent ran, and moves what it holds to
+// MockupCommentsAside. changed is true when it had to.
+func RestoreMockupComments(l Layout, want []byte) (changed bool, err error) {
+	data, err := ReadMockupComments(l)
+	if err == nil && (data == nil) == (want == nil) && bytes.Equal(data, want) {
+		return false, nil
+	}
+	// Moved, not read: it can be a link or a folder now.
+	if err = makeRunDataDir(l); err == nil {
+		err = os.RemoveAll(l.Abs(MockupCommentsAside))
+	}
+	if err == nil {
+		err = os.Rename(l.Abs(MockupComments), l.Abs(MockupCommentsAside))
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+	}
+	if err == nil && want != nil {
+		err = WriteMockupComments(l, want)
+	}
+	if err != nil {
+		return true, fmt.Errorf("put back %s, which changed while the agent ran: %w", MockupComments, err)
+	}
+	return true, nil
+}
+
+type commentsGuardKey struct{}
+
+// WithCommentsGuard gives the agent runner the review page's own check of
+// MockupComments after a run. The page saves comments while the agent runs, so
+// only the page can tell its own changes from others. guard puts the page's
+// version back and returns true when something else changed the file.
+func WithCommentsGuard(ctx context.Context, guard func() (changed bool, err error)) context.Context {
+	return context.WithValue(ctx, commentsGuardKey{}, guard)
+}
+
+// guardComments returns the check of MockupComments to run after an agent.
+// Without the review page, every change since now is the agent's.
+func guardComments(ctx context.Context, l Layout) (func() (bool, error), error) {
+	if guard, ok := ctx.Value(commentsGuardKey{}).(func() (bool, error)); ok {
+		return guard, nil
+	}
+	before, err := ReadMockupComments(l)
+	if err != nil {
+		return nil, err
+	}
+	return func() (bool, error) { return RestoreMockupComments(l, before) }, nil
 }
 
 // isMockupComments reports whether rel is MockupComments or the temporary file
