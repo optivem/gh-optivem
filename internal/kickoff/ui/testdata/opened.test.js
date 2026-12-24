@@ -7,14 +7,14 @@ const pages = { "index.html": (add) => { add("p", { text: "Hello", box: [0, 0, 1
 const contents = {
   description: { phase: "description", mark: "A shop.\n", docs: [{ path: "docs/product.md", text: "A shop.\n" }] },
   mockup: { phase: "mockup", mark: "m1", mockups: [{ file: "index.html", title: "Home", group: "General", start: true }] },
-  "use-case-diagram": { phase: "use-case-diagram", mark: "d1", docs: [{ path: "docs/use-cases/use-cases.md", text: "# Use cases\n" }] },
+  "use-case-diagram": { phase: "use-case-diagram", mark: "d1", docs: [{ path: "docs/use-cases/use-cases.md", text: "# Use cases\n" }], pages: [{ text: "# Use cases\n" }] },
 };
 const titles = { description: "Description", mockup: "Mockups", "use-case-diagram": "Use case diagram" };
 const steps = (...statuses) => Object.keys(titles).map((phase, i) => ({ phase, title: titles[phase], status: statuses[i] }));
 const finished = (more) => ({ version: 1, ask: 1, status: "done", reopen: true, commits: true, steps: steps("done", "done", "done"), log: [], messages: [],
   mockupsUrl: browser.mockups, mockups: null, next: { text: "The next one:", command: "gh optivem use-case UC-001" }, ...more });
 const atDiagram = (more) => finished({ status: "waiting", chat: true, phase: "use-case-diagram", steps: steps("done", "done", "waiting"), next: null,
-  docs: contents["use-case-diagram"].docs, mark: "d1", files: ["docs/use-cases/use-cases.md"], ...more });
+  docs: contents["use-case-diagram"].docs, pages: contents["use-case-diagram"].pages, mark: "d1", files: ["docs/use-cases/use-cases.md"], ...more });
 const settled = () => new Promise((done) => setTimeout(done, 0));
 
 function open(state) {

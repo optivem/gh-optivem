@@ -41,6 +41,9 @@ type content struct {
 	Mockups []mockup      `json:"mockups,omitempty"`
 	Mark    string        `json:"mark"`
 	Written []string      `json:"written,omitempty"`
+	routesView
+	diagramPages
+	agentWork // the last run at this step; only getStep fills it
 }
 
 // errNothingMade is the answer for a step without content.
@@ -63,7 +66,7 @@ func (s *session) contentOf(ph kickoff.Phase) (content, error) {
 	if v.Mark == "" {
 		return content{}, errNothingMade
 	}
-	c := content{Phase: ph, Docs: v.Docs, Mockups: v.Mockups, Mark: v.Mark}
+	c := content{Phase: ph, Docs: v.Docs, Mockups: v.Mockups, Mark: v.Mark, routesView: v.routesView, diagramPages: v.diagramPages}
 	var err error
 	if ph == kickoff.PhaseDiagram {
 		c.Written, err = kickoff.WrittenUseCases(s.layout)
@@ -87,6 +90,7 @@ func (s *server) getStep(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	c.agentWork = s.session.workAt(ph)
 	data, err := json.Marshal(c)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
@@ -242,5 +246,6 @@ func (s *session) showReopened(next *view, ph kickoff.Phase) {
 	next.Chat = true
 	if err := s.fillMade(next); err != nil { // the run reads them too, and reports it
 		next.Mockups, next.Docs, next.Mark = nil, nil, ""
+		next.routesView, next.diagramPages = routesView{}, diagramPages{}
 	}
 }

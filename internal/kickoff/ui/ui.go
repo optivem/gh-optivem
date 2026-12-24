@@ -210,6 +210,8 @@ type session struct {
 	earlier map[kickoff.Phase]kickoff.Approval
 
 	steps []step // as last read from the files, whatever the page shows as running
+
+	works map[kickoff.Phase]agentWork // the last run at each step, once it ended; under mu
 }
 
 type lastRun struct {
@@ -224,7 +226,7 @@ func newSession(l kickoff.Layout, mockupsURL string) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &session{layout: l, out: io.Discard, changed: make(chan struct{}), chat: chat,
+	return &session{layout: l, out: io.Discard, changed: make(chan struct{}), chat: chat, works: map[kickoff.Phase]agentWork{},
 		view: view{Status: statusRunning, MockupsURL: mockupsURL, Messages: chat.list, Project: projectName(l), Branch: branchOf(l)}}, nil
 }
 
@@ -672,6 +674,7 @@ func (s *session) ask(ctx context.Context, v view, check func(*view, request) er
 	s.show(func(cur *view) {
 		v.Ask = cur.Ask + 1
 		*cur = keepRunData(v, *cur)
+		cur.agentWork = s.works[v.Phase] // also after an answer that led back here
 		s.pending = p
 		if cur.Status == statusWaiting { // what waited for the end of the last run
 			queuedErr = s.startRound()
@@ -713,7 +716,7 @@ func (s *session) submitLocked(r request) error {
 	next := view{Ask: s.view.Ask, Status: statusRunning, Phase: s.view.Phase, Steps: withStatus(s.view.Steps, s.view.Phase, statusRunning)}
 	if r.Answer == answerFeedback || r.Answer == answerRetry && s.view.Chat {
 		next.Mockups, next.Docs, next.Mark, next.Chat = s.view.Mockups, s.view.Docs, s.view.Mark, true
-		next.routesView = s.view.routesView
+		next.routesView, next.diagramPages = s.view.routesView, s.view.diagramPages
 	}
 	if r.Answer == answerReopen {
 		s.showReopened(&next, r.Step)
@@ -883,7 +886,7 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 	}
 	last.sent = append(a.s.sending(ph), a.s.heldBack()...) // with the ones it read during its work
 	a.s.endRun(ph, err)
-	a.s.endWork(err)
+	a.s.endWork(ph, err)
 	return err
 }
 

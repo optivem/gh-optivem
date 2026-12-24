@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
 // How a run of an agent ended.
@@ -28,11 +29,12 @@ func (c chatInput) Steps(steps []clauderun.Step) {
 	c.s.show(func(v *view) { v.AgentSteps = steps })
 }
 
-// endWork keeps what the run did, for the page to show after it.
-func (s *session) endWork(failure error) {
+// endWork keeps what the run at ph did, for the page to show after it.
+func (s *session) endWork(ph kickoff.Phase, failure error) {
 	s.show(func(v *view) {
 		if v.Started == 0 { // the run failed before its agent started
 			v.agentWork = agentWork{}
+			delete(s.works, ph)
 			return
 		}
 		v.Took = time.Now().UnixMilli() - v.Started
@@ -44,5 +46,14 @@ func (s *session) endWork(failure error) {
 		default:
 			v.Ended = workFailed
 		}
+		s.works[ph] = v.agentWork
 	})
+}
+
+// workAt is what the agent did in its last run at ph, also when the page shows
+// another step now.
+func (s *session) workAt(ph kickoff.Phase) agentWork {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.works[ph]
 }

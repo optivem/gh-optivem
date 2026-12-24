@@ -19,7 +19,10 @@ var maxUpload = kickoff.MaxZipBytes()
 // typed about the old ones is forgotten.
 func (s *session) startedOver() {
 	s.startingOver = false
-	s.show(func(v *view) { v.MockupSet++ })
+	s.show(func(v *view) {
+		v.MockupSet++
+		clear(s.works) // those runs were about the old ones
+	})
 }
 
 // mockupsZip asks for a zip with the user's own mockups; an empty path stops.

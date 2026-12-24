@@ -5,7 +5,7 @@
 let shownWork = "", workClock = 0;
 
 function drawWork(state) {
-  const key = JSON.stringify([state.status, state.ask, state.agent, state.started, state.chat, state.error, state.agentSteps, state.ended]);
+  const key = JSON.stringify([state.status, state.ask, state.agent, state.started, state.chat, state.error, state.agentSteps, state.ended, state.phase, state.took]);
   if (key === shownWork) return;
   shownWork = key;
   clearInterval(workClock);
