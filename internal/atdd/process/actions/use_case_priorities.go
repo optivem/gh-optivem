@@ -28,20 +28,18 @@ import (
 //
 // (use case id, title, priority, reason; 1 is the most important; the header
 // and separator rows are skipped). Every use case of the diagram (the `UC-NNN`
-// ids in its first mermaid block) appears exactly once, and the table names no
-// other; a row that starts with a use case id but does not parse (priority
+// ids in the diagrams of all its areas, read by spec.ParseUseCaseDiagram)
+// appears exactly once, and the table names no other; a row that starts with a use case id but does not parse (priority
 // "P1", "high", "1.5", blank) is an error, never skipped: a dropped row would
 // drop its use case from the baseline.
 
 // useCasePrioritiesHeading starts the priorities section of the use case diagram.
-const useCasePrioritiesHeading = "## Use case priorities"
+const useCasePrioritiesHeading = spec.UseCasePrioritiesHeading
 
 var (
 	priorityRow     = regexp.MustCompile(`^\s*\|\s*(UC-\d+)\s*\|([^|]*)\|\s*(\d+)\s*\|`)
 	useCaseRowStart = regexp.MustCompile(`^\s*\|\s*UC-`)
 	markdownHeading = regexp.MustCompile(`^#{1,6}\s`)
-	mermaidOpen     = regexp.MustCompile("^\\s*```+\\s*mermaid\\s*$")
-	mermaidClose    = regexp.MustCompile("^\\s*```+\\s*$")
 	useCaseID       = regexp.MustCompile(`\bUC-\d+\b`)
 )
 
@@ -54,61 +52,43 @@ type UseCasePriority struct {
 
 // ParseUseCasePriorities reads the priorities table from the use case diagram's
 // content. A missing section, an empty table, a use case row that does not
-// parse, a use case listed twice, a diagram use case missing from the table
-// and a table row whose use case is not in the diagram are errors.
+// parse, a use case listed twice, a diagram use case missing from the table,
+// a table row whose use case is not in the diagram, and a use case in no area
+// or in more than one are errors.
 func ParseUseCasePriorities(content string) ([]UseCasePriority, error) {
 	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
 	out, err := parsePriorityTable(lines)
 	if err != nil {
 		return nil, err
 	}
-	diagram, err := diagramUseCases(lines)
-	if err != nil {
-		return nil, err
+	diagram := spec.ParseUseCaseDiagram(content)
+	drawn := diagram.UseCases()
+	switch {
+	case !diagram.HasDiagram:
+		return nil, fmt.Errorf("no use case diagram (mermaid block)")
+	case len(drawn) == 0:
+		return nil, fmt.Errorf("the use case diagram (mermaid blocks) names no use case (UC-NNN)")
 	}
 	listed := map[string]bool{}
 	for _, p := range out {
 		listed[p.ID] = true
-		if !diagram[p.ID] {
+		if !slices.Contains(drawn, p.ID) {
 			return nil, fmt.Errorf("use case %s is in the %q table but not in the use case diagram", p.ID, useCasePrioritiesHeading)
 		}
 	}
 	var missing []string
-	for id := range diagram {
+	for _, id := range drawn {
 		if !listed[id] {
 			missing = append(missing, id)
 		}
 	}
 	if len(missing) > 0 {
-		slices.SortFunc(missing, spec.CompareUseCaseIDs)
 		return nil, fmt.Errorf("use case(s) %s of the use case diagram have no row in the %q table", strings.Join(missing, ", "), useCasePrioritiesHeading)
 	}
+	if problems := diagram.Problems(); len(problems) > 0 {
+		return nil, fmt.Errorf("the areas of the use case diagram are wrong: %s", strings.Join(problems, "; "))
+	}
 	return out, nil
-}
-
-// diagramUseCases returns the UC ids in the first mermaid block.
-func diagramUseCases(lines []string) (map[string]bool, error) {
-	ids := map[string]bool{}
-	in, seen := false, false
-	for _, line := range lines {
-		switch {
-		case !in && !seen && mermaidOpen.MatchString(line):
-			in, seen = true, true
-		case in && mermaidClose.MatchString(line):
-			in = false
-		case in:
-			for _, id := range useCaseID.FindAllString(line, -1) {
-				ids[id] = true
-			}
-		}
-	}
-	if !seen {
-		return nil, fmt.Errorf("no use case diagram (mermaid block)")
-	}
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("the use case diagram (mermaid block) names no use case (UC-NNN)")
-	}
-	return ids, nil
 }
 
 // parsePriorityTable reads the rows of the priorities section.

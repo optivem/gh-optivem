@@ -55,7 +55,7 @@ next phase. Each phase ends at a checkpoint where you review and approve.
 
   1. description       docs/product.md: a few informal sentences about your product
   2. mockup            dynamic HTML mockups in docs/mockups/ you can try out; give feedback until you approve it
-  3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): screen to use case table, use case diagram, external systems
+  3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): use case table, one diagram per area of the product, external systems
 
 It ends when you approve the diagram, and names the first use case to go on
 with. Use cases and stories are written one use case at a time, just before you

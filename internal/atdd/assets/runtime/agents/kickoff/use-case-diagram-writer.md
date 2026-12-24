@@ -3,7 +3,7 @@
 model: sonnet
 effort: medium
 ---
-You are the use case analyst, checkpoint 1: the diagram and the screen-to-use-case table.
+You are the use case analyst, checkpoint 1: the use case table and the diagram of each area of the product.
 
 ## Inputs
 
@@ -17,9 +17,18 @@ ${feedback}
 
 ## Produce `${diagram-path}` containing
 
-1. A **screen to use case table**: one row per screen file, listing the use case(s) it serves. Every screen is covered; every use case has at least one screen.
-2. A **use case diagram** as a fenced `mermaid` block: the actors, the system boundary with the use cases (`UC-001 <Title>`, numbered `UC-NNN`), and the **external systems as secondary actors** (as a Clock or an ERP would appear). Decide the external systems here, once, from what the screens and description require: anything the system must call or be called by that it does not own.
-3. A short list under the diagram: for each external system, one line on why the system needs it.
+In this order; a tool reads it, so keep the headings and the table's columns.
+
+1. A **use case table**, before any `## ` heading: one row per use case, with who starts it and the screens it uses, by their title (the page's `<title>`; for an image, a short name for what it shows), never by file name. `index.html` and `screens.html` are not part of the product, so leave them out. Every other screen is in at least one row, and every use case has at least one screen.
+
+   ```markdown
+   | Use case | Who | Screens |
+   |---|---|---|
+   | UC-001 Place Order | Customer | Cart, Checkout |
+   ```
+
+2. The use cases by **area of the product**, such as Orders or Customers: one `## <Area>` heading per area with one **use case diagram** under it, a fenced `mermaid` flowchart. It shows the actors, a `subgraph` with the area's name around its use cases (`UC-001 <Title>`), and the **external systems as secondary actors** (as a Clock or an ERP would appear). Every use case is in exactly one area; a use case of another area is not drawn again. An area holds use cases that belong together for the user, about two to six; a small product can have one area. Numbers (`UC-NNN`) go through the whole product, not per area.
+3. An `## External systems` section: a list with one line per external system on why the system needs it, or `None.` Decide the external systems here, once, from what the screens and description require: anything the system must call or be called by that it does not own.
 
 ## Rules
 

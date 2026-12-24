@@ -1,31 +1,42 @@
 "use strict";
-// The left navigation at the use case diagram: its use cases and the sections
-// of the file.
+// The left navigation at the use case diagram: the areas of the product with
+// their use cases, and the lists, such as the one of all use cases.
 
 const diagramNav = {
-  entries: new Map(), // the button per part of the diagram
+  entries: [], // { page, button, element }; element is the use case, "" for the page
 
-  // draw lists the use cases and the headings; pick(part, add) attaches a use
-  // case to the message and shows it.
-  draw(useCases, headings, pick) {
-    this.entries = new Map();
+  // draw lists the pages of diagram_pages.js; open(page) shows one, and
+  // pick(part, page, add) attaches a use case to the message and shows it.
+  draw(pages, open, pick) {
+    this.entries = [];
     const nodes = [];
-    if (useCases.length) nodes.push(h("h2", {}, "Use cases"));
-    for (const part of useCases) {
-      const entry = button(part.label, (e) => pick(part, Boolean(e?.ctrlKey || e?.metaKey)), "slim");
-      this.entries.set(part.element, entry);
-      nodes.push(entry);
+    const entry = (page, text, onclick, className, element = "") => {
+      const el = button(text, onclick, "slim " + className);
+      this.entries.push({ page, button: el, element });
+      nodes.push(el);
+      return el;
+    };
+    const areas = pages.filter((p) => p.useCases), lists = pages.filter((p) => !p.useCases);
+    if (areas.length) nodes.push(h("h2", {}, "Diagram by area"));
+    for (const page of areas) {
+      entry(page, page.label, () => open(page), "area-name");
+      for (const part of page.useCaseParts) {
+        entry(page, part.label.replace(/^UC-\d+[\s:]+/, ""), (e) => pick(part, page, Boolean(e?.ctrlKey || e?.metaKey)), "in-area", part.element).title = part.label;
+      }
     }
-    if (headings.length) nodes.push(h("h2", {}, "In this file"));
-    for (const el of headings) nodes.push(button(el.textContent, () => el.scrollIntoView({ block: "start" }), "slim"));
+    if (lists.length) nodes.push(h("h2", {}, "Lists"));
+    for (const page of lists) entry(page, page.label, () => open(page), "");
     $("nav").replaceChildren(...nodes);
   },
 
-  // mark shows which use cases the message is about.
-  mark(targets) {
-    for (const [element, entry] of this.entries) {
-      if (targets.some((t) => t.element === element)) entry.setAttribute("aria-current", "true");
-      else entry.removeAttribute("aria-current");
+  // mark shows which page is open and which use cases the message is about.
+  mark(targets, shown) {
+    const on = (e) => e.element && targets.some((t) => t.element === e.element);
+    const about = this.entries.some((e) => e.page === shown && on(e));
+    for (const e of this.entries) {
+      if (on(e)) e.button.setAttribute("aria-current", "true");
+      else if (!e.element && e.page === shown && !about) e.button.setAttribute("aria-current", "page");
+      else e.button.removeAttribute("aria-current");
     }
   },
 };

@@ -1,18 +1,18 @@
 "use strict";
-// The use case diagram in the middle: the file with a drawing of its diagram.
+// The use case diagram in the middle: one area of it, or a list, with a drawing
+// of the diagram. diagram_pages.js makes these pages of the file.
 // Every use case, actor, table row and list item is a part the user can point
 // at. The left navigation is in nav_diagram.js.
 
 function diagramView() {
-  let mark = null, parts = new Map(); // element → { part, els }
+  let mark = null, shown = null, notes = [];
+  let parts = new Map(); // element → { part, els }, of all pages
   const content = h("div", { className: "doc" });
-
-  function show(part) { parts.get(part.element)?.els[0]?.scrollIntoView({ block: "nearest" }); }
 
   // register makes el a part to point at, with the mouse or the keyboard.
   function register(el, element, label, isButton) {
     const part = { element: element.slice(0, 300), label: label.replace(/\s+/g, " ").trim().slice(0, 200), x: 0, y: 0 };
-    if (!part.label) return;
+    if (!part.label) return undefined;
     const known = parts.get(part.element) || { part, els: [] };
     known.els.push(el);
     parts.set(part.element, known);
@@ -28,6 +28,22 @@ function diagramView() {
       e.preventDefault();
       pickPart(part, Boolean(e.ctrlKey || e.metaKey));
     };
+    return part;
+  }
+
+  // open shows one page, from its top.
+  function open(page) {
+    shown = page;
+    content.replaceChildren(...notes, ...(page ? [page.article] : []));
+    $("stage").scrollTop = 0;
+    showParts(partsNow());
+    drawParts();
+  }
+
+  function pick(part, page, add) {
+    if (page !== shown) open(page);
+    page.found.find((f) => f.part.element === part.element)?.el.scrollIntoView({ block: "nearest" });
+    pickPart(part, add);
   }
 
   function update(state) {
@@ -35,17 +51,19 @@ function diagramView() {
     mark = state.mark;
     const top = $("stage").scrollTop, focused = document.activeElement?.getAttribute?.("data-part");
     parts = new Map();
-    const written = state.written?.length ? [h("p", {}, "These use cases are already written, and kickoff leaves them as they are. Check that they still fit the diagram:"),
-      h("ul", {}, state.written.map((f) => h("li", {}, h("code", {}, f))))] : [];
-    content.replaceChildren(...written, ...state.docs.map((d) => h("article", {}, markdown(d.text, register))));
-    $("stage").scrollTop = top;
-    if (focused) parts.get(focused)?.els[0].focus({ preventScroll: true });
-    const useCases = [...parts.values()].filter((p) => p.part.element.startsWith("use case ")).map((p) => p.part);
-    const headings = [...content.querySelectorAll("article")].flatMap((a) => [...a.firstChild.children].filter((el) => /^H\d$/.test(el.tagName)));
-    diagramNav.draw(useCases, headings, (part, add) => { show(part); pickPart(part, add); });
+    notes = [];
+    if (state.problems?.length) notes.push(h("p", {}, "Every use case has to be in one area. Ask for a change of these:"), h("ul", {}, state.problems.map((p) => h("li", {}, p))));
+    if (state.written?.length) notes.push(h("p", {}, "These use cases are already written, and kickoff leaves them as they are. Check that they still fit the diagram:"),
+      h("ul", {}, state.written.map((f) => h("li", {}, h("code", {}, f)))));
+    const pages = diagramPages(state, parts, register);
+    const page = pages.find((p) => shown && p.name === shown.name) || pages.find((p) => p.useCases) || pages[0];
+    const stays = Boolean(shown && page && page.name === shown.name);
+    diagramNav.draw(pages, open, pick);
+    open(page);
+    if (stays) $("stage").scrollTop = top;
+    if (focused) page?.found.find((f) => f.part.element === focused)?.el.focus({ preventScroll: true });
     // Parts that are gone can't be pointed at any more.
-    setParts(partsNow().filter((t) => parts.has(t.element)));
-    showParts(partsNow());
+    setParts(partsNow().filter((t) => parts.has(t.element) || pages.some((p) => p.name && t.element === sectionPart(p).element)));
   }
 
   function showParts(targets) {
@@ -55,10 +73,15 @@ function diagramView() {
         else el.removeAttribute("data-on");
       }
     }
-    diagramNav.mark(targets);
+    diagramNav.mark(targets, shown);
   }
 
-  return { nodes: [content], tools: "Click a part to talk about it. Ctrl+click adds more.", update, mark: showParts, about: () => ({ name: "Use case diagram" }) };
+  // A message about a whole page names it to the agent, except at the list of
+  // all use cases, where it is about the whole diagram.
+  const sectionPart = (page) => ({ element: ("section " + page.name).slice(0, 300), label: page.name.slice(0, 200), x: 0, y: 0 });
+  const about = () => (shown?.name ? { name: shown.name, targets: [sectionPart(shown)] } : { name: "Use case diagram" });
+
+  return { nodes: [content], tools: "Click a part to talk about it. Ctrl+click adds more.", update, mark: showParts, about };
 }
 
 // markdown draws the parts of Markdown the kickoff files use, and gives
@@ -219,7 +242,9 @@ function drawing(lines, register) {
     const box = svg("g", {}, svg("rect", { class: n.inside ? "inside" : "outside", x: n.x, y: n.y, width, height, rx: n.inside ? 22 : 3 }),
       ...out.map((t, i) => svg("text", { x: n.x + width / 2, y: n.y + height / 2 + 5 + (i - (out.length - 1) / 2) * 15, "text-anchor": "middle" }, t.length > 32 ? t.slice(0, 31) + "…" : t)),
       svg("title", {}, n.text));
-    register(box, (n.inside ? "use case " : "actor ") + n.id, n.text, true);
+    // The areas have a diagram each, so the name holds what is the same in all
+    // of them: the number of the use case, or the text.
+    register(box, (n.inside ? "use case " : "actor ") + ((n.id + " " + n.text).match(/\bUC-\d+\b/)?.[0] || n.text), n.text, true);
     boxes.append(box);
   }
   for (const { a, b, text } of edges) {

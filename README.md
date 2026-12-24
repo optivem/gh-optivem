@@ -120,7 +120,7 @@ What do you think of the mockups?
 
 **3. Review the use case diagram**
 
-The agent derives it from the approved mockups. Check the screen to use case table, the diagram and the external systems in `docs/use-cases/use-cases.md`, and answer the same question.
+The agent derives it from the approved mockups. Check the use case table, the diagram of each area of the product and the external systems in `docs/use-cases/use-cases.md`, and answer the same question.
 
 When you approve it, kickoff is done and names the first use case to go on with.
 

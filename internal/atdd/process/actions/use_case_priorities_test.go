@@ -30,7 +30,7 @@ func useCaseDiagram(prios ...string) string {
 // whose priorities table holds rows verbatim.
 func diagramWith(ids, rows []string) string {
 	var b strings.Builder
-	b.WriteString("# Use cases\n\n| Entry point | Use case |\n|---|---|\n| GET /x | UC-099 |\n\n```mermaid\nflowchart LR\n")
+	b.WriteString("# Use cases\n\n| Entry point | Use case |\n|---|---|\n| GET /x | UC-099 |\n\n## Orders\n\n```mermaid\nflowchart LR\n")
 	for _, id := range ids {
 		fmt.Fprintf(&b, "    %s([%s Title])\n", id, id)
 	}

@@ -1,7 +1,10 @@
+#nav .area-name { margin-top: 8px; font-weight: 600; }
+#nav .in-area { padding-left: 24px; min-height: 32px; }
 .doc h2, .doc h3, .doc h4 { margin: 16px 0 6px; }
 .doc table { border-collapse: collapse; }
 .doc th, .doc td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
 .doc article pre { padding: 12px; border-radius: 8px; background: #f1f2f6; }
+.doc .area { padding-top: 18px; font-weight: 600; }
 .doc figure { margin: 12px 0; }
 .doc details summary { cursor: pointer; }
 .doc svg { display: block; max-width: 100%; height: auto; }

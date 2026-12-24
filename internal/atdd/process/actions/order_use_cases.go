@@ -38,7 +38,7 @@ import (
 
 // UseCaseDependenciesHeading starts the dependencies section of the use case
 // diagram.
-const UseCaseDependenciesHeading = "## Use case dependencies"
+const UseCaseDependenciesHeading = spec.UseCaseDependenciesHeading
 
 const (
 	// CtxKeyDependencyToSpec is the dependency the spec unit specs next.

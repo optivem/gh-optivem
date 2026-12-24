@@ -270,7 +270,7 @@ func reviewHint(l Layout, ph Phase) string {
 		}
 		return "Open " + MockupsDir + "/index.html in a browser and click through the mockups."
 	}
-	return "Review " + l.DiagramFile() + ": the screen-to-use-case table, the use case diagram and the external systems."
+	return "Review " + l.DiagramFile() + ": the use case table, the diagram of each area and the external systems."
 }
 
 // runApprovalPhase generates the phase output when needed, then reaches the
@@ -458,6 +458,9 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 func sayWrittenUseCases(o Options, ph Phase) error {
 	if ph != PhaseDiagram {
 		return nil
+	}
+	if err := sayAreaProblems(o); err != nil {
+		return err
 	}
 	files, err := WrittenUseCases(o.Layout)
 	if err == nil && len(files) > 0 {

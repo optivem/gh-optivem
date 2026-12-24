@@ -13,7 +13,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 )
 
-const useCaseDiagram = "| Screen | Use case |\n|---|---|\n| old.html | UC-009 |\n\n```mermaid\nflowchart LR\n  a([UC-001 Book Class])\n  c([UC-003 Cancel Class])\n```\n"
+const useCaseDiagram = "| Screen | Use case |\n|---|---|\n| old.html | UC-009 |\n\n## Classes\n\n```mermaid\nflowchart LR\n  a([UC-001 Book Class])\n  c([UC-003 Cancel Class])\n```\n"
 
 func narrativeOf(id string) string { return strings.ReplaceAll(narrative, "UC-001", id) }
 func storyOf(id, s string) string  { return strings.ReplaceAll(s, "UC-001", id) }

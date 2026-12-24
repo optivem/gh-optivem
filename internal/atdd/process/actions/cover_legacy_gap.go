@@ -104,7 +104,7 @@ func (s CoverageGapScan) Brief(baseline string, covered bool) string {
 		}
 		b.WriteString("This is a first adoption with existing coverage: scan the whole system for behaviour no listed use case covers.\n\n")
 	}
-	b.WriteString("Already covered (the coverage baseline). Leave every one of these use cases as it is: its id, title, diagram node, entry point rows and priority row. Add a new use case only for behaviour none of them covers, numbered after the highest existing UC-NNN id, with its own priority row; if there is none, change nothing and say so.\n\n")
+	b.WriteString("Already covered (the coverage baseline). Leave every one of these use cases as it is: its id, title, row in the use case table, diagram node, area and priority row. Add a new use case only for behaviour none of them covers, numbered after the highest existing UC-NNN id, with its own table row, its node in the diagram of one area and its priority row; if there is none, change nothing and say so.\n\n")
 	b.WriteString(strings.TrimSpace(baseline))
 	b.WriteString("\n")
 	return b.String()

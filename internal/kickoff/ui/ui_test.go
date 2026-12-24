@@ -25,7 +25,7 @@ import (
 const (
 	product   = "A booking site for small yoga studios where members book and cancel classes."
 	narrative = "---\nid: UC-001\ntitle: Book Class\n---\n\n# UC-001 Book Class\n\n- UC-001.1: A class is booked.\n"
-	diagram   = "```mermaid\nflowchart LR\n  a([UC-001 Book Class])\n```\n"
+	diagram   = "## Classes\n\n```mermaid\nflowchart LR\n  a([UC-001 Book Class])\n```\n"
 )
 
 func write(t *testing.T, root, rel, content string) {

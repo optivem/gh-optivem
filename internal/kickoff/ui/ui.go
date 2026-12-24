@@ -106,6 +106,7 @@ type view struct {
 	Unfinished []string `json:"unfinished,omitempty"`
 	ChatFile   string   `json:"chatFile,omitempty"`
 	Docs       []doc    `json:"docs,omitempty"`
+	diagramPages
 	// Mark changes with the content of Mockups or Docs.
 	Mark string `json:"mark,omitempty"`
 	// Written are the use cases that are written already, at the diagram: kickoff
@@ -546,6 +547,8 @@ func (s *session) fillContent(v *view) error {
 		v.Mark = v.Docs[0].Text
 	case kickoff.PhaseMockup:
 		v.Mockups, err = mockupFiles(s.layout)
+	case kickoff.PhaseDiagram:
+		v.diagramPages = diagramPagesOf(v.Docs[0].Text)
 	}
 	return err
 }

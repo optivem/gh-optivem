@@ -187,8 +187,8 @@ const criteriaFileName = "acceptance-criteria.md"
 // (optivem/gh-optivem#340).
 const DependencyDiagramFile = "dependencies.md"
 
-// UseCaseDiagramFile is the use case diagram (screen to use case table, use
-// case diagram, external systems) that kickoff and the characterize flow keep
+// UseCaseDiagramFile is the use case diagram (use case table, one diagram per
+// area, external systems; ParseUseCaseDiagram reads it) that kickoff and the characterize flow keep
 // in the use cases dir, next to the use cases it describes. It is not a use
 // case, so LoadDir skips it.
 const UseCaseDiagramFile = "use-cases.md"

@@ -75,14 +75,15 @@ function pickPart(part, add) {
   focusBox();
 }
 
-// aboutNow is the page the next message is about: { page, query, name }.
+// aboutNow is the page the next message is about: { page, query, name, targets },
+// where targets stand for the page when no part of it is attached.
 const aboutNow = () => shownView?.about?.() || { name: current.phase === "mockup" ? "The mockups" : "Use case diagram" };
 
 // typedMessage is the text in the box with what it is about, or undefined.
 function typedMessage() {
   if (!current.chat || !draft.value.trim()) return undefined;
-  const { page, query } = aboutNow();
-  return { action: "send", text: draft.value, page: page || "", query: query || "", targets: partsNow() };
+  const { page, query, targets = [] } = aboutNow();
+  return { action: "send", text: draft.value, page: page || "", query: query || "", targets: partsNow().length ? partsNow() : targets };
 }
 
 // clearBox empties the box of a step, unless the user typed on meanwhile.

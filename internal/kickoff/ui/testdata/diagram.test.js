@@ -23,7 +23,8 @@ flowchart LR
 
 - **Mail**: invitations
 `;
-const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "use-case-diagram", steps: [], log: [], chat: true, mark: "1", docs: [{ path: "docs/use-cases/use-cases.md", text: file }], ...more });
+const area = (text, ...useCases) => ({ name: "Diagram", text, useCases }); // the whole file as one page
+const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "use-case-diagram", steps: [], log: [], chat: true, mark: "1", docs: [{ path: "docs/use-cases/use-cases.md", text: file }], pages: [area(file, "UC-001", "UC-002")], ...more });
 const text = () => $("stage").textContent;
 const chips = () => b.document.querySelectorAll("#compose .chip").map((c) => c.textContent);
 const part = (name) => b.document.querySelectorAll("#stage g").find((e) => e.getAttribute("aria-label") === "Point at " + name);
@@ -32,18 +33,18 @@ const nav = (name) => b.document.querySelectorAll("#nav button").find((e) => e.t
 (async () => {
   b.render(state());
   assert.doesNotMatch(text(), /already written/);
-  assert.deepEqual(chips(), ["Whole page · Use case diagram"]);
-  assert.deepEqual(b.document.querySelectorAll("#nav button").map((e) => e.textContent), ["UC-001 Plan meetup", "UC-002 Edit meetup", "Use cases", "Diagram"]);
+  assert.deepEqual(chips(), ["Whole page · Diagram"]);
+  assert.deepEqual(b.document.querySelectorAll("#nav button").map((e) => e.textContent), ["Diagram", "Plan meetup", "Edit meetup"]);
 
   // Click, Ctrl+click and the keyboard attach parts; so does the navigation.
   part("UC-001 Plan meetup").click();
   assert.deepEqual(chips(), ["UC-001 Plan meetup×"]);
   assert.equal(b.document.activeElement, $("draft"));
-  assert.equal(nav("UC-001 Plan meetup").getAttribute("aria-current"), "true");
+  assert.equal(nav("Plan meetup").getAttribute("aria-current"), "true");
   assert.equal(part("Organizer").getAttribute("tabindex"), "0");
   part("Organizer").onkeydown({ key: "Enter", ctrlKey: true, preventDefault() {} });
   assert.deepEqual(chips(), ["UC-001 Plan meetup×", "Organizer×"]);
-  nav("UC-002 Edit meetup").click();
+  nav("Edit meetup").click();
   assert.deepEqual(chips(), ["UC-002 Edit meetup×"]);
   b.document.querySelectorAll("#stage tr")[1].onclick({ ctrlKey: true });
   b.document.querySelectorAll("#stage li")[0].onclick({ ctrlKey: true });
@@ -60,9 +61,9 @@ const nav = (name) => b.document.querySelectorAll("#nav button").find((e) => e.t
   // are still there.
   draft.value = "typed";
   draft.oninput();
-  nav("UC-001 Plan meetup").click();
+  nav("Plan meetup").click();
   part("UC-002 Edit meetup").onkeydown({ key: "Enter", ctrlKey: true, preventDefault() {} });
-  b.render(state({ version: 2, ask: 2, mark: "2", docs: [{ path: "x.md", text: file.replace("    c([UC-002 Edit meetup])\n", "") }], written: ["docs/use-cases/UC-001-book.md"] }));
+  b.render(state({ version: 2, ask: 2, mark: "2", pages: [area(file.replace("    c([UC-002 Edit meetup])\n", ""), "UC-001")], written: ["docs/use-cases/UC-001-book.md"] }));
   assert.deepEqual([draft.value, b.document.activeElement === draft, chips()], ["typed", true, ["UC-001 Plan meetup×"]]);
   assert.match(text(), /leaves them as they are.*docs\/use-cases\/UC-001-book\.md/);
   part("UC-001 Plan meetup").focus();

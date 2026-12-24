@@ -34,10 +34,8 @@ const useCaseVar = "use-case"
 const draftStateFile = ".state.yaml"
 
 var (
-	useCaseIDRe    = regexp.MustCompile(`^UC-\d+$`)
-	useCaseRefRe   = regexp.MustCompile(`\bUC-\d+\b`)
-	mermaidStartRe = regexp.MustCompile("^\\s*```+\\s*mermaid\\s*$")
-	mermaidEndRe   = regexp.MustCompile("^\\s*```+\\s*$")
+	useCaseIDRe  = regexp.MustCompile(`^UC-\d+$`)
+	useCaseRefRe = regexp.MustCompile(`\bUC-\d+\b`)
 )
 
 // ParseUseCaseID validates a use case id typed by the user, in any letter case.
@@ -111,25 +109,13 @@ func parseUseCase(l Layout, id, file string) (spec.UseCase, error) {
 	return uc, nil
 }
 
-// diagramUseCases returns the use cases the diagram's mermaid blocks name.
+// diagramUseCases returns the use cases of all areas of the diagram.
 func diagramUseCases(l Layout) ([]string, error) {
 	data, err := os.ReadFile(l.Abs(l.DiagramFile()))
 	if err != nil {
 		return nil, err
 	}
-	in := false
-	var ids []string
-	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
-		switch {
-		case !in:
-			in = mermaidStartRe.MatchString(line)
-		case mermaidEndRe.MatchString(line):
-			in = false
-		case !strings.HasPrefix(strings.TrimSpace(line), "%%"):
-			ids = append(ids, useCaseRefRe.FindAllString(line, -1)...)
-		}
-	}
-	return uniqueSorted(ids), nil
+	return spec.ParseUseCaseDiagram(string(data)).UseCases(), nil
 }
 
 // RunUseCase writes the use case, and once it is approved its stories.

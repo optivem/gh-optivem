@@ -14,10 +14,19 @@ ${coverage-gap-section}
 
 ## Produce `${use-cases-path}/use-cases.md` containing
 
-1. An **entry point to use case table**: one row per externally reachable entry point (API endpoint, UI page or route, scheduled job, consumed message), listing the use case(s) it serves. Every entry point is covered; every use case has at least one entry point.
-2. A **use case diagram** as a fenced `mermaid` block: the actors, the system boundary with the use cases (`UC-001 <Title>`, numbered `UC-NNN`), and the **external systems as secondary actors**: every system the code calls or is called by that it does not own (as a Clock or an ERP would appear). Name each one exactly as it is registered under `external-systems:` in `gh-optivem.yaml` when it is registered there.
-3. A short list under the diagram: for each external system, one line on what the code uses it for, citing the client class or module that calls it.
-4. A `## Use case priorities` section with one table, one row per use case in the diagram, in this exact format (a tool reads it to order the use cases):
+In this order; a tool reads it, so keep the headings and the table's columns.
+
+1. A **use case table**, before any `## ` heading: one row per use case, with who starts it and the externally reachable entry points it uses (API endpoint, UI page or route, scheduled job, consumed message). Every entry point is in at least one row, and every use case has at least one entry point.
+
+   ```markdown
+   | Use case | Who | Entry points |
+   |---|---|---|
+   | UC-001 Place Order | Customer | `/checkout`, `POST /orders` |
+   ```
+
+2. The use cases by **area of the product**, such as Orders or Customers: one `## <Area>` heading per area with one **use case diagram** under it, a fenced `mermaid` flowchart. It shows the actors, a `subgraph` with the area's name around its use cases (`UC-001 <Title>`), and the **external systems as secondary actors**: every system the code calls or is called by that it does not own (as a Clock or an ERP would appear). Name each one exactly as it is registered under `external-systems:` in `gh-optivem.yaml` when it is registered there. Every use case is in exactly one area; a use case of another area is not drawn again. An area holds use cases that belong together for the user, about two to six; a small system can have one area. Numbers (`UC-NNN`) go through the whole system, not per area.
+3. An `## External systems` section: a list with one line per external system on what the code uses it for, citing the client class or module that calls it, or `None.`
+4. A `## Use case priorities` section with one table, one row per use case of all areas, in this exact format (a tool reads it to order the use cases):
 
    ```markdown
    ## Use case priorities
@@ -36,8 +45,8 @@ ${coverage-gap-section}
 - One use case per user goal, not per endpoint: entry points that serve one goal (e.g. a form page and its submit endpoint) share a use case.
 - Do not invent behaviour the code does not have. Dead code (unreachable from any entry point) is not a use case; list it in your final message instead.
 - Do not write a dependency diagram or a `dependencies.md`, and do not pick a single "most important" use case: the priorities are the order. Each use case's dependencies are written later, with its spec.
-- Use the same `UC-NNN` ids and titles in the diagram and the priorities table.
-- When the diagram already lists use cases (see "Already covered" above, when present), add only the use cases it misses: new entry point rows, new diagram nodes and links, new priority rows. Every existing line that names an existing use case stays byte for byte as it is (no reworded title, no renumbered priority, no reformatted row); a check after you fails the step otherwise.
+- Use the same `UC-NNN` ids and titles in the use case table, the diagrams and the priorities table.
+- When the diagram already lists use cases (see "Already covered" above, when present), add only the use cases it misses: new rows in the use case table, new nodes and links in the diagram of the area they belong to (or a new area), new priority rows. Every existing line that names an existing use case stays byte for byte as it is (no reworded title, no renumbered priority, no reformatted row); a check after you fails the step otherwise.
 - Write only `${use-cases-path}/use-cases.md`. Do not edit `gh-optivem.yaml`, the system code, tests or any other file.
 
 ${feedback-section}
