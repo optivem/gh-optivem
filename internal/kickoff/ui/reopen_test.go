@@ -283,7 +283,7 @@ func TestRedoEverything(t *testing.T) {
 
 	b.mustAnswer(answerEverything, "")
 	v := b.until(statusWaiting, kickoff.PhaseDescription)
-	if !v.StartOver || !v.Everything || !strings.Contains(v.Question, "Delete these files (4, of which 1") {
+	if !v.StartOver || !v.Everything || !strings.Contains(v.Question, "Delete these files (5, of which 1") {
 		t.Fatalf("want the question about the deletion: %+v", v)
 	}
 	inOrder(t, v.Notes, "These stay: docs/product.md, for you to edit", "docs/use-cases/UC-001-book.md", "Starting again deletes", "docs/mockups/index.html\n",
