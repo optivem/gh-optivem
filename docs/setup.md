@@ -46,6 +46,8 @@ gh extension install optivem/gh-optivem
 gh optivem --version
 ```
 
+`--version` also says whether the installed version is the latest release.
+
 See [the full reference](cli-reference.md#install) for upgrade/uninstall and the `actionlint` PATH note.
 
 ## Local environment setup

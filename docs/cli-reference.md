@@ -54,6 +54,17 @@ gh extension upgrade optivem                # upgrade
 gh extension remove optivem                 # uninstall
 ```
 
+`gh optivem --version` prints the installed version and template on stdout, then on stderr one line on whether it is the latest release:
+
+```text
+latest:    yes
+latest:    v1.17.0 (run: gh extension upgrade optivem)
+latest:    could not check (<why>)
+latest:    not checked (development build)
+```
+
+The lookup goes through `gh` and gives up after 2 seconds; the command exits 0 in all four cases.
+
 `actionlint` must also be on `PATH` before you run `init` — the `Verify scaffolded workflows` step shells out to it. `go install` writes it to `$(go env GOPATH)/bin` (usually `~/go/bin`) without touching `PATH`, so add that directory yourself:
 
 ```bash

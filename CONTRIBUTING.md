@@ -239,7 +239,7 @@ Sanity-check that the code compiles and the CLI runs without touching your `gh` 
 go run . --version
 ```
 
-For invocations beyond `--version`, see the README for usage examples — once you want to iterate, `bash scripts/install.sh` (below) gives you `gh optivem` for the natural invocation form.
+A build from source is a development build, so its `latest:` line says it was not checked. For invocations beyond `--version`, see the README for usage examples — once you want to iterate, `bash scripts/install.sh` (below) gives you `gh optivem` for the natural invocation form.
 
 End-to-end manual test (creates real GitHub repos + SonarCloud projects; cleaned up by `scripts/cleanup-orphans.sh` on success, kept on failure for debugging). It needs `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `SONAR_TOKEN`, `GHCR_TOKEN`, `WORKFLOW_TOKEN` and `REPO_TOKEN`; `manual-test.sh` defers credential handling to the `gh optivem` binary, so besides exporting them you can drop them in the user-level `.env` (see [Environment variables](docs/cli-reference.md#environment-variables)). If a run dies with a `FATAL: Verification failed ... HTTP 401` on one of these, refresh that token in the `.env` and re-run — no terminal restart needed:
 
@@ -538,7 +538,7 @@ What a real user actually does. **Released `gh-optivem` extension** (pins the sh
 gh extension install optivem/gh-optivem
 # gh extension upgrade optivem        # if already installed
 
-# Step 2 — confirm you're on the latest release
+# Step 2 — confirm you're on the latest release ("latest:    yes")
 gh optivem --version
 
 # Step 3 — generate gh-optivem.yaml for the project (interactive or via flags)

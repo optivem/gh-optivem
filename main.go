@@ -13,6 +13,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,13 +84,17 @@ func main() {
 	// downstream `| head -n 1` can't trigger SIGPIPE mid-template (Cobra's
 	// text/template emits the value and the trailing newline as separate
 	// syscalls; the second one races with head's exit). Also keeps
-	// --version side-effect-free — no filesystem sync, no stderr notice.
+	// --version side-effect-free — no filesystem sync; its one outside
+	// call is the time-limited latest-release lookup.
 	for _, a := range os.Args[1:] {
 		if a == "--" {
 			break
 		}
 		if a == "--version" {
 			io.WriteString(os.Stdout, version.Full()+"\n")
+			// On stderr, so scripts that read the version from stdout see
+			// only the two lines above.
+			io.WriteString(os.Stderr, latestLine(version.Version, ghLatestRelease, releaseLookupTimeout)+"\n")
 			return
 		}
 	}
@@ -428,7 +433,7 @@ func runInit(cmd *cobra.Command, f *config.RawFlags) {
 
 	// Print update notice if a newer release is available. Notify-only — the
 	// user upgrades explicitly via `gh extension upgrade optivem`.
-	checkForUpdate()
+	checkForUpdate(version.Version, ghLatestRelease, releaseLookupTimeout)
 
 	gh := shell.NewGitHub(cfg.FullRepo)
 	sc := shell.NewSonarCloud(cfg.SonarToken, pc.Sonar.Organization)
@@ -1271,25 +1276,96 @@ func createBugReport(cfg *config.Config, errorCount int) {
 	}
 }
 
-// checkForUpdate queries the latest release and, when the running binary is
-// outdated, prints a notice telling the user to run `gh extension upgrade optivem`.
-// Notify-only — never auto-upgrades; users decide when to upgrade.
-func checkForUpdate() {
-	if strings.HasPrefix(version.Version, "dev") {
-		return // skip check for development builds (e.g. "dev", "dev-44d9d27", "dev-44d9d27-dirty")
-	}
+// releaseLookupTimeout bounds the latest-release lookup of --version and init,
+// so neither hangs on a slow or absent network.
+const releaseLookupTimeout = 2 * time.Second
 
-	cmd := exec.Command("gh", "api", "repos/optivem/gh-optivem/releases/latest", "--jq", ".tag_name")
+// releaseLookup returns the tag of the latest gh-optivem release. It must give
+// up when ctx is done.
+type releaseLookup func(ctx context.Context) (string, error)
+
+// ghLatestRelease reads the latest release tag through the gh CLI.
+func ghLatestRelease(ctx context.Context) (string, error) {
+	return commandOutput(ctx, "gh", "api", "repos/optivem/gh-optivem/releases/latest", "--jq", ".tag_name")
+}
+
+// commandOutput runs a command and returns its trimmed stdout. When ctx is done
+// the process is killed; WaitDelay then stops waiting for a grandchild that
+// still holds the output pipes. A failure carries the first stderr line, which
+// says why (not logged in, rate limit, offline).
+func commandOutput(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 200 * time.Millisecond
 	out, err := cmd.Output()
 	if err != nil {
-		return // fail silently — don't block usage if offline or rate-limited
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if reason, _, _ := strings.Cut(strings.TrimSpace(string(exitErr.Stderr)), "\n"); reason != "" {
+				return "", errors.New(strings.TrimSpace(reason))
+			}
+		}
+		return "", err
 	}
-	latest := strings.TrimSpace(string(out))
-	if latest == "" || latest == version.Version {
+	return strings.TrimSpace(string(out)), nil
+}
+
+// latestRelease runs lookup under timeout. It returns a tag or an error, never
+// an empty tag without one.
+func latestRelease(lookup releaseLookup, timeout time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	tag, err := lookup(ctx)
+	switch {
+	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "", fmt.Errorf("no answer within %s", timeout)
+	case err != nil:
+		return "", err
+	case tag == "":
+		return "", errors.New("GitHub returned no release tag")
+	}
+	return tag, nil
+}
+
+// isDevBuild reports a development build (e.g. "dev", "dev-44d9d27",
+// "dev-44d9d27-dirty"), which has no release to compare with.
+func isDevBuild(installed string) bool {
+	return strings.HasPrefix(installed, "dev")
+}
+
+// latestLine is the line --version adds: whether installed is the latest
+// release.
+func latestLine(installed string, lookup releaseLookup, timeout time.Duration) string {
+	const label = "latest:    "
+	if isDevBuild(installed) {
+		return label + "not checked (development build)"
+	}
+	latest, err := latestRelease(lookup, timeout)
+	switch {
+	case err != nil:
+		return label + "could not check (" + err.Error() + ")"
+	case latest == installed:
+		return label + "yes"
+	}
+	return label + latest + " (run: gh extension upgrade optivem)"
+}
+
+// checkForUpdate queries the latest release and, when the running binary is
+// outdated, prints a notice telling the user to run `gh extension upgrade optivem`.
+// A failed check is one warning; init carries on either way.
+// Notify-only — never auto-upgrades; users decide when to upgrade.
+func checkForUpdate(installed string, lookup releaseLookup, timeout time.Duration) {
+	if isDevBuild(installed) {
 		return
 	}
-
-	log.Warnf("Update available: %s → %s. Run `gh extension upgrade optivem` to upgrade.", version.Version, latest)
+	latest, err := latestRelease(lookup, timeout)
+	if err != nil {
+		log.Warnf("Could not check for a newer version: %v", err)
+		return
+	}
+	if latest == installed {
+		return
+	}
+	log.Warnf("Update available: %s → %s. Run `gh extension upgrade optivem` to upgrade.", installed, latest)
 }
 
 func printBanner(cfg *config.Config, pc *projectconfig.Config) {

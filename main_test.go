@@ -1,10 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/fatih/color"
 
 	"github.com/optivem/gh-optivem/internal/build/stacklock"
 	"github.com/optivem/gh-optivem/internal/config"
@@ -193,5 +201,146 @@ func TestExecuteSteps_FailedStepReleasesVerifyStackLock(t *testing.T) {
 	}
 	if h, ok := stacklock.Read(filepath.Join(dir, "stacks"), "initfailrelease"); ok {
 		t.Fatalf("stack lock still held after a failed step: %+v", h)
+	}
+}
+
+func fakeRelease(tag string, err error) releaseLookup {
+	return func(context.Context) (string, error) { return tag, err }
+}
+
+func hungRelease(ctx context.Context) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func TestLatestLine(t *testing.T) {
+	neverCalled := func(context.Context) (string, error) {
+		t.Error("lookup called for a development build")
+		return "", nil
+	}
+	tests := []struct {
+		name, installed string
+		lookup          releaseLookup
+		want            string
+	}{
+		{"latest", "v1.17.0", fakeRelease("v1.17.0", nil), "latest:    yes"},
+		{"outdated", "v1.16.0", fakeRelease("v1.17.0", nil), "latest:    v1.17.0 (run: gh extension upgrade optivem)"},
+		{"lookup failed", "v1.16.0", fakeRelease("", errors.New("gh: API rate limit exceeded (HTTP 403)")), "latest:    could not check (gh: API rate limit exceeded (HTTP 403))"},
+		{"no tag", "v1.16.0", fakeRelease("", nil), "latest:    could not check (GitHub returned no release tag)"},
+		{"timeout", "v1.16.0", hungRelease, "latest:    could not check (no answer within 10ms)"},
+		{"development build", "dev-44d9d27-dirty", neverCalled, "latest:    not checked (development build)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := latestLine(tt.installed, tt.lookup, 10*time.Millisecond); got != tt.want {
+				t.Errorf("latestLine() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckForUpdate_Warnings(t *testing.T) {
+	tests := []struct {
+		name   string
+		lookup releaseLookup
+		want   string
+	}{
+		{"latest", fakeRelease("v1.16.0", nil), ""},
+		{"outdated", fakeRelease("v1.17.0", nil), "Update available: v1.16.0 → v1.17.0"},
+		{"lookup failed", fakeRelease("", errors.New("offline")), "Could not check for a newer version: offline"},
+		{"timeout", hungRelease, "Could not check for a newer version: no answer within 10ms"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			prev := color.Error
+			color.Error = &buf
+			t.Cleanup(func() { color.Error = prev })
+
+			checkForUpdate("v1.16.0", tt.lookup, 10*time.Millisecond)
+
+			got := buf.String()
+			if tt.want == "" {
+				if got != "" {
+					t.Errorf("output = %q, want none", got)
+				}
+				return
+			}
+			if !strings.Contains(got, tt.want) || strings.Count(got, "\n") != 1 {
+				t.Errorf("output = %q, want one line with %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// hungChildEnv makes the test binary act as a hung command: "parent" starts a
+// "grandchild" that inherits its output pipes, records its PID in the file
+// named by hungChildPIDEnv, and both then sleep.
+const (
+	hungChildEnv    = "GH_OPTIVEM_TEST_HUNG_CHILD"
+	hungChildPIDEnv = "GH_OPTIVEM_TEST_HUNG_CHILD_PID_FILE"
+)
+
+func TestHungChildProcess(t *testing.T) {
+	switch os.Getenv(hungChildEnv) {
+	case "parent":
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHungChildProcess$")
+		cmd.Env = append(os.Environ(), hungChildEnv+"=grandchild")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(os.Getenv(hungChildPIDEnv), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	case "grandchild":
+	default:
+		return
+	}
+	time.Sleep(time.Minute)
+}
+
+// The timeout bounds the whole lookup: killing the child is not enough while a
+// grandchild still holds the output pipes.
+func TestLatestRelease_HungChildProcess(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	t.Setenv(hungChildEnv, "parent")
+	t.Setenv(hungChildPIDEnv, pidFile)
+	// The grandchild holds the test binary open; end it before go test
+	// removes the binary.
+	t.Cleanup(func() {
+		raw, err := os.ReadFile(pidFile)
+		if err != nil {
+			t.Errorf("grandchild never started: %v", err)
+			return
+		}
+		pid, err := strconv.Atoi(string(raw))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		p, err := os.FindProcess(pid)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := p.Kill(); err != nil {
+			t.Error(err)
+		}
+		// Waits on Windows; elsewhere it fails at once for a non-child,
+		// where a running binary can be removed anyway.
+		_, _ = p.Wait()
+	})
+
+	start := time.Now()
+	_, err := latestRelease(func(ctx context.Context) (string, error) {
+		return commandOutput(ctx, os.Args[0], "-test.run=^TestHungChildProcess$")
+	}, releaseLookupTimeout)
+
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("lookup took %s", elapsed)
+	}
+	if err == nil || err.Error() != "no answer within 2s" {
+		t.Errorf("error = %v, want the timeout", err)
 	}
 }
