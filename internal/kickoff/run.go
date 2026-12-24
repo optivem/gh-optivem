@@ -47,6 +47,9 @@ type Options struct {
 	// auto-approvable; nil means always proceed (tests).
 	Confirm func(prompt string) (bool, error)
 
+	// Commits commits each step once the user approved it; nil commits nothing.
+	Commits Committer
+
 	User string // recorded as the approver
 	Now  func() time.Time
 
@@ -92,7 +95,13 @@ func Run(ctx context.Context, o Options) error {
 		if done {
 			return finish(ctx, o, st)
 		}
-		stop, err := runNextPhase(ctx, o, prog, st, &pendingFeedback, &approveBudget, &forceRegenerate)
+		stop := false
+		if st.Next != PhaseDescription {
+			stop, err = approveDescription(o)
+		}
+		if err == nil && !stop {
+			stop, err = runNextPhase(ctx, o, prog, st, &pendingFeedback, &approveBudget, &forceRegenerate)
+		}
 		if err != nil {
 			return err
 		}
@@ -318,7 +327,12 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 
 // askApproval prompts at the checkpoint and returns the trimmed answer.
 func askApproval(o Options, ph Phase) (string, error) {
-	fmt.Fprintf(o.Stdout, "Approve %s? [y] approve, type feedback for the agent, or press Enter to stop and review later: ", ph)
+	fmt.Fprintf(o.Stdout, "Approve %s? [y] approve and commit, type feedback for the agent, or press Enter to stop and review later: ", ph)
+	return readAnswer(o)
+}
+
+// readAnswer reads one trimmed line from the user.
+func readAnswer(o Options) (string, error) {
 	line, err := o.in.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", fmt.Errorf("read answer: %w", err)
@@ -337,7 +351,7 @@ func approve(o Options, prog *Progress, ph Phase) error {
 		return err
 	}
 	fmt.Fprintf(o.Stdout, "Approved %s (recorded in %s).\n", ph, ProgressFile)
-	return nil
+	return commitPhase(o, ph)
 }
 
 func runStories(ctx context.Context, o Options) error {

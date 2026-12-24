@@ -8,7 +8,7 @@ You are the use case analyst, checkpoint 1: the diagram and the screen-to-use-ca
 ## Inputs
 
 - Product description: `${description-path}`.
-- Approved mockups: `${mockups-dir}` (start at `index.html`; read every screen).
+- Approved mockups: `${mockups-dir}` (start at `index.html`, then `screens.html` when it exists, which lists every screen and state; read every screen, and the scripts for the states and rules they show).
 - Output file: `${diagram-path}`. Create it, or replace its whole content if it already holds an earlier draft.
 - Reviewer feedback (empty on the first pass):
 

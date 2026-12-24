@@ -36,6 +36,8 @@ var (
 	// @Tag("UC-001.1") in Java, [Trait("tag", "UC-001.1")] in .NET and
 	// criteria('UC-001.1') in TypeScript.
 	sampleTestTagRe = regexp.MustCompile(`(["'])UC-001\.(\d+)(["'])`)
+	// renumberedTestTagRe matches such a tag after the renumbering.
+	renumberedTestTagRe = regexp.MustCompile(`["']UC-000\.\d+["']`)
 )
 
 // sampleTestExts are the test source files whose tags are renumbered.

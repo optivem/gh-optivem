@@ -80,25 +80,70 @@ cd book-shop
 
 `init` leaves a repo that runs green on the greeter sample. If you are building your own product rather than adapting the sample, `gh optivem kickoff` takes you from an idea to the first stories before any code. The path is:
 
-`init` → describe → mockup → use cases → stories
+`init` → describe → mockup → use case diagram → use cases → stories
 
-1. **Describe**: a few informal sentences about the product.
-2. **Mockup**: an agent builds clickable, throwaway HTML mockups in `docs/mockups/`; you review it and give feedback in plain language.
-3. **Use cases**: from the approved mockups, a use case diagram and one narrative per use case with `UC-NNN.M` acceptance criteria.
-4. **Stories**: one ticket per use case slice, in the format `gh optivem implement` expects, each naming the `UC-NNN.M` criteria it covers.
+It is one command that you re-run: it reads what is already done and continues at the next phase. Run it in your own terminal, from the root of your cloned repo.
 
-It is one command you re-run: it reads what is already done and continues at the next phase. Each approval step (mockup, use case diagram, use cases) is yours; `--auto` never approves for you.
+**1. Start and describe your product**
 
 ```bash
-gh optivem kickoff --description "A booking site for small yoga studios: studios publish classes, members book and cancel."
-gh optivem kickoff             # resume at the next phase
-gh optivem kickoff --approve   # approve the phase waiting at its checkpoint
-gh optivem kickoff --status    # show progress
+gh optivem kickoff
 ```
 
-Then build the stories one at a time with `gh optivem implement <issue>`, or pass `--autopilot` to run them all unattended through the same ATDD flow.
+It asks you to describe your product. Type a few informal sentences and finish with an empty line. Say who uses it, what they do with it, and what is out of scope.
 
-The greeting sample stays: kickoff renumbers it from UC-001 to UC-000 so your use cases start at UC-001. Once your first story is green, remove it with `gh optivem kickoff remove-sample` when you no longer need it as a reference. Phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
+For example, for the book shop:
+
+> An online shop for a small independent bookstore. Customers browse the books, place an order and see their order history. The shop owner adds books and updates prices and stock. Currently, orders come in by phone and email, which is time-consuming. Not in the first version: online payments, discounts and reviews.
+
+The text is saved in `docs/product.md`, and kickoff shows it to you. Answer `y` to approve it, or press Enter to stop, edit the file and run `gh optivem kickoff` again.
+
+Each time you approve a step, kickoff tells you which files it is about to commit and commits them. It never commits anything you haven't approved, and it never pushes.
+
+**2. Review the mockups**
+
+An agent builds dynamic, throwaway HTML mockups, which takes a few minutes. When it stops, open `docs/mockups/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/mockups/screens.html` lists every screen, including the error and empty states. Then answer the question in the terminal:
+
+- `y` approves the mockups, commits them and goes on to the next phase.
+- Anything else you type is feedback in plain language, e.g. `show the stock on the book page`. The agent changes the mockups and asks again, as often as you like.
+- Enter stops, so you can review later. Run `gh optivem kickoff` again to come back to the same question.
+
+**3. Review the use case diagram**
+
+The agent derives it from the approved mockups. Check the screen to use case table, the diagram and the external systems in `docs/use-cases/use-cases.md`, and answer the same question.
+
+**4. Review the use cases**
+
+The agent writes one narrative per use case in `docs/use-cases/`, with `UC-NNN.M` acceptance criteria. Check the criteria closely, because the tests are built from them, and answer the same question.
+
+**5. Create the stories**
+
+Kickoff lists the stories, one per use case slice, and asks before it creates them as tickets in your repo. Each names the `UC-NNN.M` criteria it covers.
+
+**6. Push**
+
+The commits from the earlier steps are only on your computer until you push them:
+
+```bash
+git push
+```
+
+**7. Build the stories**
+
+Build them one at a time, in the order kickoff listed them, as described in [Implement a ticket](#implement-a-ticket):
+
+```bash
+gh optivem implement <issue>
+```
+
+Useful at any point:
+
+```bash
+gh optivem kickoff --status        # show progress
+gh optivem kickoff --redo mockup   # reopen the mockups; later approvals are dropped
+```
+
+The approvals are always yours: `--auto` never approves for you. The greeting sample stays: kickoff renumbers it from UC-001 to UC-000 so your use cases start at UC-001. Once your first story is green, remove it with `gh optivem kickoff remove-sample` when you no longer need it as a reference. All phases, flags and files, including `--autopilot` to build every story unattended, are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
 
 # Baseline a legacy system (characterize)
 

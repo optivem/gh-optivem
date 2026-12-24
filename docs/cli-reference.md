@@ -209,7 +209,7 @@ gh optivem cloud settings --env acceptance --path app    # cloud.yaml in another
 | Phase | What happens | Output |
 |---|---|---|
 | `description` | You write a few informal sentences (`--description`, `--description-file`, a terminal prompt, or edit the file). `--description-file` also accepts a raw idea transcript (a voice note or a meeting), up to 20000 characters. | `docs/product.md` |
-| `mockup` | An agent builds linked static HTML screens, covering normal and edge/empty states. You give feedback in plain language until you approve. With `--mockups <dir>` the agent builds on your mockups instead of inventing its own layout (see below). The mockups are a throwaway spec; the real UI is built later by the ATDD agents in the scaffolded frontend tech. | `docs/mockups/` |
+| `mockup` | An agent builds a dynamic HTML prototype (plain HTML, CSS and JavaScript, no server): forms save, lists and statuses update, and you can switch between the actors. `index.html` starts the product as each actor; `screens.html` lists every screen, including edge and empty states. You give feedback in plain language until you approve. With `--mockups <dir>` the agent builds on your mockups instead of inventing its own layout (see below). The mockups are a throwaway spec; the real UI is built later by the ATDD agents in the scaffolded frontend tech. | `docs/mockups/` |
 | `use-case-diagram` | From the approved mockups: a screen to use case table and the use case diagram, with the external systems as secondary actors. | `use-cases.md` in `use-cases-path` (default `docs/use-cases/use-cases.md`) |
 | `use-cases` | From the approved diagram: one narrative per use case with `UC-NNN.M` criteria, validated with `gh optivem spec validate`. First the greeting sample is renumbered from UC-001 to UC-000 (its `UC-001-greet-user/` folder becomes `UC-000-greet-user/`, with the ids inside it, its rows in the use cases `README.md` and the `UC-001.M` tags of its Java, .NET and TypeScript tests), so your use cases start at UC-001; a shop sample `UC-001-place-order.md` is deleted. Both are keyed on the sample's own name, so a second run or `--feedback` never touches your UC-001. | `docs/use-cases/UC-NNN-<slug>.md` |
 | `stories` | One ticket per use case slice (main scenario, each extension), in ATDD intake format, referencing the `UC-NNN.M` ids it covers; drafts are validated with the intake parser and every criterion must be covered. | tracker issues labelled `kickoff` (GitHub: type Story, native status Ready) |
@@ -219,16 +219,17 @@ Your own mockups: `gh optivem kickoff --description-file idea.txt --mockups ./mo
 A diagram an earlier version left at `docs/use-cases.md` is moved to `use-cases.md` in `use-cases-path` on the next `kickoff` run (with `git mv` when tracked); its approval is kept.
 
 ```bash
-gh optivem kickoff --description "A booking site for small yoga studios: studios publish classes, members book and cancel."
+gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
 gh optivem kickoff                      # resume at the next phase
 gh optivem kickoff --approve            # approve the phase waiting at its checkpoint (no terminal needed)
-gh optivem kickoff --feedback "make booking a single step"
+gh optivem kickoff --feedback "show the stock on the book page"
 gh optivem kickoff --redo mockup        # reopen an approval phase; later approvals are dropped
 gh optivem kickoff --autopilot          # build every story unattended through the ATDD flow
 gh optivem kickoff --status             # show progress from the local files
 ```
 
 - **Progress is derived from the files**: the description exists, the mockups/diagram/narratives exist, the stories exist in the tracker. Only the three approvals (mockup, use case diagram, use cases) are stored, in the committed `gh-optivem-progress.yaml` at the repo root, each with who approved, when, and a SHA-256 fingerprint of the approved content.
+- **Each approved step is committed on its own**: the description, the mockups, the use case diagram and the use cases (with the greeting sample's renumbering). Kickoff names the files before it commits, commits only those, whatever else is changed or staged, and never pushes. Output you have not approved is never committed. Without a terminal, a description passed with a flag is committed as given.
 - **Edit after approval means re-approval**: if approved content no longer matches its fingerprint, that phase and every later one needs approving again. `--redo` uses the same invalidation. Only the approval phases can be redone; edit `docs/product.md` directly to change the description.
 - **Approvals are human-tier**: `--auto` never approves a phase for you. `--approve` is your explicit approval for a non-interactive run.
 - **Two build modes, both through ATDD**: attended (default) leaves the stories on the board for you to run one at a time with `gh optivem implement <issue>`; `--autopilot` runs every open kickoff story in order, headless and auto-approving below the human tier, and stops at the first failure. Re-run after fixing it to continue with the remaining stories.

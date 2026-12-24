@@ -50,7 +50,7 @@ One command, run repeatedly: it reads what is already done and continues at the
 next phase. Each phase ends at a checkpoint where you review and approve.
 
   1. description       docs/product.md: a few informal sentences about your product
-  2. mockup            clickable HTML mockups in docs/mockups/; give feedback until you approve it
+  2. mockup            dynamic HTML mockups in docs/mockups/ you can try out; give feedback until you approve it
   3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): screen to use case table, use case diagram, external systems
   4. use-cases         docs/use-cases/UC-NNN-<slug>.md with UC-NNN.M acceptance criteria
   5. stories           one ticket per use case slice, ready for 'gh optivem implement'
@@ -61,8 +61,9 @@ tags), so your use cases start at UC-001. Once your first story is green,
 remove it with 'gh optivem kickoff remove-sample' when you no longer need it
 as a reference; --status then reminds you of the command.
 
-Approvals are recorded in gh-optivem-progress.yaml (commit it). Editing approved
-content later marks that phase and every later one as needing re-approval.
+Each step you approve is committed on its own, and kickoff says so before it
+commits; it never pushes. Approvals are recorded in gh-optivem-progress.yaml.
+Editing approved content later marks that phase and every later one as needing re-approval.
 
 By default stories are then built one at a time with 'gh optivem implement'
 (attended). --autopilot instead runs every story unattended through the ATDD
@@ -81,11 +82,11 @@ stdout, and the exit code tells the outcome:
 The object has the same shape as the 'gh optivem implement --headless' result;
 see docs/cli-reference.md, "Headless result". Each story's own result is the
 JSON line its 'implement' child printed before this final one.`,
-		Example: `  gh optivem kickoff --description "A booking site for small yoga studios: studios publish classes, members book and cancel."
+		Example: `  gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
   gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
   gh optivem kickoff                              # resume at the next phase
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
-  gh optivem kickoff --feedback "make the booking form a single step"
+  gh optivem kickoff --feedback "show the stock on the book page"
   gh optivem kickoff --redo mockup                # reopen the mockups; later approvals are dropped
   gh optivem kickoff --autopilot                  # build all stories unattended
   gh optivem kickoff --status                     # show progress only
@@ -309,7 +310,8 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Confirm: func(prompt string) (bool, error) {
 			return approval.Confirm(resolved, approval.CategoryHuman, os.Stdin, cmd.OutOrStdout(), prompt)
 		},
-		User: user,
+		Commits: kickoff.GitCommitter{Root: root},
+		User:    user,
 	}, nil
 }
 
