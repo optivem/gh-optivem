@@ -73,6 +73,9 @@ type Options struct {
 // command stops and says what to review; either way re-running continues.
 func Run(ctx context.Context, o Options) error {
 	o = withRunDefaults(o)
+	if o.NoCommit && o.Autopilot {
+		return errors.New("--no-commit can't be used with --autopilot: building the stories commits and pushes every changed file; approve with --no-commit first, commit the files yourself, then run --autopilot")
+	}
 	if err := checkMockupFlags(o); err != nil {
 		return err
 	}
@@ -107,7 +110,7 @@ func Run(ctx context.Context, o Options) error {
 			return err
 		}
 		if done || st.Next == PhaseStories {
-			if err := sayUncommitted(o); err != nil {
+			if err := checkUncommitted(o); err != nil {
 				return err
 			}
 		}

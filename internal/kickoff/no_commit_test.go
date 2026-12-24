@@ -199,3 +199,51 @@ func TestStartOver_KeepsTheRecordedDescription(t *testing.T) {
 		t.Error("starting over dropped the approval of the description")
 	}
 }
+
+func TestRun_NoCommitWithAutopilotIsRefused(t *testing.T) {
+	var out bytes.Buffer
+	o, fa, root := newCommitFlow(t, &out, "")
+	write(t, root, ProductFile, goodDescription)
+	o.NoCommit, o.Autopilot = true, true
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "--no-commit can't be used with --autopilot") {
+		t.Fatalf("got %v", err)
+	}
+	if len(fa.ran) != 0 {
+		t.Errorf("agents %v", fa.ran)
+	}
+}
+
+func TestRun_AutopilotStopsWhileApprovedFilesAreUncommitted(t *testing.T) {
+	var out bytes.Buffer
+	o, _, root := newCommitFlow(t, &out, "y\ny\ny\ny\n")
+	write(t, root, ProductFile, goodDescription)
+	o.NoCommit = true
+	if err := Run(context.Background(), o); err != nil { // approves everything, creates the stories
+		t.Fatal(err)
+	}
+	var built []string
+	o.Implement = func(_ context.Context, s Created) error { built = append(built, s.ID); return nil }
+	o.NoCommit, o.Autopilot = false, true
+	err := Run(context.Background(), o)
+	if err == nil || len(built) != 0 {
+		t.Fatalf("autopilot built %v with uncommitted files (error %v)", built, err)
+	}
+	for _, want := range []string{ProductFile, MockupsDir + "/index.html", ProgressFile, "system-test/greet.ts", "git commit"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q: %v", want, err)
+		}
+	}
+
+	// Committed by the user, it goes on. Their own later edit of a renumbered
+	// test is not called approved.
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "commit", "-q", "-m", "mine")
+	write(t, root, "system-test/greet.ts", "criteria('UC-000.1') // my edit")
+	out.Reset()
+	if err := Run(context.Background(), o); err != nil || len(built) != 2 {
+		t.Fatalf("built %v, error %v", built, err)
+	}
+	if strings.Contains(out.String(), "not committed yet") {
+		t.Errorf("named the user's own edit:\n%s", out.String())
+	}
+}

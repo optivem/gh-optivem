@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -224,9 +225,10 @@ func commitPhase(o Options, ph Phase) error {
 	return nil
 }
 
-// sayUncommitted names approved files that no commit holds, once no approval
-// is left that would list and commit them.
-func sayUncommitted(o Options) error {
+// checkUncommitted names approved files that no commit holds, once no approval
+// is left that would list and commit them. With --autopilot they stop the run:
+// implement commits and pushes everything it finds changed.
+func checkUncommitted(o Options) error {
 	if !o.commitsOnApproval() {
 		return nil
 	}
@@ -234,9 +236,20 @@ func sayUncommitted(o Options) error {
 	if err != nil {
 		return fmt.Errorf("list the approved files that are not committed: %w", err)
 	}
-	if len(files) > 0 {
-		fmt.Fprintf(o.Stdout, "Approved, but not committed yet. Commit these files yourself:\n%s", fileList(o.Layout, files))
+	if !slices.Contains(files, ProgressFile) {
+		// The approvals are committed, and the sample's renumbering with them:
+		// changes to its files since then are the user's own work.
+		files = slices.DeleteFunc(files, func(f string) bool {
+			return strings.HasPrefix(f, SystemTestDir+"/") || strings.HasPrefix(f, path.Join(o.Layout.UseCasesRel(), renumberedSampleFolder)+"/")
+		})
 	}
+	if len(files) == 0 {
+		return nil
+	}
+	if o.Autopilot {
+		return fmt.Errorf("--autopilot did not start: these approved files are not committed yet, and building the stories would commit and push them:\n%sCommit them yourself (`git add` them, then `git commit`), then run `gh optivem kickoff --autopilot` again", fileList(o.Layout, files))
+	}
+	fmt.Fprintf(o.Stdout, "Approved, but not committed yet. Commit these files yourself:\n%s", fileList(o.Layout, files))
 	return nil
 }
 
