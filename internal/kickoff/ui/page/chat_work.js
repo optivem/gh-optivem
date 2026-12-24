@@ -5,7 +5,7 @@
 let shownWork = "", workClock = 0;
 
 function drawWork(state) {
-  const key = JSON.stringify([state.status, state.ask, state.agent, state.started, state.chat, state.error]);
+  const key = JSON.stringify([state.status, state.ask, state.agent, state.started, state.chat, state.error, state.agentSteps, state.ended]);
   if (key === shownWork) return;
   shownWork = key;
   clearInterval(workClock);
@@ -15,15 +15,15 @@ function drawWork(state) {
 function workNodes(state) {
   if (!state.chat) return [];
   if (state.status === "running") return runningNodes(state);
-  if (state.status !== "failed") return [];
+  if (state.status !== "failed") return endedNodes(state);
   if (state.halted) {
     say("The agent is stopped.");
-    return [h("div", { className: "warn" }, h("p", {}, "You stopped the agent before it was done. Your messages are kept."), button("Start it again", () => answer(current, "retry")))];
+    return [...endedNodes(state), h("div", { className: "warn" }, h("p", {}, "You stopped the agent before it was done. Your messages are kept."), button("Start it again", () => answer(current, "retry")))];
   }
   const box = h("div", { className: "warn" }, h("strong", {}, "The agent failed"), h("pre", {}, state.error),
     h("p", {}, "Nothing was committed. Your messages are kept."), button("Try again", () => answer(current, "retry")));
   box.setAttribute("role", "alert");
-  return [box];
+  return [...endedNodes(state), box];
 }
 
 function runningNodes(state) {
@@ -32,7 +32,7 @@ function runningNodes(state) {
   tick();
   if (state.started) {
     workClock = setInterval(tick, 1000);
-    say("The agent started.");
+    say(stepTitle(state) || "The agent started.");
   }
-  return [h("div", { className: "activity" }, h("span", { className: "spin" }), h("strong", {}, state.agent ? "The agent is working" : "The agent starts"), time)];
+  return [h("div", { className: "activity" }, h("span", { className: "spin" }), h("strong", {}, stepTitle(state) || (state.agent ? "The agent is working" : "The agent starts")), time), ...stepNodes(state)];
 }

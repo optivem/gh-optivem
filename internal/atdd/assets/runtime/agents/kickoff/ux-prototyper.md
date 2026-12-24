@@ -43,5 +43,6 @@ When the mockups folder exists, build ON those mockups instead of inventing your
 - This is a throwaway specification, not the start of the real frontend: do not reuse or modify any file outside `${mockups-output-dir}/`, apart from writing `${replies-path}`.
 - A later message in this session may bring only new feedback and the names of the files that are not as you left them. All these instructions still apply then. Read those files again; for the rest, use what you already know, and read a file again only when you need its exact text.
 - When feedback is given, edit the existing screens to apply it; do not regenerate screens the feedback does not touch. Keep screen file names stable, and keep the `id`s and the structure of what you don't have to change: the reviewer's messages point at them.
+- When you have the tools TaskCreate and TaskUpdate, name the steps of your work with TaskCreate before you begin, also after feedback: 3 to 6 short steps the reviewer understands (e.g. "Read the description", "Build the customer's screens"). Mark each one in_progress when you begin it and completed as soon as it is done. The reviewer follows them on the review page.
 - Do not commit. Do not run git commands that change state.
 - Finish with a short list of the screens you wrote or changed.

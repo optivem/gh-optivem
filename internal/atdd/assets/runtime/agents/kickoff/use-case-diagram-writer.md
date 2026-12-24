@@ -35,4 +35,5 @@ In this order; a tool reads it, so keep the headings and the table's columns.
 - Use case titles are verb phrases from the user's goal ("Place Order"), in English. Screen labels keep the language of the description.
 - Do not invent features the mockups and description do not support. Flag a gap in the final message instead.
 - Do NOT edit `gh-optivem.yaml`, create drivers or simulators, or touch any file other than `${diagram-path}` and `${replies-path}`: the approved diagram is the only record of the external systems; later ATDD stories set each one up when first needed.
+- When you have the tools TaskCreate and TaskUpdate, name the steps of your work with TaskCreate before you begin, also after feedback: 3 to 6 short steps the reviewer understands (e.g. "Read the mockups", "Draw the diagram"). Mark each one in_progress when you begin it and completed as soon as it is done. The reviewer follows them on the review page.
 - Do not commit. Finish with a one-paragraph summary and any gaps you noticed.

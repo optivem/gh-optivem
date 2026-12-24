@@ -2460,12 +2460,17 @@ var DefaultHeadlessAllowedTools = []string{
 }
 
 // headlessAllowedTools returns the per-dispatch allowlist: the agent's
-// override when set, else DefaultHeadlessAllowedTools.
+// override when set, else DefaultHeadlessAllowedTools; with an Input also the
+// tools the agent names its steps with.
 func headlessAllowedTools(opts RunOpts) []string {
+	tools := DefaultHeadlessAllowedTools
 	if len(opts.AllowedTools) > 0 {
-		return opts.AllowedTools
+		tools = opts.AllowedTools
 	}
-	return DefaultHeadlessAllowedTools
+	if opts.Input != nil {
+		tools = slices.Concat(tools, stepTools)
+	}
+	return tools
 }
 
 // headlessArgs builds the argv (after "claude") for a headless dispatch.

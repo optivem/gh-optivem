@@ -23,6 +23,8 @@ type Input interface {
 	// Read says that the agent has read the message with this id. It is only
 	// called when claude reported it.
 	Read(id string)
+	// Steps gives all steps the agent named for its work, after each change.
+	Steps([]Step)
 	// Close says that the run takes no more messages. A message that was sent
 	// and not read may still be read until the run returns.
 	Close()
@@ -73,6 +75,7 @@ type live struct {
 	read   map[string]bool         // the ids of the messages the agent has read
 	asked  map[string]chan removal // take-backs that wait for claude's answer
 	line   []byte                  // the start of a line that is not complete
+	steps  stepReader
 }
 
 // removal is claude's answer to a take-back. err says that claude could not
@@ -245,6 +248,9 @@ func (l *live) Write(p []byte) (int, error) {
 }
 
 func (l *live) event(line []byte) {
+	if l.steps.event(line) {
+		l.input.Steps(l.steps.list())
+	}
 	var e struct {
 		Type     string `json:"type"`
 		UUID     string `json:"uuid"`

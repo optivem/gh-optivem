@@ -93,6 +93,7 @@ type recorder struct {
 func (r recorder) Open(d Deliverer) { r.open <- d }
 func (r recorder) Read(id string)   { r.read <- id }
 func (r recorder) Close()           { close(r.closed) }
+func (r recorder) Steps([]Step)     {}
 
 // startFakeLive runs the stand-in and returns the caller's side of it.
 func startFakeLive(t *testing.T, ctx context.Context, mode, prompt string) (recorder, Deliverer, func() (RunResult, error), *bytes.Buffer) {

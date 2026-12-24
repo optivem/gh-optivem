@@ -93,8 +93,9 @@ type view struct {
 	Phase   kickoff.Phase `json:"phase,omitempty"`
 	Agent   string        `json:"agent,omitempty"`   // the agent that is running
 	Started int64         `json:"started,omitempty"` // when it started (Unix ms)
-	Error   string        `json:"error,omitempty"`
-	Halted  bool          `json:"halted,omitempty"` // it did not fail: the user stopped the agent
+	agentWork
+	Error  string `json:"error,omitempty"`
+	Halted bool   `json:"halted,omitempty"` // it did not fail: the user stopped the agent
 	// Chat says that the step's agent takes messages now, also while it works.
 	Chat bool `json:"chat,omitempty"`
 
@@ -783,6 +784,9 @@ func keepRunData(v, cur view) view {
 		v.Branch = cur.Branch
 	}
 	v.MockupSet = cur.MockupSet
+	if v.Phase == cur.Phase {
+		v.agentWork = cur.agentWork
+	}
 	return v
 }
 
@@ -887,6 +891,7 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 	}
 	last.sent = append(a.s.sending(), a.s.heldBack()...) // with the ones it read during its work
 	a.s.endRun(err)
+	a.s.endWork(err)
 	return err
 }
 
@@ -910,6 +915,7 @@ func (a shownAgents) run(ctx context.Context, name string, ph kickoff.Phase, var
 	a.s.show(func(cur *view) {
 		v.Ask = cur.Ask
 		*cur = keepRunData(v, *cur)
+		cur.agentWork = agentWork{}
 		a.s.said, a.s.halt = "", halt
 	})
 	ctx = kickoff.WithInput(kickoff.WithChatGuard(ctx, a.s.guardChat), chatInput{a.s})

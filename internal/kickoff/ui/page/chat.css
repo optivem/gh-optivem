@@ -8,6 +8,17 @@
 #messages .new .foot, #messages .unanswered .foot { color: var(--bad); }
 #work .activity { display: flex; align-items: center; gap: 10px; padding: 4px 12px 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
 #work .activity strong { flex: 1; font-weight: 600; }
+#work .named { padding: 0 12px 12px; font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
+#work .named ul { list-style: none; margin: 0; padding: 0; }
+#work .named li { position: relative; padding: 3px 0 3px 24px; }
+#work .named li::before { position: absolute; left: 2px; content: "○"; }
+#work .named .ok::before { content: "✓"; color: var(--ink); }
+#work .named .now { color: var(--ink); font-weight: 600; }
+#work .named .now::before { content: "●"; color: var(--blue); }
+#work progress { display: block; width: 100%; height: 10px; margin: 0 0 8px; appearance: none; border: 0; border-radius: 5px; overflow: hidden; background: #c4d3f7; }
+#work progress::-webkit-progress-bar { background: #c4d3f7; }
+#work progress::-webkit-progress-value { background: var(--blue); }
+#work progress::-moz-progress-bar { background: var(--blue); }
 #work .warn { margin-bottom: 12px; overflow-wrap: anywhere; }
 #work .warn button { margin-top: 8px; color: var(--ink); }
 #work pre { max-height: 30vh; overflow-y: auto; margin: 6px 0; }
