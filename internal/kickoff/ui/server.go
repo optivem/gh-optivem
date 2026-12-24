@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/kickoff"
@@ -44,6 +45,9 @@ type server struct {
 	secret  string
 	review  *http.Server
 	mockups *http.Server
+
+	uploads sync.RWMutex // read-locked while a zip is received
+	closed  bool         // no more uploads
 }
 
 // listen is a variable so tests can break the connection.
@@ -95,6 +99,7 @@ func (s *server) close() {
 			srv.Close()
 		}
 	}
+	s.closeUploads()
 }
 
 // onlyHost refuses a request for another host name, so a website can't reach
@@ -132,6 +137,7 @@ func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
 	mux.HandleFunc("GET /api/state", s.withSecret(self, s.getState))
 	mux.HandleFunc("POST /api/answer", s.withSecret(self, s.postAnswer))
 	mux.HandleFunc("POST /api/comment", s.withSecret(self, s.postComment))
+	mux.HandleFunc("POST /api/mockups", s.withSecret(self, s.postMockups))
 	policy := "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src " + mockupsURL +
 		"; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

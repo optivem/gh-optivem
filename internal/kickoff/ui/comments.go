@@ -19,11 +19,11 @@ import (
 
 // States of a comment on the mockups.
 const (
-	commentNew        = "new"        // not sent yet; it can be edited and deleted
-	commentSending    = "sending"    // the agent is working on it
-	commentAnswered   = "answered"   // the agent replied
-	commentUnanswered = "unanswered" // sent, but there is no usable reply
-	commentResolved   = "resolved"   // the user is done with it
+	commentNew        = kickoff.CommentNew     // not sent yet; it can be edited and deleted
+	commentSending    = kickoff.CommentSending // the agent is working on it
+	commentAnswered   = "answered"             // the agent replied
+	commentUnanswered = "unanswered"           // sent, but there is no usable reply
+	commentResolved   = "resolved"             // the user is done with it
 )
 
 // Limits of what a comment and a reply hold, in characters.

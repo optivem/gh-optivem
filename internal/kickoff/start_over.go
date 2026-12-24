@@ -56,18 +56,25 @@ func askOwnMockups(o Options) (m ownMockups, stop bool, err error) {
 	}
 	fmt.Fprintln(o.Stdout)
 	have, err := o.Confirm("Do you already have mockups of your own (images or HTML)?")
+	if errors.Is(err, ErrBack) {
+		return m, true, nil
+	}
 	if err != nil || !have {
 		return m, false, err
 	}
 	for m.staged == "" {
-		line, err := askMockupsPath(o)
+		src, err := askMockupsPath(o)
 		if err != nil {
 			return m, false, err
 		}
-		if line == "" {
+		if src.Path == "" {
 			return m, true, nil
 		}
-		if m.staged, err = stageMockups(o.Layout, typedPath(line)); err != nil {
+		m.staged, err = stageMockups(o.Layout, src.Path, src.name())
+		if src.Done != nil {
+			src.Done()
+		}
+		if err != nil {
 			fmt.Fprintf(o.Stdout, "These mockups can't be used: %v\n", err)
 		}
 	}
@@ -75,6 +82,9 @@ func askOwnMockups(o Options) (m ownMockups, stop bool, err error) {
 		return m, false, nil
 	}
 	m.asIs, err = o.Confirm("Use them exactly as they are? (n: an agent builds on them and adds what is missing)")
+	if errors.Is(err, ErrBack) {
+		return ownMockups{}, true, m.discard()
+	}
 	if err != nil {
 		return ownMockups{}, false, errors.Join(err, m.discard())
 	}
@@ -150,21 +160,52 @@ func useAsIs(l Layout, prog *Progress, asIs bool) error {
 // and asks about the user's own mockups. Nothing is changed before all of
 // that is answered and the user's own mockups are checked.
 func startOver(o Options, prog *Progress) (stop bool, err error) {
+	done, err := tryStartOver(o, prog)
+	if err != nil || done {
+		return false, err
+	}
+	fmt.Fprintln(o.Stdout, "Stopped. Nothing was deleted or changed.")
+	return true, checkpointYield(o, PhaseMockup)
+}
+
+// startOverHere is startOver at a checkpoint: done is false when the user went
+// back. The flags were for the start of the run, so everything is asked.
+func startOverHere(o Options, prog *Progress) (done bool, err error) {
+	o.Mockups, o.MockupsAsIs, o.Yes, o.Feedback = "", false, false, ""
+	done, err = tryStartOver(o, prog)
+	switch {
+	case err != nil:
+		return false, err
+	case !done:
+		fmt.Fprintln(o.Stdout, "Nothing was deleted or changed.")
+	case o.StartedOver != nil:
+		o.StartedOver()
+	}
+	return done, nil
+}
+
+// tryStartOver does the work of startOver; done is false when the user decided
+// against it.
+func tryStartOver(o Options, prog *Progress) (done bool, err error) {
 	if err := RefuseLinkedMockups(o.Layout); err != nil {
 		return false, err
 	}
 	m := ownMockups{asIs: o.MockupsAsIs}
 	if o.Mockups != "" {
-		if m.staged, err = stageMockups(o.Layout, o.Mockups); err != nil {
+		if m.staged, err = stageMockups(o.Layout, o.Mockups, o.Mockups); err != nil {
 			return false, fmt.Errorf("--mockups %w; nothing was deleted", err)
 		}
 	}
 	defer func() { err = errors.Join(err, m.discard()) }()
 
 	ok, err := confirmDeletion(o)
+	if errors.Is(err, ErrBack) {
+		ok, err = false, nil
+	}
 	if err != nil {
 		return false, err
 	}
+	stop := false
 	if ok && m.staged == "" {
 		m, stop, err = askOwnMockups(o)
 		if err != nil {
@@ -172,14 +213,13 @@ func startOver(o Options, prog *Progress) (stop bool, err error) {
 		}
 	}
 	if !ok || stop {
-		fmt.Fprintln(o.Stdout, "Stopped. Nothing was deleted or changed.")
-		return true, checkpointYield(o, PhaseMockup)
+		return false, nil
 	}
 	if err := replaceMockups(o, prog, m); err != nil {
 		return false, err
 	}
 	fmt.Fprintln(o.Stdout, "Started the mockups again; later approvals need to be given again. Stories already created in the tracker are not changed.")
-	return false, nil
+	return true, nil
 }
 
 // RefuseLinkedMockups makes sure deleting or serving docs/mockups can't reach
@@ -200,36 +240,61 @@ func RefuseLinkedMockups(l Layout) error {
 	return nil
 }
 
-// confirmDeletion lists every file in docs/mockups and asks before they are
-// deleted. Without a terminal only --yes answers it.
+// confirmDeletion lists every file in docs/mockups and the file with the
+// comments on them, and asks before they are deleted. Without a terminal only
+// --yes answers it.
 func confirmDeletion(o Options) (bool, error) {
 	files, err := walkFiles(o.Layout.Abs(MockupsDir))
-	if err != nil || len(files) == 0 {
+	if err != nil {
+		return false, err
+	}
+	comments, err := fileExists(o.Layout.Abs(MockupComments))
+	if err != nil || len(files) == 0 && !comments {
 		return err == nil, err
 	}
 	committed, changed, err := committedMockups(o.Layout.Root)
 	if err != nil {
 		return false, err
 	}
-	fmt.Fprintf(o.Stdout, "Starting again deletes every file in %s/:\n", MockupsDir)
 	lost := 0
+	list := func(rel string, notes ...string) {
+		switch {
+		case !committed[rel]:
+			lost++
+			notes = append(notes, "never committed to git, can't be restored")
+		case changed[rel]:
+			lost++
+			notes = append(notes, "has changes not committed to git, they can't be restored")
+		}
+		note := ""
+		if len(notes) > 0 {
+			note = " (" + strings.Join(notes, "; ") + ")"
+		}
+		fmt.Fprintf(o.Stdout, "  %s%s\n", rel, note)
+	}
+	total := len(files)
+	if total > 0 {
+		fmt.Fprintf(o.Stdout, "Starting again deletes every file in %s/:\n", MockupsDir)
+	}
 	for _, f := range files {
 		rel, err := filepath.Rel(o.Layout.Root, f)
 		if err != nil {
 			return false, err
 		}
-		rel = filepath.ToSlash(rel)
-		note := ""
-		switch {
-		case !committed[rel]:
-			note = " (never committed to git, can't be restored)"
-		case changed[rel]:
-			note = " (has changes not committed to git, they can't be restored)"
+		list(filepath.ToSlash(rel))
+	}
+	if comments {
+		total++
+		var notes []string
+		if n, err := unsentMockupComments(o.Layout); err != nil {
+			notes = append(notes, fmt.Sprintf("can't be read: %v", err))
+		} else if n == 1 {
+			notes = append(notes, "1 comment was not sent to the agent")
+		} else if n > 1 {
+			notes = append(notes, fmt.Sprintf("%d comments were not sent to the agent", n))
 		}
-		if note != "" {
-			lost++
-		}
-		fmt.Fprintf(o.Stdout, "  %s%s\n", rel, note)
+		fmt.Fprintln(o.Stdout, "Starting again deletes the comments on the mockups and the replies to them:")
+		list(MockupComments, notes...)
 	}
 	switch {
 	case o.Yes:
@@ -237,19 +302,19 @@ func confirmDeletion(o Options) (bool, error) {
 	case !o.canAsk() || o.Confirm == nil:
 		return false, errors.New("nothing was deleted: without a terminal, add --yes to confirm that these files are deleted")
 	}
-	question := fmt.Sprintf("Delete these files (%d)?", len(files))
+	question := fmt.Sprintf("Delete these files (%d)?", total)
 	if lost > 0 {
-		question = fmt.Sprintf("Delete these files (%d, of which %d can't be fully restored from git)?", len(files), lost)
+		question = fmt.Sprintf("Delete these files (%d, of which %d can't be fully restored from git)?", total, lost)
 	}
 	return o.Confirm(question)
 }
 
-// committedMockups returns the files of docs/mockups in the last commit, and
-// the ones that differ from it.
+// committedMockups returns which files of docs/mockups, and whether the
+// comments on them, are in the last commit, and the ones that differ from it.
 func committedMockups(root string) (committed, changed map[string]bool, err error) {
 	g := GitCommitter{Root: root}
 	list := func(args ...string) (map[string]bool, error) {
-		out, err := g.git("", append(args, "--", MockupsDir)...)
+		out, err := g.git("", append(args, "--", MockupsDir, MockupComments)...)
 		if err != nil {
 			return nil, fmt.Errorf("check which mockups are committed: %w", err)
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +17,12 @@ import (
 const (
 	maxReplies  = 1 << 20
 	maxComments = 128 << 20 // more than the review page can save
+)
+
+// States of a comment in MockupComments that the agent did not work on yet.
+const (
+	CommentNew     = "new"     // not sent
+	CommentSending = "sending" // sent, and the round is not over
 )
 
 // WriteRunData replaces a file of the kickoff run-data folder at once, so a
@@ -173,6 +180,26 @@ func dropMockupComments(l Layout) error {
 		return fmt.Errorf("forget the comments on the old mockups: %w", err)
 	}
 	return nil
+}
+
+// unsentMockupComments counts the comments in MockupComments the agent did not
+// work on.
+func unsentMockupComments(l Layout) (int, error) {
+	data, err := ReadMockupComments(l)
+	if err != nil || data == nil {
+		return 0, err
+	}
+	var f struct{ Comments []struct{ State string } }
+	if err := json.Unmarshal(data, &f); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, c := range f.Comments {
+		if c.State == CommentNew || c.State == CommentSending {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func removeFile(l Layout, rel string) error {

@@ -28,11 +28,12 @@ type sourceFile struct {
 
 // stageMockups checks the user's mockups, a folder or a .zip file, and copies
 // them to a new temporary folder next to docs/mockups. The caller moves that
-// folder into place or removes it. On an error nothing is left behind.
-func stageMockups(l Layout, src string) (string, error) {
+// folder into place or removes it. On an error, which calls the mockups name,
+// nothing is left behind.
+func stageMockups(l Layout, src, name string) (string, error) {
 	info, err := os.Stat(src)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", src, err)
+		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	var files []sourceFile
 	budget := int64(-1) // the user's own folder is not limited
@@ -46,25 +47,25 @@ func stageMockups(l Layout, src string) (string, error) {
 			defer r.Close()
 		}
 		if err != nil && !errors.Is(err, zip.ErrInsecurePath) { // zipFiles names the insecure path
-			return "", fmt.Errorf("%s is not a zip file or is damaged: %w", src, err)
+			return "", fmt.Errorf("%s is not a zip file or is damaged: %w", name, err)
 		}
 		files, err = zipFiles(r.File)
 		budget = maxZipBytes
 	default:
-		return "", fmt.Errorf("%s: not a folder or a .zip file (pass one with images or HTML files)", src)
+		return "", fmt.Errorf("%s: not a folder or a .zip file (pass one with images or HTML files)", name)
 	}
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", src, err)
+		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	if !hasMockup(files) {
-		return "", fmt.Errorf("%s holds no image (png, jpg, gif, webp, svg) or HTML file", src)
+		return "", fmt.Errorf("%s holds no image (png, jpg, gif, webp, svg) or HTML file", name)
 	}
 	staged, err := mockupsTempDir(l, "tmp")
 	if err != nil {
 		return "", err
 	}
 	if err := copySource(files, staged, budget); err != nil {
-		return "", errors.Join(fmt.Errorf("%s: %w", src, err), os.RemoveAll(staged))
+		return "", errors.Join(fmt.Errorf("%s: %w", name, err), os.RemoveAll(staged))
 	}
 	return staged, nil
 }

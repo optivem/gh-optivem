@@ -9,6 +9,7 @@ const drafts = {}; // unsent text per phase, kept when the page redraws
 let shown = "";    // the question and status on screen
 let clock = 0;
 let board = null;  // the mockup step (comments.js), while it is on screen
+let mockupSet = 0; // the mockups the typed text is about, see forgetOldMockups
 
 function h(tag, props, ...children) {
   const el = Object.assign(document.createElement(tag), props);
@@ -21,8 +22,8 @@ function notice(text) {
   $("notice").hidden = !text;
 }
 
-async function call(path, options) {
-  const res = await fetch(path, { ...options, headers: { "X-Kickoff-Secret": secret, "Content-Type": "application/json" } });
+async function call(path, { type = "application/json", ...options } = {}) {
+  const res = await fetch(path, { ...options, headers: { "X-Kickoff-Secret": secret, "Content-Type": type } });
   if (res.status === 204) return null;
   const body = await res.json();
   if (!res.ok) throw Object.assign(new Error(body.error), { status: res.status });
@@ -57,7 +58,8 @@ async function send(state, answer, text, comment) {
   buttons.forEach((b) => { b.disabled = true; });
   try {
     await call("/api/answer", { method: "POST", body: JSON.stringify({ ask: state.ask, answer, text: text || "", comment }) });
-    delete drafts[state.phase];
+    // Starting the mockups again keeps it until they are replaced: the user can go back.
+    if (answer !== "start-over" && !state.startOver) delete drafts[state.phase];
     return true;
   } catch (e) {
     notice(e.status ? e.message : "Kickoff did not answer. Is the command still running in the terminal?");
@@ -75,6 +77,7 @@ const agentNames = {
 };
 
 function render(state) {
+  if ((state.mockupSet || 0) !== mockupSet) forgetOldMockups(state);
   $("steps").replaceChildren(...(state.steps || []).map((s, i) => h("li", { className: s.status },
     h("strong", {}, `${i + 1}. ${s.title}`),
     h("small", { className: "state" }, stateNames[s.status]),
@@ -143,7 +146,7 @@ const views = {
     if (state.describe) return describe(state);
     if (state.stories) return stories(state);
     if (state.question) return question(state);
-    if (state.askPath) return askPath(state);
+    if (state.askZip) return askZip(state);
     return [state.notes ? h("p", { className: "error" }, state.notes) : null, ...review(state)];
   },
 };
@@ -173,18 +176,53 @@ function describe(state) {
 }
 
 function question(state) {
-  return [h("h2", {}, "Your mockups"),
+  return [h("h2", {}, state.startOver ? "Start the mockups again" : "Your mockups"),
     state.notes ? h("pre", {}, state.notes) : null,
     h("p", {}, state.question),
-    h("div", { className: "actions" }, button("Yes", () => send(state, "yes")), button("No", () => send(state, "no")), stopButton(state))];
+    h("div", { className: "actions" }, button("Yes", () => send(state, "yes")), button("No", () => send(state, "no")), leaveButton(state)), typedNote(state)];
 }
 
-function askPath(state) {
-  const box = h("input", { id: "text", type: "text", value: drafts.path || "", oninput: () => { drafts.path = box.value; } });
-  return [h("h2", {}, "Where are your mockups?"),
+// leaveButton ends the questions: the run, or only "Start the mockups again".
+const leaveButton = (state) => (state.startOver ? button("Go back, change nothing", () => send(state, "stop")) : stopButton(state));
+
+// typedNote says what replacing the mockups also throws away.
+function typedNote(state) {
+  if (!state.startOver || !hasTyped()) return null;
+  return h("p", {}, "The text you typed at the last step and did not save or send is dropped too, once the mockups are replaced.");
+}
+
+function askZip(state) {
+  const command = "gh optivem kickoff --ui" + (state.startOver ? " --redo mockup --from-scratch" : "") + " --mockups <folder>";
+  const picker = h("input", { type: "file", accept: ".zip", hidden: true, onchange: () => {
+    const [file] = picker.files;
+    picker.value = ""; // so the same file can be picked again
+    if (file) sendZip(state, file, sending);
+  } });
+  const sending = h("p", { hidden: true }, "Sending the file to kickoff on this computer ...");
+  return [h("h2", {}, "Pick your mockups"),
     state.notes ? h("pre", { className: "error" }, state.notes) : null,
-    h("label", { htmlFor: "text" }, "Full path of the folder or .zip file on this computer"), box,
-    h("div", { className: "actions" }, button("Continue", () => send(state, "path", box.value), true), stopButton(state))];
+    h("p", {}, "Pick the .zip file that holds them, as images or HTML pages. Is it a folder? Zip it first, or stop kickoff and give the folder in the terminal:"),
+    h("pre", {}, command),
+    picker, sending,
+    h("div", { className: "actions" }, button("Browse ...", () => picker.click(), true), leaveButton(state)), typedNote(state)];
+}
+
+async function sendZip(state, file, sending) {
+  notice("");
+  if (file.size > state.maxZip) {
+    notice(`This file is too large: a zip can be at most ${Math.floor(state.maxZip / 1048576)} MB. Pick another one.`);
+    return;
+  }
+  const buttons = [...document.querySelectorAll(".actions button")];
+  buttons.forEach((b) => { b.disabled = true; });
+  sending.hidden = false;
+  try {
+    await call("/api/mockups?ask=" + state.ask, { method: "POST", type: "application/zip", body: file });
+  } catch (e) {
+    notice(e.status ? e.message : "The file did not arrive. Is it still there, and is the command still running in the terminal?");
+    buttons.forEach((b) => { b.disabled = false; });
+    sending.hidden = true;
+  }
 }
 
 function description(state) {
@@ -236,7 +274,8 @@ function decide(state, refuse, unfinished) {
       const why = refuse();
       if (why) { notice(why); return; }
       send(state, "approve");
-    }, true), state.commits ? button("Commit and stop", unfinished.commit) : null, stopButton(state))];
+    }, true), state.commits ? button("Commit and stop", unfinished.commit) : null, stopButton(state),
+    button("Start the mockups again", () => send(state, "start-over")))];
 }
 
 function answers(state) {

@@ -45,7 +45,7 @@ func captureMockups(l Layout, src string) (placed bool, err error) {
 	if src == "" {
 		return false, nil
 	}
-	staged, err := stageMockups(l, src)
+	staged, err := stageMockups(l, src, src)
 	if err != nil {
 		return false, fmt.Errorf("--mockups %w", err)
 	}

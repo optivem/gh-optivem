@@ -37,9 +37,10 @@ const (
 	answerRetry    = "retry"
 	answerYes      = "yes"
 	answerNo       = "no"
-	answerPath     = "path"
+	answerZip      = "zip" // a picked file, only through postMockups
 	answerStop     = "stop"
-	answerCommit   = "commit" // "Commit and stop"
+	answerCommit   = "commit"     // "Commit and stop"
+	answerOver     = "start-over" // "Start the mockups again"
 )
 
 // step is one kickoff phase in the page's progress bar.
@@ -95,12 +96,17 @@ type view struct {
 	Mockups      []mockup `json:"mockups"` // in the order of the list, a group's pages together; null when they are not shown
 	Stories      []story  `json:"stories,omitempty"`
 	Question     string   `json:"question,omitempty"` // a yes/no question of the flow
-	AskPath      bool     `json:"askPath,omitempty"`  // where are the user's own mockups?
-	Notes        string   `json:"notes,omitempty"`    // what to know before answering, e.g. the files a yes deletes
+	AskZip       bool     `json:"askZip,omitempty"`   // pick a zip with the user's own mockups
+	MaxZip       int64    `json:"maxZip,omitempty"`   // how large it may be, in bytes
+	// StartOver says that the question belongs to "Start the mockups again":
+	// "stop" goes back to the review.
+	StartOver bool   `json:"startOver,omitempty"`
+	Notes     string `json:"notes,omitempty"` // what to know before answering, e.g. the files a yes deletes
 
 	MockupsURL string    `json:"mockupsUrl"`
 	Comments   []comment `json:"comments,omitempty"` // on the mockups, of every step
 	Log        string    `json:"log"`
+	MockupSet  int       `json:"mockupSet,omitempty"` // rises when the mockups were started again
 }
 
 // request is one answer of the user, as the page posts it.
@@ -110,6 +116,8 @@ type request struct {
 	Text   string `json:"text"`
 	// Comment is the open comment box at the mockups, for "Commit and stop".
 	Comment *commentRequest `json:"comment"`
+
+	upload string // the saved file of answerZip
 }
 
 // errStale refuses an answer to a question that is no longer open, such as a
@@ -141,16 +149,18 @@ type session struct {
 	pending   *pending
 	said      string // the output since the last answer or agent
 	comments  *commentStore
+	upload    string // the picked zip, until its content was copied or refused
 
 	// What the current attempt already did; only the flow's goroutine uses it.
-	stopped  bool     // the user pressed Stop
-	commit   bool     // it was "Commit and stop"
-	declined bool     // the last thing that happened was a "no"
-	approved bool     // the last thing that happened was an approval
-	asked    bool     // a checkpoint or an agent was reached: the inputs are saved
-	agentRan bool     // --redo and --feedback were used
-	feedback string   // the feedback the next agent run gets
-	last     *lastRun // an agent run whose output the user has not reviewed
+	stopped      bool     // the user pressed Stop
+	commit       bool     // it was "Commit and stop"
+	declined     bool     // the last thing that happened was a "no"
+	approved     bool     // the last thing that happened was an approval
+	asked        bool     // a checkpoint or an agent was reached: the inputs are saved
+	agentRan     bool     // --redo and --feedback were used
+	feedback     string   // the feedback the next agent run gets
+	startingOver bool     // the questions of "Start the mockups again" are asked
+	last         *lastRun // an agent run whose output the user has not reviewed
 }
 
 type lastRun struct {
@@ -178,6 +188,9 @@ func Run(ctx context.Context, o kickoff.Options, open func(url string) error) er
 		return err
 	}
 	defer srv.close()
+	if err := kickoff.RemoveOldMockupsUploads(o.Layout); err != nil {
+		fmt.Fprintf(o.Stdout, "Warning: a zip an earlier run left behind is still there: %v.\n", err)
+	}
 	fmt.Fprintf(o.Stdout, "Review page (only on this computer): %s\nLeave this command running while you use it. If you close the page, open the address again. Ctrl+C stops kickoff; approved steps are kept.\n", srv.url)
 	if err := open(srv.url); err != nil {
 		fmt.Fprintf(o.Stdout, "The browser did not open (%v): open the address above yourself.\n", err)
@@ -195,7 +208,8 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	o.Reviewer = s
 	o.Agents = shownAgents{s, agents}
 	o.Description.Prompt = func() (string, error) { return s.describe(ctx) }
-	o.MockupsPath = func() (string, error) { return s.mockupsPath(ctx) }
+	o.MockupsPath = func() (kickoff.MockupsSource, error) { return s.mockupsZip(ctx) }
+	o.StartedOver = s.startedOver
 	o.Confirm = func(question string) (bool, error) {
 		if question == kickoff.CreateStoriesQuestion {
 			return s.confirmStories(ctx)
@@ -285,7 +299,7 @@ func (s *session) nextAttempt(o kickoff.Options, failure error) (kickoff.Options
 	}
 	// last stays until a review or the next agent, so a failure before the agent
 	// starts loses nothing.
-	s.asked, s.agentRan, s.stopped, s.feedback = false, false, false, o.Feedback
+	s.asked, s.agentRan, s.stopped, s.startingOver, s.feedback = false, false, false, false, o.Feedback
 	return o, nil
 }
 
@@ -296,7 +310,7 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	s.mu.Lock()
 	again := s.approved && s.view.Phase == r.Phase
 	s.mu.Unlock()
-	s.asked, s.last, s.stopped, s.commit = true, nil, false, false // a commit that failed doesn't stop
+	s.asked, s.last, s.stopped, s.commit, s.startingOver = true, nil, false, false, false // a commit that failed doesn't stop
 	if r.Phase != kickoff.PhaseDescription {
 		s.feedback = "" // the agent has used it
 	}
@@ -324,6 +338,8 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 		switch {
 		case req.Answer == answerStop && (r.Phase != kickoff.PhaseDescription || strings.TrimSpace(req.Text) == ""):
 			return nil
+		case req.Answer == answerOver && r.Phase != kickoff.PhaseDescription:
+			return nil // it lists the files as they are then
 		case req.Answer == answerFeedback && r.Phase == kickoff.PhaseMockup:
 			if err := s.comments.send(req.Text); err != nil {
 				return err
@@ -384,6 +400,9 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	case answerCommit:
 		s.stopped, s.commit = true, true
 		return kickoff.Reply{Answer: kickoff.AnswerCommitAndStop}, nil
+	case answerOver:
+		s.startingOver = true
+		return kickoff.Reply{Answer: kickoff.AnswerStartOver}, nil
 	}
 	s.stopped = true
 	return kickoff.Reply{Answer: kickoff.AnswerStop}, nil
@@ -494,10 +513,13 @@ func (s *session) yesNo(ctx context.Context, question string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	v.Question, v.Notes = question, s.saidSoFar()
+	v.Question, v.Notes, v.StartOver = question, s.saidSoFar(), s.startingOver
 	answer, err := s.ask(ctx, v, only(answerYes, answerNo, answerStop))
 	if err != nil {
 		return false, err
+	}
+	if answer.Answer == answerStop && s.startingOver {
+		return false, kickoff.ErrBack
 	}
 	if answer.Answer == answerStop {
 		s.stopped = true
@@ -505,29 +527,6 @@ func (s *session) yesNo(ctx context.Context, question string) (bool, error) {
 	}
 	s.declined = answer.Answer == answerNo
 	return !s.declined, nil
-}
-
-// mockupsPath asks where the user's own mockups are; "" stops.
-func (s *session) mockupsPath(ctx context.Context) (string, error) {
-	v, err := s.phaseView(kickoff.PhaseMockup, statusWaiting)
-	if err != nil {
-		return "", err
-	}
-	v.AskPath, v.Notes = true, s.saidSoFar()
-	answer, err := s.ask(ctx, v, func(_ *view, r request) error {
-		if r.Answer == answerPath && strings.TrimSpace(r.Text) == "" {
-			return errors.New("give the folder or .zip file your mockups are in")
-		}
-		return only(answerPath, answerStop)(nil, r)
-	})
-	if err != nil {
-		return "", err
-	}
-	if answer.Answer == answerStop {
-		s.stopped = true
-		return "", nil
-	}
-	return strings.TrimSpace(answer.Text), nil
 }
 
 func (s *session) saidSoFar() string {
@@ -653,6 +652,7 @@ func (s *session) wake() {
 // keepRunData copies what belongs to the whole run from cur to v.
 func keepRunData(v, cur view) view {
 	v.Version, v.Log, v.MockupsURL, v.Comments = cur.Version, cur.Log, cur.MockupsURL, cur.Comments
+	v.MockupSet = cur.MockupSet
 	return v
 }
 

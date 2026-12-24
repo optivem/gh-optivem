@@ -32,6 +32,9 @@ const (
 	// MockupReplies is where the mockup agent writes its replies to the
 	// comments of one round. It is read and removed after the round.
 	MockupReplies = ".gh-optivem/kickoff/mockup-replies.json"
+	// mockupsUploads holds a zip the user picked on the review page, until it
+	// was unpacked or refused.
+	mockupsUploads = ".gh-optivem/kickoff/mockups-upload"
 	// runDataDir holds the local run data above; runDataIgnore is the content
 	// of its .gitignore.
 	runDataDir    = ".gh-optivem/kickoff"

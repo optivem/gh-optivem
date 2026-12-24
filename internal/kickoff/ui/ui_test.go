@@ -544,19 +544,18 @@ func TestMockupsAddressServesOnlyTheMockups(t *testing.T) {
 
 func TestOwnMockupsAreAskedForOnThePage(t *testing.T) {
 	p := describedProject(t)
-	own := t.TempDir()
-	write(t, own, "home.html", "my own")
 	b := p.open()
 	b.until(statusWaiting, kickoff.PhaseMockup)
 	b.mustAnswer(answerYes, "")
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); !v.AskPath {
-		t.Fatalf("want the question where they are: %+v", v)
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); !v.AskZip || v.MaxZip != maxUpload || v.StartOver {
+		t.Fatalf("want the question for a zip: %+v", v)
 	}
-	b.mustAnswer(answerPath, filepath.Join(own, "nowhere"))
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); !v.AskPath || !strings.Contains(v.Notes, "can't be used") {
-		t.Fatalf("a wrong path must be reported and asked again: %+v", v)
+	b.mustUpload("no zip")
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); !v.AskZip || !strings.Contains(v.Notes, "can't be used: the file you picked is not a zip file") {
+		t.Fatalf("a refused file must be reported and asked again: %+v", v)
 	}
-	b.mustAnswer(answerPath, own)
+	p.wantNoUpload()
+	b.mustUpload(zipOf(t, "home.html", "my own"))
 	if v := b.until(statusWaiting, kickoff.PhaseMockup); !strings.Contains(v.Question, "exactly as they are") {
 		t.Fatalf("want the question how to use them: %+v", v)
 	}
@@ -564,6 +563,7 @@ func TestOwnMockupsAreAskedForOnThePage(t *testing.T) {
 	if v := b.until(statusWaiting, kickoff.PhaseMockup); mockupList(v.Mockups) != "General: home.html = home.html" || p.agents.ran() != "" {
 		t.Fatalf("own mockups: %+v; agents %q", v, p.agents.ran())
 	}
+	p.wantNoUpload()
 }
 
 func TestDeletingTheMockupsIsConfirmedOnThePage(t *testing.T) {

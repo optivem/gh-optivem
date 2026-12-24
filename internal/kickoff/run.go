@@ -32,9 +32,12 @@ type Options struct {
 	Interactive bool
 	// Reviewer answers the checkpoints instead of the terminal; nil asks there.
 	Reviewer Reviewer
-	// MockupsPath asks where the user's own mockups are ("" stops) instead of
-	// the terminal; nil asks there.
-	MockupsPath func() (string, error)
+	// MockupsPath asks where the user's own mockups are instead of the
+	// terminal; nil asks there.
+	MockupsPath func() (MockupsSource, error)
+	// StartedOver, when set, is called after AnswerStartOver replaced the
+	// mockups.
+	StartedOver func()
 
 	Redo      Phase  // reopen this approval phase (and invalidate every later one)
 	Approve   bool   // approve the pending phase without prompting
@@ -136,7 +139,7 @@ func Run(ctx context.Context, o Options) error {
 			}
 		}
 		if err == nil && !stop {
-			stop, err = runNextPhase(ctx, o, prog, st, &pendingFeedback, &approveBudget, &forceRegenerate)
+			stop, err = runNextPhase(ctx, o, prog, st, &pendingFeedback, &approveBudget, &forceRegenerate, &askMockups)
 		}
 		if err != nil {
 			return err
@@ -229,12 +232,12 @@ func resolveStoriesPhase(probes Probes, st *State) (bool, error) {
 
 // runNextPhase runs st.Next. It returns stop=true when the command should end
 // for the user to review.
-func runNextPhase(ctx context.Context, o Options, prog *Progress, st State, feedback *string, approveBudget *bool, force *Phase) (bool, error) {
+func runNextPhase(ctx context.Context, o Options, prog *Progress, st State, feedback *string, approveBudget *bool, force *Phase, askMockups *bool) (bool, error) {
 	switch st.Next {
 	case PhaseDescription:
 		return false, runDescription(o)
 	case PhaseMockup, PhaseDiagram, PhaseUseCases:
-		return runApprovalPhase(ctx, o, prog, st, feedback, approveBudget, force)
+		return runApprovalPhase(ctx, o, prog, st, feedback, approveBudget, force, askMockups)
 	case PhaseStories:
 		return false, runStories(ctx, o)
 	}
@@ -305,8 +308,9 @@ func reviewHint(l Layout, ph Phase) string {
 
 // runApprovalPhase generates the phase output when needed, then reaches the
 // checkpoint. It returns stop=true when the command should end for the user
-// to review.
-func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, feedback *string, approveBudget *bool, force *Phase) (bool, error) {
+// to review. Starting the mockups again there sets askMockups to false: the
+// user was asked about their own mockups already.
+func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, feedback *string, approveBudget *bool, force *Phase, askMockups *bool) (bool, error) {
 	ph := st.Next
 	if err := generatePhase(ctx, o, prog, ph, st.Status(ph), feedback, force); err != nil {
 		return false, err
@@ -356,6 +360,14 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 				return false, err
 			} else if ok {
 				return false, approve(o, prog, ph)
+			}
+			continue
+		case AnswerStartOver:
+			if done, err := startOverHere(o, prog); err != nil {
+				return false, err
+			} else if done {
+				*askMockups = false
+				return false, nil
 			}
 			continue
 		}

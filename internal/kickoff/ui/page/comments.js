@@ -73,6 +73,18 @@ let place = null;    // the page the user is on: { file, query, scroll }
 let writing = null;  // the open comment box: { id, text, page, query, element, label, x, y, after }
 let commenting = false;
 
+const typedAt = ["mockup", "use-case-diagram", "use-cases"]; // the steps with a feedback box
+
+// hasTyped reports text of these steps that is only on this page.
+const hasTyped = () => Boolean(writing?.text.trim()) || typedAt.some((step) => drafts[step]?.trim());
+
+// forgetOldMockups drops what belongs to mockups that were replaced.
+function forgetOldMockups(state) {
+  mockupSet = state.mockupSet || 0;
+  typedAt.forEach((step) => { delete drafts[step]; });
+  place = writing = board = null;
+}
+
 // mockupBoard draws the step once. update(state, fresh) brings it up to date
 // without redrawing what the user works in; fresh says that the step itself
 // changed: a new question, or an agent that started.

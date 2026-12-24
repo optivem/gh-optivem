@@ -1,0 +1,89 @@
+"use strict";
+// "Start the mockups again" and the "Browse" button: what the page asks, sends
+// and keeps.
+const assert = require("node:assert/strict");
+const browser = require("./browser.js");
+const dom = require("./dom.js");
+
+const mockups = [{ file: "index.html", title: "Home", group: "General", start: true }];
+const pages = () => ({ "index.html": (add) => { add("p", { text: "Hello", box: [0, 0, 100, 20] }); } });
+const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, ...more });
+const review = (more) => state({ mockups, ...more });
+const texts = (root) => root.querySelectorAll("button").map((b) => b.textContent);
+const settled = () => new Promise((done) => setTimeout(done, 0));
+const main = (page) => page.document.getElementById("main");
+const dropped = /you typed at the last step/;
+
+(async () => {
+  { // Going back keeps what was typed; replacing the mockups drops it.
+    const b = browser.open(pages());
+    b.render(review());
+    const type = (text) => { const box = b.document.getElementById("text"); box.value = text; box.oninput(); };
+    type("faster");
+    b.button("Start the mockups again").click();
+    await settled();
+    assert.deepEqual([b.calls[0].ask, b.calls[0].answer], [1, "start-over"]);
+    b.render(state({ ask: 2, startOver: true, question: "Delete these files (1)?", notes: "  docs/mockups/index.html" }));
+    assert.match(main(b).textContent, /docs\/mockups\/index\.html/);
+    assert.match(main(b).textContent, dropped);
+    assert.ok(!texts(main(b)).includes("Stop for now"));
+    b.button("Go back, change nothing").click();
+    await settled();
+    assert.equal(b.calls[1].answer, "stop");
+    b.render(review({ ask: 3 }));
+    assert.equal(b.document.getElementById("text").value, "faster");
+
+    b.render(state({ ask: 4, startOver: true, question: "Delete these files (1)?" }));
+    b.button("Yes").click();
+    await settled();
+    b.render(review({ ask: 5, mockupSet: 1 }));
+    assert.equal(b.document.getElementById("text").value || "", "");
+    b.render(state({ ask: 6, startOver: true, question: "Delete these files (1)?" }));
+    assert.doesNotMatch(main(b).textContent, dropped);
+  }
+
+  { // While an agent works there is no button.
+    const b = browser.open(pages());
+    b.render(review({ status: "running", agent: "ux-prototyper", started: 1 }));
+    assert.ok(!texts(b.document.body).includes("Start the mockups again"));
+    b.render(state({ ask: 2, phase: "use-case-diagram", docs: [] }));
+    assert.ok(texts(b.document.body).includes("Start the mockups again"));
+    b.render(state({ ask: 3, phase: "description", docs: [{ path: "docs/product.md", text: "x" }] }));
+    assert.ok(!texts(b.document.body).includes("Start the mockups again"));
+  }
+
+  { // Browse opens the file dialog and sends the file as it is, without its name.
+    const calls = [];
+    let answer = { status: 204 };
+    const page = dom.open({ fetch: (to, options) => { calls.push({ to, ...options }); return Promise.resolve(answer); } });
+    main(page).append(...page.run("askZip")(state({ ask: 7, askZip: true, maxZip: 100, notes: "refused before" })).filter(Boolean));
+    const picker = main(page).querySelector("input"), notice = page.document.getElementById("notice");
+    assert.deepEqual([picker.type, picker.accept, main(page).querySelectorAll("input").length], ["file", ".zip", 1]);
+    assert.match(main(page).textContent, /refused before.*Zip it first.*kickoff --ui --mockups <folder>/s);
+    let opened = 0;
+    picker.click = () => { opened++; };
+    const browse = main(page).querySelectorAll("button").find((b) => b.textContent.startsWith("Browse"));
+    browse.click();
+    assert.equal(opened, 1);
+
+    const pick = async (file) => { picker.files = file ? [file] : []; picker.onchange(); await settled(); };
+    await pick(null); // the dialog was cancelled
+    await pick({ name: "big.zip", size: 101 });
+    assert.equal(calls.length, 0);
+    assert.match(notice.textContent, /too large/);
+
+    answer = { status: 409, ok: false, json: async () => ({ error: "already answered" }) };
+    const file = { name: "mine.zip", size: 100 };
+    await pick(file);
+    assert.equal(calls[0].to, "/api/mockups?ask=7");
+    assert.equal(calls[0].body, file);
+    assert.equal(calls[0].headers["Content-Type"], "application/zip");
+    assert.equal(notice.textContent, "already answered");
+    assert.equal(browse.disabled, false);
+
+    answer = { status: 204 };
+    await pick(file);
+    assert.equal(notice.hidden, true);
+    assert.equal(browse.disabled, true);
+  }
+})().catch((e) => { console.error(e); process.exit(1); });

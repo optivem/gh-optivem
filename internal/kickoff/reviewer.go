@@ -26,7 +26,16 @@ const (
 	// approval and ends the run. Only given when Review.Commits is true, and
 	// never for the description.
 	AnswerCommitAndStop
+	// AnswerStartOver starts the mockups again, after Options.Confirm asked the
+	// questions of --from-scratch. When the user answers no or goes back,
+	// nothing is changed and the same checkpoint is asked again. Never given for
+	// the description.
+	AnswerStartOver
 )
+
+// ErrBack is what Options.Confirm returns when the user leaves the questions
+// that followed AnswerStartOver: the run goes back to the checkpoint.
+var ErrBack = errors.New("back to the review")
 
 // Reply is a Reviewer's answer to one Review.
 type Reply struct {
@@ -73,13 +82,15 @@ func askReview(ctx context.Context, o Options, r Review) (Reply, error) {
 // stories.
 const CreateStoriesQuestion = "Create these stories in the tracker?"
 
-// askMockupsPath asks where the user's own mockups are; "" means stop.
-func askMockupsPath(o Options) (string, error) {
+// askMockupsPath asks where the user's own mockups are; an empty path means
+// stop.
+func askMockupsPath(o Options) (MockupsSource, error) {
 	if o.MockupsPath != nil {
 		return o.MockupsPath()
 	}
 	fmt.Fprint(o.Stdout, "Type the folder or .zip file they are in, or press Enter to stop.\n> ")
-	return readAnswer(o)
+	line, err := readAnswer(o)
+	return MockupsSource{Path: typedPath(line)}, err
 }
 
 // terminalReviewer asks in the terminal.
