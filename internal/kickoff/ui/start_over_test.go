@@ -110,25 +110,25 @@ func TestStartTheMockupsAgainOnThePage(t *testing.T) {
 	b := p.open()
 	b.mockups()
 	p.agents.set(func() { p.agents.replies = `{"1": "It is blue."}` })
-	b.mustAnswer(answerFeedback, "blue")
+	b.send("blue")
 	b.until(statusWaiting, kickoff.PhaseMockup)
-	b.mustComment(commentRequest{Action: "add", Text: "waits"})
+	b.halted("waits")
 	write(t, p.root, kickoff.MockupsSession, "{}")
-	before, comments := p.files(), comments(b.refresh())
+	before, kept := p.files(), messages(b.refresh())
 	unchanged := func(when string) {
 		t.Helper()
 		v := b.until(statusWaiting, kickoff.PhaseMockup)
 		if v.Mockups == nil || v.StartOver || v.MockupSet != 0 {
 			t.Fatalf("%s: want the review of the mockups: %+v", when, v)
 		}
-		wantComments(t, v, comments)
+		wantMessages(t, v, kept)
 		if now := p.files(); !maps.Equal(before, now) {
 			t.Fatalf("%s: files changed:\n%v\nwant\n%v", when, now, before)
 		}
 	}
 
 	v := b.startOver()
-	for _, want := range []string{"docs/mockups/index.html (never committed to git, can't be restored)", kickoff.MockupComments + " (1 comment was not sent to the agent; never committed"} {
+	for _, want := range []string{"docs/mockups/index.html (never committed to git, can't be restored)", kickoff.ChatFile + " (the agent did not work on 1 message; never committed"} {
 		if !strings.Contains(v.Notes, want) {
 			t.Errorf("the list misses %q:\n%s", want, v.Notes)
 		}
@@ -198,11 +198,11 @@ func TestStartTheMockupsAgainOnThePage(t *testing.T) {
 	b.mustUpload(zipOf(t, "home.html", "my own"))
 	b.until(statusWaiting, kickoff.PhaseMockup)
 	v = b.yes()
-	if mockupList(v.Mockups) != "General: home.html = home.html" || len(v.Comments) != 0 || v.MockupSet != 1 || v.StartOver || p.agents.ran() != ran {
+	if mockupList(v.Mockups) != "General: home.html = home.html" || len(v.Messages) != 0 || v.MockupSet != 1 || v.StartOver || p.agents.ran() != ran {
 		t.Fatalf("after starting again: %+v", v)
 	}
 	now := p.files()
-	for _, gone := range []string{"docs/mockups/index.html", kickoff.MockupComments, kickoff.MockupsSession} {
+	for _, gone := range []string{"docs/mockups/index.html", kickoff.ChatFile, kickoff.MockupsSession} {
 		if _, ok := now[gone]; ok {
 			t.Errorf("%s is still there", gone)
 		}
@@ -245,15 +245,13 @@ func TestStartTheMockupsAgainAfterTheirApproval(t *testing.T) {
 }
 
 // Without own mockups the agent makes new ones, and the page doesn't ask twice.
-// The committed comments go with the next approval. The flags the command was
+// The committed messages go with the next approval. The flags the command was
 // started with answer nothing here.
 func TestStartTheMockupsAgainWithTheAgent(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
 	b.mockups()
-	b.mustComment(commentRequest{Action: "add", Text: "blue"})
-	b.refresh()
-	b.stopWithCommit("", nil)
+	b.stopWithCommit("blue")
 
 	p.opts.Redo, p.opts.FromScratch, p.opts.Yes, p.opts.MockupsAsIs = kickoff.PhaseMockup, true, true, true
 	p.opts.Mockups = t.TempDir()
@@ -283,7 +281,7 @@ func TestStartTheMockupsAgainWithTheAgent(t *testing.T) {
 	}
 	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
-	if got := git(t, p.root, "show", "--no-renames", "--format=%s", "--name-status", "HEAD"); !strings.Contains(got, "D\t"+kickoff.MockupComments) {
+	if got := git(t, p.root, "show", "--no-renames", "--format=%s", "--name-status", "HEAD"); !strings.Contains(got, "D\t"+kickoff.ChatFile) {
 		t.Errorf("the approval's commit:\n%s", got)
 	}
 }

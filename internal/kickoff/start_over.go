@@ -135,7 +135,7 @@ func recordPlaced(l Layout, prog *Progress, asIs bool) error {
 	if err := dropMockupSession(l); err != nil { // it knows other mockups
 		return err
 	}
-	if err := dropMockupComments(l); err != nil { // they are about other mockups
+	if err := dropChat(l); err != nil { // they are about other mockups
 		return err
 	}
 	next, err := prog.withNewMockups(l, asIs)
@@ -259,15 +259,15 @@ func RefuseLinkedMockups(l Layout) error {
 }
 
 // confirmDeletion lists every file in docs/mockups and the file with the
-// comments on them, and asks before they are deleted. Without a terminal only
+// chat about them, and asks before they are deleted. Without a terminal only
 // --yes answers it.
 func confirmDeletion(o Options) (bool, error) {
 	files, err := walkFiles(o.Layout.Abs(MockupsDir))
 	if err != nil {
 		return false, err
 	}
-	comments, err := fileExists(o.Layout.Abs(MockupComments))
-	if err != nil || len(files) == 0 && !comments {
+	chat, err := fileExists(o.Layout.Abs(ChatFile))
+	if err != nil || len(files) == 0 && !chat {
 		return err == nil, err
 	}
 	committed, changed, err := committedMockups(o.Layout.Root)
@@ -301,18 +301,18 @@ func confirmDeletion(o Options) (bool, error) {
 		}
 		list(filepath.ToSlash(rel))
 	}
-	if comments {
+	if chat {
 		total++
 		var notes []string
-		if n, err := unsentMockupComments(o.Layout); err != nil {
+		if n, err := unsentMessages(o.Layout); err != nil {
 			notes = append(notes, fmt.Sprintf("can't be read: %v", err))
 		} else if n == 1 {
-			notes = append(notes, "1 comment was not sent to the agent")
+			notes = append(notes, "the agent did not work on 1 message")
 		} else if n > 1 {
-			notes = append(notes, fmt.Sprintf("%d comments were not sent to the agent", n))
+			notes = append(notes, fmt.Sprintf("the agent did not work on %d messages", n))
 		}
-		fmt.Fprintln(o.Stdout, "Starting again deletes the comments on the mockups and the replies to them:")
-		list(MockupComments, notes...)
+		fmt.Fprintln(o.Stdout, "Starting again deletes your messages to the agent and its replies:")
+		list(ChatFile, notes...)
 	}
 	switch {
 	case o.Yes:
@@ -328,11 +328,11 @@ func confirmDeletion(o Options) (bool, error) {
 }
 
 // committedMockups returns which files of docs/mockups, and whether the
-// comments on them, are in the last commit, and the ones that differ from it.
+// chat about them, are in the last commit, and the ones that differ from it.
 func committedMockups(root string) (committed, changed map[string]bool, err error) {
 	g := GitCommitter{Root: root}
 	list := func(args ...string) (map[string]bool, error) {
-		out, err := g.git("", append(args, "--", MockupsDir, MockupComments)...)
+		out, err := g.git("", append(args, "--", MockupsDir, ChatFile)...)
 		if err != nil {
 			return nil, fmt.Errorf("check which mockups are committed: %w", err)
 		}
@@ -397,9 +397,9 @@ func replaceMockups(o Options, prog *Progress, m ownMockups) (err error) {
 	if err := move(l.Abs(MockupsSession), filepath.Join(aside, "session.json")); err != nil {
 		return err
 	}
-	// The comments and replies are about the old mockups.
-	for i, rel := range []string{MockupComments, MockupReplies} {
-		if err := move(l.Abs(rel), filepath.Join(aside, fmt.Sprintf("comments-%d.json", i))); err != nil {
+	// The messages and replies are about the old mockups.
+	for i, rel := range []string{ChatFile, AgentReplies} {
+		if err := move(l.Abs(rel), filepath.Join(aside, fmt.Sprintf("chat-%d.json", i))); err != nil {
 			return err
 		}
 	}

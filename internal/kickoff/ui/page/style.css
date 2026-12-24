@@ -1,135 +1,71 @@
-:root { color-scheme: light; --ink: #1d2733; --soft: #5b6878; --line: #d5dce4; --accent: #1f5fbf; --ok: #1d7a46; --bad: #b3261e; }
-* { box-sizing: border-box; }
-body { margin: 0 auto; padding: 1rem 1.5rem 3rem; max-width: 1200px; font: 16px/1.5 system-ui, sans-serif; color: var(--ink); background: #f6f8fa; }
-h1 { font-size: 1.3rem; margin: 0 0 .5rem; }
-h2 { margin: 0 0 .5rem; }
+/* The colours, the common parts and the layout. The parts of the page have
+   their own files. */
+:root { color-scheme: light; --ink: #17191f; --soft: #565b69; --line: #dcdee5; --edge: #868c9c; --blue: #1f4fbf; --pale: #e6edff; --stage: #e4e6ec; --bad: #8c1d14; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: #fff; }
 [hidden] { display: none !important; }
-#steps { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; margin: 0 0 1rem; padding: 0; }
-header { position: relative; }
-#steps li { flex: 1 1 10rem; display: flex; background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--line); border-radius: 6px; }
-#steps button { flex: 1; padding: .5rem .75rem; border: 0; background: none; color: inherit; text-align: left; }
-#steps button:hover, #steps [aria-expanded="true"] { background: #e3edfb; }
-/* The history opens over the page, so it moves nothing and adds no scrollbar. */
-#history { position: absolute; z-index: 2; top: 100%; left: 0; right: 0; max-height: 50vh; overflow: auto; background: #fff; border: 1px solid #8b98a8; border-radius: 6px; padding: .75rem 1.25rem; box-shadow: 0 4px 16px #0003; }
-#history h2 { font-size: 1.1rem; }
-#history ol { list-style: none; margin: 0; padding: 0; }
-#history li { display: flex; gap: 1rem; margin: .3rem 0; }
-#history time { flex: 0 0 6rem; font-size: .875rem; color: var(--soft); }
-#history pre { flex: 1; min-width: 0; margin: 0; }
-#steps small { display: block; color: var(--soft); }
-#steps .done { border-top-color: var(--ok); }
-#steps .done .state { color: var(--ok); }
-#steps .waiting, #steps .running { border-top-color: var(--accent); }
-#steps .waiting .state, #steps .running .state { color: var(--accent); font-weight: 600; }
-#steps .failed { border-top-color: var(--bad); }
-#steps .failed .state { color: var(--bad); font-weight: 600; }
-main, #general { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 1rem 1.25rem; }
-#general { margin: 1rem 0 0; }
-#general, #history pre, .error { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
-#notice, .error { background: #fdeceb; border: 1px solid var(--bad); border-radius: 6px; padding: .6rem .9rem; }
-textarea, input { width: 100%; font: inherit; padding: .6rem; border: 1px solid #8b98a8; border-radius: 6px; resize: vertical; }
-label { display: block; font-weight: 600; margin: 1rem 0 .3rem; }
-.actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .75rem; }
-button { font: inherit; padding: .5rem 1rem; border: 1px solid #8b98a8; border-radius: 6px; background: #fff; cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 17px; }
+h2 { font-size: 17px; }
+button, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; min-height: 40px; padding: 0 16px; border: 1px solid var(--edge); border-radius: 8px; background: #fff; font-weight: 600; }
 button:disabled { opacity: .5; cursor: default; }
-button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible, #history:focus-visible, summary:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
-iframe { border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-article { border: 1px solid var(--line); border-radius: 6px; padding: .5rem 1rem; margin: .75rem 0; overflow-x: auto; }
-article h2, article h3, article h4 { margin: 1rem 0 .3rem; }
-article summary { font-weight: 600; cursor: pointer; }
-table { border-collapse: collapse; }
-th, td { border: 1px solid var(--line); padding: .3rem .6rem; text-align: left; }
+button.main { border: 0; background: var(--blue); color: #fff; }
+button.link { min-height: 24px; padding: 0; border: 0; background: none; color: var(--blue); font-weight: 400; font-size: 14px; text-align: left; text-decoration: underline; overflow-wrap: anywhere; }
+textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; font-size: 16px; resize: vertical; }
 code, pre { font-family: ui-monospace, Consolas, monospace; }
-article pre { background: #f6f8fa; padding: .75rem; overflow-x: auto; }
-.soft { color: var(--soft); }
-.commit { margin-top: 1rem; }
-svg { max-width: 100%; height: auto; }
-svg text { font: 13px system-ui, sans-serif; fill: var(--ink); }
-svg .frame { fill: #f6f8fa; stroke: #8b98a8; }
-svg .inside { fill: #e3edfb; stroke: var(--accent); }
-svg .outside { fill: #fff; stroke: var(--ink); }
-svg .edge { fill: none; stroke: #6b7888; }
-svg .label { font-size: 11px; fill: var(--soft); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.soft { color: var(--soft); font-size: 14px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.error, .warn, #notice, #notes { padding: 10px 14px; border-radius: 8px; background: #fdeceb; color: var(--bad); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+:focus-visible { outline: 3px solid #7aa5ff; outline-offset: 2px; }
 
-/* The mockup step fills the window and only the mockup scrolls. When the
-   window is too small for that, the page scrolls, so all stays reachable. */
-.mockup-step { display: flex; flex-direction: column; max-width: none; height: 100vh; height: 100dvh; padding: .6rem 1rem; }
-.mockup-step header { display: flex; gap: 1rem; }
-.mockup-step #steps { flex: 1; margin-bottom: .6rem; }
-.mockup-step #steps button { padding: .2rem .6rem; font-size: .875rem; }
-.mockup-step #notice { flex: none; margin: 0 0 .6rem; max-height: 5rem; overflow-y: auto; }
-.mockup-step main { flex: 1 0 auto; display: grid; grid-template: "notes notes" auto "pages mockup" minmax(0, 1fr) "pages answers" auto / 17rem minmax(0, 1fr); column-gap: 1rem; padding: .6rem 1rem; }
-.mockup-step main > .error { grid-area: notes; margin: 0 0 .6rem; max-height: 5rem; overflow-y: auto; }
-.side { grid-area: pages; contain: size; display: flex; flex-direction: column; gap: .5rem; } /* a long list never makes the page longer */
-.pages, .comments { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: .25rem; }
-.comments { border-top: 1px solid var(--line); }
-.pages h3 { margin: .75rem 0 .2rem; font-size: .875rem; color: var(--soft); overflow-wrap: anywhere; }
-.pages h3:first-child { margin-top: 0; }
-.pages ul { list-style: none; margin: 0; padding: 0; }
-.pages button { width: 100%; padding: .25rem .6rem; border-color: transparent; text-align: left; overflow-wrap: anywhere; }
-.pages button:hover { background: #f6f8fa; }
-.pages [aria-current="page"], .pages [aria-current="page"]:hover { background: #e3edfb; border-color: var(--accent); }
-.mockup { grid-area: mockup; display: flex; flex-direction: column; }
-.mockup .bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem; margin-bottom: .4rem; }
-.mockup .bar h2 { font-size: 1.1rem; margin: 0; }
-.mockup .bar p { flex: 1 1 20rem; margin: 0; font-size: .875rem; color: var(--soft); }
-.mockup .stage { flex: 1 0 14rem; position: relative; display: flex; }
-.mockup iframe { flex: 1; width: 100%; height: 100%; }
-.mockup .bar button { padding: .15rem .7rem; font-size: .875rem; }
-.comment-box { position: absolute; z-index: 1; width: min(20rem, 100%); padding: .6rem .75rem; background: #fff; border: 1px solid #8b98a8; border-radius: 6px; box-shadow: 0 4px 16px #0004; }
-.comment-box label { margin: 0 0 .3rem; font-size: .875rem; overflow-wrap: anywhere; max-height: 4.5em; overflow-y: auto; }
-.tools { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
-.comments h3 { margin: .3rem 0; font-size: .875rem; color: var(--soft); }
-.comments ol { list-style: none; margin: 0; padding: 0; }
-.comments li { padding: .4rem 0 .5rem; border-bottom: 1px solid var(--line); font-size: .875rem; }
-.comments p { margin: .2rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.comments .reply { color: var(--soft); }
-.comments .answered .reply { color: var(--ok); }
-.comments .unanswered .reply { color: var(--bad); }
-.comments .number { display: inline-block; min-width: 1.5rem; padding: 0 .3rem; border-radius: .75rem; background: var(--accent); color: #fff; text-align: center; }
-.comments .answered .number { background: var(--ok); }
-.comments .unanswered .number { background: var(--bad); }
-.comments .sending .number, .comments .resolved .number { background: var(--soft); }
-.comments button { padding: .1rem .5rem; font-size: .8125rem; }
-.comments .where { border: 0; padding: 0; background: none; color: var(--accent); text-align: left; text-decoration: underline; overflow-wrap: anywhere; }
-.answers { grid-area: answers; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .3rem .6rem; margin-top: .5rem; }
-.answers .actions { grid-column: 2; margin: 0; justify-content: flex-end; }
-.decide { display: contents; }
-.answers .commits { grid-area: 1 / 1; font-size: .875rem; }
-.answers .commit { margin: 0; }
-.answers .working { grid-area: 1 / 1 / 2 / 3; margin: 0; }
-.answers label { grid-area: 2 / 1; margin: 0; }
-.answers .tools { grid-column: 2; margin: 0; justify-content: flex-end; }
-.answers textarea { grid-column: 1; height: 4rem; max-height: 30vh; }
-.answers .commit summary { cursor: pointer; }
-/* These open over the mockup instead of pushing the page longer. */
-.answers .commit ul { position: absolute; z-index: 1; left: 0; right: 0; bottom: 100%; margin: 0; max-height: 40vh; overflow: auto; background: #fff; border: 1px solid #8b98a8; border-radius: 6px; padding: .6rem 2rem; box-shadow: 0 -4px 16px #0003; }
-.mockup-step #general { flex: none; max-height: 6rem; overflow: auto; margin-top: .6rem; padding: .3rem 1rem; }
-/* The buttons don't fit beside the text here: they get a row of their own. */
-@media (max-width: 1300px) {
-  .mockup-step #steps { flex-wrap: nowrap; }
-  .mockup-step #steps li { flex: 1 1 0; min-width: 0; }
-  .mockup .stage { flex-basis: 10rem; }
-  .answers .commits { grid-area: 1 / 1 / 2 / 3; }
-  .answers .actions { grid-area: 2 / 1 / 3 / 3; justify-content: flex-start; }
-  .answers label { grid-row: 3; }
-  .answers textarea, .answers .tools { grid-row: 4; }
-  .answers textarea { height: 3rem; }
-  .answers button { padding: .35rem .7rem; font-size: .875rem; }
+#notice { margin: 8px 20px 0; max-height: 6rem; overflow-y: auto; }
+#general { flex: none; max-height: 6rem; overflow: auto; margin: 0; padding: 8px 20px; border-top: 1px solid var(--line); }
+
+/* The same three columns at every step. */
+main { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr) min(var(--chat, 340px), 45vw); }
+#middle { display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 20px; background: var(--stage); min-height: 0; }
+#bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; min-height: 48px; }
+#tools { flex: 1 1 300px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+#tools a { color: var(--blue); }
+#tools p { flex: 1 1 200px; }
+#notes { white-space: pre-wrap; max-height: 6rem; overflow-y: auto; }
+.toggle { display: flex; padding: 3px; border-radius: 10px; background: #fff; }
+.toggle button { border: 0; background: none; }
+.toggle [aria-pressed="true"] { background: var(--ink); color: #fff; }
+#stage { position: relative; flex: 1; min-height: 0; overflow: auto; border-radius: 10px; background: #fff; box-shadow: 0 8px 28px #17191f1f; }
+#stage.mockups { overflow: hidden; }
+#stage iframe { display: block; width: 100%; height: 100%; border: 0; }
+.big { height: 100%; display: grid; place-items: center; padding: 24px; text-align: center; }
+.doc { padding: 24px 28px; }
+.doc > * + * { margin-top: 12px; }
+.write { height: 100%; display: flex; flex-direction: column; padding: 24px 28px; }
+.write textarea { flex: 1; min-height: 200px; margin-top: 8px; font-size: 17px; line-height: 1.6; }
+
+#drag { position: absolute; z-index: 4; top: 0; bottom: 0; right: calc(min(var(--chat, 340px), 45vw) - 5px); width: 10px; cursor: col-resize; touch-action: none; }
+#drag:hover, #drag:focus-visible { background: #7aa5ff; outline: 0; }
+
+dialog { width: min(480px, 92vw); max-height: 90vh; padding: 24px; border: 0; border-radius: 14px; box-shadow: 0 20px 60px #17191f55; }
+dialog::backdrop { background: #17191f66; }
+dialog h2 { margin-bottom: 8px; font-size: 19px; }
+dialog ul { max-height: 40vh; overflow-y: auto; margin: 14px 0 0; padding: 12px 12px 12px 30px; border-radius: 8px; background: #f1f2f6; overflow-wrap: anywhere; }
+
+#status { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; padding: 3px 20px; background: var(--ink); color: #dfe2ea; font-size: 13px; }
+
+/* Only the panels scroll. A window that is too small for them scrolls as a
+   whole, so everything stays reachable. */
+@media (min-width: 901px) and (min-height: 421px) { body { overflow: hidden; } }
+@media (max-width: 1150px) {
+  main { grid-template-columns: 160px minmax(0, 1fr) min(var(--chat, 300px), 45vw); }
+  #drag { right: calc(min(var(--chat, 300px), 45vw) - 5px); }
 }
-@media (max-width: 800px) {
-  .mockup-step header { display: block; }
-  .mockup-step h1 { display: none; }
-  .mockup .bar p { order: 1; flex-basis: 100%; }
-  .mockup-step main { grid-template: "notes" auto "pages" auto "mockup" minmax(0, 1fr) "answers" auto / minmax(0, 1fr); }
-  .side { contain: none; flex-direction: row; margin-bottom: .6rem; border-bottom: 1px solid var(--line); }
-  .pages, .comments { max-height: 8rem; }
-  .comments { border-top: 0; }
+@media (max-width: 900px) {
+  html, body { height: auto; }
+  main { display: flex; flex-direction: column; }
+  #stage { flex: none; height: 70vh; min-height: 420px; }
+  #drag { display: none; }
 }
-@media (max-width: 500px) {
-  .mockup-step #steps { flex-wrap: wrap; }
-  .mockup-step #steps li { flex-basis: 10rem; }
-  .answers { display: block; }
-  .answers .actions, .answers .tools { justify-content: flex-start; margin: .4rem 0; }
-}
+@media (max-height: 420px) { main { min-height: 420px; } html, body { height: auto; } }

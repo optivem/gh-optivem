@@ -43,8 +43,8 @@ var AgentNames = []string{AgentPrototyper, AgentDiagramWriter, AgentUseCaseWrite
 // enforces it. The agents of one use case have useCaseWriteScope.
 func agentWriteScope(l Layout) map[string][]string {
 	return map[string][]string{
-		AgentPrototyper:    {MockupsDir + "/", MockupReplies},
-		AgentDiagramWriter: {l.DiagramFile()},
+		AgentPrototyper:    {MockupsDir + "/", AgentReplies},
+		AgentDiagramWriter: {l.DiagramFile(), AgentReplies},
 	}
 }
 
@@ -143,7 +143,7 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	if err != nil {
 		return fmt.Errorf("snapshot before %s: %w", name, err)
 	}
-	guard, err := guardComments(ctx, r.Layout)
+	guard, err := guardChat(ctx, r.Layout)
 	if err != nil {
 		return fmt.Errorf("snapshot before %s: %w", name, err)
 	}
@@ -164,6 +164,7 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		Model:        tuning.Model,
 		Effort:       tuning.Effort,
 		HookSettings: hookSettings,
+		Input:        InputOf(ctx),
 		Dir:          r.Layout.Root,
 		Stdin:        os.Stdin,
 		Stdout:       r.Stdout,
@@ -175,13 +176,13 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	} else {
 		_, err = r.Claude.Run(ctx, opts)
 	}
-	// Also after a failed run: the comments are the user's.
+	// Also after a failed run: the messages are the user's.
 	touched, guardErr := guard()
-	comments := MockupComments + " (your comments were put back; what it wrote, if anything, is in " + MockupCommentsAside + ")"
+	chat := ChatFile + " (your messages were put back; what it wrote, if anything, is in " + ChatAside + ")"
 	if err != nil {
 		err = fmt.Errorf("agent %s failed: %w", name, err)
 		if touched {
-			err = fmt.Errorf("%w; it also changed %s", err, comments)
+			err = fmt.Errorf("%w; it also changed %s", err, chat)
 		}
 		return errors.Join(err, guardErr)
 	}
@@ -196,12 +197,12 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		delete(before, MockupsSession) // runMockupRound drops it for a new session
 	}
 	if touched { // kickoff's own
-		delete(before, MockupCommentsAside)
-		delete(after, MockupCommentsAside)
+		delete(before, ChatAside)
+		delete(after, ChatAside)
 	}
 	out := outOfScope(before, after, scope)
 	if touched {
-		out = append(out, comments)
+		out = append(out, chat)
 	}
 	if len(out) > 0 {
 		return fmt.Errorf("agent %s changed files outside its scope (%s): %s", name, strings.Join(scope, ", "), strings.Join(out, ", "))
@@ -264,8 +265,8 @@ func snapshotTree(root string) (map[string]string, error) {
 		if status[0] == 'R' || status[0] == 'C' {
 			i++ // the original path follows as its own entry
 		}
-		if isMockupComments(path) {
-			continue // the review page writes it during a run; see guardComments
+		if isChatFile(path) {
+			continue // the review page writes it during a run; see guardChat
 		}
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
 		if err != nil {

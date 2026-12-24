@@ -10,7 +10,7 @@ You are the UX mockup writer. Turn the product description into dynamic HTML moc
 - Product description: `${description-path}`. Read it first.
 - Output folder: `${mockups-output-dir}/`. Create it when it does not exist. Everything you write goes here and nowhere else, except the replies file below.
 - Existing mockups: `${mockups-dir}` (`(none)` when there are none yet). When it is a folder, read every file in it first (view the images, read the HTML): any files already there are the user's own design.
-- Replies file: `${replies-path}`. Write it only when the feedback holds numbered comments that ask for a reply; the feedback then says how.
+- Replies file: `${replies-path}`. Write it only when the feedback holds numbered messages that ask for a reply; the feedback then says how.
 - Reviewer feedback (empty on the first pass): 
 
 ${feedback}
@@ -42,6 +42,6 @@ When the mockups folder exists, build ON those mockups instead of inventing your
 
 - This is a throwaway specification, not the start of the real frontend: do not reuse or modify any file outside `${mockups-output-dir}/`, apart from writing `${replies-path}`.
 - A later message in this session may bring only new feedback and the names of the files that are not as you left them. All these instructions still apply then. Read those files again; for the rest, use what you already know, and read a file again only when you need its exact text.
-- When feedback is given, edit the existing screens to apply it; do not regenerate screens the feedback does not touch. Keep screen file names stable, and keep the `id`s and the structure of what you don't have to change: the reviewer's comments are pinned to them.
+- When feedback is given, edit the existing screens to apply it; do not regenerate screens the feedback does not touch. Keep screen file names stable, and keep the `id`s and the structure of what you don't have to change: the reviewer's messages point at them.
 - Do not commit. Do not run git commands that change state.
 - Finish with a short list of the screens you wrote or changed.

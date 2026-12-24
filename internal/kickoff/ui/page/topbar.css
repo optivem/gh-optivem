@@ -1,0 +1,24 @@
+header { position: relative; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; padding: 6px 20px; border-bottom: 1px solid var(--line); }
+#steps { flex: 1 1 420px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; list-style: none; margin: 0; padding: 0; }
+#steps li { display: flex; align-items: center; gap: 8px; }
+#steps li + li::before { content: ""; width: 24px; height: 1px; background: #b9bdc9; }
+#steps button { border: 0; border-radius: 22px; font-weight: 400; color: var(--soft); background: none; }
+#steps button:hover, #steps [aria-expanded="true"] { background: #f1f2f6; }
+#steps .done button { color: var(--ink); }
+#steps [aria-current] { background: var(--pale); color: #163a8f; font-weight: 600; }
+#steps .failed button { color: var(--bad); }
+
+/* The history opens over the page, so it moves nothing and adds no scrollbar. */
+#history { position: absolute; z-index: 9; top: 100%; left: 20px; right: 20px; max-height: 50vh; overflow: auto; padding: 12px 20px; background: #fff; border: 1px solid #cfd2db; border-radius: 12px; box-shadow: 0 12px 32px #17191f2e; }
+#history ol { list-style: none; margin: 0; padding: 0; }
+#history li { display: flex; gap: 16px; margin: 4px 0; }
+#history time { flex: 0 0 6rem; font-size: 14px; color: var(--soft); }
+#history pre { flex: 1; margin: 0; }
+
+#menu { position: relative; }
+#menu summary { display: flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid #b9bdc9; border-radius: 8px; cursor: pointer; list-style: none; }
+#menu > div { position: absolute; z-index: 9; right: 0; top: 46px; width: min(330px, 88vw); padding: 8px; background: #fff; border: 1px solid #cfd2db; border-radius: 12px; box-shadow: 0 12px 32px #17191f2e; }
+#menu > div button { width: 100%; padding: 10px 12px; border: 0; text-align: left; }
+#menu > div button:hover { background: #f1f2f6; }
+#menu > div p { padding: 8px 12px; }
+#menu span { display: block; font-weight: 400; }

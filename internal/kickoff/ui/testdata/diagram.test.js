@@ -1,17 +1,75 @@
 "use strict";
-// The last step: the use case diagram, and what comes after it.
+// The use case diagram: its parts, and what comes after the last step.
 const assert = require("node:assert/strict");
-const page = require("./browser.js").open({ "index.html": () => {} });
-const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "use-case-diagram", steps: [], log: [], docs: [{ path: "docs/use-cases/use-cases.md", text: "x" }], ...more });
-const text = () => page.document.getElementById("main").textContent;
+const b = require("./browser.js").open({ "index.html": () => {} });
+const $ = (id) => b.document.getElementById(id);
+const file = `# Use cases
 
-page.render(state({}));
-assert.match(text(), /Check the use case diagram/);
-assert.doesNotMatch(text(), /already written/);
+| Screen | Use cases |
+|---|---|
+| new.html | UC-001 |
 
-page.render(state({ version: 2, ask: 2, written: ["docs/use-cases/UC-001-book.md"] }));
-assert.match(text(), /leaves them as they are.*docs\/use-cases\/UC-001-book\.md/);
+## Diagram
 
-page.render(state({ version: 3, status: "done", phase: "", docs: null, next: { text: "The next one:", command: "gh optivem use-case UC-001" } }));
-assert.match(text(), /The next one:.*gh optivem use-case UC-001/);
-assert.doesNotMatch(text(), /stories/);
+\`\`\`mermaid
+flowchart LR
+  o[Organizer]
+  subgraph s [Planner]
+    a([UC-001 Plan meetup])
+    c([UC-002 Edit meetup])
+  end
+  o --> a
+\`\`\`
+
+- **Mail**: invitations
+`;
+const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "use-case-diagram", steps: [], log: [], chat: true, mark: "1", docs: [{ path: "docs/use-cases/use-cases.md", text: file }], ...more });
+const text = () => $("stage").textContent;
+const chips = () => b.document.querySelectorAll("#compose .chip").map((c) => c.textContent);
+const part = (name) => b.document.querySelectorAll("#stage g").find((e) => e.getAttribute("aria-label") === "Point at " + name);
+const nav = (name) => b.document.querySelectorAll("#nav button").find((e) => e.textContent === name);
+
+(async () => {
+  b.render(state());
+  assert.doesNotMatch(text(), /already written/);
+  assert.deepEqual(chips(), ["Whole page · Use case diagram"]);
+  assert.deepEqual(b.document.querySelectorAll("#nav button").map((e) => e.textContent), ["UC-001 Plan meetup", "UC-002 Edit meetup", "Use cases", "Diagram"]);
+
+  // Click, Ctrl+click and the keyboard attach parts; so does the navigation.
+  part("UC-001 Plan meetup").click();
+  assert.deepEqual(chips(), ["UC-001 Plan meetup×"]);
+  assert.equal(b.document.activeElement, $("draft"));
+  assert.equal(nav("UC-001 Plan meetup").getAttribute("aria-current"), "true");
+  assert.equal(part("Organizer").getAttribute("tabindex"), "0");
+  part("Organizer").onkeydown({ key: "Enter", ctrlKey: true, preventDefault() {} });
+  assert.deepEqual(chips(), ["UC-001 Plan meetup×", "Organizer×"]);
+  nav("UC-002 Edit meetup").click();
+  assert.deepEqual(chips(), ["UC-002 Edit meetup×"]);
+  b.document.querySelectorAll("#stage tr")[1].onclick({ ctrlKey: true });
+  b.document.querySelectorAll("#stage li")[0].onclick({ ctrlKey: true });
+  assert.deepEqual(chips(), ["UC-002 Edit meetup×", "new.html, UC-001×", "Mail: invitations×"]);
+
+  const draft = $("draft");
+  draft.value = "wrong";
+  draft.oninput();
+  draft.onkeydown({ key: "Enter", preventDefault() {} });
+  await new Promise(setImmediate);
+  assert.deepEqual([b.calls[0].to, b.calls[0].page, b.calls[0].targets.map((t) => t.label)], ["/api/message", "", ["UC-002 Edit meetup", "new.html, UC-001", "Mail: invitations"]]);
+
+  // An update by the agent keeps the focus, the typed text and the parts that
+  // are still there.
+  draft.value = "typed";
+  draft.oninput();
+  nav("UC-001 Plan meetup").click();
+  part("UC-002 Edit meetup").onkeydown({ key: "Enter", ctrlKey: true, preventDefault() {} });
+  b.render(state({ version: 2, ask: 2, mark: "2", docs: [{ path: "x.md", text: file.replace("    c([UC-002 Edit meetup])\n", "") }], written: ["docs/use-cases/UC-001-book.md"] }));
+  assert.deepEqual([draft.value, b.document.activeElement === draft, chips()], ["typed", true, ["UC-001 Plan meetup×"]]);
+  assert.match(text(), /leaves them as they are.*docs\/use-cases\/UC-001-book\.md/);
+  part("UC-001 Plan meetup").focus();
+  b.render(state({ version: 3, ask: 3, mark: "3" }));
+  assert.equal(b.document.activeElement, part("UC-001 Plan meetup"));
+
+  b.render(state({ version: 4, status: "done", phase: "", chat: false, docs: null, next: { text: "The next one:", command: "gh optivem use-case UC-001" } }));
+  assert.match(text(), /The next one:.*gh optivem use-case UC-001/);
+  assert.doesNotMatch(text(), /stories/);
+})().catch((e) => { console.error(e); process.exit(1); });

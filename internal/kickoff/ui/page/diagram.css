@@ -1,0 +1,17 @@
+.doc h2, .doc h3, .doc h4 { margin: 16px 0 6px; }
+.doc table { border-collapse: collapse; }
+.doc th, .doc td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.doc article pre { padding: 12px; border-radius: 8px; background: #f1f2f6; }
+.doc figure { margin: 12px 0; }
+.doc details summary { cursor: pointer; }
+.doc svg { display: block; max-width: 100%; height: auto; }
+.doc svg text { font: 13px system-ui, sans-serif; fill: var(--ink); }
+.doc svg .frame { fill: #fafbfd; stroke: var(--edge); }
+.doc svg .inside { fill: var(--pale); stroke: var(--blue); }
+.doc svg .outside { fill: #fff; stroke: var(--ink); }
+.doc svg .edge { fill: none; stroke: var(--edge); }
+.doc svg .label { font-size: 11px; fill: var(--soft); }
+.doc [data-part] { cursor: crosshair; border-radius: 4px; }
+.doc [data-part]:hover, .doc [data-on] { outline: 3px solid var(--blue); outline-offset: 2px; }
+.doc [data-part]:focus-visible { outline: 3px solid #7aa5ff; outline-offset: 2px; }
+.doc tr[data-part]:hover, .doc tr[data-on] { outline-offset: -2px; }

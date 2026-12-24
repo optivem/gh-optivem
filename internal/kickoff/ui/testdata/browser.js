@@ -1,6 +1,6 @@
 "use strict";
-// The mockup step in a browser: the real app.js and comments.js, and in its
-// frame a window that runs the real mockup.js. It is only as much of a browser
+// The mockup step in a browser: the real scripts of the page, and in its frame
+// a window that runs the real mockup.js. It is only as much of a browser
 // as these scripts need: every element has a fixed box, and nothing is drawn.
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const dom = require("./dom.js");
@@ -14,9 +14,12 @@ exports.mockups = mockups;
 // A page's height is page.height; a window shows 500 of it.
 exports.open = function open(pages) {
   const calls = [], tasks = [], loads = [];
-  const page = dom.open({ fetch: (to, options) => { calls.push({ to, ...JSON.parse(options.body) }); return Promise.resolve({ status: 204 }); } });
-  const { document } = page, Element = document.body.constructor;
   const reviewListeners = [];
+  const page = dom.open({
+    window: (type, f) => { if (type === "message") reviewListeners.push(f); },
+    fetch: (to, options) => { calls.push({ to, ...(options.body ? JSON.parse(options.body) : {}) }); return Promise.resolve(exports.reply || { status: 204 }); },
+  });
+  const { document } = page, Element = document.body.constructor;
   let inside = null; // the mockup in the frame
 
   Object.assign(Element.prototype, { clientWidth: 1000, clientHeight: 500, offsetWidth: 300, offsetHeight: 150 });
@@ -53,6 +56,7 @@ exports.open = function open(pages) {
     };
     const extend = (el) => {
       Object.defineProperties(el, {
+        childNodes: { get: () => el.nodes.map((n) => (typeof n === "string" ? { nodeType: 3, data: n } : { nodeType: 1 })) },
         localName: { get: () => el.tagName.toLowerCase() }, parentElement: { get: () => el.parent },
         isConnected: { value: true }, innerText: { get: () => el.textContent },
       });
@@ -92,6 +96,7 @@ exports.open = function open(pages) {
     const window = {
       document: {
         currentScript: null, documentElement: root, body, scrollingElement: root,
+        get activeElement() { return body; },
         createElement: (tag) => extend(new Element(tag)), querySelector: find,
         querySelectorAll: (s) => parts.filter((el) => "#" + el.id === s),
         elementsFromPoint: (x, y) => [...parts.filter((el) => { const b = box(el); return x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height; }).reverse(), body],
@@ -112,8 +117,10 @@ exports.open = function open(pages) {
       return page;
     };
     win.scroll = (el, top) => { el.scrollTo({ top }); win.fire("scroll", { target: el }); };
-    // The pins on the screen, as "<number> <left>,<top>".
-    win.pins = () => win.layer.children[2].children.map((m) => `${m.textContent} ${parseFloat(m.style.left)},${parseFloat(m.style.top)}`);
+    // The pins on the screen, as "<sign> <left>,<top>".
+    win.pins = () => win.layer.children[2].children.filter((m) => m.textContent).map((m) => `${m.textContent} ${parseFloat(m.style.left)},${parseFloat(m.style.top)}`);
+    // The frames around the attached parts, as "<left>,<top>".
+    win.chosen = () => win.layer.children[2].children.filter((m) => !m.textContent).map((m) => `${parseFloat(m.style.left) + 3},${parseFloat(m.style.top) + 3}`);
     win.shade = () => win.layer.children[0].style.display;
     win.go = (address) => { frame.src = new URL(address, url).href; tasks.push(() => load(frame)); settle(); };
 
@@ -131,10 +138,7 @@ exports.open = function open(pages) {
     }
   }
 
-  page.run("var addEventListener")
-  page.run("(f) => { addEventListener = f; }")((type, f) => { if (type === "message") reviewListeners.push(f); });
-  page.run(fs.readFileSync(path.join(__dirname, "../page/comments.js"), "utf8"));
   const render = (state) => { page.run("render")(state); settle(); };
-  return { document, calls, loads, render, settle, mockup: () => inside, run: page.run, key: page.key, html: page.html,
+  return { document, calls, loads, render, settle, mockup: () => inside, run: page.run, key: page.key, style: page.style, html: page.html,
     button: (text) => document.querySelectorAll("button").find((b) => b.textContent === text) };
 };

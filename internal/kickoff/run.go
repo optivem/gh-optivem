@@ -254,7 +254,7 @@ func agentVars(l Layout, feedback string) map[string]string {
 		"use-cases-dir":      l.UseCasesRel(),
 		"mockups-dir":        mockupsVar(l),
 		"mockups-output-dir": MockupsDir,
-		"replies-path":       MockupReplies,
+		"replies-path":       AgentReplies,
 		"feedback":           feedback,
 	}
 }
@@ -296,7 +296,7 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 		if err != nil {
 			return false, err
 		}
-		if err := sayCommentsGo(o, ph); err != nil {
+		if err := sayChatGoes(o, ph); err != nil {
 			return false, err
 		}
 		fmt.Fprintln(o.Stdout)
@@ -365,15 +365,15 @@ func refuseMissingMockups(o Options, prog *Progress, status PhaseStatus) error {
 	return errors.New(status.Detail)
 }
 
-// sayCommentsGo says before the approval of the mockups that it removes the
-// comments on them, also where they are not shown (without --ui).
-func sayCommentsGo(o Options, ph Phase) error {
-	if ph != PhaseMockup {
+// sayChatGoes says before an approval that it removes the chat about the step,
+// also where they are not shown (without --ui).
+func sayChatGoes(o Options, ph Phase) error {
+	if ph == PhaseDescription {
 		return nil
 	}
-	exists, err := fileExists(o.Layout.Abs(MockupComments))
+	exists, err := fileExists(o.Layout.Abs(ChatFile))
 	if err == nil && exists {
-		fmt.Fprintf(o.Stdout, "Approving also removes the comments on the mockups (%s).\n", MockupComments)
+		fmt.Fprintf(o.Stdout, "Approving also removes the messages to the agent and its replies (%s).\n", ChatFile)
 	}
 	return err
 }
@@ -498,9 +498,9 @@ func approve(o Options, prog *Progress, ph Phase) error {
 		return err
 	}
 	undo := func() error { return nil }
-	if ph == PhaseMockup {
+	if ph != PhaseDescription {
 		var err error
-		if undo, err = removeApprovedComments(o.Layout); err != nil {
+		if undo, err = removeApprovedChat(o.Layout); err != nil {
 			return err
 		}
 	}

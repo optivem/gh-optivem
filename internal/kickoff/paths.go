@@ -20,18 +20,18 @@ const (
 	// MockupsSession remembers the Claude session that made the mockups, so the
 	// next feedback round continues it. Local run data, never committed.
 	MockupsSession = ".gh-optivem/kickoff/mockups-session.json"
-	// MockupComments holds the review page's comments on the mockups, with the
-	// agent's replies. It is the only copy: "Commit and stop" commits this very
+	// ChatFile holds the review page's chat about the current step: the user's
+	// messages and the agent's replies. It is the only copy: "Commit and stop" commits this very
 	// file, so git itself keeps an older version from replacing a newer one. It
 	// is outside MockupsDir, so it doesn't change what an approval covers, and
-	// the approval of the mockups removes it.
-	MockupComments = "gh-optivem-mockup-comments.json"
-	// MockupCommentsAside keeps a version of MockupComments that an agent or
+	// the approval of the step removes it.
+	ChatFile = "gh-optivem-chat.json"
+	// ChatAside keeps a version of ChatFile that an agent or
 	// something else wrote while the agent ran.
-	MockupCommentsAside = ".gh-optivem/kickoff/mockup-comments-aside.json"
-	// MockupReplies is where the mockup agent writes its replies to the
-	// comments of one round. It is read and removed after the round.
-	MockupReplies = ".gh-optivem/kickoff/mockup-replies.json"
+	ChatAside = ".gh-optivem/kickoff/chat-aside.json"
+	// AgentReplies is where the agent of a step writes its replies to the
+	// messages of one round. It is read and removed after the round.
+	AgentReplies = ".gh-optivem/kickoff/replies.json"
 	// mockupsUploads holds a zip the user picked on the review page, until it
 	// was unpacked or refused.
 	mockupsUploads = ".gh-optivem/kickoff/mockups-upload"

@@ -11,20 +11,20 @@ import (
 	"time"
 )
 
-// commentScript is added to every HTML page while it is served.
+// mockupScript is added to every HTML page while it is served.
 const (
-	commentScript    = "/__kickoff/mockup.js"
-	commentScriptTag = `<script src="` + commentScript + `"></script>`
-	imageQuery       = "kickoff-image" // asks for an image inside a page
+	mockupScript    = "/__kickoff/mockup.js"
+	mockupScriptTag = `<script src="` + mockupScript + `"></script>`
+	imageQuery      = "kickoff-image" // asks for an image inside a page
 )
 
-// serveCommented serves a mockup page with the comment script. An image is
-// served inside a page that has the script when it is asked for with
-// ?kickoff-image or fills a frame by itself, as after a click on a link to it;
-// an <img> gets the file. It returns false
-// for every other request. The file on disk is never changed.
-func serveCommented(w http.ResponseWriter, r *http.Request, root *os.Root, reviewURL string) bool {
-	if r.URL.Path == commentScript {
+// servePointed serves a mockup page with that script, so the user can point at
+// its parts. An image is served inside a page that has the script when it is
+// asked for with ?kickoff-image or fills a frame by itself, as after a click on
+// a link to it; an <img> gets the file. It returns false for every other
+// request. The file on disk is never changed.
+func servePointed(w http.ResponseWriter, r *http.Request, root *os.Root, reviewURL string) bool {
+	if r.URL.Path == mockupScript {
 		script, err := page.ReadFile("page/mockup.js")
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -89,7 +89,7 @@ func withScript(data []byte) []byte {
 	if bytes.HasPrefix(data, []byte{0xFE, 0xFF}) || bytes.HasPrefix(data, []byte{0xFF, 0xFE}) {
 		return data // UTF-16: the tag would be unreadable text at the end
 	}
-	return append(data[:len(data):len(data)], "\n"+commentScriptTag...)
+	return append(data[:len(data):len(data)], "\n"+mockupScriptTag...)
 }
 
 func imagePage(file string) []byte {

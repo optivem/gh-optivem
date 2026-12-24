@@ -1,0 +1,242 @@
+"use strict";
+// The use case diagram in the middle: the file with a drawing of its diagram.
+// Every use case, actor, table row and list item is a part the user can point
+// at. The left navigation is in nav_diagram.js.
+
+function diagramView() {
+  let mark = null, parts = new Map(); // element → { part, els }
+  const content = h("div", { className: "doc" });
+
+  function show(part) { parts.get(part.element)?.els[0]?.scrollIntoView({ block: "nearest" }); }
+
+  // register makes el a part to point at, with the mouse or the keyboard.
+  function register(el, element, label, isButton) {
+    const part = { element: element.slice(0, 300), label: label.replace(/\s+/g, " ").trim().slice(0, 200), x: 0, y: 0 };
+    if (!part.label) return;
+    const known = parts.get(part.element) || { part, els: [] };
+    known.els.push(el);
+    parts.set(part.element, known);
+    el.setAttribute("tabindex", "0");
+    el.setAttribute("data-part", part.element);
+    if (isButton) {
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", "Point at " + part.label);
+    }
+    el.onclick = (e) => { e.stopPropagation?.(); pickPart(part, Boolean(e.ctrlKey || e.metaKey)); };
+    el.onkeydown = (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      pickPart(part, Boolean(e.ctrlKey || e.metaKey));
+    };
+  }
+
+  function update(state) {
+    if (state.mark === mark) return;
+    mark = state.mark;
+    const top = $("stage").scrollTop, focused = document.activeElement?.getAttribute?.("data-part");
+    parts = new Map();
+    const written = state.written?.length ? [h("p", {}, "These use cases are already written, and kickoff leaves them as they are. Check that they still fit the diagram:"),
+      h("ul", {}, state.written.map((f) => h("li", {}, h("code", {}, f))))] : [];
+    content.replaceChildren(...written, ...state.docs.map((d) => h("article", {}, markdown(d.text, register))));
+    $("stage").scrollTop = top;
+    if (focused) parts.get(focused)?.els[0].focus({ preventScroll: true });
+    const useCases = [...parts.values()].filter((p) => p.part.element.startsWith("use case ")).map((p) => p.part);
+    const headings = [...content.querySelectorAll("article")].flatMap((a) => [...a.firstChild.children].filter((el) => /^H\d$/.test(el.tagName)));
+    diagramNav.draw(useCases, headings, (part, add) => { show(part); pickPart(part, add); });
+    // Parts that are gone can't be pointed at any more.
+    setParts(partsNow().filter((t) => parts.has(t.element)));
+    showParts(partsNow());
+  }
+
+  function showParts(targets) {
+    for (const [element, { els }] of parts) {
+      for (const el of els) {
+        if (targets.some((t) => t.element === element)) el.setAttribute("data-on", "");
+        else el.removeAttribute("data-on");
+      }
+    }
+    diagramNav.mark(targets);
+  }
+
+  return { nodes: [content], tools: "Click a part to talk about it. Ctrl+click adds more.", update, mark: showParts, about: () => ({ name: "Use case diagram" }) };
+}
+
+// markdown draws the parts of Markdown the kickoff files use, and gives
+// register every part to point at.
+function markdown(text, register) {
+  const out = h("div", {});
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+  if (lines[0] === "---") { // frontmatter
+    const end = lines.indexOf("---", 1);
+    if (end > 0) i = end + 1;
+  }
+  const special = /^\s*(```|#{1,6}\s|[-*+]\s|\d+[.)]\s|\|)/;
+  while (i < lines.length) {
+    const line = lines[i];
+    let m;
+    if (!line.trim()) {
+      i++;
+    } else if ((m = line.match(/^\s*(`{3,})\s*(\w*)/))) {
+      const code = [];
+      for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) code.push(lines[i]);
+      i++;
+      const source = h("pre", {}, code.join("\n"));
+      const picture = m[2] === "mermaid" ? drawing(code, register) : null;
+      out.append(...(picture ? [picture, h("details", {}, h("summary", {}, "Source of the diagram"), source)] : [source]));
+    } else if ((m = line.match(/^(#{1,6})\s+(.*)/))) {
+      out.append(inline(h("h" + Math.min(6, m[1].length + 1), {}), m[2]));
+      i++;
+    } else if (line.trim().startsWith("|")) {
+      const table = h("table", {});
+      for (; i < lines.length && lines[i].trim().startsWith("|"); i++) {
+        const cells = lines[i].trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+        if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+        const row = h("tr", {}, cells.map((c) => inline(h(table.rows.length ? "td" : "th", {}), c)));
+        if (table.rows.length) register(row, "row " + cells[0], [...row.children].map((c) => c.textContent).join(", "));
+        table.append(row);
+      }
+      out.append(table);
+    } else if ((m = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/))) {
+      const ordered = /\d/.test(m[2]);
+      const list = h(ordered ? "ol" : "ul", {});
+      const indent = m[1].length;
+      if (ordered) list.start = parseInt(m[2], 10);
+      if (indent) list.style.marginLeft = indent / 2 + "em";
+      while (i < lines.length && (m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/)) && m[1].length === indent && /\d/.test(m[2]) === ordered) {
+        let item = m[3];
+        for (i++; i < lines.length && lines[i].trim() && !special.test(lines[i]); i++) item += " " + lines[i].trim();
+        const entry = inline(h("li", {}), item);
+        register(entry, "item " + entry.textContent, entry.textContent);
+        list.append(entry);
+      }
+      out.append(list);
+    } else {
+      let para = line.trim();
+      for (i++; i < lines.length && lines[i].trim() && !special.test(lines[i]); i++) para += " " + lines[i].trim();
+      out.append(inline(h("p", {}), para));
+    }
+  }
+  return out;
+}
+
+function inline(el, text) {
+  for (const part of text.split(/(`[^`]+`|\*\*[^*]+\*\*)/)) {
+    if (/^`.+`$/.test(part)) el.append(h("code", {}, part.slice(1, -1)));
+    else if (/^\*\*.+\*\*$/.test(part)) el.append(h("strong", {}, part.slice(2, -2)));
+    else if (part) el.append(part);
+  }
+  return el;
+}
+
+const shapes = [["([", "])"], ["[[", "]]"], ["[(", ")]"], ["((", "))"], ["{{", "}}"], ["[/", "/]"], ["[\\", "\\]"], ["[", "]"], ["(", ")"], ["{", "}"], [">", "]"]];
+
+// flowchart reads the nodes and arrows of a mermaid flowchart. Lines it can't
+// read are counted, and the page says so.
+function flowchart(lines) {
+  const nodes = new Map(), edges = [];
+  let depth = 0, title = "", unread = 0;
+  const clean = (t) => t.trim().replace(/^["'/\\]+|["'/\\]+$/g, "").replace(/<br\s*\/?>/gi, " ").trim();
+  function node(s) {
+    const id = s.t.match(/^\s*([\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)*)/u);
+    if (!id) return null;
+    s.t = s.t.slice(id[0].length);
+    const n = nodes.get(id[1]) || { id: id[1], text: id[1], inside: depth > 0 };
+    const shape = shapes.find(([open]) => s.t.startsWith(open));
+    if (shape) {
+      const quoted = s.t.slice(shape[0].length).match(/^\s*"[^"]*"\s*/);
+      const end = s.t.indexOf(shape[1], shape[0].length + (quoted ? quoted[0].length : 0));
+      if (end < 0) return null;
+      n.text = clean(s.t.slice(shape[0].length, end));
+      n.inside = depth > 0;
+      s.t = s.t.slice(end + shape[1].length);
+    }
+    s.t = s.t.replace(/^:::\S+/, "");
+    nodes.set(n.id, n);
+    return n;
+  }
+  function group(s) {
+    const all = [node(s)];
+    while (all[all.length - 1] && /^\s*&/.test(s.t)) {
+      s.t = s.t.replace(/^\s*&/, "");
+      all.push(node(s));
+    }
+    return all.includes(null) ? null : all;
+  }
+  for (const raw of lines) {
+    const line = raw.trim().replace(/;$/, "");
+    if (!line || /^(%%|classDef\s|class\s|style\s|linkStyle\s|direction\s|click\s|flowchart\b|graph\b)/.test(line)) continue;
+    if (/^subgraph\b/.test(line)) {
+      const m = line.match(/^subgraph\s+(?:[^\s[]+\s*\[(.*)\]|(.*))$/);
+      if (m && !title) title = clean(m[1] || m[2] || "");
+      depth++;
+      continue;
+    }
+    if (line === "end") { depth--; continue; }
+    const s = { t: line };
+    let from = group(s);
+    while (from && s.t.trim()) {
+      const plain = s.t.match(/^\s*<?(?:-{2,}[>xo]|-{3,}|={2,}>|={3,}|-\.+->?)\s*(?:\|([^|]*)\|)?/);
+      const named = plain ? null : s.t.match(/^\s*<?(?:--|==|-\.)\s*(.+?)\s*(?:-{2,}>?|={2,}>?|\.+->?)(?=[\s\p{L}\p{N}_])/u);
+      const arrow = plain || named;
+      if (!arrow) { from = null; break; }
+      s.t = s.t.slice(arrow[0].length);
+      const to = group(s);
+      if (to) for (const a of from) for (const b of to) edges.push({ a, b, text: clean(arrow[1] || "") });
+      from = to;
+    }
+    if (!from) unread++;
+  }
+  return { nodes: [...nodes.values()], edges, title, unread };
+}
+
+// drawing draws a use case diagram: who starts a use case on the left, the
+// system's use cases in the middle, the other systems on the right.
+function drawing(lines, register) {
+  const { nodes, edges, title, unread } = flowchart(lines);
+  if (!nodes.some((n) => n.inside)) return null;
+  const svg = (tag, attrs, ...children) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.append(...children);
+    return el;
+  };
+  const row = 62, width = 210, height = 44, left = 20, middle = 370, right = 760;
+  const starts = new Set(edges.filter((e) => !e.a.inside && e.b.inside).map((e) => e.a));
+  const columns = [[left, nodes.filter((n) => !n.inside && starts.has(n))], [middle, nodes.filter((n) => n.inside)], [right, nodes.filter((n) => !n.inside && !starts.has(n))]];
+  const rows = Math.max(...columns.map(([, c]) => c.length));
+  const total = rows * row + 60;
+  const picture = svg("svg", { viewBox: `0 0 ${right + width + 20} ${total}`, width: right + width + 20, role: "group", "aria-label": "Use case diagram" });
+  picture.append(svg("rect", { class: "frame", x: middle - 25, y: 5, width: width + 90, height: total - 10, rx: 6 }), svg("text", { x: middle - 12, y: 25 }, title));
+  for (const [x, column] of columns) column.forEach((n, i) => { n.x = x; n.y = 40 + ((rows - column.length) * row) / 2 + i * row; });
+  const boxes = svg("g", {});
+  for (const n of nodes) {
+    const words = n.text.split(/\s+/), out = [""];
+    for (const w of words) {
+      if ((out[out.length - 1] + " " + w).trim().length > 28 && out.length < 2) out.push(w);
+      else out[out.length - 1] = (out[out.length - 1] + " " + w).trim();
+    }
+    const box = svg("g", {}, svg("rect", { class: n.inside ? "inside" : "outside", x: n.x, y: n.y, width, height, rx: n.inside ? 22 : 3 }),
+      ...out.map((t, i) => svg("text", { x: n.x + width / 2, y: n.y + height / 2 + 5 + (i - (out.length - 1) / 2) * 15, "text-anchor": "middle" }, t.length > 32 ? t.slice(0, 31) + "…" : t)),
+      svg("title", {}, n.text));
+    register(box, (n.inside ? "use case " : "actor ") + n.id, n.text, true);
+    boxes.append(box);
+  }
+  for (const { a, b, text } of edges) {
+    const ay = a.y + height / 2, by = b.y + height / 2;
+    let d, lx, ly = (ay + by) / 2 - 4;
+    if (a.x === b.x) { // between two use cases, e.g. an include
+      const x = a.x + width;
+      d = `M${x} ${ay} C${x + 45} ${ay} ${x + 45} ${by} ${x} ${by}`;
+      lx = x + 8;
+    } else {
+      const [from, to] = a.x < b.x ? [a.x + width, b.x] : [a.x, b.x + width];
+      d = `M${from} ${ay} L${to} ${by}`;
+      lx = (from + to) / 2 - 20;
+    }
+    picture.append(svg("path", { class: "edge", d }), svg("text", { class: "label", x: lx, y: ly }, text));
+  }
+  picture.append(boxes);
+  return h("figure", {}, picture, h("figcaption", { className: "soft" }, "Simplified drawing of the diagram in the file."
+    + (unread ? ` ${unread} line${unread === 1 ? "" : "s"} of its source could not be drawn: check the source below.` : "")));
+}

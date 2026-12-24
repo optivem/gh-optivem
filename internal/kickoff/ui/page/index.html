@@ -5,17 +5,50 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kickoff</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="topbar.css">
+  <link rel="stylesheet" href="nav.css">
+  <link rel="stylesheet" href="chat.css">
+  <link rel="stylesheet" href="diagram.css">
 </head>
 <body>
   <header>
     <h1>Kickoff</h1>
-    <ol id="steps"></ol>
+    <ol id="steps" aria-label="Steps"></ol>
+    <details id="menu"></details>
     <section id="history" tabindex="0" hidden></section>
   </header>
   <p id="notice" role="alert" hidden></p>
-  <main id="main" aria-live="polite"><p>Connecting ...</p></main>
+  <main>
+    <nav id="nav" aria-label="Pages of this step"></nav>
+    <section id="middle" aria-label="What to review">
+      <div id="bar"><div id="tools"></div><div id="approve"></div></div>
+      <p id="notes" hidden></p>
+      <div id="stage"><p class="big soft">Connecting ...</p></div>
+    </section>
+    <aside id="chat" aria-label="Chat with the agent">
+      <div id="list"><div id="hello"></div><div id="messages"></div><div id="work"></div></div>
+      <div id="compose" hidden></div>
+    </aside>
+    <div id="drag" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the chat" aria-valuemin="280" aria-valuemax="640" aria-valuenow="340"></div>
+  </main>
   <pre id="general" hidden></pre>
-  <script src="comments.js"></script>
+  <dialog id="ask" aria-labelledby="askTitle"></dialog>
+  <div id="live" class="sr" role="status"></div>
+  <footer id="status"></footer>
+  <script src="base.js"></script>
+  <script src="dialog.js"></script>
+  <script src="topbar.js"></script>
+  <script src="approve.js"></script>
+  <script src="statusbar.js"></script>
+  <script src="nav_mockups.js"></script>
+  <script src="nav_diagram.js"></script>
+  <script src="chat_messages.js"></script>
+  <script src="chat_work.js"></script>
+  <script src="chat_box.js"></script>
+  <script src="questions.js"></script>
+  <script src="mockups.js"></script>
+  <script src="diagram.js"></script>
+  <script src="layout.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,38 @@
+"use strict";
+// The agent's work in the chat: that it runs and for how long, and how a run
+// ended that did not succeed.
+
+let shownWork = "", workClock = 0;
+
+function drawWork(state) {
+  const key = JSON.stringify([state.status, state.ask, state.agent, state.started, state.chat, state.error]);
+  if (key === shownWork) return;
+  shownWork = key;
+  clearInterval(workClock);
+  $("work").replaceChildren(...workNodes(state));
+}
+
+function workNodes(state) {
+  if (!state.chat) return [];
+  if (state.status === "running") return runningNodes(state);
+  if (state.status !== "failed") return [];
+  if (state.halted) {
+    say("The agent is stopped.");
+    return [h("div", { className: "warn" }, h("p", {}, "You stopped the agent before it was done. Your messages are kept."), button("Start it again", () => answer(current, "retry")))];
+  }
+  const box = h("div", { className: "warn" }, h("strong", {}, "The agent failed"), h("pre", {}, state.error),
+    h("p", {}, "Nothing was committed. Your messages are kept."), button("Try again", () => answer(current, "retry")));
+  box.setAttribute("role", "alert");
+  return [box];
+}
+
+function runningNodes(state) {
+  const time = h("span", {});
+  const tick = () => { time.textContent = state.started ? elapsed(state.started) : ""; };
+  tick();
+  if (state.started) {
+    workClock = setInterval(tick, 1000);
+    say("The agent started.");
+  }
+  return [h("div", { className: "activity" }, h("span", { className: "spin" }), h("strong", {}, state.agent ? "The agent is working" : "The agent starts"), time)];
+}

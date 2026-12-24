@@ -14,29 +14,31 @@ const pages = () => ({
 });
 const list = (...files) => files.map((file, i) => ({ file, title: file, group: "General", start: i === 0 }));
 const all = list("index.html", "order.html");
-const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, mockups: all, comments: [], ...more });
-const onButton = { id: 1, text: "blue", page: "order.html", query: "?state=empty", element: "body > button", label: "Save order", x: 0.5, y: 0.5, state: "new" };
-const marked = (b) => b.document.querySelectorAll("nav button").filter((e) => e.getAttribute("aria-current") === "page").map((e) => e.textContent);
+const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, mockups: all, messages: [], mark: "1", chat: true, ...more });
+const part = { element: "body > button", label: "Save order", x: 0.5, y: 0.5 };
+const onButton = { id: 1, step: "mockup", text: "blue", page: "order.html", query: "?state=empty", targets: [part], state: "queued" };
+const marked = (b) => b.document.querySelectorAll("#nav button").filter((e) => e.getAttribute("aria-current") === "page").map((e) => e.textContent);
 const notice = (b) => (b.document.getElementById("notice").hidden ? "" : b.document.getElementById("notice").textContent);
 
 // A round: the agent runs, and the next review comes with a new question.
 function round(b, change, mockups = all) {
-  const comments = [{ ...onButton, state: "sending" }];
-  b.render(state({ version: 2, status: "running", agent: "ux-prototyper", started: 1, comments }));
+  const messages = [{ ...onButton, state: "sending" }];
+  b.render(state({ version: 2, status: "running", agent: "ux-prototyper", started: 1, messages }));
   change();
-  b.render(state({ version: 3, ask: 2, mockups, comments: [{ ...onButton, state: "answered", reply: "done" }] }));
+  b.render(state({ version: 3, ask: 2, mark: "2", mockups, messages: [{ ...onButton, state: "answered", reply: "done" }] }));
 }
 
 { // The mockup is loaded again after a round, on the same page, address and scroll position.
   const files = pages(), b = browser.open(files);
-  b.render(state({ comments: [onButton] }));
+  b.render(state({ messages: [onButton] }));
   b.mockup().go("order.html?state=empty");
   b.mockup().scroll(b.mockup().root, 700);
   const inner = (m) => m.root.children[0].children[0];
   b.mockup().scroll(inner(b.mockup()), 300);
-  const general = b.document.getElementById("text"), frame = b.document.querySelector("iframe");
-  general.value = "typed";
-  general.oninput();
+  const draft = b.document.getElementById("draft"), frame = b.document.querySelector("iframe");
+  draft.value = "typed";
+  draft.oninput();
+  draft.focus();
   const before = b.loads.length;
   const old = b.mockup();
   round(b, () => {
@@ -55,8 +57,9 @@ function round(b, change, mockups = all) {
   assert.equal(now.root.scrollTop, 700, "the page's scroll position");
   assert.equal(inner(now).scrollTop, 300, "the scroll position of an area in the page");
   assert.deepEqual(marked(b), ["order.html"]);
-  assert.equal(b.document.getElementById("text"), general);
-  assert.equal(general.value, "typed");
+  assert.equal(b.document.getElementById("draft"), draft, "the text box was made again");
+  assert.equal(draft.value, "typed");
+  assert.equal(b.document.activeElement, draft, "the typing position is lost");
   assert.equal(b.document.querySelector("iframe"), frame);
   assert.equal(notice(b), "");
 
@@ -69,13 +72,13 @@ function round(b, change, mockups = all) {
 
 { // The page is gone after the round: the first page opens, and the page says so.
   const b = browser.open(pages());
-  b.render(state({ comments: [onButton] }));
+  b.render(state({ messages: [onButton] }));
   b.mockup().go("order.html?state=empty");
   round(b, () => {}, list("index.html"));
   assert.equal(b.mockup().file, "index.html");
   assert.deepEqual(marked(b), ["index.html"]);
   assert.match(notice(b), /order\.html is gone after the update, so this is the first page/);
-  assert.match(b.document.querySelector(".comments").textContent, /this page is gone.*blue.*done/);
+  assert.match(b.document.getElementById("messages").textContent, /this page is gone.*blue.*done/);
 }
 
 { // The highlight in the list follows a link inside the mockup.
@@ -84,81 +87,105 @@ function round(b, change, mockups = all) {
   assert.deepEqual(marked(b), ["index.html"]);
   b.mockup().go("order.html");
   assert.deepEqual(marked(b), ["order.html"]);
-  assert.equal(b.document.querySelector("a").href, browser.mockups + "/order.html", "the link to its own tab");
-  b.document.querySelectorAll("nav button")[0].click();
+  assert.equal(b.document.querySelector("#tools a").href, browser.mockups + "/order.html", "the link to its own tab");
+  b.document.querySelectorAll("#nav button")[0].click();
   b.settle();
   assert.deepEqual([marked(b), b.mockup().file], [["index.html"], "index.html"]);
 }
 
 { // A pin sits on its element, on its page only, and moves with the scrolling.
+  // A message the agent answered loses it when a newer one comes.
   const b = browser.open(pages());
-  b.render(state({ comments: [onButton, { ...onButton, id: 2, state: "resolved" }, { ...onButton, id: 3, element: "#gone" }, { id: 4, text: "general", x: 0, y: 0, state: "new" }] }));
+  b.render(state({ messages: [{ ...onButton, id: 9, state: "answered" }, { ...onButton, targets: [part, { ...part, element: "#gone" }, { ...part, element: "#list", x: 0, y: 0 }] }, { id: 4, step: "mockup", text: "general", state: "new" }] }));
   assert.deepEqual(b.mockup().pins(), [], "pins of another page");
   b.mockup().go("order.html");
   assert.deepEqual(b.mockup().pins(), [], "pins of the page with another query");
   b.mockup().go("order.html?state=empty");
-  assert.deepEqual(b.mockup().pins(), ["1 200,920"]);
+  assert.deepEqual(b.mockup().pins(), ["… 200,920", "… 0,100"]);
   b.mockup().scroll(b.mockup().root, 700);
-  assert.deepEqual(b.mockup().pins(), ["1 200,220"]);
+  assert.deepEqual(b.mockup().pins(), ["… 200,220", "… 0,-600"]);
 }
 
-async function comment() {
+{ // A message's place opens its page and scrolls to the part.
+  const b = browser.open(pages());
+  b.render(state({ messages: [onButton] }));
+  b.button("Save order · order.html").click();
+  b.settle();
+  assert.equal(b.mockup().file, "order.html");
+  assert.equal(b.mockup().root.scrollTop, 700);
+}
+
+(async () => {
   const b = browser.open(pages());
   b.render(state());
   b.mockup().go("order.html?state=empty");
   b.mockup().scroll(b.mockup().root, 700);
-  const mode = b.button("Comment on the mockup"), box = b.document.querySelector(".comment-box");
-  const click = (y) => b.mockup().fire("click", { clientX: 150, clientY: y });
+  const tryIt = b.button("Try it"), point = b.button("Point at it"), draft = b.document.getElementById("draft");
+  const chips = () => b.document.querySelectorAll("#compose .chip").map((c) => c.textContent);
+  const click = (y, more) => b.mockup().fire("click", { clientX: 150, clientY: y, ...more });
+  const modes = () => [tryIt.getAttribute("aria-pressed"), point.getAttribute("aria-pressed"), b.mockup().shade()].join(" ");
 
-  // Comment mode off: the mockup gets the click, and no box opens.
-  assert.equal(mode.getAttribute("aria-pressed"), "false");
-  assert.equal(b.mockup().shade(), "none");
-  assert.equal(click(210), true, "the mockup did not get the click");
-  assert.equal(box.hidden, true);
-  b.mockup().say({ type: "pick", page: "/order.html", element: "body", label: "", x: 0, y: 0, left: 0, top: 0 });
-  assert.equal(box.hidden, true, "a mockup's own script opened the box");
-
-  // On: the box opens for the clicked element, and the mockup gets no click.
-  mode.click();
-  b.settle();
-  assert.equal(b.mockup().shade(), "block");
+  // Point at it: a click attaches the part, and the mockup gets no click.
+  assert.equal(modes(), "false true block");
+  assert.deepEqual(chips(), ["Whole page · order.html"]);
   assert.equal(click(210), false, "the mockup got the click");
-  assert.equal(box.hidden, false);
-  assert.match(box.querySelector("label").textContent, /order\.html, “Save order”/);
-  const text = box.querySelector("textarea");
-  assert.equal(b.document.activeElement, text);
-  text.value = "make it blue";
-  text.oninput();
-  // A click elsewhere does not throw away the text.
-  click(10);
-  assert.equal(box.querySelector("textarea"), text);
-  assert.equal(box.querySelector("p").hidden, false);
+  assert.deepEqual(chips(), ["Save order×"]);
+  assert.equal(b.document.activeElement, draft);
+  assert.deepEqual(b.mockup().chosen(), ["100,200"]);
+  // Another click replaces it, Ctrl+click adds, and Ctrl+click on it removes.
+  b.mockup().scroll(b.mockup().root, 0);
+  click(150);
+  assert.equal(chips().length, 1);
+  b.mockup().scroll(b.mockup().root, 700);
+  click(210, { ctrlKey: true });
+  assert.equal(chips().length, 2);
+  assert.equal(b.mockup().chosen().length, 2);
+  click(210, { ctrlKey: true });
+  assert.equal(chips().length, 1);
+  b.document.querySelector("#compose .chip button").click();
+  assert.deepEqual(chips(), ["Whole page · order.html"]);
 
-  box.onsubmit({ preventDefault() {} });
+  // Try it, also with Ctrl+I here and in the mockup: the mockup gets the click.
+  tryIt.click();
+  b.settle();
+  assert.equal(modes(), "true false none");
+  assert.equal(click(210), true, "the mockup did not get the click");
+  b.mockup().say({ type: "pick", page: "/order.html", element: "body", label: "", x: 0, y: 0, add: false });
+  assert.deepEqual(chips(), ["Whole page · order.html"], "a mockup's own script attached a part");
+  assert.equal(b.key("i", { ctrlKey: true }), false, "the browser got Ctrl+I too");
+  b.settle();
+  assert.equal(modes(), "false true block");
+  assert.equal(b.mockup().fire("keydown", { key: "i", ctrlKey: true }), false);
+  assert.equal(modes(), "true false none");
+  point.click();
+  b.settle();
+
+  // With the keyboard: the arrow keys go through the parts, Enter attaches.
+  b.mockup().fire("keydown", { key: "ArrowDown" });
+  b.mockup().fire("keydown", { key: "ArrowDown" });
+  assert.equal(b.mockup().fire("keydown", { key: "Enter" }), false);
+  assert.deepEqual(chips(), ["Save order×"]);
+
+  // The message goes to the agent with its page and part.
+  draft.value = "make it blue";
+  draft.oninput();
+  draft.onkeydown({ key: "Enter", preventDefault() {} });
   await new Promise(setImmediate);
-  assert.deepEqual(b.calls, [{ to: "/api/comment", action: "add", text: "make it blue", page: "order.html", query: "?state=empty", element: "body > button", label: "Save order", x: 0.25, y: 0.25 }]);
-  assert.equal(box.hidden, true);
-  b.render(state({ version: 2, comments: [{ ...onButton, x: 0.25, y: 0.25 }] }));
-  assert.deepEqual(b.mockup().pins(), ["1 150,210"]);
+  assert.deepEqual(b.calls, [{ to: "/api/message", action: "send", text: "make it blue", page: "order.html", query: "?state=empty", targets: [part] }]);
+  assert.equal(draft.value, "");
+  assert.deepEqual(chips(), ["Whole page · order.html"]);
 
-  // Off again.
-  mode.click();
-  b.settle();
-  assert.equal(b.mockup().shade(), "none");
-  assert.equal(click(210), true);
-  assert.equal(box.hidden, true);
-
-  // "Commit and stop" sends text that is only on the page along.
-  mode.click();
-  b.settle();
+  // Another page drops the parts: they were on the page before.
   click(210);
-  box.querySelector("textarea").value = "and larger";
-  box.querySelector("textarea").oninput();
-  b.render(state({ version: 3, ask: 2, commits: true, files: ["x"], unfinished: ["docs/mockups/index.html"], commentsFile: "comments.json" }));
-  assert.match(b.document.querySelector(".commits").textContent, /commits 2 files without an approval.*git push.*comments\.json/);
-  b.button("Commit and stop").click();
-  await new Promise(setImmediate);
-  const { to, ask, answer, comment: open } = b.calls.at(-1);
-  assert.deepEqual([to, ask, answer, open.action, open.text], ["/api/answer", 2, "commit", "add", "and larger"]);
-}
-comment().catch((e) => { console.error(e); process.exit(1); });
+  b.mockup().go("index.html");
+  assert.deepEqual(chips(), ["Whole page · index.html"]);
+
+  // Esc in the mockup stops the agent only when the user is in the mockup.
+  b.render(state({ version: 2, status: "running", agent: "ux-prototyper", started: 1 }));
+  draft.focus();
+  b.mockup().say({ type: "escape", page: "/index.html" });
+  assert.equal(b.calls.length, 1, "a mockup's own script stopped the agent");
+  b.document.querySelector("iframe").focus();
+  b.mockup().fire("keydown", { key: "Escape" });
+  assert.equal(b.calls.at(-1).to, "/api/halt");
+})().catch((e) => { console.error(e); process.exit(1); });

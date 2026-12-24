@@ -118,25 +118,12 @@ func onlyHost(host string, next http.Handler) http.Handler {
 
 func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
 	mux := http.NewServeMux()
-	for route, file := range map[string][2]string{
-		"GET /{$}":         {"index.html", "text/html; charset=utf-8"},
-		"GET /app.js":      {"app.js", "text/javascript; charset=utf-8"},
-		"GET /comments.js": {"comments.js", "text/javascript; charset=utf-8"},
-		"GET /style.css":   {"style.css", "text/css; charset=utf-8"},
-	} {
-		mux.HandleFunc(route, func(w http.ResponseWriter, _ *http.Request) {
-			data, err := page.ReadFile("page/" + file[0])
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", file[1])
-			w.Write(data)
-		})
-	}
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { servePage(w, "index.html") })
+	mux.HandleFunc("GET /{file}", func(w http.ResponseWriter, r *http.Request) { servePage(w, r.PathValue("file")) })
 	mux.HandleFunc("GET /api/state", s.withSecret(self, s.getState))
 	mux.HandleFunc("POST /api/answer", s.withSecret(self, s.postAnswer))
-	mux.HandleFunc("POST /api/comment", s.withSecret(self, s.postComment))
+	mux.HandleFunc("POST /api/message", s.withSecret(self, s.postMessage))
+	mux.HandleFunc("POST /api/halt", s.withSecret(self, s.postHalt))
 	mux.HandleFunc("POST /api/mockups", s.withSecret(self, s.postMockups))
 	policy := "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src " + mockupsURL +
 		"; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -146,6 +133,19 @@ func (s *server) reviewHandler(self, mockupsURL string) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// servePage serves one file of the page folder; a new file there needs no
+// change here.
+func servePage(w http.ResponseWriter, name string) {
+	kind := mockupTypes[path.Ext(name)]
+	data, err := page.ReadFile("page/" + name)
+	if err != nil || kind == "" {
+		http.Error(w, "there is no such file on this page", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Write(data)
 }
 
 // withSecret refuses a request without the run's secret, or one another
@@ -239,7 +239,7 @@ var mockupTypes = map[string]string{
 
 // mockupsHandler serves the files in docs/mockups and nothing else: os.Root
 // refuses a path or a link that leads outside the folder, and the folder
-// itself must not be a link. Its pages get the comment script on the way.
+// itself must not be a link. Its pages get the script that points at parts on the way.
 func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -258,7 +258,7 @@ func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
 		}
 		defer root.Close()
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' "+reviewURL)
-		if serveCommented(w, r, root, reviewURL) {
+		if servePointed(w, r, root, reviewURL) {
 			return
 		}
 		if t := mockupTypes[strings.ToLower(path.Ext(r.URL.Path))]; t != "" {

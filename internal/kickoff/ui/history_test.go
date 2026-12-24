@@ -41,7 +41,7 @@ func TestStartingAgainAndCommitAndStopAreInTheHistoryOfTheirStep(t *testing.T) {
 	if err := os.Remove(filepath.Join(p.root, ".git", "index.lock")); err != nil {
 		t.Fatal(err)
 	}
-	v = b.stopWithCommit("", nil)
+	v = b.stopWithCommit("")
 	inOrder(t, history(t, v, kickoff.PhaseMockup), "Nothing was committed, so kickoff did not stop", "Committing the unfinished mockup", `"Kickoff: mockup in progress"`)
 	if !strings.Contains(v.Notes, "Kickoff: mockup in progress") || strings.Contains(v.Notes, "agent finished") {
 		t.Errorf("the page at the end: %q", v.Notes)

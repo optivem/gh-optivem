@@ -608,8 +608,11 @@ type RunOpts struct {
 	// is no such session the headless error is ErrSessionNotFound.
 	SessionID     string
 	ResumeSession string
-	Dir           string
-	Stdin         io.Reader
+	// Input, when set, lets the caller send messages to a headless run while it
+	// works; Stdin is not used then. runInteractive ignores it.
+	Input Input
+	Dir   string
+	Stdin io.Reader
 	// Stdout is the writer the interactive (claude TUI) subprocess pipes
 	// its stdout into. For Detail-level routing in production, Dispatch
 	// passes opts.Out.Detail through this field; tests may pass any
@@ -2485,11 +2488,15 @@ func headlessArgs(opts RunOpts, promptArg string) []string {
 }
 
 func runHeadless(ctx context.Context, opts RunOpts) (RunResult, error) {
-	arg, cleanup, err := materializePrompt(opts.Dir, opts.Prompt)
-	if err != nil {
-		return RunResult{}, err
+	arg := ""
+	if opts.Input == nil {
+		pointer, cleanup, err := materializePrompt(opts.Dir, opts.Prompt)
+		if err != nil {
+			return RunResult{}, err
+		}
+		defer cleanup()
+		arg = pointer
 	}
-	defer cleanup()
 	settingsPath, settingsCleanup, err := materializeSettings(opts.HookSettings)
 	if err != nil {
 		return RunResult{}, err
@@ -2497,11 +2504,19 @@ func runHeadless(ctx context.Context, opts RunOpts) (RunResult, error) {
 	defer settingsCleanup()
 	opts.settingsPath = settingsPath
 	args := headlessArgs(opts, arg)
+	if opts.Input != nil {
+		args = liveArgs(opts)
+	}
 	cmd := exec.CommandContext(ctx, "claude", args...)
 	if opts.Dir != "" {
 		cmd.Dir = opts.Dir
 	}
-	cmd.Stdin = opts.Stdin
+	var talk *live
+	if opts.Input == nil {
+		cmd.Stdin = opts.Stdin
+	} else if talk, err = startLive(cmd, opts.Input); err != nil {
+		return RunResult{}, err
+	}
 
 	// Tee stdout to (a) an in-memory accumulator that parseClaudeStreamJSON
 	// scans for the terminal `type:"result"` event after the run, (b) the
@@ -2516,6 +2531,9 @@ func runHeadless(ctx context.Context, opts RunOpts) (RunResult, error) {
 	textSink, closeText := openEventsTextLog(opts.EventsTextLogPath, opts.Stderr)
 	defer closeText()
 	cmd.Stdout = io.MultiWriter(&captured, eventsSink, textSink)
+	if talk != nil {
+		cmd.Stdout = io.MultiWriter(cmd.Stdout, talk)
+	}
 	cmd.Stderr = opts.Stderr
 	var resumeStderr bytes.Buffer
 	if opts.ResumeSession != "" {
@@ -2539,7 +2557,19 @@ func runHeadless(ctx context.Context, opts RunOpts) (RunResult, error) {
 			Cwd:       dispatchCwd(opts.Dir),
 		}, opts.Stderr)
 	}
+	var talkErr error
+	if talk != nil {
+		if talkErr = talk.begin(opts.Prompt); talkErr != nil {
+			talk.close()
+		}
+	}
 	runErr := cmd.Wait()
+	if talk != nil {
+		talk.end()
+	}
+	if runErr == nil {
+		runErr = talkErr
+	}
 	// Remove the marker only on clean exit: a non-zero subprocess exit
 	// IS a crash signature `doctor --orphans` may want to investigate,
 	// so preserve the file then.
@@ -2552,6 +2582,9 @@ func runHeadless(ctx context.Context, opts RunOpts) (RunResult, error) {
 		return RunResult{}, fmt.Errorf("%w: %s", ErrSessionNotFound, opts.ResumeSession)
 	}
 	usage, resultText := parseClaudeStreamJSON(captured.Bytes())
+	if talk != nil && runErr != nil && resultText != "" {
+		runErr = fmt.Errorf("%s (%w)", resultText, runErr) // shown where the messages are written
+	}
 	if resultText != "" {
 		// The agent's final assistant message is the operator-facing
 		// summary of what the agent did — Phase level. Falls back to
@@ -2927,7 +2960,8 @@ func oneLine(s string, maxLen int) string {
 // `total_cost_usd` fields the single-envelope `--output-format json` mode
 // used to. Only the terminal result event and the `system/init` event
 // (for its `apiKeySource`, recorded on the returned usage) are decoded —
-// other events are inspected only for their `type`.
+// other events are inspected only for their `type`. A run that got messages
+// while it ended has several results: the last one counts.
 //
 // Returns (nil, "") on:
 //   - Empty input (CLI died before emitting result — the surrounding
@@ -2947,6 +2981,8 @@ func parseClaudeStreamJSON(b []byte) (*TokenUsage, string) {
 	// line so a chatty turn doesn't truncate the result event.
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	apiKeySource := ""
+	var last *TokenUsage
+	text := ""
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
@@ -2978,9 +3014,9 @@ func parseClaudeStreamJSON(b []byte) (*TokenUsage, string) {
 		usage := env.Usage
 		usage.TotalCostUSD = env.TotalCostUSD
 		usage.APIKeySource = apiKeySource
-		return &usage, env.Result
+		last, text = &usage, env.Result
 	}
-	return nil, ""
+	return last, text
 }
 
 type execGit struct{}

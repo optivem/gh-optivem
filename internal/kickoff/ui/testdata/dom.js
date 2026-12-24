@@ -14,6 +14,8 @@ class Element {
   }
   // children is one list that follows every change, as in a browser.
   set(nodes) { this.nodes = nodes; this.children.splice(0, Infinity, ...nodes.filter((n) => n instanceof Element)); }
+  get rows() { return this.tagName === "TABLE" ? this.querySelectorAll("tr") : this.height; }
+  set rows(n) { this.height = n; }
   get firstChild() { return this.nodes[0] ?? null; }
   get textContent() { return this.nodes.map((n) => (n instanceof Element ? n.textContent : n)).join(""); }
   set textContent(text) { this.replaceChildren(String(text)); }
@@ -34,10 +36,18 @@ class Element {
     const toggle = (name, on = !all().includes(name)) => { this.className = [...all().filter((c) => c !== name), ...(on ? [name] : [])].join(" "); };
     return { toggle, add: (name) => toggle(name, true), remove: (name) => toggle(name, false), contains: (name) => all().includes(name) };
   }
+  closest(selector) { for (let el = this; el; el = el.parent) if (el.matches(selector)) return el; return null; }
+  addEventListener(type, f) { this["on" + type] = f; }
+  setPointerCapture() {}
+  scrollIntoView() { this.shown = true; }
+  // A <dialog>.
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   click() { if (!this.disabled && this.onclick) this.onclick({ target: this }); }
   focus() { this.ownerDocument.focused = this; }
   // Selectors of tags, .classes and #ids, with spaces between them.
   matches(simple) {
+    if (simple === "*") return true;
     return simple.match(/[.#]?[\w-]+/g).every((p) => (p[0] === "." ? this.classList.contains(p.slice(1)) : p[0] === "#" ? this.id === p.slice(1) : this.tagName === p.toUpperCase()));
   }
   querySelectorAll(selector) {
@@ -49,16 +59,17 @@ class Element {
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
 }
 
-// open loads the real index.html and app.js. run evaluates code inside the
+// open loads the real index.html and every script it names. run evaluates code inside the
 // page, so a test reaches the page's own functions: page.run("render")(state).
 // fetch stands in for the server; with a hash the page polls it.
-exports.open = function open({ hash = "", fetch = () => { throw new Error("this test has no server"); } } = {}) {
+exports.open = function open({ hash = "", window = () => {}, fetch = () => { throw new Error("this test has no server"); } } = {}) {
   const dir = path.join(__dirname, "..", "page");
-  const listeners = {};
+  const listeners = {}, page = { style: {} };
   const make = (tag) => Object.assign(new Element(tag), { ownerDocument: document });
   const document = {
     title: "", focused: null,
     createElement: make, createElementNS: (_, tag) => make(tag),
+    documentElement: { style: { setProperty: (name, value) => { page.style[name] = value; } } },
     getElementById: (id) => document.body.querySelector("#" + id),
     querySelectorAll: (s) => document.body.querySelectorAll(s),
     querySelector: (s) => document.body.querySelector(s),
@@ -78,9 +89,15 @@ exports.open = function open({ hash = "", fetch = () => { throw new Error("this 
   }
   const context = vm.createContext({
     document, fetch, location: { hash }, setTimeout, clearTimeout, clearInterval, console,
+    innerWidth: 1400, addEventListener: (type, f) => window(type, f), removeEventListener: () => {},
     setInterval: (f, ms) => setInterval(f, ms).unref(), // a clock must not keep the test running
   });
   const run = (code) => vm.runInContext(code, context);
-  vm.runInContext(fs.readFileSync(path.join(dir, "app.js"), "utf8"), context, { filename: "app.js" });
-  return { document, html, run, key: (key) => (listeners.keydown || []).forEach((f) => f({ key })) };
+  for (const [, file] of html.matchAll(/<script src="([^"]+)">/g)) vm.runInContext(fs.readFileSync(path.join(dir, file), "utf8"), context, { filename: file });
+  const key = (name, more) => {
+    let page = true;
+    (listeners.keydown || []).forEach((f) => f({ key: name, preventDefault: () => { page = false; }, ...more }));
+    return page;
+  };
+  return { document, html, run, key, style: page.style };
 };

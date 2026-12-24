@@ -8,36 +8,37 @@ const dom = require("./dom.js");
 const mockups = [{ file: "index.html", title: "Home", group: "General", start: true }];
 const pages = () => ({ "index.html": (add) => { add("p", { text: "Hello", box: [0, 0, 100, 20] }); } });
 const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, ...more });
-const review = (more) => state({ mockups, ...more });
+const review = (more) => state({ mockups, mark: "1", chat: true, ...more });
 const texts = (root) => root.querySelectorAll("button").map((b) => b.textContent);
+const again = (b) => b.document.querySelectorAll("#menu button").find((e) => e.textContent.startsWith("Start the mockups again"));
 const settled = () => new Promise((done) => setTimeout(done, 0));
-const main = (page) => page.document.getElementById("main");
-const dropped = /you typed at the last step/;
+const main = (page) => page.document.getElementById("stage");
+const dropped = /you typed and did not send/;
 
 (async () => {
   { // Going back keeps what was typed; replacing the mockups drops it.
     const b = browser.open(pages());
     b.render(review());
-    const type = (text) => { const box = b.document.getElementById("text"); box.value = text; box.oninput(); };
+    const type = (text) => { const box = b.document.getElementById("draft"); box.value = text; box.oninput(); };
     type("faster");
-    b.button("Start the mockups again").click();
+    again(b).click();
     await settled();
     assert.deepEqual([b.calls[0].ask, b.calls[0].answer], [1, "start-over"]);
     b.render(state({ ask: 2, startOver: true, question: "Delete these files (1)?", notes: "  docs/mockups/index.html" }));
     assert.match(main(b).textContent, /docs\/mockups\/index\.html/);
     assert.match(main(b).textContent, dropped);
-    assert.ok(!texts(main(b)).includes("Stop for now"));
+    assert.ok(!texts(b.document.body).some((t) => t.startsWith("Stop for now")));
     b.button("Go back, change nothing").click();
     await settled();
     assert.equal(b.calls[1].answer, "stop");
     b.render(review({ ask: 3 }));
-    assert.equal(b.document.getElementById("text").value, "faster");
+    assert.equal(b.document.getElementById("draft").value, "faster");
 
     b.render(state({ ask: 4, startOver: true, question: "Delete these files (1)?" }));
     b.button("Yes").click();
     await settled();
     b.render(review({ ask: 5, mockupSet: 1 }));
-    assert.equal(b.document.getElementById("text").value || "", "");
+    assert.equal(b.document.getElementById("draft").value || "", "");
     b.render(state({ ask: 6, startOver: true, question: "Delete these files (1)?" }));
     assert.doesNotMatch(main(b).textContent, dropped);
   }
@@ -45,17 +46,17 @@ const dropped = /you typed at the last step/;
   { // While an agent works there is no button.
     const b = browser.open(pages());
     b.render(review({ status: "running", agent: "ux-prototyper", started: 1 }));
-    assert.ok(!texts(b.document.body).includes("Start the mockups again"));
-    b.render(state({ ask: 2, phase: "use-case-diagram", docs: [] }));
-    assert.ok(texts(b.document.body).includes("Start the mockups again"));
+    assert.ok(!again(b));
+    b.render(state({ ask: 2, phase: "use-case-diagram", chat: true, mark: "2", docs: [] }));
+    assert.ok(again(b));
     b.render(state({ ask: 3, phase: "description", docs: [{ path: "docs/product.md", text: "x" }] }));
-    assert.ok(!texts(b.document.body).includes("Start the mockups again"));
+    assert.ok(!again(b));
   }
 
   { // Starting again failed, so nothing was replaced: "Try again" keeps what was typed.
     const b = browser.open(pages());
     b.render(review());
-    const box = b.document.getElementById("text");
+    const box = b.document.getElementById("draft");
     box.value = "faster";
     box.oninput();
     b.render(state({ ask: 2, status: "failed", error: "a file is open" }));
@@ -63,12 +64,12 @@ const dropped = /you typed at the last step/;
     await settled();
     assert.equal(b.calls[0].answer, "retry");
     b.render(review({ ask: 3 }));
-    assert.equal(b.document.getElementById("text").value, "faster", "typed before the failure");
+    assert.equal(b.document.getElementById("draft").value, "faster", "typed before the failure");
   }
 
   { // The command for a folder works: with mockups in place it has to start over.
     const page = dom.open();
-    const text = (more) => page.run("askZip")(state({ askZip: true, ...more })).filter(Boolean).map((e) => e.textContent).join("\n");
+    const text = (more) => page.run("askZip")(state({ askZip: true, ...more })).nodes.map((e) => e.textContent).join("\n");
     assert.match(text({}), /kickoff --ui --mockups <folder>/);
     assert.match(text({ replaces: true }), /kickoff --ui --redo mockup --from-scratch --mockups <folder>/);
   }
@@ -77,7 +78,7 @@ const dropped = /you typed at the last step/;
     const calls = [];
     let answer = { status: 204 };
     const page = dom.open({ fetch: (to, options) => { calls.push({ to, ...options }); return Promise.resolve(answer); } });
-    main(page).append(...page.run("askZip")(state({ ask: 7, askZip: true, maxZip: 100, notes: "refused before" })).filter(Boolean));
+    main(page).append(...page.run("askZip")(state({ ask: 7, askZip: true, maxZip: 100, notes: "refused before" })).nodes);
     const picker = main(page).querySelector("input"), notice = page.document.getElementById("notice");
     assert.deepEqual([picker.type, picker.accept, main(page).querySelectorAll("input").length], ["file", ".zip", 1]);
     assert.match(main(page).textContent, /refused before.*Zip it first.*kickoff --ui --mockups <folder>/s);

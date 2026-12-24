@@ -10,13 +10,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
@@ -32,7 +36,7 @@ const (
 // Answers the page sends.
 const (
 	answerApprove  = "approve"
-	answerFeedback = "feedback"
+	answerFeedback = "feedback" // the queued messages, only through postMessage
 	answerDescribe = "describe"
 	answerRetry    = "retry"
 	answerYes      = "yes"
@@ -83,20 +87,27 @@ type view struct {
 	Status  string `json:"status"`
 	Steps   []step `json:"steps"`
 
-	Phase    kickoff.Phase `json:"phase,omitempty"`
-	Agent    string        `json:"agent,omitempty"`    // the agent that is running
-	Feedback string        `json:"feedback,omitempty"` // what the user told it
-	Started  int64         `json:"started,omitempty"`  // when it started (Unix ms)
-	Error    string        `json:"error,omitempty"`
+	Project string `json:"project"` // the folder's name
+	Branch  string `json:"branch"`  // "" when it is not known
+
+	Phase   kickoff.Phase `json:"phase,omitempty"`
+	Agent   string        `json:"agent,omitempty"`   // the agent that is running
+	Started int64         `json:"started,omitempty"` // when it started (Unix ms)
+	Error   string        `json:"error,omitempty"`
+	Halted  bool          `json:"halted,omitempty"` // it did not fail: the user stopped the agent
+	// Chat says that the step's agent takes messages now, also while it works.
+	Chat bool `json:"chat,omitempty"`
 
 	Describe bool     `json:"describe,omitempty"` // no description yet: ask for one
 	Commits  bool     `json:"commits,omitempty"`  // an approval also commits
 	Files    []string `json:"files,omitempty"`    // what an approval commits; at the end, what the user has to commit
-	// Unfinished is what "Commit and stop" commits; CommentsFile is added to it
-	// when the user typed a comment and did not save it.
-	Unfinished   []string `json:"unfinished,omitempty"`
-	CommentsFile string   `json:"commentsFile,omitempty"`
-	Docs         []doc    `json:"docs,omitempty"`
+	// Unfinished is what "Commit and stop" commits; ChatFile is added to it when
+	// the user typed a message and did not send it.
+	Unfinished []string `json:"unfinished,omitempty"`
+	ChatFile   string   `json:"chatFile,omitempty"`
+	Docs       []doc    `json:"docs,omitempty"`
+	// Mark changes with the content of Mockups or Docs.
+	Mark string `json:"mark,omitempty"`
 	// Written are the use cases that are written already, at the diagram: kickoff
 	// leaves them as they are.
 	Written []string `json:"written,omitempty"`
@@ -115,7 +126,7 @@ type view struct {
 	Notes     string `json:"notes,omitempty"` // what to know before answering, e.g. the files a yes deletes
 
 	MockupsURL string    `json:"mockupsUrl"`
-	Comments   []comment `json:"comments,omitempty"` // on the mockups, of every step
+	Messages   []message `json:"messages,omitempty"` // to the agent, of every step
 	Log        []entry   `json:"log"`
 	MockupSet  int       `json:"mockupSet,omitempty"` // rises when the mockups were started again
 }
@@ -125,8 +136,8 @@ type request struct {
 	Ask    int    `json:"ask"`
 	Answer string `json:"answer"`
 	Text   string `json:"text"`
-	// Comment is the open comment box at the mockups, for "Commit and stop".
-	Comment *commentRequest `json:"comment"`
+	// Message is what is typed in the chat's box, for "Commit and stop".
+	Message *messageRequest `json:"message"`
 
 	upload string // the saved file of answerZip
 }
@@ -160,8 +171,14 @@ type session struct {
 	pending   *pending
 	said      string        // the output since the last answer or agent
 	at        kickoff.Phase // the step the flow works on; "" is none
-	comments  *commentStore
-	uploads   []string // the picked zips that are still on disk
+	chat      *chatStore
+	agent     clauderun.Deliverer     // takes messages for the running agent, nil when none runs
+	halt      context.CancelCauseFunc // stops the running agent, nil when none runs
+	uploads   []string                // the picked zips that are still on disk
+
+	// delivery is locked, before mu, while a message goes to a running agent or
+	// is taken back from it.
+	delivery sync.Mutex
 
 	// What the current attempt already did; only the flow's goroutine uses it.
 	stopped      bool     // the user pressed Stop
@@ -184,16 +201,34 @@ type session struct {
 type lastRun struct {
 	phase    kickoff.Phase
 	feedback string
-	sent     []int // the comments in the feedback
+	other    string // the part of feedback that is no message
+	sent     []int  // the messages it got
 }
 
 func newSession(l kickoff.Layout, mockupsURL string) (*session, error) {
-	comments, err := loadComments(l)
+	chat, err := loadChat(l)
 	if err != nil {
 		return nil, err
 	}
-	return &session{layout: l, out: io.Discard, changed: make(chan struct{}), comments: comments,
-		view: view{Status: statusRunning, MockupsURL: mockupsURL, Comments: comments.list}}, nil
+	return &session{layout: l, out: io.Discard, changed: make(chan struct{}), chat: chat,
+		view: view{Status: statusRunning, MockupsURL: mockupsURL, Messages: chat.list, Project: projectName(l), Branch: branchOf(l)}}, nil
+}
+
+func projectName(l kickoff.Layout) string {
+	root, err := filepath.Abs(l.Root)
+	if err != nil {
+		root = l.Root
+	}
+	return filepath.Base(root)
+}
+
+// branchOf is the current git branch, "" when there is none or git can't say.
+func branchOf(l kickoff.Layout) string {
+	out, err := exec.Command("git", "-C", l.Root, "branch", "--show-current").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // Run runs kickoff with its checkpoints on a local page, which it opens with
@@ -262,8 +297,19 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			}
 		}
 		s.unsend(err)
-		fmt.Fprintf(out, "Kickoff failed: %v\nTry again or stop on the review page.\n", err)
-		s.record(err.Error(), true)
+		if errors.Is(err, errHalted) {
+			s.record("You stopped the agent.", false)
+			made, madeErr := s.madeBefore()
+			if madeErr == nil && made { // there is something to review
+				s.last = nil
+				o, err = s.nextAttempt(o)
+				continue
+			}
+			err = errors.Join(err, madeErr)
+		} else {
+			fmt.Fprintf(out, "Kickoff failed: %v\nTry again or stop on the review page.\n", err)
+			s.record(err.Error(), true)
+		}
 		retry, askErr := s.askRetry(ctx, err)
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
@@ -273,6 +319,9 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 		}
 		if !retry {
 			s.finish(statusStopped, "")
+			if errors.Is(err, errHalted) {
+				return nil
+			}
 			return err
 		}
 		next, prepErr := s.nextAttempt(o)
@@ -282,6 +331,23 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 		}
 		o, err = next, nil
 	}
+}
+
+// madeBefore reports whether the step whose agent was stopped has output to
+// review, from an earlier run of the agent.
+func (s *session) madeBefore() (bool, error) {
+	if s.last == nil {
+		return false, nil
+	}
+	prog, err := kickoff.LoadProgress(s.layout)
+	if err != nil {
+		return false, err
+	}
+	st, err := kickoff.Detect(s.layout, prog)
+	if err != nil {
+		return false, err
+	}
+	return st.Status(s.last.phase).Generated, nil
 }
 
 // showNext gives the view what to do after kickoff, and the steps as the files
@@ -317,12 +383,15 @@ func (s *session) nextAttempt(o kickoff.Options) (kickoff.Options, error) {
 	}
 	if s.last != nil {
 		o.Redo, o.Feedback = s.last.phase, s.last.feedback
-		if len(s.last.sent) > 0 {
-			feedback, err := s.resend(s.last.sent)
-			if err != nil {
-				return o, err
-			}
-			if o.Feedback = feedback; feedback == "" { // all deleted meanwhile
+		messages, err := s.takeQueued(s.last.phase, s.last.sent)
+		if err != nil {
+			return o, err
+		}
+		if len(s.last.sent) > 0 || messages != "" {
+			// The text of its messages is in messages; other feedback, from the
+			// command line, is not repeated by them.
+			o.Feedback = strings.TrimSpace(s.last.other + "\n\n" + messages)
+			if o.Feedback == "" { // all taken back meanwhile
 				o.Redo = ""
 			}
 		}
@@ -344,7 +413,7 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	if r.Phase != kickoff.PhaseDescription {
 		s.feedback = "" // the agent has used it
 	}
-	if err := s.syncComments(); err != nil {
+	if err := s.syncChat(); err != nil {
 		return kickoff.Reply{}, err
 	}
 	v, mark, err := s.reviewView(r)
@@ -357,29 +426,21 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	if r.Problem != "" {
 		v.Notes = r.Problem
 	}
+	chats := r.Phase != kickoff.PhaseDescription
 	answer, err := s.ask(ctx, v, func(shown *view, req request) error {
-		commit := req.Answer == answerCommit && r.Commits && r.Phase != kickoff.PhaseDescription
-		if r.Phase == kickoff.PhaseMockup && req.Answer != answerStop {
-			if err := s.comments.refuseChanged(); err != nil {
-				shown.Comments = slices.Clone(s.comments.list)
+		commit := req.Answer == answerCommit && r.Commits && chats
+		if chats && req.Answer != answerStop {
+			if err := s.chat.refuseChanged(); err != nil {
+				shown.Messages = slices.Clone(s.chat.list)
 				return err
 			}
 		}
 		switch {
-		case req.Answer == answerStop && (r.Phase != kickoff.PhaseDescription || strings.TrimSpace(req.Text) == ""):
+		case req.Answer == answerStop && (chats || strings.TrimSpace(req.Text) == ""):
 			return nil
-		case req.Answer == answerOver && r.Phase != kickoff.PhaseDescription:
+		case req.Answer == answerOver && chats:
 			return nil // it lists the files as they are then
-		case req.Answer == answerFeedback && r.Phase == kickoff.PhaseMockup:
-			if err := s.comments.send(req.Text); err != nil {
-				return err
-			}
-			shown.Comments = slices.Clone(s.comments.list)
-			return nil
-		case req.Answer == answerFeedback && r.Phase != kickoff.PhaseDescription:
-			if strings.TrimSpace(req.Text) == "" {
-				return errors.New("write what should change first")
-			}
+		case req.Answer == answerFeedback && len(s.chat.ids(r.Phase, messageQueued)) > 0:
 			return nil
 		case req.Answer != answerApprove && req.Answer != answerStop && !commit:
 			return fmt.Errorf("%q is not an answer to this step", req.Answer)
@@ -390,22 +451,26 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			return err
 		}
 		if nowMark != mark {
-			mark = nowMark
+			mark, now.Mark = nowMark, nowMark
 			now = keepRunData(now, *shown)
 			now.Ask, now.Unfinished = shown.Ask+1, shown.Unfinished
 			*shown = now
 			return errors.New("the files changed since this page showed them: check the new version, then answer again")
 		}
-		if commit && r.Phase == kickoff.PhaseMockup {
-			err := s.comments.keep(req.Comment, req.Text)
-			shown.Comments = slices.Clone(s.comments.list)
+		if commit && req.Message != nil {
+			err := s.chat.change(func(c *chatStore) error {
+				m := req.Message.message(r.Phase, messageNew)
+				m.Note = "Saved with “Commit and stop”, not sent."
+				return c.add(m)
+			})
+			shown.Messages = slices.Clone(s.chat.list)
 			return err
 		}
-		if commit && strings.TrimSpace(req.Text) != "" {
-			return errors.New("“Commit and stop” does not keep the feedback you typed. Send it, or copy it and clear the box")
+		if req.Answer == answerApprove && req.Message != nil {
+			return errors.New("you wrote a message that was not sent. Send it, or clear it to approve")
 		}
-		if r.Phase == kickoff.PhaseMockup && req.Answer == answerApprove {
-			return s.comments.refuseUnsent()
+		if chats && req.Answer == answerApprove {
+			return s.chat.refuseUnsent(r.Phase)
 		}
 		if r.Phase == kickoff.PhaseDescription && !sameText(req.Text, now.Docs[0].Text) {
 			return kickoff.ReviseDescription(s.layout, req.Text)
@@ -420,11 +485,8 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 		s.approved = true
 		return kickoff.Reply{Answer: kickoff.AnswerApprove}, nil
 	case answerFeedback:
-		s.feedback = strings.TrimSpace(answer.Text)
-		if r.Phase == kickoff.PhaseMockup {
-			s.mu.Lock()
-			s.feedback = s.comments.feedback()
-			s.mu.Unlock()
+		if s.feedback, err = s.takeQueued(r.Phase, nil); err != nil {
+			return kickoff.Reply{}, err
 		}
 		return kickoff.Reply{Answer: kickoff.AnswerFeedback, Feedback: s.feedback}, nil
 	case answerCommit:
@@ -446,36 +508,66 @@ func (s *session) reviewView(r kickoff.Review) (view, string, error) {
 		return view{}, "", err
 	}
 	v.Commits, v.Files, v.Unfinished = r.Commits, r.Files, r.Unfinished
-	// The mark is taken before the content is read, so a change in between is
-	// noticed at the answer.
-	mark := ""
-	if r.Phase != kickoff.PhaseDescription {
-		if mark, err = kickoff.Fingerprint(s.layout, r.Phase); err != nil {
-			return view{}, "", err
-		}
+	if err := s.fillContent(&v); err != nil {
+		return view{}, "", err
 	}
 	if r.Phase == kickoff.PhaseDiagram {
 		if v.Written, err = kickoff.WrittenUseCases(s.layout); err != nil {
 			return view{}, "", err
 		}
 	}
-	for _, f := range kickoff.ReviewFiles(s.layout, r.Phase) {
+	if r.Phase != kickoff.PhaseDescription {
+		v.Chat, v.ChatFile = true, kickoff.ChatFile
+	}
+	return v, v.Mark, nil
+}
+
+// fillContent gives v what its step holds to look at.
+func (s *session) fillContent(v *view) error {
+	var err error
+	// The mark is taken before the content is read, so a change in between is
+	// noticed at the answer.
+	if v.Phase != kickoff.PhaseDescription {
+		if v.Mark, err = kickoff.Fingerprint(s.layout, v.Phase); err != nil {
+			return err
+		}
+	}
+	for _, f := range kickoff.ReviewFiles(s.layout, v.Phase) {
 		data, err := os.ReadFile(s.layout.Abs(f))
 		if err != nil {
-			return view{}, "", fmt.Errorf("read %s: %w", f, err)
+			return fmt.Errorf("read %s: %w", f, err)
 		}
 		v.Docs = append(v.Docs, doc{Path: f, Text: string(data)})
 	}
-	if r.Phase == kickoff.PhaseDescription {
-		return v, v.Docs[0].Text, nil
+	switch v.Phase {
+	case kickoff.PhaseDescription:
+		v.Mark = v.Docs[0].Text
+	case kickoff.PhaseMockup:
+		v.Mockups, err = mockupFiles(s.layout)
 	}
-	if r.Phase == kickoff.PhaseMockup {
-		if v.Mockups, err = mockupFiles(s.layout); err != nil {
-			return view{}, "", err
+	return err
+}
+
+// fillMade is fillContent for a step whose agent runs or failed: it may have
+// made nothing yet.
+func (s *session) fillMade(v *view) error {
+	switch v.Phase {
+	case kickoff.PhaseMockup:
+		pages, err := mockupFiles(s.layout)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && len(pages) == 0 {
+			return nil
 		}
-		v.CommentsFile = kickoff.MockupComments
+		if err != nil {
+			return err
+		}
+	case kickoff.PhaseDiagram:
+		if _, err := os.Stat(s.layout.Abs(s.layout.DiagramFile())); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	default:
+		return nil
 	}
-	return v, mark, nil
+	return s.fillContent(v)
 }
 
 // sameText compares a file with what a browser's text box made of it. An
@@ -550,8 +642,13 @@ func (s *session) askRetry(ctx context.Context, failure error) (bool, error) {
 		steps = now.Steps
 	}
 	s.mu.Lock()
-	v := view{Status: statusFailed, Phase: s.at, Agent: s.view.Agent, Error: failure.Error(), Steps: withStatus(steps, s.at, statusFailed)}
+	v := view{Status: statusFailed, Phase: s.at, Agent: s.view.Agent, Error: failure.Error(), Halted: errors.Is(failure, errHalted), Steps: withStatus(steps, s.at, statusFailed)}
 	s.mu.Unlock()
+	v.Chat = s.last != nil && s.last.phase == v.Phase // its agent failed
+	if err := s.fillMade(&v); err != nil {
+		v.Mockups, v.Docs = nil, nil
+		v.Error += "\n" + err.Error()
+	}
 	answer, err := s.ask(ctx, v, only(answerRetry, answerStop))
 	return answer.Answer == answerRetry, err
 }
@@ -571,11 +668,18 @@ func only(answers ...string) func(*view, request) error {
 func (s *session) ask(ctx context.Context, v view, check func(*view, request) error) (request, error) {
 	s.declined, s.approved = false, false
 	p := &pending{check: check, answer: make(chan request, 1)}
+	var queuedErr error
 	s.show(func(cur *view) {
 		v.Ask = cur.Ask + 1
 		*cur = keepRunData(v, *cur)
 		s.pending = p
+		if cur.Status == statusWaiting { // what waited for the end of the last run
+			queuedErr = s.startRound()
+		}
 	})
+	if queuedErr != nil { // the messages stay, and the user can send them again
+		fmt.Fprintf(s.out, "Warning: the waiting messages were not sent: %v.\n", queuedErr)
+	}
 	select {
 	case r := <-p.answer:
 		return r, nil
@@ -588,6 +692,13 @@ func (s *session) ask(ctx context.Context, v view, check func(*view, request) er
 func (s *session) submit(r request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if r.Answer == answerFeedback {
+		return fmt.Errorf("%q is not an answer to this step", r.Answer)
+	}
+	return s.submitLocked(r)
+}
+
+func (s *session) submitLocked(r request) error {
 	if s.pending == nil || r.Ask != s.view.Ask {
 		return errStale
 	}
@@ -597,11 +708,11 @@ func (s *session) submit(r request) error {
 	}
 	s.pending.answer <- r
 	s.pending, s.said = nil, ""
-	// The question is gone until the flow shows what comes next. The mockups
-	// stay while the agent works on them.
+	// The question is gone until the flow shows what comes next. The content
+	// stays while the agent works on it.
 	next := view{Ask: s.view.Ask, Status: statusRunning, Phase: s.view.Phase, Steps: withStatus(s.view.Steps, s.view.Phase, statusRunning)}
-	if r.Answer == answerFeedback {
-		next.Mockups = s.view.Mockups
+	if r.Answer == answerFeedback || r.Answer == answerRetry && s.view.Chat {
+		next.Mockups, next.Docs, next.Mark, next.Chat = s.view.Mockups, s.view.Docs, s.view.Mark, true
 	}
 	s.view = keepRunData(next, s.view)
 	s.bump()
@@ -661,7 +772,11 @@ func (s *session) wake() {
 
 // keepRunData copies what belongs to the whole run from cur to v.
 func keepRunData(v, cur view) view {
-	v.Version, v.Log, v.MockupsURL, v.Comments = cur.Version, cur.Log, cur.MockupsURL, cur.Comments
+	v.Version, v.Log, v.MockupsURL, v.Messages = cur.Version, cur.Log, cur.MockupsURL, cur.Messages
+	v.Project = cur.Project
+	if v.Branch == "" {
+		v.Branch = cur.Branch
+	}
 	v.MockupSet = cur.MockupSet
 	return v
 }
@@ -690,7 +805,7 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 	if err != nil {
 		return view{}, err
 	}
-	v := view{Status: status, Phase: ph}
+	v := view{Status: status, Phase: ph, Branch: branchOf(s.layout)}
 	if s.earlier == nil { // the first look, before anything can be approved
 		s.earlier = map[kickoff.Phase]kickoff.Approval{}
 		for p, a := range prog.Approvals {
@@ -755,14 +870,22 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 	if !ok {
 		return fmt.Errorf("the review page does not know the agent %q: this is a bug", name)
 	}
-	// Set first, so "Try again" sends the same comments whatever fails below.
-	a.s.asked, a.s.agentRan, a.s.last = true, true, &lastRun{phase: ph, feedback: a.s.feedback, sent: a.s.sending()}
-	err := a.run(ctx, name, ph, vars)
+	// Set first, so "Try again" sends the same messages whatever fails below.
+	last := &lastRun{phase: ph, feedback: a.s.feedback, sent: a.s.sending()}
+	last.other = strings.TrimSpace(strings.TrimSuffix(last.feedback, a.s.sendingFeedback()))
+	a.s.asked, a.s.agentRan, a.s.last = true, true, last
+	ctx, halt := context.WithCancelCause(ctx)
+	defer halt(nil)
+	err := a.run(ctx, name, ph, vars, halt)
+	if err != nil && errors.Is(context.Cause(ctx), errHalted) {
+		err = errHalted
+	}
+	last.sent = a.s.sending() // with the ones it read during its work
 	a.s.endRun(err)
 	return err
 }
 
-func (a shownAgents) run(ctx context.Context, name string, ph kickoff.Phase, vars map[string]string) error {
+func (a shownAgents) run(ctx context.Context, name string, ph kickoff.Phase, vars map[string]string, halt context.CancelCauseFunc) error {
 	v, err := a.s.phaseView(ph, statusRunning)
 	if err != nil {
 		return err
@@ -770,23 +893,22 @@ func (a shownAgents) run(ctx context.Context, name string, ph kickoff.Phase, var
 	if err := a.s.beginRun(); err != nil {
 		return err
 	}
-	if ph == kickoff.PhaseMockup {
-		if v.Mockups, err = shownMockups(a.s.layout); err != nil {
-			return err
-		}
+	if err := a.s.fillMade(&v); err != nil {
+		return err
+	}
+	if len(a.s.last.sent) > 0 {
 		vars = maps.Clone(vars)
-		if vars["feedback"], err = a.s.beginRound(vars["feedback"], a.s.last.sent); err != nil {
-			return err
-		}
+		vars["feedback"] += "\n\n" + replyInstructions
 	}
 	a.s.declined, a.s.approved = false, false
-	v.Agent, v.Feedback, v.Started = name, a.s.feedback, time.Now().UnixMilli()
+	v.Agent, v.Chat, v.Started = name, true, time.Now().UnixMilli()
 	a.s.show(func(cur *view) {
 		v.Ask = cur.Ask
 		*cur = keepRunData(v, *cur)
-		a.s.said = ""
+		a.s.said, a.s.halt = "", halt
 	})
-	if err := a.next.Run(kickoff.WithCommentsGuard(ctx, a.s.guardComments), name, vars); err != nil {
+	ctx = kickoff.WithInput(kickoff.WithChatGuard(ctx, a.s.guardChat), chatInput{a.s})
+	if err := a.next.Run(ctx, name, vars); err != nil {
 		return err
 	}
 	a.s.record(fmt.Sprintf("The %s agent finished.", name), false)

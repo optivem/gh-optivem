@@ -40,7 +40,7 @@ func write(t *testing.T, root, rel, content string) {
 }
 
 // fakeAgents writes what the agents write. fail fails the next run, after it
-// wrote its output.
+// wrote its output. A stopped one writes nothing.
 type fakeAgents struct {
 	t       *testing.T
 	root    string
@@ -48,26 +48,36 @@ type fakeAgents struct {
 	runs    []string // "<agent>: <feedback>"
 	fail    error
 	gate    chan struct{} // when set, an agent runs until it is closed
-	replies string        // what the mockup agent answers to the comments
+	replies string        // what the agent answers to the messages
+	live    *liveAgent    // when set, the next run takes messages while it works
 	remove  string        // a mockup the mockup agent deletes
 }
 
-func (f *fakeAgents) Run(_ context.Context, name string, vars map[string]string) error {
+func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]string) error {
 	f.mu.Lock()
 	f.runs = append(f.runs, name+": "+vars["feedback"])
 	n, err, gate := len(f.runs), f.fail, f.gate
-	replies, remove := f.replies, f.remove
-	f.fail, f.replies, f.remove = nil, "", ""
+	replies, remove, live := f.replies, f.remove, f.live
+	f.fail, f.replies, f.remove, f.live = nil, "", "", nil
 	f.mu.Unlock()
+	if live != nil {
+		live.input = kickoff.InputOf(ctx)
+		live.input.Open(live)
+		defer live.input.Close()
+	}
 	if gate != nil {
-		<-gate
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if replies != "" {
+		write(f.t, f.root, kickoff.AgentReplies, replies)
 	}
 	switch name {
 	case kickoff.AgentPrototyper:
 		write(f.t, f.root, "docs/mockups/index.html", fmt.Sprintf("<h1>version %d</h1>", n))
-		if replies != "" {
-			write(f.t, f.root, kickoff.MockupReplies, replies)
-		}
 		if remove != "" {
 			if err := os.Remove(filepath.Join(f.root, "docs", "mockups", remove)); err != nil {
 				f.t.Error(err)
@@ -141,13 +151,14 @@ type browser struct {
 	base   string
 	secret string
 	view   view
+	agents *fakeAgents
 	done   chan error
 	stop   context.CancelFunc
 }
 
 func (p *project) open() *browser {
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &browser{t: p.t, done: make(chan error, 1), stop: cancel}
+	b := &browser{t: p.t, agents: p.agents, done: make(chan error, 1), stop: cancel}
 	url := make(chan string, 1)
 	go func() {
 		b.done <- Run(ctx, p.opts, func(u string) error { url <- u; return nil })
@@ -295,20 +306,23 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 	}
 }
 
-func TestFeedbackRunsTheAgentAgain(t *testing.T) {
+func TestAMessageRunsTheAgentAgain(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
 	b.mockups()
-	if code, _ := b.answer(answerFeedback, "  "); code != http.StatusBadRequest {
-		t.Fatalf("empty feedback: %d", code)
+	if code, _ := b.post(messageRequest{Action: messageSend, Text: "  "}); code != http.StatusBadRequest {
+		t.Fatalf("an empty message: %d", code)
+	}
+	if code, _ := b.answer("feedback", "x"); code != http.StatusBadRequest {
+		t.Fatalf("feedback without a message: %d", code)
 	}
 	gate := make(chan struct{})
 	p.agents.set(func() { p.agents.gate = gate })
 	first := b.view
-	b.mustAnswer(answerFeedback, "show the seats")
+	b.send("show the seats")
 	for b.until(statusRunning, kickoff.PhaseMockup).Agent == "" {
 	}
-	if v := b.view; v.Agent != kickoff.AgentPrototyper || v.Feedback != oneComment(1, "show the seats") || v.Started == 0 || stepStatuses(v) != "done running todo" {
+	if v := b.view; v.Agent != kickoff.AgentPrototyper || messages(v) != "1 sending: show the seats" || v.Started == 0 || stepStatuses(v) != "done running todo" {
 		t.Errorf("while the agent runs: %+v", v)
 	}
 	b.view = first
@@ -320,7 +334,7 @@ func TestFeedbackRunsTheAgentAgain(t *testing.T) {
 	if _, body := b.request("GET", v.MockupsURL+"/", "", "", nil); !strings.HasPrefix(body, "<h1>version 2</h1>") {
 		t.Errorf("mockup after the feedback: %s", body)
 	}
-	if got := p.agents.ran(); got != kickoff.AgentPrototyper+": (none)\n"+kickoff.AgentPrototyper+": "+oneComment(1, "show the seats")+"\n\n"+replyInstructions {
+	if got := p.agents.ran(); got != kickoff.AgentPrototyper+": (none)\n"+kickoff.AgentPrototyper+": "+oneMessage(1, "show the seats")+"\n\n"+replyInstructions {
 		t.Errorf("agents:\n%s", got)
 	}
 	if got := p.subjects(); got != "scaffold\ndescription" {
@@ -328,9 +342,9 @@ func TestFeedbackRunsTheAgentAgain(t *testing.T) {
 	}
 }
 
-// oneComment is the feedback of one general comment.
-func oneComment(id int, text string) string {
-	return fmt.Sprintf("Comment %d, on the mockups as a whole:\n> %s", id, text)
+// oneMessage is the feedback of one message about the mockups.
+func oneMessage(id int, text string) string {
+	return fmt.Sprintf("Message %d, on the mockups as a whole:\n> %s", id, text)
 }
 
 func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
@@ -338,14 +352,14 @@ func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 	b := p.open()
 	b.mockups()
 	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
-	b.mustAnswer(answerFeedback, "show the seats")
+	b.send("show the seats")
 	v := b.until(statusFailed, kickoff.PhaseMockup)
 	if !strings.Contains(v.Error, "the usage limit is reached") || stepStatuses(v) != "done failed todo" {
 		t.Fatalf("failed view: %+v", v)
 	}
 	b.mustAnswer(answerRetry, "")
 	b.until(statusWaiting, kickoff.PhaseMockup)
-	if got := p.agents.ran(); strings.Count(got, kickoff.AgentPrototyper+": "+oneComment(1, "show the seats")) != 2 {
+	if got := p.agents.ran(); strings.Count(got, kickoff.AgentPrototyper+": "+oneMessage(1, "show the seats")) != 2 {
 		t.Errorf("the retry must repeat the feedback:\n%s", got)
 	}
 
@@ -436,8 +450,11 @@ func TestOnlyThePageCanAnswer(t *testing.T) {
 		if code, _ := b.request("POST", b.base+"/api/answer", tc.secret, approve, tc.change); code != http.StatusForbidden {
 			t.Errorf("%s: answer got %d, want 403", name, code)
 		}
-		if code, _ := b.request("POST", b.base+"/api/comment", tc.secret, `{"action":"add","text":"hi"}`, tc.change); code != http.StatusForbidden {
-			t.Errorf("%s: comment got %d, want 403", name, code)
+		if code, _ := b.request("POST", b.base+"/api/message", tc.secret, `{"action":"send","text":"hi"}`, tc.change); code != http.StatusForbidden {
+			t.Errorf("%s: message got %d, want 403", name, code)
+		}
+		if code, _ := b.request("POST", b.base+"/api/halt", tc.secret, "", tc.change); code != http.StatusForbidden {
+			t.Errorf("%s: halt got %d, want 403", name, code)
 		}
 	}
 	if code, _ := b.request("GET", b.base+"/api/state", "", "", nil); code != http.StatusForbidden {
@@ -740,7 +757,7 @@ func TestEachStepHasItsOwnHistory(t *testing.T) {
 		t.Errorf("a step that did not start has a history:\n%s", got)
 	}
 	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
-	b.mustAnswer(answerFeedback, "show the seats")
+	b.send("show the seats")
 	b.until(statusFailed, kickoff.PhaseMockup)
 	b.mustAnswer(answerRetry, "")
 	b.until(statusWaiting, kickoff.PhaseMockup)
@@ -749,8 +766,8 @@ func TestEachStepHasItsOwnHistory(t *testing.T) {
 
 	inOrder(t, history(t, v, kickoff.PhaseDescription), "Wrote docs/product.md", "Committing the approved description", "Committed ")
 	mockup := history(t, v, kickoff.PhaseMockup)
-	inOrder(t, mockup, "Running the "+kickoff.AgentPrototyper, "The "+kickoff.AgentPrototyper+" agent finished.", "your feedback: Comment 1", "> show the seats",
-		"ERROR the usage limit is reached", "your feedback: Comment 1", "> show the seats", "agent finished.", "Approved mockup", "Committed ")
+	inOrder(t, mockup, "Running the "+kickoff.AgentPrototyper, "The "+kickoff.AgentPrototyper+" agent finished.", "your feedback: Message 1", "> show the seats",
+		"ERROR the usage limit is reached", "your feedback: Message 1", "> show the seats", "agent finished.", "Approved mockup", "Committed ")
 	if n := strings.Count(mockup, "agent finished."); n != 2 {
 		t.Errorf("%d runs finished, want 2 of 3:\n%s", n, mockup)
 	}

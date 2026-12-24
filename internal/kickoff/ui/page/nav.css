@@ -1,0 +1,13 @@
+#nav { padding: 16px 12px; overflow-y: auto; }
+#nav h2 { margin: 0 12px 4px; font-size: 13px; font-weight: 500; color: var(--soft); overflow-wrap: anywhere; }
+#nav h2:not(:first-child) { margin-top: 18px; }
+#nav p { padding: 0 12px; }
+#nav button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 12px; border: 0; font-weight: 400; text-align: left; overflow-wrap: anywhere; background: none; }
+#nav button:hover { background: #f1f2f6; }
+#nav button[aria-current] { background: #e9ebf0; font-weight: 600; }
+#nav .slim { min-height: 34px; }
+@media (max-width: 900px) {
+  #nav { display: flex; flex-wrap: wrap; gap: 4px; max-height: 40vh; }
+  #nav h2 { flex-basis: 100%; margin-top: 4px !important; }
+  #nav button { width: auto; }
+}

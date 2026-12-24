@@ -136,8 +136,8 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	} else if ok {
 		paths = append(paths, ProductFile)
 	}
-	// The approval of the mockups removes the comments on them.
-	moved := []string{LegacyPrototypeDir, MockupComments}
+	// An approval removes the chat about its step.
+	moved := []string{LegacyPrototypeDir, ChatFile}
 	if ph != PhaseMockup {
 		paths = append(paths, o.Layout.DiagramFile())
 		moved = append(moved, LegacyDiagramFile)
@@ -233,7 +233,7 @@ func refuseIgnored(o Options, ph Phase) error {
 
 // filesToApprove lists the files that approving ph will commit, sorted. The
 // approval itself changes the progress file, so that one is always in, and the
-// approval of the mockups removes the comments on them.
+// approval removes the chat about its step.
 func filesToApprove(o Options, ph Phase) ([]string, error) {
 	files, err := phaseFiles(o, ph)
 	if err != nil {
@@ -242,11 +242,11 @@ func filesToApprove(o Options, ph Phase) ([]string, error) {
 	if ph != PhaseDescription && !slices.Contains(files, ProgressFile) {
 		files = append(files, ProgressFile)
 	}
-	if ph == PhaseMockup && !slices.Contains(files, MockupComments) {
-		if committed, err := o.Commits.Tracked(MockupComments); err != nil {
+	if ph != PhaseDescription && !slices.Contains(files, ChatFile) {
+		if committed, err := o.Commits.Tracked(ChatFile); err != nil {
 			return nil, fmt.Errorf("list the %s files to commit: %w", ph, err)
 		} else if committed {
-			files = append(files, MockupComments)
+			files = append(files, ChatFile)
 		}
 	}
 	slices.Sort(files)
@@ -254,18 +254,18 @@ func filesToApprove(o Options, ph Phase) ([]string, error) {
 }
 
 // unfinishedFiles lists the files "Commit and stop" commits at ph, sorted: the
-// uncommitted ones of phaseFiles, and at the mockups the comments on them.
+// uncommitted ones of phaseFiles, and the chat about the step.
 func unfinishedFiles(o Options, ph Phase) ([]string, error) {
 	files, err := phaseFiles(o, ph)
 	if err != nil {
 		return nil, fmt.Errorf("list the unfinished %s files: %w", ph, err)
 	}
-	if ph == PhaseMockup && !slices.Contains(files, MockupComments) {
-		comments, err := o.Commits.Dirty([]string{MockupComments})
+	if ph != PhaseDescription && !slices.Contains(files, ChatFile) {
+		chat, err := o.Commits.Dirty([]string{ChatFile})
 		if err != nil {
 			return nil, fmt.Errorf("list the unfinished %s files: %w", ph, err)
 		}
-		files = append(files, comments...)
+		files = append(files, chat...)
 	}
 	slices.Sort(files)
 	return files, nil
@@ -273,8 +273,8 @@ func unfinishedFiles(o Options, ph Phase) ([]string, error) {
 
 // commitUnfinished commits what "Commit and stop" was asked for, without an
 // approval. problem says why it did not: the user stays at the checkpoint.
-// shown is the list they saw. The comments are left out of the comparison,
-// because they are written while it is shown.
+// shown is the list they saw. The chat is left out of the comparison, because
+// it is written while it is shown.
 func commitUnfinished(o Options, ph Phase, shown []string) (problem string) {
 	failed := func(err error) string {
 		problem := fmt.Sprintf("Nothing was committed, so kickoff did not stop: %v", err)
@@ -288,21 +288,21 @@ func commitUnfinished(o Options, ph Phase, shown []string) (problem string) {
 	if err != nil {
 		return failed(err)
 	}
-	withoutComments := func(files []string) []string {
-		return slices.DeleteFunc(slices.Clone(files), func(f string) bool { return f == MockupComments })
+	withoutChat := func(files []string) []string {
+		return slices.DeleteFunc(slices.Clone(files), func(f string) bool { return f == ChatFile })
 	}
-	if !slices.Equal(withoutComments(files), withoutComments(shown)) {
+	if !slices.Equal(withoutChat(files), withoutChat(shown)) {
 		return failed(errors.New("the files changed while you were reviewing. Check them, then answer again"))
 	}
-	if ph == PhaseMockup && !slices.Contains(files, MockupComments) {
-		exists, err := fileExists(o.Layout.Abs(MockupComments))
+	if ph != PhaseDescription && !slices.Contains(files, ChatFile) {
+		exists, err := fileExists(o.Layout.Abs(ChatFile))
 		if err != nil {
 			return failed(err)
 		}
-		if tracked, err := o.Commits.Tracked(MockupComments); err != nil {
+		if tracked, err := o.Commits.Tracked(ChatFile); err != nil {
 			return failed(err)
 		} else if exists && !tracked {
-			return failed(fmt.Errorf("git ignores %s, which holds your comments. Remove the rule that ignores it (`git check-ignore -v %s` shows it), then answer again", MockupComments, MockupComments))
+			return failed(fmt.Errorf("git ignores %s, which holds your messages. Remove the rule that ignores it (`git check-ignore -v %s` shows it), then answer again", ChatFile, ChatFile))
 		}
 	}
 	if len(files) == 0 {

@@ -50,13 +50,13 @@ func hookAllows(t *testing.T, l Layout, rel string) bool {
 // itself.
 func TestThePrototyperWritesOnlyItsMockupsAndReplies(t *testing.T) {
 	for rel, allowed := range map[string]bool{
-		MockupReplies:                    true,
+		AgentReplies:                     true,
 		MockupsDir + "/new.html":         true,
-		MockupReplies + ".bak":           false,
+		AgentReplies + ".bak":            false,
 		".gh-optivem/kickoff/other.json": false,
 		StoriesDraft + "/001-x.md":       false,
 		MockupsSession:                   false,
-		"docs/mockup-replies.json":       false,
+		"docs/replies.json":              false,
 	} {
 		t.Run(rel, func(t *testing.T) {
 			o, c, _ := newSessionFlow(t)
@@ -74,21 +74,21 @@ func TestThePrototyperWritesOnlyItsMockupsAndReplies(t *testing.T) {
 			}
 		})
 	}
-	if hookAllows(t, Layout{Root: t.TempDir()}, MockupComments) {
-		t.Error("the write hook must keep the agent out of the comments")
+	if hookAllows(t, Layout{Root: t.TempDir()}, ChatFile) {
+		t.Error("the write hook must keep the agent out of the chat")
 	}
 }
 
-// The review page saves a new comment while the agent runs.
-func TestACommentSavedDuringARunIsNotTheAgents(t *testing.T) {
+// The review page saves a new message while the agent runs.
+func TestAMessageSavedDuringARunIsNotTheAgents(t *testing.T) {
 	o, c, _ := newSessionFlow(t)
 	c.edit = func() {
-		if err := WriteMockupComments(o.Layout, []byte("{}")); err != nil {
+		if err := WriteChat(o.Layout, []byte("{}")); err != nil {
 			t.Error(err)
 		}
 	}
 	o.Feedback = "add a footer"
-	page := WithCommentsGuard(context.Background(), func() (bool, error) { return false, nil })
+	page := WithChatGuard(context.Background(), func() (bool, error) { return false, nil })
 	if err := Run(page, o); err != nil {
 		t.Fatal(err)
 	}
@@ -99,32 +99,32 @@ func TestACommentSavedDuringARunIsNotTheAgents(t *testing.T) {
 
 func TestReadReplies(t *testing.T) {
 	l := Layout{Root: t.TempDir()}
-	write(t, l.Root, MockupReplies, "old")
+	write(t, l.Root, AgentReplies, "old")
 	if err := PrepareReplies(l); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadReplies(l); !os.IsNotExist(err) {
 		t.Fatalf("the replies of an earlier round are read: %v", err)
 	}
-	write(t, l.Root, MockupReplies, "new")
+	write(t, l.Root, AgentReplies, "new")
 	if data, err := ReadReplies(l); err != nil || string(data) != "new" {
 		t.Fatalf("%q %v", data, err)
 	}
-	if _, err := os.Stat(l.Abs(MockupReplies)); !os.IsNotExist(err) {
+	if _, err := os.Stat(l.Abs(AgentReplies)); !os.IsNotExist(err) {
 		t.Errorf("the replies stay after they were read: %v", err)
 	}
-	write(t, l.Root, MockupReplies, strings.Repeat("x", maxReplies+1))
+	write(t, l.Root, AgentReplies, strings.Repeat("x", maxReplies+1))
 	if _, err := ReadReplies(l); err == nil || os.IsNotExist(err) {
 		t.Errorf("too large: %v", err)
 	}
 	folder := Layout{Root: t.TempDir()}
-	write(t, folder.Root, MockupReplies+"/x", "in a folder")
+	write(t, folder.Root, AgentReplies+"/x", "in a folder")
 	if _, err := ReadReplies(folder); err == nil || os.IsNotExist(err) {
 		t.Errorf("a folder was read as the replies: %v", err)
 	}
 }
 
-func TestReplacedMockupsLoseTheirComments(t *testing.T) {
+func TestReplacedMockupsLoseTheirChat(t *testing.T) {
 	for name, tc := range map[string]struct {
 		run  func(Options) error
 		kept bool
@@ -143,12 +143,12 @@ func TestReplacedMockupsLoseTheirComments(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			o, _, _ := newSessionFlow(t)
-			write(t, o.Layout.Root, MockupComments, "{}")
+			write(t, o.Layout.Root, ChatFile, "{}")
 			if err := tc.run(o); err != nil {
 				t.Fatal(err)
 			}
-			if kept, err := fileExists(o.Layout.Abs(MockupComments)); err != nil || kept != tc.kept {
-				t.Errorf("comments kept: %v %v", kept, err)
+			if kept, err := fileExists(o.Layout.Abs(ChatFile)); err != nil || kept != tc.kept {
+				t.Errorf("chat kept: %v %v", kept, err)
 			}
 		})
 	}
@@ -169,9 +169,9 @@ func commitAndStop(t *testing.T, o Options) *reviewer {
 func TestCommitAndStop_AFreshCloneStartsANewSession(t *testing.T) {
 	o, c, _ := newSessionFlow(t)
 	id := c.last().SessionID
-	write(t, c.root, MockupComments, `{"next": 1, "comments": []}`)
+	write(t, c.root, ChatFile, `{"next": 1, "messages": []}`)
 	commitAndStop(t, o)
-	if got := gitRun(t, c.root, "show", "--format=%s", "--name-only", "HEAD"); got != "Kickoff: mockup in progress\n\n"+MockupsDir+"/index.html\n"+MockupComments+"\n"+ProgressFile {
+	if got := gitRun(t, c.root, "show", "--format=%s", "--name-only", "HEAD"); got != "Kickoff: mockup in progress\n\n"+MockupsDir+"/index.html\n"+ChatFile+"\n"+ProgressFile {
 		t.Fatalf("the commit holds:\n%s", got)
 	}
 	if got := gitRun(t, c.root, "log", "-p", "--all"); strings.Contains(got, id) {
@@ -202,42 +202,42 @@ func TestCommitAndStop_AFreshCloneStartsANewSession(t *testing.T) {
 	}
 }
 
-func TestTheMockupsApprovalRemovesTheComments(t *testing.T) {
+func TestTheMockupsApprovalRemovesTheChat(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prepare func(o Options)
-		status  string // of the comments in the approval's commit
+		status  string // of the chat in the approval's commit
 	}{
-		"committed":          {func(o Options) { commitAndStop(t, o) }, "D\t" + MockupComments},
-		"committed, changed": {func(o Options) { commitAndStop(t, o); write(t, o.Layout.Root, MockupComments, "newer") }, "D\t" + MockupComments},
+		"committed":          {func(o Options) { commitAndStop(t, o) }, "D\t" + ChatFile},
+		"committed, changed": {func(o Options) { commitAndStop(t, o); write(t, o.Layout.Root, ChatFile, "newer") }, "D\t" + ChatFile},
 		"never committed":    {func(Options) {}, ""},
-		"staged by the user": {func(o Options) { gitRun(t, o.Layout.Root, "add", MockupComments) }, ""},
-		"committed, no list": {func(o Options) { commitAndStop(t, o); os.Remove(o.Layout.Abs(MockupComments)) }, "D\t" + MockupComments},
+		"staged by the user": {func(o Options) { gitRun(t, o.Layout.Root, "add", ChatFile) }, ""},
+		"committed, no list": {func(o Options) { commitAndStop(t, o); os.Remove(o.Layout.Abs(ChatFile)) }, "D\t" + ChatFile},
 		"started again since": {func(o Options) {
 			commitAndStop(t, o)
 			o.Redo, o.FromScratch, o.Yes = PhaseMockup, true, true
 			o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
 			run(t, o)
-		}, "D\t" + MockupComments},
+		}, "D\t" + ChatFile},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o, c, out := newSessionFlow(t)
-			write(t, c.root, MockupComments, "{}")
+			write(t, c.root, ChatFile, "{}")
 			tc.prepare(o)
 			o.Agents = agentFunc(func(string, map[string]string) error { return nil }) // the diagram comes next
 			o.Approve = true
 			out.Reset()
 			run(t, o)
 			commit := gitRun(t, c.root, "log", "-1", "--format=%s", "--name-status", "--grep=approve mockup")
-			if !strings.Contains(commit, "Kickoff: approve mockup") || strings.Contains(commit, MockupComments) != (tc.status != "") || !strings.Contains(commit, tc.status) {
+			if !strings.Contains(commit, "Kickoff: approve mockup") || strings.Contains(commit, ChatFile) != (tc.status != "") || !strings.Contains(commit, tc.status) {
 				t.Errorf("the approval's commit:\n%s", commit)
 			}
-			if exists, err := fileExists(o.Layout.Abs(MockupComments)); err != nil || exists {
-				t.Errorf("the comments stay: %v %v", exists, err)
+			if exists, err := fileExists(o.Layout.Abs(ChatFile)); err != nil || exists {
+				t.Errorf("the chat stay: %v %v", exists, err)
 			}
-			if status := gitRun(t, c.root, "status", "--porcelain", "--", MockupComments); status != "" {
+			if status := gitRun(t, c.root, "status", "--porcelain", "--", ChatFile); status != "" {
 				t.Errorf("status %q", status)
 			}
-			if listed := between(out.String(), "Approving commits", "Approving also"); strings.Contains(listed, MockupComments) != (tc.status != "") && name != "staged by the user" {
+			if listed := between(out.String(), "Approving commits", "Approving also"); strings.Contains(listed, ChatFile) != (tc.status != "") && name != "staged by the user" {
 				t.Errorf("the list before the answer:\n%s", listed)
 			}
 		})
@@ -257,20 +257,20 @@ func ownMockupsFolder(t *testing.T) string {
 	return dir
 }
 
-// Without a commit the approval removes the comments too, and names their
+// Without a commit the approval removes the chat too, and names their
 // removal as left to commit.
-func TestAnApprovalWithNoCommitRemovesTheComments(t *testing.T) {
+func TestAnApprovalWithNoCommitRemovesTheChat(t *testing.T) {
 	o, c, out := newSessionFlow(t)
-	write(t, c.root, MockupComments, "{}")
+	write(t, c.root, ChatFile, "{}")
 	commitAndStop(t, o)
 	o.Agents = agentFunc(func(string, map[string]string) error { return nil })
 	o.Approve, o.NoCommit = true, true
 	run(t, o)
-	if got := between(out.String(), "Files left to commit:", "Running"); !strings.Contains(got, MockupComments) {
+	if got := between(out.String(), "Files left to commit:", "Running"); !strings.Contains(got, ChatFile) {
 		t.Errorf("the removal is not named:\n%s", out)
 	}
-	if exists, err := fileExists(o.Layout.Abs(MockupComments)); err != nil || exists {
-		t.Errorf("the comments stay: %v %v", exists, err)
+	if exists, err := fileExists(o.Layout.Abs(ChatFile)); err != nil || exists {
+		t.Errorf("the chat stay: %v %v", exists, err)
 	}
 }
 
@@ -279,13 +279,13 @@ func TestCommitAndStop_ProblemsKeepTheCheckpoint(t *testing.T) {
 		change  func(o Options)
 		problem string
 	}{
-		"ignored comments": {func(o Options) { write(t, o.Layout.Root, ".gitignore", "*.json\n") }, "git ignores " + MockupComments},
-		"new file":         {func(o Options) { write(t, o.Layout.Root, MockupsDir+"/late.html", "x") }, "the files changed while you were reviewing"},
-		"locked":           {func(o Options) { write(t, o.Layout.Root, ".git/index.lock", "") }, "index.lock"},
+		"ignored chat": {func(o Options) { write(t, o.Layout.Root, ".gitignore", "*.json\n") }, "git ignores " + ChatFile},
+		"new file":     {func(o Options) { write(t, o.Layout.Root, MockupsDir+"/late.html", "x") }, "the files changed while you were reviewing"},
+		"locked":       {func(o Options) { write(t, o.Layout.Root, ".git/index.lock", "") }, "index.lock"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o, c, _ := newSessionFlow(t)
-			write(t, c.root, MockupComments, "{}")
+			write(t, c.root, ChatFile, "{}")
 			before := subjects(t, c.root)
 			var seen []Review
 			o.Reviewer = reviewFunc(func(r Review) Reply {
@@ -310,22 +310,22 @@ type reviewFunc func(Review) Reply
 
 func (f reviewFunc) Review(_ context.Context, r Review) (Reply, error) { return f(r), nil }
 
-// Without the review page nobody else writes the comments, so a change there
-// is the agent's, and it must never be read as the user's comments later.
-func TestAnAgentCantWriteTheComments(t *testing.T) {
-	const forged = `{"next": 2, "comments": [{"id": 1, "text": "forged", "state": "new"}]}`
+// Without the review page nobody else writes the chat, so a change there
+// is the agent's, and it must never be read as the user's messages later.
+func TestAnAgentCantWriteTheChat(t *testing.T) {
+	const forged = `{"next": 2, "messages": [{"id": 1, "text": "forged", "state": "new"}]}`
 	for name, tc := range map[string]struct {
 		had  string // "" for no file
 		edit func(o Options) error
 	}{
-		"creates":  {"", func(o Options) error { return WriteMockupComments(o.Layout, []byte(forged)) }},
-		"replaces": {"mine", func(o Options) error { return WriteMockupComments(o.Layout, []byte(forged)) }},
-		"deletes":  {"mine", func(o Options) error { return os.Remove(o.Layout.Abs(MockupComments)) }},
+		"creates":  {"", func(o Options) error { return WriteChat(o.Layout, []byte(forged)) }},
+		"replaces": {"mine", func(o Options) error { return WriteChat(o.Layout, []byte(forged)) }},
+		"deletes":  {"mine", func(o Options) error { return os.Remove(o.Layout.Abs(ChatFile)) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o, c, _ := newSessionFlow(t)
 			if tc.had != "" {
-				write(t, c.root, MockupComments, tc.had)
+				write(t, c.root, ChatFile, tc.had)
 			}
 			c.edit = func() {
 				if err := tc.edit(o); err != nil {
@@ -333,12 +333,12 @@ func TestAnAgentCantWriteTheComments(t *testing.T) {
 				}
 			}
 			o.Feedback = "add a footer"
-			if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "outside its scope") || !strings.Contains(err.Error(), MockupComments) {
+			if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "outside its scope") || !strings.Contains(err.Error(), ChatFile) {
 				t.Errorf("want an out-of-scope error naming the file, got %v", err)
 			}
-			data, err := ReadMockupComments(o.Layout)
+			data, err := ReadChat(o.Layout)
 			if err != nil || string(data) != tc.had || (data == nil) != (tc.had == "") {
-				t.Errorf("the comments are now %q (%v), want %q", data, err, tc.had)
+				t.Errorf("the chat are now %q (%v), want %q", data, err, tc.had)
 			}
 		})
 	}

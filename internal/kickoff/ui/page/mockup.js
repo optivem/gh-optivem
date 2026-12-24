@@ -1,9 +1,9 @@
 "use strict";
 // Added to every mockup page while kickoff serves it; the files on disk never
-// change. It shows the pins of the comments, lets the user pick what a comment
-// is about, and tells the review page which page is shown, how far it is
-// scrolled and that Esc was pressed. It can do nothing else: the review page checks every message, and
-// a mockup's own scripts could send the same ones.
+// change. It shows where the messages point, lets the user pick a part, and
+// tells the review page which page is shown, how far it is scrolled and that Esc
+// or Ctrl+I was pressed. It can do nothing else: the review page checks every
+// message, and a mockup's own scripts could send the same ones.
 (() => {
   document.currentScript?.remove();
   const review = "REVIEW_ORIGIN";
@@ -13,7 +13,7 @@
 
   const image = document.documentElement.hasAttribute("data-kickoff-image");
   const settle = 3000; // how long a page may take to draw itself, in ms
-  let commenting = false, pins = [], restore = null, wanted = "", sent = "", waiting = false;
+  let pointing = false, pins = [], chosen = [], at = null, restore = null, wanted = null, sent = "", waiting = false;
   const scrollers = new Set(); // elements that were scrolled
 
   const find = (selector) => {
@@ -45,7 +45,7 @@
     Object.assign(el.style, style);
     return el;
   };
-  const host = document.createElement("kickoff-comments");
+  const host = document.createElement("kickoff-pins");
   const whole = { all: "initial", display: "block", position: "fixed", inset: "0", "z-index": "2147483647", "pointer-events": "none" };
   for (const [k, v] of Object.entries(whole)) host.style.setProperty(k, v, "important");
   const layer = host.attachShadow({ mode: "closed" });
@@ -60,19 +60,29 @@
     return image ? (el?.localName === "img" ? el : null) : el;
   }
 
+  const partOf = (part) => (image ? document.querySelector("img") : part.element ? find(part.element) : null);
+
   function draw() {
-    marks.replaceChildren(...pins.flatMap((pin) => {
-      const el = image ? document.querySelector("img") : pin.element && find(pin.element);
-      const box = el?.getBoundingClientRect();
+    const placed = (list, mark) => list.flatMap((part) => {
+      const el = partOf(part), box = el?.getBoundingClientRect();
       if (!box || !box.width || !box.height || el.checkVisibility?.({ visibilityProperty: true }) === false) return [];
-      const found = pin.id === wanted;
-      const mark = make({ position: "fixed", left: box.left + pin.x * box.width + "px", top: box.top + pin.y * box.height + "px",
+      return [mark(part, box)];
+    });
+    const round = (text, part, box, more) => {
+      const mark = make({ position: "fixed", left: box.left + part.x * box.width + "px", top: box.top + part.y * box.height + "px",
         transform: "translate(-50%, -50%)", minWidth: "24px", height: "24px", padding: "0 4px", boxSizing: "border-box", borderRadius: "12px",
-        font: "bold 13px/20px system-ui, sans-serif", textAlign: "center", color: "#fff", border: "2px solid #fff", boxShadow: found ? "0 0 0 4px #f5b301" : "0 1px 4px #0008",
-        background: { answered: "#1d7a46", unanswered: "#b3261e", sending: "#5b6878" }[pin.state] || "#1f5fbf" });
-      mark.textContent = pin.id;
-      return [mark];
-    }));
+        font: "bold 13px/20px system-ui, sans-serif", textAlign: "center", color: "#fff", border: "2px solid #fff", boxShadow: "0 1px 4px #0008", ...more });
+      mark.textContent = text;
+      return mark;
+    };
+    const frame = (box, border) => make({ position: "fixed", boxSizing: "border-box", border, borderRadius: "4px",
+      left: box.left - 3 + "px", top: box.top - 3 + "px", width: box.width + 6 + "px", height: box.height + 6 + "px" });
+    marks.replaceChildren(
+      // On an image the attached part is a place, not all of it.
+      ...placed(chosen, (part, box) => (image ? round("+", part, box, { background: "#1f4fbf" }) : frame(box, "3px solid #1f4fbf"))),
+      ...placed(wanted ? [wanted] : [], (part, box) => (image ? round("", part, box, { background: "#f5b301" }) : frame(box, "4px solid #f5b301"))),
+      ...placed(pins, (pin, box) => round({ answered: "✓", unanswered: "!", new: "!" }[pin.state] || "…", pin, box,
+        { background: { answered: "#17191f", unanswered: "#a32217", new: "#a32217", queued: "#565b69" }[pin.state] || "#1f4fbf" })));
   }
 
   // back scrolls to where the user was. The page may still be drawing itself,
@@ -104,8 +114,7 @@
     waiting = true;
   }
 
-  function pick(x, y) {
-    let el = under(x, y);
+  function pick(el, x, y, add) {
     while (el && selectorOf(el).length > 2000) el = el.parentElement;
     if (!el) return;
     const box = el.getBoundingClientRect();
@@ -113,28 +122,58 @@
     const label = image ? "" : [el.innerText, el.getAttribute("aria-label"), el.getAttribute("alt"), el.getAttribute("placeholder"), el.value]
       .map((t) => (typeof t === "string" ? t.replace(/[\s\p{Cc}]+/gu, " ").trim() : "")).find(Boolean) || "";
     tell({ type: "pick", page: pageOf(), element: image ? "" : selectorOf(el), label: [...label].slice(0, 80).join(""),
-      x: share(x, box.left, box.width), y: share(y, box.top, box.height), left: Math.max(0, x), top: Math.max(0, y) });
+      x: share(x, box.left, box.width), y: share(y, box.top, box.height), add });
   }
 
-  // With comment mode on, the shade gets the clicks. A page's modal dialog lies
+  // step goes to the next part with the arrow keys: what has text of its own, or
+  // can be used.
+  function step(by) {
+    const parts = [...document.body.querySelectorAll("*")].filter((el) => {
+      const box = el.getBoundingClientRect();
+      return box.width && box.height && el.checkVisibility?.({ visibilityProperty: true }) !== false
+        && (/^(a|button|input|select|textarea|img|svg)$/.test(el.localName) || [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
+    });
+    const now = parts.indexOf(at);
+    at = parts[now < 0 ? (by > 0 ? 0 : parts.length - 1) : Math.max(0, Math.min(parts.length - 1, now + by))] || null;
+    at?.scrollIntoView({ block: "nearest", behavior: "instant" });
+    surround(at);
+  }
+
+  function surround(el) {
+    const box = image ? null : el?.getBoundingClientRect();
+    outline.style.display = box ? "block" : "none";
+    if (box) Object.assign(outline.style, { left: box.left + "px", top: box.top + "px", width: box.width + "px", height: box.height + "px" });
+  }
+
+  // While the user points, the shade gets the clicks. A page's modal dialog lies
   // over it, so clicks there are caught on their way to the page.
   for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu"]) {
     addEventListener(type, (e) => {
-      if (!commenting || !e.isTrusted) return;
+      if (!pointing || !e.isTrusted) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (type === "click") pick(e.clientX, e.clientY);
+      if (type === "click") pick(under(e.clientX, e.clientY), e.clientX, e.clientY, Boolean(e.ctrlKey || e.metaKey));
     }, true);
   }
   addEventListener("pointermove", (e) => {
-    if (!commenting) return;
-    const box = image ? null : under(e.clientX, e.clientY)?.getBoundingClientRect();
-    outline.style.display = box ? "block" : "none";
-    if (box) Object.assign(outline.style, { left: box.left + "px", top: box.top + "px", width: box.width + "px", height: box.height + "px" });
+    if (pointing) surround(at = under(e.clientX, e.clientY));
   }, true);
 
-  // The page still gets the key, e.g. to close a dialog of its own.
-  addEventListener("keydown", (e) => { if (e.key === "Escape" && e.isTrusted) tell({ type: "escape", page: pageOf() }); }, true);
+  addEventListener("keydown", (e) => {
+    if (!e.isTrusted) return;
+    // The page still gets this key, e.g. to close a dialog of its own.
+    if (e.key === "Escape") { tell({ type: "escape", page: pageOf() }); return; }
+    const own = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if (e.key.toLowerCase() === "i" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { own(); tell({ type: "mode", page: pageOf() }); return; }
+    if (!pointing) return;
+    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (by) { own(); step(by); return; }
+    if (e.key !== "Enter" && e.key !== " ") return;
+    own();
+    const el = at || (image ? document.querySelector("img") : document.activeElement !== document.body && document.activeElement);
+    const box = el?.getBoundingClientRect?.();
+    if (box) pick(el, box.left + box.width / 2, box.top + box.height / 2, Boolean(e.ctrlKey || e.metaKey));
+  }, true);
 
   // The user goes on by hand: don't pull the page back.
   for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) addEventListener(type, () => { restore = null; }, { capture: true, passive: true });
@@ -152,21 +191,22 @@
   addEventListener("message", (e) => {
     if (e.source !== parent || e.origin !== review || e.data?.type !== "show") return;
     const show = e.data;
-    commenting = show.commenting;
-    shade.style.display = commenting ? "block" : "none";
-    if (!commenting) outline.style.display = "none";
+    if (pointing !== show.pointing) at = null;
+    pointing = show.pointing;
+    shade.style.display = pointing ? "block" : "none";
+    if (!pointing) outline.style.display = "none";
     pins = show.pins;
+    chosen = show.chosen;
     if (show.scroll) {
       restore = { scroll: show.scroll, until: Date.now() + settle };
       setTimeout(later, settle + 100);
     }
     if (show.find) {
       wanted = show.find;
-      const pin = pins.find((p) => p.id === wanted);
-      const el = pin && (image ? document.querySelector("img") : find(pin.element));
+      const el = partOf(wanted);
       if (el && !image) el.scrollIntoView({ block: "center", behavior: "instant" });
-      if (el && image) scrollTo({ top: el.getBoundingClientRect().height * pin.y - innerHeight / 2, behavior: "instant" });
-      setTimeout(() => { wanted = ""; later(); }, 2000);
+      if (el && image) scrollTo({ top: el.getBoundingClientRect().height * wanted.y - innerHeight / 2, behavior: "instant" });
+      setTimeout(() => { wanted = null; later(); }, 2000);
     }
     later();
   });

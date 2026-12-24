@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 const entry = (phase, text, error) => ({ phase, at: 1000, text, error });
 const state = (log) => ({
   version: log.length, ask: 1, status: "waiting", phase: "mockup", commits: true, files: ["docs/mockups/index.html"], log,
-  mockupsUrl: browser.mockups, comments: [], mockups: [{ file: "index.html", title: "Home", group: "General", start: true }],
+  mockupsUrl: browser.mockups, messages: [], mark: "1", chat: true, mockups: [{ file: "index.html", title: "Home", group: "General", start: true }],
   steps: [
     { phase: "description", title: "Description", status: "done" },
     { phase: "mockup", title: "Mockups", status: "waiting" },
@@ -24,11 +24,11 @@ render(state(log));
 const steps = () => document.querySelectorAll("#steps button");
 const open = () => steps().map((s) => s.getAttribute("aria-expanded")).join(" ");
 const statuses = () => $("steps").children.map((s) => s.className).join(" ");
-const box = $("text"), frame = document.querySelector("iframe");
+const box = $("draft"), frame = document.querySelector("iframe");
 box.value = "typed";
 box.oninput();
 const untouched = (when) => {
-  assert.equal($("text"), box, when + ": the feedback box was made again");
+  assert.equal($("draft"), box, when + ": the text box was made again");
   assert.equal(box.value, "typed", when);
   assert.equal(document.querySelector("iframe"), frame, when + ": the mockup was loaded again");
   assert.equal(statuses(), "done waiting done todo", when);
@@ -103,8 +103,7 @@ assert.equal(document.activeElement, frame, "Esc in the mockup with nothing open
 assert.deepEqual(page.calls, [], "a mockup's Esc sent something");
 untouched("Esc in the mockup");
 
-// The section at the bottom is gone; what belongs to no step is on the page.
-assert.doesNotMatch(page.html, /<details|did so far/);
+// What belongs to no step is on the page.
 assert.equal($("general").hidden, false);
 assert.equal($("general").textContent, "Belongs to no step.");
 render(state(log.slice(0, 3)));

@@ -652,8 +652,8 @@ func TestConfiguredUseCasesFolder(t *testing.T) {
 	if got := agentVars(l, "")["diagram-path"]; got != l.DiagramFile() {
 		t.Fatalf("diagram-path var = %q, want %q", got, l.DiagramFile())
 	}
-	if got := agentWriteScope(l)[AgentDiagramWriter]; len(got) != 1 || got[0] != l.DiagramFile() {
-		t.Fatalf("diagram writer scope = %v, want [%s]", got, l.DiagramFile())
+	if got := agentWriteScope(l)[AgentDiagramWriter]; len(got) != 2 || got[0] != l.DiagramFile() || got[1] != AgentReplies {
+		t.Fatalf("diagram writer scope = %v, want %s and the replies", got, l.DiagramFile())
 	}
 	if !strings.Contains(reviewHint(l, PhaseDiagram), l.DiagramFile()) {
 		t.Fatalf("review hint does not name %s: %q", l.DiagramFile(), reviewHint(l, PhaseDiagram))

@@ -1,0 +1,100 @@
+"use strict";
+// The middle of the page where the agent has made nothing to review: the
+// description, the questions about the user's own mockups, and the end. Each
+// view is { nodes, nav, tools }.
+
+const plain = (nodes) => ({ nodes: [h("div", { className: "doc" }, nodes)] });
+const onTerminal = "gh optivem kickoff --ui";
+
+// The text of the description's box, when it is on screen.
+let descriptionBox = null;
+const typedDescription = () => (current.phase === "description" && !current.describe && descriptionBox ? descriptionBox.value : "");
+
+const questionViews = {
+  describe(state) {
+    const box = h("textarea", { id: "text", value: drafts.describe || "", oninput: () => { drafts.describe = box.value; } });
+    return { nav: "Everything else is built on this text.", tools: "Who uses it, what do they do with it, and what is out of scope?",
+      nodes: [h("div", { className: "write" }, h("label", { htmlFor: "text" }, "Your product in a few sentences"), box,
+        h("div", { className: "actions" }, button("Save", () => answer(state, "describe", box.value), "main")))] };
+  },
+
+  description(state) {
+    const file = state.docs[0].text, typed = drafts.description; // { text, file }: what was typed, and the file it was typed over
+    const box = h("textarea", { id: "text", value: typed ? typed.text : file,
+      oninput: () => { drafts.description = { text: box.value, file: typed ? typed.file : file }; } });
+    descriptionBox = box;
+    const changed = !typed || typed.file === file ? null : h("div", { className: "warn" },
+      "The file changed after you started typing. Your text below replaces it when you approve or stop. The file now says:",
+      h("pre", {}, file), button("Use the text of the file", () => { delete drafts.description; redrawMiddle(); }));
+    return { nav: "Everything else is built on this text.", tools: "Who uses it, what do they do with it, and what is out of scope?",
+      nodes: [h("div", { className: "write" }, changed, h("label", { htmlFor: "text" }, "Your product in a few sentences (", h("code", {}, state.docs[0].path), ")"), box)] };
+  },
+
+  question: (state) => plain([h("h2", {}, state.startOver ? "Start the mockups again" : "Your mockups"),
+    state.notes ? h("pre", {}, state.notes) : null, h("p", {}, state.question),
+    h("div", { className: "actions" }, button("Yes", () => answer(state, "yes")), button("No", () => answer(state, "no")), leaveButton(state)), typedNote(state)]),
+
+  askZip,
+
+  failed: (state) => plain([h("h2", {}, "Something went wrong"), h("pre", { className: "error" }, state.error), h("p", {}, "Every step you approved is kept."),
+    h("div", { className: "actions" }, button("Try again", () => answer(state, "retry"), "main"), button("Stop for now", () => answer(state, "stop")))]),
+
+  stopped: (state) => plain([h("h2", {}, "Stopped"), state.notes ? h("pre", {}, state.notes) : null,
+    h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"), h("pre", {}, onTerminal)]),
+
+  done: (state) => plain([h("h2", {}, "All steps are done"),
+    ...(state.next ? [h("p", {}, state.next.text), h("pre", {}, state.next.command)] : []),
+    h("p", {}, (state.commits ? "The commits are only on this computer until you run git push." : "Commit the approved files yourself.") + " You can close this page."),
+    state.files ? h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))) : null,
+    state.notes ? h("p", { className: "error" }, state.notes) : null]),
+
+  gone: () => plain([h("h2", {}, "Kickoff is not running any more"),
+    h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"), h("pre", {}, onTerminal)]),
+
+  // Nothing to review yet.
+  empty(state) {
+    const what = { mockup: "The mockups appear here when the agent has made them.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it." }[state.phase];
+    return { nodes: [h("p", { className: "big soft" }, state.chat && what ? what : "Working ...")] };
+  },
+};
+
+// leaveButton ends the questions: the run, or only "Start the mockups again".
+const leaveButton = (state) => button(state.startOver ? "Go back, change nothing" : "Stop for now", () => answer(state, "stop"));
+
+// typedNote says what replacing the mockups also throws away.
+function typedNote(state) {
+  if (!state.startOver || !hasTyped()) return null;
+  return h("p", {}, "The message you typed and did not send is dropped too, once the mockups are replaced.");
+}
+
+function askZip(state) {
+  const command = onTerminal + (state.replaces ? " --redo mockup --from-scratch" : "") + " --mockups <folder>";
+  const picker = h("input", { type: "file", accept: ".zip", hidden: true, onchange: () => {
+    const [file] = picker.files;
+    picker.value = ""; // so the same file can be picked again
+    if (file) sendZip(state, file, busy);
+  } });
+  const busy = h("p", { hidden: true }, "Sending the file to kickoff on this computer ...");
+  return plain([h("h2", {}, "Pick your mockups"), state.notes ? h("pre", { className: "error" }, state.notes) : null,
+    h("p", {}, "Pick the .zip file that holds them, as images or HTML pages. Is it a folder? Zip it first, or stop kickoff and give the folder in the terminal:"),
+    h("pre", {}, command), picker, busy,
+    h("div", { className: "actions" }, button("Browse ...", () => picker.click(), "main"), leaveButton(state)), typedNote(state)]);
+}
+
+async function sendZip(state, file, busy) {
+  notice("");
+  if (file.size > state.maxZip) {
+    notice(`This file is too large: a zip can be at most ${Math.floor(state.maxZip / 1048576)} MB. Pick another one.`);
+    return;
+  }
+  const buttons = [...document.querySelectorAll("#stage .actions button")];
+  buttons.forEach((b) => { b.disabled = true; });
+  busy.hidden = false;
+  try {
+    await call("/api/mockups?ask=" + state.ask, { method: "POST", type: "application/zip", body: file });
+  } catch (e) {
+    notice(e.status ? e.message : "The file did not arrive. Is it still there, and is the command still running in the terminal?");
+    buttons.forEach((b) => { b.disabled = false; });
+    busy.hidden = true;
+  }
+}

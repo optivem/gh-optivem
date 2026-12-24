@@ -1,25 +1,60 @@
 "use strict";
-// Checks what "Commit and stop" sends and lists at the mockups: text that is
-// only on the page counts too.
+// The menu: "Commit and stop" with the files it commits and text that is only
+// on the page, and when each entry is there.
 const assert = require("node:assert/strict");
-const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+const browser = require("./browser.js");
+const settled = () => new Promise(setImmediate);
 
-const context = vm.createContext({});
-vm.runInContext(fs.readFileSync(path.join(__dirname, "../page/comments.js"), "utf8"), context);
-const plain = (v) => JSON.parse(JSON.stringify(v));
-const typed = (general, writing) => plain(context.typedComments(general, writing));
+(async () => {
+  const b = browser.open({ "index.html": () => {} }), $ = (id) => b.document.getElementById(id);
+  const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "mockup", steps: [], log: [], mockupsUrl: browser.mockups, mark: "1", chat: true, commits: true, messages: [],
+    mockups: [{ file: "index.html", title: "Home", group: "General", start: true }], unfinished: ["docs/mockups/index.html", "gh-optivem-progress.yaml"], chatFile: "gh-optivem-chat.json", ...more });
+  const entries = () => $("menu").querySelectorAll("button").map((e) => e.nodes[0]);
+  const files = () => $("ask").querySelectorAll("li").map((e) => e.textContent);
+  const press = (root, name) => root.querySelectorAll("button").find((e) => e.nodes[0] === name).click();
 
-const place = { page: "a.html", query: "?x", element: "#b", label: "B", x: 0.5, y: 0, after: 2 };
-assert.deepEqual(typed("", null), {});
-assert.deepEqual(typed(" \n", { text: "  ", ...place }), {}, "blank text is no comment");
-assert.deepEqual(typed("faster", null), { text: "faster" });
-assert.deepEqual(typed("faster", { text: "blue", ...place }), { text: "faster", comment: { action: "add", text: "blue", ...place } });
-assert.deepEqual(typed("", { id: 3, text: "darker", state: "new", ...place }), { comment: { action: "edit", id: 3, text: "darker" } });
+  b.render(state());
+  assert.deepEqual(entries(), ["Commit and stop", "Stop for now", "Start the mockups again"]);
+  press($("menu"), "Commit and stop");
+  assert.deepEqual(files(), ["docs/mockups/index.html", "gh-optivem-progress.yaml"]);
+  assert.match($("ask").textContent, /without an approval\. Nothing is pushed/);
+  press($("ask"), "Go back");
+  await settled();
+  assert.deepEqual([b.calls.length, $("ask").open], [0, false]);
 
-const comments = "gh-optivem-mockup-comments.json";
-const files = (unfinished, what) => plain(context.unfinishedFiles({ unfinished, commentsFile: comments }, what));
-assert.deepEqual(files(undefined, {}), [], "nothing to commit");
-assert.deepEqual(files(["docs/mockups/index.html"], {}), ["docs/mockups/index.html"]);
-assert.deepEqual(files(["docs/mockups/index.html", "gh-optivem-progress.yaml"], { text: "x" }), ["docs/mockups/index.html", comments, "gh-optivem-progress.yaml"]);
-assert.deepEqual(files([], { comment: {} }), [comments]);
-assert.deepEqual(files([comments], { text: "x" }), [comments], "listed once");
+  // Typed text goes along, and its file is listed once.
+  const draft = $("draft");
+  draft.value = "and larger";
+  draft.oninput();
+  press($("menu"), "Commit and stop");
+  assert.deepEqual(files(), ["docs/mockups/index.html", "gh-optivem-chat.json", "gh-optivem-progress.yaml"]);
+  press($("ask"), "Commit and stop");
+  await settled();
+  const { to, answer, message } = b.calls[0];
+  assert.deepEqual([to, answer, message.text, message.page], ["/api/answer", "commit", "and larger", "index.html"]);
+  assert.equal(draft.value, "", "it would be sent twice");
+  draft.value = "x";
+  draft.oninput();
+  b.render(state({ version: 2, unfinished: ["gh-optivem-chat.json"] }));
+  press($("menu"), "Commit and stop");
+  assert.deepEqual(files(), ["gh-optivem-chat.json"]);
+
+  // The popup belongs to its question.
+  b.render(state({ version: 3, ask: 2 }));
+  assert.equal($("ask").open, false);
+
+  b.render(state({ version: 4, commits: false }));
+  assert.deepEqual(entries(), ["Stop for now", "Start the mockups again"], "with --no-commit");
+  b.render(state({ version: 5, status: "running", agent: "ux-prototyper", started: 1 }));
+  assert.deepEqual(entries(), []);
+  assert.match($("menu").textContent, /Wait until the agent is done/);
+  b.render(state({ version: 6, status: "failed", error: "x" }));
+  assert.deepEqual(entries(), ["Stop for now"]);
+  b.render(state({ version: 7, phase: "description", mockups: null, chat: false, docs: [{ path: "docs/product.md", text: "A shop" }] }));
+  assert.deepEqual(entries(), ["Stop for now"]);
+  $("text").value = "A shop for books";
+  $("text").oninput();
+  press($("menu"), "Stop for now");
+  await settled();
+  assert.deepEqual([b.calls.at(-1).answer, b.calls.at(-1).text], ["stop", "A shop for books"], "stopping keeps the edited description");
+})().catch((e) => { console.error(e); process.exit(1); });
