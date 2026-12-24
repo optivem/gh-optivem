@@ -13,7 +13,12 @@ const round = button("", () => (stops(current) ? haltAgent() : sendBox()), "roun
 const boxButtons = h("div", { className: "bar" }, hint, round);
 round.id = "send";
 hint.setAttribute("role", "status");
-$("compose").append(boxParts, h("label", { htmlFor: "draft", className: "sr" }, "Message to the agent"), draft, boxButtons);
+// The page records nothing: the computer's own dictation types into the box.
+// It has its own line, so it never takes the place of a hint.
+const dictateWith = /Windows/.test(navigator.userAgent) ? "press Win+H" : /Macintosh/.test(navigator.userAgent) ? "press the dictation key" : "start your computer's own dictation";
+const dictateTip = h("p", { id: "dictate", className: "soft" }, `To speak your message, click into the box and ${dictateWith}.`);
+draft.setAttribute("aria-describedby", "dictate");
+$("compose").append(boxParts, h("label", { htmlFor: "draft", className: "sr" }, "Message to the agent"), draft, boxButtons, dictateTip);
 
 let hinted = "", boxStep = "", sending = false;
 const agentWorks = (state) => state.status === "running" && Boolean(state.agent);

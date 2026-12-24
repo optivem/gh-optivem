@@ -61,8 +61,9 @@ class Element {
 
 // open loads the real index.html and every script it names. run evaluates code inside the
 // page, so a test reaches the page's own functions: page.run("render")(state).
-// fetch stands in for the server; with a hash the page polls it.
-exports.open = function open({ hash = "", window = () => {}, fetch = () => { throw new Error("this test has no server"); } } = {}) {
+// fetch stands in for the server; with a hash the page polls it. userAgent says
+// which browser and system it is.
+exports.open = function open({ hash = "", userAgent = "", window = () => {}, fetch = () => { throw new Error("this test has no server"); } } = {}) {
   const dir = path.join(__dirname, "..", "page");
   const listeners = {}, page = { style: {} };
   const make = (tag) => Object.assign(new Element(tag), { ownerDocument: document });
@@ -88,7 +89,7 @@ exports.open = function open({ hash = "", window = () => {}, fetch = () => { thr
     document.body.append(Object.assign(make(tag), { id, hidden: /\shidden\b/.test(attributes) }));
   }
   const context = vm.createContext({
-    document, fetch, location: { hash }, setTimeout, clearTimeout, clearInterval, console,
+    document, fetch, location: { hash }, navigator: { userAgent }, setTimeout, clearTimeout, clearInterval, console,
     innerWidth: 1400, addEventListener: (type, f) => window(type, f), removeEventListener: () => {},
     setInterval: (f, ms) => setInterval(f, ms).unref(), // a clock must not keep the test running
   });

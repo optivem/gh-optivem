@@ -12,10 +12,11 @@ exports.mockups = mockups;
 // build(add, page) that puts its elements in place with
 // add(tag, { id, text, box: [left, top, width, height], scrollHeight }).
 // A page's height is page.height; a window shows 500 of it.
-exports.open = function open(pages) {
+exports.open = function open(pages, { userAgent } = {}) {
   const calls = [], tasks = [], loads = [];
   const reviewListeners = [];
   const page = dom.open({
+    userAgent,
     window: (type, f) => { if (type === "message") reviewListeners.push(f); },
     fetch: (to, options) => { calls.push({ to, ...(options.body ? JSON.parse(options.body) : {}) }); return Promise.resolve(exports.reply || { status: 204 }); },
   });

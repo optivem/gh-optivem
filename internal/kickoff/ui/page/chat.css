@@ -31,6 +31,7 @@
 #compose textarea { display: block; min-height: 52px; max-height: 30vh; field-sizing: content; padding: 8px 4px; border: 0; outline: 0; resize: none; }
 #compose .bar { display: flex; align-items: center; gap: 6px; }
 #hint { flex: 1; font-size: 13px; line-height: 1.3; }
+#dictate { margin: 6px 0 0; font-size: 13px; line-height: 1.3; }
 .round { flex: none; display: grid; place-items: center; width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 50%; }
 .round.go { background: var(--blue); color: #fff; }
 .round.go:disabled { background: #c9cdd8; opacity: 1; }
