@@ -57,6 +57,8 @@ type Options struct {
 	// Publisher is the project's tracker, for the stories of a use case.
 	// Kickoff itself creates none.
 	Publisher Publisher
+	// Ticket shows the progress on a ticket; nil shows it nowhere.
+	Ticket *ProgressTicket
 	// Confirm asks a yes/no question and gates irreversible actions (creating
 	// the stories of a use case, deleting mockups). It must not be
 	// auto-approvable. Nil (tests) creates the stories, never deletes, and asks
@@ -113,6 +115,9 @@ func Run(ctx context.Context, o Options) error {
 				o.at(st.Next)
 			}
 		}
+		if err == nil && !stop && st.Next != "" {
+			o.showProgress(ctx, prog, st.Next, st.Status(st.Next).Generated)
+		}
 		if err == nil && !stop && askMockups && st.Next == PhaseMockup && !st.Status(PhaseMockup).Generated {
 			askMockups = false
 			if stop, err = offerOwnMockups(o, prog); err == nil && !stop {
@@ -125,6 +130,7 @@ func Run(ctx context.Context, o Options) error {
 				if pendingFeedback != "" {
 					return errors.New("kickoff is done, so no step takes the --feedback: use `gh optivem kickoff --redo use-case-diagram --feedback \"...\"` for the diagram, or `gh optivem use-case narrative UC-NNN --feedback \"...\"` for a use case")
 				}
+				o.showProgress(ctx, prog, "", false)
 				return finish(o, prog, st)
 			case PhaseDescription:
 				err = runDescription(o)
@@ -281,6 +287,7 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 
 	problem := "" // why the last answer did nothing
 	for {
+		o.showProgress(ctx, prog, ph, true)
 		fmt.Fprintf(o.Stdout, "\n%s\n", reviewHint(o.Layout, ph))
 		if err := sayWrittenUseCases(o, ph); err != nil {
 			return false, err
@@ -419,6 +426,7 @@ func remakeDiagram(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 
 // runPhaseAgent runs the phase's agent with feedback.
 func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
+	o.showProgress(ctx, prog, ph, false)
 	if err := o.Agents.Run(withNotices(ctx, o.Stdout), agentFor(ph), agentVars(o.Layout, feedback)); err != nil {
 		return err
 	}

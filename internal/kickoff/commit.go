@@ -118,7 +118,13 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 		if o.NoCommit { // its approval is recorded instead of committed
 			return o.Commits.Dirty([]string{ProductFile, ProgressFile})
 		}
-		return o.Commits.Dirty([]string{ProductFile})
+		paths := []string{ProductFile}
+		if prog, err := LoadProgress(o.Layout); err != nil {
+			return nil, err
+		} else if prog.Ticket != "" { // noted before the first approval
+			paths = append(paths, ProgressFile)
+		}
+		return o.Commits.Dirty(paths)
 	}
 	paths := []string{ProgressFile, MockupsDir}
 	prog, err := LoadProgress(o.Layout)
@@ -464,6 +470,7 @@ func approveDescription(ctx context.Context, o Options, prog *Progress, given bo
 	if ok, err := prog.descriptionApproved(o.Layout); err != nil || ok {
 		return false, err
 	}
+	o.showProgress(ctx, prog, PhaseDescription, true)
 	if !o.canAsk() {
 		if !given {
 			if !*approveBudget {

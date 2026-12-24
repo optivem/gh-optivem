@@ -80,6 +80,11 @@ you answer, and never pushes. --no-commit records the approvals of that run but
 leaves the commits to you. Approvals are recorded in gh-optivem-progress.yaml.
 Editing approved content later marks that phase and every later one as needing re-approval.
 
+In a project with a GitHub tracker one ticket shows the three steps and how far
+each is. It is created with the first step and closed when the diagram is
+approved. It only shows the progress: editing or closing it changes nothing in
+kickoff, and a failed update is reported without stopping it.
+
 --ui asks the same questions on a page in your browser instead of the terminal:
 you see the steps, review the description, mockups and diagram there,
 and approve or send feedback. The page is served only on this computer, for as
@@ -323,6 +328,7 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 			Stderr: cmd.ErrOrStderr(),
 		},
 		Publisher: pub,
+		Ticket:    kickoff.NewProgressTicket(pub),
 		Confirm: func(prompt string) (bool, error) {
 			return approval.Confirm(resolved, approval.CategoryHuman, os.Stdin, cmd.OutOrStdout(), prompt)
 		},

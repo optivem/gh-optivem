@@ -22,8 +22,9 @@ type Approval struct {
 	Fingerprint string `yaml:"fingerprint"`
 }
 
-// Progress is the committed gh-optivem-progress.yaml. It stores only
-// approvals; every other fact about progress is derived from the files.
+// Progress is the committed gh-optivem-progress.yaml. It stores the approvals
+// and the number of the progress ticket; every other fact about progress is
+// derived from the files.
 type Progress struct {
 	Approvals map[string]Approval `yaml:"approvals,omitempty"`
 	// Description records the approval of docs/product.md under --no-commit.
@@ -44,6 +45,8 @@ type Progress struct {
 	// from mockups that were changed since. Approving one, or writing it
 	// again, takes it off the list.
 	OldMockups []string `yaml:"use-cases-from-old-mockups,omitempty"`
+	// Ticket is the ticket that shows the progress, as owner/repo#number.
+	Ticket string `yaml:"progress-ticket,omitempty"`
 }
 
 // LoadProgress reads the progress file. A missing file is an empty Progress;
@@ -94,7 +97,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 && p.Description == nil && len(p.UseCases) == 0 && len(p.OldMockups) == 0 {
+	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 && p.Description == nil && len(p.UseCases) == 0 && len(p.OldMockups) == 0 && p.Ticket == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}
@@ -296,7 +299,7 @@ func (p *Progress) descriptionApproved(l Layout) (bool, error) {
 // use cases: their approvals hold as long as their files are the same.
 func (p *Progress) withNewMockups(l Layout, ready bool) (Progress, error) {
 	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, MockupGenerated: ready,
-		UseCases: maps.Clone(p.UseCases), OldMockups: slices.Clone(p.OldMockups)}
+		UseCases: maps.Clone(p.UseCases), OldMockups: slices.Clone(p.OldMockups), Ticket: p.Ticket}
 	if a, ok := p.Approvals[legacyUseCases]; ok {
 		next.Approvals[legacyUseCases] = a
 	}

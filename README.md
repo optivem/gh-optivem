@@ -159,6 +159,8 @@ gh optivem implement <issue>
 
 Then go on with the next use case, as in step 4.
 
+In a project with a GitHub tracker, kickoff also shows its three steps on one ticket, so you can see from the board or your phone how far it is. See [kickoff in the CLI reference](docs/cli-reference.md#your-own-product-kickoff).
+
 Useful at any point:
 
 ```bash
