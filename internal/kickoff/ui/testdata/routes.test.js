@@ -163,3 +163,33 @@ function start(more) {
   b.mockup().say({ type: "next", page: "/done.html", element: "count" });
   assert.equal(b.words(), "Next: click Quantity");
 }
+
+{ // In a modal dialog the mark lies over the dialog, and nothing behind the
+  // dialog is marked. The words stay, also in a browser that can't draw it.
+  for (const broken of [false, true]) {
+    const b = start();
+    b.press("Place Order");
+    b.mockup().go("book.html");
+    const m = b.mockup(), parts = m.root.children[0].children;
+    if (broken) m.root.children.at(-1).showPopover = () => { throw new Error("no popovers"); };
+    assert.equal(m.raised, undefined);
+    const dialog = m.add("dialog", { id: "sure", box: [0, 0, 300, 300] });
+    dialog.modal = true;
+    m.changed();
+    b.settle();
+    assert.equal(m.next(), "", "a part behind the dialog is marked");
+    assert.equal(b.words(), "Next: click Quantity");
+    dialog.append(parts.find((el) => el.id === "count"));
+    m.changed();
+    b.settle();
+    assert.equal(m.next(), "0,60");
+    assert.equal(m.raised, broken ? undefined : 1, "the marks are raised once per dialog");
+    dialog.modal = false;
+    m.changed();
+    b.settle();
+    dialog.modal = true;
+    m.changed();
+    b.settle();
+    assert.equal(m.raised, broken ? undefined : 2);
+  }
+}

@@ -64,13 +64,13 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 	git(t, p.root, "add", "staged.txt")
 	b := p.open()
 	v := b.mockups()
-	const mockupsOnly = "docs/mockups/index.html," + kickoff.ProgressFile
+	const mockupsOnly = "docs/mockups/index.html," + kickoff.RoutesFile + "," + kickoff.ProgressFile
 	if strings.Join(v.Unfinished, ",") != mockupsOnly || v.ChatFile != kickoff.ChatFile {
 		t.Fatalf("the files before any message: %+v", v)
 	}
 	p.agents.set(func() { p.agents.replies = `{"1": "It is blue."}` })
 	b.mustPost(onButton)
-	const withChat = "docs/mockups/index.html," + kickoff.ChatFile + "," + kickoff.ProgressFile
+	const withChat = "docs/mockups/index.html," + kickoff.RoutesFile + "," + kickoff.ChatFile + "," + kickoff.ProgressFile
 	if v = b.until(statusWaiting, kickoff.PhaseMockup); strings.Join(v.Unfinished, ",") != withChat {
 		t.Fatalf("the files with a message: %+v", v)
 	}

@@ -148,10 +148,10 @@ func recordPlaced(l Layout, prog *Progress, asIs bool) error {
 
 // useAsIs records that the mockups are ready for approval without an agent.
 func useAsIs(l Layout, prog *Progress, asIs bool) error {
-	if !asIs || prog.MockupGenerated {
+	if !asIs || prog.MockupGenerated && !prog.MockupsByAgent {
 		return nil
 	}
-	prog.MockupGenerated = true
+	prog.MockupGenerated, prog.MockupsByAgent = true, false
 	return prog.Save(l)
 }
 

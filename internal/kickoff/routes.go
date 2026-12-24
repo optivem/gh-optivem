@@ -2,12 +2,14 @@ package kickoff
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -251,4 +253,72 @@ func sayRouteProblems(o Options, ph Phase) error {
 		fmt.Fprintf(o.Stdout, "These mockups come without a list of use cases (%s).\n", RoutesFile)
 	}
 	return nil
+}
+
+// lostRoutes says why the use cases of mockups the agent made or changed can't
+// be used, nil when they can or when the mockups need none.
+func lostRoutes(l Layout, prog *Progress) (lost, err error) {
+	if !prog.MockupsByAgent {
+		return nil, nil
+	}
+	if has, err := HasMockups(l); err != nil || !has {
+		return nil, err
+	}
+	_, lost = ReadRoutes(l)
+	return lost, nil
+}
+
+func notApprovable(lost error) error {
+	if lost == nil {
+		return nil
+	}
+	return fmt.Errorf("the mockups are not approved, their list of use cases is lost: %w (run `gh optivem kickoff` without --approve, and the agent writes it again)", lost)
+}
+
+// restoreRoutes runs the mockup agent again when its list of use cases is lost,
+// e.g. because its last run failed on that. With --approve it is an error: the
+// user has not seen what the agent would make. willRun says that the agent runs
+// anyway.
+func restoreRoutes(ctx context.Context, o Options, prog *Progress, status PhaseStatus, willRun, approve bool) error {
+	if status.Phase != PhaseMockup || !status.Generated || willRun {
+		return nil
+	}
+	lost, err := lostRoutes(o.Layout, prog)
+	if err != nil || lost == nil {
+		return err
+	}
+	if approve {
+		return notApprovable(lost)
+	}
+	fmt.Fprintf(o.Stdout, "The use cases of the mockups are lost: %v.\n", lost)
+	sayAgentRuns(o, AgentPrototyper, "")
+	return runPhaseAgent(ctx, o, prog, PhaseMockup, "The list of use cases is lost. Write "+RoutesFile+" again for the mockups as they are, and change nothing else.")
+}
+
+// notingTheAgent records MockupsByAgent before the agent runs, so it is known
+// however the run ends, and takes it back when a failed run changed nothing.
+func notingTheAgent(l Layout, prog *Progress, run func() error) func() error {
+	return func() error {
+		if prog.MockupsByAgent {
+			return run()
+		}
+		before, err := mockupHashes(l)
+		if err != nil {
+			return err
+		}
+		prog.MockupsByAgent = true
+		if err := prog.Save(l); err != nil {
+			return err
+		}
+		failure := run()
+		if failure == nil {
+			return nil
+		}
+		after, err := mockupHashes(l)
+		if err == nil && maps.Equal(before, after) {
+			prog.MockupsByAgent = false
+			err = prog.Save(l)
+		}
+		return errors.Join(failure, err)
+	}
 }

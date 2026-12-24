@@ -1,21 +1,22 @@
 package ui
 
 import (
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
+// goodRoutes fits any mockups with an index.html.
+const goodRoutes = `{"actors":[{"name":"Member","useCases":[{"title":"Book Class","route":[{"screen":"index.html"}]}]}]}`
+
 // The page gets the use cases with what is wrong in them, also after a round of
 // the agent, and shows mockups without a list as before.
 func TestThePageGetsTheCheckedUseCases(t *testing.T) {
-	const good = `{"actors":[{"name":"Member","useCases":[{"title":"Book Class","route":[{"screen":"index.html"}]}]}]}`
 	p := describedProject(t)
 	own := t.TempDir()
 	write(t, own, "index.html", "<h1>mine</h1>")
-	write(t, own, "use-cases.json", strings.Replace(good, "index.html", "gone.html", 1))
+	write(t, own, "use-cases.json", strings.Replace(goodRoutes, "index.html", "gone.html", 1))
 	p.opts.Mockups, p.opts.MockupsAsIs = own, true
 	b := p.open()
 	v := b.until(statusWaiting, kickoff.PhaseMockup)
@@ -30,17 +31,21 @@ func TestThePageGetsTheCheckedUseCases(t *testing.T) {
 	if v = b.until(statusRunning, kickoff.PhaseMockup); v.Routes == nil {
 		t.Error("the use cases are gone while the agent works")
 	}
-	write(t, p.root, kickoff.RoutesFile, good)
+	write(t, p.root, kickoff.RoutesFile, goodRoutes)
 	close(gate)
 	if v = b.until(statusWaiting, kickoff.PhaseMockup); v.Routes == nil || len(v.RouteProblems) != 0 {
 		t.Errorf("after the round: routes %+v, problems %q", v.Routes, v.RouteProblems)
 	}
+}
 
-	if err := os.Remove(p.opts.Layout.Abs(kickoff.RoutesFile)); err != nil {
-		t.Fatal(err)
-	}
-	b.answer(answerApprove, "") // refused, it shows the changed files
-	if v = b.until(statusWaiting, kickoff.PhaseMockup); v.Routes != nil || len(v.Mockups) != 1 {
-		t.Errorf("without the list: routes %+v, mockups %+v", v.Routes, v.Mockups)
+// The user's own mockups, used as they are, are shown without a list.
+func TestThePageShowsOwnMockupsWithoutUseCases(t *testing.T) {
+	p := describedProject(t)
+	own := t.TempDir()
+	write(t, own, "index.html", "<h1>mine</h1>")
+	p.opts.Mockups, p.opts.MockupsAsIs = own, true
+	b := p.open()
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); v.Routes != nil || len(v.RouteProblems) != 0 || len(v.Mockups) != 1 {
+		t.Errorf("routes %+v, problems %q, mockups %+v", v.Routes, v.RouteProblems, v.Mockups)
 	}
 }

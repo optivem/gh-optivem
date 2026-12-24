@@ -35,7 +35,7 @@ func TestRun_ListsTheFilesBeforeEachAnswer(t *testing.T) {
 	const list = "Approving commits these files (they are not pushed):\n"
 	for subject, want := range map[string]string{
 		"the description":      "  docs/product.md\n\n",
-		"the mockups":          "  docs/mockups/ (5 files)\n  gh-optivem-progress.yaml\n\n",
+		"the mockups":          "  docs/mockups/ (6 files)\n  gh-optivem-progress.yaml\n\n",
 		"the use case diagram": "  docs/use-cases/use-cases.md\n  gh-optivem-progress.yaml\n\n",
 	} {
 		before, _, ok := strings.Cut(out.String(), "What do you think of "+subject+"?")
@@ -95,7 +95,7 @@ func TestRun_NoCommitThenALaterRunCommitsWhatWaits(t *testing.T) {
 	if q := between(out.String(), "What do you think", ">"); strings.Contains(q, "commit") || strings.Contains(out.String(), "Approving commits") {
 		t.Errorf("the question mentions a commit:\n%s", out.String())
 	}
-	if got := between(out.String(), "Approved mockup", "What do you think"); !strings.Contains(got, "Files left to commit:\n  docs/mockups/index.html\n  docs/product.md\n  gh-optivem-progress.yaml\n") {
+	if got := between(out.String(), "Approved mockup", "What do you think"); !strings.Contains(got, "Files left to commit:\n  docs/mockups/index.html\n  docs/mockups/use-cases.json\n  docs/product.md\n  gh-optivem-progress.yaml\n") {
 		t.Errorf("the files left to commit are not named:\n%s", got)
 	}
 

@@ -62,6 +62,9 @@ exports.open = function open(pages) {
       });
       el.style.setProperty = (name, value) => { el.style[name] = value; };
       return Object.assign(el, {
+        contains: (other) => { for (let at = other; at; at = at.parent) if (at === el) return true; return false; },
+        // The top layer: an element that is shown last lies over the others.
+        showPopover: () => { win.raised = (win.raised || 0) + 1; }, hidePopover: () => {},
         getBoundingClientRect: () => box(el),
         scrollIntoView: () => root.scrollTo({ top: el.box[1] - 200 }),
         attachShadow: () => (win.layer = extend(new Element("shadow"))),
@@ -98,7 +101,7 @@ exports.open = function open(pages) {
         currentScript: null, documentElement: root, body, scrollingElement: root,
         get activeElement() { return body; },
         createElement: (tag) => extend(new Element(tag)), querySelector: find,
-        querySelectorAll: (s) => parts.filter((el) => "#" + el.id === s),
+        querySelectorAll: (s) => parts.filter((el) => (s.startsWith(":modal") ? el.modal : "#" + el.id === s)),
         elementsFromPoint: (x, y) => [...parts.filter((el) => { const b = box(el); return x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height; }).reverse(), body],
       },
       Element, CSS: { escape: (s) => s }, location: url, innerHeight: 500, Date,

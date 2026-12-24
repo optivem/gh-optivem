@@ -54,6 +54,26 @@
   const marks = make({});
   layer.append(shade, outline, marks);
   document.documentElement.append(host);
+  host.popover = "manual";
+
+  // onTop puts the marks over a dialog or popover of the page: those lie in the
+  // browser's top layer, over everything else, the newest over the others.
+  const inTop = (selector) => { try { return [...document.querySelectorAll(selector)].filter((el) => el !== host); } catch { return []; } };
+  let above = [], raised = false; // what the marks lie over
+  function onTop() {
+    const now = inTop(":modal, :popover-open");
+    if (now.some((el) => !above.includes(el))) {
+      try {
+        if (raised) host.hidePopover();
+        raised = false;
+        host.showPopover();
+        raised = true;
+      } catch { /* the marks stay under it; the review page still says what to click */ }
+    }
+    above = now;
+  }
+  // A part behind a modal dialog can't be reached, so nothing marks it.
+  const reachable = (el) => { const modals = inTop(":modal"); return !modals.length || modals.some((m) => m.contains(el)); };
 
   function under(x, y) {
     const el = document.elementsFromPoint(x, y).find((e) => e !== host);
@@ -66,15 +86,16 @@
 
   function drawNext() {
     const el = nextPart(), box = el?.getBoundingClientRect();
-    if (!box || !box.width || !box.height || el.checkVisibility?.({ visibilityProperty: true }) === false) return [];
+    if (!box || !box.width || !box.height || !reachable(el) || el.checkVisibility?.({ visibilityProperty: true }) === false) return [];
     return [make({ position: "fixed", boxSizing: "border-box", border: "4px solid #ffd21f", borderRadius: "6px", background: "#ffd21f33", boxShadow: "0 0 0 1px #7a5c00",
       left: box.left - 4 + "px", top: box.top - 4 + "px", width: box.width + 8 + "px", height: box.height + 8 + "px" })];
   }
 
   function draw() {
+    onTop();
     const placed = (list, mark) => list.flatMap((part) => {
       const el = partOf(part), box = el?.getBoundingClientRect();
-      if (!box || !box.width || !box.height || el.checkVisibility?.({ visibilityProperty: true }) === false) return [];
+      if (!box || !box.width || !box.height || !reachable(el) || el.checkVisibility?.({ visibilityProperty: true }) === false) return [];
       return [mark(part, box)];
     });
     const round = (text, part, box, more) => {
@@ -199,7 +220,7 @@
     outline.style.display = "none";
     later();
   }, true);
-  for (const type of ["resize", "load", "hashchange", "popstate", "transitionend"]) addEventListener(type, later, true);
+  for (const type of ["resize", "load", "hashchange", "popstate", "transitionend", "toggle"]) addEventListener(type, later, true);
   new MutationObserver(later).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
 
   addEventListener("message", (e) => {

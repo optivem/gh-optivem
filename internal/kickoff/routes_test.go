@@ -205,3 +205,98 @@ func TestThePromptsUseTheListOfUseCases(t *testing.T) {
 		}
 	}
 }
+
+// Each Run is a new kickoff run with only what is on disk.
+func TestALostListStaysAnErrorAfterARestart(t *testing.T) {
+	for name, own := range map[string]bool{"made by the agent": false, "own, as is, then changed by the agent": true} {
+		t.Run(name, func(t *testing.T) {
+			o, c, out := newSessionFlow(t)
+			if own {
+				o.FromScratch, o.Redo, o.Yes = true, PhaseMockup, true
+				o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
+				run(t, o)
+				o.FromScratch, o.Redo, o.Yes, o.Mockups, o.MockupsAsIs = false, "", false, "", false
+				if len(c.runs) != 1 {
+					t.Fatal("an agent ran on mockups that are used as they are")
+				}
+			}
+			c.noRoutes = true
+			c.edit = func() {
+				write(t, c.root, MockupsDir+"/index.html", "blue")
+				if err := os.Remove(o.Layout.Abs(RoutesFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Error(err)
+				}
+			}
+			o.Feedback = "make it blue"
+			if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "left no list of use cases") {
+				t.Fatalf("the round: %v", err)
+			}
+			o.Feedback = ""
+
+			runs, before := len(c.runs), subjects(t, c.root)
+			o.Approve = true
+			if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "not approved") || !strings.Contains(err.Error(), RoutesFile+" is missing") {
+				t.Errorf("--approve: %v", err)
+			}
+			if len(c.runs) != runs || subjects(t, c.root) != before {
+				t.Errorf("--approve ran the agent %d times, commits:\n%s", len(c.runs)-runs, subjects(t, c.root))
+			}
+
+			o.Approve, c.noRoutes = false, false
+			out.Reset()
+			run(t, o)
+			if len(c.runs) != runs+1 || !strings.Contains(c.last().Prompt, "Write "+RoutesFile+" again") || !strings.Contains(out.String(), "use cases of the mockups are lost") {
+				t.Errorf("the agent did not write the list again: %d runs\n%s", len(c.runs)-runs, out)
+			}
+			o.Approve = true
+			c.edit = func() { write(t, c.root, o.Layout.DiagramFile(), useCaseDiagram) }
+			run(t, o)
+			if got := gitRun(t, c.root, "ls-files", MockupsDir); !strings.Contains(got, RoutesFile) {
+				t.Errorf("committed: %s", got)
+			}
+		})
+	}
+}
+
+// The list disappears while the user reviews.
+func TestAnApprovalNeedsTheListOfTheAgent(t *testing.T) {
+	o, c, _ := newSessionFlow(t)
+	before := subjects(t, c.root)
+	o.Reviewer = reviewFunc(func(Review) Reply {
+		write(t, c.root, RoutesFile, "{")
+		return Reply{Answer: AnswerApprove}
+	})
+	o.NoCommit = true // nothing else compares the files with what was shown
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "not approved") {
+		t.Errorf("error %v", err)
+	}
+	if got := subjects(t, c.root); got != before {
+		t.Errorf("commits:\n%s", got)
+	}
+}
+
+func TestOwnMockupsStayTheUsersWhenTheAgentChangedNothing(t *testing.T) {
+	o, c, _ := newSessionFlow(t)
+	o.FromScratch, o.Redo, o.Yes = true, PhaseMockup, true
+	o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
+	run(t, o)
+	o.FromScratch, o.Redo, o.Yes, o.Mockups, o.MockupsAsIs = false, "", false, "", false
+	o.Feedback = "make it blue"
+	o.Agents = agentFunc(func(string, map[string]string) error {
+		if !mustLoadProgress(t, o.Layout).MockupsByAgent {
+			t.Error("not noted before the agent runs")
+		}
+		return errors.New("stopped")
+	})
+	if err := Run(context.Background(), o); err == nil {
+		t.Fatal("the agent did not fail")
+	}
+	o.Feedback, o.Approve = "", true
+	o.Agents = agentFunc(func(string, map[string]string) error { return nil })
+	if err := Run(context.Background(), o); err != nil && strings.Contains(err.Error(), "not approved") {
+		t.Errorf("own mockups can't be approved: %v", err)
+	}
+	if _, ok := mustLoadProgress(t, o.Layout).Approvals[string(PhaseMockup)]; !ok {
+		t.Errorf("not approved in %s", c.root)
+	}
+}

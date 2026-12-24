@@ -133,7 +133,7 @@ func TestStartTheMockupsAgainOnThePage(t *testing.T) {
 			t.Errorf("the list misses %q:\n%s", want, v.Notes)
 		}
 	}
-	if !strings.Contains(v.Question, "(2, of which 2 can't") {
+	if !strings.Contains(v.Question, "(3, of which 3 can't") {
 		t.Errorf("question: %s", v.Question)
 	}
 	b.mustAnswer(answerNo, "")
@@ -218,7 +218,7 @@ func TestStartTheMockupsAgainAfterTheirApproval(t *testing.T) {
 	b.toDiagram()
 	head := git(t, p.root, "rev-parse", "HEAD")
 	v := b.startOver()
-	if strings.Contains(v.Notes, "can't be restored") || v.Question != "Delete these files (1)?" {
+	if strings.Contains(v.Notes, "can't be restored") || v.Question != "Delete these files (2)?" {
 		t.Errorf("committed files can be restored: %s\n%s", v.Question, v.Notes)
 	}
 	b.mustAnswer(answerNo, "")

@@ -85,6 +85,9 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 	switch name {
 	case kickoff.AgentPrototyper:
 		write(f.t, f.root, "docs/mockups/index.html", fmt.Sprintf("<h1>version %d</h1>", n))
+		if _, err := os.Stat(filepath.Join(f.root, kickoff.RoutesFile)); err != nil {
+			write(f.t, f.root, kickoff.RoutesFile, goodRoutes)
+		}
 		if remove != "" {
 			if err := os.Remove(filepath.Join(f.root, "docs", "mockups", remove)); err != nil {
 				f.t.Error(err)
@@ -284,7 +287,7 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 	b.mustAnswer(answerApprove, product+" Not yet: payments.")
 
 	v = b.mockups()
-	if mockupList(v.Mockups) != "General: index.html = index.html" || strings.Join(v.Files, ",") != "docs/mockups/index.html,"+kickoff.ProgressFile {
+	if mockupList(v.Mockups) != "General: index.html = index.html" || strings.Join(v.Files, ",") != "docs/mockups/index.html,"+kickoff.RoutesFile+","+kickoff.ProgressFile {
 		t.Fatalf("mockups view: %+v", v)
 	}
 	if stepStatuses(v) != "done waiting todo" {
@@ -543,7 +546,7 @@ func TestDeletingTheMockupsIsConfirmedOnThePage(t *testing.T) {
 
 	b = p.open()
 	v := b.until(statusWaiting, kickoff.PhaseMockup)
-	if !strings.Contains(v.Question, "Delete these files (1)") || !strings.Contains(v.Notes, "docs/mockups/index.html") {
+	if !strings.Contains(v.Question, "Delete these files (2)") || !strings.Contains(v.Notes, "docs/mockups/index.html") {
 		t.Fatalf("want the files and the question: %+v", v)
 	}
 	b.mustAnswer(answerNo, "")

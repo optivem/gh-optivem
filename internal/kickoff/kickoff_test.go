@@ -331,6 +331,7 @@ func newFlowOptions(t *testing.T, root string, out *bytes.Buffer) (Options, *fak
 		switch name {
 		case AgentPrototyper:
 			write(t, root, "docs/mockups/index.html", "proto")
+			write(t, root, RoutesFile, goodRoutes)
 		case AgentDiagramWriter:
 			write(t, root, Layout{}.DiagramFile(), useCaseDiagram)
 		case AgentUseCaseWriter:

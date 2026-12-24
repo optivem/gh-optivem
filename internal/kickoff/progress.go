@@ -35,6 +35,10 @@ type Progress struct {
 	// they are. It is stored rather than derived from docs/mockups, which also
 	// holds the user's own mockups the agent still has to build on.
 	MockupGenerated bool `yaml:"mockup-generated,omitempty"`
+	// MockupsByAgent records that the mockup agent made or changed the mockups,
+	// also in a run that failed, so they must have RoutesFile. The user's own
+	// mockups used as they are need none.
+	MockupsByAgent bool `yaml:"mockups-by-agent,omitempty"`
 	// Outdated lists the phases whose output on disk was made from mockups
 	// that were replaced since: their agent runs again.
 	Outdated []Phase `yaml:"outdated,omitempty"`
@@ -101,7 +105,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 && p.Description == nil && len(p.UseCases) == 0 && len(p.OldMockups) == 0 && p.Ticket == "" {
+	if len(p.Approvals) == 0 && !p.MockupGenerated && !p.MockupsByAgent && len(p.Outdated) == 0 && p.Description == nil && len(p.UseCases) == 0 && len(p.OldMockups) == 0 && p.Ticket == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}

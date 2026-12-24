@@ -279,6 +279,9 @@ func reviewHint(l Layout, ph Phase) string {
 // user was asked about their own mockups already.
 func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, feedback *string, approveBudget *bool, force *Phase, askMockups *bool) (bool, error) {
 	ph := st.Next
+	if err := restoreRoutes(ctx, o, prog, st.Status(ph), *feedback != "" || *force == ph, *approveBudget); err != nil {
+		return false, err
+	}
 	if err := generatePhase(ctx, o, prog, ph, st.Status(ph), feedback, force); err != nil {
 		return false, err
 	}
@@ -444,7 +447,13 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 			feedback = strings.TrimSpace(feedback + "\n\n" + keepNumbers)
 		}
 	}
-	if err := o.Agents.Run(withNotices(ctx, o.Stdout), agentFor(ph), agentVars(o.Layout, feedback)); err != nil {
+	run := func() error {
+		return o.Agents.Run(withNotices(ctx, o.Stdout), agentFor(ph), agentVars(o.Layout, feedback))
+	}
+	if ph == PhaseMockup {
+		run = notingTheAgent(o.Layout, prog, run)
+	}
+	if err := run(); err != nil {
 		return err
 	}
 	if ph == PhaseMockup && !prog.MockupGenerated {
@@ -495,6 +504,11 @@ var errNoApprover = errors.New("cannot record an approval: no approver identity 
 func approve(o Options, prog *Progress, ph Phase) error {
 	if o.User == "" {
 		return errNoApprover
+	}
+	if ph == PhaseMockup {
+		if lost, err := lostRoutes(o.Layout, prog); err != nil || lost != nil {
+			return errors.Join(err, notApprovable(lost))
+		}
 	}
 	if o.commitsOnApproval() {
 		if err := refuseIgnored(o, ph); err != nil {
