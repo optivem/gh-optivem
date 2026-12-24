@@ -334,6 +334,9 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 	if err := generatePhase(ctx, o, prog, ph, st.Status(ph), feedback, force); err != nil {
 		return false, err
 	}
+	if err := refuseMissingMockups(o, prog, st.Status(ph)); err != nil {
+		return false, err
+	}
 
 	problem := "" // why the last answer did nothing
 	for {
@@ -396,6 +399,19 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			return false, err
 		}
 	}
+}
+
+// refuseMissingMockups stops at approved mockups that are no longer there:
+// there is nothing to review or approve.
+func refuseMissingMockups(o Options, prog *Progress, status PhaseStatus) error {
+	if _, approved := prog.Approvals[string(PhaseMockup)]; status.Phase != PhaseMockup || !approved {
+		return nil
+	}
+	has, err := HasMockups(o.Layout)
+	if err != nil || has {
+		return err
+	}
+	return errors.New(status.Detail)
 }
 
 // sayCommentsGo says before the approval of the mockups that it removes the

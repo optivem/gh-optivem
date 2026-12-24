@@ -105,6 +105,15 @@ func approvedCurrent(l Layout, prog *Progress, ph Phase) (bool, string, error) {
 	if !ok {
 		return false, "", nil
 	}
+	if ph == PhaseMockup {
+		has, err := HasMockups(l)
+		if err != nil {
+			return false, "", err
+		}
+		if !has {
+			return false, fmt.Sprintf("%s is missing or empty since approval by %s at %s; run `gh optivem kickoff --redo mockup` to make the mockups again", MockupsDir, a.By, a.At), nil
+		}
+	}
 	fp, err := Fingerprint(l, ph)
 	if err != nil {
 		return false, "", err

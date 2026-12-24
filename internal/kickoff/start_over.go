@@ -192,12 +192,25 @@ func tryStartOver(o Options, prog *Progress) (done bool, err error) {
 		return false, err
 	}
 	m := ownMockups{asIs: o.MockupsAsIs}
-	if o.Mockups != "" {
-		if m.staged, err = stageMockups(o.Layout, o.Mockups, o.Mockups); err != nil {
-			return false, fmt.Errorf("--mockups %w; nothing was deleted", err)
-		}
-	}
 	defer func() { err = errors.Join(err, m.discard()) }()
+	stage := func() (string, error) {
+		staged, err := stageMockups(o.Layout, o.Mockups, o.Mockups)
+		if err != nil {
+			return "", fmt.Errorf("--mockups %w; nothing was deleted", err)
+		}
+		return staged, nil
+	}
+	// Bad mockups are refused before the question. The copy is not kept while
+	// it is asked: Ctrl+C ends the process, and would leave the folder behind.
+	if o.Mockups != "" {
+		if m.staged, err = stage(); err != nil {
+			return false, err
+		}
+		if err := m.discard(); err != nil {
+			return false, err
+		}
+		m.staged = ""
+	}
 
 	ok, err := confirmDeletion(o)
 	if errors.Is(err, ErrBack) {
@@ -207,7 +220,12 @@ func tryStartOver(o Options, prog *Progress) (done bool, err error) {
 		return false, err
 	}
 	stop := false
-	if ok && m.staged == "" {
+	switch {
+	case ok && o.Mockups != "":
+		if m.staged, err = stage(); err != nil {
+			return false, err
+		}
+	case ok:
 		m, stop, err = askOwnMockups(o)
 		if err != nil {
 			return false, err
