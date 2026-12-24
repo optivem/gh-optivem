@@ -37,6 +37,7 @@ async function poll() {
     } catch (e) {
       if (e.status) { notice(e.message); return; }
       if (++failures < 3) { await new Promise((r) => setTimeout(r, 1000)); continue; }
+      document.body.classList.remove("mockup-step");
       $("main").replaceChildren(h("h2", {}, "Kickoff is not running any more"),
         h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"),
         h("pre", {}, "gh optivem kickoff --ui"));
@@ -84,6 +85,8 @@ function render(state) {
   clearInterval(clock);
   document.title = (state.status === "waiting" ? "(!) " : "") + "Kickoff";
   if (state.status === "done") $("log").open = true; // it names what is left to do, e.g. files to commit
+  // The mockups use the whole window; only the mockup itself scrolls.
+  document.body.classList.toggle("mockup-step", state.status === "waiting" && Boolean(state.mockups));
   $("main").replaceChildren(...views[state.status](state).filter(Boolean));
 }
 
@@ -124,9 +127,7 @@ const views = {
 
 function review(state) {
   if (state.phase === "description") return description(state);
-  if (state.phase === "mockup") return [h("h2", {}, "Try the mockups"),
-    h("p", {}, "Use the product as each kind of user. The mockups are throwaway: they show what to build."),
-    ...mockups(state), ...answers(state)];
+  if (state.phase === "mockup") return mockups(state);
   if (state.phase === "use-case-diagram") return [h("h2", {}, "Check the use case diagram"),
     h("p", {}, "Check the screen to use case table, the diagram and the external systems."),
     ...state.docs.map((d) => article(d, true)), ...answers(state)];
@@ -185,6 +186,10 @@ const approveText = (state) => (state.commits ? "Approve and commit" : "Approve"
 
 function commitNote(state) {
   if (!state.files) return null;
+  // Folded at the mockups, where the list would take the mockup's space.
+  if (state.phase === "mockup") return h("details", { className: "commit" },
+    h("summary", {}, `Approving commits ${state.files.length} file${state.files.length === 1 ? "" : "s"} (not pushed): show them`),
+    h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))));
   return h("div", { className: "commit" }, "Approving commits these files (they are not pushed):",
     h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))));
 }
@@ -208,21 +213,45 @@ function stories(state) {
     h("div", { className: "actions" }, button("Create the stories", () => send(state, "approve"), true), stopButton(state))];
 }
 
+// mockups shows the list of pages on the left, the chosen page, and the
+// answers below it.
 function mockups(state) {
-  const files = state.mockups || [];
-  if (!files.length) return [h("p", {}, "docs/mockups holds no page or image.")];
-  const address = (f) => state.mockupsUrl + "/" + f.split("/").map(encodeURIComponent).join("/");
-  const frame = h("iframe", { title: "Mockups" });
+  const heading = h("h2", {}, "Try the mockups");
+  const intro = h("p", {}, "Use the product as each kind of user. The mockups are throwaway: they show what to build.");
+  const pages = state.mockups || [];
+  if (!pages.length) return [heading, intro, h("p", {}, "docs/mockups holds no page or image."), ...answers(state)];
+  const address = (file) => state.mockupsUrl + "/" + file.split("/").map(encodeURIComponent).join("/");
+  const frame = h("iframe", { title: "Mockup" });
   // No top navigation: a mockup can't replace this page.
   frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-modals allow-popups");
   const link = h("a", { target: "_blank", rel: "noopener noreferrer" }, "Open in its own tab");
-  const tabs = files.map((f) => h("button", { type: "button", onclick: () => pick(f) }, f));
-  function pick(f) {
-    frame.src = link.href = address(f);
-    tabs.forEach((t) => t.setAttribute("aria-pressed", String(t.textContent === f)));
+  const sidebar = h("nav", { className: "pages", ariaLabel: "Mockup pages" });
+  const entries = new Map(); // the button of each file
+  let list, group;
+  for (const page of pages) {
+    if (page.group !== group) {
+      group = page.group;
+      list = h("ul", {});
+      sidebar.append(h("h3", {}, group), list);
+    }
+    const entry = h("button", { type: "button", title: page.file, onclick: () => open(page.file) }, page.title);
+    entries.set(page.file, entry);
+    list.append(h("li", {}, entry));
   }
-  pick(files[0]);
-  return [h("div", { className: "tabs" }, tabs), frame, h("p", {}, link)];
+  function mark(file) {
+    for (const [f, entry] of entries) {
+      if (f === file) entry.setAttribute("aria-current", "page");
+      else entry.removeAttribute("aria-current");
+    }
+  }
+  function open(file) {
+    frame.src = link.href = address(file);
+    mark(file);
+  }
+  open((pages.find((p) => p.start) || pages[0]).file);
+  return [sidebar,
+    h("section", { className: "mockup" }, h("div", { className: "bar" }, heading, intro, link), frame),
+    h("section", { className: "answers" }, ...answers(state))];
 }
 
 function article(doc, open) {

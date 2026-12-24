@@ -24,10 +24,7 @@ button { font: inherit; padding: .5rem 1rem; border: 1px solid #8b98a8; border-r
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, a:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
-iframe { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-.tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
-.tabs button { padding: .2rem .6rem; font-size: .875rem; }
-.tabs [aria-pressed="true"] { background: #e3edfb; border-color: var(--accent); }
+iframe { border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 article { border: 1px solid var(--line); border-radius: 6px; padding: .5rem 1rem; margin: .75rem 0; overflow-x: auto; }
 article h2, article h3, article h4 { margin: 1rem 0 .3rem; }
 article summary { font-weight: 600; cursor: pointer; }
@@ -44,3 +41,44 @@ svg .inside { fill: #e3edfb; stroke: var(--accent); }
 svg .outside { fill: #fff; stroke: var(--ink); }
 svg .edge { fill: none; stroke: #6b7888; }
 svg .label { font-size: 11px; fill: var(--soft); }
+
+/* The mockup step fills the window and only the mockup scrolls. When the
+   window is too small for that, the page scrolls, so all stays reachable. */
+.mockup-step { display: flex; flex-direction: column; max-width: none; height: 100vh; height: 100dvh; padding: .6rem 1rem; }
+.mockup-step header { display: flex; gap: 1rem; }
+.mockup-step #steps { flex: 1; margin-bottom: .6rem; }
+.mockup-step #steps li { padding: .2rem .6rem; font-size: .875rem; }
+.mockup-step #notice { margin: 0 0 .6rem; }
+.mockup-step main { flex: 1 0 auto; display: grid; grid-template: "notes notes" auto "pages mockup" minmax(0, 1fr) "pages answers" auto / 15rem minmax(0, 1fr); column-gap: 1rem; padding: .6rem 1rem; }
+.mockup-step main > .error { grid-area: notes; margin: 0 0 .6rem; }
+.pages { grid-area: pages; overflow-y: auto; contain: size; padding: .25rem; } /* a long list never makes the page longer */
+.pages h3 { margin: .75rem 0 .2rem; font-size: .875rem; color: var(--soft); overflow-wrap: anywhere; }
+.pages h3:first-child { margin-top: 0; }
+.pages ul { list-style: none; margin: 0; padding: 0; }
+.pages button { width: 100%; padding: .25rem .6rem; border-color: transparent; text-align: left; overflow-wrap: anywhere; }
+.pages button:hover { background: #f6f8fa; }
+.pages [aria-current="page"], .pages [aria-current="page"]:hover { background: #e3edfb; border-color: var(--accent); }
+.mockup { grid-area: mockup; display: flex; flex-direction: column; }
+.mockup .bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem; margin-bottom: .4rem; }
+.mockup .bar h2 { font-size: 1.1rem; margin: 0; }
+.mockup .bar p { flex: 1 1 20rem; margin: 0; font-size: .875rem; color: var(--soft); }
+.mockup iframe { flex: 1 0 14rem; width: 100%; }
+.answers { grid-area: answers; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .3rem .6rem; margin-top: .5rem; }
+.answers .actions { grid-column: 2; margin: 0; justify-content: flex-end; }
+.answers .commit { grid-area: 1 / 1; margin: 0; }
+.answers label { grid-area: 1 / 1; margin: 0; }
+.answers .commit ~ label { grid-area: 2 / 1; }
+.answers textarea { grid-column: 1; height: 4rem; max-height: 30vh; }
+.answers .commit summary, .mockup-step #log summary { cursor: pointer; }
+/* These open over the mockup instead of pushing the page longer. */
+.answers .commit ul, .mockup-step #log pre { position: absolute; z-index: 1; left: 0; right: 0; bottom: 100%; margin: 0; max-height: 40vh; overflow: auto; background: #fff; border: 1px solid #8b98a8; border-radius: 6px; padding: .6rem 2rem; box-shadow: 0 -4px 16px #0003; }
+.mockup-step #log { position: relative; margin-top: .6rem; padding: .3rem 1rem; }
+@media (max-width: 800px) {
+  .mockup-step header { display: block; }
+  .mockup-step main { grid-template: "notes" auto "pages" auto "mockup" minmax(0, 1fr) "answers" auto / minmax(0, 1fr); }
+  .pages { contain: none; max-height: 10rem; margin-bottom: .6rem; border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 500px) {
+  .answers { display: block; }
+  .answers .actions { justify-content: flex-start; margin: .4rem 0; }
+}

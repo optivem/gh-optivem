@@ -162,7 +162,7 @@ To review in the browser instead of the terminal, run:
 gh optivem kickoff --ui
 ```
 
-The page shows the steps and, for the one that waits for you, the description (which you can edit there), the mockups, the diagram, the use cases or the stories, with the buttons **Approve and commit** and **Send feedback**. Leave the command running while you use it. The page is served only on your computer. You can close it or stop the command at any time: approved steps are kept, and the same command continues at the same step.
+The page shows the steps and, for the one that waits for you, the description (which you can edit there), the mockups, the diagram, the use cases or the stories, with the buttons **Approve and commit** and **Send feedback**. At the mockups, a list on the left names every page by its title, grouped by kind of user. The mockup fills the rest of the window and is the only part that scrolls, so the feedback box and the buttons stay in sight. Leave the command running while you use it. The page is served only on your computer. You can close it or stop the command at any time: approved steps are kept, and the same command continues at the same step.
 
 The approvals are always yours: `--auto` never approves for you. The greeting sample stays: kickoff renumbers it from UC-001 to UC-000 so your use cases start at UC-001. Once your first story is green, remove it with `gh optivem kickoff remove-sample` when you no longer need it as a reference. All phases, flags and files, including `--autopilot` to build every story unattended, are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
 

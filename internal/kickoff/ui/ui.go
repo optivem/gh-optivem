@@ -53,6 +53,14 @@ type doc struct {
 	Text string `json:"text"`
 }
 
+// mockup is a page or image to try, as the page's list shows it.
+type mockup struct {
+	File  string `json:"file"`            // relative to the mockups address
+	Title string `json:"title"`           // the file when the page has no title
+	Group string `json:"group"`           // the kind of user it is for
+	Start bool   `json:"start,omitempty"` // shown first
+}
+
 // story is a story draft to review.
 type story struct {
 	Title  string   `json:"title"`
@@ -77,7 +85,7 @@ type view struct {
 	Commits  bool     `json:"commits,omitempty"`  // an approval also commits
 	Files    []string `json:"files,omitempty"`    // what an approval commits
 	Docs     []doc    `json:"docs,omitempty"`
-	Mockups  []string `json:"mockups,omitempty"` // relative to the mockups address
+	Mockups  []mockup `json:"mockups,omitempty"` // in the order of the list, a group's pages together
 	Stories  []story  `json:"stories,omitempty"`
 	Question string   `json:"question,omitempty"` // a yes/no question of the flow
 	AskPath  bool     `json:"askPath,omitempty"`  // where are the user's own mockups?

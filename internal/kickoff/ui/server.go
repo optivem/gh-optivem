@@ -9,12 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -250,9 +253,12 @@ func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
 	})
 }
 
-// mockupFiles lists the pages and images in docs/mockups, the page to start
-// with first.
-func mockupFiles(l kickoff.Layout) ([]string, error) {
+// generalGroup holds the pages that name no kind of user.
+const generalGroup = "General"
+
+// mockupFiles lists the pages and images in docs/mockups, grouped by kind of
+// user: the general group first, then the others in the order of their pages.
+func mockupFiles(l kickoff.Layout) ([]mockup, error) {
 	if err := kickoff.RefuseLinkedMockups(l); err != nil {
 		return nil, err
 	}
@@ -287,5 +293,72 @@ func mockupFiles(l kickoff.Layout) ([]string, error) {
 		return 3
 	}
 	sort.SliceStable(files, func(i, j int) bool { return rank(files[i]) < rank(files[j]) })
-	return files, nil
+	pages := make([]mockup, 0, len(files))
+	groups := []string{generalGroup}
+	for i, f := range files {
+		m := mockup{File: f, Title: f, Group: generalGroup, Start: i == 0}
+		if rank(f) < 3 {
+			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
+			if err != nil {
+				return nil, fmt.Errorf("read the title of the mockup %s: %w", f, err)
+			}
+			if t := pageTitle(string(data)); t != "" {
+				m.Title = t
+			}
+			if a := pageActor(string(data)); a != "" {
+				m.Group = a
+			}
+		}
+		// "customer" and "Customer" are one group.
+		at := slices.IndexFunc(groups, func(g string) bool { return strings.EqualFold(g, m.Group) })
+		if at < 0 {
+			at = len(groups)
+			groups = append(groups, m.Group)
+		}
+		m.Group = groups[at]
+		pages = append(pages, m)
+	}
+	sort.SliceStable(pages, func(i, j int) bool {
+		return slices.Index(groups, pages[i].Group) < slices.Index(groups, pages[j].Group)
+	})
+	return pages, nil
+}
+
+var (
+	htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+	htmlContent = regexp.MustCompile(`(?i)<(body|svg)[\s>]`)
+	htmlTitle   = regexp.MustCompile(`(?is)<title(?:\s[^>]*)?>(.*?)</title\s*>`)
+	htmlActor   = regexp.MustCompile(`(?is)<!--\s*actors?:(.*?)-->`)
+)
+
+// pageTitle is the text of the page's <title>, or "" when it has none. The
+// <title> of a drawing inside the page is not the page's.
+func pageTitle(page string) string {
+	page = htmlComment.ReplaceAllString(page, "")
+	if at := htmlContent.FindStringIndex(page); at != nil {
+		page = page[:at[0]]
+	}
+	m := htmlTitle.FindStringSubmatch(page)
+	if m == nil {
+		return ""
+	}
+	return plainText(m[1])
+}
+
+// pageActor is the first kind of user the page names in a comment such as
+// <!-- actor: Customer -->, or "" when it names none.
+func pageActor(page string) string {
+	for _, m := range htmlActor.FindAllStringSubmatch(page, -1) {
+		for _, name := range strings.FieldsFunc(m[1], func(r rune) bool { return strings.ContainsRune(",;\r\n", r) }) {
+			if name = plainText(name); name != "" {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// plainText resolves entities such as &amp; and puts the text on one line.
+func plainText(s string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(s)), " ")
 }

@@ -288,7 +288,7 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 	b.mustAnswer(answerApprove, product+" Not yet: payments.")
 
 	v = b.mockups()
-	if strings.Join(v.Mockups, ",") != "index.html" || strings.Join(v.Files, ",") != "docs/mockups/index.html,"+kickoff.ProgressFile {
+	if mockupList(v.Mockups) != "General: index.html = index.html" || strings.Join(v.Files, ",") != "docs/mockups/index.html,"+kickoff.ProgressFile {
 		t.Fatalf("mockups view: %+v", v)
 	}
 	if stepStatuses(v) != "done waiting todo todo todo" {
@@ -541,7 +541,7 @@ func TestOwnMockupsAreAskedForOnThePage(t *testing.T) {
 		t.Fatalf("want the question how to use them: %+v", v)
 	}
 	b.mustAnswer(answerYes, "")
-	if v := b.until(statusWaiting, kickoff.PhaseMockup); strings.Join(v.Mockups, ",") != "home.html" || p.agents.ran() != "" {
+	if v := b.until(statusWaiting, kickoff.PhaseMockup); mockupList(v.Mockups) != "General: home.html = home.html" || p.agents.ran() != "" {
 		t.Fatalf("own mockups: %+v; agents %q", v, p.agents.ran())
 	}
 }
@@ -702,6 +702,67 @@ func TestALinkedMockupsFolderIsNotServed(t *testing.T) {
 			}
 			if files, err := mockupFiles(l); err == nil {
 				t.Errorf("listed %v", files)
+			}
+		})
+	}
+}
+
+// mockupList is the list as the sidebar shows it: "<group>: <file> = <title>".
+func mockupList(pages []mockup) string {
+	var out []string
+	for _, m := range pages {
+		out = append(out, m.Group+": "+m.File+" = "+m.Title)
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestMockupsAreListedByTitleAndKindOfUser(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		start string
+		want  string
+	}{
+		"the agent's pages": {
+			map[string]string{
+				"book.html":     "<!doctype html>\n<!-- actor: Member -->\n<!-- actor: Owner -->\n<title>Book a class</title>",
+				"calendar.html": "<!-- external system: Payment provider -->\n<!--ACTOR: member-->\n<TITLE lang=\"en\">\n  Classes &amp;\n  <b>seats</b>\n</TITLE>",
+				"index.html":    "<title>Yoga</title>",
+				"report.html":   "<!-- actor: Owner, Member --><head><!-- <title>Old</title> --></head><body><svg><title>Icon</title></svg>",
+				"screens.html":  "<title>All screens</title>",
+				"plain.html":    "<!-- actor: --><title> </title>",
+				"style.css":     "",
+			},
+			"index.html",
+			"General: index.html = Yoga\nGeneral: screens.html = All screens\nGeneral: plain.html = plain.html\n" +
+				"Member: book.html = Book a class\nMember: calendar.html = Classes & <b>seats</b>\nOwner: report.html = report.html",
+		},
+		"the user's own images": {
+			map[string]string{"b/pay.PNG": "\x89PNG", "a.svg": "<!-- actor: Member --><svg><title>Drawing</title></svg>"},
+			"a.svg",
+			"General: a.svg = a.svg\nGeneral: b/pay.PNG = b/pay.PNG",
+		},
+		"the start page belongs to a kind of user": {
+			map[string]string{"index.html": "<!-- actor: Member --><title>Home</title>", "logo.png": ""},
+			"index.html",
+			"General: logo.png = logo.png\nMember: index.html = Home",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for f, content := range tc.files {
+				write(t, root, kickoff.MockupsDir+"/"+f, content)
+			}
+			pages, err := mockupFiles(kickoff.Layout{Root: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := mockupList(pages); got != tc.want {
+				t.Errorf("list:\n%s\nwant:\n%s", got, tc.want)
+			}
+			for _, m := range pages {
+				if m.Start != (m.File == tc.start) {
+					t.Errorf("%s: start is %v", m.File, m.Start)
+				}
 			}
 		})
 	}
