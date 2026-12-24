@@ -5,7 +5,7 @@
 
 const secret = location.hash.slice(1);
 const $ = (id) => document.getElementById(id);
-const drafts = {}; // unsent feedback per phase, kept when the page redraws
+const drafts = {}; // unsent text per phase, kept when the page redraws
 let shown = "";    // the question and status on screen
 let clock = 0;
 
@@ -55,7 +55,7 @@ async function send(state, answer, text) {
   buttons.forEach((b) => { b.disabled = true; });
   try {
     await call("/api/answer", { method: "POST", body: JSON.stringify({ ask: state.ask, answer, text: text || "" }) });
-    if (answer === "feedback") delete drafts[state.phase];
+    delete drafts[state.phase];
   } catch (e) {
     notice(e.status ? e.message : "Kickoff did not answer. Is the command still running in the terminal?");
     buttons.forEach((b) => { b.disabled = false; });
@@ -165,10 +165,17 @@ function askPath(state) {
 }
 
 function description(state) {
-  const box = h("textarea", { id: "text", rows: 12, value: state.docs[0].text });
+  const file = state.docs[0].text;
+  const draft = drafts.description; // { text, file }: what was typed, and the file it was typed over
+  const box = h("textarea", { id: "text", rows: 12, value: draft ? draft.text : file,
+    oninput: () => { drafts.description = { text: box.value, file: draft ? draft.file : file }; } });
+  const changed = !draft || draft.file === file ? null : h("div", { className: "error" },
+    "The file changed after you started typing. Your text below replaces it when you approve or stop. The file now says:",
+    h("pre", {}, file),
+    button("Use the text of the file", () => { delete drafts.description; $("main").replaceChildren(...description(state).filter(Boolean)); }));
   return [h("h2", {}, "Check your description"),
     h("p", {}, "Everything else is built on it. You can edit it here; your changes are saved when you approve or stop."),
-    h("label", { htmlFor: "text" }, state.docs[0].path), box,
+    changed, h("label", { htmlFor: "text" }, state.docs[0].path), box,
     commitNote(state),
     h("div", { className: "actions" }, button(approveText(state), () => send(state, "approve", box.value), true),
       button("Stop for now", () => send(state, "stop", box.value)))];

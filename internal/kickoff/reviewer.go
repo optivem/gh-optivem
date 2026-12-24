@@ -2,10 +2,13 @@ package kickoff
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Answer is what the user decided at a checkpoint.
@@ -95,6 +98,28 @@ func (t terminalReviewer) Review(_ context.Context, r Review) (Reply, error) {
 		}
 		fmt.Fprintf(t.o.Stdout, "Sorry, I did not understand %q. Please choose one of these:\n\n", line)
 	}
+}
+
+// StoryDraftsError is a failure of the story drafts themselves: they are
+// missing, incomplete or invalid.
+type StoryDraftsError struct{ Err error }
+
+func (e *StoryDraftsError) Error() string { return e.Err.Error() }
+func (e *StoryDraftsError) Unwrap() error { return e.Err }
+
+// SetAsideStoryDrafts moves the story drafts away, so the story writer runs
+// again. It returns the repo-relative folder they are in now, "" when there
+// were none.
+func SetAsideStoryDrafts(l Layout, now time.Time) (string, error) {
+	aside := draftsAside(now)
+	err := os.Rename(l.Abs(StoriesDraft), l.Abs(aside))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("move the old story drafts aside (is a file in %s open?): %w", StoriesDraft, err)
+	}
+	return aside, nil
 }
 
 // ReviewFiles lists the text files (repo-relative, slash form) the user reads

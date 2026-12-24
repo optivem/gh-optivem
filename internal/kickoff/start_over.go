@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // checkMockupFlags refuses flag combinations that contradict each other,
@@ -143,7 +144,7 @@ func useAsIs(l Layout, prog *Progress, asIs bool) error {
 // and asks about the user's own mockups. Nothing is changed before all of
 // that is answered and the user's own mockups are checked.
 func startOver(o Options, prog *Progress) (stop bool, err error) {
-	if err := refuseLinkedMockups(o.Layout); err != nil {
+	if err := RefuseLinkedMockups(o.Layout); err != nil {
 		return false, err
 	}
 	m := ownMockups{asIs: o.MockupsAsIs}
@@ -175,9 +176,9 @@ func startOver(o Options, prog *Progress) (stop bool, err error) {
 	return false, nil
 }
 
-// refuseLinkedMockups makes sure deleting docs/mockups can't reach files
-// somewhere else.
-func refuseLinkedMockups(l Layout) error {
+// RefuseLinkedMockups makes sure deleting or serving docs/mockups can't reach
+// files somewhere else.
+func RefuseLinkedMockups(l Layout) error {
 	for _, rel := range []string{filepath.ToSlash(filepath.Dir(MockupsDir)), MockupsDir} {
 		info, err := os.Lstat(l.Abs(rel))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -187,7 +188,7 @@ func refuseLinkedMockups(l Layout) error {
 			return fmt.Errorf("check %s: %w", rel, err)
 		}
 		if !info.IsDir() || info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return fmt.Errorf("%s is a link or not a folder: kickoff only deletes files inside the repo's own %s", rel, MockupsDir)
+			return fmt.Errorf("%s is a link or not a folder: kickoff only deletes or shows files inside the repo's own %s", rel, MockupsDir)
 		}
 	}
 	return nil
@@ -266,6 +267,11 @@ func committedMockups(root string) (committed, changed map[string]bool, err erro
 	return committed, changed, err
 }
 
+// draftsAside is the repo-relative folder old story drafts are moved to.
+func draftsAside(now time.Time) string {
+	return StoriesDraft + "-old-" + now.UTC().Format("20060102-150405.000")
+}
+
 // replaceMockups moves the old mockups aside, puts the user's own in their
 // place, records that every later step has to run again, and only then deletes
 // the old ones. A failure on the way puts everything back.
@@ -304,7 +310,7 @@ func replaceMockups(o Options, prog *Progress, m ownMockups) (err error) {
 		}
 	}
 	// Story drafts made from the old use cases would be picked up as they are.
-	if err := move(l.Abs(StoriesDraft), l.Abs(StoriesDraft)+"-old-"+o.Now().UTC().Format("20060102-150405")); err != nil {
+	if err := move(l.Abs(StoriesDraft), l.Abs(draftsAside(o.Now()))); err != nil {
 		return err
 	}
 

@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -53,19 +56,23 @@ func write(t *testing.T, root, rel, content string) {
 // fakeAgents writes what the agents write. fail fails the next run, after it
 // wrote its output.
 type fakeAgents struct {
-	t    *testing.T
-	root string
-	mu   sync.Mutex
-	runs []string // "<agent>: <feedback>"
-	fail error
-	gate chan struct{} // when set, an agent runs until it is closed
+	t       *testing.T
+	root    string
+	mu      sync.Mutex
+	runs    []string // "<agent>: <feedback>"
+	fail    error
+	stories string        // what the story writer writes; storyText when empty
+	gate    chan struct{} // when set, an agent runs until it is closed
 }
 
 func (f *fakeAgents) Run(_ context.Context, name string, vars map[string]string) error {
 	f.mu.Lock()
 	f.runs = append(f.runs, name+": "+vars["feedback"])
-	n, err, gate := len(f.runs), f.fail, f.gate
-	f.fail = nil
+	n, err, gate, text := len(f.runs), f.fail, f.gate, f.stories
+	f.fail, f.stories = nil, ""
+	if text == "" {
+		text = storyText
+	}
 	f.mu.Unlock()
 	if gate != nil {
 		<-gate
@@ -78,7 +85,7 @@ func (f *fakeAgents) Run(_ context.Context, name string, vars map[string]string)
 	case kickoff.AgentUseCaseWriter:
 		write(f.t, f.root, "docs/use-cases/UC-001-book.md", narrative)
 	case kickoff.AgentStoryWriter:
-		write(f.t, f.root, kickoff.StoriesDraft+"/001-book.md", storyText)
+		write(f.t, f.root, kickoff.StoriesDraft+"/001-book.md", text)
 	}
 	return err
 }
@@ -610,5 +617,121 @@ func TestAnApprovalCommitsOnlyTheListedFiles(t *testing.T) {
 	v := b.until(statusWaiting, kickoff.PhaseDiagram)
 	if !strings.Contains(v.Notes, "files changed") || !strings.Contains(strings.Join(v.Files, ","), "late.txt") || strings.Contains(p.subjects(), "use-case-diagram") {
 		t.Fatalf("after a late file: %+v", v)
+	}
+}
+
+// toUseCases approves everything up to the use cases review.
+func (b *browser) toUseCases() {
+	b.t.Helper()
+	b.mockups()
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseUseCases)
+}
+
+func TestFailedStoryDraftsAreWrittenAgainOnRetry(t *testing.T) {
+	for name, set := range map[string]func(*fakeAgents){
+		"invalid drafts":        func(f *fakeAgents) { f.stories = "no story" },
+		"writer failed halfway": func(f *fakeAgents) { f.fail = errors.New("no network") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := describedProject(t)
+			b := p.open()
+			b.toUseCases()
+			p.agents.set(func() { set(p.agents) })
+			b.mustAnswer(answerApprove, "")
+			b.until(statusFailed, kickoff.PhaseStories)
+			b.mustAnswer(answerRetry, "")
+			if v := b.until(statusWaiting, kickoff.PhaseStories); len(v.Stories) != 1 {
+				t.Fatalf("stories: %+v", v)
+			}
+			if got := strings.Count(p.agents.ran(), kickoff.AgentStoryWriter); got != 2 {
+				t.Errorf("the story writer ran %d times, want 2", got)
+			}
+			kept, err := filepath.Glob(filepath.Join(p.root, filepath.FromSlash(kickoff.StoriesDraft)+"-old-*", "001-book.md"))
+			if err != nil || len(kept) != 1 {
+				t.Errorf("the failed drafts must be kept aside: %v (%v)", kept, err)
+			}
+		})
+	}
+}
+
+// Drafts an earlier run left invalid fail before any agent runs.
+func TestInvalidDraftsOfAnEarlierRunAreWrittenAgainOnRetry(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.toUseCases()
+	write(t, p.root, kickoff.StoriesDraft+"/001-book.md", "no story")
+	b.mustAnswer(answerApprove, "")
+	b.until(statusFailed, "")
+	b.mustAnswer(answerRetry, "")
+	b.until(statusWaiting, kickoff.PhaseStories)
+}
+
+// link makes a folder link: a junction on Windows, which needs no rights.
+func link(t *testing.T, target, at string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", at, target).CombinedOutput(); err != nil {
+			t.Fatalf("mklink: %v %s", err, out)
+		}
+		return
+	}
+	if err := os.Symlink(target, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestALinkedMockupsFolderIsNotServed(t *testing.T) {
+	for _, linked := range []string{"docs", "docs/mockups"} {
+		t.Run(linked, func(t *testing.T) {
+			outside, root := t.TempDir(), t.TempDir()
+			write(t, outside, "secret.html", "secret")
+			write(t, outside, "mockups/secret.html", "secret")
+			at := filepath.Join(root, filepath.FromSlash(linked))
+			if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			link(t, outside, at)
+			l := kickoff.Layout{Root: root}
+			rec := httptest.NewRecorder()
+			mockupsHandler(l, "").ServeHTTP(rec, httptest.NewRequest("GET", "/secret.html", nil))
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "is a link") {
+				t.Errorf("served: %d %s", rec.Code, rec.Body)
+			}
+			if files, err := mockupFiles(l); err == nil {
+				t.Errorf("listed %v", files)
+			}
+		})
+	}
+}
+
+func TestABrokenServerEndsTheRun(t *testing.T) {
+	for i, what := range []string{"the review page", "the mockups"} {
+		t.Run(what, func(t *testing.T) {
+			var listeners []net.Listener
+			listen = func(network, address string) (net.Listener, error) {
+				l, err := net.Listen(network, address)
+				listeners = append(listeners, l)
+				return l, err
+			}
+			defer func() { listen = net.Listen }()
+			b := describedProject(t).open()
+			b.until(statusWaiting, kickoff.PhaseMockup)
+			listeners[i].Close()
+			if err := b.ended(); err == nil || !strings.Contains(err.Error(), "server of "+what+" stopped working") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestStepsAreShownWhenNothingWasAsked(t *testing.T) {
+	p := describedProject(t)
+	p.opts.Mockups = filepath.Join(p.root, "nowhere")
+	b := p.open()
+	if v := b.until(statusFailed, ""); stepStatuses(v) != "done todo todo todo todo" {
+		t.Errorf("steps: %q", stepStatuses(v))
 	}
 }

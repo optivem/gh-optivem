@@ -513,7 +513,7 @@ func runStories(ctx context.Context, o Options) error {
 	if err != nil {
 		var noDrafts = strings.HasPrefix(err.Error(), "no story drafts")
 		if !noDrafts {
-			return err
+			return &StoryDraftsError{err}
 		}
 		fmt.Fprintf(o.Stdout, "Running the %s agent ...\n", AgentStoryWriter)
 		if err := o.Agents.Run(ctx, AgentStoryWriter, agentVars(o.Layout, "")); err != nil {
@@ -521,7 +521,7 @@ func runStories(ctx context.Context, o Options) error {
 		}
 		drafts, err = LoadStoryDrafts(o.Layout)
 		if err != nil {
-			return err
+			return &StoryDraftsError{err}
 		}
 	}
 	fmt.Fprintf(o.Stdout, "\n%d stories ready to create, in build order:\n", len(drafts))

@@ -43,17 +43,21 @@ type server struct {
 	mockups *http.Server
 }
 
-// startServer listens on two free ports of this computer only.
-func startServer(l kickoff.Layout) (*server, error) {
+// listen is a variable so tests can break the connection.
+var listen = net.Listen
+
+// startServer listens on two free ports of this computer only. It calls fail
+// when one of them stops working.
+func startServer(l kickoff.Layout, fail func(error)) (*server, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, fmt.Errorf("make the review page's secret: %w", err)
 	}
-	reviewL, err := net.Listen("tcp", "127.0.0.1:0")
+	reviewL, err := listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("start the review page: %w", err)
 	}
-	mockupsL, err := net.Listen("tcp", "127.0.0.1:0")
+	mockupsL, err := listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		reviewL.Close()
 		return nil, fmt.Errorf("start the mockups' address: %w", err)
@@ -65,8 +69,13 @@ func startServer(l kickoff.Layout) (*server, error) {
 	s.url = reviewURL + "/#" + s.secret
 	s.review = &http.Server{Handler: onlyHost(reviewL.Addr().String(), s.reviewHandler(reviewURL, mockupsURL)), ReadHeaderTimeout: 10 * time.Second}
 	s.mockups = &http.Server{Handler: onlyHost(mockupsL.Addr().String(), mockupsHandler(l, reviewURL)), ReadHeaderTimeout: 10 * time.Second}
-	go s.review.Serve(reviewL)
-	go s.mockups.Serve(mockupsL)
+	serve := func(srv *http.Server, l net.Listener, what string) {
+		if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+			fail(fmt.Errorf("the local server of %s stopped working: %w; approved steps are kept, run `gh optivem kickoff --ui` again to continue", what, err))
+		}
+	}
+	go serve(s.review, reviewL, "the review page")
+	go serve(s.mockups, mockupsL, "the mockups")
 	return s, nil
 }
 
@@ -214,11 +223,16 @@ var mockupTypes = map[string]string{
 }
 
 // mockupsHandler serves the files in docs/mockups and nothing else: os.Root
-// refuses a path or a link that leads outside the folder.
+// refuses a path or a link that leads outside the folder, and the folder
+// itself must not be a link.
 func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "read only", http.StatusMethodNotAllowed)
+			return
+		}
+		if err := kickoff.RefuseLinkedMockups(l); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
 		// Opened per request: an open folder can't be replaced on Windows.
@@ -239,6 +253,9 @@ func mockupsHandler(l kickoff.Layout, reviewURL string) http.Handler {
 // mockupFiles lists the pages and images in docs/mockups, the page to start
 // with first.
 func mockupFiles(l kickoff.Layout) ([]string, error) {
+	if err := kickoff.RefuseLinkedMockups(l); err != nil {
+		return nil, err
+	}
 	dir := l.Abs(kickoff.MockupsDir)
 	var files []string
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {

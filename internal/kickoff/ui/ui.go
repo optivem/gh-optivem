@@ -144,7 +144,9 @@ func newSession(l kickoff.Layout, mockupsURL string) *session {
 // Run runs kickoff with its checkpoints on a local page, which it opens with
 // open. It returns when kickoff is done, failed or stopped.
 func Run(ctx context.Context, o kickoff.Options, open func(url string) error) error {
-	srv, err := startServer(o.Layout)
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	srv, err := startServer(o.Layout, cancel)
 	if err != nil {
 		return err
 	}
@@ -174,11 +176,15 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	}
 	s.commits = o.Commits != nil && !o.NoCommit
 	s.feedback = o.Feedback
+	s.fillSteps()
+	var err error
 	for {
-		err := kickoff.Run(ctx, o)
+		if err == nil {
+			err = kickoff.Run(ctx, o)
+		}
 		switch {
 		case ctx.Err() != nil:
-			return ctx.Err()
+			return context.Cause(ctx) // stopped, or the page's server failed
 		case s.stopped && (err == nil || errors.Is(err, errStopped)), s.declined && err == nil:
 			fmt.Fprintln(out, "Stopped. Run `gh optivem kickoff --ui` again to continue at the same step.")
 			s.finish(statusStopped)
@@ -189,6 +195,9 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 		}
 		fmt.Fprintf(out, "Kickoff failed: %v\nTry again or stop on the review page.\n", err)
 		retry, askErr := s.askRetry(ctx, err)
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		if askErr != nil {
 			return askErr
 		}
@@ -196,13 +205,30 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			s.finish(statusStopped)
 			return err
 		}
-		o = s.nextAttempt(o)
+		next, prepErr := s.nextAttempt(o, err)
+		if prepErr != nil {
+			err = errors.Join(err, prepErr) // shown on the page, to try again
+			continue
+		}
+		o, err = next, nil
 	}
 }
 
 // nextAttempt drops the inputs the failed attempt already used, and runs the
-// agent whose output nobody reviewed again, with the same feedback.
-func (s *session) nextAttempt(o kickoff.Options) kickoff.Options {
+// agent whose output nobody reviewed again, with the same feedback. Story
+// drafts that failed are set aside: kickoff would load them again instead of
+// running the story writer.
+func (s *session) nextAttempt(o kickoff.Options, failure error) (kickoff.Options, error) {
+	var bad *kickoff.StoryDraftsError
+	if errors.As(failure, &bad) || s.last != nil && s.last.phase == kickoff.PhaseStories {
+		aside, err := kickoff.SetAsideStoryDrafts(s.layout, time.Now())
+		if err != nil {
+			return o, err
+		}
+		if aside != "" {
+			fmt.Fprintf(o.Stdout, "Moved the story drafts that failed to %s/.\n", aside)
+		}
+	}
 	if s.asked {
 		o.Description.Text, o.Description.File, o.Mockups, o.MockupsAsIs = "", "", "", false
 		if o.FromScratch { // the mockups were already started again
@@ -216,7 +242,7 @@ func (s *session) nextAttempt(o kickoff.Options) kickoff.Options {
 		o.Redo, o.Feedback = s.last.phase, s.last.feedback
 	}
 	s.asked, s.agentRan, s.last, s.stopped, s.feedback = false, false, nil, false, o.Feedback
-	return o
+	return o, nil
 }
 
 // Review shows what ph holds and waits for the user's answer.
@@ -288,6 +314,14 @@ func (s *session) reviewView(r kickoff.Review) (view, string, error) {
 		return view{}, "", err
 	}
 	v.Commits, v.Files = r.Commits, r.Files
+	// The mark is taken before the content is read, so a change in between is
+	// noticed at the answer.
+	mark := ""
+	if r.Phase != kickoff.PhaseDescription {
+		if mark, err = kickoff.Fingerprint(s.layout, r.Phase); err != nil {
+			return view{}, "", err
+		}
+	}
 	files, err := kickoff.ReviewFiles(s.layout, r.Phase)
 	if err != nil {
 		return view{}, "", err
@@ -307,8 +341,7 @@ func (s *session) reviewView(r kickoff.Review) (view, string, error) {
 			return view{}, "", err
 		}
 	}
-	mark, err := kickoff.Fingerprint(s.layout, r.Phase)
-	return v, mark, err
+	return v, mark, nil
 }
 
 // sameText compares a file with what a browser's text box made of it. An
@@ -422,6 +455,7 @@ func (s *session) saidSoFar() string {
 // askRetry shows why the run failed. The steps stay as they were, because the
 // failure may be in reading them.
 func (s *session) askRetry(ctx context.Context, failure error) (bool, error) {
+	s.fillSteps()
 	s.mu.Lock()
 	v := view{Status: statusFailed, Phase: s.view.Phase, Agent: s.view.Agent, Error: failure.Error(), Steps: withStatus(s.view.Steps, s.view.Phase, statusFailed)}
 	s.mu.Unlock()
@@ -478,6 +512,7 @@ func (s *session) submit(r request) error {
 
 // finish shows the end of the run and gives an open page a moment to get it.
 func (s *session) finish(status string) {
+	s.fillSteps()
 	var version int
 	s.show(func(v *view) {
 		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits}, *v)
@@ -529,6 +564,20 @@ func (s *session) wake() {
 func keepRunData(v, cur view) view {
 	v.Version, v.Log, v.MockupsURL = cur.Version, cur.Log, cur.MockupsURL
 	return v
+}
+
+// fillSteps gives a view that has no steps yet the detected ones. A failure to
+// detect them is not lost: kickoff reads the same files and reports it.
+func (s *session) fillSteps() {
+	s.mu.Lock()
+	have := len(s.view.Steps) > 0
+	s.mu.Unlock()
+	if have {
+		return
+	}
+	if v, err := s.phaseView("", statusRunning); err == nil {
+		s.show(func(cur *view) { cur.Steps = v.Steps })
+	}
 }
 
 // phaseView is a view with the progress read from the files; ph gets status.
