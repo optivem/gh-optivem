@@ -153,7 +153,14 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 		return nil, err
 	}
 	// The use cases phase also renumbered the greeting sample's test tags.
-	// Other changed tests are the user's own work and stay out.
+	tests, err := renumberedTests(o)
+	return append(files, tests...), err
+}
+
+// renumberedTests lists the uncommitted tests that carry a tag of the
+// renumbered greeting sample. Other changed tests are the user's own work.
+func renumberedTests(o Options) ([]string, error) {
+	var files []string
 	tests, err := o.Commits.Dirty([]string{SystemTestDir})
 	if err != nil {
 		return nil, err
@@ -371,11 +378,17 @@ func commitPhase(o Options, ph Phase) error {
 		fmt.Fprintf(o.Stdout, "Not committed (--no-commit). Files left to commit:\n%s", fileList(o.Layout, files))
 		return nil
 	}
-	message := fmt.Sprintf("Kickoff: approve %s", ph)
-	fmt.Fprintf(o.Stdout, "Committing the approved %s: %s\n", ph, strings.Join(fileLines(o.Layout, files), ", "))
+	return commitApproved(o, string(ph), files)
+}
+
+// commitApproved says what it is about to commit, then commits the files of
+// what the user approved.
+func commitApproved(o Options, what string, files []string) error {
+	message := fmt.Sprintf("Kickoff: approve %s", what)
+	fmt.Fprintf(o.Stdout, "Committing the approved %s: %s\n", what, strings.Join(fileLines(o.Layout, files), ", "))
 	id, err := o.Commits.Commit(files, message)
 	if err != nil {
-		return fmt.Errorf("commit the approved %s (fix the cause, then commit these files yourself: %s): %w", ph, strings.Join(fileLines(o.Layout, files), ", "), err)
+		return fmt.Errorf("commit the approved %s (fix the cause, then commit these files yourself: %s): %w", what, strings.Join(fileLines(o.Layout, files), ", "), err)
 	}
 	fmt.Fprintf(o.Stdout, "Committed %s %q. It is not pushed: run `git push` when you want to share it.\n", id, message)
 	return nil

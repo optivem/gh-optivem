@@ -19,6 +19,7 @@ gh optivem implement 42      # walk ticket #42 through the ATDD pipeline, agent 
 - [Scaffolding (`init`)](#scaffolding-init)
 - [Cloud setup (`cloud`)](#cloud-setup-cloud)
 - [Your own product (`kickoff`)](#your-own-product-kickoff)
+- [One use case at a time (`use-case`)](#one-use-case-at-a-time-use-case)
 - [Managing `gh-optivem.yaml`](#managing-gh-optivemyaml)
 - [Project kind (`kind:`)](#project-kind-kind)
 - [Implement a ticket](#implement-a-ticket)
@@ -286,6 +287,38 @@ gh optivem kickoff remove-sample        # remove the greeting sample once your f
 The path is `init` → describe → mockup → use cases → stories; the README summarises it in [Build your own product](../README.md#build-your-own-product-kickoff). Each story names the `UC-NNN.M` criteria it covers with a `@UC-NNN.M` tag on its scenarios, so `implement` skips the story-merge approval for it (see [Stories and the merge step](#stories-and-the-merge-step)).
 
 Stories are created in the `system-test` repo (the repo `implement` works in) with the native issue status Ready (no Projects v2 board) and, for the markdown provider, in the board's `ready/` column as `story-kickoff-NNN-<slug>.md`.
+
+## One use case at a time (`use-case`)
+
+After the use case diagram is approved in [`kickoff`](#your-own-product-kickoff), these commands write one use case, and then its stories, just before you build it.
+
+```bash
+gh optivem use-case UC-003                # both steps in order
+gh optivem use-case narrative UC-003      # write the use case and approve it
+gh optivem use-case narrative UC-003 --feedback "a member can also cancel"   # change it
+gh optivem use-case narrative UC-003 --approve   # approve it as it is (no terminal needed)
+gh optivem use-case stories UC-003        # write its stories and create the tickets
+```
+
+`use-case narrative UC-NNN`:
+
+- It writes only `UC-NNN-<slug>.md` in the use cases folder (`use-cases-path`), prints it, and asks the same question as a kickoff checkpoint: `y` approves and commits, any text is feedback, Enter stops. A run in which the agent changes another file fails and names the file.
+- The approval is recorded for that use case alone, under `use-cases` in `gh-optivem-progress.yaml`, and committed with the use case. As in kickoff, the files are listed before you answer, nothing is pushed, and a use case you have not approved is never committed. `--no-commit` only records the approval.
+- A use case that exists is not written again: it is shown for approval, or reported as approved. `--feedback` changes it.
+- `--approve` approves only text that was there before the run, never text written in the same run.
+- It refuses while the use case diagram is not approved, and a use case that is not in the diagram's mermaid block.
+- As in kickoff, the greeting sample is renumbered from UC-001 to UC-000 before the first use case is written.
+
+`use-case stories UC-NNN`:
+
+- It writes the stories of that use case only, prints them, and asks before it creates the tickets, in the same tracker and with the same `kickoff` label as kickoff's stories. On a markdown board the files are named `story-kickoff-uc-nnn-NNN-<slug>.md`.
+- Together the stories cover every criterion in the use case. Those are the ones not built yet, because building a story deletes its criteria (see [Stories and the merge step](#stories-and-the-merge-step)). Drafts that miss a criterion or name another use case are refused, with the list of problems.
+- It refuses a use case that is not written, not approved, or changed since its approval, and one that still has open stories, which it lists. Each refusal names the command to run next.
+- A use case approved in an earlier kickoff needs no new approval. Kickoff has one approval over all use cases; the first `use-case` command records it for each of them, so changing or building one leaves the others approved.
+- The drafts are in `.gh-optivem/kickoff/stories/UC-NNN/`, and you can edit them before you confirm. Drafts from before the latest approval of the use case, or that the agent did not finish, are moved to a `stories-old-<time>-UC-NNN` folder beside it, and written again.
+- If creating the tickets fails half-way, the same command creates the rest.
+
+Going back in kickoff (`--redo`, or starting the mockups again) drops the approvals of single use cases too.
 
 ## Managing `gh-optivem.yaml`
 

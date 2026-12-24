@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -39,7 +40,7 @@ var AgentNames = []string{AgentPrototyper, AgentDiagramWriter, AgentUseCaseWrite
 // agentWriteScope is where each agent may write, as repo-relative slash-form
 // paths: a folder ends in "/", anything else is that one file. A run that
 // changes anything else fails: the prompt states the scope, and this check
-// enforces it.
+// enforces it. A run for one use case has a smaller scope (useCaseWriteScope).
 func agentWriteScope(l Layout) map[string][]string {
 	return map[string][]string{
 		AgentPrototyper:    {MockupsDir + "/", MockupReplies},
@@ -149,6 +150,9 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		return fmt.Errorf("snapshot before %s: %w", name, err)
 	}
 	scope := agentWriteScope(r.Layout)[name]
+	if id := vars[useCaseVar]; id != "" {
+		scope = useCaseWriteScope(r.Layout, name, id)
+	}
 	// The PreToolUse path hook refuses an Edit/Write outside the agent's
 	// write scope as it happens (optivem/gh-optivem#338); the snapshot check
 	// below stays for edits made through Bash.
@@ -216,7 +220,7 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 }
 
 // outOfScope returns the paths that differ between two snapshots and sit
-// outside every allowed prefix.
+// outside every allowed folder, file or pattern.
 func outOfScope(before, after map[string]string, allowed []string) []string {
 	var bad []string
 	seen := map[string]bool{}
@@ -227,6 +231,9 @@ func outOfScope(before, after map[string]string, allowed []string) []string {
 		seen[p] = true
 		for _, a := range allowed {
 			if p == a || (strings.HasSuffix(a, "/") && strings.HasPrefix(p, a)) {
+				return
+			}
+			if ok, err := path.Match(a, p); err == nil && ok && strings.Contains(a, "*") {
 				return
 			}
 		}

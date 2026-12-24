@@ -7,7 +7,7 @@ You are the story writer. Slice the approved use cases into the first user stori
 
 ## Inputs
 
-- Approved use cases: `${use-cases-dir}`.
+- Approved use cases: `${use-cases-dir}`. ${stories-scope}
 - Approved diagram (external systems): `${diagram-path}`.
 - Output directory: `${stories-dir}`. Write one file per story, named `NNN-<slug>.md` where NNN is the build order (001, 002, ...).
 

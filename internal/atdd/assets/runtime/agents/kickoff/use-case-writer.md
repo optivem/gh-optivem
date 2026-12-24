@@ -10,7 +10,7 @@ You are the use case analyst, checkpoint 2: one narrative per use case.
 - Approved diagram and screen table: `${diagram-path}`.
 - Approved mockups: `${mockups-dir}` (read the scripts too: they hold the states and rules the screens show).
 - Product description: `${description-path}`.
-- Output directory: `${use-cases-dir}`. Write one file per use case in the diagram.
+- Output directory: `${use-cases-dir}`. ${use-cases-to-write}
 - Reviewer feedback (empty on the first pass):
 
 ${feedback}
@@ -43,7 +43,7 @@ Actor: <actor>. Goal: <goal>.
 ## Rules
 
 - Criterion IDs are `UC-NNN.M`, numbered from 1, unique, never reused. One criterion per distinct path (the main path, each alternative, each failure). Each criterion is a single testable statement.
-- The set of use cases is exactly the set in the approved diagram: do not add, drop or rename one. When a use case needs an external system, name the one from the diagram.
+- ${use-cases-rule} When a use case needs an external system, name the one from the diagram.
 - Narratives and criteria are in English, whatever the language of the screen labels.
 - Write only inside `${use-cases-dir}`. Do not modify `${diagram-path}`, `gh-optivem.yaml` or any code.
 - Run `gh optivem spec validate` when you finish and fix every error it reports. Do not commit.

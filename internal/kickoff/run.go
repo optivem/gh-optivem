@@ -307,6 +307,9 @@ func agentVars(l Layout, feedback string) map[string]string {
 		"mockups-output-dir": MockupsDir,
 		"replies-path":       MockupReplies,
 		"feedback":           feedback,
+		"use-cases-to-write": "Write one file per use case in the diagram.",
+		"use-cases-rule":     "The set of use cases is exactly the set in the approved diagram: do not add, drop or rename one.",
+		"stories-scope":      "Cover every use case in the folder.",
 	}
 }
 

@@ -208,6 +208,7 @@ func newRootCmd() *cobra.Command {
 		withGroup(newSpecCmd(), groupProjectOps),
 		withGroup(newDocsCmd(), groupProjectOps),
 		withGroup(newKickoffCmd(), groupProjectOps),
+		withGroup(newUseCaseCmd(), groupProjectOps),
 		withGroup(newCharacterizeCmd(), groupProjectOps),
 		withGroup(newMigrateCmd(), groupProjectOps),
 

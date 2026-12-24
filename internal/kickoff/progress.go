@@ -35,6 +35,9 @@ type Progress struct {
 	// Outdated lists the phases whose output on disk was made from mockups
 	// that were replaced since: their agent runs again.
 	Outdated []Phase `yaml:"outdated,omitempty"`
+	// UseCases holds the approval of each use case on its own, by its UC-NNN
+	// id; its fingerprint covers only that use case's narrative.
+	UseCases map[string]Approval `yaml:"use-cases,omitempty"`
 }
 
 // LoadProgress reads the progress file. A missing file is an empty Progress;
@@ -65,13 +68,18 @@ func LoadProgress(l Layout) (*Progress, error) {
 			return nil, fmt.Errorf("%s: %q is not an approval phase (valid: %s)", ProgressFile, k, joinPhases(approvalPhases))
 		}
 	}
+	for id := range p.UseCases {
+		if !useCaseIDRe.MatchString(id) {
+			return nil, fmt.Errorf("%s: %q under use-cases is not a use case id (UC-NNN)", ProgressFile, id)
+		}
+	}
 	return &p, nil
 }
 
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 && p.Description == nil {
+	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 && p.Description == nil && len(p.UseCases) == 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}
@@ -104,6 +112,80 @@ func replaceFile(path string, data []byte) error {
 		return errors.Join(err, os.Remove(tmp.Name()))
 	}
 	return nil
+}
+
+// useCaseApproval returns the recorded approval of the use case, nil when there
+// is none, and whether its narrative (a repo-relative file) is still as it was
+// approved.
+func (p *Progress) useCaseApproval(l Layout, id, file string) (*Approval, bool, error) {
+	a, ok := p.UseCases[id]
+	if !ok {
+		return nil, false, nil
+	}
+	fp, err := hashFiles(l, []string{l.Abs(file)})
+	return &a, err == nil && fp == a.Fingerprint, err
+}
+
+// ApproveUseCase records an approval of the use case's narrative as it is now.
+// Kickoff's one approval over all use cases follows when it exists and every
+// use case is approved, so kickoff does not ask about them again.
+func (p *Progress) ApproveUseCase(l Layout, id, file, by string, now time.Time) error {
+	fp, err := hashFiles(l, []string{l.Abs(file)})
+	if err != nil {
+		return err
+	}
+	p.setUseCase(id, Approval{By: by, At: now.UTC().Format(time.RFC3339), Fingerprint: fp})
+	if _, ok := p.Approvals[string(PhaseUseCases)]; !ok {
+		return nil
+	}
+	files, err := narrativeFiles(l)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		rel := l.narrativeRel(f)
+		if _, ok, err := p.useCaseApproval(l, narrativeID(rel), rel); err != nil || !ok {
+			return err
+		}
+	}
+	return p.Approve(l, PhaseUseCases, by, now)
+}
+
+func (p *Progress) setUseCase(id string, a Approval) {
+	if p.UseCases == nil {
+		p.UseCases = map[string]Approval{}
+	}
+	p.UseCases[id] = a
+}
+
+// splitUseCases turns kickoff's one approval over all use cases, while it still
+// holds, into an approval of each: a later change to one use case then leaves
+// the others approved. It reports whether it added any.
+func (p *Progress) splitUseCases(l Layout) (bool, error) {
+	files, err := narrativeFiles(l)
+	if err != nil || len(files) == 0 {
+		return false, err
+	}
+	if ok, _, err := approvedCurrent(l, p, PhaseUseCases); err != nil || !ok {
+		return false, err
+	}
+	all, added := p.Approvals[string(PhaseUseCases)], false
+	for _, f := range files {
+		rel := l.narrativeRel(f)
+		id := narrativeID(rel)
+		if _, ok, err := p.useCaseApproval(l, id, rel); err != nil {
+			return false, err
+		} else if ok {
+			continue
+		}
+		fp, err := hashFiles(l, []string{f})
+		if err != nil {
+			return false, err
+		}
+		p.setUseCase(id, Approval{By: all.By, At: all.At, Fingerprint: fp})
+		added = true
+	}
+	return added, nil
 }
 
 // Approve records an approval of ph over the current content.
@@ -171,8 +253,10 @@ func (p *Progress) withNewMockups(l Layout, ready bool) (Progress, error) {
 	return next, nil
 }
 
-// Invalidate drops the approval of ph and of every later approval phase.
+// Invalidate drops the approval of ph and of every later approval phase. The
+// use cases are the last one, so the approvals of single use cases always go.
 func (p *Progress) Invalidate(ph Phase) {
+	p.UseCases = nil
 	delete(p.Approvals, string(ph))
 	for _, later := range laterApprovalPhases(ph) {
 		delete(p.Approvals, string(later))

@@ -1,0 +1,448 @@
+package kickoff
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+)
+
+const useCaseDiagram = "| Screen | Use case |\n|---|---|\n| old.html | UC-009 |\n\n```mermaid\nflowchart LR\n  a([UC-001 Book Class])\n  c([UC-003 Cancel Class])\n```\n"
+
+func narrativeOf(id string) string { return strings.ReplaceAll(narrative, "UC-001", id) }
+func storyOf(id, s string) string  { return strings.ReplaceAll(s, "UC-001", id) }
+
+// useCaseTracker is a tracker whose Publish can fail before or after the
+// ticket with a given title exists.
+type useCaseTracker struct {
+	fakePublisher
+	failBefore, failAfter string
+	files                 []string
+}
+
+func (p *useCaseTracker) Publish(_ context.Context, drafts []StoryDraft) ([]Created, error) {
+	var out []Created
+	for _, d := range drafts {
+		if d.Title == p.failBefore {
+			return out, errors.New("gh: offline")
+		}
+		c := Created{ID: string(rune('1' + len(p.created))), Title: d.Title, Covers: d.Covers}
+		p.created, p.files = append(p.created, c), append(p.files, d.File)
+		if d.Title == p.failAfter {
+			return out, errors.New("gh: killed")
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+type useCaseFlow struct {
+	Options
+	out     *bytes.Buffer
+	ran     []string
+	vars    map[string]string
+	tracker *useCaseTracker
+	onRun   func(name string, vars map[string]string)
+}
+
+// newUseCaseFlow is a git repo with an approved and committed diagram.
+func newUseCaseFlow(t *testing.T) *useCaseFlow {
+	t.Helper()
+	f := &useCaseFlow{out: &bytes.Buffer{}, tracker: &useCaseTracker{fakePublisher: fakePublisher{closed: map[string]bool{}}}}
+	o, _, root := newCommitFlow(t, f.out, "")
+	o.Publisher = f.tracker
+	f.Options = o
+	write(t, root, ProductFile, goodDescription)
+	write(t, root, "docs/mockups/index.html", "proto")
+	write(t, root, o.Layout.DiagramFile(), useCaseDiagram)
+	if err := approved(t, o.Layout, PhaseMockup, PhaseDiagram).Save(o.Layout); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "docs", ProgressFile)
+	gitRun(t, root, "commit", "-q", "-m", "diagram", "--", "docs", ProgressFile)
+	f.onRun = func(name string, vars map[string]string) {
+		id := vars[useCaseVar]
+		if name == AgentUseCaseWriter {
+			write(t, root, "docs/use-cases/"+id+"-book.md", narrativeOf(id)+"\n"+strings.ReplaceAll(vars["feedback"], noFeedback, ""))
+			return
+		}
+		write(t, root, vars["stories-dir"]+"/001-book.md", storyOf(id, goodStory))
+		write(t, root, vars["stories-dir"]+"/002-full.md", storyOf(id, goodStory2))
+	}
+	f.Agents = agentFunc(func(name string, vars map[string]string) error {
+		if _, _, err := RenderAgent(name, vars); err != nil {
+			t.Error(err)
+		}
+		f.ran, f.vars = append(f.ran, name), vars
+		f.onRun(name, vars)
+		return nil
+	})
+	return f
+}
+
+type useCaseRun func(context.Context, Options, string) error
+
+// run runs one command with the answers typed and returns what it printed.
+func (f *useCaseFlow) run(run useCaseRun, id, answers string) (string, error) {
+	f.out.Reset()
+	o := f.Options
+	o.Stdin = strings.NewReader(answers)
+	err := run(context.Background(), o, id)
+	return f.out.String(), err
+}
+
+func (f *useCaseFlow) mustRun(t *testing.T, run useCaseRun, id, answers string) string {
+	t.Helper()
+	out, err := f.run(run, id, answers)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return out
+}
+
+func wantRefusal(t *testing.T, err error, parts ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("not refused, want %q", parts)
+	}
+	for _, p := range parts {
+		if !strings.Contains(err.Error(), p) {
+			t.Errorf("refusal %q lacks %q", err, p)
+		}
+	}
+}
+
+func TestNarrative_WritesApprovesAndCommitsOneUseCase(t *testing.T) {
+	f := newUseCaseFlow(t)
+	root := f.Layout.Root
+	write(t, root, "docs/use-cases/UC-001-other.md", narrative) // not approved
+	out := f.mustRun(t, RunNarrative, "UC-003", "also show the price\ny\n")
+
+	if strings.Join(f.ran, ",") != AgentUseCaseWriter+","+AgentUseCaseWriter || f.vars[useCaseVar] != "UC-003" {
+		t.Fatalf("ran %v with %v", f.ran, f.vars)
+	}
+	for _, want := range []string{"UC-003.2: A full class is refused.", "What do you think of UC-003?", "also show the price", "gh optivem use-case stories UC-003"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	prog := mustLoadProgress(t, f.Layout)
+	if len(prog.UseCases) != 1 || prog.UseCases["UC-003"].By != "tester" || len(prog.Approvals) != 2 {
+		t.Fatalf("progress = %+v", prog)
+	}
+	if got := gitRun(t, root, "log", "-1", "--format=%s"); got != "Kickoff: approve UC-003" {
+		t.Errorf("commit = %q", got)
+	}
+	files := gitRun(t, root, "show", "--format=", "--name-only", "--no-renames", "HEAD")
+	// The sample made room, so its renumbering is in; nothing unapproved is.
+	for _, want := range []string{"docs/use-cases/UC-003-book.md", ProgressFile, "UC-001-greet-user", "UC-000-greet-user", "system-test/greet.ts"} {
+		if !strings.Contains(files, want) {
+			t.Errorf("commit lacks %s:\n%s", want, files)
+		}
+	}
+	for _, not := range []string{"UC-001-other.md", "staged.txt", "own.ts"} {
+		if strings.Contains(files, not) {
+			t.Errorf("commit holds %s:\n%s", not, files)
+		}
+	}
+
+	if out = f.mustRun(t, RunNarrative, "UC-003", ""); len(f.ran) != 2 || !strings.Contains(out, "UC-003 is approved") {
+		t.Errorf("an approved use case ran an agent (%v) or was not named:\n%s", f.ran, out)
+	}
+}
+
+func TestNarrative_ContinuesAfterAStop(t *testing.T) {
+	f := newUseCaseFlow(t)
+	if out := f.mustRun(t, RunNarrative, "UC-003", "\n"); !strings.Contains(out, "Re-run `gh optivem use-case narrative UC-003`") {
+		t.Errorf("stop does not say how to continue:\n%s", out)
+	}
+	if len(mustLoadProgress(t, f.Layout).UseCases) != 0 {
+		t.Fatal("a stop approved the use case")
+	}
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	if len(f.ran) != 1 || len(mustLoadProgress(t, f.Layout).UseCases) != 1 {
+		t.Fatalf("the second run must only ask: ran %v", f.ran)
+	}
+}
+
+func TestNarrative_ApproveFlagTakesOnlyTextThatWasThere(t *testing.T) {
+	f := newUseCaseFlow(t)
+	f.Interactive, f.Approve = false, true
+	if out := f.mustRun(t, RunNarrative, "UC-003", ""); !strings.Contains(out, "--approve is not used") || len(mustLoadProgress(t, f.Layout).UseCases) != 0 {
+		t.Fatalf("new text was approved unseen:\n%s", out)
+	}
+	f.mustRun(t, RunNarrative, "UC-003", "")
+	if len(mustLoadProgress(t, f.Layout).UseCases) != 1 {
+		t.Fatal("--approve did not approve the text that was there")
+	}
+}
+
+func TestNarrative_Refuses(t *testing.T) {
+	f := newUseCaseFlow(t)
+	_, err := f.run(RunNarrative, "UC-009", "") // in the table, not in the diagram
+	wantRefusal(t, err, "not in the use case diagram", "UC-001, UC-003", "gh optivem use-case")
+
+	write(t, f.Layout.Root, f.Layout.DiagramFile(), useCaseDiagram+"edited")
+	_, err = f.run(RunNarrative, "UC-003", "")
+	wantRefusal(t, err, "diagram is not approved yet", "`gh optivem kickoff`")
+	if len(f.ran) != 0 {
+		t.Errorf("a refusal ran %v", f.ran)
+	}
+}
+
+func TestStories_CreatesTheTicketsOfOneUseCase(t *testing.T) {
+	f := newUseCaseFlow(t)
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	var asked string
+	f.Confirm = func(q string) (bool, error) { asked = q; return true, nil }
+	out := f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	if asked != CreateStoriesQuestion || len(f.tracker.created) != 2 || f.tracker.files[0] != "uc-003-001-book.md" {
+		t.Fatalf("asked %q, created %v from %v", asked, f.tracker.created, f.tracker.files)
+	}
+	for _, want := range []string{"covers UC-003.1", "Then the booking is confirmed", "Created 2 Refuse a full class", "gh optivem implement 1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if there, _ := fileExists(f.Layout.Abs(useCaseDrafts("UC-003"))); there {
+		t.Error("the drafts are still there")
+	}
+	_, err := f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "open stories", "1 Book a class", "2 Refuse a full class", "gh optivem implement 1")
+
+	// A built story takes its criterion out of the use case, while the other is open.
+	f.tracker.closed["1"] = true
+	built := strings.Replace(narrativeOf("UC-003"), "- UC-003.1: A class is booked.\n", "", 1)
+	write(t, f.Layout.Root, "docs/use-cases/UC-003-book.md", built)
+	_, err = f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "open stories", "gh optivem implement 2")
+	if strings.Contains(err.Error(), "Book a class") {
+		t.Errorf("a closed story is listed: %v", err)
+	}
+	// With both closed, only what is not built yet needs a story.
+	f.tracker.closed["2"] = true
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	f.onRun = func(_ string, vars map[string]string) {
+		write(t, f.Layout.Root, vars["stories-dir"]+"/001-again.md", storyOf("UC-003", goodStory2))
+	}
+	f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	if len(f.tracker.created) != 3 {
+		t.Errorf("created %v", f.tracker.created)
+	}
+}
+
+func TestStories_Refuses(t *testing.T) {
+	f := newUseCaseFlow(t)
+	next := "gh optivem use-case narrative UC-003"
+	_, err := f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "not written yet", next)
+	f.mustRun(t, RunNarrative, "UC-003", "\n")
+	_, err = f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "not approved yet", next)
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	write(t, f.Layout.Root, "docs/use-cases/UC-003-book.md", narrativeOf("UC-003")+"\nedited\n")
+	_, err = f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "changed since its approval by tester", next)
+	write(t, f.Layout.Root, "docs/use-cases/UC-003-book.md", "---\nid: UC-003\ntitle: Cancel\n---\nAll built.\n")
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	_, err = f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "no criteria left to build", next)
+	if len(f.ran) != 1 {
+		t.Errorf("a refusal ran an agent: %v", f.ran)
+	}
+}
+
+func TestStories_DraftsMustCoverThisUseCaseOnly(t *testing.T) {
+	f := newUseCaseFlow(t)
+	write(t, f.Layout.Root, "docs/use-cases/UC-001-other.md", narrative)
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	f.onRun = func(_ string, vars map[string]string) {
+		write(t, f.Layout.Root, vars["stories-dir"]+"/001-book.md", strings.Replace(storyOf("UC-003", goodStory), "with free seats", "booked as in UC-001", 1))
+	}
+	_, err := f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "001-book.md: names UC-001", "not covered by any story: UC-003.2", "gh optivem use-case stories UC-003")
+	var bad *StoryDraftsError
+	if !errors.As(err, &bad) || strings.Contains(err.Error(), "UC-001.1") {
+		t.Errorf("only the criteria of UC-003 count: %v", err)
+	}
+	// Fixed by hand, the same command goes on without the agent.
+	dir := useCaseDrafts("UC-003")
+	write(t, f.Layout.Root, dir+"/001-book.md", storyOf("UC-003", goodStory))
+	write(t, f.Layout.Root, dir+"/002-full.md", storyOf("UC-003", goodStory2))
+	f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	if len(f.ran) != 2 || len(f.tracker.created) != 2 {
+		t.Errorf("ran %v, created %v", f.ran, f.tracker.created)
+	}
+}
+
+func TestStories_ContinuesAfterANoAndAFailure(t *testing.T) {
+	f := newUseCaseFlow(t)
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	answer := false
+	f.Confirm = func(string) (bool, error) { return answer, nil }
+	_, err := f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "no stories created", "gh optivem use-case stories UC-003")
+	answer = true
+	f.tracker.failBefore = "Refuse a full class"
+	_, err = f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "1 of 2 stories created", "gh: offline", "gh optivem use-case stories UC-003")
+	// This time the ticket is created, but the command never hears of it.
+	f.tracker.failBefore, f.tracker.failAfter = "", "Refuse a full class"
+	_, err = f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "gh: killed")
+	f.tracker.failAfter = ""
+	out := f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	if len(f.tracker.created) != 2 || len(f.ran) != 2 || !strings.Contains(out, "2 of the 2 stories") {
+		t.Fatalf("created %v, ran %v\n%s", f.tracker.created, f.ran, out)
+	}
+}
+
+func TestStories_MovesDraftsFromBeforeTheLatestApprovalAside(t *testing.T) {
+	f := newUseCaseFlow(t)
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	f.Confirm = func(string) (bool, error) { return false, nil }
+	if _, err := f.run(RunUseCaseStories, "UC-003", ""); err == nil {
+		t.Fatal("declined, want an error")
+	}
+	f.Feedback = "add the price"
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	f.Feedback, f.Confirm = "", nil
+	out := f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	if !strings.Contains(out, "from before its latest approval: moved to") || strings.Join(f.ran, ",") != strings.Join([]string{AgentUseCaseWriter, AgentStoryWriter, AgentUseCaseWriter, AgentStoryWriter}, ",") {
+		t.Fatalf("ran %v\n%s", f.ran, out)
+	}
+	old, err := filepath.Glob(f.Layout.Abs(StoriesDraft + "-old-*-UC-003/001-book.md"))
+	if err != nil || len(old) != 1 {
+		t.Errorf("old drafts = %v, %v", old, err)
+	}
+}
+
+func TestStories_TakesTheApprovalOfAnEarlierKickoff(t *testing.T) {
+	f := newUseCaseFlow(t)
+	l := f.Layout
+	write(t, l.Root, "docs/use-cases/UC-001-book.md", narrative)
+	write(t, l.Root, "docs/use-cases/UC-003-cancel.md", narrativeOf("UC-003"))
+	if err := approved(t, l, PhaseMockup, PhaseDiagram, PhaseUseCases).Save(l); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(t, RunUseCaseStories, "UC-001", "")
+	// Building UC-001 changes it; UC-003 stays approved.
+	write(t, l.Root, "docs/use-cases/UC-001-book.md", strings.Replace(narrative, "- UC-001.1: A class is booked.\n", "", 1))
+	f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	if len(f.tracker.created) != 4 {
+		t.Fatalf("created %v", f.tracker.created)
+	}
+	// Once every use case is approved again, so is kickoff's own step.
+	f.mustRun(t, RunNarrative, "UC-001", "y\n")
+	st, err := Detect(l, mustLoadProgress(t, l), Probes{})
+	if err != nil || st.Next != PhaseStories {
+		t.Errorf("kickoff is at %q, %v\n%s", st.Next, err, st.Describe())
+	}
+}
+
+func TestUseCase_RunsBothStepsInOrder(t *testing.T) {
+	f := newUseCaseFlow(t)
+	if out := f.mustRun(t, RunUseCase, "UC-003", "\n"); len(f.ran) != 1 || !strings.Contains(out, "Re-run `gh optivem use-case UC-003`") {
+		t.Fatalf("a stop must end before the stories: ran %v\n%s", f.ran, out)
+	}
+	f.mustRun(t, RunUseCase, "UC-003", "y\n")
+	if strings.Join(f.ran, ",") != AgentUseCaseWriter+","+AgentStoryWriter || len(f.tracker.created) != 2 {
+		t.Errorf("ran %v, created %v", f.ran, f.tracker.created)
+	}
+}
+
+func TestAgentRunner_LimitsARunToOneUseCase(t *testing.T) {
+	l := Layout{Root: t.TempDir()}
+	for _, tc := range []struct {
+		agent, dir, good, bad string
+	}{
+		{AgentUseCaseWriter, "docs/use-cases", "docs/use-cases/UC-003-cancel.md", "docs/use-cases/UC-001-book.md"},
+		{AgentStoryWriter, StoriesDraft + "/UC-003", StoriesDraft + "/UC-003/001-a.md", StoriesDraft + "/001-a.md"},
+	} {
+		scope := useCaseWriteScope(l, tc.agent, "UC-003")
+		if bad := outOfScope(nil, map[string]string{tc.good: "x", tc.bad: "x"}, scope); strings.Join(bad, ",") != tc.bad {
+			t.Errorf("%s: out of scope = %v", tc.agent, bad)
+		}
+		snap := map[string]string{}
+		fc := &fakeClaude{edit: func() { snap[tc.bad] = "x" }}
+		r := AgentRunner{Layout: l, Claude: fc, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}, Snapshot: func(string) (map[string]string, error) {
+			c := map[string]string{}
+			for k, v := range snap {
+				c[k] = v
+			}
+			return c, nil
+		}}
+		vars := agentVars(l, "")
+		vars[useCaseVar] = "UC-003"
+		err := r.Run(context.Background(), tc.agent, vars)
+		if tc.agent == AgentUseCaseWriter && (err == nil || !strings.Contains(err.Error(), tc.bad)) {
+			t.Errorf("%s wrote %s: %v", tc.agent, tc.bad, err)
+		}
+		if !strings.Contains(fc.settings[0], scope[0]) {
+			t.Errorf("%s: the hook does not get %v: %s", tc.agent, scope, fc.settings[0])
+		}
+	}
+	policy := clauderun.PathPolicy{Root: l.Root, Write: useCaseWriteScope(l, AgentUseCaseWriter, "UC-003")}
+	for file, want := range map[string]bool{"UC-003-cancel.md": true, "UC-001-book.md": false} {
+		in, err := json.Marshal(map[string]any{"tool_name": "Write", "cwd": l.Root, "tool_input": map[string]any{"file_path": l.Abs("docs/use-cases/" + file)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := policy.Decide(in); ok != want {
+			t.Errorf("the hook allows %s: %v", file, ok)
+		}
+	}
+}
+
+func TestMarkdownPublisher_ReadsTitleAndCriteriaBack(t *testing.T) {
+	p := MarkdownPublisher{BoardDir: t.TempDir()}
+	d, err := parseDraft("uc-003-001-book.md", storyOf("UC-003", goodStory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Publish(context.Background(), []StoryDraft{d}); err != nil {
+		t.Fatal(err)
+	}
+	open, err := p.Open(context.Background())
+	if err != nil || len(open) != 1 || open[0].Title != "Book a class" || strings.Join(open[0].Covers, ",") != "UC-003.1" {
+		t.Fatalf("open = %+v, %v", open, err)
+	}
+	if err := os.MkdirAll(filepath.Join(p.BoardDir, "done"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(p.BoardDir, "acceptance-criteria-approved", open[0].ID+".md"), filepath.Join(p.BoardDir, "done", open[0].ID+".md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Publish(context.Background(), []StoryDraft{d}); err == nil {
+		t.Error("a done story's name was used again")
+	}
+}
+
+func TestTicketCovers(t *testing.T) {
+	for body, want := range map[string]string{
+		goodStory[len("# Book a class\n"):] + "  # like UC-004.1\n": "UC-001.1",
+		"Free text about UC-002.3":                                  "UC-002.3",
+		"nothing":                                                   "",
+	} {
+		if got := strings.Join(ticketCovers(body), ","); got != want {
+			t.Errorf("%q covers %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestParseUseCaseID(t *testing.T) {
+	if id, err := ParseUseCaseID("uc-003"); err != nil || id != "UC-003" {
+		t.Errorf("got %q, %v", id, err)
+	}
+	for _, bad := range []string{"", "3", "UC-003.1", "../UC-003"} {
+		if _, err := ParseUseCaseID(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

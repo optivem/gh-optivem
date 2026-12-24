@@ -146,6 +146,23 @@ Build them one at a time, in the order kickoff listed them, as described in [Imp
 gh optivem implement <issue>
 ```
 
+**Work on one use case at a time**
+
+You can also write a use case, and then its stories, just before you build it. Once the use case diagram is approved, run:
+
+```bash
+gh optivem use-case UC-003
+```
+
+It writes only that use case and shows it, and you approve it or say what to change. Then it writes the stories of that use case, shows them, and asks before it creates their tickets. Stop whenever you like: the same command continues where it stopped. The two steps are also separate commands:
+
+```bash
+gh optivem use-case narrative UC-003   # write and approve the use case
+gh optivem use-case stories UC-003     # write its stories and create the tickets
+```
+
+Use cases you approved in kickoff work with `stories` directly. See [One use case at a time](docs/cli-reference.md#one-use-case-at-a-time-use-case).
+
 Useful at any point:
 
 ```bash

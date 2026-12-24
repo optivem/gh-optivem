@@ -43,12 +43,19 @@ type StoryDraft struct {
 // be covered by at least one story; and a story may only cite criteria that
 // exist.
 func LoadStoryDrafts(l Layout) ([]StoryDraft, error) {
-	dir := l.Abs(StoriesDraft)
-	names, err := draftFileNames(dir)
+	return loadDrafts(l, StoriesDraft, func() (map[string]bool, error) { return criterionIDs(l) }, "any use case", nil)
+}
+
+// loadDrafts reads and validates the story drafts in the repo-relative folder
+// draftsDir against the criteria the stories must cover, which are those of
+// owner. check, when set, returns further problems of one draft.
+func loadDrafts(l Layout, draftsDir string, criteria func() (map[string]bool, error), owner string, check func(StoryDraft) []string) ([]StoryDraft, error) {
+	dir := l.Abs(draftsDir)
+	names, err := draftFileNames(dir, draftsDir)
 	if err != nil {
 		return nil, err
 	}
-	known, err := criterionIDs(l)
+	known, err := criteria()
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +76,10 @@ func LoadStoryDrafts(l Layout) ([]StoryDraft, error) {
 			problems = append(problems, fmt.Sprintf("%s: %v", name, err))
 			continue
 		}
-		problems = append(problems, recordCovers(name, d.Covers, known, covered)...)
+		problems = append(problems, recordCovers(name, owner, d.Covers, known, covered)...)
+		if check != nil {
+			problems = append(problems, check(d)...)
+		}
 		drafts = append(drafts, d)
 	}
 	if missing := uncoveredCriteria(known, covered); len(missing) > 0 {
@@ -82,8 +92,9 @@ func LoadStoryDrafts(l Layout) ([]StoryDraft, error) {
 }
 
 // draftFileNames lists the non-directory entries of dir in file name order,
-// failing when there are none.
-func draftFileNames(dir string) ([]string, error) {
+// failing when there are none; shown names dir in the error. The file with the
+// state of the drafts is not one of them.
+func draftFileNames(dir, shown string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no story drafts in %s", StoriesDraft)
@@ -93,7 +104,7 @@ func draftFileNames(dir string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() && e.Name() != draftStateFile {
 			names = append(names, e.Name())
 		}
 	}
@@ -106,11 +117,11 @@ func draftFileNames(dir string) ([]string, error) {
 
 // recordCovers marks each known criterion the draft cites as covered and
 // returns a problem for each cited criterion that does not exist.
-func recordCovers(name string, covers []string, known, covered map[string]bool) []string {
+func recordCovers(name, owner string, covers []string, known, covered map[string]bool) []string {
 	var problems []string
 	for _, id := range covers {
 		if !known[id] {
-			problems = append(problems, fmt.Sprintf("%s: cites %s, which is not a criterion of any use case", name, id))
+			problems = append(problems, fmt.Sprintf("%s: cites %s, which is not a criterion of %s", name, id, owner))
 			continue
 		}
 		covered[id] = true
@@ -207,6 +218,26 @@ type Created struct {
 	ID    string
 	Title string
 	URL   string
+	// Covers are the UC-NNN.M criteria its ticket names; only set for tickets
+	// read from the tracker.
+	Covers []string
+}
+
+// ticketCovers returns the criteria a story ticket is about: those its
+// Description and its scenarios name, as in a draft. A ticket that no longer
+// has that shape counts for every criterion it mentions.
+func ticketCovers(body string) []string {
+	res, err := intake.Parse(body)
+	if err == nil && res.Description.Found {
+		ids := criterionIDRe.FindAllString(res.Description.Body, -1)
+		for _, sc := range spec.StoryScenarios(res.AcceptanceCriteria.Body) {
+			ids = append(ids, sc.Refs...)
+		}
+		if len(ids) > 0 {
+			return uniqueSorted(ids)
+		}
+	}
+	return uniqueSorted(criterionIDRe.FindAllString(body, -1))
 }
 
 // Publisher creates the story tickets in the project's tracker and lists the
@@ -298,10 +329,11 @@ type ghIssue struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`
 	URL    string `json:"url"`
+	Body   string `json:"body"`
 }
 
 func (p GitHubPublisher) list(ctx context.Context, state string) ([]Created, error) {
-	out, err := p.GH.Run(ctx, "", "issue", "list", "--repo", p.Repo, "--label", StoryLabel, "--state", state, "--limit", "500", "--json", "number,title,url")
+	out, err := p.GH.Run(ctx, "", "issue", "list", "--repo", p.Repo, "--label", StoryLabel, "--state", state, "--limit", "500", "--json", "number,title,url,body")
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +344,7 @@ func (p GitHubPublisher) list(ctx context.Context, state string) ([]Created, err
 	sort.Slice(issues, func(i, j int) bool { return issues[i].Number < issues[j].Number })
 	var res []Created
 	for _, i := range issues {
-		res = append(res, Created{ID: fmt.Sprint(i.Number), Title: i.Title, URL: i.URL})
+		res = append(res, Created{ID: fmt.Sprint(i.Number), Title: i.Title, URL: i.URL, Covers: ticketCovers(i.Body)})
 	}
 	return res, nil
 }
@@ -341,8 +373,13 @@ func (p MarkdownPublisher) Publish(_ context.Context, drafts []StoryDraft) ([]Cr
 	for _, d := range drafts {
 		id := markdownPrefix + strings.TrimSuffix(d.File, ".md")
 		path := filepath.Join(ready, id+".md")
-		if _, err := os.Stat(path); err == nil {
-			return created, fmt.Errorf("%s already exists", path)
+		for _, dir := range markdown.StatusDirs() { // an older story may be done already
+			taken := filepath.Join(p.BoardDir, dir, id+".md")
+			if there, err := fileExists(taken); err != nil {
+				return created, err
+			} else if there {
+				return created, fmt.Errorf("%s already exists; give the draft %s another name", taken, d.File)
+			}
 		}
 		if err := os.WriteFile(path, []byte("# "+d.Title+"\n\n"+d.Body), 0o644); err != nil {
 			return created, err
@@ -360,8 +397,17 @@ func (p MarkdownPublisher) scan(dirs []string) ([]Created, error) {
 			return nil, err
 		}
 		for _, f := range files {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				return nil, err
+			}
 			id := strings.TrimSuffix(filepath.Base(f), ".md")
-			out = append(out, Created{ID: id, Title: id})
+			first, body, _ := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+			title, ok := strings.CutPrefix(first, "# ")
+			if title = strings.TrimSpace(title); !ok || title == "" {
+				title = id
+			}
+			out = append(out, Created{ID: id, Title: title, Covers: ticketCovers(body)})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

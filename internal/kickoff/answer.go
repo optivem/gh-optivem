@@ -56,14 +56,29 @@ func phaseSubject(ph Phase) (name, pronoun string) {
 // description takes no feedback, because no agent writes it.
 func approvalQuestion(ph Phase, commits bool) string {
 	name, it := phaseSubject(ph)
-	var b strings.Builder
-	fmt.Fprintf(&b, "What do you think of %s?\n", name)
 	approve := "approve " + it
 	if commits {
 		approve += ", commit " + it
 	}
-	fmt.Fprintf(&b, "  y            %s and go to the next step\n", approve)
-	if ph == PhaseDescription {
+	return question(name, approve+" and go to the next step", ph != PhaseDescription)
+}
+
+// useCaseQuestion is the question at the checkpoint of one use case.
+func useCaseQuestion(id string, commits bool) string {
+	approve := "approve it"
+	if commits {
+		approve += " and commit it"
+	}
+	return question(id, approve, true)
+}
+
+// question asks about name: yes is what "y" does, and feedback whether an
+// agent takes any.
+func question(name, yes string, feedback bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "What do you think of %s?\n", name)
+	fmt.Fprintf(&b, "  y            %s\n", yes)
+	if !feedback {
 		fmt.Fprintf(&b, "  Enter        stop for now, edit %s and continue later\n", ProductFile)
 	} else {
 		b.WriteString("  any text     tell the agent what to change, then review again\n")

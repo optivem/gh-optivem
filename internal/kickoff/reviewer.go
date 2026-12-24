@@ -46,6 +46,9 @@ type Reply struct {
 // Review is what the user is asked to review at a checkpoint.
 type Review struct {
 	Phase Phase
+	// UseCase is the one use case to review, with Phase set to PhaseUseCases;
+	// "" for all of them.
+	UseCase string
 	// Commits is true when approving also commits.
 	Commits bool
 	// Files names what an approval commits, for the user to read: a file, or
@@ -99,8 +102,12 @@ type terminalReviewer struct{ o Options }
 // Review asks until the answer is clear. Where no agent takes feedback, any
 // other text is unclear too.
 func (t terminalReviewer) Review(_ context.Context, r Review) (Reply, error) {
+	question := approvalQuestion(r.Phase, r.Commits)
+	if r.UseCase != "" {
+		question = useCaseQuestion(r.UseCase, r.Commits)
+	}
 	for {
-		fmt.Fprint(t.o.Stdout, approvalQuestion(r.Phase, r.Commits))
+		fmt.Fprint(t.o.Stdout, question)
 		line, err := readAnswer(t.o)
 		if err != nil {
 			return Reply{}, err
