@@ -23,6 +23,9 @@ type Approval struct {
 // approvals; every other fact about progress is derived from the files.
 type Progress struct {
 	Approvals map[string]Approval `yaml:"approvals,omitempty"`
+	// Description records the approval of docs/product.md under --no-commit.
+	// Otherwise committing it is its approval, and nothing is stored.
+	Description *Approval `yaml:"description,omitempty"`
 	// MockupGenerated records that the mockups are ready for approval: the
 	// mockup agent has produced output, or the user wants their own used as
 	// they are. It is stored rather than derived from docs/mockups, which also
@@ -67,7 +70,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 {
+	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 && p.Description == nil {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}
@@ -95,6 +98,26 @@ func (p *Progress) Approve(l Layout, ph Phase, by string, now time.Time) error {
 	}
 	p.Approvals[string(ph)] = Approval{By: by, At: now.UTC().Format(time.RFC3339), Fingerprint: fp}
 	return nil
+}
+
+// ApproveDescription records an approval of the current docs/product.md.
+func (p *Progress) ApproveDescription(l Layout, by string, now time.Time) error {
+	fp, err := hashFiles(l, []string{l.Abs(ProductFile)})
+	if err != nil {
+		return err
+	}
+	p.Description = &Approval{By: by, At: now.UTC().Format(time.RFC3339), Fingerprint: fp}
+	return nil
+}
+
+// descriptionApproved reports whether docs/product.md is still as it was when
+// its approval was recorded.
+func (p *Progress) descriptionApproved(l Layout) (bool, error) {
+	if p.Description == nil {
+		return false, nil
+	}
+	fp, err := hashFiles(l, []string{l.Abs(ProductFile)})
+	return err == nil && fp == p.Description.Fingerprint, err
 }
 
 // Invalidate drops the approval of ph and of every later approval phase.

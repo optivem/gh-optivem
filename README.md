@@ -98,7 +98,7 @@ For example, for the book shop:
 
 The text is saved in `docs/product.md`, and kickoff shows it to you. Answer `y` to approve it, or press Enter to stop, edit the file and run `gh optivem kickoff` again.
 
-Each time you approve a step, kickoff tells you which files it is about to commit and commits them. It never commits anything you haven't approved, and it never pushes.
+Before you answer at any step, kickoff lists the files that approving will commit. Approving commits them, with no second question. It never commits anything you haven't approved, and it never pushes. If you prefer to make the commits yourself, run `gh optivem kickoff --no-commit`: it only records your approvals.
 
 **2. Review the mockups**
 

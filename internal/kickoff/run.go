@@ -58,6 +58,9 @@ type Options struct {
 
 	// Commits commits each step once the user approved it; nil commits nothing.
 	Commits Committer
+	// NoCommit records the approvals of this run but leaves the files for the
+	// user to commit.
+	NoCommit bool
 
 	User string // recorded as the approver
 	Now  func() time.Time
@@ -103,6 +106,11 @@ func Run(ctx context.Context, o Options) error {
 		if err != nil {
 			return err
 		}
+		if done || st.Next == PhaseStories {
+			if err := sayUncommitted(o); err != nil {
+				return err
+			}
+		}
 		if done {
 			return finish(ctx, o, st)
 		}
@@ -110,7 +118,7 @@ func Run(ctx context.Context, o Options) error {
 		if st.Next == PhaseDescription {
 			described = true
 		} else {
-			stop, err = approveDescription(o, described, &approveBudget)
+			stop, err = approveDescription(o, prog, described, &approveBudget)
 			described = false // a later edit is not the text they gave
 		}
 		if err == nil && !stop && askMockups && st.Next == PhaseMockup && !st.Status(PhaseMockup).Generated {
@@ -291,6 +299,11 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 
 	for {
 		fmt.Fprintf(o.Stdout, "\n%s\n", reviewHint(o.Layout, ph))
+		shown, err := showFilesToApprove(o, ph)
+		if err != nil {
+			return false, err
+		}
+		fmt.Fprintln(o.Stdout)
 		switch {
 		case *approveBudget:
 			*approveBudget = false
@@ -308,7 +321,12 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			fmt.Fprintln(o.Stdout, "Stopped. Re-run `gh optivem kickoff` to continue.")
 			return true, checkpointYield(o, ph)
 		case answerApprove:
-			return false, approve(o, prog, ph)
+			if ok, err := stillListed(o, ph, shown); err != nil {
+				return false, err
+			} else if ok {
+				return false, approve(o, prog, ph)
+			}
+			continue
 		}
 		sayAgentRuns(o, agentFor(ph), text)
 		if err := runPhaseAgent(ctx, o, prog, ph, text); err != nil {
@@ -457,9 +475,11 @@ func readAnswer(o Options) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
+var errNoApprover = errors.New("cannot record an approval: no approver identity (set git config user.name)")
+
 func approve(o Options, prog *Progress, ph Phase) error {
 	if o.User == "" {
-		return errors.New("cannot record an approval: no approver identity (set git config user.name)")
+		return errNoApprover
 	}
 	if err := prog.Approve(o.Layout, ph, o.User, o.Now()); err != nil {
 		return err

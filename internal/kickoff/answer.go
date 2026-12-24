@@ -77,7 +77,7 @@ func approvalQuestion(ph Phase, commits bool) string {
 // agent takes feedback, any other text is unclear too.
 func askApproval(o Options, ph Phase) (answerKind, string, error) {
 	for {
-		fmt.Fprint(o.Stdout, approvalQuestion(ph, o.Commits != nil))
+		fmt.Fprint(o.Stdout, approvalQuestion(ph, o.commitsOnApproval()))
 		line, err := readAnswer(o)
 		if err != nil {
 			return answerStop, "", err

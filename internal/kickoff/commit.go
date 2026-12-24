@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -81,15 +82,31 @@ func (g GitCommitter) Commit(files []string, message string) (string, error) {
 	return strings.TrimSpace(id), err
 }
 
+// commitsOnApproval reports whether approving a step also commits it.
+func (o Options) commitsOnApproval() bool { return o.Commits != nil && !o.NoCommit }
+
 // phaseFiles lists the uncommitted files an approval of ph covers. Earlier
-// approved phases are included, so a commit that failed is caught up by the
-// next one. The description is only in its own: an edit made meanwhile has not
-// been approved, and approveDescription asks about it.
+// approved phases are included, so a commit that failed or was left out
+// (--no-commit) is caught up by the next one. The description is in a later
+// phase only with a recorded approval that still holds: an edit made meanwhile
+// has not been approved, and approveDescription asks about it.
 func phaseFiles(o Options, ph Phase) ([]string, error) {
 	if ph == PhaseDescription {
+		if o.NoCommit { // its approval is recorded instead of committed
+			return o.Commits.Dirty([]string{ProductFile, ProgressFile})
+		}
 		return o.Commits.Dirty([]string{ProductFile})
 	}
 	paths := []string{ProgressFile, MockupsDir}
+	prog, err := LoadProgress(o.Layout)
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := prog.descriptionApproved(o.Layout); err != nil {
+		return nil, err
+	} else if ok {
+		paths = append(paths, ProductFile)
+	}
 	moved := []string{LegacyPrototypeDir}
 	if ph != PhaseMockup {
 		paths = append(paths, o.Layout.DiagramFile())
@@ -134,8 +151,54 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	return files, nil
 }
 
+// filesToApprove lists the files that approving ph will commit, sorted. The
+// approval itself changes the progress file, so that one is always in.
+func filesToApprove(o Options, ph Phase) ([]string, error) {
+	files, err := phaseFiles(o, ph)
+	if err != nil {
+		return nil, fmt.Errorf("list the %s files to commit: %w", ph, err)
+	}
+	if ph != PhaseDescription && !slices.Contains(files, ProgressFile) {
+		files = append(files, ProgressFile)
+	}
+	slices.Sort(files)
+	return files, nil
+}
+
+// showFilesToApprove prints what approving ph will commit, before the user
+// answers, and returns that list. It is nil when an approval commits nothing.
+func showFilesToApprove(o Options, ph Phase) ([]string, error) {
+	if !o.commitsOnApproval() {
+		return nil, nil
+	}
+	files, err := filesToApprove(o, ph)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(o.Stdout, "\nApproving commits these files (they are not pushed):\n%s", fileList(o.Layout, files))
+	return files, nil
+}
+
+// stillListed reports whether approving ph commits exactly the files the user
+// saw, and says so when not: they need to see the new list first.
+func stillListed(o Options, ph Phase, shown []string) (bool, error) {
+	if !o.commitsOnApproval() {
+		return true, nil
+	}
+	files, err := filesToApprove(o, ph)
+	if err != nil {
+		return false, err
+	}
+	if slices.Equal(files, shown) {
+		return true, nil
+	}
+	fmt.Fprintln(o.Stdout, "Nothing is approved yet: the files changed while you were reviewing.")
+	return false, nil
+}
+
 // commitPhase says what it is about to commit, then commits the approved
-// output of ph. It does nothing without a Committer or without changes.
+// output of ph. With --no-commit it names the files left to commit. It does
+// nothing without a Committer or without changes.
 func commitPhase(o Options, ph Phase) error {
 	if o.Commits == nil {
 		return nil
@@ -147,36 +210,69 @@ func commitPhase(o Options, ph Phase) error {
 	if len(files) == 0 {
 		return nil
 	}
+	if o.NoCommit {
+		fmt.Fprintf(o.Stdout, "Not committed (--no-commit). Files left to commit:\n%s", fileList(o.Layout, files))
+		return nil
+	}
 	message := fmt.Sprintf("Kickoff: approve %s", ph)
-	fmt.Fprintf(o.Stdout, "Committing the approved %s: %s\n", ph, summarizeFiles(files))
+	fmt.Fprintf(o.Stdout, "Committing the approved %s: %s\n", ph, strings.Join(fileLines(o.Layout, files), ", "))
 	id, err := o.Commits.Commit(files, message)
 	if err != nil {
-		return fmt.Errorf("commit the approved %s (fix the cause, then commit these files yourself: %s): %w", ph, summarizeFiles(files), err)
+		return fmt.Errorf("commit the approved %s (fix the cause, then commit these files yourself: %s): %w", ph, strings.Join(fileLines(o.Layout, files), ", "), err)
 	}
 	fmt.Fprintf(o.Stdout, "Committed %s %q. It is not pushed: run `git push` when you want to share it.\n", id, message)
 	return nil
 }
 
-// summarizeFiles names each file, or each folder with its file count.
-func summarizeFiles(files []string) string {
+// sayUncommitted names approved files that no commit holds, once no approval
+// is left that would list and commit them.
+func sayUncommitted(o Options) error {
+	if !o.commitsOnApproval() {
+		return nil
+	}
+	files, err := phaseFiles(o, PhaseUseCases)
+	if err != nil {
+		return fmt.Errorf("list the approved files that are not committed: %w", err)
+	}
+	if len(files) > 0 {
+		fmt.Fprintf(o.Stdout, "Approved, but not committed yet. Commit these files yourself:\n%s", fileList(o.Layout, files))
+	}
+	return nil
+}
+
+// manyFiles is how many files of one folder are named before the folder gets
+// a single line with its file count.
+const manyFiles = 3
+
+// fileLines names each file, and a folder with many files once, with its count.
+func fileLines(l Layout, files []string) []string {
+	folder := func(f string) string {
+		for _, dir := range []string{MockupsDir, l.UseCasesRel(), SystemTestDir} {
+			if strings.HasPrefix(f, dir+"/") {
+				return dir + "/"
+			}
+		}
+		return ""
+	}
 	count := map[string]int{}
-	var order []string
 	for _, f := range files {
-		key := f
-		if strings.HasPrefix(f, MockupsDir+"/") {
-			key = MockupsDir + "/"
-		}
-		if count[key] == 0 {
-			order = append(order, key)
-		}
-		count[key]++
+		count[folder(f)]++
 	}
-	for i, k := range order {
-		if strings.HasSuffix(k, "/") {
-			order[i] = fmt.Sprintf("%s (%d files)", k, count[k])
+	var lines []string
+	for _, f := range files {
+		if dir := folder(f); dir != "" && count[dir] > manyFiles {
+			f = fmt.Sprintf("%s (%d files)", dir, count[dir])
+		}
+		if !slices.Contains(lines, f) {
+			lines = append(lines, f)
 		}
 	}
-	return strings.Join(order, ", ")
+	return lines
+}
+
+// fileList is fileLines as an indented list, one per line.
+func fileList(l Layout, files []string) string {
+	return "  " + strings.Join(fileLines(l, files), "\n  ") + "\n"
 }
 
 // approveDescription is the description's checkpoint: while docs/product.md
@@ -184,7 +280,7 @@ func summarizeFiles(files []string) string {
 // it. It returns stop=true when they want to edit it first. Without a terminal
 // only a description given to this run (given) or --approve approves it;
 // otherwise the run stops for the user to review it.
-func approveDescription(o Options, given bool, approveBudget *bool) (bool, error) {
+func approveDescription(o Options, prog *Progress, given bool, approveBudget *bool) (bool, error) {
 	if o.Commits == nil {
 		return false, nil
 	}
@@ -195,28 +291,61 @@ func approveDescription(o Options, given bool, approveBudget *bool) (bool, error
 	if len(files) == 0 {
 		return false, nil
 	}
+	// Approved in a run with --no-commit: the next step's commit includes it.
+	if ok, err := prog.descriptionApproved(o.Layout); err != nil || ok {
+		return false, err
+	}
 	if !o.Interactive {
 		if !given {
 			if !*approveBudget {
-				fmt.Fprintf(o.Stdout, "%s has changes you have not approved. Review it, then run `gh optivem kickoff --approve` to approve and commit it.\n", ProductFile)
+				fmt.Fprintf(o.Stdout, "%s has changes you have not approved. Review it, then run `gh optivem kickoff --approve` to approve%s it.\n", ProductFile, map[bool]string{true: " and commit"}[o.commitsOnApproval()])
 				return true, checkpointYield(o, PhaseDescription)
 			}
 			*approveBudget = false
 		}
-		return false, commitPhase(o, PhaseDescription)
+		return false, descriptionApprovedNow(o, prog)
 	}
-	data, err := os.ReadFile(o.Layout.Abs(ProductFile))
-	if err != nil {
-		return false, fmt.Errorf("read %s: %w", ProductFile, err)
+	for {
+		data, err := os.ReadFile(o.Layout.Abs(ProductFile))
+		if err != nil {
+			return false, fmt.Errorf("read %s: %w", ProductFile, err)
+		}
+		fmt.Fprintf(o.Stdout, "\nYour description (%s):\n\n%s\n", ProductFile, strings.TrimSpace(string(data)))
+		shown, err := showFilesToApprove(o, PhaseDescription)
+		if err != nil {
+			return false, err
+		}
+		fmt.Fprintln(o.Stdout)
+		answer, _, err := askApproval(o, PhaseDescription)
+		if err != nil {
+			return false, err
+		}
+		if answer != answerApprove {
+			fmt.Fprintf(o.Stdout, "Stopped. Edit %s, then re-run `gh optivem kickoff` to continue.\n", ProductFile)
+			return true, checkpointYield(o, PhaseDescription)
+		}
+		if ok, err := stillListed(o, PhaseDescription, shown); err != nil {
+			return false, err
+		} else if ok {
+			return false, descriptionApprovedNow(o, prog)
+		}
 	}
-	fmt.Fprintf(o.Stdout, "\nYour description (%s):\n\n%s\n\n", ProductFile, strings.TrimSpace(string(data)))
-	answer, _, err := askApproval(o, PhaseDescription)
-	if err != nil {
-		return false, err
+}
+
+// descriptionApprovedNow commits the approved description. With --no-commit it
+// records the approval instead, so an unchanged description is not asked about
+// again.
+func descriptionApprovedNow(o Options, prog *Progress) error {
+	if o.NoCommit {
+		if o.User == "" {
+			return errNoApprover
+		}
+		if err := prog.ApproveDescription(o.Layout, o.User, o.Now()); err != nil {
+			return err
+		}
+		if err := prog.Save(o.Layout); err != nil {
+			return err
+		}
 	}
-	if answer == answerApprove {
-		return false, commitPhase(o, PhaseDescription)
-	}
-	fmt.Fprintf(o.Stdout, "Stopped. Edit %s, then re-run `gh optivem kickoff` to continue.\n", ProductFile)
-	return true, checkpointYield(o, PhaseDescription)
+	return commitPhase(o, PhaseDescription)
 }

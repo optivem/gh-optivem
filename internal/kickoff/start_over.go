@@ -298,7 +298,7 @@ func replaceMockups(o Options, prog *Progress, m ownMockups) (err error) {
 		return err
 	}
 
-	next := Progress{Approvals: map[string]Approval{}, MockupGenerated: m.staged != "" && m.asIs}
+	next := Progress{Approvals: map[string]Approval{}, Description: prog.Description, MockupGenerated: m.staged != "" && m.asIs}
 	for _, ph := range laterApprovalPhases(PhaseMockup) {
 		exists, err := outputExists(l, ph)
 		if err != nil {

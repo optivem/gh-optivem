@@ -37,6 +37,7 @@ type kickoffFlags struct {
 	yes             bool
 	feedback        string
 	approve         bool
+	noCommit        bool
 	redo            string
 	autopilot       bool
 	status          bool
@@ -70,8 +71,9 @@ tags), so your use cases start at UC-001. Once your first story is green,
 remove it with 'gh optivem kickoff remove-sample' when you no longer need it
 as a reference; --status then reminds you of the command.
 
-Each step you approve is committed on its own, and kickoff says so before it
-commits; it never pushes. Approvals are recorded in gh-optivem-progress.yaml.
+Each step you approve is committed on its own: kickoff lists the files before
+you answer, and never pushes. --no-commit records the approvals of that run but
+leaves the commits to you. Approvals are recorded in gh-optivem-progress.yaml.
 Editing approved content later marks that phase and every later one as needing re-approval.
 
 By default stories are then built one at a time with 'gh optivem implement'
@@ -95,6 +97,7 @@ JSON line its 'implement' child printed before this final one.`,
   gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
   gh optivem kickoff                              # resume at the next phase
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
+  gh optivem kickoff --no-commit                  # approve without committing
   gh optivem kickoff --feedback "show the stock on the book page"
   gh optivem kickoff --redo mockup                # reopen the mockups; later approvals are dropped
   gh optivem kickoff --redo mockup --from-scratch # delete the mockups and start them again, or switch to your own
@@ -125,6 +128,7 @@ JSON line its 'implement' child printed before this final one.`,
 	cmd.Flags().BoolVar(&f.yes, "yes", false, "With --from-scratch: delete the listed mockups without asking (required without a terminal)")
 	cmd.Flags().StringVar(&f.feedback, "feedback", "", "Feedback for the agent of the phase waiting at its checkpoint, in plain language")
 	cmd.Flags().BoolVar(&f.approve, "approve", false, "Approve the phase waiting at its checkpoint without prompting")
+	cmd.Flags().BoolVar(&f.noCommit, "no-commit", false, "Record the approvals of this run without committing the approved files; commit them yourself")
 	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (mockup, use-case-diagram, use-cases); every later approval is dropped")
 	cmd.Flags().BoolVar(&f.autopilot, "autopilot", false, "After the stories exist, run every story through the ATDD flow unattended")
 	cmd.Flags().BoolVar(&f.status, "status", false, "Print the progress of each phase and exit")
@@ -326,8 +330,9 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Confirm: func(prompt string) (bool, error) {
 			return approval.Confirm(resolved, approval.CategoryHuman, os.Stdin, cmd.OutOrStdout(), prompt)
 		},
-		Commits: kickoff.GitCommitter{Root: root},
-		User:    user,
+		Commits:  kickoff.GitCommitter{Root: root},
+		NoCommit: f.noCommit,
+		User:     user,
 	}, nil
 }
 

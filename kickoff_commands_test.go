@@ -14,7 +14,7 @@ import (
 
 func TestKickoffCmdShape(t *testing.T) {
 	cmd := newKickoffCmd()
-	for _, flag := range []string{"description", "description-file", "mockups", "mockups-as-is", "from-scratch", "yes", "feedback", "approve", "redo", "autopilot", "status"} {
+	for _, flag := range []string{"description", "description-file", "mockups", "mockups-as-is", "from-scratch", "yes", "feedback", "approve", "no-commit", "redo", "autopilot", "status"} {
 		if cmd.Flags().Lookup(flag) == nil {
 			t.Errorf("missing --%s", flag)
 		}
@@ -72,7 +72,7 @@ func TestKickoffAutopilotReport_PinsHeadlessResultContract(t *testing.T) {
 
 func TestKickoffHelp_DocumentsHeadlessResultAndExitCodes(t *testing.T) {
 	long := newKickoffCmd().Long
-	for _, want := range []string{"exit 0", "exit 1", "exit 2", `"result":"done"`, `"result":"failed"`, `"result":"needs-approval"`} {
+	for _, want := range []string{"exit 0", "exit 1", "exit 2", `"result":"done"`, `"result":"failed"`, `"result":"needs-approval"`, "--no-commit records the approvals"} {
 		if !strings.Contains(long, want) {
 			t.Errorf("kickoff --help lacks %q", want)
 		}
