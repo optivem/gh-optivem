@@ -26,10 +26,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -980,6 +982,10 @@ func renderPrompt(opts Options) (string, error) {
 			return "", err
 		}
 	}
+	opts, hasMockups, err := withMockups(opts)
+	if err != nil {
+		return "", err
+	}
 	params := seedPromptParams(opts)
 	// VerifyFailureOutput is load-bearing for fix-unexpected-{failing,passing}-tests
 	// — same rationale as CommandLine. Only registered when non-empty so
@@ -1121,7 +1127,10 @@ func renderPrompt(opts Options) (string, error) {
 	// "Emit:" line pointing at the CLI. Drift kill: prompt authors never
 	// write this section by hand.
 	params["expected-outputs"] = renderExpectedOutputs(opts.ExpectedOutputs)
-	body, err = applyExternalSystemSections(body, opts.HasExternalSystems)
+	body, err = applyConditionalSections(body, map[string]bool{
+		sectionExternalSystems: opts.HasExternalSystems,
+		sectionMockups:         hasMockups,
+	})
 	if err != nil {
 		return "", fmt.Errorf("agent %q prompt: %w", opts.Agent, err)
 	}
@@ -2974,47 +2983,93 @@ func (execGit) Run(ctx context.Context, dir string, args ...string) ([]byte, err
 	return out, nil
 }
 
-// externalSystemsSection matches an `<!-- if:external-systems -->...<!-- end-if -->`
-// block, plus the newline and indent before the opening marker when the block
-// starts a line (so a dropped line leaves no blank).
-var externalSystemsSection = regexp.MustCompile(`(?s)(\r?\n[ \t]*)?<!-- if:external-systems -->(.*?)<!-- end-if -->`)
+// conditionalSection matches an `<!-- if:NAME -->...<!-- end-if -->` block, plus
+// the newline and indent before the opening marker when the block starts a line
+// (so a dropped line leaves no blank).
+var conditionalSection = regexp.MustCompile(`(?s)(\r?\n[ \t]*)?<!-- if:([a-z-]+) -->(.*?)<!-- end-if -->`)
 
-// applyExternalSystemSections keeps the content of every external-systems block
-// when the config declares external systems and drops the whole block otherwise,
-// so a project with no external systems never sees prompt text naming
-// ${external-system-driver-port} / ${external-system-driver-adapter} /
-// ${ct-test}. Malformed markers (unterminated, stray end, nested) are an error.
-// A placeholder outside a block that is unfilled still fails loud in
+// conditionalMarker matches the opening (group 1: its name) or closing marker.
+var conditionalMarker = regexp.MustCompile(`<!-- if:([a-z-]+) -->|<!-- end-if -->`)
+
+// The conditional sections of the agent prompts.
+const (
+	sectionExternalSystems = "external-systems"
+	sectionMockups         = "mockups"
+)
+
+// applyConditionalSections keeps the content of every block whose name is true
+// in keep and drops the whole block when it is false, so a project with no
+// external systems (or no mockups) never sees prompt text naming their paths.
+// An unknown name and malformed markers (unterminated, stray end, nested) are
+// an error. A placeholder outside a block that is unfilled still fails loud in
 // findUnfilledPlaceholders.
-func applyExternalSystemSections(body string, hasExternalSystems bool) (string, error) {
-	open := false
-	for _, m := range externalSystemsMarker.FindAllString(body, -1) {
+func applyConditionalSections(body string, keep map[string]bool) (string, error) {
+	open := ""
+	for _, m := range conditionalMarker.FindAllStringSubmatch(body, -1) {
+		marker, name := m[0], m[1]
 		switch {
-		case m == externalSystemsOpen && open:
-			return "", fmt.Errorf("nested %s marker", externalSystemsOpen)
-		case m == externalSystemsOpen:
-			open = true
-		case !open:
-			return "", fmt.Errorf("stray %s marker without %s", externalSystemsEnd, externalSystemsOpen)
+		case name != "" && open != "":
+			return "", fmt.Errorf("nested %s marker inside %s", marker, open)
+		case name != "":
+			if _, known := keep[name]; !known {
+				return "", fmt.Errorf("unknown section marker %s", marker)
+			}
+			open = marker
+		case open == "":
+			return "", fmt.Errorf("stray %s marker without an opening one", marker)
 		default:
-			open = false
+			open = ""
 		}
 	}
-	if open {
-		return "", fmt.Errorf("unterminated %s marker (missing %s)", externalSystemsOpen, externalSystemsEnd)
+	if open != "" {
+		return "", fmt.Errorf("unterminated %s marker (missing <!-- end-if -->)", open)
 	}
-	return externalSystemsSection.ReplaceAllStringFunc(body, func(m string) string {
-		if !hasExternalSystems {
+	return conditionalSection.ReplaceAllStringFunc(body, func(m string) string {
+		sm := conditionalSection.FindStringSubmatch(m)
+		if !keep[sm[2]] {
 			return ""
 		}
-		sm := externalSystemsSection.FindStringSubmatch(m)
-		return sm[1] + sm[2]
+		return sm[1] + sm[3]
 	}), nil
 }
 
-const (
-	externalSystemsOpen = "<!-- if:external-systems -->"
-	externalSystemsEnd  = "<!-- end-if -->"
-)
+// withMockups gives the dispatch the approved mockups (optivem/gh-optivem#616)
+// by resolving the mockups-path key, and reports whether it did. The folder must
+// exist. A scoped dispatch must also list the key in its read: scope and build
+// the ui channel; an unscoped one (the criteria writer) may read it anyway.
+// Without them the key stays unresolved, so the scope block drops it.
+func withMockups(opts Options) (Options, bool, error) {
+	if len(opts.ScopeRead)+len(opts.ScopeWrite) > 0 &&
+		(!slices.Contains(opts.ScopeRead, projectconfig.MockupsPathKey) || !buildsUI(opts.NodeParams["channel"])) {
+		return opts, false, nil
+	}
+	info, err := os.Stat(filepath.Join(opts.RepoPath, filepath.FromSlash(projectconfig.MockupsPath)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return opts, false, nil
+	}
+	if err != nil {
+		return opts, false, fmt.Errorf("look for the mockups in %s: %w", projectconfig.MockupsPath, err)
+	}
+	if !info.IsDir() {
+		return opts, false, nil
+	}
+	placeholders := map[string]string{projectconfig.MockupsPathKey: projectconfig.MockupsPath}
+	for k, v := range opts.Placeholders {
+		if k != projectconfig.MockupsPathKey {
+			placeholders[k] = v
+		}
+	}
+	opts.Placeholders = placeholders
+	return opts, true, nil
+}
 
-var externalSystemsMarker = regexp.MustCompile(regexp.QuoteMeta(externalSystemsOpen) + "|" + regexp.QuoteMeta(externalSystemsEnd))
+// buildsUI reports whether a dispatch's channel param names the ui channel. The
+// autonomous session joins every channel it builds ("api, ui").
+func buildsUI(channel string) bool {
+	for _, ch := range strings.Split(channel, ",") {
+		if strings.TrimSpace(ch) == projectconfig.ChannelUI {
+			return true
+		}
+	}
+	return false
+}

@@ -318,6 +318,41 @@ func TestPrompt_SystemImplementer_ContradictoryTestsHalt(t *testing.T) {
 	}
 }
 
+// The agents that draw and build a story's screens follow the approved mockups
+// (optivem/gh-optivem#616): the mockup decides the look, the story the behaviour.
+func TestPrompts_ScreensFollowTheApprovedMockups(t *testing.T) {
+	for agent, phrases := range map[string][]string{
+		"acceptance-criteria-writer": {
+			"name that file in the line above the wireframe",
+			"draw nothing that is only in the mockup",
+			"follows the style of the other mockups",
+			"the real screen wins over its mockup",
+		},
+		"system-implementer": {
+			"layout, colours, fonts, spacing and components",
+			"Add no behaviour that is only in a mockup",
+			"follow the style of the other mockups",
+			"use the most common variant",
+			"it keeps its look",
+			"shared parts of the system",
+			"add one only when none fits",
+			"build only what this story needs",
+			"Never copy mockup code as it is",
+		},
+	} {
+		body, err := DefaultAgentSet().Prompt(agent)
+		if err != nil {
+			t.Fatalf("Prompt(%s): %v", agent, err)
+		}
+		body = strings.Join(strings.Fields(body), " ")
+		for _, phrase := range phrases {
+			if !strings.Contains(body, phrase) {
+				t.Errorf("%s prompt lacks %q", agent, phrase)
+			}
+		}
+	}
+}
+
 func TestPrompt_StripsFrontmatter(t *testing.T) {
 	// The dispatched prompt must NOT contain the frontmatter — it
 	// would confuse the agent (and waste tokens). Walk every embedded

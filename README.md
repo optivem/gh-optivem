@@ -245,6 +245,8 @@ Then, from your project's repo root — `56` is an example, use your actual issu
 gh optivem implement 56
 ```
 
+If you approved mockups in kickoff (`docs/mockups/`), new screens are built from them: the story decides what a screen does, the mockup how it looks. See [Implement a ticket](docs/cli-reference.md#implement-a-ticket).
+
 Every confirmation prompts by default. For an unattended run, opt into `--auto` and pick how much human approval to keep:
 
 ```bash

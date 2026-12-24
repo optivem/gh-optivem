@@ -589,11 +589,11 @@ func IsExternalRegistryPathKey(key string) bool {
 // DbMigrationPathKey is the Family A scope key for system.db-migration-path.
 const DbMigrationPathKey = "system-db-migration-path"
 
-// IsOptionalSystemPathKey reports whether key names an optional system path:
-// one a project may leave empty because it has no such layer (a project with
-// no migration set has no system.db-migration-path).
+// IsOptionalSystemPathKey reports whether key names an optional path: one a
+// project may lack because it has no such layer (a project with no migration
+// set has no system.db-migration-path, one without mockups no docs/mockups).
 func IsOptionalSystemPathKey(key string) bool {
-	return key == DbMigrationPathKey
+	return key == DbMigrationPathKey || key == MockupsPathKey
 }
 
 // externalSystemOnlyPathKeys are the canonical Family B keys that exist only

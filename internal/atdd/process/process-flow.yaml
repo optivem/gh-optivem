@@ -4760,7 +4760,9 @@ processes:
         # implementer could read that vocabulary while implementing system-path.
         # They now live in their own shared layer; read access is preserved here
         # (production code never writes the testkit's common-domain).
-        read:  [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, system-path, system-db-migration-path, common-domain]
+        # mockups-path (read-only): new screens follow the mockups approved in
+        # kickoff. Dropped unless the channel is ui and docs/mockups exists.
+        read:  [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, system-path, system-db-migration-path, common-domain, mockups-path]
         write: [system-path, system-db-migration-path]
 
       - id: IMPL_SYS_END

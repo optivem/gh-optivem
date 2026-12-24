@@ -392,36 +392,37 @@ func assertRendersWithoutExternalSystems(t *testing.T, arch, channel, name strin
 	}
 }
 
-func TestApplyExternalSystemSections(t *testing.T) {
+func TestApplyConditionalSections(t *testing.T) {
 	body := "a\n<!-- if:external-systems -->  (b) ext\n<!-- end-if -->c <!-- if:external-systems -->x<!-- end-if -->d"
-	got, err := applyExternalSystemSections(body, true)
+	got, err := applyConditionalSections(body, map[string]bool{"external-systems": true})
 	if err != nil || got != "a\n  (b) ext\nc xd" {
 		t.Errorf("kept: got %q, %v", got, err)
 	}
-	got, err = applyExternalSystemSections(body, false)
+	got, err = applyConditionalSections(body, map[string]bool{"external-systems": false})
 	if err != nil || got != "ac d" {
 		t.Errorf("dropped: got %q, %v", got, err)
 	}
 }
 
-func TestApplyExternalSystemSections_CRLF(t *testing.T) {
+func TestApplyConditionalSections_CRLF(t *testing.T) {
 	body := "a\r\n<!-- if:external-systems -->  (b) ext\r\n<!-- end-if -->c"
-	if got, err := applyExternalSystemSections(body, false); err != nil || got != "ac" {
+	if got, err := applyConditionalSections(body, map[string]bool{"external-systems": false}); err != nil || got != "ac" {
 		t.Errorf("dropped: got %q, %v", got, err)
 	}
-	if got, err := applyExternalSystemSections(body, true); err != nil || got != "a\r\n  (b) ext\r\nc" {
+	if got, err := applyConditionalSections(body, map[string]bool{"external-systems": true}); err != nil || got != "a\r\n  (b) ext\r\nc" {
 		t.Errorf("kept: got %q, %v", got, err)
 	}
 }
 
-func TestApplyExternalSystemSections_MalformedMarkersError(t *testing.T) {
+func TestApplyConditionalSections_MalformedMarkersError(t *testing.T) {
 	for name, body := range map[string]string{
 		"unterminated": "a <!-- if:external-systems --> b",
 		"stray end":    "a <!-- end-if --> b",
+		"unknown":      "<!-- if:no-such-section -->x<!-- end-if -->",
 		"nested":       "<!-- if:external-systems -->x<!-- if:external-systems -->y<!-- end-if --><!-- end-if -->",
 	} {
 		for _, has := range []bool{true, false} {
-			if _, err := applyExternalSystemSections(body, has); err == nil {
+			if _, err := applyConditionalSections(body, map[string]bool{"external-systems": has}); err == nil {
 				t.Errorf("%s (has=%v): expected an error", name, has)
 			}
 		}

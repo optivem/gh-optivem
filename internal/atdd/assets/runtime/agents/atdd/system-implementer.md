@@ -23,6 +23,15 @@ ${scope-block}
 
 ${inner-loop-section}
 
+<!-- if:mockups -->### Screens
+
+The user approved the mockups in `${mockups-path}` (read-only; `screens.html` there lists the screens when it exists). A mockup decides only how a screen looks; the story and its tests decide what it does. Add no behaviour that is only in a mockup.
+
+- **New screen:** follow the layout, colours, fonts, spacing and components of the mockup that matches it. With no matching mockup, follow the style of the other mockups and of the screens already built. Where mockups disagree on a style, use the most common variant.
+- **Existing screen:** it keeps its look, also when a mockup shows another.
+- **Shared parts:** keep the colours, fonts and spacing in one place, and build the buttons, forms and layout as shared parts of the system. Reuse the parts that exist, add one only when none fits, and build only what this story needs.
+- Build with the system's own UI technology. Never copy mockup code as it is.
+<!-- end-if -->
 ## Steps
 
 1. Read the failing Acceptance Test (`${at-test}`) to see the required behaviour, then trace through the DSL Port (`${dsl-port}`) and DSL Core (`${dsl-core}`) to the System Driver port/adapter pair (`${system-driver-port}`, `${system-driver-adapter}`) to see how the test reaches the production system. <!-- if:external-systems -->If the test stages stub external interactions, also read the External System Driver port/adapter pair (`${external-system-driver-port}`, `${external-system-driver-adapter}`) and the Contract Tests (`${ct-test}`) to see the stub contract the implementation must satisfy.<!-- end-if -->

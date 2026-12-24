@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // MockupsDir is the repo-relative folder of the mockups: the user's own
@@ -17,7 +19,7 @@ import (
 // here. It is committed with the repo, so a later `kickoff` run (feedback,
 // --redo) still finds them without the flag; "mockups given" is derived from
 // the folder, like every other fact about progress.
-const MockupsDir = "docs/mockups"
+const MockupsDir = projectconfig.MockupsPath
 
 // mockupsNone is the prompt value when the user supplied no mockups.
 const mockupsNone = "(none)"

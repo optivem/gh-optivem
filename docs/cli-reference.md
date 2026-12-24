@@ -466,6 +466,13 @@ gh optivem --auto implement                                    # no issue: advan
 
 A story that uses an external system the repo does not know yet stops at `validate-external-systems-registered` (`... not registered in gh-optivem.yaml external-systems: ... onboard them`). Onboard it first with [onboard-external-system.md](onboard-external-system.md): the `external-systems:` entry, the driver, the stub in Docker Compose, and its URL and secret in the cloud stages.
 
+**Screens are built from the approved mockups.** When `docs/mockups/` exists (see [`kickoff`](#your-own-product-kickoff)), the draft of the acceptance criteria bases the wireframe of a new screen on its mockup and names the file, and the agent that builds the `ui` channel may read the folder, never write to it:
+
+- The story decides what a screen does, the mockup only how it looks. A new screen without a mockup follows the style of the others; a screen that already exists keeps its look.
+- The mockups' code is not copied: the first story with a new screen builds their colours, fonts, spacing and the components it needs as shared parts in the system's own UI technology, and later stories reuse them. To change the look later, change the shared parts.
+
+The `api` channel, and a repo without `docs/mockups/`, are not affected.
+
 ### Several stories in one run
 
 With no issue, `implement` reads the ready queue (status Todo, oldest first) and advances each story to its next review or end state:
