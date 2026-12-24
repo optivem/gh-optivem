@@ -624,6 +624,20 @@ func ClaudeArgs(prompt string) []string {
 	)
 }
 
+// promptFileArgs returns ClaudeArgs's args as `claude` can take them on every
+// platform: a prompt (the last argument) of several lines goes to a file in dir
+// and the argument only points to it, since Windows' claude.cmd cuts the
+// arguments at the first newline (optivem/gh-optivem#598). cleanup removes the
+// file once claude is done.
+func promptFileArgs(dir string, args []string) (out []string, cleanup func(), err error) {
+	last := len(args) - 1
+	arg, cleanup, err := clauderun.MaterializePrompt(dir, args[last])
+	if err != nil {
+		return nil, cleanup, err
+	}
+	return append(slices.Clone(args[:last]), arg), cleanup, nil
+}
+
 // ClaudeLauncher opens an interactive `claude` session in Dir on the
 // terminal.
 type ClaudeLauncher struct {
@@ -648,7 +662,12 @@ func (l *ClaudeLauncher) Open(_ context.Context, r Review, job *orchestrate.Job)
 	}
 	// Not bound to ctx: an interrupt meant for Claude must not kill it; the
 	// person ends the session by exiting Claude.
-	cmd := exec.Command(bin, ClaudeArgs(prompt)...)
+	args, cleanup, err := promptFileArgs(l.Dir, ClaudeArgs(prompt))
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = l.Dir
 	cmd.Env = SessionEnv(os.Environ(), l.Env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = l.Stdin, l.Stdout, l.Stderr

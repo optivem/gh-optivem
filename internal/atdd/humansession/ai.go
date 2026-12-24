@@ -212,8 +212,13 @@ func (a *AIReviewer) keep(r Review, job *orchestrate.Job, suffix, prompt, reply 
 }
 
 // runClaude runs args[0] with the rest in dir and returns its stdout; stderr
-// is part of the error.
+// is part of the error. The last argument is the prompt (promptFileArgs).
 func runClaude(ctx context.Context, dir string, env, args []string) (string, error) {
+	args, cleanup, err := promptFileArgs(dir, args)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Dir, cmd.Env = dir, env
 	var stdout, stderr bytes.Buffer

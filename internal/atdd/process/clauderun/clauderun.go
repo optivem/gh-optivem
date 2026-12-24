@@ -2240,6 +2240,12 @@ func materializePrompt(dir, prompt string) (string, func(), error) {
 	return bootstrap, cleanup, nil
 }
 
+// MaterializePrompt is materializePrompt for the other packages that pass
+// `claude` its prompt as an argument (the human sessions).
+func MaterializePrompt(dir, prompt string) (string, func(), error) {
+	return materializePrompt(dir, prompt)
+}
+
 type execClaude struct{}
 
 // Run invokes the `claude` CLI.
