@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -38,6 +39,10 @@ type Progress struct {
 	// UseCases holds the approval of each use case on its own, by its UC-NNN
 	// id; its fingerprint covers only that use case's narrative.
 	UseCases map[string]Approval `yaml:"use-cases,omitempty"`
+	// OldMockups lists the use cases that are not approved and were written
+	// from mockups that were replaced since. Approving one, or writing it
+	// again, takes it off the list.
+	OldMockups []string `yaml:"use-cases-from-old-mockups,omitempty"`
 }
 
 // LoadProgress reads the progress file. A missing file is an empty Progress;
@@ -79,7 +84,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 && p.Description == nil && len(p.UseCases) == 0 {
+	if len(p.Approvals) == 0 && !p.MockupGenerated && len(p.Outdated) == 0 && p.Description == nil && len(p.UseCases) == 0 && len(p.OldMockups) == 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}
@@ -156,6 +161,41 @@ func (p *Progress) setUseCase(id string, a Approval) {
 		p.UseCases = map[string]Approval{}
 	}
 	p.UseCases[id] = a
+	p.clearOldMockups(id)
+}
+
+func (p *Progress) clearOldMockups(id string) {
+	p.OldMockups = slices.DeleteFunc(p.OldMockups, func(old string) bool { return old == id })
+}
+
+// markOldMockups notes every written use case that is not approved as made
+// from mockups that were replaced.
+func (p *Progress) markOldMockups(l Layout) error {
+	files, err := narrativeFiles(l)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		rel := l.narrativeRel(f)
+		id := narrativeID(rel)
+		if _, ok, err := p.useCaseApproval(l, id, rel); err != nil {
+			return err
+		} else if !ok && !slices.Contains(p.OldMockups, id) {
+			p.OldMockups = append(p.OldMockups, id)
+		}
+	}
+	return nil
+}
+
+// kickoffApprovalGone says why kickoff's one approval over all use cases does
+// not count for a use case without an approval of its own; "" when there is no
+// such approval. One that still holds was already split.
+func (p *Progress) kickoffApprovalGone() string {
+	a, ok := p.Approvals[string(PhaseUseCases)]
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("kickoff's approval of the use cases by %s at %s no longer counts, because files changed since", a.By, a.At)
 }
 
 // splitUseCases turns kickoff's one approval over all use cases, while it still

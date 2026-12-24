@@ -82,6 +82,7 @@ func TestTheEndNamesFilesACommitWouldMiss(t *testing.T) {
 
 type brokenTracker struct{ fakePublisher }
 
+func (brokenTracker) Finish(context.Context, string) error { return nil }
 func (brokenTracker) Existing(context.Context) ([]kickoff.Created, error) {
 	return nil, errors.New("the tracker does not answer")
 }

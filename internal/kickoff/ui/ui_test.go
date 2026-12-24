@@ -121,6 +121,7 @@ func (p *fakePublisher) Publish(_ context.Context, d []kickoff.StoryDraft) ([]ki
 	}
 	return p.created, nil
 }
+func (p *fakePublisher) Finish(context.Context, string) error                { return nil }
 func (p *fakePublisher) Existing(context.Context) ([]kickoff.Created, error) { return p.created, nil }
 func (p *fakePublisher) Open(context.Context) ([]kickoff.Created, error)     { return p.created, nil }
 

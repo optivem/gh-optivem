@@ -23,7 +23,17 @@ func storyOf(id, s string) string  { return strings.ReplaceAll(s, "UC-001", id) 
 type useCaseTracker struct {
 	fakePublisher
 	failBefore, failAfter string
+	failStatus            string // the ticket exists, but its status can't be set
 	files                 []string
+	finished              []string
+}
+
+func (p *useCaseTracker) Finish(_ context.Context, id string) error {
+	if p.failStatus != "" {
+		return errors.New("gh: no status")
+	}
+	p.finished = append(p.finished, id)
+	return nil
 }
 
 func (p *useCaseTracker) Publish(_ context.Context, drafts []StoryDraft) ([]Created, error) {
@@ -38,6 +48,9 @@ func (p *useCaseTracker) Publish(_ context.Context, drafts []StoryDraft) ([]Crea
 			return out, errors.New("gh: killed")
 		}
 		out = append(out, c)
+		if d.Title == p.failStatus {
+			return out, errors.New("gh: no status")
+		}
 	}
 	return out, nil
 }
@@ -495,5 +508,134 @@ func TestUseCase_KeepsTheUsersOwnFileNamedLikeTheSample(t *testing.T) {
 				f.mustRun(t, RunUseCaseStories, "UC-001", "")
 			}
 		})
+	}
+}
+
+func TestStories_FinishesATicketWithoutAStatus(t *testing.T) {
+	f := newUseCaseFlow(t)
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	f.tracker.failStatus = "Refuse a full class"
+	for range 2 { // still offline the second time
+		_, err := f.run(RunUseCaseStories, "UC-003", "")
+		wantRefusal(t, err, "2", "gh: no status", "gh optivem use-case stories UC-003")
+	}
+	f.tracker.failStatus = ""
+	f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	if len(f.tracker.created) != 2 || strings.Join(f.tracker.finished, ",") != "2" {
+		t.Errorf("created %v, finished %v", f.tracker.created, f.tracker.finished)
+	}
+}
+
+func TestStories_FinishesATicketItOnlyKnowsByItsTitle(t *testing.T) {
+	f := newUseCaseFlow(t)
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	f.tracker.failAfter = "Refuse a full class"
+	if _, err := f.run(RunUseCaseStories, "UC-003", ""); err == nil {
+		t.Fatal("want the failure")
+	}
+	f.tracker.failAfter = ""
+	f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	if len(f.tracker.created) != 2 || strings.Join(f.tracker.finished, ",") != "2" {
+		t.Errorf("created %v, finished %v", f.tracker.created, f.tracker.finished)
+	}
+}
+
+type ghFunc func(args string) (string, error)
+
+func (f ghFunc) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
+	out, err := f(strings.Join(args, " "))
+	return []byte(out), err
+}
+
+func TestGitHubPublisher_FinishSetsOnlyAMissingStatus(t *testing.T) {
+	for name, tc := range map[string]struct {
+		issue string
+		set   bool
+	}{
+		"no status":     {`{"number":7,"state":"open","labels":[{"name":"kickoff"}]}`, true},
+		"being built":   {`{"number":7,"state":"open","labels":[{"name":"status: in-progress"}]}`, false},
+		"done meantime": {`{"number":7,"state":"closed","labels":[]}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set := false
+			p := GitHubPublisher{Repo: "o/r", GH: ghFunc(func(args string) (string, error) {
+				set = set || strings.Contains(args, "PATCH")
+				return tc.issue, nil
+			})}
+			if err := p.Finish(context.Background(), "7"); err != nil || set != tc.set {
+				t.Errorf("set = %v, %v", set, err)
+			}
+		})
+	}
+}
+
+// outdatedUseCases is a kickoff whose mockups were replaced after UC-001 and
+// UC-003 were written, with a new diagram approved since.
+func outdatedUseCases(t *testing.T) *useCaseFlow {
+	t.Helper()
+	f := newUseCaseFlow(t)
+	l := f.Layout
+	write(t, l.Root, "docs/use-cases/UC-001-book.md", narrative)
+	write(t, l.Root, "docs/use-cases/UC-003-book.md", narrativeOf("UC-003"))
+	prog := mustLoadProgress(t, l)
+	prog.Outdated = []Phase{"use-cases"}
+	if err := prog.Save(l); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestNarrative_SaysThatItComesFromReplacedMockups(t *testing.T) {
+	const notice = "from mockups you replaced"
+	f := outdatedUseCases(t)
+	f.Approve, f.Interactive = true, false
+	_, err := f.run(RunNarrative, "UC-003", "")
+	wantRefusal(t, err, notice, "--approve", "gh optivem use-case narrative UC-003 --feedback")
+	f.Approve, f.Interactive = false, true
+	out := f.mustRun(t, RunNarrative, "UC-003", "\n")
+	if at := strings.Index(out, notice); at < 0 || at > strings.Index(out, "What do you think") || len(f.ran) != 0 {
+		t.Errorf("no notice before the question, or an agent ran (%v):\n%s", f.ran, out)
+	}
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	if out = f.mustRun(t, RunNarrative, "UC-003", ""); strings.Contains(out, notice) {
+		t.Errorf("still marked after its approval:\n%s", out)
+	}
+	// Only that one is cleared; writing it again clears the other.
+	f.Feedback = "bring it in line"
+	if out = f.mustRun(t, RunNarrative, "UC-001", "\n"); !strings.Contains(f.vars["feedback"], "mockups were replaced") {
+		t.Errorf("the agent is not told: %q", f.vars["feedback"])
+	}
+	f.Feedback = ""
+	if out = f.mustRun(t, RunNarrative, "UC-001", "\n"); strings.Contains(out, notice) {
+		t.Errorf("still marked after it was written again:\n%s", out)
+	}
+	f.Approve = true
+	f.mustRun(t, RunNarrative, "UC-001", "")
+}
+
+func TestUseCase_SaysWhyKickoffsApprovalNoLongerCounts(t *testing.T) {
+	f := newUseCaseFlow(t)
+	l := f.Layout
+	write(t, l.Root, "docs/use-cases/UC-001-book.md", narrative)
+	write(t, l.Root, "docs/use-cases/UC-003-book.md", narrativeOf("UC-003"))
+	prog := mustLoadProgress(t, l)
+	prog.Approvals["use-cases"] = Approval{By: "anna", At: "2026-12-01T10:00:00Z", Fingerprint: "sha256:other"}
+	if err := prog.Save(l); err != nil {
+		t.Fatal(err)
+	}
+	const why = "kickoff's approval of the use cases by anna at 2026-12-01T10:00:00Z no longer counts, because files changed since"
+	_, err := f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, why, "gh optivem use-case narrative UC-003")
+	if out := f.mustRun(t, RunNarrative, "UC-003", "\n"); !strings.Contains(out, why) {
+		t.Errorf("not said:\n%s", out)
+	}
+}
+
+func TestDraftFileNames_NamesTheFolderItWasGiven(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{dir, filepath.Join(dir, "none")} {
+		if _, err := draftFileNames(d, useCaseDrafts("UC-003")); err == nil || !strings.Contains(err.Error(), StoriesDraft+"/UC-003") {
+			t.Errorf("error = %v", err)
+		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
@@ -97,7 +98,7 @@ func loadDrafts(l Layout, draftsDir string, criteria func() (map[string]bool, er
 func draftFileNames(dir, shown string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("no story drafts in %s", StoriesDraft)
+		return nil, fmt.Errorf("no story drafts in %s", shown)
 	}
 	if err != nil {
 		return nil, err
@@ -110,7 +111,7 @@ func draftFileNames(dir, shown string) ([]string, error) {
 	}
 	sort.Strings(names)
 	if len(names) == 0 {
-		return nil, fmt.Errorf("no story drafts in %s", StoriesDraft)
+		return nil, fmt.Errorf("no story drafts in %s", shown)
 	}
 	return names, nil
 }
@@ -245,7 +246,11 @@ func ticketCovers(body string) []string {
 type Publisher interface {
 	// Publish creates one ticket per draft, in order. It is not retried: a
 	// failure part-way leaves the earlier tickets in place and is reported.
+	// A ticket that exists is returned also when its status could not be set.
 	Publish(ctx context.Context, drafts []StoryDraft) ([]Created, error)
+	// Finish gives a ticket whose Publish was cut short the status of a new
+	// story. A ticket that has a status, or is closed, stays as it is.
+	Finish(ctx context.Context, id string) error
 	// Existing lists the open and closed tickets kickoff created, in build order.
 	Existing(ctx context.Context) ([]Created, error)
 	// Open lists the not-yet-closed kickoff tickets in build order.
@@ -325,6 +330,38 @@ func (p GitHubPublisher) Publish(ctx context.Context, drafts []StoryDraft) ([]Cr
 	return created, nil
 }
 
+// Finish sets the issue's native status and label when it has no status label:
+// SetIssueStatus adds that label last.
+func (p GitHubPublisher) Finish(ctx context.Context, id string) error {
+	num, err := strconv.Atoi(id)
+	if err != nil {
+		return fmt.Errorf("story %q is not an issue number: %w", id, err)
+	}
+	out, err := p.GH.Run(ctx, "", "api", "repos/"+p.Repo+"/issues/"+id)
+	if err != nil {
+		return err
+	}
+	var issue struct {
+		Number int    `json:"number"`
+		State  string `json:"state"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+	}
+	if err := json.Unmarshal(out, &issue); err != nil || issue.Number != num {
+		return fmt.Errorf("read story %s: unexpected response %q", id, strings.TrimSpace(string(out)))
+	}
+	if issue.State == "closed" {
+		return nil
+	}
+	for _, l := range issue.Labels {
+		if strings.HasPrefix(l.Name, trackergithub.StatusLabelPrefix) {
+			return nil
+		}
+	}
+	return trackergithub.SetIssueStatus(ctx, trackerGH{p.GH}, p.Repo, num, PublishStatus)
+}
+
 type ghIssue struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`
@@ -388,6 +425,9 @@ func (p MarkdownPublisher) Publish(_ context.Context, drafts []StoryDraft) ([]Cr
 	}
 	return created, nil
 }
+
+// Finish has nothing to do: the file's folder is its status.
+func (p MarkdownPublisher) Finish(context.Context, string) error { return nil }
 
 func (p MarkdownPublisher) scan(dirs []string) ([]Created, error) {
 	var out []Created

@@ -306,6 +306,7 @@ gh optivem use-case stories UC-003        # write its stories and create the tic
 - The approval is recorded for that use case alone, under `use-cases` in `gh-optivem-progress.yaml`, and committed with the use case. As in kickoff, the files are listed before you answer, nothing is pushed, and a use case you have not approved is never committed. `--no-commit` only records the approval.
 - A use case that exists is not written again: it is shown for approval, or reported as approved. `--feedback` changes it.
 - `--approve` approves only text that was there before the run, never text written in the same run.
+- A use case that is not approved and was written from mockups you replaced since is named as such before the question. `--approve` refuses it: change it with `--feedback`, or approve it in a terminal.
 - It refuses while the use case diagram is not approved, and a use case that is not in the diagram's mermaid block.
 - As in kickoff, the greeting sample is renumbered from UC-001 to UC-000 before the first use case is written.
 
@@ -316,7 +317,7 @@ gh optivem use-case stories UC-003        # write its stories and create the tic
 - It refuses a use case that is not written, not approved, or changed since its approval, and one that still has open stories, which it lists. Each refusal names the command to run next.
 - A use case approved in an earlier kickoff needs no new approval. Kickoff has one approval over all use cases; the first `use-case` command records it for each of them, so changing or building one leaves the others approved.
 - The drafts are in `.gh-optivem/kickoff/stories/UC-NNN/`, and you can edit them before you confirm. Drafts from before the latest approval of the use case, or that the agent did not finish, are moved to a `stories-old-<time>-UC-NNN` folder beside it, and written again.
-- If creating the tickets fails half-way, the same command creates the rest.
+- If creating the tickets fails half-way, the same command creates the rest, and sets the status of a ticket that was created without one.
 
 Going back in kickoff (`--redo`, or starting the mockups again) drops the approvals of single use cases too.
 
