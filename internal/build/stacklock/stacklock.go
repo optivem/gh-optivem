@@ -168,52 +168,79 @@ func acquireQueued(key, path string, self Holder, opts Options) (string, error) 
 		deadline = time.Now().Add(opts.Timeout)
 	}
 	for {
-		if !deadline.IsZero() && time.Now().After(deadline) {
-			holder, _, _ := readHolder(path, opts)
-			return "", fmt.Errorf("timed out after %s waiting for %s: %w", opts.Timeout, key, &HeldError{Stack: key, Path: path, Holder: holder})
-		}
+		// Judged before the attempt: a timeout is only reported by an attempt
+		// made after the deadline, so a lock freed meanwhile is taken instead.
+		expired := !deadline.IsZero() && time.Now().After(deadline)
+		var holder Holder
+		queued := false // behind earlier waiters, with no live holder to name
 		if firstInQueue(queue, filepath.Base(ticket), opts) {
-			done, err := queuedAttempt(key, path, self, opts, &announced)
+			attempt, err := queuedAttempt(key, path, self, opts)
 			if err != nil {
 				return "", err
 			}
-			if done {
+			if attempt.done {
 				return path, nil
 			}
-			continue
+			if attempt.freed {
+				continue
+			}
+			holder = attempt.holder
+		} else {
+			h, _, live := readHolder(path, opts)
+			holder, queued = h, !live
+		}
+		if expired {
+			return "", timeoutError(key, path, holder, queued, opts.Timeout)
 		}
 		if !announced {
-			fmt.Fprintf(opts.Out, "Waiting for stack %s: queued behind earlier waiters\n", key)
+			if queued {
+				fmt.Fprintf(opts.Out, "Waiting for stack %s: queued behind earlier waiters\n", key)
+			} else {
+				fmt.Fprintf(opts.Out, "Waiting for stack %s: in use by %s\n", key, holder.describe())
+			}
 			announced = true
 		}
 		time.Sleep(opts.Poll)
 	}
 }
 
+// timeoutError names the holder that outlasted the timeout; queued means there
+// is none: the waiter is still behind earlier ones.
+func timeoutError(key, path string, holder Holder, queued bool, timeout time.Duration) error {
+	if queued {
+		return fmt.Errorf("timed out after %s waiting for %s: still queued behind earlier waiters (lock %s)", timeout, key, path)
+	}
+	return fmt.Errorf("timed out after %s waiting for %s: %w", timeout, key, &HeldError{Stack: key, Path: path, Holder: holder})
+}
+
+// attemptResult is the outcome of one queuedAttempt.
+type attemptResult struct {
+	done   bool   // the lock is ours
+	freed  bool   // the lock was just removed or is gone: try again at once
+	holder Holder // otherwise, who was found holding it
+}
+
 // queuedAttempt is one turn of the waiter at the head of the queue: it takes
-// the lock (done), reclaims a stale one, or announces who holds it, then
-// sleeps unless it only has to look again at once.
-func queuedAttempt(key, path string, self Holder, opts Options, announced *bool) (done bool, err error) {
+// the lock, reclaims a stale one, or reports who holds it.
+func queuedAttempt(key, path string, self Holder, opts Options) (attemptResult, error) {
 	ok, err := tryCreate(path, self)
 	if err != nil || ok {
-		return ok, err
+		return attemptResult{done: ok}, err
 	}
 	holder, raw, live := readHolder(path, opts)
 	if !live {
-		if !reclaimStale(path, key, raw, holder, opts.Out) {
-			// Lost the race or sits behind another reclaimer's guard:
-			// sleep so a crashed reclaimer's guard (ignored only after
-			// reclaimGuardStale) is not a busy spin.
-			time.Sleep(opts.Poll)
+		if reclaimStale(path, key, raw, holder, opts.Out) {
+			return attemptResult{freed: true}, nil
 		}
-		return false, nil
+		// Released since tryCreate, or removed by another reclaimer. Otherwise
+		// it sits behind a reclaim guard: the caller sleeps, so a crashed
+		// reclaimer's guard (ignored only after reclaimGuardStale) is not a
+		// busy spin.
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return attemptResult{freed: true}, nil
+		}
 	}
-	if !*announced {
-		fmt.Fprintf(opts.Out, "Waiting for stack %s: in use by %s\n", key, holder.describe())
-		*announced = true
-	}
-	time.Sleep(opts.Poll)
-	return false, nil
+	return attemptResult{holder: holder}, nil
 }
 
 // firstInQueue reports whether ticket is the oldest live ticket in queue,

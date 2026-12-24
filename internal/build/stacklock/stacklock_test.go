@@ -326,3 +326,76 @@ func TestWaitBehindGuardDoesNotSpin(t *testing.T) {
 		t.Fatalf("returned after %s, before the timeout", time.Since(start))
 	}
 }
+
+// slowWriter runs then on every notice and only returns after it, so a test
+// can put the notice's side effect and a passed deadline at a known point.
+type slowWriter struct{ then func() }
+
+func (w slowWriter) Write(p []byte) (int, error) {
+	w.then()
+	return len(p), nil
+}
+
+// TestWaitTakesLockFreedPastDeadline: a waiter whose deadline passes while the
+// lock is being freed takes the lock instead of reporting a timeout.
+func TestWaitTakesLockFreedPastDeadline(t *testing.T) {
+	const timeout = 20 * time.Millisecond
+	outlast := func() { time.Sleep(5 * timeout) }
+	for _, c := range []struct {
+		name string
+		pid  int
+		opts func(path string) Options
+	}{
+		// Removing a stale lock uses up the timeout.
+		{"stale lock reclaimed", 999, func(string) Options {
+			return Options{Alive: alive(200), Out: slowWriter{outlast}}
+		}},
+		// The holder releases while the waiter is between two attempts.
+		{"released between attempts", 100, func(path string) Options {
+			return Options{Alive: alive(100, 200), Out: slowWriter{func() {
+				_ = os.Remove(path)
+				outlast()
+			}}}
+		}},
+		// The lock goes away between finding it taken and reading its holder.
+		{"released while read", 100, func(path string) Options {
+			return Options{Out: &bytes.Buffer{}, Alive: func(pid int) bool {
+				if pid != 100 {
+					return true
+				}
+				_ = os.Remove(path)
+				outlast()
+				return false
+			}}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeLock(t, dir, "setup", holder(c.pid, "gh optivem system-test setup"))
+			opts := c.opts(Path(dir, "setup"))
+			opts.Wait, opts.Timeout, opts.Poll = true, timeout, time.Millisecond
+			release, err := Acquire(dir, []string{"setup"}, holder(200, "y"), opts)
+			if err != nil {
+				t.Fatalf("the lock is free, got %v", err)
+			}
+			release()
+		})
+	}
+}
+
+// A waiter behind an earlier one that times out with no lock held must say it
+// is queued, not name a holder that does not exist.
+func TestWaitTimeoutBehindEarlierWaiterNamesNoHolder(t *testing.T) {
+	dir := t.TempDir()
+	queue := Path(dir, "setup") + ".queue"
+	if err := os.MkdirAll(queue, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(queue+"/00000000000000000001-100", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Acquire(dir, []string{"setup"}, holder(200, "y"), Options{Wait: true, Timeout: 20 * time.Millisecond, Poll: 5 * time.Millisecond, Alive: alive(100, 200), Out: &bytes.Buffer{}})
+	if err == nil || !strings.Contains(err.Error(), "still queued behind earlier waiters") || strings.Contains(err.Error(), "pid 0") {
+		t.Fatalf("got %v", err)
+	}
+}
