@@ -117,7 +117,18 @@ func offerOwnMockups(o Options, prog *Progress) (stop bool, err error) {
 		return false, errors.Join(err, m.discard())
 	}
 	fmt.Fprintf(o.Stdout, "Copied your mockups to %s/.\n", MockupsDir)
-	return false, useAsIs(o.Layout, prog, m.asIs)
+	return false, recordPlaced(o.Layout, prog, m.asIs)
+}
+
+// recordPlaced records that the user's mockups were put where there were none,
+// ready for approval when they are used as they are.
+func recordPlaced(l Layout, prog *Progress, asIs bool) error {
+	next, err := prog.withNewMockups(l, asIs)
+	if err != nil {
+		return err
+	}
+	*prog = next
+	return prog.Save(l)
 }
 
 // useAsIs records that the mockups are ready for approval without an agent.
@@ -298,15 +309,9 @@ func replaceMockups(o Options, prog *Progress, m ownMockups) (err error) {
 		return err
 	}
 
-	next := Progress{Approvals: map[string]Approval{}, Description: prog.Description, MockupGenerated: m.staged != "" && m.asIs}
-	for _, ph := range laterApprovalPhases(PhaseMockup) {
-		exists, err := outputExists(l, ph)
-		if err != nil {
-			return err
-		}
-		if exists {
-			next.Outdated = append(next.Outdated, ph)
-		}
+	next, err := prog.withNewMockups(l, m.staged != "" && m.asIs)
+	if err != nil {
+		return err
 	}
 	if err := next.Save(l); err != nil {
 		return err

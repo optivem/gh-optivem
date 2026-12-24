@@ -160,10 +160,16 @@ func prepareRun(o Options, prog *Progress) (force Phase, stop bool, err error) {
 		stop, err = startOver(o, prog)
 		return "", stop, err
 	}
-	if err := CaptureMockups(o.Layout, o.Mockups); err != nil {
+	placed, err := captureMockups(o.Layout, o.Mockups)
+	if err != nil {
 		return "", false, err
 	}
-	if err := useAsIs(o.Layout, prog, o.MockupsAsIs); err != nil {
+	if placed {
+		err = recordPlaced(o.Layout, prog, o.MockupsAsIs)
+	} else {
+		err = useAsIs(o.Layout, prog, o.MockupsAsIs)
+	}
+	if err != nil {
 		return "", false, err
 	}
 	force, err = reopenPhase(o, prog)

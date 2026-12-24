@@ -6,7 +6,9 @@ import (
 	"context"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -319,9 +321,7 @@ func TestStartOver_RefusesALinkedMockupsFolder(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(root, MockupsDir)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(elsewhere, filepath.Join(root, MockupsDir)); err != nil {
-		t.Skip("no symlinks here")
-	}
+	linkDir(t, elsewhere, filepath.Join(root, MockupsDir))
 	o.Yes = true
 	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "link") {
 		t.Fatalf("got %v", err)
@@ -370,5 +370,88 @@ func TestMockupsAsIs_WithoutATerminal(t *testing.T) {
 	}
 	if got := treeOf(t, root)[MockupsDir+"/index.html"]; got != "mine" || len(fa.ran) != 0 {
 		t.Fatalf("mockup %q, agents %v", got, fa.ran)
+	}
+}
+
+// linkDir links a folder, with a junction where Windows allows no symlink.
+func linkDir(t *testing.T, target, link string) {
+	t.Helper()
+	if os.Symlink(target, link) == nil {
+		return
+	}
+	if runtime.GOOS != "windows" || exec.Command("cmd", "/c", "mklink", "/J", link, target).Run() != nil {
+		t.Skip("no links here")
+	}
+}
+
+func TestCaptureMockups_RefusesAFolderWithALink(t *testing.T) {
+	root, src, elsewhere := t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, src, "home.png", "img")
+	write(t, elsewhere, "more.png", "img")
+	linkDir(t, elsewhere, filepath.Join(src, "linked"))
+	err := CaptureMockups(Layout{Root: root}, src)
+	if err == nil || !strings.Contains(err.Error(), `"linked"`) {
+		t.Fatalf("got %v", err)
+	}
+	if got := treeOf(t, root); len(got) != 0 {
+		t.Errorf("something was copied: %v", got)
+	}
+}
+
+// Mockups put where there were none make the steps after them outdated too:
+// here the user emptied docs/mockups by hand.
+func TestMockupsPlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
+	folder := t.TempDir()
+	write(t, folder, "home.png", "img")
+	for name, asked := range map[string]bool{"question": true, "flag": false} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, fa, root := newStartOver(t, &out)
+			o.Redo, o.FromScratch = "", false
+			if err := os.RemoveAll(filepath.Join(root, MockupsDir)); err != nil {
+				t.Fatal(err)
+			}
+			prog := mustLoadProgress(t, o.Layout)
+			if asked { // the question needs a step with no approval
+				prog.Invalidate(PhaseMockup)
+				prog.MockupGenerated = false
+				o = attended(o, &out, folder+"\n\n", true, true)
+			} else {
+				o.Mockups, o.MockupsAsIs = folder, true
+			}
+			if err := prog.Save(o.Layout); err != nil {
+				t.Fatal(err)
+			}
+			if err := Run(context.Background(), o); err != nil {
+				t.Fatal(err)
+			}
+			prog = mustLoadProgress(t, o.Layout)
+			if !slices.Equal(prog.Outdated, []Phase{PhaseDiagram, PhaseUseCases}) || len(prog.Approvals) != 0 || !prog.MockupGenerated || len(fa.ran) != 0 {
+				t.Errorf("progress %+v, agents %v", prog, fa.ran)
+			}
+		})
+	}
+}
+
+func TestProgressSave_ReplacesTheFileWhole(t *testing.T) {
+	l := Layout{Root: t.TempDir()}
+	prog := &Progress{MockupGenerated: true}
+	for i := 0; i < 2; i++ {
+		if err := prog.Save(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !mustLoadProgress(t, l).MockupGenerated {
+		t.Error("not saved")
+	}
+	// A folder in its place makes the last step fail: the error is reported
+	// and no temporary file stays.
+	os.Remove(l.Abs(ProgressFile))
+	write(t, l.Root, ProgressFile+"/x", "")
+	if err := prog.Save(l); err == nil {
+		t.Error("want an error")
+	}
+	if entries, _ := os.ReadDir(l.Root); len(entries) != 1 {
+		t.Errorf("left behind: %v", entries)
 	}
 }

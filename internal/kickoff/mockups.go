@@ -35,16 +35,23 @@ var mockupExts = map[string]bool{
 // same files, it counts as already captured (a re-run of the same command);
 // different content is refused: edit docs/mockups directly or start over.
 func CaptureMockups(l Layout, src string) error {
+	_, err := captureMockups(l, src)
+	return err
+}
+
+// captureMockups is CaptureMockups; placed is false when they were there
+// already.
+func captureMockups(l Layout, src string) (placed bool, err error) {
 	if src == "" {
-		return nil
+		return false, nil
 	}
 	staged, err := stageMockups(l, src)
 	if err != nil {
-		return fmt.Errorf("--mockups %w", err)
+		return false, fmt.Errorf("--mockups %w", err)
 	}
 	dst := l.Abs(MockupsDir)
 	if have, err := walkFiles(dst); err != nil {
-		return errors.Join(fmt.Errorf("check %s: %w", MockupsDir, err), os.RemoveAll(staged))
+		return false, errors.Join(fmt.Errorf("check %s: %w", MockupsDir, err), os.RemoveAll(staged))
 	} else if len(have) > 0 {
 		same, err := sameFiles(staged, dst)
 		if err != nil {
@@ -52,12 +59,12 @@ func CaptureMockups(l Layout, src string) error {
 		} else if !same {
 			err = fmt.Errorf("%s already exists with different content than --mockups %s: edit it directly, or replace it with `gh optivem kickoff --redo mockup --from-scratch --mockups ...`", MockupsDir, src)
 		}
-		return errors.Join(err, os.RemoveAll(staged))
+		return false, errors.Join(err, os.RemoveAll(staged))
 	}
 	if err := installMockups(l, staged); err != nil {
-		return errors.Join(err, os.RemoveAll(staged))
+		return false, errors.Join(err, os.RemoveAll(staged))
 	}
-	return nil
+	return true, nil
 }
 
 // installMockups renames a staged copy to docs/mockups, which must not hold

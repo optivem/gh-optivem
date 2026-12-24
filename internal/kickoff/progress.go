@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -81,8 +82,26 @@ func (p *Progress) Save(l Layout) error {
 		return fmt.Errorf("encode %s: %w", ProgressFile, err)
 	}
 	header := "# Kickoff approvals recorded by `gh optivem kickoff`. Committed on purpose.\n# Editing approved content makes the matching phase (and every later one) need re-approval.\n"
-	if err := os.WriteFile(path, append([]byte(header), data...), 0o644); err != nil {
+	if err := replaceFile(path, append([]byte(header), data...)); err != nil {
 		return fmt.Errorf("write %s: %w", ProgressFile, err)
+	}
+	return nil
+}
+
+// replaceFile writes a temporary file next to path and renames it into place,
+// so a failed write leaves the old file as it was.
+func replaceFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(tmp.Name()))
 	}
 	return nil
 }
@@ -118,6 +137,23 @@ func (p *Progress) descriptionApproved(l Layout) (bool, error) {
 	}
 	fp, err := hashFiles(l, []string{l.Abs(ProductFile)})
 	return err == nil && fp == p.Description.Fingerprint, err
+}
+
+// withNewMockups is the progress after new mockups took the place of none or
+// of the old ones: no approval holds, and every later step whose output exists
+// has to run again. The approved description stays.
+func (p *Progress) withNewMockups(l Layout, ready bool) (Progress, error) {
+	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, MockupGenerated: ready}
+	for _, ph := range laterApprovalPhases(PhaseMockup) {
+		exists, err := outputExists(l, ph)
+		if err != nil {
+			return next, err
+		}
+		if exists {
+			next.Outdated = append(next.Outdated, ph)
+		}
+	}
+	return next, nil
 }
 
 // Invalidate drops the approval of ph and of every later approval phase.

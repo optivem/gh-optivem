@@ -105,16 +105,22 @@ func isSystemFile(rel string) bool {
 func folderFiles(src string) ([]sourceFile, error) {
 	var files []sourceFile
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !d.Type().IsRegular() {
+		if err != nil || d.IsDir() {
 			return err
 		}
 		rel, err := filepath.Rel(src, p)
 		if err != nil {
 			return err
 		}
-		if rel = filepath.ToSlash(rel); !isSystemFile(rel) {
-			files = append(files, sourceFile{rel, func() (io.ReadCloser, error) { return os.Open(p) }})
+		switch rel = filepath.ToSlash(rel); {
+		case rel == ".":
+			return errors.New("the folder is a link: give the folder it points to")
+		case isSystemFile(rel):
+			return nil
+		case !d.Type().IsRegular():
+			return fmt.Errorf("the folder holds %q, which is a link or another special file: replace it with the file or folder itself", rel)
 		}
+		files = append(files, sourceFile{rel, func() (io.ReadCloser, error) { return os.Open(p) }})
 		return nil
 	})
 	return files, err
