@@ -15,7 +15,7 @@ import (
 type PhaseStatus struct {
 	Phase Phase
 	// Generated is true once the phase's output exists on disk (approval
-	// phases only; for derived phases it equals Done).
+	// phases only; for the description it equals Done).
 	Generated bool
 	// Done is true when the phase is complete: derived from the files, or for
 	// approval phases, approved with a matching fingerprint.
@@ -41,17 +41,11 @@ func (s State) Status(ph Phase) PhaseStatus {
 	return PhaseStatus{Phase: ph}
 }
 
-// Probes answer the question that cannot be read from local files alone.
-type Probes struct {
-	// StoriesCreated reports whether kickoff stories already exist in the tracker.
-	StoriesCreated func() (bool, error)
-}
-
 // Detect derives the state of the flow. Everything is read from the files
 // except approvals, which come from the progress file; an approval whose
 // fingerprint no longer matches (the content was edited) is treated as absent
 // together with every later approval.
-func Detect(l Layout, prog *Progress, probes Probes) (State, error) {
+func Detect(l Layout, prog *Progress) (State, error) {
 	var st State
 	add := func(p PhaseStatus) {
 		st.Statuses = append(st.Statuses, p)
@@ -75,7 +69,7 @@ func Detect(l Layout, prog *Progress, probes Probes) (State, error) {
 		ps := PhaseStatus{Phase: ph, Generated: gen}
 		switch {
 		case slices.Contains(prog.Outdated, ph):
-			ps.Detail = "made from mockups you replaced; it runs again"
+			ps.Detail = "made from earlier mockups; it is made again"
 		case !gen:
 		case !earlierApproved:
 			ps.Detail = "an earlier phase is not approved"
@@ -89,14 +83,6 @@ func Detect(l Layout, prog *Progress, probes Probes) (State, error) {
 		add(ps)
 	}
 
-	stories := false
-	if probes.StoriesCreated != nil {
-		stories, err = probes.StoriesCreated()
-		if err != nil {
-			return State{}, fmt.Errorf("check created stories: %w", err)
-		}
-	}
-	add(PhaseStatus{Phase: PhaseStories, Generated: stories, Done: stories})
 	return st, nil
 }
 
@@ -126,8 +112,7 @@ func approvedCurrent(l Layout, prog *Progress, ph Phase) (bool, string, error) {
 
 // generated reports whether the output of an approval phase exists.
 func generated(l Layout, prog *Progress, ph Phase) (bool, error) {
-	switch ph {
-	case PhaseMockup:
+	if ph == PhaseMockup {
 		// Stored, not derived from the files: docs/mockups also holds the
 		// user's own mockups. An existing approval counts as generated.
 		_, approved := prog.Approvals[string(PhaseMockup)]
@@ -136,20 +121,7 @@ func generated(l Layout, prog *Progress, ph Phase) (bool, error) {
 	if slices.Contains(prog.Outdated, ph) {
 		return false, nil
 	}
-	return outputExists(l, ph)
-}
-
-// outputExists reports whether the files of a phase after the mockups exist,
-// up to date or not.
-func outputExists(l Layout, ph Phase) (bool, error) {
-	switch ph {
-	case PhaseDiagram:
-		return fileExists(l.Abs(l.DiagramFile()))
-	case PhaseUseCases:
-		files, err := narrativeFiles(l)
-		return len(files) > 0, err
-	}
-	return false, fmt.Errorf("phase %s has no generated output", ph)
+	return fileExists(l.Abs(l.DiagramFile()))
 }
 
 // narrativeFiles lists the user's use case narratives: every UC-NNN-<slug>.md

@@ -2,14 +2,8 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 	"testing"
-
-	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
-	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
 func TestKickoffCmdShape(t *testing.T) {
@@ -26,7 +20,7 @@ func TestKickoffCmdShape(t *testing.T) {
 }
 
 func TestKickoffUI_RefusesTheUnattendedFlags(t *testing.T) {
-	for _, other := range []string{"--approve", "--autopilot", "--status"} {
+	for _, other := range []string{"--approve", "--status"} {
 		cmd := newKickoffCmd()
 		cmd.SetArgs([]string{"--ui", other})
 		cmd.SetOut(&bytes.Buffer{})
@@ -44,49 +38,24 @@ func TestKickoffRegisteredOnRoot(t *testing.T) {
 	}
 }
 
-func TestKickoffAutopilotReport_PinsHeadlessResultContract(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-		want string
-		code int
-		step string
-		gate string
-	}{
-		{"done", nil, driver.ResultDone, 0, "", ""},
-		{"setup failure", errors.New("load config"), driver.ResultFailed, 1, "", ""},
-		{"story failed", fmt.Errorf("autopilot stopped: %w", &kickoff.ImplementError{Story: kickoff.Created{ID: "12"}, ExitCode: 1, Err: errors.New("exit status 1")}), driver.ResultFailed, 1, "12", ""},
-		{"story needs approval", fmt.Errorf("autopilot stopped: %w", &kickoff.ImplementError{Story: kickoff.Created{ID: "12"}, ExitCode: 2, Result: `{"result":"needs-approval","gate":"ASK_HUMAN","question":"ok?"}`, Err: errors.New("exit status 2")}), driver.ResultNeedsApproval, driver.ExitCodePendingHuman, "", "ASK_HUMAN"},
-		{"checkpoint", &kickoff.NeedsApprovalError{Gate: "mockup", Question: "review it"}, driver.ResultNeedsApproval, driver.ExitCodePendingHuman, "", "mockup"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			stdout.WriteString("progress line\n")
-			code := finishKickoffAutopilot(&stdout, &stderr, tc.err)
-			if code != tc.code {
-				t.Errorf("exit code = %d, want %d", code, tc.code)
-			}
-			lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
-			var got driver.RunReport
-			if err := json.Unmarshal([]byte(lines[len(lines)-1]), &got); err != nil {
-				t.Fatalf("last stdout line is not the JSON result: %q (%v)", lines[len(lines)-1], err)
-			}
-			if got.Result != tc.want || got.FailedStep != tc.step || got.Gate != tc.gate {
-				t.Errorf("report = %+v", got)
-			}
-			if tc.want == driver.ResultFailed && got.Error == "" {
-				t.Error("a failed result always sets error")
-			}
-		})
-	}
-}
-
-func TestKickoffHelp_DocumentsHeadlessResultAndExitCodes(t *testing.T) {
-	long := newKickoffCmd().Long
-	for _, want := range []string{"exit 0", "exit 1", "exit 2", `"result":"done"`, `"result":"failed"`, `"result":"needs-approval"`, "--no-commit records the approvals"} {
-		if !strings.Contains(long, want) {
-			t.Errorf("kickoff --help lacks %q", want)
+// Old scripts still pass --autopilot, and a removed step can still be named.
+// Both are refused before the config is read.
+func TestKickoff_NamesTheUseCaseCommandForWhatItNoLongerDoes(t *testing.T) {
+	for _, args := range [][]string{{"--autopilot"}, {"--autopilot", "--approve"}, {"--redo", "use-cases"}, {"--redo", "stories"}} {
+		t.Chdir(t.TempDir())
+		cmd := newKickoffCmd()
+		if err := cmd.ParseFlags(args); err != nil {
+			t.Fatal(err)
 		}
+		f := &kickoffFlags{autopilot: args[0] == "--autopilot"}
+		if args[0] == "--redo" {
+			f.redo = args[1]
+		}
+		if err := runKickoff(cmd, f); err == nil || !strings.Contains(err.Error(), "gh optivem use-case UC-NNN") {
+			t.Errorf("%v: error = %v", args, err)
+		}
+	}
+	if long := newKickoffCmd().Long; strings.Contains(long, "autopilot") || !strings.Contains(long, "gh optivem use-case --help") {
+		t.Errorf("the help text:\n%s", long)
 	}
 }

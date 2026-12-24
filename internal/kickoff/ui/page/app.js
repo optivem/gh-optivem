@@ -73,8 +73,6 @@ const stateNames = { done: "Done", waiting: "Waiting for you", running: "Running
 const agentNames = {
   "mockup": "The agent is making the mockups",
   "use-case-diagram": "The agent is drawing the use case diagram",
-  "use-cases": "The agent is writing the use cases",
-  "stories": "The agent is writing the stories",
 };
 
 function render(state) {
@@ -199,15 +197,13 @@ const views = {
     h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"),
     h("pre", {}, "gh optivem kickoff --ui")],
   done: (state) => [h("h2", {}, "All steps are done"),
-    h("p", {}, "The stories are in your tracker. Build them one at a time from the terminal:"),
-    h("pre", {}, "gh optivem implement <issue>"),
+    ...(state.next ? [h("p", {}, state.next.text), h("pre", {}, state.next.command)] : []),
     h("p", {}, (state.commits ? "The commits are only on this computer until you run git push."
       : "Commit the approved files yourself.") + " You can close this page."),
     state.files ? h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))) : null,
     state.notes ? h("p", { className: "error" }, state.notes) : null],
   waiting(state) {
     if (state.describe) return describe(state);
-    if (state.stories) return stories(state);
     if (state.question) return question(state);
     if (state.askZip) return askZip(state);
     return [state.notes ? h("p", { className: "error" }, state.notes) : null, ...review(state)];
@@ -216,12 +212,11 @@ const views = {
 
 function review(state) {
   if (state.phase === "description") return description(state);
-  if (state.phase === "use-case-diagram") return [h("h2", {}, "Check the use case diagram"),
+  return [h("h2", {}, "Check the use case diagram"),
     h("p", {}, "Check the screen to use case table, the diagram and the external systems."),
-    ...state.docs.map((d) => article(d, true)), ...answers(state)];
-  return [h("h2", {}, "Check the use cases"),
-    h("p", {}, "Check the criteria (UC-NNN.M) closely: the tests are built from them."),
-    ...state.docs.map((d, i) => article(d, i === 0)), ...answers(state)];
+    ...(state.written ? [h("p", {}, "These use cases are already written, and kickoff leaves them as they are. Check that they still fit the diagram:"),
+      h("ul", {}, state.written.map((f) => h("li", {}, h("code", {}, f))))] : []),
+    ...state.docs.map((d) => article(d)), ...answers(state)];
 }
 
 function button(text, onclick, primary) {
@@ -353,16 +348,8 @@ function answers(state) {
     h("div", { className: "actions" }, button("Send feedback", () => send(state, "feedback", box.value)))];
 }
 
-function stories(state) {
-  return [h("h2", {}, state.stories.length === 1 ? "Create 1 story?" : `Create ${state.stories.length} stories?`),
-    h("p", {}, "Each becomes a ticket in your tracker, in this order. This can't be undone from here."),
-    ...state.stories.map((s, i) => h("article", {}, h("details", {},
-      h("summary", {}, `${i + 1}. ${s.title} (covers ${s.covers.join(", ")})`), markdown(s.body)))),
-    h("div", { className: "actions" }, button("Create the stories", () => send(state, "approve"), true), stopButton(state))];
-}
-
-function article(doc, open) {
-  return h("article", {}, h("details", { open }, h("summary", {}, doc.path), markdown(doc.text)));
+function article(doc) {
+  return h("article", {}, h("details", { open: true }, h("summary", {}, doc.path), markdown(doc.text)));
 }
 
 // markdown draws the parts of Markdown the kickoff files use.

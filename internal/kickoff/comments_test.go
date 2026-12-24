@@ -14,7 +14,7 @@ import (
 func TestRenderAgentTakesFeedbackAsItIs(t *testing.T) {
 	const feedback = "show ${name} and ${description-path} and $${x}"
 	for _, name := range []string{AgentPrototyper, AgentDiagramWriter, AgentUseCaseWriter} {
-		prompt, _, err := RenderAgent(name, agentVars(Layout{}, feedback))
+		prompt, _, err := RenderAgent(name, useCaseVars(Layout{}, "UC-001", "", feedback))
 		if err != nil || !strings.Contains(prompt, feedback) {
 			t.Errorf("%s: %v", name, err)
 		}

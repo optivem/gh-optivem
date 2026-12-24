@@ -75,7 +75,7 @@ let place = null;    // the page the user is on: { file, query, scroll }
 let writing = null;  // the open comment box: { id, text, page, query, element, label, x, y, after }
 let commenting = false;
 
-const typedAt = ["mockup", "use-case-diagram", "use-cases"]; // the steps with a feedback box
+const typedAt = ["mockup", "use-case-diagram"]; // the steps with a feedback box
 
 // hasTyped reports text of these steps that is only on this page.
 const hasTyped = () => Boolean(writing?.text.trim()) || typedAt.some((step) => drafts[step]?.trim());

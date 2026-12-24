@@ -34,19 +34,17 @@ const (
 	AgentStoryWriter   = "story-writer"
 )
 
-// AgentNames lists every kickoff agent.
+// AgentNames lists every agent of kickoff and `gh optivem use-case`.
 var AgentNames = []string{AgentPrototyper, AgentDiagramWriter, AgentUseCaseWriter, AgentStoryWriter}
 
-// agentWriteScope is where each agent may write, as repo-relative slash-form
+// agentWriteScope is where each agent of kickoff may write, as repo-relative slash-form
 // paths: a folder ends in "/", anything else is that one file. A run that
 // changes anything else fails: the prompt states the scope, and this check
-// enforces it. A run for one use case has a smaller scope (useCaseWriteScope).
+// enforces it. The agents of one use case have useCaseWriteScope.
 func agentWriteScope(l Layout) map[string][]string {
 	return map[string][]string{
 		AgentPrototyper:    {MockupsDir + "/", MockupReplies},
 		AgentDiagramWriter: {l.DiagramFile()},
-		AgentUseCaseWriter: {l.UseCasesRel() + "/"},
-		AgentStoryWriter:   {StoriesDraft + "/"},
 	}
 }
 
@@ -202,11 +200,6 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		delete(after, MockupCommentsAside)
 	}
 	out := outOfScope(before, after, scope)
-	// The use case diagram sits inside the use cases folder, but it is the
-	// diagram writer's output: the use case writer must not change it.
-	if diagram := r.Layout.DiagramFile(); name == AgentUseCaseWriter && before[diagram] != after[diagram] {
-		out = append(out, diagram)
-	}
 	if touched {
 		out = append(out, comments)
 	}

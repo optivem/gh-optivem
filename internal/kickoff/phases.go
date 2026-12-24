@@ -17,8 +17,13 @@ const (
 	PhaseDescription Phase = "description"
 	PhaseMockup      Phase = "mockup"
 	PhaseDiagram     Phase = "use-case-diagram"
-	PhaseUseCases    Phase = "use-cases"
-	PhaseStories     Phase = "stories"
+)
+
+// The steps kickoff had before `gh optivem use-case` took them over. A progress
+// file of that time can hold legacyUseCases: one approval over all use cases.
+const (
+	legacyUseCases = "use-cases"
+	legacyStories  = "stories"
 )
 
 // legacyPrototypePhase is the old name of PhaseMockup: still accepted by
@@ -26,11 +31,11 @@ const (
 const legacyPrototypePhase = "prototype"
 
 // Phases lists every phase in execution order.
-var Phases = []Phase{PhaseDescription, PhaseMockup, PhaseDiagram, PhaseUseCases, PhaseStories}
+var Phases = []Phase{PhaseDescription, PhaseMockup, PhaseDiagram}
 
 // approvalPhases are the phases that end at a user checkpoint and store an
 // approval fingerprint in the progress file.
-var approvalPhases = []Phase{PhaseMockup, PhaseDiagram, PhaseUseCases}
+var approvalPhases = []Phase{PhaseMockup, PhaseDiagram}
 
 // NeedsApproval reports whether p ends at a stored user approval.
 func NeedsApproval(p Phase) bool {
@@ -49,12 +54,14 @@ func ParsePhase(s string) (Phase, error) {
 			return p, nil
 		}
 	}
+	if s == legacyUseCases || s == legacyStories {
+		return "", fmt.Errorf("kickoff has no %s phase any more: it ends at the use case diagram; write one use case and its stories with `gh optivem use-case UC-NNN`", s)
+	}
 	return "", fmt.Errorf("unknown phase %q (valid: %s)", s, joinPhases(Phases))
 }
 
 // ParseRedoPhase validates a --redo target. Only approval phases can be
-// reopened: the description is edited in place, and story creation is not
-// reversible by re-running.
+// reopened: the description is edited in place.
 func ParseRedoPhase(s string) (Phase, error) {
 	if s == legacyPrototypePhase {
 		s = string(PhaseMockup)
@@ -64,7 +71,7 @@ func ParseRedoPhase(s string) (Phase, error) {
 		return "", err
 	}
 	if !NeedsApproval(p) {
-		return "", fmt.Errorf("--redo %s is not supported: only the approval phases can be reopened (%s); edit docs/product.md directly to change the description, and note that story creation is not undone by re-running", p, joinPhases(approvalPhases))
+		return "", fmt.Errorf("--redo %s is not supported: only the approval phases can be reopened (%s); edit docs/product.md directly to change the description", p, joinPhases(approvalPhases))
 	}
 	return p, nil
 }

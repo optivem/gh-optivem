@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -70,9 +69,7 @@ func TestTheEndNamesFilesACommitWouldMiss(t *testing.T) {
 	p.opts.NoCommit = true
 	write(t, p.root, ".git/info/exclude", "use-cases.md\n")
 	b := p.open()
-	b.toUseCases()
-	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseStories)
+	b.toDiagram()
 	b.mustAnswer(answerApprove, "")
 	v := b.until(statusDone, "")
 	if !strings.Contains(v.Notes, "git ignores docs/use-cases/use-cases.md") || strings.Contains(strings.Join(v.Files, ","), "use-cases.md") {
@@ -80,28 +77,21 @@ func TestTheEndNamesFilesACommitWouldMiss(t *testing.T) {
 	}
 }
 
-type brokenTracker struct{ fakePublisher }
-
-func (brokenTracker) Finish(context.Context, string) error { return nil }
-func (brokenTracker) Existing(context.Context) ([]kickoff.Created, error) {
-	return nil, errors.New("the tracker does not answer")
-}
-
 // The step before the failed one was approved: it does not stay "running".
 func TestAFailureLeavesNoOtherStepRunning(t *testing.T) {
 	p := describedProject(t)
-	p.opts.Publisher = &brokenTracker{}
 	b := p.open()
-	b.toUseCases()
+	b.mockups()
+	p.agents.set(func() { p.agents.fail = errors.New("no network") })
 	b.mustAnswer(answerApprove, "")
-	if v := b.until(statusFailed, kickoff.PhaseStories); stepStatuses(v) != "done done done done failed" {
+	if v := b.until(statusFailed, kickoff.PhaseDiagram); stepStatuses(v) != "done done failed" {
 		t.Errorf("failed: %s", stepStatuses(v))
 	}
 	b.mustAnswer(answerStop, "")
-	if v := b.until(statusStopped, ""); stepStatuses(v) != "done done done done waiting" {
+	if v := b.until(statusStopped, ""); stepStatuses(v) != "done done waiting" {
 		t.Errorf("stopped: %s", stepStatuses(v))
 	}
-	if err := b.ended(); err == nil || !strings.Contains(err.Error(), "the tracker does not answer") {
+	if err := b.ended(); err == nil || !strings.Contains(err.Error(), "no network") {
 		t.Errorf("ended with %v", err)
 	}
 }
@@ -119,11 +109,11 @@ func TestAFailedStartAgainLeavesNoOtherStepRunning(t *testing.T) {
 	link(t, moved, mockups)
 	b.mustAnswer(answerOver, "")
 	v := b.until(statusFailed, kickoff.PhaseMockup)
-	if !strings.Contains(v.Error, "is a link") || stepStatuses(v) != "done failed todo todo todo" {
+	if !strings.Contains(v.Error, "is a link") || stepStatuses(v) != "done failed todo" {
 		t.Errorf("failed: %s, %s", stepStatuses(v), v.Error)
 	}
 	b.mustAnswer(answerStop, "")
-	if v := b.until(statusStopped, ""); stepStatuses(v) != "done waiting todo todo todo" {
+	if v := b.until(statusStopped, ""); stepStatuses(v) != "done waiting todo" {
 		t.Errorf("stopped: %s", stepStatuses(v))
 	}
 }

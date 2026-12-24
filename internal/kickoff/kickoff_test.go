@@ -3,7 +3,6 @@ package kickoff
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,7 +108,7 @@ func TestFingerprintStableAcrossLineEndingsAndChangesOnEdit(t *testing.T) {
 }
 
 func TestParseRedoPhase(t *testing.T) {
-	for _, ok := range []string{"mockup", "use-case-diagram", "use-cases"} {
+	for _, ok := range []string{"mockup", "use-case-diagram"} {
 		if _, err := ParseRedoPhase(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
@@ -117,6 +116,14 @@ func TestParseRedoPhase(t *testing.T) {
 	for _, bad := range []string{"description", "remove-sample", "stories", "nonsense"} {
 		if _, err := ParseRedoPhase(bad); err == nil {
 			t.Errorf("%s: want error", bad)
+		}
+	}
+	// The steps kickoff had before.
+	for _, old := range []string{"use-cases", "stories"} {
+		for name, parse := range map[string]func(string) (Phase, error){"redo": ParseRedoPhase, "phase": ParsePhase} {
+			if _, err := parse(old); err == nil || !strings.Contains(err.Error(), "gh optivem use-case") {
+				t.Errorf("%s %s: error = %v", name, old, err)
+			}
 		}
 	}
 }
@@ -135,7 +142,7 @@ func approved(t *testing.T, l Layout, phases ...Phase) *Progress {
 func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) {
 	root := t.TempDir()
 	l := Layout{Root: root}
-	st, err := Detect(l, &Progress{Approvals: map[string]Approval{}}, Probes{})
+	st, err := Detect(l, &Progress{Approvals: map[string]Approval{}})
 	if err != nil || st.Next != PhaseDescription {
 		t.Fatalf("empty repo: next=%q err=%v", st.Next, err)
 	}
@@ -146,21 +153,21 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 	write(t, root, Layout{}.sampleUseCaseFile(), shopSample(t))
 
-	prog := approved(t, l, PhaseMockup, PhaseDiagram, PhaseUseCases)
-	st, _ = Detect(l, prog, Probes{})
-	if st.Next != PhaseStories {
-		t.Fatalf("all approved: next=%q, want %q\n%s", st.Next, PhaseStories, st.Describe())
+	prog := approved(t, l, PhaseMockup, PhaseDiagram)
+	st, _ = Detect(l, prog)
+	if st.Next != "" || len(st.Statuses) != 3 {
+		t.Fatalf("all approved: next=%q\n%s", st.Next, st.Describe())
 	}
 
 	write(t, root, "docs/mockups/index.html", "v2")
-	st, _ = Detect(l, prog, Probes{})
+	st, _ = Detect(l, prog)
 	if st.Next != PhaseMockup {
 		t.Fatalf("edited mockups: next=%q", st.Next)
 	}
 	if !strings.Contains(st.Status(PhaseMockup).Detail, "re-approval") {
 		t.Fatalf("detail = %q", st.Status(PhaseMockup).Detail)
 	}
-	if st.Status(PhaseDiagram).Done || st.Status(PhaseUseCases).Done {
+	if st.Status(PhaseDiagram).Done {
 		t.Fatal("later approvals must be invalid once an earlier one is")
 	}
 }
@@ -204,7 +211,7 @@ func TestProgressSaveLoadAndInvalidate(t *testing.T) {
 
 func TestRenderAgentFillsEveryPlaceholder(t *testing.T) {
 	for _, name := range AgentNames {
-		prompt, tuning, err := RenderAgent(name, agentVars(Layout{}, "make it blue"))
+		prompt, tuning, err := RenderAgent(name, useCaseVars(Layout{}, "UC-001", "docs/use-cases/UC-001-book.md", "make it blue"))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -221,7 +228,7 @@ func TestRenderAgentFillsEveryPlaceholder(t *testing.T) {
 			t.Errorf("%s: feedback missing", name)
 		}
 	}
-	prompt, _, _ := RenderAgent(AgentStoryWriter, agentVars(Layout{}, ""))
+	prompt, _, _ := RenderAgent(AgentStoryWriter, useCaseVars(Layout{}, "UC-001", "docs/use-cases/UC-001-book.md", ""))
 	if !strings.Contains(prompt, "Scenario") {
 		t.Error("story-writer must embed the acceptance criteria format")
 	}
@@ -303,27 +310,6 @@ func TestAgentRunnerPassesWriteGuardHook(t *testing.T) {
 	}
 }
 
-func TestAgentRunnerKeepsUseCaseWriterOffTheDiagram(t *testing.T) {
-	l := Layout{Root: t.TempDir(), UseCases: "docs/shared/specs/use-cases"}
-	snap := map[string]string{}
-	fc := &fakeClaude{edit: func() {
-		snap[l.UseCasesRel()+"/UC-002-book.md"] = "new"
-		snap[l.DiagramFile()] = "changed"
-	}}
-	r := AgentRunner{Layout: l, Claude: fc, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{},
-		Snapshot: func(string) (map[string]string, error) {
-			c := map[string]string{}
-			for k, v := range snap {
-				c[k] = v
-			}
-			return c, nil
-		}}
-	err := r.Run(context.Background(), AgentUseCaseWriter, agentVars(l, ""))
-	if err == nil || !strings.Contains(err.Error(), l.DiagramFile()) || strings.Contains(err.Error(), "UC-002-book.md") {
-		t.Fatalf("want out-of-scope error naming only %s, got %v", l.DiagramFile(), err)
-	}
-}
-
 type fakeAgents struct {
 	root string
 	ran  []string
@@ -339,20 +325,18 @@ func (f *fakeAgents) Run(_ context.Context, name string, _ map[string]string) er
 
 func newFlowOptions(t *testing.T, root string, out *bytes.Buffer) (Options, *fakeAgents, *fakePublisher) {
 	t.Helper()
-	validateNarratives = func(Layout) error { return nil }
-	t.Cleanup(func() { validateNarratives = nil })
 	fa := &fakeAgents{root: root}
 	fa.onRun = func(name string) {
 		switch name {
 		case AgentPrototyper:
 			write(t, root, "docs/mockups/index.html", "proto")
 		case AgentDiagramWriter:
-			write(t, root, Layout{}.DiagramFile(), "diagram")
+			write(t, root, Layout{}.DiagramFile(), useCaseDiagram)
 		case AgentUseCaseWriter:
 			write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 		case AgentStoryWriter:
-			write(t, root, StoriesDraft+"/001-book.md", goodStory)
-			write(t, root, StoriesDraft+"/002-full.md", goodStory2)
+			write(t, root, useCaseDrafts("UC-001")+"/001-book.md", goodStory)
+			write(t, root, useCaseDrafts("UC-001")+"/002-full.md", goodStory2)
 		}
 	}
 	fp := &fakePublisher{}
@@ -413,65 +397,6 @@ func TestRunNonInteractiveStopsAtEachCheckpointAndResumes(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, ProgressFile)); err != nil {
 		t.Fatal("approval must be recorded")
-	}
-}
-
-func TestRunFullFlowThroughStoriesAndAutopilot(t *testing.T) {
-	root := t.TempDir()
-	var out bytes.Buffer
-	o, fa, fp := newFlowOptions(t, root, &out)
-	write(t, root, Layout{}.sampleUseCaseFile(), shopSample(t))
-	o.Description = DescriptionInput{Text: goodDescription}
-	var implemented []string
-	o.Implement = func(_ context.Context, s Created) error {
-		implemented = append(implemented, s.ID)
-		return nil
-	}
-	ctx := context.Background()
-	for i := 0; i < 4; i++ {
-		o.Approve = true
-		if err := Run(ctx, o); err != nil {
-			t.Fatalf("run %d: %v\n%s", i, err, out.String())
-		}
-	}
-	if len(fp.created) != 2 {
-		t.Fatalf("stories created = %v\nran %v\n%s", fp.created, fa.ran, out.String())
-	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(Layout{}.sampleUseCaseFile()))); !os.IsNotExist(err) {
-		t.Fatal("sample use case must be deleted before the narratives are written")
-	}
-	o.Approve = false
-	o.Autopilot = true
-	if err := Run(ctx, o); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(implemented, ",") != "1,2" {
-		t.Fatalf("autopilot implemented %v", implemented)
-	}
-}
-
-func TestAutopilotStopsOnFailureAndResumesWithRemaining(t *testing.T) {
-	fp := &fakePublisher{created: []Created{{ID: "1", Title: "a"}, {ID: "2", Title: "b"}, {ID: "3", Title: "c"}}, closed: map[string]bool{}}
-	var out bytes.Buffer
-	var ran []string
-	o := Options{Stdout: &out, Publisher: fp}
-	o.Implement = func(_ context.Context, s Created) error {
-		ran = append(ran, s.ID)
-		if s.ID == "2" {
-			return errors.New("red")
-		}
-		fp.closed[s.ID] = true
-		return nil
-	}
-	err := RunAutopilot(context.Background(), o)
-	if err == nil || !strings.Contains(err.Error(), "story 2") {
-		t.Fatalf("err = %v", err)
-	}
-	fp.closed["2"] = true
-	ran = nil
-	o.Implement = func(_ context.Context, s Created) error { ran = append(ran, s.ID); return nil }
-	if err := RunAutopilot(context.Background(), o); err != nil || strings.Join(ran, ",") != "3" {
-		t.Fatalf("resume ran %v err=%v", ran, err)
 	}
 }
 
@@ -539,14 +464,27 @@ func TestRunGreeterLayoutEndToEnd(t *testing.T) {
 	}
 	var out bytes.Buffer
 	o, fa, fp := newFlowOptions(t, root, &out)
+	write(t, root, Layout{}.sampleUseCaseFile(), shopSample(t))
 	o.Description = DescriptionInput{Text: goodDescription}
 	ctx := context.Background()
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 3; i++ {
 		o.Approve = true
 		if err := Run(ctx, o); err != nil {
 			t.Fatalf("run %d: %v\n%s", i, err, out.String())
 		}
 		o.Description = DescriptionInput{}
+	}
+	if !strings.HasSuffix(out.String(), "\n    gh optivem use-case UC-001\n") {
+		t.Fatalf("the end does not name the first use case:\n%s", out.String())
+	}
+	assertFiles(t, root, greeterSample) // kickoff itself leaves the sample alone
+
+	o.Approve, o.Interactive, o.Stdin = false, true, strings.NewReader("y\n")
+	if err := RunUseCase(ctx, o, "UC-001"); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(o.Layout.Abs(Layout{}.sampleUseCaseFile())); !os.IsNotExist(err) {
+		t.Fatal("the shop sample must be deleted before the narrative is written")
 	}
 	if len(fp.created) != 2 {
 		t.Fatalf("stories created = %v\nran %v\n%s", fp.created, fa.ran, out.String())
@@ -557,17 +495,13 @@ func TestRunGreeterLayoutEndToEnd(t *testing.T) {
 	assertFiles(t, root, greeterRenumbered)
 	assertFiles(t, root, map[string]string{"docs/use-cases/UC-001-book.md": narrative})
 
-	// A second pass (a re-run, --feedback, --redo use-cases) leaves the
+	// A second pass (a re-run, --feedback) leaves the
 	// product's UC-001 and the renumbered sample alone.
 	if err := prepareSampleUseCases(o.Layout); err != nil {
 		t.Fatal(err)
 	}
 	assertFiles(t, root, greeterRenumbered)
 	assertFiles(t, root, map[string]string{"docs/use-cases/UC-001-book.md": narrative})
-	st, err := Detect(o.Layout, mustLoadProgress(t, o.Layout), Probes{StoriesCreated: func() (bool, error) { return true, nil }})
-	if err != nil || st.Next != "" {
-		t.Fatalf("after the stories: next=%q err=%v\n%s", st.Next, err, st.Describe())
-	}
 }
 
 func TestGreeterIndexIsNotACountedNarrative(t *testing.T) {
@@ -587,33 +521,6 @@ func mustLoadProgress(t *testing.T, l Layout) *Progress {
 		t.Fatal(err)
 	}
 	return p
-}
-
-func TestLoadStoryDraftsValidation(t *testing.T) {
-	root := t.TempDir()
-	l := Layout{Root: root}
-	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
-
-	if _, err := LoadStoryDrafts(l); err == nil || !strings.Contains(err.Error(), "no story drafts") {
-		t.Fatalf("err = %v", err)
-	}
-	write(t, root, StoriesDraft+"/001-book.md", goodStory)
-	if _, err := LoadStoryDrafts(l); err == nil || !strings.Contains(err.Error(), "UC-001.2") {
-		t.Fatalf("uncovered criterion must be reported: %v", err)
-	}
-	write(t, root, StoriesDraft+"/002-full.md", goodStory2)
-	d, err := LoadStoryDrafts(l)
-	if err != nil || len(d) != 2 || d[0].Title != "Book a class" {
-		t.Fatalf("drafts=%v err=%v", d, err)
-	}
-	write(t, root, StoriesDraft+"/003-bad.md", "# Bad\n\n## Description\nCovers UC-009.1\n\n## Acceptance Criteria\n@UC-009.1\nScenario: x\n  Given a\n  When b\n  Then c\n")
-	if _, err := LoadStoryDrafts(l); err == nil || !strings.Contains(err.Error(), "UC-009.1") {
-		t.Fatalf("unknown criterion must be reported: %v", err)
-	}
-	write(t, root, StoriesDraft+"/003-bad.md", "# Bad\n\n## Notes\nstuff\n")
-	if _, err := LoadStoryDrafts(l); err == nil {
-		t.Fatal("non-canonical section must be rejected by intake")
-	}
 }
 
 type fakeGH struct {
@@ -758,12 +665,12 @@ func TestConfiguredUseCasesFolder(t *testing.T) {
 // use cases folder: fingerprint, narratives, sample removal and agent vars.
 func checkUseCasesInConfiguredFolder(t *testing.T, root string, l Layout, dir string) {
 	t.Helper()
-	fpBefore, err := Fingerprint(l, PhaseUseCases)
+	fpBefore, err := legacyUseCasesFingerprint(l)
 	if err != nil {
 		t.Fatal(err)
 	}
 	write(t, root, l.DiagramFile(), "diagram v2")
-	if fpAfter, err := Fingerprint(l, PhaseUseCases); err != nil || fpAfter != fpBefore {
+	if fpAfter, err := legacyUseCasesFingerprint(l); err != nil || fpAfter != fpBefore {
 		t.Fatalf("editing the diagram changed the use cases fingerprint (%v)", err)
 	}
 	files, err := narrativeFiles(l)
@@ -784,11 +691,8 @@ func checkUseCasesInConfiguredFolder(t *testing.T, root string, l Layout, dir st
 	if got := agentVars(l, "")["use-cases-dir"]; got != dir {
 		t.Fatalf("use-cases-dir var = %q, want %q", got, dir)
 	}
-	if got := agentWriteScope(l)[AgentUseCaseWriter]; len(got) != 1 || got[0] != dir+"/" {
-		t.Fatalf("use case writer scope = %v, want [%s/]", got, dir)
-	}
-	if !strings.Contains(reviewHint(l, PhaseUseCases), dir+"/") {
-		t.Fatalf("review hint does not name %s: %q", dir, reviewHint(l, PhaseUseCases))
+	if got := useCaseWriteScope(l, AgentUseCaseWriter, "UC-002"); len(outOfScope(nil, map[string]string{dir + "/UC-002-book.md": "x"}, got)) != 0 {
+		t.Fatalf("the use case writer can't write in %s: %v", dir, got)
 	}
 }
 
@@ -900,33 +804,6 @@ type agentFunc func(name string, vars map[string]string) error
 
 func (f agentFunc) Run(_ context.Context, name string, vars map[string]string) error {
 	return f(name, vars)
-}
-
-func TestAutopilotStopAtCheckpointNeedsApproval(t *testing.T) {
-	root := t.TempDir()
-	o := Options{Layout: Layout{Root: root}, Autopilot: true}
-	err := checkpointYield(o, PhaseMockup)
-	var na *NeedsApprovalError
-	if !errors.As(err, &na) || na.Gate != string(PhaseMockup) {
-		t.Fatalf("autopilot checkpoint stop must be needs-approval, got %v", err)
-	}
-	o.Autopilot = false
-	if err := checkpointYield(o, PhaseMockup); err != nil {
-		t.Fatalf("an attended stop is not an error: %v", err)
-	}
-}
-
-func TestLastLineWriterKeepsFinalJSONLine(t *testing.T) {
-	var sink bytes.Buffer
-	w := &lastLineWriter{w: &sink}
-	w.Write([]byte("progress\n{\"result\":\"fai"))
-	w.Write([]byte("led\"}\n"))
-	if got := w.Last(); got != `{"result":"failed"}` {
-		t.Fatalf("last = %q", got)
-	}
-	if !strings.Contains(sink.String(), "progress") {
-		t.Fatal("output must still be forwarded")
-	}
 }
 
 func TestCaptureMockupsLeavesNoPartialFolderOnCopyError(t *testing.T) {

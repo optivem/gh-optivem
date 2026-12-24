@@ -19,7 +19,6 @@ func TestAnApprovalIsRefusedWhenGitIgnoresAFile(t *testing.T) {
 		"mockup":            {"*.log", "y\n", MockupsDir + "/build/run.log", PhaseMockup},
 		"folder of mockups": {"build/", "y\n", MockupsDir + "/build/run.log", PhaseMockup},
 		"diagram":           {"use-cases.md", "y\ny\n", Layout{}.DiagramFile(), PhaseDiagram},
-		"use case":          {"UC-001-b*", "y\ny\ny\n", "docs/use-cases/UC-001-book.md", PhaseUseCases},
 		"approvals":         {"*.yaml", "y\n", ProgressFile, PhaseMockup},
 	} {
 		t.Run(name, func(t *testing.T) {

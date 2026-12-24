@@ -76,13 +76,6 @@ type mockup struct {
 	Start bool   `json:"start,omitempty"` // shown first
 }
 
-// story is a story draft to review.
-type story struct {
-	Title  string   `json:"title"`
-	Body   string   `json:"body"`
-	Covers []string `json:"covers"`
-}
-
 // view is everything the page shows, as one JSON object.
 type view struct {
 	Version int    `json:"version"` // rises with every change
@@ -104,11 +97,15 @@ type view struct {
 	Unfinished   []string `json:"unfinished,omitempty"`
 	CommentsFile string   `json:"commentsFile,omitempty"`
 	Docs         []doc    `json:"docs,omitempty"`
-	Mockups      []mockup `json:"mockups"` // in the order of the list, a group's pages together; null when they are not shown
-	Stories      []story  `json:"stories,omitempty"`
-	Question     string   `json:"question,omitempty"` // a yes/no question of the flow
-	AskZip       bool     `json:"askZip,omitempty"`   // pick a zip with the user's own mockups
-	MaxZip       int64    `json:"maxZip,omitempty"`   // how large it may be, in bytes
+	// Written are the use cases that are written already, at the diagram: kickoff
+	// leaves them as they are.
+	Written []string `json:"written,omitempty"`
+	// Next is what to do after kickoff, at the end.
+	Next     *kickoff.Next `json:"next,omitempty"`
+	Mockups  []mockup      `json:"mockups"`            // in the order of the list, a group's pages together; null when they are not shown
+	Question string        `json:"question,omitempty"` // a yes/no question of the flow
+	AskZip   bool          `json:"askZip,omitempty"`   // pick a zip with the user's own mockups
+	MaxZip   int64         `json:"maxZip,omitempty"`   // how large it may be, in bytes
 	// Replaces says that there are mockups, so the terminal takes others only
 	// with --redo mockup --from-scratch.
 	Replaces bool `json:"replaces,omitempty"`
@@ -181,8 +178,7 @@ type session struct {
 	// earlier one.
 	earlier map[kickoff.Phase]kickoff.Approval
 
-	steps    []step // as last read from the files, whatever the page shows as running
-	finished bool   // the last step is done too; the files don't say so
+	steps []step // as last read from the files, whatever the page shows as running
 }
 
 type lastRun struct {
@@ -232,16 +228,8 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	o.Description.Prompt = func() (string, error) { return s.describe(ctx) }
 	o.MockupsPath = func() (kickoff.MockupsSource, error) { return s.mockupsZip(ctx) }
 	o.StartedOver = s.startedOver
-	o.OnPhase = func(ph kickoff.Phase) {
-		s.finished = ph == ""
-		s.setPhase(ph)
-	}
-	o.Confirm = func(question string) (bool, error) {
-		if question == kickoff.CreateStoriesQuestion {
-			return s.confirmStories(ctx)
-		}
-		return s.yesNo(ctx, question)
-	}
+	o.OnPhase = s.setPhase
+	o.Confirm = func(question string) (bool, error) { return s.yesNo(ctx, question) }
 	s.commits = o.Commits != nil && !o.NoCommit
 	s.feedback = o.Feedback
 	s.fillSteps()
@@ -250,7 +238,6 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 		var left []string
 		var ignored string
 		if err == nil {
-			s.finished = false
 			s.setPhase("")
 			err = kickoff.Run(ctx, o)
 		}
@@ -269,8 +256,10 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			}
 			return nil
 		case err == nil:
-			s.finish(statusDone, ignored, left...)
-			return nil
+			if err = s.showNext(); err == nil {
+				s.finish(statusDone, ignored, left...)
+				return nil
+			}
 		}
 		s.unsend(err)
 		fmt.Fprintf(out, "Kickoff failed: %v\nTry again or stop on the review page.\n", err)
@@ -286,7 +275,7 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			s.finish(statusStopped, "")
 			return err
 		}
-		next, prepErr := s.nextAttempt(o, err)
+		next, prepErr := s.nextAttempt(o)
 		if prepErr != nil {
 			err = errors.Join(err, prepErr) // shown on the page, to try again
 			continue
@@ -295,21 +284,28 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	}
 }
 
-// nextAttempt drops the inputs the failed attempt already used, and runs the
-// agent whose output nobody reviewed again, with the same feedback. Story
-// drafts that failed are set aside: kickoff would load them again instead of
-// running the story writer.
-func (s *session) nextAttempt(o kickoff.Options, failure error) (kickoff.Options, error) {
-	var bad *kickoff.StoryDraftsError
-	if errors.As(failure, &bad) || s.last != nil && s.last.phase == kickoff.PhaseStories {
-		aside, err := kickoff.SetAsideStoryDrafts(s.layout, time.Now())
-		if err != nil {
-			return o, err
-		}
-		if aside != "" {
-			fmt.Fprintf(o.Stdout, "Moved the story drafts that failed to %s/.\n", aside)
-		}
+// showNext gives the view what to do after kickoff, and the steps as the files
+// now have them.
+func (s *session) showNext() error {
+	prog, err := kickoff.LoadProgress(s.layout)
+	if err != nil {
+		return err
 	}
+	next, err := kickoff.NextStep(s.layout, prog)
+	if err != nil {
+		return err
+	}
+	end, err := s.phaseView("", statusDone)
+	if err != nil {
+		return err
+	}
+	s.show(func(v *view) { v.Next, v.Steps = &next, end.Steps })
+	return nil
+}
+
+// nextAttempt drops the inputs the failed attempt already used, and runs the
+// agent whose output nobody reviewed again, with the same feedback.
+func (s *session) nextAttempt(o kickoff.Options) (kickoff.Options, error) {
 	if s.asked {
 		o.Description.Text, o.Description.File, o.Mockups, o.MockupsAsIs = "", "", "", false
 		if o.FromScratch { // the mockups were already started again
@@ -319,7 +315,7 @@ func (s *session) nextAttempt(o kickoff.Options, failure error) (kickoff.Options
 	if s.agentRan {
 		o.Redo, o.Feedback = "", ""
 	}
-	if s.last != nil && kickoff.NeedsApproval(s.last.phase) {
+	if s.last != nil {
 		o.Redo, o.Feedback = s.last.phase, s.last.feedback
 		if len(s.last.sent) > 0 {
 			feedback, err := s.resend(s.last.sent)
@@ -458,11 +454,12 @@ func (s *session) reviewView(r kickoff.Review) (view, string, error) {
 			return view{}, "", err
 		}
 	}
-	files, err := kickoff.ReviewFiles(s.layout, r.Phase)
-	if err != nil {
-		return view{}, "", err
+	if r.Phase == kickoff.PhaseDiagram {
+		if v.Written, err = kickoff.WrittenUseCases(s.layout); err != nil {
+			return view{}, "", err
+		}
 	}
-	for _, f := range files {
+	for _, f := range kickoff.ReviewFiles(s.layout, r.Phase) {
 		data, err := os.ReadFile(s.layout.Abs(f))
 		if err != nil {
 			return view{}, "", fmt.Errorf("read %s: %w", f, err)
@@ -513,31 +510,6 @@ func (s *session) describe(ctx context.Context) (string, error) {
 		return "", errStopped
 	}
 	return answer.Text, nil
-}
-
-// confirmStories shows the story drafts and asks before they are created.
-func (s *session) confirmStories(ctx context.Context) (bool, error) {
-	s.asked, s.last = true, nil
-	v, err := s.phaseView(kickoff.PhaseStories, statusWaiting)
-	if err != nil {
-		return false, err
-	}
-	drafts, err := kickoff.LoadStoryDrafts(s.layout)
-	if err != nil {
-		return false, err
-	}
-	for _, d := range drafts {
-		v.Stories = append(v.Stories, story{Title: d.Title, Body: d.Body, Covers: d.Covers})
-	}
-	answer, err := s.ask(ctx, v, only(answerApprove, answerStop))
-	if err != nil {
-		return false, err
-	}
-	if answer.Answer == answerStop {
-		s.stopped = true
-		return false, errStopped
-	}
-	return true, nil
 }
 
 // yesNo asks a question of the flow about the user's mockups, with what the
@@ -642,7 +614,7 @@ func (s *session) finish(status, notes string, left ...string) {
 	s.fillSteps()
 	var version int
 	s.show(func(v *view) {
-		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits, Notes: notes, Files: left}, *v)
+		*v = keepRunData(view{Ask: v.Ask, Status: status, Phase: v.Phase, Steps: v.Steps, Commits: s.commits, Notes: notes, Files: left, Next: v.Next}, *v)
 		switch status {
 		case statusDone:
 			for _, st := range v.Steps {
@@ -714,7 +686,7 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 	if err != nil {
 		return view{}, err
 	}
-	st, err := kickoff.Detect(s.layout, prog, kickoff.Probes{})
+	st, err := kickoff.Detect(s.layout, prog)
 	if err != nil {
 		return view{}, err
 	}
@@ -730,7 +702,7 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 	}
 	for _, p := range st.Statuses {
 		next := step{Phase: p.Phase, Title: titles[p.Phase], Status: "todo", Detail: p.Detail}
-		if p.Done || s.finished && p.Phase == kickoff.PhaseStories {
+		if p.Done {
 			next.Status = "done"
 			a, err := prog.Approved(s.layout, p.Phase)
 			if err != nil {
@@ -751,8 +723,6 @@ var titles = map[kickoff.Phase]string{
 	kickoff.PhaseDescription: "Description",
 	kickoff.PhaseMockup:      "Mockups",
 	kickoff.PhaseDiagram:     "Use case diagram",
-	kickoff.PhaseUseCases:    "Use cases",
-	kickoff.PhaseStories:     "Stories",
 }
 
 // withStatus returns a copy of steps in which ph has status.
@@ -778,8 +748,6 @@ type shownAgents struct {
 var agentPhases = map[string]kickoff.Phase{
 	kickoff.AgentPrototyper:    kickoff.PhaseMockup,
 	kickoff.AgentDiagramWriter: kickoff.PhaseDiagram,
-	kickoff.AgentUseCaseWriter: kickoff.PhaseUseCases,
-	kickoff.AgentStoryWriter:   kickoff.PhaseStories,
 }
 
 func (a shownAgents) Run(ctx context.Context, name string, vars map[string]string) error {

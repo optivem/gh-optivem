@@ -17,7 +17,7 @@ func TestRun_ApprovedMockupsDeletedByHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	const missing, command = "docs/mockups is missing", "`gh optivem kickoff --redo mockup`"
-	st, err := Detect(o.Layout, mustLoadProgress(t, o.Layout), Probes{})
+	st, err := Detect(o.Layout, mustLoadProgress(t, o.Layout))
 	if err != nil || !strings.Contains(st.Describe(), missing) || !strings.Contains(st.Describe(), command) {
 		t.Errorf("status (err %v):\n%s", err, st.Describe())
 	}

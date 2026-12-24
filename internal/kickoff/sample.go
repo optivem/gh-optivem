@@ -157,7 +157,7 @@ type SampleLayout struct {
 // student's, or a part of greeter `init` leaves out):
 //
 //   - docs/use-cases/UC-001-greet-user → <use cases>/UC-000-greet-user (the
-//     use-cases phase renumbers it, keyed on the sample's own name);
+//     first use case written renumbers it, keyed on the sample's own name);
 //   - system/db/migrations/… → db/migrations/… (with a multirepo also in the
 //     system or backend repo, which `init` gives its own copy);
 //   - system/monolith/<lang>/… → system/…;

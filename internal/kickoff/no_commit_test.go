@@ -18,7 +18,7 @@ func between(s, from, to string) string {
 
 func TestRun_ListsTheFilesBeforeEachAnswer(t *testing.T) {
 	var out bytes.Buffer
-	o, fa, root := newCommitFlow(t, &out, "y\ny\ny\ny\n")
+	o, fa, root := newCommitFlow(t, &out, "y\ny\ny\n")
 	write(t, root, ProductFile, goodDescription)
 	generate := fa.onRun
 	fa.onRun = func(name string) {
@@ -37,15 +37,14 @@ func TestRun_ListsTheFilesBeforeEachAnswer(t *testing.T) {
 		"the description":      "  docs/product.md\n\n",
 		"the mockups":          "  docs/mockups/ (5 files)\n  gh-optivem-progress.yaml\n\n",
 		"the use case diagram": "  docs/use-cases/use-cases.md\n  gh-optivem-progress.yaml\n\n",
-		"the use cases":        "  docs/use-cases/UC-000-greet-user/acceptance-criteria.md\n  docs/use-cases/UC-001-book.md\n  docs/use-cases/UC-001-greet-user/acceptance-criteria.md\n  gh-optivem-progress.yaml\n  system-test/greet.ts\n\n",
 	} {
 		before, _, ok := strings.Cut(out.String(), "What do you think of "+subject+"?")
 		if i := strings.LastIndex(before, list); !ok || i < 0 || before[i+len(list):] != want {
 			t.Errorf("%s: the list before the question is not\n%s\nin:\n%s", subject, want, before)
 		}
 	}
-	if got := gitRun(t, root, "show", "--format=", "--name-only", "--no-renames", "HEAD"); strings.Count(got, "\n") != 4 {
-		t.Errorf("the last commit is not the 5 listed files:\n%s", got)
+	if got := gitRun(t, root, "show", "--format=", "--name-only", "--no-renames", "HEAD"); strings.Count(got, "\n") != 1 {
+		t.Errorf("the last commit is not the 2 listed files:\n%s", got)
 	}
 }
 
@@ -165,8 +164,7 @@ func TestRun_NoCommitWithoutATerminal(t *testing.T) {
 	}
 	run(true)
 	run(true)
-	run(true)
-	if prog := mustLoadProgress(t, o.Layout); len(prog.Approvals) != 3 {
+	if prog := mustLoadProgress(t, o.Layout); len(prog.Approvals) != 2 {
 		t.Fatalf("progress %+v", prog)
 	}
 	if got := subjects(t, root); got != "scaffold" {
@@ -197,53 +195,5 @@ func TestStartOver_KeepsTheRecordedDescription(t *testing.T) {
 	}
 	if mustLoadProgress(t, o.Layout).Description == nil {
 		t.Error("starting over dropped the approval of the description")
-	}
-}
-
-func TestRun_NoCommitWithAutopilotIsRefused(t *testing.T) {
-	var out bytes.Buffer
-	o, fa, root := newCommitFlow(t, &out, "")
-	write(t, root, ProductFile, goodDescription)
-	o.NoCommit, o.Autopilot = true, true
-	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "--no-commit can't be used with --autopilot") {
-		t.Fatalf("got %v", err)
-	}
-	if len(fa.ran) != 0 {
-		t.Errorf("agents %v", fa.ran)
-	}
-}
-
-func TestRun_AutopilotStopsWhileApprovedFilesAreUncommitted(t *testing.T) {
-	var out bytes.Buffer
-	o, _, root := newCommitFlow(t, &out, "y\ny\ny\ny\n")
-	write(t, root, ProductFile, goodDescription)
-	o.NoCommit = true
-	if err := Run(context.Background(), o); err != nil { // approves everything, creates the stories
-		t.Fatal(err)
-	}
-	var built []string
-	o.Implement = func(_ context.Context, s Created) error { built = append(built, s.ID); return nil }
-	o.NoCommit, o.Autopilot = false, true
-	err := Run(context.Background(), o)
-	if err == nil || len(built) != 0 {
-		t.Fatalf("autopilot built %v with uncommitted files (error %v)", built, err)
-	}
-	for _, want := range []string{ProductFile, MockupsDir + "/index.html", ProgressFile, "system-test/greet.ts", "git commit"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the error lacks %q: %v", want, err)
-		}
-	}
-
-	// Committed by the user, it goes on. Their own later edit of a renumbered
-	// test is not called approved.
-	gitRun(t, root, "add", "-A")
-	gitRun(t, root, "commit", "-q", "-m", "mine")
-	write(t, root, "system-test/greet.ts", "criteria('UC-000.1') // my edit")
-	out.Reset()
-	if err := Run(context.Background(), o); err != nil || len(built) != 2 {
-		t.Fatalf("built %v, error %v", built, err)
-	}
-	if strings.Contains(out.String(), "not committed yet") {
-		t.Errorf("named the user's own edit:\n%s", out.String())
 	}
 }

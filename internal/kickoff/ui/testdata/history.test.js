@@ -14,7 +14,7 @@ const state = (log) => ({
     { phase: "description", title: "Description", status: "done" },
     { phase: "mockup", title: "Mockups", status: "waiting" },
     { phase: "use-case-diagram", title: "Use case diagram", status: "done", approvedBy: "tester", approvedAt: "2026-05-04T10:00:00Z" },
-    { phase: "use-cases", title: "Use cases", status: "todo" },
+    { phase: "later", title: "Later", status: "todo" },
   ],
 });
 const { render } = page;

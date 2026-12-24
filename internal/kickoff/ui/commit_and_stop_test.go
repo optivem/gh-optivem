@@ -138,43 +138,28 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 	}
 }
 
-func TestCommitAndStopAtTheDiagramAndTheUseCases(t *testing.T) {
-	for _, tc := range []struct {
-		phase        kickoff.Phase
-		subject, doc string
-	}{
-		{kickoff.PhaseDiagram, "Kickoff: use-case-diagram in progress", "docs/use-cases/use-cases.md"},
-		{kickoff.PhaseUseCases, "Kickoff: use-cases in progress", "docs/use-cases/UC-001-book.md"},
-	} {
-		t.Run(string(tc.phase), func(t *testing.T) {
-			p := describedProject(t)
-			b := p.open()
-			b.mockups()
-			b.mustAnswer(answerApprove, "")
-			v := b.until(statusWaiting, kickoff.PhaseDiagram)
-			if tc.phase == kickoff.PhaseUseCases {
-				b.mustAnswer(answerApprove, "")
-				v = b.until(statusWaiting, kickoff.PhaseUseCases)
-			}
-			if strings.Join(v.Unfinished, ",") != tc.doc || v.CommentsFile != "" {
-				t.Errorf("the listed files: %+v", v)
-			}
-			// Text that was typed is not lost silently.
-			if code, body := b.commitAndStop("show the bank", nil); code != http.StatusBadRequest || !strings.Contains(body, "does not keep the feedback") {
-				t.Fatalf("with unsent feedback: %d %s", code, body)
-			}
-			b.until(statusWaiting, tc.phase)
-			b.stopWithCommit("", nil)
-			if got := p.committed(); got != tc.subject+"\n\n"+tc.doc {
-				t.Errorf("the commit holds:\n%s", got)
-			}
-			other := p.clone()
-			b = other.open()
-			v = b.until(statusWaiting, tc.phase)
-			if len(v.Docs) != 1 || v.Docs[0].Path != tc.doc || other.agents.ran() != "" {
-				t.Errorf("the clone: %+v\n%s", v, other.agents.ran())
-			}
-		})
+func TestCommitAndStopAtTheDiagram(t *testing.T) {
+	const doc = "docs/use-cases/use-cases.md"
+	p := describedProject(t)
+	b := p.open()
+	v := b.toDiagram()
+	if strings.Join(v.Unfinished, ",") != doc || v.CommentsFile != "" {
+		t.Errorf("the listed files: %+v", v)
+	}
+	// Text that was typed is not lost silently.
+	if code, body := b.commitAndStop("show the bank", nil); code != http.StatusBadRequest || !strings.Contains(body, "does not keep the feedback") {
+		t.Fatalf("with unsent feedback: %d %s", code, body)
+	}
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.stopWithCommit("", nil)
+	if got := p.committed(); got != "Kickoff: use-case-diagram in progress\n\n"+doc {
+		t.Errorf("the commit holds:\n%s", got)
+	}
+	other := p.clone()
+	b = other.open()
+	v = b.until(statusWaiting, kickoff.PhaseDiagram)
+	if len(v.Docs) != 1 || v.Docs[0].Path != doc || other.agents.ran() != "" {
+		t.Errorf("the clone: %+v\n%s", v, other.agents.ran())
 	}
 }
 

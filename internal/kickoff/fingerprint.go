@@ -8,13 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
 
 // Fingerprint returns the approval fingerprint of the content ph produces:
-// the mockups directory, the use case diagram file, or the use case
-// narratives. It is a SHA-256 over the sorted repo-relative paths and file
+// the mockups directory or the use case diagram file. It is a SHA-256 over the sorted repo-relative paths and file
 // contents, with line endings normalised so a checkout with autocrlf does not
 // invalidate an approval.
 func Fingerprint(l Layout, ph Phase) (string, error) {
@@ -30,17 +30,6 @@ func Fingerprint(l Layout, ph Phase) (string, error) {
 		if _, err := os.Stat(l.Abs(l.DiagramFile())); err == nil {
 			files = []string{l.Abs(l.DiagramFile())}
 		}
-	case PhaseUseCases:
-		entries, err := filepath.Glob(filepath.Join(l.Abs(l.UseCasesRel()), "*.md"))
-		if err != nil {
-			return "", err
-		}
-		// The diagram has its own approval; editing it must not reset this one.
-		for _, f := range entries {
-			if filepath.Clean(f) != filepath.Clean(l.Abs(l.DiagramFile())) {
-				files = append(files, f)
-			}
-		}
 	default:
 		return "", fmt.Errorf("phase %s has no approval fingerprint", ph)
 	}
@@ -52,6 +41,19 @@ func Fingerprint(l Layout, ph Phase) (string, error) {
 		return "", fmt.Errorf("fingerprint %s: %w", ph, err)
 	}
 	return fp, nil
+}
+
+// legacyUseCasesFingerprint is the fingerprint an earlier kickoff recorded for
+// its one approval over all use cases: every .md file in their folder but the
+// diagram.
+func legacyUseCasesFingerprint(l Layout) (string, error) {
+	files, err := filepath.Glob(filepath.Join(l.Abs(l.UseCasesRel()), "*.md"))
+	if err != nil {
+		return "", err
+	}
+	return hashFiles(l, slices.DeleteFunc(files, func(f string) bool {
+		return filepath.Clean(f) == filepath.Clean(l.Abs(l.DiagramFile()))
+	}))
 }
 
 // hashFiles hashes the repo-relative names and the contents (line endings

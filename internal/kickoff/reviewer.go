@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 )
 
 // Answer is what the user decided at a checkpoint.
@@ -46,8 +43,8 @@ type Reply struct {
 // Review is what the user is asked to review at a checkpoint.
 type Review struct {
 	Phase Phase
-	// UseCase is the one use case to review, with Phase set to PhaseUseCases;
-	// "" for all of them.
+	// UseCase is the use case to review, for `gh optivem use-case`; Phase is ""
+	// then.
 	UseCase string
 	// Commits is true when approving also commits.
 	Commits bool
@@ -81,10 +78,6 @@ func askReview(ctx context.Context, o Options, r Review) (Reply, error) {
 	return terminalReviewer{o}.Review(ctx, r)
 }
 
-// CreateStoriesQuestion is the Options.Confirm question that creates the
-// stories.
-const CreateStoriesQuestion = "Create these stories in the tracker?"
-
 // askMockupsPath asks where the user's own mockups are; an empty path means
 // stop.
 func askMockupsPath(o Options) (MockupsSource, error) {
@@ -102,9 +95,9 @@ type terminalReviewer struct{ o Options }
 // Review asks until the answer is clear. Where no agent takes feedback, any
 // other text is unclear too.
 func (t terminalReviewer) Review(_ context.Context, r Review) (Reply, error) {
-	question := approvalQuestion(r.Phase, r.Commits)
-	if r.UseCase != "" {
-		question = useCaseQuestion(r.UseCase, r.Commits)
+	question := useCaseQuestion(r.UseCase, r.Commits)
+	if r.UseCase == "" {
+		question = approvalQuestion(r.Phase, r.Commits)
 	}
 	for {
 		fmt.Fprint(t.o.Stdout, question)
@@ -125,47 +118,16 @@ func (t terminalReviewer) Review(_ context.Context, r Review) (Reply, error) {
 	}
 }
 
-// StoryDraftsError is a failure of the story drafts themselves: they are
-// missing, incomplete or invalid.
-type StoryDraftsError struct{ Err error }
-
-func (e *StoryDraftsError) Error() string { return e.Err.Error() }
-func (e *StoryDraftsError) Unwrap() error { return e.Err }
-
-// SetAsideStoryDrafts moves the story drafts away, so the story writer runs
-// again. It returns the repo-relative folder they are in now, "" when there
-// were none.
-func SetAsideStoryDrafts(l Layout, now time.Time) (string, error) {
-	aside := draftsAside(now)
-	err := os.Rename(l.Abs(StoriesDraft), l.Abs(aside))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("move the old story drafts aside (is a file in %s open?): %w", StoriesDraft, err)
-	}
-	return aside, nil
-}
-
 // ReviewFiles lists the text files (repo-relative, slash form) the user reads
 // to review ph. The mockups are not text: they are the folder MockupsDir.
-func ReviewFiles(l Layout, ph Phase) ([]string, error) {
+func ReviewFiles(l Layout, ph Phase) []string {
 	switch ph {
 	case PhaseDescription:
-		return []string{ProductFile}, nil
+		return []string{ProductFile}
 	case PhaseDiagram:
-		return []string{l.DiagramFile()}, nil
-	case PhaseUseCases:
-		files, err := narrativeFiles(l)
-		if err != nil {
-			return nil, err
-		}
-		for i, f := range files {
-			files[i] = l.UseCasesRel() + "/" + filepath.Base(f)
-		}
-		return files, nil
+		return []string{l.DiagramFile()}
 	}
-	return nil, nil
+	return nil
 }
 
 // ReviseDescription validates text and replaces docs/product.md with it: the

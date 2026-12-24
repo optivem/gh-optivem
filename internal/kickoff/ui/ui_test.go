@@ -22,24 +22,10 @@ import (
 	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
-// TestMain also plays the `gh optivem spec validate` child that kickoff starts
-// from its own binary: the use cases are invalid while the file "invalid"
-// exists.
-func TestMain(m *testing.M) {
-	if len(os.Args) == 3 && os.Args[1] == "spec" {
-		if _, err := os.Stat("invalid"); err == nil {
-			fmt.Println("UC-001 has no criteria")
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
 const (
 	product   = "A booking site for small yoga studios where members book and cancel classes."
 	narrative = "---\nid: UC-001\ntitle: Book Class\n---\n\n# UC-001 Book Class\n\n- UC-001.1: A class is booked.\n"
-	storyText = "# Book a class\n\n## Description\nA member books a class. Covers: UC-001.1\n\n## Acceptance Criteria\n@UC-001.1\nScenario: member books a class\n  Given a class with free seats\n  When a member books it\n  Then the booking is confirmed\n"
+	diagram   = "```mermaid\nflowchart LR\n  a([UC-001 Book Class])\n```\n"
 )
 
 func write(t *testing.T, root, rel, content string) {
@@ -61,7 +47,6 @@ type fakeAgents struct {
 	mu      sync.Mutex
 	runs    []string // "<agent>: <feedback>"
 	fail    error
-	stories string        // what the story writer writes; storyText when empty
 	gate    chan struct{} // when set, an agent runs until it is closed
 	replies string        // what the mockup agent answers to the comments
 	remove  string        // a mockup the mockup agent deletes
@@ -70,12 +55,9 @@ type fakeAgents struct {
 func (f *fakeAgents) Run(_ context.Context, name string, vars map[string]string) error {
 	f.mu.Lock()
 	f.runs = append(f.runs, name+": "+vars["feedback"])
-	n, err, gate, text := len(f.runs), f.fail, f.gate, f.stories
+	n, err, gate := len(f.runs), f.fail, f.gate
 	replies, remove := f.replies, f.remove
-	f.fail, f.stories, f.replies, f.remove = nil, "", "", ""
-	if text == "" {
-		text = storyText
-	}
+	f.fail, f.replies, f.remove = nil, "", ""
 	f.mu.Unlock()
 	if gate != nil {
 		<-gate
@@ -92,11 +74,7 @@ func (f *fakeAgents) Run(_ context.Context, name string, vars map[string]string)
 			}
 		}
 	case kickoff.AgentDiagramWriter:
-		write(f.t, f.root, "docs/use-cases/use-cases.md", "the diagram")
-	case kickoff.AgentUseCaseWriter:
-		write(f.t, f.root, "docs/use-cases/UC-001-book.md", narrative)
-	case kickoff.AgentStoryWriter:
-		write(f.t, f.root, kickoff.StoriesDraft+"/001-book.md", text)
+		write(f.t, f.root, "docs/use-cases/use-cases.md", diagram)
 	}
 	return err
 }
@@ -112,18 +90,6 @@ func (f *fakeAgents) set(change func()) {
 	defer f.mu.Unlock()
 	change()
 }
-
-type fakePublisher struct{ created []kickoff.Created }
-
-func (p *fakePublisher) Publish(_ context.Context, d []kickoff.StoryDraft) ([]kickoff.Created, error) {
-	for _, s := range d {
-		p.created = append(p.created, kickoff.Created{ID: "1", Title: s.Title})
-	}
-	return p.created, nil
-}
-func (p *fakePublisher) Finish(context.Context, string) error                { return nil }
-func (p *fakePublisher) Existing(context.Context) ([]kickoff.Created, error) { return p.created, nil }
-func (p *fakePublisher) Open(context.Context) ([]kickoff.Created, error)     { return p.created, nil }
 
 func git(t *testing.T, root string, args ...string) string {
 	t.Helper()
@@ -153,7 +119,7 @@ func newProject(t *testing.T) *project {
 	git(t, root, "commit", "-q", "-m", "scaffold")
 	fa := &fakeAgents{t: t, root: root}
 	return &project{t, root, fa, kickoff.Options{
-		Layout: kickoff.Layout{Root: root}, Stdout: &bytes.Buffer{}, Agents: fa, Publisher: &fakePublisher{},
+		Layout: kickoff.Layout{Root: root}, Stdout: &bytes.Buffer{}, Agents: fa,
 		Commits: kickoff.GitCommitter{Root: root}, User: "tester",
 	}}
 }
@@ -285,7 +251,7 @@ func stepStatuses(v view) string {
 func TestApproveEveryStepOnThePage(t *testing.T) {
 	p := newProject(t)
 	b := p.open()
-	if v := b.until(statusWaiting, kickoff.PhaseDescription); !v.Describe || stepStatuses(v) != "waiting todo todo todo todo" {
+	if v := b.until(statusWaiting, kickoff.PhaseDescription); !v.Describe || stepStatuses(v) != "waiting todo todo" {
 		t.Fatalf("first view: %+v", v)
 	}
 	if code, body := b.answer(answerDescribe, "tiny"); code != http.StatusBadRequest || !strings.Contains(body, "too short") {
@@ -303,33 +269,28 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 	if mockupList(v.Mockups) != "General: index.html = index.html" || strings.Join(v.Files, ",") != "docs/mockups/index.html,"+kickoff.ProgressFile {
 		t.Fatalf("mockups view: %+v", v)
 	}
-	if stepStatuses(v) != "done waiting todo todo todo" {
+	if stepStatuses(v) != "done waiting todo" {
 		t.Errorf("steps: %s", stepStatuses(v))
 	}
 	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusWaiting, kickoff.PhaseDiagram); v.Docs[0].Text != "the diagram" {
+	if v = b.until(statusWaiting, kickoff.PhaseDiagram); v.Docs[0].Text != diagram || len(v.Written) != 0 {
 		t.Fatalf("diagram view: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusWaiting, kickoff.PhaseUseCases); len(v.Docs) != 1 || v.Docs[0].Path != "docs/use-cases/UC-001-book.md" {
-		t.Fatalf("use cases view: %+v", v)
-	}
-	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusWaiting, kickoff.PhaseStories); len(v.Stories) != 1 || v.Stories[0].Title != "Book a class" {
-		t.Fatalf("stories view: %+v", v)
-	}
-	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusDone, ""); stepStatuses(v) != "done done done done done" {
+	if v = b.until(statusDone, ""); stepStatuses(v) != "done done done" {
 		t.Errorf("steps at the end: %s", stepStatuses(v))
+	}
+	if v.Next == nil || v.Next.Command != "gh optivem use-case UC-001" {
+		t.Errorf("next: %+v", v.Next)
 	}
 	if err := b.ended(); err != nil {
 		t.Fatal(err)
 	}
-	want := "scaffold\nKickoff: approve description\nKickoff: approve mockup\nKickoff: approve use-case-diagram\nKickoff: approve use-cases"
+	want := "scaffold\nKickoff: approve description\nKickoff: approve mockup\nKickoff: approve use-case-diagram"
 	if got := p.subjects(); got != want {
 		t.Errorf("commits:\n%s", got)
 	}
-	if got := git(t, p.root, "show", "HEAD~3:"+kickoff.ProductFile); got != product+" Not yet: payments." {
+	if got := git(t, p.root, "show", "HEAD~2:"+kickoff.ProductFile); got != product+" Not yet: payments." {
 		t.Errorf("the edit on the page was not committed: %q", got)
 	}
 }
@@ -347,7 +308,7 @@ func TestFeedbackRunsTheAgentAgain(t *testing.T) {
 	b.mustAnswer(answerFeedback, "show the seats")
 	for b.until(statusRunning, kickoff.PhaseMockup).Agent == "" {
 	}
-	if v := b.view; v.Agent != kickoff.AgentPrototyper || v.Feedback != oneComment(1, "show the seats") || v.Started == 0 || stepStatuses(v) != "done running todo todo todo" {
+	if v := b.view; v.Agent != kickoff.AgentPrototyper || v.Feedback != oneComment(1, "show the seats") || v.Started == 0 || stepStatuses(v) != "done running todo" {
 		t.Errorf("while the agent runs: %+v", v)
 	}
 	b.view = first
@@ -379,7 +340,7 @@ func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
 	b.mustAnswer(answerFeedback, "show the seats")
 	v := b.until(statusFailed, kickoff.PhaseMockup)
-	if !strings.Contains(v.Error, "the usage limit is reached") || stepStatuses(v) != "done failed todo todo todo" {
+	if !strings.Contains(v.Error, "the usage limit is reached") || stepStatuses(v) != "done failed todo" {
 		t.Fatalf("failed view: %+v", v)
 	}
 	b.mustAnswer(answerRetry, "")
@@ -400,29 +361,6 @@ func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 	}
 }
 
-// Output that failed validation is not offered for approval: the retry writes
-// it again.
-func TestInvalidUseCasesAreWrittenAgainOnRetry(t *testing.T) {
-	p := describedProject(t)
-	b := p.open()
-	b.mockups()
-	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
-	write(t, p.root, "invalid", "")
-	b.mustAnswer(answerApprove, "")
-	if v := b.until(statusFailed, kickoff.PhaseUseCases); !strings.Contains(v.Error, "UC-001 has no criteria") {
-		t.Fatalf("error: %s", v.Error)
-	}
-	if err := os.Remove(filepath.Join(p.root, "invalid")); err != nil {
-		t.Fatal(err)
-	}
-	b.mustAnswer(answerRetry, "")
-	b.until(statusWaiting, kickoff.PhaseUseCases)
-	if got := strings.Count(p.agents.ran(), kickoff.AgentUseCaseWriter); got != 2 {
-		t.Errorf("the use case writer ran %d times, want 2", got)
-	}
-}
-
 func TestStoppingKeepsApprovedStepsAndResumes(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
@@ -436,7 +374,7 @@ func TestStoppingKeepsApprovedStepsAndResumes(t *testing.T) {
 	ran := p.agents.ran()
 
 	b = p.open()
-	if v := b.until(statusWaiting, kickoff.PhaseDiagram); stepStatuses(v) != "done done waiting todo todo" {
+	if v := b.until(statusWaiting, kickoff.PhaseDiagram); stepStatuses(v) != "done done waiting" {
 		t.Fatalf("resumed at %s", stepStatuses(v))
 	}
 	if p.agents.ran() != ran {
@@ -639,57 +577,6 @@ func TestAnApprovalCommitsOnlyTheListedFiles(t *testing.T) {
 	if !strings.Contains(v.Notes, "files changed") || !strings.Contains(strings.Join(v.Files, ","), "late.txt") || strings.Contains(p.subjects(), "use-case-diagram") {
 		t.Fatalf("after a late file: %+v", v)
 	}
-}
-
-// toUseCases approves everything up to the use cases review.
-func (b *browser) toUseCases() {
-	b.t.Helper()
-	b.mockups()
-	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
-	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseUseCases)
-}
-
-func TestFailedStoryDraftsAreWrittenAgainOnRetry(t *testing.T) {
-	for name, set := range map[string]func(*fakeAgents){
-		"invalid drafts":        func(f *fakeAgents) { f.stories = "no story" },
-		"writer failed halfway": func(f *fakeAgents) { f.fail = errors.New("no network") },
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := describedProject(t)
-			b := p.open()
-			b.toUseCases()
-			p.agents.set(func() { set(p.agents) })
-			b.mustAnswer(answerApprove, "")
-			b.until(statusFailed, kickoff.PhaseStories)
-			b.mustAnswer(answerRetry, "")
-			if v := b.until(statusWaiting, kickoff.PhaseStories); len(v.Stories) != 1 {
-				t.Fatalf("stories: %+v", v)
-			}
-			if got := strings.Count(p.agents.ran(), kickoff.AgentStoryWriter); got != 2 {
-				t.Errorf("the story writer ran %d times, want 2", got)
-			}
-			kept, err := filepath.Glob(filepath.Join(p.root, filepath.FromSlash(kickoff.StoriesDraft)+"-old-*", "001-book.md"))
-			if err != nil || len(kept) != 1 {
-				t.Errorf("the failed drafts must be kept aside: %v (%v)", kept, err)
-			}
-		})
-	}
-}
-
-// Drafts an earlier run left invalid fail before any agent runs.
-func TestInvalidDraftsOfAnEarlierRunAreWrittenAgainOnRetry(t *testing.T) {
-	p := describedProject(t)
-	b := p.open()
-	b.toUseCases()
-	write(t, p.root, kickoff.StoriesDraft+"/001-book.md", "no story")
-	b.mustAnswer(answerApprove, "")
-	if v := b.until(statusFailed, kickoff.PhaseStories); stepStatuses(v) != "done done done done failed" {
-		t.Errorf("steps: %s", stepStatuses(v))
-	}
-	b.mustAnswer(answerRetry, "")
-	b.until(statusWaiting, kickoff.PhaseStories)
 }
 
 // link makes a folder link: a junction on Windows, which needs no rights.
@@ -903,8 +790,8 @@ func TestAnEarlierApprovalSaysWhoAndWhen(t *testing.T) {
 	b = p.open()
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 	b.mustAnswer(answerApprove, "")
-	v := b.until(statusWaiting, kickoff.PhaseUseCases)
-	for i, want := range []string{"tester 2026-05-04T10:00:00Z", "tester 2026-05-04T10:00:00Z", " ", " ", " "} {
+	v := b.until(statusDone, "")
+	for i, want := range []string{"tester 2026-05-04T10:00:00Z", "tester 2026-05-04T10:00:00Z", " "} {
 		if got := v.Steps[i].ApprovedBy + " " + v.Steps[i].ApprovedAt; got != want {
 			t.Errorf("%s: approved earlier by %q, want %q", v.Steps[i].Title, got, want)
 		}
@@ -920,8 +807,9 @@ func TestAnEarlierApprovalCountsAfterAnEarlierStepIsApprovedAgain(t *testing.T) 
 	p := describedProject(t)
 	p.opts.Now = func() time.Time { return time.Date(2026, 5, 4, 10, 0, 0, 0, time.UTC) }
 	b := p.open()
-	b.toUseCases()
-	b.mustAnswer(answerStop, "")
+	b.toDiagram()
+	b.mustAnswer(answerApprove, "")
+	b.until(statusDone, "")
 	if err := b.ended(); err != nil {
 		t.Fatal(err)
 	}
@@ -933,7 +821,7 @@ func TestAnEarlierApprovalCountsAfterAnEarlierStepIsApprovedAgain(t *testing.T) 
 		t.Fatalf("the diagram must wait for the mockups: %+v", v.Steps[2])
 	}
 	b.mustAnswer(answerApprove, "")
-	v := b.until(statusWaiting, kickoff.PhaseUseCases)
+	v := b.until(statusDone, "")
 	if d := v.Steps[2]; d.Status != "done" || d.ApprovedBy != "tester" || d.ApprovedAt != "2026-05-04T10:00:00Z" {
 		t.Errorf("the diagram's earlier approval is not shown: %+v", d)
 	}
@@ -948,27 +836,23 @@ func TestWhatIsLeftToDoIsShownAtTheEnd(t *testing.T) {
 			p := describedProject(t)
 			p.opts.NoCommit = true
 			b := p.open()
-			b.toUseCases()
+			b.toDiagram()
 			b.mustAnswer(answerApprove, "")
-			b.until(statusWaiting, kickoff.PhaseStories)
-			b.mustAnswer(answerStop, "")
+			b.until(statusDone, "")
 			if err := b.ended(); err != nil {
 				t.Fatal(err)
 			}
 			p.opts.NoCommit = noCommit
 			b = p.open()
-			b.until(statusWaiting, kickoff.PhaseStories)
-			b.mustAnswer(answerApprove, "")
 			v := b.until(statusDone, "")
 			left := history(t, v, "")
-			inOrder(t, left, "All kickoff phases are done")
+			inOrder(t, left, "Kickoff is done")
 			if noCommit {
 				left = strings.Join(v.Files, "\n")
 			} else {
 				inOrder(t, left, "Commit these files yourself")
 			}
 			inOrder(t, left, "docs/mockups/index.html", kickoff.ProgressFile)
-			inOrder(t, history(t, v, kickoff.PhaseStories), "Created 1 Book a class")
 			if err := b.ended(); err != nil {
 				t.Fatal(err)
 			}
@@ -976,11 +860,33 @@ func TestWhatIsLeftToDoIsShownAtTheEnd(t *testing.T) {
 	}
 }
 
+// toDiagram approves everything up to the review of the diagram.
+func (b *browser) toDiagram() view {
+	b.t.Helper()
+	b.mockups()
+	b.mustAnswer(answerApprove, "")
+	return b.until(statusWaiting, kickoff.PhaseDiagram)
+}
+
+func TestTheDiagramNamesTheUseCasesThatAreWritten(t *testing.T) {
+	p := describedProject(t)
+	write(t, p.root, "docs/use-cases/UC-001-book.md", narrative)
+	b := p.open()
+	v := b.toDiagram()
+	if strings.Join(v.Written, ",") != "docs/use-cases/UC-001-book.md" || len(v.Docs) != 1 {
+		t.Errorf("diagram view: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	if v = b.until(statusDone, ""); v.Next == nil || !strings.Contains(v.Next.Text, "not approved") {
+		t.Errorf("next: %+v", v.Next)
+	}
+}
+
 func TestStepsAreShownWhenNothingWasAsked(t *testing.T) {
 	p := describedProject(t)
 	p.opts.Mockups = filepath.Join(p.root, "nowhere")
 	b := p.open()
-	if v := b.until(statusFailed, ""); stepStatuses(v) != "done todo todo todo todo" {
+	if v := b.until(statusFailed, ""); stepStatuses(v) != "done todo todo" {
 		t.Errorf("steps: %q", stepStatuses(v))
 	}
 }

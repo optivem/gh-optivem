@@ -23,9 +23,8 @@ import (
 )
 
 var (
-	criterionIDRe   = regexp.MustCompile(`UC-\d+\.\d+`)
-	criterionLineRe = regexp.MustCompile(`(?m)^[-*]\s+(UC-\d+\.\d+)(?:\s+\[flag:[^\]]*\])?\s*:`)
-	draftNameRe     = regexp.MustCompile(`^\d{3}-[a-z0-9][a-z0-9-]*\.md$`)
+	criterionIDRe = regexp.MustCompile(`UC-\d+\.\d+`)
+	draftNameRe   = regexp.MustCompile(`^\d{3}-[a-z0-9][a-z0-9-]*\.md$`)
 )
 
 // StoryDraft is one validated story: a title and a ticket body in the ATDD
@@ -38,25 +37,14 @@ type StoryDraft struct {
 	External bool
 }
 
-// LoadStoryDrafts reads and validates the story drafts in dir, in build order
-// (file name order). Every draft must parse as an ATDD intake ticket with a
-// Description and Acceptance Criteria; every criterion of every use case must
-// be covered by at least one story; and a story may only cite criteria that
-// exist.
-func LoadStoryDrafts(l Layout) ([]StoryDraft, error) {
-	return loadDrafts(l, StoriesDraft, func() (map[string]bool, error) { return criterionIDs(l) }, "any use case", nil)
-}
-
 // loadDrafts reads and validates the story drafts in the repo-relative folder
-// draftsDir against the criteria the stories must cover, which are those of
-// owner. check, when set, returns further problems of one draft.
-func loadDrafts(l Layout, draftsDir string, criteria func() (map[string]bool, error), owner string, check func(StoryDraft) []string) ([]StoryDraft, error) {
+// draftsDir, in build order (file name order). Every draft must parse as an ATDD
+// intake ticket with a Description and Acceptance Criteria; together they must
+// cover every known criterion, which are those of owner, and cite no other.
+// check returns further problems of one draft.
+func loadDrafts(l Layout, draftsDir string, known map[string]bool, owner string, check func(StoryDraft) []string) ([]StoryDraft, error) {
 	dir := l.Abs(draftsDir)
 	names, err := draftFileNames(dir, draftsDir)
-	if err != nil {
-		return nil, err
-	}
-	known, err := criteria()
 	if err != nil {
 		return nil, err
 	}
@@ -78,9 +66,7 @@ func loadDrafts(l Layout, draftsDir string, criteria func() (map[string]bool, er
 			continue
 		}
 		problems = append(problems, recordCovers(name, owner, d.Covers, known, covered)...)
-		if check != nil {
-			problems = append(problems, check(d)...)
-		}
+		problems = append(problems, check(d)...)
 		drafts = append(drafts, d)
 	}
 	if missing := uncoveredCriteria(known, covered); len(missing) > 0 {
@@ -174,31 +160,6 @@ func parseDraft(file, content string) (StoryDraft, error) {
 		return StoryDraft{}, errors.New("the Description must name the UC-NNN.M criteria the story covers")
 	}
 	return StoryDraft{File: file, Title: title, Body: body, Covers: covers, External: res.ExternalSystemContractCriteria.Section.Found}, nil
-}
-
-// criterionIDs returns every UC-NNN.M criterion defined by the narratives.
-func criterionIDs(l Layout) (map[string]bool, error) {
-	files, err := narrativeFiles(l)
-	if err != nil {
-		return nil, err
-	}
-	if len(files) == 0 {
-		return nil, fmt.Errorf("no use case narratives in %s", l.UseCasesRel())
-	}
-	ids := map[string]bool{}
-	for _, f := range files {
-		data, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range criterionLineRe.FindAllStringSubmatch(string(data), -1) {
-			ids[m[1]] = true
-		}
-	}
-	if len(ids) == 0 {
-		return nil, fmt.Errorf("no UC-NNN.M criteria found in %s", l.UseCasesRel())
-	}
-	return ids, nil
 }
 
 func uniqueSorted(in []string) []string {
@@ -301,7 +262,7 @@ func (t trackerGH) Run(ctx context.Context, args ...string) ([]byte, error) {
 // Publish creates the label, then one issue per draft, and sets each one's
 // native status (and its status label) to PublishStatus.
 func (p GitHubPublisher) Publish(ctx context.Context, drafts []StoryDraft) ([]Created, error) {
-	if _, err := p.GH.Run(ctx, "", "label", "create", StoryLabel, "--repo", p.Repo, "--force", "--description", "Created by gh optivem kickoff"); err != nil {
+	if _, err := p.GH.Run(ctx, "", "label", "create", StoryLabel, "--repo", p.Repo, "--force", "--description", "Created by gh optivem use-case"); err != nil {
 		return nil, err
 	}
 	var created []Created

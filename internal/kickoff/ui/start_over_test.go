@@ -215,15 +215,15 @@ func TestStartTheMockupsAgainOnThePage(t *testing.T) {
 func TestStartTheMockupsAgainAfterTheirApproval(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.toUseCases()
+	b.toDiagram()
 	head := git(t, p.root, "rev-parse", "HEAD")
 	v := b.startOver()
 	if strings.Contains(v.Notes, "can't be restored") || v.Question != "Delete these files (1)?" {
 		t.Errorf("committed files can be restored: %s\n%s", v.Question, v.Notes)
 	}
 	b.mustAnswer(answerNo, "")
-	if v = b.until(statusWaiting, kickoff.PhaseUseCases); len(v.Docs) != 1 || git(t, p.root, "status", "--porcelain", "--", "docs/mockups", kickoff.ProgressFile) != "" {
-		t.Fatalf("no must go back to the use cases: %+v", v)
+	if v = b.until(statusWaiting, kickoff.PhaseDiagram); len(v.Docs) != 1 || git(t, p.root, "status", "--porcelain", "--", "docs/mockups", kickoff.ProgressFile) != "" {
+		t.Fatalf("no must go back to the diagram: %+v", v)
 	}
 
 	b.startOver()
@@ -231,7 +231,7 @@ func TestStartTheMockupsAgainAfterTheirApproval(t *testing.T) {
 	b.yes()
 	b.mustUpload(zipOf(t, "home.html", "my own"))
 	b.until(statusWaiting, kickoff.PhaseMockup)
-	if v = b.yes(); stepStatuses(v) != "done waiting todo todo todo" || git(t, p.root, "rev-parse", "HEAD") != head {
+	if v = b.yes(); stepStatuses(v) != "done waiting todo" || git(t, p.root, "rev-parse", "HEAD") != head {
 		t.Fatalf("after starting again: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")

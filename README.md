@@ -78,11 +78,11 @@ cd book-shop
 
 # Build your own product (kickoff)
 
-`init` leaves a repo that runs green on the greeter sample. If you are building your own product rather than adapting the sample, `gh optivem kickoff` takes you from an idea to the first stories before any code. The path is:
+`init` leaves a repo that runs green on the greeter sample. If you are building your own product rather than adapting the sample, `gh optivem kickoff` takes you from an idea to a use case diagram before any code, and `gh optivem use-case` goes on from there, one use case at a time. The path is:
 
-`init` → describe → mockup → use case diagram → use cases → stories
+`init` → describe → mockup → use case diagram → use case by use case: write it, create its stories, build them
 
-It is one command that you re-run: it reads what is already done and continues at the next phase. Run it in your own terminal, from the root of your cloned repo.
+Kickoff is one command that you re-run: it reads what is already done and continues at the next phase. Run it in your own terminal, from the root of your cloned repo.
 
 **1. Start and describe your product**
 
@@ -122,15 +122,26 @@ What do you think of the mockups?
 
 The agent derives it from the approved mockups. Check the screen to use case table, the diagram and the external systems in `docs/use-cases/use-cases.md`, and answer the same question.
 
-**4. Review the use cases**
+When you approve it, kickoff is done and names the first use case to go on with.
 
-The agent writes one narrative per use case in `docs/use-cases/`, with `UC-NNN.M` acceptance criteria. Check the criteria closely, because the tests are built from them, and answer the same question.
+**4. Write one use case and its stories**
 
-**5. Create the stories**
+Do this just before you build the use case, with its number from the diagram:
 
-Kickoff lists the stories, one per use case slice, and asks before it creates them as tickets in your repo. Each names the `UC-NNN.M` criteria it covers.
+```bash
+gh optivem use-case UC-001
+```
 
-**6. Push**
+It writes only that use case, in `docs/use-cases/`, with `UC-NNN.M` acceptance criteria, and shows it. Check the criteria closely, because the tests are built from them, and answer the same question. Then it writes the stories of that use case, one per slice, shows them, and asks before it creates them as tickets in your repo. Each names the criteria it covers. Stop whenever you like: the same command continues where it stopped. The two steps are also separate commands:
+
+```bash
+gh optivem use-case narrative UC-001   # write and approve the use case
+gh optivem use-case stories UC-001     # write its stories and create the tickets
+```
+
+See [One use case at a time](docs/cli-reference.md#one-use-case-at-a-time-use-case).
+
+**5. Push**
 
 The commits from the earlier steps are only on your computer until you push them:
 
@@ -138,40 +149,25 @@ The commits from the earlier steps are only on your computer until you push them
 git push
 ```
 
-**7. Build the stories**
+**6. Build the stories**
 
-Build them one at a time, in the order kickoff listed them, as described in [Implement a ticket](#implement-a-ticket):
+Build them one at a time, in the order they were listed, as described in [Implement a ticket](#implement-a-ticket):
 
 ```bash
 gh optivem implement <issue>
 ```
 
-**Work on one use case at a time**
-
-You can also write a use case, and then its stories, just before you build it. Once the use case diagram is approved, run:
-
-```bash
-gh optivem use-case UC-003
-```
-
-It writes only that use case and shows it, and you approve it or say what to change. Then it writes the stories of that use case, shows them, and asks before it creates their tickets. Stop whenever you like: the same command continues where it stopped. The two steps are also separate commands:
-
-```bash
-gh optivem use-case narrative UC-003   # write and approve the use case
-gh optivem use-case stories UC-003     # write its stories and create the tickets
-```
-
-Use cases you approved in kickoff work with `stories` directly. See [One use case at a time](docs/cli-reference.md#one-use-case-at-a-time-use-case).
+Then go on with the next use case, as in step 4.
 
 Useful at any point:
 
 ```bash
 gh optivem kickoff --status        # show progress
-gh optivem kickoff --redo mockup   # improve the mockups; later approvals are dropped
+gh optivem kickoff --redo mockup   # improve the mockups; the diagram is made again
 gh optivem kickoff --redo mockup --from-scratch   # delete the mockups and start again, or switch to your own
 ```
 
-Starting from scratch lists every file it will delete, points out the ones git can't restore, and asks first. The use case diagram and the use cases are then written again from the new mockups.
+Starting from scratch lists every file it will delete, points out the ones git can't restore, and asks first. The use case diagram is then made again from the new mockups. Use cases you already wrote are left as they are, and kickoff names them so you can check them.
 
 To review in the browser instead of the terminal, run:
 
@@ -179,17 +175,17 @@ To review in the browser instead of the terminal, run:
 gh optivem kickoff --ui
 ```
 
-The page shows the steps and, for the one that waits for you, the description (which you can edit there), the mockups, the diagram, the use cases or the stories, with the buttons **Approve and commit** and **Send feedback**. Click a step at the top to see its history in this run: the agent runs, your feedback, approvals, commits and errors. At the mockups, a list on the left names every page by its title, grouped by kind of user. The mockup fills the rest of the window and is the only part that scrolls, so the feedback box and the buttons stay in sight.
+The page shows the steps and, for the one that waits for you, the description (which you can edit there), the mockups or the diagram, with the buttons **Approve and commit** and **Send feedback**. Click a step at the top to see its history in this run: the agent runs, your feedback, approvals, commits and errors. At the mockups, a list on the left names every page by its title, grouped by kind of user. The mockup fills the rest of the window and is the only part that scrolls, so the feedback box and the buttons stay in sight.
 
 To say what should change in a mockup, press **Comment on the mockup** and click the element you mean: your comment becomes a numbered pin there and an entry in the list of comments. For a comment about no element, use the box below the mockup. **Send** gives all new comments to the agent in one go. You can keep looking around and add comments while it works. When it is done, the mockup is loaded again where you were, and each comment shows the agent's reply. Resolve it, or comment again.
 
-To save unfinished work in git, press **Commit and stop** at the mockups, the diagram or the use cases. It commits the files the page lists, without approving them, and ends the command. At the mockups your comments and the agent's replies are committed too, also the ones you did not send yet, so in a public repo anyone can read them; approving the mockups removes them from the files, but not from the git history. To continue on another computer, run `git push` here, get the commits there, and run `gh optivem kickoff --ui` again. **Stop for now** commits nothing.
+To save unfinished work in git, press **Commit and stop** at the mockups or the diagram. It commits the files the page lists, without approving them, and ends the command. At the mockups your comments and the agent's replies are committed too, also the ones you did not send yet, so in a public repo anyone can read them; approving the mockups removes them from the files, but not from the git history. To continue on another computer, run `git push` here, get the commits there, and run `gh optivem kickoff --ui` again. **Stop for now** commits nothing.
 
-To throw the mockups away and begin again, or to switch to your own, press **Start the mockups again** at the mockups, the diagram or the use cases. The page lists the files it will delete, marks the ones git can't restore, and asks first; you can go back at every question, and nothing is changed until you answered the last one. For your own mockups, **Browse** picks a `.zip` file. Zip a folder first, or give it with `--mockups` when you start kickoff.
+To throw the mockups away and begin again, or to switch to your own, press **Start the mockups again** at the mockups or the diagram. The page lists the files it will delete, marks the ones git can't restore, and asks first; you can go back at every question, and nothing is changed until you answered the last one. For your own mockups, **Browse** picks a `.zip` file. Zip a folder first, or give it with `--mockups` when you start kickoff.
 
-Leave the command running while you use it. The page is served only on your computer. You can close it or stop the command at any time: approved steps are kept, and the same command continues at the same step.
+The page ends at the diagram; use cases and stories are approved in the terminal. Leave the command running while you use it. The page is served only on your computer. You can close it or stop the command at any time: approved steps are kept, and the same command continues at the same step.
 
-The approvals are always yours: `--auto` never approves for you. The greeting sample stays: kickoff renumbers it from UC-001 to UC-000 so your use cases start at UC-001. Once your first story is green, remove it with `gh optivem kickoff remove-sample` when you no longer need it as a reference. All phases, flags and files, including `--autopilot` to build every story unattended, are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
+The approvals are always yours: `--auto` never approves for you. The greeting sample stays: `use-case` renumbers it from UC-001 to UC-000 before your first use case is written, so your use cases start at UC-001. Once your first story is green, remove it with `gh optivem kickoff remove-sample` when you no longer need it as a reference. All phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
 
 # Baseline a legacy system (characterize)
 

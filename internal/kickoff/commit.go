@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -145,16 +144,7 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 			return nil, fmt.Errorf("check %s: %w", p, err)
 		}
 	}
-	if ph != PhaseUseCases {
-		return o.Commits.Dirty(paths)
-	}
-	files, err := o.Commits.Dirty(append(paths, o.Layout.UseCasesRel()))
-	if err != nil {
-		return nil, err
-	}
-	// The use cases phase also renumbered the greeting sample's test tags.
-	tests, err := renumberedTests(o)
-	return append(files, tests...), err
+	return o.Commits.Dirty(paths)
 }
 
 // renumberedTests lists the uncommitted tests that carry a tag of the
@@ -191,26 +181,20 @@ func ignoredFiles(o Options, ph Phase) ([]string, error) {
 		return nil, fmt.Errorf("check whether git ignores a %s file: %w", ph, err)
 	}
 	files := []string{ProductFile, ProgressFile}
-	folders := []string{MockupsDir}
 	if ph != PhaseMockup {
 		files = append(files, o.Layout.DiagramFile())
 	}
-	if ph == PhaseUseCases {
-		folders = append(folders, o.Layout.UseCasesRel())
+	found, err := walkFiles(o.Layout.Abs(MockupsDir))
+	if err != nil {
+		return failed(err)
 	}
-	for _, dir := range folders {
-		found, err := walkFiles(o.Layout.Abs(dir))
+	for _, f := range found {
+		rel, err := filepath.Rel(o.Layout.Root, f)
 		if err != nil {
 			return failed(err)
 		}
-		for _, f := range found {
-			rel, err := filepath.Rel(o.Layout.Root, f)
-			if err != nil {
-				return failed(err)
-			}
-			if rel = filepath.ToSlash(rel); !isSystemFile(strings.TrimPrefix(rel, dir+"/")) {
-				files = append(files, rel)
-			}
+		if rel = filepath.ToSlash(rel); !isSystemFile(strings.TrimPrefix(rel, MockupsDir+"/")) {
+			files = append(files, rel)
 		}
 	}
 	ignored, err := o.Commits.Ignored(files)
@@ -394,41 +378,17 @@ func commitApproved(o Options, what string, files []string) error {
 	return nil
 }
 
-// checkUncommitted names approved files that no commit holds, once no approval
-// is left that would list and commit them. With --autopilot they stop the run:
-// implement commits and pushes everything it finds changed.
-func checkUncommitted(o Options) error {
+// sayUncommitted names approved files that no commit holds, once no approval is
+// left that would list and commit them.
+func sayUncommitted(o Options, prog *Progress) error {
 	if !o.commitsOnApproval() {
 		return nil
 	}
-	files, err := uncommitted(o)
-	if err != nil {
-		return err
+	files, err := useCaseFiles(o, prog, "")
+	if err == nil && len(files) > 0 {
+		fmt.Fprintf(o.Stdout, "Approved, but not committed yet. Commit these files yourself:\n%s", fileList(o.Layout, files))
 	}
-	if len(files) == 0 {
-		return nil
-	}
-	if o.Autopilot {
-		return fmt.Errorf("--autopilot did not start: these approved files are not committed yet, and building the stories would commit and push them:\n%sCommit them yourself (`git add` them, then `git commit`), then run `gh optivem kickoff --autopilot` again", fileList(o.Layout, files))
-	}
-	fmt.Fprintf(o.Stdout, "Approved, but not committed yet. Commit these files yourself:\n%s", fileList(o.Layout, files))
-	return nil
-}
-
-// uncommitted lists the approved files that no commit holds.
-func uncommitted(o Options) ([]string, error) {
-	files, err := phaseFiles(o, PhaseUseCases)
-	if err != nil {
-		return nil, fmt.Errorf("list the approved files that are not committed: %w", err)
-	}
-	if !slices.Contains(files, ProgressFile) {
-		// The approvals are committed, and the sample's renumbering with them:
-		// changes to its files since then are the user's own work.
-		files = slices.DeleteFunc(files, func(f string) bool {
-			return strings.HasPrefix(f, SystemTestDir+"/") || strings.HasPrefix(f, path.Join(o.Layout.UseCasesRel(), renumberedSampleFolder)+"/")
-		})
-	}
-	return files, nil
+	return err
 }
 
 // LeftToCommit names the approved files the user still has to commit, a folder
@@ -438,10 +398,14 @@ func LeftToCommit(o Options) (files []string, problem string, err error) {
 	if o.Commits == nil {
 		return nil, "", nil
 	}
-	if files, err = uncommitted(o); err != nil {
+	prog, err := LoadProgress(o.Layout)
+	if err != nil {
 		return nil, "", err
 	}
-	ignored, err := ignoredFiles(o, PhaseUseCases)
+	if files, err = useCaseFiles(o, prog, ""); err != nil {
+		return nil, "", err
+	}
+	ignored, err := ignoredFiles(o, PhaseDiagram)
 	return fileLines(o.Layout, files), sayIgnored(ignored), err
 }
 
@@ -504,7 +468,7 @@ func approveDescription(ctx context.Context, o Options, prog *Progress, given bo
 		if !given {
 			if !*approveBudget {
 				fmt.Fprintf(o.Stdout, "%s has changes you have not approved. Review it, then run `gh optivem kickoff --approve` to approve%s it.\n", ProductFile, map[bool]string{true: " and commit"}[o.commitsOnApproval()])
-				return true, checkpointYield(o, PhaseDescription)
+				return true, nil
 			}
 			*approveBudget = false
 		}
@@ -527,7 +491,7 @@ func approveDescription(ctx context.Context, o Options, prog *Progress, given bo
 		}
 		if reply.Answer != AnswerApprove {
 			fmt.Fprintf(o.Stdout, "Stopped. Edit %s, then re-run `gh optivem kickoff` to continue.\n", ProductFile)
-			return true, checkpointYield(o, PhaseDescription)
+			return true, nil
 		}
 		if ok, err := stillListed(o, PhaseDescription, shown); err != nil {
 			return false, err

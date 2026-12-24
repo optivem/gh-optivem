@@ -665,7 +665,6 @@ func TestHeadlessResultContract_EveryVerbEndsWithOneJSONLine(t *testing.T) {
 	verbs := map[string][]string{
 		"implement":    {"-c", bad, "implement", "7", "--headless"},
 		"characterize": {"-c", bad, "characterize", "--headless"},
-		"kickoff":      {"-c", bad, "kickoff", "--autopilot"},
 	}
 	for name, args := range verbs {
 		t.Run(name, func(t *testing.T) {

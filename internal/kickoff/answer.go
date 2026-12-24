@@ -46,10 +46,8 @@ func phaseSubject(ph Phase) (name, pronoun string) {
 		return "the description", "it"
 	case PhaseMockup:
 		return "the mockups", "them"
-	case PhaseDiagram:
-		return "the use case diagram", "it"
 	}
-	return "the use cases", "them"
+	return "the use case diagram", "it"
 }
 
 // approvalQuestion is the question at a checkpoint, one choice per line. The

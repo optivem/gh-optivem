@@ -135,7 +135,7 @@ func TestStartOver_RefusedMockupsChangeNothing(t *testing.T) {
 			if got := treeOf(t, root); !maps.Equal(got, before) || len(fa.ran) != 0 {
 				t.Errorf("something changed: %v, agents %v", got, fa.ran)
 			}
-			if prog := mustLoadProgress(t, o.Layout); len(prog.Approvals) != 3 {
+			if prog := mustLoadProgress(t, o.Layout); len(prog.Approvals) != 2 {
 				t.Errorf("approvals dropped: %v", prog.Approvals)
 			}
 		})
@@ -154,7 +154,10 @@ func newStartOver(t *testing.T, out *bytes.Buffer) (Options, *fakeAgents, string
 	write(t, root, Layout{}.DiagramFile(), "old diagram")
 	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 	write(t, root, "docs/use-cases/UC-002-old.md", "old use case")
-	prog := approved(t, o.Layout, PhaseMockup, PhaseDiagram, PhaseUseCases)
+	prog := approved(t, o.Layout, PhaseMockup, PhaseDiagram)
+	if err := prog.ApproveUseCase(o.Layout, "UC-001", "docs/use-cases/UC-001-book.md", "tester", o.Now()); err != nil {
+		t.Fatal(err)
+	}
 	prog.MockupGenerated = true
 	if err := prog.Save(o.Layout); err != nil {
 		t.Fatal(err)
@@ -189,7 +192,7 @@ func attended(o Options, out *bytes.Buffer, typed string, yesNo ...bool) Options
 func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 	var out bytes.Buffer
 	o, fa, root := newStartOver(t, &out)
-	write(t, root, StoriesDraft+"/001-book.md", "old draft")
+	write(t, root, useCaseDrafts("UC-001")+"/001-book.md", "a draft")
 	seen := map[string]map[string]string{}
 	var mockupsAtStart string
 	o.Agents = agentFunc(func(name string, vars map[string]string) error {
@@ -199,12 +202,12 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 		seen[name] = vars
 		return fa.Run(context.Background(), name, vars)
 	})
-	// Delete: yes; own mockups: no. Then approve the mockups and the diagram, stop.
-	o = attended(o, &out, "y\ny\n\n", true, false)
+	// Delete: yes; own mockups: no. Then approve the mockups and the diagram.
+	o = attended(o, &out, "y\ny\n", true, false)
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(fa.ran, ","); got != AgentPrototyper+","+AgentDiagramWriter+","+AgentUseCaseWriter {
+	if got := strings.Join(fa.ran, ","); got != AgentPrototyper+","+AgentDiagramWriter {
 		t.Fatalf("agents %s", got)
 	}
 	if mockupsAtStart != "" || seen[AgentPrototyper]["mockups-dir"] != "(none)" {
@@ -218,19 +221,22 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 		"docs/mockups/own.png (never committed to git",
 		"docs/mockups/list.html (has changes not committed",
 		"Delete these files (3, of which 2 can't",
-		"check that they fit the new ones: docs/use-cases/UC-001-book.md, docs/use-cases/UC-002-old.md",
+		"Check that they still fit the diagram: docs/use-cases/UC-001-book.md, docs/use-cases/UC-002-old.md",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
 	}
 	prog := mustLoadProgress(t, o.Layout)
-	if len(prog.Outdated) != 0 || len(prog.Approvals) != 2 {
+	// What was written of the use cases is as it was: approved or not.
+	if len(prog.Outdated) != 0 || len(prog.Approvals) != 2 || prog.UseCases["UC-001"].By != "tester" || !slices.Equal(prog.OldMockups, []string{"UC-002"}) {
 		t.Errorf("progress %+v", prog)
 	}
-	if _, err := os.Stat(o.Layout.Abs(StoriesDraft)); !os.IsNotExist(err) {
-		t.Errorf("the old story drafts are still in use: %v", err)
-	}
+	assertFiles(t, root, map[string]string{
+		"docs/use-cases/UC-001-book.md":          narrative,
+		"docs/use-cases/UC-002-old.md":           "old use case",
+		useCaseDrafts("UC-001") + "/001-book.md": "a draft",
+	})
 	if got := names(treeOf(t, root), "docs/.mockups"); got != "" {
 		t.Errorf("left behind: %s", got)
 	}
@@ -243,8 +249,8 @@ func TestStartOver_LaterAgentsStillRunInALaterRun(t *testing.T) {
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	st, err := Detect(o.Layout, mustLoadProgress(t, o.Layout), Probes{})
-	if err != nil || !strings.Contains(st.Describe(), "[ ] use-case-diagram (made from mockups you replaced") {
+	st, err := Detect(o.Layout, mustLoadProgress(t, o.Layout))
+	if err != nil || !strings.Contains(st.Describe(), "[ ] use-case-diagram (made from earlier mockups") {
 		t.Errorf("status (err %v):\n%s", err, st.Describe())
 	}
 	o.Redo, o.FromScratch, o.Yes, o.Approve = "", false, false, true
@@ -426,7 +432,7 @@ func TestMockupsPlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
 				t.Fatal(err)
 			}
 			prog = mustLoadProgress(t, o.Layout)
-			if !slices.Equal(prog.Outdated, []Phase{PhaseDiagram, PhaseUseCases}) || len(prog.Approvals) != 0 || !prog.MockupGenerated || len(fa.ran) != 0 {
+			if !slices.Equal(prog.Outdated, []Phase{PhaseDiagram}) || len(prog.Approvals) != 0 || !prog.MockupGenerated || len(fa.ran) != 0 {
 				t.Errorf("progress %+v, agents %v", prog, fa.ran)
 			}
 		})

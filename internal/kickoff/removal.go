@@ -1,13 +1,11 @@
 package kickoff
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -185,22 +183,3 @@ func rewriteFile(p string, edit func(string) string) error {
 	}
 	return nil
 }
-
-// validateNarratives is replaced in tests.
-var validateNarratives = func(l Layout) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locate gh-optivem binary: %w", err)
-	}
-	cmd := exec.Command(exe, "spec", "validate")
-	cmd.Dir = l.Root
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("`gh optivem spec validate` failed on the generated use cases; re-run `gh optivem kickoff --feedback \"...\"` or fix them by hand:\n%s", strings.TrimSpace(out.String()))
-	}
-	return nil
-}
-
-// ValidateNarratives runs `gh optivem spec validate` over the use cases.
-func ValidateNarratives(l Layout) error { return validateNarratives(l) }

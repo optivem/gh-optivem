@@ -14,8 +14,8 @@ const (
 	// config does not set use-cases-path (see Layout.UseCases).
 	UseCasesDir  = "docs/use-cases"
 	ProgressFile = "gh-optivem-progress.yaml"
-	// StoriesDraft is gitignored local run data: the story-writer agent drops
-	// its drafts here and the command validates them before creating issues.
+	// StoriesDraft is gitignored local run data: a folder per use case with the
+	// drafts of its stories, which are validated before they become tickets.
 	StoriesDraft = ".gh-optivem/kickoff/stories"
 	// MockupsSession remembers the Claude session that made the mockups, so the
 	// next feedback round continues it. Local run data, never committed.
@@ -39,8 +39,8 @@ const (
 	// of its .gitignore.
 	runDataDir    = ".gh-optivem/kickoff"
 	runDataIgnore = "*\n"
-	// StoryLabel marks every issue kickoff creates, so "stories created" can be
-	// derived from the tracker and autopilot knows which issues to run.
+	// StoryLabel marks every story ticket, so they can be told from the
+	// project's other tickets. The name is from the time kickoff created them.
 	StoryLabel = "kickoff"
 
 	// sampleUseCaseName is the file name of the shop sample's use case
@@ -51,8 +51,8 @@ const (
 	sampleUseCaseName = "UC-001-place-order.md"
 
 	// greetingSampleFolder is the greeting sample's use case folder inside the
-	// use cases folder. The use-cases phase keeps the sample but renumbers it
-	// to renumberedSampleFolder (UC-000), so the product's use cases start at
+	// use cases folder. The sample is kept, but renumbered
+	// to renumberedSampleFolder (UC-000) before a use case is written, so the product's use cases start at
 	// UC-001.
 	greetingSampleFolder   = "UC-001-greet-user"
 	renumberedSampleFolder = "UC-000-greet-user"

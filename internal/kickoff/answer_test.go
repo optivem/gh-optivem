@@ -49,10 +49,8 @@ func TestApprovalQuestion(t *testing.T) {
 	if got := approvalQuestion(PhaseMockup, true); got != want {
 		t.Errorf("mockups:\n%s\nwant:\n%s", got, want)
 	}
-	for _, ph := range []Phase{PhaseDiagram, PhaseUseCases} {
-		if got := approvalQuestion(ph, true); !strings.Contains(got, "any text") || !strings.Contains(got, "commit") {
-			t.Errorf("%s:\n%s", ph, got)
-		}
+	if got := approvalQuestion(PhaseDiagram, true); !strings.Contains(got, "any text") || !strings.Contains(got, "commit") {
+		t.Errorf("diagram:\n%s", got)
 	}
 	if got := approvalQuestion(PhaseMockup, false); strings.Contains(got, "commit") {
 		t.Errorf("nothing is committed, but the question says so:\n%s", got)

@@ -215,7 +215,7 @@ func TestStories_CreatesTheTicketsOfOneUseCase(t *testing.T) {
 	var asked string
 	f.Confirm = func(q string) (bool, error) { asked = q; return true, nil }
 	out := f.mustRun(t, RunUseCaseStories, "UC-003", "")
-	if asked != CreateStoriesQuestion || len(f.tracker.created) != 2 || f.tracker.files[0] != "uc-003-001-book.md" {
+	if asked != createStoriesQuestion || len(f.tracker.created) != 2 || f.tracker.files[0] != "uc-003-001-book.md" {
 		t.Fatalf("asked %q, created %v from %v", asked, f.tracker.created, f.tracker.files)
 	}
 	for _, want := range []string{"covers UC-003.1", "Then the booking is confirmed", "Created 2 Refuse a full class", "gh optivem implement 1"} {
@@ -280,8 +280,7 @@ func TestStories_DraftsMustCoverThisUseCaseOnly(t *testing.T) {
 	}
 	_, err := f.run(RunUseCaseStories, "UC-003", "")
 	wantRefusal(t, err, "001-book.md: names UC-001", "not covered by any story: UC-003.2", "gh optivem use-case stories UC-003")
-	var bad *StoryDraftsError
-	if !errors.As(err, &bad) || strings.Contains(err.Error(), "UC-001.1") {
+	if strings.Contains(err.Error(), "UC-001.1") {
 		t.Errorf("only the criteria of UC-003 count: %v", err)
 	}
 	// Fixed by hand, the same command goes on without the agent.
@@ -341,7 +340,7 @@ func TestStories_TakesTheApprovalOfAnEarlierKickoff(t *testing.T) {
 	l := f.Layout
 	write(t, l.Root, "docs/use-cases/UC-001-book.md", narrative)
 	write(t, l.Root, "docs/use-cases/UC-003-cancel.md", narrativeOf("UC-003"))
-	if err := approved(t, l, PhaseMockup, PhaseDiagram, PhaseUseCases).Save(l); err != nil {
+	if err := earlierKickoff(t, l).Save(l); err != nil {
 		t.Fatal(err)
 	}
 	f.mustRun(t, RunUseCaseStories, "UC-001", "")
@@ -350,12 +349,6 @@ func TestStories_TakesTheApprovalOfAnEarlierKickoff(t *testing.T) {
 	f.mustRun(t, RunUseCaseStories, "UC-003", "")
 	if len(f.tracker.created) != 4 {
 		t.Fatalf("created %v", f.tracker.created)
-	}
-	// Once every use case is approved again, so is kickoff's own step.
-	f.mustRun(t, RunNarrative, "UC-001", "y\n")
-	st, err := Detect(l, mustLoadProgress(t, l), Probes{})
-	if err != nil || st.Next != PhaseStories {
-		t.Errorf("kickoff is at %q, %v\n%s", st.Next, err, st.Describe())
 	}
 }
 
@@ -391,9 +384,7 @@ func TestAgentRunner_LimitsARunToOneUseCase(t *testing.T) {
 			}
 			return c, nil
 		}}
-		vars := agentVars(l, "")
-		vars[useCaseVar] = "UC-003"
-		err := r.Run(context.Background(), tc.agent, vars)
+		err := r.Run(context.Background(), tc.agent, useCaseVars(l, "UC-003", "", ""))
 		if tc.agent == AgentUseCaseWriter && (err == nil || !strings.Contains(err.Error(), tc.bad)) {
 			t.Errorf("%s wrote %s: %v", tc.agent, tc.bad, err)
 		}
@@ -586,7 +577,7 @@ func outdatedUseCases(t *testing.T) *useCaseFlow {
 }
 
 func TestNarrative_SaysThatItComesFromReplacedMockups(t *testing.T) {
-	const notice = "from mockups you replaced"
+	const notice = "from earlier mockups"
 	f := outdatedUseCases(t)
 	f.Approve, f.Interactive = true, false
 	_, err := f.run(RunNarrative, "UC-003", "")
@@ -602,7 +593,7 @@ func TestNarrative_SaysThatItComesFromReplacedMockups(t *testing.T) {
 	}
 	// Only that one is cleared; writing it again clears the other.
 	f.Feedback = "bring it in line"
-	if out = f.mustRun(t, RunNarrative, "UC-001", "\n"); !strings.Contains(f.vars["feedback"], "mockups were replaced") {
+	if out = f.mustRun(t, RunNarrative, "UC-001", "\n"); !strings.Contains(f.vars["feedback"], "mockups changed") {
 		t.Errorf("the agent is not told: %q", f.vars["feedback"])
 	}
 	f.Feedback = ""

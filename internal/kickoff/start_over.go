@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // checkMockupFlags refuses flag combinations that contradict each other,
@@ -118,7 +117,7 @@ func offerOwnMockups(o Options, prog *Progress) (stop bool, err error) {
 	}
 	if stop {
 		fmt.Fprintln(o.Stdout, "Stopped. Re-run `gh optivem kickoff` to continue.")
-		return true, checkpointYield(o, PhaseMockup)
+		return true, nil
 	}
 	if m.staged == "" {
 		return false, nil
@@ -165,7 +164,7 @@ func startOver(o Options, prog *Progress) (stop bool, err error) {
 		return false, err
 	}
 	fmt.Fprintln(o.Stdout, "Stopped. Nothing was deleted or changed.")
-	return true, checkpointYield(o, PhaseMockup)
+	return true, nil
 }
 
 // startOverHere is startOver at a checkpoint: done is false when the user went
@@ -357,11 +356,6 @@ func committedMockups(root string) (committed, changed map[string]bool, err erro
 	return committed, changed, err
 }
 
-// draftsAside is the repo-relative folder old story drafts are moved to.
-func draftsAside(now time.Time) string {
-	return StoriesDraft + "-old-" + now.UTC().Format("20060102-150405.000")
-}
-
 // replaceMockups moves the old mockups aside, puts the user's own in their
 // place, records that every later step has to run again, and only then deletes
 // the old ones. A failure on the way puts everything back.
@@ -408,10 +402,6 @@ func replaceMockups(o Options, prog *Progress, m ownMockups) (err error) {
 		if err := move(l.Abs(rel), filepath.Join(aside, fmt.Sprintf("comments-%d.json", i))); err != nil {
 			return err
 		}
-	}
-	// Story drafts made from the old use cases would be picked up as they are.
-	if err := move(l.Abs(StoriesDraft), l.Abs(draftsAside(o.Now()))); err != nil {
-		return err
 	}
 
 	next, err := prog.withNewMockups(l, m.staged != "" && m.asIs)

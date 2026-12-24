@@ -1,13 +1,12 @@
 // kickoff_commands.go wires `gh optivem kickoff`: the step after `init` that
 // takes a scaffolded repo from the shop sample to the user's own product. One
 // public command resumes at the next incomplete phase (description, mockup,
-// use case diagram, use cases, stories); the phases are also
-// reachable through the hidden `kickoff phase <name>` subcommands for tests and
-// debugging.
+// use case diagram); the phases are also reachable through the hidden
+// `kickoff phase <name>` subcommands for tests and debugging. It ends at the
+// approved diagram, where use_case_commands.go goes on.
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +19,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
-	"github.com/optivem/gh-optivem/internal/atdd/runtime/driver"
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
@@ -58,18 +56,22 @@ next phase. Each phase ends at a checkpoint where you review and approve.
   1. description       docs/product.md: a few informal sentences about your product
   2. mockup            dynamic HTML mockups in docs/mockups/ you can try out; give feedback until you approve it
   3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): screen to use case table, use case diagram, external systems
-  4. use-cases         docs/use-cases/UC-NNN-<slug>.md with UC-NNN.M acceptance criteria
-  5. stories           one ticket per use case slice, ready for 'gh optivem implement'
+
+It ends when you approve the diagram, and names the first use case to go on
+with. Use cases and stories are written one use case at a time, just before you
+build them: see 'gh optivem use-case --help'.
 
 When there are no mockups yet, kickoff asks whether you already have your own,
 in a folder or a .zip file, and whether to use them as they are or to build on
 them (without a terminal: --mockups and --mockups-as-is). '--redo mockup'
 improves the mockups you have; '--redo mockup --from-scratch' lists them,
-deletes them once you confirm, and asks the same question again.
+deletes them once you confirm, and asks the same question again. The use case
+diagram is then made again; use cases you already wrote are left as they are,
+and kickoff names them so you can check them.
 
-The greeting sample stays: before the use cases are written it is renumbered
-from UC-001 to UC-000 (its use case folder, the ids inside it and its test
-tags), so your use cases start at UC-001. Once your first story is green,
+The greeting sample stays: before your first use case is written it is
+renumbered from UC-001 to UC-000 (its use case folder, the ids inside it and
+its test tags), so your use cases start at UC-001. Once your first story is green,
 remove it with 'gh optivem kickoff remove-sample' when you no longer need it
 as a reference; --status then reminds you of the command.
 
@@ -79,27 +81,9 @@ leaves the commits to you. Approvals are recorded in gh-optivem-progress.yaml.
 Editing approved content later marks that phase and every later one as needing re-approval.
 
 --ui asks the same questions on a page in your browser instead of the terminal:
-you see the steps, review the description, mockups, diagram and use cases there,
+you see the steps, review the description, mockups and diagram there,
 and approve or send feedback. The page is served only on this computer, for as
-long as the command runs.
-
-By default stories are then built one at a time with 'gh optivem implement'
-(attended). --autopilot instead runs every story unattended through the ATDD
-flow, stopping only on a failure.
-
-Headless result (--autopilot, for a caller with no human at the terminal, such
-as the optivem plugin): the run ends with one JSON object on the LAST line of
-stdout, and the exit code tells the outcome:
-
-  exit 0  "result":"done"            every story ran
-  exit 1  "result":"failed"          "failed_step" (the story) and "error"; also
-                                     setup failures (config, tracker)
-  exit 2  "result":"needs-approval"  a gate needs a human: "gate" (and its
-                                     "question") name it; re-run to continue
-
-The object has the same shape as the 'gh optivem implement --headless' result;
-see docs/cli-reference.md, "Headless result". Each story's own result is the
-JSON line its 'implement' child printed before this final one.`,
+long as the command runs.`,
 		Example: `  gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
   gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
   gh optivem kickoff                              # resume at the next phase
@@ -109,23 +93,12 @@ JSON line its 'implement' child printed before this final one.`,
   gh optivem kickoff --feedback "show the stock on the book page"
   gh optivem kickoff --redo mockup                # reopen the mockups; later approvals are dropped
   gh optivem kickoff --redo mockup --from-scratch # delete the mockups and start them again, or switch to your own
-  gh optivem kickoff --autopilot                  # build all stories unattended
   gh optivem kickoff --status                     # show progress only
   gh optivem kickoff remove-sample                # remove the greeting sample once your first story is green`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem kickoff", "it replaces the shop sample of a system scaffold with the user's own product, and a kind: component project has no sample to replace")
-			err := runKickoff(cmd, f)
-			if f.autopilot {
-				// An autopilot run is for a caller with no human at the
-				// terminal: it always ends with the headless result.
-				code := finishKickoffAutopilot(cmd.OutOrStdout(), cmd.ErrOrStderr(), err)
-				if code == driver.ExitCodePendingHuman {
-					runExitHooks()
-					os.Exit(code)
-				}
-			}
-			exitOnError(err)
+			exitOnError(runKickoff(cmd, f))
 		},
 	}
 	cmd.Flags().StringVar(&f.description, "description", "", "Product description (a few informal sentences); written to docs/product.md")
@@ -137,11 +110,14 @@ JSON line its 'implement' child printed before this final one.`,
 	cmd.Flags().StringVar(&f.feedback, "feedback", "", "Feedback for the agent of the phase waiting at its checkpoint, in plain language")
 	cmd.Flags().BoolVar(&f.approve, "approve", false, "Approve the phase waiting at its checkpoint without prompting")
 	cmd.Flags().BoolVar(&f.noCommit, "no-commit", false, "Record the approvals of this run without committing the approved files; commit them yourself")
-	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (mockup, use-case-diagram, use-cases); every later approval is dropped")
-	cmd.Flags().BoolVar(&f.autopilot, "autopilot", false, "After the stories exist, run every story through the ATDD flow unattended")
+	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (mockup, use-case-diagram); every later approval is dropped")
+	cmd.Flags().BoolVar(&f.autopilot, "autopilot", false, "No longer builds anything: use 'gh optivem use-case' and 'gh optivem implement'")
+	if err := cmd.Flags().MarkHidden("autopilot"); err != nil {
+		panic(err) // the flag is defined on the line above
+	}
 	cmd.Flags().BoolVar(&f.status, "status", false, "Print the progress of each phase and exit")
 	cmd.Flags().BoolVar(&f.ui, "ui", false, "Review and approve each step on a local page in your browser instead of the terminal")
-	for _, other := range []string{"approve", "autopilot", "status"} {
+	for _, other := range []string{"approve", "status"} {
 		cmd.MarkFlagsMutuallyExclusive("ui", other)
 	}
 
@@ -266,24 +242,31 @@ func runKickoffRemoveSample(cmd *cobra.Command) error {
 	return kickoff.RemoveSample(cmd.Context(), kickoff.RemoveSampleOptions{Layout: layout, Sample: sample, Clones: clones, TemplateRef: cfg.TemplateRef, Publisher: pub, Stdout: cmd.OutOrStdout()})
 }
 
+// errAutopilotGone is the answer to --autopilot, which old scripts still pass.
+var errAutopilotGone = errors.New("kickoff no longer builds the stories, so --autopilot does nothing: kickoff ends at the approved use case diagram. Write each use case and its stories with `gh optivem use-case UC-NNN`, then build the stories one at a time with `gh optivem implement <issue>`")
+
 func runKickoff(cmd *cobra.Command, f *kickoffFlags) error {
+	if f.autopilot {
+		return errAutopilotGone
+	}
+	var redo kickoff.Phase
+	if f.redo != "" {
+		var err error
+		if redo, err = kickoff.ParseRedoPhase(f.redo); err != nil {
+			return err
+		}
+	}
 	opts, err := buildKickoffOptions(cmd, f)
 	if err != nil {
 		return err
 	}
-	if f.redo != "" {
-		ph, err := kickoff.ParseRedoPhase(f.redo)
-		if err != nil {
-			return err
-		}
-		opts.Redo = ph
-	}
+	opts.Redo = redo
 	if f.status {
 		prog, err := kickoff.LoadProgress(opts.Layout)
 		if err != nil {
 			return err
 		}
-		st, err := kickoff.Detect(opts.Layout, prog, kickoff.Probes{})
+		st, err := kickoff.Detect(opts.Layout, prog)
 		if err != nil {
 			return err
 		}
@@ -328,7 +311,6 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Interactive: isatty.IsTerminal(os.Stdin.Fd()),
 		Feedback:    f.feedback,
 		Approve:     f.approve,
-		Autopilot:   f.autopilot,
 		Description: kickoff.DescriptionInput{Text: f.description, File: f.descriptionFile},
 		Mockups:     f.mockups,
 		MockupsAsIs: f.mockupsAsIs,
@@ -341,7 +323,6 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 			Stderr: cmd.ErrOrStderr(),
 		},
 		Publisher: pub,
-		Implement: kickoff.ExecImplement(root, cmd.OutOrStdout(), cmd.ErrOrStderr()),
 		Confirm: func(prompt string) (bool, error) {
 			return approval.Confirm(resolved, approval.CategoryHuman, os.Stdin, cmd.OutOrStdout(), prompt)
 		},
@@ -382,44 +363,4 @@ func kickoffUser(root string) (string, error) {
 		return name, nil
 	}
 	return "", fmt.Errorf("git config user.name is not set: kickoff records who approved each phase")
-}
-
-// finishKickoffAutopilot prints the headless result, the last line of stdout,
-// for a `kickoff --autopilot` run and returns the exit code of its outcome:
-// 0 done, 1 failed, driver.ExitCodePendingHuman for needs-approval (a kickoff
-// checkpoint, or a story whose implement child exited needs-approval). The
-// caller prints the error and exits for the failed case.
-func finishKickoffAutopilot(stdout, stderr io.Writer, runErr error) int {
-	report := kickoffAutopilotReport(runErr)
-	if err := report.Write(stdout); err != nil {
-		fmt.Fprintf(stderr, "gh optivem: write headless result: %v\n", err)
-	}
-	return report.ExitCode()
-}
-
-// kickoffAutopilotReport maps the run's error to the shared headless result.
-func kickoffAutopilotReport(runErr error) driver.RunReport {
-	if runErr == nil {
-		return driver.RunReport{Result: driver.ResultDone}
-	}
-	var na *kickoff.NeedsApprovalError
-	if errors.As(runErr, &na) {
-		return driver.RunReport{Result: driver.ResultNeedsApproval, Gate: na.Gate, Question: na.Question}
-	}
-	var ie *kickoff.ImplementError
-	if errors.As(runErr, &ie) {
-		if ie.ExitCode == driver.ExitCodePendingHuman {
-			r := driver.RunReport{Result: driver.ResultNeedsApproval, Gate: ie.Story.ID, Error: runErr.Error()}
-			var child driver.RunReport
-			if json.Unmarshal([]byte(ie.Result), &child) == nil {
-				if child.Gate != "" {
-					r.Gate = child.Gate
-				}
-				r.Question = child.Question
-			}
-			return r
-		}
-		return driver.RunReport{Result: driver.ResultFailed, FailedStep: ie.Story.ID, Error: runErr.Error()}
-	}
-	return driver.NewFailedReport(0, "", runErr)
 }

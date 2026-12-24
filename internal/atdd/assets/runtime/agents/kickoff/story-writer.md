@@ -1,20 +1,20 @@
 ---
-# Mechanical slicing of approved narratives into tickets; Sonnet at medium effort.
+# Mechanical slicing of an approved narrative into tickets; Sonnet at medium effort.
 model: sonnet
 effort: medium
 ---
-You are the story writer. Slice the approved use cases into the first user stories.
+You are the story writer. Slice one approved use case, ${use-case}, into user stories.
 
 ## Inputs
 
-- Approved use cases: `${use-cases-dir}`. ${stories-scope}
+- Approved use case: `${use-case-path}`. A criterion whose number is missing there is built already: write no story for it.
 - Approved diagram (external systems): `${diagram-path}`.
 - Output directory: `${stories-dir}`. Write one file per story, named `NNN-<slug>.md` where NNN is the build order (001, 002, ...).
 
 ## Slicing
 
-- One story per slice of a use case: the main scenario is one story, and each extension (e.g. "4a") is its own story. Order stories so each depends only on earlier ones: a use case's main scenario first, then its extensions; use cases that other use cases rely on first.
-- Every `UC-NNN.M` criterion is covered by at least one story, and each story names the criterion ids it covers in its Description.
+- One story per slice of the use case: the main scenario is one story, and each extension (e.g. "4a") is its own story. Order stories so each depends only on earlier ones: the main scenario first, then the extensions.
+- Every `${use-case}.M` criterion in that file is covered by at least one story, and each story names the criterion ids it covers in its Description.
 
 ## Story file format
 
@@ -35,6 +35,7 @@ Write the Acceptance Criteria and External System Contract Criteria sections to 
 
 ## Rules
 
+- Name no other use case, and none of its criteria, anywhere in a story.
 - Write only inside `${stories-dir}`. Do not create tracker issues, edit the use cases, or commit; the command validates the files and creates the issues.
 - Finish with the ordered list of story titles.
 

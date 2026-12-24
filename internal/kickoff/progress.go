@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,7 +41,7 @@ type Progress struct {
 	// id; its fingerprint covers only that use case's narrative.
 	UseCases map[string]Approval `yaml:"use-cases,omitempty"`
 	// OldMockups lists the use cases that are not approved and were written
-	// from mockups that were replaced since. Approving one, or writing it
+	// from mockups that were changed since. Approving one, or writing it
 	// again, takes it off the list.
 	OldMockups []string `yaml:"use-cases-from-old-mockups,omitempty"`
 }
@@ -69,6 +70,9 @@ func LoadProgress(l Layout) (*Progress, error) {
 		delete(p.Approvals, legacyPrototypePhase)
 	}
 	for k := range p.Approvals {
+		if k == legacyUseCases { // kept until every use case has its own
+			continue
+		}
 		if ph, err := ParsePhase(k); err != nil || !NeedsApproval(ph) {
 			return nil, fmt.Errorf("%s: %q is not an approval phase (valid: %s)", ProgressFile, k, joinPhases(approvalPhases))
 		}
@@ -76,6 +80,12 @@ func LoadProgress(l Layout) (*Progress, error) {
 	for id := range p.UseCases {
 		if !useCaseIDRe.MatchString(id) {
 			return nil, fmt.Errorf("%s: %q under use-cases is not a use case id (UC-NNN)", ProgressFile, id)
+		}
+	}
+	if i := slices.Index(p.Outdated, Phase(legacyUseCases)); i >= 0 { // noted for each use case instead
+		p.Outdated = slices.Delete(p.Outdated, i, i+1)
+		if err := p.markOldMockups(l); err != nil {
+			return nil, err
 		}
 	}
 	return &p, nil
@@ -132,15 +142,15 @@ func (p *Progress) useCaseApproval(l Layout, id, file string) (*Approval, bool, 
 }
 
 // ApproveUseCase records an approval of the use case's narrative as it is now.
-// Kickoff's one approval over all use cases follows when it exists and every
-// use case is approved, so kickoff does not ask about them again.
+// An approval over all use cases that no longer holds goes once every use case
+// has its own.
 func (p *Progress) ApproveUseCase(l Layout, id, file, by string, now time.Time) error {
 	fp, err := hashFiles(l, []string{l.Abs(file)})
 	if err != nil {
 		return err
 	}
 	p.setUseCase(id, Approval{By: by, At: now.UTC().Format(time.RFC3339), Fingerprint: fp})
-	if _, ok := p.Approvals[string(PhaseUseCases)]; !ok {
+	if _, ok := p.Approvals[legacyUseCases]; !ok {
 		return nil
 	}
 	files, err := narrativeFiles(l)
@@ -153,7 +163,8 @@ func (p *Progress) ApproveUseCase(l Layout, id, file, by string, now time.Time) 
 			return err
 		}
 	}
-	return p.Approve(l, PhaseUseCases, by, now)
+	delete(p.Approvals, legacyUseCases)
+	return nil
 }
 
 func (p *Progress) setUseCase(id string, a Approval) {
@@ -169,7 +180,7 @@ func (p *Progress) clearOldMockups(id string) {
 }
 
 // markOldMockups notes every written use case that is not approved as made
-// from mockups that were replaced.
+// from mockups that were changed since.
 func (p *Progress) markOldMockups(l Layout) error {
 	files, err := narrativeFiles(l)
 	if err != nil {
@@ -191,25 +202,28 @@ func (p *Progress) markOldMockups(l Layout) error {
 // not count for a use case without an approval of its own; "" when there is no
 // such approval. One that still holds was already split.
 func (p *Progress) kickoffApprovalGone() string {
-	a, ok := p.Approvals[string(PhaseUseCases)]
+	a, ok := p.Approvals[legacyUseCases]
 	if !ok {
 		return ""
 	}
 	return fmt.Sprintf("kickoff's approval of the use cases by %s at %s no longer counts, because files changed since", a.By, a.At)
 }
 
-// splitUseCases turns kickoff's one approval over all use cases, while it still
-// holds, into an approval of each: a later change to one use case then leaves
-// the others approved. It reports whether it added any.
+// splitUseCases turns an earlier kickoff's one approval over all use cases,
+// while it still holds, into an approval of each: a later change to one use
+// case then leaves the others approved. It reports whether it did.
 func (p *Progress) splitUseCases(l Layout) (bool, error) {
+	all, ok := p.Approvals[legacyUseCases]
+	if !ok {
+		return false, nil
+	}
 	files, err := narrativeFiles(l)
 	if err != nil || len(files) == 0 {
 		return false, err
 	}
-	if ok, _, err := approvedCurrent(l, p, PhaseUseCases); err != nil || !ok {
+	if fp, err := legacyUseCasesFingerprint(l); err != nil || fp != all.Fingerprint {
 		return false, err
 	}
-	all, added := p.Approvals[string(PhaseUseCases)], false
 	for _, f := range files {
 		rel := l.narrativeRel(f)
 		id := narrativeID(rel)
@@ -223,9 +237,9 @@ func (p *Progress) splitUseCases(l Layout) (bool, error) {
 			return false, err
 		}
 		p.setUseCase(id, Approval{By: all.By, At: all.At, Fingerprint: fp})
-		added = true
 	}
-	return added, nil
+	delete(p.Approvals, legacyUseCases)
+	return true, nil
 }
 
 // Approve records an approval of ph over the current content.
@@ -277,26 +291,35 @@ func (p *Progress) descriptionApproved(l Layout) (bool, error) {
 }
 
 // withNewMockups is the progress after new mockups took the place of none or
-// of the old ones: no approval holds, and every later step whose output exists
-// has to run again. The approved description stays.
+// of the old ones: they and the diagram need approval again, and the diagram
+// is made again when there is one. The approved description stays, and so do the
+// use cases: their approvals hold as long as their files are the same.
 func (p *Progress) withNewMockups(l Layout, ready bool) (Progress, error) {
-	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, MockupGenerated: ready}
-	for _, ph := range laterApprovalPhases(PhaseMockup) {
-		exists, err := outputExists(l, ph)
-		if err != nil {
-			return next, err
-		}
-		if exists {
-			next.Outdated = append(next.Outdated, ph)
-		}
+	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, MockupGenerated: ready,
+		UseCases: maps.Clone(p.UseCases), OldMockups: slices.Clone(p.OldMockups)}
+	if a, ok := p.Approvals[legacyUseCases]; ok {
+		next.Approvals[legacyUseCases] = a
 	}
-	return next, nil
+	return next, next.mockupsChanged(l)
+}
+
+// mockupsChanged notes that what was made from the mockups until now does not
+// come from the current ones: the diagram is made again, and a use case that is
+// not approved is pointed out to the user.
+func (p *Progress) mockupsChanged(l Layout) error {
+	exists, err := fileExists(l.Abs(l.DiagramFile()))
+	if err != nil {
+		return err
+	}
+	if exists && !slices.Contains(p.Outdated, PhaseDiagram) {
+		p.Outdated = append(p.Outdated, PhaseDiagram)
+	}
+	return p.markOldMockups(l)
 }
 
 // Invalidate drops the approval of ph and of every later approval phase. The
-// use cases are the last one, so the approvals of single use cases always go.
+// use cases are not kickoff's: their approvals stay.
 func (p *Progress) Invalidate(ph Phase) {
-	p.UseCases = nil
 	delete(p.Approvals, string(ph))
 	for _, later := range laterApprovalPhases(ph) {
 		delete(p.Approvals, string(later))

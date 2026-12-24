@@ -3,7 +3,6 @@ package kickoff
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,23 +50,21 @@ func subjects(t *testing.T, root string) string {
 
 func TestRun_CommitsEachStepOnApprovalAndSaysSoFirst(t *testing.T) {
 	var out bytes.Buffer
-	o, _, root := newCommitFlow(t, &out, "y\ny\ny\ny\n")
+	o, _, root := newCommitFlow(t, &out, "y\ny\ny\n")
 	write(t, root, ProductFile, "An online shop for a small bookstore where customers order books.")
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	want := "scaffold\nKickoff: approve description\nKickoff: approve mockup\nKickoff: approve use-case-diagram\nKickoff: approve use-cases"
+	want := "scaffold\nKickoff: approve description\nKickoff: approve mockup\nKickoff: approve use-case-diagram"
 	if got := subjects(t, root); got != want {
 		t.Fatalf("commits:\n%s\nwant:\n%s", got, want)
 	}
-	if got := gitRun(t, root, "show", "--format=", "--name-only", "HEAD~3"); got != ProductFile {
+	if got := gitRun(t, root, "show", "--format=", "--name-only", "HEAD~2"); got != ProductFile {
 		t.Errorf("description commit holds %q", got)
 	}
 	last := gitRun(t, root, "show", "--format=", "--name-only", "--no-renames", "HEAD")
-	for _, f := range []string{"docs/use-cases/UC-001-book.md", "UC-000-greet-user", "UC-001-greet-user", "system-test/greet.ts"} {
-		if !strings.Contains(last, f) {
-			t.Errorf("use cases commit misses %s:\n%s", f, last)
-		}
+	if last != "docs/use-cases/use-cases.md\n"+ProgressFile {
+		t.Errorf("the diagram's commit holds:\n%s", last)
 	}
 	// The user's own work is in no commit, and the staged file stays staged.
 	if got := gitRun(t, root, "status", "--porcelain", "--", "staged.txt", "system-test"); got != "A  staged.txt\n M system-test/own.ts" {
@@ -149,19 +146,6 @@ func TestRun_NonInteractiveUnapprovedDescriptionStops(t *testing.T) {
 	}
 	if got := subjects(t, root); got != "scaffold\nKickoff: approve description" {
 		t.Fatalf("commits:\n%s", got)
-	}
-}
-
-func TestRun_AutopilotStopAtDescriptionNeedsApproval(t *testing.T) {
-	for _, interactive := range []bool{true, false} {
-		var out bytes.Buffer
-		o, _, root := newCommitFlow(t, &out, "\n")
-		o.Interactive, o.Autopilot = interactive, true
-		write(t, root, ProductFile, shopDescription)
-		var na *NeedsApprovalError
-		if err := Run(context.Background(), o); !errors.As(err, &na) || na.Gate != string(PhaseDescription) {
-			t.Errorf("interactive=%v: got %v", interactive, err)
-		}
 	}
 }
 
