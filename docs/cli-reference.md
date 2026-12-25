@@ -118,11 +118,13 @@ These are read from your local environment at scaffold time and then propagated 
 
 Tokens are read from env vars rather than passed as CLI flags so they don't end up in shell history or `ps` output, so a single set persists across `init`, `environment show`/`verify`, and re-runs, and so the local input contract matches how GitHub Actions exposes the same secrets to the generated pipelines.
 
-To confirm what your shell is actually exporting (token values masked):
+To see the values `gh optivem` uses (token values masked):
 
 ```bash
 gh optivem environment show
 ```
+
+On Windows `environment show`, `environment verify`, `init` and the `implement` preflight all take the three GitHub tokens from the values saved in your user environment, and say so when the terminal has another copy. A saved value that cannot be read is reported with the reason. Without a saved value, and on other systems, they use the process environment.
 
 To live-check each token is also accepted by its provider before scaffolding:
 

@@ -569,6 +569,9 @@ func TestRunConfigPreflight_MissingTierPath(t *testing.T) {
 // opts.MissingEnvVars, so it folds into preflight.Run's aggregated block
 // alongside any other missing credential — one restart fixes them all.
 func TestDefaultPreflightOptions_SonarTokenMissing(t *testing.T) {
+	orig := missingRequiredEnvVars
+	t.Cleanup(func() { missingRequiredEnvVars = orig })
+	missingRequiredEnvVars = func() ([]string, error) { return []string{"SONAR_TOKEN"}, nil }
 	t.Setenv("SONAR_TOKEN", "")
 	cfg := &projectconfig.Config{
 		Sonar: projectconfig.Sonar{Organization: "acme"},
@@ -583,7 +586,10 @@ func TestDefaultPreflightOptions_SonarTokenMissing(t *testing.T) {
 	if opts.MissingEnvVars == nil {
 		t.Fatal("MissingEnvVars should always be wired")
 	}
-	missing := opts.MissingEnvVars()
+	missing, err := opts.MissingEnvVars()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Contains(missing, "SONAR_TOKEN") {
 		t.Errorf("MissingEnvVars should report SONAR_TOKEN, got: %v", missing)
 	}

@@ -661,7 +661,8 @@ func printOutstanding(r *installer, manual []installTool, skipClaude bool, verif
 	if !skipClaude {
 		item("Claude Code sign-in: run `claude` once and sign in. Setup cannot tell whether you already have - `claude` has no non-interactive sign-in check.")
 	}
-	if missing := MissingRequiredEnvVars(); len(missing) > 0 {
+	// The GitHub token step and verify have put the saved values into this run.
+	if missing := missingRequiredEnvNames(); len(missing) > 0 {
 		item("Set credentials (see docs/setup.md#environment-variables): %s", strings.Join(missing, ", "))
 	}
 	if !left {

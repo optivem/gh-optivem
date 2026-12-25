@@ -71,7 +71,10 @@ func newEnvironmentShowCmd() *cobra.Command {
 		Long: `Print each credential environment variable gh-optivem reads. Token values
 are masked to first-4/last-4 characters so the output is safe to paste or
 screenshare; DOCKERHUB_USERNAME is printed in full. Variables that are not
-set are reported as "NOT SET".
+set are reported as "NOT SET". On Windows the three GitHub tokens are the
+values saved in your user environment, the ones 'environment verify' checks; a
+note says so when this terminal has another copy, and a saved value that
+cannot be read is shown as "NOT READABLE" with the reason.
 
 This is purely informational — no live calls are made and the command always
 exits 0. Use 'gh optivem environment verify' to confirm each token is also

@@ -2,11 +2,13 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -882,14 +884,26 @@ func requiredEnvVars() []requiredEnvVar {
 // var folds into the one aggregated failure block alongside repo/tier/suite
 // failures — the operator sees every gap in one pass and fixes them with a
 // single shell restart instead of fix-one-restart-discover-next.
-func MissingRequiredEnvVars() []string {
-	var missing []string
-	for _, r := range requiredEnvVars() {
-		if r.val == "" {
-			missing = append(missing, r.name)
+//
+// The GitHub tokens are the ones `environment verify` checks (useSavedToken),
+// not a terminal's older copy, and they replace it in this run's environment.
+// The error names each one whose saved value could not be read, with the
+// reason; such a token is not listed as missing.
+func MissingRequiredEnvVars() ([]string, error) {
+	return missingRequiredEnvVars(newTokenStore(), os.Setenv, log.Warn)
+}
+
+func missingRequiredEnvVars(s tokenStore, setenv func(name, value string) error, warn func(string)) ([]string, error) {
+	var errs []error
+	var unknown []string
+	for _, spec := range githubTokenSpecs {
+		if err := useSavedToken(s, spec.name, setenv, warn); err != nil {
+			errs = append(errs, err)
+			unknown = append(unknown, spec.name)
 		}
 	}
-	return missing
+	missing := slices.DeleteFunc(missingRequiredEnvNames(), func(name string) bool { return slices.Contains(unknown, name) })
+	return missing, errors.Join(errs...)
 }
 
 // resolveTemplateRefErr resolves --template-ref: the flag, else the baked-in pin,

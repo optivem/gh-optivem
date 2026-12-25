@@ -29,6 +29,10 @@ import (
 	"github.com/optivem/gh-optivem/internal/kernel/shell"
 )
 
+// missingRequiredEnvVars is a seam: on Windows the real one reads the tokens
+// saved in the user environment, which a test must not.
+var missingRequiredEnvVars = config.MissingRequiredEnvVars
+
 // defaultPreflightOptions returns preflight.Options wired to the real
 // remote clients: shell.RepoExists for GitHub repo lookups, a SonarCloud
 // client for org + project checks, and tracker.Verify for the project
@@ -78,7 +82,7 @@ func defaultPreflightOptions(cfg *projectconfig.Config, workspace, cwd string) (
 		// into preflight.Run's aggregated block means a missing token lists
 		// alongside any missing repo/tier/suite, so the operator fixes every
 		// gap with a single shell restart instead of fix-one-restart-discover-next.
-		MissingEnvVars: config.MissingRequiredEnvVars,
+		MissingEnvVars: missingRequiredEnvVars,
 	}
 	// Load the embedded state machine so preflight sweeps every writing-agent
 	// MID's read/write scope and the workflow-required test suites against cfg

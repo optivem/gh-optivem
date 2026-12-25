@@ -9,17 +9,27 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
+
+	"github.com/optivem/gh-optivem/internal/kernel/log"
 )
 
-// ShowEnvironment prints each credential env var to stdout. Format:
+// ShowEnvironment prints each credential env var to stdout, the GitHub tokens
+// from the same source `environment verify` checks (tokenStore.current), with
+// its note on stderr when this terminal's copy is another one. Format:
 //
 //	NAME=value           (USERNAME — plain)
 //	NAME=abcd...wxyz (N chars)  (tokens — masked, N is the full length)
 //	NAME=NOT SET         (empty)
+//	NAME=NOT READABLE: <reason>  (a saved value that could not be read)
 //
 // Always returns; this is informational and has no failure path.
 func ShowEnvironment() {
+	showEnvironment(newTokenStore(), os.Stdout, log.Warn)
+}
+
+func showEnvironment(s tokenStore, out io.Writer, warn func(string)) {
 	e := readEnvTokens()
 	entries := []struct {
 		name    string
@@ -34,7 +44,18 @@ func ShowEnvironment() {
 		{"REPO_TOKEN", e.repoToken, true},
 	}
 	for _, x := range entries {
-		fmt.Fprintf(os.Stdout, "%s=%s\n", x.name, renderEnvValue(x.val, x.isToken))
+		if isGitHubToken(x.name) {
+			val, note, err := s.current(x.name)
+			if err != nil {
+				fmt.Fprintf(out, "%s=NOT READABLE: %v\n", x.name, err)
+				continue
+			}
+			if note != "" {
+				warn(note)
+			}
+			x.val = val
+		}
+		fmt.Fprintf(out, "%s=%s\n", x.name, renderEnvValue(x.val, x.isToken))
 	}
 }
 

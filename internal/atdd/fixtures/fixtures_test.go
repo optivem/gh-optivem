@@ -135,7 +135,7 @@ func TestFixtures_PreflightPasses(t *testing.T) {
 				SonarOrgExists:     func(context.Context, string) (bool, error) { return true, nil },
 				SonarProjectExists: func(context.Context, string) (bool, error) { return true, nil },
 				BoardURLOK:         func(context.Context, string) error { return nil },
-				MissingEnvVars:     func() []string { return nil },
+				MissingEnvVars:     func() ([]string, error) { return nil, nil },
 				ClaudeCheck:        func(context.Context) error { return nil },
 			}
 			if err := preflight.Run(context.Background(), cfg, opts); err != nil {

@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,13 +46,15 @@ func TestRun_NilCfgIsOK(t *testing.T) {
 func TestRun_MissingEnvVarsAggregate(t *testing.T) {
 	t.Parallel()
 	opts := Options{
-		MissingEnvVars: func() []string { return []string{"SONAR_TOKEN", "GHCR_TOKEN"} },
+		MissingEnvVars: func() ([]string, error) {
+			return []string{"SONAR_TOKEN", "GHCR_TOKEN"}, errors.New("reading REPO_TOKEN: access denied")
+		},
 	}
 	err := Run(context.Background(), nil, opts)
 	if err == nil {
 		t.Fatal("want error listing missing env vars, got nil")
 	}
-	for _, name := range []string{"SONAR_TOKEN", "GHCR_TOKEN"} {
+	for _, name := range []string{"SONAR_TOKEN", "GHCR_TOKEN", "reading REPO_TOKEN: access denied"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("aggregated error should name %s, got:\n%s", name, err)
 		}
@@ -62,7 +65,7 @@ func TestRun_MissingEnvVarsAggregate(t *testing.T) {
 // a fully-provisioned environment adds no failure lines.
 func TestRun_NoMissingEnvVarsIsOK(t *testing.T) {
 	t.Parallel()
-	opts := Options{MissingEnvVars: func() []string { return nil }}
+	opts := Options{MissingEnvVars: func() ([]string, error) { return nil, nil }}
 	if err := Run(context.Background(), nil, opts); err != nil {
 		t.Errorf("no missing env vars should pass, got: %v", err)
 	}

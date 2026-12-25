@@ -104,8 +104,9 @@ type Options struct {
 	// instead of fix-one-restart-discover-next. nil = skip (tests and any
 	// caller with no env-var contract). Runs even on a nil cfg — credential
 	// presence is independent of project layout. Production wires
-	// config.MissingRequiredEnvVars via defaultPreflightOptions.
-	MissingEnvVars func() []string
+	// config.MissingRequiredEnvVars via defaultPreflightOptions. An error (a
+	// saved token that cannot be read) becomes a failure line of its own.
+	MissingEnvVars func() ([]string, error)
 
 	// ClaudeCheck verifies the `claude` CLI is on PATH and runnable.
 	// nil = skip (used by the v1 --manual-agents fallback that doesn't
@@ -207,8 +208,12 @@ func cfgIndependentFailures(ctx context.Context, opts Options) []string {
 	// block as the structural failures — one restart fixes every
 	// missing credential at once.
 	if opts.MissingEnvVars != nil {
-		for _, name := range opts.MissingEnvVars() {
+		missing, err := opts.MissingEnvVars()
+		for _, name := range missing {
 			failures = append(failures, fmt.Sprintf("environment variable %s is not set (required)", name))
+		}
+		if err != nil {
+			failures = append(failures, err.Error())
 		}
 	}
 

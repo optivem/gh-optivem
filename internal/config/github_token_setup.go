@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"golang.org/x/term"
@@ -69,27 +70,39 @@ func newTokenSetup(say func(format string, args ...any)) tokenSetup {
 // staleNote says that the saved value of name is used, not the terminal's;
 // terminalNote that there is no saved one, so the terminal's is used.
 const (
-	staleNote    = "%s: this terminal has another copy than the saved value; the saved one is checked. Restart VS Code and your terminals."
-	terminalNote = "%s is not saved in your user environment; checking this terminal's copy."
+	staleNote    = "%s: this terminal has another copy than the saved value; the saved one is used. Restart VS Code and your terminals."
+	terminalNote = "%s is not saved in your user environment; using this terminal's copy."
 )
 
 // useSavedTokens puts the saved value of each GitHub token into this run's
 // environment, so `verify` checks, and `init` uses, what new terminals get.
 func useSavedTokens(s tokenStore, setenv func(name, value string) error, warn func(string)) error {
 	for _, spec := range githubTokenSpecs {
-		value, note, err := s.current(spec.name)
-		if err != nil {
+		if err := useSavedToken(s, spec.name, setenv, warn); err != nil {
 			return err
-		}
-		if note == "" {
-			continue
-		}
-		warn(note)
-		if err := setenv(spec.name, value); err != nil {
-			return fmt.Errorf("%s: using the saved value: %w", spec.name, err)
 		}
 	}
 	return nil
+}
+
+func useSavedToken(s tokenStore, name string, setenv func(name, value string) error, warn func(string)) error {
+	value, note, err := s.current(name)
+	if err != nil {
+		return err
+	}
+	if note == "" {
+		return nil
+	}
+	warn(note)
+	if err := setenv(name, value); err != nil {
+		return fmt.Errorf("%s: using the saved value: %w", name, err)
+	}
+	return nil
+}
+
+// isGitHubToken says whether name is one of the tokens a tokenStore saves.
+func isGitHubToken(name string) bool {
+	return slices.ContainsFunc(githubTokenSpecs, func(s githubTokenSpec) bool { return s.name == name })
 }
 
 // current returns the value new terminals get. On Windows that is the user

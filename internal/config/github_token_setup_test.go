@@ -563,7 +563,7 @@ func TestUseSavedTokens_AnnouncesTheTerminalsCopy(t *testing.T) {
 	if err := useSavedTokens(s, func(string, string) error { return nil }, func(w string) { warned = append(warned, w) }); err != nil {
 		t.Fatal(err)
 	}
-	wantAll(t, strings.Join(warned, "\n"), "REPO_TOKEN is not saved in your user environment; checking this terminal's copy")
+	wantAll(t, strings.Join(warned, "\n"), "REPO_TOKEN is not saved in your user environment; using this terminal's copy")
 }
 
 func TestUseSavedTokens_UnreadableValueFails(t *testing.T) {
