@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,6 +110,43 @@ func TestRunView_RebuildsUntilTheRunEnds(t *testing.T) {
 	}
 	if err := runView(&out, repo, nil, false, true, "site", 10*time.Second, 5*time.Second); err == nil {
 		t.Errorf("a --stale-after shorter than --interval should fail")
+	}
+}
+
+// TestRunView_GoesOnWhenTheBrowserCannotOpen asserts a browser that can't open,
+// e.g. in a remote session, is reported with the page's path and does not end
+// the rebuilding: the page can be opened by hand.
+func TestRunView_GoesOnWhenTheBrowserCannotOpen(t *testing.T) {
+	repo := t.TempDir()
+	dir := filepath.Join(repo, ".gh-optivem", "runs", "20261221-170000")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "steps.jsonl"), []byte(runViewSteps), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, repo)
+	waits := 0
+	stubRunViewSeams(t, func() {
+		waits++
+		if waits == 2 {
+			if err := os.WriteFile(filepath.Join(dir, "summary.md"), []byte("**Result:** ✅ succeeded\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	openInBrowser = func(string) error { return errors.New("no display") }
+
+	var out bytes.Buffer
+	if err := runView(&out, repo, nil, true, false, "site", 2*time.Second, time.Hour); err != nil {
+		t.Errorf("runView: %v", err)
+	}
+	if waits != 2 || !strings.Contains(out.String(), "The run ended (succeeded)") {
+		t.Errorf("rebuilt %d times, want 2 until the run ended:\n%s", waits, out.String())
+	}
+	why := "The browser did not open (no display): open " + filepath.Join(dir, "run-view.html") + " yourself."
+	if !strings.Contains(out.String(), why) {
+		t.Errorf("output lacks %q:\n%s", why, out.String())
 	}
 }
 

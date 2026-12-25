@@ -269,8 +269,8 @@ func runView(w io.Writer, cwd string, args []string, open, once bool, site strin
 	}
 	fmt.Fprintf(w, "Run view: %s (%s)\n", out, status)
 	if open {
-		if err := openInBrowser(out); err != nil {
-			return err
+		if err := openInBrowser(out); err != nil { // the page is there to open by hand
+			fmt.Fprintf(w, "The browser did not open (%v): open %s yourself.\n", err, out)
 		}
 	}
 	if once || status != runview.StatusRunning {
