@@ -217,12 +217,33 @@ func TestARunThatChangesTheMockupsIsRefusedAndUndone(t *testing.T) {
 	}
 }
 
-// The agent's copy of the mockups is all that can put them back.
+func TestAnImageTheAgentChangedIsPutBack(t *testing.T) {
+	for name, change := range map[string]func(root string) error{
+		"changed": func(root string) error { write(t, root, PrototypeDir+"/1-list.png", "\x89PNG redrawn"); return nil },
+		"added":   func(root string) error { write(t, root, PrototypeDir+"/3-new.png", "\x89PNG new"); return nil },
+		"removed": func(root string) error { return os.Remove(Layout{Root: root}.Abs(PrototypeDir + "/logo.png")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, _ := asIsFlow(t, &out, imageMockups, func(root string) error {
+				write(t, root, RoutesFile, routesOf(imageRoute))
+				return change(root)
+			})
+			run(t, o)
+			file := map[string]string{"changed": "1-list.png", "added": "3-new.png", "removed": "logo.png"}[name]
+			if now := mockupsNow(t, o.Layout.Root); !maps.Equal(now, imageMockups) || !strings.Contains(out.String(), "refused: "+file) {
+				t.Errorf("mockups %q\n%s", now, &out)
+			}
+		})
+	}
+}
+
+// The copy is all that can put the mockups back.
 func TestMockupsThatCannotBePutBackStopKickoffLoudly(t *testing.T) {
 	var out bytes.Buffer
 	o, _ := asIsFlow(t, &out, pageMockups, func(root string) error {
 		write(t, root, PrototypeDir+"/list.html", "changed")
-		write(t, root, mockupsBefore+"/list.html", "changed too")
+		write(t, root, mockupsBefore+"/files/list.html", "changed too")
 		return nil
 	})
 	err := Run(context.Background(), o)
@@ -234,16 +255,19 @@ func TestMockupsThatCannotBePutBackStopKickoffLoudly(t *testing.T) {
 	}
 }
 
-// Ctrl+C on a terminal ends kickoff at once: the next run puts the files back.
-func TestASearchThatWasCutOffIsUndoneAtTheNextRun(t *testing.T) {
-	var out bytes.Buffer
-	o, fa := asIsFlow(t, &out, pageMockups, func(root string) error {
-		write(t, root, RoutesFile, routesOf(pageRoute))
-		return nil
-	})
-	o.Mockups, o.MockupsAsIs = "", false
+// cutOff is asIsFlow after a search that Ctrl+C ended at once: the mockups are
+// half changed, and the copy from before is there. first gets the mockups as the
+// next agent finds them.
+func cutOff(t *testing.T, out *bytes.Buffer) (o Options, fa *fakeAgents, first *map[string]string) {
+	t.Helper()
+	o, fa = asIsFlow(t, out, pageMockups, nil)
+	root := o.Layout.Root
+	write(t, root, ProductFile, goodDescription)
+	gitRun(t, root, "add", ProductFile)
+	gitRun(t, root, "commit", "-q", "-m", "description", "--", ProductFile)
+	o.Description = DescriptionInput{}
 	for name, content := range pageMockups {
-		write(t, o.Layout.Root, PrototypeDir+"/"+name, content)
+		write(t, root, PrototypeDir+"/"+name, content)
 	}
 	prog := mustLoadProgress(t, o.Layout)
 	prog.PrototypeGenerated = true
@@ -253,16 +277,195 @@ func TestASearchThatWasCutOffIsUndoneAtTheNextRun(t *testing.T) {
 	if _, err := copyMockups(o.Layout); err != nil {
 		t.Fatal(err)
 	}
-	write(t, o.Layout.Root, PrototypeDir+"/list.html", "half")
-	write(t, o.Layout.Root, RoutesFile, "{")
-	run(t, o)
-	now := mockupsNow(t, o.Layout.Root)
-	delete(now, "use-cases.json")
-	if !maps.Equal(now, pageMockups) || len(fa.ran) != 1 || !strings.Contains(out.String(), "was cut off") {
-		t.Errorf("mockups %q, agents %v\n%s", now, fa.ran, &out)
+	write(t, root, PrototypeDir+"/list.html", "half")
+	write(t, root, RoutesFile, "{")
+	first = &map[string]string{}
+	o.Agents = agentFunc(func(name string, vars map[string]string) error {
+		if len(fa.ran) == 0 {
+			*first = mockupsNow(t, root)
+		}
+		if name == AgentRecognizer {
+			write(t, root, RoutesFile, routesOf(pageRoute))
+		}
+		return fa.Run(context.Background(), name, vars)
+	})
+	return o, fa, first
+}
+
+func TestASearchThatWasCutOffIsUndoneBeforeAnythingElse(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(o *Options)
+		agent  string
+	}{
+		"plain":              {func(o *Options) { o.Mockups, o.MockupsAsIs = "", false }, AgentRecognizer},
+		"feedback":           {func(o *Options) { o.Mockups, o.MockupsAsIs, o.Feedback = "", false, "make it blue" }, AgentPrototyper},
+		"redo":               {func(o *Options) { o.Mockups, o.MockupsAsIs, o.Redo = "", false, PhasePrototype }, AgentPrototyper},
+		"context":            {func(o *Options) { o.Mockups, o.MockupsAsIs, o.Redo = "", false, PhaseContext }, AgentContextWriter},
+		"same mockups again": {func(*Options) {}, AgentRecognizer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, fa, first := cutOff(t, &out)
+			tc.change(&o)
+			run(t, o)
+			if got := strings.Join(fa.ran, ","); got != tc.agent || !maps.Equal(*first, pageMockups) {
+				t.Errorf("agents %s, the first one found %q", got, *first)
+			}
+			left := leftovers(t, o.Layout)
+			if len(left) != 1 || fileOf(t, o.Layout.Root, runDataDir+"/"+left[0]+"/list.html") != "half" {
+				t.Fatalf("left %v", left)
+			}
+			if s := out.String(); !strings.Contains(s, "was cut off") || !strings.Contains(s, "list.html, use-cases.json") || !strings.Contains(s, left[0]) {
+				t.Errorf("output:\n%s", s)
+			}
+		})
 	}
-	if left := leftovers(t, o.Layout); len(left) != 1 || fileOf(t, o.Layout.Root, runDataDir+"/"+left[0]+"/list.html") != "half" {
-		t.Errorf("left %v", left)
+}
+
+// Approving the system context again commits the mockups with it.
+func TestHalfChangedMockupsAreNeverCommitted(t *testing.T) {
+	var out bytes.Buffer
+	o, _, _ := cutOff(t, &out)
+	o.Mockups, o.MockupsAsIs, o.Approve = "", false, true
+	prog := mustLoadProgress(t, o.Layout)
+	prog.Invalidate(PhaseContext)
+	if err := prog.Save(o.Layout); err != nil {
+		t.Fatal(err)
+	}
+	run(t, o)
+	if got := gitRun(t, o.Layout.Root, "show", "HEAD:"+PrototypeDir+"/list.html"); !strings.Contains(got, "Classes") {
+		t.Errorf("committed %q", got)
+	}
+}
+
+func TestADamagedCopyIsNeverPutBack(t *testing.T) {
+	for name, tc := range map[string]struct {
+		damage func(t *testing.T, l Layout)
+		want   string
+	}{
+		"changed file": {func(t *testing.T, l Layout) { write(t, l.Root, mockupsBefore+"/files/help.html", "x") }, "help.html"},
+		"missing file": {func(t *testing.T, l Layout) {
+			if err := os.Remove(l.Abs(mockupsBefore + "/files/sub/done.html")); err != nil {
+				t.Fatal(err)
+			}
+		}, "sub/done.html"},
+		"half a hash list": {func(t *testing.T, l Layout) {
+			data := fileOf(t, l.Root, mockupsBefore+"/hashes.json")
+			write(t, l.Root, mockupsBefore+"/hashes.json", data[:len(data)/2])
+		}, "hashes.json"},
+		"empty hash list": {func(t *testing.T, l Layout) { write(t, l.Root, mockupsBefore+"/hashes.json", "{}") }, "hashes.json"},
+		"no hash list": {func(t *testing.T, l Layout) {
+			if err := os.Remove(l.Abs(mockupsBefore + "/hashes.json")); err != nil {
+				t.Fatal(err)
+			}
+		}, "hashes.json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, fa, _ := cutOff(t, &out)
+			o.Feedback, o.Mockups, o.MockupsAsIs = "make it blue", "", false
+			tc.damage(t, o.Layout)
+			files := func() map[string]string {
+				all := mockupsNow(t, o.Layout.Root)
+				copied, err := mockupStates(o.Layout.Abs(runDataDir))
+				if err != nil {
+					t.Fatal(err)
+				}
+				maps.Copy(all, copied)
+				return all
+			}
+			before := files()
+			for range 2 { // it stops every time
+				err := Run(context.Background(), o)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "Nothing was moved or deleted") {
+					t.Fatalf("error %v", err)
+				}
+			}
+			if !maps.Equal(files(), before) || len(fa.ran) != 0 {
+				t.Errorf("something changed, agents %v", fa.ran)
+			}
+		})
+	}
+}
+
+// Another git branch can hold another prototype.
+func TestTheCopyNeverReplacesAnotherPrototype(t *testing.T) {
+	var out bytes.Buffer
+	o, _, _ := cutOff(t, &out)
+	o.Mockups, o.MockupsAsIs = "", false
+	prog := mustLoadProgress(t, o.Layout)
+	prog.PrototypeByAgent = true
+	if err := prog.Save(o.Layout); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), mockupsBefore) {
+		t.Errorf("error %v", err)
+	}
+	if got := mockupsNow(t, o.Layout.Root)["list.html"]; got != "half" || !slices.Equal(leftovers(t, o.Layout), []string{"mockups-before"}) {
+		t.Errorf("list.html %q, left %v", got, leftovers(t, o.Layout))
+	}
+}
+
+// A start over that does not happen leaves the mockups as they were imported.
+func TestAStartOverThatDoesNotHappenKeepsTheImportedMockups(t *testing.T) {
+	for name, answer := range map[string]func(o Options, out *bytes.Buffer) Options{
+		"declined": func(o Options, out *bytes.Buffer) Options { return attended(o, out, "", false) },
+		"failed": func(o Options, out *bytes.Buffer) Options {
+			o = attended(o, out, "")
+			o.Confirm = func(string) (bool, error) { // the new prototype can't be recorded
+				if err := os.Remove(o.Layout.Abs(ProgressFile)); err != nil {
+					t.Error(err)
+				}
+				write(t, o.Layout.Root, ProgressFile+"/x", "")
+				return true, nil
+			}
+			return o
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, fa, _ := cutOff(t, &out)
+			if err := WriteRunData(o.Layout, notRecognized, []byte("no\n")); err != nil {
+				t.Fatal(err)
+			}
+			o.Redo, o.FromScratch = PhasePrototype, true
+			if err := Run(context.Background(), answer(o, &out)); (err != nil) != (name == "failed") {
+				t.Fatalf("error %v", err)
+			}
+			if !maps.Equal(mockupsNow(t, o.Layout.Root), pageMockups) || len(fa.ran) != 0 {
+				t.Errorf("mockups %q, agents %v", mockupsNow(t, o.Layout.Root), fa.ran)
+			}
+			if fileOf(t, o.Layout.Root, notRecognized) != "no\n" {
+				t.Error("what is known about the mockups is gone")
+			}
+		})
+	}
+}
+
+// When the run ends, the user still learns where the changed files are, and
+// that they could not be put back.
+func TestAnEndedRunSaysWhatHappenedToTheMockups(t *testing.T) {
+	for name, want := range map[string]string{"put back": "mockups-changed-", "not put back": "MAY NOT BE AS YOU IMPORTED THEM"} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			o, _ := asIsFlow(t, &out, pageMockups, func(root string) error {
+				write(t, root, PrototypeDir+"/list.html", "changed")
+				if name == "not put back" {
+					write(t, root, mockupsBefore+"/files/list.html", "changed too")
+				}
+				cancel()
+				return ctx.Err()
+			})
+			err := Run(ctx, o)
+			if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), want) || !strings.Contains(out.String(), want) {
+				t.Errorf("error %v\n%s", err, &out)
+			}
+			if reason, err := NotRecognized(o.Layout); err != nil || reason != "" {
+				t.Errorf("kept as a failed search: %q %v", reason, err)
+			}
+		})
 	}
 }
 

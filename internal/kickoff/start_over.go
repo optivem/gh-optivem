@@ -127,14 +127,13 @@ func offerOwnMockups(o Options, prog *Progress) (stop bool, err error) {
 		return false, errors.Join(err, m.discard())
 	}
 	fmt.Fprintf(o.Stdout, "Copied your mockups to %s/.\n", PrototypeDir)
-	return false, recordPlaced(o, prog, m.asIs)
+	return false, recordPlaced(o.Layout, prog, m.asIs)
 }
 
 // recordPlaced records that the user's mockups were put where there were none,
 // ready for approval when they are used as they are.
-func recordPlaced(o Options, prog *Progress, asIs bool) error {
-	l := o.Layout
-	if err := forgetRecognition(o); err != nil {
+func recordPlaced(l Layout, prog *Progress, asIs bool) error {
+	if err := forgetRecognition(l); err != nil {
 		return err
 	}
 	if err := dropPrototypeSession(l); err != nil { // it knows another prototype
@@ -154,15 +153,11 @@ func recordPlaced(o Options, prog *Progress, asIs bool) error {
 // useAsIs records that the prototype is ready for approval without an agent
 // that changes it. Asking for it again also looks for the use cases again when
 // the last search found none.
-func useAsIs(o Options, prog *Progress, asIs bool) error {
-	l := o.Layout
+func useAsIs(l Layout, prog *Progress, asIs bool) error {
 	if !asIs {
 		return nil
 	}
-	if prog.usedAsIs() {
-		return removeFile(l, notRecognized)
-	}
-	if err := forgetRecognition(o); err != nil {
+	if err := forgetRecognition(l); err != nil || prog.usedAsIs() {
 		return err
 	}
 	prog.PrototypeGenerated, prog.PrototypeByAgent = true, false
@@ -249,9 +244,6 @@ func tryStartOver(o Options, prog *Progress) (done bool, err error) {
 		if !ok || stop {
 			return false, nil
 		}
-		if err := forgetRecognition(o); err != nil { // before others take their place
-			return false, err
-		}
 		err = replacePrototype(o, prog, m, false, seen)
 		if err == nil {
 			break
@@ -261,6 +253,9 @@ func tryStartOver(o Options, prog *Progress) (done bool, err error) {
 		}
 		sayDeletionChanged(o)
 		o.Yes = false // it was for the first list
+	}
+	if err := forgetRecognition(o.Layout); err != nil {
+		return false, fmt.Errorf("the prototype was started again, but %s can't be removed: %w", notRecognized, err)
 	}
 	fmt.Fprintln(o.Stdout, "Started the prototype again; later approvals need to be given again. Stories already created in the tracker are not changed.")
 	return true, nil

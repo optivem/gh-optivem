@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -102,5 +104,40 @@ func TestThePrototypeOfTheAgentIsNotSearched(t *testing.T) {
 	}
 	if code, _ := b.answer(answerRecognize, ""); code != http.StatusBadRequest {
 		t.Errorf("answer: %d", code)
+	}
+}
+
+type agentFunc func(ctx context.Context, name string) error
+
+func (f agentFunc) Run(ctx context.Context, name string, _ map[string]string) error {
+	return f(ctx, name)
+}
+
+// The page is gone then, so the terminal says what happened to the mockups.
+func TestAnEndedRunSaysInTheTerminalWhatHappenedToTheMockups(t *testing.T) {
+	for name, want := range map[string]string{"put back": "mockups-changed-", "not put back": "MAY NOT BE AS YOU IMPORTED THEM"} {
+		t.Run(name, func(t *testing.T) {
+			p := ownMockups(t, "index.html")
+			var out bytes.Buffer
+			p.opts.Stdout = &out
+			p.opts.Agents = agentFunc(func(ctx context.Context, _ string) error {
+				<-ctx.Done()
+				write(t, p.root, kickoff.PrototypeDir+"/index.html", "changed")
+				if name == "not put back" {
+					write(t, p.root, ".gh-optivem/kickoff/mockups-before/files/index.html", "changed too")
+				}
+				return ctx.Err()
+			})
+			b := p.open()
+			for b.until(statusRunning, kickoff.PhasePrototype).Agent == "" {
+			}
+			b.stop()
+			if err := b.ended(); !errors.Is(err, context.Canceled) {
+				t.Errorf("error %v", err)
+			}
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("output:\n%s", &out)
+			}
+		})
 	}
 }

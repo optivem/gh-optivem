@@ -96,6 +96,9 @@ func Run(ctx context.Context, o Options) error {
 	if err := checkMockupFlags(o); err != nil {
 		return err
 	}
+	if err := putBackLeftOver(o); err != nil {
+		return err
+	}
 	prog, err := loadUseCaseProgress(o)
 	if err != nil {
 		return err
@@ -203,9 +206,9 @@ func prepareRun(o Options, prog *Progress) (force Phase, stop bool, err error) {
 		return "", false, err
 	}
 	if placed {
-		err = recordPlaced(o, prog, o.MockupsAsIs)
+		err = recordPlaced(o.Layout, prog, o.MockupsAsIs)
 	} else {
-		err = useAsIs(o, prog, o.MockupsAsIs)
+		err = useAsIs(o.Layout, prog, o.MockupsAsIs)
 	}
 	if err != nil {
 		return "", false, err
@@ -634,6 +637,9 @@ func approve(o Options, prog *Progress, ph Phase) error {
 func RunPhase(ctx context.Context, o Options, ph Phase) error {
 	if o.Stdin == nil {
 		o.Stdin = strings.NewReader("")
+	}
+	if err := putBackLeftOver(o); err != nil {
+		return err
 	}
 	if err := CaptureMockups(o.Layout, o.Mockups); err != nil {
 		return err
