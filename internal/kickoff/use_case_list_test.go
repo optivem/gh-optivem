@@ -3,6 +3,7 @@ package kickoff
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,6 +111,42 @@ func TestOnlyTheKickoffAgentWritesAList(t *testing.T) {
 	for _, want := range []string{"| Use case | Who |", "one `## <Area>` heading per area", "in exactly one area", "`## External systems`", "not per area", "mermaid"} {
 		if !strings.Contains(string(legacy), want) {
 			t.Errorf("the characterize prompt lacks %q", want)
+		}
+	}
+}
+
+// A row or a column kickoff can't put into the list is said, and never dropped
+// by drawing: neither after the agent's run nor after a change by hand.
+func TestUseCaseDiagram_NothingOfTheListIsDropped(t *testing.T) {
+	for name, tc := range map[string]struct{ list, want string }{
+		"row after a blank line": {strings.Replace(shopList, "| UC-002", "\n| UC-002", 1), "| UC-002 Change Stock | Stock | Owner | None | Stock |"},
+		"unknown column":         {"| Use case | Area | Who | External systems | Screens | Priority |\n|---|---|---|---|---|---|\n| UC-001 Place Order | Orders | Customer | Payment Provider | Cart | 1 |\n", "Priority"},
+	} {
+		for _, byAgent := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, agent %v", name, byAgent), func(t *testing.T) {
+				var out bytes.Buffer
+				o, fa := namesFlow(t, &out, PhaseDiagram, func(string) {})
+				file := Layout{}.DiagramFile()
+				run(t, o) // drawn, not approved
+				if byAgent {
+					fa.onRun = func(string) { write(t, o.Layout.Root, file, tc.list) }
+					o.Feedback = "again"
+					run(t, o)
+					o.Feedback = ""
+				} else {
+					write(t, o.Layout.Root, file, tc.list)
+				}
+				o.Approve = true
+				if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("approved: %v", err)
+				}
+				if got := fileOf(t, o.Layout.Root, file); got != tc.list {
+					t.Errorf("the file changed:\n%s", got)
+				}
+				if _, ok := mustLoadProgress(t, o.Layout).Approvals[string(PhaseDiagram)]; ok {
+					t.Error("it is approved")
+				}
+			})
 		}
 	}
 }

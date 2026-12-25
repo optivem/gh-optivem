@@ -43,18 +43,24 @@ func TestTheDiagramsAreDrawnFromTheList(t *testing.T) {
 
 func TestUseCaseListProblems(t *testing.T) {
 	for name, tc := range map[string]struct{ old, new, want string }{
-		"no table":      {listDoc, "# Use cases\n", "There is no table"},
-		"no column":     {"| Area |", "| Part |", "no column `Area`"},
-		"no use case":   {listDoc, "| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n", "no use case in the table"},
-		"no number":     {"UC-002 Change", "Change", `"Change Stock" does not start with the number`},
-		"no title":      {"UC-002 Change Stock", "UC-002", "UC-002 has no title"},
-		"no area":       {"| Stock | Owner", "| | Owner", "UC-002 has no area"},
-		"no user":       {"| Stock | Owner", "| Stock | None", "UC-002 has no user who starts it"},
-		"no screen":     {"| None | Stock |", "| None | |", "UC-002 has no screen"},
-		"twice":         {"UC-003", "UC-001", "UC-001 is in the table more than once"},
-		"row too short": {"| None | Stock |", "| None |", "has 4 columns, not 5"},
-		"bad title":     {"Change Stock", `Change "Stock"`, "can't be used"},
-		"bad area":      {"| Stock | Owner", "| Use case priorities | Owner", "an area can't be called"},
+		"no table":           {listDoc, "# Use cases\n", "There is no table"},
+		"no column":          {"| Area |", "| Part |", "no column `Area`"},
+		"no use case":        {listDoc, "| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n", "no use case in the table"},
+		"no number":          {"UC-002 Change", "Change", `"Change Stock" does not start with the number`},
+		"no title":           {"UC-002 Change Stock", "UC-002", "UC-002 has no title"},
+		"no area":            {"| Stock | Owner", "| | Owner", "UC-002 has no area"},
+		"no user":            {"| Stock | Owner", "| Stock | None", "UC-002 has no user who starts it"},
+		"no screen":          {"| None | Stock |", "| None | |", "UC-002 has no screen"},
+		"twice":              {"UC-003", "UC-001", "UC-001 is in the table more than once"},
+		"row too short":      {"| None | Stock |", "| None |", "has 4 columns, not 5"},
+		"after a blank line": {"| UC-003", "\n| UC-003", "\"| UC-003 Cancel Order | orders"},
+		"without a pipe":     {"| UC-003", "UC-003", "\"UC-003 Cancel Order | orders"},
+		"before the table":   {"# Use cases\n", "# Use cases\n\n- UC-004 Refund Order\n", `"- UC-004 Refund Order" is outside the table`},
+		"after the diagrams": {listDoc, ParseUseCaseList(listDoc).Render(SystemContext{}) + "\n| UC-004 Refund Order | Orders | Owner | None | Orders |\n", `"| UC-004 Refund Order | Orders | Owner | None | Orders |" is outside`},
+		"unknown column":     {"| Screens |", "| Screens | Priority |", `a column "Priority" that is not part of the list`},
+		"column twice":       {"| Who |", "| Who | Who |", `a column "Who" that is not part`},
+		"bad title":          {"Change Stock", `Change "Stock"`, "can't be used"},
+		"bad area":           {"| Stock | Owner", "| Use case priorities | Owner", "an area can't be called"},
 	} {
 		if !strings.Contains(listDoc, tc.old) {
 			t.Fatalf("%s: nothing to replace", name)

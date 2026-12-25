@@ -60,6 +60,11 @@ func ParseUseCaseList(content string) UseCaseList {
 			problem("The table has no column `%s`.", name)
 		}
 	}
+	for i, name := range header {
+		if !slices.Contains(at, i) {
+			problem("The table has a column %q that is not part of the list.", name)
+		}
+	}
 	if missing {
 		return l
 	}
@@ -113,10 +118,34 @@ func ParseUseCaseList(content string) UseCaseList {
 		areas[nameKey(r.Area)] = r.Area
 		l.Rows = append(l.Rows, r)
 	}
+	for _, line := range rowsOutside(slices.Concat(lines[:start], []string{""}, lines[end:]), l.Areas()) {
+		problem("%q is outside the table: move it to the table, with no empty line in between, or delete it.", line)
+	}
 	if len(l.Rows) == 0 && len(l.Problems) == 0 {
 		problem("There is no use case in the table.")
 	}
 	return l
+}
+
+// rowsOutside are the lines that would be lost when the diagrams are drawn: table
+// rows, and lines that name a use case. The drawn blocks and the headings of the
+// areas have none.
+func rowsOutside(lines, areas []string) []string {
+	var out []string
+	drawn := false
+	for _, line := range lines {
+		text := strings.TrimSpace(line)
+		switch m := sectionHeading.FindStringSubmatch(line); {
+		case drawn:
+			drawn = !fenceEnd.MatchString(line)
+		case strings.HasPrefix(text, "```mermaid"):
+			drawn = true
+		case m != nil && slices.Contains(areas, m[1]):
+		case strings.HasPrefix(text, "|") && strings.Trim(text, "|:- ") != "", useCaseRef.MatchString(text):
+			out = append(out, text)
+		}
+	}
+	return out
 }
 
 // unusableInText are the characters a title or an area can't have: they end it
