@@ -53,18 +53,9 @@ func Watched(dir string) (state string, unwatched []string) {
 		if err != nil {
 			continue
 		}
-		var doc struct {
-			Name string `yaml:"name"`
+		if name, ok := pipelineName(e.Name(), data); ok {
+			names = append(names, name)
 		}
-		// A file that cannot be parsed still is a pipeline, named by its path.
-		_ = yaml.Unmarshal(data, &doc)
-		if onlyCalled(data) {
-			continue
-		}
-		if doc.Name == "" {
-			doc.Name = ".github/workflows/" + e.Name()
-		}
-		names = append(names, doc.Name)
 	}
 	switch {
 	case !found && len(names) == 0:
@@ -80,6 +71,52 @@ func Watched(dir string) (state string, unwatched []string) {
 		}
 	}
 	return WatchOK, unwatched
+}
+
+// ToWatch lists the names a pipeline-bug workflow of the clone at dir must
+// watch, by Watched's rules; none when the clone has no pipeline. A workflow
+// file that cannot be read is an error.
+func ToWatch(dir string) ([]string, error) {
+	folder := filepath.Join(dir, ".github", "workflows")
+	entries, err := os.ReadDir(folder)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		file := ymlSuffixRe.ReplaceAllString(e.Name(), "")
+		if e.IsDir() || file == e.Name() || slices.Contains(notWatched, file) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(folder, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		if name, ok := pipelineName(e.Name(), data); ok && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+// pipelineName is the name GitHub gives the workflow in file, its path when
+// data names none; ok is false for one that never runs on its own.
+func pipelineName(file string, data []byte) (name string, ok bool) {
+	var doc struct {
+		Name string `yaml:"name"`
+	}
+	// A file that cannot be parsed still is a pipeline, named by its path.
+	_ = yaml.Unmarshal(data, &doc)
+	if onlyCalled(data) {
+		return "", false
+	}
+	if doc.Name == "" {
+		doc.Name = ".github/workflows/" + file
+	}
+	return doc.Name, true
 }
 
 // onlyCalled reports a workflow whose one trigger is workflow_call: it never

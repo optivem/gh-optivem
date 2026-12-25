@@ -138,25 +138,36 @@ func probeEnvironments(cfg *config.Config) ([]RemoteEntry, error) {
 }
 
 func probeLabels(cfg *config.Config) ([]RemoteEntry, error) {
-	type label struct{ color, description string }
-	have := map[string]label{}
-	if cfg.PreExistingRepos[cfg.FullRepo] {
-		lines, err := ghLines(fmt.Sprintf(
-			"gh label list --repo %s --limit 1000 --json name,color,description --jq '.[] | [.name,.color,.description] | @tsv'", cfg.FullRepo))
+	var out []RemoteEntry
+	for _, p := range labelPlan(cfg) {
+		entries, err := probeRepoLabels(cfg, p)
 		if err != nil {
-			return nil, probeError("labels of repository", cfg.FullRepo, err)
+			return nil, err
+		}
+		out = append(out, entries...)
+	}
+	return out, nil
+}
+
+func probeRepoLabels(cfg *config.Config, plan repoLabels) ([]RemoteEntry, error) {
+	have := map[string]labelSpec{}
+	if cfg.PreExistingRepos[plan.Repo] {
+		lines, err := ghLines(fmt.Sprintf(
+			"gh label list --repo %s --limit 1000 --json name,color,description --jq '.[] | [.name,.color,.description] | @tsv'", plan.Repo))
+		if err != nil {
+			return nil, probeError("labels of repository", plan.Repo, err)
 		}
 		for _, ln := range lines {
 			f := strings.SplitN(ln, "\t", 3)
 			if len(f) != 3 {
-				return nil, probeError("labels of repository", cfg.FullRepo, fmt.Errorf("malformed label row %q", ln))
+				return nil, probeError("labels of repository", plan.Repo, fmt.Errorf("malformed label row %q", ln))
 			}
-			have[f[0]] = label{color: strings.ToLower(f[1]), description: f[2]}
+			have[f[0]] = labelSpec{name: f[0], color: strings.ToLower(f[1]), description: f[2]}
 		}
 	}
 	var out []RemoteEntry
-	for _, l := range subtypeLabels {
-		e := RemoteEntry{Kind: "label", Repo: cfg.FullRepo, Name: l.name}
+	for _, l := range plan.Labels {
+		e := RemoteEntry{Kind: "label", Repo: plan.Repo, Name: l.name}
 		cur, ok := have[l.name]
 		switch {
 		case !ok:

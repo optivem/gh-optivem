@@ -1,0 +1,48 @@
+# Written by `gh optivem init` (optivem/gh-optivem#619): files a P0 Bug in this
+# repo when one of its pipeline workflows fails on the default branch or on a
+# pushed tag, comments on a repeat failure, and closes the Bug on the first
+# green run (labelled flaky when no commit referenced it).
+# It watches workflows by name: add a new or renamed one to the list below.
+name: pipeline-bug
+
+on:
+  workflow_run:
+    workflows: ["CI"] # this repo's pipeline workflows
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: pipeline-bug-${{ github.event.workflow_run.name }}
+  cancel-in-progress: false
+
+jobs:
+  file:
+    if: >-
+      (github.event.workflow_run.head_branch == github.event.repository.default_branch
+        || github.event.workflow_run.event == 'push')
+      && contains(fromJSON('["failure","timed_out","startup_failure","success"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # A push run on another branch stays ignored: only the default branch and a head ref that is a tag file a Bug (the Bug names the tag).
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.workflow_run.head_branch }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Only an HTTP 404 means "not a tag"; any other failure (401/403, 5xx, network) fails the job, never reads as "not a tag".
+          if [ "$HEAD" = "$DEFAULT" ]; then echo "file=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if err="$(gh api "repos/$REPO/git/ref/tags/$HEAD" --silent 2>&1)"; then echo "file=true" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' <<<"$err"; then echo "$HEAD is not a tag in $REPO: no Bug filed"
+          else echo "::error::could not tell whether $HEAD is a tag in $REPO (the tag lookup failed, not a 404): $err"; exit 1; fi
+      - if: steps.scope.outputs.file == 'true'
+        uses: optivem/actions/file-pipeline-bug@v1
+        with:
+          labels: P0
+          on-green: close-flaky # close on the first green run; no fix commit since the red run: comment and label it flaky

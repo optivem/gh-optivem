@@ -261,6 +261,22 @@ func TestWaiting(t *testing.T) {
 	}
 }
 
+// What ToWatch lists is what Watched wants watched.
+func TestToWatch(t *testing.T) {
+	dir := cloneWith(t, map[string]string{
+		"ci": "name: CI\non: push\n", "b": "on: push\n", "twin": "name: CI\non: push\n",
+		"_reuse": "name: reuse\non:\n  workflow_call:\n", "both": "name: both\non: [workflow_call, workflow_dispatch]\n",
+		"pipeline-bug": "name: pipeline-bug\non: push\n", "implement": "on: push\n",
+	})
+	got, err := ToWatch(dir)
+	if err != nil || strings.Join(got, "|") != ".github/workflows/b.yml|both|CI" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if got, err := ToWatch(t.TempDir()); err != nil || got != nil {
+		t.Errorf("no workflows: got %q, %v", got, err)
+	}
+}
+
 func TestWatched(t *testing.T) {
 	const watcher = "on:\n  workflow_run:\n    workflows: %s\n"
 	for _, tc := range []struct {

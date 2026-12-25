@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/config"
+	"github.com/optivem/gh-optivem/internal/devworkflow/pipelines"
 	"github.com/optivem/gh-optivem/internal/scaffolding/files"
 )
 
@@ -102,11 +103,12 @@ func templateScaffoldConfig(t *testing.T, templateDir, arch, lang, testLang, str
 
 func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string) {
 	t.Helper()
+	WritePipelineBugWorkflow(cfg)
 	want := []string{
 		"_acceptance-stage-docker-compose.yml", "_acceptance-stage.yml", "_deploy-stage.yml",
 		"_prod-stage.yml", "_qa-stage.yml",
 		"acceptance-stage-docker-compose.yml", "acceptance-stage.yml",
-		"bump-patch-version.yml", "cleanup.yml", "prod-stage.yml", "push-side.yml", "qa-signoff.yml", "qa-stage.yml",
+		"bump-patch-version.yml", "cleanup.yml", "pipeline-bug.yml", "prod-stage.yml", "push-side.yml", "qa-signoff.yml", "qa-stage.yml",
 	}
 	if cfg.IncludeLegacy {
 		want = append(want, "acceptance-stage-docker-compose-legacy.yml")
@@ -179,6 +181,9 @@ func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string
 	refs := append(forbiddenTemplateRefs(cfg),
 		"docker/${{", "docker/${TEST_LANGUAGE}", "system-test/${{", "system-test/${TEST_LANGUAGE}", "gh-optivem-${{")
 	for _, dir := range scaffoldRepoDirs(cfg) {
+		if state, unwatched := pipelines.Watched(dir); state != pipelines.WatchOK || len(unwatched) > 0 {
+			t.Errorf("pipeline-bug in %s: %s, unwatched %v", filepath.Base(dir), state, unwatched)
+		}
 		// Only .github/: the leftover guard also flags template-path comments in
 		// source and test READMEs (pre-existing, not part of the pipeline).
 		for _, needle := range refs {

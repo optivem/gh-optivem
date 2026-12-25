@@ -183,7 +183,11 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 - `--log-file` — override path for the plain-text log mirror (default: `$TEMP/gh-optivem-<timestamp>.log`; always written).
 - `--verbose` / `-v` — enable debug output (retry/wait chatter, diagnostics).
 - `--quiet` / `-q` — suppress info-level output (warnings and errors still shown).
-- `--json` — print the final summary as one JSON object on stdout instead of the summary table, and send everything else (banner, step output, success message) to stderr, so `gh optivem init ... --json | jq` works without `2>/dev/null`. Keys: `system`, `repository`, `actions`, `backend_repo`, `frontend_repo`, `system_repo` (the per-tier repo URLs, empty when the layout has none), `errors`, `duration_seconds`. If `init` stops before the summary (`--dry-run`, a declined preview, a fatal error), stdout carries one object `{"error": "..."}` instead (plus `system` and `repository` when known), so `| jq` never gets empty input; `--dry-run` still exits 0. stderr keeps colour when it is a terminal. The keys are a contract and only change additively.
+- `--json` — print the final summary as one JSON object on stdout instead of the summary table, and send everything else (banner, step output, success message) to stderr, so `gh optivem init ... --json | jq` works without `2>/dev/null`. Keys: `system`, `repository`, `actions`, `backend_repo`, `frontend_repo`, `system_repo` (the per-tier repo URLs, empty when the layout has none), `errors`, `duration_seconds`, `pipeline_bug_workflows` (the URL of each repo's `pipeline-bug.yml`). If `init` stops before the summary (`--dry-run`, a declined preview, a fatal error), stdout carries one object `{"error": "..."}` instead (plus `system` and `repository` when known), so `| jq` never gets empty input; `--dry-run` still exits 0. stderr keeps colour when it is a terminal. The keys are a contract and only change additively.
+
+### A red pipeline files a Bug
+
+`init` writes `.github/workflows/pipeline-bug.yml` in every scaffolded repo that has a pipeline, and creates the `P0` and `flaky` labels there. When one of the repo's workflows fails on the default branch or on a pushed tag, it files a P0 Bug in that repo; a repeat failure comments on it, and the first green run closes it (labelled `flaky` when no commit referenced it). It watches the workflows by name, so add a new or renamed one to its `workflows:` list. The summary at the end of `init` names the file.
 
 ### Where `gh-optivem.yaml` lands
 

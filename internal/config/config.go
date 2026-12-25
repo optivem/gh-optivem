@@ -676,7 +676,7 @@ func BindInitFlags(cmd *cobra.Command, f *RawFlags) {
 	_ = fs.MarkHidden("gh-optivem-ref")
 	fs.BoolVarP(&f.Verbose, "verbose", "v", false, "Enable debug output (retry/wait chatter, diagnostics)")
 	fs.BoolVarP(&f.Quiet, "quiet", "q", false, "Suppress info-level output (warnings and errors still shown)")
-	fs.BoolVar(&f.JSON, "json", false, "Print the final summary as one JSON object on stdout (keys: system, repository, actions, backend_repo, frontend_repo, system_repo, errors, duration_seconds; if init stops before the summary, one object {error: ...} instead); the banner, step output and success message go to stderr")
+	fs.BoolVar(&f.JSON, "json", false, "Print the final summary as one JSON object on stdout (keys: system, repository, actions, backend_repo, frontend_repo, system_repo, errors, duration_seconds, pipeline_bug_workflows; if init stops before the summary, one object {error: ...} instead); the banner, step output and success message go to stderr")
 	fs.StringVar(&f.LogFile, "log-file", "", "Override path for the plain-text log mirror (default: $TEMP/gh-optivem-<timestamp>.log; always written so failures can be attached to bug reports)")
 	fs.BoolVarP(&f.AssumeYes, "yes", "y", false, "Skip interactive confirmations (--report-bug confirmation, project-board status-ensure on supplied --project-url, and the --overwrite preview prompt). Does not imply --overwrite and still prints the preview. Expected pattern for CI/unattended runs.")
 	fs.BoolVar(&f.Overwrite, "overwrite", false, "Opt in to scaffolding into repositories that already exist on GitHub: existing repos are reused (not recreated), new files are added, and files that clash with the scaffold are replaced. Without this flag, init fails if any target repository already exists.")

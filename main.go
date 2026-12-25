@@ -289,6 +289,10 @@ If project.url is empty, init tracks the scaffolded repository's issues
 (native issue statuses) and writes its URL into gh-optivem.yaml. No GitHub
 Projects board is created.
 
+Every scaffolded repo that has a pipeline gets the workflow
+.github/workflows/pipeline-bug.yml, which files a P0 Bug in that repo when one
+of its pipelines fails on the default branch, and closes it once green.
+
 By default init fails if any target repository already exists. To adopt
 existing repositories, pass --overwrite: it opts in to reusing existing
 repos and remote resources (environments, labels, variables, ruleset,
@@ -304,7 +308,7 @@ without writing anything; add --verbose for full per-file diffs. Without
 
 --json prints the final summary as one JSON object on stdout (system,
 repository, actions, backend_repo, frontend_repo, system_repo, errors,
-duration_seconds) instead of the summary table; the banner, step output and
+duration_seconds, pipeline_bug_workflows) instead of the summary table; the banner, step output and
 success message then go to stderr, so the output can be piped straight into
 jq. When init stops before the summary (--dry-run, a declined preview, a fatal
 error) stdout carries {"error": "..."} instead, never empty input.`,
@@ -522,7 +526,7 @@ func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, 
 		// PHASE: SETUP REPOSITORY — remote infra for this repo
 		{name: "Create repositories", phase: phaseSetupRepo, fn: func() { steps.CreateRepos(cfg, gh) }},
 		{name: "Setup environments", phase: phaseSetupRepo, fn: func() { steps.SetupEnvironments(cfg, gh) }},
-		{name: "Seed subtype labels", phase: phaseSetupRepo, fn: func() { steps.SeedSubtypeLabels(cfg, gh) }},
+		{name: "Seed labels", phase: phaseSetupRepo, fn: func() { steps.SeedLabels(cfg, gh) }},
 		{name: "Setup variables and secrets", phase: phaseSetupRepo, fn: func() { steps.SetupVariablesAndSecrets(cfg, gh) }},
 
 		// PHASE: APPLY TEMPLATE — clone, templatize locally
@@ -535,6 +539,8 @@ func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, 
 		{name: "Update README", phase: phaseApplyTemplate, fn: func() { steps.UpdateReadme(cfg) }},
 		{name: "Write gh-optivem.yaml", phase: phaseApplyTemplate, fn: func() { steps.WriteOptivemYAML(cfg) }},
 		{name: "Write branching strategy", phase: phaseApplyTemplate, fn: func() { steps.WriteBranchingStrategy(cfg) }},
+		// After the replacements: it watches the workflows by their final names.
+		{name: "Write pipeline-bug workflow", phase: phaseApplyTemplate, fn: func() { steps.WritePipelineBugWorkflow(cfg) }},
 		{name: "Write LICENSE", phase: phaseApplyTemplate, fn: func() { steps.WriteLicense(cfg) }},
 		{name: "Create SonarCloud projects", phase: phaseApplyTemplate, fn: func() { steps.CreateSonarCloudProjects(cfg, pc, sc) }},
 
@@ -630,7 +636,7 @@ func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, 
 // has seen (and confirmed) what will change.
 var remoteWriteSteps = map[string]bool{
 	"Setup environments":          true,
-	"Seed subtype labels":         true,
+	"Seed labels":                 true,
 	"Setup variables and secrets": true,
 	"Create SonarCloud projects":  true,
 }
@@ -942,6 +948,9 @@ type initSummary struct {
 	SystemRepo      string `json:"system_repo"`
 	Errors          int    `json:"errors"`
 	DurationSeconds int    `json:"duration_seconds"`
+	// PipelineBugWorkflows are the URLs of the pipeline-bug workflows, one per
+	// repo that has a pipeline.
+	PipelineBugWorkflows []string `json:"pipeline_bug_workflows"`
 }
 
 // realStdout is the process stdout before init --json swaps os.Stdout.
@@ -1069,6 +1078,11 @@ func buildInitSummary(cfg *config.Config, errors int, totalDuration time.Duratio
 		Actions:         githubURLPrefix + cfg.FullRepo + "/actions",
 		Errors:          errors,
 		DurationSeconds: int(totalDuration.Round(time.Second) / time.Second),
+
+		PipelineBugWorkflows: []string{},
+	}
+	for _, repo := range steps.PipelineBugRepos(cfg) {
+		s.PipelineBugWorkflows = append(s.PipelineBugWorkflows, githubURLPrefix+repo+"/blob/main/"+steps.PipelineBugWorkflowPath)
 	}
 	if cfg.RepoStrategy == "multirepo" {
 		if cfg.Arch == "multitier" {
@@ -1127,6 +1141,9 @@ func printSummary(cfg *config.Config, errors int, totalDuration time.Duration, j
 		} else {
 			fmt.Printf("  System:     https://github.com/%s\n", cfg.SystemFullRepo)
 		}
+	}
+	if repos := steps.PipelineBugRepos(cfg); len(repos) > 0 {
+		fmt.Printf("  Red pipeline: %s files a P0 Bug (%s)\n", steps.PipelineBugWorkflowPath, strings.Join(repos, ", "))
 	}
 	fmt.Println()
 }

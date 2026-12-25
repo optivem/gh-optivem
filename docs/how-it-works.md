@@ -35,7 +35,7 @@ Steps are grouped into phases; `executeSteps` prints a header each time the phas
 | Prepare | Clone greeter template | Clones `optivem/greeter` (the template `init` copies and renames) at the pinned `meta-v*` release (or `--template-ref`) |
 | Setup repository | Create repositories | Creates the GitHub repo(s) via `gh` |
 | Setup repository | Setup environments | Configures GitHub deployment environments |
-| Setup repository | Seed subtype labels | Creates the `subtype:*` ticket labels the ATDD pipeline reads |
+| Setup repository | Seed labels | Creates the `subtype:*` ticket labels the ATDD pipeline reads, and in every repo the `P0` and `flaky` labels of the Bugs `pipeline-bug.yml` files |
 | Setup repository | Setup variables and secrets | Sets repo secrets and variables from the local environment |
 | Apply template | Clone repos | Clones the created repo(s) locally |
 | Apply template | Apply template | Copies the project template files |
@@ -45,6 +45,7 @@ Steps are grouped into phases; `executeSteps` prints a header each time the phas
 | Apply template | Update README | Generates the scaffolded project's README |
 | Apply template | Write gh-optivem.yaml | Writes the per-project config the ATDD pipeline reads at runtime |
 | Apply template | Write branching strategy | Writes `branchingStrategy` to `.claude/optivem.json` in every scaffolded repo (`--branching-strategy`, the prompt's answer, or `trunk-based`); a value already there is kept |
+| Apply template | Write pipeline-bug workflow | Writes `.github/workflows/pipeline-bug.yml` in every repo that has a pipeline, watching that repo's own workflows by name (reusable-only ones left out): a red pipeline on the default branch files a P0 Bug from the first day |
 | Apply template | Write LICENSE | Writes the `LICENSE` file for the `--license` key from a bundled text (no network call), filling the copyright notice with `--copyright-holder` (default `--owner`) where the license carries one, and sets every scaffolded `package.json`'s `license` field to the matching SPDX id |
 | Apply template | Create SonarCloud projects | Registers projects in SonarCloud |
 | Apply template | Verify push path filters | Fails hard if a scaffolded commit-stage workflow's `on: push: paths:` filter matches nothing in the repo — the filter would silently never fire |

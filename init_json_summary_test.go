@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"github.com/fatih/color"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
+	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -41,7 +43,7 @@ func TestInitSummaryJSONShape(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	wantKeys := []string{"actions", "backend_repo", "duration_seconds", "errors", "frontend_repo", "repository", "system", "system_repo"}
+	wantKeys := []string{"actions", "backend_repo", "duration_seconds", "errors", "frontend_repo", "pipeline_bug_workflows", "repository", "system", "system_repo"}
 	if !reflect.DeepEqual(keys, wantKeys) {
 		t.Errorf("keys = %v, want %v", keys, wantKeys)
 	}
@@ -54,6 +56,8 @@ func TestInitSummaryJSONShape(t *testing.T) {
 		"system_repo":      "",
 		"errors":           float64(0),
 		"duration_seconds": float64(222),
+
+		"pipeline_bug_workflows": []any{},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("summary = %v, want %v", got, want)
@@ -148,5 +152,41 @@ func TestArmInitJSONSetsHookAndRestores(t *testing.T) {
 	armInitJSON(&config.RawFlags{JSON: true})
 	if log.FatalExitHook == nil || jsonSummaryOut == nil {
 		t.Fatal("armInitJSON must set the hook and the JSON writer")
+	}
+}
+
+// The summary names the pipeline-bug workflow of each repo that has one.
+func TestInitSummaryNamesPipelineBugWorkflow(t *testing.T) {
+	root, system := t.TempDir(), t.TempDir()
+	for _, dir := range []string{root, system} {
+		path := filepath.Join(dir, ".github", "workflows", "pipeline-bug.yml")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.Config{FullRepo: "a/r", RepoDir: root, RepoStrategy: "multirepo", Arch: "monolith", SystemFullRepo: "a/r-system", SystemRepoDir: system}
+	want := []string{
+		"https://github.com/a/r/blob/main/.github/workflows/pipeline-bug.yml",
+		"https://github.com/a/r-system/blob/main/.github/workflows/pipeline-bug.yml",
+	}
+	if got := buildInitSummary(cfg, 0, time.Second).PipelineBugWorkflows; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	printSummary(cfg, 0, time.Second, nil)
+	os.Stdout = stdout
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil || !strings.Contains(string(out), ".github/workflows/pipeline-bug.yml files a P0 Bug (a/r, a/r-system)") {
+		t.Errorf("summary = %q, %v", out, err)
 	}
 }

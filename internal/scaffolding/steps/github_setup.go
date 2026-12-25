@@ -4,6 +4,7 @@ package steps
 import (
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
@@ -68,22 +69,53 @@ func SetupEnvironments(cfg *config.Config, gh *shell.GitHub) {
 	}
 }
 
-// SeedSubtypeLabels creates the three `subtype:*` labels the ATDD runtime
-// reads from task tickets to dispatch the right structural cycle. Idempotent
-// (gh label create --force updates color/description on existing labels).
-func SeedSubtypeLabels(cfg *config.Config, gh *shell.GitHub) {
-	log.Info("Seeding subtype:* labels...")
-	for _, l := range subtypeLabels {
-		gh.LabelCreate(l.name, l.color, l.description)
-		log.Successf("  label: %s", l.name)
+// SeedLabels creates the labels of labelPlan. Idempotent (gh label create
+// --force updates color/description on existing labels).
+func SeedLabels(cfg *config.Config, gh *shell.GitHub) {
+	log.Info("Seeding labels...")
+	for _, p := range labelPlan(cfg) {
+		target := gh.ForRepo(p.Repo)
+		for _, l := range p.Labels {
+			target.LabelCreate(l.name, l.color, l.description)
+			log.Successf("  label: %s (%s)", l.name, p.Repo)
+		}
 	}
 }
 
-var subtypeLabels = []struct {
-	name        string
-	color       string
-	description string
-}{
+type labelSpec struct{ name, color, description string }
+
+// repoLabels is the labels init creates in one repo.
+type repoLabels struct {
+	Repo   string
+	Labels []labelSpec
+}
+
+// labelPlan lists, per repo, what SeedLabels creates: the subtype labels where
+// the tickets are, the pipeline-bug labels in every repo, as a red pipeline
+// files its Bug in its own repo. It is the single source for both the setup
+// step and the read-only remote probes.
+func labelPlan(cfg *config.Config) []repoLabels {
+	var plan []repoLabels
+	for _, t := range repoTargets(cfg) {
+		p := repoLabels{Repo: t.FullRepo, Labels: pipelineBugLabels}
+		if t.FullRepo == cfg.FullRepo {
+			p.Labels = slices.Concat(subtypeLabels, pipelineBugLabels)
+		}
+		plan = append(plan, p)
+	}
+	return plan
+}
+
+// pipelineBugLabels are the labels the pipeline-bug workflow puts on the Bug it
+// files: P0 on filing, flaky when it went green without a fix.
+var pipelineBugLabels = []labelSpec{
+	{"P0", "b60205", "Priority 0: fix first"},
+	{"flaky", "fbca04", "Went green without a fix commit"},
+}
+
+// subtypeLabels are the three `subtype:*` labels the ATDD runtime reads from
+// task tickets to dispatch the right structural cycle.
+var subtypeLabels = []labelSpec{
 	{"subtype:system-interface-redesign", "1d76db", "Structural change to a system Driver Adapter"},
 	{"subtype:external-system-interface-redesign", "0e8a16", "Structural change to an External System Driver Adapter"},
 	{"subtype:system-implementation-refactoring", "5319e7", "Refactoring of system internals (no boundary or behavioral change)"},
