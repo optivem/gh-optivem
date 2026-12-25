@@ -113,8 +113,8 @@ func goBack(o Options, prog *Progress, reply Reply, feedback *stepFeedback, forc
 }
 
 // reopenDescription replaces the description with text. Every step needs
-// approval again. The prototype and the diagram stay as they are until the user
-// asks for a change.
+// approval again. The system context, the prototype and the diagram stay as they
+// are until the user asks for a change.
 func reopenDescription(o Options, prog *Progress, text string) error {
 	o.at(PhaseDescription)
 	if err := ValidateDescription(text); err != nil {
@@ -124,8 +124,11 @@ func reopenDescription(o Options, prog *Progress, text string) error {
 	if err != nil {
 		return err
 	}
-	prog.PrototypeGenerated = prog.PrototypeGenerated || has // approved, so there is no agent to run first
-	prog.Invalidate(PhasePrototype)
+	// Approved, so there is no agent to run first. Mockups of the user that wait
+	// for the prototype's agent are not.
+	_, approved := prog.Approvals[string(PhasePrototype)]
+	prog.PrototypeGenerated = prog.PrototypeGenerated || approved && has
+	prog.Invalidate(PhaseContext)
 	prog.Description, prog.DescriptionReopened = nil, true
 	if err := prog.Save(o.Layout); err != nil {
 		return err
@@ -138,7 +141,8 @@ func reopenDescription(o Options, prog *Progress, text string) error {
 }
 
 // redoEverything goes back to the description: it lists the files it will
-// delete, asks, and deletes the prototype, the diagram and the chat about them.
+// delete, asks, and deletes the system context, the prototype, the diagram and
+// the chat about them.
 // The description and the use cases stay.
 func redoEverything(o Options, prog *Progress) (done bool, err error) {
 	o.at(PhaseDescription)
@@ -156,7 +160,7 @@ func redoEverything(o Options, prog *Progress) (done bool, err error) {
 			stays += ", and the use cases that are already written (" + strings.Join(written, ", ") + ")"
 		}
 		fmt.Fprintf(o.Stdout, "These stay: %s.\n", stays)
-		seen, ok, err := confirmDeletion(o, o.Layout.DiagramFile())
+		seen, ok, err := confirmDeletion(o, o.Layout.ContextFile(), o.Layout.DiagramFile())
 		if err != nil && !errors.Is(err, ErrBack) {
 			return false, err
 		}

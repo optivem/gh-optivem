@@ -57,7 +57,7 @@ func TestADeletionAsksAgainWhenTheFilesChanged(t *testing.T) {
 				if !ok || !strings.Contains(again, "can't be restored") {
 					t.Errorf("the new list:\n%s", out.String())
 				}
-				if len(mustLoadProgress(t, o.Layout).Approvals) != 2 {
+				if len(mustLoadProgress(t, o.Layout).Approvals) != 3 {
 					t.Error("an approval was dropped")
 				}
 			})

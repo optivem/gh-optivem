@@ -242,12 +242,12 @@ func TestKickoffEndsDuringTheStop(t *testing.T) {
 // Nothing was made yet, so there is no review the waiting messages can start
 // from. The question about own mockups is answered already.
 func TestStoppingTheFirstRunGoesOnWithTheWaitingMessages(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtContext(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhasePrototype)
+	b.until(statusWaiting, kickoff.PhaseContext)
 	agent := newLive()
 	p.agents.set(func() { p.agents.gate, p.agents.live = make(chan struct{}), agent })
-	b.mustAnswer(answerNo, "")
+	b.mustAnswer(answerApprove, "")
 	b.working(kickoff.PhasePrototype)
 	b.send("read")
 	agent.reads("1")

@@ -146,7 +146,7 @@ func TestNarrative_WritesApprovesAndCommitsOneUseCase(t *testing.T) {
 		}
 	}
 	prog := mustLoadProgress(t, f.Layout)
-	if len(prog.UseCases) != 1 || prog.UseCases["UC-003"].By != "tester" || len(prog.Approvals) != 2 {
+	if len(prog.UseCases) != 1 || prog.UseCases["UC-003"].By != "tester" || len(prog.Approvals) != 3 {
 		t.Fatalf("progress = %+v", prog)
 	}
 	if got := gitRun(t, root, "log", "-1", "--format=%s"); got != "Kickoff: approve UC-003" {

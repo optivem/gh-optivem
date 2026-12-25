@@ -17,7 +17,7 @@ import (
 func (b *browser) close() {
 	b.t.Helper()
 	b.mustAnswer(answerStop, "")
-	if v := b.until(statusStopped, ""); !v.Closed || stepStatuses(v) != "done done done" {
+	if v := b.until(statusStopped, ""); !v.Closed || stepStatuses(v) != "done done done done" {
 		b.t.Errorf("closed: %+v", v)
 	}
 	if err := b.ended(); err != nil {
@@ -76,7 +76,7 @@ func TestOpeningAFinishedKickoffChangesNothing(t *testing.T) {
 	before, ran, commits := p.files(), p.agents.ran(), p.subjects()
 	b := p.open()
 	v := b.until(statusDone, "")
-	if !v.Reopen || v.Next == nil || stepStatuses(v) != "done done done" {
+	if !v.Reopen || v.Next == nil || stepStatuses(v) != "done done done done" {
 		t.Errorf("finished: %+v", v)
 	}
 	if c := b.look(kickoff.PhaseDescription); strings.TrimSpace(c.Docs[0].Text) != product {
@@ -138,13 +138,13 @@ func TestAChangeReopensThePrototypeAndTheDiagram(t *testing.T) {
 	gate := make(chan struct{})
 	p.agents.set(func() { p.agents.gate, p.agents.replies = gate, `{"1": "It is blue."}` })
 	b.mustReopen(kickoff.PhasePrototype, "blue")
-	if v := b.working(kickoff.PhasePrototype); stepStatuses(v) != "done running todo" || len(v.Prototype) != 1 {
+	if v := b.working(kickoff.PhasePrototype); stepStatuses(v) != "done done running todo" || len(v.Prototype) != 1 {
 		t.Errorf("while it is changed: %+v", v)
 	}
 	close(gate)
 	v := b.until(statusWaiting, kickoff.PhasePrototype)
 	wantMessages(t, v, "1 answered: blue = It is blue.")
-	if stepStatuses(v) != "done waiting todo" || history(t, v, "") != "" {
+	if stepStatuses(v) != "done done waiting todo" || history(t, v, "") != "" {
 		t.Errorf("reopened: %+v", v)
 	}
 	inOrder(t, history(t, v, kickoff.PhasePrototype), "Reopened prototype")
@@ -173,7 +173,7 @@ func TestAChangeOfTheDiagramReopensOnlyTheDiagram(t *testing.T) {
 	b := p.open()
 	b.until(statusDone, "")
 	b.mustReopen(kickoff.PhaseDiagram, "add the bank")
-	if v := b.until(statusWaiting, kickoff.PhaseDiagram); stepStatuses(v) != "done done waiting" {
+	if v := b.until(statusWaiting, kickoff.PhaseDiagram); stepStatuses(v) != "done done done waiting" {
 		t.Errorf("reopened: %s", stepStatuses(v))
 	}
 	if got := p.agents.lastRun(); !strings.Contains(got, "> add the bank") {
@@ -203,7 +203,7 @@ func TestAChangedDescriptionReopensEveryStep(t *testing.T) {
 	b.until(statusDone, "")
 	ran := p.agents.ran()
 	b.mustReopen(kickoff.PhaseDescription, product+" Payments too.")
-	if v := b.until(statusWaiting, kickoff.PhaseDescription); stepStatuses(v) != "waiting todo todo" || strings.TrimSpace(v.Docs[0].Text) != product+" Payments too." {
+	if v := b.until(statusWaiting, kickoff.PhaseDescription); stepStatuses(v) != "waiting todo todo todo" || strings.TrimSpace(v.Docs[0].Text) != product+" Payments too." {
 		t.Fatalf("reopened: %+v", v)
 	}
 	b.mustAnswer(answerStop, "")
@@ -213,7 +213,11 @@ func TestAChangedDescriptionReopensEveryStep(t *testing.T) {
 	b = p.open()
 	v := b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, v.Docs[0].Text)
-	if v = b.until(statusWaiting, kickoff.PhasePrototype); v.Prototype == nil || stepStatuses(v) != "done waiting todo" {
+	if v = b.until(statusWaiting, kickoff.PhaseContext); v.Question != "" || stepStatuses(v) != "done waiting todo todo" {
+		t.Fatalf("the system context is reviewed as it is: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	if v = b.until(statusWaiting, kickoff.PhasePrototype); v.Prototype == nil || stepStatuses(v) != "done done waiting todo" {
 		t.Fatalf("the prototype is reviewed as they are: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
@@ -227,6 +231,8 @@ func TestAChangedDescriptionReopensEveryStep(t *testing.T) {
 	b.mustReopen(kickoff.PhaseDescription, product+" Payments and refunds.")
 	v = b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, v.Docs[0].Text)
+	b.until(statusWaiting, kickoff.PhaseContext)
+	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.send("show the refund")
 	b.until(statusWaiting, kickoff.PhasePrototype)
@@ -287,11 +293,11 @@ func TestRedoEverything(t *testing.T) {
 
 	b.mustAnswer(answerEverything, "")
 	v := b.until(statusWaiting, kickoff.PhaseDescription)
-	if !v.StartOver || !v.Everything || !strings.Contains(v.Question, "Delete these files (5, of which 1") {
+	if !v.StartOver || !v.Everything || !strings.Contains(v.Question, "Delete these files (6, of which 1") {
 		t.Fatalf("want the question about the deletion: %+v", v)
 	}
 	inOrder(t, v.Notes, "These stay: docs/product.md, for you to edit", "docs/use-cases/UC-001-book.md", "Starting again deletes", "docs/prototype/index.html\n",
-		"docs/prototype/later.html (never committed to git, can't be restored)", "docs/prototype/new.html", "docs/use-cases/use-cases.md")
+		"docs/prototype/later.html (never committed to git, can't be restored)", "docs/prototype/new.html", "docs/use-cases/system-context.md", "docs/use-cases/use-cases.md")
 	for _, no := range []string{answerNo, answerStop} {
 		b.mustAnswer(no, "")
 		b.until(statusWaiting, kickoff.PhasePrototype) // later.html is not approved
@@ -304,13 +310,13 @@ func TestRedoEverything(t *testing.T) {
 	b.mustAnswer(answerYes, "")
 	for v = b.until(statusWaiting, kickoff.PhaseDescription); v.Question != ""; v = b.until(statusWaiting, kickoff.PhaseDescription) {
 	}
-	if stepStatuses(v) != "waiting todo todo" || strings.TrimSpace(v.Docs[0].Text) != product || v.PrototypeSet != 1 || len(v.Files) != 0 {
+	if stepStatuses(v) != "waiting todo todo todo" || strings.TrimSpace(v.Docs[0].Text) != product || v.PrototypeSet != 1 || len(v.Files) != 0 {
 		t.Fatalf("at the description again: %+v", v)
 	}
 	now := p.files()
 	for f := range before {
 		_, there := now[f]
-		if gone := strings.HasPrefix(f, "docs/prototype/") || f == "docs/use-cases/use-cases.md"; there == gone {
+		if gone := strings.HasPrefix(f, "docs/prototype/") || f == "docs/use-cases/use-cases.md" || f == "docs/use-cases/system-context.md"; there == gone {
 			t.Errorf("%s: still there %v", f, there)
 		}
 	}
@@ -372,7 +378,7 @@ func TestStartThePrototypeAgainWhenEverythingIsApproved(t *testing.T) {
 	b.startOver()
 	b.yes()
 	b.mustAnswer(answerNo, "")
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); stepStatuses(v) != "done waiting todo" {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); stepStatuses(v) != "done done waiting todo" {
 		t.Errorf("started again: %+v", v)
 	}
 }

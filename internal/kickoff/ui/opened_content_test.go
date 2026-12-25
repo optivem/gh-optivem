@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 
@@ -10,10 +11,10 @@ import (
 // An opened step has its own use cases, areas and agent steps, never those of
 // the step kickoff is at.
 func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtContext(t)
 	inputs := p.watch()
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhasePrototype)
+	b.until(statusWaiting, kickoff.PhaseContext)
 	wantPrototype := func(c content) {
 		t.Helper()
 		if c.Routes == nil || c.Routes.Actors[0].UseCases[0].Title != "Book Class" || len(c.RouteProblems) != 1 || c.Pages != nil || c.Problems != nil {
@@ -34,7 +35,7 @@ func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
 	}
 
 	gate := p.hold()
-	b.mustAnswer(answerNo, "")
+	b.mustAnswer(answerApprove, "")
 	b.working(kickoff.PhasePrototype)
 	(<-inputs).Steps(twoSteps)
 	b.wantWork(b.refresh(), ": "+twoStepsShown)
@@ -75,6 +76,8 @@ func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
 	b.mustReopen(kickoff.PhaseDescription, product+" Payments too.")
 	v = b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, v.Docs[0].Text)
+	b.until(statusWaiting, kickoff.PhaseContext)
+	b.mustAnswer(answerApprove, "")
 	b.wantWork(b.until(statusWaiting, kickoff.PhasePrototype), "done: ")
 
 	// The runs about prototype that were started again are forgotten.
@@ -84,7 +87,10 @@ func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
 	for v = b.until(statusWaiting, kickoff.PhaseDescription); v.Question != ""; v = b.until(statusWaiting, kickoff.PhaseDescription) {
 	}
 	b.mustAnswer(answerApprove, v.Docs[0].Text)
-	if v = b.until(statusWaiting, kickoff.PhasePrototype); v.Ended != "" || v.Routes != nil {
+	if v = b.until(statusWaiting, kickoff.PhaseContext); v.Ended != "" || v.Routes != nil {
 		t.Errorf("started again: %+v", v)
+	}
+	if code, body := b.request("GET", b.base+"/api/step?phase=prototype", b.secret, "", nil); code != http.StatusNotFound {
+		t.Errorf("the prototype that was deleted: %d %s", code, body)
 	}
 }

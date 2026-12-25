@@ -3,8 +3,6 @@ package kickoff
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -95,7 +93,7 @@ func TestRun_NoCommitThenALaterRunCommitsWhatWaits(t *testing.T) {
 	if q := between(out.String(), "What do you think", ">"); strings.Contains(q, "commit") || strings.Contains(out.String(), "Approving commits") {
 		t.Errorf("the question mentions a commit:\n%s", out.String())
 	}
-	if got := between(out.String(), "Approved prototype", "What do you think"); !strings.Contains(got, "Files left to commit:\n  docs/product.md\n  docs/prototype/index.html\n  docs/prototype/use-cases.json\n  gh-optivem-progress.yaml\n") {
+	if got := between(out.String(), "Approved prototype", "What do you think"); !strings.Contains(got, "Files left to commit:\n  gh-optivem-progress.yaml\n  docs/product.md\n  docs/prototype/index.html\n  docs/prototype/use-cases.json\n") {
 		t.Errorf("the files left to commit are not named:\n%s", got)
 	}
 
@@ -155,16 +153,16 @@ func TestRun_NoCommitWithoutATerminal(t *testing.T) {
 		}
 	}
 	run(false) // an unapproved description still stops the run
-	if _, err := os.Stat(filepath.Join(root, ProgressFile)); err == nil || len(fa.ran) != 0 {
+	if prog := mustLoadProgress(t, o.Layout); prog.Description != nil || len(fa.ran) != 0 {
 		t.Fatalf("went on without an approval: %v", fa.ran)
 	}
 	run(true) // the description only, then the prototype is made
-	if prog := mustLoadProgress(t, o.Layout); prog.Description == nil || len(prog.Approvals) != 0 {
+	if prog := mustLoadProgress(t, o.Layout); prog.Description == nil || len(prog.Approvals) != 1 {
 		t.Fatalf("progress %+v", prog)
 	}
 	run(true)
 	run(true)
-	if prog := mustLoadProgress(t, o.Layout); len(prog.Approvals) != 2 {
+	if prog := mustLoadProgress(t, o.Layout); len(prog.Approvals) != 3 {
 		t.Fatalf("progress %+v", prog)
 	}
 	if got := subjects(t, root); got != "scaffold" {

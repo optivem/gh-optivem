@@ -55,7 +55,7 @@ const questionViews = {
 
   // Nothing to review yet.
   empty(state) {
-    const what = { prototype: "The prototype appears here when the agent has made it. It is a throwaway prototype to agree on the screens, not the start of the product.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it." }[state.phase];
+    const what = { "system-context": "The users and the external systems of the product appear here when the agent has listed them. The next steps use only these.", prototype: "The prototype appears here when the agent has made it. It is a throwaway prototype to agree on the screens, not the start of the product.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it." }[state.phase];
     return { nodes: [h("p", { className: "big soft" }, state.chat && what ? what : "Working ...")] };
   },
 };

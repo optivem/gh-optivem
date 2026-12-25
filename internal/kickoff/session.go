@@ -92,6 +92,7 @@ func continuedRound(feedback string, changed []string) string {
 		files = "Read these again before you edit, and keep what was changed in them unless the feedback says otherwise:\n\n- " + strings.Join(changed, "\n- ")
 	}
 	return "The reviewer looked at the prototype and has new feedback. Apply it. All your earlier instructions still apply, also where you may write.\n\n" +
+		"Read the system context again first: its users and external systems can be others now.\n\n" +
 		"## Reviewer feedback\n\n" + strings.TrimSpace(feedback) + "\n\n" +
 		"## Prototype files that changed since the end of your last round\n\n" + files + "\n"
 }

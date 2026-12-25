@@ -300,13 +300,15 @@ func (p *Progress) descriptionApproved(l Layout) (bool, error) {
 
 // withNewPrototype is the progress after a new prototype took the place of none or
 // of the old one: it and the diagram need approval again, and the diagram
-// is made again when there is one. The approved description stays, and so do the
+// is made again when there is one. The approved description and system context stay, and so do the
 // use cases: their approvals hold as long as their files are the same.
 func (p *Progress) withNewPrototype(l Layout, ready bool) (Progress, error) {
 	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, DescriptionReopened: p.DescriptionReopened, PrototypeGenerated: ready,
 		UseCases: maps.Clone(p.UseCases), OldPrototype: slices.Clone(p.OldPrototype), Ticket: p.Ticket}
-	if a, ok := p.Approvals[legacyUseCases]; ok {
-		next.Approvals[legacyUseCases] = a
+	for _, stays := range []string{legacyUseCases, string(PhaseContext)} {
+		if a, ok := p.Approvals[stays]; ok {
+			next.Approvals[stays] = a
+		}
 	}
 	return next, next.prototypeChanged(l)
 }

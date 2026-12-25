@@ -15,6 +15,7 @@ type Phase string
 
 const (
 	PhaseDescription Phase = "description"
+	PhaseContext     Phase = "system-context"
 	PhasePrototype   Phase = "prototype"
 	PhaseDiagram     Phase = "use-case-diagram"
 )
@@ -27,11 +28,11 @@ const (
 )
 
 // Phases lists every phase in execution order.
-var Phases = []Phase{PhaseDescription, PhasePrototype, PhaseDiagram}
+var Phases = []Phase{PhaseDescription, PhaseContext, PhasePrototype, PhaseDiagram}
 
 // approvalPhases are the phases that end at a user checkpoint and store an
 // approval fingerprint in the progress file.
-var approvalPhases = []Phase{PhasePrototype, PhaseDiagram}
+var approvalPhases = []Phase{PhaseContext, PhasePrototype, PhaseDiagram}
 
 // NeedsApproval reports whether p ends at a stored user approval.
 func NeedsApproval(p Phase) bool {

@@ -126,10 +126,15 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 		}
 		return o.Commits.Dirty(paths)
 	}
-	paths := []string{ProgressFile, PrototypeDir}
 	prog, err := LoadProgress(o.Layout)
 	if err != nil {
 		return nil, err
+	}
+	paths := []string{ProgressFile, o.Layout.ContextFile()}
+	// The system context was written with the user's own mockups, so they go with
+	// it. What the prototype's agent made is not approved yet then.
+	if ph != PhaseContext || !prog.PrototypeByAgent {
+		paths = append(paths, PrototypeDir)
 	}
 	if ok, err := prog.descriptionApproved(o.Layout); err != nil {
 		return nil, err
@@ -139,7 +144,7 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	// An approval removes the chat about its step. While the file still holds
 	// messages about the other one, only "Commit and stop" commits it.
 	moved := []string{ChatFile}
-	if ph == PhasePrototype {
+	if ph != PhaseDiagram {
 		moved = append(moved, o.Layout.DiagramFile()) // "Redo everything" deletes it
 	} else {
 		paths = append(paths, o.Layout.DiagramFile())
@@ -190,8 +195,8 @@ func ignoredFiles(o Options, ph Phase) ([]string, error) {
 	failed := func(err error) ([]string, error) {
 		return nil, fmt.Errorf("check whether git ignores a %s file: %w", ph, err)
 	}
-	files := []string{ProductFile, ProgressFile}
-	if ph != PhasePrototype {
+	files := []string{ProductFile, ProgressFile, o.Layout.ContextFile()}
+	if ph != PhaseContext && ph != PhasePrototype {
 		files = append(files, o.Layout.DiagramFile())
 	}
 	found, err := walkFiles(o.Layout.Abs(PrototypeDir))
@@ -268,6 +273,11 @@ func unfinishedFiles(o Options, ph Phase) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list the unfinished %s files: %w", ph, err)
 	}
+	if ph == PhaseContext { // a prototype from before the step was opened again
+		if files, err = addDirty(o, files, PrototypeDir); err != nil {
+			return nil, fmt.Errorf("list the unfinished %s files: %w", ph, err)
+		}
+	}
 	if ph != PhaseDescription && !slices.Contains(files, ChatFile) {
 		chat, err := o.Commits.Dirty([]string{ChatFile})
 		if err != nil {
@@ -277,6 +287,17 @@ func unfinishedFiles(o Options, ph Phase) ([]string, error) {
 	}
 	slices.Sort(files)
 	return files, nil
+}
+
+// addDirty adds the uncommitted files under path that are not in files yet.
+func addDirty(o Options, files []string, path string) ([]string, error) {
+	more, err := o.Commits.Dirty([]string{path})
+	for _, f := range more {
+		if !slices.Contains(files, f) {
+			files = append(files, f)
+		}
+	}
+	return files, err
 }
 
 // commitUnfinished commits what "Commit and stop" was asked for, without an

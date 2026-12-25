@@ -1,7 +1,6 @@
 "use strict";
 // "Approve", at the top and outside the chat.
 
-const approveNames = { description: "Approve the description", prototype: "Approve the prototype", "use-case-diagram": "Approve the use case diagram" };
 let approveButton = null, approveAt = "";
 
 function drawApprove(state) {
@@ -10,7 +9,7 @@ function drawApprove(state) {
     drawOpened(state);
     return;
   }
-  const name = approveNames[state.phase];
+  const name = stepNames[state.phase] && "Approve " + stepNames[state.phase];
   const review = reviewing(state) || state.status === "waiting" && state.phase === "description" && !state.describe;
   const working = state.status === "running" && Boolean(state.chat);
   if (!name || !review && !working) {
@@ -25,8 +24,8 @@ function drawApprove(state) {
   }
   const blocking = working ? [] : blockingMessages(state);
   drawBlocked(state, blocking);
-  approveButton.disabled = working || blocking.length > 0;
-  approveButton.title = working ? "Wait until the agent is done" : "";
+  approveButton.disabled = working || blocking.length > 0 || contextBlocks(state);
+  approveButton.title = working ? "Wait until the agent is done" : contextBlocks(state) ? "Something does not fit the system context yet: see above the content" : "";
 }
 
 // approve asks for the approval. ignore are the messages it leaves behind.
@@ -37,7 +36,7 @@ function approve(ignore = []) {
     focusBox();
     return;
   }
-  const text = typedDescription(), what = approveNames[state.phase].replace("Approve ", "");
+  const text = typedDescription(), what = stepNames[state.phase];
   const without = ignore.length ? `The agent does not get ${ignore.length === 1 ? "1 message" : ignore.length + " messages"} it did not work on. ` : "";
   openAsk(state, {
     title: `Approve ${what}?`,

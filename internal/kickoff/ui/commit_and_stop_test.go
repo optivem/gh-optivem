@@ -85,7 +85,7 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 	if got := git(t, p.root, "status", "--porcelain"); got != "M own.txt\nA  staged.txt" {
 		t.Errorf("the user's own work was touched, or something was left out: %q", got)
 	}
-	if got := git(t, p.root, "show", "HEAD:"+kickoff.ProgressFile); strings.Contains(got, "approvals:") {
+	if got := git(t, p.root, "show", "HEAD:"+kickoff.ProgressFile); strings.Contains(got, "\n    prototype:") {
 		t.Errorf("an approval was recorded:\n%s", got)
 	}
 

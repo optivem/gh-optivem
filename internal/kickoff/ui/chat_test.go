@@ -257,7 +257,7 @@ func TestStoppingTheAgentKeepsTheMessage(t *testing.T) {
 	}
 	v := b.halted("show the seats")
 	wantMessages(t, v, "1 stopped: show the seats ! You stopped the agent.")
-	if v.Error != "" || len(v.Prototype) != 1 || stepStatuses(v) != "done waiting todo" {
+	if v.Error != "" || len(v.Prototype) != 1 || stepStatuses(v) != "done done waiting todo" {
 		t.Errorf("after the stop: %+v", v)
 	}
 	if out := p.opts.Stdout.(fmt.Stringer).String(); strings.Contains(out, "Kickoff failed") {
@@ -339,11 +339,11 @@ func TestDiagramMessagesSurviveTheApprovalOfThePrototype(t *testing.T) {
 // Nothing was made before the first run was stopped, so there is nothing to
 // review.
 func TestStoppingTheFirstRunCanBeStartedAgain(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtContext(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhasePrototype)
+	b.until(statusWaiting, kickoff.PhaseContext)
 	p.agents.set(func() { p.agents.gate = make(chan struct{}) })
-	b.mustAnswer(answerNo, "")
+	b.mustAnswer(answerApprove, "")
 	b.working(kickoff.PhasePrototype)
 	if code, body := b.halt(); code != http.StatusNoContent {
 		t.Fatalf("%d %s", code, body)

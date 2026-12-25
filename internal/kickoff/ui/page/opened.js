@@ -9,9 +9,7 @@ let openedAt = "";   // the question it was read at
 let opening = 0;     // the last request for a step
 let openedBar = "";  // what drawOpened shows now
 
-const stepNames = { description: "the description", prototype: "the prototype", "use-case-diagram": "the use case diagram" };
 const stepIn = (state, phase) => (state.steps || []).find((s) => s.phase === phase);
-const capital = (text) => text[0].toUpperCase() + text.slice(1);
 const questionOf = (state) => [state.ask, state.status].join("|");
 
 // shownState is the state with the opened step in place of kickoff's own.
@@ -24,7 +22,7 @@ function shownState(state) {
   }
   if (openedAt !== questionOf(state)) loadStep(opened.phase); // its files may be others now
   const change = Boolean(state.reopen) && stepIn(state, opened.phase)?.status === "done";
-  return { ...state, docs: null, prototype: null, written: null, routes: null, routeProblems: null, pages: null, problems: null,
+  return { ...state, docs: null, prototype: null, written: null, routes: null, routeProblems: null, pages: null, problems: null, context: null,
     agentSteps: null, ended: "", took: 0, ...opened, opened: true, change,
     status: state.status === "running" ? "running" : "waiting", chat: change && chatSteps.includes(opened.phase),
     describe: false, question: "", askZip: false, startOver: false, notes: "", files: null, next: null };
@@ -91,6 +89,7 @@ const reopenHint = (state) => (state.change ? `Sending a change reopens ${inWord
 function askChange(state, change, sent) {
   const names = approvedAgain(state.phase), one = names.length === 1;
   const then = { description: " The agent does not change them by itself: ask for a change where they no longer fit the description.",
+    "system-context": " The agents do not change the later steps by themselves: ask for a change where they no longer fit.",
     prototype: " The use case diagram is made again from the changed prototype." }[state.phase] || "";
   openAsk(state, {
     title: `Change ${stepNames[state.phase]}?`,

@@ -99,7 +99,7 @@ func TestRedoEverything_NeedsAYesAndGoesOnInTheTerminal(t *testing.T) {
 	}
 	o.Approve = true
 	run(t, o)
-	if prog := mustLoadProgress(t, o.Layout); prog.DescriptionReopened || strings.Join(fa.ran, " ") != AgentPrototyper {
+	if prog := mustLoadProgress(t, o.Layout); prog.DescriptionReopened || strings.Join(fa.ran, " ") != AgentContextWriter {
 		t.Errorf("after --approve: %+v, agents %v", prog, fa.ran)
 	}
 }

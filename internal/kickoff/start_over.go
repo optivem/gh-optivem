@@ -104,8 +104,9 @@ func typedPath(s string) string {
 	return s
 }
 
-// offerOwnMockups asks about the user's own mockups when the prototype step has
-// none yet, and puts them in place.
+// offerOwnMockups asks about the user's own mockups before the system context is
+// written, whose agent reads them, and puts them in place. It asks nothing when
+// there are some.
 func offerOwnMockups(o Options, prog *Progress) (stop bool, err error) {
 	files, err := walkFiles(o.Layout.Abs(PrototypeDir))
 	if err != nil || len(files) > 0 {
@@ -371,7 +372,7 @@ func committedPrototype(root string, also ...string) (committed, changed map[str
 
 // replacePrototype moves the old prototype aside, puts the user's own in their
 // place, records that every later step has to run again, and only then deletes
-// the old ones. With everything, the diagram goes too and the description is
+// the old ones. With everything, the system context and the diagram go too and the description is
 // open again. A failure on the way puts everything back. When there is something
 // else to delete than the user has seen, it is errDeletionChanged.
 func replacePrototype(o Options, prog *Progress, m ownMockups, everything bool, seen *deletion) (err error) {
@@ -412,8 +413,10 @@ func replacePrototype(o Options, prog *Progress, m ownMockups, everything bool, 
 		}
 	}
 	if everything {
-		if err := move(l.Abs(l.DiagramFile()), filepath.Join(aside, "diagram.md")); err != nil {
-			return err
+		for i, rel := range []string{l.ContextFile(), l.DiagramFile()} {
+			if err := move(l.Abs(rel), filepath.Join(aside, fmt.Sprintf("diagram-%d.md", i))); err != nil {
+				return err
+			}
 		}
 	}
 	// The next agent run begins a new session: the old one knows the old prototype.
@@ -433,6 +436,7 @@ func replacePrototype(o Options, prog *Progress, m ownMockups, everything bool, 
 	}
 	if everything {
 		next.Description, next.DescriptionReopened = nil, true
+		delete(next.Approvals, string(PhaseContext))
 	}
 	if err := next.Save(l); err != nil {
 		return err

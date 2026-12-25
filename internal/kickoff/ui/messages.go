@@ -146,7 +146,7 @@ func (s *session) deliver(agent clauderun.Deliverer, m message) {
 	if gone {
 		return
 	}
-	err = agent.Deliver(strconv.Itoa(m.ID), m.duringRun(s.layout.DiagramFile()))
+	err = agent.Deliver(strconv.Itoa(m.ID), m.duringRun(s.layout))
 	if err != nil && !errors.Is(err, clauderun.ErrInputClosed) {
 		fmt.Fprintf(s.out, "Message %d waits for the agent's next run: it could not be sent to the running one (%v).\n", m.ID, err)
 	}
@@ -330,7 +330,7 @@ func (s *session) takeQueued(ph kickoff.Phase, ids []int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return s.chat.feedback(s.layout.DiagramFile(), ph), nil
+	return s.chat.feedback(ph), nil
 }
 
 // sending is the numbers of the messages the agent of ph has or gets next; of
@@ -351,7 +351,7 @@ func (s *session) sending(ph kickoff.Phase) []int {
 func (s *session) sendingFeedback(ph kickoff.Phase) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.chat.feedback(s.layout.DiagramFile(), ph)
+	return s.chat.feedback(ph)
 }
 
 // endRun ends the run of the agent of ph, or of any agent with "", also one

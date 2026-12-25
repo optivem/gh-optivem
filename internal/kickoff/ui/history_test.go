@@ -84,11 +84,11 @@ func TestAFailureLeavesNoOtherStepRunning(t *testing.T) {
 	b.prototype()
 	p.agents.set(func() { p.agents.fail = errors.New("no network") })
 	b.mustAnswer(answerApprove, "")
-	if v := b.until(statusFailed, kickoff.PhaseDiagram); stepStatuses(v) != "done done failed" {
+	if v := b.until(statusFailed, kickoff.PhaseDiagram); stepStatuses(v) != "done done done failed" {
 		t.Errorf("failed: %s", stepStatuses(v))
 	}
 	b.mustAnswer(answerStop, "")
-	if v := b.until(statusStopped, ""); stepStatuses(v) != "done done waiting" {
+	if v := b.until(statusStopped, ""); stepStatuses(v) != "done done done waiting" {
 		t.Errorf("stopped: %s", stepStatuses(v))
 	}
 	if err := b.ended(); err == nil || !strings.Contains(err.Error(), "no network") {
@@ -109,11 +109,11 @@ func TestAFailedStartAgainLeavesNoOtherStepRunning(t *testing.T) {
 	link(t, moved, prototype)
 	b.mustAnswer(answerOver, "")
 	v := b.until(statusFailed, kickoff.PhasePrototype)
-	if !strings.Contains(v.Error, "is a link") || stepStatuses(v) != "done failed todo" {
+	if !strings.Contains(v.Error, "is a link") || stepStatuses(v) != "done done failed todo" {
 		t.Errorf("failed: %s, %s", stepStatuses(v), v.Error)
 	}
 	b.mustAnswer(answerStop, "")
-	if v := b.until(statusStopped, ""); stepStatuses(v) != "done waiting todo" {
+	if v := b.until(statusStopped, ""); stepStatuses(v) != "done done waiting todo" {
 		t.Errorf("stopped: %s", stepStatuses(v))
 	}
 }

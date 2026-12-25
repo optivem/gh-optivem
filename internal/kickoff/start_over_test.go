@@ -135,7 +135,7 @@ func TestStartOver_RefusedPrototypeChangeNothing(t *testing.T) {
 			if got := treeOf(t, root); !maps.Equal(got, before) || len(fa.ran) != 0 {
 				t.Errorf("something changed: %v, agents %v", got, fa.ran)
 			}
-			if prog := mustLoadProgress(t, o.Layout); len(prog.Approvals) != 2 {
+			if prog := mustLoadProgress(t, o.Layout); len(prog.Approvals) != 3 {
 				t.Errorf("approvals dropped: %v", prog.Approvals)
 			}
 		})
@@ -229,7 +229,7 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 	}
 	prog := mustLoadProgress(t, o.Layout)
 	// What was written of the use cases is as it was: approved or not.
-	if len(prog.Outdated) != 0 || len(prog.Approvals) != 2 || prog.UseCases["UC-001"].By != "tester" || !slices.Equal(prog.OldPrototype, []string{"UC-002"}) {
+	if len(prog.Outdated) != 0 || len(prog.Approvals) != 3 || prog.UseCases["UC-001"].By != "tester" || !slices.Equal(prog.OldPrototype, []string{"UC-002"}) {
 		t.Errorf("progress %+v", prog)
 	}
 	assertFiles(t, root, map[string]string{
@@ -345,14 +345,15 @@ func TestMockupStep_AsksAboutOwnMockups(t *testing.T) {
 		typed  string
 		agents string
 	}{
-		"none":     {[]bool{false}, "\n", AgentPrototyper},
-		"as is":    {[]bool{true, true}, folder + "\n\n", ""},
-		"build on": {[]bool{true, false}, folder + "\n\n", AgentPrototyper},
+		"none":     {[]bool{false}, "y\n\n", AgentContextWriter + "," + AgentPrototyper},
+		"as is":    {[]bool{true, true}, folder + "\ny\n\n", AgentContextWriter},
+		"build on": {[]bool{true, false}, folder + "\ny\n\n", AgentContextWriter + "," + AgentPrototyper},
 		"stop":     {[]bool{true}, "\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
 			o, fa, root := newCommitFlow(t, &out, "")
+			withoutContext(t, root)
 			write(t, root, ProductFile, goodDescription)
 			o = attended(o, &out, "y\n"+tc.typed, tc.yesNo...)
 			if err := Run(context.Background(), o); err != nil {
@@ -421,10 +422,13 @@ func TestPrototypePlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
 				t.Fatal(err)
 			}
 			prog := mustLoadProgress(t, o.Layout)
-			if asked { // the question needs a step with no approval
-				prog.Invalidate(PhasePrototype)
+			if asked { // the question comes before the system context is made
+				if err := os.Remove(o.Layout.Abs(o.Layout.ContextFile())); err != nil {
+					t.Fatal(err)
+				}
+				prog.Invalidate(PhaseContext)
 				prog.PrototypeGenerated = false
-				o = attended(o, &out, folder+"\n\n", true, true)
+				o = attended(o, &out, folder+"\ny\n\n", true, true)
 			} else {
 				o.Mockups, o.MockupsAsIs = folder, true
 			}
@@ -435,7 +439,7 @@ func TestPrototypePlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
 				t.Fatal(err)
 			}
 			prog = mustLoadProgress(t, o.Layout)
-			if !slices.Equal(prog.Outdated, []Phase{PhaseDiagram}) || len(prog.Approvals) != 0 || !prog.PrototypeGenerated || len(fa.ran) != 0 {
+			if !slices.Equal(prog.Outdated, []Phase{PhaseDiagram}) || len(prog.Approvals) != 1 || !prog.PrototypeGenerated || slices.Contains(fa.ran, AgentPrototyper) {
 				t.Errorf("progress %+v, agents %v", prog, fa.ran)
 			}
 		})

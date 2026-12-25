@@ -43,6 +43,7 @@ type content struct {
 	Written   []string        `json:"written,omitempty"`
 	routesView
 	diagramPages
+	contextView
 	agentWork // the last run at this step; only getStep fills it
 }
 
@@ -66,7 +67,7 @@ func (s *session) contentOf(ph kickoff.Phase) (content, error) {
 	if v.Mark == "" {
 		return content{}, errNothingMade
 	}
-	c := content{Phase: ph, Docs: v.Docs, Prototype: v.Prototype, Mark: v.Mark, routesView: v.routesView, diagramPages: v.diagramPages}
+	c := content{Phase: ph, Docs: v.Docs, Prototype: v.Prototype, Mark: v.Mark, routesView: v.routesView, diagramPages: v.diagramPages, contextView: v.contextView}
 	var err error
 	if ph == kickoff.PhaseDiagram {
 		c.Written, err = kickoff.WrittenUseCases(s.layout)
@@ -247,6 +248,6 @@ func (s *session) showReopened(next *view, ph kickoff.Phase) {
 	next.Chat = true
 	if err := s.fillMade(next); err != nil { // the run reads them too, and reports it
 		next.Prototype, next.Docs, next.Mark = nil, nil, ""
-		next.routesView, next.diagramPages = routesView{}, diagramPages{}
+		next.routesView, next.diagramPages, next.contextView = routesView{}, diagramPages{}, contextView{}
 	}
 }

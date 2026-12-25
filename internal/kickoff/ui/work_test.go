@@ -65,14 +65,14 @@ var twoSteps = []clauderun.Step{{Name: "Read", State: clauderun.StepCompleted}, 
 const twoStepsShown = "Read completed, Draw in_progress"
 
 func TestTheAgentsStepsAreShown(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtContext(t)
 	inputs := p.watch()
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhasePrototype)
+	b.until(statusWaiting, kickoff.PhaseContext)
 
 	// The first run, before there are prototype.
 	gate := p.hold()
-	b.mustAnswer(answerNo, "")
+	b.mustAnswer(answerApprove, "")
 	v := b.working(kickoff.PhasePrototype)
 	b.wantWork(v, ": ")
 	(<-inputs).Steps(twoSteps)

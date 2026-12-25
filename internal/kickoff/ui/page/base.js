@@ -7,7 +7,10 @@ const $ = (id) => document.getElementById(id);
 let current = {};  // the newest state from the server
 const drafts = {}; // text per step that is only on this page
 
-const chatSteps = ["prototype", "use-case-diagram"]; // the steps an agent works on
+const stepNames = { description: "the description", "system-context": "the system context", prototype: "the prototype", "use-case-diagram": "the use case diagram" };
+const capital = (text) => text[0].toUpperCase() + text.slice(1);
+const nameOfStep = (phase) => capital(stepNames[phase].replace("the ", ""));
+const chatSteps = ["system-context", "prototype", "use-case-diagram"]; // the steps an agent works on
 
 function h(tag, props, ...children) {
   const el = Object.assign(document.createElement(tag), props);

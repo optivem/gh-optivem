@@ -92,12 +92,12 @@ func (f *fakeTickets) note(t *Ticket) {
 }
 
 const (
-	stDescription  = "open | waiting for approval | not started | not started"
-	stPrototypeRun = "open | done | in progress | not started"
-	stPrototype    = "open | done | waiting for approval | not started"
-	stDiagramRun   = "open | done | done | in progress"
-	stDiagram      = "open | done | done | waiting for approval"
-	stDone         = "closed | done | done | done"
+	stDescription  = "open | waiting for approval | done | not started | not started"
+	stPrototypeRun = "open | done | done | in progress | not started"
+	stPrototype    = "open | done | done | waiting for approval | not started"
+	stDiagramRun   = "open | done | done | done | in progress"
+	stDiagram      = "open | done | done | done | waiting for approval"
+	stDone         = "closed | done | done | done | done"
 )
 
 func wantHistory(t *testing.T, f *fakeTickets, want ...string) {
@@ -122,7 +122,7 @@ func TestProgressTicket_FollowsTheWholeFlow(t *testing.T) {
 	o = nextRun(o, f, "y\nmake it blue\ny\ny\n")
 	o.Description.Prompt = func() (string, error) { return goodDescription, nil }
 	run(t, o)
-	wantHistory(t, f, "open | in progress | not started | not started", stDescription, stPrototypeRun, stPrototype, stPrototypeRun, stPrototype, stDiagramRun, stDiagram, stDone)
+	wantHistory(t, f, "open | in progress | not started | not started | not started", stDescription, stPrototypeRun, stPrototype, stPrototypeRun, stPrototype, stDiagramRun, stDiagram, stDone)
 	if len(f.tickets) != 1 || !strings.Contains(out.String(), "Created the progress ticket acme/shop#1: https://github.com/acme/shop#1") || !strings.Contains(out.String(), "Closed the progress ticket acme/shop#1.") {
 		t.Errorf("%d tickets\n%s", len(f.tickets), out.String())
 	}
@@ -298,7 +298,7 @@ func TestProgressTicket_AnEditedDescriptionKeepsTheLaterSteps(t *testing.T) {
 	}
 	write(t, f.Layout.Root, ProductFile, goodDescription+"\nAlso for schools.\n")
 	run(t, nextRun(f.Options, tickets, "\n")) // stopped at the description
-	wantHistory(t, tickets, "open | waiting for approval | done | done")
+	wantHistory(t, tickets, "open | waiting for approval | done | done | done")
 	run(t, nextRun(f.Options, tickets, "y\n"))
 	wantHistory(t, tickets, stDone)
 }
@@ -348,7 +348,7 @@ func TestProgressTicket_NoCommitNamesTheFile(t *testing.T) {
 	write(t, root, ProductFile, goodDescription)
 	o.NoCommit = true
 	run(t, nextRun(o, &fakeTickets{}, "y\n\n"))
-	if got := subjects(t, root); got != "scaffold" || !strings.Contains(out.String(), "Files left to commit:\n  docs/product.md\n  "+ProgressFile+"\n") {
+	if got := subjects(t, root); got != "scaffold" || !strings.Contains(out.String(), "Files left to commit:\n  "+ProgressFile+"\n  docs/product.md\n") {
 		t.Errorf("commits %q\n%s", got, out.String())
 	}
 }

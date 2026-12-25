@@ -108,7 +108,7 @@ func TestFingerprintStableAcrossLineEndingsAndChangesOnEdit(t *testing.T) {
 }
 
 func TestParseRedoPhase(t *testing.T) {
-	for _, ok := range []string{"prototype", "use-case-diagram"} {
+	for _, ok := range []string{"system-context", "prototype", "use-case-diagram"} {
 		if _, err := ParseRedoPhase(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
@@ -128,10 +128,19 @@ func TestParseRedoPhase(t *testing.T) {
 	}
 }
 
+// contextFile is a system context that fits goodRoutes and useCaseDiagram.
+var contextFile = spec.SystemContext{Users: []spec.SystemContextEntry{{Name: "Member", What: "books classes"}, {Name: "Customer", What: "orders"}}}.Render()
+
+// approved is the progress with the system context and phases approved.
 func approved(t *testing.T, l Layout, phases ...Phase) *Progress {
 	t.Helper()
+	if there, err := fileExists(l.Abs(l.ContextFile())); err != nil {
+		t.Fatal(err)
+	} else if !there {
+		write(t, l.Root, l.ContextFile(), contextFile)
+	}
 	p := &Progress{Approvals: map[string]Approval{}}
-	for _, ph := range phases {
+	for _, ph := range append([]Phase{PhaseContext}, phases...) {
 		if err := p.Approve(l, ph, "tester", time.Unix(0, 0)); err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +164,7 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 
 	prog := approved(t, l, PhasePrototype, PhaseDiagram)
 	st, _ = Detect(l, prog)
-	if st.Next != "" || len(st.Statuses) != 3 {
+	if st.Next != "" || len(st.Statuses) != 4 {
 		t.Fatalf("all approved: next=%q\n%s", st.Next, st.Describe())
 	}
 
@@ -192,10 +201,10 @@ func TestProgressSaveLoadAndInvalidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err := LoadProgress(l)
-	if err != nil || len(loaded.Approvals) != 2 {
+	if err != nil || len(loaded.Approvals) != 3 {
 		t.Fatalf("loaded=%v err=%v", loaded, err)
 	}
-	loaded.Invalidate(PhasePrototype)
+	loaded.Invalidate(PhaseContext)
 	if len(loaded.Approvals) != 0 {
 		t.Fatalf("invalidate must drop later approvals too: %v", loaded.Approvals)
 	}
@@ -329,6 +338,8 @@ func newFlowOptions(t *testing.T, root string, out *bytes.Buffer) (Options, *fak
 	fa := &fakeAgents{root: root}
 	fa.onRun = func(name string) {
 		switch name {
+		case AgentContextWriter:
+			write(t, root, Layout{}.ContextFile(), contextFile)
 		case AgentPrototyper:
 			write(t, root, "docs/prototype/index.html", "proto")
 			write(t, root, RoutesFile, goodRoutes)
@@ -381,7 +392,7 @@ func TestRunNonInteractiveStopsAtEachCheckpointAndResumes(t *testing.T) {
 	if err := Run(ctx, o); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(fa.ran, ",") != AgentPrototyper {
+	if strings.Join(fa.ran, ",") != AgentContextWriter {
 		t.Fatalf("first run ran %v", fa.ran)
 	}
 	o.Description = DescriptionInput{}
@@ -391,10 +402,12 @@ func TestRunNonInteractiveStopsAtEachCheckpointAndResumes(t *testing.T) {
 		t.Fatalf("re-run must not regenerate: ran=%v err=%v", fa.ran, err)
 	}
 	o.Approve = true
-	if err := Run(ctx, o); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := Run(ctx, o); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if strings.Join(fa.ran, ",") != AgentPrototyper+","+AgentDiagramWriter {
+	if strings.Join(fa.ran, ",") != AgentContextWriter+","+AgentPrototyper+","+AgentDiagramWriter {
 		t.Fatalf("after approve ran %v", fa.ran)
 	}
 	if _, err := os.Stat(filepath.Join(root, ProgressFile)); err != nil {
@@ -421,7 +434,7 @@ func TestRunRedoDropsLaterApprovalsAndRegenerates(t *testing.T) {
 		t.Fatalf("redo must regenerate the prototype only: %v", fa.ran)
 	}
 	loaded, _ := LoadProgress(l)
-	if len(loaded.Approvals) != 0 {
+	if len(loaded.Approvals) != 1 { // the system context
 		t.Fatalf("approvals after redo: %v", loaded.Approvals)
 	}
 }
@@ -469,7 +482,7 @@ func TestRunGreeterLayoutEndToEnd(t *testing.T) {
 	write(t, root, Layout{}.sampleUseCaseFile(), shopSample(t))
 	o.Description = DescriptionInput{Text: goodDescription}
 	ctx := context.Background()
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		o.Approve = true
 		if err := Run(ctx, o); err != nil {
 			t.Fatalf("run %d: %v\n%s", i, err, out.String())

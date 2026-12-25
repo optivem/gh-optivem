@@ -49,7 +49,7 @@ function showMessage(id) {
 // whereOf says what a message is about.
 function whereOf(m) {
   const names = (m.targets || []).map((t) => t.label || "A place on the image").join(", ");
-  const page = m.step === "prototype" ? (m.page ? titleOfPage(m.page) : "The prototype") : "Use case diagram";
+  const page = m.step === "prototype" ? (m.page ? titleOfPage(m.page) : "The prototype") : nameOfStep(m.step);
   return (names || "Whole page") + " · " + page;
 }
 

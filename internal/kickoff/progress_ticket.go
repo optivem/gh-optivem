@@ -165,10 +165,10 @@ func sameText(a, b string) bool {
 	return plain(a) == plain(b)
 }
 
-// progressTicketBody renders the three steps with the flow at ph. A later step
+// progressTicketBody renders the steps with the flow at ph. A later step
 // can be done already: an edited description does not undo its approval.
 func progressTicketBody(st State, ph Phase, waiting bool) string {
-	names := map[Phase]string{PhaseDescription: "Description", PhasePrototype: "Prototype", PhaseDiagram: "Use case diagram"}
+	names := map[Phase]string{PhaseDescription: "Description", PhaseContext: "System context", PhasePrototype: "Prototype", PhaseDiagram: "Use case diagram"}
 	at := slices.Index(Phases, ph)
 	if ph == "" {
 		at = len(Phases)

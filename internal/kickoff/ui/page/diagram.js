@@ -1,5 +1,5 @@
 "use strict";
-// The use case diagram in the middle: one area of it, or a list, with a drawing
+// The system context or the use case diagram in the middle: one area of it, or a list, with a drawing
 // of the diagram. diagram_pages.js makes these pages of the file.
 // Every use case, actor, table row and list item is a part the user can point
 // at. The left navigation is in nav_diagram.js.
@@ -222,6 +222,9 @@ function flowchart(lines) {
 // system's use cases in the middle, the other systems on the right.
 function drawing(lines, register) {
   const { nodes, edges, title, unread } = flowchart(lines);
+  // The system context has the system itself as one box in the middle.
+  const system = nodes.find((n) => n.id === "system" && !n.inside);
+  if (system) system.inside = true;
   if (!nodes.some((n) => n.inside)) return null;
   const svg = (tag, attrs, ...children) => {
     const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -234,8 +237,8 @@ function drawing(lines, register) {
   const columns = [[left, nodes.filter((n) => !n.inside && starts.has(n))], [middle, nodes.filter((n) => n.inside)], [right, nodes.filter((n) => !n.inside && !starts.has(n))]];
   const rows = Math.max(...columns.map(([, c]) => c.length));
   const total = rows * row + 60;
-  const picture = svg("svg", { viewBox: `0 0 ${right + width + 20} ${total}`, width: right + width + 20, role: "group", "aria-label": "Use case diagram" });
-  picture.append(svg("rect", { class: "frame", x: middle - 25, y: 5, width: width + 90, height: total - 10, rx: 6 }), svg("text", { x: middle - 12, y: 25 }, title));
+  const picture = svg("svg", { viewBox: `0 0 ${right + width + 20} ${total}`, width: right + width + 20, role: "group", "aria-label": system ? "System context diagram" : "Use case diagram" });
+  if (!system) picture.append(svg("rect", { class: "frame", x: middle - 25, y: 5, width: width + 90, height: total - 10, rx: 6 }), svg("text", { x: middle - 12, y: 25 }, title));
   for (const [x, column] of columns) column.forEach((n, i) => { n.x = x; n.y = 40 + ((rows - column.length) * row) / 2 + i * row; });
   const boxes = svg("g", {});
   for (const n of nodes) {
@@ -249,7 +252,7 @@ function drawing(lines, register) {
       svg("title", {}, n.text));
     // The areas have a diagram each, so the name holds what is the same in all
     // of them: the number of the use case, or the text.
-    register(box, (n.inside ? "use case " : "actor ") + ((n.id + " " + n.text).match(/\bUC-\d+\b/)?.[0] || n.text), n.text, true);
+    register(box, (n === system ? "" : n.inside ? "use case " : "actor ") + ((n.id + " " + n.text).match(/\bUC-\d+\b/)?.[0] || n.text), n.text, true);
     boxes.append(box);
   }
   for (const { a, b, text } of edges) {

@@ -33,6 +33,8 @@ main { position: relative; flex: 1; min-height: 0; display: grid; grid-template-
 #tools a { color: var(--blue); }
 #tools p { flex: 1 1 200px; }
 #notes { white-space: pre-wrap; max-height: 6rem; overflow-y: auto; }
+#context { max-height: 11rem; overflow-y: auto; }
+#context p, #context ul { margin: 0 0 8px; }
 .toggle { display: flex; padding: 3px; border-radius: 10px; background: #fff; }
 .toggle button { border: 0; background: none; }
 .toggle [aria-pressed="true"] { background: var(--ink); color: #fff; }

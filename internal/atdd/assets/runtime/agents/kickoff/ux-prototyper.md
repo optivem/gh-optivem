@@ -8,6 +8,7 @@ You are the UX prototype writer. Turn the product description into a dynamic HTM
 ## Inputs
 
 - Product description: `${description-path}`. Read it first.
+- Approved system context: `${context-path}`: every kind of user and every external system of the product. Use only these, with exactly these names.
 - Output folder: `${prototype-output-dir}/`. Create it when it does not exist. Everything you write goes here and nowhere else, except the replies file below.
 - Existing prototype: `${prototype-dir}` (`(none)` when there is none yet). When it is a folder, read every file in it first (view the images, read the HTML): any files already there are the user's own design.
 - Replies file: `${replies-path}`. Write it only when the feedback holds numbered messages that ask for a reply; the feedback then says how.
@@ -27,7 +28,7 @@ ${feedback}
 - Show a small bar on every page, marked "Prototype only", to switch between the actors and to reset the sample data.
 - Cover the normal path, and also the edge and empty states a real user will meet: empty lists, validation errors, unavailable external services, no-permission views. Reach them the way a user would (an empty required field shows its error). Also make each one directly openable from `screens.html`, as its own screen or with a query parameter (e.g. `new-order.html?state=errors`), including those a user can't trigger, such as an unavailable service.
 - Screen labels and copy follow the language of the description. File names are English kebab-case.
-- Name each actor and external system the screens imply in an HTML comment at the top of the relevant screen (`<!-- actor: Customer -->`, `<!-- external system: Payment provider -->`), so the next phase can trace use cases to screens.
+- Name each actor and external system of a screen in an HTML comment at the top of it (`<!-- actor: Customer -->`, `<!-- external system: Payment Provider -->`), so the next phase can trace use cases to screens. Take the names from the system context, letter for letter, and leave the comment out where there is none. The command compares them with the system context. When a screen, one of the user's mockups or the feedback needs a user or external system that is not in it, never leave it out or take another one silently: name it in the comment and in your final message, so the reviewer can add it to the system context.
 
 ## Existing files
 
@@ -57,7 +58,7 @@ Also write `${prototype-output-dir}/use-cases.json`: every kind of user of the p
 }
 ```
 
-- List every use case the screens support, under the kind of user who does it. `name` is the actor of the `<!-- actor: ... -->` comments. `title` is a verb phrase for the user's goal, in English and without a number.
+- List every use case the screens support, under the kind of user who does it. `name` is the user of the system context, as in the `<!-- actor: ... -->` comments. `title` is a verb phrase for the user's goal, in English and without a number.
 - A route starts at the screen where the user begins and ends at the screen that shows the result. `screen` is the file name, with a query only when the screen must open in that state.
 - `clicks` are the parts to click on that screen, in order; the last one leads to the next screen of the route. Only the last screen may have none.
 - `element` is the `id` of the part, without `#`, in the HTML of that screen's own file. Give every part a route clicks an `id`. When a script makes the part, such as a row of a list, use the `id` of the element in the HTML that holds it. `label` is what the user reads on it, or a few words that say what to click.

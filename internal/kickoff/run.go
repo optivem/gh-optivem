@@ -49,8 +49,7 @@ type Options struct {
 
 	Description DescriptionInput
 	// Mockups is a folder or .zip file of the user's own mockups (images or
-	// HTML), copied to docs/prototype before the first phase; the prototype and use
-	// case diagram agents read them. Empty means none given.
+	// HTML), copied to docs/prototype before the first phase; the agents read them. Empty means none given.
 	Mockups     string
 	MockupsAsIs bool // use Mockups as they are: no agent runs on them
 	// MockupsAsked says that the user was asked about their own mockups already.
@@ -135,10 +134,10 @@ func Run(ctx context.Context, o Options) error {
 		if err == nil && !stop && st.Next != "" {
 			o.showProgress(ctx, prog, st.Next, st.Status(st.Next).Generated)
 		}
-		if err == nil && !stop && askMockups && st.Next == PhasePrototype && !st.Status(PhasePrototype).Generated {
+		if err == nil && !stop && askMockups && st.Next == PhaseContext && !st.Status(PhaseContext).Generated {
 			askMockups = false
 			if stop, err = offerOwnMockups(o, prog); err == nil && !stop {
-				continue // the answer may have made the prototype ready for approval
+				continue // the mockups are there now
 			}
 		}
 		if err == nil && !stop {
@@ -262,7 +261,10 @@ func runDescription(o Options) error {
 }
 
 func agentFor(ph Phase) string {
-	if ph == PhasePrototype {
+	switch ph {
+	case PhaseContext:
+		return AgentContextWriter
+	case PhasePrototype:
 		return AgentPrototyper
 	}
 	return AgentDiagramWriter
@@ -274,6 +276,7 @@ func agentVars(l Layout, feedback string) map[string]string {
 	}
 	return map[string]string{
 		"description-path":     ProductFile,
+		"context-path":         l.ContextFile(),
 		"diagram-path":         l.DiagramFile(),
 		"use-cases-dir":        l.UseCasesRel(),
 		"prototype-dir":        prototypeVar(l),
@@ -287,13 +290,15 @@ func reviewHint(l Layout, ph Phase) string {
 	switch ph {
 	case PhaseDescription:
 		return "Review your description in " + ProductFile + "."
+	case PhaseContext:
+		return "Review " + l.ContextFile() + ": the users, the external systems and the diagram of them around the system. The next steps use only these."
 	case PhasePrototype:
 		if _, err := os.Stat(l.Abs(PrototypeDir + "/index.html")); err != nil { // the user's own need not have one
 			return "Review the prototype in " + PrototypeDir + "/."
 		}
 		return "Open " + PrototypeDir + "/index.html in a browser and click through the prototype. It is a throwaway prototype to agree on the screens, not the start of the product."
 	}
-	return "Review " + l.DiagramFile() + ": the use case table, the diagram of each area and the external systems."
+	return "Review " + l.DiagramFile() + ": the use case table and the diagram of each area."
 }
 
 // runApprovalPhase generates the phase output when needed, then reaches the
@@ -312,14 +317,24 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 		return false, err
 	}
 
-	problem := "" // why the last answer did nothing
+	problem := "" // why the last answer did nothing, or what changed the files
 	for {
+		note, err := drawFromLists(o, ph)
+		if err != nil {
+			return false, err
+		}
+		if problem == "" {
+			problem = note
+		}
 		o.showProgress(ctx, prog, ph, true)
 		fmt.Fprintf(o.Stdout, "\n%s\n", reviewHint(o.Layout, ph))
 		if err := sayWrittenUseCases(o, ph); err != nil {
 			return false, err
 		}
 		if err := sayRouteProblems(o, ph); err != nil {
+			return false, err
+		}
+		if err := sayContextCheck(o, ph); err != nil {
 			return false, err
 		}
 		shown, err := showFilesToApprove(o, ph)
@@ -359,6 +374,16 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 			fmt.Fprintln(o.Stdout, "Stopped. Re-run `gh optivem kickoff` to continue.")
 			return true, nil
 		case AnswerApprove:
+			if _, err := drawFromLists(o, ph); err != nil {
+				return false, err
+			}
+			if blocks, err := contextBlocks(o.Layout, ph); err != nil {
+				return false, err
+			} else if blocks != "" {
+				problem = "Nothing is approved yet: " + blocks
+				fmt.Fprintln(o.Stdout, problem)
+				continue
+			}
 			if ok, err := stillListed(o, ph, shown); err != nil {
 				return false, err
 			} else if ok {
@@ -462,7 +487,17 @@ func remakeDiagram(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 
 // runPhaseAgent runs the phase's agent with feedback.
 func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
+	if _, err := drawFromLists(o, ph); err != nil { // says what a change by hand becomes
+		return err
+	}
 	o.showProgress(ctx, prog, ph, false)
+	if ph == PhaseContext {
+		problems, err := listProblems(o.Layout, ph)
+		if err != nil {
+			return err
+		}
+		feedback = strings.TrimSpace(feedback + problems)
+	}
 	if ph == PhaseDiagram && !strings.Contains(feedback, keepNumbers) {
 		written, err := WrittenUseCases(o.Layout)
 		if err != nil {
@@ -488,6 +523,9 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 		run = notingTheAgent(o.Layout, prog, run)
 	}
 	if err := run(); err != nil {
+		return err
+	}
+	if _, err := Redraw(o.Layout, ph); err != nil { // what the agent left is expected not to fit
 		return err
 	}
 	if ph == PhasePrototype && !prog.PrototypeGenerated {
@@ -539,6 +577,14 @@ func approve(o Options, prog *Progress, ph Phase) error {
 	if o.User == "" {
 		return errNoApprover
 	}
+	if _, err := drawFromLists(o, ph); err != nil {
+		return err
+	}
+	if blocks, err := contextBlocks(o.Layout, ph); err != nil {
+		return err
+	} else if blocks != "" {
+		return fmt.Errorf("%s is not approved: %s", ph, blocks)
+	}
 	if ph == PhasePrototype {
 		if lost, err := lostRoutes(o.Layout, prog); err != nil || lost != nil {
 			return errors.Join(err, notApprovable(lost))
@@ -547,6 +593,11 @@ func approve(o Options, prog *Progress, ph Phase) error {
 	if o.commitsOnApproval() {
 		if err := refuseIgnored(o, ph); err != nil {
 			return fmt.Errorf("%s is not approved: %w", ph, err)
+		}
+	}
+	if ph == PhaseContext {
+		if err := prog.reopensLater(o.Layout); err != nil {
+			return err
 		}
 	}
 	if err := prog.Approve(o.Layout, ph, o.User, o.Now()); err != nil {
@@ -579,8 +630,12 @@ func RunPhase(ctx context.Context, o Options, ph Phase) error {
 	switch ph {
 	case PhaseDescription:
 		return runDescription(o)
-	case PhasePrototype, PhaseDiagram:
-		return o.Agents.Run(ctx, agentFor(ph), agentVars(o.Layout, o.Feedback))
+	case PhaseContext, PhasePrototype, PhaseDiagram:
+		if err := o.Agents.Run(ctx, agentFor(ph), agentVars(o.Layout, o.Feedback)); err != nil {
+			return err
+		}
+		_, err := Redraw(o.Layout, ph)
+		return err
 	}
 	return fmt.Errorf("unknown phase %q", ph)
 }

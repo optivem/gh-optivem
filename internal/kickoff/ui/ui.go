@@ -109,6 +109,7 @@ type view struct {
 	ChatFile   string   `json:"chatFile,omitempty"`
 	Docs       []doc    `json:"docs,omitempty"`
 	diagramPages
+	contextView
 	// Mark changes with the content of Prototype or Docs.
 	Mark string `json:"mark,omitempty"`
 	// Written are the use cases that are written already, at the diagram: kickoff
@@ -466,6 +467,10 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			*shown = now
 			return errors.New("the files changed since this page showed them: check the new version, then answer again")
 		}
+		if now.Notes != "" { // the page shows what was drawn, not the change by hand
+			shown.Notes = now.Notes
+			return errors.New(now.Notes)
+		}
 		if commit && req.Message != nil {
 			err := s.chat.change(func(c *chatStore) error {
 				m := req.Message.message(r.Phase, messageNew)
@@ -474,6 +479,12 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			})
 			shown.Messages = slices.Clone(s.chat.list)
 			return err
+		}
+		if req.Answer == answerApprove {
+			shown.contextView = now.contextView // it can have changed on its own
+			if blocks := now.Context.Blocks(); blocks != "" {
+				return errors.New("this step can't be approved yet: " + blocks)
+			}
 		}
 		if req.Answer == answerApprove && req.Message != nil {
 			return errors.New("you wrote a message that was not sent. Send it, or clear it to approve")
@@ -511,11 +522,15 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 // reviewView is the view of a checkpoint, and a mark that changes with the
 // reviewed content.
 func (s *session) reviewView(r kickoff.Review) (view, string, error) {
+	redrawn, err := kickoff.Redraw(s.layout, r.Phase) // the file can have been changed by hand
+	if err != nil {
+		return view{}, "", err
+	}
 	v, err := s.phaseView(r.Phase, statusWaiting)
 	if err != nil {
 		return view{}, "", err
 	}
-	v.Commits, v.Files, v.Unfinished = r.Commits, r.Files, r.Unfinished
+	v.Commits, v.Files, v.Unfinished, v.Notes = r.Commits, r.Files, r.Unfinished, redrawn
 	if err := s.fillContent(&v); err != nil {
 		return view{}, "", err
 	}
@@ -547,6 +562,9 @@ func (s *session) fillContent(v *view) error {
 		}
 		v.Docs = append(v.Docs, doc{Path: f, Text: string(data)})
 	}
+	if v.contextView, err = checkedContext(s.layout, v.Phase); err != nil {
+		return err
+	}
 	switch v.Phase {
 	case kickoff.PhaseDescription:
 		v.Mark = v.Docs[0].Text
@@ -554,6 +572,8 @@ func (s *session) fillContent(v *view) error {
 		if v.Prototype, err = prototypePages(s.layout); err == nil {
 			v.routesView, err = checkedRoutes(s.layout)
 		}
+	case kickoff.PhaseContext:
+		v.diagramPages = systemContextPages(v.Docs[0].Text)
 	case kickoff.PhaseDiagram:
 		v.diagramPages = diagramPagesOf(v.Docs[0].Text)
 	}
@@ -572,8 +592,8 @@ func (s *session) fillMade(v *view) error {
 		if err != nil {
 			return err
 		}
-	case kickoff.PhaseDiagram:
-		if _, err := os.Stat(s.layout.Abs(s.layout.DiagramFile())); errors.Is(err, fs.ErrNotExist) {
+	case kickoff.PhaseContext, kickoff.PhaseDiagram:
+		if _, err := os.Stat(s.layout.Abs(kickoff.ReviewFiles(s.layout, v.Phase)[0])); errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 	default:
@@ -619,11 +639,8 @@ func (s *session) describe(ctx context.Context) (string, error) {
 // yesNo asks a question of the flow about the user's mockups, with what the
 // flow said just before it, such as the files it would delete.
 func (s *session) yesNo(ctx context.Context, question string) (bool, error) {
-	ph, everything := kickoff.PhasePrototype, s.startingOver && s.everything
-	if everything {
-		ph = kickoff.PhaseDescription
-	}
-	v, err := s.phaseView(ph, statusWaiting)
+	everything := s.startingOver && s.everything
+	v, err := s.phaseView(s.phaseNow(), statusWaiting)
 	if err != nil {
 		return false, err
 	}
@@ -641,6 +658,13 @@ func (s *session) yesNo(ctx context.Context, question string) (bool, error) {
 	}
 	s.declined = answer.Answer == answerNo
 	return !s.declined, nil
+}
+
+// phaseNow is the step the flow works on.
+func (s *session) phaseNow() kickoff.Phase {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.at
 }
 
 func (s *session) saidSoFar() string {
@@ -853,6 +877,7 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 
 var titles = map[kickoff.Phase]string{
 	kickoff.PhaseDescription: "Description",
+	kickoff.PhaseContext:     "System context",
 	kickoff.PhasePrototype:   "Prototype",
 	kickoff.PhaseDiagram:     "Use case diagram",
 }
@@ -878,6 +903,7 @@ type shownAgents struct {
 }
 
 var agentPhases = map[string]kickoff.Phase{
+	kickoff.AgentContextWriter: kickoff.PhaseContext,
 	kickoff.AgentPrototyper:    kickoff.PhasePrototype,
 	kickoff.AgentDiagramWriter: kickoff.PhaseDiagram,
 }

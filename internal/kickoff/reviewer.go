@@ -133,6 +133,8 @@ func ReviewFiles(l Layout, ph Phase) []string {
 	switch ph {
 	case PhaseDescription:
 		return []string{ProductFile}
+	case PhaseContext:
+		return []string{l.ContextFile()}
 	case PhaseDiagram:
 		return []string{l.DiagramFile()}
 	}

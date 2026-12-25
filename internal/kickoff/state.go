@@ -124,7 +124,7 @@ func generated(l Layout, prog *Progress, ph Phase) (bool, error) {
 	if slices.Contains(prog.Outdated, ph) {
 		return false, nil
 	}
-	return fileExists(l.Abs(l.DiagramFile()))
+	return fileExists(l.Abs(ReviewFiles(l, ph)[0]))
 }
 
 // narrativeFiles lists the user's use case narratives: every UC-NNN-<slug>.md

@@ -26,7 +26,7 @@ const diagramNav = {
         addState(el, useCaseById(part.element.replace("use case ", "")));
       }
     }
-    if (lists.length) nodes.push(h("h2", {}, "Lists"));
+    if (areas.length) nodes.push(h("h2", {}, "Lists"));
     for (const page of lists) entry(page, page.label, () => open(page), "");
     $("nav").replaceChildren(...nodes);
   },

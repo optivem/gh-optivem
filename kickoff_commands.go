@@ -1,7 +1,7 @@
 // kickoff_commands.go wires `gh optivem kickoff`: the step after `init` that
 // takes a scaffolded repo from the shop sample to the user's own product. One
-// public command resumes at the next incomplete phase (description, prototype,
-// use case diagram); the phases are also reachable through the hidden
+// public command resumes at the next incomplete phase (description, system context,
+// prototype, use case diagram); the phases are also reachable through the hidden
 // `kickoff phase <name>` subcommands for tests and debugging. It ends at the
 // approved diagram, where use_case_commands.go goes on.
 package main
@@ -56,8 +56,9 @@ One command, run repeatedly: it reads what is already done and continues at the
 next phase. Each phase ends at a checkpoint where you review and approve.
 
   1. description       docs/product.md: a few informal sentences about your product
-  2. prototype            throwaway HTML prototype in docs/prototype/ to agree on the screens, not the start of the product; try it, give feedback until you approve it
-  3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): use case table, one diagram per area of the product, external systems
+  2. system-context    <use-cases-path>/system-context.md: the users of the product and the external systems it needs, and a diagram kickoff draws from the two lists
+  3. prototype            throwaway HTML prototype in docs/prototype/ to agree on the screens, not the start of the product; try it, give feedback until you approve it
+  4. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): use case table, one diagram per area of the product
 
 When you approved the diagram, it names the first use case to go on with. Use
 cases and stories are written one use case at a time, just before you build
@@ -67,9 +68,15 @@ Once every step is approved, 'gh optivem kickoff' opens the page of --ui with
 all steps to look at. It runs no agent and changes nothing until you send a
 change to a step there, or choose "Redo everything".
 
-When there is no prototype yet, kickoff asks whether you already have your own,
-in a folder or a .zip file, and whether to use them as they are or to build on
-them (without a terminal: --mockups and --mockups-as-is). '--redo prototype'
+Before the system context, when there is no prototype yet, kickoff asks whether
+you already have mockups of your own, in a folder or a .zip file, and whether to
+use them as they are or to build on them (without a terminal: --mockups and
+--mockups-as-is). The agent of the system context reads them too.
+
+The prototype and the use case diagram take the users and external systems from
+the system context. One that is not in its lists is named and stops the approval:
+add it with '--redo system-context', or have it changed. One that is listed and
+not used is named too, and stops nothing. '--redo prototype'
 improves the prototype you have; '--redo prototype --from-scratch' lists its files,
 deletes them once you confirm, and asks the same question again. The use case
 diagram is then made again; use cases you already wrote are left as they are,
@@ -86,13 +93,13 @@ you answer, and never pushes. --no-commit records the approvals of that run but
 leaves the commits to you. Approvals are recorded in gh-optivem-progress.yaml.
 Editing approved content later marks that phase and every later one as needing re-approval.
 
-In a project with a GitHub tracker one ticket shows the three steps and how far
+In a project with a GitHub tracker one ticket shows the four steps and how far
 each is. It is created with the first step and closed when the diagram is
 approved. It only shows the progress: editing or closing it changes nothing in
 kickoff, and a failed update is reported without stopping it.
 
 --ui asks the same questions on a page in your browser instead of the terminal:
-you see the steps, review the description, prototype and diagram there,
+you see the steps, review the description, system context, prototype and diagram there,
 and approve or send feedback. The page is served only on this computer, for as
 long as the command runs.`,
 		Example: `  gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
@@ -102,6 +109,7 @@ long as the command runs.`,
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
   gh optivem kickoff --no-commit                  # approve without committing
   gh optivem kickoff --feedback "show the stock on the book page"
+  gh optivem kickoff --redo system-context --feedback "the publisher sends the book data"   # change the users or external systems
   gh optivem kickoff --redo prototype                # reopen the prototype; later approvals are dropped
   gh optivem kickoff --redo prototype --from-scratch # delete the prototype and start it again, or switch to your own
   gh optivem kickoff --status                     # show progress only
@@ -121,7 +129,7 @@ long as the command runs.`,
 	cmd.Flags().StringVar(&f.feedback, "feedback", "", "Feedback for the agent of the phase waiting at its checkpoint, in plain language")
 	cmd.Flags().BoolVar(&f.approve, "approve", false, "Approve the phase waiting at its checkpoint without prompting")
 	cmd.Flags().BoolVar(&f.noCommit, "no-commit", false, "Record the approvals of this run without committing the approved files; commit them yourself")
-	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (prototype, use-case-diagram); every later approval is dropped")
+	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (system-context, prototype, use-case-diagram); every later approval is dropped")
 	cmd.Flags().BoolVar(&f.autopilot, "autopilot", false, "No longer builds anything: use 'gh optivem use-case' and 'gh optivem implement'")
 	if err := cmd.Flags().MarkHidden("autopilot"); err != nil {
 		panic(err) // the flag is defined on the line above

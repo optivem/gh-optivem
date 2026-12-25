@@ -98,7 +98,7 @@ func TestRun_ContinuesWhatAnEarlierKickoffLeft(t *testing.T) {
 				}
 			}
 			prog = mustLoadProgress(t, l)
-			if _, ok := prog.Approvals[legacyUseCases]; ok || len(prog.Approvals) != 2 {
+			if _, ok := prog.Approvals[legacyUseCases]; ok || len(prog.Approvals) != 3 {
 				t.Errorf("approvals %v", prog.Approvals)
 			}
 			for _, id := range []string{"UC-001", "UC-003"} {
@@ -179,7 +179,7 @@ func TestRedoDiagram_LeavesTheUseCasesAlone(t *testing.T) {
 	if !strings.Contains(f.vars["feedback"], "keeps its UC-NNN number") { // the approvals are kept by number
 		t.Errorf("the agent may renumber the use cases: %q", f.vars["feedback"])
 	}
-	if prog := mustLoadProgress(t, l); prog.UseCases["UC-001"].By != "anna" || len(prog.Approvals) != 1 {
+	if prog := mustLoadProgress(t, l); prog.UseCases["UC-001"].By != "anna" || len(prog.Approvals) != 2 {
 		t.Errorf("progress %+v", prog)
 	}
 }

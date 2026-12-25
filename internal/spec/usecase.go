@@ -197,7 +197,7 @@ var useCaseFolderPattern = regexp.MustCompile(`^(UC-\d+)-`)
 
 // LoadDir parses the use cases under dir, in two layouts that can be mixed:
 //   - flat: every .md file directly inside dir except README.md,
-//     DependencyDiagramFile and UseCaseDiagramFile;
+//     DependencyDiagramFile, UseCaseDiagramFile and SystemContextFile;
 //   - folder per use case: <dir>/<folder>/acceptance-criteria.md, one level deep.
 //
 // Results are sorted by file path (folder name for the folder layout).
@@ -217,7 +217,8 @@ func LoadDir(dir string) ([]UseCase, error) {
 				return nil, fmt.Errorf("stat %s: %w", p, err)
 			}
 		case strings.EqualFold(filepath.Ext(e.Name()), ".md") && !strings.EqualFold(e.Name(), "README.md") &&
-			!strings.EqualFold(e.Name(), DependencyDiagramFile) && !strings.EqualFold(e.Name(), UseCaseDiagramFile):
+			!strings.EqualFold(e.Name(), DependencyDiagramFile) && !strings.EqualFold(e.Name(), UseCaseDiagramFile) &&
+			!strings.EqualFold(e.Name(), SystemContextFile):
 			names = append(names, e.Name())
 		}
 	}

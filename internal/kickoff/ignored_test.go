@@ -27,6 +27,10 @@ func TestAnApprovalIsRefusedWhenGitIgnoresAFile(t *testing.T) {
 			write(t, root, ProductFile, "An online shop for a small bookstore where customers order books.")
 			gitRun(t, root, "add", ProductFile)
 			gitRun(t, root, "commit", "-q", "-m", "description", "--", ProductFile)
+			if name == "approvals" { // git ignores only a file it doesn't track
+				gitRun(t, root, "rm", "-q", "--cached", ProgressFile)
+				gitRun(t, root, "commit", "-q", "-m", "untracked")
+			}
 			agent := fa.onRun
 			fa.onRun = func(name string) {
 				agent(name)

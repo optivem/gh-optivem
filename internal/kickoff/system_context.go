@@ -1,0 +1,371 @@
+package kickoff
+
+import (
+	"errors"
+	"fmt"
+	"html"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/optivem/gh-optivem/internal/spec"
+)
+
+// The system context: its lists of users and external systems are the only
+// source of both. Kickoff draws its diagram from them, and checks that the later
+// steps name nobody else.
+
+// readContext reads the system context. A missing file is an fs.ErrNotExist
+// error.
+func readContext(l Layout) (spec.SystemContext, string, error) {
+	data, err := os.ReadFile(l.Abs(l.ContextFile()))
+	return spec.ParseSystemContext(string(data)), string(data), err
+}
+
+// Redraw writes the diagram of ph again from its lists. note says that this
+// replaced another one, e.g. a change made in the diagram by hand; it is "" when
+// there is nothing to say.
+func Redraw(l Layout, ph Phase) (note string, err error) {
+	if ph != PhaseContext {
+		return "", nil
+	}
+	replaced, err := drawSystemContext(l)
+	if err != nil || !replaced {
+		return "", err
+	}
+	return fmt.Sprintf("The diagram in %s did not fit its lists, so it was drawn again from them. A change made in the diagram itself is replaced: change the lists instead.", l.ContextFile()), nil
+}
+
+// drawFromLists is Redraw that also prints the note.
+func drawFromLists(o Options, ph Phase) (note string, err error) {
+	if note, err = Redraw(o.Layout, ph); note != "" {
+		fmt.Fprintln(o.Stdout, note)
+	}
+	return note, err
+}
+
+// drawSystemContext writes the diagram of the system context again from its
+// lists. replaced says that the file had another diagram. Lists that can't be
+// used are left as they are: the approval is refused until they are right.
+func drawSystemContext(l Layout) (replaced bool, err error) {
+	c, text, err := readContext(l)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil // the agent wrote none; that is reported where it is read
+	}
+	if err != nil {
+		return false, err
+	}
+	if len(c.Problems) > 0 {
+		return false, nil
+	}
+	if err := writeDrawn(l, l.ContextFile(), text, c.Render()); err != nil {
+		return false, err
+	}
+	return c.Drawn != "" && c.Drawn != c.Diagram(), nil
+}
+
+// writeDrawn replaces the text of a file by what was drawn, when that differs.
+func writeDrawn(l Layout, file, text, drawn string) error {
+	if strings.ReplaceAll(text, "\r\n", "\n") == drawn {
+		return nil
+	}
+	if err := replaceFile(l.Abs(file), []byte(drawn)); err != nil {
+		return fmt.Errorf("draw the diagram in %s: %w", file, err)
+	}
+	return nil
+}
+
+// ContextCheck compares the names of a step with the system context.
+type ContextCheck struct {
+	// Problems say what is wrong in the lists of the system context itself.
+	Problems []string `json:"problems,omitempty"`
+	// Missing are the names the step uses and the lists don't have.
+	Missing []ContextName `json:"missing,omitempty"`
+	// Unused are the names of the lists the step never uses.
+	Unused []ContextName `json:"unused,omitempty"`
+	// Unnamed says that the step names nobody, so there is nothing to compare,
+	// e.g. for the user's own mockups used as they are.
+	Unnamed bool `json:"unnamed,omitempty"`
+}
+
+// Kinds of a ContextName.
+const (
+	kindUser   = "user"
+	kindSystem = "external system"
+	kindActor  = "user or external system"
+)
+
+// ContextName is a user or an external system, and where a step names it.
+type ContextName struct {
+	Kind  string   `json:"kind"`
+	Name  string   `json:"name"`
+	Where []string `json:"where,omitempty"`
+}
+
+func (n ContextName) String() string {
+	s := fmt.Sprintf("the %s %q", n.Kind, n.Name)
+	if len(n.Where) > 0 {
+		s += " (" + strings.Join(n.Where, ", ") + ")"
+	}
+	return s
+}
+
+func joinNames(names []ContextName) string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = n.String()
+	}
+	return strings.Join(out, "; ")
+}
+
+// Blocks says why the step can't be approved, "" when it can.
+func (c *ContextCheck) Blocks() string {
+	switch {
+	case c == nil:
+		return ""
+	case len(c.Problems) > 0:
+		return "the lists of the system context are not right: " + strings.Join(c.Problems, " ")
+	case len(c.Missing) > 0:
+		return "it names what the system context does not have: " + joinNames(c.Missing) + ". Add them to the system context (`gh optivem kickoff --redo system-context --feedback \"...\"`), or have them changed here"
+	}
+	return ""
+}
+
+// CheckContext checks the system context at its own step, and at a later one
+// whether that names only the users and external systems of it. It is nil where
+// there is nothing to check.
+func CheckContext(l Layout, ph Phase) (*ContextCheck, error) {
+	if ph == PhaseDescription {
+		return nil, nil
+	}
+	c, _, err := readContext(l)
+	if errors.Is(err, fs.ErrNotExist) {
+		if ph == PhaseContext {
+			return &ContextCheck{Problems: []string{l.ContextFile() + " is missing."}}, nil
+		}
+		return nil, nil // the step of the system context comes first
+	}
+	if err != nil {
+		return nil, err
+	}
+	if ph == PhaseContext {
+		return &ContextCheck{Problems: c.Problems}, nil
+	}
+	var used []ContextName
+	if ph == PhasePrototype {
+		used, err = prototypeNames(l)
+	} else {
+		used, err = diagramNames(l)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return compareNames(c, used), nil
+}
+
+func compareNames(c spec.SystemContext, used []ContextName) *ContextCheck {
+	check := &ContextCheck{Unnamed: len(used) == 0}
+	if check.Unnamed {
+		return check
+	}
+	has := func(names []ContextName, name string) int {
+		return slices.IndexFunc(names, func(n ContextName) bool { return spec.SameName(n.Name, name) })
+	}
+	var listed []ContextName
+	for _, u := range c.Users {
+		listed = append(listed, ContextName{Kind: kindUser, Name: u.Name})
+	}
+	for _, s := range c.ExternalSystems {
+		listed = append(listed, ContextName{Kind: kindSystem, Name: s.Name})
+	}
+	for _, n := range used {
+		if has(listed, n.Name) >= 0 {
+			continue
+		}
+		at := has(check.Missing, n.Name)
+		if at < 0 {
+			at = len(check.Missing)
+			check.Missing = append(check.Missing, ContextName{Kind: n.Kind, Name: n.Name})
+		}
+		for _, w := range n.Where {
+			if m := &check.Missing[at]; !slices.Contains(m.Where, w) {
+				m.Where = append(m.Where, w)
+			}
+		}
+	}
+	for _, n := range listed {
+		if has(used, n.Name) < 0 {
+			check.Unused = append(check.Unused, n)
+		}
+	}
+	return check
+}
+
+// actorComment is a comment of a prototype page such as <!-- actor: Customer -->
+// or <!-- external system: Payment Provider -->.
+var actorComment = regexp.MustCompile(`(?is)<!--\s*(actor|external[ -]system)s?\s*:(.*?)-->`)
+
+// prototypeNames are the names in the prototype's list of use cases and in the
+// comments of its pages.
+func prototypeNames(l Layout) ([]ContextName, error) {
+	var out []ContextName
+	// A list that can't be used is reported with the routes.
+	if r, err := ReadRoutes(l); err == nil {
+		for _, a := range r.Actors {
+			out = append(out, ContextName{kindUser, strings.TrimSpace(a.Name), []string{RoutesFile}})
+		}
+	}
+	if err := RefuseLinkedPrototype(l); err != nil {
+		return nil, err
+	}
+	dir := l.Abs(PrototypeDir)
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) && p == dir {
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(p))
+		if err != nil || !d.Type().IsRegular() || ext != ".html" && ext != ".htm" {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		for _, m := range actorComment.FindAllStringSubmatch(string(data), -1) {
+			kind := kindUser
+			if !strings.EqualFold(m[1], "actor") {
+				kind = kindSystem
+			}
+			for _, name := range spec.SplitNames(html.UnescapeString(m[2])) {
+				out = append(out, ContextName{kind, name, []string{filepath.ToSlash(rel)}})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the users and external systems of the prototype: %w", err)
+	}
+	return out, nil
+}
+
+// diagramNames are the names in the use case table and in the diagrams.
+func diagramNames(l Layout) ([]ContextName, error) {
+	data, err := os.ReadFile(l.Abs(l.DiagramFile()))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d := spec.ParseUseCaseDiagram(string(data))
+	var out []ContextName
+	for _, r := range d.Rows {
+		for _, name := range r.Who {
+			out = append(out, ContextName{kindUser, name, []string{r.ID}})
+		}
+		for _, name := range r.Systems {
+			out = append(out, ContextName{kindSystem, name, []string{r.ID}})
+		}
+	}
+	for _, s := range d.Sections {
+		if !s.IsArea() {
+			continue
+		}
+		for _, name := range actorsDrawn(s.Text) {
+			out = append(out, ContextName{kindActor, name, []string{"the diagram " + s.Name}})
+		}
+	}
+	return out, nil
+}
+
+var (
+	edgeLabel  = regexp.MustCompile(`\|[^|]*\|`)
+	drawnNode  = regexp.MustCompile(`[\p{L}\p{N}_][\p{L}\p{N}_-]*\s*[\[({]+(?:"([^"]*)"|([^"\[\](){}|]+))`)
+	noDrawnRow = regexp.MustCompile(`^(%%|classDef\s|class\s|style\s|linkStyle\s|direction\s|click\s|flowchart\b|graph\b)`)
+)
+
+// actorsDrawn are the texts of the nodes outside the system, in the mermaid
+// diagrams of a section.
+func actorsDrawn(section string) []string {
+	var out []string
+	inside, depth := false, 0
+	for _, line := range strings.Split(section, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "```"):
+			inside, depth = !inside && strings.Contains(line, "mermaid"), 0
+		case !inside || noDrawnRow.MatchString(line):
+		case strings.HasPrefix(line, "subgraph"):
+			depth++
+		case line == "end":
+			depth--
+		case depth == 0:
+			for _, m := range drawnNode.FindAllStringSubmatch(edgeLabel.ReplaceAllString(line, " "), -1) {
+				if name := strings.Trim(m[1]+m[2], ` /\\`); name != "" && !strings.Contains(m[0], "UC-") {
+					out = append(out, name)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// listProblems asks the agent of ph to put its lists right, "" when they are or
+// when it has not written any yet.
+func listProblems(l Layout, ph Phase) (string, error) {
+	made, err := fileExists(l.Abs(ReviewFiles(l, ph)[0]))
+	if err != nil || !made {
+		return "", err
+	}
+	check, err := CheckContext(l, ph)
+	if err != nil || len(check.Problems) == 0 {
+		return "", err
+	}
+	return "\n\nThe file can't be used as it is. Fix this too:\n- " + strings.Join(check.Problems, "\n- "), nil
+}
+
+// sayContextCheck names, before the approval of ph, what does not fit the system
+// context.
+func sayContextCheck(o Options, ph Phase) error {
+	check, err := CheckContext(o.Layout, ph)
+	if err != nil || check == nil {
+		return err
+	}
+	if check.Unnamed && ph != PhaseContext {
+		fmt.Fprintf(o.Stdout, "The %s names no users and no external systems, so it can't be compared with %s.\n", ph, o.Layout.ContextFile())
+	}
+	if len(check.Unused) > 0 {
+		fmt.Fprintf(o.Stdout, "In the system context, but not used here: %s. That does not stop the approval.\n", joinNames(check.Unused))
+	}
+	if blocks := check.Blocks(); blocks != "" {
+		fmt.Fprintf(o.Stdout, "%s can't be approved: %s.\n", ph, strings.TrimSuffix(blocks, "."))
+	}
+	return nil
+}
+
+// contextBlocks says why ph can't be approved: it names somebody the system
+// context does not have, or the lists can't be used. "" when it can.
+func contextBlocks(l Layout, ph Phase) (string, error) {
+	check, err := CheckContext(l, ph)
+	return check.Blocks(), err
+}
+
+// reopensLater drops the later approvals when the system context to approve is
+// not the one they were given for.
+func (p *Progress) reopensLater(l Layout) error {
+	fp, err := Fingerprint(l, PhaseContext)
+	if err != nil {
+		return err
+	}
+	if a, ok := p.Approvals[string(PhaseContext)]; !ok || a.Fingerprint != fp {
+		p.Invalidate(PhaseContext)
+	}
+	return nil
+}

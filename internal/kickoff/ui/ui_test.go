@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/optivem/gh-optivem/internal/kickoff"
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 const (
@@ -53,13 +54,14 @@ type fakeAgents struct {
 	finish  bool          // a stopped run gets to its end after all
 	live    *liveAgent    // when set, the next run takes messages while it works
 	remove  string        // a prototype the prototype agent deletes
+	context string        // the system context its agent writes, instead of contextFile
 }
 
 func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]string) error {
 	f.mu.Lock()
 	f.runs = append(f.runs, name+": "+vars["feedback"])
 	n, err, gate := len(f.runs), f.fail, f.gate
-	replies, remove, live, linger, finish := f.replies, f.remove, f.live, f.linger, f.finish
+	replies, remove, live, linger, finish, systemContext := f.replies, f.remove, f.live, f.linger, f.finish, f.context
 	f.fail, f.replies, f.remove, f.live, f.linger, f.finish = nil, "", "", nil, nil, false
 	f.mu.Unlock()
 	if live != nil {
@@ -83,6 +85,11 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 		write(f.t, f.root, kickoff.AgentReplies, replies)
 	}
 	switch name {
+	case kickoff.AgentContextWriter:
+		if systemContext == "" {
+			systemContext = contextFile
+		}
+		write(f.t, f.root, kickoff.Layout{}.ContextFile(), systemContext)
 	case kickoff.AgentPrototyper:
 		write(f.t, f.root, "docs/prototype/index.html", fmt.Sprintf("<h1>version %d</h1>", n))
 		if _, err := os.Stat(filepath.Join(f.root, kickoff.RoutesFile)); err != nil {
@@ -144,8 +151,35 @@ func newProject(t *testing.T) *project {
 	}}
 }
 
-// describedProject is one whose description is approved and committed.
+// contextFile is a system context whose user is in every stand-in output.
+var contextFile = spec.SystemContext{Users: []spec.SystemContextEntry{{Name: "Member", What: "books classes"}}}.Render()
+
+// describedProject is one whose description and system context are approved and
+// committed.
 func describedProject(t *testing.T) *project {
+	p := projectAtContext(t)
+	l := p.opts.Layout
+	prog, err := kickoff.LoadProgress(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(prog.Approve(l, kickoff.PhaseContext, "tester", time.Unix(0, 0)), prog.Save(l)); err != nil {
+		t.Fatal(err)
+	}
+	git(t, p.root, "add", "-A")
+	git(t, p.root, "commit", "-q", "--amend", "--no-edit")
+	return p
+}
+
+// projectAtContext is one whose system context is made and not approved.
+func projectAtContext(t *testing.T) *project {
+	p := projectWithoutContext(t)
+	write(t, p.root, p.opts.Layout.ContextFile(), contextFile)
+	return p
+}
+
+// projectWithoutContext is one whose description is approved and committed.
+func projectWithoutContext(t *testing.T) *project {
 	p := newProject(t)
 	write(t, p.root, kickoff.ProductFile, product)
 	git(t, p.root, "add", "-A")
@@ -251,14 +285,22 @@ func (b *browser) ended() error {
 	}
 }
 
-// prototype goes to the first review of the prototype: no own ones.
+// prototype goes to the first review of the prototype: no own ones, and the
+// system context as the agent made it.
 func (b *browser) prototype() view {
 	b.t.Helper()
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); !strings.Contains(v.Question, "mockups of your own") {
-		b.t.Fatalf("want the question about own mockups: %+v", v)
+	for {
+		switch v := b.until(statusWaiting, ""); {
+		case strings.Contains(v.Question, "mockups of your own"):
+			b.mustAnswer(answerNo, "")
+		case v.Phase == kickoff.PhasePrototype:
+			return v
+		case v.Phase == kickoff.PhaseContext && v.Question == "":
+			b.mustAnswer(answerApprove, "")
+		default:
+			b.t.Fatalf("on the way to the prototype: %+v", v)
+		}
 	}
-	b.mustAnswer(answerNo, "")
-	return b.until(statusWaiting, kickoff.PhasePrototype)
 }
 
 func stepStatuses(v view) string {
@@ -272,7 +314,7 @@ func stepStatuses(v view) string {
 func TestApproveEveryStepOnThePage(t *testing.T) {
 	p := newProject(t)
 	b := p.open()
-	if v := b.until(statusWaiting, kickoff.PhaseDescription); !v.Describe || stepStatuses(v) != "waiting todo todo" {
+	if v := b.until(statusWaiting, kickoff.PhaseDescription); !v.Describe || stepStatuses(v) != "waiting todo todo todo" {
 		t.Fatalf("first view: %+v", v)
 	}
 	if code, body := b.answer(answerDescribe, "tiny"); code != http.StatusBadRequest || !strings.Contains(body, "too short") {
@@ -290,7 +332,7 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 	if prototypeList(v.Prototype) != "General: index.html = index.html" || strings.Join(v.Files, ",") != "docs/prototype/index.html,"+kickoff.RoutesFile+","+kickoff.ProgressFile {
 		t.Fatalf("prototype view: %+v", v)
 	}
-	if stepStatuses(v) != "done waiting todo" {
+	if stepStatuses(v) != "done done waiting todo" {
 		t.Errorf("steps: %s", stepStatuses(v))
 	}
 	b.mustAnswer(answerApprove, "")
@@ -298,18 +340,18 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 		t.Fatalf("diagram view: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusDone, ""); stepStatuses(v) != "done done done" {
+	if v = b.until(statusDone, ""); stepStatuses(v) != "done done done done" {
 		t.Errorf("steps at the end: %s", stepStatuses(v))
 	}
 	if v.Next == nil || v.Next.Command != "gh optivem use-case UC-001" {
 		t.Errorf("next: %+v", v.Next)
 	}
 	b.close()
-	want := "scaffold\nKickoff: approve description\nKickoff: approve prototype\nKickoff: approve use-case-diagram"
+	want := "scaffold\nKickoff: approve description\nKickoff: approve system-context\nKickoff: approve prototype\nKickoff: approve use-case-diagram"
 	if got := p.subjects(); got != want {
 		t.Errorf("commits:\n%s", got)
 	}
-	if got := git(t, p.root, "show", "HEAD~2:"+kickoff.ProductFile); got != product+" Not yet: payments." {
+	if got := git(t, p.root, "show", "HEAD~3:"+kickoff.ProductFile); got != product+" Not yet: payments." {
 		t.Errorf("the edit on the page was not committed: %q", got)
 	}
 }
@@ -330,7 +372,7 @@ func TestAMessageRunsTheAgentAgain(t *testing.T) {
 	b.send("show the seats")
 	for b.until(statusRunning, kickoff.PhasePrototype).Agent == "" {
 	}
-	if v := b.view; v.Agent != kickoff.AgentPrototyper || messages(v) != "1 sending: show the seats" || v.Started == 0 || stepStatuses(v) != "done running todo" {
+	if v := b.view; v.Agent != kickoff.AgentPrototyper || messages(v) != "1 sending: show the seats" || v.Started == 0 || stepStatuses(v) != "done done running todo" {
 		t.Errorf("while the agent runs: %+v", v)
 	}
 	b.view = first
@@ -362,7 +404,7 @@ func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
 	b.send("show the seats")
 	v := b.until(statusFailed, kickoff.PhasePrototype)
-	if !strings.Contains(v.Error, "the usage limit is reached") || stepStatuses(v) != "done failed todo" {
+	if !strings.Contains(v.Error, "the usage limit is reached") || stepStatuses(v) != "done done failed todo" {
 		t.Fatalf("failed view: %+v", v)
 	}
 	b.mustAnswer(answerRetry, "")
@@ -396,7 +438,7 @@ func TestStoppingKeepsApprovedStepsAndResumes(t *testing.T) {
 	ran := p.agents.ran()
 
 	b = p.open()
-	if v := b.until(statusWaiting, kickoff.PhaseDiagram); stepStatuses(v) != "done done waiting" {
+	if v := b.until(statusWaiting, kickoff.PhaseDiagram); stepStatuses(v) != "done done done waiting" {
 		t.Fatalf("resumed at %s", stepStatuses(v))
 	}
 	if p.agents.ran() != ran {
@@ -507,24 +549,28 @@ func TestPrototypeAddressServesOnlyThePrototype(t *testing.T) {
 }
 
 func TestOwnMockupsAreAskedForOnThePage(t *testing.T) {
-	p := describedProject(t)
+	p := projectWithoutContext(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhasePrototype)
+	b.until(statusWaiting, kickoff.PhaseContext)
 	b.mustAnswer(answerYes, "")
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); !v.AskZip || v.MaxZip != maxUpload || v.StartOver {
+	if v := b.until(statusWaiting, kickoff.PhaseContext); !v.AskZip || v.MaxZip != maxUpload || v.StartOver {
 		t.Fatalf("want the question for a zip: %+v", v)
 	}
 	b.mustUpload("no zip")
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); !v.AskZip || !strings.Contains(v.Notes, "can't be used: the file you picked is not a zip file") {
+	if v := b.until(statusWaiting, kickoff.PhaseContext); !v.AskZip || !strings.Contains(v.Notes, "can't be used: the file you picked is not a zip file") {
 		t.Fatalf("a refused file must be reported and asked again: %+v", v)
 	}
 	p.wantNoUpload()
 	b.mustUpload(zipOf(t, "home.html", "my own"))
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); !strings.Contains(v.Question, "exactly as they are") {
+	if v := b.until(statusWaiting, kickoff.PhaseContext); !strings.Contains(v.Question, "exactly as they are") {
 		t.Fatalf("want the question how to use them: %+v", v)
 	}
 	b.mustAnswer(answerYes, "")
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); prototypeList(v.Prototype) != "General: home.html = home.html" || p.agents.ran() != "" {
+	if v := b.until(statusWaiting, kickoff.PhaseContext); v.Question != "" || !strings.Contains(strings.Join(v.Files, ","), "docs/prototype/home.html") {
+		t.Fatalf("the system context is next, committed with the mockups: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); prototypeList(v.Prototype) != "General: home.html = home.html" || strings.Contains(p.agents.ran(), kickoff.AgentPrototyper) {
 		t.Fatalf("own mockups: %+v; agents %q", v, p.agents.ran())
 	}
 	p.wantNoUpload()
@@ -787,8 +833,8 @@ func TestEachStepHasItsOwnHistory(t *testing.T) {
 	if got := history(t, v, ""); got != "" {
 		t.Errorf("belongs to no step:\n%s", got)
 	}
-	if v.Steps[1].ApprovedBy != "" {
-		t.Errorf("approved in this run, shown as earlier: %+v", v.Steps[1])
+	if v.Steps[2].ApprovedBy != "" {
+		t.Errorf("approved in this run, shown as earlier: %+v", v.Steps[2])
 	}
 	if out := p.opts.Stdout.(*bytes.Buffer).String(); strings.Contains(out, "agent finished") {
 		t.Errorf("the terminal output changed:\n%s", out)
@@ -816,7 +862,7 @@ func TestAnEarlierApprovalSaysWhoAndWhen(t *testing.T) {
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 	b.mustAnswer(answerApprove, "")
 	v := b.until(statusDone, "")
-	for i, want := range []string{"tester 2026-05-04T10:00:00Z", "tester 2026-05-04T10:00:00Z", " "} {
+	for i, want := range []string{"tester 2026-05-04T10:00:00Z", "tester 2026-05-04T10:00:00Z", "tester 2026-05-04T10:00:00Z", " "} {
 		if got := v.Steps[i].ApprovedBy + " " + v.Steps[i].ApprovedAt; got != want {
 			t.Errorf("%s: approved earlier by %q, want %q", v.Steps[i].Title, got, want)
 		}
@@ -840,15 +886,15 @@ func TestAnEarlierApprovalCountsAfterAnEarlierStepIsApprovedAgain(t *testing.T) 
 
 	p.opts.Now = nil
 	b = p.open()
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); v.Steps[2].Status != "todo" {
-		t.Fatalf("the diagram must wait for the prototype: %+v", v.Steps[2])
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); v.Steps[3].Status != "todo" {
+		t.Fatalf("the diagram must wait for the prototype: %+v", v.Steps[3])
 	}
 	b.mustAnswer(answerApprove, "")
 	v := b.until(statusDone, "")
-	if d := v.Steps[2]; d.Status != "done" || d.ApprovedBy != "tester" || d.ApprovedAt != "2026-05-04T10:00:00Z" {
+	if d := v.Steps[3]; d.Status != "done" || d.ApprovedBy != "tester" || d.ApprovedAt != "2026-05-04T10:00:00Z" {
 		t.Errorf("the diagram's earlier approval is not shown: %+v", d)
 	}
-	if m := v.Steps[1]; m.ApprovedBy != "" {
+	if m := v.Steps[2]; m.ApprovedBy != "" {
 		t.Errorf("approved in this run, shown as earlier: %+v", m)
 	}
 }
@@ -905,7 +951,7 @@ func TestStepsAreShownWhenNothingWasAsked(t *testing.T) {
 	p := describedProject(t)
 	p.opts.Mockups = filepath.Join(p.root, "nowhere")
 	b := p.open()
-	if v := b.until(statusFailed, ""); stepStatuses(v) != "done todo todo" {
+	if v := b.until(statusFailed, ""); stepStatuses(v) != "done done todo todo" {
 		t.Errorf("steps: %q", stepStatuses(v))
 	}
 }

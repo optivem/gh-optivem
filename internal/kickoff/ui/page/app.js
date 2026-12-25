@@ -59,6 +59,7 @@ function render(newest) {
   drawAsk(state);
   drawMiddle(state);
   drawProgress(state);
+  drawContext(state);
   drawApprove(state);
   const toEnd = drawMessages(state);
   drawWork(state);

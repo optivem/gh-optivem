@@ -19,7 +19,14 @@ func gitRun(t *testing.T, root string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// newCommitFlow is a flow in a real git repo whose user has unrelated work:
+// withoutContext commits that there is no system context yet.
+func withoutContext(t *testing.T, root string) {
+	t.Helper()
+	gitRun(t, root, "rm", "-q", "--", Layout{}.ContextFile(), ProgressFile)
+	gitRun(t, root, "commit", "-q", "-m", "no system context")
+}
+
+// newCommitFlow is a flow in a real git repo with an approved system context, whose user has unrelated work:
 // one staged file and one changed test.
 func newCommitFlow(t *testing.T, out *bytes.Buffer, answers string) (Options, *fakeAgents, string) {
 	t.Helper()
@@ -32,6 +39,9 @@ func newCommitFlow(t *testing.T, out *bytes.Buffer, answers string) (Options, *f
 	write(t, root, "docs/use-cases/UC-001-greet-user/acceptance-criteria.md", "UC-001.1")
 	write(t, root, "system-test/greet.ts", "criteria('UC-001.1')")
 	write(t, root, "system-test/own.ts", "one")
+	if err := approved(t, Layout{Root: root}).Save(Layout{Root: root}); err != nil {
+		t.Fatal(err)
+	}
 	gitRun(t, root, "add", "-A")
 	gitRun(t, root, "commit", "-q", "-m", "scaffold")
 	write(t, root, "staged.txt", "mine")

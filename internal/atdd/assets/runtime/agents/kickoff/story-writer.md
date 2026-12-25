@@ -8,7 +8,8 @@ You are the story writer. Slice one approved use case, ${use-case}, into user st
 ## Inputs
 
 - Approved use case: `${use-case-path}`. A criterion whose number is missing there is built already: write no story for it.
-- Approved diagram (external systems): `${diagram-path}`.
+- Approved use case table and diagram: `${diagram-path}`; its row for ${use-case} names the external systems it needs.
+- Approved system context, which says what each external system is for: `${context-path}`.
 - Output directory: `${stories-dir}`. Write one file per story, named `NNN-<slug>.md` where NNN is the build order (001, 002, ...).
 
 ## Slicing

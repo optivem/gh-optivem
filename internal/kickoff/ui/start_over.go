@@ -27,7 +27,7 @@ func (s *session) startedOver() {
 
 // prototypeZip asks for a zip with the user's own mockups; an empty path stops.
 func (s *session) prototypeZip(ctx context.Context) (kickoff.MockupsSource, error) {
-	v, err := s.phaseView(kickoff.PhasePrototype, statusWaiting)
+	v, err := s.phaseView(s.phaseNow(), statusWaiting)
 	if err != nil {
 		return kickoff.MockupsSource{}, err
 	}

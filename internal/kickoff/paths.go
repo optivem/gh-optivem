@@ -83,6 +83,10 @@ func (l Layout) UseCasesRel() string {
 // with use-cases-path.
 func (l Layout) DiagramFile() string { return path.Join(l.UseCasesRel(), spec.UseCaseDiagramFile) }
 
+// ContextFile returns the repo-relative, slash-form path of the system context,
+// beside the use case diagram.
+func (l Layout) ContextFile() string { return path.Join(l.UseCasesRel(), spec.SystemContextFile) }
+
 // sampleUseCaseFile returns the repo-relative path of the shop sample's use
 // case narrative.
 func (l Layout) sampleUseCaseFile() string { return path.Join(l.UseCasesRel(), sampleUseCaseName) }

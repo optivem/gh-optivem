@@ -56,7 +56,7 @@ type message struct {
 	Step kickoff.Phase `json:"step"`
 	Text string        `json:"text"`
 	// Page is the prototype's file, relative to the prototype folder, and Query the
-	// rest of its address, e.g. "?state=empty". Both are empty at the diagram,
+	// rest of its address, e.g. "?state=empty". Both are empty at the other steps,
 	// and for a message sent before there was a prototype.
 	Page  string `json:"page,omitempty"`
 	Query string `json:"query,omitempty"`
@@ -255,7 +255,7 @@ func (c *chatStore) add(m message) error {
 func (m *message) check() error {
 	m.Text = strings.TrimSpace(m.Text)
 	switch {
-	case m.Step != kickoff.PhasePrototype && m.Step != kickoff.PhaseDiagram:
+	case m.Step != kickoff.PhasePrototype && !drawnStep(m.Step):
 		return fmt.Errorf("no agent works on the step %q", m.Step)
 	case m.Text == "":
 		return errors.New("write a message first")
@@ -276,8 +276,8 @@ func (m *message) check() error {
 				return errors.New("the message's position is outside its element")
 			}
 		}
-		if m.Step == kickoff.PhaseDiagram && strings.TrimSpace(t.Label) == "" {
-			return errors.New("the part of the diagram has no name")
+		if drawnStep(m.Step) && strings.TrimSpace(t.Label) == "" {
+			return errors.New("the part has no name")
 		}
 	}
 	for _, s := range places {
@@ -385,29 +385,29 @@ func (c *chatStore) roundDone(ph kickoff.Phase, failure error) error {
 
 // feedback is what the agent of ph is told about the messages it works on, ""
 // when there are none.
-func (c *chatStore) feedback(diagramFile string, ph kickoff.Phase) string {
+func (c *chatStore) feedback(ph kickoff.Phase) string {
 	var out []string
 	for _, m := range c.list {
 		if m.State == messageSending && m.Step == ph {
-			out = append(out, m.forAgent(diagramFile))
+			out = append(out, m.forAgent(c.layout))
 		}
 	}
 	return strings.Join(out, "\n\n")
 }
 
 // forAgent is the message with its number and what it is about.
-func (m message) forAgent(diagramFile string) string {
+func (m message) forAgent(l kickoff.Layout) string {
 	where := "on the prototype as a whole"
 	switch {
-	case m.Step == kickoff.PhaseDiagram:
-		where = "on " + diagramFile
+	case drawnStep(m.Step):
+		where = "on " + kickoff.ReviewFiles(l, m.Step)[0]
 	case m.Page != "":
 		where = "on " + kickoff.PrototypeDir + "/" + m.Page + m.Query
 	}
 	var parts []string
 	for _, t := range m.Targets {
 		switch {
-		case m.Step == kickoff.PhaseDiagram:
+		case drawnStep(m.Step):
 			parts = append(parts, fmt.Sprintf("the part %q", t.Label))
 		case t.Element == "":
 			parts = append(parts, fmt.Sprintf("at %.0f%% from the left and %.0f%% from the top of the image", t.X*100, t.Y*100))
@@ -431,6 +431,6 @@ const replyInstructions = "Apply every message above. Then write a short reply t
 	"The reviewer may send more messages while you work: apply those too, and put your replies to them in the same file."
 
 // duringRun is a message as an agent gets it that is already at work.
-func (m message) duringRun(diagramFile string) string {
-	return "The reviewer sent this while you work. Apply it too, together with what you are doing.\n\n" + m.forAgent(diagramFile) + "\n\n" + replyInstructions
+func (m message) duringRun(l kickoff.Layout) string {
+	return "The reviewer sent this while you work. Apply it too, together with what you are doing.\n\n" + m.forAgent(l) + "\n\n" + replyInstructions
 }
