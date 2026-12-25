@@ -52,16 +52,19 @@ async function call(path, { type = "application/json", ...options } = {}) {
   return body;
 }
 
+const textOrFields = (value) => (typeof value === "object" ? { fields: value } : { text: value });
+
 let answering = false; // an answer is on its way
 
 // answer replies to the open question. message is the chat's unsent text, and
-// ignore the messages an approval leaves behind.
+// ignore the messages an approval leaves behind. text can be the answers in the
+// description's fields.
 async function answer(state, what, text, message, ignore) {
   if (answering) return false;
   notice("");
   answering = true;
   try {
-    await call("/api/answer", { method: "POST", body: JSON.stringify({ ask: state.ask, answer: what, text: text || "", message, ignore }) });
+    await call("/api/answer", { method: "POST", body: JSON.stringify({ ask: state.ask, answer: what, ...textOrFields(text || ""), message, ignore }) });
     if (state.phase === "description") delete drafts.description;
     if (state.describe) delete drafts.describe;
     return true;

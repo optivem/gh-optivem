@@ -549,9 +549,18 @@ func approveDescription(ctx context.Context, o Options, prog *Progress, given bo
 		}
 		if ok, err := stillListed(o, PhaseDescription, shown); err != nil {
 			return false, err
-		} else if ok {
-			return false, descriptionApprovedNow(o, prog)
+		} else if !ok {
+			continue
 		}
+		text, _, err := readDescription(o.Layout)
+		if err != nil {
+			return false, err
+		}
+		if err := ValidateDescription(text); err != nil { // edited meanwhile
+			fmt.Fprintf(o.Stdout, "The description can't be approved: %v.\n", err)
+			continue
+		}
+		return false, descriptionApprovedNow(o, prog)
 	}
 }
 

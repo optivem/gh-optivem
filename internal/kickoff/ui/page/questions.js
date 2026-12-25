@@ -8,28 +8,38 @@ const onTerminal = "gh optivem kickoff";
 // state.badProgress: gh-optivem-progress.yaml can't be used. state.error says why, and to correct or remove it.
 const badProgress = { title: "The progress file can't be used", retry: "\"Try again\" helps only after the file is changed." };
 
-// The text of the description's box, when it is on screen.
+// What the description is typed in, when it is on screen: a box, or the fields
+// of description.js. Its value is a text, or the answers.
 let descriptionBox = null;
 const typedDescription = () => (current.phase === "description" && !current.describe && !current.opened && descriptionBox ? descriptionBox.value : "");
+const describing = { nav: "Everything else is built on this text.", tools: "A few informal sentences are enough. The next step works out the details." };
 
 const questionViews = {
   describe(state) {
-    const box = h("textarea", { id: "text", value: drafts.describe || "", oninput: () => { drafts.describe = box.value; } });
-    return { nav: "Everything else is built on this text.", tools: "Who uses it, what do they do with it, and what is out of scope?",
-      nodes: [h("div", { className: "write" }, h("label", { htmlFor: "text" }, "Your product in a few sentences"), box,
-        h("div", { className: "actions" }, button("Save", () => answer(state, "describe", box.value), "main")))] };
+    const form = descriptionForm(drafts.describe || state.fields, (value) => { drafts.describe = value; });
+    return { ...describing, nodes: [h("div", { className: "write" }, form.node,
+      h("div", { className: "actions" }, button("Save", () => answer(state, "describe", form.value), "main")))] };
   },
 
+  // The description is shown in fields when the file has the answers to them,
+  // otherwise as the one text it is, e.g. a transcript.
   description(state) {
     const file = state.docs[0].text, typed = drafts.description; // { text, file }: what was typed, and the file it was typed over
-    const box = h("textarea", { id: "text", value: typed ? typed.text : file,
-      oninput: () => { drafts.description = { text: box.value, file: typed ? typed.file : file }; } });
-    descriptionBox = box;
+    const shown = typed ? typed.text : state.fields || file;
+    const keep = (text) => { drafts.description = { text, file: typed ? typed.file : file }; };
+    const path = h("code", {}, state.docs[0].path);
+    let nodes;
+    if (typeof shown === "object") {
+      descriptionBox = descriptionForm(shown, keep);
+      nodes = [h("p", { className: "soft" }, "Saved in ", path), descriptionBox.node];
+    } else {
+      const box = descriptionBox = h("textarea", { id: "text", value: shown, oninput: () => keep(box.value) });
+      nodes = [h("label", { htmlFor: "text" }, "Your product in a few sentences (", path, ")"), box];
+    }
     const changed = !typed || typed.file === file ? null : h("div", { className: "warn" },
       "The file changed after you started typing. Your text below replaces it when you approve or stop. The file now says:",
       h("pre", {}, file), button("Use the text of the file", () => { delete drafts.description; redrawMiddle(); }));
-    return { nav: "Everything else is built on this text.", tools: "Who uses it, what do they do with it, and what is out of scope?",
-      nodes: [h("div", { className: "write" }, changed, h("label", { htmlFor: "text" }, "Your product in a few sentences (", h("code", {}, state.docs[0].path), ")"), box)] };
+    return { ...describing, nodes: [h("div", { className: "write" }, changed, nodes)] };
   },
 
   question: (state) => plain([h("h2", {}, state.everything ? "Redo everything" : state.startOver ? "Start the prototype again" : "Your mockups"),

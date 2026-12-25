@@ -22,7 +22,11 @@ import (
 // error.
 func readContext(l Layout) (spec.SystemContext, string, error) {
 	data, err := os.ReadFile(l.Abs(l.ContextFile()))
-	return spec.ParseSystemContext(string(data)), string(data), err
+	c := spec.ParseSystemContext(string(data))
+	if err == nil {
+		c.Product, err = productName(l)
+	}
+	return c, string(data), err
 }
 
 // ReadSystemContext reads the users and the external systems of the product.
@@ -79,7 +83,7 @@ func drawSystemContext(l Layout) (replaced bool, err error) {
 	if err := writeDrawn(l, l.ContextFile(), text, c.Render()); err != nil {
 		return false, err
 	}
-	return c.Drawn != "" && c.Drawn != c.Diagram(), nil
+	return c.ReplacesDrawn(), nil
 }
 
 // writeDrawn replaces the text of a file by what was drawn, when that differs.

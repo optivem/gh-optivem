@@ -7,7 +7,7 @@ You are the system context analyst. Name who uses the product and which external
 
 ## Inputs
 
-- Product description: `${description-path}`. Read it first.
+- Product description: `${description-path}`. Read it first. It names the users with their goals under `## Who uses it, and what do they want to achieve?`, unless it is one free text.
 - The user's own mockups: `${prototype-dir}` (`(none)` when they gave none). When it is a folder, read every file in it (view the images, read the HTML): mockups often name users and other systems the description leaves out.
 - Output file: `${context-path}`. Create it, or change it when it is there.
 - Replies file: `${replies-path}`. Write it only when the feedback holds numbered messages that ask for a reply; the feedback then says how.
@@ -32,7 +32,7 @@ Exactly these two lists, with one line per entry; a tool reads them, so keep the
 - **Payment Provider**: charges the customer's card.
 ```
 
-- **Users** are the primary actors: every kind of user who starts something in the product. Name the role ("Customer"), never a person. Two roles that do exactly the same are one user. There is at least one.
+- **Users** are the primary actors: every kind of user who starts something in the product. Name the role ("Customer"), never a person. Two roles that do exactly the same are one user. There is at least one. The product owner knows the users best: when the description lists them, start from them and keep their names.
 - **External systems** are the secondary actors: everything the product must call or be called by that it does not own, such as a payment provider, an ERP or a clock for what happens at a set time. Write `None.` when there is none.
 - The line says what the user does with the product, or what the product needs the system for. Nothing of the inside of the product: no database, no screens, no modules.
 - A name is short, in English, and in the lists only once. It has none of these characters: , ; : | " * ` < >
@@ -44,4 +44,4 @@ Exactly these two lists, with one line per entry; a tool reads them, so keep the
 - When feedback is given, change only what it asks for and keep every other entry and its name: the later steps use the names.
 - Do NOT edit `gh-optivem.yaml`, create drivers or simulators, or touch any file other than `${context-path}` and `${replies-path}`: later ATDD stories set each external system up when first needed.
 - When you have the tools TaskCreate and TaskUpdate, name the steps of your work with TaskCreate before you begin, also after feedback: 2 to 4 short steps the reviewer understands (e.g. "Read the description", "List the users"). Mark each one in_progress when you begin it and completed as soon as it is done. The reviewer follows them on the review page.
-- Do not commit. Finish with a one-paragraph summary and anything that was unclear.
+- Do not commit. Finish with a one-paragraph summary and anything that was unclear. When the description lists the users, name in it every user you added or left out compared with that list, each with the reason (e.g. "Added Clerk: the mockup of the stock page is for somebody else than the owner").

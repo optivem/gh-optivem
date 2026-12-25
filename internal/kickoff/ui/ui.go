@@ -111,6 +111,7 @@ type view struct {
 	Unfinished []string `json:"unfinished,omitempty"`
 	ChatFile   string   `json:"chatFile,omitempty"`
 	Docs       []doc    `json:"docs,omitempty"`
+	descriptionView
 	diagramPages
 	contextView
 	// Mark changes with the content of Prototype or Docs.
@@ -145,6 +146,8 @@ type request struct {
 	Ask    int    `json:"ask"`
 	Answer string `json:"answer"`
 	Text   string `json:"text"`
+	// Fields are the answers of the description's fields; they become Text.
+	Fields *kickoff.Description `json:"fields"`
 	// Message is what is typed in the chat's box, for "Commit and stop".
 	Message *messageRequest `json:"message"`
 	// Step is what answerReopen changes, and Mark the content the page showed.
@@ -216,6 +219,8 @@ type session struct {
 	earlier map[kickoff.Phase]kickoff.Approval
 
 	steps []step // as last read from the files, whatever the page shows as running
+
+	product string // the name the description's field is filled in with
 
 	works map[kickoff.Phase]agentWork // the last run at each step, once it ended; under mu
 
@@ -316,6 +321,7 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	o.Finished = func(ctx context.Context) (kickoff.Reply, error) { return s.finished(ctx, o) }
 	o.Confirm = func(question string) (bool, error) { return s.yesNo(ctx, question) }
 	s.commits, s.committer = o.Commits != nil && !o.NoCommit, o.Commits
+	s.product = o.ProductName
 	s.keepFeedback(o.Redo, o.Feedback)
 	s.fillSteps()
 	var err error
@@ -521,8 +527,14 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 		if chats && req.Answer == answerApprove {
 			return s.approveWithout(shown, r.Phase, req.Ignore)
 		}
-		if r.Phase == kickoff.PhaseDescription && !sameText(req.Text, now.Docs[0].Text) {
+		if r.Phase != kickoff.PhaseDescription {
+			return nil
+		}
+		if !sameDescription(req.Text, now.Docs[0].Text) {
 			return kickoff.ReviseDescription(s.layout, req.Text)
+		}
+		if req.Answer == answerApprove { // the file can have been edited by hand
+			return kickoff.ValidateDescription(now.Docs[0].Text)
 		}
 		return nil
 	})
@@ -598,19 +610,21 @@ func (s *session) fillContent(v *view) error {
 	}
 	switch v.Phase {
 	case kickoff.PhaseDescription:
-		v.Mark = v.Docs[0].Text
+		v.Mark, v.Fields = v.Docs[0].Text, kickoff.ParseDescription(v.Docs[0].Text)
 	case kickoff.PhasePrototype:
 		if v.Prototype, err = prototypePages(s.layout); err == nil {
 			v.routesView, err = checkedRoutes(s.layout)
 		}
-	case kickoff.PhaseContext:
-		v.diagramPages = systemContextPages(v.Docs[0].Text)
-	case kickoff.PhaseDiagram:
+	case kickoff.PhaseContext, kickoff.PhaseDiagram:
 		c, err := kickoff.ReadSystemContext(s.layout)
 		if err != nil {
 			return err
 		}
-		v.diagramPages = diagramPagesOf(v.Docs[0].Text, c)
+		if v.Phase == kickoff.PhaseContext {
+			v.diagramPages = systemContextPages(c, v.Docs[0].Text)
+		} else {
+			v.diagramPages = diagramPagesOf(v.Docs[0].Text, c)
+		}
 	}
 	return err
 }
@@ -637,13 +651,6 @@ func (s *session) fillMade(v *view) error {
 	return s.fillContent(v)
 }
 
-// sameText compares a file with what a browser's text box made of it. An
-// empty box is a change, so it is refused as an empty description.
-func sameText(box, file string) bool {
-	norm := func(t string) string { return strings.TrimSpace(strings.ReplaceAll(t, "\r\n", "\n")) }
-	return norm(box) == norm(file)
-}
-
 // describe asks for the product description when there is none yet.
 func (s *session) describe(ctx context.Context) (string, error) {
 	s.asked = true
@@ -651,7 +658,7 @@ func (s *session) describe(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	v.Describe = true
+	v.Describe, v.Fields = true, &kickoff.Description{Name: s.product}
 	answer, err := s.ask(ctx, v, func(_ *view, r request) error {
 		switch r.Answer {
 		case answerStop:

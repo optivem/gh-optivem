@@ -156,14 +156,11 @@ func narrativeFiles(l Layout) ([]string, error) {
 var narrativeNameRe = regexp.MustCompile(`^UC-\d+-.+\.md$`)
 
 func descriptionStatus(l Layout) (bool, string, error) {
-	data, err := os.ReadFile(l.Abs(ProductFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, "", nil
+	text, there, err := readDescription(l)
+	if err != nil || !there {
+		return false, "", err
 	}
-	if err != nil {
-		return false, "", fmt.Errorf("read %s: %w", ProductFile, err)
-	}
-	if err := ValidateDescription(string(data)); err != nil {
+	if err := ValidateDescription(text); err != nil {
 		return false, fmt.Sprintf("%s is invalid: %v", ProductFile, err), nil
 	}
 	return true, "", nil

@@ -57,7 +57,7 @@ func newKickoffCmdWith(f *kickoffFlags) *cobra.Command {
 One command, run repeatedly: it reads what is already done and continues at the
 next phase. Each phase ends at a checkpoint where you review and approve.
 
-  1. description       docs/product.md: a few informal sentences about your product
+  1. description       docs/product.md: the product name, what it is and what problem it solves, who uses it and what they want to achieve, and what is out of scope
   2. system-context    <use-cases-path>/system-context.md: the users of the product and the external systems it needs, and a diagram kickoff draws from the two lists
   3. prototype            throwaway HTML prototype in docs/prototype/ to agree on the screens, not the start of the product; try it, give feedback until you approve it
   4. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): the list of use cases, and a diagram of each area of the product that kickoff draws from it
@@ -78,6 +78,12 @@ opens it prints the address and waits for you to open it.
 Once every step is approved, the page shows all steps to look at. It runs no
 agent and changes nothing until you send a change to a step there, or choose
 "Redo everything".
+
+The description asks for each of these in its own field, or one by one in the
+terminal; only what is out of scope can be left empty. The product name is
+filled in with system-name from gh-optivem.yaml, and another name is saved only
+in docs/product.md. --description and --description-file take one free text,
+such as a transcript, and skip the questions.
 
 Before the system context, when there is no prototype yet, kickoff asks whether
 you already have mockups of your own, in a folder or a .zip file, and whether to
@@ -126,8 +132,8 @@ kickoff, and a failed update is reported without stopping it.`,
 			exitOnError(runKickoff(cmd, f))
 		},
 	}
-	cmd.Flags().StringVar(&f.description, "description", "", "Product description (a few informal sentences); written to docs/product.md")
-	cmd.Flags().StringVar(&f.descriptionFile, "description-file", "", "Read the product description from this file (a few sentences, or a raw idea transcript such as a voice note or meeting); written to docs/product.md")
+	cmd.Flags().StringVar(&f.description, "description", "", "Product description as one free text, instead of answering the questions; written to docs/product.md")
+	cmd.Flags().StringVar(&f.descriptionFile, "description-file", "", "Read the product description from this file (free text, or a raw idea transcript such as a voice note or meeting), instead of answering the questions; written to docs/product.md")
 	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder or .zip file of your own mockups (images or HTML), copied to docs/prototype; the prototype is built on them")
 	cmd.Flags().BoolVar(&f.mockupsAsIs, "mockups-as-is", false, "With --mockups: use your mockups exactly as they are, no agent changes them")
 	cmd.Flags().BoolVar(&f.fromScratch, "from-scratch", false, "With --redo prototype: delete the prototype (your own mockups included, after you confirm) and start it again")
@@ -349,6 +355,7 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Feedback:    f.feedback,
 		Approve:     f.approve,
 		Description: kickoff.DescriptionInput{Text: f.description, File: f.descriptionFile},
+		ProductName: cfg.SystemName,
 		Mockups:     f.mockups,
 		MockupsAsIs: f.mockupsAsIs,
 		FromScratch: f.fromScratch,

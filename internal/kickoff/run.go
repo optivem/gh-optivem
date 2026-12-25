@@ -48,6 +48,8 @@ type Options struct {
 	Feedback string // feedback for the pending phase's agent
 
 	Description DescriptionInput
+	// ProductName is what the question about the product name is filled in with.
+	ProductName string
 	// Mockups is a folder or .zip file of the user's own mockups (images or
 	// HTML), copied to docs/prototype before the first phase; the agents read them. Empty means none given.
 	Mockups     string
@@ -254,7 +256,7 @@ func finish(o Options, prog *Progress, st State) error {
 func runDescription(o Options) error {
 	in := o.Description
 	if in.Text == "" && in.File == "" && in.Prompt == nil && o.Interactive {
-		in.Prompt = func() (string, error) { return PromptDescription(o.Stdin, o.Stdout) }
+		in.Prompt = func() (string, error) { return PromptDescription(o.in, o.Stdout, o.ProductName) }
 	}
 	if err := CaptureDescription(o.Layout, in); err != nil {
 		return err

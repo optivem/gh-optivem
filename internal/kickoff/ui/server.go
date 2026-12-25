@@ -252,6 +252,10 @@ func (s *server) postAnswer(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "unreadable answer: "+err.Error())
 		return
 	}
+	if err := req.fillText(); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := s.session.submit(req); errors.Is(err, errStale) {
 		fail(w, http.StatusConflict, err.Error())
 		return

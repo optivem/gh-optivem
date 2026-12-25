@@ -8,12 +8,13 @@ body { margin: 0; display: flex; flex-direction: column; font: 15px/1.5 system-u
 h1, h2, p { margin: 0; }
 h1 { font-size: 17px; }
 h2 { font-size: 17px; }
-button, textarea { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; min-height: 40px; padding: 0 16px; border: 1px solid var(--edge); border-radius: 8px; background: #fff; font-weight: 600; }
 button:disabled { opacity: .5; cursor: default; }
 button.main { border: 0; background: var(--blue); color: #fff; }
 button.link { min-height: 24px; padding: 0; border: 0; background: none; color: var(--blue); font-weight: 400; font-size: 14px; text-align: left; text-decoration: underline; overflow-wrap: anywhere; }
-textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; font-size: 16px; resize: vertical; }
+input, textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; font-size: 16px; }
+textarea { resize: vertical; }
 code, pre { font-family: ui-monospace, Consolas, monospace; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
 .soft { color: var(--soft); font-size: 14px; }
@@ -44,8 +45,16 @@ main { position: relative; flex: 1; min-height: 0; display: grid; grid-template-
 .big { height: 100%; display: grid; place-items: center; padding: 24px; text-align: center; }
 .doc { padding: 24px 28px; }
 .doc > * + * { margin-top: 12px; }
-.write { height: 100%; display: flex; flex-direction: column; padding: 24px 28px; }
+.write { min-height: 100%; display: flex; flex-direction: column; padding: 24px 28px; }
 .write textarea { flex: 1; min-height: 200px; margin-top: 8px; font-size: 17px; line-height: 1.6; }
+.fields label, #users-question { font-weight: 600; }
+.fields label .soft, #users-question .soft { font-weight: 400; }
+.fields > input, .fields > textarea { display: block; margin: 6px 0 20px; }
+.write .fields textarea { min-height: 110px; }
+#field-users { margin-bottom: 20px; }
+.user { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 8px 0; }
+.user label { flex: 1 1 160px; font-weight: 400; }
+.user .goal { flex-grow: 3; }
 
 #drag { position: absolute; z-index: 4; top: 0; bottom: 0; right: calc(min(var(--chat, 340px), 45vw) - 5px); width: 10px; cursor: col-resize; touch-action: none; }
 #drag:hover, #drag:focus-visible { background: #7aa5ff; outline: 0; }

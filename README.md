@@ -92,13 +92,23 @@ It opens a page in your browser, where you review each step, send feedback and a
 gh optivem kickoff
 ```
 
-It asks you to describe your product. Type a few informal sentences (in the terminal, finish with an empty line). Say who uses it, what they do with it, and what is out of scope.
+It asks for a short, informal description of your product:
+
+- **Product name**: filled in with the `system-name` from `gh-optivem.yaml`. Another name is saved only in the description.
+- **What is it, and what problem does it solve?**
+- **Who uses it, and what do they want to achieve?** At least one kind of user, each with an informal goal, not with use cases.
+- **What is out of scope?** You can leave this one empty.
 
 For example, for the book shop:
 
-> An online shop for a small independent bookstore. Customers browse the books, place an order and see their order history. The shop owner adds books and updates prices and stock. Currently, orders come in by phone and email, which is time-consuming. Not in the first version: online payments, discounts and reviews.
+> - **Product name**: Page Turner
+> - **What is it, and what problem does it solve?** An online shop for a small independent bookstore. Currently, orders come in by phone and email, which is time-consuming.
+> - **Who uses it, and what do they want to achieve?** *Customer*: finds a book, orders it and sees what they ordered before. *Shop owner*: keeps books, prices and stock up to date.
+> - **What is out of scope?** Online payments, discounts and reviews.
 
-The text is saved in `docs/product.md`, and kickoff shows it to you. On the page you can still edit it before you press **Approve**. In the terminal, answer `y` to approve it, or press Enter to stop, edit the file and run `gh optivem kickoff --no-ui` again.
+Do you already have the idea as one text, such as a transcript? Give it with `--description-file idea.txt`: it is kept as it is, and the questions are skipped.
+
+The description is saved in `docs/product.md`, and kickoff shows it to you. On the page you can still change the answers before you press **Approve**. In the terminal, answer `y` to approve it, or press Enter to stop, edit the file and run `gh optivem kickoff --no-ui` again.
 
 Before you approve any step, kickoff lists the files that approving will commit. Approving commits them, with no second question. It never commits anything you haven't approved, and it never pushes. If you prefer to make the commits yourself, run `gh optivem kickoff --no-commit`: it only records your approvals.
 
@@ -106,7 +116,7 @@ Before you approve any step, kickoff lists the files that approving will commit.
 
 Kickoff first asks whether you already have mockups of your own. If you do, give it the folder or `.zip` file, and choose whether to use them exactly as they are or let an agent build on them.
 
-An agent then reads your description and your mockups, and lists who uses the product and which external systems it needs, such as a payment provider. Kickoff draws a diagram from the two lists: your system as one box, with its users and the external systems around it. Check both in `docs/use-cases/system-context.md`: a missing one is cheapest to add now. Approve it, or say what to change.
+An agent then reads your description and your mockups, and lists who uses the product and which external systems it needs, such as a payment provider. It starts from the users in your description, and says which ones it added or left out. Kickoff draws a diagram from the two lists: your product as one box, with its users and the external systems around it. Check both in `docs/use-cases/system-context.md`: a missing one is cheapest to add now. Approve it, or say what to change.
 
 The later steps take the names from these lists. When the prototype or the use case diagram names somebody who isn't there, kickoff tells you and doesn't let you approve it: add the name with `gh optivem kickoff --redo system-context`, or have it changed.
 

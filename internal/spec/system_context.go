@@ -22,6 +22,9 @@ const (
 // SystemContext is the content of SystemContextFile. The lists are the only
 // source of the names; Render draws the diagram from them.
 type SystemContext struct {
+	// Product is the name of the product, for the box in the middle of the
+	// diagram; "" when it is not known. It is in no list, so parsing leaves it "".
+	Product         string
 	Users           []SystemContextEntry // the primary actors
 	ExternalSystems []SystemContextEntry // the secondary actors
 	// Problems say why the lists can't be used, one sentence each.
@@ -148,7 +151,11 @@ func (c SystemContext) Render() string {
 func (c SystemContext) Diagram() string {
 	var b strings.Builder
 	b.WriteString("Drawn by `gh optivem kickoff` from the lists above: change the lists, not the diagram.\n\n```mermaid\nflowchart LR\n")
-	fmt.Fprintf(&b, "  system[[%q]]\n", "The system")
+	name := strings.NewReplacer(`"`, "'", "<", "", ">", "", "`", "'").Replace(plainName(c.Product))
+	if name == "" {
+		name = "The system"
+	}
+	fmt.Fprintf(&b, "  system[[\"%s\"]]\n", name)
 	for i, u := range c.Users {
 		fmt.Fprintf(&b, "  user%d([\"%s\"]) --> system\n", i+1, u.Name)
 	}
@@ -157,6 +164,15 @@ func (c SystemContext) Diagram() string {
 	}
 	b.WriteString("```")
 	return b.String()
+}
+
+var systemBox = regexp.MustCompile(`(?m)^  system\[\[".*"\]\]$`)
+
+// ReplacesDrawn reports whether the diagram takes the place of one that does not
+// fit the lists. Another name of the product is no such difference.
+func (c SystemContext) ReplacesDrawn() bool {
+	unnamed := func(diagram string) string { return systemBox.ReplaceAllString(diagram, "") }
+	return c.Drawn != "" && unnamed(c.Drawn) != unnamed(c.Diagram())
 }
 
 // SameName reports whether two names of a user or an external system are the

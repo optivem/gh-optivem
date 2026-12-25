@@ -19,8 +19,8 @@ func checkedContext(l kickoff.Layout, ph kickoff.Phase) (contextView, error) {
 // systemContextPages is the system context as the page shows it: the lists with
 // the diagram of them. Lists that can't be used are shown as they are in the
 // file.
-func systemContextPages(content string) diagramPages {
-	if c := spec.ParseSystemContext(content); len(c.Problems) == 0 {
+func systemContextPages(c spec.SystemContext, content string) diagramPages {
+	if len(c.Problems) == 0 {
 		content = c.Render()
 	}
 	return diagramPages{Pages: []diagramPage{{Name: "System context", Text: content}}}

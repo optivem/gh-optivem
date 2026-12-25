@@ -41,6 +41,7 @@ type content struct {
 	Prototype []prototypePage `json:"prototype,omitempty"`
 	Mark      string          `json:"mark"`
 	Written   []string        `json:"written,omitempty"`
+	descriptionView
 	routesView
 	diagramPages
 	contextView
@@ -67,7 +68,7 @@ func (s *session) contentOf(ph kickoff.Phase) (content, error) {
 	if v.Mark == "" {
 		return content{}, errNothingMade
 	}
-	c := content{Phase: ph, Docs: v.Docs, Prototype: v.Prototype, Mark: v.Mark, routesView: v.routesView, diagramPages: v.diagramPages, contextView: v.contextView}
+	c := content{Phase: ph, Docs: v.Docs, Prototype: v.Prototype, Mark: v.Mark, descriptionView: v.descriptionView, routesView: v.routesView, diagramPages: v.diagramPages, contextView: v.contextView}
 	var err error
 	if ph == kickoff.PhaseDiagram {
 		c.Written, err = kickoff.WrittenUseCases(s.layout)
@@ -222,7 +223,7 @@ func (s *session) checkReopen(shown *view, r request, at kickoff.Phase) error {
 		return errors.New("the agent did not work on all of your messages about the use case diagram. Send them again or take them back there first")
 	}
 	if r.Step == kickoff.PhaseDescription {
-		if sameText(r.Text, now.Docs[0].Text) {
+		if sameDescription(r.Text, now.Docs[0].Text) {
 			return errors.New("the description is as it was: change the text first")
 		}
 		return kickoff.ValidateDescription(r.Text)
