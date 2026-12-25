@@ -162,11 +162,11 @@ func parseTSTest(file string, line int, args, data []token, hasData bool, loop *
 	if err != nil {
 		return fail("%v", err)
 	}
-	sections, wip, err := parseBody(body, tc.Params, false)
+	sections, err := parseBody(body, tc.Params, false)
 	if err != nil {
 		return fail("%v", err)
 	}
-	tc.Sections, tc.Wip = sections, tc.Wip || wip
+	tc.Sections = sections
 	if err := checkExamples(tc); err != nil {
 		return fail("%v", err)
 	}

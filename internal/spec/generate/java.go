@@ -104,11 +104,11 @@ func parseJavaMethod(file string, toks []token, i int, annos []annotation) (Test
 			return fail(end, "%v", err)
 		}
 	}
-	sections, wip, err := parseBody(toks[open+1:end], tc.Params, false)
+	sections, err := parseBody(toks[open+1:end], tc.Params, false)
 	if err != nil {
 		return fail(end, "%v", err)
 	}
-	tc.Sections, tc.Wip = sections, tc.Wip || wip
+	tc.Sections = sections
 	if err := checkExamples(tc); err != nil {
 		return fail(end, "%v", err)
 	}
@@ -124,9 +124,7 @@ func applyJavaAnnotation(tc *TestCase, a annotation) error {
 		}
 		addTag(tc, lits[0])
 	case "EnabledIfEnvironmentVariable", "DisabledIfEnvironmentVariable":
-		if mentionsWipGate(a.args) {
-			tc.Wip = true
-		}
+		return rejectWipGate(a.args)
 	case "DataSource":
 		tc.Examples.Rows = append(tc.Examples.Rows, literals(a.args))
 	case "ValueSource":

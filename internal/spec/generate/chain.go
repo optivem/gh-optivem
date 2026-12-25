@@ -6,47 +6,46 @@ import (
 	"strings"
 )
 
-// wipGateVar is the environment variable the ATDD WIP gate keys on, in every
-// language's gate form.
+// wipGateVar is the environment variable of the retired ATDD WIP gate, in every
+// language's gate form. A test still carrying it is rejected.
 const wipGateVar = "GH_OPTIVEM_RUN_WIP_TESTS"
 
 // parseBody turns a test body into sections. The body holds exactly one
 // scenario chain statement, optionally preceded by local constants bound to
-// literals (inlined into the chain) and the WIP gate statement (which marks
-// the test wip). Anything else is rejected. pascal converts PascalCase call
-// names (C#) to lowerCamel.
-func parseBody(body []token, params []string, pascal bool) ([]Section, bool, error) {
+// literals (inlined into the chain). Anything else is rejected, the retired WIP
+// gate statement included. pascal converts PascalCase call names (C#) to
+// lowerCamel.
+func parseBody(body []token, params []string, pascal bool) ([]Section, error) {
 	locals := map[string]Arg{}
 	var sections []Section
-	wip, found := false, false
+	found := false
 	for _, stmt := range splitTop(body, ";") {
 		if len(stmt) == 0 {
 			continue
 		}
 		if !parensBalanced(stmt) {
-			return nil, false, fmt.Errorf("line %d: unbalanced parentheses", stmt[0].Line)
+			return nil, fmt.Errorf("line %d: unbalanced parentheses", stmt[0].Line)
 		}
-		if mentionsWipGate(stmt) {
-			wip = true
-			continue
+		if err := rejectWipGate(stmt); err != nil {
+			return nil, err
 		}
 		if name, arg, ok := localConstant(stmt, params, locals); ok {
 			locals[name] = arg
 			continue
 		}
 		if found {
-			return nil, false, fmt.Errorf("line %d: unexpected second statement `%s`; the body must be a single scenario chain", stmt[0].Line, abbreviate(stmt))
+			return nil, fmt.Errorf("line %d: unexpected second statement `%s`; the body must be a single scenario chain", stmt[0].Line, abbreviate(stmt))
 		}
 		s, err := parseChain(stmt, params, locals, pascal)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		sections, found = s, true
 	}
 	if !found {
-		return nil, false, fmt.Errorf("body has no scenario chain")
+		return nil, fmt.Errorf("body has no scenario chain")
 	}
-	return sections, wip, nil
+	return sections, nil
 }
 
 func parensBalanced(stmt []token) bool {
@@ -65,13 +64,19 @@ func parensBalanced(stmt []token) bool {
 	return depth == 0
 }
 
-func mentionsWipGate(stmt []token) bool {
-	for _, t := range stmt {
-		if t.Text == wipGateVar || t.Kind == tokString && strings.Contains(t.Text, wipGateVar) {
-			return true
+// rejectWipGate fails on a statement, annotation or attribute that holds the
+// retired WIP gate.
+func rejectWipGate(toks []token) error {
+	for _, t := range toks {
+		if isWipGate(t) {
+			return fmt.Errorf("line %d: the %s gate is no longer supported; run `gh optivem migrate wip-tests`", t.Line, wipGateVar)
 		}
 	}
-	return false
+	return nil
+}
+
+func isWipGate(t token) bool {
+	return t.Text == wipGateVar || t.Kind == tokString && strings.Contains(t.Text, wipGateVar)
 }
 
 // localConstant matches `[const|let|var|final|Type ...] name = <literal>`.

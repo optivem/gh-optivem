@@ -1,14 +1,14 @@
-// Copied unchanged from shop system-test/java/src/test/java/com/mycompany/myshop/systemtest/latest/acceptance/GiftWrapOrderPositiveTest.java at 9056c76b (rehearsal/71-gift-wrap-an-order).
+// Copied from shop system-test/java/src/test/java/com/mycompany/myshop/systemtest/latest/acceptance/GiftWrapOrderPositiveTest.java at 9056c76b (rehearsal/71-gift-wrap-an-order), the retired WIP gate replaced by @Tag("wip").
 package com.mycompany.myshop.systemtest.latest.acceptance;
 
 import com.mycompany.myshop.systemtest.latest.acceptance.base.BaseAcceptanceTest;
 import com.mycompany.myshop.testkit.channel.ChannelType;
 import com.optivem.testing.Channel;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.TestTemplate;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 class GiftWrapOrderPositiveTest extends BaseAcceptanceTest {
-    @EnabledIfEnvironmentVariable(named = "GH_OPTIVEM_RUN_WIP_TESTS", matches = "1", disabledReason = "Work-in-progress test; set GH_OPTIVEM_RUN_WIP_TESTS=1 to run")
+    @Tag("wip")
     @TestTemplate
     @Channel({ChannelType.UI, ChannelType.API})
     void shouldMarkOrderAsGiftWrapped() {
@@ -20,7 +20,7 @@ class GiftWrapOrderPositiveTest extends BaseAcceptanceTest {
                     .isGiftWrapped();
     }
 
-    @EnabledIfEnvironmentVariable(named = "GH_OPTIVEM_RUN_WIP_TESTS", matches = "1", disabledReason = "Work-in-progress test; set GH_OPTIVEM_RUN_WIP_TESTS=1 to run")
+    @Tag("wip")
     @TestTemplate
     @Channel({ChannelType.UI, ChannelType.API})
     void shouldAddGiftWrappingFeeToOrderTotal() {

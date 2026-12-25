@@ -149,6 +149,28 @@ func TestFailLoud(t *testing.T) {
 	}
 }
 
+// TestWipGateFails checks that the retired WIP gate, in each language's form,
+// stops generation with an error naming the test and the migration command.
+func TestWipGateFails(t *testing.T) {
+	for file, test := range map[string]string{
+		"GiftWrapOrderPositiveTest.java":        "shouldMarkOrderAsGiftWrapped",
+		"GiftWrapOrderPositiveTest.cs":          "ShouldMarkOrderAsGiftWrapped",
+		"gift-wrap-order-positive-test.spec.ts": "shouldMarkOrderAsGiftWrapped",
+	} {
+		t.Run(file, func(t *testing.T) {
+			res, err := Generate(Options{TestDirs: []string{"testdata/wipgate/" + file}, UseCases: loadSpecs(t)})
+			if err == nil || res.Gherkin != "" {
+				t.Fatalf("want an error and no output, got err=%v output=%q", err, res.Gherkin)
+			}
+			for _, want := range []string{file + ":", test, "`gh optivem migrate wip-tests`"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q lacks %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestUnknownUseCaseFails(t *testing.T) {
 	dir := t.TempDir()
 	src := "class T {\n    @Tag(\"UC-099.1\")\n    @Test\n    void orphan() {\n        scenario.when().placeOrder().then().shouldSucceed();\n    }\n}\n"

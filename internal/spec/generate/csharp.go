@@ -119,11 +119,11 @@ func parseCSharpMethod(file string, toks []token, i int, attrs []annotation) (Te
 			return fail(end, "%v", err)
 		}
 	}
-	sections, wip, err := parseBody(toks[open+1:end], tc.Params, true)
+	sections, err := parseBody(toks[open+1:end], tc.Params, true)
 	if err != nil {
 		return fail(end, "%v", err)
 	}
-	tc.Sections, tc.Wip = sections, tc.Wip || wip
+	tc.Sections = sections
 	if err := checkExamples(tc); err != nil {
 		return fail(end, "%v", err)
 	}
@@ -131,6 +131,9 @@ func parseCSharpMethod(file string, toks []token, i int, attrs []annotation) (Te
 }
 
 func applyCSharpAttribute(tc *TestCase, a annotation) error {
+	if err := rejectWipGate(a.args); err != nil {
+		return err
+	}
 	switch a.name {
 	case "Trait":
 		lits := literals(a.args)
