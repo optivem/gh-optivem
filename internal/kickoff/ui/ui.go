@@ -97,6 +97,9 @@ type view struct {
 	agentWork
 	Error  string `json:"error,omitempty"`
 	Halted bool   `json:"halted,omitempty"` // it did not fail: the user stopped the agent
+	// BadProgress says that ProgressFile could not be used: trying again helps
+	// only after the file is changed, and what is approved is not known.
+	BadProgress bool `json:"badProgress,omitempty"`
 	// Chat says that the step's agent takes messages now, also while it works.
 	Chat bool `json:"chat,omitempty"`
 
@@ -695,8 +698,12 @@ func (s *session) askRetry(ctx context.Context, failure error) (bool, error) {
 	v.Chat = s.last != nil && s.last.phase == v.Phase // its agent failed
 	if err := s.fillMade(&v); err != nil {
 		v.Prototype, v.Docs = nil, nil
-		v.Error += "\n" + err.Error()
+		if !strings.Contains(v.Error, err.Error()) {
+			v.Error += "\n" + err.Error()
+		}
+		failure = errors.Join(failure, err)
 	}
+	v.BadProgress = errors.As(failure, new(kickoff.ProgressFileError))
 	answer, err := s.ask(ctx, v, only(answerRetry, answerStop))
 	return answer.Answer == answerRetry, err
 }

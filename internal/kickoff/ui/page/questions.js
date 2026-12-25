@@ -5,6 +5,8 @@
 
 const plain = (nodes) => ({ nodes: [h("div", { className: "doc" }, nodes)] });
 const onTerminal = "gh optivem kickoff --ui";
+// state.badProgress: gh-optivem-progress.yaml can't be used. state.error says why, and to correct or remove it.
+const badProgress = { title: "The progress file can't be used", retry: "\"Try again\" helps only after the file is changed." };
 
 // The text of the description's box, when it is on screen.
 let descriptionBox = null;
@@ -36,7 +38,8 @@ const questionViews = {
 
   askZip,
 
-  failed: (state) => plain([h("h2", {}, "Something went wrong"), h("pre", { className: "error" }, state.error), h("p", {}, "Every step you approved is kept."),
+  failed: (state) => plain([h("h2", {}, state.badProgress ? badProgress.title : "Something went wrong"), h("pre", { className: "error" }, state.error),
+    h("p", {}, state.badProgress ? badProgress.retry : "Every step you approved is kept."),
     h("div", { className: "actions" }, button("Try again", () => answer(state, "retry"), "main"), button("Stop for now", () => answer(state, "stop")))]),
 
   stopped: (state) => plain(state.closed ? [h("h2", {}, "Kickoff is closed"),

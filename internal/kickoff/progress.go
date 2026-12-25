@@ -62,6 +62,14 @@ type Progress struct {
 	converted bool
 }
 
+// ProgressFileError says that ProgressFile is there and this version can't use
+// it: it can't be parsed, or has an entry this version doesn't know.
+type ProgressFileError struct{ Reason string }
+
+func (e ProgressFileError) Error() string {
+	return fmt.Sprintf("%s doesn't fit this version of gh optivem: %s. Correct the file, or remove it to approve the steps again.", ProgressFile, e.Reason)
+}
+
 // LoadProgress reads the progress file. A missing file is an empty Progress;
 // any other read or parse failure is returned.
 func LoadProgress(l Layout) (*Progress, error) {
@@ -74,7 +82,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 	}
 	var p Progress
 	if err := yaml.Unmarshal(data, &p); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", ProgressFile, err)
+		return nil, ProgressFileError{err.Error()}
 	}
 	if p.Approvals == nil {
 		p.Approvals = map[string]Approval{}
@@ -84,12 +92,12 @@ func LoadProgress(l Layout) (*Progress, error) {
 			continue
 		}
 		if ph, err := ParsePhase(k); err != nil || !NeedsApproval(ph) {
-			return nil, fmt.Errorf("%s: %q is not an approval phase (valid: %s)", ProgressFile, k, joinPhases(approvalPhases))
+			return nil, ProgressFileError{fmt.Sprintf("%q is not an approval phase (valid: %s)", k, joinPhases(approvalPhases))}
 		}
 	}
 	for id := range p.UseCases {
 		if !useCaseIDRe.MatchString(id) {
-			return nil, fmt.Errorf("%s: %q under use-cases is not a use case id (UC-NNN)", ProgressFile, id)
+			return nil, ProgressFileError{fmt.Sprintf("%q under use-cases is not a use case id (UC-NNN)", id)}
 		}
 	}
 	if i := slices.Index(p.Outdated, Phase(legacyUseCases)); i >= 0 { // noted for each use case instead

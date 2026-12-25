@@ -16,12 +16,12 @@ function workNodes(state) {
   if (!state.chat) return [];
   if (state.status === "running") return runningNodes(state);
   if (state.status !== "failed") return endedNodes(state);
-  if (state.halted) {
+  if (state.halted && !state.badProgress) {
     say("The agent is stopped.");
     return [...endedNodes(state), h("div", { className: "warn" }, h("p", {}, "You stopped the agent before it was done. Your messages are kept."), button("Start it again", () => answer(current, "retry")))];
   }
-  const box = h("div", { className: "warn" }, h("strong", {}, "The agent failed"), h("pre", {}, state.error),
-    h("p", {}, "Nothing was committed. Your messages are kept."), button("Try again", () => answer(current, "retry")));
+  const box = h("div", { className: "warn" }, h("strong", {}, state.badProgress ? badProgress.title : "The agent failed"), h("pre", {}, state.error),
+    state.badProgress ? h("p", {}, badProgress.retry) : null, h("p", {}, "Nothing was committed. Your messages are kept."), button("Try again", () => answer(current, "retry")));
   box.setAttribute("role", "alert");
   return [...endedNodes(state), box];
 }
