@@ -99,6 +99,34 @@ func (p GitHubPublisher) epics(ctx context.Context) ([]UseCaseVersion, error) {
 	return out, nil
 }
 
+// readEpic reads the epic of a version directly; nil when GitHub says that it was
+// deleted. The lists of issues can lag behind.
+func (p GitHubPublisher) readEpic(ctx context.Context, v UseCaseVersion) (*UseCaseVersion, error) {
+	path := fmt.Sprintf("repos/%s/issues/%d", p.Repo, v.Epic)
+	out, err := p.GH.Run(ctx, "", "api", path)
+	if err != nil {
+		if goneRe.MatchString(err.Error()) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read the epic #%d of %s: %w", v.Epic, v, err)
+	}
+	var issue struct {
+		Number      int    `json:"number"`
+		Body        string `json:"body"`
+		State       string `json:"state"`
+		StateReason string `json:"state_reason"`
+	}
+	if err := json.Unmarshal(out, &issue); err != nil || issue.Number != v.Epic || issue.State != "open" && issue.State != "closed" {
+		return nil, fmt.Errorf("read the epic #%d of %s: unexpected response %q", v.Epic, v, strings.TrimSpace(string(out)))
+	}
+	if m := versionMarkerRe.FindStringSubmatch(issue.Body); m == nil || m[1] != v.UseCase || m[2] != strconv.Itoa(v.Number) {
+		return nil, fmt.Errorf("issue #%d of %s is noted as the epic of %s, but has no line `<!-- gh-optivem use-case-version: %s -->` in its text; put that line back", v.Epic, p.Repo, v, v)
+	}
+	v.Closed = issue.State == "closed"
+	v.Dropped = v.Closed && issue.StateReason != "" && issue.StateReason != "completed"
+	return &v, nil
+}
+
 // latestVersion is the last version of the use case, nil when it has none.
 func latestVersion(versions []UseCaseVersion, id string) *UseCaseVersion {
 	var last *UseCaseVersion
@@ -210,7 +238,7 @@ func closeDoneVersions(ctx context.Context, o Options) {
 		if v.Closed {
 			continue
 		}
-		closed, err := p.closeIfDone(ctx, o.Layout, v)
+		closed, err := p.closeIfDone(ctx, o, v)
 		if err != nil {
 			fmt.Fprintf(o.Stdout, "Could not check or close the epic #%d of %s: %v\nThe next run of this command tries it again.\n", v.Epic, v, err)
 		} else if closed {
@@ -219,14 +247,34 @@ func closeDoneVersions(ctx context.Context, o Options) {
 	}
 }
 
-func (p GitHubPublisher) closeIfDone(ctx context.Context, l Layout, v UseCaseVersion) (bool, error) {
-	// Some of its stories may not be created yet.
-	if state, ok, err := loadDraftState(l, v.UseCase); err != nil || ok && state.Version == v.Number {
+// closeIfDone closes the epic when the version is done. The drafts of a run that
+// was cut short may hold stories that are not linked to it, or not created yet.
+func (p GitHubPublisher) closeIfDone(ctx context.Context, o Options, v UseCaseVersion) (bool, error) {
+	state, ok, err := loadDraftState(o.Layout, v.UseCase)
+	if err != nil {
 		return false, err
+	}
+	left := 0
+	if ok && state.Version == v.Number {
+		if left, err = state.uncreated(o.Layout, v.UseCase); err != nil {
+			return false, err
+		}
+		for file, story := range state.Created {
+			if slices.Contains(state.Finished, file) {
+				continue
+			}
+			if err := p.linkStory(ctx, v, story); err != nil {
+				return false, fmt.Errorf("link the story #%s: %w", story, err)
+			}
+		}
 	}
 	stories, err := p.storiesOf(ctx, v)
 	if err != nil || !ticketstatus.VersionDone(stories) {
 		return false, err
+	}
+	if left > 0 {
+		fmt.Fprintf(o.Stdout, "The epic #%d of %s stays open: its stories are closed, but %d more in %s are not created yet. Create them with `gh optivem use-case stories %s`.\n", v.Epic, v, left, useCaseDrafts(v.UseCase), v.UseCase)
+		return false, nil
 	}
 	epic, err := p.ref(v.Epic)
 	if err != nil {
@@ -303,28 +351,44 @@ func planVersion(ctx context.Context, o Options, id, file string, state draftSta
 	if err != nil {
 		return nil, err
 	}
-	v, err := pickVersion(ctx, p, o.Stdout, versions, id, state.Version, o.NextVersion)
+	v, err := pickVersion(ctx, p, o.Stdout, versions, id, state, o.NextVersion)
 	if err != nil {
 		return nil, err
 	}
 	return &storyVersion{UseCaseVersion: v, tracker: p, title: uc.Title, address: address}, nil
 }
 
-// pickVersion is the version noted by a run that was cut short, or else the open
-// one, or with next the one after it.
-func pickVersion(ctx context.Context, p GitHubPublisher, out io.Writer, versions []UseCaseVersion, id string, noted int, next bool) (UseCaseVersion, error) {
-	if noted > 0 {
+// pickVersion is the version noted by a run that was cut short before it created
+// every story, or else the open one, or with next the one after it.
+func pickVersion(ctx context.Context, p GitHubPublisher, out io.Writer, versions []UseCaseVersion, id string, state draftState, next bool) (UseCaseVersion, error) {
+	if noted := state.Version; noted > 0 {
 		if next {
 			fmt.Fprintf(out, "The stories of %s V%d are not all created yet, so this run goes on with them.\n", id, noted)
 		}
+		if state.Epic > 0 {
+			if v, err := p.readEpic(ctx, UseCaseVersion{UseCase: id, Number: noted, Epic: state.Epic}); err != nil {
+				return UseCaseVersion{}, err
+			} else if v != nil {
+				return *v, nil
+			}
+		}
 		for _, v := range versions {
-			if v.UseCase == id && v.Number == noted {
+			if v.UseCase == id && v.Number == noted && v.Epic != state.Epic {
 				return v, nil
 			}
 		}
 		return UseCaseVersion{UseCase: id, Number: noted}, nil // its epic was deleted
 	}
 	last := latestVersion(versions, id)
+	if last != nil { // it may have been closed a moment ago
+		listed := *last
+		var err error
+		if last, err = p.readEpic(ctx, listed); err != nil {
+			return UseCaseVersion{}, err
+		} else if last == nil {
+			return UseCaseVersion{}, fmt.Errorf("GitHub still lists the epic #%d of %s, which was deleted, so no story was created; run the command again in a minute", listed.Epic, listed)
+		}
+	}
 	switch {
 	case last == nil && next:
 		return UseCaseVersion{}, fmt.Errorf("%s has no version yet, so there is no next one; run `gh optivem use-case stories %s` without --%s to start V1", id, id, NextVersionFlag)
@@ -373,10 +437,10 @@ func (v *storyVersion) ensure(ctx context.Context, o Options, state *draftState)
 		v.Closed = false
 		fmt.Fprintf(o.Stdout, "Reopened the epic #%d of %s for the rest of its stories\n", v.Epic, v)
 	}
-	if state.Version == v.Number {
+	if state.Version == v.Number && state.Epic == v.Epic {
 		return nil
 	}
-	state.Version = v.Number
+	state.Version, state.Epic = v.Number, v.Epic
 	return state.save(o.Layout, v.UseCase)
 }
 

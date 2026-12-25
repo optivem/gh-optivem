@@ -59,16 +59,20 @@ const atDiagram = ["Place Order, Done", "Pay, Building", "Log In, Stories", "Cha
   }
 
   { // The state is about the last version, and a use case that was finished once stays counted.
-    const versions = [{ ...useCases[0], version: 1 }, { ...useCases[1], version: 2 }, { ...useCases[2], version: 1 }, ...useCases.slice(3)], b = open(diagram, { useCases: versions });
-    assert.deepEqual(b.uses().slice(0, 4), ["Place Order, V1 done", "Pay, V2 building", "Log In, V1 stories", "Change Price, No stories yet"]);
+    const versions = [{ ...useCases[0], version: 1 }, { ...useCases[1], version: 2, finished: 1 }, { ...useCases[2], version: 2 }, ...useCases.slice(3)], b = open(diagram, { useCases: versions });
+    assert.deepEqual(b.uses().slice(0, 4), ["Place Order, V1 done", "Pay, V2 building", "Log In, V2 stories", "Change Price, No stories yet"]);
     assert.match(b.text("nav"), /^3 of 6 use cases done/);
     const titles = b.document.querySelectorAll("#nav .badge").map((e) => e.title);
     assert.match(titles[0], /^Version 1: Every story is done/);
     assert.equal(titles[1], "Version 2, after V1 was finished: It is being built.");
-    const plan = open(prototype, { useCases: versions });
+    assert.equal(titles[2], "Version 2: Its stories are written, none is started.", "V1 was closed without being built");
+    const plan = open(prototype, { useCases: [versions[0], versions[1], ...useCases.slice(2, 3), { ...useCases[3], state: "building", version: 2 }] });
     plan.button("Pay, V2 building").click();
     plan.settle();
     assert.match(plan.text("path"), /Built\. This prototype was the plan/);
+    plan.button("Change Price, V2 building").click();
+    plan.settle();
+    assert.doesNotMatch(plan.text("path"), /Built/);
   }
 
   for (const at of [prototype, diagram]) { // No use case has a story: no states and no count, until one has.

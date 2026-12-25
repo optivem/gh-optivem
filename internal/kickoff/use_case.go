@@ -550,6 +550,24 @@ type draftState struct {
 	// Version is the version of the use case the tickets are for; 0 before the
 	// first ticket, and on a tracker without versions.
 	Version int `yaml:"version,omitempty"`
+	// Epic is the issue number of that version's epic: a list of issues may not
+	// have a new one yet.
+	Epic int `yaml:"epic,omitempty"`
+}
+
+// uncreated counts the drafts of the use case that have no ticket yet.
+func (s draftState) uncreated(l Layout, id string) (int, error) {
+	entries, err := os.ReadDir(l.Abs(useCaseDrafts(id)))
+	if err != nil {
+		return 0, fmt.Errorf("read the story drafts of %s: %w", id, err)
+	}
+	n := 0
+	for _, e := range entries {
+		if draftNameRe.MatchString(e.Name()) && s.Created[e.Name()] == "" {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (s draftState) save(l Layout, id string) error {
@@ -684,7 +702,15 @@ func RunUseCaseStories(ctx context.Context, o Options, id string) error {
 		return err
 	}
 	if current && state.Approval != approval {
-		state, current = draftState{Version: state.Version}, false // its version still lacks stories
+		left, err := state.uncreated(o.Layout, id)
+		if err != nil {
+			return err
+		}
+		old := state
+		state, current = draftState{}, false
+		if left > 0 { // its version still lacks stories
+			state.Version, state.Epic = old.Version, old.Epic
+		}
 	}
 	var drafts []StoryDraft
 	if current {
@@ -692,8 +718,20 @@ func RunUseCaseStories(ctx context.Context, o Options, id string) error {
 			return err
 		}
 	}
-	if err := checkOpenStories(ctx, o, id, drafts, &state); err != nil {
+	open, err := checkOpenStories(ctx, o, id, drafts, &state)
+	if err != nil {
 		return err
+	}
+	if current && state.Version > 0 {
+		left, err := state.uncreated(o.Layout, id)
+		switch {
+		case err != nil:
+			return err
+		case left == 0 && len(open) == 0: // created and closed, so nothing is left to do with them
+			state, current, drafts = draftState{}, false, nil
+		case left == 0 && o.NextVersion:
+			return refuseOpenStories(id, open)
+		}
 	}
 	if !current && len(criteria) == 0 {
 		return fmt.Errorf("%s has no criteria left to build; to add behaviour, run `gh optivem use-case narrative %s --feedback \"...\"` first", id, id)
@@ -709,7 +747,7 @@ func RunUseCaseStories(ctx context.Context, o Options, id string) error {
 		if err := writeStories(ctx, o, id, file); err != nil {
 			return err
 		}
-		state = draftState{Approval: approval, Version: state.Version}
+		state = draftState{Approval: approval, Version: state.Version, Epic: state.Epic}
 		if err := state.save(o.Layout, id); err != nil {
 			return err
 		}
@@ -722,11 +760,12 @@ func RunUseCaseStories(ctx context.Context, o Options, id string) error {
 
 // checkOpenStories refuses when the use case has open stories other than the
 // tickets already created from these drafts. A ticket with the title of a draft
-// is that draft's: the command was stopped before it could note it.
-func checkOpenStories(ctx context.Context, o Options, id string, drafts []StoryDraft, state *draftState) error {
+// is that draft's: the command was stopped before it could note it. own are the
+// open ones of these drafts.
+func checkOpenStories(ctx context.Context, o Options, id string, drafts []StoryDraft, state *draftState) (own []Created, err error) {
 	open, err := openStoriesOf(ctx, o, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var noted []string
 	for _, ticket := range state.Created {
@@ -735,6 +774,7 @@ func checkOpenStories(ctx context.Context, o Options, id string, drafts []StoryD
 	var others []Created
 	for _, c := range open {
 		if slices.Contains(noted, c.ID) {
+			own = append(own, c)
 			continue
 		}
 		i := slices.IndexFunc(drafts, func(d StoryDraft) bool { return d.Title == c.Title && state.Created[d.File] == "" })
@@ -743,11 +783,12 @@ func checkOpenStories(ctx context.Context, o Options, id string, drafts []StoryD
 			continue
 		}
 		state.note(drafts[i].File, c.ID)
+		own = append(own, c)
 	}
 	if len(others) > 0 {
-		return refuseOpenStories(id, others)
+		return nil, refuseOpenStories(id, others)
 	}
-	return nil
+	return own, nil
 }
 
 func (s *draftState) note(file, ticket string) {
@@ -769,7 +810,7 @@ func setAsideUseCaseDrafts(o Options, id string) error {
 	if err != nil {
 		return fmt.Errorf("move the old story drafts aside (is a file in %s open?): %w", dir, err)
 	}
-	fmt.Fprintf(o.Stdout, "The story drafts of %s are unfinished or from before its latest approval: moved to %s, and written again.\n", id, aside)
+	fmt.Fprintf(o.Stdout, "The story drafts of %s are unfinished, all created already, or from before its latest approval: moved to %s, and written again.\n", id, aside)
 	return nil
 }
 
@@ -852,11 +893,14 @@ func createUseCaseStories(ctx context.Context, o Options, id string, drafts []St
 		d.File = strings.ToLower(id) + "-" + d.File // a markdown board names the ticket after it
 		created, err := o.Publisher.Publish(ctx, []StoryDraft{d})
 		for _, c := range created {
+			fmt.Fprintf(o.Stdout, "Created %s %s\n", c.ID, c.Title)
+			state.note(draft, c.ID)
+			if version != nil { // noted before the link, so a stop there loses no story
+				err = errors.Join(err, state.save(o.Layout, id))
+			}
 			if err == nil {
 				err = version.link(ctx, c.ID)
 			}
-			fmt.Fprintf(o.Stdout, "Created %s %s\n", c.ID, c.Title)
-			state.note(draft, c.ID)
 			if err == nil {
 				state.Finished = append(state.Finished, draft)
 			}

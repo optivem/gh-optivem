@@ -107,6 +107,8 @@ type UseCaseProgress struct {
 	State  UseCaseState `json:"state,omitempty"`  // "" when it can't be told
 	// Version is the last version, which State is about; 0 when it has none.
 	Version int `json:"version,omitempty"`
+	// Finished is the latest version before that one that was built; 0 for none.
+	Finished int `json:"finished,omitempty"`
 }
 
 // NumberedUseCases reports whether there is a diagram with use cases, so there
@@ -151,6 +153,11 @@ func ProgressOfUseCases(l Layout, tickets []StoryTicket, versions []UseCaseVersi
 		last := latestVersion(versions, id)
 		if last != nil {
 			u.Version = last.Number
+			for _, v := range versions {
+				if v.UseCase == id && v.done() && v.Number < last.Number {
+					u.Finished = max(u.Finished, v.Number)
+				}
+			}
 		}
 		if u.State, why = versionState(l, id, stories[id], last); why != "" {
 			unclear = append(unclear, fmt.Sprintf("The state of %s can't be told: %s.", id, why))

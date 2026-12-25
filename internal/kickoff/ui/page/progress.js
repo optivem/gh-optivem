@@ -37,11 +37,11 @@ function addState(entry, useCase) {
 // versionWord is the state with the version, like "V1 done".
 const versionWord = (useCase, word) => (useCase.version ? `V${useCase.version} ${word.toLowerCase()}` : word);
 
-const versionNote = (useCase) => (!useCase.version ? "" : `Version ${useCase.version}${wasBuilt(useCase) && useCase.state !== "done" ? `, after V${useCase.version - 1} was finished` : ""}: `);
+const versionNote = (useCase) => (!useCase.version ? "" : `Version ${useCase.version}${useCase.finished && useCase.state !== "done" ? `, after V${useCase.finished} was finished` : ""}: `);
 
-// wasBuilt tells whether a use case was done once: a next version starts only
-// after the last one is closed.
-const wasBuilt = (useCase) => useCase?.state === "done" || useCase?.version > 1;
+// wasBuilt tells whether a use case is done or an earlier version of it was. One
+// closed without being built doesn't count.
+const wasBuilt = (useCase) => useCase?.state === "done" || useCase?.finished > 0;
 
 // progressSummary is what stands above the list of use cases.
 function progressSummary() {

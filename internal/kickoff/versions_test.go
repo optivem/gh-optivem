@@ -1,6 +1,7 @@
 package kickoff
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,8 @@ type versionsGH struct {
 	t      *testing.T
 	issues []*standInIssue
 	fail   string // a call that has this fails
+	err    string // how it fails; no network unless set
+	stale  int    // the lists don't have the issues from this number on yet
 	calls  []string
 }
 
@@ -58,7 +61,7 @@ func (g *versionsGH) Run(_ context.Context, stdin string, args ...string) ([]byt
 	line := strings.Join(args, " ")
 	g.calls = append(g.calls, line)
 	if g.fail != "" && strings.Contains(line+stdin, g.fail) {
-		return nil, errors.New("gh: no network")
+		return nil, errors.New(cmp.Or(g.err, "gh: no network"))
 	}
 	switch {
 	case strings.HasPrefix(line, "label create "):
@@ -115,7 +118,7 @@ func (g *versionsGH) list(args []string) string {
 	label, state := args[slices.Index(args, "--label")+1], args[slices.Index(args, "--state")+1]
 	out := []map[string]any{}
 	for n, i := range g.issues {
-		if !slices.Contains(i.labels, label) || state == "open" && i.closed {
+		if g.stale > 0 && n+1 >= g.stale || !slices.Contains(i.labels, label) || state == "open" && i.closed {
 			continue
 		}
 		var labels []map[string]string
@@ -249,13 +252,98 @@ func TestVersions_AnEpicThatClosedTooEarlyIsReopened(t *testing.T) {
 	}
 	gh.fail = ""
 	gh.close("completed", "Book a class")
-	f.mustRun(t, RunNarrative, "UC-003", "")
+	out := f.mustRun(t, RunNarrative, "UC-003", "")
 	gh.want("UC-003 Book Class: V1 [open]: Book a class,") // not done, stories are missing
+	if !strings.Contains(out, "The epic #1 of UC-003 V1 stays open: its stories are closed, but 1 more") {
+		t.Errorf("not said:\n%s", out)
+	}
 	gh.close("completed", "UC-003 Book Class: V1")
 	if out := f.mustRun(t, RunUseCaseStories, "UC-003", ""); !strings.Contains(out, "Reopened the epic #1") {
 		t.Errorf("not said:\n%s", out)
 	}
 	gh.want(v1Open)
+}
+
+// Every story was created, and only a later step failed: the drafts that are left
+// must not hold the version open.
+func TestVersions_LeftoverDraftsDoNotKeepAVersionOpen(t *testing.T) {
+	for name, fail := range map[string]string{"status": "issues/3 -f status", "link": "sub_issue_id=3000"} {
+		for _, changed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, changed since: %v", name, changed), func(t *testing.T) {
+				f, gh := newVersionFlow(t)
+				gh.fail = fail
+				_, err := f.run(RunUseCaseStories, "UC-003", "")
+				wantRefusal(t, err, "2 of 2 stories created")
+				gh.fail = ""
+
+				f.NextVersion = true // while they are open
+				_, err = f.run(RunUseCaseStories, "UC-003", "")
+				wantRefusal(t, err, "already has open stories")
+				gh.issues[2].parent = 0
+				f.NextVersion = false
+
+				gh.close("completed", "Book a class", "Refuse a full class")
+				if changed {
+					f.Feedback = "also show the price"
+				}
+				answers := ""
+				if changed {
+					answers = "y\n"
+				}
+				if out := f.mustRun(t, RunNarrative, "UC-003", answers); !strings.Contains(out, "closed its epic #1") {
+					t.Errorf("not closed:\n%s", out)
+				}
+				f.Feedback = ""
+				gh.want(v1Closed)
+
+				_, err = f.run(RunUseCaseStories, "UC-003", "")
+				wantRefusal(t, err, "UC-003 V1 is closed (#1)", "--next-version")
+				gh.want(v1Closed)
+				f.NextVersion = true
+				f.mustRun(t, RunUseCaseStories, "UC-003", "")
+				gh.want(v1Closed, strings.Replace(v1Open, "V1", "V2", 1))
+			})
+		}
+	}
+}
+
+// A new epic can be missing in the lists of issues for a while.
+func TestVersions_AStaleListMakesNoSecondEpic(t *testing.T) {
+	cutShort := func(t *testing.T) (*useCaseFlow, *versionsGH) {
+		f, gh := newVersionFlow(t)
+		gh.stale, gh.fail = 1, `"type":"Story"`
+		if _, err := f.run(RunUseCaseStories, "UC-003", ""); err == nil {
+			t.Fatal("no error")
+		}
+		gh.fail = ""
+		return f, gh
+	}
+	f, gh := cutShort(t)
+	f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	gh.want(v1Open)
+
+	for name, tc := range map[string]struct {
+		err   string
+		epics int
+	}{
+		"unread":    {"gh: Forbidden (HTTP 403)", 1},
+		"deleted":   {"gh: This issue was deleted (HTTP 410)", 2},
+		"not found": {"gh: Not Found (HTTP 404)", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, gh := cutShort(t)
+			gh.fail, gh.err = "api repos/o/r/issues/1", tc.err
+			_, err := f.run(RunUseCaseStories, "UC-003", "")
+			if tc.epics == 1 {
+				wantRefusal(t, err, "read the epic #1 of UC-003 V1", "403")
+			} else if err != nil {
+				t.Error(err)
+			}
+			if got := strings.Count(gh.epics(), "UC-003 Book Class: V1"); got != tc.epics {
+				t.Errorf("%d epics:\n%s", got, gh.epics())
+			}
+		})
+	}
 }
 
 func TestVersions_AMissingLinkOfAnOpenStoryIsAdded(t *testing.T) {
@@ -429,6 +517,28 @@ func TestVersions_TheStateIsAboutTheLastOne(t *testing.T) {
 				t.Errorf("%+v %v %v", got, unclear, err)
 			}
 		})
+	}
+}
+
+func TestVersions_OnlyABuiltOneCountsAsFinished(t *testing.T) {
+	l := Layout{Root: t.TempDir()}
+	write(t, l.Root, l.DiagramFile(), stateDiagram)
+	v := func(n int, closed, dropped bool) UseCaseVersion {
+		return UseCaseVersion{UseCase: "UC-001", Number: n, Closed: closed, Dropped: dropped}
+	}
+	for name, tc := range map[string]struct {
+		versions []UseCaseVersion
+		want     int
+	}{
+		"V1 built":            {[]UseCaseVersion{v(1, true, false), v(2, false, false)}, 1},
+		"V1 dropped":          {[]UseCaseVersion{v(1, true, true), v(2, false, false)}, 0},
+		"V2 dropped after V1": {[]UseCaseVersion{v(1, true, false), v(2, true, true), v(3, false, false)}, 1},
+		"the last one":        {[]UseCaseVersion{v(1, true, false)}, 0},
+	} {
+		got, _, err := ProgressOfUseCases(l, nil, tc.versions)
+		if err != nil || got[0].Finished != tc.want {
+			t.Errorf("%s: %+v %v", name, got, err)
+		}
 	}
 }
 
