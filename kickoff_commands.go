@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,7 @@ type kickoffFlags struct {
 	autopilot       bool
 	status          bool
 	ui              bool
+	nextVersion     bool // of use-case
 }
 
 func newKickoffCmd() *cobra.Command {
@@ -353,7 +355,24 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Commits:  kickoff.GitCommitter{Root: root},
 		NoCommit: f.noCommit,
 		User:     user,
+
+		NextVersion: f.nextVersion,
+		FileURL:     func(rel string) (string, error) { return projectFileURL(root, rel) },
 	}, nil
+}
+
+// projectFileURL is the address on GitHub of a file of the project in root, on
+// the default branch of root's own repo.
+func projectFileURL(root, rel string) (string, error) {
+	slug, err := repoSlug(root)
+	if err != nil {
+		return "", err
+	}
+	out, err := exec.Command("git", "-C", root, "rev-parse", "--show-prefix").Output()
+	if err != nil {
+		return "", fmt.Errorf("find %s in its git repo: %w", root, err)
+	}
+	return (&url.URL{Scheme: "https", Host: "github.com", Path: "/" + slug + "/blob/HEAD/" + strings.TrimSpace(string(out)) + rel}).String(), nil
 }
 
 // kickoffPublisher picks the tracker adapter for the project. Stories are

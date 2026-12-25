@@ -139,7 +139,9 @@ gh optivem use-case narrative UC-001   # write and approve the use case
 gh optivem use-case stories UC-001     # write its stories and create the tickets
 ```
 
-See [One use case at a time](docs/cli-reference.md#one-use-case-at-a-time-use-case).
+On GitHub the stories are grouped under an epic for the first version of the use case, like `UC-001 Place Order: V1`, which closes with its last story. To extend the use case later, start the next version with `gh optivem use-case UC-001 --feedback "..." --next-version`.
+
+See [One use case at a time](docs/cli-reference.md#one-use-case-at-a-time-use-case) and [Versions of a use case](docs/cli-reference.md#versions-of-a-use-case).
 
 **5. Push**
 

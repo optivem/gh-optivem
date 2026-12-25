@@ -13,6 +13,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/tracker"
 	trackergithub "github.com/optivem/gh-optivem/internal/atdd/runtime/tracker/github"
+	"github.com/optivem/gh-optivem/internal/devworkflow/ticketstatus"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
@@ -42,6 +43,7 @@ type StoryTicket struct {
 // StoryTickets is a tracker that can tell how far the story tickets are.
 type StoryTickets interface {
 	Stories(ctx context.Context) ([]StoryTicket, error)
+	Versions(ctx context.Context) ([]UseCaseVersion, error)
 }
 
 // storyLimit is how many tickets one listing reads.
@@ -103,6 +105,8 @@ type UseCaseProgress struct {
 	ID     string       `json:"id"`
 	Titles []string     `json:"titles,omitempty"` // as the diagram file names it
 	State  UseCaseState `json:"state,omitempty"`  // "" when it can't be told
+	// Version is the last version, which State is about; 0 when it has none.
+	Version int `json:"version,omitempty"`
 }
 
 // NumberedUseCases reports whether there is a diagram with use cases, so there
@@ -116,8 +120,9 @@ func NumberedUseCases(l Layout) (bool, error) {
 }
 
 // ProgressOfUseCases tells for each use case of the diagram how far it is by
-// tickets. unclear says why a use case has no state, one sentence each.
-func ProgressOfUseCases(l Layout, tickets []StoryTicket) (useCases []UseCaseProgress, unclear []string, err error) {
+// tickets, and in its last version when it has versions. unclear says why a use
+// case has no state, one sentence each.
+func ProgressOfUseCases(l Layout, tickets []StoryTicket, versions []UseCaseVersion) (useCases []UseCaseProgress, unclear []string, err error) {
 	data, err := os.ReadFile(l.Abs(l.DiagramFile()))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -143,7 +148,11 @@ func ProgressOfUseCases(l Layout, tickets []StoryTicket) (useCases []UseCaseProg
 	for _, id := range spec.ParseUseCaseDiagram(string(data)).UseCases() {
 		u := UseCaseProgress{ID: id, Titles: titles[id]}
 		var why string
-		if u.State, why = useCaseState(l, id, stories[id]); why != "" {
+		last := latestVersion(versions, id)
+		if last != nil {
+			u.Version = last.Number
+		}
+		if u.State, why = versionState(l, id, stories[id], last); why != "" {
 			unclear = append(unclear, fmt.Sprintf("The state of %s can't be told: %s.", id, why))
 		}
 		useCases = append(useCases, u)
@@ -151,10 +160,35 @@ func ProgressOfUseCases(l Layout, tickets []StoryTicket) (useCases []UseCaseProg
 	return useCases, unclear, nil
 }
 
-// useCaseState is the state of one use case by its stories, or why there is
-// none.
-func useCaseState(l Layout, id string, stories []StoryTicket) (state UseCaseState, why string) {
+// versionState is the state of one use case in its last version, or why there is
+// none. Without a version all its stories count.
+func versionState(l Layout, id string, all []StoryTicket, last *UseCaseVersion) (state UseCaseState, why string) {
+	if last == nil {
+		return useCaseState(l, id, all, all)
+	}
+	// An open story is always for the last version, also when its link is missing.
+	open := func(t StoryTicket) bool { return !t.Closed }
+	if last.done() && !slices.ContainsFunc(all, open) {
+		return UseCaseDone, ""
+	}
+	stories := all
+	if last.Number > 1 {
+		stories = slices.DeleteFunc(slices.Clone(all), func(t StoryTicket) bool { return !open(t) && !slices.Contains(last.Stories, t.ID) })
+	}
+	return useCaseState(l, id, stories, all)
+}
+
+// useCaseState is the state of one use case by the given stories, or why there is
+// none. A criterion that any of all its stories covers is not left to be written.
+func useCaseState(l Layout, id string, stories, all []StoryTicket) (state UseCaseState, why string) {
 	covered := map[string]bool{}
+	for _, t := range all {
+		if !t.Dropped {
+			for _, c := range t.Covers {
+				covered[c] = true
+			}
+		}
+	}
 	open, closed, building := 0, 0, false
 	for _, t := range stories {
 		switch {
@@ -168,9 +202,6 @@ func useCaseState(l Layout, id string, stories []StoryTicket) (state UseCaseStat
 			if t.Unclear != "" {
 				why = t.ID + ": " + t.Unclear
 			}
-		}
-		for _, c := range t.Covers {
-			covered[c] = true
 		}
 	}
 	switch {
@@ -224,9 +255,23 @@ func useCaseTitles(diagram string) map[string][]string {
 	return out
 }
 
-// issues lists the kickoff issues in state (open, closed or all).
+// issues lists the kickoff issues in state (open, closed or all). The epic of a
+// version is no story, also when somebody gave it the label of one.
 func (p GitHubPublisher) issues(ctx context.Context, state string) ([]ghIssue, error) {
-	out, err := p.GH.Run(ctx, "", "issue", "list", "--repo", p.Repo, "--label", StoryLabel, "--state", state, "--limit", fmt.Sprint(storyLimit), "--json", "number,title,url,body,state,stateReason,labels")
+	issues, err := p.labelled(ctx, StoryLabel, state)
+	return slices.DeleteFunc(issues, func(i ghIssue) bool {
+		for _, l := range i.Labels {
+			if l.Name == ticketstatus.UseCaseVersionLabel {
+				return true
+			}
+		}
+		return false
+	}), err
+}
+
+// labelled lists the issues with the label in state (open, closed or all).
+func (p GitHubPublisher) labelled(ctx context.Context, label, state string) ([]ghIssue, error) {
+	out, err := p.GH.Run(ctx, "", "issue", "list", "--repo", p.Repo, "--label", label, "--state", state, "--limit", fmt.Sprint(storyLimit), "--json", "number,title,url,body,state,stateReason,labels")
 	if err != nil {
 		return nil, err
 	}

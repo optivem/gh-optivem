@@ -1,7 +1,7 @@
 "use strict";
 // How far each use case is, from its story tickets: a word at each use case in
 // the left navigation, and how many are done above the list. It is the same at
-// every step, also at an opened one.
+// every step, also at an opened one. A use case with versions shows its last one.
 
 const progressWords = {
   none: ["No stories yet", "No story ticket exists for it yet"],
@@ -30,9 +30,18 @@ const anyStories = () => (current.useCases || []).some((u) => u.state && u.state
 // addState puts the state of a use case at its button; without one it adds nothing.
 function addState(entry, useCase) {
   const words = anyStories() && progressWords[useCase?.state];
-  if (words) entry.append(h("span", { className: "badge " + useCase.state, title: words[1] + "." }, h("span", { className: "sr" }, ", "), words[0]));
+  if (words) entry.append(h("span", { className: "badge " + useCase.state, title: versionNote(useCase) + words[1] + "." }, h("span", { className: "sr" }, ", "), versionWord(useCase, words[0])));
   return entry;
 }
+
+// versionWord is the state with the version, like "V1 done".
+const versionWord = (useCase, word) => (useCase.version ? `V${useCase.version} ${word.toLowerCase()}` : word);
+
+const versionNote = (useCase) => (!useCase.version ? "" : `Version ${useCase.version}${wasBuilt(useCase) && useCase.state !== "done" ? `, after V${useCase.version - 1} was finished` : ""}: `);
+
+// wasBuilt tells whether a use case was done once: a next version starts only
+// after the last one is closed.
+const wasBuilt = (useCase) => useCase?.state === "done" || useCase?.version > 1;
 
 // progressSummary is what stands above the list of use cases.
 function progressSummary() {
@@ -40,7 +49,7 @@ function progressSummary() {
     return [h("div", { className: "warn" }, h("strong", {}, "The story tickets could not be read"),
       h("p", {}, "So the page can't show how far each use case is. Load the page again to try it once more."), h("pre", {}, current.useCasesUnread))];
   }
-  const all = current.useCases || [], done = all.filter((u) => u.state === "done").length;
+  const all = current.useCases || [], done = all.filter(wasBuilt).length;
   const unclear = (current.useCasesUnclear || []).map((why) => h("p", { className: "soft" }, why));
   if (!anyStories()) return unclear.length ? [h("div", { className: "sum" }, unclear)] : [];
   const bar = h("progress", { max: all.length, value: done });
@@ -49,7 +58,7 @@ function progressSummary() {
 }
 
 // planNote is for the prototype of a use case that is built.
-const planNote = (title) => (useCaseOf(title)?.state === "done" ? h("span", { className: "built" }, "Built. This prototype was the plan; the real product may look different by now.") : null);
+const planNote = (title) => (wasBuilt(useCaseOf(title)) ? h("span", { className: "built" }, "Built. This prototype was the plan; the real product may look different by now.") : null);
 
 // drawProgress draws the navigation again when the states changed, and keeps
 // the keyboard's place in it.

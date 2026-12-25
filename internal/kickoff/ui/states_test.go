@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,13 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/optivem/gh-optivem/internal/devworkflow/ticketstatus"
 	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
-// storyGH answers the listing of the story tickets.
+// storyGH answers the listing of the story tickets, and of the epics of the
+// versions, of which there are none unless set.
 type storyGH struct {
 	mu    sync.Mutex
 	out   string
+	epics string
 	err   error
 	calls int
 }
@@ -26,6 +30,9 @@ func (g *storyGH) Run(_ context.Context, _ string, args ...string) ([]byte, erro
 	defer g.mu.Unlock()
 	if strings.Join(args[:2], " ") != "issue list" {
 		return nil, errors.New("not expected: gh " + strings.Join(args, " "))
+	}
+	if strings.Contains(strings.Join(args, " "), "--label "+ticketstatus.UseCaseVersionLabel) {
+		return []byte(cmp.Or(g.epics, "[]")), nil
 	}
 	g.calls++
 	return []byte(g.out), g.err
@@ -79,6 +86,19 @@ func TestThePageShowsHowFarAUseCaseIs(t *testing.T) {
 	b.look(kickoff.PhasePrototype)
 	if n := gh.called(); n != 1 {
 		t.Errorf("the tickets were read %d times", n)
+	}
+	b.close()
+}
+
+func TestThePageShowsTheVersionOfAUseCase(t *testing.T) {
+	p := finishedProject(t)
+	p.opts.Publisher = kickoff.GitHubPublisher{GH: &storyGH{out: doneStory,
+		epics: `[{"number":6,"body":"<!-- gh-optivem use-case-version: UC-001 V1 -->","state":"CLOSED","stateReason":"COMPLETED","labels":[{"name":"use-case-version"}]}]`}, Repo: "acme/shop"}
+	b := p.open()
+	b.until(statusDone, "")
+	v := b.untilStates(func(v view) bool { return len(v.UseCases) > 0 })
+	if u := v.UseCases[0]; u.Version != 1 || u.State != kickoff.UseCaseDone {
+		t.Errorf("states: %+v", v.useCaseStates)
 	}
 	b.close()
 }

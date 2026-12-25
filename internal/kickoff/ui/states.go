@@ -36,7 +36,9 @@ type storyReader struct {
 	at      time.Time // when they were last read
 	have    bool
 	tickets []kickoff.StoryTicket
-	err     error
+	// versions are the versions of the use cases.
+	versions []kickoff.UseCaseVersion
+	err      error
 }
 
 // readStoriesFrom sets where the tickets are, for as long as ctx lasts.
@@ -67,8 +69,12 @@ func (s *session) readStories() {
 		ctx, cancel := context.WithTimeout(r.ctx, storiesTimeout)
 		defer cancel()
 		tickets, err := r.from.Stories(ctx)
+		var versions []kickoff.UseCaseVersion
+		if err == nil {
+			versions, err = r.from.Versions(ctx)
+		}
 		s.show(func(*view) {
-			r.reading, r.have, r.at, r.tickets, r.err = false, true, time.Now(), tickets, err
+			r.reading, r.have, r.at, r.tickets, r.versions, r.err = false, true, time.Now(), tickets, versions, err
 		})
 	}()
 }
@@ -89,7 +95,7 @@ func (s *session) useCaseStates() useCaseStates {
 	if r.err != nil {
 		return useCaseStates{Unread: r.err.Error()}
 	}
-	useCases, unclear, err := kickoff.ProgressOfUseCases(s.layout, r.tickets)
+	useCases, unclear, err := kickoff.ProgressOfUseCases(s.layout, r.tickets, r.versions)
 	if err != nil {
 		return useCaseStates{Unread: fmt.Sprintf("the use case diagram could not be read: %v", err)}
 	}

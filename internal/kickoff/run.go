@@ -64,6 +64,11 @@ type Options struct {
 	// Publisher is the project's tracker, for the stories of a use case.
 	// Kickoff itself creates none.
 	Publisher Publisher
+	// NextVersion starts the next version of the use case with its new stories.
+	NextVersion bool
+	// FileURL is the web address of a file of the project, by its repo-relative
+	// path; the epic of a version links to its use case with it.
+	FileURL func(rel string) (string, error)
 	// Ticket shows the progress on a ticket; nil shows it nowhere.
 	Ticket *ProgressTicket
 	// Confirm asks a yes/no question and gates irreversible actions (creating
@@ -104,6 +109,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	askMockups := o.Mockups == "" && !o.FromScratch && !o.MockupsAsked // starting over has asked already
 
+	closeDoneVersions(ctx, o)
 	described := false // this run wrote the description the user gave it
 	for step := 0; step < 64; step++ {
 		st, err := Detect(o.Layout, prog)

@@ -147,6 +147,10 @@ func Commit(ctx context.Context, opts CommitOptions) error {
 // CloseIssue shells out to `gh issue close <N>`. The Confirmer policy is
 // applied at the Commit boundary, not here — by convention closing an
 // issue happens immediately after an already-approved final commit.
+//
+// No command calls it today. One that closes a story with it must also call
+// ticketstatus.CloseVersionOf, so the epic of the story's use case version closes
+// with its last story (optivem/gh-optivem#654).
 func CloseIssue(ctx context.Context, issueNum int, gh GhRunner) error {
 	if issueNum <= 0 {
 		return fmt.Errorf("release: CloseIssue requires a positive issue number, got %d", issueNum)

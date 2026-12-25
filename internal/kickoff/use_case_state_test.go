@@ -77,7 +77,7 @@ func TestTheStateOfAUseCaseComesFromItsStories(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, unclear, err := ProgressOfUseCases(l, tickets)
+			got, unclear, err := ProgressOfUseCases(l, tickets, nil)
 			if err != nil || len(got) != 2 || got[0].ID != "UC-001" || got[1].State != UseCaseNone {
 				t.Fatalf("%+v %v", got, err)
 			}
@@ -116,7 +116,7 @@ func TestAProjectWithoutADiagramHasNoStates(t *testing.T) {
 	if there, err := NumberedUseCases(l); there || err != nil {
 		t.Errorf("%v %v", there, err)
 	}
-	if got, unclear, err := ProgressOfUseCases(l, []StoryTicket{{ID: "#1"}}); got != nil || unclear != nil || err != nil {
+	if got, unclear, err := ProgressOfUseCases(l, []StoryTicket{{ID: "#1"}}, nil); got != nil || unclear != nil || err != nil {
 		t.Errorf("%v %v %v", got, unclear, err)
 	}
 }

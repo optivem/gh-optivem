@@ -24,6 +24,7 @@ type fakeStory struct {
 	closed   bool
 	comments []string
 	body     string
+	parent   int
 }
 
 type storyGh struct {
@@ -54,7 +55,7 @@ func (f *storyGh) json(n int, s *fakeStory) []byte {
 	if s.closed {
 		state = "closed"
 	}
-	b, _ := json.Marshal(map[string]any{"number": n, "title": "t", "state": state, "labels": labels, "body": s.body})
+	b, _ := json.Marshal(map[string]any{"number": n, "title": "t", "state": state, "labels": labels, "body": s.body, "repository_url": "https://api.github.com/repos/o/r"})
 	return b
 }
 
@@ -109,6 +110,19 @@ func (f *storyGh) Run(_ context.Context, args ...string) ([]byte, error) {
 		return nil, errors.New("gh api: HTTP 404: Not Found")
 	}
 	switch {
+	case strings.HasSuffix(line, "/parent"):
+		if s.parent == 0 {
+			return nil, errors.New("gh api: HTTP 404: Not Found")
+		}
+		return f.json(s.parent, f.issues[s.parent]), nil
+	case strings.Contains(line, "/sub_issues"):
+		var lines []string
+		for i := 1; i <= 200; i++ {
+			if sub := f.issues[i]; sub != nil && sub.parent == n {
+				lines = append(lines, string(f.json(i, sub)))
+			}
+		}
+		return []byte(strings.Join(lines, "\n")), nil
 	case strings.Contains(line, "/comments") && post:
 		s.comments = append(s.comments, argValue(args, "body="))
 		return []byte(`{"id":1}`), nil
@@ -191,6 +205,38 @@ func TestAcceptanceStartMovesDevelopmentDoneStoriesOnly(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("out lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestAcceptancePassClosesTheVersionWithItsLastStory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fail   map[string]error
+		other  bool // another story is still open
+		closed bool
+		want   string
+	}{
+		"the last stories": {closed: true, want: "o/r#9 closed: every story of this use case version is done"},
+		"one is open":      {other: true, want: "o/r#2 -> Done"},
+		"it can't close":   {fail: map[string]error{"issues/9 -f state=closed": errors.New("HTTP 403")}, want: "warning: o/r#2 is closed, but the epic of its use case version could not be checked or closed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := &storyGh{fail: tc.fail, issues: map[int]*fakeStory{
+				1: {labels: []string{"status:in-acceptance-stage"}, parent: 9},
+				2: {labels: []string{"status:in-acceptance-stage"}, parent: 9},
+				3: {closed: !tc.other, parent: 9},
+				9: {labels: []string{"epic", "use-case-version"}},
+			}}
+			d, out := storyDeps([]string{"Code (#1)", "Code (#2)"}, gh)
+			if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "pass", RunURL: "http://run/1"}); err != nil {
+				t.Fatal(err)
+			}
+			if !gh.issues[1].closed || !gh.issues[2].closed || gh.issues[9].closed != tc.closed || !strings.Contains(out.String(), tc.want) {
+				t.Errorf("epic closed: %v\n%s", gh.issues[9].closed, out)
+			}
+			if strings.Count(out.String(), "o/r#9 closed") > 1 {
+				t.Errorf("closed twice:\n%s", out)
+			}
+		})
 	}
 }
 

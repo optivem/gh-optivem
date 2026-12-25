@@ -494,9 +494,25 @@ func passTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.Ref, is
 		}
 	}
 	if !iss.Closed {
-		return ticketstatus.Close(ctx, d.gh, ref)
+		if err := ticketstatus.Close(ctx, d.gh, ref); err != nil {
+			return err
+		}
+		closeVersion(ctx, d, ref)
 	}
 	return nil
+}
+
+// closeVersion closes the epic of the use case version that the story just
+// closed was the last open one of. The story stays closed when that fails, and
+// the next run of kickoff or use-case tries it again, so it is a warning.
+func closeVersion(ctx context.Context, d *acceptanceDeps, story ticketstatus.Ref) {
+	epic, err := ticketstatus.CloseVersionOf(ctx, d.gh, story)
+	switch {
+	case err != nil:
+		fmt.Fprintf(d.out, "warning: %s is closed, but the epic of its use case version could not be checked or closed: %v; the next `gh optivem kickoff` or `gh optivem use-case` tries it again\n", story, err)
+	case epic != "":
+		fmt.Fprintf(d.out, "%s closed: every story of this use case version is done\n", epic)
+	}
 }
 
 // applyPlainTicket handles start and pass for a ticket with no story status;

@@ -232,6 +232,7 @@ func checkInDiagram(o Options, prog *Progress, id string) error {
 // runNarrative reports whether the use case is approved when it ends without an
 // error. cmd is the command that continues after a stop.
 func runNarrative(ctx context.Context, o Options, id, cmd string) (bool, error) {
+	closeDoneVersions(ctx, o)
 	prog, err := loadUseCaseProgress(o)
 	if err != nil {
 		return false, err
@@ -543,8 +544,12 @@ type draftState struct {
 	Approval Approval `yaml:"approval"`
 	// Created maps each draft file whose ticket exists to the ticket's id.
 	Created map[string]string `yaml:"created,omitempty"`
-	// Finished lists the draft files whose ticket also has its status.
+	// Finished lists the draft files whose ticket also has its status and is
+	// linked to the version.
 	Finished []string `yaml:"finished,omitempty"`
+	// Version is the version of the use case the tickets are for; 0 before the
+	// first ticket, and on a tracker without versions.
+	Version int `yaml:"version,omitempty"`
 }
 
 func (s draftState) save(l Layout, id string) error {
@@ -662,6 +667,10 @@ func RunUseCaseStories(ctx context.Context, o Options, id string) error {
 	if o.Publisher == nil {
 		return errors.New("no tracker configured: cannot create stories")
 	}
+	closeDoneVersions(ctx, o)
+	if err := linkOpenStories(ctx, o, id); err != nil {
+		return err
+	}
 	prog, err := loadUseCaseProgress(o)
 	if err != nil {
 		return err
@@ -675,7 +684,7 @@ func RunUseCaseStories(ctx context.Context, o Options, id string) error {
 		return err
 	}
 	if current && state.Approval != approval {
-		state, current = draftState{}, false
+		state, current = draftState{Version: state.Version}, false // its version still lacks stories
 	}
 	var drafts []StoryDraft
 	if current {
@@ -686,17 +695,21 @@ func RunUseCaseStories(ctx context.Context, o Options, id string) error {
 	if err := checkOpenStories(ctx, o, id, drafts, &state); err != nil {
 		return err
 	}
+	if !current && len(criteria) == 0 {
+		return fmt.Errorf("%s has no criteria left to build; to add behaviour, run `gh optivem use-case narrative %s --feedback \"...\"` first", id, id)
+	}
+	version, err := planVersion(ctx, o, id, file, state)
+	if err != nil {
+		return err
+	}
 	if !current {
-		if len(criteria) == 0 {
-			return fmt.Errorf("%s has no criteria left to build; to add behaviour, run `gh optivem use-case narrative %s --feedback \"...\"` first", id, id)
-		}
 		if err := setAsideUseCaseDrafts(o, id); err != nil {
 			return err
 		}
 		if err := writeStories(ctx, o, id, file); err != nil {
 			return err
 		}
-		state = draftState{Approval: approval}
+		state = draftState{Approval: approval, Version: state.Version}
 		if err := state.save(o.Layout, id); err != nil {
 			return err
 		}
@@ -704,7 +717,7 @@ func RunUseCaseStories(ctx context.Context, o Options, id string) error {
 			return err
 		}
 	}
-	return createUseCaseStories(ctx, o, id, drafts, state)
+	return createUseCaseStories(ctx, o, id, drafts, state, version)
 }
 
 // checkOpenStories refuses when the use case has open stories other than the
@@ -774,16 +787,22 @@ func writeStories(ctx context.Context, o Options, id, file string) error {
 	return nil
 }
 
-// finishStories sets the status of the tickets that exist without one: the
-// command that created them failed or was stopped in between.
-func finishStories(ctx context.Context, o Options, id string, drafts []StoryDraft, state *draftState) error {
+// finishStories sets the status and the version of the tickets that exist
+// without them: the command that created them failed or was stopped in between.
+func finishStories(ctx context.Context, o Options, id string, drafts []StoryDraft, state *draftState, version *storyVersion) error {
 	for _, d := range drafts {
 		ticket := state.Created[d.File]
 		if ticket == "" || slices.Contains(state.Finished, d.File) {
 			continue
 		}
+		if err := version.ensure(ctx, o, state); err != nil {
+			return err
+		}
 		err := o.Publisher.Finish(ctx, ticket)
 		if err == nil {
+			if err := version.link(ctx, ticket); err != nil {
+				return fmt.Errorf("story %s (%s) exists, but is not in its version: %w; fix the cause, then run `gh optivem use-case stories %s` again", ticket, d.Title, err, id)
+			}
 			state.Finished = append(state.Finished, d.File)
 			err = state.save(o.Layout, id)
 		}
@@ -797,8 +816,8 @@ func finishStories(ctx context.Context, o Options, id string, drafts []StoryDraf
 // createUseCaseStories shows the drafts, asks, and creates the tickets that
 // don't exist yet. Each one is noted at once, so a run after a failure
 // continues with the rest.
-func createUseCaseStories(ctx context.Context, o Options, id string, drafts []StoryDraft, state draftState) error {
-	if err := finishStories(ctx, o, id, drafts, &state); err != nil {
+func createUseCaseStories(ctx context.Context, o Options, id string, drafts []StoryDraft, state draftState, version *storyVersion) error {
+	if err := finishStories(ctx, o, id, drafts, &state, version); err != nil {
 		return err
 	}
 	var todo []StoryDraft
@@ -814,7 +833,7 @@ func createUseCaseStories(ctx context.Context, o Options, id string, drafts []St
 		for i, d := range todo {
 			fmt.Fprintf(o.Stdout, "\n--- Story %d of %d: %s (covers %s)\n\n%s", i+1, len(todo), d.Title, strings.Join(d.Covers, ", "), d.Body)
 		}
-		fmt.Fprintf(o.Stdout, "\n%d stories of %s ready to create, in build order. The drafts are in %s.\n", len(todo), id, useCaseDrafts(id))
+		fmt.Fprintf(o.Stdout, "\n%d stories of %s%s ready to create, in build order. The drafts are in %s.\n", len(todo), id, version.in(), useCaseDrafts(id))
 		if o.Confirm != nil {
 			ok, err := o.Confirm(createStoriesQuestion)
 			if err != nil {
@@ -824,12 +843,18 @@ func createUseCaseStories(ctx context.Context, o Options, id string, drafts []St
 				return fmt.Errorf("no stories created; edit the drafts in %s, or delete that folder to have them written again, then run `gh optivem use-case stories %s` in a terminal", useCaseDrafts(id), id)
 			}
 		}
+		if err := version.ensure(ctx, o, &state); err != nil {
+			return err
+		}
 	}
 	for i, d := range todo {
 		draft := d.File
 		d.File = strings.ToLower(id) + "-" + d.File // a markdown board names the ticket after it
 		created, err := o.Publisher.Publish(ctx, []StoryDraft{d})
 		for _, c := range created {
+			if err == nil {
+				err = version.link(ctx, c.ID)
+			}
 			fmt.Fprintf(o.Stdout, "Created %s %s\n", c.ID, c.Title)
 			state.note(draft, c.ID)
 			if err == nil {
