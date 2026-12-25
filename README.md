@@ -84,33 +84,35 @@ cd book-shop
 
 Kickoff is one command that you re-run: it reads what is already done and continues at the next phase. Run it in your own terminal, from the root of your cloned repo.
 
+It opens a page in your browser, where you review each step, send feedback and approve (see [the review page](#the-review-page) below). To answer the same questions in the terminal instead, run `gh optivem kickoff --no-ui`. If the page doesn't open in your browser, kickoff says why and goes on in the terminal.
+
 **1. Start and describe your product**
 
 ```bash
 gh optivem kickoff
 ```
 
-It asks you to describe your product. Type a few informal sentences and finish with an empty line. Say who uses it, what they do with it, and what is out of scope.
+It asks you to describe your product. Type a few informal sentences (in the terminal, finish with an empty line). Say who uses it, what they do with it, and what is out of scope.
 
 For example, for the book shop:
 
 > An online shop for a small independent bookstore. Customers browse the books, place an order and see their order history. The shop owner adds books and updates prices and stock. Currently, orders come in by phone and email, which is time-consuming. Not in the first version: online payments, discounts and reviews.
 
-The text is saved in `docs/product.md`, and kickoff shows it to you. Answer `y` to approve it, or press Enter to stop, edit the file and run `gh optivem kickoff` again.
+The text is saved in `docs/product.md`, and kickoff shows it to you. On the page you can still edit it before you press **Approve**. In the terminal, answer `y` to approve it, or press Enter to stop, edit the file and run `gh optivem kickoff --no-ui` again.
 
-Before you answer at any step, kickoff lists the files that approving will commit. Approving commits them, with no second question. It never commits anything you haven't approved, and it never pushes. If you prefer to make the commits yourself, run `gh optivem kickoff --no-commit`: it only records your approvals.
+Before you approve any step, kickoff lists the files that approving will commit. Approving commits them, with no second question. It never commits anything you haven't approved, and it never pushes. If you prefer to make the commits yourself, run `gh optivem kickoff --no-commit`: it only records your approvals.
 
 **2. Review the system context**
 
 Kickoff first asks whether you already have mockups of your own. If you do, give it the folder or `.zip` file, and choose whether to use them exactly as they are or let an agent build on them.
 
-An agent then reads your description and your mockups, and lists who uses the product and which external systems it needs, such as a payment provider. Kickoff draws a diagram from the two lists: your system as one box, with its users and the external systems around it. Check both in `docs/use-cases/system-context.md`: a missing one is cheapest to add now. Answer `y` to approve, or say what to change.
+An agent then reads your description and your mockups, and lists who uses the product and which external systems it needs, such as a payment provider. Kickoff draws a diagram from the two lists: your system as one box, with its users and the external systems around it. Check both in `docs/use-cases/system-context.md`: a missing one is cheapest to add now. Approve it, or say what to change.
 
 The later steps take the names from these lists. When the prototype or the use case diagram names somebody who isn't there, kickoff tells you and doesn't let you approve it: add the name with `gh optivem kickoff --redo system-context`, or have it changed.
 
 **3. Review the prototype**
 
-Unless you use your own mockups exactly as they are, an agent builds a dynamic HTML prototype, which takes a few minutes. It is a throwaway prototype to agree on the screens, not the start of the product. When it stops, open `docs/prototype/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/prototype/screens.html` lists every screen, including the error and empty states. It is one prototype in which each screen exists once. The agent also lists the use cases of each kind of user in `docs/prototype/use-cases.json`, each with its route: the screens and what is clicked on each. With `--ui` you can follow a use case click by click, with the next click marked in yellow, so you notice what is missing. All screens share one style (colours, fonts, spacing and common parts such as buttons and forms), which the agent checks before you review them. Then answer the question in the terminal:
+Unless you use your own mockups exactly as they are, an agent builds a dynamic HTML prototype, which takes a few minutes. It is a throwaway prototype to agree on the screens, not the start of the product. When it stops, open `docs/prototype/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/prototype/screens.html` lists every screen, including the error and empty states. It is one prototype in which each screen exists once. The agent also lists the use cases of each kind of user in `docs/prototype/use-cases.json`, each with its route: the screens and what is clicked on each. On the page you can follow a use case click by click, with the next click marked in yellow, so you notice what is missing. All screens share one style (colours, fonts, spacing and common parts such as buttons and forms), which the agent checks before you review them. Then approve the prototype on the page, or send feedback in the chat. In the terminal you answer this question:
 
 ```text
 What do you think of the prototype?
@@ -122,13 +124,13 @@ What do you think of the prototype?
 
 - `y` (or `yes`) approves the prototype, commits it and goes on to the next step.
 - Any text is feedback in plain language: type it straight after the `>`, e.g. `show the stock on the book page`. The agent changes the prototype and kickoff asks again, as often as you like. A bare `ok`, `n` or `no` is not feedback: kickoff asks again.
-- Enter stops, so you can review later. Run `gh optivem kickoff` again to come back to the same question.
+- Enter stops, so you can review later. Run `gh optivem kickoff --no-ui` again to come back to the same question.
 
-If you use your own mockups exactly as they are, no agent changes them. An agent only reads them and lists the use cases it recognizes in `docs/prototype/use-cases.json`, so with `--ui` you can follow those too. A click on a part without an `id`, or on an image, is then named in words instead of marked in yellow. If it recognizes none, kickoff says why: approve the mockups without the list, or answer `r` (**Try again** on the page) to let it look again.
+If you use your own mockups exactly as they are, no agent changes them. An agent only reads them and lists the use cases it recognizes in `docs/prototype/use-cases.json`, so on the page you can follow those too. A click on a part without an `id`, or on an image, is then named in words instead of marked in yellow. If it recognizes none, kickoff says why: approve the mockups without the list, or answer `r` (**Try again** on the page) to let it look again.
 
 **4. Review the use case diagram**
 
-The agent derives the list of use cases from the approved prototype: for each one its area of the product, who starts it, which external systems it needs, and its screens. Kickoff draws a diagram of each area from that list, so the two always match. Check both in `docs/use-cases/use-cases.md`, and answer the same question. To change something, change the list or tell the agent: a change made in a diagram is replaced.
+The agent derives the list of use cases from the approved prototype: for each one its area of the product, who starts it, which external systems it needs, and its screens. Kickoff draws a diagram of each area from that list, so the two always match. Check both in `docs/use-cases/use-cases.md`, and approve it like the prototype. To change something, change the list or tell the agent: a change made in a diagram is replaced.
 
 When you approve it, kickoff is done and names the first use case to go on with.
 
@@ -174,7 +176,8 @@ In a project with a GitHub tracker, kickoff also shows its four steps on one tic
 Useful at any point:
 
 ```bash
-gh optivem kickoff                 # with every step approved: open the page to look at them or change them
+gh optivem kickoff                 # go on at the next step; with every step approved, look at them or change them
+gh optivem kickoff --no-ui         # the same questions in the terminal
 gh optivem kickoff --status        # show progress
 gh optivem kickoff --redo system-context   # change the users or the external systems
 gh optivem kickoff --redo prototype   # improve the prototype; the diagram is made again
@@ -183,11 +186,7 @@ gh optivem kickoff --redo prototype --from-scratch   # delete the prototype and 
 
 Starting from scratch lists every file it will delete, points out the ones git can't restore, and asks first. The use case diagram is then made again from the new prototype. Use cases you already wrote are left as they are, and kickoff names them so you can check them.
 
-To review in the browser instead of the terminal, run:
-
-```bash
-gh optivem kickoff --ui
-```
+#### The review page
 
 The page looks the same at every step: on the left what there is to look at (the system context, the prototype by kind of user, or the use cases of the diagram), in the middle its content, on the right a chat with the agent, and at the bottom the project, the branch and whether the agent works. The description has no chat, because no agent writes it: you edit it in the middle. Only these panels scroll, and you can drag the edge of the chat to make it wider. Click a step at the top to open it, at any time, and click it again to see its history in this run: the agent runs, your messages, approvals, commits and errors.
 
@@ -195,7 +194,7 @@ To ask for a change, write in the chat and press Enter (Shift+Enter starts a new
 
 When you are satisfied, press **Approve** at the top. It lists the files it commits and asks once more; nothing is pushed.
 
-To save unfinished work in git, open **Stop or start again** at the top and choose **Commit and stop**, at any step after the description. It lists the files, commits them without an approval, and ends the command. Your messages and the agent's replies are committed too, also text you did not send yet, so in a public repo anyone can read them; the approval removes them from the files, but not from the git history. To continue on another computer, run `git push` here, get the commits there, and run `gh optivem kickoff --ui` again. **Stop for now** in the same menu commits nothing.
+To save unfinished work in git, open **Stop or start again** at the top and choose **Commit and stop**, at any step after the description. It lists the files, commits them without an approval, and ends the command. Your messages and the agent's replies are committed too, also text you did not send yet, so in a public repo anyone can read them; the approval removes them from the files, but not from the git history. To continue on another computer, run `git push` here, get the commits there, and run `gh optivem kickoff` again. **Stop for now** in the same menu commits nothing.
 
 To throw the prototype away and begin again, or to switch to your own, choose **Start the prototype again** in that menu. The page lists the files it will delete, marks the ones git can't restore, and asks first; you can go back at every question, and nothing is changed until you answered the last one. For your own mockups, **Browse** picks a `.zip` file. Zip a folder first, or give it with `--mockups` when you start kickoff.
 

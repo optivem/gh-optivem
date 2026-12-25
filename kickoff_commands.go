@@ -42,11 +42,13 @@ type kickoffFlags struct {
 	autopilot       bool
 	status          bool
 	ui              bool
+	noUI            bool
 	nextVersion     bool // of use-case
 }
 
-func newKickoffCmd() *cobra.Command {
-	f := &kickoffFlags{}
+func newKickoffCmd() *cobra.Command { return newKickoffCmdWith(&kickoffFlags{}) }
+
+func newKickoffCmdWith(f *kickoffFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "kickoff",
 		Short: "Move a scaffolded repo from the shop sample to your own product",
@@ -64,9 +66,18 @@ When you approved the diagram, it names the first use case to go on with. Use
 cases and stories are written one use case at a time, just before you build
 them: see 'gh optivem use-case --help'.
 
-Once every step is approved, 'gh optivem kickoff' opens the page of --ui with
-all steps to look at. It runs no agent and changes nothing until you send a
-change to a step there, or choose "Redo everything".
+On a terminal kickoff opens a review page in your browser: you see the steps,
+review the description, system context, prototype and diagram there, and approve
+or send feedback. The page is served only on this computer, for as long as the
+command runs. --no-ui asks the same questions in the terminal instead. When the
+page doesn't open in the browser, kickoff says why and goes on in the terminal.
+Without a terminal, and with --approve, --status or --feedback, no page opens.
+--ui opens it with --feedback or without a terminal too, and when no browser
+opens it prints the address and waits for you to open it.
+
+Once every step is approved, the page shows all steps to look at. It runs no
+agent and changes nothing until you send a change to a step there, or choose
+"Redo everything".
 
 Before the system context, when there is no prototype yet, kickoff asks whether
 you already have mockups of your own, in a folder or a .zip file, and whether to
@@ -96,16 +107,11 @@ Editing approved content later marks that phase and every later one as needing r
 In a project with a GitHub tracker one ticket shows the four steps and how far
 each is. It is created with the first step and closed when the diagram is
 approved. It only shows the progress: editing or closing it changes nothing in
-kickoff, and a failed update is reported without stopping it.
-
---ui asks the same questions on a page in your browser instead of the terminal:
-you see the steps, review the description, system context, prototype and diagram there,
-and approve or send feedback. The page is served only on this computer, for as
-long as the command runs.`,
+kickoff, and a failed update is reported without stopping it.`,
 		Example: `  gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
   gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
-  gh optivem kickoff                              # resume at the next phase; with every phase approved, open the page to look at them
-  gh optivem kickoff --ui                         # review and approve in the browser
+  gh optivem kickoff                              # resume at the next phase, on the review page in the browser
+  gh optivem kickoff --no-ui                      # review and approve in the terminal
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
   gh optivem kickoff --no-commit                  # approve without committing
   gh optivem kickoff --feedback "show the stock on the book page"
@@ -135,8 +141,9 @@ long as the command runs.`,
 		panic(err) // the flag is defined on the line above
 	}
 	cmd.Flags().BoolVar(&f.status, "status", false, "Print the progress of each phase and exit")
-	cmd.Flags().BoolVar(&f.ui, "ui", false, "Review and approve each step on a local page in your browser instead of the terminal")
-	for _, other := range []string{"approve", "status"} {
+	cmd.Flags().BoolVar(&f.ui, "ui", false, "Open the review page also with --feedback or without a terminal, and print its address and wait when no browser opens")
+	cmd.Flags().BoolVar(&f.noUI, "no-ui", false, "Review and approve each step in the terminal instead of on the page in your browser")
+	for _, other := range []string{"no-ui", "approve", "status"} {
 		cmd.MarkFlagsMutuallyExclusive("ui", other)
 	}
 
@@ -293,29 +300,26 @@ func runKickoff(cmd *cobra.Command, f *kickoffFlags) error {
 		printSampleReminder(cmd, cmd.OutOrStdout(), opts.Layout, opts.Publisher)
 		return nil
 	}
-	page := f.ui
-	if !page {
-		if page, err = opensFinished(f, opts); err != nil {
-			return err
-		}
+	if !opensPage(f, opts.Interactive) {
+		return kickoff.Run(cmd.Context(), opts)
 	}
-	if page {
-		return ui.Run(cmd.Context(), opts, openInBrowser)
+	err = ui.Run(cmd.Context(), opts, ui.Browser{Open: openInBrowser, Required: f.ui})
+	if !errors.Is(err, ui.ErrNotOpened) {
+		return err
 	}
+	fmt.Fprintf(opts.Stdout, "%v.\nKickoff goes on here in the terminal. To open the page yourself, stop and run `gh optivem kickoff --ui`: it prints the address and waits.\n\n", err)
 	return kickoff.Run(cmd.Context(), opts)
 }
 
-// opensFinished reports whether a plain `gh optivem kickoff` opens the page:
-// every step is approved, so there is nothing to ask in the terminal, only
-// steps to look at. A run without a terminal has nobody to open it for.
-func opensFinished(f *kickoffFlags, o kickoff.Options) (bool, error) {
-	plain := *f
-	plain.noCommit = false
-	if !o.Interactive || plain != (kickoffFlags{}) {
-		return false, nil
-	}
-	return kickoff.AllApproved(o)
+// opensPage reports whether kickoff asks its questions on the review page: on
+// a terminal it does, unless an option already answers or says otherwise. A
+// run without a terminal has nobody to open the page for.
+func opensPage(f *kickoffFlags, terminal bool) bool {
+	return f.ui || terminal && !f.noUI && !f.approve && f.feedback == ""
 }
+
+// stdinIsTerminal is a variable so tests can stand in for the terminal.
+var stdinIsTerminal = func() bool { return isatty.IsTerminal(os.Stdin.Fd()) }
 
 func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, error) {
 	cfg, cfgPath, err := loadProjectConfigForRunner()
@@ -341,7 +345,7 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Layout:      layout,
 		Stdin:       os.Stdin,
 		Stdout:      cmd.OutOrStdout(),
-		Interactive: isatty.IsTerminal(os.Stdin.Fd()),
+		Interactive: stdinIsTerminal(),
 		Feedback:    f.feedback,
 		Approve:     f.approve,
 		Description: kickoff.DescriptionInput{Text: f.description, File: f.descriptionFile},

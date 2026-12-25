@@ -9,13 +9,6 @@ import (
 
 // Going back to approved steps: one step with a change, or everything.
 
-// AllApproved reports whether every step is approved, so that there is nothing
-// left to ask.
-func AllApproved(o Options) (bool, error) {
-	ph, err := NotApprovedBefore(o.Layout, o.Commits, "")
-	return err == nil && ph == "", err
-}
-
 // NotApprovedBefore is the first step before ph that is not approved as its
 // files are now, "" when there is none. With ph "" it looks at every step.
 func NotApprovedBefore(l Layout, commits Committer, ph Phase) (Phase, error) {

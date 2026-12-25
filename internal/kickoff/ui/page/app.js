@@ -1,5 +1,5 @@
 "use strict";
-// The review page of `gh optivem kickoff --ui`: it asks the server for the
+// The review page of `gh optivem kickoff`: it asks the server for the
 // state and gives it to the parts of the page, which are one file each.
 
 let shownView = null; // the view in the middle: { nodes, nav, tools, update, mark, about }

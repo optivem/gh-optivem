@@ -218,7 +218,7 @@ func (p *project) open() *browser {
 	b := &browser{t: p.t, agents: p.agents, done: make(chan error, 1), stop: cancel}
 	url := make(chan string, 1)
 	go func() {
-		b.done <- Run(ctx, p.opts, func(u string) error { url <- u; return nil })
+		b.done <- Run(ctx, p.opts, Browser{Open: func(u string) error { url <- u; return nil }, Required: true})
 	}()
 	p.t.Cleanup(cancel)
 	b.base, b.secret, _ = strings.Cut(<-url, "/#")

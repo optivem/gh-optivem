@@ -103,8 +103,10 @@ func TestNotApprovedBefore(t *testing.T) {
 		}
 	}
 	want("nothing changed", PhaseDiagram, "")
+	want("nothing changed, every step", "", "")
 	write(t, root, PrototypeDir+"/index.html", "edited")
 	want("before the diagram", PhaseDiagram, PhasePrototype)
+	want("every step", "", PhasePrototype)
 	want("the step itself does not count", PhasePrototype, "")
 	write(t, root, ProductFile, goodDescription+" Edited.")
 	want("an edited description", PhasePrototype, PhaseDescription)

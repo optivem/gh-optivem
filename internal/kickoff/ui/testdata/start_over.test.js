@@ -70,8 +70,8 @@ const dropped = /you typed and did not send/;
   { // The command for a folder works: with prototype in place it has to start over.
     const page = dom.open();
     const text = (more) => page.run("askZip")(state({ askZip: true, ...more })).nodes.map((e) => e.textContent).join("\n");
-    assert.match(text({}), /kickoff --ui --mockups <folder>/);
-    assert.match(text({ replaces: true }), /kickoff --ui --redo prototype --from-scratch --mockups <folder>/);
+    assert.match(text({}), /kickoff --mockups <folder>/);
+    assert.match(text({ replaces: true }), /kickoff --redo prototype --from-scratch --mockups <folder>/);
   }
 
   { // Browse opens the file dialog and sends the file as it is, without its name.
@@ -81,7 +81,7 @@ const dropped = /you typed and did not send/;
     main(page).append(...page.run("askZip")(state({ ask: 7, askZip: true, maxZip: 100, notes: "refused before" })).nodes);
     const picker = main(page).querySelector("input"), notice = page.document.getElementById("notice");
     assert.deepEqual([picker.type, picker.accept, main(page).querySelectorAll("input").length], ["file", ".zip", 1]);
-    assert.match(main(page).textContent, /refused before.*Zip it first.*kickoff --ui --mockups <folder>/s);
+    assert.match(main(page).textContent, /refused before.*Zip it first.*kickoff --mockups <folder>/s);
     let opened = 0;
     picker.click = () => { opened++; };
     const browse = main(page).querySelectorAll("button").find((b) => b.textContent.startsWith("Browse"));

@@ -4,7 +4,7 @@
 // view is { nodes, nav, tools }.
 
 const plain = (nodes) => ({ nodes: [h("div", { className: "doc" }, nodes)] });
-const onTerminal = "gh optivem kickoff --ui";
+const onTerminal = "gh optivem kickoff";
 // state.badProgress: gh-optivem-progress.yaml can't be used. state.error says why, and to correct or remove it.
 const badProgress = { title: "The progress file can't be used", retry: "\"Try again\" helps only after the file is changed." };
 

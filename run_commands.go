@@ -125,10 +125,34 @@ var openInBrowser = func(path string) error {
 	default:
 		c = exec.Command("xdg-open", path)
 	}
-	if err := c.Start(); err != nil {
+	if err := startOpener(c, runtime.GOOS != "windows"); err != nil {
 		return fmt.Errorf("open %s in the browser: %w", path, err)
 	}
 	return nil
+}
+
+// openerWait is how long an opener has to fail. One that runs longer may be
+// the browser itself.
+const openerWait = 2 * time.Second
+
+// startOpener starts c and, with check, reports that it failed soon after its
+// start. The exit code of rundll32 says nothing about the browser, so it is
+// not checked.
+func startOpener(c *exec.Cmd, check bool) error {
+	if err := c.Start(); err != nil {
+		return err
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- c.Wait() }()
+	if !check {
+		return nil
+	}
+	select {
+	case err := <-ended:
+		return err
+	case <-time.After(openerWait):
+		return nil
+	}
 }
 
 // runViewSleep waits between page rebuilds; a variable so tests skip the wait.

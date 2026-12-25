@@ -128,7 +128,7 @@ func TestSession_LaterRunsContinueWithTheFeedbackAndTheChangedFiles(t *testing.T
 	}
 }
 
-// reviewer answers like the review page (--ui).
+// reviewer answers like the review page.
 type reviewer struct{ replies []Reply }
 
 func (r *reviewer) Review(context.Context, Review) (Reply, error) {
@@ -140,7 +140,7 @@ func (r *reviewer) Review(context.Context, Review) (Reply, error) {
 func TestSession_RoundsAtTheCheckpointContinue(t *testing.T) {
 	for name, set := range map[string]func(*Options){
 		"terminal": func(o *Options) { o.Interactive, o.Stdin = true, strings.NewReader("add a footer\nand a header\n\n") },
-		"--ui": func(o *Options) {
+		"the page": func(o *Options) {
 			o.Reviewer = &reviewer{[]Reply{{Answer: AnswerFeedback, Feedback: "add a footer"}, {Answer: AnswerFeedback, Feedback: "and a header"}, {Answer: AnswerStop}}}
 		},
 	} {

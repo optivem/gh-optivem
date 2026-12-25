@@ -1,4 +1,4 @@
-// Package ui is the review page of `gh optivem kickoff --ui`: a local web page
+// Package ui is the review page of `gh optivem kickoff`: a local web page
 // that answers kickoff's checkpoints instead of the terminal. It depends on
 // package kickoff, never the other way round: the flow, the approvals and the
 // commits stay there, and this package only shows what to review and passes
@@ -255,9 +255,25 @@ func branchOf(l kickoff.Layout) string {
 	return strings.TrimSpace(string(out))
 }
 
-// Run runs kickoff with its checkpoints on a local page, which it opens with
-// open. It returns when kickoff failed or the user stopped it.
-func Run(ctx context.Context, o kickoff.Options, open func(url string) error) error {
+// Browser is how Run gets the page in front of the user.
+type Browser struct {
+	Open func(url string) error
+	// Required keeps the page when it did not open: Run prints its address and
+	// waits. Otherwise Run then returns ErrNotOpened.
+	Required bool
+}
+
+// ErrNotOpened says that the page did not open in the browser. Kickoff has not
+// started then, so the caller can ask in the terminal instead.
+var ErrNotOpened = errors.New("the review page did not open in the browser")
+
+// openWait is how long the browser has to load the page; a variable for tests.
+var openWait = 10 * time.Second
+
+// Run runs kickoff with its checkpoints on a local page, which it opens in
+// browser. It returns when kickoff failed or the user stopped it, or with
+// ErrNotOpened.
+func Run(ctx context.Context, o kickoff.Options, browser Browser) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	srv, err := startServer(o.Layout, cancel)
@@ -269,9 +285,17 @@ func Run(ctx context.Context, o kickoff.Options, open func(url string) error) er
 	if err := kickoff.RemoveOldMockupsUploads(o.Layout); err != nil {
 		fmt.Fprintf(o.Stdout, "Warning: a zip an earlier run left behind is still there: %v.\n", err)
 	}
+	if !browser.Required {
+		fmt.Fprintln(o.Stdout, "Opening the review page in your browser ...")
+		if err := srv.waitLoaded(ctx, browser.Open); err != nil {
+			return err
+		}
+	}
 	fmt.Fprintf(o.Stdout, "Review page (only on this computer): %s\nLeave this command running while you use it. If you close the page, open the address again. Ctrl+C stops kickoff; approved steps are kept.\n", srv.url)
-	if err := open(srv.url); err != nil {
-		fmt.Fprintf(o.Stdout, "The browser did not open (%v): open the address above yourself.\n", err)
+	if browser.Required {
+		if err := browser.Open(srv.url); err != nil {
+			fmt.Fprintf(o.Stdout, "The browser did not open (%v): open the address above yourself.\n", err)
+		}
 	}
 	return srv.session.run(ctx, o)
 }
@@ -304,7 +328,7 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 		case ctx.Err() != nil:
 			return context.Cause(ctx) // stopped, or the page's server failed
 		case s.stopped && (err == nil || errors.Is(err, errStopped)), s.declined && err == nil:
-			fmt.Fprintln(out, "Stopped. Run `gh optivem kickoff --ui` again to continue at the same step.")
+			fmt.Fprintln(out, "Stopped. Run `gh optivem kickoff` again to continue at the same step.")
 			if s.commit { // what was committed, or that nothing was
 				s.finish(statusStopped, s.saidSoFar())
 			} else {

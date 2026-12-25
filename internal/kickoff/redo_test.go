@@ -28,23 +28,6 @@ func opened(t *testing.T, out *bytes.Buffer, replies ...Reply) (Options, *fakeAg
 	return o, fa, root
 }
 
-func TestAllApproved(t *testing.T) {
-	var out bytes.Buffer
-	o, _, root := opened(t, &out)
-	want := func(when string, want bool) {
-		t.Helper()
-		if got, err := AllApproved(o); err != nil || got != want {
-			t.Errorf("%s: %v, %v", when, got, err)
-		}
-	}
-	want("finished", true)
-	write(t, root, ProductFile, goodDescription+" Edited.")
-	want("a description that is not approved", false)
-	write(t, root, ProductFile, goodDescription+"\n")
-	write(t, root, PrototypeDir+"/index.html", "edited")
-	want("an edited prototype", false)
-}
-
 // A ticket that was deleted is not created again only to be closed: opening a
 // finished kickoff writes no file.
 func TestOpeningAFinishedKickoffKeepsADeletedTicketDeleted(t *testing.T) {

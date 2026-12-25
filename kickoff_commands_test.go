@@ -2,19 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
 func TestKickoffCmdShape(t *testing.T) {
 	cmd := newKickoffCmd()
-	for _, flag := range []string{"description", "description-file", "mockups", "mockups-as-is", "from-scratch", "yes", "feedback", "approve", "no-commit", "redo", "autopilot", "status", "ui"} {
+	for _, flag := range []string{"description", "description-file", "mockups", "mockups-as-is", "from-scratch", "yes", "feedback", "approve", "no-commit", "redo", "autopilot", "status", "ui", "no-ui"} {
 		if cmd.Flags().Lookup(flag) == nil {
 			t.Errorf("missing --%s", flag)
 		}
@@ -25,8 +25,8 @@ func TestKickoffCmdShape(t *testing.T) {
 	}
 }
 
-func TestKickoffUI_RefusesTheUnattendedFlags(t *testing.T) {
-	for _, other := range []string{"--approve", "--status"} {
+func TestKickoffUI_RefusesTheFlagsWithoutAPage(t *testing.T) {
+	for _, other := range []string{"--approve", "--status", "--no-ui"} {
 		cmd := newKickoffCmd()
 		cmd.SetArgs([]string{"--ui", other})
 		cmd.SetOut(&bytes.Buffer{})
@@ -44,55 +44,113 @@ func TestKickoffRegisteredOnRoot(t *testing.T) {
 	}
 }
 
-// With every step approved a plain kickoff opens the page. Unfinished steps, a
-// flag and a run without a terminal stay as they are.
-func TestKickoff_OpensThePageOnceEverythingIsApproved(t *testing.T) {
-	root := t.TempDir()
-	o := kickoff.Options{Layout: kickoff.Layout{Root: root}, Interactive: true, Commits: kickoff.GitCommitter{Root: root}}
-	for f, text := range map[string]string{kickoff.ProductFile: "A booking site for small yoga studios where members book classes.", kickoff.PrototypeDir + "/index.html": "<h1>x</h1>", o.Layout.DiagramFile(): "UC-001", o.Layout.ContextFile(): "## Users\n\n- Member: books\n"} {
-		p := filepath.Join(root, filepath.FromSlash(f))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	prog, err := kickoff.LoadProgress(o.Layout)
-	if err != nil {
-		t.Fatal(err)
-	}
-	approve := func(ph kickoff.Phase) {
-		t.Helper()
-		if err := prog.Approve(o.Layout, ph, "tester", time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		if err := prog.Save(o.Layout); err != nil {
-			t.Fatal(err)
-		}
-	}
-	approve(kickoff.PhaseContext)
-	approve(kickoff.PhasePrototype)
-	for _, args := range [][]string{{"init", "-q"}, {"add", "docs"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "docs"}} {
-		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+// kickoffRun runs the command in a project without a description, with a
+// stand-in terminal and browser. Kickoff in the terminal then ends with an
+// error, because its standard input is empty.
+func kickoffRun(t *testing.T, terminal bool, open func(url string) error, args ...string) (string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	writeContractFile(t, dir, "gh-optivem.yaml", strings.Replace(contractCfg,
+		"  provider: github\n  url: https://github.com/acme/shop\n", "  provider: markdown\n  url: board\n", 1))
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "tester"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	want := func(name string, f kickoffFlags, o kickoff.Options, want bool) {
-		t.Helper()
-		if got, err := opensFinished(&f, o); err != nil || got != want {
-			t.Errorf("%s: %v, %v", name, got, err)
-		}
+	chdir(t, dir)
+	stdin, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
 	}
-	want("the diagram is not approved", kickoffFlags{}, o, false)
-	approve(kickoff.PhaseDiagram)
-	want("all approved", kickoffFlags{}, o, true)
-	want("--no-commit", kickoffFlags{noCommit: true}, o, true)
-	want("--redo", kickoffFlags{redo: "prototype"}, o, false)
-	want("--feedback", kickoffFlags{feedback: "x"}, o, false)
-	want("--approve", kickoffFlags{approve: true}, o, false)
-	o.Interactive = false
-	want("without a terminal", kickoffFlags{}, o, false)
+	origStdin, origTerminal, origOpen := os.Stdin, stdinIsTerminal, openInBrowser
+	os.Stdin, stdinIsTerminal, openInBrowser = stdin, func() bool { return terminal }, open
+	defer func() {
+		os.Stdin, stdinIsTerminal, openInBrowser = origStdin, origTerminal, origOpen
+		stdin.Close()
+	}()
+
+	f := &kickoffFlags{}
+	cmd := newKickoffCmdWith(f)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd.SetContext(ctx)
+	if err := cmd.ParseFlags(args); err != nil {
+		t.Fatal(err)
+	}
+	err = runKickoff(cmd, f)
+	return out.String(), err
+}
+
+const terminalQuestion = "Describe your product"
+
+func TestKickoff_PicksThePageOrTheTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		terminal bool
+		args     []string
+		page     bool
+	}{
+		{"terminal", true, nil, true},
+		{"terminal, --redo", true, []string{"--redo", "prototype"}, true},
+		{"terminal, --no-commit", true, []string{"--no-commit"}, true},
+		{"terminal, --no-ui", true, []string{"--no-ui"}, false},
+		{"terminal, --approve", true, []string{"--approve"}, false},
+		{"terminal, --status", true, []string{"--status"}, false},
+		{"terminal, --feedback", true, []string{"--feedback", "x"}, false},
+		{"terminal, --feedback --ui", true, []string{"--feedback", "x", "--ui"}, true},
+		{"no terminal", false, nil, false},
+		{"no terminal, --ui", false, []string{"--ui"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opened := false
+			out, err := kickoffRun(t, tc.terminal, func(url string) error {
+				opened = true
+				return errors.New("no browser here")
+			}, tc.args...)
+			if opened != tc.page {
+				t.Errorf("the page was opened: %v, want %v\n%s", opened, tc.page, out)
+			}
+			if tc.page {
+				return
+			}
+			status := slices.Contains(tc.args, "--status")
+			if (err == nil) != status || strings.Contains(out, terminalQuestion) != (tc.terminal && !status) {
+				t.Errorf("error = %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// The page that is only the default gives way to the terminal; the one that
+// was asked for stays, with its address.
+func TestKickoff_WhenTheBrowserDoesNotOpen(t *testing.T) {
+	noBrowser := func(string) error { return errors.New("no browser here") }
+	out, err := kickoffRun(t, true, noBrowser)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || strings.Contains(out, "Review page (") {
+		t.Errorf("default: error = %v\n%s", err, out)
+	}
+	why, asked := strings.Index(out, "did not open in the browser: no browser here"), strings.Index(out, terminalQuestion)
+	if why < 0 || asked < why {
+		t.Errorf("default: want the reason and then the question in the terminal:\n%s", out)
+	}
+	out, err = kickoffRun(t, true, noBrowser, "--ui")
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(out, "http://127.0.0.1:") || !strings.Contains(out, "open the address above yourself") || strings.Contains(out, terminalQuestion) {
+		t.Errorf("--ui: want it to wait with the address: error = %v\n%s", err, out)
+	}
+}
+
+func TestStartOpener_ReportsAnOpenerThatFails(t *testing.T) {
+	if err := startOpener(exec.Command("git", "no-such-command"), true); err == nil {
+		t.Error("an opener that starts and then fails is not reported")
+	}
+	if err := startOpener(exec.Command("no-such-opener-anywhere"), false); err == nil {
+		t.Error("an opener that does not start is not reported")
+	}
+	if err := startOpener(exec.Command("git", "version"), true); err != nil {
+		t.Errorf("an opener that works: %v", err)
+	}
 }
 
 // Old scripts still pass --autopilot, and a removed step can still be named.

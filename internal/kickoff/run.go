@@ -435,7 +435,7 @@ func refuseMissingPrototype(o Options, prog *Progress, status PhaseStatus) error
 }
 
 // sayChatGoes says before an approval that it removes the chat about the step,
-// also where they are not shown (without --ui).
+// also where they are not shown (in the terminal).
 func sayChatGoes(o Options, ph Phase) error {
 	if ph == PhaseDescription {
 		return nil

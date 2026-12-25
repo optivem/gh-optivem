@@ -46,6 +46,9 @@ type server struct {
 	review    *http.Server
 	prototype *http.Server
 
+	loaded   chan struct{} // closed once a browser loaded the page
+	loadOnce sync.Once
+
 	uploads sync.RWMutex // read-locked while a zip is received
 	closed  bool         // no more uploads
 }
@@ -74,7 +77,7 @@ func startServer(l kickoff.Layout, fail func(error)) (*server, error) {
 	if err != nil {
 		return nil, errors.Join(err, reviewL.Close(), prototypeL.Close())
 	}
-	s := &server{session: session, secret: hex.EncodeToString(raw)}
+	s := &server{session: session, secret: hex.EncodeToString(raw), loaded: make(chan struct{})}
 	// The part after the # stays in the browser: it is in no request, no log
 	// and no referrer.
 	s.url = reviewURL + "/#" + s.secret
@@ -82,12 +85,35 @@ func startServer(l kickoff.Layout, fail func(error)) (*server, error) {
 	s.prototype = &http.Server{Handler: onlyHost(prototypeL.Addr().String(), prototypeHandler(l, reviewURL)), ReadHeaderTimeout: 10 * time.Second}
 	serve := func(srv *http.Server, l net.Listener, what string) {
 		if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
-			fail(fmt.Errorf("the local server of %s stopped working: %w; approved steps are kept, run `gh optivem kickoff --ui` again to continue", what, err))
+			fail(fmt.Errorf("the local server of %s stopped working: %w; approved steps are kept, run `gh optivem kickoff` again to continue", what, err))
 		}
 	}
 	go serve(s.review, reviewL, "the review page")
 	go serve(s.prototype, prototypeL, "the prototype")
 	return s, nil
+}
+
+// waitLoaded opens the page and waits until the browser loaded it. That open
+// did not fail is not enough: in a remote session, for example, it can start
+// and show nothing.
+func (s *server) waitLoaded(ctx context.Context, open func(url string) error) error {
+	opened := make(chan error, 1)
+	go func() { opened <- open(s.url) }()
+	deadline := time.After(openWait)
+	for {
+		select {
+		case <-s.loaded:
+			return nil
+		case err := <-opened:
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrNotOpened, err)
+			}
+		case <-deadline:
+			return fmt.Errorf("%w: it was not loaded within %v", ErrNotOpened, openWait)
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
 }
 
 // close ends both servers, letting a response that is on its way arrive.
@@ -186,6 +212,7 @@ func (s *server) getState(w http.ResponseWriter, r *http.Request) {
 	timeout := time.After(pollWait)
 	se := s.session
 	if seen < 0 { // the page was loaded
+		s.loadOnce.Do(func() { close(s.loaded) })
 		se.readStories()
 	}
 	for waited := false; ; {
