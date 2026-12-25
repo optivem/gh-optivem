@@ -8,8 +8,8 @@ import (
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
-// diagramPages is the use case diagram file as the page shows it, one part at a
-// time, with the lists of the users and external systems it refers to.
+// diagramPages is a file with lists and diagrams in parts, as the page shows it:
+// the system context, or the use case diagram with the lists of the users and external systems it refers to.
 type diagramPages struct {
 	Pages []diagramPage `json:"pages,omitempty"`
 }

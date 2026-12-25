@@ -25,7 +25,7 @@ func TestSystemContextIsDrawnFromItsLists(t *testing.T) {
 		t.Fatalf("parsed: %+v", c)
 	}
 	drawn := c.Render()
-	want := "```mermaid\nflowchart LR\n  system[[\"The system\"]]\n  user1([\"Customer\"]) --> system\n  user2([\"Owner\"]) --> system\n  system --> external1[\"Payment Provider\"]\n```\n"
+	want := "\n## Diagram\n\n```mermaid\nflowchart LR\n  system[[\"The system\"]]\n  user1([\"Customer\"]) --> system\n  user2([\"Owner\"]) --> system\n  system --> external1[\"Payment Provider\"]\n```\n"
 	if !strings.HasSuffix(drawn, want) || !strings.Contains(drawn, "- **Owner**: keeps the prices\n") {
 		t.Errorf("drawn:\n%s", drawn)
 	}

@@ -1,11 +1,12 @@
 "use strict";
-// The left navigation at the use case diagram: the areas of the product with
-// their use cases, and the lists, such as the one of all use cases.
+// The left navigation at the system context, its parts, and at the use case
+// diagram: the areas of the product with their use cases, and the lists, such as
+// the one of all use cases.
 
 const diagramNav = {
   entries: [], // { page, button, element }; element is the use case, "" for the page
 
-  // draw lists the pages of diagram_pages.js; open(page) shows one, and
+  // draw lists the pages of diagram_pages.js; open(page) goes to one, and
   // pick(part, page, add) attaches a use case to the message and shows it.
   draw(pages, open, pick) {
     this.entries = [];

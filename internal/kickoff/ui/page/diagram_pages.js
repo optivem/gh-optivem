@@ -1,6 +1,6 @@
 "use strict";
-// The pages of the use case diagram: the server splits the file into its areas
-// and lists, and each is drawn here once.
+// The pages of the system context and the use case diagram: the server splits the
+// file into its parts, and each is drawn here once.
 
 // diagramPages draws the pages of the state: { name, label, useCases, article,
 // found, useCaseParts }. found are the parts of the page, { part, el }; parts

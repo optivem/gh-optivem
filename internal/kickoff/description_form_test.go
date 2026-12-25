@@ -164,12 +164,14 @@ func TestTheSystemContextNamesTheProduct(t *testing.T) {
 	}
 }
 
-func TestSystemContextWriterStartsFromTheUsersOfTheDescription(t *testing.T) {
+// The agent starts from the users of the description, and lists only systems the
+// product is connected to.
+func TestSystemContextWriterPrompt(t *testing.T) {
 	prompt, _, err := RenderAgent(AgentContextWriter, agentVars(Layout{}, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"## " + questionUsers, "start from them", "every user you added or left out", "with the reason"} {
+	for _, want := range []string{"## " + questionUsers, "start from them", "every user you added or left out", "with the reason", "the product itself exchanges data with", "people use by hand", "only links to"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt does not have %q", want)
 		}

@@ -130,27 +130,40 @@ func ParseSystemContext(content string) SystemContext {
 func (c SystemContext) Render() string {
 	var b strings.Builder
 	b.WriteString("# System context\n")
-	for _, list := range []struct {
-		heading string
-		entries []SystemContextEntry
-	}{{contextUsers, c.Users}, {contextSystems, c.ExternalSystems}} {
-		fmt.Fprintf(&b, "\n## %s\n\n", list.heading)
-		for _, e := range list.entries {
-			fmt.Fprintf(&b, "- **%s**: %s\n", e.Name, e.What)
-		}
-		if len(list.entries) == 0 {
-			b.WriteString("None.\n")
-		}
+	for _, s := range c.Sections() {
+		b.WriteString("\n" + s.Text)
 	}
-	fmt.Fprintf(&b, "\n## %s\n\n%s\n", contextDiagram, c.Diagram())
 	return b.String()
+}
+
+// SystemContextSection is a part of the file, with its heading.
+type SystemContextSection struct{ Name, Text string }
+
+// Sections are the parts of the file in its order: the two lists and the
+// diagram.
+func (c SystemContext) Sections() []SystemContextSection {
+	list := func(entries []SystemContextEntry) string {
+		if len(entries) == 0 {
+			return "None."
+		}
+		lines := make([]string, len(entries))
+		for i, e := range entries {
+			lines[i] = fmt.Sprintf("- **%s**: %s", e.Name, e.What)
+		}
+		return strings.Join(lines, "\n")
+	}
+	out := []SystemContextSection{{contextUsers, list(c.Users)}, {contextSystems, list(c.ExternalSystems)}, {contextDiagram, c.Diagram()}}
+	for i, s := range out {
+		out[i].Text = fmt.Sprintf("## %s\n\n%s\n", s.Name, s.Text)
+	}
+	return out
 }
 
 // Diagram is what the file has under its diagram heading: the system as one box
 // between its users and its external systems.
 func (c SystemContext) Diagram() string {
 	var b strings.Builder
-	b.WriteString("Drawn by `gh optivem kickoff` from the lists above: change the lists, not the diagram.\n\n```mermaid\nflowchart LR\n")
+	b.WriteString("```mermaid\nflowchart LR\n")
 	name := strings.NewReplacer(`"`, "'", "<", "", ">", "", "`", "'").Replace(plainName(c.Product))
 	if name == "" {
 		name = "The system"

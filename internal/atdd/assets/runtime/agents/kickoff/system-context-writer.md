@@ -33,7 +33,7 @@ Exactly these two lists, with one line per entry; a tool reads them, so keep the
 ```
 
 - **Users** are the primary actors: every kind of user who starts something in the product. Name the role ("Customer"), never a person. Two roles that do exactly the same are one user. There is at least one. The product owner knows the users best: when the description lists them, start from them and keep their names.
-- **External systems** are the secondary actors: everything the product must call or be called by that it does not own, such as a payment provider, an ERP or a clock for what happens at a set time. Write `None.` when there is none.
+- **External systems** are the secondary actors: every system the product itself exchanges data with and does not own, such as a payment provider, an ERP or a clock for what happens at a set time. Leave out a system people use by hand and one the product only links to, such as a social network, a streaming tool or a public listing that somebody fills in themselves. Write `None.` when there is none.
 - The line says what the user does with the product, or what the product needs the system for. Nothing of the inside of the product: no database, no screens, no modules.
 - A name is short, in English, and in the lists only once. It has none of these characters: , ; : | " * ` < >
 - Do NOT write a diagram. A `## Diagram` section that is already there is drawn by the command from your lists after you finish: leave it as it is.

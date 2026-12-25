@@ -16,14 +16,20 @@ func checkedContext(l kickoff.Layout, ph kickoff.Phase) (contextView, error) {
 	return contextView{check}, err
 }
 
-// systemContextPages is the system context as the page shows it: the lists with
-// the diagram of them. Lists that can't be used are shown as they are in the
-// file.
+// systemContextPages is the system context as the page shows it, all below each
+// other: the diagram, which gives the overview, and then the lists it is drawn
+// from. Lists that can't be used are shown as they are in the file.
 func systemContextPages(c spec.SystemContext, content string) diagramPages {
-	if len(c.Problems) == 0 {
-		content = c.Render()
+	if len(c.Problems) > 0 {
+		return diagramPages{Pages: []diagramPage{{Name: "System context", Text: content}}}
 	}
-	return diagramPages{Pages: []diagramPage{{Name: "System context", Text: content}}}
+	sections := c.Sections()
+	last := len(sections) - 1 // the diagram
+	var out diagramPages
+	for _, s := range append(sections[last:], sections[:last]...) {
+		out.Pages = append(out.Pages, diagramPage{Name: s.Name, Text: s.Text})
+	}
+	return out
 }
 
 // drawnStep reports whether the step is a file with lists and diagrams, whose

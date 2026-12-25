@@ -25,7 +25,8 @@ func TestTheSystemContextIsReviewedOnThePage(t *testing.T) {
 	b.until(statusWaiting, kickoff.PhaseContext)
 	b.mustAnswer(answerNo, "") // no own mockups
 	v := b.until(statusWaiting, kickoff.PhaseContext)
-	if len(v.Pages) != 1 || !strings.Contains(v.Pages[0].Text, "- **Member**: books classes") || !strings.Contains(v.Pages[0].Text, `user1(["Member"]) --> system`) || !v.Chat || v.Context == nil || len(v.Context.Problems) != 0 {
+	if len(v.Pages) != 3 || v.Pages[0].Name != "Diagram" || !strings.HasPrefix(v.Pages[0].Text, "## Diagram\n\n```mermaid\n") || !strings.Contains(v.Pages[0].Text, `user1(["Member"]) --> system`) ||
+		v.Pages[1].Name != "Users" || v.Pages[1].Text != "## Users\n\n- **Member**: books classes\n" || v.Pages[2].Name != "External systems" || v.Pages[2].Text != "## External systems\n\nNone.\n" || !v.Chat || v.Context == nil || len(v.Context.Problems) != 0 {
 		t.Fatalf("the review: %+v", v)
 	}
 	b.send("add the trainer")

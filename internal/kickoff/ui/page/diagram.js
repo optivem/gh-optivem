@@ -1,11 +1,14 @@
 "use strict";
-// The system context or the use case diagram in the middle: one area of it, or a list, with a drawing
-// of the diagram. diagram_pages.js makes these pages of the file.
+// The system context or the use case diagram in the middle, with a drawing of
+// the diagram. diagram_pages.js makes pages of the file: the use case diagram
+// shows one at a time, an area or a list; the system context shows all of them
+// below each other, because they are approved together.
 // Every use case, actor, table row and list item is a part the user can point
 // at. The left navigation is in nav_diagram.js.
 
 function diagramView() {
   let mark = null, shown = null, notes = [], pages = [];
+  let whole = null; // what is shown when all pages are together: { name }
   let parts = new Map(); // element → { part, els }, of all pages
   const content = h("div", { className: "doc" });
 
@@ -31,8 +34,12 @@ function diagramView() {
     return part;
   }
 
-  // open shows one page, from its top.
+  // open shows one page, from its top. When all are shown, it scrolls to it.
   function open(page) {
+    if (whole) {
+      page.article.scrollIntoView({ block: "start" });
+      return;
+    }
     shown = page;
     content.replaceChildren(...notes, ...(page ? [page.article] : []));
     $("stage").scrollTop = 0;
@@ -55,14 +62,30 @@ function diagramView() {
     if (state.written?.length) notes.push(h("p", {}, "These use cases are already written, and kickoff leaves them as they are. Check that they still fit the diagram:"),
       h("ul", {}, state.written.map((f) => h("li", {}, h("code", {}, f)))));
     pages = diagramPages(state, parts, register);
+    const before = whole;
+    whole = state.phase === "system-context" ? { name: "System context" } : null;
+    if (whole) {
+      shown = null;
+      drawNav();
+      content.replaceChildren(...notes, ...pages.map((p) => p.article));
+      $("stage").scrollTop = before ? top : 0;
+      if (focused) parts.get(focused)?.els[0].focus({ preventScroll: true });
+      keepParts();
+      return;
+    }
     const page = pages.find((p) => shown && p.name === shown.name) || pages.find((p) => p.useCases) || pages[0];
     const stays = Boolean(shown && page && page.name === shown.name);
     drawNav();
     open(page);
     if (stays) $("stage").scrollTop = top;
     if (focused) page?.found.find((f) => f.part.element === focused)?.el.focus({ preventScroll: true });
-    // Parts that are gone can't be pointed at any more.
-    setParts(partsNow().filter((t) => parts.has(t.element) || pages.some((p) => p.name && t.element === sectionPart(p).element)));
+    keepParts();
+  }
+
+  // keepParts drops the parts that are gone: they can't be pointed at any more.
+  function keepParts() {
+    const sections = [...pages, whole].filter((p) => p?.name).map((p) => sectionPart(p).element);
+    setParts(partsNow().filter((t) => parts.has(t.element) || sections.includes(t.element)));
   }
 
   function drawNav() {
@@ -83,7 +106,10 @@ function diagramView() {
   // A message about a whole page names it to the agent, except at the list of
   // all use cases, where it is about the whole diagram.
   const sectionPart = (page) => ({ element: ("section " + page.name).slice(0, 300), label: page.name.slice(0, 200), x: 0, y: 0 });
-  const about = () => (shown?.name ? { name: shown.name, targets: [sectionPart(shown)] } : { name: "Use case diagram" });
+  const about = () => {
+    const page = whole || shown;
+    return page?.name ? { name: page.name, targets: [sectionPart(page)] } : { name: "Use case diagram" };
+  };
 
   return { nodes: [content], tools: "Click a part to talk about it. Ctrl+click adds more.", update, drawNav, mark: showParts, about };
 }
