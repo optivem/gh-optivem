@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -645,5 +646,85 @@ func TestCommit_PathsKeepWhatAHookStaged(t *testing.T) {
 	}
 	if got := gitLine(t, repo, "status", "--porcelain"); got != "" {
 		t.Errorf("left over: %q", got)
+	}
+}
+
+// A declined or failed --paths commit takes back only what it staged itself:
+// what another process staged meanwhile stays staged (optivem/gh-optivem#604).
+func TestCommit_PathsNotCommittedKeepsWhatAnotherProcessStaged(t *testing.T) {
+	refuse := errors.New("no answer")
+	for _, c := range []struct {
+		name    string
+		confirm func() (bool, error)
+		hook    string // of pre-commit
+	}{
+		{"declined", func() (bool, error) { return false, nil }, ""},
+		{"confirm fails", func() (bool, error) { return false, refuse }, ""},
+		{"commit fails", func() (bool, error) { return true, nil }, "#!/bin/sh\nexit 1\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, repo, _ := syncClones(t, "")
+			for _, f := range []string{"gone.txt", "edited.txt", "shared.txt"} {
+				writeFile(t, filepath.Join(repo, f), "old\n")
+			}
+			mustGit(t, repo, "add", ".")
+			mustGit(t, repo, "commit", "-q", "-m", "files")
+			if c.hook != "" {
+				hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
+				if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(hook, []byte(c.hook), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// edited.txt has an earlier version staged, which must come back.
+			writeFile(t, filepath.Join(repo, "edited.txt"), "staged before\n")
+			mustGit(t, repo, "add", "edited.txt")
+			writeFile(t, filepath.Join(repo, "edited.txt"), "edited\n")
+			writeFile(t, filepath.Join(repo, "shared.txt"), "mine\n")
+			writeFile(t, filepath.Join(repo, "new file.txt"), "new\n")
+			writeFile(t, filepath.Join(repo, "intent.txt"), "intent\n")
+			mustGit(t, repo, "add", "-N", "intent.txt")
+			if err := os.Remove(filepath.Join(repo, "gone.txt")); err != nil {
+				t.Fatal(err)
+			}
+			orig := confirmCommit
+			t.Cleanup(func() { confirmCommit = orig })
+			confirmCommit = func(string, commitOptions) (bool, error) {
+				writeFile(t, filepath.Join(repo, "other.txt"), "theirs\n")
+				writeFile(t, filepath.Join(repo, "shared.txt"), "theirs\n")
+				mustGit(t, repo, "add", "other.txt", "shared.txt")
+				return c.confirm()
+			}
+			opts := pathsCommitOpts(repo, "gone.txt edited.txt shared.txt intent.txt")
+			opts.Paths = append(opts.Paths, "new*")
+			opts.NoPush = true
+			counts, out, err := commitQuiet(t, repo, "feat: mine", opts)
+			if counts.committed != 0 || (err == nil) != (c.name == "declined") {
+				t.Fatalf("got %+v, %v\n%s", counts, err, out)
+			}
+			want := "A  other.txt\nM  shared.txt\nMM edited.txt\n A intent.txt\n D gone.txt\n?? new file.txt"
+			got, err := captureGit(repo, "-c", "core.quotePath=false", "status", "--porcelain", "-z")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotLines := strings.Split(strings.TrimSuffix(got, "\x00"), "\x00")
+			wantLines := strings.Split(want, "\n")
+			slices.Sort(gotLines)
+			slices.Sort(wantLines)
+			if !slices.Equal(gotLines, wantLines) {
+				t.Errorf("status afterwards:\n%s\nwant:\n%s", strings.Join(gotLines, "\n"), strings.Join(wantLines, "\n"))
+			}
+			if got := gitLine(t, repo, "show", ":edited.txt"); got != "staged before" {
+				t.Errorf("edited.txt is staged as %q, want the version staged before the run", got)
+			}
+			if got := gitLine(t, repo, "show", ":shared.txt"); got != "theirs" {
+				t.Errorf("shared.txt is staged as %q, want the other process's version", got)
+			}
+			if left, _ := filepath.Glob(filepath.Join(repo, ".git", "index.*")); len(left) > 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
 	}
 }

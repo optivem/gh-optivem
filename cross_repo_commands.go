@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -829,56 +830,192 @@ func commitOneRepo(repo, msg string, opts commitOptions) (bool, error) {
 	return commitAllInRepo(repo, msg, opts)
 }
 
-// snapshotIndex returns the path of repo's index file and its current bytes.
-// existed is false when there is no index yet (a fresh repo before its first add).
-func snapshotIndex(repo string) (path string, data []byte, existed bool, err error) {
-	out, err := captureGit(repo, "rev-parse", "--git-path", "index")
-	if err != nil {
-		return "", nil, false, fmt.Errorf("git rev-parse --git-path index in %s: %w", repo, err)
-	}
-	p := strings.TrimSpace(out)
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(repo, p)
-	}
-	b, err := os.ReadFile(p)
-	if os.IsNotExist(err) {
-		return p, nil, false, nil
-	}
-	if err != nil {
-		return "", nil, false, fmt.Errorf("reading the index of %s: %w", repo, err)
-	}
-	return p, b, true, nil
-}
-
-// restoreIndex puts the snapshot back using git's lock protocol: create
-// index.lock exclusively, write, rename over the index. A snapshot of "no
-// index" is restored by removing the index. Fails loudly if git holds the lock.
-func restoreIndex(path string, data []byte, existed bool) error {
-	lock := path + ".lock"
+// unstageOwn takes back what this command staged under paths: the difference
+// between the index copies before and after its git add. What another process
+// staged in the meantime stays staged, also in one of those files. It follows
+// git's lock protocol (create index.lock exclusively, write, rename over the
+// index) and fails loudly if git holds the lock.
+func unstageOwn(repo, index, before, after string, paths []string) (err error) {
+	lock := index + ".lock"
 	f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return fmt.Errorf("cannot lock %s (another git process running, or a stale lock?): %w", lock, err)
 	}
-	if !existed {
-		f.Close()
-		defer os.Remove(lock)
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	renamed := false
+	defer func() {
+		f.Close() // a second close on the way to the rename, harmless
+		if !renamed {
+			err = errors.Join(err, os.Remove(lock))
+		}
+	}()
+	data, exists, err := indexWithoutOwn(repo, index, before, after, paths)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		if err := os.Remove(index); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(lock)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(lock)
 		return err
 	}
-	if err := os.Rename(lock, path); err != nil {
-		os.Remove(lock)
+	if err := os.Rename(lock, index); err != nil {
 		return err
+	}
+	renamed = true
+	return nil
+}
+
+// indexWithoutOwn returns the content unstageOwn gives the index; exists is
+// false when there was no index before and there is nothing to keep in one.
+func indexWithoutOwn(repo, index, before, after string, paths []string) (data []byte, exists bool, err error) {
+	pre, err := readIndex(repo, before)
+	if err != nil {
+		return nil, false, err
+	}
+	post, err := readIndex(repo, after)
+	if err != nil {
+		return nil, false, err
+	}
+	now, err := readIndex(repo, index)
+	if err != nil {
+		return nil, false, err
+	}
+	// The index this command would leave if nobody else had touched it.
+	own := maps.Clone(pre)
+	var back []string
+	for _, i := range []string{before, after} {
+		names, err := indexNames(repo, i, paths)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, n := range names {
+			if pre[n] == post[n] {
+				continue
+			}
+			if e, ok := post[n]; ok {
+				own[n] = e
+			} else {
+				delete(own, n)
+			}
+			if now[n] == post[n] && !slices.Contains(back, n) {
+				back = append(back, n)
+			}
+		}
+	}
+	if maps.Equal(now, own) {
+		// Nobody did: the copy from before also has what entries can't carry.
+		data, err = os.ReadFile(before)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return data, true, err
+	}
+	merged, err := copyIndex(index)
+	if err != nil {
+		return nil, false, err
+	}
+	defer os.Remove(merged)
+	if err := setEntries(repo, merged, back, pre, post); err != nil {
+		return nil, false, err
+	}
+	data, err = os.ReadFile(merged)
+	return data, true, err
+}
+
+// indexEntry is what an index holds for one path: its "<mode> <object>
+// <stage>" lines (several when unmerged) and its flags.
+type indexEntry struct {
+	stages string
+	tag    string // of git ls-files -v: skip-worktree, assume-unchanged
+	intent bool   // git add -N
+}
+
+// readIndex returns the entries of the index file index by path.
+func readIndex(repo, index string) (map[string]indexEntry, error) {
+	out, err := captureGitIndex(repo, index, "ls-files", "--stage", "-v", "-z", "--full-name", "--", ":/")
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files in %s: %w", repo, err)
+	}
+	entries := map[string]indexEntry{}
+	for _, line := range splitNul(out) {
+		meta, file, ok := strings.Cut(line, "\t")
+		tag, stage, ok2 := strings.Cut(meta, " ")
+		if !ok || !ok2 {
+			return nil, fmt.Errorf("git ls-files in %s: cannot read %q", repo, line)
+		}
+		e := entries[file]
+		e.tag = tag
+		e.stages += stage + "\n"
+		entries[file] = e
+	}
+	// Against the working tree, only a file marked with git add -N is "added".
+	out, err = captureGitIndex(repo, index, "diff-files", "--diff-filter=A", gitFlagNameOnly, "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git diff-files in %s: %w", repo, err)
+	}
+	for _, file := range splitNul(out) {
+		e := entries[file]
+		e.intent = true
+		entries[file] = e
+	}
+	return entries, nil
+}
+
+// indexNames lists the files under paths in the index file index.
+func indexNames(repo, index string, paths []string) ([]string, error) {
+	var names []string
+	for chunk := range slices.Chunk(paths, pathChunk) {
+		out, err := captureGitIndex(repo, index, append([]string{"ls-files", "-z", "--full-name", "--"}, chunk...)...)
+		if err != nil {
+			return nil, fmt.Errorf("git ls-files in %s: %w", repo, err)
+		}
+		names = append(names, splitNul(out)...)
+	}
+	return names, nil
+}
+
+// setEntries gives files in the index file index their entry of pre again, in
+// place of that of post.
+func setEntries(repo, index string, files []string, pre, post map[string]indexEntry) error {
+	var info strings.Builder
+	var intent []string
+	for _, file := range files {
+		// Clear every stage first; the object name only has to have the right length.
+		some := pre[file].stages
+		if some == "" {
+			some = post[file].stages
+		}
+		fmt.Fprintf(&info, "0 %s\t%s\x00", strings.Repeat("0", len(strings.Fields(some)[1])), file)
+		if pre[file].intent {
+			intent = append(intent, file)
+			continue
+		}
+		for stage := range strings.Lines(pre[file].stages) {
+			fmt.Fprintf(&info, "%s\t%s\x00", strings.TrimSuffix(stage, "\n"), file)
+		}
+	}
+	if err := gitIndexStdin(repo, index, info.String(), "update-index", "-z", "--index-info"); err != nil {
+		return err
+	}
+	if len(intent) == 0 {
+		return nil
+	}
+	return gitIndexStdin(repo, index, strings.Join(intent, "\x00"), "--literal-pathspecs", "add", "-N", "--pathspec-from-file=-", "--pathspec-file-nul")
+}
+
+// gitIndexStdin runs a git command on the index file index with stdin.
+func gitIndexStdin(repo, index, stdin string, args ...string) error {
+	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
+	cmd.Stdin = strings.NewReader(stdin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), repo, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -902,26 +1039,20 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 	if err != nil {
 		return false, err
 	}
-	// Snapshot the index before staging so a declined commit restores
-	// exactly this state and leaves the user's own git mv / git rm staged.
-	// A copy of the index file (not a tree) also covers an unmerged index
-	// and intent-to-add / skip-worktree bits.
-	indexPath, preIndex, indexExisted, err := snapshotIndex(repo)
+	// Copy the index before staging, so a commit that doesn't land can leave
+	// the user's own git mv / git rm staged. A copy of the index file (not a
+	// tree) also covers an unmerged index and intent-to-add / skip-worktree bits.
+	indexPath, err := gitPath(repo, "index")
 	if err != nil {
 		return false, err
 	}
-	// Every exit after this point except a successful commit (a decline, an
-	// early return, an error) puts the pre-stage index back, so this command
-	// never leaves its own staging behind.
-	defer func() {
-		if committed {
-			return
-		}
-		if rerr := restoreIndex(indexPath, preIndex, indexExisted); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("restoring the index in %s: %w", repo, rerr))
-		}
-	}()
+	before, err := copyIndex(indexPath)
+	if err != nil {
+		return false, fmt.Errorf("copying the index of %s: %w", repo, err)
+	}
+	defer os.Remove(before)
 	if len(addArgs) > 0 {
+		// A failed git add leaves the index as it was.
 		if err := runGitPaths(repo, addArgs, "add", "-A"); err != nil {
 			return false, fmt.Errorf("git add in %s: %w", repo, err)
 		}
@@ -931,9 +1062,20 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 	// committed (optivem/gh-optivem#600).
 	private, err := copyIndex(indexPath)
 	if err != nil {
-		return false, fmt.Errorf("copying the index of %s: %w", repo, err)
+		return false, fmt.Errorf("copying the index of %s, where the paths stay staged: %w", repo, err)
 	}
 	defer os.Remove(private)
+	// Every exit after this point except a successful commit (a decline, an
+	// early return, an error) takes this command's own staging back, and only
+	// that (optivem/gh-optivem#604).
+	defer func() {
+		if committed || len(addArgs) == 0 {
+			return
+		}
+		if rerr := unstageOwn(repo, indexPath, before, private, pathArgs); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("restoring the index in %s: %w", repo, rerr))
+		}
+	}()
 	mine, foreign, modeChange, err := splitStaged(repo, private, pathArgs)
 	if err != nil {
 		return false, err
@@ -960,7 +1102,7 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 		return false, err
 	}
 	if !ok {
-		// The deferred restore puts the index back.
+		// The deferred unstageOwn takes the staging back.
 		fmt.Println("  ✗ Skipped (unstaged)")
 		return false, nil
 	}
