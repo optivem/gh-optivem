@@ -488,6 +488,38 @@ func TestPrompt_PrototyperRepliesToMessages(t *testing.T) {
 	}
 }
 
+// TestPrompt_PrototyperSharesTheRepeatedParts: a comment on a part that repeats
+// is one small edit, also in imported prototypes (optivem/gh-optivem#659).
+func TestPrompt_PrototyperSharesTheRepeatedParts(t *testing.T) {
+	p, err := NewAgentSet("runtime/agents/kickoff").Prompt("ux-prototyper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"(menu, header, footer, the \"Prototype only\" bar) once, in `prototype.js`, and have every screen use it",
+		"small shared functions in `prototype.js` for behaviour that repeats, such as showing a list, a status or a count",
+		"No build step, no framework",
+		"must open by double-clicking `index.html`",
+		"Keep each screen's own headings, labels, fields and buttons in its own HTML file",
+		"Use JavaScript only for data, state and the parts and behaviour that repeat across screens",
+		"an empty element with an `id` for each shared part",
+		"`<nav id=\"menu\"></nav>`",
+		"or a link in the shared menu, use the `id` of the element in the HTML that holds it",
+		"Apply a comment on a shared part in the shared code, for all screens",
+		"unless it asks for that screen only",
+		"when you build on them and when you change them after feedback",
+		"The look, the labels, the entry page, the file names and the behaviour of the existing scripts stay the same",
+		"exactly as they are stay unchanged until the user asks for a change",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(p, "use JavaScript only for data and state:") {
+		t.Error("the prompt still forbids shared parts made by a script")
+	}
+}
+
 // TestPrompt_PrototyperKeepsOneSharedStyle: the prototype is made consistent
 // before the user approves them (optivem/gh-optivem#617).
 func TestPrompt_PrototyperKeepsOneSharedStyle(t *testing.T) {

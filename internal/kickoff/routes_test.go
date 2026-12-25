@@ -23,8 +23,11 @@ func TestCheckedRoutes(t *testing.T) {
 		"list.html": `<!-- <b id="old"> --><ul class="a > b" ID='classes'></ul><button data-id="no" id=book>Book</button>` +
 			`<script>x.innerHTML = '<a id="made">'</script><template><a id="copy"></a></template><i id="a&amp;b"></i>`,
 		"sub/done.html": "<h1>Booked</h1>",
-		"photo.png":     "x",
-		"notes.txt":     "x",
+		// prototype.js fills the menu, the same on every screen.
+		"home.html":    `<nav id="menu"></nav><h1>Home</h1><script src="prototype.js"></script>`,
+		"prototype.js": `document.getElementById("menu").innerHTML = '<a id="menu-list" href="list.html">Classes</a>'`,
+		"photo.png":    "x",
+		"notes.txt":    "x",
 	}
 	const who = `Member, "Book Class": `
 	for name, tc := range map[string]struct {
@@ -37,6 +40,9 @@ func TestCheckedRoutes(t *testing.T) {
 		"missing element": {`[{"screen":"list.html","clicks":[{"element":"old","label":"Old"},{"element":"made","label":"Made"},{"element":"copy","label":"Copy"},{"element":"no","label":"No"}]},{"screen":"photo.png","clicks":[{"element":"x","label":"X"}]}]`,
 			[]string{who + `the screen list.html has no element with the id "old" (Old).`, who + `the screen list.html has no element with the id "made" (Made).`,
 				who + `the screen list.html has no element with the id "copy" (Copy).`, who + `the screen list.html has no element with the id "no" (No).`, who + `the screen photo.png has no element with the id "x" (X).`}},
+		"shared menu, by its holder": {`[{"screen":"home.html","clicks":[{"element":"menu","label":"Classes"}]},{"screen":"list.html"}]`, nil},
+		"shared menu, by the link a script makes": {`[{"screen":"home.html","clicks":[{"element":"menu-list","label":"Classes"}]},{"screen":"list.html"}]`,
+			[]string{who + `the screen home.html has no element with the id "menu-list" (Classes).`}},
 		"no route": {`[]`, []string{who + "it has no route."}},
 	} {
 		t.Run(name, func(t *testing.T) {
