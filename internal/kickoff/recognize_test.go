@@ -625,3 +625,55 @@ func TestTheRecognizersExampleIsAListKickoffTakes(t *testing.T) {
 		t.Error("it does not read the system context")
 	}
 }
+
+// The diagram starts from the list, so another list means another diagram.
+func TestAnotherListMakesTheDiagramOutdated(t *testing.T) {
+	for name, tc := range map[string]struct {
+		second string
+		want   []Phase
+	}{
+		"another list":  {strings.Replace(goodRoutes, "Member", "Courier", 1), []Phase{PhaseDiagram}},
+		"the same list": {goodRoutes, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			list := goodRoutes
+			o, fa := asIsFlow(t, &out, map[string]string{"index.html": "mine"}, func(root string) error { write(t, root, RoutesFile, list); return nil })
+			run(t, o)
+			write(t, o.Layout.Root, o.Layout.DiagramFile(), "made from the first list")
+			list = tc.second
+			o.Mockups, o.MockupsAsIs = "", false
+			run(t, attended(o, &out, "R\n\n"))
+			if got := strings.Join(fa.ran, ","); got != AgentRecognizer+","+AgentRecognizer {
+				t.Fatalf("agents %s\n%s", got, &out)
+			}
+			if got := mustLoadProgress(t, o.Layout).Outdated; !slices.Equal(got, tc.want) {
+				t.Errorf("outdated %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Approving the system context again takes the user's mockups along, but not the
+// list the agent made of them: it is approved with the prototype.
+func TestTheSystemContextIsCommittedWithoutTheRecognizedList(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mockups map[string]string
+		with    bool
+	}{
+		"recognized by the agent": {map[string]string{"index.html": "mine"}, false},
+		"the user's own list":     {map[string]string{"index.html": "mine", "use-cases.json": goodRoutes}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, _ := asIsFlow(t, &out, tc.mockups, func(root string) error { write(t, root, RoutesFile, goodRoutes); return nil })
+			run(t, o)
+			for ph, want := range map[Phase]bool{PhaseContext: tc.with, PhasePrototype: true} {
+				files, err := phaseFiles(o, ph)
+				if err != nil || !slices.Contains(files, PrototypeDir+"/index.html") || slices.Contains(files, RoutesFile) != want {
+					t.Errorf("%s commits %v, %v; the list in it: want %v", ph, files, err, want)
+				}
+			}
+		})
+	}
+}

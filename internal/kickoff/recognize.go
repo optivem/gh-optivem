@@ -195,6 +195,12 @@ func search(ctx context.Context, o Options, prog *Progress) error {
 	}
 	if failure == nil {
 		prog.UseCasesByAgent = true
+		list := path.Base(RoutesFile)
+		if before[list] != after[list] { // the diagram there is comes from the list before that
+			if err := prog.prototypeChanged(l); err != nil {
+				return err
+			}
+		}
 		return errors.Join(prog.Save(l), dropMockupsCopy(o))
 	}
 	_, aside, err := putBackMockups(l, before, true)

@@ -137,7 +137,8 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 		paths = append(paths, o.Layout.ContextFile())
 	}
 	// The system context was written with the user's own mockups, so they go with
-	// it. What the prototype's agent made is not approved yet then.
+	// it. What an agent made of the prototype is not approved yet then, and neither
+	// is the list of use cases it recognized in them.
 	if ph != PhaseContext || !prog.PrototypeByAgent {
 		paths = append(paths, PrototypeDir)
 	}
@@ -164,7 +165,11 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 			return nil, fmt.Errorf("check %s: %w", p, err)
 		}
 	}
-	return o.Commits.Dirty(paths)
+	files, err := o.Commits.Dirty(paths)
+	if err == nil && ph == PhaseContext && prog.UseCasesByAgent {
+		files = slices.DeleteFunc(files, func(f string) bool { return f == RoutesFile })
+	}
+	return files, err
 }
 
 // renumberedTests lists the uncommitted tests that carry a tag of the
