@@ -13,9 +13,9 @@ const (
 	UseCasePrioritiesHeading   = "## Use case priorities"
 )
 
-// UseCaseDiagram is UseCaseDiagramFile as every command reads it. The file
-// holds the use case table (`| UC-001 Place Order | Customer | Cart |`), then
-// one `## <Area>` heading with a mermaid use case diagram per area of the
+// UseCaseDiagram is UseCaseDiagramFile as every command reads it, also the one
+// kickoff draws from its UseCaseList. The file holds the use case table
+// (`| UC-001 Place Order | Customer | Cart |`), then one `## <Area>` heading with a mermaid use case diagram per area of the
 // product, and at characterize the external systems, the dependencies and the
 // priorities (optivem/gh-optivem#644). Kickoff keeps the external systems in
 // SystemContextFile.
@@ -26,18 +26,8 @@ type UseCaseDiagram struct {
 	Sections []UseCaseDiagramSection
 	// Mentioned are all use cases the file names, wherever that is.
 	Mentioned []string
-	// Rows are the use cases of the use case table, as its columns say.
-	Rows []UseCaseRow
 	// HasDiagram says that there is a mermaid block besides the dependencies.
 	HasDiagram bool
-}
-
-// UseCaseRow is one row of the use case table. A column the table does not have
-// is empty.
-type UseCaseRow struct {
-	ID, Title string
-	Who       []string // who starts it
-	Systems   []string // the external systems it needs
 }
 
 // UseCaseDiagramSection is one part of the file.
@@ -77,7 +67,6 @@ func ParseUseCaseDiagram(content string) UseCaseDiagram {
 	}
 	fence := "" // the language of the open block, "text" when it names none
 	inTable, tableSeen, own := false, false, false
-	var columns []string // of the use case table
 	for _, line := range strings.Split(content, "\n") {
 		if m := sectionHeading.FindStringSubmatch(line); m != nil && fence == "" {
 			flush()
@@ -106,14 +95,9 @@ func ParseUseCaseDiagram(content string) UseCaseDiagram {
 			}
 			d.HasDiagram = d.HasDiagram || fence == "mermaid" && !own
 		case row != nil && !own && !tableSeen: // the first table is the use case table
-			cells := tableCells(line)
-			if !inTable {
-				columns = cells
-			}
 			inTable = true
 			if id := useCaseRef.FindString(row[1]); id != "" {
 				cur.Listed = append(cur.Listed, id)
-				d.Rows = append(d.Rows, useCaseRow(id, columns, cells))
 			}
 		}
 	}
@@ -129,19 +113,6 @@ func tableCells(line string) []string {
 		cells[i] = strings.TrimSpace(strings.ReplaceAll(c, "\x00", "|"))
 	}
 	return cells
-}
-
-func useCaseRow(id string, columns, cells []string) UseCaseRow {
-	cell := func(name string) string {
-		for i, c := range columns {
-			if strings.EqualFold(c, name) && i < len(cells) {
-				return cells[i]
-			}
-		}
-		return ""
-	}
-	return UseCaseRow{ID: id, Title: strings.TrimLeft(strings.Replace(cells[0], id, "", 1), ": \t"),
-		Who: SplitNames(cell("Who")), Systems: SplitNames(cell("External systems"))}
 }
 
 // UseCases are the use cases of all diagrams, by number.

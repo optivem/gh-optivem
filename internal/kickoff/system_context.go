@@ -25,18 +25,33 @@ func readContext(l Layout) (spec.SystemContext, string, error) {
 	return spec.ParseSystemContext(string(data)), string(data), err
 }
 
-// Redraw writes the diagram of ph again from its lists. note says that this
-// replaced another one, e.g. a change made in the diagram by hand; it is "" when
-// there is nothing to say.
-func Redraw(l Layout, ph Phase) (note string, err error) {
-	if ph != PhaseContext {
-		return "", nil
+// ReadSystemContext reads the users and the external systems of the product.
+func ReadSystemContext(l Layout) (spec.SystemContext, error) {
+	c, _, err := readContext(l)
+	if err != nil {
+		return c, fmt.Errorf("read the users and external systems: %w", err)
 	}
-	replaced, err := drawSystemContext(l)
+	return c, nil
+}
+
+// Redraw writes the diagrams of ph again from its lists: the one of the system
+// context, or those of the use cases. note says that this replaced others, e.g.
+// a change made in a diagram by hand; it is "" when there is nothing to say.
+func Redraw(l Layout, ph Phase) (note string, err error) {
+	var replaced bool
+	var said string
+	switch ph {
+	case PhaseContext:
+		replaced, err = drawSystemContext(l)
+		said = fmt.Sprintf("The diagram in %s did not fit its lists, so it was drawn again from them. A change made in the diagram itself is replaced: change the lists instead.", l.ContextFile())
+	case PhaseDiagram:
+		replaced, err = drawUseCases(l)
+		said = fmt.Sprintf("What is below the list in %s did not fit it, so the diagrams were drawn again from the list. A change made in a diagram itself is replaced: change the list instead.", l.DiagramFile())
+	}
 	if err != nil || !replaced {
 		return "", err
 	}
-	return fmt.Sprintf("The diagram in %s did not fit its lists, so it was drawn again from them. A change made in the diagram itself is replaced: change the lists instead.", l.ContextFile()), nil
+	return said, nil
 }
 
 // drawFromLists is Redraw that also prints the note.
@@ -80,7 +95,8 @@ func writeDrawn(l Layout, file, text, drawn string) error {
 
 // ContextCheck compares the names of a step with the system context.
 type ContextCheck struct {
-	// Problems say what is wrong in the lists of the system context itself.
+	// Problems say what is wrong in the lists of the step itself: the system
+	// context, or the use cases.
 	Problems []string `json:"problems,omitempty"`
 	// Missing are the names the step uses and the lists don't have.
 	Missing []ContextName `json:"missing,omitempty"`
@@ -95,7 +111,6 @@ type ContextCheck struct {
 const (
 	kindUser   = "user"
 	kindSystem = "external system"
-	kindActor  = "user or external system"
 )
 
 // ContextName is a user or an external system, and where a step names it.
@@ -127,7 +142,7 @@ func (c *ContextCheck) Blocks() string {
 	case c == nil:
 		return ""
 	case len(c.Problems) > 0:
-		return "the lists of the system context are not right: " + strings.Join(c.Problems, " ")
+		return "what is in its file is not right: " + strings.Join(c.Problems, " ")
 	case len(c.Missing) > 0:
 		return "it names what the system context does not have: " + joinNames(c.Missing) + ". Add them to the system context (`gh optivem kickoff --redo system-context --feedback \"...\"`), or have them changed here"
 	}
@@ -154,16 +169,23 @@ func CheckContext(l Layout, ph Phase) (*ContextCheck, error) {
 	if ph == PhaseContext {
 		return &ContextCheck{Problems: c.Problems}, nil
 	}
-	var used []ContextName
 	if ph == PhasePrototype {
-		used, err = prototypeNames(l)
-	} else {
-		used, err = diagramNames(l)
+		used, err := prototypeNames(l)
+		if err != nil {
+			return nil, err
+		}
+		return compareNames(c, used), nil
+	}
+	list, _, err := readUseCases(l)
+	if errors.Is(err, fs.ErrNotExist) {
+		return &ContextCheck{Problems: []string{l.DiagramFile() + " is missing."}}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return compareNames(c, used), nil
+	check := compareNames(c, useCaseNames(list))
+	check.Problems = list.Problems
+	return check, nil
 }
 
 func compareNames(c spec.SystemContext, used []ContextName) *ContextCheck {
@@ -255,68 +277,6 @@ func prototypeNames(l Layout) ([]ContextName, error) {
 	return out, nil
 }
 
-// diagramNames are the names in the use case table and in the diagrams.
-func diagramNames(l Layout) ([]ContextName, error) {
-	data, err := os.ReadFile(l.Abs(l.DiagramFile()))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	d := spec.ParseUseCaseDiagram(string(data))
-	var out []ContextName
-	for _, r := range d.Rows {
-		for _, name := range r.Who {
-			out = append(out, ContextName{kindUser, name, []string{r.ID}})
-		}
-		for _, name := range r.Systems {
-			out = append(out, ContextName{kindSystem, name, []string{r.ID}})
-		}
-	}
-	for _, s := range d.Sections {
-		if !s.IsArea() {
-			continue
-		}
-		for _, name := range actorsDrawn(s.Text) {
-			out = append(out, ContextName{kindActor, name, []string{"the diagram " + s.Name}})
-		}
-	}
-	return out, nil
-}
-
-var (
-	edgeLabel  = regexp.MustCompile(`\|[^|]*\|`)
-	drawnNode  = regexp.MustCompile(`[\p{L}\p{N}_][\p{L}\p{N}_-]*\s*[\[({]+(?:"([^"]*)"|([^"\[\](){}|]+))`)
-	noDrawnRow = regexp.MustCompile(`^(%%|classDef\s|class\s|style\s|linkStyle\s|direction\s|click\s|flowchart\b|graph\b)`)
-)
-
-// actorsDrawn are the texts of the nodes outside the system, in the mermaid
-// diagrams of a section.
-func actorsDrawn(section string) []string {
-	var out []string
-	inside, depth := false, 0
-	for _, line := range strings.Split(section, "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "```"):
-			inside, depth = !inside && strings.Contains(line, "mermaid"), 0
-		case !inside || noDrawnRow.MatchString(line):
-		case strings.HasPrefix(line, "subgraph"):
-			depth++
-		case line == "end":
-			depth--
-		case depth == 0:
-			for _, m := range drawnNode.FindAllStringSubmatch(edgeLabel.ReplaceAllString(line, " "), -1) {
-				if name := strings.Trim(m[1]+m[2], ` /\\`); name != "" && !strings.Contains(m[0], "UC-") {
-					out = append(out, name)
-				}
-			}
-		}
-	}
-	return out
-}
-
 // listProblems asks the agent of ph to put its lists right, "" when they are or
 // when it has not written any yet.
 func listProblems(l Layout, ph Phase) (string, error) {
@@ -325,7 +285,7 @@ func listProblems(l Layout, ph Phase) (string, error) {
 		return "", err
 	}
 	check, err := CheckContext(l, ph)
-	if err != nil || len(check.Problems) == 0 {
+	if err != nil || check == nil || len(check.Problems) == 0 {
 		return "", err
 	}
 	return "\n\nThe file can't be used as it is. Fix this too:\n- " + strings.Join(check.Problems, "\n- "), nil
@@ -338,7 +298,7 @@ func sayContextCheck(o Options, ph Phase) error {
 	if err != nil || check == nil {
 		return err
 	}
-	if check.Unnamed && ph != PhaseContext {
+	if check.Unnamed && ph != PhaseContext && len(check.Problems) == 0 {
 		fmt.Fprintf(o.Stdout, "The %s names no users and no external systems, so it can't be compared with %s.\n", ph, o.Layout.ContextFile())
 	}
 	if len(check.Unused) > 0 {

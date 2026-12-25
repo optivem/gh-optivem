@@ -11,9 +11,12 @@ import (
 	"testing"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
-const useCaseDiagram = "| Screen | Use case |\n|---|---|\n| old.html | UC-009 |\n\n## Classes\n\n```mermaid\nflowchart LR\n  a([UC-001 Book Class])\n  c([UC-003 Cancel Class])\n```\n"
+// useCaseDiagram is the list as the agent leaves it, with the diagram kickoff
+// draws from it.
+var useCaseDiagram = spec.ParseUseCaseList("| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n| UC-001 Book Class | Classes | Member | None | Classes |\n| UC-003 Cancel Class | Classes | Member | None | Classes |\n").Render(spec.ParseSystemContext(contextFile))
 
 func narrativeOf(id string) string { return strings.ReplaceAll(narrative, "UC-001", id) }
 func storyOf(id, s string) string  { return strings.ReplaceAll(s, "UC-001", id) }
@@ -198,7 +201,7 @@ func TestNarrative_ApproveFlagTakesOnlyTextThatWasThere(t *testing.T) {
 
 func TestNarrative_Refuses(t *testing.T) {
 	f := newUseCaseFlow(t)
-	_, err := f.run(RunNarrative, "UC-009", "") // in the table, not in the diagram
+	_, err := f.run(RunNarrative, "UC-009", "") // not in the list
 	wantRefusal(t, err, "not in the use case diagram", "UC-001, UC-003", "gh optivem use-case")
 
 	write(t, f.Layout.Root, f.Layout.DiagramFile(), useCaseDiagram+"edited")

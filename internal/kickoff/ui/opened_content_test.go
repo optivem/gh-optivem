@@ -17,7 +17,7 @@ func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
 	b.until(statusWaiting, kickoff.PhaseContext)
 	wantPrototype := func(c content) {
 		t.Helper()
-		if c.Routes == nil || c.Routes.Actors[0].UseCases[0].Title != "Book Class" || len(c.RouteProblems) != 1 || c.Pages != nil || c.Problems != nil {
+		if c.Routes == nil || c.Routes.Actors[0].UseCases[0].Title != "Book Class" || len(c.RouteProblems) != 1 || c.Pages != nil {
 			t.Errorf("prototype: %+v", c)
 		}
 		if got := workOf(view{agentWork: c.agentWork}); got != "done: "+twoStepsShown || c.Took <= 0 {
@@ -26,7 +26,7 @@ func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
 	}
 	wantDiagram := func(c content, work string) {
 		t.Helper()
-		if len(c.Pages) != 1 || c.Pages[0].Name != "Classes" || strings.Join(c.Pages[0].UseCases, " ") != "UC-001" || c.Routes != nil || c.RouteProblems != nil {
+		if len(c.Pages) != 4 || c.Pages[3].Name != "Classes" || strings.Join(c.Pages[3].UseCases, " ") != "UC-001" || c.Routes != nil || c.RouteProblems != nil {
 			t.Errorf("diagram: %+v", c)
 		}
 		if got := workOf(view{agentWork: c.agentWork}); got != work {
@@ -50,7 +50,7 @@ func TestAnOpenedStepHasItsOwnContent(t *testing.T) {
 	// The areas stay from the message to the end of its run.
 	gate = p.hold()
 	b.send("add the bank")
-	if v := b.until(statusRunning, kickoff.PhaseDiagram); len(v.Pages) != 1 {
+	if v := b.until(statusRunning, kickoff.PhaseDiagram); len(v.Pages) != 4 {
 		t.Errorf("the areas are gone while the agent starts: %+v", v)
 	}
 	b.working(kickoff.PhaseDiagram)

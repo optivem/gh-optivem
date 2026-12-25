@@ -298,7 +298,7 @@ func reviewHint(l Layout, ph Phase) string {
 		}
 		return "Open " + PrototypeDir + "/index.html in a browser and click through the prototype. It is a throwaway prototype to agree on the screens, not the start of the product."
 	}
-	return "Review " + l.DiagramFile() + ": the use case table and the diagram of each area."
+	return "Review " + l.DiagramFile() + ": the list of use cases, and the diagram of each area drawn from it."
 }
 
 // runApprovalPhase generates the phase output when needed, then reaches the
@@ -491,7 +491,7 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 		return err
 	}
 	o.showProgress(ctx, prog, ph, false)
-	if ph == PhaseContext {
+	if ph != PhasePrototype { // its agent writes a list that has to be right
 		problems, err := listProblems(o.Layout, ph)
 		if err != nil {
 			return err
@@ -542,9 +542,6 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 func sayWrittenUseCases(o Options, ph Phase) error {
 	if ph != PhaseDiagram {
 		return nil
-	}
-	if err := sayAreaProblems(o); err != nil {
-		return err
 	}
 	files, err := WrittenUseCases(o.Layout)
 	if err == nil && len(files) > 0 {

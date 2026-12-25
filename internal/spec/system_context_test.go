@@ -78,10 +78,3 @@ func TestLoadDirLeavesOutTheSystemContext(t *testing.T) {
 		t.Errorf("use cases %v, %v", ucs, err)
 	}
 }
-
-func TestUseCaseRowsNameTheActors(t *testing.T) {
-	d := ParseUseCaseDiagram("| Use case | Who | External systems | Screens |\n|---|---|---|---|\n| UC-001 Place Order | Customer, Owner | Payment Provider | Cart |\n| UC-002 See Orders | Owner | None | Orders |\n")
-	if len(d.Rows) != 2 || d.Rows[0].ID != "UC-001" || strings.Join(d.Rows[0].Who, "|") != "Customer|Owner" || strings.Join(d.Rows[0].Systems, "|") != "Payment Provider" || len(d.Rows[1].Systems) != 0 {
-		t.Errorf("rows %+v", d.Rows)
-	}
-}

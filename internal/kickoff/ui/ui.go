@@ -575,7 +575,11 @@ func (s *session) fillContent(v *view) error {
 	case kickoff.PhaseContext:
 		v.diagramPages = systemContextPages(v.Docs[0].Text)
 	case kickoff.PhaseDiagram:
-		v.diagramPages = diagramPagesOf(v.Docs[0].Text)
+		c, err := kickoff.ReadSystemContext(s.layout)
+		if err != nil {
+			return err
+		}
+		v.diagramPages = diagramPagesOf(v.Docs[0].Text, c)
 	}
 	return err
 }

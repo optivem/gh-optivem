@@ -16,7 +16,7 @@ function drawContext(state) {
   shownContext = now;
   const nodes = [];
   if (problems.length) {
-    nodes.push(h("div", { className: "warn" }, h("p", {}, "The lists can't be used as they are. Ask for a change of these before you approve:"),
+    nodes.push(h("div", { className: "warn" }, h("p", {}, "The list can't be used as it is. Ask for a change of these before you approve:"),
       h("ul", {}, problems.map((p) => h("li", {}, p)))));
   }
   if (missing.length) {

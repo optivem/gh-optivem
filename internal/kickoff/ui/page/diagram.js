@@ -52,7 +52,6 @@ function diagramView() {
     const top = $("stage").scrollTop, focused = document.activeElement?.getAttribute?.("data-part");
     parts = new Map();
     notes = [];
-    if (state.problems?.length) notes.push(h("p", {}, "Every use case has to be in one area. Ask for a change of these:"), h("ul", {}, state.problems.map((p) => h("li", {}, p))));
     if (state.written?.length) notes.push(h("p", {}, "These use cases are already written, and kickoff leaves them as they are. Check that they still fit the diagram:"),
       h("ul", {}, state.written.map((f) => h("li", {}, h("code", {}, f)))));
     pages = diagramPages(state, parts, register);

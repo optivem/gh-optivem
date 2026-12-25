@@ -26,7 +26,6 @@ import (
 const (
 	product   = "A booking site for small yoga studios where members book and cancel classes."
 	narrative = "---\nid: UC-001\ntitle: Book Class\n---\n\n# UC-001 Book Class\n\n- UC-001.1: A class is booked.\n"
-	diagram   = "## Classes\n\n```mermaid\nflowchart LR\n  a([UC-001 Book Class])\n```\n"
 )
 
 func write(t *testing.T, root, rel, content string) {
@@ -101,7 +100,7 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 			}
 		}
 	case kickoff.AgentDiagramWriter:
-		write(f.t, f.root, "docs/use-cases/use-cases.md", diagram)
+		write(f.t, f.root, "docs/use-cases/use-cases.md", useCaseList)
 	}
 	return err
 }
@@ -150,6 +149,12 @@ func newProject(t *testing.T) *project {
 		Commits: kickoff.GitCommitter{Root: root}, User: "tester",
 	}}
 }
+
+// useCaseList is what the agent of the diagram writes, and diagram what kickoff
+// makes of it.
+const useCaseList = "| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n| UC-001 Book Class | Classes | Member | None | Classes |\n"
+
+var diagram = spec.ParseUseCaseList(useCaseList).Render(spec.ParseSystemContext(contextFile))
 
 // contextFile is a system context whose user is in every stand-in output.
 var contextFile = spec.SystemContext{Users: []spec.SystemContextEntry{{Name: "Member", What: "books classes"}}}.Render()

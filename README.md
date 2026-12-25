@@ -126,7 +126,7 @@ What do you think of the prototype?
 
 **4. Review the use case diagram**
 
-The agent derives it from the approved prototype and starts from its list of use cases. Check the use case table and the diagram of each area of the product in `docs/use-cases/use-cases.md`, and answer the same question.
+The agent derives the list of use cases from the approved prototype: for each one its area of the product, who starts it, which external systems it needs, and its screens. Kickoff draws a diagram of each area from that list, so the two always match. Check both in `docs/use-cases/use-cases.md`, and answer the same question. To change something, change the list or tell the agent: a change made in a diagram is replaced.
 
 When you approve it, kickoff is done and names the first use case to go on with.
 

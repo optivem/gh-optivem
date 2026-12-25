@@ -58,7 +58,7 @@ next phase. Each phase ends at a checkpoint where you review and approve.
   1. description       docs/product.md: a few informal sentences about your product
   2. system-context    <use-cases-path>/system-context.md: the users of the product and the external systems it needs, and a diagram kickoff draws from the two lists
   3. prototype            throwaway HTML prototype in docs/prototype/ to agree on the screens, not the start of the product; try it, give feedback until you approve it
-  4. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): use case table, one diagram per area of the product
+  4. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): the list of use cases, and a diagram of each area of the product that kickoff draws from it
 
 When you approved the diagram, it names the first use case to go on with. Use
 cases and stories are written one use case at a time, just before you build

@@ -13,8 +13,8 @@ import (
 
 const shopLists = "# System context\n\n## Users\n\n- **Customer**: orders books.\n- **Owner**: keeps the stock.\n\n## External systems\n\n- **Payment Provider**: charges the card.\n"
 
-// shopDiagram has a use case that needs the system, and one that needs none.
-const shopDiagram = "| Use case | Who | External systems | Screens |\n|---|---|---|---|\n| UC-001 Place Order | Customer | Payment Provider | Cart |\n| UC-002 Change Stock | Owner | None | Stock |\n\n## Orders\n\n```mermaid\nflowchart LR\n  c([Customer]) --> a([UC-001 Place Order])\n  o([Owner]) --> b([UC-002 Change Stock])\n```\n"
+// shopList has a use case that needs the system, and one that needs none.
+const shopList = "# Use cases\n\n| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n| UC-001 Place Order | Orders | Customer | Payment Provider | Cart |\n| UC-002 Change Stock | Stock | Owner | None | Stock |\n"
 
 // newContextFlow is a flow before the system context: only the description is
 // approved and committed.
@@ -171,7 +171,7 @@ func namesFlow(t *testing.T, out *bytes.Buffer, ph Phase, change func(root strin
 	}
 	write(t, root, PrototypeDir+"/index.html", "<!-- actor: customer, Owner --><!-- external system: Payment Provider -->")
 	write(t, root, RoutesFile, strings.Replace(goodRoutes, "Member", "Customer", 1))
-	write(t, root, Layout{}.DiagramFile(), shopDiagram)
+	write(t, root, Layout{}.DiagramFile(), shopList)
 	change(root)
 	phases := []Phase{PhasePrototype}
 	if ph == PhasePrototype {
@@ -194,11 +194,15 @@ func TestNamesOutsideTheSystemContextBlockALaterStep(t *testing.T) {
 	}{
 		"prototype's list": {PhasePrototype, RoutesFile, strings.Replace(goodRoutes, "Member", "Courier", 1), []string{`the user "Courier" (docs/prototype/use-cases.json)`}},
 		"prototype's page": {PhasePrototype, PrototypeDir + "/sub/ship.html", "<!-- actor: Courier -->\n<!-- external system: ERP, Payment Provider -->", []string{`the user "Courier" (sub/ship.html)`, `the external system "ERP" (sub/ship.html)`}},
-		"use case table":   {PhaseDiagram, Layout{}.DiagramFile(), strings.Replace(shopDiagram, "| Payment Provider |", "| ERP |", 1), []string{`the external system "ERP" (UC-001)`}},
+		"use case list":    {PhaseDiagram, Layout{}.DiagramFile(), strings.Replace(shopList, "| Payment Provider |", "| ERP |", 1), []string{`the external system "ERP" (UC-001 Place Order)`}},
+		"use case's user":  {PhaseDiagram, Layout{}.DiagramFile(), strings.Replace(shopList, "| Owner |", "| Courier |", 1), []string{`the user "Courier" (UC-002 Change Stock)`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
 			o, fa := namesFlow(t, &out, tc.ph, func(root string) { write(t, root, tc.file, tc.text) })
+			if _, err := Redraw(o.Layout, tc.ph); err != nil {
+				t.Fatal(err)
+			}
 			before := treeOf(t, o.Layout.Root)
 			o.Approve = true
 			err := Run(context.Background(), o)
