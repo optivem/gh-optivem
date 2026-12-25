@@ -10,11 +10,13 @@ const contextBlocks = (state) => Boolean(state.context?.problems?.length || stat
 
 function drawContext(state) {
   const check = state.status === "waiting" && !state.question && !state.askZip ? state.context || {} : {};
-  const { problems = [], missing = [], unused = [], unnamed } = check;
+  const { changed, problems = [], missing = [], unused = [], unnamed } = check;
   const now = JSON.stringify([state.phase, check]);
   if (now === shownContext) return;
   shownContext = now;
   const nodes = [];
+  // "Approve" stays possible: it looks at the file again, e.g. after an undo.
+  if (changed) nodes.push(h("div", { className: "warn" }, h("p", {}, `This step can't be approved yet: ${changed}.`)));
   if (problems.length) {
     nodes.push(h("div", { className: "warn" }, h("p", {}, "The list can't be used as it is. Ask for a change of these before you approve:"),
       h("ul", {}, problems.map((p) => h("li", {}, p)))));

@@ -298,6 +298,20 @@ func (p *Progress) descriptionApproved(l Layout) (bool, error) {
 	return err == nil && fp == p.Description.Fingerprint, err
 }
 
+// contextApproved reports whether the system context is still as it was when it
+// was approved.
+func (p *Progress) contextApproved(l Layout) (bool, error) {
+	a, ok := p.Approvals[string(PhaseContext)]
+	if !ok {
+		return false, nil
+	}
+	if made, err := fileExists(l.Abs(l.ContextFile())); err != nil || !made {
+		return false, err
+	}
+	fp, err := Fingerprint(l, PhaseContext)
+	return err == nil && fp == a.Fingerprint, err
+}
+
 // withNewPrototype is the progress after a new prototype took the place of none or
 // of the old one: it and the diagram need approval again, and the diagram
 // is made again when there is one. The approved description and system context stay, and so do the

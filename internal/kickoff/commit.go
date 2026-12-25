@@ -110,9 +110,9 @@ func (o Options) commitsOnApproval() bool { return o.Commits != nil && !o.NoComm
 
 // phaseFiles lists the uncommitted files an approval of ph covers. Earlier
 // approved phases are included, so a commit that failed or was left out
-// (--no-commit) is caught up by the next one. The description is in a later
-// phase only with a recorded approval that still holds: an edit made meanwhile
-// has not been approved, and approveDescription asks about it.
+// (--no-commit) is caught up by the next one. The description and the system
+// context are in a later phase only with a recorded approval that still holds: an
+// edit made meanwhile has not been approved, and kickoff asks about it.
 func phaseFiles(o Options, ph Phase) ([]string, error) {
 	if ph == PhaseDescription {
 		if o.NoCommit { // its approval is recorded instead of committed
@@ -130,7 +130,12 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths := []string{ProgressFile, o.Layout.ContextFile()}
+	paths := []string{ProgressFile}
+	if ok, err := prog.contextApproved(o.Layout); err != nil {
+		return nil, err
+	} else if ok || ph == PhaseContext {
+		paths = append(paths, o.Layout.ContextFile())
+	}
 	// The system context was written with the user's own mockups, so they go with
 	// it. What the prototype's agent made is not approved yet then.
 	if ph != PhaseContext || !prog.PrototypeByAgent {

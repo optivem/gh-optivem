@@ -114,3 +114,36 @@ func TestChangingTheSystemContextOfAFinishedKickoffReopensEveryLaterStep(t *test
 		t.Errorf("the prototype comes back as it is: %+v", v)
 	}
 }
+
+// The missing name was added to the file by hand: that is no approval of it.
+func TestASystemContextChangedByHandStopsTheApprovalOfALaterStep(t *testing.T) {
+	p := describedProject(t)
+	b := p.open()
+	b.prototype()
+	file, commits := p.opts.Layout.ContextFile(), p.subjects()
+	write(t, p.root, file, strings.Replace(contextFile, "books classes", "books and cancels classes", 1))
+	if code, body := b.answer(answerApprove, ""); code != http.StatusBadRequest || !strings.Contains(body, file+" changed since you approved it") || !strings.Contains(body, "approve the system context first") {
+		t.Errorf("approved: %d %s", code, body)
+	}
+	if v := b.refresh(); v.Context == nil || v.Context.Changed == "" || p.subjects() != commits {
+		t.Errorf("the page: %+v\n%s", v.Context, p.subjects())
+	}
+	// Undone, the step can be approved.
+	write(t, p.root, file, contextFile)
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+
+	// Kept, the next run asks about it first.
+	write(t, p.root, file, strings.Replace(contextFile, "books classes", "books and cancels classes", 1))
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
+	b = p.open()
+	b.until(statusWaiting, kickoff.PhaseContext)
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhasePrototype)
+	if got := p.committed(); !strings.HasPrefix(got, "Kickoff: approve system-context\n") || !strings.Contains(got, file) {
+		t.Errorf("the commit:\n%s", got)
+	}
+}

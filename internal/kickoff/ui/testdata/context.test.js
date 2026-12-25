@@ -54,4 +54,8 @@ const state = (more) => ({ version: 1, ask: 1, status: "waiting", chat: true, co
   c.render(state({ ...later, version: 2, ask: 2, context: { unnamed: true } }));
   assert.match(at("context").textContent, /can't be compared/);
   assert.equal(c.button(approve).disabled, false);
+  // A system context changed by hand is said; a click on Approve looks again.
+  c.render(state({ ...later, version: 3, ask: 3, context: { changed: "system-context.md changed since you approved it" } }));
+  assert.match(at("context").textContent, /can't be approved yet: system-context\.md changed since you approved it\./);
+  assert.equal(c.button(approve).disabled, false);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -49,7 +49,7 @@ func ParseSystemContext(content string) SystemContext {
 	problem := func(format string, args ...any) { c.Problems = append(c.Problems, fmt.Sprintf(format, args...)) }
 	lists := map[string]*[]SystemContextEntry{contextUsers: &c.Users, contextSystems: &c.ExternalSystems}
 	seen, named := map[string]bool{}, map[string]bool{}
-	section := ""
+	section, fence := "", false // fence: inside the drawn block
 	var drawn []string
 	for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
 		if m := sectionHeading.FindStringSubmatch(line); m != nil {
@@ -73,6 +73,11 @@ func ParseSystemContext(content string) SystemContext {
 		switch {
 		case section == contextDiagram:
 			drawn = append(drawn, line)
+			if strings.HasPrefix(text, "```") {
+				fence = !fence
+			} else if !fence && listEntry.MatchString(text) { // it would be lost when the diagram is drawn
+				problem("The entry %q is under `## %s`: move it to its list.", text, contextDiagram)
+			}
 			continue
 		case text == "" || section == "" && strings.HasPrefix(text, "# "):
 			continue

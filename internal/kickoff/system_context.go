@@ -95,6 +95,9 @@ func writeDrawn(l Layout, file, text, drawn string) error {
 
 // ContextCheck compares the names of a step with the system context.
 type ContextCheck struct {
+	// Changed says that the system context is not the approved one any more, and
+	// what to do, "" when it is.
+	Changed string `json:"changed,omitempty"`
 	// Problems say what is wrong in the lists of the step itself: the system
 	// context, or the use cases.
 	Problems []string `json:"problems,omitempty"`
@@ -141,6 +144,8 @@ func (c *ContextCheck) Blocks() string {
 	switch {
 	case c == nil:
 		return ""
+	case c.Changed != "":
+		return c.Changed
 	case len(c.Problems) > 0:
 		return "what is in its file is not right: " + strings.Join(c.Problems, " ")
 	case len(c.Missing) > 0:
@@ -150,12 +155,35 @@ func (c *ContextCheck) Blocks() string {
 }
 
 // CheckContext checks the system context at its own step, and at a later one
-// whether that names only the users and external systems of it. It is nil where
-// there is nothing to check.
+// whether it is still the approved one and has all users and external systems
+// the step names. It is nil where there is nothing to check.
 func CheckContext(l Layout, ph Phase) (*ContextCheck, error) {
 	if ph == PhaseDescription {
 		return nil, nil
 	}
+	check, err := namesInContext(l, ph)
+	if err != nil || ph == PhaseContext {
+		return check, err
+	}
+	prog, err := LoadProgress(l)
+	if err != nil {
+		return nil, err
+	}
+	if _, was := prog.Approvals[string(PhaseContext)]; !was {
+		return check, nil // it is asked about before the later step is
+	}
+	if ok, err := prog.contextApproved(l); err != nil || ok {
+		return check, err
+	}
+	if check == nil {
+		check = &ContextCheck{}
+	}
+	check.Changed = l.ContextFile() + " changed since you approved it, so approve the system context first: stop here and run `gh optivem kickoff` again, it asks about that step. Or undo the change to the file"
+	return check, nil
+}
+
+// namesInContext is CheckContext without the approval of the system context.
+func namesInContext(l Layout, ph Phase) (*ContextCheck, error) {
 	c, _, err := readContext(l)
 	if errors.Is(err, fs.ErrNotExist) {
 		if ph == PhaseContext {

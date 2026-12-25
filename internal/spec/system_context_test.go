@@ -41,17 +41,18 @@ func TestSystemContextIsDrawnFromItsLists(t *testing.T) {
 
 func TestSystemContextProblems(t *testing.T) {
 	for name, tc := range map[string]struct{ content, want string }{
-		"empty":           {"", "The heading `## Users` is missing."},
-		"no systems":      {"## Users\n- A: b\n", "The heading `## External systems` is missing."},
-		"no user":         {"## Users\nNone.\n## External systems\nNone.\n", "There is no user."},
-		"another section": {contextDoc + "## Modules\n- Orders: x\n", "`## Modules` is not part"},
-		"heading twice":   {contextDoc + "## Users\n", "`## Users` is there twice"},
-		"text":            {strings.Replace(contextDoc, "- **C", "**C", 1), "is no list entry"},
-		"no line on it":   {strings.Replace(contextDoc, ": charges the customer's card.", "", 1), `"Payment Provider" under`},
-		"name twice":      {strings.Replace(contextDoc, "Payment Provider", "customer", 1), `"customer" is in the lists more than once`},
-		"bad character":   {strings.Replace(contextDoc, "Owner", "Owner, Clerk", 1), `"Owner, Clerk" can't be used`},
-		"no name":         {strings.Replace(contextDoc, "Owner", "", 1), "has no name"},
-		"outside":         {"hello\n" + contextDoc, `"hello" is in neither list`},
+		"empty":             {"", "The heading `## Users` is missing."},
+		"no systems":        {"## Users\n- A: b\n", "The heading `## External systems` is missing."},
+		"no user":           {"## Users\nNone.\n## External systems\nNone.\n", "There is no user."},
+		"another section":   {contextDoc + "## Modules\n- Orders: x\n", "`## Modules` is not part"},
+		"heading twice":     {contextDoc + "## Users\n", "`## Users` is there twice"},
+		"text":              {strings.Replace(contextDoc, "- **C", "**C", 1), "is no list entry"},
+		"no line on it":     {strings.Replace(contextDoc, ": charges the customer's card.", "", 1), `"Payment Provider" under`},
+		"name twice":        {strings.Replace(contextDoc, "Payment Provider", "customer", 1), `"customer" is in the lists more than once`},
+		"bad character":     {strings.Replace(contextDoc, "Owner", "Owner, Clerk", 1), `"Owner, Clerk" can't be used`},
+		"after the diagram": {ParseSystemContext(contextDoc).Render() + "\n- **ERP**: has the stock.\n", "The entry \"- **ERP**: has the stock.\" is under `## Diagram`"},
+		"no name":           {strings.Replace(contextDoc, "Owner", "", 1), "has no name"},
+		"outside":           {"hello\n" + contextDoc, `"hello" is in neither list`},
 	} {
 		if got := strings.Join(ParseSystemContext(tc.content).Problems, "\n"); !strings.Contains(got, tc.want) {
 			t.Errorf("%s: problems %q, want %q", name, got, tc.want)

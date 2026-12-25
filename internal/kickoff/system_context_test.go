@@ -321,3 +321,110 @@ func TestTheAgentsReadTheSystemContext(t *testing.T) {
 		}
 	}
 }
+
+// contextEdit is a change of the lists by hand that has what the step misses.
+func contextEdit(t *testing.T, root string) {
+	write(t, root, Layout{}.ContextFile(), spec.ParseSystemContext(shopLists+"- **ERP**: has the stock.\n").Render())
+}
+
+func TestASystemContextChangedAtALaterStepIsNotApprovedWithIt(t *testing.T) {
+	for _, ph := range []Phase{PhasePrototype, PhaseDiagram} {
+		t.Run(string(ph), func(t *testing.T) {
+			var out bytes.Buffer
+			o, fa := namesFlow(t, &out, ph, func(string) {})
+			root, file := o.Layout.Root, Layout{}.ContextFile()
+			gitRun(t, root, "add", "docs", ProgressFile)
+			gitRun(t, root, "commit", "-q", "-m", "so far", "--", "docs", ProgressFile)
+			if ph == PhasePrototype {
+				write(t, root, PrototypeDir+"/index.html", "<!-- external system: ERP -->")
+			}
+			head := gitRun(t, root, "rev-parse", "HEAD")
+			o.Interactive = true
+			o.Stdin = &lineReader{lines: []string{"y\n", "\n"}, before: func(i int) {
+				if i == 0 {
+					contextEdit(t, root)
+				}
+			}}
+			run(t, o)
+			for _, want := range []string{"Nothing is approved yet: " + file + " changed since you approved it", "approve the system context first"} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("output lacks %q:\n%s", want, out.String())
+				}
+			}
+			prog := mustLoadProgress(t, o.Layout)
+			if _, ok := prog.Approvals[string(ph)]; ok || gitRun(t, root, "rev-parse", "HEAD") != head {
+				t.Fatalf("approved or committed: %v\n%s", prog.Approvals, out.String())
+			}
+			if files, err := phaseFiles(o, ph); err != nil || strings.Contains(strings.Join(files, " "), file) {
+				t.Errorf("a commit of %s would have the edit: %v, %v", ph, files, err)
+			}
+
+			// The next run asks about the system context, and then goes on.
+			o.Interactive, o.Approve = false, true
+			run(t, o)
+			if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.HasPrefix(got, "Kickoff: approve system-context\n") || !strings.Contains(got, file) {
+				t.Errorf("the commit:\n%s", got)
+			}
+			run(t, o)
+			prog = mustLoadProgress(t, o.Layout)
+			if _, ok := prog.Approvals[string(PhasePrototype)]; !ok || len(fa.ran) != 0 {
+				t.Errorf("the prototype after it: %v, agents %v\n%s", prog.Approvals, fa.ran, out.String())
+			}
+			if st, err := Detect(o.Layout, prog); err != nil || st.Next == PhaseContext {
+				t.Errorf("at the system context again: %v, %v", st.Next, err)
+			}
+		})
+	}
+}
+
+// Approved with --no-commit, it goes with the next approval that commits.
+func TestAnApprovedSystemContextIsCaughtUp(t *testing.T) {
+	var out bytes.Buffer
+	o, _, root := newContextFlow(t, &out, "")
+	o.Interactive, o.Approve, o.NoCommit = false, true, true
+	run(t, o)
+	if _, ok := mustLoadProgress(t, o.Layout).Approvals[string(PhaseContext)]; !ok || strings.Contains(subjects(t, root), "system-context") {
+		t.Fatalf("want it approved and not committed:\n%s", out.String())
+	}
+	o.NoCommit = false
+	run(t, o)
+	if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.HasPrefix(got, "Kickoff: approve prototype\n") || !strings.Contains(got, Layout{}.ContextFile()) {
+		t.Errorf("the commit:\n%s", got)
+	}
+}
+
+// An entry added at the end of the file is not in a list: it is said, and never
+// lost by drawing.
+func TestSystemContext_AnEntryAfterTheDiagramIsNotDropped(t *testing.T) {
+	lost := func(root string) string {
+		return fileOf(t, root, Layout{}.ContextFile()) + "\n- **ERP**: has the stock.\n"
+	}
+	refused := func(o Options, want string) {
+		t.Helper()
+		o.Approve = true
+		if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "**ERP**: has the stock") {
+			t.Errorf("approved: %v", err)
+		}
+		if got := fileOf(t, o.Layout.Root, Layout{}.ContextFile()); got != want || len(mustLoadProgress(t, o.Layout).Approvals) != 0 {
+			t.Errorf("the file, or an approval:\n%s", got)
+		}
+	}
+	var out bytes.Buffer
+	o, fa, root := newContextFlow(t, &out, "")
+	o.Interactive = false
+	agent := fa.onRun
+	fa.onRun = func(name string) {
+		agent(name)
+		write(t, root, Layout{}.ContextFile(), lost(root))
+	}
+	run(t, o)
+	made := fileOf(t, root, Layout{}.ContextFile())
+	if !strings.Contains(made, "ERP") {
+		t.Fatalf("lost after the agent:\n%s", made)
+	}
+	refused(o, made)
+	write(t, root, Layout{}.ContextFile(), contextFile)
+	made = lost(root)
+	write(t, root, Layout{}.ContextFile(), made)
+	refused(o, made)
+}
