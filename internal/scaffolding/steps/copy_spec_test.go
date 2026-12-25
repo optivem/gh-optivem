@@ -57,45 +57,29 @@ func TestCopySpec(t *testing.T) {
 }
 
 // A template that still has spec.yaml (or spec-<lang>.yaml) and no spec:
-// section has its settings migrated on a copy, not dropped, and the template
-// itself is left unchanged.
-// TODO(optivem/greeter#178): goes with the migrate fallback in templateSpecSection.
-func TestShopSpecSection_LegacySpecYamlIsMigrated(t *testing.T) {
+// section fails loudly, naming the template and the fix, instead of
+// scaffolding with the defaults and dropping its settings; so does one with no
+// gh-optivem config at all.
+func TestShopSpecSection_LegacySpecYamlIsFatal(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"spec.yaml", "spec-java.yaml"} {
-		shop := t.TempDir()
-		writeShopSpecSection(t, shop, "")
-		writeFile(t, filepath.Join(shop, name), "threshold: 90\n")
-		cfg, err := spec.ParseSection(templateSpecSection(shop))
-		if err != nil || cfg.Threshold == nil || *cfg.Threshold != 90 {
-			t.Errorf("%s: want threshold 90 from the migrated spec file, got %+v, %v", name, cfg, err)
-		}
-		if _, err := os.Stat(filepath.Join(shop, name)); err != nil {
-			t.Errorf("%s: the template's spec file was changed: %v", name, err)
-		}
-		if data, _ := os.ReadFile(filepath.Join(shop, "gh-optivem-monolith-java.yaml")); strings.Contains(string(data), "spec:") {
-			t.Errorf("%s: the template's gh-optivem config was changed: %s", name, data)
-		}
-	}
-}
-
-// A template with spec files and no gh-optivem config to migrate them into
-// fails loudly, naming the template and the fix.
-func TestShopSpecSection_LegacySpecYamlWithoutConfigIsFatal(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"spec.yaml", "spec-java.yaml"} {
-		shop := t.TempDir()
-		writeFile(t, filepath.Join(shop, name), "threshold: 90\n")
-		func() {
-			defer func() {
-				r := recover()
-				se, ok := r.(*log.StepError)
-				if !ok || !strings.Contains(se.Msg, shop) || !strings.Contains(se.Msg, name) || !strings.Contains(se.Msg, "gh optivem migrate spec") {
-					t.Errorf("%s: want a fatal naming the template, %s and migrate spec, got %v", name, name, r)
-				}
+		for _, withConfig := range []bool{true, false} {
+			shop := t.TempDir()
+			if withConfig {
+				writeShopSpecSection(t, shop, "")
+			}
+			writeFile(t, filepath.Join(shop, name), "threshold: 90\n")
+			func() {
+				defer func() {
+					r := recover()
+					se, ok := r.(*log.StepError)
+					if !ok || !strings.Contains(se.Msg, shop) || !strings.Contains(se.Msg, name) || !strings.Contains(se.Msg, "gh optivem migrate spec") {
+						t.Errorf("%s (config %t): want a fatal naming the template, %s and migrate spec, got %v", name, withConfig, name, r)
+					}
+				}()
+				templateSpecSection(shop)
 			}()
-			templateSpecSection(shop)
-		}()
+		}
 	}
 }
 

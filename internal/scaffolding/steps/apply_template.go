@@ -225,9 +225,9 @@ func specPathReplacements() [][2]string {
 // first gh-optivem*.yaml at the template's root, sorted, that has one) with the template's
 // system-test/<lang>/ paths flattened to the scaffold layout, or nil when no
 // config has one and no spec file either (the defaults then apply). A template
-// that still has spec.yaml (or spec-<lang>.yaml) and no spec: section has its
-// spec files migrated on a temporary copy (migratedSpecSection), so its
-// settings are never dropped. An unreadable or malformed config is fatal.
+// that still has spec.yaml (or spec-<lang>.yaml) and no spec: section is fatal:
+// its settings would be dropped silently. An unreadable or malformed config is
+// fatal too.
 func templateSpecSection(templateDir string) *yaml.Node {
 	if templateDir == "" {
 		return nil
@@ -236,45 +236,9 @@ func templateSpecSection(templateDir string) *yaml.Node {
 		return sec
 	}
 	if old, _ := filepath.Glob(filepath.Join(templateDir, "spec*.yaml")); len(old) > 0 {
-		return migratedSpecSection(templateDir, old)
+		log.Fatalf("The template at %s still has %s and no gh-optivem*.yaml with a spec: section, so its spec settings would be dropped. Run `gh optivem migrate spec` in the template repo and scaffold from a ref that has the spec: section.", templateDir, filepath.Base(old[0]))
 	}
 	return nil
-}
-
-// migratedSpecSection reads the spec settings of a template that still has
-// spec files (oldSpec) and no spec: section: it copies the template's
-// gh-optivem*.yaml and spec files to a temporary folder, runs the migrate-spec
-// logic there (the template itself is never changed: it may be the user's own
-// checkout) and returns the resulting spec: section, with a warning.
-//
-// TODO(optivem/greeter#178): remove this fallback (back to a fatal error) once
-// the greeter release that gh-optivem pins has the spec: section; it exists so
-// a gh-optivem release can ship before greeter migrates (optivem/gh-optivem#503).
-func migratedSpecSection(templateDir string, oldSpec []string) *yaml.Node {
-	tmp, err := os.MkdirTemp("", "gh-optivem-spec-migrate-")
-	if err != nil {
-		log.Fatalf("Make a folder to migrate the template's spec files: %v", err)
-	}
-	defer os.RemoveAll(tmp)
-	configs, err := filepath.Glob(filepath.Join(templateDir, "gh-optivem*.yaml"))
-	if err != nil {
-		log.Fatalf("List the template's gh-optivem configs: %v", err)
-	}
-	for _, src := range append(configs, oldSpec...) {
-		data, err := os.ReadFile(src)
-		if err != nil {
-			log.Fatalf("Read %s: %v", src, err)
-		}
-		if err := os.WriteFile(filepath.Join(tmp, filepath.Base(src)), data, 0o644); err != nil {
-			log.Fatalf("Copy %s to migrate it: %v", src, err)
-		}
-	}
-	if _, err := spec.MigrateDir(tmp); err != nil {
-		log.Fatalf("The template at %s still has %s and no gh-optivem*.yaml with a spec: section, and migrating it failed: %v. Run `gh optivem migrate spec` in the template repo and scaffold from a ref that has the spec: section.", templateDir, filepath.Base(oldSpec[0]), err)
-	}
-	log.Warnf("The template at %s still has %s and no spec: section in its gh-optivem configs; its spec settings were migrated for this scaffold. Run `gh optivem migrate spec` in the template repo.", templateDir, filepath.Base(oldSpec[0]))
-	sec, _ := configSpecSection(tmp)
-	return sec
 }
 
 // configSpecSection returns the spec: section of the first gh-optivem*.yaml in
