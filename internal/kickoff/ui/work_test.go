@@ -113,7 +113,7 @@ func TestTheStepsOfAStoppedAndAFailedRunAreKept(t *testing.T) {
 
 	p.hold()
 	b.send("larger")
-	b.working(kickoff.PhasePrototype)
+	b.wantWork(b.working(kickoff.PhasePrototype), ": ")
 	(<-inputs).Steps(twoSteps)
 	if code, body := b.halt(); code != http.StatusNoContent {
 		t.Fatalf("%d %s", code, body)
