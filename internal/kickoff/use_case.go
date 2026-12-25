@@ -724,6 +724,9 @@ func RunUseCaseStories(ctx context.Context, o Options, id string) error {
 	}
 	if current && state.Version > 0 {
 		left, err := state.uncreated(o.Layout, id)
+		if err == nil && left == 0 {
+			open, err = openByNumber(ctx, o, state, open)
+		}
 		switch {
 		case err != nil:
 			return err

@@ -346,6 +346,33 @@ func TestVersions_AStaleListMakesNoSecondEpic(t *testing.T) {
 	}
 }
 
+// A new story can be missing in the list of open stories for a while, which does
+// not make it a closed one.
+func TestVersions_AStaleListMakesNoSecondStory(t *testing.T) {
+	cutShort := func(t *testing.T) (*useCaseFlow, *versionsGH) {
+		f, gh := newVersionFlow(t)
+		gh.fail = "sub_issue_id=3000"
+		_, err := f.run(RunUseCaseStories, "UC-003", "")
+		wantRefusal(t, err, "2 of 2 stories created")
+		gh.stale, gh.fail = 1, ""
+		return f, gh
+	}
+	f, gh := cutShort(t)
+	f.mustRun(t, RunUseCaseStories, "UC-003", "")
+	gh.want(v1Open)
+	if len(gh.issues) != 3 {
+		t.Errorf("%d issues, want the epic and its two stories", len(gh.issues))
+	}
+
+	f, gh = cutShort(t)
+	gh.fail, gh.err = "api repos/o/r/issues/2", "gh: Forbidden (HTTP 403)"
+	_, err := f.run(RunUseCaseStories, "UC-003", "")
+	wantRefusal(t, err, "read the story #2", "403")
+	if len(gh.issues) != 3 {
+		t.Errorf("%d issues after a failed read, want 3", len(gh.issues))
+	}
+}
+
 func TestVersions_AMissingLinkOfAnOpenStoryIsAdded(t *testing.T) {
 	f, gh := newVersionFlow(t)
 	f.mustRun(t, RunUseCaseStories, "UC-003", "")

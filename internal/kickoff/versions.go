@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -125,6 +126,39 @@ func (p GitHubPublisher) readEpic(ctx context.Context, v UseCaseVersion) (*UseCa
 	v.Closed = issue.State == "closed"
 	v.Dropped = v.Closed && issue.StateReason != "" && issue.StateReason != "completed"
 	return &v, nil
+}
+
+// openByNumber adds to open the noted stories that are open although the list of
+// open stories doesn't have them: it can lag behind, and a story taken for closed
+// would be created a second time.
+func openByNumber(ctx context.Context, o Options, state draftState, open []Created) ([]Created, error) {
+	p, ok := o.Publisher.(GitHubPublisher)
+	if !ok {
+		return open, nil
+	}
+	for _, id := range slices.Sorted(maps.Values(state.Created)) {
+		if slices.ContainsFunc(open, func(c Created) bool { return c.ID == id }) {
+			continue
+		}
+		out, err := p.GH.Run(ctx, "", "api", fmt.Sprintf("repos/%s/issues/%s", p.Repo, id))
+		if err != nil {
+			if goneRe.MatchString(err.Error()) {
+				continue // deleted
+			}
+			return nil, fmt.Errorf("read the story #%s: %w", id, err)
+		}
+		var issue struct {
+			Title string `json:"title"`
+			State string `json:"state"`
+		}
+		if err := json.Unmarshal(out, &issue); err != nil || issue.State != "open" && issue.State != "closed" {
+			return nil, fmt.Errorf("read the story #%s: unexpected response %q", id, strings.TrimSpace(string(out)))
+		}
+		if issue.State == "open" {
+			open = append(open, Created{ID: id, Title: issue.Title})
+		}
+	}
+	return open, nil
 }
 
 // latestVersion is the last version of the use case, nil when it has none.
