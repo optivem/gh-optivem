@@ -26,7 +26,7 @@ func TestPrompt_MissingManifestFailsLoud(t *testing.T) {
 		func(string) (string, error) { return "meta-v9", nil })
 	defer restore()
 	var out bytes.Buffer
-	_, err := Prompt(script(monolithAnswers()), &out)
+	_, err := Prompt(script(monolithAnswers()), &out, "")
 	if err == nil || !strings.Contains(err.Error(), "optivem/greeter@meta-v9:template.yaml") {
 		t.Fatalf("err = %v", err)
 	}
@@ -41,7 +41,7 @@ func TestPrompt_OffersManifestChoices(t *testing.T) {
 	restore := configtest.StubTemplateManifest("architectures:\n  monolith:\n    languages: [typescript]\ntest-languages: [java]\n")
 	defer restore()
 	var out bytes.Buffer
-	f, err := Prompt(script([]string{"acme", "page-turner", "Page Turner", "1", "1", "1", "1", "n", ""}), &out)
+	f, err := Prompt(script([]string{"acme", "page-turner", "Page Turner", "1", "1", "1", "1", "n", "", ""}), &out, "")
 	if err != nil {
 		t.Fatalf("Prompt: %v\n%s", err, out.String())
 	}
@@ -62,9 +62,9 @@ func TestEnsureExists_PromptManifestErrorSurfaces(t *testing.T) {
 	defer restore()
 	path := filepath.Join(t.TempDir(), projectconfig.Path)
 	for name, run := range map[string]func() error{
-		"ensureExists": func() error { return ensureExists(path, true, script(monolithAnswers()), &bytes.Buffer{}) },
+		"ensureExists": func() error { return ensureExists(path, "", true, script(monolithAnswers()), &bytes.Buffer{}) },
 		"ensureExistsOrBuild": func() error {
-			_, _, err := ensureExistsOrBuild(path, true, script(monolithAnswers()), &bytes.Buffer{})
+			_, _, err := ensureExistsOrBuild(path, &config.RawFlags{}, true, script(monolithAnswers()), &bytes.Buffer{})
 			return err
 		},
 	} {
@@ -82,7 +82,7 @@ func TestEnsureExists_PromptManifestErrorSurfaces(t *testing.T) {
 // missing-file error.
 func TestEnsureExists_PromptEOFKeepsMissingFileError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), projectconfig.Path)
-	err := ensureExists(path, true, strings.NewReader(""), &bytes.Buffer{})
+	err := ensureExists(path, "", true, strings.NewReader(""), &bytes.Buffer{})
 	if err == nil || err.Error() != projectconfig.MissingFileError(path).Error() {
 		t.Fatalf("err = %v", err)
 	}

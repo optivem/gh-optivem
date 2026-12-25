@@ -28,7 +28,7 @@ func stubExistenceChecks(t *testing.T, owner func(string) error) {
 // monolithAnswers returns the slim interactive script for a monolith run.
 // The order follows Prompt's question sequence: owner → repo →
 // system-name → arch → repo-strategy → lang → test-lang →
-// project-url-gate → project-url → license. Enum prompts use numeric
+// project-url-gate → project-url → license → branching-strategy. Enum prompts use numeric
 // selections (askChoice presents a numbered menu); the project-url gate
 // is a promptio y/n.
 func monolithAnswers() []string {
@@ -43,6 +43,7 @@ func monolithAnswers() []string {
 		"y",                            // project-url gate → yes
 		"https://github.com/acme/shop", // project-url
 		"",                             // license → ENTER = mit (keys are sorted; mit is not [1])
+		"",                             // branching-strategy → ENTER = trunk-based
 	}
 }
 
@@ -58,6 +59,7 @@ func multitierAnswers() []string {
 		"y",                             // project-url gate → yes
 		"https://github.com/acme/other", // project-url
 		"",                              // license → ENTER = mit (keys are sorted; mit is not [1])
+		"2",                             // branching-strategy → scaled-trunk-based
 	}
 }
 
@@ -70,7 +72,7 @@ func script(lines []string) io.Reader {
 func TestPrompt_MonolithHappyPath(t *testing.T) {
 	stubExistenceChecks(t, nil)
 	var out bytes.Buffer
-	f, err := Prompt(script(monolithAnswers()), &out)
+	f, err := Prompt(script(monolithAnswers()), &out, "")
 	if err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
@@ -99,7 +101,7 @@ func TestPrompt_MonolithHappyPath(t *testing.T) {
 func TestPrompt_MultitierHappyPath(t *testing.T) {
 	stubExistenceChecks(t, nil)
 	var out bytes.Buffer
-	f, err := Prompt(script(multitierAnswers()), &out)
+	f, err := Prompt(script(multitierAnswers()), &out, "")
 	if err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
@@ -133,7 +135,7 @@ func TestPrompt_ReAsksOnBadOwner(t *testing.T) {
 	// happy-path script.
 	lines := append([]string{"-bad"}, monolithAnswers()...)
 	var out bytes.Buffer
-	f, err := Prompt(script(lines), &out)
+	f, err := Prompt(script(lines), &out, "")
 	if err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
@@ -160,7 +162,7 @@ func TestPrompt_ReAsksOnMissingOwner(t *testing.T) {
 	)
 	lines := append([]string{"ghost"}, monolithAnswers()...)
 	var out bytes.Buffer
-	f, err := Prompt(script(lines), &out)
+	f, err := Prompt(script(lines), &out, "")
 	if err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
@@ -184,7 +186,7 @@ func TestPrompt_ReAsksOnBadArch(t *testing.T) {
 	lines = append(lines, "bogus", "9") // non-numeric, then out-of-range
 	lines = append(lines, answers[archPos:]...)
 	var out bytes.Buffer
-	f, err := Prompt(script(lines), &out)
+	f, err := Prompt(script(lines), &out, "")
 	if err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
@@ -214,7 +216,7 @@ func TestPrompt_ReAsksOnBadProjectURL(t *testing.T) {
 	)
 	lines = append(lines, answers[urlPos:]...)
 	var out bytes.Buffer
-	f, err := Prompt(script(lines), &out)
+	f, err := Prompt(script(lines), &out, "")
 	if err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
@@ -244,7 +246,7 @@ func TestPrompt_SkipsURLOnNo(t *testing.T) {
 	lines = append(lines, "n")                     // gate → no
 	lines = append(lines, answers[licensePos:]...) // skip URL, jump to license
 	var out bytes.Buffer
-	f, err := Prompt(script(lines), &out)
+	f, err := Prompt(script(lines), &out, "")
 	if err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
@@ -264,8 +266,39 @@ func TestPrompt_EOFReturnsError(t *testing.T) {
 	// Only a partial script: owner + repo, then EOF.
 	partial := strings.Join([]string{"acme", "page-turner"}, "\n") + "\n"
 	var out bytes.Buffer
-	_, err := Prompt(strings.NewReader(partial), &out)
+	_, err := Prompt(strings.NewReader(partial), &out, "")
 	if err == nil {
 		t.Fatal("want error on EOF, got nil")
+	}
+}
+
+// TestPrompt_BranchingStrategy: ENTER takes trunk-based, a number takes that
+// strategy, and one given up front (--branching-strategy) is not asked for.
+func TestPrompt_BranchingStrategy(t *testing.T) {
+	stubExistenceChecks(t, nil)
+	base := monolithAnswers()
+	base = base[:len(base)-1]
+	for _, tc := range []struct{ answer, preset, want string }{
+		{"", "", "trunk-based"},
+		{"1", "", "trunk-based"},
+		{"2", "", "scaled-trunk-based"},
+		{"3", "", "feature-branching"},
+		{"", "feature-branching", "feature-branching"},
+	} {
+		lines := append([]string{}, base...)
+		if tc.preset == "" {
+			lines = append(lines, tc.answer)
+		}
+		var out bytes.Buffer
+		f, err := Prompt(script(lines), &out, tc.preset)
+		if err != nil {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		if f.BranchingStrategy != tc.want {
+			t.Errorf("%+v: got %q", tc, f.BranchingStrategy)
+		}
+		if asked := strings.Contains(out.String(), "[1] trunk-based (default)"); asked != (tc.preset == "") {
+			t.Errorf("%+v: asked = %v\n%s", tc, asked, out.String())
+		}
 	}
 }

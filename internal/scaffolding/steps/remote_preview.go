@@ -24,7 +24,7 @@ const (
 // RemoteEntry is the classification of one remote resource.
 type RemoteEntry struct {
 	// Kind is the resource type: environment, variable, secret, label,
-	// project-board, sonar-org or sonar-project.
+	// ruleset, project-board, sonar-org or sonar-project.
 	Kind string
 	// Repo is the owning repository for repo-scoped resources, empty otherwise.
 	Repo  string
@@ -103,6 +103,12 @@ func ProbeRemote(cfg *config.Config, targets RemoteTargets) ([]RemoteEntry, erro
 		}
 		out = append(out, entries...)
 	}
+
+	rulesets, err := probeRulesets(cfg)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, rulesets...)
 
 	sonar, err := probeSonar(targets)
 	if err != nil {

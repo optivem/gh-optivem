@@ -26,6 +26,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/config/optivemyaml"
+	"github.com/optivem/gh-optivem/internal/devworkflow/pluginsettings"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/gitignore"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -77,7 +78,8 @@ func ResolveTarget(flagVal, dir string) (string, error) {
 // flags, refuses to overwrite an existing file unless force is true, and
 // writes the YAML to yamlPath. Also ensures the consumer's .gitignore
 // excludes .gh-optivem/ — the runtime's per-run state dir, which is a
-// foot-gun if accidentally committed. Returns yamlPath on success.
+// foot-gun if accidentally committed. A chosen branching strategy goes to
+// .claude/optivem.json next to the YAML. Returns yamlPath on success.
 func Run(f *config.RawFlags, yamlPath string, force bool) (string, error) {
 	return runWithBanner(f, yamlPath, force, "")
 }
@@ -114,6 +116,15 @@ func runWithBanner(f *config.RawFlags, yamlPath string, force bool, banner strin
 	}
 	if _, err := os.Stat(yamlPath); err == nil && !force {
 		return "", fmt.Errorf("%s already exists; pass --force to overwrite", yamlPath)
+	}
+	if f.BranchingStrategy != "" {
+		kept, err := pluginsettings.EnsureBranchingStrategy(filepath.Dir(yamlPath), f.BranchingStrategy)
+		if err != nil {
+			return "", err
+		}
+		if kept != f.BranchingStrategy {
+			fmt.Fprintf(os.Stderr, "Kept branchingStrategy %s, already set in .claude/optivem.json (chosen now: %s)\n", kept, f.BranchingStrategy)
+		}
 	}
 	if banner == "" {
 		if err := optivemyaml.WriteOptivemYAMLToFilePath(cfg, yamlPath); err != nil {

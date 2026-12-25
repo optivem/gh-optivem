@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/optivem/gh-optivem/internal/devworkflow/pluginsettings"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
 	"github.com/optivem/gh-optivem/internal/kernel/log"
@@ -42,6 +43,10 @@ type Config struct {
 	SystemName   string
 	Arch         string // "monolith" or "multitier"
 	RepoStrategy string // "monorepo" or "multirepo"
+
+	// BranchingStrategy is how the team works (pluginsettings.BranchingStrategies).
+	// Its one home is .claude/optivem.json, never gh-optivem.yaml.
+	BranchingStrategy string
 
 	Raw RawInputs
 
@@ -479,6 +484,15 @@ func ValidateRepoStrategy(rs string) string {
 	return ""
 }
 
+// ValidateBranchingStrategy checks --branching-strategy / the interactive
+// branching-strategy input. Returns an error message, or "" when valid.
+func ValidateBranchingStrategy(bs string) string {
+	if slices.Contains(pluginsettings.BranchingStrategies, bs) {
+		return ""
+	}
+	return fmt.Sprintf("must be one of %s, got: %q", strings.Join(pluginsettings.BranchingStrategies, ", "), bs)
+}
+
 // ValidateComponentLang checks a kind: component config's language: any
 // language gh-optivem has a toolchain check for (IsValidLang). A component
 // lives in its own repo, not in the template, so template.yaml does not
@@ -559,10 +573,13 @@ type RawFlags struct {
 	GhOptivemRef    string
 	LogFile         string
 	ProjectURL      string
-	SystemPath      string
-	SystemTestPath  string
-	BackendPath     string
-	FrontendPath    string
+	// BranchingStrategy is written to .claude/optivem.json, not gh-optivem.yaml.
+	// Empty means not chosen: the interactive setup then asks, init defaults it.
+	BranchingStrategy string
+	SystemPath        string
+	SystemTestPath    string
+	BackendPath       string
+	FrontendPath      string
 
 	// BackendServices carries the microservices backend-services: map from
 	// the loaded gh-optivem.yaml. Not bound to any CLI flag (no --backend-*
@@ -614,6 +631,7 @@ func bindYAMLAffectingFlags(fs *pflag.FlagSet, f *RawFlags) {
 	fs.StringVar(&f.License, "license", "mit", "License: "+projectconfig.LicenseKeyList())
 	fs.StringVar(&f.CopyrightHolder, "copyright-holder", "", "Copyright holder named in the LICENSE notice (optional; defaults to --owner)")
 	fs.StringVar(&f.ProjectURL, "project-url", "", "Repository URL whose issues are tracked, baked into gh-optivem.yaml as project.url (optional — defaults to the scaffolded repository; e.g. https://github.com/<owner>/<repo>)")
+	fs.StringVar(&f.BranchingStrategy, "branching-strategy", "", "How the team works: "+strings.Join(pluginsettings.BranchingStrategies, ", ")+". Written to .claude/optivem.json as branchingStrategy; a value already there is kept (init default: "+pluginsettings.TrunkBased+")")
 	// Tier paths default to the flat scaffold layout — the same layout
 	// `gh optivem init` itself produces. Pass these flags only to point
 	// the YAML at a non-flat existing repo.
@@ -1284,6 +1302,8 @@ func ParseAndValidate(cmd *cobra.Command, f *RawFlags) *Config {
 		Arch:         f.Arch,
 		RepoStrategy: f.RepoStrategy,
 
+		BranchingStrategy: f.BranchingStrategy,
+
 		Raw: RawInputs{
 			Repo:        f.Repo,
 			TemplateRef: f.TemplateRef,
@@ -1498,6 +1518,11 @@ func ValidateAndDeriveForYAML(f *RawFlags) (*Config, error) {
 	}
 	if msg := ValidateRepoStrategy(f.RepoStrategy); msg != "" {
 		return nil, fmt.Errorf("--repo-strategy %s", msg)
+	}
+	if f.BranchingStrategy != "" {
+		if msg := ValidateBranchingStrategy(f.BranchingStrategy); msg != "" {
+			return nil, fmt.Errorf("--branching-strategy %s", msg)
+		}
 	}
 	// License defaults to the same value bindYAMLAffectingFlags
 	// uses when the operator doesn't pass the flag. Defaulting here too

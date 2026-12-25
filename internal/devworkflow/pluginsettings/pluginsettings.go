@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -20,6 +21,9 @@ const (
 	ScaledTrunkBased = "scaled-trunk-based"
 	FeatureBranching = "feature-branching"
 )
+
+// BranchingStrategies are the accepted strategies, the default first.
+var BranchingStrategies = []string{TrunkBased, ScaledTrunkBased, FeatureBranching}
 
 // Settings is the merged settings object.
 type Settings map[string]any
@@ -77,11 +81,76 @@ func (s Settings) BranchingStrategy() (string, error) {
 	if !ok || v == nil {
 		return TrunkBased, nil
 	}
-	switch v {
-	case TrunkBased, ScaledTrunkBased, FeatureBranching:
-		return v.(string), nil
+	if name, ok := v.(string); ok && slices.Contains(BranchingStrategies, name) {
+		return name, nil
 	}
 	return "", fmt.Errorf("unknown branchingStrategy '%v' (%s, %s or %s); fix it in .claude/optivem.json", v, TrunkBased, ScaledTrunkBased, FeatureBranching)
+}
+
+// repoFile is the settings file of a repo itself.
+func repoFile(repo string) string { return filepath.Join(repo, ".claude", "optivem.json") }
+
+// DeclaredBranchingStrategy is the branchingStrategy the repo's own settings
+// file names, "" when it names none. The user's file is not read. An unreadable
+// file or an unknown value is an error.
+func DeclaredBranchingStrategy(repo string) (string, error) {
+	s := Settings{}
+	if err := mergeFile(s, repoFile(repo)); err != nil {
+		return "", err
+	}
+	v, ok := s["branchingStrategy"]
+	if !ok {
+		return "", nil
+	}
+	if v == nil {
+		return "", fmt.Errorf("branchingStrategy is null in %s; set it to %s, %s or %s, or remove it", repoFile(repo), TrunkBased, ScaledTrunkBased, FeatureBranching)
+	}
+	return s.BranchingStrategy()
+}
+
+// EnsureBranchingStrategy writes strategy to the repo's own settings file when
+// that names none, and returns the one the file holds afterwards: a value
+// already there is kept. The rest of an existing file stays as it was.
+func EnsureBranchingStrategy(repo, strategy string) (string, error) {
+	have, err := DeclaredBranchingStrategy(repo)
+	if err != nil || have != "" {
+		return have, err
+	}
+	if _, err := (Settings{"branchingStrategy": strategy}).BranchingStrategy(); err != nil {
+		return "", err
+	}
+	path := repoFile(repo)
+	entry := fmt.Sprintf("  %q: %q", "branchingStrategy", strategy)
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return "", fmt.Errorf("create the settings folder: %w", err)
+		}
+		data = []byte("{\n" + entry + "\n}\n")
+	case err != nil:
+		return "", fmt.Errorf("read the settings %s: %w", path, err)
+	default:
+		// DeclaredBranchingStrategy parsed the file, so it holds one JSON object
+		// and its first brace opens it. Adding the entry there keeps the other
+		// keys, their order and their layout.
+		open := bytes.IndexByte(data, '{') + 1
+		rest := data[open:]
+		if bytes.HasPrefix(bytes.TrimSpace(rest), []byte("}")) {
+			entry += "\n"
+			rest = bytes.TrimSpace(rest)
+		} else {
+			entry += ","
+			if !bytes.HasPrefix(bytes.TrimLeft(rest, " \t\r"), []byte("\n")) {
+				entry += "\n "
+			}
+		}
+		data = slices.Concat(data[:open], []byte("\n"+entry), rest)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return "", fmt.Errorf("write the settings %s: %w", path, err)
+	}
+	return strategy, nil
 }
 
 // value is the setting at key, a dotted path for a nested one.

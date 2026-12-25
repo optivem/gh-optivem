@@ -44,12 +44,14 @@ Steps are grouped into phases; `executeSteps` prints a header each time the phas
 | Apply template | Replace system name | Substitutes system-name placeholders |
 | Apply template | Update README | Generates the scaffolded project's README |
 | Apply template | Write gh-optivem.yaml | Writes the per-project config the ATDD pipeline reads at runtime |
+| Apply template | Write branching strategy | Writes `branchingStrategy` to `.claude/optivem.json` in every scaffolded repo (`--branching-strategy`, the prompt's answer, or `trunk-based`); a value already there is kept |
 | Apply template | Write LICENSE | Writes the `LICENSE` file for the `--license` key from a bundled text (no network call), filling the copyright notice with `--copyright-holder` (default `--owner`) where the license carries one, and sets every scaffolded `package.json`'s `license` field to the matching SPDX id |
 | Apply template | Create SonarCloud projects | Registers projects in SonarCloud |
 | Apply template | Verify push path filters | Fails hard if a scaffolded commit-stage workflow's `on: push: paths:` filter matches nothing in the repo — the filter would silently never fire |
 | Apply template | Verify migrations paths | Fails hard if a scaffolded TypeScript `MIGRATIONS_DIR` literal resolves outside the repo's own `db/migrations` — a shop move that outdates the path rewrite would otherwise only surface as an `ENOENT` in the scaffolded repo's commit stage |
 | Apply template | Verify Keycloak realm mounts | Fails hard if a scaffolded `docker-compose.*.yml` bind-mounts a Keycloak realm file that does not exist in the repo. Shop's `../../keycloak/shop-realm.json` only resolves inside shop, so the scaffolder copies `docker/keycloak/` and rewrites the mount to `./keycloak/shop-realm.json`; a shop move that outdates either would otherwise surface as a Keycloak container exiting 1 in the Smoke job |
 | Push scaffold | Commit and push | Commits all changes and pushes to remote. Always runs, even after an earlier failure, so a partial scaffold is inspectable on the remote |
+| Push scaffold | Add trunk-only ruleset | Trunk-based projects only: gives every public repo a GitHub ruleset that refuses the creation of any branch except the default one. A private repo gets none, with a message why; a ruleset that cannot be created stops `init` |
 | Lint scaffold | Verify scaffolded workflows | Runs `actionlint` over the scaffolded workflows. Runs *after* push (so broken output is visible remotely) and fails hard, skipping the verify phases. Runs at every `--verify-level`, including `none` |
 | Finalize | Print project registration | Prints the registration info for the new project |
 

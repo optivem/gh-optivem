@@ -112,6 +112,10 @@ describe a system it does not have.
 Target path precedence: --config <path> (also honored as $GH_OPTIVEM_CONFIG)
 > --dir <dir> (writes <dir>/gh-optivem.yaml) > current working directory.
 
+The branching strategy (--branching-strategy, or the interactive question)
+goes to .claude/optivem.json next to the YAML, not into it; a value already
+there is kept.
+
 Refuses to overwrite an existing file unless --force is passed. The
 file is the single source of truth for the tool and may be hand-edited;
 silent overwrite would be a foot-gun.`,
@@ -150,6 +154,11 @@ silent overwrite would be a foot-gun.`,
 				// path produces — runWithBanner still re-checks under the
 				// covers so this isn't load-bearing for correctness, just
 				// UX.
+				if f.BranchingStrategy != "" {
+					if msg := config.ValidateBranchingStrategy(f.BranchingStrategy); msg != "" {
+						exitOnError(fmt.Errorf("--branching-strategy %s", msg))
+					}
+				}
 				if _, statErr := os.Stat(yamlPath); statErr == nil && !force {
 					exitOnError(fmt.Errorf("%s already exists; pass --force to overwrite", yamlPath))
 				}
@@ -158,7 +167,7 @@ silent overwrite would be a foot-gun.`,
 				} else {
 					fmt.Fprintf(os.Stderr, "Creating %s interactively.\n", yamlPath)
 				}
-				prompted, perr := configinit.Prompt(os.Stdin, os.Stderr)
+				prompted, perr := configinit.Prompt(os.Stdin, os.Stderr, f.BranchingStrategy)
 				exitOnError(perr)
 				written, werr := configinit.RunWithBanner(prompted, yamlPath, force, configinit.Banner)
 				exitOnError(werr)

@@ -85,3 +85,48 @@ func TestSettings_TypedValues(t *testing.T) {
 		t.Errorf("Strings = %v", got)
 	}
 }
+
+func TestEnsureBranchingStrategy(t *testing.T) {
+	for _, tc := range []struct{ name, before, want, after string }{
+		{"no file", "", FeatureBranching, "{\n  \"branchingStrategy\": \"feature-branching\"\n}\n"},
+		{"empty object", "{ }\n", FeatureBranching, "{\n  \"branchingStrategy\": \"feature-branching\"\n}"},
+		{"other keys keep order and layout", "{\n  \"z\": {\"b\": 1},\n  \"a\": 2\n}\n", FeatureBranching,
+			"{\n  \"branchingStrategy\": \"feature-branching\",\n  \"z\": {\"b\": 1},\n  \"a\": 2\n}\n"},
+		{"one line", `{"a":1}`, FeatureBranching, "{\n  \"branchingStrategy\": \"feature-branching\",\n \"a\":1}"},
+		{"a value already there", `{"branchingStrategy":"scaled-trunk-based"}`, ScaledTrunkBased, `{"branchingStrategy":"scaled-trunk-based"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.before != "" {
+				write(t, dir, tc.before)
+			}
+			got, err := EnsureBranchingStrategy(dir, FeatureBranching)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v, want %q", got, err, tc.want)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, ".claude", "optivem.json"))
+			if err != nil || string(data) != tc.after {
+				t.Fatalf("file %q, %v, want %q", data, err, tc.after)
+			}
+			if again, err := DeclaredBranchingStrategy(dir); err != nil || again != tc.want {
+				t.Fatalf("read back %q, %v", again, err)
+			}
+		})
+	}
+}
+
+func TestEnsureBranchingStrategy_BadFileOrValueIsAnError(t *testing.T) {
+	for _, body := range []string{`{"branchingStrategy":"gitflow"}`, `{"branchingStrategy":null}`, `[]`, `{`} {
+		dir := t.TempDir()
+		write(t, dir, body)
+		if _, err := EnsureBranchingStrategy(dir, TrunkBased); err == nil {
+			t.Errorf("%s: no error", body)
+		}
+		if data, _ := os.ReadFile(filepath.Join(dir, ".claude", "optivem.json")); string(data) != body {
+			t.Errorf("%s: file changed to %s", body, data)
+		}
+	}
+	if _, err := EnsureBranchingStrategy(t.TempDir(), "gitflow"); err == nil {
+		t.Error("an unknown strategy was written")
+	}
+}

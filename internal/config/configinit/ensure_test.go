@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/config"
+	"github.com/optivem/gh-optivem/internal/devworkflow/pluginsettings"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -20,7 +22,7 @@ func TestEnsureExists_ExistingFileNil(t *testing.T) {
 	if err := os.WriteFile(path, []byte("placeholder\n"), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if err := ensureExists(path, false, nil, nil); err != nil {
+	if err := ensureExists(path, "", false, nil, nil); err != nil {
 		t.Errorf("EnsureExists on existing file: got %v, want nil", err)
 	}
 }
@@ -32,7 +34,7 @@ func TestEnsureExists_MissingNonTTY(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, projectconfig.Path)
-	err := ensureExists(path, false, nil, nil)
+	err := ensureExists(path, "", false, nil, nil)
 	if err == nil {
 		t.Fatal("want error for missing file on non-TTY, got nil")
 	}
@@ -57,7 +59,7 @@ func TestEnsureExistsOrBuild_ExistingFileLoads(t *testing.T) {
 	if err := projectconfig.WriteToPath(path, seed); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	pc, src, err := ensureExistsOrBuild(path, false, nil, nil)
+	pc, src, err := ensureExistsOrBuild(path, &config.RawFlags{}, false, nil, nil)
 	if err != nil {
 		t.Fatalf("EnsureExistsOrBuild on existing file: %v", err)
 	}
@@ -75,7 +77,7 @@ func TestEnsureExistsOrBuild_MissingNonTTY(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, projectconfig.Path)
-	pc, src, err := ensureExistsOrBuild(path, false, nil, nil)
+	pc, src, err := ensureExistsOrBuild(path, &config.RawFlags{}, false, nil, nil)
 	if err == nil {
 		t.Fatal("want error for missing file on non-TTY, got nil")
 	}
@@ -105,7 +107,7 @@ func TestEnsureExistsOrBuild_MissingTTYBuildsInMemory(t *testing.T) {
 	path := filepath.Join(dir, projectconfig.Path)
 	in := script(monolithAnswers())
 	var out bytes.Buffer
-	pc, src, err := ensureExistsOrBuild(path, true, in, &out)
+	pc, src, err := ensureExistsOrBuild(path, &config.RawFlags{}, true, in, &out)
 	if err != nil {
 		t.Fatalf("EnsureExistsOrBuild: %v", err)
 	}
@@ -141,7 +143,7 @@ func TestEnsureExists_MissingTTYValidPrompt(t *testing.T) {
 	path := filepath.Join(dir, projectconfig.Path)
 	in := script(monolithAnswers())
 	var out bytes.Buffer
-	if err := ensureExists(path, true, in, &out); err != nil {
+	if err := ensureExists(path, "", true, in, &out); err != nil {
 		t.Fatalf("EnsureExists: %v", err)
 	}
 	yamlBytes, err := os.ReadFile(path)
@@ -165,5 +167,31 @@ func TestEnsureExists_MissingTTYValidPrompt(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "creating one interactively") {
 		t.Errorf("output should include the recovery banner, got:\n%s", out.String())
+	}
+}
+
+// The chosen strategy lands in .claude/optivem.json next to the written YAML;
+// the in-memory path hands it back to init and writes nothing.
+func TestEnsureExists_BranchingStrategy(t *testing.T) {
+	stubExistenceChecks(t, nil)
+	dir := t.TempDir()
+	path := filepath.Join(dir, projectconfig.Path)
+
+	flags := &config.RawFlags{}
+	if _, _, err := ensureExistsOrBuild(path, flags, true, script(multitierAnswers()), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if flags.BranchingStrategy != "scaled-trunk-based" {
+		t.Errorf("in memory: got %q", flags.BranchingStrategy)
+	}
+	if got, err := pluginsettings.DeclaredBranchingStrategy(dir); err != nil || got != "" {
+		t.Errorf("the in-memory path wrote settings: %q, %v", got, err)
+	}
+
+	if err := ensureExists(path, "", true, script(multitierAnswers()), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := pluginsettings.DeclaredBranchingStrategy(dir); err != nil || got != "scaled-trunk-based" {
+		t.Errorf("on disk: got %q, %v", got, err)
 	}
 }

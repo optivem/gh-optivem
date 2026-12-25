@@ -32,6 +32,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/config/configinit"
+	"github.com/optivem/gh-optivem/internal/devworkflow/pluginsettings"
 	"github.com/optivem/gh-optivem/internal/devworkflow/workspace"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
@@ -277,13 +278,20 @@ file drops into the same interactive prompt as ` + "`gh optivem config init`" + 
 file is written in place before scaffolding continues. The init command
 itself only takes per-invocation flags — verify-level, workdir, etc.
 
+The interactive prompt also asks for the branching strategy: trunk-based
+(the default), scaled-trunk-based or feature-branching; --branching-strategy
+sets it in scripts. It is written to .claude/optivem.json (branchingStrategy)
+in every scaffolded repo, and a value already there is kept. A trunk-based
+project in a public repo also gets a GitHub ruleset that refuses the creation
+of every branch except the default one; a private repo gets none.
+
 If project.url is empty, init tracks the scaffolded repository's issues
 (native issue statuses) and writes its URL into gh-optivem.yaml. No GitHub
 Projects board is created.
 
 By default init fails if any target repository already exists. To adopt
 existing repositories, pass --overwrite: it opts in to reusing existing
-repos and remote resources (environments, labels, variables,
+repos and remote resources (environments, labels, variables, ruleset,
 SonarCloud projects), adding NEW files and replacing files that clash with
 the scaffold. init then prints a preview (NEW / OVERWRITE / KEPT files and
 remote create/reuse/differs) and asks for confirmation before anything is
@@ -329,6 +337,11 @@ error) stdout carries {"error": "..."} instead, never empty input.`,
 // projectconfig.ResolvePath's explicit return; see loadExplicitProjectConfig
 // and loadDefaultProjectConfig for what each half does.
 func loadProjectConfigForInit(flagPath string, f *config.RawFlags) (*projectconfig.Config, string, error) {
+	if f.BranchingStrategy != "" {
+		if msg := config.ValidateBranchingStrategy(f.BranchingStrategy); msg != "" {
+			return nil, "", fmt.Errorf("--branching-strategy %s", msg)
+		}
+	}
 	path, explicit := projectconfig.ResolvePath(flagPath)
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -353,7 +366,7 @@ func loadExplicitProjectConfig(abs string, f *config.RawFlags) (*projectconfig.C
 		if _, err := configinit.Run(f, abs, false); err != nil {
 			return nil, "", err
 		}
-	} else if err := configinit.EnsureExists(abs); err != nil {
+	} else if err := configinit.EnsureExistsFor(abs, f.BranchingStrategy); err != nil {
 		return nil, "", err
 	}
 	pc, err := configcheck.LoadFromPathAnySchemaVersion(abs)
@@ -386,8 +399,28 @@ func loadDefaultProjectConfig(abs string, f *config.RawFlags) (*projectconfig.Co
 		pc, err := configinit.BuildConfig(f)
 		return pc, "", err
 	}
-	pc, _, err := configinit.EnsureExistsOrBuild(abs)
+	pc, _, err := configinit.EnsureExistsOrBuild(abs, f)
 	return pc, "", err
+}
+
+// resolveBranchingStrategy settles f.BranchingStrategy for init: the flag or
+// the interactive answer, else the one .claude/optivem.json names next to the
+// loaded gh-optivem.yaml (written there by config init), else trunk-based.
+func resolveBranchingStrategy(f *config.RawFlags, sourcePath string) error {
+	if f.BranchingStrategy != "" {
+		return nil
+	}
+	if sourcePath != "" {
+		declared, err := pluginsettings.DeclaredBranchingStrategy(filepath.Dir(sourcePath))
+		if err != nil {
+			return err
+		}
+		f.BranchingStrategy = declared
+	}
+	if f.BranchingStrategy == "" {
+		f.BranchingStrategy = pluginsettings.TrunkBased
+	}
+	return nil
 }
 
 // hasYAMLAffectingFlags reports whether the operator supplied the minimum
@@ -412,6 +445,9 @@ func runInit(cmd *cobra.Command, f *config.RawFlags) {
 	summaryOut := jsonSummaryOut
 	pc, sourcePath, err := loadProjectConfigForInit(projectConfigPath, f)
 	if err != nil {
+		log.FatalExit(err.Error())
+	}
+	if err := resolveBranchingStrategy(f, sourcePath); err != nil {
 		log.FatalExit(err.Error())
 	}
 	sourceProjectURLWasEmpty := pc.Project.URL == ""
@@ -498,6 +534,7 @@ func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, 
 		{name: "Replace system name", phase: phaseApplyTemplate, fn: func() { steps.ReplaceSystemName(cfg) }},
 		{name: "Update README", phase: phaseApplyTemplate, fn: func() { steps.UpdateReadme(cfg) }},
 		{name: "Write gh-optivem.yaml", phase: phaseApplyTemplate, fn: func() { steps.WriteOptivemYAML(cfg) }},
+		{name: "Write branching strategy", phase: phaseApplyTemplate, fn: func() { steps.WriteBranchingStrategy(cfg) }},
 		{name: "Write LICENSE", phase: phaseApplyTemplate, fn: func() { steps.WriteLicense(cfg) }},
 		{name: "Create SonarCloud projects", phase: phaseApplyTemplate, fn: func() { steps.CreateSonarCloudProjects(cfg, pc, sc) }},
 
@@ -546,6 +583,15 @@ func buildSteps(cfg *config.Config, pc *projectconfig.Config, gh *shell.GitHub, 
 		phase:     phasePushScaffold,
 		alwaysRun: true,
 		fn:        func() { steps.CommitAndPush(cfg, *failureNote) },
+	})
+
+	// After the push, so the default branch exists before every other branch is
+	// refused. failHard: init stops when the ruleset cannot be created.
+	allSteps = append(allSteps, stepDef{
+		name:     "Add trunk-only ruleset",
+		phase:    phasePushScaffold,
+		failHard: true,
+		fn:       func() { steps.AddTrunkOnlyRuleset(cfg) },
 	})
 
 	// Lint scaffolded workflows AFTER push so a broken scaffold lands on the
