@@ -137,6 +137,10 @@ func (i boardIssue) hasAnyLabel(names ...string) bool {
 	return false
 }
 
+// waitsForReporter reports whether the issue is fixed and only waits for the
+// person who reported it, so it is not started work even while In review.
+func (i boardIssue) waitsForReporter() bool { return i.hasAnyLabel("pending-verification") }
+
 // priority is the issue's lowest P0..P3 label; an issue with none is P2.
 func (i boardIssue) priority() string {
 	best := ""
@@ -323,11 +327,14 @@ func List(ctx context.Context, gh ghtracker.GhRunner, repo, status string, ignor
 
 // epicOrder maps each open sub-issue of the repo's epics to its epic (the
 // first in order wins) and returns the in-flight epic: the first with a
-// sub-issue of this repo In progress or In review. sorted is in list order.
+// sub-issue of this repo In progress or In review that does not wait for its
+// reporter. sorted is in list order.
 func epicOrder(ctx context.Context, gh ghtracker.GhRunner, repo string, sorted []boardIssue, ignore []string, warn func(string)) (map[string]string, string) {
 	status := map[string]string{}
 	for _, i := range sorted {
-		status[refOf(repo, i.Number)] = i.statusName()
+		if !i.waitsForReporter() {
+			status[refOf(repo, i.Number)] = i.statusName()
+		}
 	}
 	epicOf, inFlight := map[string]string{}, ""
 	for _, e := range sorted {
@@ -459,7 +466,8 @@ type Epic struct {
 
 // Epics returns the open `epic` issues of the repos, by priority label then
 // oldest across all of them; the first with a sub-issue In progress or In
-// review is in flight. Ready counts the open sub-issues in Todo with no open
+// review is in flight. A sub-issue that waits for its reporter counts as
+// neither. Ready counts the open sub-issues in Todo with no open
 // blocker. A repository or sub-issue list that cannot be read is an error. An
 // epic with an ignore label (any case) is left out, and a sub-issue with one is
 // in none of the counts but Ignored.
@@ -507,6 +515,7 @@ func Epics(ctx context.Context, gh ghtracker.GhRunner, repos, ignore []string) (
 				switch {
 				case strings.EqualFold(s.statusName(), NativeTodo) && !blocked:
 					e.Ready++
+				case s.waitsForReporter():
 				case strings.EqualFold(s.statusName(), NativeInProgress):
 					e.InProgress++
 				case strings.EqualFold(s.statusName(), NativeInReview):

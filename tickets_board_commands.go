@@ -173,8 +173,9 @@ what triage may add to the queue.
 The order is the priority label (P0 first; none counts as P2), then oldest. The
 places that epics' sub-issues take in that order go to the in-flight epic's
 sub-issues first: the first open epic issue with a sub-issue In progress or In
-review. If the sub-issues cannot be read, a warning says so and the plain order
-is kept.
+review. A sub-issue labelled pending-verification only waits for its reporter
+and does not count. If the sub-issues cannot be read, a warning says so and the
+plain order is kept.
 
 --ignore-label leaves out the issues with that label before the in-flight epic
 is picked: an epic with it is no epic here, and a sub-issue with it (and what is
@@ -251,7 +252,9 @@ current one), by priority label, then oldest, across all of them:
 
 ready counts the open sub-issues in Todo with no open blocker, blocked the open
 sub-issues with one. The in-flight epic (the first with a sub-issue In progress
-or In review) ends its line with "| in flight".
+or In review) ends its line with "| in flight". A sub-issue labelled
+pending-verification only waits for its reporter: it is neither in progress nor
+in review, and does not make its epic in flight.
 
 --ignore-label leaves out the epics with that label, and the sub-issues with it
 from every count, before the in-flight epic is picked.
