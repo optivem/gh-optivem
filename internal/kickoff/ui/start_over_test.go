@@ -198,7 +198,7 @@ func TestStartThePrototypeAgainOnThePage(t *testing.T) {
 	b.mustUpload(zipOf(t, "home.html", "my own"))
 	b.until(statusWaiting, kickoff.PhasePrototype)
 	v = b.yes()
-	if prototypeList(v.Prototype) != "General: home.html = home.html" || len(v.Messages) != 0 || v.PrototypeSet != 1 || v.StartOver || p.agents.ran() != ran {
+	if prototypeList(v.Prototype) != "General: home.html = home.html" || len(v.Messages) != 0 || v.PrototypeSet != 1 || v.StartOver || p.agents.ran() != ran+"\n"+kickoff.AgentRecognizer+": (none)" {
 		t.Fatalf("after starting again: %+v", v)
 	}
 	now := p.files()

@@ -203,9 +203,9 @@ func prepareRun(o Options, prog *Progress) (force Phase, stop bool, err error) {
 		return "", false, err
 	}
 	if placed {
-		err = recordPlaced(o.Layout, prog, o.MockupsAsIs)
+		err = recordPlaced(o, prog, o.MockupsAsIs)
 	} else {
-		err = useAsIs(o.Layout, prog, o.MockupsAsIs)
+		err = useAsIs(o, prog, o.MockupsAsIs)
 	}
 	if err != nil {
 		return "", false, err
@@ -316,6 +316,9 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 	if err := refuseMissingPrototype(o, prog, st.Status(ph)); err != nil {
 		return false, err
 	}
+	if err := recognizeFirst(ctx, o, prog, ph); err != nil {
+		return false, err
+	}
 
 	problem := "" // why the last answer did nothing, or what changed the files
 	for {
@@ -359,7 +362,13 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 				return false, err
 			}
 		}
-		reply, err := askReview(ctx, o, Review{Phase: ph, Files: shown, Unfinished: unfinished, Problem: problem})
+		again := false
+		if ph == PhasePrototype {
+			if again, err = CanRecognize(o.Layout); err != nil {
+				return false, err
+			}
+		}
+		reply, err := askReview(ctx, o, Review{Phase: ph, Files: shown, Unfinished: unfinished, Recognize: again, Problem: problem})
 		if err != nil {
 			return false, err
 		}
@@ -388,6 +397,11 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 				return false, err
 			} else if ok {
 				return false, approve(o, prog, ph)
+			}
+			continue
+		case AnswerRecognize:
+			if err := recognize(ctx, o, prog); err != nil {
+				return false, err
 			}
 			continue
 		case AnswerStartOver, AnswerReopen, AnswerRedoEverything:

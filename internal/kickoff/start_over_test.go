@@ -272,7 +272,7 @@ func TestStartOver_SwitchesToOwnMockups(t *testing.T) {
 		if err := Run(context.Background(), o); err != nil {
 			t.Fatal(err)
 		}
-		if got := names(treeOf(t, root), PrototypeDir+"/"); got != "home.png" || len(fa.ran) != 0 {
+		if got := names(treeOf(t, root), PrototypeDir+"/"); got != "home.png" || strings.Join(fa.ran, ",") != AgentRecognizer {
 			t.Fatalf("prototype %q, agents %v", got, fa.ran)
 		}
 		for _, want := range []string{"can't be used", "Review the prototype in docs/prototype/.", "What do you think of the prototype?"} {
@@ -346,7 +346,7 @@ func TestMockupStep_AsksAboutOwnMockups(t *testing.T) {
 		agents string
 	}{
 		"none":     {[]bool{false}, "y\n\n", AgentContextWriter + "," + AgentPrototyper},
-		"as is":    {[]bool{true, true}, folder + "\ny\n\n", AgentContextWriter},
+		"as is":    {[]bool{true, true}, folder + "\ny\n\n", AgentContextWriter + "," + AgentRecognizer},
 		"build on": {[]bool{true, false}, folder + "\ny\n\n", AgentContextWriter + "," + AgentPrototyper},
 		"stop":     {[]bool{true}, "\n", ""},
 	} {
@@ -378,7 +378,7 @@ func TestMockupsAsIs_WithoutATerminal(t *testing.T) {
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if got := treeOf(t, root)[PrototypeDir+"/index.html"]; got != "mine" || len(fa.ran) != 0 {
+	if got := treeOf(t, root)[PrototypeDir+"/index.html"]; got != "mine" || strings.Join(fa.ran, ",") != AgentRecognizer {
 		t.Fatalf("prototype %q, agents %v", got, fa.ran)
 	}
 }

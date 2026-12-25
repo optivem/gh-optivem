@@ -124,6 +124,8 @@ What do you think of the prototype?
 - Any text is feedback in plain language: type it straight after the `>`, e.g. `show the stock on the book page`. The agent changes the prototype and kickoff asks again, as often as you like. A bare `ok`, `n` or `no` is not feedback: kickoff asks again.
 - Enter stops, so you can review later. Run `gh optivem kickoff` again to come back to the same question.
 
+If you use your own mockups exactly as they are, no agent changes them. An agent only reads them and lists the use cases it recognizes in `docs/prototype/use-cases.json`, so with `--ui` you can follow those too. A click on a part without an `id`, or on an image, is then named in words instead of marked in yellow. If it recognizes none, kickoff says why: approve the mockups without the list, or answer `r` (**Try again** on the page) to let it look again.
+
 **4. Review the use case diagram**
 
 The agent derives the list of use cases from the approved prototype: for each one its area of the product, who starts it, which external systems it needs, and its screens. Kickoff draws a diagram of each area from that list, so the two always match. Check both in `docs/use-cases/use-cases.md`, and answer the same question. To change something, change the list or tell the agent: a change made in a diagram is replaced.

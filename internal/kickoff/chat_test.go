@@ -134,7 +134,7 @@ func TestReplacedPrototypeLoseTheirChat(t *testing.T) {
 			return Run(context.Background(), o)
 		}, false},
 		"own mockups placed": {func(o Options) error {
-			return recordPlaced(o.Layout, &Progress{Approvals: map[string]Approval{}}, true)
+			return recordPlaced(o, &Progress{Approvals: map[string]Approval{}}, true)
 		}, false},
 		"only feedback": {func(o Options) error {
 			o.Feedback = "add a footer"

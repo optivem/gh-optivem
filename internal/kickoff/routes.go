@@ -18,8 +18,8 @@ import (
 
 // RoutesFile lists the use cases of the prototype per kind of user, each with its
 // route: the screens and what is clicked on each. The prototype agent writes it; it
-// is approved and committed with the prototype. The user's own mockups that are
-// used as they are have none.
+// is approved and committed with the prototype. For the user's own mockups that
+// are used as they are, AgentRecognizer writes it, when it recognizes any.
 const RoutesFile = PrototypeDir + "/use-cases.json"
 
 const maxRoutes = 1 << 20
@@ -50,7 +50,7 @@ type RouteScreen struct {
 
 // RouteClick is one thing to click.
 type RouteClick struct {
-	Element string `json:"element"` // its id in the screen's HTML
+	Element string `json:"element"` // its id in the screen's HTML, "" when it has none
 	Label   string `json:"label"`   // what the user reads on it
 }
 
@@ -99,22 +99,23 @@ func parseRoutes(data []byte) (*Routes, error) {
 					return nil, fmt.Errorf("a step of the use case %q names no screen", u.Title)
 				}
 				for _, c := range s.Clicks {
-					if blank(c.Element) || blank(c.Label) {
-						return nil, fmt.Errorf("a click of the use case %q on %s has no element or no label", u.Title, s.Screen)
+					if blank(c.Label) {
+						return nil, fmt.Errorf("a click of the use case %q on %s has no label", u.Title, s.Screen)
 					}
 				}
 			}
 		}
 	}
 	if !found {
-		return nil, errors.New("it lists no use case")
+		return nil, errNoUseCase
 	}
 	return &r, nil
 }
 
 // CheckedRoutes returns the routes for a review, with what is wrong in them, one
 // sentence each. Without the file it returns nil; a file that can't be used is
-// one of the problems.
+// one of the problems. In the user's own mockups used as they are, a click on a
+// part without an id is no problem: it keeps only its label.
 func CheckedRoutes(l Layout) (*Routes, []string, error) {
 	r, err := ReadRoutes(l)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -123,13 +124,18 @@ func CheckedRoutes(l Layout) (*Routes, []string, error) {
 	if err != nil {
 		return nil, []string{err.Error()}, nil
 	}
-	problems, err := r.problems(l)
+	prog, err := LoadProgress(l)
+	if err != nil {
+		return nil, nil, err
+	}
+	problems, err := r.problems(l, prog.usedAsIs())
 	return r, problems, err
 }
 
 // problems names every screen and element of a route that the prototype doesn't
-// have, and every place where a route does not go on.
-func (r *Routes) problems(l Layout) ([]string, error) {
+// have, and every place where a route does not go on. With asIs a click whose
+// element is not there loses the element instead.
+func (r *Routes) problems(l Layout, asIs bool) ([]string, error) {
 	root, err := os.OpenRoot(l.Abs(PrototypeDir)) // a link can't lead outside
 	if err != nil {
 		return nil, err
@@ -182,8 +188,14 @@ func (r *Routes) problems(l Layout) ([]string, error) {
 				if err != nil {
 					return nil, err
 				}
-				for _, c := range s.Clicks {
-					if !have[c.Element] {
+				for j, c := range s.Clicks {
+					switch {
+					case have[c.Element]:
+					case asIs:
+						s.Clicks[j].Element = ""
+					case c.Element == "":
+						add("on the screen %s the click %q has no element.", file, c.Label)
+					default:
 						add("the screen %s has no element with the id %q (%s).", file, c.Element, c.Label)
 					}
 				}
@@ -250,9 +262,12 @@ func sayRouteProblems(o Options, ph Phase) error {
 	case len(problems) > 0:
 		fmt.Fprintf(o.Stdout, "Not right in the use cases of the prototype (the agent is told in the next round):\n  %s\n", strings.Join(problems, "\n  "))
 	case r == nil:
-		fmt.Fprintf(o.Stdout, "This prototype comes without a list of use cases (%s).\n", RoutesFile)
+		return sayNoUseCases(o)
 	}
-	return nil
+	if r == nil {
+		return nil // it can't be used, as said
+	}
+	return sayRecognized(o, r)
 }
 
 // lostRoutes says why the use cases of prototype the agent made or changed can't

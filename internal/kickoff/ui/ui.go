@@ -448,6 +448,8 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			return s.checkReopen(shown, req, r.Phase)
 		case req.Answer == answerStop && (chats || strings.TrimSpace(req.Text) == ""):
 			return nil
+		case req.Answer == answerRecognize && r.Recognize:
+			return nil
 		case (req.Answer == answerOver || req.Answer == answerEverything) && chats:
 			return nil // it lists the files as they are then
 		case req.Answer == answerFeedback && len(s.chat.ids(r.Phase, messageQueued)) > 0:
@@ -509,6 +511,8 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			return kickoff.Reply{}, err
 		}
 		return kickoff.Reply{Answer: kickoff.AnswerFeedback, Feedback: s.feedback}, nil
+	case answerRecognize:
+		return kickoff.Reply{Answer: kickoff.AnswerRecognize}, nil
 	case answerCommit:
 		s.stopped, s.commit = true, true
 		return kickoff.Reply{Answer: kickoff.AnswerCommitAndStop}, nil
@@ -756,7 +760,7 @@ func (s *session) submitLocked(r request) error {
 	// The question is gone until the flow shows what comes next. The content
 	// stays while the agent works on it.
 	next := view{Ask: s.view.Ask, Status: statusRunning, Phase: s.view.Phase, Steps: withStatus(s.view.Steps, s.view.Phase, statusRunning)}
-	if r.Answer == answerFeedback || r.Answer == answerRetry && s.view.Chat {
+	if r.Answer == answerFeedback || r.Answer == answerRecognize || r.Answer == answerRetry && s.view.Chat {
 		next.Prototype, next.Docs, next.Mark, next.Chat = s.view.Prototype, s.view.Docs, s.view.Mark, true
 		next.routesView, next.diagramPages = s.view.routesView, s.view.diagramPages
 	}
@@ -913,6 +917,9 @@ var agentPhases = map[string]kickoff.Phase{
 }
 
 func (a shownAgents) Run(ctx context.Context, name string, vars map[string]string) error {
+	if name == kickoff.AgentRecognizer {
+		return a.recognize(ctx, vars)
+	}
 	ph, ok := agentPhases[name]
 	if !ok {
 		return fmt.Errorf("the review page does not know the agent %q: this is a bug", name)

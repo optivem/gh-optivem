@@ -173,7 +173,7 @@ func TestOwnMockupsAsIsNeedNoUseCases(t *testing.T) {
 	o.Description = DescriptionInput{Text: goodDescription}
 	o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
 	run(t, o)
-	if !strings.Contains(out.String(), "without a list of use cases") {
+	if !strings.Contains(out.String(), "No use cases were recognized") {
 		t.Errorf("output: %s", &out)
 	}
 }
@@ -214,10 +214,11 @@ func TestALostListStaysAnErrorAfterARestart(t *testing.T) {
 			if own {
 				o.FromScratch, o.Redo, o.Yes = true, PhasePrototype, true
 				o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
+				c.noRoutes, c.edit = true, func() {}
 				run(t, o)
 				o.FromScratch, o.Redo, o.Yes, o.Mockups, o.MockupsAsIs = false, "", false, "", false
-				if len(c.runs) != 1 {
-					t.Fatal("an agent ran on prototype that are used as they are")
+				if len(c.runs) != 2 || !strings.Contains(c.last().Prompt, "Recognize the use cases") {
+					t.Fatal("only the agent that looks for the use cases runs on mockups that are used as they are")
 				}
 			}
 			c.noRoutes = true

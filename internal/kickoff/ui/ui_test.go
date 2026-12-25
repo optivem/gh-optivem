@@ -54,6 +54,9 @@ type fakeAgents struct {
 	live    *liveAgent    // when set, the next run takes messages while it works
 	remove  string        // a prototype the prototype agent deletes
 	context string        // the system context its agent writes, instead of contextFile
+	// recognized is the list of use cases that is recognized in own mockups; ""
+	// writes none.
+	recognized string
 }
 
 func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]string) error {
@@ -61,6 +64,7 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 	f.runs = append(f.runs, name+": "+vars["feedback"])
 	n, err, gate := len(f.runs), f.fail, f.gate
 	replies, remove, live, linger, finish, systemContext := f.replies, f.remove, f.live, f.linger, f.finish, f.context
+	recognized := f.recognized
 	f.fail, f.replies, f.remove, f.live, f.linger, f.finish = nil, "", "", nil, nil, false
 	f.mu.Unlock()
 	if live != nil {
@@ -98,6 +102,10 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 			if err := os.Remove(filepath.Join(f.root, "docs", "prototype", remove)); err != nil {
 				f.t.Error(err)
 			}
+		}
+	case kickoff.AgentRecognizer:
+		if recognized != "" {
+			write(f.t, f.root, kickoff.RoutesFile, recognized)
 		}
 	case kickoff.AgentDiagramWriter:
 		write(f.t, f.root, "docs/use-cases/use-cases.md", useCaseList)

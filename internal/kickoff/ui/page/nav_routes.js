@@ -37,19 +37,25 @@ const routes = {
     this.drawNav();
   },
 
+  // refresh is for a state with the same prototype.
+  refresh(state) {
+    if (recognizeKey(state) === recognizeKey(this.state)) return;
+    this.state = state;
+    this.drawNav();
+  },
+
   drawNav() {
     const { routes: found, routeProblems: problems, prototype } = this.state;
     prototypeNav.draw(prototype, this.view.open);
     prototypeNav.mark(place?.file);
     this.entries = [];
-    const top = [];
+    const top = aboutUseCases(this.state);
     if (problems?.length) {
       top.push(h("div", { className: "warn" }, h("strong", {}, "The use cases don't fit the prototype"),
         h("ul", {}, problems.map((p) => h("li", {}, p))),
-        button("Ask the agent to fix it", () => startMessage("Fix the routes of the use cases."))));
+        recognizeAgain(this.state, "Look for the use cases again") || button("Ask the agent to fix it", () => startMessage("Fix the routes of the use cases."))));
     }
     if (!found) {
-      if (!problems?.length) top.push(h("p", { className: "soft" }, "This prototype comes without a list of use cases."));
       $("nav").replaceChildren(...top, ...$("nav").children);
       return;
     }
@@ -62,7 +68,7 @@ const routes = {
     toggle.setAttribute("role", "group");
     toggle.setAttribute("aria-label", "List by");
     top.push(toggle);
-    $("nav").replaceChildren(...top, ...(this.list === "uses" ? [...progressSummary(), ...this.uses(found)] : $("nav").children));
+    $("nav").replaceChildren(...top, ...(this.list === "uses" ? [...progressSummary(), ...this.uses(found), ...underUseCases(this.state, (file) => prototypeNav.entries.get(file))] : $("nav").children));
     this.mark();
   },
 
@@ -143,16 +149,33 @@ const routes = {
     this.drawPath();
   },
 
-  // next is what to click now, or null.
+  // ahead is what to click now on the open screen, up to the first click that
+  // can be marked: one on a part without an id is only named, and nothing tells
+  // when the user did it.
+  ahead() {
+    if (!this.now() || this.off || this.ended() || screenOf(this.chosen.route[this.at]).file !== place?.file) return [];
+    const { route } = this.chosen, clicks = [];
+    for (let at = this.at, from = this.click; at < route.length && screenOf(route[at]).file === place.file; at++, from = 0) {
+      for (let click = from; click < this.clicksAt(at).length; click++) {
+        clicks.push({ ...this.clicksAt(at)[click], at, click });
+        if (clicks.at(-1).element) return clicks;
+      }
+    }
+    return clicks;
+  },
+
+  // next is the click to mark, or null.
   next() {
-    if (!this.now() || this.off || this.ended() || screenOf(this.chosen.route[this.at]).file !== place?.file) return null;
-    return this.clicksAt(this.at)[this.click] || null;
+    const click = this.ahead().at(-1);
+    return click?.element ? click : null;
   },
 
   // clicked is told that the marked element was clicked. The last click of a
   // screen is done when the next screen opens: a form can refuse it.
   clicked(element) {
-    if (this.next()?.element !== element) return;
+    const next = this.next();
+    if (!next || next.element !== element) return;
+    Object.assign(this, { at: next.at, click: next.click });
     const { route } = this.chosen, last = this.at === route.length - 1;
     if (last || this.click + 1 < this.clicksAt(this.at).length) this.click++;
     else if (screenOf(route[this.at + 1]).file === place.file) { this.at++; this.click = 0; }
@@ -205,10 +228,15 @@ const routes = {
   tellNext(about) {
     const use = this.now();
     if (!use) { this.said = ""; return; }
-    const next = this.next(), after = use.route[this.at + 1];
+    const ahead = this.ahead(), after = use.route[this.at + 1];
     if (!use.route.length) about.textContent = "This use case has no route yet.";
     else if (this.ended()) about.textContent = "That is the whole use case. Is anything missing?";
-    else if (next) about.replaceChildren("Next: click ", h("mark", {}, next.label));
+    else if (ahead.at(-1)?.element) about.replaceChildren("Next: click ", ...ahead.flatMap((c) => (c.element ? [h("mark", {}, c.label)] : [h("strong", {}, c.label), ", then "])));
+    else if (ahead.length) {
+      const then = use.route.slice(this.at).find((s) => screenOf(s).file !== place.file);
+      about.replaceChildren("Next: click ", ...ahead.flatMap((c, i) => [i ? ", then " : "", h("strong", {}, c.label)]),
+        then ? `. If that does not open ${titleOfPage(screenOf(then).file)}, choose it above.` : ". That is the end of this use case.");
+    }
     else if (this.off || screenOf(use.route[this.at]).file !== place?.file || !after) about.textContent = "You left this use case. Click one of its screens to go back.";
     else about.textContent = `Next: go to ${titleOfPage(screenOf(after).file)}. The use case does not say what to click.`;
     if (about.textContent !== this.said) say(this.said = about.textContent);

@@ -30,13 +30,14 @@ const agentsDir = "runtime/agents/kickoff"
 const (
 	AgentContextWriter = "system-context-writer"
 	AgentPrototyper    = "ux-prototyper"
+	AgentRecognizer    = "use-case-recognizer"
 	AgentDiagramWriter = "use-case-diagram-writer"
 	AgentUseCaseWriter = "use-case-writer"
 	AgentStoryWriter   = "story-writer"
 )
 
 // AgentNames lists every agent of kickoff and `gh optivem use-case`.
-var AgentNames = []string{AgentContextWriter, AgentPrototyper, AgentDiagramWriter, AgentUseCaseWriter, AgentStoryWriter}
+var AgentNames = []string{AgentContextWriter, AgentPrototyper, AgentRecognizer, AgentDiagramWriter, AgentUseCaseWriter, AgentStoryWriter}
 
 // agentWriteScope is where each agent of kickoff may write, as repo-relative slash-form
 // paths: a folder ends in "/", anything else is that one file. A run that
@@ -46,6 +47,7 @@ func agentWriteScope(l Layout) map[string][]string {
 	return map[string][]string{
 		AgentContextWriter: {l.ContextFile(), AgentReplies},
 		AgentPrototyper:    {PrototypeDir + "/", AgentReplies},
+		AgentRecognizer:    {RoutesFile},
 		AgentDiagramWriter: {l.DiagramFile(), AgentReplies},
 	}
 }

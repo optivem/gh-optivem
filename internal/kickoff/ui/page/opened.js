@@ -22,7 +22,7 @@ function shownState(state) {
   }
   if (openedAt !== questionOf(state)) loadStep(opened.phase); // its files may be others now
   const change = Boolean(state.reopen) && stepIn(state, opened.phase)?.status === "done";
-  return { ...state, docs: null, prototype: null, written: null, routes: null, routeProblems: null, pages: null, context: null,
+  return { ...state, docs: null, prototype: null, written: null, routes: null, routeProblems: null, recognize: false, notRecognized: "", rest: null, pages: null, context: null,
     agentSteps: null, ended: "", took: 0, ...opened, opened: true, change,
     status: state.status === "running" ? "running" : "waiting", chat: change && chatSteps.includes(opened.phase),
     describe: false, question: "", askZip: false, startOver: false, notes: "", files: null, next: null };

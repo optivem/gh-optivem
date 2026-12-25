@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
@@ -87,8 +88,9 @@ func installMockups(l Layout, staged string) error {
 	return nil
 }
 
-// sameFiles reports whether two folders hold the same files (same relative
-// paths, same bytes), system files aside.
+// sameFiles reports whether the mockups in a are the ones in b (same relative
+// paths, same bytes), system files aside. A list of use cases that only b has
+// was made from them.
 func sameFiles(a, b string) (bool, error) {
 	contents := func(dir string) (map[string]string, error) {
 		files, err := folderFiles(dir)
@@ -110,6 +112,9 @@ func sameFiles(a, b string) (bool, error) {
 		return false, err
 	}
 	y, err := contents(b)
+	if list := path.Base(RoutesFile); x[list] == "" {
+		delete(y, list)
+	}
 	return maps.Equal(x, y), err
 }
 

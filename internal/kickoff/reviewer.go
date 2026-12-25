@@ -36,6 +36,9 @@ const (
 	// asked about the files it deletes. When the user answers no or goes back,
 	// nothing is changed and the same question is asked again.
 	AnswerRedoEverything
+	// AnswerRecognize lets the agent look for the use cases in the user's own
+	// mockups again. Only given when Review.Recognize is true.
+	AnswerRecognize
 )
 
 // ErrBack is what Options.Confirm returns when the user leaves the questions
@@ -62,6 +65,8 @@ type Review struct {
 	Files []string
 	// Unfinished names what AnswerCommitAndStop commits, like Files.
 	Unfinished []string
+	// Recognize is true when AnswerRecognize can be given.
+	Recognize bool
 	// Problem is why the last answer to this checkpoint did nothing, "" when
 	// there is none.
 	Problem string
@@ -108,6 +113,9 @@ func (t terminalReviewer) Review(_ context.Context, r Review) (Reply, error) {
 	if r.UseCase == "" {
 		question = approvalQuestion(r.Phase, r.Commits)
 	}
+	if r.Recognize {
+		question = strings.Replace(question, "  Enter ", "  r            let the agent look for the use cases in your mockups again\n  Enter ", 1)
+	}
 	for {
 		fmt.Fprint(t.o.Stdout, question)
 		line, err := readAnswer(t.o)
@@ -116,6 +124,8 @@ func (t terminalReviewer) Review(_ context.Context, r Review) (Reply, error) {
 		}
 		kind, text := parseAnswer(line)
 		switch {
+		case r.Recognize && strings.EqualFold(line, "r"):
+			return Reply{Answer: AnswerRecognize}, nil
 		case kind == answerStop:
 			return Reply{Answer: AnswerStop}, nil
 		case kind == answerApprove:

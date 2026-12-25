@@ -42,6 +42,9 @@ type Progress struct {
 	// also in a run that failed, so they must have RoutesFile. The user's own
 	// prototype used as they are need none.
 	PrototypeByAgent bool `yaml:"prototype-by-agent,omitempty"`
+	// UseCasesByAgent records that RoutesFile was recognized in the user's own
+	// mockups, so the agent may write it again. Without it the file is the user's.
+	UseCasesByAgent bool `yaml:"use-cases-by-agent,omitempty"`
 	// Outdated lists the phases whose output on disk was made from a prototype
 	// that was replaced since: their agent runs again.
 	Outdated []Phase `yaml:"outdated,omitempty"`

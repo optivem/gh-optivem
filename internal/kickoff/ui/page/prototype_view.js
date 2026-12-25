@@ -151,7 +151,7 @@ function prototypeView(state) {
   addEventListener("message", hear);
 
   function update(next) {
-    if (next.mark === mark) { tell(); return; }
+    if (next.mark === mark) { routes.refresh(next); tell(); return; }
     // The agent, or the user in an editor, changed the prototype.
     mark = next.mark;
     routes.draw(next, { open: (page) => { find = null; open(page); }, use: () => setMode(false), tell: () => tell() });

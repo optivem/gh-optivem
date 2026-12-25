@@ -23,7 +23,7 @@ func checkMockupFlags(o Options) error {
 	case o.Mockups == "":
 		return errors.New("--mockups-as-is needs --mockups <folder or .zip file>")
 	case o.Feedback != "":
-		return errors.New("--mockups-as-is runs no agent, so --feedback can't be used with it")
+		return errors.New("--mockups-as-is keeps your mockups as they are, so --feedback can't be used with it")
 	case o.Redo != "" && !o.FromScratch:
 		return errors.New("--mockups-as-is replaces the prototype: with --redo prototype, add --from-scratch")
 	}
@@ -127,12 +127,16 @@ func offerOwnMockups(o Options, prog *Progress) (stop bool, err error) {
 		return false, errors.Join(err, m.discard())
 	}
 	fmt.Fprintf(o.Stdout, "Copied your mockups to %s/.\n", PrototypeDir)
-	return false, recordPlaced(o.Layout, prog, m.asIs)
+	return false, recordPlaced(o, prog, m.asIs)
 }
 
 // recordPlaced records that the user's mockups were put where there were none,
 // ready for approval when they are used as they are.
-func recordPlaced(l Layout, prog *Progress, asIs bool) error {
+func recordPlaced(o Options, prog *Progress, asIs bool) error {
+	l := o.Layout
+	if err := forgetRecognition(o); err != nil {
+		return err
+	}
 	if err := dropPrototypeSession(l); err != nil { // it knows another prototype
 		return err
 	}
@@ -147,10 +151,19 @@ func recordPlaced(l Layout, prog *Progress, asIs bool) error {
 	return prog.Save(l)
 }
 
-// useAsIs records that the prototype is ready for approval without an agent.
-func useAsIs(l Layout, prog *Progress, asIs bool) error {
-	if !asIs || prog.PrototypeGenerated && !prog.PrototypeByAgent {
+// useAsIs records that the prototype is ready for approval without an agent
+// that changes it. Asking for it again also looks for the use cases again when
+// the last search found none.
+func useAsIs(o Options, prog *Progress, asIs bool) error {
+	l := o.Layout
+	if !asIs {
 		return nil
+	}
+	if prog.usedAsIs() {
+		return removeFile(l, notRecognized)
+	}
+	if err := forgetRecognition(o); err != nil {
+		return err
 	}
 	prog.PrototypeGenerated, prog.PrototypeByAgent = true, false
 	return prog.Save(l)
@@ -235,6 +248,9 @@ func tryStartOver(o Options, prog *Progress) (done bool, err error) {
 		}
 		if !ok || stop {
 			return false, nil
+		}
+		if err := forgetRecognition(o); err != nil { // before others take their place
+			return false, err
 		}
 		err = replacePrototype(o, prog, m, false, seen)
 		if err == nil {
