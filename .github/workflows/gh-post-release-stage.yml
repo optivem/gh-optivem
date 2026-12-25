@@ -9,7 +9,10 @@ jobs:
     name: Install latest version (${{ matrix.os }})
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macos-latest is left out: GitHub often has no free macOS arm64 machine, which cancelled this job in 6 of 18
+        # releases and turned the release red (optivem/gh-optivem#661). The macOS builds are still published. To check them again:
+        # os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
