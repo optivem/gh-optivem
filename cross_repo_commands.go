@@ -1115,7 +1115,14 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 	} else {
 		// Not --only: git refuses it during a merge, and it would drop a mode
 		// staged with core.filemode=false.
-		err = commitIndex(repo, private, commitMessage(msg, opts.Trailers))
+		// A copy, because a hook that runs git add changes the index git commits
+		// from, and unstageOwn needs to know what this command staged.
+		toCommit, cerr := copyIndex(private)
+		if cerr != nil {
+			return false, fmt.Errorf("copying the index to commit in %s: %w", repo, cerr)
+		}
+		defer os.Remove(toCommit)
+		err = commitIndex(repo, toCommit, commitMessage(msg, opts.Trailers))
 	}
 	if err != nil {
 		return false, err

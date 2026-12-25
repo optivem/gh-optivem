@@ -661,6 +661,7 @@ func TestCommit_PathsNotCommittedKeepsWhatAnotherProcessStaged(t *testing.T) {
 		{"declined", func() (bool, error) { return false, nil }, ""},
 		{"confirm fails", func() (bool, error) { return false, refuse }, ""},
 		{"commit fails", func() (bool, error) { return true, nil }, "#!/bin/sh\nexit 1\n"},
+		{"hook stages, then fails", func() (bool, error) { return true, nil }, "#!/bin/sh\necho formatted > edited.txt\ngit add edited.txt\nexit 1\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, repo, _ := syncClones(t, "")
