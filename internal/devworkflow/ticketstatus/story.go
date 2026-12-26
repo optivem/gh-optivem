@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -107,6 +108,78 @@ func RecordedTests(comments []tracker.Comment) (names []string, ok bool) {
 		return nil, false
 	}
 	return tracker.ParseStoryTests(c.Body)
+}
+
+// TicketTests is a ticket and the lines of its Story tests comment.
+type TicketTests struct {
+	Ref   Ref
+	Tests []string
+}
+
+// Records reports whether the ticket's Story tests comment names the failing
+// test, and whether a line that does also carries the test's class or file
+// (qualified): a bare name may be another class's test.
+func (t TicketTests) Records(test FailedTest) (matches, qualified bool) {
+	for _, line := range t.Tests {
+		// One failing test spans one class, so MatchRecorded has no ambiguity to report.
+		if m, err := MatchRecorded([]FailedTest{test}, line); err != nil || len(m) == 0 {
+			continue
+		}
+		matches = true
+		if tracker.ParseStoryTest(line).Class != "" {
+			return true, true
+		}
+	}
+	return matches, false
+}
+
+// AllRecordedTests returns every ticket of repo ("owner/name"), open or
+// closed, that has a Story tests comment, by ticket number: whose test is it
+// (optivem/gh-optivem#559). A failed or unparseable listing is an error,
+// never an empty list.
+func AllRecordedTests(ctx context.Context, gh ghtracker.GhRunner, repo string) ([]TicketTests, error) {
+	owner, name, ok := splitRepo(repo)
+	if !ok {
+		return nil, fmt.Errorf("ticketstatus: list the recorded tests: repo must be owner/repo, got %q", repo)
+	}
+	if gh == nil {
+		gh = ghtracker.DefaultRunner()
+	}
+	out, err := gh.Run(ctx, "api", "--paginate", "repos/"+repo+"/issues/comments?sort=created&direction=asc&per_page=100",
+		"--jq", `.[] | select((.body // "") | contains("`+tracker.StoryTestsHeading+`")) | {issue_url, body}`)
+	if err != nil {
+		return nil, fmt.Errorf("ticketstatus: list the recorded tests of %s: %w", repo, err)
+	}
+	byTicket := map[int]TicketTests{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		var c struct {
+			IssueURL string `json:"issue_url"`
+			Body     string `json:"body"`
+		}
+		if err := json.Unmarshal([]byte(line), &c); err != nil {
+			return nil, fmt.Errorf("ticketstatus: parse the comments of %s: %w", repo, err)
+		}
+		tests, ok := tracker.ParseStoryTests(c.Body)
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(c.IssueURL[strings.LastIndex(c.IssueURL, "/")+1:])
+		if err != nil {
+			return nil, fmt.Errorf("ticketstatus: list the recorded tests of %s: bad issue URL %q", repo, c.IssueURL)
+		}
+		// The first one is the ticket's (tracker.FindStoryTests).
+		if _, seen := byTicket[n]; !seen {
+			byTicket[n] = TicketTests{Ref: Ref{Owner: owner, Repo: name, Number: n}, Tests: tests}
+		}
+	}
+	all := make([]TicketTests, 0, len(byTicket))
+	for _, n := range slices.Sorted(maps.Keys(byTicket)) {
+		all = append(all, byTicket[n])
+	}
+	return all, nil
 }
 
 // CountAcceptanceFailed counts the failed acceptance runs that sent the story

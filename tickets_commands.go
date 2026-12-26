@@ -9,6 +9,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,7 +99,11 @@ tests passed, that has none, or that an earlier successful run verified is left
 alone, with a line saying why.
 
 A failing test that no ticket in the run owns is a regression: one Bug
-"Regression: <tests>" (labels regression and P0, status Ready) is filed.
+"Regression: <tests>" (labels regression and P0, status Ready) is filed. It
+names each test with the story that recorded it, and every user story that
+entered the run, read from the stories' status, never from commits. It is
+filed before any ticket moves; when the stories can't be read, the command
+stops with an error naming the run and files nothing.
 
 A testcase matches a recorded test name when the name equals it, or equals it
 once its parameters ("(...)", "[n]"), its class prefix ("Ns.Class.") or its
@@ -270,19 +275,19 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 	}
 	since, err := acceptanceSince(d, opts)
 	if err != nil {
-		return err
+		return storiesReadError(opts, err)
 	}
 	messages, err := d.commitMessages(since)
 	if err != nil {
-		return err
+		return storiesReadError(opts, err)
 	}
 	refs, err := ticketstatus.ParseRefs(messages, d.repo)
 	if err != nil {
-		return err
+		return storiesReadError(opts, err)
 	}
 	refs, err = withOpenInAcceptance(ctx, d, refs)
 	if err != nil {
-		return err
+		return storiesReadError(opts, err)
 	}
 	if len(refs) == 0 && opts.Action != "fail" {
 		fmt.Fprintln(d.out, "No ticket refs in the commit messages and no story In Acceptance: nothing to do.")
@@ -291,13 +296,23 @@ func acceptanceRun(ctx context.Context, d *acceptanceDeps, opts acceptanceOption
 	var stories []acceptanceStory
 	for _, ref := range refs {
 		if err := applyAcceptanceRef(ctx, d, ref, opts, &stories); err != nil {
-			return err
+			return storiesReadError(opts, err)
 		}
 	}
 	if opts.Action == "fail" {
 		return failStories(ctx, d, opts, failed, stories)
 	}
 	return nil
+}
+
+// storiesReadError names the run whose stories fail could not read: it then
+// files no regression Bug, never one with an empty or partial list
+// (optivem/gh-optivem#559). start and pass keep the error as it is.
+func storiesReadError(opts acceptanceOptions, err error) error {
+	if opts.Action != "fail" {
+		return err
+	}
+	return fmt.Errorf("tickets acceptance fail: can't read the stories of the run %s, so nothing was filed or moved: %w", opts.RunURL, err)
 }
 
 // readFailedTests reads the failing tests of a failed run from its JUnit
@@ -545,7 +560,9 @@ func applyPlainTicket(ctx context.Context, d *acceptanceDeps, ref ticketstatus.R
 // goes back to Code In Progress, the others stay In Acceptance. A plain ticket
 // with a failing test goes back to Ready, the others are left alone
 // (optivem/gh-optivem#535). Failing tests no ticket owns file one regression
-// Bug. Every comment is read before any ticket moves.
+// Bug. Every comment is read before any ticket moves, and the Bug is filed
+// first: a run that stops in between leaves every story In Acceptance, so its
+// re-run still names them all (optivem/gh-optivem#559).
 //
 // A re-run of the same workflow run (same run URL) changes nothing twice
 // (optivem/gh-optivem#400): a story whose comments already record this run's
@@ -565,7 +582,7 @@ func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions,
 	for _, s := range stories {
 		comments, err := ticketstatus.Comments(ctx, d.gh, s.ref)
 		if err != nil {
-			return err
+			return storiesReadError(opts, err)
 		}
 		recorded := ticketstatus.AcceptanceFailedFor(comments, opts.RunURL)
 		if s.plain {
@@ -613,6 +630,18 @@ func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions,
 			unmatched = append(unmatched, f)
 		}
 	}
+	if len(unmatched) > 0 {
+		// Every story In Acceptance, or already sent back by this run.
+		var entered []ticketstatus.Ref
+		for _, j := range all {
+			if !j.plain {
+				entered = append(entered, j.ref)
+			}
+		}
+		if err := fileRegression(ctx, d, opts, unmatched, entered); err != nil {
+			return err
+		}
+	}
 	for _, j := range all {
 		if j.recorded {
 			fmt.Fprintf(d.out, "%s already records this run's failure (%s): nothing more to do\n", j.ref, opts.RunURL)
@@ -636,9 +665,6 @@ func failStories(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions,
 		if err := send(ctx, d, opts, j.ref, j.closed, j.tests, j.sendBacks+1); err != nil {
 			return err
 		}
-	}
-	if len(unmatched) > 0 {
-		return fileRegression(ctx, d, opts, unmatched)
 	}
 	return nil
 }
@@ -703,15 +729,21 @@ const (
 	p0Label         = "P0"
 )
 
-// fileRegression files one Bug for the failing tests no ticket owns.
+// fileRegression files one Bug for the failing tests no ticket in the run
+// owns. It names each test's own story and the stories that entered the run,
+// one of which broke it (optivem/gh-optivem#559).
 // A regression Bug already open for this run (a re-run of the same workflow
 // run, optivem/gh-optivem#400) is not filed again.
-func fileRegression(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, tests []ticketstatus.FailedTest) error {
+func fileRegression(ctx context.Context, d *acceptanceDeps, opts acceptanceOptions, tests []ticketstatus.FailedTest, entered []ticketstatus.Ref) error {
 	if ref, found, err := ticketstatus.OpenRegressionForRun(ctx, d.gh, d.repo, opts.RunURL); err != nil {
 		return err
 	} else if found {
 		fmt.Fprintf(d.out, "%s is already filed for this run (%s): no second regression bug\n", ref, opts.RunURL)
 		return nil
+	}
+	recorded, err := ticketstatus.AllRecordedTests(ctx, d.gh, d.repo)
+	if err != nil {
+		return storiesReadError(opts, err)
 	}
 	if err := ticketstatus.EnsureLabel(ctx, d.gh, d.repo, regressionLabel, "b60205", "A test that passed before fails"); err != nil {
 		return err
@@ -725,10 +757,11 @@ func fileRegression(ctx context.Context, d *acceptanceDeps, opts acceptanceOptio
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s failed on tests no ticket in it owns:\n\n", ticketstatus.RegressionRunPrefix, opts.RunURL)
-	for _, n := range names {
-		fmt.Fprintf(&b, "- `%s`\n", n)
+	for i, t := range tests {
+		fmt.Fprintf(&b, "- `%s`: %s\n", names[i], testOwners(t, recorded, d.repo))
 	}
-	b.WriteString("\nThey are on no ticket's Story tests list, so a change broke behaviour that worked before.\n")
+	b.WriteString("\nEach test is followed by the user story its criterion belongs to. A change in this run broke behaviour that worked before.\n\n")
+	b.WriteString(enteredStories(entered))
 	ref, err := ticketstatus.CreateIssue(ctx, d.gh, d.repo, ticketstatus.NewIssue{
 		Title:  regressionTitle(names),
 		Body:   b.String(),
@@ -743,6 +776,45 @@ func fileRegression(ctx context.Context, d *acceptanceDeps, opts acceptanceOptio
 	}
 	fmt.Fprintf(d.out, "%s filed: regression in %s -> %s\n", ref, strings.Join(names, ", "), ticketstatus.StatusReady)
 	return nil
+}
+
+// testOwners names the tickets whose Story tests comment records the failing
+// test, or says that none does. One that records only the test's name counts
+// only when none records its class too, and is marked as such.
+func testOwners(test ticketstatus.FailedTest, recorded []ticketstatus.TicketTests, repo string) string {
+	var certain, byName []string
+	for _, r := range recorded {
+		switch matches, qualified := r.Records(test); {
+		case qualified:
+			certain = append(certain, r.Ref.String())
+		case matches:
+			byName = append(byName, r.Ref.String())
+		}
+	}
+	switch {
+	case len(certain) > 0:
+		return strings.Join(certain, ", ")
+	case len(byName) > 0:
+		return strings.Join(byName, ", ") + " (matched on the test's name only: its list records no class)"
+	}
+	return "no Story tests list in " + repo + " names it"
+}
+
+// enteredStories lists the stories that entered the run, by ticket number.
+func enteredStories(refs []ticketstatus.Ref) string {
+	if len(refs) == 0 {
+		return "No user story entered this run.\n"
+	}
+	refs = slices.Clone(refs)
+	slices.SortFunc(refs, func(a, b ticketstatus.Ref) int {
+		return cmp.Or(cmp.Compare(a.Owner+"/"+a.Repo, b.Owner+"/"+b.Repo), cmp.Compare(a.Number, b.Number))
+	})
+	var b strings.Builder
+	b.WriteString("User stories that entered this run, one of which may be the cause:\n\n")
+	for _, r := range refs {
+		fmt.Fprintf(&b, "- %s\n", r)
+	}
+	return b.String()
 }
 
 // regressionTitle is "Regression: <tests>", the first three named and the

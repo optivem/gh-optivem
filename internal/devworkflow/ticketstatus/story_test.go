@@ -129,3 +129,42 @@ func TestOpenRegressionForRun(t *testing.T) {
 		t.Error("a failed listing must be an error")
 	}
 }
+
+// Every ticket's recorded tests come from one listing of the repo's comments:
+// the first Story tests comment of each ticket, and a failed or unparseable
+// listing is an error, never "none" (optivem/gh-optivem#559).
+func TestAllRecordedTests(t *testing.T) {
+	comment := func(n, test string) string {
+		return `{"issue_url":"https://api.github.com/repos/o/r/issues/` + n + `","body":"### Story tests\n\n` + "```text" + `\n` + test + `\n` + "```" + `\n"}`
+	}
+	gh := &fakeGh{t: t}
+	gh.on("repos/o/r/issues/comments?", comment("12", "a.Cart#adds")+"\n"+comment("3", "pays")+"\n"+comment("12", "a.Cart#later")+"\n"+
+		`{"issue_url":"https://api.github.com/repos/o/r/issues/4","body":"see ### Story tests"}`, nil)
+	got, err := AllRecordedTests(context.Background(), gh, "o/r")
+	if err != nil || len(got) != 2 || got[0].Ref != (Ref{"o", "r", 3}) || got[1].Ref != (Ref{"o", "r", 12}) || len(got[1].Tests) != 1 {
+		t.Fatalf("got %+v %v", got, err)
+	}
+	for _, tc := range []struct {
+		of                 TicketTests
+		test               FailedTest
+		matches, qualified bool
+	}{
+		{got[1], FailedTest{Classname: "a.Cart", Name: "adds"}, true, true},
+		{got[1], FailedTest{Classname: "a.Other", Name: "adds"}, false, false},
+		{got[0], FailedTest{Classname: "a.Any", Name: "pays"}, true, false},
+	} {
+		if m, q := tc.of.Records(tc.test); m != tc.matches || q != tc.qualified {
+			t.Errorf("%v records %v = %v %v", tc.of, tc.test, m, q)
+		}
+	}
+	for _, bad := range []struct {
+		out string
+		err error
+	}{{"", errors.New("gh api: HTTP 502")}, {"not json", nil}} {
+		gh = &fakeGh{t: t}
+		gh.on("repos/o/r/issues/comments?", bad.out, bad.err)
+		if got, err := AllRecordedTests(context.Background(), gh, "o/r"); err == nil {
+			t.Errorf("%+v: want an error, got %v", bad, got)
+		}
+	}
+}

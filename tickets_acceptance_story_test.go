@@ -105,6 +105,18 @@ func (f *storyGh) Run(_ context.Context, args ...string) ([]byte, error) {
 		}
 		return nil, errors.New("gh api: HTTP 404: Not Found")
 	}
+	if strings.Contains(line, "repos/o/r/issues/comments?") {
+		var lines []string
+		for n := 1; n <= 200; n++ {
+			if s := f.issues[n]; s != nil {
+				for _, c := range s.comments {
+					b, _ := json.Marshal(map[string]any{"issue_url": fmt.Sprintf("https://api.github.com/repos/o/r/issues/%d", n), "body": c})
+					lines = append(lines, string(b))
+				}
+			}
+		}
+		return []byte(strings.Join(lines, "\n")), nil
+	}
 	n, s := f.issue(line)
 	if s == nil {
 		return nil, errors.New("gh api: HTTP 404: Not Found")
@@ -535,5 +547,103 @@ func TestAcceptanceFailVerifiedPlainTicketsTestIsARegression(t *testing.T) {
 	}
 	if len(gh.created) != 1 || !strings.Contains(gh.created[0], "shouldPlaceOrder") {
 		t.Errorf("created %v", gh.created)
+	}
+}
+
+// The regression Bug names each failing test's own story and every story that
+// entered the run, by status (optivem/gh-optivem#559).
+func TestAcceptanceFailRegressionNamesTheTestsStoryAndTheRunsStories(t *testing.T) {
+	gh := &storyGh{issues: map[int]*fakeStory{
+		1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("Shop.AcceptanceTests.OrderTests#ShouldApplyDiscount")}}, // sent back
+		2: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("ShouldShipOrder")}},                                     // in no commit
+		3: {labels: []string{"status:code-in-progress"}},                                                                                           // in a commit, not in the run
+		4: {closed: true, comments: []string{storyTests("Shop.AcceptanceTests.OrderTests#ShouldRefundOrder")}},                                     // shipped earlier
+		5: {closed: true, comments: []string{storyTests("Shop.AcceptanceTests.OtherTests#ShouldRefundOrder")}},                                     // same name, other class
+		6: {closed: true, comments: []string{storyTests("ShouldRefundOrder")}},                                                                     // name only: #4 is certain
+	}}
+	d, _ := storyDeps([]string{"(#1) (#3)"}, gh)
+	if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/3", Results: junitDir("dotnet")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(gh.created) != 1 {
+		t.Fatalf("want one regression ticket, got %v", gh.created)
+	}
+	body := gh.issues[101].body
+	for _, want := range []string{
+		"- `Shop.AcceptanceTests.OrderTests.ShouldRefundOrder`: o/r#4\n",
+		"User stories that entered this run",
+		"\n- o/r#1\n- o/r#2\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+	for _, no := range []string{"o/r#3", "o/r#5", "o/r#6"} {
+		if strings.Contains(body, no) {
+			t.Errorf("body names %s:\n%s", no, body)
+		}
+	}
+	if gh.status(t, 1) != "status:code-in-progress" {
+		t.Errorf("#1 must still be sent back: %q", gh.status(t, 1))
+	}
+}
+
+func TestAcceptanceFailRegressionSaysWhatItDoesNotKnow(t *testing.T) {
+	for name, tc := range map[string]struct {
+		issues map[int]*fakeStory
+		want   []string
+	}{
+		"no owner, no story": {map[int]*fakeStory{}, []string{"no Story tests list in o/r names it", "No user story entered this run"}},
+		"a name with no class": {map[int]*fakeStory{4: {closed: true, comments: []string{storyTests("ShouldRefundOrder", "ShouldApplyDiscount")}}},
+			[]string{"OrderTests.ShouldRefundOrder`: o/r#4 (matched on the test's name only"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := &storyGh{issues: tc.issues}
+			d, _ := storyDeps(nil, gh)
+			if err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/3", Results: junitDir("dotnet")}); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(gh.issues[101].body, want) {
+					t.Errorf("body lacks %q:\n%s", want, gh.issues[101].body)
+				}
+			}
+		})
+	}
+}
+
+// A read that fails stops the command naming the run: no Bug with an empty or
+// partial list, and no story moved, so a re-run still sees every story.
+func TestAcceptanceFailUnreadableStoriesFileNoRegression(t *testing.T) {
+	for name, sub := range map[string]string{
+		"the stories by status": "issues?state=open",
+		"one story":             "repos/o/r/issues/2",
+		"a story's comments":    "issues/2/comments",
+		"the recorded tests":    "issues/comments?",
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := &storyGh{fail: map[string]error{sub: errors.New("gh api: HTTP 502")}, issues: map[int]*fakeStory{
+				1: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("ShouldApplyDiscount")}},
+				2: {labels: []string{"status:in-acceptance-stage"}, comments: []string{storyTests("ShouldShipOrder")}},
+			}}
+			d, _ := storyDeps([]string{"(#1)"}, gh)
+			err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/3", Results: junitDir("dotnet")})
+			if err == nil || !strings.Contains(err.Error(), "http://run/3") || !strings.Contains(err.Error(), "502") {
+				t.Errorf("want an error naming the run and the cause, got %v", err)
+			}
+			if len(gh.created) != 0 || gh.status(t, 1) != "status:in-acceptance-stage" {
+				t.Errorf("filed %v, #1 %q", gh.created, gh.status(t, 1))
+			}
+		})
+	}
+}
+
+func TestAcceptanceFailUnreadableCommitRangeNamesTheRun(t *testing.T) {
+	gh := &storyGh{issues: map[int]*fakeStory{}}
+	d, _ := storyDeps(nil, gh)
+	d.commitMessages = func(string) ([]string, error) { return nil, errors.New("git log failed") }
+	err := acceptanceRun(context.Background(), d, acceptanceOptions{Action: "fail", RunURL: "http://run/3", Results: junitDir("dotnet")})
+	if err == nil || !strings.Contains(err.Error(), "http://run/3") || !strings.Contains(err.Error(), "git log failed") || len(gh.created) != 0 {
+		t.Errorf("want an error naming the run and no Bug, got %v, filed %v", err, gh.created)
 	}
 }
