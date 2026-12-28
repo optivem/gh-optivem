@@ -74,3 +74,54 @@ func TestNarrative_ApprovalRemovesItsMessages(t *testing.T) {
 		t.Errorf("messages left: %s (%v)", left, err)
 	}
 }
+
+// Going back to an approved use case removes its approval, and only its own,
+// before its agent runs.
+func TestUseCase_ReopeningRemovesItsApproval(t *testing.T) {
+	f := newUseCaseFlow(t)
+	f.mustRun(t, RunNarrative, "UC-001", "y\n")
+	f.mustRun(t, RunNarrative, "UC-003", "y\n")
+	reopened := false
+	f.Finished = func(context.Context) (Reply, error) {
+		if reopened {
+			t.Error("approved without an answer")
+			return Reply{Answer: AnswerStop}, nil
+		}
+		reopened = true
+		return Reply{Answer: AnswerReopen, Phase: NarrativeStep("UC-003"), Feedback: "shorter"}, nil
+	}
+	f.onRun = func(string, map[string]string) {
+		prog, err := LoadProgress(f.Layout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := prog.UseCases["UC-003"]; ok || prog.UseCases["UC-001"].By != "tester" {
+			t.Errorf("approvals while the agent runs: %+v", prog.UseCases)
+		}
+	}
+	if out := f.mustRun(t, RunNarrative, "UC-003", "\n"); !reopened || !strings.Contains(out, "Reopened UC-003") {
+		t.Errorf("reopened %v:\n%s", reopened, out)
+	}
+	f.Finished = nil
+	if out := f.mustRun(t, RunNarrative, "UC-003", "\n"); strings.Contains(out, "is approved") {
+		t.Errorf("the next run:\n%s", out)
+	}
+}
+
+// A use case with text of the shop sample was the user's own when it was
+// approved, so it can be reopened.
+func TestUseCase_ReopensOneThatLooksLikeTheSample(t *testing.T) {
+	f := newUseCaseFlow(t)
+	f.onRun = func(string, map[string]string) {
+		write(t, f.Layout.Root, f.Layout.sampleUseCaseFile(), narrativeOf("UC-001")+"\n"+shopSampleSteps[0]+"\n")
+	}
+	f.mustRun(t, RunNarrative, "UC-001", "y\n")
+	runs := len(f.ran)
+	f.Finished = func(context.Context) (Reply, error) {
+		f.Finished = nil
+		return Reply{Answer: AnswerReopen, Phase: NarrativeStep("UC-001"), Feedback: "shorter"}, nil
+	}
+	if f.mustRun(t, RunNarrative, "UC-001", "\n"); len(f.ran) != runs+1 {
+		t.Errorf("agents: %v", f.ran)
+	}
+}

@@ -57,6 +57,11 @@ function open(first) {
     assert.match(b.$("stage").textContent, /UC-003 is approved.*goes on in the terminal/);
     assert.deepEqual(b.names("#stage"), ["Go on to its stories", "Open the narrative"]);
     assert.equal(b.names("#menu").length, 1);
+    assert.match(b.$("stage").textContent, /The commits are only on this computer/);
+    b.render({ ...done, version: 3, ask: 3, files: [file] }); // a commit failed
+    assert.match(b.$("stage").textContent, /not committed yet\. Commit these files yourself:.*UC-003-cancel\.md/);
+    assert.doesNotMatch(b.$("stage").textContent, /only on this computer/);
+    b.render({ ...done, version: 4, ask: 4 });
     browser.reply = { status: 200, ok: true, json: async () => ({ phase, mark: "m1", docs: [{ path: file, text: "x" }], pages }) };
     b.document.querySelectorAll("#stage button")[1].click();
     await settled(); await settled();

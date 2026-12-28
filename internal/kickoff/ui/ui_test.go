@@ -52,6 +52,7 @@ type fakeAgents struct {
 	linger  chan struct{} // when set, a stopped run ends only when it is closed
 	finish  bool          // a stopped run gets to its end after all
 	live    *liveAgent    // when set, the next run takes messages while it works
+	idle    bool          // the next run changes no file of its step
 	remove  string        // a prototype the prototype agent deletes
 	context string        // the system context its agent writes, instead of contextFile
 	// recognized is the list of use cases that is recognized in own mockups; ""
@@ -64,8 +65,8 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 	f.runs = append(f.runs, name+": "+vars["feedback"])
 	n, err, gate := len(f.runs), f.fail, f.gate
 	replies, remove, live, linger, finish, systemContext := f.replies, f.remove, f.live, f.linger, f.finish, f.context
-	recognized := f.recognized
-	f.fail, f.replies, f.remove, f.live, f.linger, f.finish = nil, "", "", nil, nil, false
+	recognized, idle := f.recognized, f.idle
+	f.fail, f.replies, f.remove, f.live, f.linger, f.finish, f.idle = nil, "", "", nil, nil, false, false
 	f.mu.Unlock()
 	if live != nil {
 		live.input = kickoff.InputOf(ctx)
@@ -86,6 +87,9 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 	}
 	if replies != "" {
 		write(f.t, f.root, kickoff.AgentReplies, replies)
+	}
+	if idle {
+		return err
 	}
 	switch name {
 	case kickoff.AgentContextWriter:

@@ -121,7 +121,7 @@ func reviewUseCase(ctx context.Context, o Options, run UseCaseRun) (bool, error)
 func runUseCaseSteps(ctx context.Context, o Options, id, cmd string) (bool, error) {
 	o.at(NarrativeStep(id))
 	closeDoneVersions(ctx, o)
-	approved, err := runNarrative(ctx, o, id, cmd)
+	approved, err := runNarrative(ctx, o, id, cmd, false)
 	for err == nil && approved && o.Finished != nil {
 		o.at("")
 		var reply Reply
@@ -133,7 +133,7 @@ func runUseCaseSteps(ctx context.Context, o Options, id, cmd string) (bool, erro
 		}
 		o.at(reply.Phase)
 		o.Feedback, o.Approve = reply.Feedback, false
-		approved, err = runNarrative(ctx, o, id, cmd)
+		approved, err = runNarrative(ctx, o, id, cmd, true)
 	}
 	return approved && err == nil, err
 }

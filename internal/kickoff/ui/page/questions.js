@@ -58,7 +58,7 @@ const questionViews = {
   done: (state) => plain([...(state.useCase ? useCaseViews.done(state) : [h("h2", {}, "All steps are done"),
     h("p", {}, "Open a step at the top of the page to look at it or to change it. Come back at any time with ", h("code", {}, "gh optivem kickoff"), "."),
     ...(state.next ? [h("p", {}, state.next.text), h("pre", {}, state.next.command)] : [])]),
-    h("p", {}, (state.commits ? "The commits are only on this computer until you run git push." : "Commit the approved files yourself.")),
+    h("p", {}, (!state.commits ? "Commit the approved files yourself." : state.files ? "Approved, but not committed yet. Commit these files yourself:" : "The commits are only on this computer until you run git push.")),
     state.files ? h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))) : null,
     state.notes ? h("p", { className: "error" }, state.notes) : null]),
 

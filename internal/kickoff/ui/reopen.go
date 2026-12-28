@@ -126,7 +126,7 @@ func (s *session) finished(ctx context.Context, o kickoff.Options) (kickoff.Repl
 		}
 		v.Next = &next
 	}
-	if o.NoCommit && s.flow.UseCase != "" {
+	if s.flow.UseCase != "" { // also with commits: one can have failed
 		if v.Files, err = kickoff.UseCaseLeftToCommit(o, s.flow.UseCase); err != nil {
 			return kickoff.Reply{}, err
 		}

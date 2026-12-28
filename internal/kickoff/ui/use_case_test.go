@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -140,6 +141,92 @@ func TestAnApprovedNarrativeOpensWithoutAnAgent(t *testing.T) {
 	b.closeUseCase()
 	if p.agents.ran() != ran {
 		t.Errorf("an agent ran: %s", p.agents.ran())
+	}
+}
+
+// A change that was asked for is never dropped behind the old approval, whatever
+// becomes of the agent that got it.
+func TestAReopenedNarrativeThatDidNotChangeNeedsANewApproval(t *testing.T) {
+	for name, tc := range map[string]struct {
+		agent  func(*fakeAgents)
+		halt   bool
+		status string // where the user stops
+	}{
+		"the agent is stopped":   {func(a *fakeAgents) { a.gate = make(chan struct{}) }, true, statusWaiting},
+		"the agent fails":        {func(a *fakeAgents) { a.idle, a.fail = true, errors.New("no network") }, false, statusFailed},
+		"the agent only replies": {func(a *fakeAgents) { a.idle, a.replies = true, `{"1": "It is short."}` }, false, statusWaiting},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := useCaseProject(t)
+			b := p.openUseCase()
+			b.until(statusWaiting, narrativeStep)
+			b.mustAnswer(answerApprove, "")
+			b.until(statusDone, "")
+			p.agents.set(func() { tc.agent(p.agents) })
+			b.mustReopen(narrativeStep, "shorter")
+			if tc.halt {
+				b.working(narrativeStep)
+				if p.approved() {
+					t.Fatal("still approved while the agent works on the change")
+				}
+				if code, body := b.halt(); code != http.StatusNoContent {
+					t.Fatalf("stop the agent: %d %s", code, body)
+				}
+				p.agents.set(func() { p.agents.gate = nil })
+			}
+			b.until(tc.status, narrativeStep)
+			if p.approved() {
+				t.Fatal("still approved after the change was asked for")
+			}
+			b.mustAnswer(answerStop, "")
+			if v := b.until(statusStopped, ""); v.Closed {
+				t.Errorf("stopped: %+v", v)
+			}
+			if err := b.ended(); (err != nil) != (tc.status == statusFailed) {
+				t.Errorf("ended: %v", err)
+			}
+
+			// The next run asks for the approval, about the same text.
+			b = p.openUseCase()
+			if v := b.until(statusWaiting, narrativeStep); !strings.Contains(v.Docs[0].Text, "Version 1.") || p.approved() {
+				t.Errorf("again: %+v", v)
+			}
+			if !strings.Contains(messages(b.view), "shorter") {
+				t.Errorf("the message is gone: %s", messages(b.view))
+			}
+		})
+	}
+}
+
+// After a commit that failed the page names what is left, also in a later run.
+func TestTheEndNamesTheFilesOfAFailedCommit(t *testing.T) {
+	p := useCaseProject(t)
+	b := p.openUseCase()
+	b.until(statusWaiting, narrativeStep)
+	hook := filepath.Join(p.root, ".git", "hooks", "pre-commit")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(hook), 0o755), os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	b.mustAnswer(answerApprove, "")
+	b.until(statusFailed, narrativeStep)
+	b.mustAnswer(answerRetry, "")
+	left := func(v view) {
+		t.Helper()
+		if files := strings.Join(v.Files, " "); !v.Commits || !strings.Contains(files, narrativeFile) || !strings.Contains(files, kickoff.ProgressFile) {
+			t.Errorf("left to commit: %v %q", v.Commits, files)
+		}
+	}
+	left(b.until(statusDone, ""))
+	b.closeUseCase()
+	b = p.openUseCase()
+	left(b.until(statusDone, ""))
+	b.closeUseCase()
+
+	git(t, p.root, "add", "docs", kickoff.ProgressFile)
+	git(t, p.root, "commit", "-q", "--no-verify", "-m", "by hand")
+	b = p.openUseCase()
+	if v := b.until(statusDone, ""); len(v.Files) != 0 {
+		t.Errorf("all is committed: %q", v.Files)
 	}
 }
 

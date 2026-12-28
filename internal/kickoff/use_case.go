@@ -225,11 +225,19 @@ func checkInDiagram(o Options, prog *Progress, id string) error {
 }
 
 // runNarrative reports whether the use case is approved when it ends without an
-// error. cmd is the command that continues after a stop.
-func runNarrative(ctx context.Context, o Options, id, cmd string) (bool, error) {
+// error. cmd is the command that continues after a stop. reopened says that the
+// user goes back to the use case after its approval, with a change.
+func runNarrative(ctx context.Context, o Options, id, cmd string, reopened bool) (bool, error) {
 	prog, err := loadUseCaseProgress(o)
 	if err != nil {
 		return false, err
+	}
+	if reopened { // before anything can fail, so the change is never dropped behind the old approval
+		delete(prog.UseCases, id)
+		if err := prog.Save(o.Layout); err != nil {
+			return false, err
+		}
+		fmt.Fprintf(o.Stdout, "Reopened %s; it needs your approval again.\n", id)
 	}
 	if err := checkInDiagram(o, prog, id); err != nil {
 		return false, err
@@ -244,7 +252,7 @@ func runNarrative(ctx context.Context, o Options, id, cmd string) (bool, error) 
 		if a, ok, err = prog.useCaseApproval(o.Layout, id, file); err != nil {
 			return false, err
 		}
-		if a == nil {
+		if a == nil && !reopened { // an approved one was the user's
 			if err := refuseUnclearSample(o.Layout, file); err != nil {
 				return false, err
 			}
