@@ -184,3 +184,39 @@ func TestRelativeHref_UnresolvablePathIsNamed(t *testing.T) {
 		t.Errorf("err = %v, want the path named", err)
 	}
 }
+
+// TestDocsBuild_RemovesStaleUseCasePages asserts a rebuild removes the page of
+// a use case that is gone, says so, and leaves every file it did not write.
+func TestDocsBuild_RemovesStaleUseCasePages(t *testing.T) {
+	cfg, tests := specGenerateFixture(t, `scenario.when().placeOrder().withQuantity(5).then().shouldSucceed();`)
+	repo := filepath.Dir(cfg)
+	gone := writeTestFile(t, repo, "specs/UC-002-cancel.md", "---\nid: UC-002\ntitle: Cancel Order\n---\n")
+	out := filepath.Join(repo, "site")
+	own := []string{"uc-009.html", "notes.html"}
+	for _, name := range own {
+		writeTestFile(t, out, name, "<p>mine</p>")
+	}
+	opts := docsBuildOptions{Config: cfg, Tests: []string{tests}, Results: []string{"results/*.xml"}, Out: out}
+	if err := runDocsBuild(opts, &bytes.Buffer{}); err != nil {
+		t.Fatalf("runDocsBuild: %v", err)
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	if err := runDocsBuild(opts, &stdout); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	stale := filepath.Join(out, "uc-002.html")
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("uc-002.html is still there (stat: %v)", err)
+	}
+	if !strings.Contains(stdout.String(), "Removed "+stale) {
+		t.Errorf("stdout = %q, want the removed page named", stdout.String())
+	}
+	for _, name := range append(own, "uc-001.html", "index.html") {
+		if _, err := os.Stat(filepath.Join(out, name)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

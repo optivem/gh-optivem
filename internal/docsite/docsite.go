@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"fmt"
 	"html/template"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,18 @@ const MermaidFile = "mermaid.min.js"
 
 // IndexPage is the site's start page.
 const IndexPage = "index.html"
+
+// footer ends every page of the site; it is also how a page Build wrote is
+// told from any other file.
+const footer = "Generated from the use cases and the acceptance-test sources by gh optivem docs build. Do not edit; build it again."
+
+var useCasePageName = regexp.MustCompile(`^uc-\d+\.html$`)
+
+// IsUseCasePageName reports whether name is that of a use case's page.
+func IsUseCasePageName(name string) bool { return useCasePageName.MatchString(name) }
+
+// IsBuiltPage reports whether data is a page Build wrote.
+func IsBuiltPage(data []byte) bool { return bytes.Contains(data, []byte(footer)) }
 
 // UseCase is one use case of the model.
 type UseCase struct {
@@ -186,7 +199,7 @@ func (in Input) render(file, title, heading, current string, body template.HTML,
 		Mermaid:       mermaid,
 		Offline:       true,
 		MermaidScript: MermaidFile,
-		Footer:        "Generated from the use cases and the acceptance-test sources by gh optivem docs build. Do not edit; build it again.",
+		Footer:        footer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("docsite: %s: %w", file, err)

@@ -69,6 +69,9 @@ All or nothing: a use case with a front matter error, a test the grammar
 cannot parse, or a test tagged with a criterion of an unknown use case fails
 the build, and nothing is written. Open <out>/index.html in a browser.
 
+A build also removes from --out the use case pages an earlier build wrote for
+use cases that no longer exist, and names each; other files stay.
+
 Each use case page lists the 'gh optivem implement' runs that touched it
 (read from .gh-optivem/runs/ next to the config: every run whose steps or
 agents' declared outputs carry the use case ID), each linked to the run's
@@ -174,6 +177,35 @@ func runDocsBuild(opts docsBuildOptions, out io.Writer) error {
 		}
 	}
 	fmt.Fprintf(out, "Wrote %d page(s): %s\n", len(pages), filepath.Join(opts.Out, docsite.IndexPage))
+	return removeStaleUseCasePages(opts.Out, pages, out)
+}
+
+// removeStaleUseCasePages removes from dir the use case pages an earlier build
+// wrote that this one did not, and names each. Files docs build did not write
+// stay.
+func removeStaleUseCasePages(dir string, pages map[string][]byte, out io.Writer) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("look for removed use cases in %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if _, written := pages[name]; written || !e.Type().IsRegular() || !docsite.IsUseCasePageName(name) {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("check whether docs build wrote %s: %w", path, err)
+		}
+		if !docsite.IsBuiltPage(data) {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove the page of a removed use case: %w", err)
+		}
+		fmt.Fprintf(out, "Removed %s: its use case no longer exists\n", path)
+	}
 	return nil
 }
 
