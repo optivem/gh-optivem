@@ -90,7 +90,7 @@ function askChange(state, change, sent) {
   const names = approvedAgain(state.phase), one = names.length === 1;
   const then = { description: " The agent does not change them by itself: ask for a change where they no longer fit the description.",
     "system-context": " The agents do not change the later steps by themselves: ask for a change where they no longer fit.",
-    prototype: " The use case diagram is made again from the changed prototype." }[state.phase] || "";
+    "use-case-diagram": stepIn(server, "prototype") ? " The agent does not change the full prototype by itself: ask for a change where it no longer fits." : " You are asked again whether to make a full prototype." }[state.phase] || "";
   openAsk(state, {
     title: `Change ${stepNames[state.phase]}?`,
     text: `${capital(inWords(names))} ${one ? "has" : "have"} to be approved again.${then} Use cases you already wrote stay as they are.`,

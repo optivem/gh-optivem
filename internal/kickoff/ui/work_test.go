@@ -70,31 +70,11 @@ func TestTheAgentsStepsAreShown(t *testing.T) {
 	b := p.open()
 	b.until(statusWaiting, kickoff.PhaseContext)
 
-	// The first run, before there are prototype.
+	// The first run, before there is a diagram.
 	gate := p.hold()
 	b.mustAnswer(answerApprove, "")
-	v := b.working(kickoff.PhasePrototype)
+	v := b.working(kickoff.PhaseDiagram)
 	b.wantWork(v, ": ")
-	(<-inputs).Steps(twoSteps)
-	if v = b.refresh(); v.Prototype != nil {
-		t.Errorf("there are no prototype yet: %+v", v)
-	}
-	b.wantWork(v, ": "+twoStepsShown)
-	close(gate)
-	b.wantWork(b.until(statusWaiting, kickoff.PhasePrototype), "done: "+twoStepsShown)
-
-	// The next run begins without the steps of the one before, and names none.
-	gate = p.hold()
-	b.send("larger")
-	b.wantWork(b.working(kickoff.PhasePrototype), ": ")
-	<-inputs
-	close(gate)
-	b.wantWork(b.until(statusWaiting, kickoff.PhasePrototype), "done: ")
-
-	// The first diagram: another step, so nothing of the prototype's run is left.
-	gate = p.hold()
-	b.mustAnswer(answerApprove, "")
-	b.wantWork(b.working(kickoff.PhaseDiagram), ": ")
 	(<-inputs).Steps(twoSteps)
 	if v = b.refresh(); v.Docs != nil {
 		t.Errorf("there is no diagram yet: %+v", v)
@@ -102,6 +82,26 @@ func TestTheAgentsStepsAreShown(t *testing.T) {
 	b.wantWork(v, ": "+twoStepsShown)
 	close(gate)
 	b.wantWork(b.until(statusWaiting, kickoff.PhaseDiagram), "done: "+twoStepsShown)
+
+	// The next run begins without the steps of the one before, and names none.
+	gate = p.hold()
+	b.send("larger")
+	b.wantWork(b.working(kickoff.PhaseDiagram), ": ")
+	<-inputs
+	close(gate)
+	b.wantWork(b.until(statusWaiting, kickoff.PhaseDiagram), "done: ")
+
+	// The first prototype: another step, so nothing of the diagram's run is left.
+	gate = p.hold()
+	b.choosePrototype()
+	b.wantWork(b.working(kickoff.PhasePrototype), ": ")
+	(<-inputs).Steps(twoSteps)
+	if v = b.refresh(); v.Prototype != nil {
+		t.Errorf("there is no prototype yet: %+v", v)
+	}
+	b.wantWork(v, ": "+twoStepsShown)
+	close(gate)
+	b.wantWork(b.until(statusWaiting, kickoff.PhasePrototype), "done: "+twoStepsShown)
 }
 
 func TestTheStepsOfAStoppedAndAFailedRunAreKept(t *testing.T) {

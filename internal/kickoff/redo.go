@@ -24,6 +24,9 @@ func NotApprovedBefore(l Layout, commits Committer, ph Phase) (Phase, error) {
 		if step.Phase == ph {
 			break
 		}
+		if step.LeftOut {
+			continue
+		}
 		if !step.Done {
 			return step.Phase, nil
 		}
@@ -177,11 +180,11 @@ func redoEverything(o Options, prog *Progress) (done bool, err error) {
 	return true, nil
 }
 
-// prototypeWillChange notes, before the prototype's agent runs, that the diagram
-// there is comes from the prototype before that.
+// prototypeWillChange notes, before the prototype's agent runs, that the use
+// cases written until now come from the prototype before that.
 func prototypeWillChange(l Layout, prog *Progress) error {
-	was := len(prog.Outdated) + len(prog.OldPrototype)
-	if err := prog.prototypeChanged(l); err != nil || len(prog.Outdated)+len(prog.OldPrototype) == was {
+	was := len(prog.OldPrototype)
+	if err := prog.markOldPrototype(l); err != nil || len(prog.OldPrototype) == was {
 		return err
 	}
 	return prog.Save(l)

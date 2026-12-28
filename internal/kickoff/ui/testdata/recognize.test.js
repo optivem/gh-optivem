@@ -65,7 +65,7 @@ function start(more) {
   b.render(state({ version: 2, ask: 2, recognize: true, notRecognized: "the agent failed." }));
   assert.match(b.document.querySelector("#nav .warn").textContent, /No use cases were recognized.*the agent failed\./);
   assert.deepEqual(b.nav(), ["Try again", "list.html", "form.html", "done.png", "logo.png"]);
-  assert.equal(b.button("Approve the prototype").disabled, false, "it can't be approved");
+  assert.equal(b.button("Approve the full prototype").disabled, false, "it can't be approved");
   b.press("form.html");
   b.press("Try again");
   assert.deepEqual([b.calls.at(-1).to, b.calls.at(-1).answer, b.calls.at(-1).ask], ["/api/answer", "recognize", 2]);

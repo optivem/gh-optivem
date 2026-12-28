@@ -53,6 +53,8 @@ type step struct {
 	Title  string        `json:"title"`
 	Status string        `json:"status"` // done, waiting, running, failed or todo
 	Detail string        `json:"detail,omitempty"`
+	// LeftOut is true for the full prototype while the user has not chosen it.
+	LeftOut bool `json:"leftOut,omitempty"`
 	// Who approved it before this run, and when (RFC 3339).
 	ApprovedBy string `json:"approvedBy,omitempty"`
 	ApprovedAt string `json:"approvedAt,omitempty"`
@@ -483,7 +485,7 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			return nil
 		case req.Answer == answerRecognize && r.Recognize:
 			return nil
-		case (req.Answer == answerOver || req.Answer == answerEverything) && chats:
+		case req.Answer == answerOver && r.Phase == kickoff.PhasePrototype, req.Answer == answerEverything && chats:
 			return nil // it lists the files as they are then
 		case req.Answer == answerFeedback && len(s.chat.ids(r.Phase, messageQueued)) > 0:
 			return nil
@@ -903,7 +905,10 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 		}
 	}
 	for _, p := range st.Statuses {
-		next := step{Phase: p.Phase, Title: titles[p.Phase], Status: "todo", Detail: p.Detail}
+		if p.LeftOut && p.Phase != ph { // the page has only the steps there are
+			continue
+		}
+		next := step{Phase: p.Phase, Title: titles[p.Phase], Status: "todo", Detail: p.Detail, LeftOut: p.LeftOut}
 		if p.Done {
 			next.Status = "done"
 			a, err := prog.Approved(s.layout, p.Phase)
@@ -924,8 +929,8 @@ func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
 var titles = map[kickoff.Phase]string{
 	kickoff.PhaseDescription: "Description",
 	kickoff.PhaseContext:     "System context",
-	kickoff.PhasePrototype:   "Prototype",
 	kickoff.PhaseDiagram:     "Use case diagram",
+	kickoff.PhasePrototype:   "Full prototype",
 }
 
 // withStatus returns a copy of steps in which ph has status.

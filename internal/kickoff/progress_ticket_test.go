@@ -93,10 +93,10 @@ func (f *fakeTickets) note(t *Ticket) {
 
 const (
 	stDescription  = "open | waiting for approval | done | not started | not started"
-	stPrototypeRun = "open | done | done | in progress | not started"
-	stPrototype    = "open | done | done | waiting for approval | not started"
-	stDiagramRun   = "open | done | done | done | in progress"
-	stDiagram      = "open | done | done | done | waiting for approval"
+	stDiagramRun   = "open | done | done | in progress | not started"
+	stDiagram      = "open | done | done | waiting for approval | not started"
+	stPrototypeRun = "open | done | done | done | in progress"
+	stPrototype    = "open | done | done | done | waiting for approval"
 	stDone         = "closed | done | done | done | done"
 )
 
@@ -122,7 +122,7 @@ func TestProgressTicket_FollowsTheWholeFlow(t *testing.T) {
 	o = nextRun(o, f, "y\nmake it blue\ny\ny\n")
 	o.Description.Prompt = func() (string, error) { return goodDescription, nil }
 	run(t, o)
-	wantHistory(t, f, "open | in progress | not started | not started | not started", stDescription, stPrototypeRun, stPrototype, stPrototypeRun, stPrototype, stDiagramRun, stDiagram, stDone)
+	wantHistory(t, f, "open | in progress | not started | not started | not started", stDescription, stDiagramRun, stDiagram, stDiagramRun, stDiagram, stPrototypeRun, stPrototype, stDone)
 	if len(f.tickets) != 1 || !strings.Contains(out.String(), "Created the progress ticket acme/shop#1: https://github.com/acme/shop#1") || !strings.Contains(out.String(), "Closed the progress ticket acme/shop#1.") {
 		t.Errorf("%d tickets\n%s", len(f.tickets), out.String())
 	}
@@ -190,7 +190,7 @@ func TestProgressTicket_ResumesFromTheFiles(t *testing.T) {
 			o, fa, root := newCommitFlow(t, &out, "")
 			write(t, root, ProductFile, goodDescription)
 			f := &fakeTickets{}
-			run(t, nextRun(o, f, "y\n\n")) // stops at the prototype
+			run(t, nextRun(o, f, "y\n\n")) // stops at the diagram
 			prog := mustLoadProgress(t, o.Layout)
 			tc.change(f, prog)
 			if err := prog.Save(o.Layout); err != nil {
@@ -202,7 +202,7 @@ func TestProgressTicket_ResumesFromTheFiles(t *testing.T) {
 			last := f.tickets[len(f.tickets)-1]
 			f.history = nil
 			f.note(last)
-			wantHistory(t, f, stPrototype)
+			wantHistory(t, f, stDiagram)
 			if len(f.tickets) != tc.tickets || len(fa.ran) != 0 || !strings.Contains(out.String(), tc.says) {
 				t.Errorf("%d tickets, agents %v\n%s", len(f.tickets), fa.ran, out.String())
 			}
@@ -225,8 +225,8 @@ func TestProgressTicket_AFailedUpdateStopsNothing(t *testing.T) {
 			o, _, root := newCommitFlow(t, &out, "")
 			write(t, root, ProductFile, goodDescription)
 			f := &fakeTickets{fail: map[string]error{call: offline}}
-			run(t, nextRun(o, f, "y\ny\n\n")) // stops at the diagram
-			if got := subjects(t, root); got != "scaffold\nKickoff: approve description\nKickoff: approve prototype" {
+			run(t, nextRun(o, f, "y\ny\n\n")) // stops at the prototype
+			if got := subjects(t, root); got != "scaffold\nKickoff: approve description\nKickoff: approve use-case-diagram" {
 				t.Errorf("commits:\n%s", got)
 			}
 			name, tickets := "acme/shop#1", 1

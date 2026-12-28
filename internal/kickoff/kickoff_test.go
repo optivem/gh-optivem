@@ -131,7 +131,8 @@ func TestParseRedoPhase(t *testing.T) {
 // contextFile is a system context that fits goodRoutes and useCaseDiagram.
 var contextFile = spec.SystemContext{Users: []spec.SystemContextEntry{{Name: "Member", What: "books classes"}, {Name: "Customer", What: "orders"}}}.Render()
 
-// approved is the progress with the system context and phases approved.
+// approved is the progress with the system context and phases approved, of a user
+// who chose the full prototype.
 func approved(t *testing.T, l Layout, phases ...Phase) *Progress {
 	t.Helper()
 	if there, err := fileExists(l.Abs(l.ContextFile())); err != nil {
@@ -139,7 +140,8 @@ func approved(t *testing.T, l Layout, phases ...Phase) *Progress {
 	} else if !there {
 		write(t, l.Root, l.ContextFile(), contextFile)
 	}
-	p := &Progress{Approvals: map[string]Approval{}}
+	full := true
+	p := &Progress{Approvals: map[string]Approval{}, FullPrototype: &full}
 	for _, ph := range append([]Phase{PhaseContext}, phases...) {
 		if err := p.Approve(l, ph, "tester", time.Unix(0, 0)); err != nil {
 			t.Fatal(err)
@@ -168,15 +170,15 @@ func TestDetectDerivesFromFilesAndInvalidatesLaterApprovalsOnEdit(t *testing.T) 
 		t.Fatalf("all approved: next=%q\n%s", st.Next, st.Describe())
 	}
 
-	write(t, root, "docs/prototype/index.html", "v2")
+	write(t, root, Layout{}.DiagramFile(), "diagram v2")
 	st, _ = Detect(l, prog)
-	if st.Next != PhasePrototype {
-		t.Fatalf("edited prototype: next=%q", st.Next)
+	if st.Next != PhaseDiagram {
+		t.Fatalf("edited diagram: next=%q", st.Next)
 	}
-	if !strings.Contains(st.Status(PhasePrototype).Detail, "re-approval") {
-		t.Fatalf("detail = %q", st.Status(PhasePrototype).Detail)
+	if !strings.Contains(st.Status(PhaseDiagram).Detail, "re-approval") {
+		t.Fatalf("detail = %q", st.Status(PhaseDiagram).Detail)
 	}
-	if st.Status(PhaseDiagram).Done {
+	if st.Status(PhasePrototype).Done {
 		t.Fatal("later approvals must be invalid once an earlier one is")
 	}
 }
@@ -208,6 +210,7 @@ func TestProgressSaveLoadAndInvalidate(t *testing.T) {
 	if len(loaded.Approvals) != 0 {
 		t.Fatalf("invalidate must drop later approvals too: %v", loaded.Approvals)
 	}
+	loaded.FullPrototype = nil
 	loaded.Save(l)
 	if _, err := os.Stat(l.Abs(ProgressFile)); !os.IsNotExist(err) {
 		t.Fatal("empty progress must remove the file")
@@ -407,7 +410,14 @@ func TestRunNonInteractiveStopsAtEachCheckpointAndResumes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if strings.Join(fa.ran, ",") != AgentContextWriter+","+AgentPrototyper+","+AgentDiagramWriter {
+	if !strings.Contains(out.String(), "[-] prototype (optional") || !strings.Contains(out.String(), "Kickoff is done.") {
+		t.Errorf("nobody chose a full prototype, so kickoff is complete:\n%s", out.String())
+	}
+	o.Approve, o.Redo = false, PhasePrototype // chooses one
+	if err := Run(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(fa.ran, ",") != AgentContextWriter+","+AgentDiagramWriter+","+AgentPrototyper {
 		t.Fatalf("after approve ran %v", fa.ran)
 	}
 	if _, err := os.Stat(filepath.Join(root, ProgressFile)); err != nil {
@@ -434,7 +444,7 @@ func TestRunRedoDropsLaterApprovalsAndRegenerates(t *testing.T) {
 		t.Fatalf("redo must regenerate the prototype only: %v", fa.ran)
 	}
 	loaded, _ := LoadProgress(l)
-	if len(loaded.Approvals) != 1 { // the system context
+	if len(loaded.Approvals) != 2 { // the system context and the diagram
 		t.Fatalf("approvals after redo: %v", loaded.Approvals)
 	}
 }
@@ -764,7 +774,7 @@ func TestCaptureMockupsValidatesAndCopies(t *testing.T) {
 	}
 }
 
-func TestPrototypeReachPrototypeAndDiagramPrompts(t *testing.T) {
+func TestPrototypeReachesThePromptsThatNeedIt(t *testing.T) {
 	root := t.TempDir()
 	l := Layout{Root: root}
 	if got := agentVars(l, "")["prototype-dir"]; got != "(none)" {
@@ -782,13 +792,22 @@ func TestPrototypeReachPrototypeAndDiagramPrompts(t *testing.T) {
 	if got := agentVars(l, "")["prototype-dir"]; got != PrototypeDir {
 		t.Fatalf("prototype present: got %q", got)
 	}
-	for _, name := range []string{AgentPrototyper, AgentDiagramWriter} {
-		prompt, _, err := RenderAgent(name, agentVars(l, ""))
+	for name, file := range map[string]string{AgentPrototyper: PrototypeDir, AgentRecognizer: l.DiagramFile(), AgentUseCaseWriter: PrototypeDir} {
+		prompt, _, err := RenderAgent(name, useCaseVars(l, "UC-001", "", ""))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(prompt, "`"+PrototypeDir+"`") {
-			t.Errorf("%s prompt does not name %s", name, PrototypeDir)
+		if !strings.Contains(prompt, "`"+file+"`") {
+			t.Errorf("%s prompt does not name %s", name, file)
+		}
+	}
+	// The screens come from the use cases, never the other way round.
+	if prompt, _, _ = RenderAgent(AgentPrototyper, agentVars(l, "")); !strings.Contains(prompt, "`"+l.DiagramFile()+"`") {
+		t.Error("the prototype is not made from the use cases")
+	}
+	for _, name := range []string{AgentContextWriter, AgentDiagramWriter} {
+		if prompt, _, _ = RenderAgent(name, agentVars(l, "")); !strings.Contains(prompt, "Do not read `docs/prototype/`") {
+			t.Errorf("%s may read the mockups", name)
 		}
 	}
 }

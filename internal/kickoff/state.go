@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -22,6 +21,9 @@ type PhaseStatus struct {
 	Done bool
 	// Detail explains a not-done state, e.g. an approval invalidated by an edit.
 	Detail string
+	// LeftOut is true for a full prototype the user did not choose, or not yet;
+	// it is Done when they left it out.
+	LeftOut bool
 }
 
 // State is the derived progress of the whole flow.
@@ -71,8 +73,10 @@ func Detect(l Layout, prog *Progress) (State, error) {
 		}
 		ps := PhaseStatus{Phase: ph, Generated: gen}
 		switch {
-		case slices.Contains(prog.Outdated, ph):
-			ps.Detail = "made from an earlier prototype; it is made again"
+		case ph == PhasePrototype && prog.FullPrototype == nil:
+			ps.LeftOut, ps.Detail = true, "optional; kickoff asks about it after the use case diagram"
+		case ph == PhasePrototype && !*prog.FullPrototype:
+			ps.LeftOut, ps.Done, ps.Detail = true, earlierApproved, "left out"
 		case !gen:
 		case !earlierApproved:
 			ps.Detail = "an earlier phase is not approved"
@@ -120,9 +124,6 @@ func generated(l Layout, prog *Progress, ph Phase) (bool, error) {
 		// user's own mockups. An existing approval counts as generated.
 		_, approved := prog.Approvals[string(PhasePrototype)]
 		return prog.PrototypeGenerated || approved, nil
-	}
-	if slices.Contains(prog.Outdated, ph) {
-		return false, nil
 	}
 	return fileExists(l.Abs(ReviewFiles(l, ph)[0]))
 }
@@ -183,6 +184,8 @@ func (s State) Describe() string {
 	for _, st := range s.Statuses {
 		mark := "[ ]"
 		switch {
+		case st.LeftOut:
+			mark = "[-]"
 		case st.Done:
 			mark = "[x]"
 		case st.Generated:

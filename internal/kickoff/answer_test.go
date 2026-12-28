@@ -67,7 +67,7 @@ func TestRun_UnclearAnswerAsksAgainWithoutTheAgent(t *testing.T) {
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(fa.ran, ","); got != AgentPrototyper {
+	if got := strings.Join(fa.ran, ","); got != AgentDiagramWriter {
 		t.Fatalf("an unclear answer started an agent: %s", got)
 	}
 	if got := subjects(t, root); got != "scaffold\nKickoff: approve description" {
@@ -76,8 +76,8 @@ func TestRun_UnclearAnswerAsksAgainWithoutTheAgent(t *testing.T) {
 	if got := strings.Count(out.String(), "did not understand"); got != 4 {
 		t.Errorf("said %d times it did not understand, want 4:\n%s", got, out.String())
 	}
-	if got := strings.Count(out.String(), "What do you think of the prototype?"); got != 3 {
-		t.Errorf("asked about the prototype %d times, want 3", got)
+	if got := strings.Count(out.String(), "What do you think of the use case diagram?"); got != 3 {
+		t.Errorf("asked about the diagram %d times, want 3", got)
 	}
 }
 

@@ -35,6 +35,7 @@ const (
 func asIsFlow(t *testing.T, out *bytes.Buffer, mockups map[string]string, find func(root string) error) (Options, *fakeAgents) {
 	t.Helper()
 	o, fa, root := newCommitFlow(t, out, "")
+	withDiagram(t, root)
 	folder := t.TempDir()
 	for name, content := range mockups {
 		write(t, folder, name, content)
@@ -125,16 +126,16 @@ func TestTheUseCasesOfOwnMockupsAreRecognized(t *testing.T) {
 			run(t, o)
 			o.Mockups, o.MockupsAsIs, o.Approve = "", false, true
 			run(t, o)
-			if got := gitRun(t, o.Layout.Root, "ls-files", PrototypeDir); strings.Join(fa.ran, ",") != AgentRecognizer+","+AgentDiagramWriter || !strings.Contains(got, RoutesFile) {
+			if got := gitRun(t, o.Layout.Root, "ls-files", PrototypeDir); strings.Join(fa.ran, ",") != AgentRecognizer || !strings.Contains(got, RoutesFile) {
 				t.Errorf("agents %v, committed %s", fa.ran, got)
 			}
 		})
 	}
 }
 
-// With the question on a terminal the mockups come before the system context,
-// whose names the agent needs.
-func TestTheSearchWaitsForTheSystemContext(t *testing.T) {
+// With the question on a terminal the mockups come after the use cases, whose
+// names and titles the agent needs.
+func TestTheSearchWaitsForTheUseCases(t *testing.T) {
 	folder := t.TempDir()
 	write(t, folder, "index.html", "mine")
 	var out bytes.Buffer
@@ -142,16 +143,16 @@ func TestTheSearchWaitsForTheSystemContext(t *testing.T) {
 	normal := fa.onRun
 	fa.onRun = func(name string) {
 		if name == AgentRecognizer {
-			if _, ok := mustLoadProgress(t, o.Layout).Approvals[string(PhaseContext)]; !ok {
-				t.Error("the system context is not approved yet")
+			if _, ok := mustLoadProgress(t, o.Layout).Approvals[string(PhaseDiagram)]; !ok {
+				t.Error("the use case diagram is not approved yet")
 			}
 			write(t, root, RoutesFile, strings.Replace(goodRoutes, "Member", "Courier", 1))
 			return
 		}
 		normal(name)
 	}
-	run(t, attended(o, &out, folder+"\ny\ny\n\n", true, true))
-	if got := strings.Join(fa.ran, ","); got != AgentContextWriter+","+AgentRecognizer {
+	run(t, attended(o, &out, "y\ny\n"+folder+"\ny\n\n", true, true, true))
+	if got := strings.Join(fa.ran, ","); got != AgentContextWriter+","+AgentDiagramWriter+","+AgentRecognizer {
 		t.Errorf("agents %s", got)
 	}
 	// Its names are checked like any other.
@@ -322,16 +323,10 @@ func TestASearchThatWasCutOffIsUndoneBeforeAnythingElse(t *testing.T) {
 	}
 }
 
-// Approving the system context again commits the mockups with it.
 func TestHalfChangedMockupsAreNeverCommitted(t *testing.T) {
 	var out bytes.Buffer
 	o, _, _ := cutOff(t, &out)
 	o.Mockups, o.MockupsAsIs, o.Approve = "", false, true
-	prog := mustLoadProgress(t, o.Layout)
-	prog.Invalidate(PhaseContext)
-	if err := prog.Save(o.Layout); err != nil {
-		t.Fatal(err)
-	}
 	run(t, o)
 	if got := gitRun(t, o.Layout.Root, "show", "HEAD:"+PrototypeDir+"/list.html"); !strings.Contains(got, "Classes") {
 		t.Errorf("committed %q", got)
@@ -502,7 +497,7 @@ func TestAFailedSearchNeverBlocksAndCanBeTriedAgain(t *testing.T) {
 				out.Reset()
 				at := attended(o, &out, "r\ny\n\n")
 				run(t, at)
-				if len(fa.ran) != 3 || strings.Count(out.String(), tc.want) != 2 || !strings.Contains(out.String(), "  r            let the agent look") {
+				if len(fa.ran) != 2 || strings.Count(out.String(), tc.want) != 2 || !strings.Contains(out.String(), "  r            let the agent look") {
 					t.Errorf("agents %v\n%s", fa.ran, &out)
 				}
 				if _, ok := mustLoadProgress(t, o.Layout).Approvals[string(PhasePrototype)]; !ok {
@@ -626,54 +621,42 @@ func TestTheRecognizersExampleIsAListKickoffTakes(t *testing.T) {
 	}
 }
 
-// The diagram starts from the list, so another list means another diagram.
-func TestAnotherListMakesTheDiagramOutdated(t *testing.T) {
-	for name, tc := range map[string]struct {
-		second string
-		want   []Phase
-	}{
-		"another list":  {strings.Replace(goodRoutes, "Member", "Courier", 1), []Phase{PhaseDiagram}},
-		"the same list": {goodRoutes, nil},
+// A use case is written from the prototype and its list, so another list means
+// that it has to be checked again.
+func TestAnotherListMarksTheWrittenUseCases(t *testing.T) {
+	for name, tc := range map[string]struct{ second, want string }{
+		"another list":  {strings.Replace(goodRoutes, "Member", "Courier", 1), "UC-001"},
+		"the same list": {goodRoutes, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
 			list := goodRoutes
 			o, fa := asIsFlow(t, &out, map[string]string{"index.html": "mine"}, func(root string) error { write(t, root, RoutesFile, list); return nil })
 			run(t, o)
-			write(t, o.Layout.Root, o.Layout.DiagramFile(), "made from the first list")
+			write(t, o.Layout.Root, "docs/use-cases/UC-001-book.md", narrative)
 			list = tc.second
 			o.Mockups, o.MockupsAsIs = "", false
 			run(t, attended(o, &out, "R\n\n"))
 			if got := strings.Join(fa.ran, ","); got != AgentRecognizer+","+AgentRecognizer {
 				t.Fatalf("agents %s\n%s", got, &out)
 			}
-			if got := mustLoadProgress(t, o.Layout).Outdated; !slices.Equal(got, tc.want) {
-				t.Errorf("outdated %v, want %v", got, tc.want)
+			if got := strings.Join(mustLoadProgress(t, o.Layout).OldPrototype, ","); got != tc.want {
+				t.Errorf("from an earlier prototype: %q, want %q", got, tc.want)
 			}
 		})
 	}
 }
 
-// Approving the system context again takes the user's mockups along, but not the
-// list the agent made of them: it is approved with the prototype.
-func TestTheSystemContextIsCommittedWithoutTheRecognizedList(t *testing.T) {
-	for name, tc := range map[string]struct {
-		mockups map[string]string
-		with    bool
-	}{
-		"recognized by the agent": {map[string]string{"index.html": "mine"}, false},
-		"the user's own list":     {map[string]string{"index.html": "mine", "use-cases.json": goodRoutes}, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var out bytes.Buffer
-			o, _ := asIsFlow(t, &out, tc.mockups, func(root string) error { write(t, root, RoutesFile, goodRoutes); return nil })
-			run(t, o)
-			for ph, want := range map[Phase]bool{PhaseContext: tc.with, PhasePrototype: true} {
-				files, err := phaseFiles(o, ph)
-				if err != nil || !slices.Contains(files, PrototypeDir+"/index.html") || slices.Contains(files, RoutesFile) != want {
-					t.Errorf("%s commits %v, %v; the list in it: want %v", ph, files, err, want)
-				}
-			}
-		})
+// The mockups and their list are approved with the prototype, never with an
+// earlier step.
+func TestAnEarlierStepIsCommittedWithoutTheMockups(t *testing.T) {
+	var out bytes.Buffer
+	o, _ := asIsFlow(t, &out, map[string]string{"index.html": "mine"}, func(root string) error { write(t, root, RoutesFile, goodRoutes); return nil })
+	run(t, o)
+	for ph, want := range map[Phase]bool{PhaseContext: false, PhaseDiagram: false, PhasePrototype: true} {
+		files, err := phaseFiles(o, ph)
+		if err != nil || slices.Contains(files, PrototypeDir+"/index.html") != want || slices.Contains(files, RoutesFile) != want {
+			t.Errorf("%s commits %v, %v; the mockups in it: want %v", ph, files, err, want)
+		}
 	}
 }

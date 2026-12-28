@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 )
@@ -51,7 +50,7 @@ type Options struct {
 	// ProductName is what the question about the product name is filled in with.
 	ProductName string
 	// Mockups is a folder or .zip file of the user's own mockups (images or
-	// HTML), copied to docs/prototype before the first phase; the agents read them. Empty means none given.
+	// HTML), copied to docs/prototype before the first phase; giving them chooses the full prototype. Empty means none given.
 	Mockups     string
 	MockupsAsIs bool // use Mockups as they are: no agent runs on them
 	// MockupsAsked says that the user was asked about their own mockups already.
@@ -139,7 +138,14 @@ func Run(ctx context.Context, o Options) error {
 		if err == nil && !stop && st.Next != "" {
 			o.showProgress(ctx, prog, st.Next, st.Status(st.Next).Generated)
 		}
-		if err == nil && !stop && askMockups && st.Next == PhaseContext && !st.Status(PhaseContext).Generated {
+		if err == nil && !stop && st.Next == PhasePrototype && prog.FullPrototype == nil {
+			var asked bool
+			if asked, err = askFullPrototype(o, prog); err == nil && asked {
+				continue
+			}
+			st.Next = "" // nobody to ask: kickoff is complete without one
+		}
+		if err == nil && !stop && askMockups && st.Next == PhasePrototype && !st.Status(PhasePrototype).Generated {
 			askMockups = false
 			if stop, err = offerOwnMockups(o, prog); err == nil && !stop {
 				continue // the mockups are there now
@@ -195,6 +201,28 @@ func withRunDefaults(o Options) Options {
 	return o
 }
 
+// FullPrototypeQuestion comes after the approval of the use case diagram.
+const FullPrototypeQuestion = "Make a full prototype of every screen? It is optional, for example to show a client the whole product early."
+
+// askFullPrototype asks whether to make the prototype. Without somebody to ask,
+// asked is false and nothing is recorded.
+func askFullPrototype(o Options, prog *Progress) (asked bool, err error) {
+	if !o.canAsk() || o.Confirm == nil {
+		return false, nil
+	}
+	yes, err := o.Confirm(FullPrototypeQuestion)
+	if err != nil {
+		return false, err
+	}
+	if err := prog.chooseFullPrototype(o.Layout, yes); err != nil || yes {
+		return true, err
+	}
+	fmt.Fprintf(o.Stdout, "The full prototype is left out. %s\n", addPrototype)
+	return true, commitLeftOut(o)
+}
+
+const addPrototype = "To make one later: `gh optivem kickoff --redo prototype`."
+
 // prepareRun applies --mockups, --redo and --from-scratch before the first
 // phase. It returns the phase --redo reopened, and stop=true when the user
 // decided against starting over.
@@ -206,6 +234,11 @@ func prepareRun(o Options, prog *Progress) (force Phase, stop bool, err error) {
 	placed, err := captureMockups(o.Layout, o.Mockups)
 	if err != nil {
 		return "", false, err
+	}
+	if o.Mockups != "" { // giving them is choosing a prototype
+		if err := prog.chooseFullPrototype(o.Layout, true); err != nil {
+			return "", false, err
+		}
 	}
 	if placed {
 		err = recordPlaced(o.Layout, prog, o.MockupsAsIs)
@@ -228,14 +261,20 @@ func reopenPhase(o Options, prog *Progress) (Phase, error) {
 	o.at(o.Redo)
 	prog.Invalidate(o.Redo)
 	if o.Redo == PhasePrototype {
-		if err := prog.prototypeChanged(o.Layout); err != nil {
+		full := true
+		prog.FullPrototype = &full
+		if err := prog.markOldPrototype(o.Layout); err != nil {
 			return "", err
 		}
 	}
 	if err := prog.Save(o.Layout); err != nil {
 		return "", err
 	}
-	fmt.Fprintf(o.Stdout, "Reopened %s; later approvals need to be given again.\n", o.Redo)
+	later := ""
+	if len(laterApprovalPhases(o.Redo)) > 0 {
+		later = "; later approvals need to be given again"
+	}
+	fmt.Fprintf(o.Stdout, "Reopened %s%s.\n", o.Redo, later)
 	return o.Redo, nil
 }
 
@@ -249,7 +288,11 @@ func finish(o Options, prog *Progress, st State) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(o.Stdout, "%sKickoff is done. %s\n    %s\n", st.Describe(), next.Text, next.Command)
+	optional := ""
+	if prog.FullPrototype == nil {
+		optional = "A full prototype is optional. " + addPrototype + "\n"
+	}
+	fmt.Fprintf(o.Stdout, "%s%sKickoff is done. %s\n    %s\n", st.Describe(), optional, next.Text, next.Command)
 	return nil
 }
 
@@ -461,11 +504,7 @@ func generatePhase(ctx context.Context, o Options, prog *Progress, ph Phase, sta
 		return nil
 	}
 	sayAgentRuns(o, agentFor(ph), text)
-	run := runPhaseAgent
-	if slices.Contains(prog.Outdated, ph) {
-		run = remakeDiagram
-	}
-	if err := run(ctx, o, prog, ph, text); err != nil {
+	if err := runPhaseAgent(ctx, o, prog, ph, text); err != nil {
 		return err
 	}
 	if text != "" {
@@ -480,29 +519,6 @@ func generatePhase(ctx context.Context, o Options, prog *Progress, ph Phase, sta
 // keepNumbers goes to the diagram's agent: approvals of use cases are kept by
 // their number.
 const keepNumbers = "A use case that is still in the diagram keeps its UC-NNN number, and a new one gets a number that was never used."
-
-// remakeDiagram runs the diagram's agent again on the prototype that changed
-// since it was made, and says so when the agent left it as it was.
-func remakeDiagram(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
-	before, err := os.ReadFile(o.Layout.Abs(o.Layout.DiagramFile()))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	fmt.Fprintln(o.Stdout, "It makes the use case diagram again, because the prototype changed.")
-	note := "The prototype changed. The existing use case diagram came from the old prototype: write all of it again from the current one and keep nothing that only the old prototype showed. " + keepNumbers
-	if err := runPhaseAgent(ctx, o, prog, ph, strings.TrimSpace(note+"\n\n"+feedback)); err != nil {
-		return err
-	}
-	after, err := os.ReadFile(o.Layout.Abs(o.Layout.DiagramFile()))
-	if err != nil {
-		return err
-	}
-	if string(before) == string(after) {
-		fmt.Fprintf(o.Stdout, "Still as it was with the old prototype, check that it fits the new one: %s\n", o.Layout.DiagramFile())
-	}
-	prog.Outdated = slices.DeleteFunc(prog.Outdated, func(p Phase) bool { return p == ph })
-	return prog.Save(o.Layout)
-}
 
 // runPhaseAgent runs the phase's agent with feedback.
 func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
@@ -611,10 +627,14 @@ func approve(o Options, prog *Progress, ph Phase) error {
 			return fmt.Errorf("%s is not approved: %w", ph, err)
 		}
 	}
-	if ph == PhaseContext {
-		if err := prog.reopensLater(o.Layout); err != nil {
+	if ph != PhaseDescription {
+		if err := prog.reopensLater(o.Layout, ph); err != nil {
 			return err
 		}
+	}
+	// What was left out for the use cases before is asked again for these.
+	if ph == PhaseDiagram && prog.FullPrototype != nil && !*prog.FullPrototype {
+		prog.FullPrototype = nil
 	}
 	if err := prog.Approve(o.Layout, ph, o.User, o.Now()); err != nil {
 		return err

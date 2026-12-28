@@ -63,7 +63,7 @@ func finishedProject(t *testing.T) *project {
 	t.Helper()
 	p := describedProject(t)
 	b := p.open()
-	b.toDiagram()
+	b.prototype()
 	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
 	b.close()
@@ -121,62 +121,61 @@ func TestStepsOpenAtEveryPoint(t *testing.T) {
 	p.agents.set(func() { p.agents.gate = gate })
 	b.send("add the bank")
 	b.working(kickoff.PhaseDiagram)
-	if c := b.look(kickoff.PhasePrototype); len(c.Prototype) != 1 {
+	if c := b.look(kickoff.PhaseContext); len(c.Docs) != 1 {
 		t.Errorf("while the agent works: %+v", c)
 	}
-	if code, _ := b.reopen(b.look(kickoff.PhasePrototype), "blue"); code != http.StatusConflict {
+	if code, _ := b.reopen(b.look(kickoff.PhaseContext), "add the trainer"); code != http.StatusConflict {
 		t.Errorf("a change while the agent works: %d", code)
 	}
 	close(gate)
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 }
 
-func TestAChangeReopensThePrototypeAndTheDiagram(t *testing.T) {
+func TestAChangeOfTheDiagramReopensThePrototype(t *testing.T) {
 	p := finishedProject(t)
 	b := p.open()
 	b.until(statusDone, "")
 	gate := make(chan struct{})
-	p.agents.set(func() { p.agents.gate, p.agents.replies = gate, `{"1": "It is blue."}` })
-	b.mustReopen(kickoff.PhasePrototype, "blue")
-	if v := b.working(kickoff.PhasePrototype); stepStatuses(v) != "done done running todo" || len(v.Prototype) != 1 {
+	p.agents.set(func() { p.agents.gate, p.agents.replies = gate, `{"1": "It is there."}` })
+	b.mustReopen(kickoff.PhaseDiagram, "add the bank")
+	if v := b.working(kickoff.PhaseDiagram); stepStatuses(v) != "done done running todo" || len(v.Docs) != 1 {
 		t.Errorf("while it is changed: %+v", v)
 	}
 	close(gate)
-	v := b.until(statusWaiting, kickoff.PhasePrototype)
-	wantMessages(t, v, "1 answered: blue = It is blue.")
+	v := b.until(statusWaiting, kickoff.PhaseDiagram)
+	wantMessages(t, v, "1 answered: add the bank = It is there.")
 	if stepStatuses(v) != "done done waiting todo" || history(t, v, "") != "" {
 		t.Errorf("reopened: %+v", v)
 	}
-	inOrder(t, history(t, v, kickoff.PhasePrototype), "Reopened prototype")
+	inOrder(t, history(t, v, kickoff.PhaseDiagram), "Reopened use-case-diagram")
 	p.agents.set(func() { p.agents.runs = nil; p.agents.gate = nil })
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
-	if got := p.agents.ran(); !strings.HasPrefix(got, kickoff.AgentDiagramWriter+": The prototype changed.") {
-		t.Errorf("a changed prototype must lead to a new diagram:\n%s", got)
+	if v = b.until(statusWaiting, kickoff.PhasePrototype); len(v.Prototype) != 1 || v.Question != "" || p.agents.ran() != "" {
+		t.Errorf("the prototype is reviewed as it is: %+v\n%s", v, p.agents.ran())
 	}
 
-	// Also from the diagram's review, before it is approved.
-	b.mustReopen(kickoff.PhasePrototype, "green")
-	b.until(statusWaiting, kickoff.PhasePrototype)
-	b.mustAnswer(answerApprove, "")
+	// Also from the prototype's review, before it is approved.
+	b.mustReopen(kickoff.PhaseDiagram, "add the clerk")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
 	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhasePrototype)
+	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
-	if got := p.agents.ran(); strings.Count(got, kickoff.AgentDiagramWriter+": The prototype changed.") != 2 || !strings.Contains(got, "> green") {
+	if got := p.agents.ran(); strings.Count(got, kickoff.AgentDiagramWriter) != 1 || strings.Contains(got, kickoff.AgentPrototyper) || !strings.Contains(got, "> add the clerk") {
 		t.Errorf("agents:\n%s", got)
 	}
 	b.close()
 }
 
-func TestAChangeOfTheDiagramReopensOnlyTheDiagram(t *testing.T) {
+func TestAChangeOfThePrototypeReopensOnlyThePrototype(t *testing.T) {
 	p := finishedProject(t)
 	b := p.open()
 	b.until(statusDone, "")
-	b.mustReopen(kickoff.PhaseDiagram, "add the bank")
-	if v := b.until(statusWaiting, kickoff.PhaseDiagram); stepStatuses(v) != "done done done waiting" {
+	b.mustReopen(kickoff.PhasePrototype, "blue")
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); stepStatuses(v) != "done done done waiting" {
 		t.Errorf("reopened: %s", stepStatuses(v))
 	}
-	if got := p.agents.lastRun(); !strings.Contains(got, "> add the bank") {
+	if got := p.agents.lastRun(); !strings.Contains(got, "> blue") {
 		t.Errorf("the agent got:\n%s", got)
 	}
 }
@@ -217,28 +216,29 @@ func TestAChangedDescriptionReopensEveryStep(t *testing.T) {
 		t.Fatalf("the system context is reviewed as it is: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusWaiting, kickoff.PhasePrototype); v.Prototype == nil || stepStatuses(v) != "done done waiting todo" {
-		t.Fatalf("the prototype is reviewed as they are: %+v", v)
+	if v = b.until(statusWaiting, kickoff.PhaseDiagram); len(v.Docs) != 1 || stepStatuses(v) != "done done waiting todo" {
+		t.Fatalf("the diagram is reviewed as it is: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	if v = b.until(statusWaiting, kickoff.PhasePrototype); v.Prototype == nil || v.Question != "" || stepStatuses(v) != "done done done waiting" {
+		t.Fatalf("the prototype is reviewed as it is: %+v", v)
+	}
 	if got := p.agents.ran(); got != ran {
 		t.Errorf("nobody asked for a change, but an agent ran:\n%s", got)
 	}
 
-	// At the diagram the same prototype can still be changed, and the diagram is
-	// made again.
+	// The steps can still be changed on the way, and the later ones stay.
 	b.mustReopen(kickoff.PhaseDescription, product+" Payments and refunds.")
 	v = b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, v.Docs[0].Text)
 	b.until(statusWaiting, kickoff.PhaseContext)
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhasePrototype)
-	b.send("show the refund")
-	b.until(statusWaiting, kickoff.PhasePrototype)
-	b.mustAnswer(answerApprove, "")
 	b.until(statusWaiting, kickoff.PhaseDiagram)
-	if got := p.agents.lastRun(); !strings.HasPrefix(got, kickoff.AgentDiagramWriter+": The prototype changed.") {
+	b.send("add the refund")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhasePrototype)
+	if got := p.agents.lastRun(); !strings.HasPrefix(got, kickoff.AgentDiagramWriter+": ") || !strings.Contains(got, "> add the refund") {
 		t.Errorf("the last agent:\n%s", got)
 	}
 }
@@ -248,7 +248,7 @@ func TestRefusedChanges(t *testing.T) {
 	before := p.files()
 	b := p.open()
 	b.until(statusDone, "")
-	prototype, text := b.look(kickoff.PhasePrototype), b.look(kickoff.PhaseDescription)
+	prototype, diagram, text := b.look(kickoff.PhasePrototype), b.look(kickoff.PhaseDiagram), b.look(kickoff.PhaseDescription)
 	refused := func(c content, change, want string) {
 		t.Helper()
 		if code, body := b.reopen(c, change); code != http.StatusBadRequest || !strings.Contains(body, want) {
@@ -265,19 +265,19 @@ func TestRefusedChanges(t *testing.T) {
 		t.Errorf("a refused change wrote files:\n%v", now)
 	}
 
-	b.mustReopen(kickoff.PhaseDiagram, "add the bank")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
-	refused(b.look(kickoff.PhaseDiagram), "more", "not an approved step")
+	b.mustReopen(kickoff.PhasePrototype, "blue")
+	b.until(statusWaiting, kickoff.PhasePrototype)
+	refused(b.look(kickoff.PhasePrototype), "more", "not an approved step")
 	p.agents.set(func() { p.agents.fail = errors.New("no network") })
-	b.send("add the bank clerk")
-	b.until(statusFailed, kickoff.PhaseDiagram)
+	b.send("larger")
+	b.until(statusFailed, kickoff.PhasePrototype)
 	b.mustAnswer(answerStop, "")
 	if err := b.ended(); err == nil {
 		t.Fatal("the command must end with the failure")
 	}
 	b = p.open()
-	b.until(statusWaiting, kickoff.PhaseDiagram)
-	refused(prototype, "blue", "messages about the use case diagram")
+	b.until(statusWaiting, kickoff.PhasePrototype)
+	refused(diagram, "add the bank", "messages about the full prototype")
 }
 
 func TestRedoEverything(t *testing.T) {
@@ -310,7 +310,7 @@ func TestRedoEverything(t *testing.T) {
 	b.mustAnswer(answerYes, "")
 	for v = b.until(statusWaiting, kickoff.PhaseDescription); v.Question != ""; v = b.until(statusWaiting, kickoff.PhaseDescription) {
 	}
-	if stepStatuses(v) != "waiting todo todo todo" || strings.TrimSpace(v.Docs[0].Text) != product || v.PrototypeSet != 1 || len(v.Files) != 0 {
+	if stepStatuses(v) != "waiting todo todo" || strings.TrimSpace(v.Docs[0].Text) != product || v.PrototypeSet != 1 || len(v.Files) != 0 {
 		t.Fatalf("at the description again: %+v", v)
 	}
 	now := p.files()
@@ -336,6 +336,8 @@ func TestRedoEverything(t *testing.T) {
 	if got := p.agents.lastRun(); !strings.Contains(got, "take the numbers from the use cases that are already written") || !strings.Contains(got, "UC-001-book.md") {
 		t.Errorf("the diagram's agent got:\n%s", got)
 	}
+	b.choosePrototype()
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
 	b.close()
@@ -378,7 +380,7 @@ func TestStartThePrototypeAgainWhenEverythingIsApproved(t *testing.T) {
 	b.startOver()
 	b.yes()
 	b.mustAnswer(answerNo, "")
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); stepStatuses(v) != "done done waiting todo" {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); stepStatuses(v) != "done done done waiting" {
 		t.Errorf("started again: %+v", v)
 	}
 }

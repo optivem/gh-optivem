@@ -131,7 +131,7 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 		t.Errorf("the approval's files: %v", v.Files)
 	}
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 	if got := git(t, p.root, "show", "--format=%s", "--name-status", "HEAD"); got != "Kickoff: approve prototype\n\nD\t"+kickoff.ChatFile+"\nM\t"+kickoff.ProgressFile {
 		t.Errorf("the approval's commit:\n%s", got)
 	}
@@ -142,7 +142,7 @@ func TestCommitAndStopContinuesInAFreshClone(t *testing.T) {
 
 func TestCommitAndStopAtTheDiagram(t *testing.T) {
 	const doc = "docs/use-cases/use-cases.md"
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	b := p.open()
 	v := b.toDiagram()
 	if strings.Join(v.Unfinished, ",") != doc || v.ChatFile != kickoff.ChatFile {

@@ -38,27 +38,27 @@ func (o *oneTicket) Update(_ context.Context, _ *kickoff.Ticket, body string, op
 }
 
 func TestTheProgressTicketFollowsThePage(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	tracker := &oneTicket{}
 	p.opts.Ticket = &kickoff.ProgressTicket{Tracker: tracker}
 	b := p.open()
 	b.toDiagram()
-	if !strings.Contains(tracker.ticket.Body, "Use case diagram: waiting for approval") {
+	if !strings.Contains(tracker.ticket.Body, "Use case diagram: waiting for approval\n- Full prototype: optional\n") {
 		t.Errorf("at the diagram:\n%s", tracker.ticket.Body)
 	}
+
+	tracker.fail = errors.New("no route to host")
+	b.choosePrototype()
+	v := b.until(statusWaiting, kickoff.PhasePrototype)
+	inOrder(t, history(t, v, kickoff.PhasePrototype), "The progress ticket acme/shop#1 was not updated: no route to host")
+	tracker.fail = nil
 	b.startOver()
 	b.yes()
 	b.mustAnswer(answerNo, "") // no own mockups
 	b.until(statusWaiting, kickoff.PhasePrototype)
-	if !strings.Contains(tracker.ticket.Body, "Prototype: waiting for approval") || !strings.Contains(tracker.ticket.Body, "diagram: not started") {
+	if !strings.Contains(tracker.ticket.Body, "Use case diagram: done\n- [ ] Full prototype: waiting for approval") {
 		t.Errorf("after starting again:\n%s", tracker.ticket.Body)
 	}
-
-	tracker.fail = errors.New("no route to host")
-	b.mustAnswer(answerApprove, "")
-	v := b.until(statusWaiting, kickoff.PhaseDiagram)
-	inOrder(t, history(t, v, kickoff.PhaseDiagram), "The progress ticket acme/shop#1 was not updated: no route to host")
-	tracker.fail = nil
 	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
 	b.close()

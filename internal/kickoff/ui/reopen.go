@@ -218,9 +218,9 @@ func (s *session) checkReopen(shown *view, r request, at kickoff.Phase) error {
 	} else if changed != "" {
 		return fmt.Errorf("the step %q changed on this computer after you approved it, so it needs your approval first. Stop kickoff from the menu and run it again: it asks about that step. Or undo the change to its files. Then send this again", titles[changed])
 	}
-	// The next approval of the prototype removes every message.
-	if at == kickoff.PhaseDiagram && s.chat.refuseUnsent(at) != nil {
-		return errors.New("the agent did not work on all of your messages about the use case diagram. Send them again or take them back there first")
+	// They were written for the step as it is now.
+	if at == kickoff.PhasePrototype && s.chat.refuseUnsent(at) != nil {
+		return errors.New("the agent did not work on all of your messages about the full prototype. Send them again or take them back there first")
 	}
 	if r.Step == kickoff.PhaseDescription {
 		if sameDescription(r.Text, now.Docs[0].Text) {

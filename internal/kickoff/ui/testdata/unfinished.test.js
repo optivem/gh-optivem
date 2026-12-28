@@ -7,7 +7,7 @@ const settled = () => new Promise(setImmediate);
 
 (async () => {
   const b = browser.open({ "index.html": () => {} }), $ = (id) => b.document.getElementById(id);
-  const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "prototype", steps: [], log: [], prototypeUrl: browser.prototype, mark: "1", chat: true, commits: true, messages: [],
+  const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "prototype", steps: [{ phase: "prototype", title: "Full prototype", status: "waiting" }], log: [], prototypeUrl: browser.prototype, mark: "1", chat: true, commits: true, messages: [],
     prototype: [{ file: "index.html", title: "Home", group: "General", start: true }], unfinished: ["docs/prototype/index.html", "gh-optivem-progress.yaml"], chatFile: "gh-optivem-chat.json", ...more });
   const entries = () => $("menu").querySelectorAll("button").map((e) => e.nodes[0]);
   const files = () => $("ask").querySelectorAll("li").map((e) => e.textContent);

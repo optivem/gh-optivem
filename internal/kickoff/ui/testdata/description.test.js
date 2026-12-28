@@ -77,7 +77,7 @@ const open = (first) => {
     assert.deepEqual([sent.step, sent.mark, sent.fields.users], ["description", text, [{ name: "Customer", goal: "gets a book" }]]);
 
     // While the agent works it can only be read.
-    b.render(state({ version: 2, ask: 1, status: "running", phase: "prototype", steps: [{ phase: "description", title: "Description", status: "done" }, { phase: "prototype", title: "Prototype", status: "running" }] }));
+    b.render(state({ version: 2, ask: 1, status: "running", phase: "prototype", steps: [{ phase: "description", title: "Description", status: "done" }, { phase: "prototype", title: "Full prototype", status: "running" }] }));
     await settled();
     await settled();
     assert.deepEqual([b.$("field-name").readOnly, b.button("Add a user").disabled], [true, true]);

@@ -176,7 +176,7 @@ func CheckContext(l Layout, ph Phase) (*ContextCheck, error) {
 	if _, was := prog.Approvals[string(PhaseContext)]; !was {
 		return check, nil // it is asked about before the later step is
 	}
-	if ok, err := prog.contextApproved(l); err != nil || ok {
+	if ok, err := prog.stillApproved(l, PhaseContext); err != nil || ok {
 		return check, err
 	}
 	if check == nil {
@@ -349,15 +349,15 @@ func contextBlocks(l Layout, ph Phase) (string, error) {
 	return check.Blocks(), err
 }
 
-// reopensLater drops the later approvals when the system context to approve is
+// reopensLater drops the later approvals when the output of ph to approve is
 // not the one they were given for.
-func (p *Progress) reopensLater(l Layout) error {
-	fp, err := Fingerprint(l, PhaseContext)
+func (p *Progress) reopensLater(l Layout, ph Phase) error {
+	fp, err := Fingerprint(l, ph)
 	if err != nil {
 		return err
 	}
-	if a, ok := p.Approvals[string(PhaseContext)]; !ok || a.Fingerprint != fp {
-		p.Invalidate(PhaseContext)
+	if a, ok := p.Approvals[string(ph)]; !ok || a.Fingerprint != fp {
+		p.Invalidate(ph)
 	}
 	return nil
 }

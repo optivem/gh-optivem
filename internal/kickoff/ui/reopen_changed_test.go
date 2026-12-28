@@ -45,17 +45,17 @@ func TestAChangeWaitsForAnEarlierStepThatChanged(t *testing.T) {
 	b := p.open()
 	b.until(statusDone, "")
 	ran := p.agents.ran()
-	write(t, p.root, "docs/prototype/index.html", "edited")
-	c := b.look(kickoff.PhaseDiagram)
-	if code, body := b.reopen(c, "add the bank"); code != http.StatusBadRequest || !strings.Contains(body, `\"Prototype\" changed`) || !strings.Contains(body, "run it again") {
-		t.Errorf("the prototype changed: %d %s", code, body)
+	write(t, p.root, p.opts.Layout.DiagramFile(), editedDiagram)
+	c := b.look(kickoff.PhasePrototype)
+	if code, body := b.reopen(c, "show the seats"); code != http.StatusBadRequest || !strings.Contains(body, `\"Use case diagram\" changed`) || !strings.Contains(body, "run it again") {
+		t.Errorf("the diagram changed: %d %s", code, body)
 	}
 	write(t, p.root, kickoff.ProductFile, product+" Edited.")
 	b.refresh()
-	if code, body := b.reopen(b.look(kickoff.PhasePrototype), "blue"); code != http.StatusBadRequest || !strings.Contains(body, `\"Description\" changed`) {
+	if code, body := b.reopen(b.look(kickoff.PhaseDiagram), "add the bank"); code != http.StatusBadRequest || !strings.Contains(body, `\"Description\" changed`) {
 		t.Errorf("the description changed: %d %s", code, body)
 	}
-	if p.agents.ran() != ran || p.files()["docs/prototype/index.html"] != "edited" {
+	if p.agents.ran() != ran || p.files()[p.opts.Layout.DiagramFile()] != editedDiagram {
 		t.Errorf("agents:\n%s", p.agents.ran())
 	}
 }
@@ -75,8 +75,8 @@ func (c *changingCommitter) Dirty(paths []string) ([]string, error) {
 	return files, err
 }
 
-// The prototype change right after the check: the message still reaches only the
-// diagram's agent, also when it fails and is tried again.
+// The diagram changes right after the check: the message still reaches only the
+// prototype's agent, also when it fails and is tried again.
 func TestAMessageNeverReachesAnotherStepsAgent(t *testing.T) {
 	p := finishedProject(t)
 	commits := &changingCommitter{Committer: p.opts.Commits}
@@ -84,27 +84,27 @@ func TestAMessageNeverReachesAnotherStepsAgent(t *testing.T) {
 	b := p.open()
 	b.until(statusDone, "")
 	p.agents.set(func() { p.agents.runs = nil })
-	c := b.look(kickoff.PhaseDiagram)
-	commits.change = func() { write(t, p.root, "docs/prototype/index.html", "edited") }
-	if code, body := b.reopen(c, "add the bank"); code != http.StatusNoContent {
+	c := b.look(kickoff.PhasePrototype)
+	commits.change = func() { write(t, p.root, p.opts.Layout.DiagramFile(), editedDiagram) }
+	if code, body := b.reopen(c, "blue"); code != http.StatusNoContent {
 		t.Fatalf("%d %s", code, body)
 	}
-	b.until(statusWaiting, kickoff.PhasePrototype)
-	if got := p.agents.ran(); got != "" || p.files()["docs/prototype/index.html"] != "edited" {
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	if got := p.agents.ran(); got != "" || p.files()[p.opts.Layout.DiagramFile()] != editedDiagram {
 		t.Fatalf("an agent ran:\n%s", got)
 	}
-	b.send("blue")
-	b.until(statusWaiting, kickoff.PhasePrototype)
-	if got := p.agents.lastRun(); !strings.Contains(got, "> blue") || strings.Contains(got, "bank") {
-		t.Errorf("the prototype's agent got:\n%s", got)
+	b.send("add the bank")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	if got := p.agents.lastRun(); !strings.Contains(got, "> add the bank") || strings.Contains(got, "> blue") {
+		t.Errorf("the diagram's agent got:\n%s", got)
 	}
 	p.agents.set(func() { p.agents.fail = errors.New("no network") })
 	b.mustAnswer(answerApprove, "")
-	b.until(statusFailed, kickoff.PhaseDiagram)
+	b.until(statusFailed, kickoff.PhasePrototype)
 	b.mustAnswer(answerRetry, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	got := p.agents.ran()
-	if strings.Count(got, "> add the bank") != 2 || strings.Count(got, kickoff.AgentPrototyper+": ") != 1 || !strings.Contains(p.agents.lastRun(), "> add the bank") {
+	if strings.Count(got, "> blue") != 2 || strings.Count(got, kickoff.AgentDiagramWriter+": ") != 1 || !strings.Contains(p.agents.lastRun(), "> blue") {
 		t.Errorf("agents:\n%s", got)
 	}
 }

@@ -174,7 +174,8 @@ func TestTheUseCasesAreApprovedAndCommittedWithThePrototype(t *testing.T) {
 
 func TestOwnMockupsAsIsNeedNoUseCases(t *testing.T) {
 	var out bytes.Buffer
-	o, _, _ := newCommitFlow(t, &out, "")
+	o, _, root := newCommitFlow(t, &out, "")
+	withDiagram(t, root)
 	o.Interactive = false
 	o.Description = DescriptionInput{Text: goodDescription}
 	o.Mockups, o.MockupsAsIs = ownMockupsFolder(t), true
@@ -188,8 +189,8 @@ func TestThePromptsUseTheListOfUseCases(t *testing.T) {
 	l := Layout{Root: t.TempDir()}
 	write(t, l.Root, PrototypeDir+"/index.html", "x")
 	for name, wants := range map[string][]string{
-		AgentPrototyper:    {"Also write `" + RoutesFile + "`", "each screen exists once"},
-		AgentDiagramWriter: {"`" + RoutesFile + "`", "**start from it**"},
+		AgentPrototyper: {"Also write `" + RoutesFile + "`", "each screen exists once", "List every use case of the approved list"},
+		AgentRecognizer: {"`title` is the title of the approved use case"},
 	} {
 		prompt, _, err := RenderAgent(name, agentVars(l, ""))
 		if err != nil {

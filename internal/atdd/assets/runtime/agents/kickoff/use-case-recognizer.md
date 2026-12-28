@@ -10,13 +10,14 @@ You are the use case analyst. The user made mockups of their own and uses them e
 - Mockups: `${prototype-dir}/`. Read every file in it: view the images, and read the HTML with its scripts. A `use-cases.json` that is already there is an earlier list, not a mockup.
 - Product description: `${description-path}`. Read it first.
 - Approved system context: `${context-path}`: every kind of user and every external system of the product.
+- Approved use cases: `${diagram-path}`: every use case with its number, title and user.
 - What was wrong with the last list ("(none)" the first time):
 
 ${feedback}
 
 ## The list
 
-Write `${prototype-output-dir}/use-cases.json`, whole: every kind of user with their use cases, and per use case its route through the screens. The reviewer follows these routes one click at a time, and the use case diagram starts from this list.
+Write `${prototype-output-dir}/use-cases.json`, whole: every kind of user with their use cases, and per use case its route through the screens. The reviewer follows these routes one click at a time.
 
 ```json
 {
@@ -40,7 +41,7 @@ Write `${prototype-output-dir}/use-cases.json`, whole: every kind of user with t
 ```
 
 - `name` is a user of the system context, letter for letter. When the mockups show a kind of user that is not in it, never leave it out or take another one silently: use the name that fits and say so in your final message, so the reviewer can add it to the system context.
-- `title` is a verb phrase for the user's goal, in English and without a number.
+- `title` is the title of the approved use case, letter for letter and without the number. When the mockups show one that is not in the approved list, give it a verb phrase for the user's goal, in English, and say so in your final message, so the reviewer can add it to the use case diagram.
 - A route starts at the screen where the user begins and ends at the screen that shows the result. `screen` is the path of an existing file, relative to `${prototype-dir}/`, letter for letter, with a query only when an HTML screen must open in that state. Images are screens too: recognize the flow from what they show and from their names.
 - `clicks` are the parts to click on that screen, in order; the last one leads to the next screen of the route. Only the last screen may have none. `label` is what the user reads on the part, or a few words that say what to click.
 - `element` is the `id` of the part, without `#`, when the part has one in the HTML of that screen's own file. Leave `element` out when it has none, and on every image. Never make one up, and never add one to the file.

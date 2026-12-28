@@ -42,7 +42,7 @@ const questionViews = {
     return { ...describing, nodes: [h("div", { className: "write" }, changed, nodes)] };
   },
 
-  question: (state) => plain([h("h2", {}, state.everything ? "Redo everything" : state.startOver ? "Start the prototype again" : "Your mockups"),
+  question: (state) => plain([h("h2", {}, state.everything ? "Redo everything" : stepIn(state, "prototype")?.leftOut ? "Full prototype" : state.startOver ? "Start the prototype again" : "Your mockups"),
     state.notes ? h("pre", {}, state.notes) : null, h("p", {}, state.question),
     h("div", { className: "actions" }, button("Yes", () => answer(state, "yes")), button("No", () => answer(state, "no")), leaveButton(state)), typedNote(state)]),
 
@@ -68,7 +68,7 @@ const questionViews = {
 
   // Nothing to review yet.
   empty(state) {
-    const what = { "system-context": "The users and the external systems of the product appear here when the agent has listed them. The next steps use only these.", prototype: "The prototype appears here when the agent has made it. It is a throwaway prototype to agree on the screens, not the start of the product.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it." }[state.phase];
+    const what = { "system-context": "The users and the external systems of the product appear here when the agent has listed them. The next steps use only these.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it.", prototype: "The prototype appears here when the agent has made it. It is a throwaway prototype to agree on the screens, not the start of the product." }[state.phase];
     return { nodes: [h("p", { className: "big soft" }, state.chat && what ? what : "Working ...")] };
   },
 };

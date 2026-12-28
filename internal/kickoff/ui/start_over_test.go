@@ -208,22 +208,24 @@ func TestStartThePrototypeAgainOnThePage(t *testing.T) {
 		}
 	}
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 }
 
-// The prototype was approved and committed, so the page is at a later step.
+// The prototype was approved and committed, so kickoff is done.
 func TestStartThePrototypeAgainAfterTheirApproval(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.toDiagram()
+	b.prototype()
+	b.mustAnswer(answerApprove, "")
+	b.until(statusDone, "")
 	head := git(t, p.root, "rev-parse", "HEAD")
 	v := b.startOver()
 	if strings.Contains(v.Notes, "can't be restored") || v.Question != "Delete these files (2)?" {
 		t.Errorf("committed files can be restored: %s\n%s", v.Question, v.Notes)
 	}
 	b.mustAnswer(answerNo, "")
-	if v = b.until(statusWaiting, kickoff.PhaseDiagram); len(v.Docs) != 1 || git(t, p.root, "status", "--porcelain", "--", "docs/prototype", kickoff.ProgressFile) != "" {
-		t.Fatalf("no must go back to the diagram: %+v", v)
+	if v = b.until(statusDone, ""); !v.Reopen || git(t, p.root, "status", "--porcelain", "--", "docs/prototype", kickoff.ProgressFile) != "" {
+		t.Fatalf("no must change nothing: %+v", v)
 	}
 
 	b.startOver()
@@ -231,16 +233,16 @@ func TestStartThePrototypeAgainAfterTheirApproval(t *testing.T) {
 	b.yes()
 	b.mustUpload(zipOf(t, "home.html", "my own"))
 	b.until(statusWaiting, kickoff.PhasePrototype)
-	if v = b.yes(); stepStatuses(v) != "done done waiting todo" || git(t, p.root, "rev-parse", "HEAD") != head {
+	if v = b.yes(); stepStatuses(v) != "done done done waiting" || git(t, p.root, "rev-parse", "HEAD") != head {
 		t.Fatalf("after starting again: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 	if got := git(t, p.root, "show", "--no-renames", "--format=%s", "--name-status", "HEAD"); !strings.Contains(got, "D\tdocs/prototype/index.html") || !strings.Contains(got, "A\tdocs/prototype/home.html") {
 		t.Errorf("the approval's commit:\n%s", got)
 	}
-	if got := strings.Count(p.agents.ran(), kickoff.AgentDiagramWriter); got != 2 {
-		t.Errorf("the diagram agent ran %d times, want 2:\n%s", got, p.agents.ran())
+	if got := strings.Count(p.agents.ran(), kickoff.AgentDiagramWriter); got != 0 {
+		t.Errorf("the diagram agent ran %d times, want none:\n%s", got, p.agents.ran())
 	}
 }
 
@@ -280,17 +282,17 @@ func TestStartThePrototypeAgainWithTheAgent(t *testing.T) {
 		t.Fatalf("after the agent: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 	if got := git(t, p.root, "show", "--no-renames", "--format=%s", "--name-status", "HEAD"); !strings.Contains(got, "D\t"+kickoff.ChatFile) {
 		t.Errorf("the approval's commit:\n%s", got)
 	}
 }
 
 func TestOnlyThePageCanUpload(t *testing.T) {
-	p := projectWithoutContext(t)
+	p := describedProject(t)
 	b := p.open()
 	good := zipOf(t, "home.html", "my own")
-	b.until(statusWaiting, kickoff.PhaseContext)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	if code, _ := b.upload(good); code != http.StatusConflict {
 		t.Errorf("an upload nobody asked for: %d", code)
 	}
@@ -324,14 +326,14 @@ func TestOnlyThePageCanUpload(t *testing.T) {
 	p.wantNoUpload()
 	b.refresh()
 	b.mustUpload(good)
-	b.until(statusWaiting, kickoff.PhaseContext)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 }
 
 // The command is stopped while the browser still sends the file.
 func TestStoppingRemovesAnUploadOnItsWay(t *testing.T) {
-	p := projectWithoutContext(t)
+	p := describedProject(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseContext)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	v := b.yes()
 	body, file := io.Pipe()
 	req, err := http.NewRequest("POST", b.base+"/api/mockups?ask="+strconv.Itoa(v.Ask), body)
@@ -427,9 +429,9 @@ func TestAnUploadThatCannotBeRemovedIsReported(t *testing.T) {
 	old := maxUpload
 	maxUpload = 5000
 	t.Cleanup(func() { maxUpload = old })
-	p := projectWithoutContext(t)
+	p := describedProject(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseContext)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	v := b.yes()
 	body, file := io.Pipe()
 	released := make(chan func(), 1)
@@ -457,7 +459,7 @@ func TestAnUploadThatCannotBeRemovedIsReported(t *testing.T) {
 		t.Errorf("%d %s", code, answer)
 	}
 	release()
-	b.until(statusWaiting, kickoff.PhaseContext)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.mustAnswer(answerStop, "")
 	if err := b.ended(); err != nil {
 		t.Fatal(err)
@@ -467,9 +469,9 @@ func TestAnUploadThatCannotBeRemovedIsReported(t *testing.T) {
 
 // With prototype in place the terminal takes --mockups only when it starts over.
 func TestTheZipQuestionKnowsWhetherThereArePrototype(t *testing.T) {
-	p := projectWithoutContext(t)
+	p := describedProject(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseContext)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.yes()
 	if _, state := b.request("GET", b.base+"/api/state", b.secret, "", nil); !strings.Contains(state, `"askZip":true`) || strings.Contains(state, `"replaces":true`) {
 		t.Errorf("without prototype: %s", state)

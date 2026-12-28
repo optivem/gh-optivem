@@ -9,12 +9,12 @@ const contents = {
   prototype: { phase: "prototype", mark: "m1", prototype: [{ file: "index.html", title: "Home", group: "General", start: true }] },
   "use-case-diagram": { phase: "use-case-diagram", mark: "d1", docs: [{ path: "docs/use-cases/use-cases.md", text: "# Use cases\n" }], pages: [{ text: "# Use cases\n" }] },
 };
-const titles = { description: "Description", prototype: "Prototype", "use-case-diagram": "Use case diagram" };
+const titles = { description: "Description", "use-case-diagram": "Use case diagram", prototype: "Full prototype" };
 const steps = (...statuses) => Object.keys(titles).map((phase, i) => ({ phase, title: titles[phase], status: statuses[i] }));
 const finished = (more) => ({ version: 1, ask: 1, status: "done", reopen: true, commits: true, steps: steps("done", "done", "done"), log: [], messages: [],
   prototypeUrl: browser.prototype, prototype: null, next: { text: "The next one:", command: "gh optivem use-case UC-001" }, ...more });
-const atDiagram = (more) => finished({ status: "waiting", chat: true, phase: "use-case-diagram", steps: steps("done", "done", "waiting"), next: null,
-  docs: contents["use-case-diagram"].docs, pages: contents["use-case-diagram"].pages, mark: "d1", files: ["docs/use-cases/use-cases.md"], ...more });
+const atPrototype = (more) => finished({ status: "waiting", chat: true, phase: "prototype", steps: steps("done", "done", "waiting"), next: null,
+  prototype: contents.prototype.prototype, mark: "m1", files: ["docs/prototype/index.html"], ...more });
 const settled = () => new Promise((done) => setTimeout(done, 0));
 
 function open(state) {
@@ -43,7 +43,7 @@ function open(state) {
     assert.match(b.$("stage").textContent, /All steps are done.*Open a step.*gh optivem use-case UC-001/s);
     assert.equal(b.shown(), -1);
     await b.click("prototype");
-    assert.equal(b.shown(), 1);
+    assert.equal(b.shown(), 2);
     assert.ok(b.document.querySelector("iframe"));
     assert.match(b.$("approve").textContent, /✓ Approved.*Back to the overview/);
     await b.click("use-case-diagram");
@@ -64,32 +64,55 @@ function open(state) {
 
   { // A change of an approved step first says what has to be approved again.
     const b = open(finished());
-    await b.click("prototype");
-    assert.match(b.$("hint").textContent, /Sending a change reopens the prototype and the use case diagram for approval/);
-    b.type("blue");
+    await b.click("use-case-diagram");
+    assert.match(b.$("hint").textContent, /Sending a change reopens the use case diagram and the full prototype for approval/);
+    b.type("add the bank");
     b.$("send").click();
     assert.equal(b.$("ask").open, true);
-    assert.match(b.$("ask").textContent, /The prototype and the use case diagram have to be approved again.*diagram is made again/);
+    assert.match(b.$("ask").textContent, /The use case diagram and the full prototype have to be approved again.*does not change the full prototype by itself/);
     assert.equal(b.calls.length, 1, "sent before the answer");
     b.$("ask").querySelectorAll("button").find((e) => e.textContent === "Go back").click();
-    assert.equal(b.$("draft").value, "blue");
+    assert.equal(b.$("draft").value, "add the bank");
     b.$("send").click();
     await b.confirm();
     const { ask, answer, step, mark, message } = b.calls[1];
-    assert.deepEqual([b.calls[1].to, ask, answer, step, mark, message.text, message.page], ["/api/answer", 1, "reopen", "prototype", "m1", "blue", "index.html"]);
+    assert.deepEqual([b.calls[1].to, ask, answer, step, mark, message.text], ["/api/answer", 1, "reopen", "use-case-diagram", "d1", "add the bank"]);
     assert.equal(b.$("draft").value, "");
     // The server is at that step now, so it is no longer only opened.
-    b.render(finished({ version: 2, status: "running", phase: "prototype", agent: "ux-prototyper", chat: true, reopen: false, prototype: contents.prototype.prototype, mark: "m1", steps: steps("done", "running", "todo") }));
+    b.render(finished({ version: 2, status: "running", phase: "use-case-diagram", agent: "use-case-diagram-writer", chat: true, reopen: false, docs: contents["use-case-diagram"].docs, pages: contents["use-case-diagram"].pages, mark: "d1", steps: steps("done", "running", "todo") }));
     assert.doesNotMatch(b.$("approve").textContent, /Back to|Go to/);
-    assert.equal(b.button("Approve the prototype").disabled, true);
+    assert.equal(b.button("Approve the use case diagram").disabled, true);
   }
 
-  { // The diagram alone.
+  { // The prototype alone.
     const b = open(finished());
+    await b.click("prototype");
+    b.type("blue");
+    b.$("send").click();
+    assert.match(b.$("ask").textContent, /The full prototype has to be approved again\./);
+    await b.confirm();
+    assert.deepEqual([b.calls[1].step, b.calls[1].message.page], ["prototype", "index.html"]);
+  }
+
+  { // Without a full prototype it is no step, and the menu offers to add it.
+    const b = open(finished({ steps: steps("done", "done", "done").slice(0, 2) }));
+    assert.equal(b.menu("Start the prototype again"), undefined);
+    b.menu("Add a full prototype").click();
+    await settled();
+    assert.equal(b.calls[0].answer, "start-over");
     await b.click("use-case-diagram");
     b.type("add the bank");
     b.$("send").click();
-    assert.match(b.$("ask").textContent, /The use case diagram has to be approved again\./);
+    assert.match(b.$("ask").textContent, /The use case diagram has to be approved again\. You are asked again whether to make a full prototype/);
+  }
+
+  { // The question whether to make it.
+    const b = open(finished({ status: "waiting", reopen: false, phase: "prototype", next: null, question: "Make a full prototype?",
+      steps: [...steps("done", "done").slice(0, 2), { phase: "prototype", title: "Full prototype", status: "waiting", leftOut: true }] }));
+    assert.match(b.$("stage").textContent, /^Full prototypeMake a full prototype\?/);
+    b.button("No").click();
+    await settled();
+    assert.equal(b.calls[0].answer, "no");
   }
 
   { // The description is changed in the middle.
@@ -101,35 +124,35 @@ function open(state) {
     b.$("text").value = "A better shop.";
     b.$("text").oninput();
     b.button("Change the description").click();
-    assert.match(b.$("ask").textContent, /The description, the prototype and the use case diagram have to be approved again/);
+    assert.match(b.$("ask").textContent, /The description, the use case diagram and the full prototype have to be approved again/);
     await b.confirm();
     assert.deepEqual([b.calls[1].answer, b.calls[1].step, b.calls[1].mark, b.calls[1].text], ["reopen", "description", "A shop.\n", "A better shop."]);
   }
 
   { // At a review: the earlier steps open, and what is typed there stays.
-    const b = open(atDiagram());
-    b.type("add the bank");
-    await b.click("prototype");
-    assert.equal(b.$("draft").value, "");
+    const b = open(atPrototype());
     b.type("blue");
+    await b.click("use-case-diagram");
+    assert.equal(b.$("draft").value, "");
+    b.type("add the bank");
     b.$("send").click();
-    assert.match(b.$("ask").textContent, /The prototype has to be approved again/);
+    assert.match(b.$("ask").textContent, /The use case diagram has to be approved again/);
     b.$("ask").close();
     // The menu is about the step kickoff is at, not the opened one.
     b.menu("Commit and stop").click();
     assert.equal(b.shown(), 2);
-    assert.equal(b.$("draft").value, "add the bank");
-    b.$("ask").close();
-    await b.click("prototype");
     assert.equal(b.$("draft").value, "blue");
-    b.button("Go to the use case diagram").click();
+    b.$("ask").close();
+    await b.click("use-case-diagram");
     assert.equal(b.$("draft").value, "add the bank");
-    assert.ok(b.button("Approve the use case diagram"));
+    b.button("Go to the full prototype").click();
+    assert.equal(b.$("draft").value, "blue");
+    assert.ok(b.button("Approve the full prototype"));
   }
 
   { // While an agent works a step is only looked at. Its files are read again after it.
-    const b = open(atDiagram({ status: "running", agent: "use-case-diagram-writer", started: 1, reopen: false, steps: steps("done", "done", "running") }));
-    await b.click("prototype");
+    const b = open(atPrototype({ status: "running", agent: "ux-prototyper", started: 1, reopen: false, steps: steps("done", "done", "running") }));
+    await b.click("use-case-diagram");
     assert.equal(b.$("compose").hidden, true);
     assert.match(b.$("approve").textContent, /when the agent is done/);
     assert.match(b.$("status").textContent, /Agent: working/);
@@ -137,7 +160,7 @@ function open(state) {
     assert.equal(b.$("text").readOnly, true);
     const before = b.calls.length;
     browser.reply = { status: 200, ok: true, json: async () => contents.description };
-    b.render(atDiagram({ version: 2, ask: 2 }));
+    b.render(atPrototype({ version: 2, ask: 2 }));
     await settled();
     assert.equal(b.calls.length, before + 1);
     assert.equal(b.shown(), 0);
@@ -145,7 +168,7 @@ function open(state) {
   }
 
   { // A step without content says so, and the page stays where it is.
-    const b = open(atDiagram({ phase: "prototype", prototype: contents.prototype.prototype, docs: null, mark: "m1", steps: steps("done", "waiting", "todo") }));
+    const b = open(atPrototype({ phase: "use-case-diagram", prototype: null, docs: contents["use-case-diagram"].docs, mark: "d1", steps: steps("done", "waiting", "todo") }));
     browser.reply = { status: 404, ok: false, json: async () => ({ error: "there is nothing to look at yet in this step" }) };
     b.document.querySelectorAll("#steps button")[2].click();
     await settled();

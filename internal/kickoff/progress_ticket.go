@@ -77,7 +77,7 @@ func (o Options) showProgress(ctx context.Context, prog *Progress, ph Phase, wai
 		fmt.Fprintf(o.Stdout, "The progress ticket was not updated: %v\n", err)
 		return
 	}
-	if st.Next == "" && prog.Ticket == "" { // finished before there were progress tickets
+	if (st.Next == "" || ph == "") && prog.Ticket == "" { // finished before there were progress tickets
 		return
 	}
 	if p.Tracker == nil {
@@ -168,7 +168,7 @@ func sameText(a, b string) bool {
 // progressTicketBody renders the steps with the flow at ph. A later step
 // can be done already: an edited description does not undo its approval.
 func progressTicketBody(st State, ph Phase, waiting bool) string {
-	names := map[Phase]string{PhaseDescription: "Description", PhaseContext: "System context", PhasePrototype: "Prototype", PhaseDiagram: "Use case diagram"}
+	names := map[Phase]string{PhaseDescription: "Description", PhaseContext: "System context", PhaseDiagram: "Use case diagram", PhasePrototype: "Full prototype"}
 	at := slices.Index(Phases, ph)
 	if ph == "" {
 		at = len(Phases)
@@ -176,6 +176,14 @@ func progressTicketBody(st State, ph Phase, waiting bool) string {
 	var b strings.Builder
 	b.WriteString(progressTicketMarker + "\nHow far `gh optivem kickoff` is in this project.\n\n")
 	for i, step := range Phases {
+		if st.Status(step).LeftOut {
+			status := "optional"
+			if st.Status(step).Done || ph == "" {
+				status = "optional, left out"
+			}
+			fmt.Fprintf(&b, "- %s: %s\n", names[step], status)
+			continue
+		}
 		mark, status := " ", "not started"
 		switch {
 		case i < at:

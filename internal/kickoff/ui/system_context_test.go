@@ -22,8 +22,6 @@ func fileOf(t *testing.T, p *project, name string) string {
 func TestTheSystemContextIsReviewedOnThePage(t *testing.T) {
 	p := projectWithoutContext(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseContext)
-	b.mustAnswer(answerNo, "") // no own mockups
 	v := b.until(statusWaiting, kickoff.PhaseContext)
 	if len(v.Pages) != 3 || v.Pages[0].Name != "Diagram" || !strings.HasPrefix(v.Pages[0].Text, "## Diagram\n\n```mermaid\n") || !strings.Contains(v.Pages[0].Text, `user1(["Member"]) --> system`) ||
 		v.Pages[1].Name != "Users" || v.Pages[1].Text != "## Users\n\n- **Member**: books classes\n" || v.Pages[2].Name != "External systems" || v.Pages[2].Text != "## External systems\n\nNone.\n" || !v.Chat || v.Context == nil || len(v.Context.Problems) != 0 {
@@ -60,7 +58,7 @@ func TestTheSystemContextIsReviewedOnThePage(t *testing.T) {
 		t.Errorf("after the change by hand: %q", v.Notes)
 	}
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhasePrototype)
+	b.until(statusWaiting, kickoff.PhaseDiagram)
 	if got := p.committed(); !strings.HasPrefix(got, "Kickoff: approve system-context\n\n") || !strings.Contains(got, file) {
 		t.Errorf("the commit:\n%s", got)
 	}
@@ -94,12 +92,14 @@ func TestAMissingNameIsAddedToTheSystemContextFromALaterStep(t *testing.T) {
 		t.Errorf("reopened: %s", stepStatuses(v))
 	}
 	b.mustAnswer(answerApprove, "")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.mustAnswer(answerApprove, "")
 	v = b.until(statusWaiting, kickoff.PhasePrototype)
 	if v.Context == nil || v.Context.Blocks() != "" || len(v.Context.Unused) != 0 {
 		t.Errorf("after the change: %+v", v.Context)
 	}
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 }
 
 func TestChangingTheSystemContextOfAFinishedKickoffReopensEveryLaterStep(t *testing.T) {
@@ -109,6 +109,10 @@ func TestChangingTheSystemContextOfAFinishedKickoffReopensEveryLaterStep(t *test
 	b.mustReopen(kickoff.PhaseContext, "one more line")
 	if v := b.until(statusWaiting, kickoff.PhaseContext); stepStatuses(v) != "done waiting todo todo" {
 		t.Errorf("reopened: %s", stepStatuses(v))
+	}
+	b.mustAnswer(answerApprove, "")
+	if v := b.until(statusWaiting, kickoff.PhaseDiagram); len(v.Docs) != 1 {
+		t.Errorf("the diagram comes back as it is: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
 	if v := b.until(statusWaiting, kickoff.PhasePrototype); prototypeList(v.Prototype) == "" {
@@ -132,7 +136,7 @@ func TestASystemContextChangedByHandStopsTheApprovalOfALaterStep(t *testing.T) {
 	// Undone, the step can be approved.
 	write(t, p.root, file, contextFile)
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 
 	// Kept, the next run asks about it first.
 	write(t, p.root, file, strings.Replace(contextFile, "books classes", "books and cancels classes", 1))
@@ -143,7 +147,7 @@ func TestASystemContextChangedByHandStopsTheApprovalOfALaterStep(t *testing.T) {
 	b = p.open()
 	b.until(statusWaiting, kickoff.PhaseContext)
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhasePrototype)
+	b.until(statusWaiting, kickoff.PhaseDiagram)
 	if got := p.committed(); !strings.HasPrefix(got, "Kickoff: approve system-context\n") || !strings.Contains(got, file) {
 		t.Errorf("the commit:\n%s", got)
 	}

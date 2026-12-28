@@ -52,14 +52,14 @@ const settled = () => new Promise(setImmediate);
   b.render(state({ messages: kept }));
   assert.match($("messages").children[0].textContent, /You stopped the agent\. Send it again Take it back/);
   assert.match($("messages").children[1].textContent, /Ignored: the agent does not get it\. Send it again Take it back/);
-  assert.deepEqual(buttons("approve").map((e) => [e.textContent, Boolean(e.disabled)]), [["Approve the prototype", false]]);
+  assert.deepEqual(buttons("approve").map((e) => [e.textContent, Boolean(e.disabled)]), [["Approve the full prototype", false]]);
   assert.equal($("blocked").hidden, true);
 
   // Failed ones are named beside "Approve", and a click shows one.
   const failed = [message(4, "new", { note: "The agent failed." }), message(5, "new", { text: "text 5 " + "long ".repeat(30) }), message(6, "new", { step: "use-case-diagram" })];
   b.render(state({ messages: [...failed, ...kept] }));
   assert.match($("blocked").textContent, /did not work on 2 of your messages/);
-  assert.deepEqual(buttons("approve").map((e) => e.textContent.slice(0, 30)), ["Approve the prototype", "Ignore them and approve", "text 4", "text 5 long long long long lon"]);
+  assert.deepEqual(buttons("approve").map((e) => e.textContent.slice(0, 30)), ["Approve the full prototype", "Ignore them and approve", "text 4", "text 5 long long long long lon"]);
   assert.equal(buttons("approve")[0].disabled, true);
   assert.equal(buttons("approve")[0].getAttribute("aria-describedby"), "blocked");
   buttons("approve")[3].click();
@@ -70,7 +70,7 @@ const settled = () => new Promise(setImmediate);
   const before = b.calls.length;
   named("approve", "Ignore them and approve").click();
   assert.equal(b.calls.length, before, "it was approved without the popup");
-  assert.match($("ask").textContent, /Approve the prototype\?The agent does not get 2 messages.*docs\/prototype\/index\.html/);
+  assert.match($("ask").textContent, /Approve the full prototype\?The agent does not get 2 messages.*docs\/prototype\/index\.html/);
   named("ask", "Go back").click();
   assert.equal(b.calls.length, before);
   named("approve", "Ignore them and approve").click();

@@ -50,6 +50,7 @@ func newSessionFlow(t *testing.T) (Options, *sessionClaude, *bytes.Buffer) {
 	t.Helper()
 	var out bytes.Buffer
 	o, _, root := newCommitFlow(t, &out, "")
+	withDiagram(t, root)
 	o.Interactive = false
 	c := &sessionClaude{t: t, root: root, known: map[string]bool{}}
 	o.Agents = AgentRunner{Layout: o.Layout, Claude: c, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}

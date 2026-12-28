@@ -13,11 +13,11 @@ const settled = () => new Promise(setImmediate);
   const go = () => $("ask").querySelectorAll("button")[1];
 
   b.render(state());
-  assert.equal(approve().textContent, "Approve the prototype");
+  assert.equal(approve().textContent, "Approve the full prototype");
   approve().click();
   assert.equal($("ask").open, true);
   assert.deepEqual(b.calls, [], "it was approved without the popup");
-  assert.match($("ask").textContent, /Approve the prototype\?.*Nothing is pushed\..*docs\/prototype\/ \(11 files\).*gh-optivem-progress\.yaml/);
+  assert.match($("ask").textContent, /Approve the full prototype\?.*Nothing is pushed\..*docs\/prototype\/ \(11 files\).*gh-optivem-progress\.yaml/);
   assert.equal(b.document.activeElement, go());
   go().click();
   await settled();

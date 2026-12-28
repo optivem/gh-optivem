@@ -88,8 +88,8 @@ function drawMenu(state) {
   const canStop = state.status === "failed" || state.status === "waiting" && !state.startOver;
   if (reviewing(state) && state.commits) item("Commit and stop", "Commits the unfinished work and your messages, without an approval. Run git push after it to go on from another computer.", commitAndStop);
   if (canStop) item("Stop for now", "Everything stays on this computer. Nothing is committed.", () => answer(current, "stop", typedDescription()));
+  if (finished || reviewing(state) && state.phase === "prototype") item(prototypeAgain(state), stepIn(state, "prototype") ? "Shows what will be deleted and asks first." : "Every screen, for example to show a client the whole product early.", () => answer(current, "start-over"));
   if (reviewing(state) || finished) {
-    item("Start the prototype again", "Shows what will be deleted and asks first.", () => answer(current, "start-over"));
     item("Redo everything", "Starts at the description again. Shows what will be deleted and asks first.", () => answer(current, "redo-everything"));
   }
   if (finished) item("Close kickoff", "Ends the command. Open it again at any time.", () => answer(current, "stop"));
@@ -101,6 +101,9 @@ function drawMenu(state) {
   $("menu").replaceChildren(h("summary", {}, "Stop or start again"),
     h("div", {}, items.length ? items : h("p", { className: "soft" }, state.startOver ? "Answer the question first, or go back." : "Wait until the agent is done, or stop it with Esc.")));
 }
+
+// prototypeAgain names what "start-over" does: the prototype can be left out.
+const prototypeAgain = (state) => (stepIn(state, "prototype") ? "Start the prototype again" : "Add a full prototype");
 
 // commitAndStop asks with the files first. A typed message is kept with them.
 function commitAndStop() {

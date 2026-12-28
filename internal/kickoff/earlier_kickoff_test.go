@@ -122,7 +122,7 @@ func TestRedoPrototype_LeavesTheUseCasesAlone(t *testing.T) {
 			gitRun(t, root, "add", ProductFile)
 			gitRun(t, root, "commit", "-q", "-m", "description", "--", ProductFile)
 			write(t, root, PrototypeDir+"/index.html", "proto")
-			write(t, root, l.DiagramFile(), "old diagram")
+			write(t, root, l.DiagramFile(), useCaseDiagram)
 			write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 			prog := earlierKickoff(t, l)
 			prog.PrototypeGenerated = true
@@ -137,13 +137,9 @@ func TestRedoPrototype_LeavesTheUseCasesAlone(t *testing.T) {
 			o.Redo, o.FromScratch, o.Yes, o.Interactive = PhasePrototype, scratch, scratch, false
 			run(t, o)
 			o.Redo, o.FromScratch, o.Yes, o.Approve = "", false, false, true
-			run(t, o) // the prototype, then the diagram is made again
-			if got := strings.Join(fa.ran, ","); got != AgentPrototyper+","+AgentDiagramWriter {
+			run(t, o) // the prototype; the diagram stays approved
+			if got := strings.Join(fa.ran, ","); got != AgentPrototyper {
 				t.Fatalf("agents %s", got)
-			}
-			const notice = "Check that they still fit the diagram: docs/use-cases/UC-001-book.md, docs/use-cases/UC-003-cancel.md"
-			if !strings.Contains(out.String(), notice) {
-				t.Errorf("the written use cases are not named:\n%s", out.String())
 			}
 			out.Reset()
 			run(t, o)
@@ -151,7 +147,7 @@ func TestRedoPrototype_LeavesTheUseCasesAlone(t *testing.T) {
 				t.Errorf("the end does not name the use case that is not approved:\n%s", out.String())
 			}
 			prog = mustLoadProgress(t, l)
-			if prog.UseCases["UC-001"].By != "anna" || strings.Join(prog.OldPrototype, ",") != "UC-003" || len(prog.Outdated) != 0 {
+			if prog.UseCases["UC-001"].By != "anna" || strings.Join(prog.OldPrototype, ",") != "UC-003" {
 				t.Errorf("progress %+v", prog)
 			}
 			assertFiles(t, root, map[string]string{
@@ -179,7 +175,7 @@ func TestRedoDiagram_LeavesTheUseCasesAlone(t *testing.T) {
 	if !strings.Contains(f.vars["feedback"], "keeps its UC-NNN number") { // the approvals are kept by number
 		t.Errorf("the agent may renumber the use cases: %q", f.vars["feedback"])
 	}
-	if prog := mustLoadProgress(t, l); prog.UseCases["UC-001"].By != "anna" || len(prog.Approvals) != 2 {
+	if prog := mustLoadProgress(t, l); prog.UseCases["UC-001"].By != "anna" || len(prog.Approvals) != 1 {
 		t.Errorf("progress %+v", prog)
 	}
 }

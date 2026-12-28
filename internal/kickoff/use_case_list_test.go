@@ -103,7 +103,7 @@ func TestOnlyTheKickoffAgentWritesAList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"| Use case | Area | Who | External systems | Screens |", "Do NOT draw a diagram", "by their title", "`index.html` and `screens.html` are not part of the product, so leave them out"} {
+	for _, want := range []string{"| Use case | Area | Who | External systems |", "Do NOT draw a diagram", "from the description and the system context", "Do not read `docs/prototype/`"} {
 		if !strings.Contains(kickoffPrompt, want) {
 			t.Errorf("the kickoff prompt lacks %q", want)
 		}
@@ -119,8 +119,8 @@ func TestOnlyTheKickoffAgentWritesAList(t *testing.T) {
 // by drawing: neither after the agent's run nor after a change by hand.
 func TestUseCaseDiagram_NothingOfTheListIsDropped(t *testing.T) {
 	for name, tc := range map[string]struct{ list, want string }{
-		"row after a blank line": {strings.Replace(shopList, "| UC-002", "\n| UC-002", 1), "| UC-002 Change Stock | Stock | Owner | None | Stock |"},
-		"unknown column":         {"| Use case | Area | Who | External systems | Screens | Priority |\n|---|---|---|---|---|---|\n| UC-001 Place Order | Orders | Customer | Payment Provider | Cart | 1 |\n", "Priority"},
+		"row after a blank line": {strings.Replace(shopList, "| UC-002", "\n| UC-002", 1), "| UC-002 Change Stock | Stock | Owner | None |"},
+		"unknown column":         {"| Use case | Area | Who | External systems | Priority |\n|---|---|---|---|---|\n| UC-001 Place Order | Orders | Customer | Payment Provider | 1 |\n", "Priority"},
 	} {
 		for _, byAgent := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, agent %v", name, byAgent), func(t *testing.T) {

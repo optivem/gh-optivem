@@ -7,7 +7,7 @@ const dom = require("./dom.js");
 
 const prototype = [{ file: "index.html", title: "Home", group: "General", start: true }];
 const pages = () => ({ "index.html": (add) => { add("p", { text: "Hello", box: [0, 0, 100, 20] }); } });
-const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "prototype", steps: [], log: [], prototypeUrl: browser.prototype, ...more });
+const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "prototype", steps: [{ phase: "prototype", title: "Full prototype", status: "waiting" }], log: [], prototypeUrl: browser.prototype, ...more });
 const review = (more) => state({ prototype, mark: "1", chat: true, ...more });
 const texts = (root) => root.querySelectorAll("button").map((b) => b.textContent);
 const again = (b) => b.document.querySelectorAll("#menu button").find((e) => e.textContent.startsWith("Start the prototype again"));
@@ -48,9 +48,11 @@ const dropped = /you typed and did not send/;
     b.render(review({ status: "running", agent: "ux-prototyper", started: 1 }));
     assert.ok(!again(b));
     b.render(state({ ask: 2, phase: "use-case-diagram", chat: true, mark: "2", docs: [] }));
-    assert.ok(again(b));
+    assert.ok(!again(b), "only at the prototype, or when everything is approved");
     b.render(state({ ask: 3, phase: "description", docs: [{ path: "docs/product.md", text: "x" }] }));
     assert.ok(!again(b));
+    b.render(state({ ask: 4, status: "done", phase: "", reopen: true }));
+    assert.ok(again(b));
   }
 
   { // Starting again failed, so nothing was replaced: "Try again" keeps what was typed.

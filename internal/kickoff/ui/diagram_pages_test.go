@@ -5,14 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/optivem/gh-optivem/internal/kickoff"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // The page has the list of use cases with their actors, the users and the
 // external systems with their use cases, and one part per area.
 func TestTheDiagramIsShownByAreaWithThreeLists(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	b := p.open()
 	v := b.toDiagram()
 	var names []string
@@ -22,17 +21,16 @@ func TestTheDiagramIsShownByAreaWithThreeLists(t *testing.T) {
 	if got := strings.Join(names, ", "); got != "=, Users (primary actors)=, External systems (secondary actors)=, Classes=UC-001" {
 		t.Fatalf("pages: %s", got)
 	}
-	if !strings.Contains(v.Pages[0].Text, "| UC-001 Book Class | Classes | Member | None | Classes |") || !strings.Contains(v.Pages[1].Text, "| Member | books classes | UC-001 Book Class |") || v.Pages[2].Text != "None." {
+	if !strings.Contains(v.Pages[0].Text, "| UC-001 Book Class | Classes | Member | None |\n") || !strings.Contains(v.Pages[1].Text, "| Member | books classes | UC-001 Book Class |") || v.Pages[2].Text != "None." {
 		t.Errorf("lists: %+v", v.Pages[:3])
 	}
-	b.mustAnswer(answerApprove, "")
-	b.until(statusDone, kickoff.Phase(""))
+	b.leaveOut()
 }
 
 func TestEachActorHasItsUseCases(t *testing.T) {
 	c := spec.SystemContext{Users: []spec.SystemContextEntry{{Name: "Customer", What: "orders"}, {Name: "Guest", What: "looks | asks"}},
 		ExternalSystems: []spec.SystemContextEntry{{Name: "Payment Provider", What: "charges"}}}
-	list := "| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n| UC-001 Place Order | Orders | customer | Payment Provider | Cart |\n| UC-002 See Orders | Orders | Customer | None | Orders |\n"
+	list := "| Use case | Area | Who | External systems |\n|---|---|---|---|\n| UC-001 Place Order | Orders | customer | Payment Provider |\n| UC-002 See Orders | Orders | Customer | None |\n"
 	pages := diagramPagesOf(list, c).Pages
 	if want := "| Customer | orders | UC-001 Place Order, UC-002 See Orders |\n| Guest | looks \\| asks | None |\n"; !strings.HasSuffix(pages[1].Text, want) {
 		t.Errorf("users:\n%s\nwant at the end:\n%s", pages[1].Text, want)
@@ -45,7 +43,7 @@ func TestEachActorHasItsUseCases(t *testing.T) {
 // A use case with a name the system context lacks can't be approved, and a
 // change by hand of a drawn diagram is replaced.
 func TestTheUseCaseListIsCheckedOnThePage(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	b := p.open()
 	b.toDiagram()
 	const file = "docs/use-cases/use-cases.md"
@@ -73,6 +71,5 @@ func TestTheUseCaseListIsCheckedOnThePage(t *testing.T) {
 		t.Errorf("the file:\n%s", fileOf(t, p, file))
 	}
 	b.refresh()
-	b.mustAnswer(answerApprove, "")
-	b.until(statusDone, "")
+	b.leaveOut()
 }

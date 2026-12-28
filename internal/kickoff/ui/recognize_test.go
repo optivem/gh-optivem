@@ -36,7 +36,7 @@ func TestThePageShowsTheRecognizedUseCases(t *testing.T) {
 				t.Errorf("screens %+v, in no use case %v", v.Prototype, v.Rest)
 			}
 			b.mustAnswer(answerApprove, "")
-			b.until(statusWaiting, kickoff.PhaseDiagram)
+			b.until(statusDone, "")
 		})
 	}
 }

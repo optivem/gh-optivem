@@ -33,6 +33,9 @@ type Progress struct {
 	// DescriptionReopened records that the user went back to the description: it
 	// needs approval also when its text is as it was.
 	DescriptionReopened bool `yaml:"description-reopened,omitempty"`
+	// FullPrototype is the user's choice whether to make the prototype: nil until
+	// they made it, after the approval of the use case diagram.
+	FullPrototype *bool `yaml:"full-prototype,omitempty"`
 	// PrototypeGenerated records that the prototype is ready for approval: the
 	// prototype agent has produced output, or the user wants their own used as
 	// they are. It is stored rather than derived from docs/prototype, which also
@@ -45,9 +48,6 @@ type Progress struct {
 	// UseCasesByAgent records that RoutesFile was recognized in the user's own
 	// mockups, so the agent may write it again. Without it the file is the user's.
 	UseCasesByAgent bool `yaml:"use-cases-by-agent,omitempty"`
-	// Outdated lists the phases whose output on disk was made from a prototype
-	// that was replaced since: their agent runs again.
-	Outdated []Phase `yaml:"outdated,omitempty"`
 	// UseCases holds the approval of each use case on its own, by its UC-NNN
 	// id; its fingerprint covers only that use case's narrative.
 	UseCases map[string]Approval `yaml:"use-cases,omitempty"`
@@ -57,9 +57,6 @@ type Progress struct {
 	OldPrototype []string `yaml:"use-cases-from-old-prototype,omitempty"`
 	// Ticket is the ticket that shows the progress, as owner/repo#number.
 	Ticket string `yaml:"progress-ticket,omitempty"`
-	// converted is true when LoadProgress turned an earlier kickoff's outdated
-	// use cases into OldPrototype and the file does not say so yet.
-	converted bool
 }
 
 // ProgressFileError says that ProgressFile is there and this version can't use
@@ -100,20 +97,13 @@ func LoadProgress(l Layout) (*Progress, error) {
 			return nil, ProgressFileError{fmt.Sprintf("%q under use-cases is not a use case id (UC-NNN)", id)}
 		}
 	}
-	if i := slices.Index(p.Outdated, Phase(legacyUseCases)); i >= 0 { // noted for each use case instead
-		p.Outdated = slices.Delete(p.Outdated, i, i+1)
-		p.converted = true
-		if err := p.markOldPrototype(l); err != nil {
-			return nil, err
-		}
-	}
 	return &p, nil
 }
 
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && !p.PrototypeGenerated && !p.PrototypeByAgent && len(p.Outdated) == 0 && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.OldPrototype) == 0 && p.Ticket == "" {
+	if len(p.Approvals) == 0 && p.FullPrototype == nil && !p.PrototypeGenerated && !p.PrototypeByAgent && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.OldPrototype) == 0 && p.Ticket == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}
@@ -309,47 +299,46 @@ func (p *Progress) descriptionApproved(l Layout) (bool, error) {
 	return err == nil && fp == p.Description.Fingerprint, err
 }
 
-// contextApproved reports whether the system context is still as it was when it
-// was approved.
-func (p *Progress) contextApproved(l Layout) (bool, error) {
-	a, ok := p.Approvals[string(PhaseContext)]
+// stillApproved reports whether the output of an approval phase is there and as
+// it was when it was approved.
+func (p *Progress) stillApproved(l Layout, ph Phase) (bool, error) {
+	a, ok := p.Approvals[string(ph)]
 	if !ok {
 		return false, nil
 	}
-	if made, err := fileExists(l.Abs(l.ContextFile())); err != nil || !made {
+	made, err := HasPrototype(l)
+	if ph != PhasePrototype {
+		made, err = fileExists(l.Abs(ReviewFiles(l, ph)[0]))
+	}
+	if err != nil || !made {
 		return false, err
 	}
-	fp, err := Fingerprint(l, PhaseContext)
+	fp, err := Fingerprint(l, ph)
 	return err == nil && fp == a.Fingerprint, err
 }
 
+// chooseFullPrototype records whether the user wants the prototype.
+func (p *Progress) chooseFullPrototype(l Layout, yes bool) error {
+	if p.FullPrototype != nil && *p.FullPrototype == yes {
+		return nil
+	}
+	p.FullPrototype = &yes
+	return p.Save(l)
+}
+
 // withNewPrototype is the progress after a new prototype took the place of none or
-// of the old one: it and the diagram need approval again, and the diagram
-// is made again when there is one. The approved description and system context stay, and so do the
-// use cases: their approvals hold as long as their files are the same.
+// of the old one: it needs approval again. The approved steps before it stay, and
+// so do the use cases: their approvals hold as long as their files are the same.
 func (p *Progress) withNewPrototype(l Layout, ready bool) (Progress, error) {
-	next := Progress{Approvals: map[string]Approval{}, Description: p.Description, DescriptionReopened: p.DescriptionReopened, PrototypeGenerated: ready,
+	full := true
+	next := Progress{Approvals: map[string]Approval{}, FullPrototype: &full, Description: p.Description, DescriptionReopened: p.DescriptionReopened, PrototypeGenerated: ready,
 		UseCases: maps.Clone(p.UseCases), OldPrototype: slices.Clone(p.OldPrototype), Ticket: p.Ticket}
-	for _, stays := range []string{legacyUseCases, string(PhaseContext)} {
+	for _, stays := range []string{legacyUseCases, string(PhaseContext), string(PhaseDiagram)} {
 		if a, ok := p.Approvals[stays]; ok {
 			next.Approvals[stays] = a
 		}
 	}
-	return next, next.prototypeChanged(l)
-}
-
-// prototypeChanged notes that what was made from the prototype until now does not
-// come from the current ones: the diagram is made again, and a use case that is
-// not approved is pointed out to the user.
-func (p *Progress) prototypeChanged(l Layout) error {
-	exists, err := fileExists(l.Abs(l.DiagramFile()))
-	if err != nil {
-		return err
-	}
-	if exists && !slices.Contains(p.Outdated, PhaseDiagram) {
-		p.Outdated = append(p.Outdated, PhaseDiagram)
-	}
-	return p.markOldPrototype(l)
+	return next, next.markOldPrototype(l)
 }
 
 // Invalidate drops the approval of ph and of every later approval phase. The

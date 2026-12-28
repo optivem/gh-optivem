@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func gitRun(t *testing.T, root string, args ...string) string {
@@ -54,6 +55,22 @@ func newCommitFlow(t *testing.T, out *bytes.Buffer, answers string) (Options, *f
 	return o, fa, root
 }
 
+// withDiagram commits an approved use case diagram: the prototype is next.
+func withDiagram(t *testing.T, root string) {
+	t.Helper()
+	l := Layout{Root: root}
+	write(t, root, l.DiagramFile(), useCaseDiagram)
+	prog := mustLoadProgress(t, l)
+	if err := prog.Approve(l, PhaseDiagram, "tester", time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := prog.Save(l); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "--", l.DiagramFile(), ProgressFile)
+	gitRun(t, root, "commit", "-q", "-m", "diagram", "--", l.DiagramFile(), ProgressFile)
+}
+
 func subjects(t *testing.T, root string) string {
 	return gitRun(t, root, "log", "--reverse", "--format=%s")
 }
@@ -65,14 +82,14 @@ func TestRun_CommitsEachStepOnApprovalAndSaysSoFirst(t *testing.T) {
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	want := "scaffold\nKickoff: approve description\nKickoff: approve prototype\nKickoff: approve use-case-diagram"
+	want := "scaffold\nKickoff: approve description\nKickoff: approve use-case-diagram\nKickoff: approve prototype"
 	if got := subjects(t, root); got != want {
 		t.Fatalf("commits:\n%s\nwant:\n%s", got, want)
 	}
 	if got := gitRun(t, root, "show", "--format=", "--name-only", "HEAD~2"); got != ProductFile {
 		t.Errorf("description commit holds %q", got)
 	}
-	last := gitRun(t, root, "show", "--format=", "--name-only", "--no-renames", "HEAD")
+	last := gitRun(t, root, "show", "--format=", "--name-only", "--no-renames", "HEAD~1")
 	if last != "docs/use-cases/use-cases.md\n"+ProgressFile {
 		t.Errorf("the diagram's commit holds:\n%s", last)
 	}
@@ -88,7 +105,7 @@ func TestRun_CommitsEachStepOnApprovalAndSaysSoFirst(t *testing.T) {
 
 func TestRun_UnapprovedOutputIsNotCommitted(t *testing.T) {
 	var out bytes.Buffer
-	o, _, root := newCommitFlow(t, &out, "y\n\n") // approve the description, stop at the prototype
+	o, _, root := newCommitFlow(t, &out, "y\n\n") // approve the description, stop at the diagram
 	write(t, root, ProductFile, "An online shop for a small bookstore where customers order books.")
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -149,7 +166,7 @@ func TestRun_NonInteractiveUnapprovedDescriptionStops(t *testing.T) {
 	if !strings.Contains(out.String(), "--approve") {
 		t.Errorf("the stop does not say how to approve:\n%s", out.String())
 	}
-	// --approve covers the description only, not the prototype made after it.
+	// --approve covers the description only, not the diagram made after it.
 	o.Approve = true
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -161,7 +178,7 @@ func TestRun_NonInteractiveUnapprovedDescriptionStops(t *testing.T) {
 
 func TestRun_DescriptionEditedAtALaterCheckpointIsAskedAbout(t *testing.T) {
 	var out bytes.Buffer
-	o, fa, root := newCommitFlow(t, &out, "y\ny\n\n") // description, prototype, then stop at the edited description
+	o, fa, root := newCommitFlow(t, &out, "y\ny\n\n") // description, diagram, then stop at the edited description
 	write(t, root, ProductFile, shopDescription)
 	generate := fa.onRun
 	fa.onRun = func(name string) {
@@ -171,7 +188,7 @@ func TestRun_DescriptionEditedAtALaterCheckpointIsAskedAbout(t *testing.T) {
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.HasPrefix(got, "Kickoff: approve prototype") || strings.Contains(got, ProductFile) {
+	if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.HasPrefix(got, "Kickoff: approve use-case-diagram") || strings.Contains(got, ProductFile) {
 		t.Fatalf("last commit:\n%s", got)
 	}
 	if got := gitRun(t, root, "status", "--porcelain", "--", ProductFile); got != "M "+ProductFile {

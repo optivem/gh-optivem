@@ -245,7 +245,7 @@ func TestWaitingMessagesGoIntoTheNextRunTogether(t *testing.T) {
 		t.Errorf("commits:\n%s", p.subjects())
 	}
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 }
 
 func TestStoppingTheAgentKeepsTheMessage(t *testing.T) {
@@ -257,7 +257,7 @@ func TestStoppingTheAgentKeepsTheMessage(t *testing.T) {
 	}
 	v := b.halted("show the seats")
 	wantMessages(t, v, "1 stopped: show the seats ! You stopped the agent.")
-	if v.Error != "" || len(v.Prototype) != 1 || stepStatuses(v) != "done done waiting todo" {
+	if v.Error != "" || len(v.Prototype) != 1 || stepStatuses(v) != "done done done waiting" {
 		t.Errorf("after the stop: %+v", v)
 	}
 	if out := p.opts.Stdout.(fmt.Stringer).String(); strings.Contains(out, "Kickoff failed") {
@@ -298,34 +298,34 @@ func TestAMessageSentAfterTheStopIsForTheNextRun(t *testing.T) {
 	}
 }
 
-// The user goes back to the prototype while messages about the diagram wait.
-func TestDiagramMessagesSurviveTheApprovalOfThePrototype(t *testing.T) {
+// The user goes back to the diagram while messages about the prototype wait.
+func TestPrototypeMessagesSurviveTheApprovalOfTheDiagram(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
-	b.toDiagram()
-	b.halted("add the bank")
+	b.prototype()
+	b.halted("show the seats")
 	b.stopWithCommit("")
-	write(t, p.root, "docs/prototype/index.html", "edited")
+	write(t, p.root, p.opts.Layout.DiagramFile(), editedDiagram)
 	b = p.open()
-	b.until(statusWaiting, kickoff.PhasePrototype)
-	p.agents.set(func() { p.agents.replies = `{"2": "blue"}` })
-	b.send("blue")
-	const kept = "1 stopped: add the bank ! You stopped the agent."
-	v := b.until(statusWaiting, kickoff.PhasePrototype)
-	wantMessages(t, v, kept+"\n2 answered: blue = blue")
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	p.agents.set(func() { p.agents.replies = `{"2": "It is there."}` })
+	b.send("add the bank")
+	const kept = "1 stopped: show the seats ! You stopped the agent."
+	v := b.until(statusWaiting, kickoff.PhaseDiagram)
+	wantMessages(t, v, kept+"\n2 answered: add the bank = It is there.")
 	if slices.Contains(v.Files, kickoff.ChatFile) || !slices.Contains(v.Unfinished, kickoff.ChatFile) {
 		t.Errorf("the approval commits %v, and Commit and stop %v", v.Files, v.Unfinished)
 	}
 	b.mustAnswer(answerApprove, "")
-	v = b.until(statusWaiting, kickoff.PhaseDiagram)
+	v = b.until(statusWaiting, kickoff.PhasePrototype)
 	wantMessages(t, v, kept)
-	if got := git(t, p.root, "show", "--format=%s", "--name-only", "HEAD"); !strings.Contains(got, "approve prototype") || strings.Contains(got, kickoff.ChatFile) {
+	if got := git(t, p.root, "show", "--format=%s", "--name-only", "HEAD"); !strings.Contains(got, "approve use-case-diagram") || strings.Contains(got, kickoff.ChatFile) {
 		t.Errorf("the approval's commit:\n%s", got)
 	}
-	p.agents.set(func() { p.agents.replies = `{"1": "It is there."}` })
+	p.agents.set(func() { p.agents.replies = `{"1": "They show."}` })
 	b.mustPost(messageRequest{Action: messageAgain, ID: 1})
-	v = b.until(statusWaiting, kickoff.PhaseDiagram)
-	wantMessages(t, v, "1 answered: add the bank = It is there.")
+	v = b.until(statusWaiting, kickoff.PhasePrototype)
+	wantMessages(t, v, "1 answered: show the seats = They show.")
 	if !slices.Contains(v.Files, kickoff.ChatFile) {
 		t.Errorf("the last approval removes the committed messages, but lists %v", v.Files)
 	}
@@ -339,11 +339,11 @@ func TestDiagramMessagesSurviveTheApprovalOfThePrototype(t *testing.T) {
 // Nothing was made before the first run was stopped, so there is nothing to
 // review.
 func TestStoppingTheFirstRunCanBeStartedAgain(t *testing.T) {
-	p := projectAtContext(t)
+	p := describedProject(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseContext)
+	b.until(statusWaiting, kickoff.PhasePrototype) // whether there are own mockups
 	p.agents.set(func() { p.agents.gate = make(chan struct{}) })
-	b.mustAnswer(answerApprove, "")
+	b.mustAnswer(answerNo, "")
 	b.working(kickoff.PhasePrototype)
 	if code, body := b.halt(); code != http.StatusNoContent {
 		t.Fatalf("%d %s", code, body)
@@ -360,24 +360,20 @@ func TestStoppingTheFirstRunCanBeStartedAgain(t *testing.T) {
 }
 
 func TestMessagesAboutTheDiagram(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	b := p.open()
-	b.prototype()
-	p.agents.set(func() { p.agents.replies = `{"1": "blue"}` })
-	b.send("blue")
-	b.until(statusWaiting, kickoff.PhasePrototype)
-	b.mustAnswer(answerApprove, "")
-	if v := b.until(statusWaiting, kickoff.PhaseDiagram); !v.Chat || len(v.Messages) != 0 {
+	if v := b.toDiagram(); !v.Chat || len(v.Messages) != 0 {
 		t.Fatalf("the chat of the diagram: %+v", v)
 	}
-	p.agents.set(func() { p.agents.replies = `{"2": "It is there."}` })
+	p.agents.set(func() { p.agents.replies = `{"1": "It is there."}` })
 	b.mustPost(messageRequest{Action: messageSend, Text: "add the bank", Targets: []target{{Element: "use case a", Label: "UC-001 Book Class"}, {Element: "actor m", Label: "Member"}}})
-	wantMessages(t, b.until(statusWaiting, kickoff.PhaseDiagram), "2 answered: add the bank = It is there.")
-	if got := p.agents.lastRun(); !strings.HasPrefix(got, kickoff.AgentDiagramWriter+": Message 2, on docs/use-cases/use-cases.md, the part \"UC-001 Book Class\" and the part \"Member\":\n> add the bank\n\n") || !strings.HasSuffix(got, replyInstructions) {
+	wantMessages(t, b.until(statusWaiting, kickoff.PhaseDiagram), "1 answered: add the bank = It is there.")
+	if got := p.agents.lastRun(); !strings.HasPrefix(got, kickoff.AgentDiagramWriter+": Message 1, on docs/use-cases/use-cases.md, the part \"UC-001 Book Class\" and the part \"Member\":\n> add the bank\n\n") || !strings.HasSuffix(got, replyInstructions) {
 		t.Errorf("the agent got:\n%s", got)
 	}
-	b.mustAnswer(answerApprove, "")
-	b.until(statusDone, "")
+	if v := b.leaveOut(); len(v.Messages) != 0 {
+		t.Errorf("at the end: %+v", v.Messages)
+	}
 	if _, err := os.Stat(filepath.Join(p.root, kickoff.ChatFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the messages stay after the last approval: %v", err)
 	}
@@ -421,14 +417,14 @@ func TestAMessageOutlivesItsPage(t *testing.T) {
 // Kickoff removed the messages with the approval. A failure before the next
 // agent must not bring them back.
 func TestAFailureAfterTheApprovalDoesNotBringTheMessagesBack(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	b := p.open()
-	b.prototype()
+	b.toDiagram()
 	b.send("blue")
-	b.until(statusWaiting, kickoff.PhasePrototype)
+	b.until(statusWaiting, kickoff.PhaseDiagram)
 	p.agents.set(func() { p.agents.fail = errors.New("no network") })
-	b.mustAnswer(answerApprove, "")
-	b.until(statusFailed, kickoff.PhaseDiagram)
+	b.choosePrototype()
+	b.until(statusFailed, kickoff.PhasePrototype)
 	if _, err := os.Stat(filepath.Join(p.root, kickoff.ChatFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the messages are back: %v", err)
 	}

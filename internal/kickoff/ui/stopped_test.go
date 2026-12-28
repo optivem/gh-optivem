@@ -87,7 +87,7 @@ func TestStoppedMessagesDoNotBlockTheApproval(t *testing.T) {
 	b = p.open()
 	wantMessages(t, b.until(statusWaiting, kickoff.PhasePrototype), want)
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 }
 
 func TestAStopGoesOnWithTheWaitingMessages(t *testing.T) {
@@ -242,12 +242,12 @@ func TestKickoffEndsDuringTheStop(t *testing.T) {
 // Nothing was made yet, so there is no review the waiting messages can start
 // from. The question about own mockups is answered already.
 func TestStoppingTheFirstRunGoesOnWithTheWaitingMessages(t *testing.T) {
-	p := projectAtContext(t)
+	p := describedProject(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseContext)
+	b.until(statusWaiting, kickoff.PhasePrototype) // whether there are own mockups
 	agent := newLive()
 	p.agents.set(func() { p.agents.gate, p.agents.live = make(chan struct{}), agent })
-	b.mustAnswer(answerApprove, "")
+	b.mustAnswer(answerNo, "")
 	b.working(kickoff.PhasePrototype)
 	b.send("read")
 	agent.reads("1")
@@ -314,7 +314,7 @@ func TestIgnoreTheFailedMessagesAndApprove(t *testing.T) {
 	}
 	ran := p.agents.ran()
 	b.mustAnswer(answerRetry, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 	if got := strings.TrimPrefix(p.agents.ran(), ran); strings.Contains(got, "> one") || strings.Contains(got, "> two") {
 		t.Errorf("an agent got an ignored message:\n%s", got)
 	}
@@ -347,7 +347,7 @@ func TestIgnoredMessagesCanBeSentAgain(t *testing.T) {
 	b.mustPost(messageRequest{Action: messageBack, ID: 2})
 	b.refresh()
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 }
 
 func TestAMessageTheAgentWorksOnCantBeIgnored(t *testing.T) {

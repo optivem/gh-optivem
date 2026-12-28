@@ -7,17 +7,17 @@ import (
 
 const listDoc = `# Use cases
 
-| Use case | Area | Who | External systems | Screens |
-|---|---|---|---|---|
-| UC-001 Place Order | Orders | Customer, Owner | Payment Provider | Cart, Checkout |
-| UC-002 Change Stock | Stock | Owner | None | Stock |
-| UC-003 Cancel Order | orders | Customer | payment provider | Orders |
+| Use case | Area | Who | External systems |
+|---|---|---|---|
+| UC-001 Place Order | Orders | Customer, Owner | Payment Provider |
+| UC-002 Change Stock | Stock | Owner | None |
+| UC-003 Cancel Order | orders | Customer | payment provider |
 `
 
 func TestTheDiagramsAreDrawnFromTheList(t *testing.T) {
 	c := ParseSystemContext(contextDoc)
 	l := ParseUseCaseList(strings.ReplaceAll(listDoc, "\n", "\r\n"))
-	if len(l.Problems) != 0 || len(l.Rows) != 3 || l.Rest != "" || l.Rows[0].Title != "Place Order" || strings.Join(l.Rows[0].Who, "|") != "Customer|Owner" || l.Rows[0].Screens != "Cart, Checkout" || l.Rows[2].Area != "Orders" {
+	if len(l.Problems) != 0 || len(l.Rows) != 3 || l.Rest != "" || l.Rows[0].Title != "Place Order" || strings.Join(l.Rows[0].Who, "|") != "Customer|Owner" || l.Rows[2].Area != "Orders" {
 		t.Fatalf("list %+v", l)
 	}
 	drawn := l.Render(c)
@@ -45,19 +45,18 @@ func TestUseCaseListProblems(t *testing.T) {
 	for name, tc := range map[string]struct{ old, new, want string }{
 		"no table":           {listDoc, "# Use cases\n", "There is no table"},
 		"no column":          {"| Area |", "| Part |", "no column `Area`"},
-		"no use case":        {listDoc, "| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n", "no use case in the table"},
+		"no use case":        {listDoc, "| Use case | Area | Who | External systems |\n|---|---|---|---|\n", "no use case in the table"},
 		"no number":          {"UC-002 Change", "Change", `"Change Stock" does not start with the number`},
 		"no title":           {"UC-002 Change Stock", "UC-002", "UC-002 has no title"},
 		"no area":            {"| Stock | Owner", "| | Owner", "UC-002 has no area"},
 		"no user":            {"| Stock | Owner", "| Stock | None", "UC-002 has no user who starts it"},
-		"no screen":          {"| None | Stock |", "| None | |", "UC-002 has no screen"},
 		"twice":              {"UC-003", "UC-001", "UC-001 is in the table more than once"},
-		"row too short":      {"| None | Stock |", "| None |", "has 4 columns, not 5"},
+		"row too short":      {"| Owner | None |", "| Owner |", "has 3 columns, not 4"},
 		"after a blank line": {"| UC-003", "\n| UC-003", "\"| UC-003 Cancel Order | orders"},
 		"without a pipe":     {"| UC-003", "UC-003", "\"UC-003 Cancel Order | orders"},
 		"before the table":   {"# Use cases\n", "# Use cases\n\n- UC-004 Refund Order\n", `"- UC-004 Refund Order" is outside the table`},
-		"after the diagrams": {listDoc, ParseUseCaseList(listDoc).Render(SystemContext{}) + "\n| UC-004 Refund Order | Orders | Owner | None | Orders |\n", `"| UC-004 Refund Order | Orders | Owner | None | Orders |" is outside`},
-		"unknown column":     {"| Screens |", "| Screens | Priority |", `a column "Priority" that is not part of the list`},
+		"after the diagrams": {listDoc, ParseUseCaseList(listDoc).Render(SystemContext{}) + "\n| UC-004 Refund Order | Orders | Owner | None |\n", `"| UC-004 Refund Order | Orders | Owner | None |" is outside`},
+		"unknown column":     {"| External systems |", "| External systems | Priority |", `a column "Priority" that is not part of the list`},
 		"column twice":       {"| Who |", "| Who | Who |", `a column "Who" that is not part`},
 		"bad title":          {"Change Stock", `Change "Stock"`, "can't be used"},
 		"bad area":           {"| Stock | Owner", "| Use case priorities | Owner", "an area can't be called"},

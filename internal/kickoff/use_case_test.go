@@ -16,7 +16,7 @@ import (
 
 // useCaseDiagram is the list as the agent leaves it, with the diagram kickoff
 // draws from it.
-var useCaseDiagram = spec.ParseUseCaseList("| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n| UC-001 Book Class | Classes | Member | None | Classes |\n| UC-003 Cancel Class | Classes | Member | None | Classes |\n").Render(spec.ParseSystemContext(contextFile))
+var useCaseDiagram = spec.ParseUseCaseList("| Use case | Area | Who | External systems |\n|---|---|---|---|\n| UC-001 Book Class | Classes | Member | None |\n| UC-003 Cancel Class | Classes | Member | None |\n").Render(spec.ParseSystemContext(contextFile))
 
 func narrativeOf(id string) string { return strings.ReplaceAll(narrative, "UC-001", id) }
 func storyOf(id, s string) string  { return strings.ReplaceAll(s, "UC-001", id) }
@@ -572,7 +572,9 @@ func outdatedUseCases(t *testing.T) *useCaseFlow {
 	write(t, l.Root, "docs/use-cases/UC-001-book.md", narrative)
 	write(t, l.Root, "docs/use-cases/UC-003-book.md", narrativeOf("UC-003"))
 	prog := mustLoadProgress(t, l)
-	prog.Outdated = []Phase{"use-cases"}
+	if err := prog.markOldPrototype(l); err != nil {
+		t.Fatal(err)
+	}
 	if err := prog.Save(l); err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@ import (
 const shopLists = "# System context\n\n## Users\n\n- **Customer**: orders books.\n- **Owner**: keeps the stock.\n\n## External systems\n\n- **Payment Provider**: charges the card.\n"
 
 // shopList has a use case that needs the system, and one that needs none.
-const shopList = "# Use cases\n\n| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n| UC-001 Place Order | Orders | Customer | Payment Provider | Cart |\n| UC-002 Change Stock | Stock | Owner | None | Stock |\n"
+const shopList = "# Use cases\n\n| Use case | Area | Who | External systems |\n|---|---|---|---|\n| UC-001 Place Order | Orders | Customer | Payment Provider |\n| UC-002 Change Stock | Stock | Owner | None |\n"
 
 // newContextFlow is a flow before the system context: only the description is
 // approved and committed.
@@ -39,7 +39,7 @@ func fileOf(t *testing.T, root, name string) string {
 
 func TestSystemContext_IsReviewedDrawnAndCommitted(t *testing.T) {
 	var out bytes.Buffer
-	o, fa, root := newContextFlow(t, &out, "the owner too\ny\n\n") // feedback, approve, stop at the prototype
+	o, fa, root := newContextFlow(t, &out, "the owner too\ny\n\n") // feedback, approve, stop at the diagram
 	agent := fa.onRun
 	fa.onRun = func(name string) {
 		if name != AgentContextWriter {
@@ -53,7 +53,7 @@ func TestSystemContext_IsReviewedDrawnAndCommitted(t *testing.T) {
 		write(t, root, Layout{}.ContextFile(), lists)
 	}
 	run(t, o)
-	if got := strings.Join(fa.ran, ","); got != AgentContextWriter+","+AgentContextWriter+","+AgentPrototyper {
+	if got := strings.Join(fa.ran, ","); got != AgentContextWriter+","+AgentContextWriter+","+AgentDiagramWriter {
 		t.Fatalf("agents %s\n%s", got, out.String())
 	}
 	if got := fileOf(t, root, Layout{}.ContextFile()); got != spec.ParseSystemContext(shopLists).Render() || !strings.Contains(got, `user2(["Owner"]) --> system`) {
@@ -67,27 +67,23 @@ func TestSystemContext_IsReviewedDrawnAndCommitted(t *testing.T) {
 	}
 }
 
-// The question comes before the step, its agent gets the folder, and the mockups
-// are committed with it.
-func TestSystemContext_ReadsTheUsersOwnMockups(t *testing.T) {
+// Mockups given at the start wait for the prototype: they are not committed with
+// the steps before it, and its agent builds on them.
+func TestMockupsGivenAtTheStartWaitForThePrototype(t *testing.T) {
 	folder := t.TempDir()
 	write(t, folder, "home.png", "img")
 	var out bytes.Buffer
-	o, fa, root := newContextFlow(t, &out, "")
-	vars := map[string]map[string]string{}
-	o.Agents = agentFunc(func(name string, v map[string]string) error {
-		vars[name] = v
-		return fa.Run(context.Background(), name, v)
-	})
-	run(t, attended(o, &out, folder+"\ny\n\n", true, false))
-	if v := vars[AgentContextWriter]; v["prototype-dir"] != PrototypeDir || v["context-path"] != (Layout{}).ContextFile() || strings.Contains(v["feedback"], "can't be used") {
-		t.Errorf("the agent of the system context got %v", v)
-	}
-	if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.Contains(got, "approve system-context") || !strings.Contains(got, PrototypeDir+"/home.png") {
-		t.Errorf("the commit:\n%s", got)
-	}
-	if got := strings.Join(fa.ran, ","); got != AgentContextWriter+","+AgentPrototyper {
+	o, fa, root := newContextFlow(t, &out, "y\ny\n\n")
+	o.Mockups = folder
+	run(t, o)
+	if got := strings.Join(fa.ran, ","); got != AgentContextWriter+","+AgentDiagramWriter+","+AgentPrototyper {
 		t.Errorf("agents %s", got)
+	}
+	if got := subjects(t, root); !strings.HasSuffix(got, "Kickoff: approve system-context\nKickoff: approve use-case-diagram") {
+		t.Errorf("commits:\n%s", got)
+	}
+	if got := gitRun(t, root, "ls-files", PrototypeDir); got != "" {
+		t.Errorf("committed before the prototype is approved: %s", got)
 	}
 }
 
@@ -173,9 +169,9 @@ func namesFlow(t *testing.T, out *bytes.Buffer, ph Phase, change func(root strin
 	write(t, root, RoutesFile, strings.Replace(goodRoutes, "Member", "Customer", 1))
 	write(t, root, Layout{}.DiagramFile(), shopList)
 	change(root)
-	phases := []Phase{PhasePrototype}
+	var phases []Phase
 	if ph == PhasePrototype {
-		phases = nil
+		phases = []Phase{PhaseDiagram}
 	}
 	prog := approved(t, o.Layout, phases...)
 	prog.PrototypeGenerated = true
@@ -293,7 +289,7 @@ func TestAChangedSystemContextReopensTheLaterSteps(t *testing.T) {
 			}
 			want, agents := PhaseContext, AgentContextWriter
 			if name == "by hand" {
-				want, agents = PhasePrototype, ""
+				want, agents = PhaseDiagram, ""
 			}
 			if st.Next != want || strings.Join(fa.ran, ",") != agents {
 				t.Errorf("at %s, agents %v", st.Next, fa.ran)
@@ -367,8 +363,8 @@ func TestASystemContextChangedAtALaterStepIsNotApprovedWithIt(t *testing.T) {
 			}
 			run(t, o)
 			prog = mustLoadProgress(t, o.Layout)
-			if _, ok := prog.Approvals[string(PhasePrototype)]; !ok || len(fa.ran) != 0 {
-				t.Errorf("the prototype after it: %v, agents %v\n%s", prog.Approvals, fa.ran, out.String())
+			if _, ok := prog.Approvals[string(PhaseDiagram)]; !ok || len(fa.ran) != 0 {
+				t.Errorf("the diagram after it: %v, agents %v\n%s", prog.Approvals, fa.ran, out.String())
 			}
 			if st, err := Detect(o.Layout, prog); err != nil || st.Next == PhaseContext {
 				t.Errorf("at the system context again: %v, %v", st.Next, err)
@@ -388,7 +384,7 @@ func TestAnApprovedSystemContextIsCaughtUp(t *testing.T) {
 	}
 	o.NoCommit = false
 	run(t, o)
-	if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.HasPrefix(got, "Kickoff: approve prototype\n") || !strings.Contains(got, Layout{}.ContextFile()) {
+	if got := gitRun(t, root, "show", "--format=%s", "--name-only", "HEAD"); !strings.HasPrefix(got, "Kickoff: approve use-case-diagram\n") || !strings.Contains(got, Layout{}.ContextFile()) {
 		t.Errorf("the commit:\n%s", got)
 	}
 }

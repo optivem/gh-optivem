@@ -23,11 +23,10 @@ type UseCaseRow struct {
 	ID, Title, Area string
 	Who             []string // the users who start it
 	Systems         []string // the external systems it needs
-	Screens         string   // their titles, as the list has them
 }
 
 // The columns of the list, in the order Render writes them.
-var useCaseColumns = []string{"Use case", "Area", "Who", "External systems", "Screens"}
+var useCaseColumns = []string{"Use case", "Area", "Who", "External systems"}
 
 // ParseUseCaseList reads the content of UseCaseDiagramFile. Every file has a
 // result; Problems says what is wrong with it.
@@ -78,7 +77,7 @@ func ParseUseCaseList(content string) UseCaseList {
 			problem("The row %q has %d columns, not %d.", strings.TrimSpace(line), len(cells), len(header))
 			continue
 		}
-		r := UseCaseRow{Area: plainName(cells[at[1]]), Who: SplitNames(cells[at[2]]), Systems: SplitNames(cells[at[3]]), Screens: plainName(cells[at[4]])}
+		r := UseCaseRow{Area: plainName(cells[at[1]]), Who: SplitNames(cells[at[2]]), Systems: SplitNames(cells[at[3]])}
 		name := plainName(cells[at[0]])
 		r.ID = useCaseRef.FindString(name)
 		if r.ID == "" || !strings.HasPrefix(name, r.ID) {
@@ -93,7 +92,7 @@ func ParseUseCaseList(content string) UseCaseList {
 		for _, part := range []struct {
 			missing bool
 			what    string
-		}{{r.Title == "", "title"}, {r.Area == "", "area"}, {len(r.Who) == 0, "user who starts it"}, {len(SplitNames(r.Screens)) == 0, "screen"}} {
+		}{{r.Title == "", "title"}, {r.Area == "", "area"}, {len(r.Who) == 0, "user who starts it"}} {
 			if part.missing {
 				problem("%s has no %s.", r.ID, part.what)
 			}
@@ -175,7 +174,7 @@ func (l UseCaseList) Render(c SystemContext) string {
 		return strings.Join(names, ", ")
 	}
 	for _, r := range l.Rows {
-		fmt.Fprintf(&b, "| %s %s | %s | %s | %s | %s |\n", r.ID, r.Title, r.Area, list(r.Who), list(r.Systems), strings.ReplaceAll(r.Screens, "|", `\|`))
+		fmt.Fprintf(&b, "| %s %s | %s | %s | %s |\n", r.ID, r.Title, r.Area, list(r.Who), list(r.Systems))
 	}
 	b.WriteString("\n" + l.Diagrams(c) + "\n")
 	return b.String()

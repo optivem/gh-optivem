@@ -16,10 +16,10 @@ func TestAnApprovalIsRefusedWhenGitIgnoresAFile(t *testing.T) {
 		file    string
 		step    Phase
 	}{
-		"prototype":           {"*.log", "y\n", PrototypeDir + "/build/run.log", PhasePrototype},
-		"folder of prototype": {"build/", "y\n", PrototypeDir + "/build/run.log", PhasePrototype},
-		"diagram":             {"use-cases.md", "y\ny\n", Layout{}.DiagramFile(), PhaseDiagram},
-		"approvals":           {"*.yaml", "y\n", ProgressFile, PhasePrototype},
+		"prototype":           {"*.log", "y\ny\n", PrototypeDir + "/build/run.log", PhasePrototype},
+		"folder of prototype": {"build/", "y\ny\n", PrototypeDir + "/build/run.log", PhasePrototype},
+		"diagram":             {"use-cases.md", "y\n", Layout{}.DiagramFile(), PhaseDiagram},
+		"approvals":           {"*.yaml", "y\n", ProgressFile, PhaseDiagram},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer

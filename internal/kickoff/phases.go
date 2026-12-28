@@ -16,8 +16,9 @@ type Phase string
 const (
 	PhaseDescription Phase = "description"
 	PhaseContext     Phase = "system-context"
-	PhasePrototype   Phase = "prototype"
 	PhaseDiagram     Phase = "use-case-diagram"
+	// PhasePrototype is optional: Progress.FullPrototype says whether it is done.
+	PhasePrototype Phase = "prototype"
 )
 
 // The steps kickoff had before `gh optivem use-case` took them over. A progress
@@ -28,11 +29,11 @@ const (
 )
 
 // Phases lists every phase in execution order.
-var Phases = []Phase{PhaseDescription, PhaseContext, PhasePrototype, PhaseDiagram}
+var Phases = []Phase{PhaseDescription, PhaseContext, PhaseDiagram, PhasePrototype}
 
 // approvalPhases are the phases that end at a user checkpoint and store an
 // approval fingerprint in the progress file.
-var approvalPhases = []Phase{PhaseContext, PhasePrototype, PhaseDiagram}
+var approvalPhases = []Phase{PhaseContext, PhaseDiagram, PhasePrototype}
 
 // NeedsApproval reports whether p ends at a stored user approval.
 func NeedsApproval(p Phase) bool {
@@ -52,7 +53,7 @@ func ParsePhase(s string) (Phase, error) {
 		}
 	}
 	if s == legacyUseCases || s == legacyStories {
-		return "", fmt.Errorf("kickoff has no %s phase any more: it ends at the use case diagram; write one use case and its stories with `gh optivem use-case UC-NNN`", s)
+		return "", fmt.Errorf("kickoff has no %s phase any more: it ends at the use case diagram or the full prototype; write one use case and its stories with `gh optivem use-case UC-NNN`", s)
 	}
 	return "", fmt.Errorf("unknown phase %q (valid: %s)", s, joinPhases(Phases))
 }

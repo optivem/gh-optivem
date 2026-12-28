@@ -59,15 +59,18 @@ next phase. Each phase ends at a checkpoint where you review and approve.
 
   1. description       docs/product.md: the product name, what it is and what problem it solves, who uses it and what they want to achieve, and what is out of scope
   2. system-context    <use-cases-path>/system-context.md: the users of the product and the external systems it needs, and a diagram kickoff draws from the two lists
-  3. prototype            throwaway HTML prototype in docs/prototype/ to agree on the screens, not the start of the product; try it, give feedback until you approve it
-  4. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): the list of use cases, and a diagram of each area of the product that kickoff draws from it
+  3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): the list of use cases, drafted from the description and the system context, and a diagram of each area of the product that kickoff draws from it
+  4. prototype         optional: throwaway HTML prototype of every screen in docs/prototype/ to agree on the screens, not the start of the product; try it, give feedback until you approve it
 
-When you approved the diagram, it names the first use case to go on with. Use
+When you approved the diagram, kickoff asks whether to make a full prototype,
+for example to show a client the whole product early. Without one kickoff is
+complete, and it names the first use case to go on with; '--redo prototype'
+adds one later. Without a terminal it asks nothing and makes none. Use
 cases and stories are written one use case at a time, just before you build
 them: see 'gh optivem use-case --help'.
 
 On a terminal kickoff opens a review page in your browser: you see the steps,
-review the description, system context, prototype and diagram there, and approve
+review the description, system context, diagram and prototype there, and approve
 or send feedback. The page is served only on this computer, for as long as the
 command runs. --no-ui asks the same questions in the terminal instead. When the
 page doesn't open in the browser, kickoff says why and goes on in the terminal.
@@ -85,19 +88,20 @@ filled in with system-name from gh-optivem.yaml, and another name is saved only
 in docs/product.md. --description and --description-file take one free text,
 such as a transcript, and skip the questions.
 
-Before the system context, when there is no prototype yet, kickoff asks whether
-you already have mockups of your own, in a folder or a .zip file, and whether to
-use them as they are or to build on them (without a terminal: --mockups and
---mockups-as-is). The agent of the system context reads them too.
+When you choose a full prototype and there is none yet, kickoff asks whether you
+already have mockups of your own, in a folder or a .zip file, and whether to use
+them as they are or to build on them. --mockups and --mockups-as-is answer that
+from the start, and choose the full prototype too.
 
-The prototype and the use case diagram take the users and external systems from
+The use case diagram and the prototype take the users and external systems from
 the system context. One that is not in its lists is named and stops the approval:
 add it with '--redo system-context', or have it changed. One that is listed and
 not used is named too, and stops nothing. '--redo prototype'
 improves the prototype you have; '--redo prototype --from-scratch' lists its files,
-deletes them once you confirm, and asks the same question again. The use case
-diagram is then made again; use cases you already wrote are left as they are,
-and kickoff names them so you can check them.
+deletes them once you confirm, and asks about your own mockups again. Reopening
+the system context or the use case diagram leaves the prototype as it is, but it
+needs your approval again. Use cases you already wrote are left as they are, and
+kickoff names them so you can check them.
 
 The greeting sample stays: before your first use case is written it is
 renumbered from UC-001 to UC-000 (its use case folder, the ids inside it and
@@ -111,8 +115,8 @@ leaves the commits to you. Approvals are recorded in gh-optivem-progress.yaml.
 Editing approved content later marks that phase and every later one as needing re-approval.
 
 In a project with a GitHub tracker one ticket shows the four steps and how far
-each is. It is created with the first step and closed when the diagram is
-approved. It only shows the progress: editing or closing it changes nothing in
+each is. It is created with the first step and closed when kickoff is
+complete. It only shows the progress: editing or closing it changes nothing in
 kickoff, and a failed update is reported without stopping it.`,
 		Example: `  gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
   gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
@@ -122,7 +126,8 @@ kickoff, and a failed update is reported without stopping it.`,
   gh optivem kickoff --no-commit                  # approve without committing
   gh optivem kickoff --feedback "show the stock on the book page"
   gh optivem kickoff --redo system-context --feedback "the publisher sends the book data"   # change the users or external systems
-  gh optivem kickoff --redo prototype                # reopen the prototype; later approvals are dropped
+  gh optivem kickoff --redo use-case-diagram         # reopen the diagram; the approval of the prototype is dropped
+  gh optivem kickoff --redo prototype                # reopen the full prototype, or add one that was left out
   gh optivem kickoff --redo prototype --from-scratch # delete the prototype and start it again, or switch to your own
   gh optivem kickoff --status                     # show progress only
   gh optivem kickoff remove-sample                # remove the greeting sample once your first story is green`,
@@ -134,14 +139,14 @@ kickoff, and a failed update is reported without stopping it.`,
 	}
 	cmd.Flags().StringVar(&f.description, "description", "", "Product description as one free text, instead of answering the questions; written to docs/product.md")
 	cmd.Flags().StringVar(&f.descriptionFile, "description-file", "", "Read the product description from this file (free text, or a raw idea transcript such as a voice note or meeting), instead of answering the questions; written to docs/product.md")
-	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder or .zip file of your own mockups (images or HTML), copied to docs/prototype; the prototype is built on them")
+	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder or .zip file of your own mockups (images or HTML), copied to docs/prototype; the full prototype is built on them")
 	cmd.Flags().BoolVar(&f.mockupsAsIs, "mockups-as-is", false, "With --mockups: use your mockups exactly as they are, no agent changes them")
 	cmd.Flags().BoolVar(&f.fromScratch, "from-scratch", false, "With --redo prototype: delete the prototype (your own mockups included, after you confirm) and start it again")
 	cmd.Flags().BoolVar(&f.yes, "yes", false, "With --from-scratch: delete the listed files without asking (required without a terminal)")
 	cmd.Flags().StringVar(&f.feedback, "feedback", "", "Feedback for the agent of the phase waiting at its checkpoint, in plain language")
 	cmd.Flags().BoolVar(&f.approve, "approve", false, "Approve the phase waiting at its checkpoint without prompting")
 	cmd.Flags().BoolVar(&f.noCommit, "no-commit", false, "Record the approvals of this run without committing the approved files; commit them yourself")
-	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (system-context, prototype, use-case-diagram); every later approval is dropped")
+	cmd.Flags().StringVar(&f.redo, "redo", "", "Reopen an approval phase (system-context, use-case-diagram, prototype); every later approval is dropped")
 	cmd.Flags().BoolVar(&f.autopilot, "autopilot", false, "No longer builds anything: use 'gh optivem use-case' and 'gh optivem implement'")
 	if err := cmd.Flags().MarkHidden("autopilot"); err != nil {
 		panic(err) // the flag is defined on the line above

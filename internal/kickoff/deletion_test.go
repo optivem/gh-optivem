@@ -102,31 +102,45 @@ func TestNotApprovedBefore(t *testing.T) {
 			t.Errorf("%s: %q, %v", when, got, err)
 		}
 	}
-	want("nothing changed", PhaseDiagram, "")
+	want("nothing changed", PhasePrototype, "")
 	want("nothing changed, every step", "", "")
-	write(t, root, PrototypeDir+"/index.html", "edited")
-	want("before the diagram", PhaseDiagram, PhasePrototype)
-	want("every step", "", PhasePrototype)
-	want("the step itself does not count", PhasePrototype, "")
+	diagram := Layout{}.DiagramFile()
+	write(t, root, diagram, useCaseDiagram+"edited")
+	want("before the prototype", PhasePrototype, PhaseDiagram)
+	want("every step", "", PhaseDiagram)
+	want("the step itself does not count", PhaseDiagram, "")
+	write(t, root, diagram, useCaseDiagram)
+	prog := mustLoadProgress(t, o.Layout)
+	for _, left := range []bool{true, false} { // left out, or not chosen yet
+		prog.FullPrototype = new(bool)
+		if !left {
+			prog.FullPrototype = nil
+		}
+		if err := prog.Save(o.Layout); err != nil {
+			t.Fatal(err)
+		}
+		want("without a prototype", "", "")
+	}
 	write(t, root, ProductFile, goodDescription+" Edited.")
-	want("an edited description", PhasePrototype, PhaseDescription)
+	want("an edited description", PhaseDiagram, PhaseDescription)
 }
 
-// The prototype change after the user sent feedback on the diagram: kickoff asks
-// about them first, and only the diagram's agent gets the feedback.
+// The diagram changes after the user sent feedback on the prototype: kickoff asks
+// about it first, and only the prototype's agent gets the feedback.
 func TestFeedbackReachesOnlyItsOwnStep(t *testing.T) {
+	edited := strings.Replace(useCaseDiagram, "Book Class", "Book a Class", -1)
 	for name, start := range map[string]func(o Options, root string) Options{
 		"a change of a finished kickoff": func(o Options, root string) Options {
 			o.Finished = func(context.Context) (Reply, error) {
-				write(t, root, PrototypeDir+"/index.html", "edited")
+				write(t, root, Layout{}.DiagramFile(), edited)
 				o.Finished = nil
-				return Reply{Answer: AnswerReopen, Phase: PhaseDiagram, Feedback: "add the bank"}, nil
+				return Reply{Answer: AnswerReopen, Phase: PhasePrototype, Feedback: "add the bank"}, nil
 			}
 			return o
 		},
 		"--redo with --feedback": func(o Options, root string) Options {
-			write(t, root, PrototypeDir+"/index.html", "edited")
-			o.Redo, o.Feedback = PhaseDiagram, "add the bank"
+			write(t, root, Layout{}.DiagramFile(), edited)
+			o.Redo, o.Feedback = PhasePrototype, "add the bank"
 			return o
 		},
 	} {
@@ -139,13 +153,13 @@ func TestFeedbackReachesOnlyItsOwnStep(t *testing.T) {
 				return fa.Run(context.Background(), agent, vars)
 			})
 			o = start(o, root)
-			o.Stdin = strings.NewReader("y\n\n") // approve the prototype, stop at the diagram
+			o.Stdin = strings.NewReader("y\n\n") // approve the diagram, stop at the prototype
 			run(t, o)
-			if len(got) != 1 || !strings.HasPrefix(got[0], AgentDiagramWriter+": ") || !strings.Contains(got[0], "add the bank") {
+			if len(got) != 1 || !strings.HasPrefix(got[0], AgentPrototyper+": ") || !strings.Contains(got[0], "add the bank") {
 				t.Errorf("agents got %q\n%s", got, out.String())
 			}
-			if treeOf(t, root)[PrototypeDir+"/index.html"] != "edited" {
-				t.Error("the user's prototype was changed")
+			if treeOf(t, root)[Layout{}.DiagramFile()] != edited {
+				t.Error("the user's diagram was changed")
 			}
 		})
 	}
@@ -154,10 +168,10 @@ func TestFeedbackReachesOnlyItsOwnStep(t *testing.T) {
 	var out bytes.Buffer
 	o, _, root := opened(t, &out)
 	o.Finished = nil
-	write(t, root, PrototypeDir+"/index.html", "edited")
-	o.Redo, o.Feedback, o.Stdin = PhaseDiagram, "add the bank", strings.NewReader("\n")
+	write(t, root, Layout{}.DiagramFile(), edited)
+	o.Redo, o.Feedback, o.Stdin = PhasePrototype, "add the bank", strings.NewReader("\n")
 	run(t, o)
-	if !strings.Contains(out.String(), "Your feedback on the use-case-diagram was not used") {
+	if !strings.Contains(out.String(), "Your feedback on the prototype was not used") {
 		t.Errorf("output:\n%s", out.String())
 	}
 }

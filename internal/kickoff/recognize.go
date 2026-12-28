@@ -196,8 +196,8 @@ func search(ctx context.Context, o Options, prog *Progress) error {
 	if failure == nil {
 		prog.UseCasesByAgent = true
 		list := path.Base(RoutesFile)
-		if before[list] != after[list] { // the diagram there is comes from the list before that
-			if err := prog.prototypeChanged(l); err != nil {
+		if before[list] != after[list] { // the use cases written until now come from the list before that
+			if err := prog.markOldPrototype(l); err != nil {
 				return err
 			}
 		}

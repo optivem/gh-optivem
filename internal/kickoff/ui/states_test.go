@@ -123,20 +123,20 @@ func TestTicketsThatCannotBeReadShowNoState(t *testing.T) {
 }
 
 func TestTicketsAreNotReadBeforeThereAreUseCases(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtContext(t)
 	gh := &storyGH{out: doneStory}
 	p.opts.Publisher = kickoff.GitHubPublisher{GH: gh, Repo: "acme/shop"}
 	b := p.open()
-	if v := b.prototype(); gh.called() != 0 || v.UseCases != nil || v.Unread != "" {
+	if v := b.until(statusWaiting, kickoff.PhaseContext); gh.called() != 0 || v.UseCases != nil || v.Unread != "" {
 		t.Errorf("%d calls, %+v", gh.called(), v.useCaseStates)
 	}
 }
 
 func TestTheStatesComeWhenTheDiagramIsMade(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtContext(t)
 	p.opts.Publisher = kickoff.GitHubPublisher{GH: &storyGH{out: doneStory}, Repo: "acme/shop"}
 	b := p.open()
-	v := b.prototype()
+	v := b.until(statusWaiting, kickoff.PhaseContext)
 	b.mustAnswer(answerApprove, "")
 	// The page only waits for news: it is not loaded again and opens no step.
 	for deadline := time.Now().Add(30 * time.Second); len(v.UseCases) == 0; {

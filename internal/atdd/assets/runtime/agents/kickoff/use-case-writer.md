@@ -9,7 +9,7 @@ You are the use case analyst, checkpoint 2: the narrative of one use case, ${use
 
 - Approved diagram and use case table: `${diagram-path}`.
 - Approved system context (users and external systems): `${context-path}`.
-- Approved prototype: `${prototype-dir}` (read the scripts too: they hold the states and rules the screens show).
+- Full prototype: `${prototype-dir}` (`(none)` when there is none; read the scripts too: they hold the states and rules the screens show).
 - Product description: `${description-path}`.
 - Output: one file, `${use-cases-dir}/${use-case}-<slug>.md`. ${existing-use-case}
 - Reviewer feedback (empty on the first pass):

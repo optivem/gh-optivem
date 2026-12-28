@@ -189,7 +189,7 @@ func attended(o Options, out *bytes.Buffer, typed string, yesNo ...bool) Options
 	return o
 }
 
-func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
+func TestStartOver_GeneratesAgainFromTheApprovedUseCases(t *testing.T) {
 	var out bytes.Buffer
 	o, fa, root := newStartOver(t, &out)
 	write(t, root, useCaseDrafts("UC-001")+"/001-book.md", "a draft")
@@ -202,26 +202,25 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 		seen[name] = vars
 		return fa.Run(context.Background(), name, vars)
 	})
-	// Delete: yes; own mockups: no. Then approve the prototype and the diagram.
-	o = attended(o, &out, "y\ny\n", true, false)
+	// Delete: yes; own mockups: no. Then approve the prototype.
+	o = attended(o, &out, "y\n", true, false)
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(fa.ran, ","); got != AgentPrototyper+","+AgentDiagramWriter {
+	if got := strings.Join(fa.ran, ","); got != AgentPrototyper {
 		t.Fatalf("agents %s", got)
 	}
 	if prototypeAtStart != "" || seen[AgentPrototyper]["prototype-dir"] != "(none)" {
 		t.Errorf("the prototype agent saw the old prototype: %q, %v", prototypeAtStart, seen[AgentPrototyper])
 	}
-	if !strings.Contains(seen[AgentDiagramWriter]["feedback"], "came from the old prototype") {
-		t.Errorf("the diagram agent is not told that its input changed: %v", seen[AgentDiagramWriter])
+	if seen[AgentPrototyper]["diagram-path"] != o.Layout.DiagramFile() {
+		t.Errorf("the agent does not get the use cases: %v", seen[AgentPrototyper])
 	}
 	for _, want := range []string{
 		"  docs/prototype/index.html\n",
 		"docs/prototype/own.png (never committed to git",
 		"docs/prototype/list.html (has changes not committed",
 		"Delete these files (3, of which 2 can't",
-		"Check that they still fit the diagram: docs/use-cases/UC-001-book.md, docs/use-cases/UC-002-old.md",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
@@ -229,7 +228,7 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 	}
 	prog := mustLoadProgress(t, o.Layout)
 	// What was written of the use cases is as it was: approved or not.
-	if len(prog.Outdated) != 0 || len(prog.Approvals) != 3 || prog.UseCases["UC-001"].By != "tester" || !slices.Equal(prog.OldPrototype, []string{"UC-002"}) {
+	if len(prog.Approvals) != 3 || prog.UseCases["UC-001"].By != "tester" || !slices.Equal(prog.OldPrototype, []string{"UC-002"}) {
 		t.Errorf("progress %+v", prog)
 	}
 	assertFiles(t, root, map[string]string{
@@ -242,22 +241,18 @@ func TestStartOver_GeneratesAgainAndRunsTheLaterAgents(t *testing.T) {
 	}
 }
 
-func TestStartOver_LaterAgentsStillRunInALaterRun(t *testing.T) {
+func TestStartOver_KeepsTheStepsBeforeIt(t *testing.T) {
 	var out bytes.Buffer
 	o, fa, _ := newStartOver(t, &out)
 	o.Yes = true
-	if err := Run(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
+	run(t, o)
 	st, err := Detect(o.Layout, mustLoadProgress(t, o.Layout))
-	if err != nil || !strings.Contains(st.Describe(), "[ ] use-case-diagram (made from an earlier prototype") {
+	if err != nil || st.Next != PhasePrototype || !strings.Contains(st.Describe(), "[x] use-case-diagram\n[~] prototype\n") {
 		t.Errorf("status (err %v):\n%s", err, st.Describe())
 	}
 	o.Redo, o.FromScratch, o.Yes, o.Approve = "", false, false, true
-	if err := Run(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(fa.ran, ","); got != AgentPrototyper+","+AgentDiagramWriter {
+	run(t, o)
+	if got := strings.Join(fa.ran, ","); got != AgentPrototyper || len(mustLoadProgress(t, o.Layout).Approvals) != 3 {
 		t.Fatalf("agents %s", got)
 	}
 }
@@ -341,29 +336,29 @@ func TestMockupStep_AsksAboutOwnMockups(t *testing.T) {
 	folder := t.TempDir()
 	write(t, folder, "home.png", "img")
 	for name, tc := range map[string]struct {
-		yesNo  []bool
-		typed  string
-		agents string
+		yesNo []bool
+		typed string
+		agent string
 	}{
-		"none":     {[]bool{false}, "y\n\n", AgentContextWriter + "," + AgentPrototyper},
-		"as is":    {[]bool{true, true}, folder + "\ny\n\n", AgentContextWriter + "," + AgentRecognizer},
-		"build on": {[]bool{true, false}, folder + "\ny\n\n", AgentContextWriter + "," + AgentPrototyper},
-		"stop":     {[]bool{true}, "\n", ""},
+		"none":     {[]bool{true, false}, "\n", AgentPrototyper},
+		"as is":    {[]bool{true, true, true}, folder + "\n\n", AgentRecognizer},
+		"build on": {[]bool{true, true, false}, folder + "\n\n", AgentPrototyper},
+		"stop":     {[]bool{true, true}, "\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
-			o, fa, root := newCommitFlow(t, &out, "")
-			withoutContext(t, root)
-			write(t, root, ProductFile, goodDescription)
-			o = attended(o, &out, "y\n"+tc.typed, tc.yesNo...)
-			if err := Run(context.Background(), o); err != nil {
-				t.Fatal(err)
-			}
-			if got := strings.Join(fa.ran, ","); got != tc.agents {
-				t.Errorf("agents %q, want %q", got, tc.agents)
+			o, fa, _ := newContextFlow(t, &out, "")
+			o = attended(o, &out, "y\ny\n"+tc.typed, tc.yesNo...)
+			run(t, o)
+			if got := strings.TrimSuffix(AgentContextWriter+","+AgentDiagramWriter+","+tc.agent, ","); strings.Join(fa.ran, ",") != got {
+				t.Errorf("agents %q, want %q", fa.ran, got)
 			}
 			if name != "stop" && !strings.Contains(out.String(), "What do you think of the prototype?") {
 				t.Errorf("no approval question:\n%s", out.String())
+			}
+			// Nothing is made yet at the stop, so the next run asks again whether to.
+			if full := mustLoadProgress(t, o.Layout).FullPrototype; (full == nil) != (name == "stop") {
+				t.Errorf("the choice: %v", full)
 			}
 		})
 	}
@@ -374,6 +369,7 @@ func TestMockupsAsIs_WithoutATerminal(t *testing.T) {
 	o, fa, root := newCommitFlow(t, &out, "")
 	o.Interactive = false
 	o.Description = DescriptionInput{Text: goodDescription}
+	withDiagram(t, root)
 	o.Mockups, o.MockupsAsIs = zipOf(t, nil, "index.html", "mine"), true
 	if err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
@@ -408,41 +404,21 @@ func TestCaptureMockups_RefusesAFolderWithALink(t *testing.T) {
 	}
 }
 
-// Prototype put where there were none make the steps after them outdated too:
-// here the user emptied docs/prototype by hand.
-func TestPrototypePlacedByHandOrFlag_MarkLaterStepsOutdated(t *testing.T) {
+// Mockups put where the prototype was emptied by hand keep the steps before it.
+func TestMockupsPlacedByFlagKeepTheStepsBefore(t *testing.T) {
 	folder := t.TempDir()
 	write(t, folder, "home.png", "img")
-	for name, asked := range map[string]bool{"question": true, "flag": false} {
-		t.Run(name, func(t *testing.T) {
-			var out bytes.Buffer
-			o, fa, root := newStartOver(t, &out)
-			o.Redo, o.FromScratch = "", false
-			if err := os.RemoveAll(filepath.Join(root, PrototypeDir)); err != nil {
-				t.Fatal(err)
-			}
-			prog := mustLoadProgress(t, o.Layout)
-			if asked { // the question comes before the system context is made
-				if err := os.Remove(o.Layout.Abs(o.Layout.ContextFile())); err != nil {
-					t.Fatal(err)
-				}
-				prog.Invalidate(PhaseContext)
-				prog.PrototypeGenerated = false
-				o = attended(o, &out, folder+"\ny\n\n", true, true)
-			} else {
-				o.Mockups, o.MockupsAsIs = folder, true
-			}
-			if err := prog.Save(o.Layout); err != nil {
-				t.Fatal(err)
-			}
-			if err := Run(context.Background(), o); err != nil {
-				t.Fatal(err)
-			}
-			prog = mustLoadProgress(t, o.Layout)
-			if !slices.Equal(prog.Outdated, []Phase{PhaseDiagram}) || len(prog.Approvals) != 1 || !prog.PrototypeGenerated || slices.Contains(fa.ran, AgentPrototyper) {
-				t.Errorf("progress %+v, agents %v", prog, fa.ran)
-			}
-		})
+	var out bytes.Buffer
+	o, fa, root := newStartOver(t, &out)
+	o.Redo, o.FromScratch = "", false
+	if err := os.RemoveAll(filepath.Join(root, PrototypeDir)); err != nil {
+		t.Fatal(err)
+	}
+	o.Mockups, o.MockupsAsIs = folder, true
+	run(t, o)
+	prog := mustLoadProgress(t, o.Layout)
+	if len(prog.Approvals) != 2 || !prog.PrototypeGenerated || slices.Contains(fa.ran, AgentPrototyper) {
+		t.Errorf("progress %+v, agents %v", prog, fa.ran)
 	}
 }
 

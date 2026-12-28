@@ -12,7 +12,7 @@ const state = (log) => ({
   prototypeUrl: browser.prototype, messages: [], mark: "1", chat: true, prototype: [{ file: "index.html", title: "Home", group: "General", start: true }],
   steps: [
     { phase: "description", title: "Description", status: "done" },
-    { phase: "prototype", title: "Prototype", status: "waiting" },
+    { phase: "prototype", title: "Full prototype", status: "waiting" },
     { phase: "use-case-diagram", title: "Use case diagram", status: "done", approvedBy: "tester", approvedAt: "2026-05-04T10:00:00Z" },
     { phase: "later", title: "Later", status: "todo" },
   ],

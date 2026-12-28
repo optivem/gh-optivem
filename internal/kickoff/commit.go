@@ -110,9 +110,9 @@ func (o Options) commitsOnApproval() bool { return o.Commits != nil && !o.NoComm
 
 // phaseFiles lists the uncommitted files an approval of ph covers. Earlier
 // approved phases are included, so a commit that failed or was left out
-// (--no-commit) is caught up by the next one. The description and the system
-// context are in a later phase only with a recorded approval that still holds: an
-// edit made meanwhile has not been approved, and kickoff asks about it.
+// (--no-commit) is caught up by the next one. What another phase made is in only
+// with a recorded approval that still holds: an edit made meanwhile has not been
+// approved, and kickoff asks about it.
 func phaseFiles(o Options, ph Phase) ([]string, error) {
 	if ph == PhaseDescription {
 		if o.NoCommit { // its approval is recorded instead of committed
@@ -131,15 +131,21 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 		return nil, err
 	}
 	paths := []string{ProgressFile}
-	if ok, err := prog.contextApproved(o.Layout); err != nil {
-		return nil, err
-	} else if ok || ph == PhaseContext {
-		paths = append(paths, o.Layout.ContextFile())
+	for _, made := range approvalPhases {
+		path := PrototypeDir
+		if made != PhasePrototype {
+			path = ReviewFiles(o.Layout, made)[0]
+		}
+		if ok, err := prog.stillApproved(o.Layout, made); err != nil {
+			return nil, err
+		} else if ok || ph == made {
+			paths = append(paths, path)
+		}
 	}
-	// The system context was written with the user's own mockups, so they go with
-	// it. What an agent made of the prototype is not approved yet then, and neither
-	// is the list of use cases it recognized in them.
-	if ph != PhaseContext || !prog.PrototypeByAgent {
+	// "Start again" and "Redo everything" delete the prototype.
+	if has, err := HasPrototype(o.Layout); err != nil {
+		return nil, err
+	} else if !has && ph != PhasePrototype {
 		paths = append(paths, PrototypeDir)
 	}
 	if ok, err := prog.descriptionApproved(o.Layout); err != nil {
@@ -153,7 +159,6 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 	if ph != PhaseDiagram {
 		moved = append(moved, o.Layout.DiagramFile()) // "Redo everything" deletes it
 	} else {
-		paths = append(paths, o.Layout.DiagramFile())
 		moved = append(moved, LegacyDiagramFile)
 	}
 	// A file that was deleted, or moved from its old place, is committed together
@@ -165,11 +170,7 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 			return nil, fmt.Errorf("check %s: %w", p, err)
 		}
 	}
-	files, err := o.Commits.Dirty(paths)
-	if err == nil && ph == PhaseContext && prog.UseCasesByAgent {
-		files = slices.DeleteFunc(files, func(f string) bool { return f == RoutesFile })
-	}
-	return files, err
+	return o.Commits.Dirty(paths)
 }
 
 // renumberedTests lists the uncommitted tests that carry a tag of the
@@ -206,12 +207,20 @@ func ignoredFiles(o Options, ph Phase) ([]string, error) {
 		return nil, fmt.Errorf("check whether git ignores a %s file: %w", ph, err)
 	}
 	files := []string{ProductFile, ProgressFile, o.Layout.ContextFile()}
-	if ph != PhaseContext && ph != PhasePrototype {
+	if ph != PhaseContext {
 		files = append(files, o.Layout.DiagramFile())
 	}
-	found, err := walkFiles(o.Layout.Abs(PrototypeDir))
+	prog, err := LoadProgress(o.Layout)
 	if err != nil {
 		return failed(err)
+	}
+	var found []string
+	if ok, err := prog.stillApproved(o.Layout, PhasePrototype); err != nil {
+		return failed(err)
+	} else if ok || ph == PhasePrototype {
+		if found, err = walkFiles(o.Layout.Abs(PrototypeDir)); err != nil {
+			return failed(err)
+		}
 	}
 	for _, f := range found {
 		rel, err := filepath.Rel(o.Layout.Root, f)
@@ -283,7 +292,7 @@ func unfinishedFiles(o Options, ph Phase) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list the unfinished %s files: %w", ph, err)
 	}
-	if ph == PhaseContext { // a prototype from before the step was opened again
+	if ph != PhaseDescription && ph != PhasePrototype { // the user's own mockups, or a prototype from before the step was opened again
 		if files, err = addDirty(o, files, PrototypeDir); err != nil {
 			return nil, fmt.Errorf("list the unfinished %s files: %w", ph, err)
 		}
@@ -412,6 +421,25 @@ func commitPhase(o Options, ph Phase) error {
 		return nil
 	}
 	return commitApproved(o, string(ph), files)
+}
+
+// commitLeftOut commits that the user left out the full prototype. With
+// --no-commit the end of the run names what is left to commit.
+func commitLeftOut(o Options) error {
+	if !o.commitsOnApproval() {
+		return nil
+	}
+	files, err := o.Commits.Dirty([]string{ProgressFile})
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	const message = "Kickoff: leave out the full prototype"
+	id, err := o.Commits.Commit(files, message)
+	if err != nil {
+		return fmt.Errorf("commit that the full prototype is left out (fix the cause, then commit %s yourself): %w", ProgressFile, err)
+	}
+	fmt.Fprintf(o.Stdout, "Committed %s %q. It is not pushed: run `git push` when you want to share it.\n", id, message)
+	return nil
 }
 
 // commitApproved says what it is about to commit, then commits the files of

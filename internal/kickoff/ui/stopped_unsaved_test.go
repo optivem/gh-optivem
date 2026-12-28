@@ -29,7 +29,7 @@ func TestAStopTriesOnceWhenTheMessagesCantBeSaved(t *testing.T) {
 					return old(l, data)
 				}
 
-				p := projectAtContext(t)
+				p := describedProject(t)
 				b := p.open()
 				agent := newLive()
 				start := func() { p.agents.gate, p.agents.live = make(chan struct{}), agent }
@@ -39,9 +39,9 @@ func TestAStopTriesOnceWhenTheMessagesCantBeSaved(t *testing.T) {
 					b.send("read")
 					b.working(kickoff.PhasePrototype)
 				} else {
-					b.until(statusWaiting, kickoff.PhaseContext)
+					b.until(statusWaiting, kickoff.PhasePrototype) // whether there are own mockups
 					p.agents.set(start)
-					b.mustAnswer(answerApprove, "")
+					b.mustAnswer(answerNo, "")
 					b.working(kickoff.PhasePrototype)
 					b.send("read")
 					agent.reads("1")

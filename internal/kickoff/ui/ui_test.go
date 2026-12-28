@@ -160,28 +160,52 @@ func newProject(t *testing.T) *project {
 
 // useCaseList is what the agent of the diagram writes, and diagram what kickoff
 // makes of it.
-const useCaseList = "| Use case | Area | Who | External systems | Screens |\n|---|---|---|---|---|\n| UC-001 Book Class | Classes | Member | None | Classes |\n"
+const useCaseList = "| Use case | Area | Who | External systems |\n|---|---|---|---|\n| UC-001 Book Class | Classes | Member | None |\n"
 
 var diagram = spec.ParseUseCaseList(useCaseList).Render(spec.ParseSystemContext(contextFile))
+
+// editedDiagram is the diagram after a change by hand of its list.
+var editedDiagram = spec.ParseUseCaseList(strings.Replace(useCaseList, "Book Class", "Book a Class", 1)).Render(spec.ParseSystemContext(contextFile))
 
 // contextFile is a system context whose user is in every stand-in output.
 var contextFile = spec.SystemContext{Users: []spec.SystemContextEntry{{Name: "Member", What: "books classes"}}}.Render()
 
-// describedProject is one whose description and system context are approved and
-// committed.
+// describedProject is one whose description, system context and use case diagram
+// are approved and committed, and whose user chose the full prototype.
 func describedProject(t *testing.T) *project {
 	p := projectAtContext(t)
-	l := p.opts.Layout
+	write(t, p.root, p.opts.Layout.DiagramFile(), diagram)
+	full := true
+	p.approved(&full, kickoff.PhaseContext, kickoff.PhaseDiagram)
+	return p
+}
+
+// projectAtDiagram is one whose description and system context are approved.
+func projectAtDiagram(t *testing.T) *project {
+	p := projectAtContext(t)
+	p.approved(nil, kickoff.PhaseContext)
+	return p
+}
+
+// approved commits the approval of phases, and whether to make the full prototype.
+func (p *project) approved(full *bool, phases ...kickoff.Phase) {
+	t, l := p.t, p.opts.Layout
+	t.Helper()
 	prog, err := kickoff.LoadProgress(l)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(prog.Approve(l, kickoff.PhaseContext, "tester", time.Unix(0, 0)), prog.Save(l)); err != nil {
+	prog.FullPrototype = full
+	for _, ph := range phases {
+		if err := prog.Approve(l, ph, "tester", time.Unix(0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := prog.Save(l); err != nil {
 		t.Fatal(err)
 	}
 	git(t, p.root, "add", "-A")
 	git(t, p.root, "commit", "-q", "--amend", "--no-edit")
-	return p
 }
 
 // projectAtContext is one whose system context is made and not approved.
@@ -298,17 +322,19 @@ func (b *browser) ended() error {
 	}
 }
 
-// prototype goes to the first review of the prototype: no own ones, and the
-// system context as the agent made it.
+// prototype goes to the first review of the full prototype: no own ones, and the
+// system context and the diagram as the agents made them.
 func (b *browser) prototype() view {
 	b.t.Helper()
 	for {
 		switch v := b.until(statusWaiting, ""); {
 		case strings.Contains(v.Question, "mockups of your own"):
 			b.mustAnswer(answerNo, "")
+		case v.Question == kickoff.FullPrototypeQuestion:
+			b.mustAnswer(answerYes, "")
 		case v.Phase == kickoff.PhasePrototype:
 			return v
-		case v.Phase == kickoff.PhaseContext && v.Question == "":
+		case (v.Phase == kickoff.PhaseContext || v.Phase == kickoff.PhaseDiagram) && v.Question == "":
 			b.mustAnswer(answerApprove, "")
 		default:
 			b.t.Fatalf("on the way to the prototype: %+v", v)
@@ -327,7 +353,7 @@ func stepStatuses(v view) string {
 func TestApproveEveryStepOnThePage(t *testing.T) {
 	p := newProject(t)
 	b := p.open()
-	if v := b.until(statusWaiting, kickoff.PhaseDescription); !v.Describe || stepStatuses(v) != "waiting todo todo todo" {
+	if v := b.until(statusWaiting, kickoff.PhaseDescription); !v.Describe || stepStatuses(v) != "waiting todo todo" {
 		t.Fatalf("first view: %+v", v)
 	}
 	if code, body := b.answer(answerDescribe, "tiny"); code != http.StatusBadRequest || !strings.Contains(body, "too short") {
@@ -341,16 +367,19 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 	}
 	b.mustAnswer(answerApprove, product+" Not yet: payments.")
 
+	if v = b.toDiagram(); v.Docs[0].Text != diagram || len(v.Written) != 0 || stepStatuses(v) != "done done waiting" {
+		t.Fatalf("diagram view: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	if v = b.until(statusWaiting, kickoff.PhasePrototype); v.Question != kickoff.FullPrototypeQuestion {
+		t.Fatalf("want the question about the full prototype: %+v", v)
+	}
 	v = b.prototype()
 	if prototypeList(v.Prototype) != "General: index.html = index.html" || strings.Join(v.Files, ",") != "docs/prototype/index.html,"+kickoff.RoutesFile+","+kickoff.ProgressFile {
 		t.Fatalf("prototype view: %+v", v)
 	}
-	if stepStatuses(v) != "done done waiting todo" {
+	if stepStatuses(v) != "done done done waiting" {
 		t.Errorf("steps: %s", stepStatuses(v))
-	}
-	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusWaiting, kickoff.PhaseDiagram); v.Docs[0].Text != diagram || len(v.Written) != 0 {
-		t.Fatalf("diagram view: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
 	if v = b.until(statusDone, ""); stepStatuses(v) != "done done done done" {
@@ -360,13 +389,37 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 		t.Errorf("next: %+v", v.Next)
 	}
 	b.close()
-	want := "scaffold\nKickoff: approve description\nKickoff: approve system-context\nKickoff: approve prototype\nKickoff: approve use-case-diagram"
+	want := "scaffold\nKickoff: approve description\nKickoff: approve system-context\nKickoff: approve use-case-diagram\nKickoff: approve prototype"
 	if got := p.subjects(); got != want {
 		t.Errorf("commits:\n%s", got)
 	}
 	if got := git(t, p.root, "show", "HEAD~3:"+kickoff.ProductFile); got != product+" Not yet: payments." {
 		t.Errorf("the edit on the page was not committed: %q", got)
 	}
+}
+
+// Without the full prototype kickoff is complete, and it can be added later.
+func TestTheFullPrototypeIsLeftOutAndAddedOnThePage(t *testing.T) {
+	p := projectAtDiagram(t)
+	b := p.open()
+	b.toDiagram()
+	v := b.leaveOut()
+	if stepStatuses(v) != "done done done" || !v.Reopen || v.Next == nil || strings.Contains(p.agents.ran(), kickoff.AgentPrototyper) {
+		t.Errorf("without it: %+v", v)
+	}
+	if got := p.subjects(); !strings.HasSuffix(got, "Kickoff: approve use-case-diagram\nKickoff: leave out the full prototype") {
+		t.Errorf("commits:\n%s", got)
+	}
+	if code, _ := b.request("GET", b.base+"/api/step?phase=prototype", b.secret, "", nil); code != http.StatusNotFound {
+		t.Errorf("the prototype that was left out: %d", code)
+	}
+	b.mustAnswer(answerOver, "")
+	if v = b.prototype(); stepStatuses(v) != "done done done waiting" || len(v.Prototype) != 1 {
+		t.Errorf("added: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	b.until(statusDone, "")
+	b.close()
 }
 
 func TestAMessageRunsTheAgentAgain(t *testing.T) {
@@ -385,7 +438,7 @@ func TestAMessageRunsTheAgentAgain(t *testing.T) {
 	b.send("show the seats")
 	for b.until(statusRunning, kickoff.PhasePrototype).Agent == "" {
 	}
-	if v := b.view; v.Agent != kickoff.AgentPrototyper || messages(v) != "1 sending: show the seats" || v.Started == 0 || stepStatuses(v) != "done done running todo" {
+	if v := b.view; v.Agent != kickoff.AgentPrototyper || messages(v) != "1 sending: show the seats" || v.Started == 0 || stepStatuses(v) != "done done done running" {
 		t.Errorf("while the agent runs: %+v", v)
 	}
 	b.view = first
@@ -417,7 +470,7 @@ func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
 	b.send("show the seats")
 	v := b.until(statusFailed, kickoff.PhasePrototype)
-	if !strings.Contains(v.Error, "the usage limit is reached") || stepStatuses(v) != "done done failed todo" {
+	if !strings.Contains(v.Error, "the usage limit is reached") || stepStatuses(v) != "done done done failed" {
 		t.Fatalf("failed view: %+v", v)
 	}
 	b.mustAnswer(answerRetry, "")
@@ -427,23 +480,23 @@ func TestFailedAgentShowsItsMessageAndCanBeRetried(t *testing.T) {
 	}
 
 	p.agents.set(func() { p.agents.fail = errors.New("no network") })
-	b.mustAnswer(answerApprove, "")
-	b.until(statusFailed, kickoff.PhaseDiagram)
+	b.send("and faster")
+	b.until(statusFailed, kickoff.PhasePrototype)
 	b.mustAnswer(answerStop, "")
 	if err := b.ended(); err == nil || !strings.Contains(err.Error(), "no network") {
 		t.Fatalf("the command must end with the failure, got %v", err)
 	}
-	if got := p.subjects(); got != "scaffold\ndescription\nKickoff: approve prototype" {
+	if got := p.subjects(); got != "scaffold\ndescription" {
 		t.Errorf("commits:\n%s", got)
 	}
 }
 
 func TestStoppingKeepsApprovedStepsAndResumes(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	b := p.open()
-	b.prototype()
-	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.toDiagram()
+	b.choosePrototype()
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.stop() // the command is stopped, with the page open
 	if err := b.ended(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("stopped command: %v", err)
@@ -451,7 +504,7 @@ func TestStoppingKeepsApprovedStepsAndResumes(t *testing.T) {
 	ran := p.agents.ran()
 
 	b = p.open()
-	if v := b.until(statusWaiting, kickoff.PhaseDiagram); stepStatuses(v) != "done done done waiting" {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); stepStatuses(v) != "done done done waiting" {
 		t.Fatalf("resumed at %s", stepStatuses(v))
 	}
 	if p.agents.ran() != ran {
@@ -462,7 +515,7 @@ func TestStoppingKeepsApprovedStepsAndResumes(t *testing.T) {
 	if err := b.ended(); err != nil {
 		t.Fatalf("stop on the page: %v", err)
 	}
-	if got := p.subjects(); got != "scaffold\ndescription\nKickoff: approve prototype" {
+	if got := p.subjects(); got != "scaffold\ndescription\nKickoff: approve use-case-diagram" {
 		t.Errorf("commits:\n%s", got)
 	}
 }
@@ -562,28 +615,24 @@ func TestPrototypeAddressServesOnlyThePrototype(t *testing.T) {
 }
 
 func TestOwnMockupsAreAskedForOnThePage(t *testing.T) {
-	p := projectWithoutContext(t)
+	p := describedProject(t)
 	b := p.open()
-	b.until(statusWaiting, kickoff.PhaseContext)
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.mustAnswer(answerYes, "")
-	if v := b.until(statusWaiting, kickoff.PhaseContext); !v.AskZip || v.MaxZip != maxUpload || v.StartOver {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); !v.AskZip || v.MaxZip != maxUpload || v.StartOver {
 		t.Fatalf("want the question for a zip: %+v", v)
 	}
 	b.mustUpload("no zip")
-	if v := b.until(statusWaiting, kickoff.PhaseContext); !v.AskZip || !strings.Contains(v.Notes, "can't be used: the file you picked is not a zip file") {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); !v.AskZip || !strings.Contains(v.Notes, "can't be used: the file you picked is not a zip file") {
 		t.Fatalf("a refused file must be reported and asked again: %+v", v)
 	}
 	p.wantNoUpload()
 	b.mustUpload(zipOf(t, "home.html", "my own"))
-	if v := b.until(statusWaiting, kickoff.PhaseContext); !strings.Contains(v.Question, "exactly as they are") {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); !strings.Contains(v.Question, "exactly as they are") {
 		t.Fatalf("want the question how to use them: %+v", v)
 	}
 	b.mustAnswer(answerYes, "")
-	if v := b.until(statusWaiting, kickoff.PhaseContext); v.Question != "" || !strings.Contains(strings.Join(v.Files, ","), "docs/prototype/home.html") {
-		t.Fatalf("the system context is next, committed with the mockups: %+v", v)
-	}
-	b.mustAnswer(answerApprove, "")
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); prototypeList(v.Prototype) != "General: home.html = home.html" || strings.Contains(p.agents.ran(), kickoff.AgentPrototyper) {
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); v.Question != "" || !strings.Contains(strings.Join(v.Files, ","), "docs/prototype/home.html") || prototypeList(v.Prototype) != "General: home.html = home.html" || strings.Contains(p.agents.ran(), kickoff.AgentPrototyper) {
 		t.Fatalf("own mockups: %+v; agents %q", v, p.agents.ran())
 	}
 	p.wantNoUpload()
@@ -594,7 +643,7 @@ func TestDeletingThePrototypeIsConfirmedOnThePage(t *testing.T) {
 	b := p.open()
 	b.prototype()
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 	b.mustAnswer(answerStop, "")
 	if err := b.ended(); err != nil {
 		t.Fatal(err)
@@ -641,24 +690,27 @@ func TestNoCommitMentionsNoCommit(t *testing.T) {
 		t.Fatalf("prototype view: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 	if got := p.subjects(); got != "scaffold" {
 		t.Errorf("commits:\n%s", got)
 	}
 }
 
-// A file added after the list was shown is not committed unseen: kickoff
-// refuses the approval, and the page says why it asks again.
+// A file added after the list was shown is not committed unseen: the page shows
+// the new version first, then kickoff refuses the approval of the old list, and
+// the page says why it asks again.
 func TestAnApprovalCommitsOnlyTheListedFiles(t *testing.T) {
 	p := describedProject(t)
 	b := p.open()
 	b.prototype()
-	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
 	write(t, p.root, "docs/prototype/late.txt", "added meanwhile")
+	if code, body := b.answer(answerApprove, ""); code != http.StatusBadRequest || !strings.Contains(body, "files changed") {
+		t.Fatalf("approved: %d %s", code, body)
+	}
+	b.refresh()
 	b.mustAnswer(answerApprove, "")
-	v := b.until(statusWaiting, kickoff.PhaseDiagram)
-	if !strings.Contains(v.Notes, "files changed") || !strings.Contains(strings.Join(v.Files, ","), "late.txt") || strings.Contains(p.subjects(), "use-case-diagram") {
+	v := b.until(statusWaiting, kickoff.PhasePrototype)
+	if !strings.Contains(v.Notes, "files changed") || !strings.Contains(strings.Join(v.Files, ","), "late.txt") || strings.Contains(p.subjects(), "approve") {
 		t.Fatalf("after a late file: %+v", v)
 	}
 }
@@ -819,28 +871,28 @@ func TestEachStepHasItsOwnHistory(t *testing.T) {
 	b.mustAnswer(answerDescribe, product)
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, product)
-	v := b.prototype()
-	if got := history(t, v, kickoff.PhaseDiagram); got != "" {
+	v := b.toDiagram()
+	if got := history(t, v, kickoff.PhasePrototype); got != "" {
 		t.Errorf("a step that did not start has a history:\n%s", got)
 	}
 	p.agents.set(func() { p.agents.fail = errors.New("the usage limit is reached") })
 	b.send("show the seats")
-	b.until(statusFailed, kickoff.PhasePrototype)
+	b.until(statusFailed, kickoff.PhaseDiagram)
 	b.mustAnswer(answerRetry, "")
-	b.until(statusWaiting, kickoff.PhasePrototype)
-	b.mustAnswer(answerApprove, "")
-	v = b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.choosePrototype()
+	v = b.until(statusWaiting, kickoff.PhasePrototype)
 
 	inOrder(t, history(t, v, kickoff.PhaseDescription), "Wrote docs/product.md", "Committing the approved description", "Committed ")
-	prototype := history(t, v, kickoff.PhasePrototype)
-	inOrder(t, prototype, "Running the "+kickoff.AgentPrototyper, "The "+kickoff.AgentPrototyper+" agent finished.", "your feedback: Message 1", "> show the seats",
-		"ERROR the usage limit is reached", "your feedback: Message 1", "> show the seats", "agent finished.", "Approved prototype", "Committed ")
-	if n := strings.Count(prototype, "agent finished."); n != 2 {
-		t.Errorf("%d runs finished, want 2 of 3:\n%s", n, prototype)
-	}
 	diagram := history(t, v, kickoff.PhaseDiagram)
-	inOrder(t, diagram, "Running the "+kickoff.AgentDiagramWriter, "agent finished.")
-	if strings.Contains(diagram, "prototype agent") || strings.Contains(prototype, kickoff.AgentDiagramWriter) {
+	inOrder(t, diagram, "Running the "+kickoff.AgentDiagramWriter, "The "+kickoff.AgentDiagramWriter+" agent finished.", "your feedback: Message 1", "> show the seats",
+		"ERROR the usage limit is reached", "your feedback: Message 1", "> show the seats", "agent finished.", "Approved use-case-diagram", "Committed ")
+	if n := strings.Count(diagram, "agent finished."); n != 2 {
+		t.Errorf("%d runs finished, want 2 of 3:\n%s", n, diagram)
+	}
+	prototype := history(t, v, kickoff.PhasePrototype)
+	inOrder(t, prototype, "Running the "+kickoff.AgentPrototyper, "agent finished.")
+	if strings.Contains(diagram, kickoff.AgentPrototyper) || strings.Contains(prototype, kickoff.AgentDiagramWriter) {
 		t.Errorf("mixed steps:\n%s\n---\n%s", prototype, diagram)
 	}
 	if got := history(t, v, ""); got != "" {
@@ -862,9 +914,9 @@ func TestAnEarlierApprovalSaysWhoAndWhen(t *testing.T) {
 	b := p.open()
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, product)
-	b.prototype()
+	b.toDiagram()
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusWaiting, kickoff.PhasePrototype) // whether to make the full prototype
 	b.mustAnswer(answerStop, "")
 	if err := b.ended(); err != nil {
 		t.Fatal(err)
@@ -872,7 +924,7 @@ func TestAnEarlierApprovalSaysWhoAndWhen(t *testing.T) {
 
 	p.opts.Now = nil
 	b = p.open()
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.prototype()
 	b.mustAnswer(answerApprove, "")
 	v := b.until(statusDone, "")
 	for i, want := range []string{"tester 2026-05-04T10:00:00Z", "tester 2026-05-04T10:00:00Z", "tester 2026-05-04T10:00:00Z", " "} {
@@ -880,34 +932,36 @@ func TestAnEarlierApprovalSaysWhoAndWhen(t *testing.T) {
 			t.Errorf("%s: approved earlier by %q, want %q", v.Steps[i].Title, got, want)
 		}
 	}
-	if got := history(t, v, kickoff.PhasePrototype); got != "" {
-		t.Errorf("nothing happened at the prototype in this run:\n%s", got)
+	if got := history(t, v, kickoff.PhaseDiagram); got != "" {
+		t.Errorf("nothing happened at the diagram in this run:\n%s", got)
 	}
 }
 
-// The prototype changed between the runs, so the diagram is only done again once
-// they are approved again: by its approval of the earlier run.
+// The description changed between the runs. The later steps keep their approvals
+// of the earlier run once it is approved again.
 func TestAnEarlierApprovalCountsAfterAnEarlierStepIsApprovedAgain(t *testing.T) {
-	p := describedProject(t)
+	p := newProject(t)
+	p.opts.NoCommit = true
 	p.opts.Now = func() time.Time { return time.Date(2026, 5, 4, 10, 0, 0, 0, time.UTC) }
+	write(t, p.root, kickoff.ProductFile, product)
 	b := p.open()
-	b.toDiagram()
+	b.until(statusWaiting, kickoff.PhaseDescription)
+	b.mustAnswer(answerApprove, product)
+	b.prototype()
 	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
 	b.close()
-	write(t, p.root, "docs/prototype/index.html", "edited")
+	write(t, p.root, kickoff.ProductFile, product+" Edited.")
 
 	p.opts.Now = nil
 	b = p.open()
-	if v := b.until(statusWaiting, kickoff.PhasePrototype); v.Steps[3].Status != "todo" {
-		t.Fatalf("the diagram must wait for the prototype: %+v", v.Steps[3])
-	}
-	b.mustAnswer(answerApprove, "")
-	v := b.until(statusDone, "")
+	v := b.until(statusWaiting, kickoff.PhaseDescription)
+	b.mustAnswer(answerApprove, v.Docs[0].Text)
+	v = b.until(statusDone, "")
 	if d := v.Steps[3]; d.Status != "done" || d.ApprovedBy != "tester" || d.ApprovedAt != "2026-05-04T10:00:00Z" {
-		t.Errorf("the diagram's earlier approval is not shown: %+v", d)
+		t.Errorf("the prototype's earlier approval is not shown: %+v", d)
 	}
-	if m := v.Steps[2]; m.ApprovedBy != "" {
+	if m := v.Steps[0]; m.ApprovedBy != "" {
 		t.Errorf("approved in this run, shown as earlier: %+v", m)
 	}
 }
@@ -918,7 +972,7 @@ func TestWhatIsLeftToDoIsShownAtTheEnd(t *testing.T) {
 			p := describedProject(t)
 			p.opts.NoCommit = true
 			b := p.open()
-			b.toDiagram()
+			b.prototype()
 			b.mustAnswer(answerApprove, "")
 			b.until(statusDone, "")
 			b.close()
@@ -941,21 +995,51 @@ func TestWhatIsLeftToDoIsShownAtTheEnd(t *testing.T) {
 // toDiagram approves everything up to the review of the diagram.
 func (b *browser) toDiagram() view {
 	b.t.Helper()
-	b.prototype()
+	for {
+		v := b.until(statusWaiting, "")
+		if v.Phase == kickoff.PhaseDiagram {
+			return v
+		}
+		if v.Phase != kickoff.PhaseContext {
+			b.t.Fatalf("on the way to the diagram: %+v", v)
+		}
+		b.mustAnswer(answerApprove, "")
+	}
+}
+
+// choosePrototype approves the diagram, chooses the full prototype and has no own
+// mockups, so its agent starts.
+func (b *browser) choosePrototype() {
+	b.t.Helper()
 	b.mustAnswer(answerApprove, "")
-	return b.until(statusWaiting, kickoff.PhaseDiagram)
+	for _, answer := range []string{answerYes, answerNo} {
+		if v := b.until(statusWaiting, kickoff.PhasePrototype); v.Question == "" {
+			b.t.Fatalf("no question before the prototype: %+v", v)
+		}
+		b.mustAnswer(answer, "")
+	}
+}
+
+// leaveOut approves the diagram and makes no full prototype.
+func (b *browser) leaveOut() view {
+	b.t.Helper()
+	b.mustAnswer(answerApprove, "")
+	if v := b.until(statusWaiting, kickoff.PhasePrototype); v.Question != kickoff.FullPrototypeQuestion {
+		b.t.Fatalf("want the question about the full prototype: %+v", v)
+	}
+	b.mustAnswer(answerNo, "")
+	return b.until(statusDone, "")
 }
 
 func TestTheDiagramNamesTheUseCasesThatAreWritten(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	write(t, p.root, "docs/use-cases/UC-001-book.md", narrative)
 	b := p.open()
 	v := b.toDiagram()
 	if strings.Join(v.Written, ",") != "docs/use-cases/UC-001-book.md" || len(v.Docs) != 1 {
 		t.Errorf("diagram view: %+v", v)
 	}
-	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusDone, ""); v.Next == nil || !strings.Contains(v.Next.Text, "not approved") {
+	if v = b.leaveOut(); v.Next == nil || !strings.Contains(v.Next.Text, "not approved") {
 		t.Errorf("next: %+v", v.Next)
 	}
 }
@@ -964,7 +1048,7 @@ func TestStepsAreShownWhenNothingWasAsked(t *testing.T) {
 	p := describedProject(t)
 	p.opts.Mockups = filepath.Join(p.root, "nowhere")
 	b := p.open()
-	if v := b.until(statusFailed, ""); stepStatuses(v) != "done done todo todo" {
+	if v := b.until(statusFailed, ""); stepStatuses(v) != "done done done todo" {
 		t.Errorf("steps: %q", stepStatuses(v))
 	}
 }

@@ -19,7 +19,7 @@ function open(at, more) {
   const b = browser.open({ "index.html": () => {} });
   browser.reply = undefined;
   const state = (extra) => ({ version: 1, ask: 1, status: "waiting", chat: true, reopen: true, log: [], messages: [], prototypeUrl: browser.prototype,
-    steps: ["prototype", "use-case-diagram"].map((phase) => ({ phase, title: phase, status: phase === at.phase ? "waiting" : "done" })), ...at, ...extra });
+    steps: ["use-case-diagram", "prototype"].map((phase) => ({ phase, title: phase, status: phase === at.phase ? "waiting" : "done" })), ...at, ...extra });
   b.text = (id) => b.document.getElementById(id).textContent;
   b.uses = () => b.document.querySelectorAll("#nav button").map((e) => e.textContent).filter((t) => !/^\+|^Use cases$|^Screens$|^Shop$/.test(t));
   b.draw = (extra) => { b.render(state(extra)); b.settle(); };
@@ -51,7 +51,7 @@ const atDiagram = ["Place Order, Done", "Pay, Building", "Log In, Stories", "Cha
     assert.match(b.text("nav"), /^2 of 6 use cases doneThe state of UC-006 can't be told: x\.Diagram by area/);
     assert.match(b.document.querySelector("#nav .badge").title, /The prototype was the plan/);
     browser.reply = { status: 200, ok: true, json: async () => prototype };
-    b.document.querySelectorAll("#steps button")[0].click();
+    b.document.querySelectorAll("#steps button")[1].click();
     await settled();
     await settled();
     b.settle();

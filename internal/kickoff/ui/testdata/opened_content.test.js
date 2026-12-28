@@ -12,7 +12,7 @@ const contents = {
     pages: [{ name: "Shopping", useCases: ["UC-001"], text: "## Shopping\n\n```mermaid\nflowchart LR\n  subgraph s [Shop]\n    a([UC-001 Place Order])\n  end\n```" }],
     ended: "done", took: 5000 },
 };
-const phases = ["prototype", "use-case-diagram"];
+const phases = ["use-case-diagram", "prototype"];
 const settled = () => new Promise((done) => setTimeout(done, 0));
 
 (async () => {
@@ -34,7 +34,7 @@ const settled = () => new Promise((done) => setTimeout(done, 0));
       assert.match(text("work"), /The agent worked.*0:05/s);
       assert.doesNotMatch(text("work"), /Check|step/);
     };
-    const shows = [prototype, diagram];
+    const shows = [diagram, prototype];
     shows[at]();
     browser.reply = { status: 200, ok: true, json: async () => contents[phases[other]] };
     b.document.querySelectorAll("#steps button")[other].click();

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const browser = require("./browser.js");
 
 const reasons = {
-  "an unknown entry": '"mockup" is not an approval phase (valid: system-context, prototype, use-case-diagram)',
+  "an unknown entry": '"mockup" is not an approval phase (valid: system-context, use-case-diagram, prototype)',
   "a file that can't be parsed": "yaml: line 1: did not find expected node content",
 };
 const state = (extra) => ({ version: 1, ask: 1, status: "failed", log: [], messages: [], steps: [], prototype: null, prototypeUrl: browser.prototype, ...extra });

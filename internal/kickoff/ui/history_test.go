@@ -10,19 +10,19 @@ import (
 	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
-// Starting again is history of the prototype, whichever step it is pressed at.
+// Starting again is history of the prototype, and of no other step.
 func TestStartingAgainAndCommitAndStopAreInTheHistoryOfTheirStep(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	b := p.open()
-	b.prototype()
-	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.toDiagram()
+	b.choosePrototype()
+	b.until(statusWaiting, kickoff.PhasePrototype)
 	b.startOver()
 	b.mustAnswer(answerStop, "") // go back
-	v := b.until(statusWaiting, kickoff.PhaseDiagram)
-	inOrder(t, history(t, v, kickoff.PhasePrototype), "Approved prototype", "Starting again deletes", "docs/prototype/index.html", "Nothing was deleted or changed.")
+	v := b.until(statusWaiting, kickoff.PhasePrototype)
+	inOrder(t, history(t, v, kickoff.PhasePrototype), "Starting again deletes", "docs/prototype/index.html", "Nothing was deleted or changed.")
 	diagram := history(t, v, kickoff.PhaseDiagram)
-	inOrder(t, diagram, "agent finished.", "Review docs/use-cases/use-cases.md", "Review docs/use-cases/use-cases.md")
+	inOrder(t, diagram, "agent finished.", "Review docs/use-cases/use-cases.md", "Approved use-case-diagram")
 	if strings.Contains(diagram, "deletes") || strings.Contains(diagram, "deleted") {
 		t.Errorf("the diagram's history has the deletion:\n%s", diagram)
 	}
@@ -49,29 +49,26 @@ func TestStartingAgainAndCommitAndStopAreInTheHistoryOfTheirStep(t *testing.T) {
 }
 
 func TestARefusedApprovalIsAnErrorOfItsStep(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	b := p.open()
-	b.prototype()
 	write(t, p.root, ".git/info/exclude", "use-cases.md\n")
-	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.toDiagram()
 	b.mustAnswer(answerApprove, "")
 	v := b.until(statusFailed, kickoff.PhaseDiagram)
 	inOrder(t, history(t, v, kickoff.PhaseDiagram), "agent finished.", "ERROR use-case-diagram is not approved: git ignores docs/use-cases/use-cases.md")
-	if strings.Contains(history(t, v, kickoff.PhasePrototype), "ERROR") {
-		t.Error("the prototype has the error of the diagram")
+	if strings.Contains(history(t, v, kickoff.PhaseContext), "ERROR") {
+		t.Error("the system context has the error of the diagram")
 	}
 }
 
 // git status does not list an ignored file, so the page says it at the end.
 func TestTheEndNamesFilesACommitWouldMiss(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	p.opts.NoCommit = true
 	write(t, p.root, ".git/info/exclude", "use-cases.md\n")
 	b := p.open()
 	b.toDiagram()
-	b.mustAnswer(answerApprove, "")
-	v := b.until(statusDone, "")
+	v := b.leaveOut()
 	if !strings.Contains(v.Notes, "git ignores docs/use-cases/use-cases.md") || strings.Contains(strings.Join(v.Files, ","), "use-cases.md") {
 		t.Errorf("files %v, notes %q", v.Files, v.Notes)
 	}
@@ -79,12 +76,12 @@ func TestTheEndNamesFilesACommitWouldMiss(t *testing.T) {
 
 // The step before the failed one was approved: it does not stay "running".
 func TestAFailureLeavesNoOtherStepRunning(t *testing.T) {
-	p := describedProject(t)
+	p := projectAtDiagram(t)
 	b := p.open()
-	b.prototype()
+	b.toDiagram()
 	p.agents.set(func() { p.agents.fail = errors.New("no network") })
-	b.mustAnswer(answerApprove, "")
-	if v := b.until(statusFailed, kickoff.PhaseDiagram); stepStatuses(v) != "done done done failed" {
+	b.choosePrototype()
+	if v := b.until(statusFailed, kickoff.PhasePrototype); stepStatuses(v) != "done done done failed" {
 		t.Errorf("failed: %s", stepStatuses(v))
 	}
 	b.mustAnswer(answerStop, "")
@@ -101,7 +98,7 @@ func TestAFailedStartAgainLeavesNoOtherStepRunning(t *testing.T) {
 	b := p.open()
 	b.prototype()
 	b.mustAnswer(answerApprove, "")
-	b.until(statusWaiting, kickoff.PhaseDiagram)
+	b.until(statusDone, "")
 	prototype, moved := filepath.Join(p.root, "docs", "prototype"), filepath.Join(t.TempDir(), "prototype")
 	if err := os.Rename(prototype, moved); err != nil {
 		t.Fatal(err)
@@ -109,11 +106,11 @@ func TestAFailedStartAgainLeavesNoOtherStepRunning(t *testing.T) {
 	link(t, moved, prototype)
 	b.mustAnswer(answerOver, "")
 	v := b.until(statusFailed, kickoff.PhasePrototype)
-	if !strings.Contains(v.Error, "is a link") || stepStatuses(v) != "done done failed todo" {
+	if !strings.Contains(v.Error, "is a link") || stepStatuses(v) != "done done done failed" {
 		t.Errorf("failed: %s, %s", stepStatuses(v), v.Error)
 	}
 	b.mustAnswer(answerStop, "")
-	if v := b.until(statusStopped, ""); stepStatuses(v) != "done done waiting todo" {
+	if v := b.until(statusStopped, ""); stepStatuses(v) != "done done done waiting" {
 		t.Errorf("stopped: %s", stepStatuses(v))
 	}
 }

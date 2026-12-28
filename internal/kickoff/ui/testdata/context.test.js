@@ -10,7 +10,7 @@ const context = { phase: "system-context", mark: "c1", docs: [{ path: "docs/use-
   { name: "Diagram", text: text.slice(text.indexOf("## Diagram")) },
   { name: "Users", text: "## Users\n\n- **Customer**: orders books.\n" },
   { name: "External systems", text: "## External systems\n\n- **Payment Provider**: charges the card.\n" }] };
-const titles = { description: "Description", "system-context": "System context", prototype: "Prototype", "use-case-diagram": "Use case diagram" };
+const titles = { description: "Description", "system-context": "System context", "use-case-diagram": "Use case diagram", prototype: "Full prototype" };
 const steps = (...statuses) => Object.keys(titles).map((phase, i) => ({ phase, title: titles[phase], status: statuses[i] }));
 const state = (more) => ({ version: 1, ask: 1, status: "waiting", chat: true, commits: true, log: [], messages: [], prototypeUrl: browser.prototype, ...more });
 
@@ -50,7 +50,7 @@ const state = (more) => ({ version: 1, ask: 1, status: "waiting", chat: true, co
   assert.equal(b.button(approve).disabled, true);
 
   // A later step names somebody else: it blocks, and offers the other step.
-  approve = "Approve the prototype";
+  approve = "Approve the full prototype";
   const later = { phase: "prototype", mark: "m1", prototype: [{ file: "index.html", title: "Home", group: "General", start: true }], steps: steps("done", "done", "waiting", "todo") };
   const missing = [{ kind: "user", name: "Courier", where: ["ship.html"] }, { kind: "external system", name: "ERP" }];
   b.render(state({ ...later, version: 3, ask: 3, context: { missing } }));

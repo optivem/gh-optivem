@@ -40,14 +40,14 @@ const state = (more) => ({ version: 1, ask: 1, status: "waiting", phase: "protot
     shows("Esc stops the agent");
 
     // An approved step that is opened again.
-    const steps = [["description", "Description"], ["prototype", "Prototype"], ["use-case-diagram", "Use case diagram"]].map(([phase, title]) => ({ phase, title, status: "done" }));
+    const steps = [["description", "Description"], ["use-case-diagram", "Use case diagram"], ["prototype", "Full prototype"]].map(([phase, title]) => ({ phase, title, status: "done" }));
     b.render(state({ version: 3, status: "done", phase: "", chat: false, reopen: true, prototype: null, steps, next: { text: "The next one:", command: "gh optivem use-case UC-001" } }));
-    browser.reply = { status: 200, ok: true, json: async () => ({ phase: "prototype", mark: "m1", prototype: state().prototype }) };
+    browser.reply = { status: 200, ok: true, json: async () => ({ phase: "use-case-diagram", mark: "d1", docs: [{ path: "docs/use-cases/use-cases.md", text: "# Use cases\n" }], pages: [{ text: "# Use cases\n" }] }) };
     b.document.querySelectorAll("#steps button")[1].click();
     await settled();
     await settled();
     b.settle();
     browser.reply = undefined;
-    shows("Sending a change reopens the prototype and the use case diagram for approval.");
+    shows("Sending a change reopens the use case diagram and the full prototype for approval.");
   }
 })().catch((e) => { console.error(e); process.exit(1); });
