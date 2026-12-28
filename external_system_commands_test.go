@@ -380,3 +380,13 @@ func TestExternalSystemAdd_MultiRepoWritesTheStubInItsOwnClone(t *testing.T) {
 		t.Error("the health mapping is not in the stub repo's clone")
 	}
 }
+
+func TestExternalSystemAdd_LeavesTheKickoffProgressFileAlone(t *testing.T) {
+	dir := writeExternalSystemRepo(t)
+	writeTestFile(t, dir, "gh-optivem-progress.yaml", "approvals:\n    prototype:\n        by: x\n")
+	want := wantWithEmail(t, readTree(t, dir))
+	if err := runExternalSystemAdd(&bytes.Buffer{}, dir, emailSystem); err != nil {
+		t.Fatal(err)
+	}
+	assertTree(t, readTree(t, dir), want)
+}

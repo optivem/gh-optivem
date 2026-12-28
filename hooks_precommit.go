@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -91,13 +90,10 @@ func preCommitConfigs(dir, named string) ([]string, error) {
 		}
 		return []string{path}, nil
 	}
-	var out []string
-	if def := filepath.Join(dir, projectconfig.Path); fileExists(def) {
-		out = append(out, def)
+	out, err := projectconfig.ConfigFiles(dir)
+	if err != nil {
+		return nil, fmt.Errorf("pre-commit: list the configs in %s: %w", dir, err)
 	}
-	matches, _ := filepath.Glob(filepath.Join(dir, allConfigsGlob))
-	sort.Strings(matches)
-	out = append(out, matches...)
 	if len(out) == 0 {
 		return nil, fmt.Errorf("pre-commit: no %s or %s in %s (run `gh optivem config init` first)", projectconfig.Path, allConfigsGlob, dir)
 	}

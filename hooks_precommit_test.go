@@ -117,7 +117,7 @@ func TestStagedPaths_KeepsNonASCIIPathsUnquoted(t *testing.T) {
 
 func TestPreCommitConfigs_NoDefaultConfig_FindsEveryVariantConfig(t *testing.T) {
 	dir := t.TempDir()
-	for _, f := range []string{"gh-optivem-b.yaml", "gh-optivem-a.yaml", "gh-optivem-a-legacy.yaml", "other.yaml"} {
+	for _, f := range []string{"gh-optivem-b.yaml", "gh-optivem-a.yaml", "gh-optivem-a-legacy.yaml", "gh-optivem-progress.yaml", "other.yaml"} {
 		if err := os.WriteFile(filepath.Join(dir, f), []byte("x\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}

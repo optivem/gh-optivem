@@ -165,8 +165,11 @@ func runExternalSystemAdd(out io.Writer, dir string, add externalSystemAdd) erro
 // content. The error lists every file that can't be edited, not just the
 // first.
 func planExternalSystemAdd(out io.Writer, dir string, add externalSystemAdd) ([]plannedFile, error) {
-	configs, err := preCommitConfigs(dir, "")
+	configs, err := projectconfig.ConfigFiles(dir)
 	if err != nil {
+		return nil, err
+	}
+	if len(configs) == 0 {
 		return nil, fmt.Errorf("no %s or %s in %s", projectconfig.Path, allConfigsGlob, dir)
 	}
 	var files []plannedFile
