@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,5 +140,47 @@ func TestDocsBuild_LinksUseCasesAndRunsBothWays(t *testing.T) {
 	}
 	if !strings.Contains(string(view), "No docs site at") {
 		t.Errorf("run-view.html does not say the site was not built yet")
+	}
+}
+
+// TestDocsBuild_EscapesLinks asserts a test file whose path holds characters
+// that mean something in a URL still gets a link that opens it.
+func TestDocsBuild_EscapesLinks(t *testing.T) {
+	cfg, tests := specGenerateFixture(t, `scenario.when().placeOrder().withQuantity(5).then().shouldSucceed();`)
+	repo := filepath.Dir(cfg)
+	odd := filepath.Join(tests, "a #1 100%")
+	if err := os.MkdirAll(odd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(tests, "PlaceOrderTest.java"), filepath.Join(odd, "PlaceOrderTest.java")); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(repo, "site")
+	if err := runDocsBuild(docsBuildOptions{Config: cfg, Tests: []string{tests}, Results: []string{"results/*.xml"}, Out: out}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("runDocsBuild: %v", err)
+	}
+	page, err := os.ReadFile(filepath.Join(out, "uc-001.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `href="../tests/a%20%231%20100%25/PlaceOrderTest.java"`; !strings.Contains(string(page), want) {
+		t.Errorf("uc-001.html lacks the test link %s", want)
+	}
+}
+
+func TestRelativeHref(t *testing.T) {
+	dir := t.TempDir()
+	got, err := relativeHref(filepath.Join(dir, "site"), filepath.Join(dir, "a #1?", "b%20.java"))
+	if want := "../a%20%231%3F/b%2520.java"; err != nil || got != want {
+		t.Errorf("relativeHref = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestRelativeHref_UnresolvablePathIsNamed(t *testing.T) {
+	prev := absPath
+	t.Cleanup(func() { absPath = prev })
+	absPath = func(string) (string, error) { return "", errors.New("no working directory") }
+	if _, err := relativeHref(t.TempDir(), "tests/PlaceOrderTest.java"); err == nil || !strings.Contains(err.Error(), "tests/PlaceOrderTest.java") {
+		t.Errorf("err = %v, want the path named", err)
 	}
 }

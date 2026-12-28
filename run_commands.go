@@ -243,8 +243,11 @@ func runView(w io.Writer, cwd string, args []string, open, once bool, site strin
 	if !filepath.IsAbs(siteDir) {
 		siteDir = filepath.Join(cwd, siteDir)
 	}
+	var hrefErr error
 	useCaseHref := func(id string) string {
-		return relativeHref(runDir, filepath.Join(siteDir, docsite.PageFile(id)))
+		href, err := relativeHref(runDir, filepath.Join(siteDir, docsite.PageFile(id)))
+		hrefErr = errors.Join(hrefErr, err)
+		return href
 	}
 	write := func(quietSince time.Time) (string, error) {
 		siteNote := ""
@@ -255,8 +258,8 @@ func runView(w io.Writer, cwd string, args []string, open, once bool, site strin
 			siteNote = fmt.Sprintf("No docs site at %s yet: build it with gh optivem docs build --out %s to open the use case links.", siteDir, site)
 		}
 		var buf bytes.Buffer
-		if err := runview.Build(&buf, runview.Options{RunDir: runDir, Engine: eng, Refresh: interval, QuietSince: quietSince, UseCaseHref: useCaseHref, SiteNote: siteNote}); err != nil {
-			return "", err
+		if err := runview.Build(&buf, runview.Options{RunDir: runDir, Engine: eng, Refresh: interval, QuietSince: quietSince, UseCaseHref: useCaseHref, SiteNote: siteNote}); errors.Join(err, hrefErr) != nil {
+			return "", errors.Join(err, hrefErr)
 		}
 		if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {
 			return "", fmt.Errorf("write %s: %w", out, err)

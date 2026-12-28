@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -146,12 +147,17 @@ func runDocsBuild(opts docsBuildOptions, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("resolve --out %s: %w", opts.Out, err)
 	}
-	in.TestHref = func(file string) string { return relativeHref(outAbs, file) }
+	var hrefErr error
+	in.TestHref = func(file string) string {
+		href, err := relativeHref(outAbs, file)
+		hrefErr = errors.Join(hrefErr, err)
+		return href
+	}
 	if in.Runs, err = readDocsRuns(filepath.Join(base, ".gh-optivem", "runs"), outAbs); err != nil {
 		return err
 	}
 	pages, err := docsite.Build(in)
-	if err != nil {
+	if err := errors.Join(err, hrefErr); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(opts.Out, 0o755); err != nil {
@@ -227,7 +233,9 @@ func readDocsRuns(runsDir, siteDir string) ([]docsite.Run, error) {
 		r := docsite.Run{TS: e.Name(), Status: status, UseCases: ucs}
 		page := filepath.Join(dir, runview.FileName)
 		if _, err := os.Stat(page); err == nil {
-			r.Href = relativeHref(siteDir, page)
+			if r.Href, err = relativeHref(siteDir, page); err != nil {
+				return nil, fmt.Errorf("run %s: %w", e.Name(), err)
+			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("run %s: %w", e.Name(), err)
 		}
@@ -236,16 +244,22 @@ func readDocsRuns(runsDir, siteDir string) ([]docsite.Run, error) {
 	return runs, nil
 }
 
-// relativeHref is the link from the site directory to file, with forward
-// slashes; a file on another volume gets an absolute file URL.
-func relativeHref(siteDir, file string) string {
-	abs, err := filepath.Abs(filepath.FromSlash(file))
+// absPath resolves a path for relativeHref; a test replaces it to make the
+// resolving fail.
+var absPath = filepath.Abs
+
+// relativeHref is the URL, percent-encoded, from the site directory to file; a
+// file on another volume gets an absolute file URL.
+func relativeHref(siteDir, file string) (string, error) {
+	abs, err := absPath(filepath.FromSlash(file))
 	if err != nil {
-		return filepath.ToSlash(file)
+		return "", fmt.Errorf("link to %s: %w", file, err)
 	}
 	rel, err := filepath.Rel(siteDir, abs)
 	if err != nil {
-		return "file:///" + filepath.ToSlash(abs)
+		u := url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(abs)}
+		return u.String(), nil
 	}
-	return filepath.ToSlash(rel)
+	u := url.URL{Path: filepath.ToSlash(rel)}
+	return u.String(), nil
 }
