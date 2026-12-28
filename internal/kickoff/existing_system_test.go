@@ -3,11 +3,14 @@ package kickoff
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
@@ -55,7 +58,13 @@ func existingFlow(t *testing.T, out *bytes.Buffer, answers string) (Options, *co
 	root := t.TempDir()
 	o, _, _ := newFlowOptions(t, root, out)
 	a := &codeAgents{t: t, root: root, vars: map[string]map[string]string{}, list: completedList}
-	o.Agents, o.Code = a, []string{"backend", "frontend"}
+	o.ExistingSystem, o.Agents = nil, a
+	for _, name := range []string{"backend", "frontend"} {
+		o.Code = append(o.Code, CodeFolder{Tier: "system." + name, Repo: "acme/shop", Clone: root, Path: name})
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	o.Interactive, o.Stdin = answers != "", strings.NewReader(answers)
 	return o, a
 }
@@ -121,11 +130,11 @@ func TestKickoff_AsksOnceWhatItStartsFrom(t *testing.T) {
 		o, a := existingFlow(t, &out, "")
 		o.Description.Text = goodDescription
 		run(t, o)
-		if !strings.Contains(out.String(), "taken as a new product. For an existing system, add --existing-system") || a.vars[AgentContextWriter][fromCodeVar] != "" {
+		if !strings.Contains(out.String(), "taken as a new product. For an existing system, run `gh optivem kickoff --existing-system`") || a.vars[AgentContextWriter][fromCodeVar] != "" {
 			t.Errorf("vars %v\n%s", a.vars, out.String())
 		}
-		if prog := mustLoadProgress(t, o.Layout); prog.ExistingSystem != nil {
-			t.Error("nobody answered, so nothing is remembered")
+		if prog := mustLoadProgress(t, o.Layout); prog.ExistingSystem == nil || *prog.ExistingSystem {
+			t.Error("it is not remembered")
 		}
 	})
 }
@@ -138,7 +147,7 @@ func TestExistingSystem_DescriptionIsDraftedFromTheCodeAndCompletedByTheUser(t *
 	if got := fileOf(t, a.root, ProductFile); got != want {
 		t.Errorf("the description:\n%s\n%s", got, out.String())
 	}
-	if got := a.vars[AgentDescriber]; !strings.Contains(got[fromCodeVar], "`backend`, `frontend`") {
+	if got := a.vars[AgentDescriber]; !strings.Contains(got[fromCodeVar], "- `system.backend`: `backend`, in the repo acme/shop\n- `system.frontend`: `frontend`, in the repo acme/shop\n") {
 		t.Errorf("the agent got %v", got)
 	}
 	if _, err := os.Stat(o.Layout.Abs(DescriptionDraft)); !os.IsNotExist(err) {
@@ -301,22 +310,62 @@ func TestExistingSystem_IsRememberedAfterANewPrototype(t *testing.T) {
 	}
 }
 
-func TestExistingSystem_ADeletedDiagramIsWrittenWithItsSections(t *testing.T) {
+// The code of a multi-repo project is in other repos beside this one.
+func TestExistingSystem_CodeInAnotherRepo(t *testing.T) {
 	var out bytes.Buffer
-	o, _ := atDiagram(t, &out, existingDiagram)
-	prog := mustLoadProgress(t, o.Layout)
-	if err := recordStart(o, prog, true); err != nil {
+	o, a := existingFlow(t, &out, "")
+	yes := true
+	clone := filepath.Join(t.TempDir(), "shop-backend")
+	o.ExistingSystem, o.Code = &yes, []CodeFolder{{Tier: "system.backend", Repo: "acme/shop-backend", Clone: clone, Path: "src"}}
+	err := Run(context.Background(), o)
+	if err == nil || !strings.Contains(err.Error(), filepath.ToSlash(clone)+"/src") || !strings.Contains(err.Error(), "`gh repo clone acme/shop-backend") || len(a.ran) != 0 {
+		t.Fatalf("got %v, ran %v", err, a.ran)
+	}
+	if err := os.MkdirAll(clone, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if note, err := prog.existingNote(o.Layout); err != nil || strings.Contains(note, "The file was deleted") {
-		t.Errorf("%q, %v", note, err)
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "correct `system.backend` in gh-optivem.yaml") || strings.Contains(err.Error(), "gh repo clone") {
+		t.Fatalf("got %v", err)
 	}
-	if err := os.Remove(o.Layout.Abs(o.Layout.DiagramFile())); err != nil {
+	write(t, clone, "src/main.go", "package main")
+
+	// The agent can read it, and a change there is refused.
+	claude := &readingClaude{t: t, layout: o.Layout}
+	o.Agents = AgentRunner{Layout: o.Layout, Claude: claude, Stdout: &out, Stderr: &out, Snapshot: func(root string) (map[string]string, error) {
+		if root == clone {
+			return map[string]string{"src/main.go": claude.state}, nil
+		}
+		return map[string]string{}, nil
+	}}
+	run(t, o)
+	if !slices.Equal(claude.opts.ReadDirs, []string{clone}) || !strings.Contains(claude.opts.Prompt, "- `system.backend`: `"+filepath.ToSlash(clone)+"/src`, in the repo acme/shop-backend\n") {
+		t.Errorf("read %v\n%s", claude.opts.ReadDirs, claude.opts.Prompt)
+	}
+	if err := os.Remove(o.Layout.Abs(DescriptionDraft)); err != nil {
 		t.Fatal(err)
 	}
-	if note, err := prog.existingNote(o.Layout); err != nil || !strings.Contains(note, "The file was deleted") {
-		t.Errorf("%q, %v", note, err)
+	claude.changes = true
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "shop-backend/src/main.go") {
+		t.Errorf("a change in the other repo: %v", err)
 	}
+}
+
+// readingClaude stands in for the claude CLI that drafts the description.
+type readingClaude struct {
+	t       *testing.T
+	layout  Layout
+	opts    clauderun.RunOpts
+	state   string // of the file in the other repo
+	changes bool
+}
+
+func (c *readingClaude) Run(_ context.Context, opts clauderun.RunOpts) (clauderun.RunResult, error) {
+	c.opts = opts
+	write(c.t, c.layout.Root, DescriptionDraft, draftFromCode)
+	if c.changes {
+		c.state = "changed"
+	}
+	return clauderun.RunResult{}, nil
 }
 
 func TestDescriptionDrafter_LeavesOutWhatTheCodeCannotTell(t *testing.T) {
@@ -328,5 +377,209 @@ func TestDescriptionDrafter_LeavesOutWhatTheCodeCannotTell(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q", want)
 		}
+	}
+}
+
+// A description from before the question does not answer it.
+func TestKickoff_AsksAlsoWhenTheDescriptionIsThere(t *testing.T) {
+	var out bytes.Buffer
+	o, a := existingFlow(t, &out, "e\n")
+	write(t, a.root, ProductFile, goodDescription)
+	write(t, a.root, Layout{}.DiagramFile(), existingDiagram)
+	_ = Run(context.Background(), o)
+	prog := mustLoadProgress(t, o.Layout)
+	if !prog.existing() || len(prog.ExistingUseCases) != 2 {
+		t.Errorf("%+v\n%s", prog, out.String())
+	}
+}
+
+func TestKickoff_NobodyToAsk(t *testing.T) {
+	for name, file := range map[string]string{
+		"the list":       Layout{}.DiagramFile(),
+		"a written one":  "docs/use-cases/UC-001-book.md",
+		"an unread form": Layout{}.DiagramFile(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o, a := existingFlow(t, &out, "")
+			o.ExistingSystem = nil
+			write(t, a.root, ProductFile, goodDescription)
+			write(t, a.root, file, map[string]string{"the list": existingDiagram, "a written one": narrative, "an unread form": "See UC-004.\n"}[name])
+			err := Run(context.Background(), o)
+			if err == nil || !strings.Contains(err.Error(), "`--existing-system`") || !strings.Contains(err.Error(), "`--existing-system=false`") || len(a.ran) != 0 {
+				t.Errorf("got %v, ran %v\n%s", err, a.ran, out.String())
+			}
+			if prog := mustLoadProgress(t, o.Layout); prog.ExistingSystem != nil {
+				t.Error("an answer was recorded")
+			}
+		})
+	}
+	t.Run("nothing there", func(t *testing.T) {
+		var out bytes.Buffer
+		o, a := existingFlow(t, &out, "")
+		o.ExistingSystem = nil
+		write(t, a.root, ProductFile, goodDescription)
+		run(t, o)
+		if prog := mustLoadProgress(t, o.Layout); prog.ExistingSystem == nil || *prog.ExistingSystem || !strings.Contains(out.String(), "taken as a new product") {
+			t.Errorf("%v\n%s", prog.ExistingSystem, out.String())
+		}
+	})
+}
+
+// Every use case the file names is kept, whatever form it has, or kickoff stops.
+func TestExistingSystem_EveryUseCaseOfTheFileIsRecorded(t *testing.T) {
+	text := "# Use cases\n\n## Orders\n\n| Use case | Actor |\n|---|---|\n| [UC-001 Place Order (express)](UC-001.md) | Customer |\n| **UC-002** Cancel Order | Customer |\n\n## Stock\n\n- **UC-003: Change Stock**\n1. UC-004 - Count Stock\n\n### UC-005 Order From Supplier\n\nOnce a week.\n"
+	var out bytes.Buffer
+	o, a := atDiagram(t, &out, text)
+	a.list = "nothing usable"
+	_ = Run(context.Background(), o)
+	var got []string
+	prog := mustLoadProgress(t, o.Layout)
+	for _, id := range prog.existingIDs() {
+		got = append(got, id+" "+prog.ExistingUseCases[id].Title)
+	}
+	if want := "UC-001 Place Order (express)|UC-002 Cancel Order|UC-003 Change Stock|UC-004 Count Stock|UC-005 Order From Supplier"; strings.Join(got, "|") != want {
+		t.Errorf("recorded %q\n%s", got, out.String())
+	}
+
+	out.Reset()
+	o, a = atDiagram(t, &out, text+"\nUC-007 comes later. See also UC-008.\n")
+	err := Run(context.Background(), o)
+	if err == nil || !strings.Contains(err.Error(), "UC-007, UC-008") || !strings.Contains(err.Error(), "`- UC-007 Place Order`") || len(a.ran) != 0 {
+		t.Errorf("got %v, ran %v", err, a.ran)
+	}
+	if prog := mustLoadProgress(t, o.Layout); prog.ExistingSystem != nil {
+		t.Error("the answer was recorded without its use cases")
+	}
+}
+
+const columnsDiagram = "# Use cases\n\n| Use case | Who | Priority | Depends on | Entry points |\n|---|---|---|---|---|\n| UC-001 Place Order | Customer | High | UC-005 | `/orders` |\n| UC-005 Change Stock | Owner | 2 | the warehouse | `/stock` |\n\nEvery screen is in German.\n\n## Glossary\n\n- Stock: books on the shelf.\n"
+
+func TestExistingSystem_PrioritiesAndDependenciesOfTheTable(t *testing.T) {
+	var out bytes.Buffer
+	o, a := atDiagram(t, &out, columnsDiagram)
+	a.list = strings.Replace(completedList, existingSections, "", 1) // it dropped them
+	err := Run(context.Background(), o)
+	if err == nil || !strings.Contains(err.Error(), "its priority High is gone") || !strings.Contains(err.Error(), "its dependency on UC-005 is gone") {
+		t.Fatalf("got %v", err)
+	}
+	if told := a.vars[AgentDiagramWriter][fromCodeVar]; !strings.Contains(told, "(priority High; depends on UC-005)") || !strings.Contains(told, "| Use case | Title | Priority | Why |") || !strings.Contains(told, "UC-001 -->|\"why\"| UC-002") {
+		t.Errorf("the agent was not told where they go:\n%s", told)
+	}
+	a.list = strings.Replace(completedList, "Place Order | 1 |", "Place Order | High |", 1)
+	run(t, o)
+	for _, want := range []string{`"the warehouse"`, `"Entry points"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("not said before the approval: %s\n%s", want, out.String())
+		}
+	}
+	text := fileOf(t, a.root, Layout{}.DiagramFile())
+	for _, want := range []string{"\nEvery screen is in German.\n", "\n## Glossary\n\n- Stock: books on the shelf.\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q was dropped:\n%s", want, text)
+		}
+	}
+	// It stays through the next round, and can be approved.
+	o.Feedback = "again"
+	run(t, o)
+	if now := fileOf(t, a.root, Layout{}.DiagramFile()); now != text {
+		t.Errorf("another round changed it:\n%s", now)
+	}
+	o.Feedback, o.Approve = "", true
+	run(t, o)
+	if prog := mustLoadProgress(t, o.Layout); prog.Approvals[string(PhaseDiagram)].By == "" {
+		t.Errorf("not approved\n%s", out.String())
+	}
+}
+
+// refusedFile is the file kickoff put a refused list in.
+func refusedFile(t *testing.T, l Layout, said string) string {
+	t.Helper()
+	files, err := filepath.Glob(l.Abs(".gh-optivem/kickoff/use-cases-refused-*.md"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("refused files: %v, %v", files, err)
+	}
+	if !strings.Contains(said, filepath.Base(files[0])) {
+		t.Errorf("%s is not named in %s", files[0], said)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestExistingSystem_AFailedRunLosesNoUseCase(t *testing.T) {
+	const half = "# Use cases\n\n| Use case |\n|---|\n| UC-001 Place Order |\n"
+	var out bytes.Buffer
+	o, a := atDiagram(t, &out, existingDiagram)
+	a.list = half
+	next := o.Agents
+	o.Agents = agentFunc(func(name string, vars map[string]string) error {
+		return errors.Join(next.Run(context.Background(), name, vars), errors.New("the limit was reached"))
+	})
+	err := Run(context.Background(), o)
+	if err == nil || !strings.Contains(err.Error(), "the limit was reached") || !strings.Contains(err.Error(), "UC-005 Change Stock was there before kickoff, and is missing") {
+		t.Fatalf("got %v", err)
+	}
+	if got := fileOf(t, a.root, Layout{}.DiagramFile()); got != existingDiagram {
+		t.Errorf("the file was not put back:\n%s", got)
+	}
+	if got := refusedFile(t, o.Layout, err.Error()); got != half {
+		t.Errorf("kept aside: %s", got)
+	}
+}
+
+// killed is what the next start finds after a run that was cut off.
+func TestExistingSystem_ACutOffRunLosesNoUseCase(t *testing.T) {
+	var out bytes.Buffer
+	o, a := atDiagram(t, &out, existingDiagram)
+	next := o.Agents
+	o.Agents = agentFunc(func(name string, vars map[string]string) error {
+		write(t, a.root, Layout{}.DiagramFile(), "half")
+		panic("cut off")
+	})
+	func() {
+		defer func() { _ = recover() }()
+		_ = Run(context.Background(), o)
+	}()
+	if got := fileOf(t, a.root, Layout{}.DiagramFile()); got != "half" {
+		t.Fatalf("the test did not cut it off: %s", got)
+	}
+	o.Agents = agentFunc(func(name string, vars map[string]string) error {
+		if got := fileOf(t, a.root, Layout{}.DiagramFile()); got != existingDiagram {
+			t.Errorf("not put back at the next start:\n%s", got)
+		}
+		return next.Run(context.Background(), name, vars)
+	})
+	run(t, o)
+	if got := refusedFile(t, o.Layout, out.String()); got != "half" || len(a.ran) != 1 {
+		t.Errorf("kept aside: %s, ran %v", got, a.ran)
+	}
+}
+
+// The old diagram below the table does not hide a row that is gone, and a title
+// is compared with its brackets.
+func TestExistingSystem_ATitleIsComparedInFull(t *testing.T) {
+	const drawn = "# Use cases\n\n```mermaid\nflowchart LR\n  c([Customer]) --> UC-001([\"UC-001 Place Order (by <phone>)\"])\n  c --> UC-002([\"UC-002 Pay [Card]\"])\n```\n"
+	list := "# Use cases\n\n| Use case | Area | Who | External systems |\n|---|---|---|---|\n| UC-001 Place Order | Shop | Customer | None |\n| UC-002 Pay [Card] | Shop | Customer | None |\n"
+	var out bytes.Buffer
+	o, a := atDiagram(t, &out, drawn)
+	a.list = list
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), `its title "Place Order (by <phone>)" is now "Place Order"`) {
+		t.Fatalf("got %v", err)
+	}
+	if told := a.vars[AgentDiagramWriter][fromCodeVar]; !strings.Contains(told, "- UC-001 Place Order (by phone)\n") {
+		t.Errorf("the title to write:\n%s", told)
+	}
+	a.list = strings.Replace(list, "Place Order", "Place Order (by phone)", 1)
+	run(t, o)
+
+	// A later round drops a row, and leaves the diagram of kickoff below it.
+	text := fileOf(t, a.root, Layout{}.DiagramFile())
+	a.list = strings.Replace(text, "| UC-002 Pay [Card] | Shop | Customer | None |\n", "", 1)
+	o.Feedback = "shorter"
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "UC-002 Pay [Card] was there before kickoff, and is missing") {
+		t.Fatalf("got %v", err)
 	}
 }

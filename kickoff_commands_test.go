@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"github.com/optivem/gh-optivem/internal/kickoff"
 
 	"github.com/optivem/gh-optivem/internal/config"
@@ -241,5 +243,26 @@ func TestKickoffRemoveSample_ReadsTheFrameworksAtTheRecordedRef(t *testing.T) {
 		if !slices.Equal(asked, []string{recorded}) {
 			t.Errorf("recorded %q: asked for refs %q", recorded, asked)
 		}
+	}
+}
+
+func TestSystemCode_NamesEachTierWithItsClone(t *testing.T) {
+	workspace := t.TempDir()
+	root := filepath.Join(workspace, "shop")
+	cfg := &projectconfig.Config{RepoStrategy: projectconfig.RepoStrategyMultiRepo, System: projectconfig.System{
+		Backend:  projectconfig.TierSpec{Path: "src", Repo: "acme/shop-backend"},
+		Frontend: projectconfig.TierSpec{Path: ".", Repo: "acme/shop-frontend"},
+	}}
+	got, err := systemCode(cfg, root)
+	want := []kickoff.CodeFolder{
+		{Tier: "system.backend", Repo: "acme/shop-backend", Clone: filepath.Join(workspace, "shop-backend"), Path: "src"},
+		{Tier: "system.frontend", Repo: "acme/shop-frontend", Clone: filepath.Join(workspace, "shop-frontend"), Path: "."},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("multi-repo: %+v, %v", got, err)
+	}
+	cfg.RepoStrategy = projectconfig.RepoStrategyMonoRepo
+	if got, err = systemCode(cfg, root); err != nil || got[0].Clone != root || got[1].Clone != root {
+		t.Errorf("mono-repo: %+v, %v", got, err)
 	}
 }

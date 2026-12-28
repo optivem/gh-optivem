@@ -40,6 +40,9 @@ type Progress struct {
 	// UseCasesToDraft says that the diagram is from before that answer, and its
 	// agent has not completed it from the code yet.
 	UseCasesToDraft bool `yaml:"use-cases-to-draft,omitempty"`
+	// ExistingNotes say what that diagram held that can't be kept, until the
+	// approval of the diagram.
+	ExistingNotes []string `yaml:"existing-notes,omitempty"`
 	// Description records the approval of docs/product.md under --no-commit.
 	// Otherwise committing it is its approval, and nothing is stored.
 	Description *Approval `yaml:"description,omitempty"`
@@ -383,7 +386,7 @@ func (p *Progress) withNewPrototype(l Layout, ready bool) (Progress, error) {
 	full := true
 	next := Progress{Approvals: map[string]Approval{}, FullPrototype: &full, Description: p.Description, DescriptionReopened: p.DescriptionReopened, PrototypeGenerated: ready,
 		UseCases: maps.Clone(p.UseCases), UseCaseDrafts: p.draftsWithoutMockups(), OldPrototype: slices.Clone(p.OldPrototype), Ticket: p.Ticket,
-		ExistingSystem: p.ExistingSystem, ExistingUseCases: p.ExistingUseCases, UseCasesToDraft: p.UseCasesToDraft}
+		ExistingSystem: p.ExistingSystem, ExistingUseCases: p.ExistingUseCases, UseCasesToDraft: p.UseCasesToDraft, ExistingNotes: p.ExistingNotes}
 	for _, stays := range []string{legacyUseCases, string(PhaseContext), string(PhaseDiagram)} {
 		if a, ok := p.Approvals[stays]; ok {
 			next.Approvals[stays] = a

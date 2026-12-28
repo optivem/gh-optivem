@@ -92,6 +92,23 @@ func Resolve(cfg *projectconfig.Config, workspace, cwd string) (Result, error) {
 	return out, nil
 }
 
+// Clone returns the local checkout of the repo named by slug, for a command that
+// works in root: root itself, or on a multi-repo project the sibling clone.
+func Clone(cfg *projectconfig.Config, slug, root string) (string, error) {
+	if cfg.RepoStrategy != projectconfig.RepoStrategyMultiRepo {
+		return root, nil
+	}
+	res, err := Resolve(cfg, "", root)
+	if err != nil {
+		return "", err
+	}
+	dir := res.Local[slug]
+	if dir == "" {
+		return "", fmt.Errorf("no local clone resolved for repo %q", slug)
+	}
+	return dir, nil
+}
+
 // walkUpForGitRoot searches start and each parent for a .git entry
 // (directory or file — git worktrees use a .git file). Returns the
 // absolute path of the containing directory, or "" when none is found

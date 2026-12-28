@@ -65,7 +65,7 @@ func TestRedoEverything_NeedsAYesAndGoesOnInTheTerminal(t *testing.T) {
 	if got := names(treeOf(t, root), "docs/"); got != "product.md use-cases/UC-001-greet-user/acceptance-criteria.md" || len(fa.ran) != 0 {
 		t.Errorf("left %q, agents %v", got, fa.ran)
 	}
-	if !strings.Contains(out.String(), "These stay: docs/product.md, for you to edit.") || !strings.Contains(out.String(), "Approving commits nothing") {
+	if !strings.Contains(out.String(), "These stay: docs/product.md, for you to edit.") || !strings.Contains(out.String(), "Approving commits these files (they are not pushed):\n  "+ProgressFile+"\n\n") {
 		t.Errorf("output:\n%s", out.String())
 	}
 

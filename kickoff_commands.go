@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/repolocator"
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/kernel/approval"
 	"github.com/optivem/gh-optivem/internal/kernel/cmdctx"
@@ -74,7 +75,8 @@ narrative, are marked as existing. They keep their number, title, priority and
 dependencies: a run that changes or drops one is refused, with its name. New ones
 continue the numbering. --existing-system answers the question from the start,
 and --existing-system=false says that it is a new product. Without a terminal and
-without the option it is taken as a new product.
+without the option it is taken as a new product, or refused when there are use
+cases already.
 
 When you approved the diagram, kickoff asks whether to make a full prototype,
 for example to show a client the whole product early. Without one kickoff is
@@ -370,6 +372,10 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 	if err != nil {
 		return kickoff.Options{}, err
 	}
+	code, err := systemCode(cfg, root)
+	if err != nil {
+		return kickoff.Options{}, err
+	}
 	resolved := cmdctx.Approval(cmd)
 	return kickoff.Options{
 		Layout:      layout,
@@ -380,7 +386,7 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Approve:     f.approve,
 		Description: kickoff.DescriptionInput{Text: f.description, File: f.descriptionFile},
 		ProductName: cfg.SystemName,
-		Code:        cfg.SystemImplementationPaths(),
+		Code:        code,
 		Mockups:     f.mockups,
 		MockupsAsIs: f.mockupsAsIs,
 		FromScratch: f.fromScratch,
@@ -403,6 +409,24 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		NextVersion: f.nextVersion,
 		FileURL:     func(rel string) (string, error) { return projectFileURL(root, rel) },
 	}, nil
+}
+
+// systemCode is where the code of the system is on this computer. Whether it is
+// there is checked when an agent needs it.
+func systemCode(cfg *projectconfig.Config, root string) ([]kickoff.CodeFolder, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []kickoff.CodeFolder
+	for _, t := range cfg.SystemTiers() {
+		clone, err := repolocator.Clone(cfg, t.Repo, root)
+		if err != nil {
+			return nil, fmt.Errorf("find the code of %s: %w", t.Key, err)
+		}
+		out = append(out, kickoff.CodeFolder{Tier: t.Key, Repo: t.Repo, Clone: clone, Path: t.Path})
+	}
+	return out, nil
 }
 
 // projectFileURL is the address on GitHub of a file of the project in root, on

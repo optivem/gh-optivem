@@ -58,8 +58,8 @@ type Options struct {
 
 	// ExistingSystem answers StartQuestion without asking it; nil asks.
 	ExistingSystem *bool
-	// Code are the repo-relative folders with the code of an existing system.
-	Code []string
+	// Code is where the code of an existing system is.
+	Code []CodeFolder
 
 	Description DescriptionInput
 	// ProductName is what the question about the product name is filled in with.
@@ -113,6 +113,9 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	if err := putBackLeftOver(o); err != nil {
+		return err
+	}
+	if err := putBackUseCases(o); err != nil {
 		return err
 	}
 	prog, err := loadUseCaseProgress(o)
@@ -561,8 +564,10 @@ const keepNumbers = "A use case that is still in the diagram keeps its UC-NNN nu
 
 // runPhaseAgent runs the phase's agent with feedback.
 func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, feedback string) error {
-	if _, err := drawFromLists(o, ph); err != nil { // says what a change by hand becomes
-		return err
+	if ph != PhaseDiagram || !prog.UseCasesToDraft { // the agent completes that one, with what it holds
+		if _, err := drawFromLists(o, ph); err != nil { // says what a change by hand becomes
+			return err
+		}
 	}
 	o.showProgress(ctx, prog, ph, false)
 	if ph != PhasePrototype { // its agent writes a list that has to be right
@@ -679,6 +684,9 @@ func approve(o Options, prog *Progress, ph Phase) error {
 	if ph == PhaseDiagram && prog.FullPrototype != nil && !*prog.FullPrototype {
 		prog.FullPrototype = nil
 	}
+	if ph == PhaseDiagram {
+		prog.ExistingNotes = nil // the user saw them
+	}
 	if err := prog.Approve(o.Layout, ph, o.User, o.Now()); err != nil {
 		return err
 	}
@@ -704,6 +712,9 @@ func RunPhase(ctx context.Context, o Options, ph Phase) error {
 		o.Stdin = strings.NewReader("")
 	}
 	if err := putBackLeftOver(o); err != nil {
+		return err
+	}
+	if err := putBackUseCases(o); err != nil {
 		return err
 	}
 	if err := CaptureMockups(o.Layout, o.Mockups); err != nil {

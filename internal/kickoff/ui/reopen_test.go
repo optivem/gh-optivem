@@ -311,7 +311,7 @@ func TestRedoEverything(t *testing.T) {
 	b.mustAnswer(answerYes, "")
 	for v = b.until(statusWaiting, kickoff.PhaseDescription); v.Question != ""; v = b.until(statusWaiting, kickoff.PhaseDescription) {
 	}
-	if stepStatuses(v) != "waiting todo todo" || strings.TrimSpace(v.Docs[0].Text) != product || v.PrototypeSet != 1 || len(v.Files) != 0 {
+	if stepStatuses(v) != "waiting todo todo" || strings.TrimSpace(v.Docs[0].Text) != product || v.PrototypeSet != 1 || strings.Join(v.Files, ",") != kickoff.ProgressFile {
 		t.Fatalf("at the description again: %+v", v)
 	}
 	now := p.files()

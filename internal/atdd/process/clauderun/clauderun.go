@@ -589,6 +589,9 @@ type RunOpts struct {
 	// ReferenceDir, when set, is passed as --add-dir so the child may read
 	// the reference implementation outside its working directory.
 	ReferenceDir string
+	// ReadDirs are passed as --add-dir too: more folders outside the working
+	// directory the child may read.
+	ReadDirs []string
 	// HookSettings is the `claude --settings` JSON installing the
 	// per-dispatch PreToolUse path hook (optivem/gh-optivem#285). The runner
 	// writes it to a temp file outside the clone for the run and removes it
@@ -2402,6 +2405,9 @@ func claudeTuningArgs(opts RunOpts) []string {
 		// The = form takes exactly one value: --add-dir is variadic and
 		// would otherwise swallow the positional prompt of an interactive run.
 		args = append(args, "--add-dir="+opts.ReferenceDir)
+	}
+	for _, dir := range opts.ReadDirs {
+		args = append(args, "--add-dir="+dir)
 	}
 	return args
 }

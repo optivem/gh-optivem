@@ -55,10 +55,14 @@ var (
 // a result; Problems says what is wrong with it.
 func ParseUseCaseDiagram(content string) UseCaseDiagram {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
+	other := false // after otherMarker
 	d := UseCaseDiagram{Mentioned: sortedUseCases(useCaseRef.FindAllString(content, -1))}
 	var cur UseCaseDiagramSection
 	var text []string
 	flush := func() {
+		if other && cur.Name == "" && strings.TrimSpace(strings.Join(text, "\n")) != "" {
+			cur.Name = "From before kickoff"
+		}
 		cur.Text = strings.Join(text, "\n")
 		cur.Listed, cur.Drawn = sortedUseCases(cur.Listed), sortedUseCases(cur.Drawn)
 		if cur.Name != "" || strings.TrimSpace(cur.Text) != "" {
@@ -72,7 +76,12 @@ func ParseUseCaseDiagram(content string) UseCaseDiagram {
 			flush()
 			cur, text = UseCaseDiagramSection{Name: m[1]}, nil
 			heading := "## " + m[1]
-			own = strings.EqualFold(heading, UseCaseDependenciesHeading) || strings.EqualFold(heading, UseCasePrioritiesHeading)
+			own = strings.EqualFold(heading, UseCaseDependenciesHeading) || strings.EqualFold(heading, UseCasePrioritiesHeading) || other
+		}
+		if fence == "" && strings.TrimSpace(line) == otherMarker {
+			flush()
+			cur, text, own, other = UseCaseDiagramSection{}, nil, true, true
+			continue
 		}
 		text = append(text, line)
 		row := tableRow.FindStringSubmatch(line)

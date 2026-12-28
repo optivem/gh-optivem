@@ -10,7 +10,7 @@ const contextBlocks = (state) => Boolean(state.context?.problems?.length || stat
 
 function drawContext(state) {
   const check = state.status === "waiting" && !state.question && !state.askZip ? state.context || {} : {};
-  const { changed, problems = [], missing = [], unused = [], unnamed } = check;
+  const { changed, problems = [], missing = [], unused = [], notes = [], unnamed } = check;
   const now = JSON.stringify([state.phase, check]);
   if (now === shownContext) return;
   shownContext = now;
@@ -28,6 +28,9 @@ function drawContext(state) {
         : button("Change the system context", () => addToContext(missing))));
   }
   if (unused.length) nodes.push(h("p", { className: "soft" }, `In the system context, but not used here: ${unused.map(namedAs).join(", ")}. You can still approve.`));
+  if (notes.length) {
+    nodes.push(h("div", { className: "warn" }, h("p", {}, "From the use cases that were there before. You can still approve:"), h("ul", {}, notes.map((n) => h("li", {}, n)))));
+  }
   if (unnamed) nodes.push(h("p", { className: "soft" }, "This step names no users and no external systems, so it can't be compared with the system context."));
   $("context").replaceChildren(...nodes);
   $("context").hidden = !nodes.length;

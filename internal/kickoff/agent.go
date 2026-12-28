@@ -144,6 +144,16 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		if err != nil {
 			return nil, err
 		}
+		// The agent only reads the other repos with code of the system.
+		for _, dir := range otherClones(ctx) {
+			there, err := snapshot(dir)
+			if err != nil {
+				return nil, err
+			}
+			for p, sum := range there {
+				snap[filepath.ToSlash(dir)+"/"+p] = sum
+			}
+		}
 		return addRunData(r.Layout.Root, snap)
 	}
 	before, err := read()
@@ -172,6 +182,7 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		Effort:       tuning.Effort,
 		HookSettings: hookSettings,
 		Input:        InputOf(ctx),
+		ReadDirs:     otherClones(ctx),
 		Dir:          r.Layout.Root,
 		Stdin:        os.Stdin,
 		Stdout:       r.Stdout,

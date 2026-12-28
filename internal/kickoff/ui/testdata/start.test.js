@@ -51,7 +51,8 @@ const open = (first) => {
   { // Existing use cases are marked in the list and on the left; a new one is not.
     const pages = [{ text: "# Use cases\n\n| Use case | Area |\n|---|---|\n| UC-001 Order | Shop |\n| UC-002 Return | Shop |" },
       { name: "Shop", useCases: ["UC-001", "UC-002"], text: "## Shop\n\n```mermaid\nflowchart LR\n  c[Customer]\n  subgraph s [Shop]\n    a([UC-001 Order])\n    b([UC-002 Return])\n  end\n  c --> a\n```" }];
-    const b = open(state({ phase: "use-case-diagram", chat: true, mark: "1", docs: [{ path: "docs/use-cases/use-cases.md", text: "" }], pages, existing: ["UC-001"] }));
+    const b = open(state({ phase: "use-case-diagram", chat: true, mark: "1", docs: [{ path: "docs/use-cases/use-cases.md", text: "" }], pages, existing: ["UC-001"], context: { notes: ["The column \"Entry points\" is not kept."] } }));
+    assert.match(b.$("context").textContent, /You can still approve:The column "Entry points" is not kept\./);
     const nav = b.document.querySelectorAll("#nav button").map((e) => e.textContent);
     assert.ok(nav.includes("Order, Existing") && nav.includes("Return"), nav.join("|"));
     b.button("All use cases").click();

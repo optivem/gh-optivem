@@ -90,6 +90,39 @@ func (c *Config) SystemSurfaceReadPaths(repoRoot string) ([]string, error) {
 	return out, nil
 }
 
+// SystemTier is one part of the system's code, and the repo it is in.
+type SystemTier struct{ Key, Path, Repo string }
+
+// SystemTiers returns every tier of the system that has a path, whatever the
+// architecture: system, system.backend, system.frontend, and then the backend
+// services by name. Key is its place in gh-optivem.yaml. Nil receiver → nil.
+func (c *Config) SystemTiers() []SystemTier {
+	if c == nil {
+		return nil
+	}
+	tiers := []SystemTier{
+		{"system", c.System.Path, c.System.Repo},
+		{"system.backend", c.System.Backend.Path, c.System.Backend.Repo},
+		{"system.frontend", c.System.Frontend.Path, c.System.Frontend.Repo},
+	}
+	names := make([]string, 0, len(c.System.BackendServices))
+	for name := range c.System.BackendServices {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		svc := c.System.BackendServices[name]
+		tiers = append(tiers, SystemTier{"system.backend-services." + name, svc.Path, svc.Repo})
+	}
+	var out []SystemTier
+	for _, t := range tiers {
+		if t.Path = strings.TrimSpace(t.Path); t.Path != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // SystemImplementationPaths returns every non-empty tier path of the system,
 // whatever the architecture: system.path, system.backend.path,
 // system.frontend.path and every backend service's path, in that order with
@@ -97,27 +130,13 @@ func (c *Config) SystemSurfaceReadPaths(repoRoot string) ([]string, error) {
 // agent (optivem/gh-optivem#338), so an agent dispatched for one channel
 // cannot read another tier's implementation. Nil receiver → nil.
 func (c *Config) SystemImplementationPaths() []string {
-	if c == nil {
-		return nil
-	}
-	raw := []string{c.System.Path, c.System.Backend.Path, c.System.Frontend.Path}
-	names := make([]string, 0, len(c.System.BackendServices))
-	for name := range c.System.BackendServices {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		raw = append(raw, c.System.BackendServices[name].Path)
-	}
 	var out []string
 	seen := map[string]bool{}
-	for _, p := range raw {
-		p = strings.TrimSpace(p)
-		if p == "" || seen[p] {
-			continue
+	for _, t := range c.SystemTiers() {
+		if !seen[t.Path] {
+			seen[t.Path] = true
+			out = append(out, t.Path)
 		}
-		seen[p] = true
-		out = append(out, p)
 	}
 	return out
 }

@@ -231,10 +231,15 @@ func projectAtContext(t *testing.T) *project {
 	return p
 }
 
-// projectWithoutContext is one whose description is approved and committed.
+// projectWithoutContext is a new product whose description is approved and
+// committed.
 func projectWithoutContext(t *testing.T) *project {
 	p := newProject(t)
 	write(t, p.root, kickoff.ProductFile, product)
+	existing := false
+	if err := (&kickoff.Progress{ExistingSystem: &existing}).Save(p.opts.Layout); err != nil {
+		t.Fatal(err)
+	}
 	git(t, p.root, "add", "-A")
 	git(t, p.root, "commit", "-q", "-m", "description")
 	return p
@@ -556,6 +561,7 @@ func TestChangedFilesAreShownBeforeTheyAreApproved(t *testing.T) {
 	p := newProject(t)
 	write(t, p.root, kickoff.ProductFile, product)
 	b := p.open()
+	b.newProduct()
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	write(t, p.root, kickoff.ProductFile, product+" Edited in the editor.")
 	if code, body := b.answer(answerApprove, product); code != http.StatusBadRequest || !strings.Contains(body, "changed") {
@@ -714,6 +720,7 @@ func TestNoCommitMentionsNoCommit(t *testing.T) {
 	p.opts.NoCommit = true
 	write(t, p.root, kickoff.ProductFile, product)
 	b := p.open()
+	b.newProduct()
 	if v := b.until(statusWaiting, kickoff.PhaseDescription); v.Commits || len(v.Files) != 0 {
 		t.Fatalf("description view: %+v", v)
 	}
@@ -945,6 +952,7 @@ func TestAnEarlierApprovalSaysWhoAndWhen(t *testing.T) {
 	p.opts.Now = func() time.Time { return time.Date(2026, 5, 4, 10, 0, 0, 0, time.UTC) }
 	write(t, p.root, kickoff.ProductFile, product)
 	b := p.open()
+	b.newProduct()
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, product)
 	b.toDiagram()
@@ -978,6 +986,7 @@ func TestAnEarlierApprovalCountsAfterAnEarlierStepIsApprovedAgain(t *testing.T) 
 	p.opts.Now = func() time.Time { return time.Date(2026, 5, 4, 10, 0, 0, 0, time.UTC) }
 	write(t, p.root, kickoff.ProductFile, product)
 	b := p.open()
+	b.newProduct()
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerApprove, product)
 	b.prototype()

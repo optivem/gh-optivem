@@ -17,7 +17,8 @@ type UseCaseList struct {
 	// Rest is everything in the file that is not in the list, without the title.
 	Rest string
 	// Kept are the sections with the priorities and the dependencies of the use
-	// cases, word for word; "" when the file has neither.
+	// cases, and what a file from before kickoff held besides use cases, word for
+	// word; "" when the file has none.
 	Kept string
 }
 
@@ -36,8 +37,8 @@ var useCaseColumns = []string{"Use case", "Area", "Who", "External systems"}
 func ParseUseCaseList(content string) UseCaseList {
 	var l UseCaseList
 	problem := func(format string, args ...any) { l.Problems = append(l.Problems, fmt.Sprintf(format, args...)) }
-	lines, kept := splitKept(strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n"))
-	l.Kept = strings.TrimSpace(strings.Join(kept, "\n"))
+	lines, named, other := splitKept(readLines(content))
+	l.Kept = strings.TrimSpace(joinKept(named, other))
 	start := slices.IndexFunc(lines, tableRow.MatchString)
 	if start < 0 {
 		problem("There is no table with the use cases.")
@@ -106,7 +107,7 @@ func ParseUseCaseList(content string) UseCaseList {
 				problem("%s: %q can't be used: it has one of the characters %s.", r.ID, text, unusableInText)
 			}
 		}
-		if isKeptHeading("## " + r.Area) {
+		if keptSectionOf(r.Area) != noSection {
 			problem("%s: an area can't be called %q.", r.ID, r.Area)
 		}
 		for _, actor := range slices.Concat(r.Who, r.Systems) {
@@ -187,10 +188,13 @@ func (l UseCaseList) Render(c SystemContext) string {
 	return b.String()
 }
 
+// drawnFrom starts the line above the diagrams.
+const drawnFrom = "The diagrams are drawn by `gh optivem kickoff`"
+
 // Diagrams is what the file has below the list.
 func (l UseCaseList) Diagrams(c SystemContext) string {
 	var b strings.Builder
-	b.WriteString("The diagrams are drawn by `gh optivem kickoff` from this list and `" + SystemContextFile + "`: change the list, not the diagrams.")
+	b.WriteString(drawnFrom + " from this list and `" + SystemContextFile + "`: change the list, not the diagrams.")
 	for _, area := range l.Areas() {
 		b.WriteString("\n\n## " + area + "\n\n" + l.diagram(c, area))
 	}

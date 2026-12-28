@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -3404,6 +3405,13 @@ func TestRenderPrompt_ReferenceSection(t *testing.T) {
 		if strings.Contains(got, "Reference implementation") {
 			t.Errorf("%s: no --reference must render no reference section", agent)
 		}
+	}
+}
+
+func TestHeadlessArgs_ReadDirsAddAddDirs(t *testing.T) {
+	got := headlessArgs(RunOpts{ReadDirs: []string{"/work/backend", "/work/frontend"}}, "P")
+	if !slices.Contains(got, "--add-dir=/work/backend") || !slices.Contains(got, "--add-dir=/work/frontend") {
+		t.Errorf("args %q", got)
 	}
 }
 

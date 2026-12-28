@@ -140,8 +140,8 @@ func approved(t *testing.T, l Layout, phases ...Phase) *Progress {
 	} else if !there {
 		write(t, l.Root, l.ContextFile(), contextFile)
 	}
-	full := true
-	p := &Progress{Approvals: map[string]Approval{}, FullPrototype: &full}
+	full, existing := true, false
+	p := &Progress{Approvals: map[string]Approval{}, FullPrototype: &full, ExistingSystem: &existing}
 	for _, ph := range append([]Phase{PhaseContext}, phases...) {
 		if err := p.Approve(l, ph, "tester", time.Unix(0, 0)); err != nil {
 			t.Fatal(err)
@@ -210,7 +210,7 @@ func TestProgressSaveLoadAndInvalidate(t *testing.T) {
 	if len(loaded.Approvals) != 0 {
 		t.Fatalf("invalidate must drop later approvals too: %v", loaded.Approvals)
 	}
-	loaded.FullPrototype = nil
+	loaded.FullPrototype, loaded.ExistingSystem = nil, nil
 	loaded.Save(l)
 	if _, err := os.Stat(l.Abs(ProgressFile)); !os.IsNotExist(err) {
 		t.Fatal("empty progress must remove the file")
@@ -358,8 +358,10 @@ func newFlowOptions(t *testing.T, root string, out *bytes.Buffer) (Options, *fak
 		}
 	}
 	fp := &fakePublisher{}
+	newProduct := false
 	return Options{
-		Layout: Layout{Root: root}, Stdout: out, Agents: fa, Publisher: fp,
+		ExistingSystem: &newProduct,
+		Layout:         Layout{Root: root}, Stdout: out, Agents: fa, Publisher: fp,
 		User: "tester", Now: func() time.Time { return time.Unix(0, 0) },
 	}, fa, fp
 }

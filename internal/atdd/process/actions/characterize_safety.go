@@ -450,18 +450,7 @@ func recordedSystemRepos(ctx *statemachine.Context) ([]systemRepoBaseline, error
 // repo on a mono-repo project, the sibling clone repolocator resolves on a
 // multi-repo one.
 func (a actions) repoDir(cfg *projectconfig.Config, slug string) (string, error) {
-	if cfg.RepoStrategy != projectconfig.RepoStrategyMultiRepo {
-		return a.deps.RepoPath, nil
-	}
-	res, err := repolocator.Resolve(cfg, "", a.deps.RepoPath)
-	if err != nil {
-		return "", err
-	}
-	dir := res.Local[slug]
-	if dir == "" {
-		return "", fmt.Errorf("no local clone resolved for repo %q", slug)
-	}
-	return dir, nil
+	return repolocator.Clone(cfg, slug, a.deps.RepoPath)
 }
 
 // headCommit returns HEAD of the repo named by slug.

@@ -370,6 +370,9 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 		s.unsend(err)
 		if errors.Is(err, errHalted) {
 			s.record("You stopped the agent.", false)
+			if refused := (kickoff.RefusedUseCases{}); errors.As(err, &refused) {
+				s.record(refused.Error(), true)
+			}
 			made, madeErr := s.madeBefore()
 			if madeErr == nil && made { // there is something to review
 				s.last = nil

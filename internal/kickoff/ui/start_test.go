@@ -110,3 +110,52 @@ func TestTheDraftOfTheDescriptionIsStopped(t *testing.T) {
 		t.Errorf("after the second run: %+v", v)
 	}
 }
+
+// A description that is there does not answer the first question.
+func TestTheFirstQuestionComesAlsoWithADescription(t *testing.T) {
+	p := newProject(t)
+	write(t, p.root, kickoff.ProductFile, product)
+	b := p.open()
+	b.newProduct()
+	if v := b.until(statusWaiting, kickoff.PhaseDescription); v.AskStart || v.Describe || len(v.Docs) != 1 {
+		t.Errorf("the review of the description: %+v", v)
+	}
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A stopped agent can have dropped a use case already: the page says that the
+// file was put back.
+func TestAStoppedAgentLosesNoExistingUseCase(t *testing.T) {
+	p := projectAtDiagram(t)
+	yes, file := true, p.opts.Layout.DiagramFile()
+	p.opts.ExistingSystem = &yes
+	write(t, p.root, file, diagram)
+	b := p.open()
+	b.until(statusWaiting, kickoff.PhaseDiagram)
+	p.agents.set(func() { p.agents.gate = make(chan struct{}) })
+	b.send("shorter")
+	b.working(kickoff.PhaseDiagram)
+	write(t, p.root, file, strings.Replace(useCaseList, "| UC-001 Book Class | Classes | Member | None |\n", "", 1))
+	if code, body := b.halt(); code != http.StatusNoContent {
+		t.Fatalf("stop the agent: %d %s", code, body)
+	}
+	p.agents.set(func() { p.agents.gate = nil })
+	v := b.until(statusWaiting, kickoff.PhaseDiagram)
+	said := ""
+	for _, e := range v.Log {
+		said += e.Text + "\n"
+	}
+	if !strings.Contains(said, "UC-001 Book Class was there before kickoff, and is missing") || !strings.Contains(said, "use-cases-refused-") {
+		t.Errorf("the page says:\n%s", said)
+	}
+	if text, err := os.ReadFile(p.opts.Layout.Abs(file)); err != nil || string(text) != diagram {
+		t.Errorf("not put back: %v\n%s", err, text)
+	}
+	b.mustAnswer(answerStop, "")
+	if err := b.ended(); err != nil {
+		t.Error(err)
+	}
+}

@@ -109,6 +109,8 @@ type ContextCheck struct {
 	Missing []ContextName `json:"missing,omitempty"`
 	// Unused are the names of the lists the step never uses.
 	Unused []ContextName `json:"unused,omitempty"`
+	// Notes say what a use case list from before kickoff held that is not kept.
+	Notes []string `json:"notes,omitempty"`
 	// Unnamed says that the step names nobody, so there is nothing to compare,
 	// e.g. for the user's own mockups used as they are.
 	Unnamed bool `json:"unnamed,omitempty"`
@@ -224,7 +226,7 @@ func namesInContext(l Layout, ph Phase) (*ContextCheck, error) {
 	if err != nil {
 		return nil, err
 	}
-	check.Problems = append(list.Problems, kept...)
+	check.Problems, check.Notes = append(list.Problems, kept...), prog.ExistingNotes
 	return check, nil
 }
 
@@ -343,6 +345,9 @@ func sayContextCheck(o Options, ph Phase) error {
 	}
 	if len(check.Unused) > 0 {
 		fmt.Fprintf(o.Stdout, "In the system context, but not used here: %s. That does not stop the approval.\n", joinNames(check.Unused))
+	}
+	for _, note := range check.Notes {
+		fmt.Fprintln(o.Stdout, note)
 	}
 	if blocks := check.Blocks(); blocks != "" {
 		fmt.Fprintf(o.Stdout, "%s can't be approved: %s.\n", ph, strings.TrimSuffix(blocks, "."))
