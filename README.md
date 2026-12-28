@@ -92,7 +92,9 @@ It opens a page in your browser, where you review each step, send feedback and a
 gh optivem kickoff
 ```
 
-It asks for a short, informal description of your product:
+It first asks once: **new product or existing system?** The steps and the review are the same for both. For an existing system, the first drafts come from its code: the description, the system context, the use cases, and later the narratives. Kickoff then asks you only what the code can't tell: why the system exists and what is out of scope. Use cases that are there already are marked as existing and keep their number, title, priority and dependencies.
+
+For a new product it asks for a short, informal description:
 
 - **Product name**: filled in with the `system-name` from `gh-optivem.yaml`. Another name is saved only in the description.
 - **What is it, and what problem does it solve?**
@@ -192,6 +194,7 @@ Useful at any point:
 ```bash
 gh optivem kickoff                 # go on at the next step; with every step approved, look at them or change them
 gh optivem kickoff --no-ui         # the same questions in the terminal
+gh optivem kickoff --existing-system   # draft from the code of the system you have, and keep its use cases
 gh optivem kickoff --status        # show progress
 gh optivem kickoff --redo system-context   # change the users or the external systems
 gh optivem kickoff --redo prototype   # make or improve the full prototype
