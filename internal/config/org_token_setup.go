@@ -168,6 +168,10 @@ func (o orgTokenSetup) checkAll(tokens []orgToken) error {
 	var failures []error
 	for _, t := range tokens {
 		st, warning, err := o.check(t.name, t.value)
+		// Goes first: ghcr.io may refuse such a token too, which says less.
+		if st.scopesUnreported {
+			err = fmt.Errorf("its scopes can't be checked, because GitHub does not report them (a fine-grained token). Make a classic token, the scopes are ticked: %s", newTokenLink(t.name))
+		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", t.name, err))
 			if st.state == tokenMissingScope {

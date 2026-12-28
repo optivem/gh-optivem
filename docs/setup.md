@@ -133,7 +133,7 @@ It does only the token step (no installs, no `verify`), for the two tokens pipel
 
 1. It checks that you may manage the organization's secrets. If not, it stops before asking for a token: run `gh auth refresh -h github.com -s admin:org`, signed in as an owner of the organization.
 2. It asks for each token once; the input is hidden, and Enter skips it.
-3. It checks every pasted token with GitHub: valid, scopes, expiry. If one is not good, nothing is saved. One that expires within 14 days is accepted with a warning.
+3. It checks every pasted token with GitHub: valid, scopes, expiry. If one is not good, nothing is saved. A fine-grained token is refused too, because GitHub does not report its scopes: make a classic one. One that expires within 14 days is accepted with a warning.
 4. It saves them. An existing secret keeps its repository visibility, its selected repositories included; a new one is visible to all repositories of the organization.
 
 Then re-run the pipelines that failed. In a shell `setup` cannot save a token for (see above), `--org` stops before asking.

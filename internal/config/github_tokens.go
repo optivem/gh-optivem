@@ -100,6 +100,9 @@ type githubTokenStatus struct {
 	// missing lists the needed scopes the token lacks; scopes is what it has.
 	missing []string
 	scopes  string
+	// scopesUnreported is set for a token GitHub accepts without saying what
+	// scopes it has (a fine-grained one).
+	scopesUnreported bool
 	// expiresAt is zero when GitHub reports no expiry, or one that cannot be
 	// read; expiryRaw then holds the unread value.
 	expiresAt time.Time
@@ -197,9 +200,11 @@ func checkGitHubToken(client *http.Client, name, value string) (githubTokenStatu
 	}
 
 	// X-OAuth-Scopes is comma-separated for classic PATs (e.g. "repo, workflow")
-	// and absent for fine-grained tokens, which are accepted as they are: later
-	// steps surface a clearer error if a permission is missing.
+	// and absent for fine-grained tokens. Those are valid here, with
+	// scopesUnreported set: on this computer later steps surface a clearer error
+	// if a permission is missing, and `setup --org` refuses them.
 	if _, classic := resp.Header[http.CanonicalHeaderKey("X-OAuth-Scopes")]; !classic {
+		st.scopesUnreported = true
 		return st, nil
 	}
 	st.scopes = resp.Header.Get("X-OAuth-Scopes")

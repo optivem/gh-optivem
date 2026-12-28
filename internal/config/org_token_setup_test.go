@@ -9,7 +9,11 @@ import (
 	"testing"
 )
 
-const verifyValue = "ghp_verifySECRET"
+const (
+	verifyValue = "ghp_verifySECRET"
+	// fineGrained is valid, but GitHub does not report its scopes.
+	fineGrained = "github_pat_fineSECRET"
+)
 
 // fakeOrgSetup answers gh from a table of organization secrets and records
 // each secret written; GitHub, the prompt and the local store are the fakes of
@@ -39,6 +43,7 @@ func newFakeOrgSetup(t *testing.T, answers ...string) *fakeOrgSetup {
 			w.Header().Set("X-OAuth-Scopes", "write:packages, delete:packages")
 		case "Bearer " + verifyValue:
 			w.Header().Set("X-OAuth-Scopes", "repo, workflow, delete_repo")
+		case "Bearer " + fineGrained:
 		default:
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -163,6 +168,33 @@ func TestOrgTokenSetup_OneBadTokenSavesNothing(t *testing.T) {
 			f.assertNothingSaved(t)
 			f.assertNoSecret(t, err)
 		})
+	}
+}
+
+func TestOrgTokenSetup_RefusesATokenWhoseScopesAreNotReported(t *testing.T) {
+	for name, answers := range map[string][]string{
+		"GHCR_TOKEN":   {fineGrained, verifyValue},
+		"VERIFY_TOKEN": {goodToken, fineGrained},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeOrgSetup(t, answers...)
+			err := f.org.run()
+			for _, want := range []string{"nothing was saved", name + ": its scopes can't be checked", "classic token", newTokenLink(name)} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want %q", err, want)
+				}
+			}
+			f.assertNothingSaved(t)
+			f.assertNoSecret(t, err)
+		})
+	}
+}
+
+// Without --org a fine-grained token is still accepted.
+func TestTokenSetup_AcceptsATokenWhoseScopesAreNotReported(t *testing.T) {
+	f := newFakeOrgSetup(t)
+	if _, _, err := f.tokenSetup.check("GHCR_TOKEN", fineGrained); err != nil {
+		t.Errorf("check: %v", err)
 	}
 }
 
