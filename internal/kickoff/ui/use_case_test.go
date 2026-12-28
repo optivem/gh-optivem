@@ -166,7 +166,7 @@ func TestAReopenedNarrativeThatDidNotChangeNeedsANewApproval(t *testing.T) {
 			b.mustReopen(narrativeStep, "shorter")
 			if tc.halt {
 				b.working(narrativeStep)
-				if p.approved() {
+				if p.useCaseApproved() {
 					t.Fatal("still approved while the agent works on the change")
 				}
 				if code, body := b.halt(); code != http.StatusNoContent {
@@ -175,7 +175,7 @@ func TestAReopenedNarrativeThatDidNotChangeNeedsANewApproval(t *testing.T) {
 				p.agents.set(func() { p.agents.gate = nil })
 			}
 			b.until(tc.status, narrativeStep)
-			if p.approved() {
+			if p.useCaseApproved() {
 				t.Fatal("still approved after the change was asked for")
 			}
 			b.mustAnswer(answerStop, "")
@@ -188,7 +188,7 @@ func TestAReopenedNarrativeThatDidNotChangeNeedsANewApproval(t *testing.T) {
 
 			// The next run asks for the approval, about the same text.
 			b = p.openUseCase()
-			if v := b.until(statusWaiting, narrativeStep); !strings.Contains(v.Docs[0].Text, "Version 1.") || p.approved() {
+			if v := b.until(statusWaiting, narrativeStep); !strings.Contains(v.Docs[0].Text, "Version 1.") || p.useCaseApproved() {
 				t.Errorf("again: %+v", v)
 			}
 			if !strings.Contains(messages(b.view), "shorter") {
