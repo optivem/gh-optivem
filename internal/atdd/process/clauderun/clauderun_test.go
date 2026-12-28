@@ -3173,7 +3173,7 @@ func TestRenderScopeBlock_UnresolvableKeyErrors(t *testing.T) {
 // pilot's tests gate).
 func TestRenderPrompt_FeedbackSection(t *testing.T) {
 	for _, agent := range []string{
-		"legacy-use-case-diagram-writer", "legacy-use-case-spec-writer", "legacy-acceptance-test-writer",
+		"legacy-acceptance-test-writer",
 		"contract-test-writer", "acceptance-test-writer", "dsl-implementer",
 		"system-driver-adapter-implementer", "external-system-driver-adapter-implementer",
 	} {

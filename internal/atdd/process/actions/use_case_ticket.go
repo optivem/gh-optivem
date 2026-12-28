@@ -18,7 +18,7 @@ import (
 // label like any story. open-use-case-ticket creates it, or reuses the open
 // one with that exact title (found by listing the open issues labelled
 // UseCaseTicketLabel: no search index, so a ticket created seconds ago is
-// found), and stamps it into State; the spec PR and the tests PR link it.
+// found), and stamps it into State; the tests PR links it.
 //
 // The run keeps its ticket-id "characterize" (the review branches, the resume
 // trailers and the commit messages stay keyed on it); the use case ticket is
@@ -28,10 +28,9 @@ import (
 //
 // Status (the canonical tracker statuses, tracker.Status*):
 //
-//   - Tests In Progress while an agent works on the use case (its spec or
-//     its tests);
-//   - Tests In Review while its spec PR or its tests PR waits for a person
-//     (open-review-pr opened it, or the call found it open);
+//   - Tests In Progress while an agent works on the use case's tests;
+//   - Tests In Review while its tests PR waits for a person (open-review-pr
+//     opened it, or the call found it open);
 //   - Done once its tests PR is merged: pick-next-use-case moves the open
 //     ticket of every covered use case (tests on the base branch, or tests PR
 //     merged) to Done and closes it as completed, so the next call no longer
@@ -44,7 +43,7 @@ const UseCaseTicketLabel = "characterize"
 const (
 	// CtxKeyUseCaseIssue is the ticket's issue number.
 	CtxKeyUseCaseIssue = "use-case-issue"
-	// CtxKeyUseCaseIssueURL is the ticket's URL, for the PR bodies.
+	// CtxKeyUseCaseIssueURL is the ticket's URL, for the PR body.
 	CtxKeyUseCaseIssueURL = "use-case-issue-url"
 	// CtxKeyUseCaseIssueHandle is the ticket's tracker handle
 	// ("owner/repo#N"), for tracker.Tracker.SetStatus.
@@ -104,9 +103,9 @@ func findUseCaseTicket(tickets []UseCaseTicket, useCaseID string) (UseCaseTicket
 }
 
 func useCaseTicketBody(useCaseID string) string {
-	return fmt.Sprintf("The characterization of use case **%s** (`gh optivem characterize`): its spec PR and its tests PR link here.\n\n"+
-		"The status follows the run: Tests In Progress while an agent works on the use case, Tests In Review while its spec PR or tests PR waits for a review, Done (and closed) once its tests PR is merged. "+
-		"The label `%s` means a person must decide something: a PR of the use case was closed unmerged, or a gate failed its one retry (the comment says what to decide); the run skips the use case until the label is removed.\n",
+	return fmt.Sprintf("The characterization of use case **%s** (`gh optivem characterize`): its tests PR links here.\n\n"+
+		"The status follows the run: Tests In Progress while an agent works on the use case, Tests In Review while its tests PR waits for a review, Done (and closed) once its tests PR is merged. "+
+		"The label `%s` means a person must decide something: its tests PR was closed unmerged, or a gate failed its one retry (the comment says what to decide); the run skips the use case until the label is removed.\n",
 		useCaseID, statemachine.HumanLabel)
 }
 
@@ -145,14 +144,12 @@ func (a actions) openUseCaseTicket(ctx *statemachine.Context) statemachine.Outco
 
 	status := tracker.StatusTestsInProgress
 	ticket := ctx.GetString("ticket-id")
-	for _, prefix := range []string{CharacterizeSpecUnitPrefix, CharacterizeTestsUnitPrefix} {
-		r, err := a.pickReview().UnitReview(ticket, UseCaseUnit(prefix, id, ctx.GetString(CtxKeyUseCaseRedo)))
-		if err != nil {
-			return fail(fmt.Errorf("use case %s: %w", id, err))
-		}
-		if r.Status == statemachine.ReviewOpen {
-			status = tracker.StatusTestsInReview
-		}
+	r, err := a.pickReview().UnitReview(ticket, UseCaseUnit(id, ctx.GetString(CtxKeyUseCaseRedo)))
+	if err != nil {
+		return fail(fmt.Errorf("use case %s: %w", id, err))
+	}
+	if r.Status == statemachine.ReviewOpen {
+		status = tracker.StatusTestsInReview
 	}
 	if err := a.setUseCaseStatus(ctx, status); err != nil {
 		return fail(err)
@@ -161,7 +158,7 @@ func (a actions) openUseCaseTicket(ctx *statemachine.Context) statemachine.Outco
 }
 
 // setUseCaseStatus moves the current use case's ticket to status; a no-op
-// with no ticket in State (the use case diagram's PR has none).
+// with no ticket in State.
 func (a actions) setUseCaseStatus(ctx *statemachine.Context, status string) error {
 	handle := ctx.GetString(CtxKeyUseCaseIssueHandle)
 	if handle == "" {

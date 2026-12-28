@@ -212,28 +212,28 @@ simulators) that pin what the system does today, use case by use case, with no t
 and no system code change. `cover-system-behavior` stays the per-ticket cycle for later
 gaps. Entry point: `gh optivem characterize`.
 
-1. **Started once, stopped once.** `record-start-commits` records each system repo's
+1. **From the approved use cases.** `check-use-cases-approved` runs before the system
+   starts: without an approved use case diagram, or with no approved use case left to
+   do, the run fails and names the `kickoff` or `use-case` command to run first. The
+   definition of approved is kickoff's; kickoff knows nothing of `characterize`. No agent
+   writes the diagram or a narrative (optivem/gh-optivem#690).
+2. **Started once, stopped once.** `record-start-commits` records each system repo's
    start commit and the protected system paths, then the system starts; it is stopped
    only at the very end. Inner `START_SYSTEM` nodes are no-op probes.
-2. **Phase 0, diagrams.** `legacy-use-case-diagram-writer` writes the use case diagram,
-   the dependency diagram (`${use-cases-path}/dependencies.md`: a `flowchart LR` whose
-   `UC-A --> UC-B` edges mean B needs data A creates) and proposes the most important
-   use case. The human approves it or gives feedback.
-3. **Pilot, gated.** `order-pilot-use-cases`: the proposed use case plus its transitive
-   dependencies, in dependency order. Every step of every pilot use case is approved.
-4. **Scaling, ungated.** `order-scaling-use-cases`: every use case not done yet, same
-   steps, no approvals. Order is topological (ties by lower UC number); a cycle, an
-   edge to an undeclared id or a missing diagram is a hard error.
-5. **Per use case** (`characterize-use-case`): narrative (`legacy-use-case-narrative-writer`)
-   → `reorder-use-cases` (a newly found dependency that is not done yet goes first and
-   the current use case is deferred behind it) → criteria with ESCC
-   (`legacy-use-case-criteria-writer`) → `characterize-test-layers` (external → AT →
-   DSL → driver adapter, the existing wrappers, each run against the running system)
-   → `delete-use-case-criteria`. Every step commits
-   (`USE CASE NARRATIVE (<id>)`, `USE CASE CRITERIA (<id>)`, layer commits,
-   `CRITERIA DELETION (<id>)`). The characterization tests pass against the
-   unchanged system, so none is disabled. The diagrams and narratives
-   stay as requirements documentation; the tagged tests become the spec.
+3. **One use case per run.** `pick-next-use-case` takes the approved use case with the
+   highest priority and no tests, after the ones it depends on. A refused use case is
+   named, and one that depends on it is refused too. A dependency cycle or an edge to a
+   use case that is not in the diagram is a hard error.
+4. **Its tests** (`characterize-use-case`): `characterize-test-layers` on a review branch
+   (the external layer when the narrative has contract criteria, then the acceptance
+   tests, DSL and drivers by one agent, run against the running system) →
+   `delete-use-case-criteria`. Every step commits (layer commits, `CRITERIA DELETION
+   (<id>)`). The characterization tests pass against the unchanged system, so none is
+   disabled. The diagram and narratives stay as requirements documentation; the tagged
+   tests become the spec.
+5. **Reviewed in a pull request.** The run ends at the tests' pull request; its merge is
+   the approval and the next run goes on with the next use case. Suspicious behaviour of
+   the narrative gets `human` tickets linked from it.
 6. **Safety gate after every commit, and once at the end.** `verify-system-unchanged`
    runs `check-system-unchanged` (diff plus untracked files under the system paths
    since the start commit) and `check-no-assertion-removed` (test paths, contract tests
@@ -246,15 +246,10 @@ gaps. Entry point: `gh optivem characterize`.
    and simulators but not system code. When the fixer (or the external producer
    refresh) changed a stand-in, only the stand-ins are restarted:
    `gh optivem system start --restart --external-only`.
-8. **Feedback on approve.** Approve sites whose "rejected" edge loops back to a step set
-   `ask-for-changes: "true"`: a "no" asks "What should change?" and stores the answer as
-   State `feedback`, which the dispatcher renders into `${feedback-section}` of the redone
-   agent's prompt (empty when unset; a "yes" clears it). Approvals nested inside a redo
-   do not ask, so they leave the feedback alone.
-9. **Resume.** Re-running the command continues: done use cases are re-derived from the
-   files (a tagged acceptance test exists and the use case holds no criteria), and the
-   resume unit id of a layer is keyed per use case (`<parent>@<node>@UC-002`), so one
-   use case's completed layer does not skip another's.
+8. **Resume.** Re-running the command continues: done use cases are re-derived from the
+   merged pull requests and the files (a tagged acceptance test exists and the use case
+   holds no criteria), and the resume unit id of a layer is keyed per use case
+   (`<parent>@<node>@UC-002`), so one use case's completed layer does not skip another's.
 
 ## Spec-driven stages: executor, reviewer, approver
 

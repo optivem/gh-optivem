@@ -46,14 +46,16 @@ title: Browse Products
 ## Narrative
 
 A customer browses products.
+
+- UC-001.1: The products are listed.
 `
 
-// useCaseRepo is a git repo holding the two use case criteria files.
+// useCaseRepo is a git repo holding two use cases.
 func useCaseRepo(t *testing.T) string {
 	t.Helper()
 	return gitRepo(t, map[string]string{
-		"docs/use-cases/UC-001-browse-products/acceptance-criteria.md": useCaseWithoutESCC,
-		"docs/use-cases/UC-002-place-order/acceptance-criteria.md":     useCaseWithESCC,
+		"docs/use-cases/UC-001-browse-products.md": useCaseWithoutESCC,
+		"docs/use-cases/UC-002-place-order.md":     useCaseWithESCC,
 	})
 }
 
@@ -126,7 +128,7 @@ func TestStampUseCase_StampsESCC(t *testing.T) {
 	}
 }
 
-func TestStampUseCase_NoCriteriaFileYetHasNoESCC(t *testing.T) {
+func TestStampUseCase_UnknownUseCaseHasNoESCC(t *testing.T) {
 	root := useCaseRepo(t)
 	a := loopActions(root)
 	ctx := layerCtx(t, root, "UC-009", "write-use-case-criteria")
@@ -145,8 +147,7 @@ func TestRestampUseCase_PicksUpLateCriteria(t *testing.T) {
 	if out := stamp(a, ctx, "UC-001"); out.Err != nil || ctx.Get("ticket-has-escc") != false {
 		t.Fatalf("err=%v has-escc=%v", out.Err, ctx.Get("ticket-has-escc"))
 	}
-	// Late discovery: the criteria writer adds an ESCC section to UC-001.
-	p := filepath.Join(root, "docs", "use-cases", "UC-001-browse-products", "acceptance-criteria.md")
+	p := filepath.Join(root, "docs", "use-cases", "UC-001-browse-products.md")
 	escc := "\n## External System Contract Criteria\n\nExternal System: Clock\n  Shared (stub + real):\n    Given the time is 10:00\n    Then Clock returns 10:00\n"
 	if err := os.WriteFile(p, []byte(useCaseWithoutESCC+escc), 0o644); err != nil {
 		t.Fatal(err)
@@ -319,7 +320,7 @@ func TestStampUseCase_StampsCriteria(t *testing.T) {
 		t.Errorf("UC-002 scenario-criteria = %q", got)
 	}
 
-	// No criteria file yet: both keys unset, not the previous use case's.
+	// No file: both keys unset, not the previous use case's.
 	if out := stamp(a, ctx, "UC-009"); out.Err != nil {
 		t.Fatal(out.Err)
 	}
@@ -330,17 +331,22 @@ func TestStampUseCase_StampsCriteria(t *testing.T) {
 	}
 }
 
-// The folder layout's criteria file has no "Acceptance criteria" heading:
-// the whole file is the criteria, without front matter and ESCC.
-func TestStampUseCaseCriteria_FolderLayout(t *testing.T) {
+// A narrative as `gh optivem use-case` writes it has its criteria at the steps
+// they belong to: the writer gets the whole narrative, without front matter and
+// ESCC. Once the criteria are deleted there is nothing to write tests from.
+func TestStampUseCaseCriteria_CriteriaAtTheSteps(t *testing.T) {
 	ctx := statemachine.NewContext()
-	body := "---\nid: UC-004\ntitle: Pay\n---\n\n```gherkin\nFeature: Pay\n\n  @UC-004.1\n  Scenario: Pay an order\n    Then it is paid\n```\n\n## External System Contract Criteria\nExternal System: Bank\n"
-	stampUseCaseCriteria(ctx, "UC-004-pay/acceptance-criteria.md", body)
-	ac := ctx.GetString("acceptance-criteria")
-	if !strings.HasPrefix(ac, "```gherkin") || strings.Contains(ac, "id: UC-004") || strings.Contains(ac, "Bank") {
-		t.Errorf("acceptance-criteria = %q", ac)
+	head := "---\nid: UC-004\ntitle: Pay\n---\n\n# UC-004 Pay\n\n## Main scenario\n1. The customer pays.\n\n"
+	escc := "## External System Contract Criteria\nExternal System: Bank\n"
+	stampUseCaseCriteria(ctx, "UC-004-pay.md", head+"- UC-004.1: The order is paid.\n\n"+escc)
+	if got, want := ctx.GetString("acceptance-criteria"), "# UC-004 Pay\n\n## Main scenario\n1. The customer pays.\n\n- UC-004.1: The order is paid."; got != want {
+		t.Errorf("acceptance-criteria = %q, want %q", got, want)
 	}
-	if got := ctx.GetString(CtxKeyScenarioCriteria); got != "Pay an order => UC-004.1" {
+	if got := ctx.GetString(CtxKeyScenarioCriteria); got != "The order is paid. => UC-004.1" {
 		t.Errorf("scenario-criteria = %q", got)
+	}
+	stampUseCaseCriteria(ctx, "UC-004-pay.md", head+escc)
+	if _, ok := ctx.State["acceptance-criteria"]; ok {
+		t.Errorf("acceptance-criteria = %q without a criterion, want unset", ctx.GetString("acceptance-criteria"))
 	}
 }

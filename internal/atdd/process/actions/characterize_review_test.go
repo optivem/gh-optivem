@@ -78,7 +78,7 @@ func TestParseSuspiciousBehaviour(t *testing.T) {
 // the use case, the behaviour, the why and the question; a resumed run files
 // nothing twice; the links go to the tests PR's body.
 func TestFileSuspiciousBehaviour_FilesHumanTickets(t *testing.T) {
-	root := gitRepo(t, map[string]string{"docs/use-cases/UC-001-browse-products/acceptance-criteria.md": suspiciousSpec})
+	root := gitRepo(t, map[string]string{"docs/use-cases/UC-001-browse-products.md": suspiciousSpec})
 	filer := &fakeHumanTickets{}
 	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, HumanTickets: filer})
 	ctx := statemachine.NewContext()

@@ -347,8 +347,8 @@ var issueRef = regexp.MustCompile(`^(#?\d+|https?://\S+/issues/\d+)$`)
 // ClosedUnmerged implements statemachine.ReviewProbe: hand the unit to a
 // human. The review's Issue (characterize's use case ticket,
 // optivem/gh-optivem#312), else a ticket that names an issue, gets the
-// `human` label. A run without an issue (characterize's use case diagram,
-// under the ticket-id "characterize") labels the closed PR itself and
+// `human` label. A run without an issue (one under the ticket-id
+// "characterize" that names none) labels the closed PR itself and
 // comments on it what a person must decide, once: a PR already labelled is
 // left alone, so every later call just reports it.
 func (s Step) ClosedUnmerged(ticket string, r statemachine.Review) error {

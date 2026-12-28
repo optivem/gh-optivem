@@ -1760,33 +1760,28 @@ processes:
   #                          the system and stand-in paths; hard error (no
   #                          branch) on microservices, unresolved or
   #                          overlapping paths.
-  #   USE_CASE_DIAGRAM       first call only (optivem/gh-optivem#305): the
-  #                          agent writes the use case diagram from the source
-  #                          code, every use case with a proposed priority (no
-  #                          dependency diagram, no single pick), and the PO
-  #                          confirms it in a PR (the engine PR step, #299):
-  #                          the open PR is the request, the merge the
-  #                          approval; no terminal prompt. The call ends while
-  #                          the PR is open. A resumable unit with a review
-  #                          PR: a later call waits while the PR is open, and
-  #                          once it is merged skips the unit (the diagram is
-  #                          not written again) and goes on.
+  #   CHECK_USE_CASES_APPROVED  the use case diagram and the narratives come
+  #                          from kickoff and use-case, approved by the user
+  #                          there (optivem/gh-optivem#690); characterize only
+  #                          writes the tests. Hard error, before the system
+  #                          starts, when the diagram is not approved or no
+  #                          uncovered use case has an approved final
+  #                          narrative; the message names the command to run.
   #   PICK_USE_CASE          one use case per call (optivem/gh-optivem#306),
-  #                          picked in code: the highest-priority use case
-  #                          with no tests yet, after the uncovered use cases
-  #                          it depends on (the dependencies the specs added
-  #                          to the use case diagram, optivem/gh-optivem#307). No agent, no prompt; the first
-  #                          call after the diagram's merge is the pilot.
-  #                          None left: the call says every use case is
-  #                          covered and goes to the final safety gate (exit
-  #                          0).
-  #   CHARACTERIZE_USE_CASE  the picked use case: its spec PR and, once it is
-  #                          merged, its tests PR (optivem/gh-optivem#296):
-  #                          the open PR is the request, the merge the
-  #                          approval; no terminal prompt. The call ends at
-  #                          the PR it opens or finds open.
+  #                          picked in code: the approved use case with the
+  #                          highest priority and no tests yet, after the
+  #                          uncovered use cases it depends on. No agent, no
+  #                          prompt. One that is not approved is refused by
+  #                          name, with the command to run first. None left:
+  #                          the call says every use case is covered and goes
+  #                          to the final safety gate (exit 0).
+  #   CHARACTERIZE_USE_CASE  the picked use case: its tests PR
+  #                          (optivem/gh-optivem#296): the open PR is the
+  #                          request, the merge the approval; no terminal
+  #                          prompt. The call ends at the PR it opens or finds
+  #                          open.
   #   then the final safety gate and the system stop. The diagram and the
-  #   specs' narratives stay (the requirements documentation); each use case's
+  #   narratives stay (the requirements documentation); each use case's
   #   criteria are deleted in its tests PR, once its tests are green.
   characterize:
     name: "Characterize Legacy System"
@@ -1815,14 +1810,17 @@ processes:
         name: "Record System Start Commits"
 
       # What is already covered (optivem/gh-optivem#382): the use case
-      # diagram, the specs and the tagged acceptance tests, read into one
-      # coverage model (State coverage-baseline) before anything is proposed.
-      # A manual use case diagram outside ${use-cases-path} is moved there
-      # with git mv first, as kickoff does.
+      # diagram, the narratives and the tagged acceptance tests, read into one
+      # coverage model and printed.
       - id: READ_COVERAGE_BASELINE
         type: service-task
         action: read-coverage-baseline
         name: "Read the Coverage Baseline"
+
+      - id: CHECK_USE_CASES_APPROVED
+        type: service-task
+        action: check-use-cases-approved
+        name: "Check That the Use Cases Are Approved"
 
       # The only cold start of the run; every inner start-system is a no-op
       # health probe on the running system.
@@ -1835,44 +1833,17 @@ processes:
       # (optivem/gh-optivem#385): a red one is a regression or an intended
       # change, and only a person can tell, so the use case's ticket is
       # labelled human with that choice; the run goes on with the uncovered
-      # use cases. An intended change updates spec and test through a
+      # use cases. An intended change updates narrative and test through a
       # reviewed PR, never by removing an assertion.
       - id: CHECK_BASELINE_TESTS
         type: service-task
         action: check-baseline-tests
         name: "Run the Existing Tests; a Red One Goes to a Person"
 
-      # What to scan for use cases the baseline misses (optivem/gh-optivem#383):
-      # the system files changed since the last #characterize commit, or the
-      # whole system when there is none. A rerun with no change skips the
-      # diagram; a rerun with changes is a new diagram round (its own PR)
-      # whose writer adds only the new use cases (State coverage-gap).
-      - id: FIND_COVERAGE_GAP
-        type: service-task
-        action: find-coverage-gap
-        name: "Find the Coverage Gap"
-
-      - id: GATE_COVERAGE_GAP_LEFT
-        type: branch
-        binding: coverage-gap-left
-        name: "Anything to Scan for New Use Cases?"
-
-      # A resumable unit (driver resumableUnits) whose review PR the driver's
-      # review probe checks before it runs (characterize only). A gap round
-      # adds coverage-gap-round to its unit id (driver resumeUnitKeyState).
-      - id: USE_CASE_DIAGRAM
-        type: sub-flow
-        process: write-and-review-legacy-use-case-diagram
-        name: "Write the Use Case Diagram and Have It Confirmed in a PR"
-        params:
-          pr-title: "Characterize: use case diagram and priorities"
-          pr-body: "The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human; to have the diagram written again, close it and delete its branch, then run characterize again."
-          message: "#${ticket-id} ${issue-title} - USE CASE DIAGRAM"
-
       - id: PICK_USE_CASE
         type: service-task
         action: pick-next-use-case
-        name: "Pick the Highest-Priority Uncovered Use Case"
+        name: "Pick the First Approved Use Case Without Tests"
 
       - id: GATE_USE_CASE_LEFT
         type: branch
@@ -1900,13 +1871,10 @@ processes:
 
     sequence-flows:
       - {from: RECORD_START_COMMITS,   to: READ_COVERAGE_BASELINE}
-      - {from: READ_COVERAGE_BASELINE, to: START_SYSTEM}
+      - {from: READ_COVERAGE_BASELINE, to: CHECK_USE_CASES_APPROVED}
+      - {from: CHECK_USE_CASES_APPROVED, to: START_SYSTEM}
       - {from: START_SYSTEM,         to: CHECK_BASELINE_TESTS}
-      - {from: CHECK_BASELINE_TESTS, to: FIND_COVERAGE_GAP}
-      - {from: FIND_COVERAGE_GAP,    to: GATE_COVERAGE_GAP_LEFT}
-      - {from: GATE_COVERAGE_GAP_LEFT, to: USE_CASE_DIAGRAM, when: "coverage-gap-left == true"}
-      - {from: GATE_COVERAGE_GAP_LEFT, to: PICK_USE_CASE,    when: "coverage-gap-left == false"}
-      - {from: USE_CASE_DIAGRAM,      to: PICK_USE_CASE}
+      - {from: CHECK_BASELINE_TESTS, to: PICK_USE_CASE}
       - {from: PICK_USE_CASE,         to: GATE_USE_CASE_LEFT}
       - {from: GATE_USE_CASE_LEFT,    to: CHARACTERIZE_USE_CASE, when: "use-case-left == true"}
       - {from: GATE_USE_CASE_LEFT,    to: FINAL_SAFETY_GATE,     when: "use-case-left == false"}
@@ -1914,71 +1882,20 @@ processes:
       - {from: FINAL_SAFETY_GATE,    to: STOP_SYSTEM}
       - {from: STOP_SYSTEM,          to: CHARACTERIZE_END}
 
-  # The use case diagram of characterize and its review (optivem/gh-optivem#305):
-  # the writer, the safety gate on its working tree, then the engine PR step
-  # (open-review-pr, #299), which commits the diagram on a review branch, opens
-  # the PR and ends the call ("waiting for review"); a later call that reaches
-  # it again goes on once the PR is merged. The pr-title / pr-body / message
-  # params come from the calling node.
-  write-and-review-legacy-use-case-diagram:
-    name: "Write and Review Legacy Use Case Diagram"
-    start: WRITE_USE_CASE_DIAGRAM
-    nodes:
-      - id: WRITE_USE_CASE_DIAGRAM
-        type: sub-flow
-        process: write-legacy-use-case-diagram
-        name: "Write the Use Case Diagram"
-
-      # The writer added only the gap's use cases: the existing diagram
-      # entries, specs and tests are byte for byte unchanged
-      # (optivem/gh-optivem#384).
-      - id: CHECK_EXISTING_COVERAGE_UNCHANGED
-        type: service-task
-        action: check-existing-coverage-unchanged
-        name: "Check Existing Coverage Is Unchanged"
-
-      - id: SAFETY_GATE_USE_CASE_DIAGRAM
-        type: sub-flow
-        process: verify-system-unchanged
-        name: "Safety Gate"
-
-      - id: OPEN_REVIEW_PR
-        type: service-task
-        action: open-review-pr
-        name: "Open the Diagram PR and Wait for Its Merge"
-
-      - id: WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END
-        type: end-event
-        name: "Use Case Diagram Confirmed"
-
-    sequence-flows:
-      - {from: WRITE_USE_CASE_DIAGRAM,       to: CHECK_EXISTING_COVERAGE_UNCHANGED}
-      - {from: CHECK_EXISTING_COVERAGE_UNCHANGED, to: SAFETY_GATE_USE_CASE_DIAGRAM}
-      - {from: SAFETY_GATE_USE_CASE_DIAGRAM, to: OPEN_REVIEW_PR}
-      - {from: OPEN_REVIEW_PR,               to: WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END}
-
   # One use case of characterize (plan 20261110-1130, "Revised flow";
-  # optivem/gh-optivem#300, #296): two review units, each a resumable unit
-  # whose work goes to a PR from a short-lived branch through the engine PR
-  # step (optivem/gh-optivem#299); the merge is the approval, no terminal
-  # prompt. The driver's review probe checks each unit's PR before it runs:
-  # open -> the call waits; merged -> the merge is brought in and the unit
-  # skipped; closed unmerged -> handed to a person.
-  #
-  #   1. USE_CASE_SPEC: the spec (one agent: narrative, business rules with
-  #      their source evidence, acceptance criteria with the ESCC section,
-  #      dependencies, external systems, suspicious behaviour); the
-  #      dependencies it derives go into the use case diagram, and each use
-  #      case it depends on that has no spec yet is specced too
-  #      (optivem/gh-optivem#307) -> safety gate -> the spec PR;
-  #   2. USE_CASE_TESTS: on the use case's review branch, the test layers,
-  #      the `human` tickets for the behaviour the spec flagged as looking
-  #      wrong (the tests still pin it) and the
-  #      criteria deletion, each committed, then the tests PR (linking the
-  #      tickets).
+  # optivem/gh-optivem#296, #690), from its approved final narrative.
+  # USE_CASE_TESTS is a resumable unit whose work goes to a PR from a
+  # short-lived branch through the engine PR step (optivem/gh-optivem#299); the
+  # merge is the approval, no terminal prompt. The driver's review probe checks
+  # the PR before the unit runs: open -> the call waits; merged -> the merge is
+  # brought in and the unit skipped; closed unmerged -> handed to a person. On
+  # the use case's review branch: the test layers, the `human` tickets for the
+  # behaviour the narrative flags as looking wrong (the tests still pin it) and
+  # the criteria deletion, each committed, then the tests PR (linking the
+  # tickets).
   #
   # First, the use case's ticket (optivem/gh-optivem#312): an issue titled
-  # "Characterize <UC>", opened or the open one reused, linked from both PRs;
+  # "Characterize <UC>", opened or the open one reused, linked from the PR;
   # its native status follows the run (In progress while an agent works,
   # In review (tests) while a PR waits, Done once the tests PR is merged), and
   # a PR closed unmerged labels it `human`.
@@ -1991,22 +1908,12 @@ processes:
     name: "Characterize Use Case"
     start: OPEN_USE_CASE_TICKET
     nodes:
-      # Before the review units: the driver's review probe hands a closed
+      # Before the review unit: the driver's review probe hands a closed
       # PR to this ticket.
       - id: OPEN_USE_CASE_TICKET
         type: service-task
         action: open-use-case-ticket
         name: "Open the Use Case's Ticket (or Reuse It)"
-
-      # A resumable unit (driver resumableUnits) with a review PR.
-      - id: USE_CASE_SPEC
-        type: sub-flow
-        process: write-and-review-legacy-use-case-spec
-        name: "Write the Use Case Spec and Have It Reviewed in a PR"
-        params:
-          pr-title: "Characterize ${use-case-id}: spec"
-          pr-body: "The spec of use case ${use-case-id} (narrative, business rules with their source, acceptance criteria, dependencies, external systems, suspicious behaviour), written from the source code: what the system does today, quirks included. Merge this PR to approve it; characterize then writes the use case's tests against it in a tests PR. Edit the spec on the branch before merging to correct it. Close it unmerged to hand the run to a person; to have the spec written again, close it and delete its branch, then run characterize again.\n\nTicket: ${use-case-issue-url}"
-          message: "#${ticket-id} ${issue-title} - USE CASE SPEC (${use-case-id})"
 
       # A resumable unit (driver resumableUnits) with a review PR.
       - id: USE_CASE_TESTS
@@ -2019,100 +1926,13 @@ processes:
         name: "Use Case Characterized"
 
     sequence-flows:
-      - {from: OPEN_USE_CASE_TICKET, to: USE_CASE_SPEC}
-      - {from: USE_CASE_SPEC,  to: USE_CASE_TESTS}
+      - {from: OPEN_USE_CASE_TICKET, to: USE_CASE_TESTS}
       - {from: USE_CASE_TESTS, to: CHARACTERIZE_USE_CASE_END}
 
-  # The spec unit of one use case (optivem/gh-optivem#296): the spec writer,
-  # which also adds the dependencies it derives from the criteria to the use
-  # case diagram; then, one at a time, the spec of each use case it
-  # transitively depends on that has no spec yet (next-unspecced-dependency,
-  # optivem/gh-optivem#307: the loop ends, as each pass specs one use case and
-  # a pass that specs none fails); the safety gate on the working tree, then
-  # the engine PR step, which
-  # commits the spec on the unit's review branch (with the unit's resume
-  # trailers), opens the spec PR and ends the call. The pr-title / pr-body /
-  # message params come from the calling node. A use case an earlier spec PR
-  # already specced as a dependency is not specced again: no spec writer and
-  # no second spec PR (optivem/gh-optivem#340); the call goes on to its tests.
-  write-and-review-legacy-use-case-spec:
-    name: "Write and Review Legacy Use Case Spec"
-    start: CHECK_USE_CASE_SPECCED
-    nodes:
-      - id: CHECK_USE_CASE_SPECCED
-        type: service-task
-        action: check-use-case-specced
-        name: "Check Whether the Use Case Has a Spec"
-
-      - id: GATE_USE_CASE_SPECCED
-        type: branch
-        binding: use-case-specced
-        name: "Already Specced?"
-
-      - id: WRITE_SPEC
-        type: sub-flow
-        process: write-legacy-use-case-spec
-        name: "Write the Use Case Spec"
-        params:
-          use-case-id: ${use-case-id}
-
-      - id: NEXT_UNSPECCED_DEPENDENCY
-        type: service-task
-        action: next-unspecced-dependency
-        name: "Find a Dependency With No Spec Yet"
-
-      - id: GATE_DEPENDENCY_TO_SPEC
-        type: branch
-        binding: dependency-to-spec-left
-        name: "Dependency to Spec?"
-
-      - id: WRITE_DEPENDENCY_SPEC
-        type: sub-flow
-        process: write-legacy-use-case-spec
-        name: "Write the Dependency's Spec"
-        params:
-          use-case-id: ${dependency-to-spec}
-
-      # The spec writer added only this use case's spec (and its dependency
-      # lines): other use cases' specs, the existing diagram entries and the
-      # tests are byte for byte unchanged (optivem/gh-optivem#384).
-      - id: CHECK_EXISTING_COVERAGE_UNCHANGED
-        type: service-task
-        action: check-existing-coverage-unchanged
-        name: "Check Existing Coverage Is Unchanged"
-
-      - id: SAFETY_GATE_SPEC
-        type: sub-flow
-        process: verify-system-unchanged
-        name: "Safety Gate"
-
-      - id: OPEN_REVIEW_PR
-        type: service-task
-        action: open-review-pr
-        name: "Open the Spec PR and Wait for Its Merge"
-
-      - id: WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END
-        type: end-event
-        name: "Use Case Spec Approved"
-
-    sequence-flows:
-      - {from: CHECK_USE_CASE_SPECCED,    to: GATE_USE_CASE_SPECCED}
-      - {from: GATE_USE_CASE_SPECCED,     to: WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END, when: "use-case-specced == true"}
-      - {from: GATE_USE_CASE_SPECCED,     to: WRITE_SPEC,                when: "use-case-specced == false"}
-      - {from: WRITE_SPEC,                to: NEXT_UNSPECCED_DEPENDENCY}
-      - {from: NEXT_UNSPECCED_DEPENDENCY, to: GATE_DEPENDENCY_TO_SPEC}
-      - {from: GATE_DEPENDENCY_TO_SPEC,   to: WRITE_DEPENDENCY_SPEC,     when: "dependency-to-spec-left == true"}
-      - {from: GATE_DEPENDENCY_TO_SPEC,   to: CHECK_EXISTING_COVERAGE_UNCHANGED, when: "dependency-to-spec-left == false"}
-      - {from: CHECK_EXISTING_COVERAGE_UNCHANGED, to: SAFETY_GATE_SPEC}
-      - {from: WRITE_DEPENDENCY_SPEC,     to: NEXT_UNSPECCED_DEPENDENCY}
-      - {from: SAFETY_GATE_SPEC,          to: OPEN_REVIEW_PR}
-      - {from: OPEN_REVIEW_PR,   to: WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END}
-
-  # The tests unit of one use case (optivem/gh-optivem#296), after its spec PR
-  # is merged. START_REVIEW_BRANCH checks out the unit's review branch, so
+  # The tests unit of one use case (optivem/gh-optivem#296). START_REVIEW_BRANCH checks out the unit's review branch, so
   # every step below commits there (a resumed call checks it out again and
   # skips the layer units already committed on it). FILE_SUSPICIOUS_BEHAVIOUR
-  # files one `human` ticket per behaviour the spec flagged as looking wrong
+  # files one `human` ticket per behaviour the narrative flags as looking wrong
   # ("keep it, or file a Bug?"; never a `bug` label), before the criteria are
   # deleted. OPEN_TESTS_PR pushes the branch and opens the tests PR, linking
   # the tickets (its params are expanded on entry, after the filing).
@@ -2154,7 +1974,7 @@ processes:
         name: "Open the Tests PR and Wait for Its Merge"
         params:
           pr-title: "Characterize ${use-case-id}: tests"
-          pr-body: "The characterization tests of use case ${use-case-id} (external systems, acceptance tests, DSL, drivers), written from its merged spec; they pass against the unchanged system. Merge this PR to approve them; characterize then goes on with the next use case. Close it unmerged to hand the run to a person; to have the tests written again, close it and delete its branch, then run characterize again.\n\nBehaviour that looks wrong (pinned by the tests as the system does it today; a person decides: keep it, or file a Bug?):\n\n${suspicious-behaviour-links}\n\nTicket: ${use-case-issue-url}"
+          pr-body: "The characterization tests of use case ${use-case-id} (external systems, acceptance tests, DSL, drivers), written from its approved narrative; they pass against the unchanged system. Merge this PR to approve them; characterize then goes on with the next use case. Close it unmerged to hand the run to a person; to have the tests written again, close it and delete its branch, then run characterize again.\n\nBehaviour that looks wrong (pinned by the tests as the system does it today; a person decides: keep it, or file a Bug?):\n\n${suspicious-behaviour-links}\n\nTicket: ${use-case-issue-url}"
           pr-base: ${review-base}
           message: "#${ticket-id} ${issue-title} - USE CASE TESTS (${use-case-id})"
 
@@ -2411,7 +2231,7 @@ processes:
   # optivem/gh-optivem#309): external -> acceptance tests, each committing its
   # own work, then the safety gate. The external layer runs before the
   # acceptance tests so the stubs exist when they run: one stub and one
-  # contract test per external system the spec found (its ESCC), built once
+  # contract test per external system the narrative names (its ESCC), built once
   # and shared by every use case that uses it (optivem/gh-optivem#308:
   # resolve-external-system skips a system an earlier use case built). Each layer starts with
   # the use case's State re-derived (RESTAMP_*): the criteria file's ESCC and
@@ -5468,67 +5288,6 @@ processes:
     sequence-flows:
       - {from: EXECUTE_AGENT, to: MERGE_USE_CASES_END}
 
-  # Characterize (plan 20261110-1130, optivem/gh-optivem#305): the use case
-  # diagram from the source code, every use case with a proposed priority
-  # (read by pick-next-use-case); no dependencies (the specs add them,
-  # optivem/gh-optivem#307) and no single pick. `scope: none` like
-  # merge-use-cases: it writes only the use case spec, no code layer; the
-  # safety gate checks the system code after the commit.
-  write-legacy-use-case-diagram:
-    name: "Write Legacy Use Case Diagram"
-    start: EXECUTE_AGENT
-    nodes:
-      - id: EXECUTE_AGENT
-        type: sub-flow
-        process: execute-agent
-        name: "Dispatch the Agent"
-        params:
-          task-name: write-legacy-use-case-diagram
-          agent: legacy-use-case-diagram-writer
-          # test-agent tier: the use cases are the test contract; the PO
-          # confirms the diagram and its priorities by merging its review PR
-          # (write-and-review-legacy-use-case-diagram).
-          category: test-agent
-        scope: none
-
-      - id: WRITE_LEGACY_USE_CASE_DIAGRAM_END
-        type: end-event
-        name: "Use Case Diagram Written"
-
-    sequence-flows:
-      - {from: EXECUTE_AGENT, to: WRITE_LEGACY_USE_CASE_DIAGRAM_END}
-
-  # Characterize (optivem/gh-optivem#300): one use case's whole spec from the
-  # source code in one dispatch: the narrative, the business rules (each with
-  # its source evidence), the acceptance criteria with the ESCC section, the
-  # use case's dependencies on other use cases (it adds them to the use case
-  # diagram's dependencies section, optivem/gh-optivem#307) and the external
-  # systems it uses. `scope: none`
-  # like merge-use-cases (spec only, under the use cases dir).
-  # characterize-use-case deletes the criteria (delete-use-case-criteria) once
-  # the use case's tests are green.
-  write-legacy-use-case-spec:
-    name: "Write Legacy Use Case Spec"
-    start: EXECUTE_AGENT
-    nodes:
-      - id: EXECUTE_AGENT
-        type: sub-flow
-        process: execute-agent
-        name: "Dispatch the Agent"
-        params:
-          task-name: write-legacy-use-case-spec
-          agent: legacy-use-case-spec-writer
-          # test-agent tier: the spec is the test contract.
-          category: test-agent
-        scope: none
-
-      - id: WRITE_LEGACY_USE_CASE_SPEC_END
-        type: end-event
-        name: "Use Case Spec Written"
-
-    sequence-flows:
-      - {from: EXECUTE_AGENT, to: WRITE_LEGACY_USE_CASE_SPEC_END}
-
   # Characterize (optivem/gh-optivem#309): the acceptance test agent. One
   # dispatch per use case writes its acceptance tests, the DSL they speak and
   # the system driver adapters, from the use case's criteria and the system's
@@ -5587,8 +5346,8 @@ processes:
 
   # Characterization fixers (plan 20261110-1130, 2d), the characterize variant
   # of fix-unexpected-failing-tests / fix-unexpected-passing-tests. The system
-  # is the truth: the agent fixes the test, the criterion, the narrative or a
-  # stand-in, never the system, and never weakens an assertion. The write scope
+  # is the truth: the agent fixes the test or a stand-in, never the system or the
+  # approved narrative (optivem/gh-optivem#690), and never weakens an assertion. The write scope
   # therefore has no system-path (so AddSystemSurfaceScope adds no tier paths)
   # and no system-db-migration-path; it reads the system code. test-agent tier
   # (not human like the per-ticket fixers): a red characterization test is the
@@ -5617,7 +5376,7 @@ processes:
           agent: characterization-test-fixer
           category: test-agent
         read:  [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, external-system-stub, external-system-simulator, use-cases-path, system-path, common, common-domain]
-        write: [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, external-system-stub, external-system-simulator, use-cases-path, common, common-domain]
+        write: [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, external-system-stub, external-system-simulator, common, common-domain]
 
       - id: CHECK_STAND_INS_CHANGED
         type: service-task
@@ -5671,7 +5430,7 @@ processes:
           category: test-agent
           verify-failure-output: "none: the tests passed"
         read:  [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, external-system-stub, external-system-simulator, use-cases-path, system-path, common, common-domain]
-        write: [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, external-system-stub, external-system-simulator, use-cases-path, common, common-domain]
+        write: [at-test, ct-test, dsl-port, dsl-core, system-driver-port, system-driver-adapter, external-system-driver-port, external-system-driver-adapter, external-system-stub, external-system-simulator, common, common-domain]
 
       - id: CHECK_STAND_INS_CHANGED
         type: service-task

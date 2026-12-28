@@ -120,7 +120,7 @@ func handoffComment(gate, failure, decision, branch string) string {
 var handoffWriteLayers = []string{
 	"at-test", "ct-test", "dsl-port", "dsl-core", "system-driver-port", "system-driver-adapter",
 	"external-system-driver-port", "external-system-driver-adapter", "external-system-stub",
-	"external-system-simulator", "use-cases-path",
+	"external-system-simulator",
 }
 
 // errHandoffUnsafe means the safety checks failed: the run halts as before,

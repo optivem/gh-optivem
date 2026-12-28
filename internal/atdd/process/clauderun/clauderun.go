@@ -246,12 +246,6 @@ type Options struct {
 	// then renders as nothing.
 	Feedback string
 
-	// CoverageGap is characterize's gap brief for the use case diagram
-	// writer (optivem/gh-optivem#383): the use cases already covered, to
-	// keep, and on a rerun the system files to read. Rendered into
-	// ${coverage-gap-section}; empty on a first diagram of a blank slate.
-	CoverageGap string
-
 	// ParsedConcepts is the absolute path of the working file of an agent of
 	// the refine-ticket processes ("parsed_concepts" in ctx.State), its
 	// ${parsed-concepts}. Load-bearing: only registered when non-empty so an
@@ -1097,7 +1091,6 @@ func renderPrompt(opts Options) (string, error) {
 	// Always registered: empty (renders nothing) unless the story's test
 	// writer is re-dispatched as fix-story-weak-assertions with the check's
 	// finding (optivem/gh-optivem#369).
-	params["coverage-gap-section"] = renderCoverageGapSection(opts.CoverageGap)
 	params["test-check-section"] = renderTestCheckSection(opts.NodeParams["task-name"], opts.VerifyFailureOutput)
 	// Always registered: empty (renders nothing) unless the operator pointed
 	// the run at a reference implementation with --reference.
@@ -1598,15 +1591,6 @@ func renderFeedbackSection(feedback string) string {
 	return "### Operator feedback\n\n" +
 		"You are redoing this step: the operator reviewed your previous output and asked for changes. Your previous output is already committed. Apply this feedback and change nothing else.\n\n" +
 		strings.TrimSpace(feedback) + "\n"
-}
-
-// renderCoverageGapSection renders characterize's gap brief, or "" when
-// there is none.
-func renderCoverageGapSection(gap string) string {
-	if strings.TrimSpace(gap) == "" {
-		return ""
-	}
-	return "### Already covered\n\n" + strings.TrimSpace(gap) + "\n"
 }
 
 // renderTestCheckSection renders the weak-assertion finding the story's test

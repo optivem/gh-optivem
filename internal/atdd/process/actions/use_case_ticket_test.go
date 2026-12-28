@@ -91,10 +91,10 @@ func TestOpenUseCaseTicket_NewTicket(t *testing.T) {
 }
 
 // A later call reuses the open ticket with the exact title; with the use
-// case's spec PR open the ticket shows In review (tests).
+// case's tests PR open the ticket shows In review (tests).
 func TestOpenUseCaseTicket_ReusesTheOpenTicket(t *testing.T) {
 	tickets := &fakeUseCaseTickets{open: []UseCaseTicket{{Number: 7, Title: "Characterize UC-001", URL: "https://github.com/o/r/issues/7"}}}
-	review := &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeSpecUnitPrefix + "UC-001": statemachine.ReviewOpen}}
+	review := &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-001": statemachine.ReviewOpen}}
 	ctx, tr := openTicket(t, tickets, review)
 	if len(tickets.created) != 0 {
 		t.Errorf("created = %q, want none (the open ticket is reused)", tickets.created)
@@ -110,7 +110,7 @@ func TestOpenUseCaseTicket_ReusesTheOpenTicket(t *testing.T) {
 // The pick that finds a use case's tests PR merged moves its ticket to Done.
 func TestPickNextUseCase_MergedTestsPRMarksTicketDone(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
+	approveUseCases(t, root, useCaseDiagram("UC-001=2", "UC-002=1"))
 	tickets := &fakeUseCaseTickets{open: []UseCaseTicket{{Number: 8, Title: "Characterize UC-002", URL: "https://github.com/o/r/issues/8"}}}
 	tr := &useCaseStatusTracker{}
 	review := &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewMerged}}
@@ -137,7 +137,7 @@ func TestPickNextUseCase_MergedTestsPRMarksTicketDone(t *testing.T) {
 // once.
 func TestPickNextUseCase_CoveredUseCaseTicketIsDone(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
+	approveUseCases(t, root, useCaseDiagram("UC-001=2", "UC-002=1"))
 	tagUseCase(t, root, "UC-002")
 	tickets := &fakeUseCaseTickets{open: []UseCaseTicket{{Number: 8, Title: "Characterize UC-002", URL: "https://github.com/o/r/issues/8"}}}
 	tr := &useCaseStatusTracker{}
@@ -184,7 +184,7 @@ func TestGhUseCaseTickets(t *testing.T) {
 // the next one; with every uncovered use case waiting, none is left.
 func TestPickNextUseCase_SkipsUseCaseWaitingForAPerson(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
+	approveUseCases(t, root, useCaseDiagram("UC-001=2", "UC-002=1"))
 	human := UseCaseTicket{Number: 8, Title: "Characterize UC-002", URL: "https://github.com/o/r/issues/8", Labels: []string{UseCaseTicketLabel, statemachine.HumanLabel}}
 	tickets := &fakeUseCaseTickets{open: []UseCaseTicket{human}}
 	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Review: &fakePickReview{}, UseCaseTickets: tickets, Tracker: &useCaseStatusTracker{}})

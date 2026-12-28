@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/optivem/gh-optivem/internal/atdd/assets"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
@@ -570,13 +571,26 @@ func (a codeReader) Run(ctx context.Context, name string, vars map[string]string
 // fromCodeVar is the agent variable with that part, "" for a new product.
 const fromCodeVar = "from-code"
 
+// closingSections are what the final narrative of an existing system also has:
+// what a person has to look at, and how the external systems answer today.
+const closingSections = `
+End the narrative with these two sections, in this order, each only when there is something for it:
+
+- "## Suspicious behaviour": one bullet for each behaviour that looks wrong to you, as "- <behaviour>. Why: <one line>".
+- "## External System Contract Criteria": what each external system that this use case calls answers, as the code relies on it. Name it exactly as under "external-systems:" in gh-optivem.yaml. The format is this:
+
+`
+
+// esccFormat is the format of the contract criteria, shared with the stories.
+const esccFormat = "runtime/shared/escc-format.md"
+
 // draftsFromCode says, by agent, what it takes from the code.
 var draftsFromCode = map[string]string{
 	AgentDescriber:     "",
 	AgentContextWriter: "Take the users from what the code lets each kind of user do (roles, permissions, menus), and the external systems from the clients, adapters, messages and scheduled jobs in it. Name in your final message where in the code you found each external system. Keep the names of the description when it has them.",
 	AgentDiagramWriter: "Find the use cases through the entry points: pages, API endpoints, scheduled jobs and consumed messages. Entry points that serve one goal of the user are one use case. Code that no entry point reaches is none; name it in your final message.",
 	AgentShortWriter:   "Trace the use case from its entry points through the code to each outcome: the main steps, and what the code refuses or handles when something goes wrong. Its screens exist already, so add the line `screens: unchanged`, unless the feedback asks for a changed or new screen.",
-	AgentUseCaseWriter: "Complete the short narrative with the rules, limits, defaults, states and errors the code has, also where a rule below speaks of the mockup. Write one criterion for each path the code takes, with the values the code uses, seen from outside the system. Name behaviour that looks wrong to you in your final message, and still describe it as the code has it.",
+	AgentUseCaseWriter: "Complete the short narrative with the rules, limits, defaults, states and errors the code has, also where a rule below speaks of the mockup. Write one criterion for each path the code takes, with the values the code uses, seen from outside the system. Describe behaviour that looks wrong to you as the code has it.",
 }
 
 func (a codeReader) part(name string) (string, error) {
@@ -591,6 +605,13 @@ func (a codeReader) part(name string) (string, error) {
 	text := "## The system exists already\n\nIts source code is " + where + "Read what you need of it before you write, and never change it. The code is a source beside your inputs, so what it does is never invented. Describe what the system does today, not what it should do. Where a document says something else, follow the code and say so in your final message.\n"
 	if about != "" {
 		text += "\n" + about + "\n"
+	}
+	if name == AgentUseCaseWriter {
+		format, err := fs.ReadFile(assets.FS, esccFormat)
+		if err != nil {
+			return "", fmt.Errorf("kickoff: read %s: %w", esccFormat, err)
+		}
+		text += closingSections + string(format)
 	}
 	if name != AgentDiagramWriter {
 		return text, nil

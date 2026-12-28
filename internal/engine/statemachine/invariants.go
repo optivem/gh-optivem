@@ -132,7 +132,7 @@ func commitVerifiedViolations(proc *Process, node Node, rule string) []Violation
 	}
 	for _, pred := range preds {
 		pn := proc.Nodes[pred]
-		if isVerifyingPredecessor(pn, compileOnly) || isVerifiedTestCheck(proc, pn, compileOnly, 0) || isVerifiedPostGreenStep(proc, pn, 0) || isVerifiedPostRedStep(proc, pn) || isSpecWriter(pn) {
+		if isVerifyingPredecessor(pn, compileOnly) || isVerifiedTestCheck(proc, pn, compileOnly, 0) || isVerifiedPostGreenStep(proc, pn, 0) || isVerifiedPostRedStep(proc, pn) {
 			continue
 		}
 		out = append(out, Violation{
@@ -162,21 +162,6 @@ func isVerifyingPredecessor(pn Node, compileOnly bool) bool {
 		return true
 	}
 	return compileOnly && (isCallTo(pn, "start-system") || isCallTo(pn, "start-system-restart") || isCallTo(pn, "compile-tests"))
-}
-
-// specWriterProcesses are the writing-agent MIDs that write only the spec (the
-// use case diagram and the use case specs under the use cases dir), never
-// code a test could verify: their commits carry no verify.
-// All belong to the characterize flow (plan 20261110-1130), whose safety
-// gate checks the system code after every commit instead.
-var specWriterProcesses = map[string]bool{
-	"write-legacy-use-case-diagram": true,
-	"write-legacy-use-case-spec":    true,
-}
-
-// isSpecWriter reports whether pn calls a specWriterProcesses MID.
-func isSpecWriter(pn Node) bool {
-	return pn.Kind == SubFlow && specWriterProcesses[pn.Raw.Process]
 }
 
 // postGreenActions are the service-task actions of the post-green

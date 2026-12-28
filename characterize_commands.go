@@ -33,47 +33,43 @@ func newCharacterizeCmd() *cobra.Command {
 		Long: `Write a baseline of acceptance tests that pin how an existing system behaves
 today, without changing the system code. No ticket is needed.
 
-The run first reads what is already covered: the use case diagram, the
-use case specs and the acceptance tests tagged with their UC-NNN.M
-criteria, into one coverage model, and prints it. A hand-written use case
-diagram at docs/use-cases.md is moved into the use cases folder with git mv
-first (as kickoff does), with a message. Then it starts the system once, and:
+It starts from the use cases you approved. For each use case, by priority,
+approve its final narrative first:
 
-  1. First run only: an agent writes the use case diagram (docs/use-cases by
-     default, config key use-cases-path), every use case with a proposed
-     priority, and opens a pull request with it. The run stops there. Merge
-     the PR to confirm the use cases and their priorities (edit them on the
-     branch first to change them); run the command again to go on.
-  2. One use case per run: the highest-priority use case with no tests yet
-     (a use case goes after the uncovered ones it depends on), picked by
-     the command itself. The first one is the pilot. When every use case
-     has tests, the run says so and exits 0. Per use case, two pull
-     requests, each from a short-lived branch with the use case id in its
-     title; the merge is the approval, there is no terminal prompt. Each
-     use case has a ticket, an issue titled "Characterize <UC>" (labelled
-     characterize; opened by the first run on it, reused while open),
-     linked from both PRs; its status follows the run: Tests In Progress
-     while an agent works, Tests In Review while a PR waits, Done (and
-     closed) once the tests PR is merged.
-     - the spec PR: one agent writes the spec (narrative, business rules,
-       acceptance criteria, dependencies, external systems, suspicious
-       behaviour). The dependencies it derives from the criteria go into
-       the use case diagram, and each use case it depends on that has no
-       spec yet is specced in the same PR. The run stops there; merge it
-       and run again.
-     - the tests PR: the acceptance tests (external systems, acceptance
-       tests, DSL, drivers) until they pass against the running system, and
-       the criteria deletion (the tagged tests are the
-       specification; 'gh optivem spec generate' renders them readable).
-       Behaviour the agent finds suspicious is still pinned by the tests;
-       each one gets a ticket labelled human ("keep it, or file a Bug?"),
-       linked from the tests PR. The run stops there; merge it and run
-       again: the next run picks the next use case.
-     Close a PR unmerged to hand the run to a person (the use case's
-     ticket is labelled human); to have its work done again, close it, delete its branch and run again.
+  gh optivem kickoff --existing-system   # the use cases, with their priorities
+  gh optivem use-case UC-NNN             # one use case, up to its final narrative
 
-The diagram and the specs' narratives stay as the requirements
-documentation. Every step on a review branch commits, with messages like
+The run reads the use case diagram, the narratives and the acceptance tests
+tagged with their UC-NNN.M criteria, and prints what is covered. Then it takes
+one use case: the approved one with the highest priority that has no tests yet.
+A use case it depends on goes first, and one without a usable priority goes
+after the others. It never writes the diagram or a narrative.
+
+A use case without an approved final narrative is refused, with the command to
+run first, and so is one that depends on it. The run goes on with the next
+approved use case. With none left it fails, before it starts the system. When
+every use case has tests, the run says so and exits 0.
+
+For its use case the run writes the acceptance tests (external systems,
+acceptance tests, DSL, drivers) until they pass against the running system, and
+deletes the acceptance criteria from the narrative: the tagged tests are the
+specification ('gh optivem spec generate' renders them readable). It opens one
+pull request with both and stops there. The merge is the approval, there is no
+terminal prompt. Merge it and run the command again for the next use case.
+
+  - Behaviour that the narrative lists as suspicious is still pinned by the
+    tests. Each one gets a ticket labelled human ("keep it, or file a Bug?"),
+    linked from the PR.
+  - The use case has a ticket, an issue titled "Characterize <UC>" (labelled
+    characterize; opened by the first run on it, reused while open), linked
+    from the PR. Its status follows the run: Tests In Progress while an agent
+    works, Tests In Review while the PR waits, Done (and closed) once it is
+    merged.
+  - Close the PR unmerged to hand the use case to a person (its ticket is
+    labelled human). To have its work done again, close the PR, delete its
+    branch and run again.
+
+Every step commits, with messages like
 "#characterize Characterize legacy system - ACCEPTANCE TESTS (UC-001)".
 
 One retry per gate: a fix loop (tests that will not pass, agent output or a
@@ -113,7 +109,8 @@ stdout, and the exit code tells the outcome:
                                      labelled human, "gate" names the gate,
                                      "branch" holds the unfinished work
   exit 1  "result":"failed"          "failed_step" (when a step can be named) and
-                                     "error"; also setup failures (preflight, config)
+                                     "error"; also setup failures (preflight, config),
+                                     and no use case left that is approved
   exit 2  "result":"needs-approval"  an approval gate needs a human: "gate" (and its
                                      "question") name it; re-run to resume
 
@@ -126,8 +123,7 @@ Monolith and multitier projects only.`,
   gh optivem characterize --workspace /abs/path/to/workspace
   gh optivem -c ./myrepo-multitier.yaml characterize
   gh optivem characterize --headless          # run each agent as claude -p
-  gh optivem characterize --headless --approve   # approve the checkpoint the run is waiting at
-  gh optivem characterize --headless --feedback "name the actor Customer, not User"`,
+  gh optivem characterize --headless --approve   # approve the checkpoint the run is waiting at`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			exitIfComponentKind("gh optivem characterize", "it writes acceptance tests against a running system, and a component project has no system")

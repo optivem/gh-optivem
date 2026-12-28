@@ -231,7 +231,9 @@ For an existing system with few or no acceptance tests, `gh optivem characterize
 gh optivem characterize
 ```
 
-An agent first writes the use case diagram and a use case dependency diagram and proposes the most important use case. That use case and the ones it depends on (the pilot) are done with your approval at each step: narrative, acceptance criteria, then tests that pass against the running system. The remaining use cases follow unattended, in dependency order. After every commit the run checks that no system code changed and no test assertion was removed, and halts if either did. Re-run the command to resume. Details in [docs/cli-reference.md](docs/cli-reference.md#legacy-baseline-characterize).
+It starts from the use cases you approved: `gh optivem kickoff --existing-system` lists them with their priorities, and `gh optivem use-case UC-001` takes one up to its final narrative. Each run then takes the approved use case with the highest priority that has no tests yet (one it depends on goes first), writes its tests until they pass against the running system, and opens a pull request with them. Merge it and run the command again for the next one. A use case without an approved final narrative is refused, and the message names the command to run first.
+
+After every commit the run checks that no system code changed and no test assertion was removed, and halts if either did. Details in [docs/cli-reference.md](docs/cli-reference.md#legacy-baseline-characterize).
 
 # ATDD AI Implementation
 

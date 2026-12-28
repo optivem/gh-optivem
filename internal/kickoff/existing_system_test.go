@@ -293,6 +293,11 @@ func TestExistingSystem_NarrativesAreDraftedFromTheCode(t *testing.T) {
 					t.Errorf("%s got %q", agent, got)
 				}
 			}
+			for _, want := range []string{"## Suspicious behaviour", "## External System Contract Criteria", "External System: ERP"} {
+				if got := a.vars[AgentUseCaseWriter][fromCodeVar]; strings.Contains(got, want) != existing {
+					t.Errorf("the final narrative's agent: %q asked for = %v, want %v", want, !existing, existing)
+				}
+			}
 			if slices.Contains(a.ran, AgentPrototyper) {
 				t.Errorf("no screen changes, so no mockup: %v", a.ran)
 			}

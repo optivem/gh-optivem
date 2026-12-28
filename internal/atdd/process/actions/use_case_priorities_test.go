@@ -11,6 +11,7 @@ import (
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // useCaseDiagram renders a use-cases.md whose diagram declares each use case
@@ -30,7 +31,7 @@ func useCaseDiagram(prios ...string) string {
 // whose priorities table holds rows verbatim.
 func diagramWith(ids, rows []string) string {
 	var b strings.Builder
-	b.WriteString("# Use cases\n\n| Entry point | Use case |\n|---|---|\n| GET /x | UC-099 |\n\n## Orders\n\n```mermaid\nflowchart LR\n")
+	b.WriteString("# Use cases\n\n## Orders\n\n```mermaid\nflowchart LR\n")
 	for _, id := range ids {
 		fmt.Fprintf(&b, "    %s([%s Title])\n", id, id)
 	}
@@ -38,43 +39,76 @@ func diagramWith(ids, rows []string) string {
 	for _, r := range rows {
 		b.WriteString(r + "\n")
 	}
-	b.WriteString("\n## Notes\n\n| UC-009 | Not a priority row | 1 | ignored |\n")
 	return b.String()
 }
 
-func TestParseUseCasePriorities(t *testing.T) {
-	ps, err := ParseUseCasePriorities(useCaseDiagram("UC-001=2", "UC-002=1"))
-	if err != nil {
-		t.Fatal(err)
+// withDependencies adds the dependencies section with the given edges
+// ("UC-A>UC-B": UC-B needs data UC-A creates).
+func withDependencies(diagram string, edges ...string) string {
+	var b strings.Builder
+	b.WriteString(diagram + "\n## Use case dependencies\n\n```mermaid\nflowchart LR\n")
+	for _, e := range edges {
+		from, to, _ := strings.Cut(e, ">")
+		b.WriteString("    " + from + " -->|\"needs it\"| " + to + "\n")
 	}
-	if len(ps) != 2 || ps[0] != (UseCasePriority{ID: "UC-001", Title: "Use case UC-001", Priority: 2}) || ps[1].Priority != 1 {
-		t.Errorf("priorities = %+v", ps)
-	}
-	for name, c := range map[string]struct{ content, wantErr string }{
-		"no section":  {"# Use cases\n", "no \"## Use case priorities\" section"},
-		"empty table": {"## Use case priorities\n\n| Use case | Title | Priority | Why |\n|---|---|---|---|\n", "lists no use case"},
-		"duplicate":   {useCaseDiagram("UC-001=1", "UC-001=2"), "UC-001 is listed twice"},
-		"no diagram":  {"## Use case priorities\n\n| UC-001 | T | 1 | x |\n", "no use case diagram"},
-		// Cross-check against the diagram.
-		"missing from table": {diagramWith([]string{"UC-001", "UC-002"}, []string{"| UC-001 | T | 1 | x |"}), "UC-002 of the use case diagram have no row"},
-		"not in diagram":     {diagramWith([]string{"UC-001"}, []string{"| UC-001 | T | 1 | x |", "| UC-003 | T | 2 | x |"}), "UC-003 is in the"},
+	b.WriteString("```\n")
+	return b.String()
+}
+
+// The order is by priority; a use case without a usable one comes after the
+// others, by number, and is named. Dependencies go first in both.
+func TestUseCaseList_Order(t *testing.T) {
+	for name, tc := range map[string]struct {
+		diagram string
+		order   string
+		notes   []string
+	}{
+		"by priority":  {useCaseDiagram("UC-001=3", "UC-002=1", "UC-003=2", "UC-004=2"), "UC-002 UC-003 UC-004 UC-001", nil},
+		"some without": {useCaseDiagram("UC-001=", "UC-002=high", "UC-003=2", "UC-004=0"), "UC-003 UC-001 UC-002 UC-004", []string{"\"high\" of UC-002", "\"0\" of UC-004", "after the others: UC-001, UC-002, UC-004"}},
+		"none":         {diagramWith([]string{"UC-010", "UC-002"}, nil), "UC-002 UC-010", []string{"No use case has a priority"}},
+		"dependency":   {withDependencies(useCaseDiagram("UC-001=1", "UC-002=2", "UC-003="), "UC-003>UC-001"), "UC-003 UC-001 UC-002", []string{"after the others: UC-003"}},
 	} {
-		if _, err := ParseUseCasePriorities(c.content); err == nil || !strings.Contains(err.Error(), c.wantErr) {
-			t.Errorf("%s: err = %v, want %q", name, err, c.wantErr)
+		t.Run(name, func(t *testing.T) {
+			l, err := parseUseCaseList(tc.diagram)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(l.order(nil), " "); got != tc.order {
+				t.Errorf("order = %s, want %s", got, tc.order)
+			}
+			if len(l.notes) != len(tc.notes) {
+				t.Fatalf("notes = %q, want %d", l.notes, len(tc.notes))
+			}
+			for i, want := range tc.notes {
+				if !strings.Contains(l.notes[i], want) {
+					t.Errorf("note %q lacks %q", l.notes[i], want)
+				}
+			}
+		})
+	}
+	for want, edges := range map[string][]string{
+		"dependency cycle: UC-001 --> UC-002 --> UC-001": {"UC-001>UC-002", "UC-002>UC-001"},
+		"UC-001 depends on UC-009":                       {"UC-009>UC-001"},
+	} {
+		if _, err := parseUseCaseList(withDependencies(useCaseDiagram("UC-001=1", "UC-002=2"), edges...)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
 		}
 	}
 }
 
-// A use case row that does not parse is an error naming the row, never
-// skipped (a skipped row would drop its use case from the baseline).
-func TestParseUseCasePriorities_BadRowIsAnError(t *testing.T) {
-	for _, prio := range []string{"P1", "high", "1.5", "", "0", "-1"} {
-		row := "| UC-002 | Place Order | " + prio + " | why |"
-		content := diagramWith([]string{"UC-001", "UC-002"}, []string{"| UC-001 | Browse | 1 | why |", row})
-		_, err := ParseUseCasePriorities(content)
-		if err == nil || !strings.Contains(err.Error(), row) {
-			t.Errorf("priority %q: err = %v, want an error naming the row %q", prio, err, row)
-		}
+// The list as kickoff writes it, with the sections it keeps, reads without a
+// note.
+func TestUseCaseList_KickoffsOwnForm(t *testing.T) {
+	list := spec.ParseUseCaseList("# Use cases\n\n| Use case | Area | Who | External systems |\n|---|---|---|---|\n| UC-001 Place Order | Orders | Customer | None |\n| UC-002 Browse | Orders | Customer | None |\n\n## Use case priorities\n\n| Use case | Title | Priority | Why |\n|---|---|---|---|\n| UC-001 | Place Order | 2 | money |\n| UC-002 | Browse | 1 | first |\n\n## Use case dependencies\n\n```mermaid\nflowchart LR\n    UC-001[\"Place Order\"]\n    UC-002[\"Browse\"]\n    UC-001 -->|\"orders\"| UC-002\n```\n")
+	if len(list.Problems) > 0 {
+		t.Fatal(list.Problems)
+	}
+	l, err := parseUseCaseList(list.Render(spec.SystemContext{Users: []spec.SystemContextEntry{{Name: "Customer"}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(l.order(nil), " "); got != "UC-001 UC-002" || len(l.notes) != 0 || l.deps.Titles["UC-002"] != "Browse" {
+		t.Errorf("order = %s, notes = %q, titles = %v", got, l.notes, l.deps.Titles)
 	}
 }
 
@@ -130,7 +164,7 @@ func tagUseCase(t *testing.T, root, id string) {
 // only about the picked one's tests PR.
 func TestPickNextUseCase_ByPriorityThenSkipsCovered(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=3", "UC-002=1", "UC-003=2", "UC-004=2"))
+	approveUseCases(t, root, useCaseDiagram("UC-001=3", "UC-002=1", "UC-003=2", "UC-004=2"))
 	review := &fakePickReview{}
 	if got, _ := pick(t, root, review); got != "UC-002" {
 		t.Errorf("picked %q, want UC-002 (priority 1)", got)
@@ -148,7 +182,7 @@ func TestPickNextUseCase_ByPriorityThenSkipsCovered(t *testing.T) {
 // the merge is brought in and the next one is picked.
 func TestPickNextUseCase_MergedTestsPRIsCovered(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
+	approveUseCases(t, root, useCaseDiagram("UC-001=2", "UC-002=1"))
 	review := &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewMerged}}
 	review.onMerge = func(string) { tagUseCase(t, root, "UC-002") }
 	if got, _ := pick(t, root, review); got != "UC-001" {
@@ -162,7 +196,7 @@ func TestPickNextUseCase_MergedTestsPRIsCovered(t *testing.T) {
 	// (optivem/gh-optivem#352).
 	// An open tests PR keeps its use case picked (the tests unit waits on it).
 	root = useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
+	approveUseCases(t, root, useCaseDiagram("UC-001=2", "UC-002=1"))
 	review = &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewOpen}}
 	if got, _ := pick(t, root, review); got != "UC-002" {
 		t.Errorf("picked %q, want UC-002 (its tests PR is still open)", got)
@@ -172,7 +206,7 @@ func TestPickNextUseCase_MergedTestsPRIsCovered(t *testing.T) {
 // An uncovered dependency goes first, whatever its priority.
 func TestPickNextUseCase_DependencyFirst(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", withDependencies(useCaseDiagram("UC-001=3", "UC-002=1", "UC-003=4"), "UC-003>UC-002"))
+	approveUseCases(t, root, withDependencies(useCaseDiagram("UC-001=3", "UC-002=1", "UC-003=4"), "UC-003>UC-002"))
 	if got, _ := pick(t, root, &fakePickReview{}); got != "UC-003" {
 		t.Errorf("picked %q, want UC-003 (UC-002 needs it)", got)
 	}
@@ -181,7 +215,7 @@ func TestPickNextUseCase_DependencyFirst(t *testing.T) {
 // A call with every use case covered says so and picks nothing.
 func TestPickNextUseCase_AllCovered(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=1", "UC-002=2"))
+	approveUseCases(t, root, useCaseDiagram("UC-001=1", "UC-002=2"))
 	tagUseCase(t, root, "UC-001")
 	tagUseCase(t, root, "UC-002")
 	review := &fakePickReview{}
@@ -197,19 +231,6 @@ func TestPickNextUseCase_AllCovered(t *testing.T) {
 	}
 }
 
-func TestPickNextUseCase_Errors(t *testing.T) {
-	root := useCaseRepo(t)
-	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Review: &fakePickReview{}})
-	if out := a.pickNextUseCase(statemachine.NewContext()); out.Err == nil || !strings.Contains(out.Err.Error(), "use-cases.md not found") {
-		t.Errorf("no diagram: err = %v", out.Err)
-	}
-	// A use case file the priorities table does not list.
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=1"))
-	if out := a.pickNextUseCase(statemachine.NewContext()); out.Err == nil || !strings.Contains(out.Err.Error(), "UC-002") {
-		t.Errorf("undeclared use case: err = %v", out.Err)
-	}
-}
-
 // Fix (optivem/gh-optivem#306 review): a run that crashed mid-tests left the
 // use case's review branch checked out, with its tagged tests committed on
 // it. The re-run resumes that use case (it is not covered: its tests are not
@@ -218,7 +239,7 @@ func TestPickNextUseCase_Errors(t *testing.T) {
 // priority again.
 func TestPickNextUseCase_ResumesTheCheckedOutReviewBranch(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=1", "UC-002=2"))
+	approveUseCases(t, root, useCaseDiagram("UC-001=1", "UC-002=2"))
 	commitAll(t, root, "diagram")
 	base := strings.TrimSpace(runGit(t, root, "rev-parse", "--abbrev-ref", "HEAD"))
 	origin := filepath.Join(t.TempDir(), "origin.git")

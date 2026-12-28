@@ -20,7 +20,6 @@ const (
 	interactiveSuffixPath = "runtime/shared/interactive-suffix.md"
 	headlessSuffixPath    = "runtime/shared/headless-no-ask.md"
 	touchListPath         = "runtime/shared/green-touch-list.md"
-	esccFormatPath        = "runtime/shared/escc-format.md"
 )
 
 // sharedPreamble is the universal ticket-vars + don't-commit/summarise block
@@ -53,7 +52,6 @@ var (
 	interactiveSuffix = mustReadAsset(interactiveSuffixPath)
 	headlessSuffix    = mustReadAsset(headlessSuffixPath)
 	touchList         = mustReadAsset(touchListPath)
-	esccFormat        = mustReadAsset(esccFormatPath)
 )
 
 // greenImplementers are the GREEN-phase implementer agents. They — and only
@@ -67,15 +65,6 @@ var greenImplementers = map[string]bool{
 	"external-system-driver-adapter-implementer": true,
 	"external-system-stub-implementer":           true,
 	"external-system-real-simulator-implementer": true,
-}
-
-// esccFormatWriters are the agents that author an External System Contract
-// Criteria section themselves (plan 20261110-1130: the characterize flow's
-// use case spec writer, which has no ticket to take the section from). They get
-// the pinned escc-format.md chunk appended after the body, so the format has
-// one source instead of a copy in the prompt.
-var esccFormatWriters = map[string]bool{
-	"legacy-use-case-spec-writer": true,
 }
 
 func mustReadAsset(path string) string {
@@ -223,9 +212,6 @@ func (s *AgentSet) Prompt(name string) (string, error) {
 		prompt += touchList + "\n\n"
 	}
 	prompt += body
-	if esccFormatWriters[name] {
-		prompt += "\n\n" + esccFormat
-	}
 	return prompt + "\n", nil
 }
 

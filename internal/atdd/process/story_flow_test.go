@@ -152,7 +152,7 @@ func runStoryScripted(t *testing.T, script storyScript, kind string, setup func(
 		w.status = tracker.StatusReady
 	}
 	step := prstep.Step{Repo: w.repo, Host: w.host}
-	b := &charBinder{sc: sc, run: w.run, specced: map[string]bool{}}
+	b := &charBinder{sc: sc, run: w.run}
 	realGates := gates.New()
 	gates.RegisterAll(realGates, gates.Deps{})
 	realActions := actions.New()

@@ -1,9 +1,7 @@
 package actions
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,151 +12,163 @@ import (
 	"github.com/optivem/gh-optivem/internal/spec"
 )
 
-// Use case priorities of the characterize flow (optivem/gh-optivem#305): the
-// use case diagram writer lists every use case with a proposed priority in the
-// use case diagram (spec.UseCaseDiagramFile), and the product owner confirms
-// them by merging the diagram's review PR. pick-next-use-case then picks the
-// use case of each call by that priority (use_case_pick.go).
+// The use cases characterize works through come from the approved use case
+// diagram (spec.UseCaseDiagramFile), which kickoff makes and keeps
+// (optivem/gh-optivem#690): the use cases of its areas, with the priorities and
+// the dependencies of the use cases that had them before kickoff.
 //
-// Priorities format (the legacy-use-case-diagram-writer prompt documents the
-// same): a `## Use case priorities` heading followed by a Markdown table whose
-// rows read
-//
-//	| UC-001 | Place Order | 1 | <why> |
-//
-// (use case id, title, priority, reason; 1 is the most important; the header
-// and separator rows are skipped). Every use case of the diagram (the `UC-NNN`
-// ids in the diagrams of all its areas, read by spec.ParseUseCaseDiagram)
-// appears exactly once, and the table names no other; a row that starts with a use case id but does not parse (priority
-// "P1", "high", "1.5", blank) is an error, never skipped: a dropped row would
-// drop its use case from the baseline.
+// A priority is a whole number from 1, the most important. A use case with
+// another priority, or with none, comes after the ones that have one, by its
+// number; the notes name it.
 
-// useCasePrioritiesHeading starts the priorities section of the use case diagram.
-const useCasePrioritiesHeading = spec.UseCasePrioritiesHeading
-
-var (
-	priorityRow     = regexp.MustCompile(`^\s*\|\s*(UC-\d+)\s*\|([^|]*)\|\s*(\d+)\s*\|`)
-	useCaseRowStart = regexp.MustCompile(`^\s*\|\s*UC-`)
-	markdownHeading = regexp.MustCompile(`^#{1,6}\s`)
-	useCaseID       = regexp.MustCompile(`\bUC-\d+\b`)
-)
-
-// UseCasePriority is one row of the priorities table.
-type UseCasePriority struct {
-	ID       string
-	Title    string
-	Priority int
+// useCaseList is what characterize reads from the use case diagram.
+type useCaseList struct {
+	// deps are the use cases of the diagram, with their titles and dependencies.
+	deps spec.Dependencies
+	// priority holds the use cases that have a usable one.
+	priority map[string]int
+	// notes say what of the priorities and dependencies does not count.
+	notes []string
 }
 
-// ParseUseCasePriorities reads the priorities table from the use case diagram's
-// content. A missing section, an empty table, a use case row that does not
-// parse, a use case listed twice, a diagram use case missing from the table,
-// a table row whose use case is not in the diagram, and a use case in no area
-// or in more than one are errors.
-func ParseUseCasePriorities(content string) ([]UseCasePriority, error) {
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	out, err := parsePriorityTable(lines)
-	if err != nil {
-		return nil, err
-	}
-	diagram := spec.ParseUseCaseDiagram(content)
-	drawn := diagram.UseCases()
-	switch {
-	case !diagram.HasDiagram:
-		return nil, fmt.Errorf("no use case diagram (mermaid block)")
-	case len(drawn) == 0:
-		return nil, fmt.Errorf("the use case diagram (mermaid blocks) names no use case (UC-NNN)")
-	}
-	listed := map[string]bool{}
-	for _, p := range out {
-		listed[p.ID] = true
-		if !slices.Contains(drawn, p.ID) {
-			return nil, fmt.Errorf("use case %s is in the %q table but not in the use case diagram", p.ID, useCasePrioritiesHeading)
-		}
-	}
-	var missing []string
-	for _, id := range drawn {
-		if !listed[id] {
-			missing = append(missing, id)
-		}
-	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("use case(s) %s of the use case diagram have no row in the %q table", strings.Join(missing, ", "), useCasePrioritiesHeading)
-	}
-	if problems := diagram.Problems(); len(problems) > 0 {
-		return nil, fmt.Errorf("the areas of the use case diagram are wrong: %s", strings.Join(problems, "; "))
-	}
-	return out, nil
-}
+var wholeNumber = regexp.MustCompile(`^[0-9]+$`)
 
-// parsePriorityTable reads the rows of the priorities section.
-func parsePriorityTable(lines []string) ([]UseCasePriority, error) {
-	var out []UseCasePriority
-	seen := map[string]bool{}
-	in, found := false, false
-	for _, line := range lines {
-		if strings.EqualFold(strings.TrimSpace(line), useCasePrioritiesHeading) {
-			in, found = true, true
-			continue
-		}
-		if !in {
-			continue
-		}
-		if markdownHeading.MatchString(line) {
-			break
-		}
-		if !useCaseRowStart.MatchString(line) {
-			continue
-		}
-		m := priorityRow.FindStringSubmatch(line)
-		if m == nil {
-			return nil, fmt.Errorf("the %q row %q does not parse: want | UC-NNN | <title> | <priority, a whole number from 1> | <why> |", useCasePrioritiesHeading, strings.TrimSpace(line))
-		}
-		p, err := strconv.Atoi(m[3])
-		if err != nil || p < 1 {
-			return nil, fmt.Errorf("the %q row %q: priority %q is not a whole number from 1", useCasePrioritiesHeading, strings.TrimSpace(line), m[3])
-		}
-		if seen[m[1]] {
-			return nil, fmt.Errorf("use case %s is listed twice under %q", m[1], useCasePrioritiesHeading)
-		}
-		seen[m[1]] = true
-		out = append(out, UseCasePriority{ID: m[1], Title: strings.TrimSpace(m[2]), Priority: p})
-	}
-	if !found {
-		return nil, fmt.Errorf("no %q section", useCasePrioritiesHeading)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("the %q table lists no use case", useCasePrioritiesHeading)
-	}
-	return out, nil
-}
-
-// loadUseCasePriorities reads the priorities from the use case diagram in dir.
-func loadUseCasePriorities(dir string) ([]UseCasePriority, error) {
+// loadUseCaseList reads the use case diagram in dir. A missing file is an
+// fs.ErrNotExist error.
+func loadUseCaseList(dir string) (useCaseList, error) {
 	file := filepath.Join(dir, spec.UseCaseDiagramFile)
 	data, err := os.ReadFile(file)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("use case diagram %s not found; the use case diagram writer writes it", file)
-		}
-		return nil, err
+		return useCaseList{}, err
 	}
-	ps, err := ParseUseCasePriorities(string(data))
+	l, err := parseUseCaseList(string(data))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+		return useCaseList{}, fmt.Errorf("%s: %w", file, err)
 	}
-	return ps, nil
+	return l, nil
 }
 
-// dependenciesFromPriorities declares the use cases of the priorities table
-// with no edges: the dependency graph when there is no dependency diagram
-// (the diagram writer no longer writes one, optivem/gh-optivem#305).
-func dependenciesFromPriorities(ps []UseCasePriority) spec.Dependencies {
-	d := spec.Dependencies{Titles: map[string]string{}}
-	for _, p := range ps {
-		d.UseCases = append(d.UseCases, p.ID)
-		d.Titles[p.ID] = p.Title
+func parseUseCaseList(content string) (useCaseList, error) {
+	existing := spec.ParseExistingUseCases(content)
+	l := useCaseList{
+		deps:     spec.Dependencies{UseCases: spec.ParseUseCaseDiagram(content).UseCases(), Titles: map[string]string{}},
+		priority: map[string]int{},
+		notes:    existing.Notes,
 	}
-	slices.SortFunc(d.UseCases, spec.CompareUseCaseIDs)
-	return d
+	slices.SortFunc(l.deps.UseCases, spec.CompareUseCaseIDs)
+	var none []string
+	for _, id := range l.deps.UseCases {
+		u := existing.UseCases[id]
+		l.deps.Titles[id] = u.Title
+		for _, need := range u.Needs {
+			if !slices.Contains(l.deps.UseCases, need) {
+				return useCaseList{}, fmt.Errorf("%s depends on %s, which is not a use case of the diagram", id, need)
+			}
+			l.deps.Edges = append(l.deps.Edges, spec.DependencyEdge{From: need, To: id})
+		}
+		n := 0
+		if wholeNumber.MatchString(u.Priority) {
+			var err error
+			if n, err = strconv.Atoi(u.Priority); err != nil {
+				return useCaseList{}, fmt.Errorf("the priority of %s: %w", id, err)
+			}
+		}
+		switch {
+		case n > 0:
+			l.priority[id] = n
+			continue
+		case u.Priority != "":
+			l.notes = append(l.notes, fmt.Sprintf("The priority %q of %s is not a whole number from 1, so it does not count.", u.Priority, id))
+		}
+		none = append(none, id)
+	}
+	if c := l.deps.Cycle(); c != nil {
+		return useCaseList{}, fmt.Errorf("use case dependency cycle: %s", strings.Join(c, " --> "))
+	}
+	switch {
+	case len(none) == 0:
+	case len(l.priority) == 0:
+		l.notes = append(l.notes, "No use case has a priority, so they go by number.")
+	default:
+		l.notes = append(l.notes, fmt.Sprintf("Without a priority, so after the others: %s.", strings.Join(none, ", ")))
+	}
+	return l, nil
+}
+
+// useCasePickOrder returns every use case of the diagram in the order they are
+// characterized, with the covered ones: by priority, ties and use cases without
+// one by number, each after the uncovered use cases it depends on.
+//
+// A use case is covered when at least one acceptance test on the base branch is
+// tagged with one of its UC-NNN.M criteria (its tests PR merged): re-derived
+// from the files, so a resumed call decides the same. On a characterize review
+// branch the pick resumes that branch's use case instead (use_case_pick.go), so
+// tests committed there never count.
+func (a actions) useCasePickOrder() (order []string, l useCaseList, covered map[string]bool, err error) {
+	fail := func(err error) ([]string, useCaseList, map[string]bool, error) {
+		return nil, useCaseList{}, nil, err
+	}
+	cfg := a.deps.Config
+	if cfg == nil {
+		return fail(fmt.Errorf("no gh-optivem config wired (driver bug)"))
+	}
+	_, dir, err := a.loadUseCases()
+	if err != nil {
+		return fail(err)
+	}
+	if l, err = loadUseCaseList(dir); err != nil {
+		return fail(err)
+	}
+	covered = map[string]bool{}
+	for _, id := range l.deps.UseCases {
+		names, err := a.useCaseTestNames(cfg, []string{id})
+		if err != nil {
+			return fail(fmt.Errorf("use case %s: %w", id, err))
+		}
+		covered[id] = len(names) > 0
+	}
+	return l.order(covered), l, covered, nil
+}
+
+// order is every use case, by priority and after the uncovered ones it depends
+// on.
+func (l useCaseList) order(covered map[string]bool) []string {
+	byPriority := func(x, y string) int {
+		px, okx := l.priority[x]
+		py, oky := l.priority[y]
+		switch {
+		case okx && !oky:
+			return -1
+		case oky && !okx:
+			return 1
+		case px != py:
+			return px - py
+		}
+		return spec.CompareUseCaseIDs(x, y)
+	}
+	prereq := l.deps.Prerequisites()
+	var order []string
+	placed := map[string]bool{}
+	var place func(id string)
+	place = func(id string) {
+		if placed[id] {
+			return
+		}
+		placed[id] = true
+		var pre []string
+		for d := range prereq[id] {
+			if !covered[d] {
+				pre = append(pre, d)
+			}
+		}
+		slices.SortFunc(pre, byPriority)
+		for _, d := range pre {
+			place(d)
+		}
+		order = append(order, id)
+	}
+	for _, id := range slices.SortedFunc(slices.Values(l.deps.UseCases), byPriority) {
+		place(id)
+	}
+	return order
 }

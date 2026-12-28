@@ -16,8 +16,8 @@ const (
 // UseCaseDiagram is UseCaseDiagramFile as every command reads it, also the one
 // kickoff draws from its UseCaseList. The file holds the use case table
 // (`| UC-001 Place Order | Customer | Cart |`), then one `## <Area>` heading with a mermaid use case diagram per area of the
-// product, and at characterize the external systems, the dependencies and the
-// priorities (optivem/gh-optivem#644). Kickoff keeps the external systems in
+// product (optivem/gh-optivem#644), and the priorities and dependencies of use
+// cases that were there before kickoff. The external systems are in
 // SystemContextFile.
 type UseCaseDiagram struct {
 	// Sections are the parts of the file in order: what is before the first

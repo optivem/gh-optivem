@@ -76,7 +76,7 @@ func RenderAgent(name string, vars map[string]string) (string, agents.Tuning, er
 	}
 	var unfilled []string
 	if name == AgentStoryWriter {
-		for key, asset := range map[string]string{"ac-format": "runtime/shared/ac-format.md", "escc-format": "runtime/shared/escc-format.md"} {
+		for key, asset := range map[string]string{"ac-format": "runtime/shared/ac-format.md", "escc-format": esccFormat} {
 			chunk, err := fs.ReadFile(assets.FS, asset)
 			if err != nil {
 				return "", agents.Tuning{}, fmt.Errorf("kickoff: read %s: %w", asset, err)

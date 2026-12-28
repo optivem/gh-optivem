@@ -48,7 +48,6 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		// TOP — legacy baseline (plan 20261110-1130)
 		"characterize",
 		"characterize-use-case",
-		"write-and-review-legacy-use-case-spec",
 		"characterize-and-review-use-case-tests",
 		"review-pr",
 		"characterize-test-layers",
@@ -90,8 +89,6 @@ func TestLoadSnapshot_AllProcessesParse(t *testing.T) {
 		"hold-acceptance-criteria-review",
 		"merge-story-into-use-cases",
 		"merge-use-cases",
-		"write-legacy-use-case-diagram",
-		"write-legacy-use-case-spec",
 		"write-legacy-acceptance-tests",
 		"fix-characterization-failing-tests",
 		"fix-characterization-passing-tests",
@@ -1614,10 +1611,9 @@ func TestMergeUseCases_AgentContract(t *testing.T) {
 func TestBackEdgesAreAudited(t *testing.T) {
 	eng := loadSnapshot(t)
 	want := map[string]bool{
-		"execute-agent: FIX -> RUN_AGENT": true,
-		"write-and-review-legacy-use-case-spec: WRITE_DEPENDENCY_SPEC -> NEXT_UNSPECCED_DEPENDENCY": true,
-		"execute-agent: REQUEST_REVISION -> RUN_AGENT":                                              true,
-		"execute-command: FIX -> RUN_COMMAND":                                                       true,
+		"execute-agent: FIX -> RUN_AGENT":              true,
+		"execute-agent: REQUEST_REVISION -> RUN_AGENT": true,
+		"execute-command: FIX -> RUN_COMMAND":          true,
 		// The discovery refused to end (optivem/gh-optivem#587): capped by
 		// max-visits 5 on HOLD_DISCOVERY, then the story goes back to its queue.
 		"discover-business-needs: GATE_DISCOVERY_COMPLETE -> HOLD_DISCOVERY": true,

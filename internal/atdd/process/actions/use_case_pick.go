@@ -2,24 +2,24 @@ package actions
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/prstep"
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
-	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // One use case per call of characterize (optivem/gh-optivem#306):
 // pick-next-use-case picks, by a rule in code (no agent, no prompt), the use
-// case this call works on, and stamps its State (stampUseCase) for the spec
-// and tests steps. The first call after the diagram's PR is merged is the
-// pilot.
+// case this call works on, and stamps its State (stampUseCase) for the test
+// steps.
 //
-// The rule: the use cases of the confirmed priorities table by priority (1
-// first; ties by the lower UC number), each after the uncovered use cases it
-// depends on (the use case diagram's dependencies section, written by the
-// spec agent, optivem/gh-optivem#307); the first one not covered is picked.
+// The rule: the use cases of the approved use case diagram by priority (1
+// first; ties, and the use cases without a priority after them, by the lower UC
+// number), each after the uncovered use cases it depends on
+// (use_case_priorities.go); the first one that is not covered and whose final
+// narrative is approved is picked. The ones before it that are not approved are
+// named with the command to run first (use_case_approved.go); with no approved
+// one left the call fails with that list (optivem/gh-optivem#690).
 // Covered: at least one acceptance test on the base branch is tagged with
 // one of its UC-NNN.M criteria, or its tests PR (the review unit
 // CharacterizeTestsUnitPrefix+id) is merged; a merged PR not yet on the
@@ -35,9 +35,7 @@ import (
 // is not merged), which the driver appends to the use case's unit ids
 // (resumeUnitKeyState). Its units then have new ids, so the stale merged PR
 // and the reverted layer commits' trailers no longer prove them done; the
-// spec unit finds the spec still on the branch and goes on to the tests
-// (check-use-case-specced), and the tests unit opens a fresh tests PR on the
-// new branch.
+// tests unit opens a fresh tests PR on the new branch.
 //
 // A call that starts on a use case's review branch (a run that halted or
 // crashed mid-way left it checked out, with that use case's tagged tests
@@ -60,11 +58,7 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 	fail := func(err error) statemachine.Outcome {
 		return statemachine.Outcome{Err: fmt.Errorf("pick-next-use-case: %w", err)}
 	}
-	// The diagram's gap round names only the diagram unit
-	// (optivem/gh-optivem#383, cover_legacy_gap.go): the use case units'
-	// ids never carry it.
-	ctx.Unset(CtxKeyCoverageGapRound)
-	order, covered, err := a.useCasePickOrder()
+	order, list, covered, err := a.useCasePickOrder()
 	if err != nil {
 		return fail(err)
 	}
@@ -98,6 +92,14 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 	// A use case whose ticket is labelled `human` waits for a person and
 	// is skipped (optivem/gh-optivem#289) until the label is removed.
 	var waiting []string
+	refused := a.newRefusedUseCases(list)
+	refuse := func(id string) (bool, error) {
+		no, err := refused.refuse(id)
+		if no {
+			fmt.Fprintln(a.deps.Out.Phase, refused.why[len(refused.why)-1])
+		}
+		return no, err
+	}
 	for _, id := range order {
 		if covered[id] {
 			continue
@@ -105,6 +107,11 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 		if t, ok := findUseCaseTicket(open, id); ok && t.HasLabel(statemachine.HumanLabel) {
 			waiting = append(waiting, id)
 			fmt.Fprintf(a.deps.Out.Phase, "Use case %s waits for a person (its ticket %s is labelled %s); skipping it.\n", id, t.URL, statemachine.HumanLabel)
+			continue
+		}
+		if no, err := refuse(id); err != nil {
+			return fail(err)
+		} else if no {
 			continue
 		}
 		r, err := a.pickReview().UnitReview(ticket, CharacterizeTestsUnitPrefix+id)
@@ -123,6 +130,12 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 				return fail(fmt.Errorf("use case %s: %w", id, err))
 			}
 			if len(names) == 0 {
+				// The merge can have changed the narrative.
+				if no, err := refuse(id); err != nil {
+					return fail(err)
+				} else if no {
+					continue
+				}
 				redo, err := a.freshRedo(ticket, id)
 				if err != nil {
 					return fail(fmt.Errorf("use case %s: %w", id, err))
@@ -145,8 +158,11 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 			return fail(err)
 		}
 		ctx.Set(CtxKeyUseCaseLeft, true)
-		fmt.Fprintf(a.deps.Out.Phase, "Use case %s: the highest-priority use case with no tests yet.\n", id)
+		fmt.Fprintf(a.deps.Out.Phase, "Use case %s: the first approved use case by priority with no tests yet.\n", id)
 		return statemachine.Outcome{}
+	}
+	if len(refused.ids) > 0 {
+		return fail(refused.err())
 	}
 	ctx.Set(CtxKeyUseCaseLeft, false)
 	if len(waiting) > 0 {
@@ -165,14 +181,13 @@ const CtxKeyUseCaseRedo = "use-case-redo"
 // maxUseCaseRedos bounds the search for a fresh redo suffix.
 const maxUseCaseRedos = 50
 
-// UseCaseUnit is the unit id of a use case's review unit (prefix is
-// CharacterizeSpecUnitPrefix or CharacterizeTestsUnitPrefix) for its redo
-// suffix: the driver's unit id ("<prefix><id>@<redo>").
-func UseCaseUnit(prefix, id, redo string) string {
+// UseCaseUnit is the unit id of a use case's tests for its redo suffix: the
+// driver's unit id ("<prefix><id>@<redo>").
+func UseCaseUnit(id, redo string) string {
 	if redo == "" {
-		return prefix + id
+		return CharacterizeTestsUnitPrefix + id
 	}
-	return prefix + id + "@" + redo
+	return CharacterizeTestsUnitPrefix + id + "@" + redo
 }
 
 // freshRedo returns the first redo suffix whose tests PR is not merged: an
@@ -181,7 +196,7 @@ func UseCaseUnit(prefix, id, redo string) string {
 func (a actions) freshRedo(ticket, id string) (string, error) {
 	for n := 2; n < 2+maxUseCaseRedos; n++ {
 		redo := fmt.Sprintf("redo-%d", n)
-		r, err := a.pickReview().UnitReview(ticket, UseCaseUnit(CharacterizeTestsUnitPrefix, id, redo))
+		r, err := a.pickReview().UnitReview(ticket, UseCaseUnit(id, redo))
 		if err != nil {
 			return "", err
 		}
@@ -192,8 +207,8 @@ func (a actions) freshRedo(ticket, id string) (string, error) {
 	return "", fmt.Errorf("its tests were merged and are gone from the base branch %d times over; a person checks why", maxUseCaseRedos+1)
 }
 
-// reviewBranchUseCase reports the use case (and its redo suffix) whose spec
-// or tests review branch is checked out.
+// reviewBranchUseCase reports the use case (and its redo suffix) whose
+// review branch is checked out.
 func (a actions) reviewBranchUseCase(ticket string, ids []string) (string, string, bool, error) {
 	current, err := a.reviewStep().Repo.CurrentBranch()
 	if err != nil {
@@ -203,78 +218,14 @@ func (a actions) reviewBranchUseCase(ticket string, ids []string) (string, strin
 		return "", "", false, nil
 	}
 	for _, id := range ids {
-		for _, prefix := range []string{CharacterizeTestsUnitPrefix, CharacterizeSpecUnitPrefix} {
-			branch := prstep.BranchName(ticket, prefix+id)
-			if current == branch {
-				return id, "", true, nil
-			}
-			// A redo's branch: BranchName turns the unit's "@" into "--".
-			if redo, ok := strings.CutPrefix(current, branch+"--"); ok && strings.HasPrefix(redo, "redo-") && current == prstep.BranchName(ticket, UseCaseUnit(prefix, id, redo)) {
-				return id, redo, true, nil
-			}
+		branch := prstep.BranchName(ticket, UseCaseUnit(id, ""))
+		if current == branch {
+			return id, "", true, nil
+		}
+		// A redo's branch: BranchName turns the unit's "@" into "--".
+		if redo, ok := strings.CutPrefix(current, branch+"--"); ok && strings.HasPrefix(redo, "redo-") && current == prstep.BranchName(ticket, UseCaseUnit(id, redo)) {
+			return id, redo, true, nil
 		}
 	}
 	return "", "", false, nil
-}
-
-// useCasePickOrder returns every use case in pick order (see
-// pickNextUseCase) with the covered ones.
-func (a actions) useCasePickOrder() ([]string, map[string]bool, error) {
-	deps, covered, err := a.useCaseDependencies()
-	if err != nil {
-		return nil, nil, err
-	}
-	_, dir, err := a.loadUseCases()
-	if err != nil {
-		return nil, nil, err
-	}
-	ps, err := loadUseCasePriorities(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	slices.SortStableFunc(ps, func(x, y UseCasePriority) int {
-		if x.Priority != y.Priority {
-			return x.Priority - y.Priority
-		}
-		return spec.CompareUseCaseIDs(x.ID, y.ID)
-	})
-	rank := map[string]int{}
-	for i, p := range ps {
-		rank[p.ID] = i
-	}
-	prereq := deps.Prerequisites()
-	var order []string
-	placed := map[string]bool{}
-	var place func(id string)
-	place = func(id string) {
-		if placed[id] {
-			return
-		}
-		placed[id] = true
-		var pre []string
-		for d := range prereq[id] {
-			if !covered[d] {
-				pre = append(pre, d)
-			}
-		}
-		slices.SortFunc(pre, func(x, y string) int {
-			rx, okx := rank[x]
-			ry, oky := rank[y]
-			if okx && oky && rx != ry {
-				return rx - ry
-			}
-			return spec.CompareUseCaseIDs(x, y)
-		})
-		for _, d := range pre {
-			place(d)
-		}
-		order = append(order, id)
-	}
-	for _, p := range ps {
-		if _, ok := deps.Titles[p.ID]; !ok {
-			return nil, nil, fmt.Errorf("use case %s is not in the use case diagram %s", p.ID, spec.UseCaseDiagramFile)
-		}
-		place(p.ID)
-	}
-	return order, covered, nil
 }

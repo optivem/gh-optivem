@@ -242,34 +242,23 @@ func RegisterAll(r *Registry, deps Deps) {
 	r.Register("delete-use-case-criteria", a.deleteUseCaseCriteria)
 	// Characterize: one use case per call (optivem/gh-optivem#306),
 	// pick-next-use-case picks the highest-priority uncovered one in code
-	// (use_case_pick.go); next-unspecced-dependency picks a use case the
-	// current one depends on that has no spec yet, so its spec PR specs it
-	// too (optivem/gh-optivem#307, order_use_cases.go).
-	// read-coverage-baseline reads what is already covered (use case
-	// diagram, specs, tagged tests) into one coverage model before
-	// characterize proposes anything, moving a manual diagram into
-	// ${use-cases-path} first (optivem/gh-optivem#382, cover_legacy_baseline.go).
+	// (use_case_pick.go).
+	// read-coverage-baseline reads what is already covered (use case diagram,
+	// narratives, tagged tests) into one coverage model (optivem/gh-optivem#382,
+	// cover_legacy_baseline.go).
 	r.Register(ActionReadCoverageBaseline, a.readCoverageBaseline)
-	// find-coverage-gap decides what the diagram writer scans for new use
-	// cases: the diff since the last #characterize commit, or the whole
-	// system when there is none (optivem/gh-optivem#383, cover_legacy_gap.go).
-	r.Register(ActionFindCoverageGap, a.findCoverageGap)
+	// check-use-cases-approved refuses a project whose use cases are not
+	// approved yet, before the system starts (optivem/gh-optivem#690,
+	// use_case_approved.go).
+	r.Register(ActionCheckUseCasesApproved, a.checkUseCasesApproved)
 	// check-baseline-tests runs the covered use cases' tagged tests; a red
 	// one labels the use case's ticket human with the regression vs
 	// intended-change choice (optivem/gh-optivem#385,
 	// characterize_baseline_red.go).
 	r.Register(ActionCheckBaselineTests, a.checkBaselineTests)
-	// check-existing-coverage-unchanged: the diagram and spec writers add
-	// only the gap's use cases; existing diagram entries, specs and tests stay
-	// byte for byte (optivem/gh-optivem#384, cover_legacy_unchanged.go).
-	r.Register(ActionCheckExistingCoverageUnchanged, a.checkExistingCoverageUnchanged)
 	r.Register("pick-next-use-case", a.pickNextUseCase)
-	r.Register("next-unspecced-dependency", a.nextUnspeccedDependency)
-	// check-use-case-specced skips the spec unit of a use case an earlier
-	// spec PR already specced as a dependency (optivem/gh-optivem#340).
-	r.Register("check-use-case-specced", a.checkUseCaseSpecced)
 	// optivem/gh-optivem#296: a use case's tests are committed on their
-	// review branch, and behaviour the spec agent flagged as looking wrong
+	// review branch, and behaviour its narrative flags as looking wrong
 	// goes to a person as a `human` ticket. See characterize_review.go.
 	r.Register("start-review-branch", a.startReviewBranch)
 	r.Register("file-suspicious-behaviour", a.fileSuspiciousBehaviour)

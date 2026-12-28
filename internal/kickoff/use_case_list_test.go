@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -93,24 +92,14 @@ func TestUseCaseDiagram_AListThatCannotBeUsedIsNotApproved(t *testing.T) {
 	}
 }
 
-// The characterize flow still has its agent draw the diagrams.
-func TestOnlyTheKickoffAgentWritesAList(t *testing.T) {
+func TestTheAgentWritesAList(t *testing.T) {
 	kickoffPrompt, _, err := RenderAgent(AgentDiagramWriter, agentVars(Layout{}, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy, err := os.ReadFile(filepath.FromSlash("../atdd/assets/runtime/agents/atdd/legacy-use-case-diagram-writer.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"| Use case | Area | Who | External systems |", "Do NOT draw a diagram", "from the description and the system context", "Do not read `docs/prototype/`"} {
 		if !strings.Contains(kickoffPrompt, want) {
 			t.Errorf("the kickoff prompt lacks %q", want)
-		}
-	}
-	for _, want := range []string{"| Use case | Who |", "one `## <Area>` heading per area", "in exactly one area", "`## External systems`", "not per area", "mermaid"} {
-		if !strings.Contains(string(legacy), want) {
-			t.Errorf("the characterize prompt lacks %q", want)
 		}
 	}
 }

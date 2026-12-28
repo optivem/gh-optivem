@@ -168,12 +168,10 @@ flowchart TD
 flowchart TD
     RECORD_START_COMMITS[[Record System Start Commits]]
     READ_COVERAGE_BASELINE[[Read the Coverage Baseline]]
+    CHECK_USE_CASES_APPROVED[[Check That the Use Cases Are Approved]]
     START_SYSTEM[Start System Once — see § start-system]
     CHECK_BASELINE_TESTS[["Run the Existing Tests; a Red One Goes to a Person"]]
-    FIND_COVERAGE_GAP[[Find the Coverage Gap]]
-    GATE_COVERAGE_GAP_LEFT{Anything to Scan for New Use Cases?}
-    USE_CASE_DIAGRAM["Write the Use Case Diagram and Have It Confirmed in a PR — see § write-and-review-legacy-use-case-diagram<br/>pr-body = The use cases of the legacy system, each with a proposed priority (1 is the most important), written from the source code. Merge this PR to confirm the use cases and their priorities; characterize then goes on with the first use case. Edit the priorities on the branch before merging to change the order. Close it unmerged to hand the run to a human; to have the diagram written again, close it and delete its branch, then run characterize again.<br/>pr-title = Characterize: use case diagram and priorities"]
-    PICK_USE_CASE[[Pick the Highest-Priority Uncovered Use Case]]
+    PICK_USE_CASE[[Pick the First Approved Use Case Without Tests]]
     GATE_USE_CASE_LEFT{Use Case Left?}
     CHARACTERIZE_USE_CASE[Characterize This Use Case — see § characterize-use-case]
     FINAL_SAFETY_GATE[Final Safety Gate — see § verify-system-unchanged]
@@ -181,13 +179,10 @@ flowchart TD
     CHARACTERIZE_END(( ))
 
     RECORD_START_COMMITS --> READ_COVERAGE_BASELINE
-    READ_COVERAGE_BASELINE --> START_SYSTEM
+    READ_COVERAGE_BASELINE --> CHECK_USE_CASES_APPROVED
+    CHECK_USE_CASES_APPROVED --> START_SYSTEM
     START_SYSTEM --> CHECK_BASELINE_TESTS
-    CHECK_BASELINE_TESTS --> FIND_COVERAGE_GAP
-    FIND_COVERAGE_GAP --> GATE_COVERAGE_GAP_LEFT
-    GATE_COVERAGE_GAP_LEFT -- Yes --> USE_CASE_DIAGRAM
-    GATE_COVERAGE_GAP_LEFT -- No --> PICK_USE_CASE
-    USE_CASE_DIAGRAM --> PICK_USE_CASE
+    CHECK_BASELINE_TESTS --> PICK_USE_CASE
     PICK_USE_CASE --> GATE_USE_CASE_LEFT
     GATE_USE_CASE_LEFT -- Yes --> CHARACTERIZE_USE_CASE
     GATE_USE_CASE_LEFT -- No --> FINAL_SAFETY_GATE
@@ -196,7 +191,7 @@ flowchart TD
     STOP_SYSTEM --> CHARACTERIZE_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class CHECK_BASELINE_TESTS,FIND_COVERAGE_GAP,PICK_USE_CASE,READ_COVERAGE_BASELINE,RECORD_START_COMMITS serviceNode
+    class CHECK_BASELINE_TESTS,CHECK_USE_CASES_APPROVED,PICK_USE_CASE,READ_COVERAGE_BASELINE,RECORD_START_COMMITS serviceNode
 ```
 
 ## Prepare Business Needs
@@ -1334,12 +1329,10 @@ flowchart TD
 ```mermaid
 flowchart TD
     OPEN_USE_CASE_TICKET[["Open the Use Case's Ticket (or Reuse It)"]]
-    USE_CASE_SPEC[Write the Use Case Spec and Have It Reviewed in a PR — see § write-and-review-legacy-use-case-spec]
     USE_CASE_TESTS[Characterize the Use Case's Tests and Have Them Reviewed in a PR — see § characterize-and-review-use-case-tests]
     CHARACTERIZE_USE_CASE_END(( ))
 
-    OPEN_USE_CASE_TICKET --> USE_CASE_SPEC
-    USE_CASE_SPEC --> USE_CASE_TESTS
+    OPEN_USE_CASE_TICKET --> USE_CASE_TESTS
     USE_CASE_TESTS --> CHARACTERIZE_USE_CASE_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
@@ -1939,56 +1932,6 @@ flowchart TD
     class ASSERTION_REMOVED_HALT,SYSTEM_CHANGED_HALT errorEndNode
 ```
 
-## Write and Review Legacy Use Case Diagram
-
-```mermaid
-flowchart TD
-    WRITE_USE_CASE_DIAGRAM[Write the Use Case Diagram — see § write-legacy-use-case-diagram]
-    CHECK_EXISTING_COVERAGE_UNCHANGED[[Check Existing Coverage Is Unchanged]]
-    SAFETY_GATE_USE_CASE_DIAGRAM[Safety Gate — see § verify-system-unchanged]
-    OPEN_REVIEW_PR[[Open the Diagram PR and Wait for Its Merge]]
-    WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END(( ))
-
-    WRITE_USE_CASE_DIAGRAM --> CHECK_EXISTING_COVERAGE_UNCHANGED
-    CHECK_EXISTING_COVERAGE_UNCHANGED --> SAFETY_GATE_USE_CASE_DIAGRAM
-    SAFETY_GATE_USE_CASE_DIAGRAM --> OPEN_REVIEW_PR
-    OPEN_REVIEW_PR --> WRITE_AND_REVIEW_LEGACY_USE_CASE_DIAGRAM_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class CHECK_EXISTING_COVERAGE_UNCHANGED,OPEN_REVIEW_PR serviceNode
-```
-
-## Write and Review Legacy Use Case Spec
-
-```mermaid
-flowchart TD
-    CHECK_USE_CASE_SPECCED[[Check Whether the Use Case Has a Spec]]
-    GATE_USE_CASE_SPECCED{Already Specced?}
-    WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END(( ))
-    WRITE_SPEC[Write the Use Case Spec — see § write-legacy-use-case-spec]
-    NEXT_UNSPECCED_DEPENDENCY[[Find a Dependency With No Spec Yet]]
-    GATE_DEPENDENCY_TO_SPEC{Dependency to Spec?}
-    WRITE_DEPENDENCY_SPEC[Write the Dependency's Spec — see § write-legacy-use-case-spec]
-    CHECK_EXISTING_COVERAGE_UNCHANGED[[Check Existing Coverage Is Unchanged]]
-    SAFETY_GATE_SPEC[Safety Gate — see § verify-system-unchanged]
-    OPEN_REVIEW_PR[[Open the Spec PR and Wait for Its Merge]]
-
-    CHECK_USE_CASE_SPECCED --> GATE_USE_CASE_SPECCED
-    GATE_USE_CASE_SPECCED -- Yes --> WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END
-    GATE_USE_CASE_SPECCED -- No --> WRITE_SPEC
-    WRITE_SPEC --> NEXT_UNSPECCED_DEPENDENCY
-    NEXT_UNSPECCED_DEPENDENCY --> GATE_DEPENDENCY_TO_SPEC
-    GATE_DEPENDENCY_TO_SPEC -- Yes --> WRITE_DEPENDENCY_SPEC
-    GATE_DEPENDENCY_TO_SPEC -- No --> CHECK_EXISTING_COVERAGE_UNCHANGED
-    CHECK_EXISTING_COVERAGE_UNCHANGED --> SAFETY_GATE_SPEC
-    WRITE_DEPENDENCY_SPEC --> NEXT_UNSPECCED_DEPENDENCY
-    SAFETY_GATE_SPEC --> OPEN_REVIEW_PR
-    OPEN_REVIEW_PR --> WRITE_AND_REVIEW_LEGACY_USE_CASE_SPEC_END
-
-    classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class CHECK_EXISTING_COVERAGE_UNCHANGED,CHECK_USE_CASE_SPECCED,NEXT_UNSPECCED_DEPENDENCY,OPEN_REVIEW_PR serviceNode
-```
-
 ## Write Legacy Acceptance Tests
 
 ```mermaid
@@ -2002,26 +1945,6 @@ flowchart TD
 
     classDef outputNode fill:#e7f0ff,stroke:#004085,stroke-width:1px,stroke-dasharray:4 2,color:#000000
     class WRITE-LEGACY-ACCEPTANCE-TESTS_OUTPUTS outputNode
-```
-
-## Write Legacy Use Case Diagram
-
-```mermaid
-flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = legacy-use-case-diagram-writer<br/>category = test-agent<br/>task-name = write-legacy-use-case-diagram"]
-    WRITE_LEGACY_USE_CASE_DIAGRAM_END(( ))
-
-    EXECUTE_AGENT --> WRITE_LEGACY_USE_CASE_DIAGRAM_END
-```
-
-## Write Legacy Use Case Spec
-
-```mermaid
-flowchart TD
-    EXECUTE_AGENT["Dispatch the Agent — see § execute-agent<br/>agent = legacy-use-case-spec-writer<br/>category = test-agent<br/>task-name = write-legacy-use-case-spec"]
-    WRITE_LEGACY_USE_CASE_SPEC_END(( ))
-
-    EXECUTE_AGENT --> WRITE_LEGACY_USE_CASE_SPEC_END
 ```
 
 ## Write and Verify the Story's Test Side

@@ -12,9 +12,8 @@ import (
 	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 )
 
-// The review PRs of one characterize use case (optivem/gh-optivem#296): the
-// use case's spec goes to a spec PR and, after it merges, its tests to a tests
-// PR, each from a short-lived branch through the engine PR step
+// The review PR of one characterize use case (optivem/gh-optivem#296): its tests
+// go to a tests PR from a short-lived branch through the engine PR step
 // (open-review-pr, optivem/gh-optivem#299); the merge is the approval.
 //
 //   - start-review-branch checks out the review branch of the current
@@ -22,16 +21,14 @@ import (
 //     criteria deletion) commit on it; the PR step then pushes
 //     it and opens the PR against review-base;
 //   - file-suspicious-behaviour files one `human` ticket per behaviour the
-//     spec agent flagged as looking wrong (the test still pins it), and writes
+//     final narrative flags as looking wrong (the test still pins it), and writes
 //     the links for the tests PR's body. It never labels anything `bug`: the
 //     person decides.
 
-// Unit ids of a characterize use case's review units: the calling process and
-// node, then the use case id (driver resumeUnitKeyState).
-const (
-	CharacterizeSpecUnitPrefix  = "characterize-use-case@USE_CASE_SPEC@"
-	CharacterizeTestsUnitPrefix = "characterize-use-case@USE_CASE_TESTS@"
-)
+// CharacterizeTestsUnitPrefix starts the unit id of a characterize use case's
+// tests: the calling process and node; the use case id follows (driver
+// resumeUnitKeyState).
+const CharacterizeTestsUnitPrefix = "characterize-use-case@USE_CASE_TESTS@"
 
 const (
 	// CtxKeyReviewBase is the branch a review branch started from: the base
@@ -43,8 +40,8 @@ const (
 	CtxKeySuspiciousBehaviourLinks = "suspicious-behaviour-links"
 )
 
-// SuspiciousBehaviourHeading starts the spec section where the spec agent
-// lists the behaviour that looks wrong to it.
+// SuspiciousBehaviourHeading starts the narrative's section that lists the
+// behaviour of the system that looked wrong to the agent that wrote it.
 const SuspiciousBehaviourHeading = "## Suspicious behaviour"
 
 // SuspiciousBehaviourQuestion is the decision each ticket asks of a person.
@@ -77,16 +74,18 @@ func (a actions) startReviewBranch(ctx *statemachine.Context) statemachine.Outco
 	return statemachine.Outcome{}
 }
 
-// SuspiciousBehaviour is one item of a spec's suspicious behaviour section.
+// SuspiciousBehaviour is one item of a narrative's suspicious behaviour section.
 type SuspiciousBehaviour struct {
 	Behaviour string
 	Why       string
 }
 
+var markdownHeading = regexp.MustCompile(`^#{1,6}\s`)
+
 var whyMarker = regexp.MustCompile(`(?i)\bwhy:\s*`)
 
 // ParseSuspiciousBehaviour reads the SuspiciousBehaviourHeading section of a
-// spec: one bullet per behaviour, `- <behaviour>. Why: <one line>`, or
+// narrative: one bullet per behaviour, `- <behaviour>. Why: <one line>`, or
 // `- None.`. A missing section means none. A bullet without its "Why:" is an
 // error: the person needs the reason to decide.
 func ParseSuspiciousBehaviour(content string) ([]SuspiciousBehaviour, error) {
@@ -179,7 +178,7 @@ func (a actions) fileSuspiciousBehaviour(ctx *statemachine.Context) statemachine
 		items = append(items, got...)
 	}
 	if !found {
-		return fail(fmt.Errorf("use case %s has no spec under %s", id, dir))
+		return fail(fmt.Errorf("use case %s has no narrative under %s", id, dir))
 	}
 	if len(items) == 0 {
 		ctx.Set(CtxKeySuspiciousBehaviourLinks, "None.")

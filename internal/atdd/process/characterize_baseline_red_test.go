@@ -71,7 +71,7 @@ func TestCharacterize_RedOldTestHandsUseCaseToHuman(t *testing.T) {
 	run.wantInOrder(t,
 		"cmd:start-system",
 		"action:check-baseline-tests",
-		"agent:legacy-use-case-diagram-writer",
+		"action:pick-next-use-case",
 		"pr:Characterize UC-001: tests",
 		// optivem/gh-optivem#527: the red test is handed over, not edited, so
 		// the no-removed-assertions safety gate still runs and passes.
@@ -104,7 +104,7 @@ func TestCharacterize_RedOldTestKeepsAssertionGate(t *testing.T) {
 	})
 	sc := happyScenario()
 	sc.baselineCheck = reg.Lookup(actions.ActionCheckBaselineTests)
-	sc.assertionRemovedAt = 2
+	sc.assertionRemovedAt = 1
 	run := runChar(t, "characterize", sc, func(ctx *statemachine.Context) {
 		ctx.Set(actions.CtxKeyCoverageBaselineTests, "UC-009: shouldKeepOldDiscount")
 	})

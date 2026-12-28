@@ -23,7 +23,7 @@ ${feedback-section}
 
 ### What you may read of the system
 
-You may read the system's **outside surface** only: its API routes (the controllers or route definitions: paths, methods, request and response shapes, status codes) and its UI pages (the pages or templates: fields, buttons, labels, messages). That is all a driver adapter needs. Never read the system's implementation (services, domain logic, persistence): the tests must state the behaviour the criteria give, not copy the code. A read the run does not allow is refused with the paths you may read; take that answer and work from the criteria and the surface. The use case's spec file under `${use-cases-path}` holds the criteria's narrative and business rules if a criterion is unclear.
+You may read the system's **outside surface** only: its API routes (the controllers or route definitions: paths, methods, request and response shapes, status codes) and its UI pages (the pages or templates: fields, buttons, labels, messages). That is all a driver adapter needs. Never read the system's implementation (services, domain logic, persistence): the tests must state the behaviour the criteria give, not copy the code. A read the run does not allow is refused with the paths you may read; take that answer and work from the criteria and the surface. The use case's narrative under `${use-cases-path}` holds the steps and business rules if a criterion is unclear.
 
 ## Steps
 

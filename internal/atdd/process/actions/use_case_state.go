@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,8 +39,8 @@ const CtxKeySystemTestStartCommit = "system-test-start-commit"
 //     and external-driver-port-changed-paths: from the files under each port
 //     directory that the use case's layer commits changed (useCasePortChanges).
 //
-// A use case with no criteria file yet (the criteria layer writes it after
-// this runs) has no ESCC and no criteria; one with no tagged tests yet (before
+// A use case whose criteria are deleted already (a resumed call after its tests
+// went green) has no criteria; one with no tagged tests yet (before
 // its acceptance test layer) has no test-names; one whose layers have not
 // committed yet has no port change. A key without a value is unset rather
 // than emptied, so a step that needs it halts on the strict ${...} expansion
@@ -105,29 +104,25 @@ func (a actions) useCaseFile(id string) (string, string, error) {
 	return "", "", nil
 }
 
-// useCaseCriteriaFile is the criteria file of the folder layout
-// (UC-NNN-<slug>/acceptance-criteria.md), which holds the criteria with no
-// "Acceptance criteria" heading of its own.
-const useCaseCriteriaFile = "acceptance-criteria.md"
-
 // stampUseCaseCriteria stamps what the acceptance test layer reads, as
 // parse-ticket and the story merge stamp it for a ticket: acceptance-criteria
-// (the "Acceptance criteria" section, or the folder layout's criteria file
-// without its front matter and ESCC section) and scenario-criteria (one
+// (the "Acceptance criteria" section, or, when the criteria stand at the steps
+// they belong to as use-case writes them, the whole narrative without its front
+// matter and ESCC section) and scenario-criteria (one
 // "<criterion text> => UC-NNN.M" line per criterion, rendered as the writer's
 // use case traceability so it tags each test with its criterion).
 func stampUseCaseCriteria(ctx *statemachine.Context, file, body string) {
-	criteria := ""
-	if s := intake.ExtractSection(body, intake.SectionAcceptanceCriteria); s.Found {
-		criteria = s.Body
-	} else if path.Base(file) == useCaseCriteriaFile {
-		criteria = strings.TrimSpace(withoutESCCSection(withoutFrontMatter(body)))
-	}
 	var lines []string
 	if file != "" {
 		for _, c := range spec.Parse(file, body).Criteria {
 			lines = append(lines, c.Text+" => "+c.ID)
 		}
+	}
+	criteria := ""
+	if s := intake.ExtractSection(body, intake.SectionAcceptanceCriteria); s.Found {
+		criteria = s.Body
+	} else if len(lines) > 0 {
+		criteria = strings.TrimSpace(withoutESCCSection(withoutFrontMatter(body)))
 	}
 	setOrUnset(ctx, "acceptance-criteria", criteria)
 	setOrUnset(ctx, CtxKeyScenarioCriteria, strings.Join(lines, "\n"))

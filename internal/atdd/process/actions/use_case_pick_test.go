@@ -31,7 +31,7 @@ func pickRedo(t *testing.T, root string, review *fakePickReview) (id, redo strin
 // tests PR opens on a new branch. No person, no manual git work.
 func TestPickNextUseCase_RevertedTestsAreRedone(t *testing.T) {
 	root := useCaseRepo(t)
-	writeRepoFile(t, root, "docs/use-cases/use-cases.md", useCaseDiagram("UC-001=2", "UC-002=1"))
+	approveUseCases(t, root, useCaseDiagram("UC-001=2", "UC-002=1"))
 	review := &fakePickReview{prs: map[string]statemachine.ReviewStatus{CharacterizeTestsUnitPrefix + "UC-002": statemachine.ReviewMerged}}
 	id, redo, out := pickRedo(t, root, review)
 	if id != "UC-002" || redo != "redo-2" {
@@ -40,7 +40,7 @@ func TestPickNextUseCase_RevertedTestsAreRedone(t *testing.T) {
 	if !strings.Contains(out.String(), "Characterizing it again (redo-2)") {
 		t.Errorf("output %q does not say UC-002 is redone", out.String())
 	}
-	if got := UseCaseUnit(CharacterizeTestsUnitPrefix, id, redo); got != CharacterizeTestsUnitPrefix+"UC-002@redo-2" {
+	if got := UseCaseUnit(id, redo); got != CharacterizeTestsUnitPrefix+"UC-002@redo-2" {
 		t.Errorf("redo unit = %q", got)
 	}
 

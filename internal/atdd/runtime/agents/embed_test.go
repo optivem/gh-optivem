@@ -196,26 +196,6 @@ func TestFixKindAgentsExist(t *testing.T) {
 	}
 }
 
-func TestPrompt_ESCCFormat(t *testing.T) {
-	// Only the agents that author an ESCC section themselves carry the pinned
-	// escc-format chunk, appended after the body.
-	for _, name := range DefaultAgentSet().Names() {
-		t.Run(name, func(t *testing.T) {
-			body, err := DefaultAgentSet().Prompt(name)
-			if err != nil {
-				t.Fatalf("Prompt: %v", err)
-			}
-			got := strings.Contains(body, esccFormat)
-			if want := esccFormatWriters[name]; got != want {
-				t.Errorf("escc-format present = %v, want %v", got, want)
-			}
-		})
-	}
-	if !esccFormatWriters["legacy-use-case-spec-writer"] {
-		t.Errorf("legacy-use-case-spec-writer must carry the escc-format chunk")
-	}
-}
-
 func TestPrompt_FixerPreamble(t *testing.T) {
 	// The five failure-kind fixers share the fixer-preamble chunk (the git
 	// read-carve-out + one-attempt/approval-gated/stay-in-scope contract),
@@ -370,20 +350,6 @@ func TestPrompt_StripsFrontmatter(t *testing.T) {
 				t.Errorf("prompt body still starts with frontmatter marker:\n%s", afterPreamble[:120])
 			}
 		})
-	}
-}
-
-// optivem/gh-optivem#308: the characterize spec writer adds the external
-// systems it finds to the use case diagram as secondary actors.
-func TestPrompt_SpecWriterAddsExternalSystemsAsSecondaryActors(t *testing.T) {
-	body, err := DefaultAgentSet().Prompt("legacy-use-case-spec-writer")
-	if err != nil {
-		t.Fatalf("Prompt: %v", err)
-	}
-	for _, want := range []string{"as a **secondary actor** of `${use-case-id}`", "the secondary actors of `${use-case-id}` in its use case diagram"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("legacy-use-case-spec-writer prompt lacks %q", want)
-		}
 	}
 }
 

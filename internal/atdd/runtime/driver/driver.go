@@ -427,9 +427,9 @@ func Run(ctx context.Context, opts Options) (runErr error) {
 	// scoped --target entry has its own content-addressed resume and is left alone.
 	if opts.Target == TargetUnset {
 		eng.Resume = newResumeConfig(repoPath, opts.Out.Phase)
-		// characterize confirms its use case diagram in a PR
-		// (optivem/gh-optivem#305): a later call waits while it is open
-		// and skips the unit once it is merged.
+		// characterize has a use case's tests reviewed in a PR
+		// (optivem/gh-optivem#296): a later call waits while it is open
+		// and goes on once it is merged.
 		if opts.ProcessName == CharacterizeProcessName {
 			enableCharacterizeReview(eng.Resume, actions.ReviewProbe(actionDeps))
 		}
@@ -1751,7 +1751,6 @@ func newClaudeRunDispatcher(opts Options, raw statemachine.RawNode, eng *statema
 			ReviewFindings:      ctx.GetString("review-revision-findings"),
 			RefinementFeedback:  ctx.GetString(actions.CtxKeyRefinementFeedback),
 			Feedback:            ctx.GetString(stateFeedback),
-			CoverageGap:         ctx.GetString(actions.CtxKeyCoverageGap),
 			ParsedConcepts:      ctx.GetString("parsed_concepts"),
 			VerifyFailureOutput: ctx.GetString("verify_failure_output"),
 			ChangedFiles:        fixChangedFiles(ctx, agentName, opts.RepoPath),

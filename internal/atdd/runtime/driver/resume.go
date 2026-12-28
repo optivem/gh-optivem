@@ -19,15 +19,9 @@ var resumableUnits = map[string]bool{
 	"implement-and-verify-system":                 true,
 	"implement-and-verify-system-driver-adapters": true,
 	"refactor-and-verify-tests":                   true,
-	// characterize's use case diagram (optivem/gh-optivem#305): its review
-	// PR commit carries the unit trailers, so once the PR is merged a later
-	// call skips the unit and the diagram is not written again.
-	"write-and-review-legacy-use-case-diagram": true,
-	// A characterize use case's spec PR and tests PR (optivem/gh-optivem#296).
-	// The spec's PR commit carries the unit trailers; the tests are committed
-	// layer by layer on their review branch, so the merged PR alone proves
-	// that unit done (the engine's review check).
-	"write-and-review-legacy-use-case-spec":  true,
+	// A characterize use case's tests PR (optivem/gh-optivem#296). The tests are
+	// committed layer by layer on their review branch, so the merged PR alone
+	// proves that unit done (the engine's review check).
 	"characterize-and-review-use-case-tests": true,
 	// A characterize use case's acceptance test layer (optivem/gh-optivem#309),
 	// committed on the tests' review branch: a resumed call skips it.
@@ -44,12 +38,7 @@ var resumeExcludeParams = []string{"external-system-name"}
 // unchanged). A use case characterized again after its merged tests were
 // reverted adds its redo suffix (optivem/gh-optivem#352), so its units get
 // new ids and a new review branch; empty on a first pass.
-//
-// The use case diagram's gap round (optivem/gh-optivem#383): a rerun with
-// system changes since the last #characterize commit writes the diagram
-// again under its own unit id, so a merged earlier diagram does not skip it;
-// pick-next-use-case clears it before any use case unit.
-var resumeUnitKeyState = []string{actions.CtxKeyUseCaseID, actions.CtxKeyUseCaseRedo, actions.CtxKeyCoverageGapRound}
+var resumeUnitKeyState = []string{actions.CtxKeyUseCaseID, actions.CtxKeyUseCaseRedo}
 
 // resumeExtraStateKeys are derived state keys (not declared agent outputs)
 // that later steps read and a skipped unit must therefore restore.
@@ -83,22 +72,17 @@ func newResumeConfig(repoPath string, log io.Writer) *statemachine.ResumeConfig 
 }
 
 // isCharacterizeReviewUnit reports the unit ids of characterize whose work
-// goes to a review PR (the engine PR step, optivem/gh-optivem#299): the use
-// case diagram (optivem/gh-optivem#305) and each use case's spec and tests
-// (optivem/gh-optivem#296, unit ids end in the use case id).
+// goes to a review PR (the engine PR step, optivem/gh-optivem#299): each use
+// case's tests (optivem/gh-optivem#296, unit ids end in the use case id).
 func isCharacterizeReviewUnit(unit string) bool {
-	return unit == "characterize@USE_CASE_DIAGRAM" ||
-		strings.HasPrefix(unit, "characterize@USE_CASE_DIAGRAM@") ||
-		strings.HasPrefix(unit, actions.CharacterizeSpecUnitPrefix) ||
-		strings.HasPrefix(unit, actions.CharacterizeTestsUnitPrefix)
+	return strings.HasPrefix(unit, actions.CharacterizeTestsUnitPrefix)
 }
 
 // enableCharacterizeReview wires the engine's review probe for a
 // characterize run, limited to the units that open a review PR, so the other
 // units cost no GitHub lookup. Ticket flows keep no review probe. A use
 // case's PR closed unmerged hands that use case's ticket to a person
-// (optivem/gh-optivem#312); the diagram's PR, with no ticket, is labelled
-// itself.
+// (optivem/gh-optivem#312).
 func enableCharacterizeReview(cfg *statemachine.ResumeConfig, probe statemachine.ReviewProbe) {
 	cfg.Review = reviewUnitsProbe{inner: probe, isReviewUnit: isCharacterizeReviewUnit}
 	cfg.ReviewIssueKey = actions.CtxKeyUseCaseIssue

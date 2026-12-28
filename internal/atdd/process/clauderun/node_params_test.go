@@ -253,7 +253,6 @@ func TestCharacterizeAgents_NodeParamValues(t *testing.T) {
 
 	// The prompts reference these, so the general test enforces presence.
 	for agent, keys := range map[string][]string{
-		"legacy-use-case-spec-writer": {"use-case-id"},
 		"characterization-test-fixer": {"task-name"},
 	} {
 		got := promptNodeParams(t, agent)
@@ -264,13 +263,6 @@ func TestCharacterizeAgents_NodeParamValues(t *testing.T) {
 		}
 	}
 
-	writers := byAgent["legacy-use-case-spec-writer"]
-	if len(writers) == 0 {
-		t.Fatal("legacy-use-case-spec-writer is never dispatched")
-	}
-	for _, s := range writers {
-		checkWriterParams(t, "legacy-use-case-spec-writer", s)
-	}
 	// One acceptance test agent per use case (optivem/gh-optivem#309),
 	// given the use case's criteria.
 	at := byAgent["legacy-acceptance-test-writer"]
@@ -282,14 +274,6 @@ func TestCharacterizeAgents_NodeParamValues(t *testing.T) {
 	}
 
 	checkFixerParams(t, byAgent["characterization-test-fixer"])
-}
-
-func checkWriterParams(t *testing.T, writer string, s agentDispatchSite) {
-	t.Helper()
-	// The picked use case, or a dependency with no spec yet.
-	if v := s.params["use-case-id"]; v != "${use-case-id}" && v != "${dependency-to-spec}" {
-		t.Errorf("%s use-case-id = %q (want ${use-case-id} or ${dependency-to-spec}) on %v", writer, v, s.path)
-	}
 }
 
 func checkFixerParams(t *testing.T, fixers []agentDispatchSite) {
@@ -335,15 +319,14 @@ func checkFixerParams(t *testing.T, fixers []agentDispatchSite) {
 }
 
 // The general check reports a dropped node param (self-test): without
-// WRITE_SPEC's use-case-id, the spec writer's prompt placeholder has no value
-// on that path.
+// UPDATE_GUIDELINES's human-review-issues, the guidelines updater's prompt
+// placeholder has no value on that path.
 func TestAgentNodeParams_DetectsDroppedParam(t *testing.T) {
 	eng := loadUnrolledFlow(t)
-	delete(eng.Processes["write-and-review-legacy-use-case-spec"].Nodes["WRITE_SPEC"].Raw.Params, "use-case-id")
+	delete(eng.Processes["review-code-and-architecture"].Nodes["UPDATE_GUIDELINES"].Raw.Params, "human-review-issues")
 	sites, _ := collectAgentDispatches(t, eng)
 	if got := missingNodeParams(t, eng, sites); !slices.ContainsFunc(got, func(m string) bool {
-		return strings.Contains(m, "legacy-use-case-spec-writer") && strings.Contains(m, "WRITE_SPEC") &&
-			strings.Contains(m, "use-case-id")
+		return strings.Contains(m, "guidelines-updater") && strings.Contains(m, "human-review-issues")
 	}) {
 		t.Errorf("dropped param not reported; reports: %v", got)
 	}

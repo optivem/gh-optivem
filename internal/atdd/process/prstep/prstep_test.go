@@ -330,14 +330,14 @@ func TestGhHost(t *testing.T) {
 	}
 }
 
-// characterize has no issue (ticket-id "characterize"): a diagram PR closed
+// characterize has no issue (ticket-id "characterize"): a PR closed
 // unmerged labels the PR itself human and comments what to decide, once; the
 // next call reports the hand-off with how to redo it, and once the review
 // branch is deleted the unit runs again and opens a new PR.
 func TestRun_ClosedUnmergedWithoutIssueHandsPRToHuman(t *testing.T) {
-	const unit = "characterize@USE_CASE_DIAGRAM"
+	const unit = "characterize@REVIEWED"
 	branch := BranchName("characterize", unit)
-	req := Request{Ticket: "characterize", Unit: unit, Title: "Use case diagram"}
+	req := Request{Ticket: "characterize", Unit: unit, Title: "Reviewed"}
 	repo := &fakeRepo{branch: "main", remote: map[string]bool{branch: true}}
 	host := &fakeHost{prs: map[string]PR{branch: {Number: 7, URL: "https://github.com/o/r/pull/7", State: "CLOSED", Head: branch, Base: "main"}}}
 	step := Step{Repo: repo, Host: host}
@@ -473,7 +473,7 @@ func TestGhHostRefusesARunnerThatCannotSetTheDir(t *testing.T) {
 // the use case's ticket (Request.Issue, or Review.Issue on the engine's resume
 // check), not the run's ticket id "characterize" and not the PR.
 func TestRun_ClosedUnmergedLabelsTheUseCaseTicket(t *testing.T) {
-	const unit = "characterize-use-case@USE_CASE_SPEC@UC-001"
+	const unit = "characterize-use-case@USE_CASE_TESTS@UC-001"
 	branch := BranchName("characterize", unit)
 	repo := &fakeRepo{branch: "main", remote: map[string]bool{branch: true}}
 	host := &fakeHost{prs: map[string]PR{branch: {Number: 7, URL: "https://github.com/o/r/pull/7", State: "CLOSED", Head: branch}}}

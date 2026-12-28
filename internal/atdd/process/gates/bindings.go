@@ -230,26 +230,11 @@ func RegisterAll(r *Registry, deps Deps) {
 	// refactor-test-structure to its branch, wider-scoped agent and reviewed PR.
 	r.Register("tidy-acceptance-tests", b.tidyAcceptanceTests)
 	r.Register("use-case-left", b.useCaseLeft)
-	// coverage-gap-left: find-coverage-gap found something to scan for new
-	// use cases (a first run, or system changes since the last #characterize
-	// commit; optivem/gh-optivem#383). It always stamps it.
-	r.Register("coverage-gap-left", func(ctx *statemachine.Context) statemachine.Outcome {
-		return boolStateGate(ctx, "coverage-gap-left")
-	})
-	// dependency-to-spec-left: next-unspecced-dependency found a use case the
-	// current one depends on with no spec yet (optivem/gh-optivem#307).
-	r.Register("dependency-to-spec-left", b.dependencyToSpecLeft)
-	// use-case-specced: check-use-case-specced found the use case already
-	// specced as an earlier use case's dependency (optivem/gh-optivem#340).
-	r.Register("use-case-specced", b.useCaseSpecced)
 	// characterize (GW_CHAR in 2d/2e): routes the verify fix loops and the
-	// external producer refresh to the characterization variants. gated
-	// (the GATE_GATED* branches of characterize-use-case and
-	// characterize-test-layers): the pilot use cases get a human approval
-	// after the narrative, the criteria and the tests. stand-ins-changed: the characterization fixer edited
-	// a stub/simulator, so the stand-ins are restarted.
+	// external producer refresh to the characterization variants.
+	// stand-ins-changed: the characterization fixer edited a stub/simulator, so
+	// the stand-ins are restarted.
 	r.Register("characterize", b.characterize)
-	r.Register("gated", b.gated)
 	r.Register("stand-ins-changed", b.standInsChanged)
 	// weak-assertions-ok / tests-live: on characterize, check-weak-assertions
 	// and check-tests-live stamp them; false routes to one fixer retry, then
@@ -680,18 +665,6 @@ func (b bindings) useCaseLeft(ctx *statemachine.Context) statemachine.Outcome {
 	return boolStateGate(ctx, "use-case-left")
 }
 
-// dependencyToSpecLeft is GATE_DEPENDENCY_TO_SPEC in the spec unit
-// (optivem/gh-optivem#307); next-unspecced-dependency always stamps it.
-func (b bindings) dependencyToSpecLeft(ctx *statemachine.Context) statemachine.Outcome {
-	return boolStateGate(ctx, "dependency-to-spec-left")
-}
-
-// useCaseSpecced is GATE_USE_CASE_SPECCED in the spec unit
-// (optivem/gh-optivem#340); check-use-case-specced always stamps it.
-func (b bindings) useCaseSpecced(ctx *statemachine.Context) statemachine.Outcome {
-	return boolStateGate(ctx, "use-case-specced")
-}
-
 // characterize is GW_CHAR (plan 20261110-1130, 2d/2e). The characterize
 // process presets characterize=true and main presets false. Unset reads as
 // false, not as an error: verify-tests-pass / verify-tests-fail and
@@ -703,19 +676,6 @@ func (b bindings) characterize(ctx *statemachine.Context) statemachine.Outcome {
 		return statemachine.Outcome{Bool: false}
 	}
 	return boolStateGate(ctx, "characterize")
-}
-
-// gated is the GATE_GATED* branches of characterize-use-case and
-// characterize-test-layers: true for the pilot use cases (a human approval
-// after the narrative, the criteria and the tests), false for scaling. Every
-// characterize-use-cases call site passes the param, so unset is a wiring bug.
-func (b bindings) gated(ctx *statemachine.Context) statemachine.Outcome {
-	raw := strings.TrimSpace(ctx.Params["gated"])
-	yes, ok := promptio.ParseYN(raw)
-	if !ok || raw == "" {
-		return statemachine.Outcome{Err: fmt.Errorf("gated: param is %q (expected true|false); every characterize-use-cases call site must pass gated", raw)}
-	}
-	return statemachine.Outcome{Bool: yes}
 }
 
 // standInsChanged is GATE_STAND_INS_CHANGED in the characterization fixer
