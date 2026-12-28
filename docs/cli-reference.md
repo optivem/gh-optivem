@@ -370,7 +370,8 @@ The path is `init` → describe → system context → use case diagram → full
 After the use case diagram is approved in [`kickoff`](#your-own-product-kickoff), these commands write one use case, and then its stories, just before you build it.
 
 ```bash
-gh optivem use-case UC-003                # both steps in order
+gh optivem use-case UC-003                # both steps in order; the use case on the review page in the browser
+gh optivem use-case UC-003 --no-ui        # review the use case in the terminal
 gh optivem use-case narrative UC-003      # write the use case and approve it
 gh optivem use-case narrative UC-003 --feedback "a member can also cancel"   # change it
 gh optivem use-case narrative UC-003 --approve   # approve it as it is (no terminal needed)
@@ -380,11 +381,18 @@ gh optivem use-case stories UC-003 --next-version   # V1 is done: create its new
 
 `use-case narrative UC-NNN`:
 
-- It writes only `UC-NNN-<slug>.md` in the use cases folder (`use-cases-path`), prints it, and asks the same question as a kickoff checkpoint: `y` approves and commits, any text is feedback, Enter stops. A run in which the agent changes another file fails and names the file.
+- It writes only `UC-NNN-<slug>.md` in the use cases folder (`use-cases-path`), shows it, and asks for your approval on the review page or in the terminal (see below). A run in which the agent changes another file fails and names the file.
+- **On the review page**: on a terminal the command opens the same page in your browser as [`kickoff`](#your-own-product-kickoff), with one step, "Narrative". It shows the sections of the use case below each other; the list on the left goes to each of them.
+  - **Comment**: click a part or just write, and send the message to the agent. The page shows the new version of the use case and the agent's reply. Stopping the agent and sending a message while it works are the same as in kickoff.
+  - **Approve**: "Approve the narrative" lists the files and commits them. It removes the messages about this use case.
+  - **Reopen**: once it is approved, open the step again and send a change. The use case then needs your approval again. A use case that was approved earlier opens in the same way, without an agent.
+  - **Go on**: the page stays open until you choose "Go on to its stories" (`use-case UC-NNN`, whose stories follow in the terminal) or "Close" (`use-case narrative UC-NNN`). "Stop for now" in the menu ends the command without an approval.
+- **In the terminal**: `--no-ui` prints the use case and asks the same question as a kickoff checkpoint: `y` approves and commits, any text is feedback, Enter stops. When the browser can't open, or has not loaded the page within 10 seconds, the command says why and does the same. Without a terminal, and with `--approve` or `--feedback`, no page opens.
+- `--ui` opens the page also with `--feedback` or without a terminal, and when no browser opens it prints the address and waits. It can't be combined with `--no-ui` or `--approve`.
 - The approval is recorded for that use case alone, under `use-cases` in `gh-optivem-progress.yaml`, and committed with the use case. As in kickoff, the files are listed before you answer, nothing is pushed, and a use case you have not approved is never committed. `--no-commit` only records the approval.
 - A use case that exists is not written again: it is shown for approval, or reported as approved. `--feedback` changes it.
 - `--approve` approves only text that was there before the run, never text written in the same run.
-- A use case that is not approved and was written from an earlier prototype is named as such before the question. `--approve` refuses it: change it with `--feedback`, or approve it in a terminal.
+- A use case that is not approved and was written from an earlier prototype is named as such before the question. `--approve` refuses it: change it with `--feedback`, or approve it on the page or in a terminal.
 - It refuses while the use case diagram is not approved, and a use case that is not in the diagram of any area.
 - Before the first use case is written, the greeting sample is renumbered from UC-001 to UC-000 (its `UC-001-greet-user/` folder becomes `UC-000-greet-user/`, with the ids inside it, its rows in the use cases `README.md` and the `UC-001.M` tags of its Java, .NET and TypeScript tests), so your use cases start at UC-001. A shop sample `UC-001-place-order.md` is deleted, but only when it still has the text it was shipped with, so your own use case of that name is kept.
 

@@ -372,7 +372,7 @@ func TestStoppingRemovesAnUploadOnItsWay(t *testing.T) {
 // A zip that was handed in just as the command stopped is removed too.
 func TestClosingRemovesAZipNobodyUsed(t *testing.T) {
 	p := describedProject(t)
-	srv, err := startServer(p.opts.Layout, func(err error) { t.Error(err) })
+	srv, err := startServer(p.opts.Layout, kickoffFlow(), func(err error) { t.Error(err) })
 	if err != nil {
 		t.Fatal(err)
 	}

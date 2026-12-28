@@ -86,19 +86,19 @@ function drawMenu(state) {
   };
   const finished = state.status === "done";
   const canStop = state.status === "failed" || state.status === "waiting" && !state.startOver;
-  if (reviewing(state) && state.commits) item("Commit and stop", "Commits the unfinished work and your messages, without an approval. Run git push after it to go on from another computer.", commitAndStop);
+  if (reviewing(state) && state.commits && !state.useCase) item("Commit and stop", "Commits the unfinished work and your messages, without an approval. Run git push after it to go on from another computer.", commitAndStop);
   if (canStop) item("Stop for now", "Everything stays on this computer. Nothing is committed.", () => answer(current, "stop", typedDescription()));
-  if (finished || reviewing(state) && state.phase === "prototype") item(prototypeAgain(state), stepIn(state, "prototype") ? "Shows what will be deleted and asks first." : "Every screen, for example to show a client the whole product early.", () => answer(current, "start-over"));
-  if (reviewing(state) || finished) {
+  if (!state.useCase && (finished || reviewing(state) && state.phase === "prototype")) item(prototypeAgain(state), stepIn(state, "prototype") ? "Shows what will be deleted and asks first." : "Every screen, for example to show a client the whole product early.", () => answer(current, "start-over"));
+  if ((reviewing(state) || finished) && !state.useCase) {
     item("Redo everything", "Starts at the description again. Shows what will be deleted and asks first.", () => answer(current, "redo-everything"));
   }
-  if (finished) item("Close kickoff", "Ends the command. Open it again at any time.", () => answer(current, "stop"));
+  if (finished) item(state.useCase ? goOn(state) : "Close kickoff", goOnNote(state), () => answer(current, "stop"));
   const over = state.status === "stopped";
   const now = JSON.stringify([over, items.map((b) => b.textContent)]);
   if (now === shownMenu) return;
   shownMenu = now;
   $("menu").hidden = over;
-  $("menu").replaceChildren(h("summary", {}, "Stop or start again"),
+  $("menu").replaceChildren(h("summary", {}, state.useCase ? "Stop" : "Stop or start again"),
     h("div", {}, items.length ? items : h("p", { className: "soft" }, state.startOver ? "Answer the question first, or go back." : "Wait until the agent is done, or stop it with Esc.")));
 }
 

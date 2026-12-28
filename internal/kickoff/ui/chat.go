@@ -87,7 +87,7 @@ type chatFile struct {
 const maxID = 1 << 30
 
 const (
-	interrupted = "Kickoff ended before the agent was done with this message."
+	interrupted = "The command ended before the agent was done with this message."
 	stoppedNote = "You stopped the agent."
 )
 
@@ -398,7 +398,9 @@ func (c *chatStore) feedback(ph kickoff.Phase) string {
 // forAgent is the message with its number and what it is about.
 func (m message) forAgent(l kickoff.Layout) string {
 	where := "on the prototype as a whole"
-	switch {
+	switch useCase := kickoff.UseCaseOf(m.Step); {
+	case useCase != "":
+		where = "on the " + strings.TrimPrefix(string(m.Step), useCase+"/") + " of " + useCase
 	case drawnStep(m.Step):
 		where = "on " + kickoff.ReviewFiles(l, m.Step)[0]
 	case m.Page != "":

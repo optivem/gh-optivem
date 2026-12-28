@@ -4,7 +4,6 @@
 // view is { nodes, nav, tools }.
 
 const plain = (nodes) => ({ nodes: [h("div", { className: "doc" }, nodes)] });
-const onTerminal = "gh optivem kickoff";
 // state.badProgress: gh-optivem-progress.yaml can't be used. state.error says why, and to correct or remove it.
 const badProgress = { title: "The progress file can't be used", retry: "\"Try again\" helps only after the file is changed." };
 
@@ -52,23 +51,24 @@ const questionViews = {
     h("p", {}, state.badProgress ? badProgress.retry : "Every step you approved is kept."),
     h("div", { className: "actions" }, button("Try again", () => answer(state, "retry"), "main"), button("Stop for now", () => answer(state, "stop")))]),
 
-  stopped: (state) => plain(state.closed ? [h("h2", {}, "Kickoff is closed"),
+  stopped: (state) => plain(state.closed && state.useCase ? useCaseViews.closed(state) : state.closed ? [h("h2", {}, "Kickoff is closed"),
     h("p", {}, "Every step is approved. To open it again at any time, run this in the terminal:"), h("pre", {}, "gh optivem kickoff")] : [h("h2", {}, "Stopped"), state.notes ? h("pre", {}, state.notes) : null,
-    h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"), h("pre", {}, onTerminal)]),
+    h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"), h("pre", {}, commandOf(state))]),
 
-  done: (state) => plain([h("h2", {}, "All steps are done"),
+  done: (state) => plain([...(state.useCase ? useCaseViews.done(state) : [h("h2", {}, "All steps are done"),
     h("p", {}, "Open a step at the top of the page to look at it or to change it. Come back at any time with ", h("code", {}, "gh optivem kickoff"), "."),
-    ...(state.next ? [h("p", {}, state.next.text), h("pre", {}, state.next.command)] : []),
+    ...(state.next ? [h("p", {}, state.next.text), h("pre", {}, state.next.command)] : [])]),
     h("p", {}, (state.commits ? "The commits are only on this computer until you run git push." : "Commit the approved files yourself.")),
     state.files ? h("ul", {}, state.files.map((f) => h("li", {}, h("code", {}, f)))) : null,
     state.notes ? h("p", { className: "error" }, state.notes) : null]),
 
-  gone: () => plain([h("h2", {}, "Kickoff is not running any more"),
-    h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"), h("pre", {}, onTerminal)]),
+  gone: () => plain([h("h2", {}, (server.useCase ? "The command" : "Kickoff") + " is not running any more"),
+    h("p", {}, "Every step you approved is kept. To continue at the same step, run this in the terminal:"), h("pre", {}, commandOf(server))]),
 
   // Nothing to review yet.
   empty(state) {
-    const what = { "system-context": "The users and the external systems of the product appear here when the agent has listed them. The next steps use only these.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it.", prototype: "The prototype appears here when the agent has made it. It is a throwaway prototype to agree on the screens, not the start of the product." }[state.phase];
+    const what = { "system-context": "The users and the external systems of the product appear here when the agent has listed them. The next steps use only these.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it.", prototype: "The prototype appears here when the agent has made it. It is a throwaway prototype to agree on the screens, not the start of the product." }[state.phase]
+      || (state.useCase && stepNames[state.phase] && `${capital(stepNames[state.phase])} appears here when the agent has written it.`);
     return { nodes: [h("p", { className: "big soft" }, state.chat && what ? what : "Working ...")] };
   },
 };
@@ -83,7 +83,7 @@ function typedNote(state) {
 }
 
 function askZip(state) {
-  const command = onTerminal + (state.replaces ? " --redo prototype --from-scratch" : "") + " --mockups <folder>";
+  const command = commandOf(state) + (state.replaces ? " --redo prototype --from-scratch" : "") + " --mockups <folder>";
   const picker = h("input", { type: "file", accept: ".zip", hidden: true, onchange: () => {
     const [file] = picker.files;
     picker.value = ""; // so the same file can be picked again

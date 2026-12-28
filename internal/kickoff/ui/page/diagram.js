@@ -1,7 +1,7 @@
 "use strict";
-// The system context or the use case diagram in the middle, with a drawing of
-// the diagram. diagram_pages.js makes pages of the file: the use case diagram
-// shows one at a time, an area or a list; the system context shows all of them
+// The system context, the use case diagram or a step of a use case in the middle,
+// with a drawing of the diagram. diagram_pages.js makes pages of the file: the use case diagram
+// shows one at a time, an area or a list; the others show all of them
 // below each other, because they are approved together.
 // Every use case, actor, table row and list item is a part the user can point
 // at. The left navigation is in nav_diagram.js.
@@ -63,7 +63,7 @@ function diagramView() {
       h("ul", {}, state.written.map((f) => h("li", {}, h("code", {}, f)))));
     pages = diagramPages(state, parts, register);
     const before = whole;
-    whole = state.phase === "system-context" ? { name: "System context" } : null;
+    whole = state.phase === "system-context" ? { name: "System context" } : state.useCase ? { name: nameOfStep(state.phase), file: true } : null;
     if (whole) {
       shown = null;
       drawNav();
@@ -108,7 +108,7 @@ function diagramView() {
   const sectionPart = (page) => ({ element: ("section " + page.name).slice(0, 300), label: page.name.slice(0, 200), x: 0, y: 0 });
   const about = () => {
     const page = whole || shown;
-    return page?.name ? { name: page.name, targets: [sectionPart(page)] } : { name: "Use case diagram" };
+    return page?.file ? { name: page.name } : page?.name ? { name: page.name, targets: [sectionPart(page)] } : { name: "Use case diagram" };
   };
 
   return { nodes: [content], tools: "Click a part to talk about it. Ctrl+click adds more.", update, drawNav, mark: showParts, about };

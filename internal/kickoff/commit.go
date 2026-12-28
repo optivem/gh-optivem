@@ -270,18 +270,30 @@ func filesToApprove(o Options, ph Phase) ([]string, error) {
 	if ph != PhaseDescription && !slices.Contains(files, ProgressFile) {
 		files = append(files, ProgressFile)
 	}
-	if ph != PhaseDescription && !slices.Contains(files, ChatFile) {
-		_, rest, err := chatWithout(o.Layout, ph)
-		if err != nil {
+	if ph != PhaseDescription {
+		if files, err = withApprovedChat(o, files, ph); err != nil {
 			return nil, err
-		}
-		if committed, err := o.Commits.Tracked(ChatFile); err != nil {
-			return nil, fmt.Errorf("list the %s files to commit: %w", ph, err)
-		} else if committed && rest == nil {
-			files = append(files, ChatFile)
 		}
 	}
 	slices.Sort(files)
+	return files, nil
+}
+
+// withApprovedChat adds ChatFile to files when a commit has it and the approval
+// of ph removes it, because it holds no messages about another step.
+func withApprovedChat(o Options, files []string, ph Phase) ([]string, error) {
+	if slices.Contains(files, ChatFile) {
+		return files, nil
+	}
+	_, rest, err := chatWithout(o.Layout, ph)
+	if err != nil {
+		return nil, err
+	}
+	if committed, err := o.Commits.Tracked(ChatFile); err != nil {
+		return nil, fmt.Errorf("list the %s files to commit: %w", ph, err)
+	} else if committed && rest == nil {
+		files = append(files, ChatFile)
+	}
 	return files, nil
 }
 

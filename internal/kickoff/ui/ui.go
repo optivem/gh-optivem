@@ -88,6 +88,7 @@ type view struct {
 	Ask     int    `json:"ask"`     // identifies the open question; an answer names it
 	Status  string `json:"status"`
 	Steps   []step `json:"steps"`
+	flowView
 	reopening
 
 	Project string `json:"project"` // the folder's name
@@ -180,6 +181,7 @@ type pending struct {
 // to ask; the HTTP handlers read its view and hand in the answers.
 type session struct {
 	layout  kickoff.Layout
+	flow    flow
 	commits bool // approvals of this run also commit
 	// committer tells which files are not committed; nil in a run without git.
 	committer kickoff.Committer
@@ -236,13 +238,13 @@ type lastRun struct {
 	sent     []int  // the messages it got
 }
 
-func newSession(l kickoff.Layout, prototypeURL string) (*session, error) {
+func newSession(l kickoff.Layout, f flow, prototypeURL string) (*session, error) {
 	chat, err := loadChat(l)
 	if err != nil {
 		return nil, err
 	}
-	return &session{layout: l, out: io.Discard, changed: make(chan struct{}), chat: chat, works: map[kickoff.Phase]agentWork{},
-		view: view{Status: statusRunning, PrototypeURL: prototypeURL, Messages: chat.list, Project: projectName(l), Branch: branchOf(l)}}, nil
+	return &session{layout: l, flow: f, out: io.Discard, changed: make(chan struct{}), chat: chat, works: map[kickoff.Phase]agentWork{},
+		view: view{flowView: f.flowView, Status: statusRunning, PrototypeURL: prototypeURL, Messages: chat.list, Project: projectName(l), Branch: branchOf(l)}}, nil
 }
 
 func projectName(l kickoff.Layout) string {
@@ -281,16 +283,23 @@ var openWait = 10 * time.Second
 // browser. It returns when kickoff failed or the user stopped it, or with
 // ErrNotOpened.
 func Run(ctx context.Context, o kickoff.Options, browser Browser) error {
+	return runPage(ctx, o, browser, kickoffFlow())
+}
+
+// runPage runs f with its checkpoints on the page.
+func runPage(ctx context.Context, o kickoff.Options, browser Browser, f flow) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	srv, err := startServer(o.Layout, cancel)
+	srv, err := startServer(o.Layout, f, cancel)
 	if err != nil {
 		return err
 	}
 	defer srv.close()
-	srv.session.readStoriesFrom(ctx, o.Publisher)
-	if err := kickoff.RemoveOldMockupsUploads(o.Layout); err != nil {
-		fmt.Fprintf(o.Stdout, "Warning: a zip an earlier run left behind is still there: %v.\n", err)
+	if f.UseCase == "" {
+		srv.session.readStoriesFrom(ctx, o.Publisher)
+		if err := kickoff.RemoveOldMockupsUploads(o.Layout); err != nil {
+			fmt.Fprintf(o.Stdout, "Warning: a zip an earlier run left behind is still there: %v.\n", err)
+		}
 	}
 	if !browser.Required {
 		fmt.Fprintln(o.Stdout, "Opening the review page in your browser ...")
@@ -298,7 +307,7 @@ func Run(ctx context.Context, o kickoff.Options, browser Browser) error {
 			return err
 		}
 	}
-	fmt.Fprintf(o.Stdout, "Review page (only on this computer): %s\nLeave this command running while you use it. If you close the page, open the address again. Ctrl+C stops kickoff; approved steps are kept.\n", srv.url)
+	fmt.Fprintf(o.Stdout, "Review page (only on this computer): %s\nLeave this command running while you use it. If you close the page, open the address again. Ctrl+C stops %s; approved steps are kept.\n", srv.url, strings.ToLower(f.name))
 	if browser.Required {
 		if err := browser.Open(srv.url); err != nil {
 			fmt.Fprintf(o.Stdout, "The browser did not open (%v): open the address above yourself.\n", err)
@@ -330,13 +339,15 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	for {
 		if err == nil {
 			s.setPhase("")
-			err = kickoff.Run(ctx, o)
+			err = s.flow.run(ctx, o)
 		}
 		switch {
 		case ctx.Err() != nil:
 			return context.Cause(ctx) // stopped, or the page's server failed
 		case s.stopped && (err == nil || errors.Is(err, errStopped)), s.declined && err == nil:
-			fmt.Fprintln(out, "Stopped. Run `gh optivem kickoff` again to continue at the same step.")
+			if s.flow.UseCase == "" { // use-case says it itself
+				fmt.Fprintln(out, "Stopped. Run `gh optivem kickoff` again to continue at the same step.")
+			}
 			if s.commit { // what was committed, or that nothing was
 				s.finish(statusStopped, s.saidSoFar())
 			} else {
@@ -344,7 +355,9 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			}
 			return nil
 		case err == nil:
-			fmt.Fprintln(out, "Closed. Run `gh optivem kickoff` to open it again at any time.")
+			if s.flow.UseCase == "" {
+				fmt.Fprintln(out, "Closed. Run `gh optivem kickoff` to open it again at any time.")
+			}
 			s.finish(statusStopped, "")
 			return nil
 		}
@@ -359,7 +372,7 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 			}
 			err = errors.Join(err, madeErr)
 		} else {
-			fmt.Fprintf(out, "Kickoff failed: %v\nTry again or stop on the review page.\n", err)
+			fmt.Fprintf(out, "%s failed: %v\nTry again or stop on the review page.\n", s.flow.name, err)
 			s.record(err.Error(), true)
 		}
 		retry, askErr := s.askRetry(ctx, err)
@@ -396,6 +409,9 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 func (s *session) madeBefore() (bool, error) {
 	if s.last == nil {
 		return false, nil
+	}
+	if s.flow.UseCase != "" {
+		return kickoff.UseCaseStepUsable(s.layout, s.last.phase)
 	}
 	prog, err := kickoff.LoadProgress(s.layout)
 	if err != nil {
@@ -471,7 +487,8 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 	}
 	chats := r.Phase != kickoff.PhaseDescription
 	answer, err := s.ask(ctx, v, func(shown *view, req request) error {
-		commit := req.Answer == answerCommit && r.Commits && chats
+		whole := s.flow.UseCase == "" // the answers about all of kickoff
+		commit := req.Answer == answerCommit && r.Commits && chats && whole
 		if chats && req.Answer != answerStop {
 			if err := s.chat.refuseChanged(); err != nil {
 				shown.Messages = slices.Clone(s.chat.list)
@@ -485,7 +502,7 @@ func (s *session) Review(ctx context.Context, r kickoff.Review) (kickoff.Reply, 
 			return nil
 		case req.Answer == answerRecognize && r.Recognize:
 			return nil
-		case req.Answer == answerOver && r.Phase == kickoff.PhasePrototype, req.Answer == answerEverything && chats:
+		case req.Answer == answerOver && r.Phase == kickoff.PhasePrototype, req.Answer == answerEverything && chats && whole:
 			return nil // it lists the files as they are then
 		case req.Answer == answerFeedback && len(s.chat.ids(r.Phase, messageQueued)) > 0:
 			return nil
@@ -592,6 +609,9 @@ func (s *session) reviewView(r kickoff.Review) (view, string, error) {
 
 // fillContent gives v what its step holds to look at.
 func (s *session) fillContent(v *view) error {
+	if s.flow.UseCase != "" {
+		return s.fillUseCase(v)
+	}
 	var err error
 	// The mark is taken before the content is read, so a change in between is
 	// noticed at the answer.
@@ -634,6 +654,9 @@ func (s *session) fillContent(v *view) error {
 // fillMade is fillContent for a step whose agent runs or failed: it may have
 // made nothing yet.
 func (s *session) fillMade(v *view) error {
+	if s.flow.UseCase != "" {
+		return s.fillUseCase(v)
+	}
 	switch v.Phase {
 	case kickoff.PhasePrototype:
 		pages, err := prototypePages(s.layout)
@@ -859,7 +882,7 @@ func (s *session) wake() {
 // keepRunData copies what belongs to the whole run from cur to v.
 func keepRunData(v, cur view) view {
 	v.Version, v.Log, v.PrototypeURL, v.Messages = cur.Version, cur.Log, cur.PrototypeURL, cur.Messages
-	v.Project = cur.Project
+	v.Project, v.flowView = cur.Project, cur.flowView
 	if v.Branch == "" {
 		v.Branch = cur.Branch
 	}
@@ -886,6 +909,9 @@ func (s *session) fillSteps() {
 
 // phaseView is a view with the progress read from the files; ph gets status.
 func (s *session) phaseView(ph kickoff.Phase, status string) (view, error) {
+	if s.flow.UseCase != "" {
+		return s.useCaseView(ph, status)
+	}
 	prog, err := kickoff.LoadProgress(s.layout)
 	if err != nil {
 		return view{}, err
@@ -963,7 +989,7 @@ func (a shownAgents) Run(ctx context.Context, name string, vars map[string]strin
 	if name == kickoff.AgentRecognizer {
 		return a.recognize(ctx, vars)
 	}
-	ph, ok := agentPhases[name]
+	ph, ok := a.s.flow.agents[name]
 	if !ok {
 		return fmt.Errorf("the review page does not know the agent %q: this is a bug", name)
 	}

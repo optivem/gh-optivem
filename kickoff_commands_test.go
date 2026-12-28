@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/optivem/gh-optivem/internal/config"
 )
 
@@ -51,6 +53,14 @@ func TestKickoffRegisteredOnRoot(t *testing.T) {
 // error, because its standard input is empty.
 func kickoffRun(t *testing.T, terminal bool, open func(url string) error, args ...string) (string, error) {
 	t.Helper()
+	f := &kickoffFlags{}
+	return runInProject(t, terminal, open, newKickoffCmdWith(f), args, func(cmd *cobra.Command) error { return runKickoff(cmd, f) })
+}
+
+// runInProject parses args for cmd and calls run in a new project, with a
+// stand-in terminal and browser.
+func runInProject(t *testing.T, terminal bool, open func(url string) error, cmd *cobra.Command, args []string, run func(*cobra.Command) error) (string, error) {
+	t.Helper()
 	dir := t.TempDir()
 	writeContractFile(t, dir, "gh-optivem.yaml", strings.Replace(contractCfg,
 		"  provider: github\n  url: https://github.com/acme/shop\n", "  provider: markdown\n  url: board\n", 1))
@@ -71,8 +81,6 @@ func kickoffRun(t *testing.T, terminal bool, open func(url string) error, args .
 		stdin.Close()
 	}()
 
-	f := &kickoffFlags{}
-	cmd := newKickoffCmdWith(f)
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -81,7 +89,7 @@ func kickoffRun(t *testing.T, terminal bool, open func(url string) error, args .
 	if err := cmd.ParseFlags(args); err != nil {
 		t.Fatal(err)
 	}
-	err = runKickoff(cmd, f)
+	err = run(cmd)
 	return out.String(), err
 }
 

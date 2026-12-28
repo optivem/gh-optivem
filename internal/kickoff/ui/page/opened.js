@@ -93,7 +93,7 @@ function askChange(state, change, sent) {
     "use-case-diagram": stepIn(server, "prototype") ? " The agent does not change the full prototype by itself: ask for a change where it no longer fits." : " You are asked again whether to make a full prototype." }[state.phase] || "";
   openAsk(state, {
     title: `Change ${stepNames[state.phase]}?`,
-    text: `${capital(inWords(names))} ${one ? "has" : "have"} to be approved again.${then} Use cases you already wrote stay as they are.`,
+    text: `${capital(inWords(names))} ${one ? "has" : "have"} to be approved again.${then}${state.useCase ? "" : " Use cases you already wrote stay as they are."}`,
     go: "Change and reopen",
     run: async () => {
       notice("");

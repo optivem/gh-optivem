@@ -58,7 +58,7 @@ var listen = net.Listen
 
 // startServer listens on two free ports of this computer only. It calls fail
 // when one of them stops working.
-func startServer(l kickoff.Layout, fail func(error)) (*server, error) {
+func startServer(l kickoff.Layout, f flow, fail func(error)) (*server, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, fmt.Errorf("make the review page's secret: %w", err)
@@ -73,7 +73,7 @@ func startServer(l kickoff.Layout, fail func(error)) (*server, error) {
 		return nil, fmt.Errorf("start the prototype's address: %w", err)
 	}
 	reviewURL, prototypeURL := "http://"+reviewL.Addr().String(), "http://"+prototypeL.Addr().String()
-	session, err := newSession(l, prototypeURL)
+	session, err := newSession(l, f, prototypeURL)
 	if err != nil {
 		return nil, errors.Join(err, reviewL.Close(), prototypeL.Close())
 	}
@@ -85,7 +85,7 @@ func startServer(l kickoff.Layout, fail func(error)) (*server, error) {
 	s.prototype = &http.Server{Handler: onlyHost(prototypeL.Addr().String(), prototypeHandler(l, reviewURL)), ReadHeaderTimeout: 10 * time.Second}
 	serve := func(srv *http.Server, l net.Listener, what string) {
 		if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
-			fail(fmt.Errorf("the local server of %s stopped working: %w; approved steps are kept, run `gh optivem kickoff` again to continue", what, err))
+			fail(fmt.Errorf("the local server of %s stopped working: %w; approved steps are kept, run `%s` again to continue", what, err, f.Command))
 		}
 	}
 	go serve(s.review, reviewL, "the review page")

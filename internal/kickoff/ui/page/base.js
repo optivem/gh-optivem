@@ -41,7 +41,7 @@ function notice(text) {
 // say is for a screen reader.
 const say = (text) => { $("live").textContent = text; };
 
-const noAnswer = "Kickoff did not answer. Is the command still running in the terminal?";
+const noAnswer = "The command did not answer. Is it still running in the terminal?";
 const why = (e) => (e.status ? e.message : noAnswer);
 
 async function call(path, { type = "application/json", ...options } = {}) {

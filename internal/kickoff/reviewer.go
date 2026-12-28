@@ -55,8 +55,8 @@ type Reply struct {
 // Review is what the user is asked to review at a checkpoint.
 type Review struct {
 	Phase Phase
-	// UseCase is the use case to review, for `gh optivem use-case`; Phase is ""
-	// then.
+	// UseCase is the use case to review, for `gh optivem use-case`; Phase is one
+	// of its steps then.
 	UseCase string
 	// Commits is true when approving also commits.
 	Commits bool
@@ -67,8 +67,8 @@ type Review struct {
 	Unfinished []string
 	// Recognize is true when AnswerRecognize can be given.
 	Recognize bool
-	// Problem is why the last answer to this checkpoint did nothing, "" when
-	// there is none.
+	// Problem is why the last answer to this checkpoint did nothing, or what else
+	// to know before the answer; "" when there is none.
 	Problem string
 }
 

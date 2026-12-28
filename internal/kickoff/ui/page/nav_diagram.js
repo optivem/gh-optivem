@@ -1,7 +1,7 @@
 "use strict";
 // The left navigation at the system context, its parts, and at the use case
 // diagram: the areas of the product with their use cases, and the lists, such as
-// the one of all use cases.
+// the one of all use cases. At a step of a use case: the sections of its file.
 
 const diagramNav = {
   entries: [], // { page, button, element }; element is the use case, "" for the page
@@ -10,7 +10,7 @@ const diagramNav = {
   // pick(part, page, add) attaches a use case to the message and shows it.
   draw(pages, open, pick) {
     this.entries = [];
-    const nodes = progressSummary();
+    const nodes = current.useCase ? [] : progressSummary();
     const entry = (page, text, onclick, className, element = "") => {
       const el = button(text, onclick, "slim " + className);
       this.entries.push({ page, button: el, element });
@@ -27,7 +27,7 @@ const diagramNav = {
         addState(el, useCaseById(part.element.replace("use case ", "")));
       }
     }
-    if (areas.length) nodes.push(h("h2", {}, "Lists"));
+    if (areas.length) nodes.push(h("h2", {}, current.useCase ? "Sections" : "Lists"));
     for (const page of lists) entry(page, page.label, () => open(page), "");
     $("nav").replaceChildren(...nodes);
   },

@@ -78,7 +78,7 @@ func (s *session) contentOf(ph kickoff.Phase) (content, error) {
 
 // getStep answers with what ?phase holds.
 func (s *server) getStep(w http.ResponseWriter, r *http.Request) {
-	ph, err := kickoff.ParsePhase(r.URL.Query().Get("phase"))
+	ph, err := s.session.flow.parsePhase(r.URL.Query().Get("phase"))
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
@@ -114,16 +114,23 @@ func (s *session) finished(ctx context.Context, o kickoff.Options) (kickoff.Repl
 	if err != nil {
 		return kickoff.Reply{}, err
 	}
-	prog, err := kickoff.LoadProgress(s.layout)
-	if err != nil {
-		return kickoff.Reply{}, err
+	v.Commits, v.Reopen = s.commits, true
+	if s.flow.UseCase == "" {
+		prog, err := kickoff.LoadProgress(s.layout)
+		if err != nil {
+			return kickoff.Reply{}, err
+		}
+		next, err := kickoff.NextStep(s.layout, prog)
+		if err != nil {
+			return kickoff.Reply{}, err
+		}
+		v.Next = &next
 	}
-	next, err := kickoff.NextStep(s.layout, prog)
-	if err != nil {
-		return kickoff.Reply{}, err
-	}
-	v.Commits, v.Next, v.Reopen = s.commits, &next, true
-	if o.NoCommit {
+	if o.NoCommit && s.flow.UseCase != "" {
+		if v.Files, err = kickoff.UseCaseLeftToCommit(o, s.flow.UseCase); err != nil {
+			return kickoff.Reply{}, err
+		}
+	} else if o.NoCommit {
 		if v.Files, v.Notes, err = kickoff.LeftToCommit(o); err != nil {
 			return kickoff.Reply{}, err
 		}
@@ -131,6 +138,9 @@ func (s *session) finished(ctx context.Context, o kickoff.Options) (kickoff.Repl
 	answer, err := s.ask(ctx, v, func(shown *view, r request) error {
 		if r.Answer == answerReopen {
 			return s.checkReopen(shown, r, "")
+		}
+		if s.flow.UseCase != "" {
+			return only(answerStop)(nil, r)
 		}
 		return only(answerStop, answerOver, answerEverything)(nil, r)
 	})
@@ -197,9 +207,9 @@ func (s *session) takeReserved(ph kickoff.Phase) {
 // keeps its message; at is "" when every step is approved. The caller holds the
 // lock.
 func (s *session) checkReopen(shown *view, r request, at kickoff.Phase) error {
-	step, end := slices.Index(kickoff.Phases, r.Step), len(kickoff.Phases)
+	step, end := slices.Index(s.flow.phases, r.Step), len(s.flow.phases)
 	if at != "" {
-		end = slices.Index(kickoff.Phases, at)
+		end = slices.Index(s.flow.phases, at)
 	}
 	if step < 0 || step >= end {
 		return fmt.Errorf("%q is not an approved step", r.Step)
@@ -212,11 +222,8 @@ func (s *session) checkReopen(shown *view, r request, at kickoff.Phase) error {
 	if now.Mark != r.Mark {
 		return errors.New("the files of this step changed since this page showed them: check the new version, then send your change again")
 	}
-	// Its agent works from the earlier steps, and kickoff asks about those first.
-	if changed, err := kickoff.NotApprovedBefore(s.layout, s.committer, r.Step); err != nil {
+	if err := s.refuseChangedBefore(r.Step); err != nil {
 		return err
-	} else if changed != "" {
-		return fmt.Errorf("the step %q changed on this computer after you approved it, so it needs your approval first. Stop kickoff from the menu and run it again: it asks about that step. Or undo the change to its files. Then send this again", titles[changed])
 	}
 	// They were written for the step as it is now.
 	if at == kickoff.PhasePrototype && s.chat.refuseUnsent(at) != nil {
@@ -236,11 +243,25 @@ func (s *session) checkReopen(shown *view, r request, at kickoff.Phase) error {
 	return err
 }
 
+// refuseChangedBefore refuses a change of step while an earlier one has to be
+// approved first: its agent works from those, and kickoff asks about them first.
+// The steps kickoff ended with were checked when the use-case command started.
+func (s *session) refuseChangedBefore(step kickoff.Phase) error {
+	if s.flow.UseCase != "" {
+		return nil
+	}
+	changed, err := kickoff.NotApprovedBefore(s.layout, s.committer, step)
+	if err == nil && changed != "" {
+		err = fmt.Errorf("the step %q changed on this computer after you approved it, so it needs your approval first. Stop kickoff from the menu and run it again: it asks about that step. Or undo the change to its files. Then send this again", titles[changed])
+	}
+	return err
+}
+
 // showReopened gives next, the view until the flow shows what comes, the step
 // that was reopened.
 func (s *session) showReopened(next *view, ph kickoff.Phase) {
 	next.Phase, next.Steps = ph, withStatus(s.steps, ph, statusRunning)
-	for _, later := range kickoff.Phases[slices.Index(kickoff.Phases, ph)+1:] {
+	for _, later := range s.flow.phases[slices.Index(s.flow.phases, ph)+1:] {
 		next.Steps = withStatus(next.Steps, later, "todo")
 	}
 	if ph == kickoff.PhaseDescription {

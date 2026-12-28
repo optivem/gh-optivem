@@ -109,6 +109,8 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 		}
 	case kickoff.AgentDiagramWriter:
 		write(f.t, f.root, "docs/use-cases/use-cases.md", useCaseList)
+	case kickoff.AgentUseCaseWriter:
+		write(f.t, f.root, narrativeFile, fmt.Sprintf("%s\nVersion %d.\n", narrative, n))
 	}
 	return err
 }

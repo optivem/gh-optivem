@@ -46,6 +46,7 @@ function redrawMiddle() {
 }
 
 function render(newest) {
+  knowSteps(newest);
   const state = current = shownState(newest);
   if ((state.prototypeSet || 0) !== prototypeSet) {
     prototypeSet = state.prototypeSet || 0;
@@ -113,5 +114,5 @@ document.addEventListener("click", (e) => {
 if (secret) poll();
 else {
   $("stage").replaceChildren(h("div", { className: "doc" }, h("h2", {}, "This address is incomplete"),
-    h("p", {}, "Open the full address kickoff printed in the terminal, including the part after the #.")));
+    h("p", {}, "Open the full address the command printed in the terminal, including the part after the #.")));
 }

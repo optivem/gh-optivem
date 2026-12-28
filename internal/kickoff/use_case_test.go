@@ -396,7 +396,7 @@ func TestAgentRunner_LimitsARunToOneUseCase(t *testing.T) {
 		}
 	}
 	policy := clauderun.PathPolicy{Root: l.Root, Write: useCaseWriteScope(l, AgentUseCaseWriter, "UC-003")}
-	for file, want := range map[string]bool{"UC-003-cancel.md": true, "UC-001-book.md": false} {
+	for file, want := range map[string]bool{"UC-003-cancel.md": true, "UC-001-book.md": false, "../../" + AgentReplies: true} {
 		in, err := json.Marshal(map[string]any{"tool_name": "Write", "cwd": l.Root, "tool_input": map[string]any{"file_path": l.Abs("docs/use-cases/" + file)}})
 		if err != nil {
 			t.Fatal(err)

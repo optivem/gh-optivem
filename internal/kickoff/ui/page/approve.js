@@ -40,7 +40,7 @@ function approve(ignore = []) {
   const without = ignore.length ? `The agent does not get ${ignore.length === 1 ? "1 message" : ignore.length + " messages"} it did not work on. ` : "";
   openAsk(state, {
     title: `Approve ${what}?`,
-    text: without + (state.commits ? (state.files ? "These files are committed on this computer. Nothing is pushed." : "Nothing is committed, because the last commit has it as it is.") : "The approval is recorded. Nothing is committed, because kickoff runs with --no-commit."),
+    text: without + (state.commits ? (state.files ? "These files are committed on this computer. Nothing is pushed." : "Nothing is committed, because the last commit has it as it is.") : `The approval is recorded. Nothing is committed, because ${state.useCase ? "the command" : "kickoff"} runs with --no-commit.`),
     files: state.files, go: state.commits ? "Approve and commit" : "Approve",
     run: () => answer(state, "approve", text, undefined, ignore.length ? ignore : undefined),
   });

@@ -38,6 +38,9 @@ type Options struct {
 	// ending the run: AnswerStop ends it, and AnswerReopen, AnswerStartOver and
 	// AnswerRedoEverything go back.
 	Finished func(ctx context.Context) (Reply, error)
+	// UseCasePage, when set, runs the steps of a use case on the review page
+	// instead of in the terminal, and reports whether all are approved.
+	UseCasePage func(ctx context.Context, o Options, run UseCaseRun) (bool, error)
 	// OnPhase, when set, is told which phase the run works on from now on, so
 	// what it says and does can be shown there; "" is after the last phase.
 	OnPhase func(Phase)
