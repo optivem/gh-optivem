@@ -2,10 +2,11 @@ package actions
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
-	"github.com/optivem/gh-optivem/internal/engine/statemachine"
+	"github.com/optivem/gh-optivem/internal/atdd/runtime/intake"
 	"github.com/optivem/gh-optivem/internal/kickoff"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
@@ -16,10 +17,6 @@ import (
 // kickoff's own check. A use case without an approved final narrative is
 // refused, and so is one that depends on a refused one; the message names the
 // command to run first.
-
-// ActionCheckUseCasesApproved runs before the system is started, so a call with
-// nothing to work on costs nothing.
-const ActionCheckUseCasesApproved = "check-use-cases-approved"
 
 // kickoffLayout is where kickoff keeps its files in this project.
 func (a actions) kickoffLayout() (kickoff.Layout, error) {
@@ -93,7 +90,7 @@ func (r *refusedUseCases) refuse(id string) (bool, error) {
 	if why == "" {
 		return false, nil
 	}
-	r.ids, r.why = append(r.ids, id), append(r.why, why)
+	r.refuseWhy(id, why)
 	return true, nil
 }
 
@@ -102,78 +99,103 @@ func (r *refusedUseCases) err() error {
 	return fmt.Errorf("no use case to characterize:\n  - %s", strings.Join(r.why, "\n  - "))
 }
 
-// notApproved says why the use case is refused, "" when its final narrative is
-// approved and has acceptance criteria to write tests from.
-func (a actions) notApproved(id string) (string, error) {
+// refuseWhy notes a reason found after refuse.
+func (r *refusedUseCases) refuseWhy(id, why string) {
+	r.ids, r.why = append(r.ids, id), append(r.why, why)
+}
+
+// finalNarrative is the use case's step for its final narrative, and the
+// narrative's text (LF line endings), "" when there is none.
+func (a actions) finalNarrative(id string) (kickoff.UseCaseStep, string, error) {
 	l, err := a.kickoffLayout()
 	if err != nil {
-		return "", err
+		return kickoff.UseCaseStep{}, "", err
 	}
+	final, err := finalStep(l, id)
+	if err != nil || final.File == "" {
+		return final, "", err
+	}
+	data, err := os.ReadFile(l.Abs(final.File))
+	return final, lf(string(data)), err
+}
+
+func finalStep(l kickoff.Layout, id string) (kickoff.UseCaseStep, error) {
 	steps, err := kickoff.UseCaseSteps(l, id)
 	if err != nil {
-		return "", err
+		return kickoff.UseCaseStep{}, err
 	}
 	at := slices.IndexFunc(steps, func(s kickoff.UseCaseStep) bool { return s.Phase == kickoff.FinalStep(id) })
 	if at < 0 {
-		return "", fmt.Errorf("use case %s has no step for its final narrative: this is a bug", id)
+		return kickoff.UseCaseStep{}, fmt.Errorf("use case %s has no step for its final narrative: this is a bug", id)
 	}
-	final := steps[at]
-	if !final.Done {
-		why := "is not approved yet"
-		switch {
-		case final.File == "":
-			why = "is not written yet"
-		case final.Detail != "":
-			why = "is not approved (" + final.Detail + ")"
-		}
-		return fmt.Sprintf("%s is refused: its final narrative %s; run `gh optivem use-case %s` first.", id, why, id), nil
-	}
-	file, body, err := a.useCaseFile(id)
+	return steps[at], nil
+}
+
+func lf(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+
+// notApproved says why the use case can't start from the narrative in the working
+// tree, "" when it can: it is approved, committed, and has what the tests are
+// written from.
+func (a actions) notApproved(id string) (string, error) {
+	final, text, err := a.finalNarrative(id)
 	if err != nil {
 		return "", err
 	}
-	if file == "" {
-		return "", fmt.Errorf("the final narrative %s of %s is approved, but its front matter has no `id: %s`", final.File, id, id)
+	if !final.Done {
+		why := unapproved(id, final)
+		branch, err := a.outdatedBranchHere(id, final.File, text)
+		if err != nil {
+			return "", err
+		}
+		if branch != "" {
+			why += " Its review branch " + branch + " has tests from an earlier version of the narrative."
+		}
+		return why, nil
 	}
-	if len(spec.Parse(file, body).Criteria) == 0 {
-		return fmt.Sprintf("%s is refused: its final narrative has no acceptance criterion %s.M to write a test from; run `gh optivem use-case narrative %s --feedback \"add the acceptance criteria\"` first.", id, id, id), nil
+	if why, err := unusable(id, final.File, text); why != "" || err != nil {
+		return why, err
+	}
+	// A review branch starts from the commit, so the narrative has to be in it.
+	committed, _, err := a.textAt("HEAD", final.File)
+	if err != nil {
+		return "", err
+	}
+	if committed != text {
+		return fmt.Sprintf("%s is refused: its approved narrative is not committed yet; commit %s first.", id, final.File), nil
 	}
 	return "", nil
 }
 
-// checkUseCasesApproved is the check-use-cases-approved service task. It fails
-// when the diagram is not approved, or when there are uncovered use cases and
-// all of them are refused. A call on a use case's review branch resumes it: its
-// criteria can be deleted there already, which changes the approved narrative.
-func (a actions) checkUseCasesApproved(ctx *statemachine.Context) statemachine.Outcome {
-	fail := func(err error) statemachine.Outcome {
-		return statemachine.Outcome{Err: fmt.Errorf("%s: %w", ActionCheckUseCasesApproved, err)}
+func unapproved(id string, final kickoff.UseCaseStep) string {
+	why := "is not approved yet"
+	switch {
+	case final.File == "":
+		why = "is not written yet"
+	case final.Detail != "":
+		why = "is not approved (" + final.Detail + ")"
 	}
-	if err := a.requireApprovedDiagram(); err != nil {
-		return fail(err)
-	}
-	order, list, covered, err := a.useCasePickOrder()
-	if err != nil {
-		return fail(err)
-	}
-	if _, _, resumes, err := a.reviewBranchUseCase(ctx.GetString("ticket-id"), order); err != nil {
-		return fail(err)
-	} else if resumes {
-		return statemachine.Outcome{}
-	}
-	refused := a.newRefusedUseCases(list)
-	for _, id := range order {
-		if covered[id] {
-			continue
-		}
-		if no, err := refused.refuse(id); err != nil {
-			return fail(err)
-		} else if !no {
-			return statemachine.Outcome{}
-		}
-	}
-	if len(refused.ids) > 0 {
-		return fail(refused.err())
-	}
-	return statemachine.Outcome{}
+	return fmt.Sprintf("%s is refused: its final narrative %s; run `gh optivem use-case %s` first.", id, why, id)
 }
+
+// unusable says what an approved narrative lacks for its tests, "" for nothing.
+func unusable(id, file, text string) (string, error) {
+	uc := spec.Parse(file, text)
+	if uc.ID != id {
+		return "", fmt.Errorf("the final narrative %s of %s is approved, but its front matter has no `id: %s`", file, id, id)
+	}
+	refused := func(why, feedback string) string {
+		return fmt.Sprintf("%s is refused: %s; run `gh optivem use-case narrative %s --feedback \"%s\"` first.", id, why, id, feedback)
+	}
+	if len(uc.Criteria) == 0 {
+		return refused("its final narrative has no acceptance criterion "+id+".M to write a test from", "add the acceptance criteria"), nil
+	}
+	if _, err := contractCriteria(text); err != nil {
+		return refused("its final narrative can't be read ("+oneLine(err)+")", "correct the section "+intake.SectionExternalSystemContractCriteria), nil
+	}
+	if _, err := ParseSuspiciousBehaviour(text); err != nil {
+		return refused("the section Suspicious behaviour of its final narrative can't be read ("+oneLine(err)+")", "correct the section Suspicious behaviour"), nil
+	}
+	return "", nil
+}
+
+func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }

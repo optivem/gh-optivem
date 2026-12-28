@@ -1760,21 +1760,21 @@ processes:
   #                          the system and stand-in paths; hard error (no
   #                          branch) on microservices, unresolved or
   #                          overlapping paths.
-  #   CHECK_USE_CASES_APPROVED  the use case diagram and the narratives come
-  #                          from kickoff and use-case, approved by the user
-  #                          there (optivem/gh-optivem#690); characterize only
-  #                          writes the tests. Hard error, before the system
-  #                          starts, when the diagram is not approved or no
-  #                          uncovered use case has an approved final
-  #                          narrative; the message names the command to run.
   #   PICK_USE_CASE          one use case per call (optivem/gh-optivem#306),
-  #                          picked in code: the approved use case with the
-  #                          highest priority and no tests yet, after the
-  #                          uncovered use cases it depends on. No agent, no
-  #                          prompt. One that is not approved is refused by
-  #                          name, with the command to run first. None left:
-  #                          the call says every use case is covered and goes
-  #                          to the final safety gate (exit 0).
+  #                          picked in code, before the system starts: the
+  #                          approved use case with the highest priority and
+  #                          no tests yet, after the uncovered use cases it
+  #                          depends on. No agent, no prompt. The use case
+  #                          diagram and the narratives come from kickoff and
+  #                          use-case, approved by the user there
+  #                          (optivem/gh-optivem#690); characterize only
+  #                          writes the tests. A use case that is not approved,
+  #                          or whose review branch has tests from another
+  #                          narrative, is refused by name, with what to do
+  #                          first; hard error when only refused ones are left
+  #                          or the diagram is not approved. None left: the
+  #                          call says every use case is covered and goes to
+  #                          the final safety gate (exit 0).
   #   CHARACTERIZE_USE_CASE  the picked use case: its tests PR
   #                          (optivem/gh-optivem#296): the open PR is the
   #                          request, the merge the approval; no terminal
@@ -1817,10 +1817,13 @@ processes:
         action: read-coverage-baseline
         name: "Read the Coverage Baseline"
 
-      - id: CHECK_USE_CASES_APPROVED
+      # Before the system starts, so a call with no approved use case left
+      # costs no start. The pick has no effect on the baseline tests: those are
+      # of covered use cases, which are never picked.
+      - id: PICK_USE_CASE
         type: service-task
-        action: check-use-cases-approved
-        name: "Check That the Use Cases Are Approved"
+        action: pick-next-use-case
+        name: "Pick the First Approved Use Case Without Tests"
 
       # The only cold start of the run; every inner start-system is a no-op
       # health probe on the running system.
@@ -1839,11 +1842,6 @@ processes:
         type: service-task
         action: check-baseline-tests
         name: "Run the Existing Tests; a Red One Goes to a Person"
-
-      - id: PICK_USE_CASE
-        type: service-task
-        action: pick-next-use-case
-        name: "Pick the First Approved Use Case Without Tests"
 
       - id: GATE_USE_CASE_LEFT
         type: branch
@@ -1871,11 +1869,10 @@ processes:
 
     sequence-flows:
       - {from: RECORD_START_COMMITS,   to: READ_COVERAGE_BASELINE}
-      - {from: READ_COVERAGE_BASELINE, to: CHECK_USE_CASES_APPROVED}
-      - {from: CHECK_USE_CASES_APPROVED, to: START_SYSTEM}
+      - {from: READ_COVERAGE_BASELINE, to: PICK_USE_CASE}
+      - {from: PICK_USE_CASE,        to: START_SYSTEM}
       - {from: START_SYSTEM,         to: CHECK_BASELINE_TESTS}
-      - {from: CHECK_BASELINE_TESTS, to: PICK_USE_CASE}
-      - {from: PICK_USE_CASE,         to: GATE_USE_CASE_LEFT}
+      - {from: CHECK_BASELINE_TESTS, to: GATE_USE_CASE_LEFT}
       - {from: GATE_USE_CASE_LEFT,    to: CHARACTERIZE_USE_CASE, when: "use-case-left == true"}
       - {from: GATE_USE_CASE_LEFT,    to: FINAL_SAFETY_GATE,     when: "use-case-left == false"}
       - {from: CHARACTERIZE_USE_CASE, to: FINAL_SAFETY_GATE}

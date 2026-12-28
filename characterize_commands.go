@@ -47,8 +47,13 @@ after the others. It never writes the diagram or a narrative.
 
 A use case without an approved final narrative is refused, with the command to
 run first, and so is one that depends on it. The run goes on with the next
-approved use case. With none left it fails, before it starts the system. When
-every use case has tests, the run says so and exits 0.
+approved use case. With only refused ones left it fails, before it starts the
+system. When every use case has tests, the run says so and exits 0.
+
+A use case is also refused when its review branch, from a run that did not
+finish, has tests from an earlier version of the narrative. The message names
+the branch: close its pull request, delete it here and on origin, and run the
+command again.
 
 For its use case the run writes the acceptance tests (external systems,
 acceptance tests, DSL, drivers) until they pass against the running system, and

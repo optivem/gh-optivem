@@ -53,10 +53,24 @@ A customer browses products.
 // useCaseRepo is a git repo holding two use cases.
 func useCaseRepo(t *testing.T) string {
 	t.Helper()
-	return gitRepo(t, map[string]string{
+	root := gitRepo(t, map[string]string{
 		"docs/use-cases/UC-001-browse-products.md": useCaseWithoutESCC,
 		"docs/use-cases/UC-002-place-order.md":     useCaseWithESCC,
 	})
+	addOrigin(t, root)
+	return root
+}
+
+// addOrigin gives the repo a bare origin with its branch.
+func addOrigin(t *testing.T, root string) (base string) {
+	t.Helper()
+	base = strings.TrimSpace(runGit(t, root, "rev-parse", "--abbrev-ref", "HEAD"))
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	runGit(t, root, "init", "--bare", "-q", origin)
+	runGit(t, root, "remote", "add", "origin", origin)
+	runGit(t, root, "push", "-q", "origin", base)
+	runGit(t, root, "remote", "set-head", "origin", base)
+	return base
 }
 
 // loopConfig is characterizeConfig with the driver port layers the

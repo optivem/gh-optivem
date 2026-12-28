@@ -168,10 +168,9 @@ flowchart TD
 flowchart TD
     RECORD_START_COMMITS[[Record System Start Commits]]
     READ_COVERAGE_BASELINE[[Read the Coverage Baseline]]
-    CHECK_USE_CASES_APPROVED[[Check That the Use Cases Are Approved]]
+    PICK_USE_CASE[[Pick the First Approved Use Case Without Tests]]
     START_SYSTEM[Start System Once — see § start-system]
     CHECK_BASELINE_TESTS[["Run the Existing Tests; a Red One Goes to a Person"]]
-    PICK_USE_CASE[[Pick the First Approved Use Case Without Tests]]
     GATE_USE_CASE_LEFT{Use Case Left?}
     CHARACTERIZE_USE_CASE[Characterize This Use Case — see § characterize-use-case]
     FINAL_SAFETY_GATE[Final Safety Gate — see § verify-system-unchanged]
@@ -179,11 +178,10 @@ flowchart TD
     CHARACTERIZE_END(( ))
 
     RECORD_START_COMMITS --> READ_COVERAGE_BASELINE
-    READ_COVERAGE_BASELINE --> CHECK_USE_CASES_APPROVED
-    CHECK_USE_CASES_APPROVED --> START_SYSTEM
+    READ_COVERAGE_BASELINE --> PICK_USE_CASE
+    PICK_USE_CASE --> START_SYSTEM
     START_SYSTEM --> CHECK_BASELINE_TESTS
-    CHECK_BASELINE_TESTS --> PICK_USE_CASE
-    PICK_USE_CASE --> GATE_USE_CASE_LEFT
+    CHECK_BASELINE_TESTS --> GATE_USE_CASE_LEFT
     GATE_USE_CASE_LEFT -- Yes --> CHARACTERIZE_USE_CASE
     GATE_USE_CASE_LEFT -- No --> FINAL_SAFETY_GATE
     CHARACTERIZE_USE_CASE --> FINAL_SAFETY_GATE
@@ -191,7 +189,7 @@ flowchart TD
     STOP_SYSTEM --> CHARACTERIZE_END
 
     classDef serviceNode fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000
-    class CHECK_BASELINE_TESTS,CHECK_USE_CASES_APPROVED,PICK_USE_CASE,READ_COVERAGE_BASELINE,RECORD_START_COMMITS serviceNode
+    class CHECK_BASELINE_TESTS,PICK_USE_CASE,READ_COVERAGE_BASELINE,RECORD_START_COMMITS serviceNode
 ```
 
 ## Prepare Business Needs

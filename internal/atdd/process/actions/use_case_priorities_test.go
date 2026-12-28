@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -242,11 +241,6 @@ func TestPickNextUseCase_ResumesTheCheckedOutReviewBranch(t *testing.T) {
 	approveUseCases(t, root, useCaseDiagram("UC-001=1", "UC-002=2"))
 	commitAll(t, root, "diagram")
 	base := strings.TrimSpace(runGit(t, root, "rev-parse", "--abbrev-ref", "HEAD"))
-	origin := filepath.Join(t.TempDir(), "origin.git")
-	runGit(t, root, "init", "--bare", "-q", origin)
-	runGit(t, root, "remote", "add", "origin", origin)
-	runGit(t, root, "push", "-q", "origin", base)
-	runGit(t, root, "remote", "set-head", "origin", base)
 	branch := prstep.BranchName("characterize", CharacterizeTestsUnitPrefix+"UC-002")
 	runGit(t, root, "switch", "-q", "-c", branch)
 	tagUseCase(t, root, "UC-002")

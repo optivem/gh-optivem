@@ -3,7 +3,6 @@ package actions
 import (
 	"bytes"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -48,12 +47,7 @@ func handoffRepo(t *testing.T) (root, base, review string, h *fakeHandoff, a act
 	runGit(t, root, "config", "user.name", "t")
 	runGit(t, root, "config", "user.email", "t@example.com")
 	runGit(t, root, "config", "commit.gpgsign", "false")
-	base = strings.TrimSpace(runGit(t, root, "rev-parse", "--abbrev-ref", "HEAD"))
-	origin := filepath.Join(t.TempDir(), "origin.git")
-	runGit(t, root, "init", "--bare", "-q", origin)
-	runGit(t, root, "remote", "add", "origin", origin)
-	runGit(t, root, "push", "-q", "origin", base)
-	runGit(t, root, "remote", "set-head", "origin", base)
+	base = addOrigin(t, root)
 	h = &fakeHandoff{}
 	a = newActions(Deps{Config: characterizeConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Handoff: h})
 	ctx = recordedCtx(t, a)

@@ -123,7 +123,7 @@ func (a actions) deleteCriteria(ids []string, whose, hint string) error {
 // 20261110-1130): once the current use case's tests are green and un-gated,
 // every criterion its use case files define is deleted, the same deletion as
 // apply-ac-policy. A use case is done when it has tagged tests and no
-// criteria left (order-use-cases), so all of them go, including those a late
+// criteria left, so all of them go, including those a late
 // discovery re-wrote. A use case with no criteria left (a resumed run that
 // deleted them but did not commit yet) is a no-op.
 func (a actions) deleteUseCaseCriteria(ctx *statemachine.Context) statemachine.Outcome {

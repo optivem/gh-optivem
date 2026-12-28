@@ -135,7 +135,8 @@ func (e errHandoffUnsafe) Error() string { return e.why }
 // start commit, no assertion removed): when either fails, errHandoffUnsafe
 // (halt, nothing pushed). Then the uncommitted changes inside the test-side
 // write scope (handoffWriteLayers) are committed on a new parking branch
-// (never an earlier one: a suffix keeps each hand-off) and pushed; with none,
+// (never an earlier one: a suffix keeps each hand-off) and pushed, with a
+// deletion of the use case's criteria that is not committed; with none,
 // a review branch ahead of its base is pushed as it is. It returns the branch
 // holding the work ("" when there is none).
 func (a actions) parkWork(ctx *statemachine.Context, gate string) (string, error) {
@@ -224,8 +225,29 @@ func (a actions) handoffSafe(ctx *statemachine.Context) error {
 	return nil
 }
 
+// deletedCriteriaFile is the use case's narrative when characterize deleted its
+// criteria (delete-use-case-criteria) and no commit holds that yet, else "".
+func (a actions) deletedCriteriaFile(id string) (string, error) {
+	if id == "" || a.deps.Config == nil {
+		return "", nil
+	}
+	final, now, err := a.finalNarrative(id)
+	if err != nil {
+		return "", err
+	}
+	old, there, err := a.textAt("HEAD", final.File)
+	if err != nil || !there {
+		return "", err
+	}
+	if deleted, err := isCriteriaDeletion(final.File, old, now); err != nil || !deleted {
+		return "", err
+	}
+	return final.File, nil
+}
+
 // parkablePaths lists the changed and untracked files inside
-// handoffWriteLayers (repo-relative); every other change is left alone. A
+// handoffWriteLayers (repo-relative), and the use case's narrative when its
+// criteria are deleted but not committed; every other change is left alone. A
 // story (optivem/gh-optivem#322) writes the test and the system side, so
 // every changed file is its unfinished work.
 func (a actions) parkablePaths(ctx *statemachine.Context) ([]string, error) {
@@ -249,6 +271,15 @@ func (a actions) parkablePaths(ctx *statemachine.Context) ([]string, error) {
 					roots = append(roots, p)
 				}
 			}
+		}
+	}
+	if !story {
+		narrative, err := a.deletedCriteriaFile(ctx.GetString(CtxKeyUseCaseID))
+		if err != nil {
+			return nil, err
+		}
+		if narrative != "" {
+			roots = append(roots, narrative)
 		}
 	}
 	status, err := a.gitIn(a.deps.RepoPath, "status", "--porcelain", "--untracked-files=all")

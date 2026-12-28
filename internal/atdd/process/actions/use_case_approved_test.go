@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/optivem/gh-optivem/internal/engine/statemachine"
 	"github.com/optivem/gh-optivem/internal/kickoff"
 	"github.com/optivem/gh-optivem/internal/spec"
 )
@@ -42,6 +41,7 @@ func approveUseCases(t *testing.T, root, diagram string, except ...string) {
 	if err := prog.Save(l); err != nil {
 		t.Fatal(err)
 	}
+	commitAll(t, root, "approved use cases")
 }
 
 func approveNarrative(t *testing.T, l kickoff.Layout, prog *kickoff.Progress, id string) {
@@ -59,25 +59,22 @@ func approveNarrative(t *testing.T, l kickoff.Layout, prog *kickoff.Progress, id
 	}
 }
 
-// approvedCall runs the check before the system starts and then the pick, as a
-// call does.
+// approvedCall runs the pick of a call.
 func approvedCall(t *testing.T, root string) (picked, out string, err error) {
 	t.Helper()
 	buf := &bytes.Buffer{}
 	a := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: buf, Review: &fakePickReview{}, UseCaseTickets: &fakeUseCaseTickets{}, Tracker: &useCaseStatusTracker{}})
 	ctx := layerCtx(t, root, "", "")
 	ctx.Set("ticket-id", "characterize")
-	for _, step := range []func(*statemachine.Context) statemachine.Outcome{a.checkUseCasesApproved, a.pickNextUseCase} {
-		if o := step(ctx); o.Err != nil {
-			return "", buf.String(), o.Err
-		}
+	if o := a.pickNextUseCase(ctx); o.Err != nil {
+		return "", buf.String(), o.Err
 	}
 	return ctx.GetString(CtxKeyUseCaseID), buf.String(), nil
 }
 
 // Without an approved diagram the message names the kickoff command: the one for
 // an existing system when there never was one, a plain kickoff after a change.
-func TestCheckUseCasesApproved_Diagram(t *testing.T) {
+func TestPickNextUseCase_DiagramNotApproved(t *testing.T) {
 	root := useCaseRepo(t)
 	if _, _, err := approvedCall(t, root); err == nil || !strings.Contains(err.Error(), "run `gh optivem kickoff --existing-system` first") {
 		t.Errorf("no diagram: err = %v", err)
@@ -115,9 +112,8 @@ func TestPickNextUseCase_RefusesWhatIsNotApproved(t *testing.T) {
 	}
 }
 
-// With no approved use case left the call fails before the system starts, and
-// lists them all.
-func TestCheckUseCasesApproved_NoneLeft(t *testing.T) {
+// With no approved use case left the call fails, and lists them all.
+func TestPickNextUseCase_NoneLeft(t *testing.T) {
 	root := useCaseRepo(t)
 	approveUseCases(t, root, useCaseDiagram("UC-001=1", "UC-002=2", "UC-003=3"))
 	tagUseCase(t, root, "UC-003")
@@ -137,27 +133,19 @@ func TestCheckUseCasesApproved_NoneLeft(t *testing.T) {
 	if err := prog.Save(l); err != nil {
 		t.Fatal(err)
 	}
-	a := loopActions(root)
-	o := a.checkUseCasesApproved(statemachine.NewContext())
-	if o.Err == nil {
+	_, _, err = approvedCall(t, root)
+	if err == nil {
 		t.Fatal("want a refusal")
 	}
 	for _, want := range []string{
 		"UC-001 is refused: its final narrative is not approved (changed since its approval); run `gh optivem use-case UC-001` first.",
 		"UC-002 is refused: its final narrative has no acceptance criterion UC-002.M to write a test from; run `gh optivem use-case narrative UC-002 --feedback",
 	} {
-		if !strings.Contains(o.Err.Error(), want) {
-			t.Errorf("err = %v, want it to say %q", o.Err, want)
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to say %q", err, want)
 		}
 	}
-	if strings.Contains(o.Err.Error(), "UC-003") {
-		t.Errorf("err = %v names UC-003, which has its tests", o.Err)
-	}
-	// The pick refuses the same, e.g. when the approved one waits for a person.
-	ctx := statemachine.NewContext()
-	ctx.Set("ticket-id", "characterize")
-	b := newActions(Deps{Config: loopConfig(), RepoPath: root, Stdout: &bytes.Buffer{}, Review: &fakePickReview{}, UseCaseTickets: &fakeUseCaseTickets{}, Tracker: &useCaseStatusTracker{}})
-	if o := b.pickNextUseCase(ctx); o.Err == nil || !strings.Contains(o.Err.Error(), "UC-001 is refused") {
-		t.Errorf("pick: err = %v, want the refusal", o.Err)
+	if strings.Contains(err.Error(), "UC-003") {
+		t.Errorf("err = %v names UC-003, which has its tests", err)
 	}
 }

@@ -56,11 +56,7 @@ func (a actions) stampUseCase(ctx *statemachine.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	// The file is not a ticket body (front matter, narrative and business-rule
-	// headings), so only its ESCC section goes through intake's parser, which
-	// validates it and extracts the system names exactly as for a ticket.
-	escc := intake.ExtractSection(body, intake.SectionExternalSystemContractCriteria).Body
-	r, err := intake.ParseSections(map[string]string{intake.SectionExternalSystemContractCriteria: escc})
+	escc, err := contractCriteria(body)
 	if err != nil {
 		return fmt.Errorf("use case %s: %w", id, err)
 	}
@@ -74,7 +70,7 @@ func (a actions) stampUseCase(ctx *statemachine.Context, id string) error {
 	}
 
 	ctx.Set(CtxKeyUseCaseID, id)
-	stampESCC(ctx, r.ExternalSystemContractCriteria)
+	stampESCC(ctx, escc)
 	stampUseCaseCriteria(ctx, file, body)
 	setOrUnset(ctx, "test-names", names)
 	for _, src := range useCasePortChangeSources {
@@ -82,6 +78,19 @@ func (a actions) stampUseCase(ctx *statemachine.Context, id string) error {
 	}
 	setOrUnset(ctx, "external-driver-port-changed-paths", strings.Join(ports["external-driver-port-changed"], "\n"))
 	return nil
+}
+
+// contractCriteria reads the narrative's External System Contract Criteria. The
+// file is not a ticket body (front matter, narrative and business-rule headings),
+// so only that section goes through intake's parser, which validates it and
+// extracts the system names exactly as for a ticket.
+func contractCriteria(body string) (intake.ESCCResult, error) {
+	escc := intake.ExtractSection(body, intake.SectionExternalSystemContractCriteria).Body
+	r, err := intake.ParseSections(map[string]string{intake.SectionExternalSystemContractCriteria: escc})
+	if err != nil {
+		return intake.ESCCResult{}, err
+	}
+	return r.ExternalSystemContractCriteria, nil
 }
 
 // useCaseFile returns the spec-dir-relative path and the content (LF line

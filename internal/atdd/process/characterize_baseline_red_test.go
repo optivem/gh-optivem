@@ -69,9 +69,9 @@ func TestCharacterize_RedOldTestHandsUseCaseToHuman(t *testing.T) {
 		t.Fatalf("characterize: %v\ntrail:\n  %s", run.err, strings.Join(run.events, "\n  "))
 	}
 	run.wantInOrder(t,
+		"action:pick-next-use-case",
 		"cmd:start-system",
 		"action:check-baseline-tests",
-		"action:pick-next-use-case",
 		"pr:Characterize UC-001: tests",
 		// optivem/gh-optivem#527: the red test is handed over, not edited, so
 		// the no-removed-assertions safety gate still runs and passes.

@@ -241,16 +241,12 @@ func RegisterAll(r *Registry, deps Deps) {
 	// one use case). See ac_policy.go.
 	r.Register("delete-use-case-criteria", a.deleteUseCaseCriteria)
 	// Characterize: one use case per call (optivem/gh-optivem#306),
-	// pick-next-use-case picks the highest-priority uncovered one in code
-	// (use_case_pick.go).
+	// pick-next-use-case picks the approved uncovered one with the highest
+	// priority in code, before the system starts (use_case_pick.go).
 	// read-coverage-baseline reads what is already covered (use case diagram,
 	// narratives, tagged tests) into one coverage model (optivem/gh-optivem#382,
 	// cover_legacy_baseline.go).
 	r.Register(ActionReadCoverageBaseline, a.readCoverageBaseline)
-	// check-use-cases-approved refuses a project whose use cases are not
-	// approved yet, before the system starts (optivem/gh-optivem#690,
-	// use_case_approved.go).
-	r.Register(ActionCheckUseCasesApproved, a.checkUseCasesApproved)
 	// check-baseline-tests runs the covered use cases' tagged tests; a red
 	// one labels the use case's ticket human with the regression vs
 	// intended-change choice (optivem/gh-optivem#385,

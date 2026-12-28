@@ -212,17 +212,20 @@ simulators) that pin what the system does today, use case by use case, with no t
 and no system code change. `cover-system-behavior` stays the per-ticket cycle for later
 gaps. Entry point: `gh optivem characterize`.
 
-1. **From the approved use cases.** `check-use-cases-approved` runs before the system
-   starts: without an approved use case diagram, or with no approved use case left to
-   do, the run fails and names the `kickoff` or `use-case` command to run first. The
+1. **From the approved use cases.** `pick-next-use-case` runs before the system starts:
+   without an approved use case diagram, or with only refused use cases left to do, the
+   run fails and names what to do first, such as the `use-case` command to run. The
    definition of approved is kickoff's; kickoff knows nothing of `characterize`. No agent
    writes the diagram or a narrative (optivem/gh-optivem#690).
 2. **Started once, stopped once.** `record-start-commits` records each system repo's
-   start commit and the protected system paths, then the system starts; it is stopped
-   only at the very end. Inner `START_SYSTEM` nodes are no-op probes.
+   start commit and the protected system paths; the system starts after the pick and is
+   stopped only at the very end. Inner `START_SYSTEM` nodes are no-op probes.
 3. **One use case per run.** `pick-next-use-case` takes the approved use case with the
    highest priority and no tests, after the ones it depends on. A refused use case is
-   named, and one that depends on it is refused too. A dependency cycle or an edge to a
+   named, and one that depends on it is refused too. A use case is also refused when its
+   review branch started from another narrative than the approved one, or changed it
+   (the run's own deletion of the criteria aside): its layers would come from the old
+   text. The run removes no branch; the message says which one to delete. A dependency cycle or an edge to a
    use case that is not in the diagram is a hard error.
 4. **Its tests** (`characterize-use-case`): `characterize-test-layers` on a review branch
    (the external layer when the narrative has contract criteria, then the acceptance
@@ -247,8 +250,8 @@ gaps. Entry point: `gh optivem characterize`.
    refresh) changed a stand-in, only the stand-ins are restarted:
    `gh optivem system start --restart --external-only`.
 8. **Resume.** Re-running the command continues: done use cases are re-derived from the
-   merged pull requests and the files (a tagged acceptance test exists and the use case
-   holds no criteria), and the resume unit id of a layer is keyed per use case
+   merged pull requests and the files (an acceptance test on the
+   base branch is tagged with one of its criteria), and the resume unit id of a layer is keyed per use case
    (`<parent>@<node>@UC-002`), so one use case's completed layer does not skip another's.
 
 ## Spec-driven stages: executor, reviewer, approver

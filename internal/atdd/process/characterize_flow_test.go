@@ -45,9 +45,8 @@ type charScenario struct {
 	// baselineCheck, when set, is check-baseline-tests (the real action with
 	// fakes, optivem/gh-optivem#385); nil: a no-op (every old test green).
 	baselineCheck statemachine.NodeFn
-	// approvedCheck, when set, is the real check-use-cases-approved; nil: every
-	// use case is approved.
-	approvedCheck statemachine.NodeFn
+	// realPick, when set, is the real pick-next-use-case.
+	realPick statemachine.NodeFn
 
 	order []string // pick-next-use-case's pick order (priority, dependencies first)
 	// Use cases already covered (their tests merged): the pick skips them.
@@ -279,10 +278,6 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 		if b.sc.baselineCheck != nil {
 			return b.sc.baselineCheck(ctx)
 		}
-	case "check-use-cases-approved":
-		if b.sc.approvedCheck != nil {
-			return b.sc.approvedCheck(ctx)
-		}
 	case "delete-use-case-criteria":
 		if id := ctx.GetString("use-case-id"); b.sc.restoredCriteria[id] {
 			delete(b.sc.restoredCriteria, id)
@@ -307,6 +302,9 @@ func (b *charBinder) runAction(ctx *statemachine.Context, n string) statemachine
 			ctx.Set("verify_failure_output", "check-weak-assertions: 1 new acceptance test(s) pass for any behaviour: "+b.sc.weakTest)
 		}
 	case "pick-next-use-case":
+		if b.sc.realPick != nil {
+			return b.sc.realPick(ctx)
+		}
 		b.pickNextUseCase(ctx)
 	case "open-review-pr":
 		b.run.prParams = append(b.run.prParams, cloneParams(ctx.Params))
@@ -547,9 +545,8 @@ func TestCharacterize_HappyPath(t *testing.T) {
 
 	run.wantInOrder(t,
 		"action:record-start-commits",
-		"action:check-use-cases-approved",
-		"cmd:start-system",
 		"action:pick-next-use-case",
+		"cmd:start-system",
 		// Its tests, on their review branch, then the tests PR.
 		"action:start-review-branch",
 		"agent:contract-test-writer",
@@ -1340,13 +1337,12 @@ func TestCharacterize_AllCoveredCall(t *testing.T) {
 func TestCharacterize_Wiring(t *testing.T) {
 	eng := loadSnapshot(t)
 	ch := eng.Processes["characterize"]
-	// The approval is checked before the system starts (optivem/gh-optivem#690).
-	wantEdge(t, ch, "READ_COVERAGE_BASELINE", "CHECK_USE_CASES_APPROVED", "")
-	wantEdge(t, ch, "CHECK_USE_CASES_APPROVED", "START_SYSTEM", "")
+	// One use case per call, picked in code (optivem/gh-optivem#306), before the
+	// system starts (optivem/gh-optivem#690).
+	wantEdge(t, ch, "READ_COVERAGE_BASELINE", "PICK_USE_CASE", "")
+	wantEdge(t, ch, "PICK_USE_CASE", "START_SYSTEM", "")
 	wantEdge(t, ch, "START_SYSTEM", "CHECK_BASELINE_TESTS", "")
-	// One use case per call, picked in code (optivem/gh-optivem#306).
-	wantEdge(t, ch, "CHECK_BASELINE_TESTS", "PICK_USE_CASE", "")
-	wantEdge(t, ch, "PICK_USE_CASE", "GATE_USE_CASE_LEFT", "")
+	wantEdge(t, ch, "CHECK_BASELINE_TESTS", "GATE_USE_CASE_LEFT", "")
 	wantEdge(t, ch, "GATE_USE_CASE_LEFT", "CHARACTERIZE_USE_CASE", "use-case-left == true")
 	wantEdge(t, ch, "GATE_USE_CASE_LEFT", "FINAL_SAFETY_GATE", "use-case-left == false")
 	wantEdge(t, ch, "CHARACTERIZE_USE_CASE", "FINAL_SAFETY_GATE", "")
@@ -1462,12 +1458,12 @@ func TestCharacterize_NotApprovedStopsBeforeTheSystemStarts(t *testing.T) {
 	reg := actions.New()
 	actions.RegisterAll(reg, actions.Deps{Config: behaviourGuardConfig(), RepoPath: t.TempDir(), Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
 	sc := happyScenario()
-	sc.approvedCheck = reg.Lookup(actions.ActionCheckUseCasesApproved)
+	sc.realPick = reg.Lookup("pick-next-use-case")
 	run := runChar(t, "characterize", sc, nil)
 	if run.err == nil || !strings.Contains(run.err.Error(), "run `gh optivem kickoff --existing-system` first") {
 		t.Fatalf("err = %v, want the refusal with the command to run first", run.err)
 	}
-	if last := run.events[len(run.events)-1]; last != "action:check-use-cases-approved" {
+	if last := run.events[len(run.events)-1]; last != "action:pick-next-use-case" {
 		t.Errorf("the call went on after the refusal: %q", run.events)
 	}
 }

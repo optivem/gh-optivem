@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -18,8 +19,10 @@ import (
 // number), each after the uncovered use cases it depends on
 // (use_case_priorities.go); the first one that is not covered and whose final
 // narrative is approved is picked. The ones before it that are not approved are
-// named with the command to run first (use_case_approved.go); with no approved
-// one left the call fails with that list (optivem/gh-optivem#690).
+// named with the command to run first (use_case_approved.go), and so is one whose
+// review branch has tests from another narrative (use_case_branch.go); with no
+// approved one left the call fails with that list (optivem/gh-optivem#690). The
+// pick runs before the system starts.
 // Covered: at least one acceptance test on the base branch is tagged with
 // one of its UC-NNN.M criteria, or its tests PR (the review unit
 // CharacterizeTestsUnitPrefix+id) is merged; a merged PR not yet on the
@@ -40,7 +43,8 @@ import (
 // A call that starts on a use case's review branch (a run that halted or
 // crashed mid-way left it checked out, with that use case's tagged tests
 // already committed on it) resumes that use case: the tests on a review
-// branch are not on the base branch yet, so they never count as covered.
+// branch are not on the base branch yet, so they never count as covered. Its
+// narrative has to be the approved one still, else the call fails.
 //
 // State keys: writes use-case-left (false when every use case is covered:
 // the call says so and goes on to the final safety gate and the stop, exit
@@ -58,6 +62,9 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 	fail := func(err error) statemachine.Outcome {
 		return statemachine.Outcome{Err: fmt.Errorf("pick-next-use-case: %w", err)}
 	}
+	if err := a.requireApprovedDiagram(); err != nil {
+		return fail(err)
+	}
 	order, list, covered, err := a.useCasePickOrder()
 	if err != nil {
 		return fail(err)
@@ -67,6 +74,11 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 	if id, redo, ok, err := a.reviewBranchUseCase(ticket, order); err != nil {
 		return fail(err)
 	} else if ok {
+		if why, err := a.checkedOutBranchOutdated(id); err != nil {
+			return fail(err)
+		} else if why != "" {
+			return fail(errors.New(why))
+		}
 		if err := a.stampUseCase(ctx, id); err != nil {
 			return fail(err)
 		}
@@ -99,6 +111,15 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 			fmt.Fprintln(a.deps.Out.Phase, refused.why[len(refused.why)-1])
 		}
 		return no, err
+	}
+	outdated := func(id, redo string, pr statemachine.ReviewStatus) (bool, error) {
+		why, err := a.outdatedBranch(id, prstep.BranchName(ticket, UseCaseUnit(id, redo)), pr == statemachine.ReviewOpen)
+		if err != nil || why == "" {
+			return false, err
+		}
+		refused.refuseWhy(id, why)
+		fmt.Fprintln(a.deps.Out.Phase, why)
+		return true, nil
 	}
 	for _, id := range order {
 		if covered[id] {
@@ -136,9 +157,14 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 				} else if no {
 					continue
 				}
-				redo, err := a.freshRedo(ticket, id)
+				redo, status, err := a.freshRedo(ticket, id)
 				if err != nil {
 					return fail(fmt.Errorf("use case %s: %w", id, err))
+				}
+				if no, err := outdated(id, redo, status); err != nil {
+					return fail(err)
+				} else if no {
+					continue
 				}
 				if err := a.stampUseCase(ctx, id); err != nil {
 					return fail(err)
@@ -152,6 +178,11 @@ func (a actions) pickNextUseCase(ctx *statemachine.Context) statemachine.Outcome
 			if open, err = a.markUseCaseDone(open, id); err != nil {
 				return fail(fmt.Errorf("use case %s: %w", id, err))
 			}
+			continue
+		}
+		if no, err := outdated(id, "", r.Status); err != nil {
+			return fail(err)
+		} else if no {
 			continue
 		}
 		if err := a.stampUseCase(ctx, id); err != nil {
@@ -193,18 +224,18 @@ func UseCaseUnit(id, redo string) string {
 // freshRedo returns the first redo suffix whose tests PR is not merged: an
 // open one is the redo in flight (its unit waits on it), none is a fresh
 // branch. A merged one is a redo whose tests went the same way.
-func (a actions) freshRedo(ticket, id string) (string, error) {
+func (a actions) freshRedo(ticket, id string) (string, statemachine.ReviewStatus, error) {
 	for n := 2; n < 2+maxUseCaseRedos; n++ {
 		redo := fmt.Sprintf("redo-%d", n)
 		r, err := a.pickReview().UnitReview(ticket, UseCaseUnit(id, redo))
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		if r.Status != statemachine.ReviewMerged {
-			return redo, nil
+			return redo, r.Status, nil
 		}
 	}
-	return "", fmt.Errorf("its tests were merged and are gone from the base branch %d times over; a person checks why", maxUseCaseRedos+1)
+	return "", 0, fmt.Errorf("its tests were merged and are gone from the base branch %d times over; a person checks why", maxUseCaseRedos+1)
 }
 
 // reviewBranchUseCase reports the use case (and its redo suffix) whose
