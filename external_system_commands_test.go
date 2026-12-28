@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/optivem/gh-optivem/internal/kernel/fileset"
 )
 
 const (
@@ -319,9 +321,9 @@ func TestExternalSystemAdd_TwoSystemsFilesInOneFolder(t *testing.T) {
 func TestExternalSystemAdd_FailedWriteRestoresTheWrittenFiles(t *testing.T) {
 	dir := writeExternalSystemRepo(t)
 	before := readTree(t, dir)
-	t.Cleanup(func() { renameFile = os.Rename })
+	t.Cleanup(func() { fileset.Rename = os.Rename })
 	renames := 0
-	renameFile = func(from, to string) error {
+	fileset.Rename = func(from, to string) error {
 		if filepath.Base(to) == "systems.yaml" {
 			return errors.New("locked")
 		}

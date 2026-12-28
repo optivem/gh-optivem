@@ -1,10 +1,13 @@
 package spec
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/optivem/gh-optivem/internal/kernel/fileset"
 )
 
 func writeSpecTestFile(t *testing.T, dir, name, body string) {
@@ -164,5 +167,46 @@ func TestMigrateDir_LeavesTheKickoffProgressFileAlone(t *testing.T) {
 	}
 	if got := readSpecTestFile(t, dir, "gh-optivem-progress.yaml"); got != progress {
 		t.Errorf("progress file changed:\n%s", got)
+	}
+}
+
+func TestMigrateDir_FailedWriteChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"spec.yaml":         "threshold: 80\n",
+		"spec-java.yaml":    "threshold: 70\n",
+		"gh-optivem-a.yaml": "system-test:\n  lang: java\n",
+		"gh-optivem-b.yaml": "system-test:\n  lang: dotnet\n",
+	}
+	for name, body := range files {
+		writeSpecTestFile(t, dir, name, body)
+	}
+	t.Cleanup(func() { fileset.Rename = os.Rename })
+	written := 0
+	fileset.Rename = func(from, to string) error {
+		if filepath.Base(to) == "gh-optivem-b.yaml" {
+			return errors.New("locked")
+		}
+		written++
+		return os.Rename(from, to)
+	}
+	res, err := MigrateDir(dir)
+	if err == nil || !strings.Contains(err.Error(), "gh-optivem-b.yaml") {
+		t.Fatalf("err = %v, want it to name gh-optivem-b.yaml", err)
+	}
+	if len(res.Updated) != 0 || len(res.Removed) != 0 {
+		t.Errorf("result = %+v, want nothing changed", res)
+	}
+	for name, body := range files {
+		if got := readSpecTestFile(t, dir, name); got != body {
+			t.Errorf("%s changed:\n%s", name, got)
+		}
+	}
+	if written != 1 {
+		t.Fatalf("%d configs were written before the failure, want 1, or the restore is not exercised", written)
+	}
+	fileset.Rename = os.Rename
+	if res, err := MigrateDir(dir); err != nil || len(res.Updated) != 2 || len(res.Removed) != 2 {
+		t.Errorf("second run: result = %+v, %v", res, err)
 	}
 }

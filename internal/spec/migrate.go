@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/optivem/gh-optivem/internal/kernel/fileset"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -78,7 +79,8 @@ func readSpecFile(file string) (specFile, string, error) {
 // nothing changed. With no per-language file, spec.yaml's text is moved as is
 // (comments included) minus results; the configs keep their own text and
 // comments. A config that already has a spec: section, or a dir with spec
-// files and no gh-optivem*.yaml, is an error with nothing changed. With no
+// files and no gh-optivem*.yaml, is an error with nothing changed; so is a
+// config that can't be written (the ones already written are put back). With no
 // spec file left, nothing changes, so running it again is safe.
 func MigrateDir(dir string) (MigrateResult, error) {
 	var res MigrateResult
@@ -126,7 +128,7 @@ func MigrateDir(dir string) (MigrateResult, error) {
 		return res, fmt.Errorf("no gh-optivem*.yaml in %s to move the spec settings into; nothing changed", dir)
 	}
 	block := specSectionText(section)
-	updated := map[string][]byte{}
+	var updates []fileset.File
 	for _, cf := range configs {
 		data, err := os.ReadFile(cf)
 		if err != nil {
@@ -148,17 +150,13 @@ func MigrateDir(dir string) (MigrateResult, error) {
 		if _, err := ParseProjectConfig([]byte(text)); err != nil {
 			return res, fmt.Errorf("%s with the spec: section is invalid: %w", cf, err)
 		}
-		updated[cf] = []byte(text)
+		updates = append(updates, fileset.File{Path: cf, Before: data, After: []byte(text)})
 	}
-	for _, cf := range configs {
-		data, ok := updated[cf]
-		if !ok {
-			continue
-		}
-		if err := os.WriteFile(cf, data, 0o644); err != nil {
-			return res, fmt.Errorf("write %s: %w", cf, err)
-		}
-		res.Updated = append(res.Updated, cf)
+	if err := fileset.Write(updates); err != nil {
+		return res, err
+	}
+	for _, u := range updates {
+		res.Updated = append(res.Updated, u.Path)
 	}
 	remove := langFiles
 	if exists {

@@ -27,6 +27,7 @@ import (
 	"github.com/optivem/gh-optivem/internal/atdd/process/configcheck"
 	"github.com/optivem/gh-optivem/internal/atdd/runtime/repolocator"
 	"github.com/optivem/gh-optivem/internal/build/runner"
+	"github.com/optivem/gh-optivem/internal/kernel/fileset"
 	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
@@ -741,56 +742,11 @@ func sameYAML(a, b *yaml.Node) bool {
 		slices.EqualFunc(a.Content, b.Content, sameYAML)
 }
 
-// renameFile is os.Rename; tests replace it to fail partway.
-var renameFile = os.Rename
-
-// writePlannedFiles writes all the files or none: every new content is first
-// written next to its target, then the files are swapped in, and a failed swap
-// puts the already swapped ones back.
-func writePlannedFiles(files []plannedFile) (err error) {
-	temps := make([]string, 0, len(files))
-	defer func() {
-		for _, tmp := range temps {
-			if rmErr := os.Remove(tmp); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				err = errors.Join(err, rmErr)
-			}
-		}
-	}()
+// writePlannedFiles writes all the files or none.
+func writePlannedFiles(files []plannedFile) error {
+	set := make([]fileset.File, 0, len(files))
 	for _, f := range files {
-		mode := os.FileMode(0o644)
-		if f.before != nil {
-			info, err := os.Stat(f.path)
-			if err != nil {
-				return fmt.Errorf("nothing was changed: %w", err)
-			}
-			mode = info.Mode().Perm()
-		}
-		tmp := f.path + ".gh-optivem-tmp"
-		temps = append(temps, tmp)
-		if err := os.WriteFile(tmp, f.after, mode); err != nil {
-			return fmt.Errorf("nothing was changed: can't write %s: %w", f.path, err)
-		}
+		set = append(set, fileset.File{Path: f.path, Before: f.before, After: f.after})
 	}
-	for i, f := range files {
-		if err := renameFile(temps[i], f.path); err != nil {
-			err = fmt.Errorf("can't write %s: %w", f.path, err)
-			if undoErr := restoreFiles(files[:i]); undoErr != nil {
-				return fmt.Errorf("%w; putting the files already written back failed too, check them with git:\n%w", err, undoErr)
-			}
-			return fmt.Errorf("nothing was changed: %w", err)
-		}
-	}
-	return nil
-}
-
-func restoreFiles(files []plannedFile) error {
-	var errs []error
-	for _, f := range files {
-		if f.before == nil {
-			errs = append(errs, os.Remove(f.path))
-			continue
-		}
-		errs = append(errs, os.WriteFile(f.path, f.before, 0o644))
-	}
-	return errors.Join(errs...)
+	return fileset.Write(set)
 }
