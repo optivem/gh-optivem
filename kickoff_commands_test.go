@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/optivem/gh-optivem/internal/config"
 )
 
 func TestKickoffCmdShape(t *testing.T) {
@@ -172,5 +174,50 @@ func TestKickoff_NamesTheUseCaseCommandForWhatItNoLongerDoes(t *testing.T) {
 	}
 	if long := newKickoffCmd().Long; strings.Contains(long, "autopilot") || !strings.Contains(long, "gh optivem use-case --help") {
 		t.Errorf("the help text:\n%s", long)
+	}
+}
+
+// remove-sample reads the frontend frameworks at the template ref init
+// recorded, like the sample manifest, not at this binary's own pin.
+func TestKickoffRemoveSample_ReadsTheFrameworksAtTheRecordedRef(t *testing.T) {
+	const monolith = `system:
+    architecture: monolith
+    config: docker/java/monolith/systems.yaml
+    path: system/monolith/java
+    repo: acme/shop
+    lang: java
+    sonar-project: acme_shop-monolith-java
+`
+	const multitier = `system:
+    architecture: multitier
+    config: docker/java/multitier/systems.yaml
+    backend:
+        path: system/multitier/backend-java
+        repo: acme/shop
+        lang: java
+        sonar-project: acme_shop-backend
+    frontend:
+        path: system/multitier/frontend-react
+        repo: acme/shop
+        lang: typescript
+        sonar-project: acme_shop-frontend
+`
+	body := strings.Replace(externalSystemConfig, monolith, multitier, 1)
+	prev := projectConfigPath
+	t.Cleanup(func() { projectConfigPath = prev })
+	for recorded, line := range map[string]string{"meta-v9": "template-ref: meta-v9\n", "": ""} {
+		projectConfigPath = writeTestFile(t, t.TempDir(), "gh-optivem.yaml", body+"system-name: Yoga\n"+line)
+		asked := []string{}
+		restore := config.SetTemplateManifestSource(
+			func(string) ([]byte, error) { return nil, errors.New("stop here") },
+			func(rawRef string) (string, error) { asked = append(asked, rawRef); return "r", nil })
+		err := runKickoffRemoveSample(newKickoffCmd())
+		restore()
+		if err == nil || !strings.Contains(err.Error(), "stop here") {
+			t.Fatalf("recorded %q: err = %v, want it to stop at the template read", recorded, err)
+		}
+		if !slices.Equal(asked, []string{recorded}) {
+			t.Errorf("recorded %q: asked for refs %q", recorded, asked)
+		}
 	}
 }

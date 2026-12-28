@@ -258,7 +258,7 @@ func runKickoffRemoveSample(cmd *cobra.Command) error {
 		return err
 	}
 	sample, err := kickoff.SampleLayoutFor(cfg, layout, func(lang string) ([]string, error) {
-		m, _, err := config.LoadTemplateManifest("")
+		m, _, err := config.LoadTemplateManifest(cfg.TemplateRef) // empty: the binary's pin
 		if err != nil {
 			return nil, err
 		}
