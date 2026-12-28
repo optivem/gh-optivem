@@ -1,12 +1,15 @@
 package steps
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/optivem/gh-optivem/internal/config"
 	"github.com/optivem/gh-optivem/internal/devworkflow/pipelines"
@@ -29,7 +32,19 @@ const (
 	reusable = "name: _deploy\non:\n  workflow_call:\n" + jobs
 )
 
+// stubOwnerType answers the lookup of the kind of account that owns the repos.
+func stubOwnerType(t *testing.T, out string, err error) *[]string {
+	t.Helper()
+	var calls []string
+	t.Cleanup(shell.SetRunCaptureFnForTest(func(cmd, _ string) (string, error) {
+		calls = append(calls, cmd)
+		return out, err
+	}))
+	return &calls
+}
+
 func TestWritePipelineBugWorkflow_SingleRepo(t *testing.T) {
+	stubOwnerType(t, "Organization\n", nil)
 	cfg := &config.Config{FullRepo: "acme/shop", RepoDir: t.TempDir(), RepoStrategy: "monorepo", Arch: "monolith"}
 	writeWorkflows(t, cfg.RepoDir, map[string]string{"commit-stage.yml": commitWf, "_deploy.yml": reusable, "qa-stage.yml": "name: \"QA: stage\"\non: workflow_dispatch\n" + jobs})
 	WritePipelineBugWorkflow(cfg)
@@ -69,6 +84,7 @@ func TestWritePipelineBugWorkflow_SingleRepo(t *testing.T) {
 
 // Each repo watches its own pipelines; one without a pipeline gets no file.
 func TestWritePipelineBugWorkflow_SeveralRepos(t *testing.T) {
+	calls := stubOwnerType(t, "Organization\n", nil)
 	cfg := &config.Config{
 		FullRepo: "acme/shop", RepoDir: t.TempDir(), RepoStrategy: "multirepo", Arch: "multitier",
 		FrontendFullRepo: "acme/shop-frontend", FrontendRepoDir: t.TempDir(),
@@ -88,6 +104,80 @@ func TestWritePipelineBugWorkflow_SeveralRepos(t *testing.T) {
 	if got := PipelineBugRepos(cfg); !slices.Equal(got, []string{"acme/shop", "acme/shop-backend"}) {
 		t.Errorf("repos = %v", got)
 	}
+	if want := []string{"gh api users/acme --jq .type"}; !slices.Equal(*calls, want) {
+		t.Errorf("calls = %q, want one: %q", *calls, want)
+	}
+}
+
+// Only an organization's repos have native issue types; setting one elsewhere
+// fails the job (optivem/gh-optivem#684).
+func TestWritePipelineBugWorkflow_IssueTypePerKindOfOwner(t *testing.T) {
+	for kind, want := range map[string]string{"Organization": "Bug", "User": ""} {
+		t.Run(kind, func(t *testing.T) {
+			stubOwnerType(t, kind+"\n", nil)
+			cfg := &config.Config{FullRepo: "acme/shop", RepoDir: t.TempDir(), RepoStrategy: "monorepo", Arch: "monolith"}
+			writeWorkflows(t, cfg.RepoDir, map[string]string{"commit-stage.yml": commitWf})
+			WritePipelineBugWorkflow(cfg)
+			got, ok := pipelineBugInputs(t, cfg.RepoDir)["issue-type"]
+			if !ok || got != want {
+				t.Errorf("issue-type = %q (set: %t), want %q", got, ok, want)
+			}
+		})
+	}
+}
+
+func TestWritePipelineBugWorkflow_UnreadableOwnerStops(t *testing.T) {
+	for _, c := range []struct {
+		name, out string
+		err       error
+	}{
+		{"call fails", "", errors.New("gh: Forbidden (HTTP 403)")},
+		{"no kind", "\n", nil},
+		{"unknown kind", "Bot\n", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stubOwnerType(t, c.out, c.err)
+			cfg := &config.Config{FullRepo: "acme/shop", RepoDir: t.TempDir(), RepoStrategy: "monorepo", Arch: "monolith"}
+			writeWorkflows(t, cfg.RepoDir, map[string]string{"commit-stage.yml": commitWf})
+			msg := fatal(t, func() { WritePipelineBugWorkflow(cfg) })
+			if !strings.Contains(msg, "acme is an organization or a personal account") || !strings.Contains(msg, "gh api users/acme") {
+				t.Errorf("message = %q", msg)
+			}
+			if c.err != nil && !strings.Contains(msg, "HTTP 403") {
+				t.Errorf("message lacks the cause: %q", msg)
+			}
+			if _, err := os.Stat(filepath.Join(cfg.RepoDir, filepath.FromSlash(PipelineBugWorkflowPath))); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("workflow written anyway: %v", err)
+			}
+		})
+	}
+}
+
+// pipelineBugInputs reads what the workflow in repoDir passes to the action.
+func pipelineBugInputs(t *testing.T, repoDir string) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repoDir, filepath.FromSlash(PipelineBugWorkflowPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Uses string
+				With map[string]string
+			}
+		}
+	}
+	if err := yaml.Unmarshal(data, &wf); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range wf.Jobs["file"].Steps {
+		if strings.HasPrefix(s.Uses, "optivem/actions/file-pipeline-bug@") {
+			return s.With
+		}
+	}
+	t.Fatalf("no file-pipeline-bug step in:\n%s", data)
+	return nil
 }
 
 func TestSeedLabels_PipelineBugLabelsInEveryRepo(t *testing.T) {

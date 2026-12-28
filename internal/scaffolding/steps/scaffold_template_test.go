@@ -103,6 +103,7 @@ func templateScaffoldConfig(t *testing.T, templateDir, arch, lang, testLang, str
 
 func checkScaffoldedPipeline(t *testing.T, cfg *config.Config, actionlint string) {
 	t.Helper()
+	stubOwnerType(t, "Organization\n", nil)
 	WritePipelineBugWorkflow(cfg)
 	want := []string{
 		"_acceptance-stage-docker-compose.yml", "_acceptance-stage.yml", "_deploy-stage.yml",

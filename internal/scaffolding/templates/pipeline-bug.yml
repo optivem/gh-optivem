@@ -45,4 +45,5 @@ jobs:
         uses: optivem/actions/file-pipeline-bug@v1
         with:
           labels: P0
+          issue-type: Bug # native type
           on-green: close-flaky # close on the first green run; no fix commit since the red run: comment and label it flaky

@@ -187,7 +187,7 @@ Per-invocation flags — not written to `gh-optivem.yaml`; pass them on each `in
 
 ### A red pipeline files a Bug
 
-`init` writes `.github/workflows/pipeline-bug.yml` in every scaffolded repo that has a pipeline, and creates the `P0` and `flaky` labels there. When one of the repo's workflows fails on the default branch or on a pushed tag, it files a P0 Bug in that repo; a repeat failure comments on it, and the first green run closes it (labelled `flaky` when no commit referenced it). It watches the workflows by name, so add a new or renamed one to its `workflows:` list. The summary at the end of `init` names the file.
+`init` writes `.github/workflows/pipeline-bug.yml` in every scaffolded repo that has a pipeline, and creates the `P0` and `flaky` labels there. When one of the repo's workflows fails on the default branch or on a pushed tag, it files a P0 Bug in that repo; a repeat failure comments on it, and the first green run closes it (labelled `flaky` when no commit referenced it). In an organization's repo the Bug also gets the native issue type Bug; a personal account's repo has no issue types, so there it gets none. It watches the workflows by name, so add a new or renamed one to its `workflows:` list. The summary at the end of `init` names the file.
 
 ### Where `gh-optivem.yaml` lands
 
