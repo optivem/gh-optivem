@@ -42,8 +42,8 @@ func (p *project) openUseCase() *browser {
 	return b
 }
 
-// approved reports whether the use case is approved as its file is now.
-func (p *project) approved() bool {
+// useCaseApproved reports whether the use case is approved as its file is now.
+func (p *project) useCaseApproved() bool {
 	p.t.Helper()
 	steps, err := kickoff.UseCaseSteps(p.opts.Layout, "UC-001")
 	if err != nil {
@@ -87,12 +87,12 @@ func TestCommentApproveAndReopenANarrativeOnThePage(t *testing.T) {
 	if got := p.agents.lastRun(); !strings.Contains(got, "Message 1, on the narrative of UC-001:\n> add the price") {
 		t.Errorf("the agent was told: %s", got)
 	}
-	if p.approved() {
+	if p.useCaseApproved() {
 		t.Error("approved before the answer")
 	}
 
 	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusDone, ""); stepStatuses(v) != "done" || v.Next != nil || len(v.Messages) != 0 || !p.approved() {
+	if v = b.until(statusDone, ""); stepStatuses(v) != "done" || v.Next != nil || len(v.Messages) != 0 || !p.useCaseApproved() {
 		t.Errorf("approved: %+v", v)
 	}
 	if got := p.subjects(); !strings.HasSuffix(got, "Kickoff: approve UC-001") {
@@ -101,13 +101,13 @@ func TestCommentApproveAndReopenANarrativeOnThePage(t *testing.T) {
 
 	// A change of the approved narrative needs a new approval.
 	b.mustReopen(narrativeStep, "shorter")
-	if v = b.until(statusWaiting, narrativeStep); !strings.Contains(v.Pages[0].Text, "Version 3.") || p.approved() {
+	if v = b.until(statusWaiting, narrativeStep); !strings.Contains(v.Pages[0].Text, "Version 3.") || p.useCaseApproved() {
 		t.Errorf("reopened: %+v", v)
 	}
 	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
 	b.closeUseCase()
-	if got := p.subjects(); strings.Count(got, "Kickoff: approve UC-001") != 2 || !p.approved() {
+	if got := p.subjects(); strings.Count(got, "Kickoff: approve UC-001") != 2 || !p.useCaseApproved() {
 		t.Errorf("commits:\n%s", got)
 	}
 	if left := git(t, p.root, "status", "--porcelain"); left != "" {
@@ -156,8 +156,8 @@ func TestStopAtANarrativeKeepsIt(t *testing.T) {
 	if v := b.until(statusStopped, ""); v.Closed {
 		t.Errorf("stopped: %+v", v)
 	}
-	if err := b.ended(); err != nil || p.approved() {
-		t.Errorf("after the stop: %v, approved %v", err, p.approved())
+	if err := b.ended(); err != nil || p.useCaseApproved() {
+		t.Errorf("after the stop: %v, approved %v", err, p.useCaseApproved())
 	}
 	b = p.openUseCase()
 	if v := b.until(statusWaiting, narrativeStep); !strings.Contains(v.Docs[0].Text, "Version 1.") || v.Notes != "" {
@@ -180,7 +180,7 @@ func TestAChangeByHandNeedsANewApproval(t *testing.T) {
 	}
 	// Never an approval of content the page did not show.
 	write(t, p.root, narrativeFile, narrative+"\nby hand again\n")
-	if code, body := b.answer(answerApprove, ""); code != http.StatusBadRequest || !strings.Contains(body, "files changed") || p.approved() {
+	if code, body := b.answer(answerApprove, ""); code != http.StatusBadRequest || !strings.Contains(body, "files changed") || p.useCaseApproved() {
 		t.Errorf("approve: %d %s", code, body)
 	}
 	b.refresh()
