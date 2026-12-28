@@ -183,6 +183,9 @@ type Created struct {
 	// Covers are the UC-NNN.M criteria its ticket names; only set for tickets
 	// read from the tracker.
 	Covers []string
+	// Dropped is set for a ticket closed without being done (not planned, a
+	// duplicate); only set for tickets read from the tracker.
+	Dropped bool
 }
 
 // ticketCovers returns the criteria a story ticket is about: those its
@@ -343,7 +346,8 @@ func (p GitHubPublisher) list(ctx context.Context, state string) ([]Created, err
 	sort.Slice(issues, func(i, j int) bool { return issues[i].Number < issues[j].Number })
 	var res []Created
 	for _, i := range issues {
-		res = append(res, Created{ID: fmt.Sprint(i.Number), Title: i.Title, URL: i.URL, Covers: ticketCovers(i.Body)})
+		res = append(res, Created{ID: fmt.Sprint(i.Number), Title: i.Title, URL: i.URL, Covers: ticketCovers(i.Body),
+			Dropped: strings.EqualFold(i.State, "CLOSED") && !strings.EqualFold(i.StateReason, "COMPLETED")})
 	}
 	return res, nil
 }

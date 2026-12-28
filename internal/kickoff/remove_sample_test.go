@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,6 +93,37 @@ func TestRemoveSample_RefusesBeforeAnOwnStoryIsGreen(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "docs/use-cases/UC-000-greet-user")); err != nil || *compiles != 0 {
 		t.Errorf("the guard deleted or compiled: %v, compiles=%d", err, *compiles)
+	}
+}
+
+// storyGH answers gh issue list with one closed story and one open one.
+type storyGH struct{ reason string }
+
+func (g storyGH) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
+	const open = `{"number":8,"title":"Cancel","body":"","state":"OPEN","stateReason":""}`
+	if slices.Contains(args, "open") {
+		return []byte("[" + open + "]"), nil
+	}
+	return []byte(`[{"number":7,"title":"Book","body":"","state":"CLOSED","stateReason":"` + g.reason + `"},` + open + "]"), nil
+}
+
+func TestOwnStoryGreen_OnlyAStoryClosedAsCompletedIsDone(t *testing.T) {
+	for reason, want := range map[string]bool{"COMPLETED": true, "NOT_PLANNED": false, "DUPLICATE": false} {
+		got, err := OwnStoryGreen(context.Background(), GitHubPublisher{GH: storyGH{reason}, Repo: "acme/shop"})
+		if err != nil || got != want {
+			t.Errorf("closed as %s: green = %v, %v; want %v", reason, got, err, want)
+		}
+	}
+}
+
+func TestOwnStoryGreen_MarkdownBoard(t *testing.T) {
+	for column, want := range map[string]bool{"done": true, "acceptance-criteria-approved": false} {
+		board := t.TempDir()
+		writeFiles(t, board, map[string]string{column + "/story-kickoff-001-book.md": "# Book\n"})
+		got, err := OwnStoryGreen(context.Background(), MarkdownPublisher{BoardDir: board})
+		if err != nil || got != want {
+			t.Errorf("in %s: green = %v, %v; want %v", column, got, err, want)
+		}
 	}
 }
 

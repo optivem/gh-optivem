@@ -194,8 +194,9 @@ func repoName(slug string) string {
 }
 
 // OwnStoryGreen reports whether at least one kickoff story is done: in the
-// done column of a markdown board, or closed on GitHub (a story is closed
-// when it reaches Done).
+// done column of a markdown board, or closed as completed on GitHub (a story
+// is closed when it reaches Done). One closed as not planned or as a duplicate
+// was never built.
 func OwnStoryGreen(ctx context.Context, p Publisher) (bool, error) {
 	all, err := p.Existing(ctx)
 	if err != nil {
@@ -210,7 +211,7 @@ func OwnStoryGreen(ctx context.Context, p Publisher) (bool, error) {
 		notDone[c.ID] = true
 	}
 	for _, c := range all {
-		if !notDone[c.ID] {
+		if !notDone[c.ID] && !c.Dropped {
 			return true, nil
 		}
 	}
