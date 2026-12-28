@@ -18,6 +18,8 @@ You are the use case analyst. Write the short narrative of one use case, ${use-c
 
 ${feedback}
 
+${from-code}
+
 ## File format
 
 ```markdown

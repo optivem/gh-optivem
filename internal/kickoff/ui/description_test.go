@@ -24,6 +24,7 @@ func TestTheDescriptionIsAskedForInFields(t *testing.T) {
 	p := newProject(t)
 	p.opts.ProductName = "Yoga Time"
 	b := p.open()
+	b.newProduct()
 	v := b.until(statusWaiting, kickoff.PhaseDescription)
 	if v.Fields == nil || v.Fields.Name != "Yoga Time" {
 		t.Fatalf("the name is not filled in: %+v", v.Fields)
@@ -64,6 +65,7 @@ func TestADescriptionThatIsOneTextStaysOne(t *testing.T) {
 	p := newProject(t)
 	p.opts.Description.Text = product
 	b := p.open()
+	b.newProduct()
 	if v := b.until(statusWaiting, kickoff.PhaseDescription); v.Fields != nil || strings.TrimSpace(v.Docs[0].Text) != product {
 		t.Errorf("fields %+v, text %q", v.Fields, v.Docs[0].Text)
 	}

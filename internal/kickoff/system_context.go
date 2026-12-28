@@ -216,7 +216,15 @@ func namesInContext(l Layout, ph Phase) (*ContextCheck, error) {
 		return nil, err
 	}
 	check := compareNames(c, useCaseNames(list))
-	check.Problems = list.Problems
+	prog, err := LoadProgress(l)
+	if err != nil {
+		return nil, err
+	}
+	kept, err := prog.existingProblems(l)
+	if err != nil {
+		return nil, err
+	}
+	check.Problems = append(list.Problems, kept...)
 	return check, nil
 }
 

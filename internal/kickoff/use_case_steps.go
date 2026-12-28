@@ -292,6 +292,11 @@ func runUseCaseSteps(ctx context.Context, o Options, id, cmd string) (bool, erro
 		return false, err
 	}
 	closeDoneVersions(ctx, o)
+	prog, err := LoadProgress(o.Layout)
+	if err != nil {
+		return false, err
+	}
+	o = o.readingCode(prog)
 	r := &useCaseReview{Options: o, id: id, cmd: cmd, feedback: stepFeedback{o.Feedback, o.Redo}, approve: o.Approve}
 	for {
 		approved, err := r.run(ctx)

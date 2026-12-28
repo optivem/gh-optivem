@@ -24,7 +24,9 @@ const diagramNav = {
       for (const part of page.useCaseParts) {
         const el = entry(page, part.label.replace(/^UC-\d+[\s:]+/, ""), (e) => pick(part, page, Boolean(e?.ctrlKey || e?.metaKey)), "in-area", part.element);
         el.title = part.label;
-        addState(el, useCaseById(part.element.replace("use case ", "")));
+        const id = part.element.replace("use case ", "");
+        if (current.existing?.includes(id)) el.append(existingBadge());
+        addState(el, useCaseById(id));
       }
     }
     if (areas.length) nodes.push(h("h2", {}, current.useCase ? "Sections" : "Lists"));

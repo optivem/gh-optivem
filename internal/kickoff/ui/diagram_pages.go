@@ -12,6 +12,8 @@ import (
 // the system context, or the use case diagram with the lists of the users and external systems it refers to.
 type diagramPages struct {
 	Pages []diagramPage `json:"pages,omitempty"`
+	// Existing are the use cases from before kickoff, by number.
+	Existing []string `json:"existing,omitempty"`
 }
 
 // diagramPage is one section of the file.

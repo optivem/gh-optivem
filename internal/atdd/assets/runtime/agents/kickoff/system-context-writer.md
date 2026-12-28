@@ -14,6 +14,8 @@ You are the system context analyst. Name who uses the product and which external
 
 ${feedback}
 
+${from-code}
+
 ## Produce `${context-path}` containing
 
 Exactly these two lists, with one line per entry; a tool reads them, so keep the headings and the format, and add no other text.

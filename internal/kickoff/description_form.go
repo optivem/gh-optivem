@@ -27,6 +27,8 @@ type Description struct {
 	What       string          `json:"what"`
 	Users      []DescribedUser `json:"users"`
 	OutOfScope string          `json:"outOfScope"`
+	// Why is the answer to questionWhy. In the text it is the end of What.
+	Why string `json:"why,omitempty"`
 }
 
 // DescribedUser is a kind of user with an informal goal.
@@ -47,7 +49,7 @@ var describedUser = []*regexp.Regexp{
 func (d Description) tidy() Description {
 	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	text := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
-	out := Description{Name: line(d.Name), What: text(d.What), OutOfScope: text(d.OutOfScope)}
+	out := Description{Name: line(d.Name), What: text(d.What + "\n\n" + text(d.Why)), OutOfScope: text(d.OutOfScope)}
 	for _, u := range d.Users {
 		if u = (DescribedUser{line(u.Name), line(u.Goal)}); u != (DescribedUser{}) {
 			out.Users = append(out.Users, u)

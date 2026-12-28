@@ -37,11 +37,10 @@ func recognized(l kickoff.Layout, routes *kickoff.Routes) (v recognizeView, err 
 	return v, err
 }
 
-// recognize shows the agent that looks for the use cases. It is not the
-// prototype's agent: it gets no messages, so what the user sends meanwhile waits
-// for that one. Its failure is no failure of the step.
-func (a shownAgents) recognize(ctx context.Context, vars map[string]string) error {
-	const ph = kickoff.PhasePrototype
+// runQuietly shows an agent that gets no messages: the one that looks for the use
+// cases, where what the user sends meanwhile waits for the prototype's agent, and
+// the one that drafts the description, a step without a chat.
+func (a shownAgents) runQuietly(ctx context.Context, name string, ph kickoff.Phase, chat bool, vars map[string]string) error {
 	a.s.asked = true
 	ctx, halt := context.WithCancelCause(ctx)
 	defer halt(nil)
@@ -57,14 +56,14 @@ func (a shownAgents) recognize(ctx context.Context, vars map[string]string) erro
 			return err
 		}
 		a.s.declined, a.s.approved = false, false
-		v.Agent, v.Chat, v.Started = kickoff.AgentRecognizer, true, time.Now().UnixMilli()
+		v.Agent, v.Chat, v.Started = name, chat, time.Now().UnixMilli()
 		a.s.show(func(cur *view) {
 			v.Ask = cur.Ask
 			*cur = keepRunData(v, *cur)
 			cur.agentWork = agentWork{}
 			a.s.said, a.s.halt = "", halt
 		})
-		return a.next.Run(kickoff.WithChatGuard(ctx, a.s.guardChat), kickoff.AgentRecognizer, vars)
+		return a.next.Run(kickoff.WithChatGuard(ctx, a.s.guardChat), name, vars)
 	}()
 	if err != nil && errors.Is(context.Cause(ctx), errHalted) {
 		err = errHalted
@@ -72,7 +71,7 @@ func (a shownAgents) recognize(ctx context.Context, vars map[string]string) erro
 	a.s.endRun(ph, err)
 	a.s.endWork(ph, err)
 	if err == nil {
-		a.s.record(fmt.Sprintf("The %s agent finished.", kickoff.AgentRecognizer), false)
+		a.s.record(fmt.Sprintf("The %s agent finished.", name), false)
 	}
 	return err
 }

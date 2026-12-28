@@ -121,7 +121,7 @@ func phaseFiles(o Options, ph Phase) ([]string, error) {
 		paths := []string{ProductFile}
 		if prog, err := LoadProgress(o.Layout); err != nil {
 			return nil, err
-		} else if prog.Ticket != "" { // noted before the first approval
+		} else if prog.Ticket != "" || prog.ExistingSystem != nil { // noted before the first approval
 			paths = append(paths, ProgressFile)
 		}
 		return o.Commits.Dirty(paths)

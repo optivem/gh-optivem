@@ -14,9 +14,20 @@ const typedDescription = () => (current.phase === "description" && !current.desc
 const describing = { nav: "Everything else is built on this text.", tools: "A few informal sentences are enough. The next step works out the details." };
 
 const questionViews = {
+  // The first question of kickoff.
+  askStart(state) {
+    const pick = (what, name, about) => h("button", { type: "button", onclick: () => answer(state, what) }, h("strong", {}, name), about);
+    return plain([h("h2", {}, "New product or existing system?"),
+      h("p", {}, "The steps and the review are the same. Only where the first draft comes from differs."),
+      h("div", { className: "pick" }, pick("new", "New product", "You describe it, and the drafts come from your answers."),
+        pick("existing", "Existing system", "The drafts come from the code. You correct them.")),
+      h("p", { className: "soft" }, "Kickoff asks this once.")]);
+  },
+
   describe(state) {
-    const form = descriptionForm(drafts.describe || state.fields, (value) => { drafts.describe = value; });
-    return { ...describing, nodes: [h("div", { className: "write" }, form.node,
+    const form = descriptionForm(drafts.describe || state.fields, (value) => { drafts.describe = value; }, state.drafted);
+    const about = state.drafted ? { nav: "Drafted from the code. The next steps are built on this text.", tools: "Answer what the code can't tell, and correct the rest." } : describing;
+    return { ...about, nodes: [h("div", { className: "write" }, form.node,
       h("div", { className: "actions" }, button("Save", () => answer(state, "describe", form.value), "main")))] };
   },
 
@@ -47,7 +58,7 @@ const questionViews = {
 
   askZip,
 
-  failed: (state) => plain([h("h2", {}, state.badProgress ? badProgress.title : "Something went wrong"), h("pre", { className: "error" }, state.error),
+  failed: (state) => plain([h("h2", {}, state.badProgress ? badProgress.title : state.halted ? "Stopped" : "Something went wrong"), h("pre", { className: "error" }, state.error),
     h("p", {}, state.badProgress ? badProgress.retry : "Every step you approved is kept."),
     h("div", { className: "actions" }, button("Try again", () => answer(state, "retry"), "main"), button("Stop for now", () => answer(state, "stop")))]),
 
@@ -67,6 +78,10 @@ const questionViews = {
 
   // Nothing to review yet.
   empty(state) {
+    if (state.phase === "description") {
+      const text = h("p", { className: "big soft" });
+      return { nodes: [text], update: (s) => { text.textContent = s.agent ? "The agent reads the code and drafts the description. This can take a few minutes. Esc stops it." : "Working ..."; } };
+    }
     const what = { "system-context": "The users and the external systems of the product appear here when the agent has listed them. The next steps use only these.", "use-case-diagram": "The use case diagram appears here when the agent has drawn it.", prototype: "The prototype appears here when the agent has made it. It is a throwaway prototype to agree on the screens, not the start of the product." }[state.phase]
       || (state.useCase && stepNames[state.phase] && `${capital(stepNames[state.phase])} appears here when the agent has written it.`);
     return { nodes: [h("p", { className: "big soft" }, state.chat && what ? what : "Working ...")] };

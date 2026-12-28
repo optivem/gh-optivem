@@ -10,6 +10,7 @@ function viewName(state) {
   if (state.status === "done" || state.status === "stopped") return state.status;
   if (state.status === "failed" && !state.chat) return "failed";
   if (state.status === "waiting") {
+    if (state.askStart) return "askStart";
     if (state.describe) return "describe";
     if (state.question) return "question";
     if (state.askZip) return "askZip";

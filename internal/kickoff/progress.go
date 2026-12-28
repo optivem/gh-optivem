@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/optivem/gh-optivem/internal/spec"
 )
 
 // Approval records one user approval: who approved, when, and the fingerprint
@@ -29,6 +31,15 @@ type Approval struct {
 // derived from the files.
 type Progress struct {
 	Approvals map[string]Approval `yaml:"approvals,omitempty"`
+	// ExistingSystem is the user's answer to StartQuestion: whether the system is
+	// there already. nil until they answered.
+	ExistingSystem *bool `yaml:"existing-system,omitempty"`
+	// ExistingUseCases are the use cases that were there at that answer, by UC-NNN
+	// id. The diagram keeps them as they are.
+	ExistingUseCases map[string]spec.ExistingUseCase `yaml:"existing-use-cases,omitempty"`
+	// UseCasesToDraft says that the diagram is from before that answer, and its
+	// agent has not completed it from the code yet.
+	UseCasesToDraft bool `yaml:"use-cases-to-draft,omitempty"`
 	// Description records the approval of docs/product.md under --no-commit.
 	// Otherwise committing it is its approval, and nothing is stored.
 	Description *Approval `yaml:"description,omitempty"`
@@ -104,6 +115,11 @@ func LoadProgress(l Layout) (*Progress, error) {
 			return nil, ProgressFileError{fmt.Sprintf("%q under use-cases is not a use case id (UC-NNN)", id)}
 		}
 	}
+	for id := range p.ExistingUseCases {
+		if !useCaseIDRe.MatchString(id) {
+			return nil, ProgressFileError{fmt.Sprintf("%q under existing-use-cases is not a use case id (UC-NNN)", id)}
+		}
+	}
 	for id := range p.UseCaseDrafts {
 		if !useCaseIDRe.MatchString(id) {
 			return nil, ProgressFileError{fmt.Sprintf("%q under use-case-drafts is not a use case id (UC-NNN)", id)}
@@ -115,7 +131,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && p.FullPrototype == nil && !p.PrototypeGenerated && !p.PrototypeByAgent && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.UseCaseDrafts) == 0 && p.BeforeMockups == nil && len(p.OldPrototype) == 0 && p.Ticket == "" {
+	if len(p.Approvals) == 0 && p.ExistingSystem == nil && p.FullPrototype == nil && !p.PrototypeGenerated && !p.PrototypeByAgent && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.UseCaseDrafts) == 0 && p.BeforeMockups == nil && len(p.OldPrototype) == 0 && p.Ticket == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}
@@ -366,7 +382,8 @@ func (p *Progress) chooseFullPrototype(l Layout, yes bool) error {
 func (p *Progress) withNewPrototype(l Layout, ready bool) (Progress, error) {
 	full := true
 	next := Progress{Approvals: map[string]Approval{}, FullPrototype: &full, Description: p.Description, DescriptionReopened: p.DescriptionReopened, PrototypeGenerated: ready,
-		UseCases: maps.Clone(p.UseCases), UseCaseDrafts: p.draftsWithoutMockups(), OldPrototype: slices.Clone(p.OldPrototype), Ticket: p.Ticket}
+		UseCases: maps.Clone(p.UseCases), UseCaseDrafts: p.draftsWithoutMockups(), OldPrototype: slices.Clone(p.OldPrototype), Ticket: p.Ticket,
+		ExistingSystem: p.ExistingSystem, ExistingUseCases: p.ExistingUseCases, UseCasesToDraft: p.UseCasesToDraft}
 	for _, stays := range []string{legacyUseCases, string(PhaseContext), string(PhaseDiagram)} {
 		if a, ok := p.Approvals[stays]; ok {
 			next.Approvals[stays] = a

@@ -19,6 +19,8 @@ You are the use case analyst, for the final narrative of one use case, ${use-cas
 
 ${feedback}
 
+${from-code}
+
 ## File format (checked by `gh optivem spec validate`)
 
 File name `UC-NNN-<slug>.md`. Front matter with `id` and `title`, then:

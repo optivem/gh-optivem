@@ -21,8 +21,21 @@ function diagramPages(state, parts, register) {
     });
     return { ...p, label: p.name || "All use cases", article, found, useCaseParts };
   });
+  markExisting(pages, state.existing);
   groupByArea(pages);
   return pages;
+}
+
+// existingBadge marks a use case that was there before kickoff.
+const existingBadge = () => h("span", { className: "badge", title: "It was there before kickoff, and stays as it is" }, h("span", { className: "sr" }, ", "), "Existing");
+
+// markExisting marks them in the use case table.
+function markExisting(pages, existing) {
+  const table = existing?.length && pages.find((p) => !p.name)?.article.querySelectorAll("table")[0];
+  for (const row of table ? [...table.rows].slice(1) : []) {
+    const cell = row.children[0];
+    if (existing.includes(cell?.textContent.match(/\bUC-\d+\b/)?.[0])) cell.append(existingBadge());
+  }
 }
 
 // groupByArea puts the rows of the use case table under the name of their area.

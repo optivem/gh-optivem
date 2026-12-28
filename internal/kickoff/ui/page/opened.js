@@ -22,10 +22,10 @@ function shownState(state) {
   }
   if (openedAt !== questionOf(state)) loadStep(opened.phase); // its files may be others now
   const change = Boolean(state.reopen) && stepIn(state, opened.phase)?.status === "done";
-  return { ...state, docs: null, prototype: null, written: null, routes: null, routeProblems: null, recognize: false, notRecognized: "", rest: null, pages: null, context: null, fields: null, short: "",
+  return { ...state, docs: null, prototype: null, written: null, routes: null, routeProblems: null, recognize: false, notRecognized: "", rest: null, pages: null, existing: null, context: null, fields: null, short: "",
     agentSteps: null, ended: "", took: 0, ...opened, opened: true, change,
     status: state.status === "running" ? "running" : "waiting", chat: change && chatSteps.includes(opened.phase),
-    describe: false, question: "", askZip: false, startOver: false, notes: "", files: null, next: null };
+    describe: false, askStart: false, drafted: false, question: "", askZip: false, startOver: false, notes: "", files: null, next: null };
 }
 
 // clickStep opens a step. A click on the one that is shown opens its history.

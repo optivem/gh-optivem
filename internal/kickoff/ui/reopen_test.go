@@ -100,6 +100,7 @@ func TestOpeningAFinishedKickoffChangesNothing(t *testing.T) {
 func TestStepsOpenAtEveryPoint(t *testing.T) {
 	p := newProject(t)
 	b := p.open()
+	b.newProduct()
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	get := func(path, secret string) (int, string) { return b.request("GET", b.base+path, secret, "", nil) }
 	for _, ph := range kickoff.Phases {

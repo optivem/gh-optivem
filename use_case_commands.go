@@ -33,6 +33,9 @@ browser does not open. Without a terminal, and with --approve or --feedback, no
 page opens; --ui opens it with --feedback or without a terminal too, and prints
 its address and waits when no browser opens.
 
+When you told kickoff that the system exists already, the narratives are drafted
+from its code.
+
 Run it again after a stop: it continues where it stopped. 'use-case narrative'
 stops after the three approvals, and 'use-case stories' makes only the stories.`,
 		`  gh optivem use-case UC-003              # all steps

@@ -106,9 +106,10 @@ type view struct {
 	// Chat says that the step's agent takes messages now, also while it works.
 	Chat bool `json:"chat,omitempty"`
 
-	Describe bool     `json:"describe,omitempty"` // no description yet: ask for one
-	Commits  bool     `json:"commits,omitempty"`  // an approval also commits
-	Files    []string `json:"files,omitempty"`    // what an approval commits; when all is approved, what the user has to commit
+	Describe bool `json:"describe,omitempty"` // no description yet: ask for one
+	startView
+	Commits bool     `json:"commits,omitempty"` // an approval also commits
+	Files   []string `json:"files,omitempty"`   // what an approval commits; when all is approved, what the user has to commit
 	// Unfinished is what "Commit and stop" commits; ChatFile is added to it when
 	// the user typed a message and did not send it.
 	Unfinished []string `json:"unfinished,omitempty"`
@@ -329,6 +330,8 @@ func (s *session) run(ctx context.Context, o kickoff.Options) error {
 	o.Reviewer = s
 	o.Agents = shownAgents{s, agents}
 	o.Description.Prompt = func() (string, error) { return s.describe(ctx) }
+	o.AskExisting = func() (bool, bool, error) { return s.askExisting(ctx) }
+	o.CompleteDraft = func(d kickoff.Description) (kickoff.Description, bool, error) { return s.completeDraft(ctx, d) }
 	o.MockupsPath = func() (kickoff.MockupsSource, error) { return s.prototypeZip(ctx) }
 	o.StartedOver = s.startedOver
 	o.OnPhase = s.setPhase
@@ -649,6 +652,9 @@ func (s *session) fillContent(v *view) error {
 			v.diagramPages = systemContextPages(c, v.Docs[0].Text)
 		} else {
 			v.diagramPages = diagramPagesOf(v.Docs[0].Text, c)
+			if v.Existing, err = kickoff.ExistingUseCases(s.layout); err != nil {
+				return err
+			}
 		}
 	}
 	return err
@@ -992,7 +998,10 @@ var agentPhases = map[string]kickoff.Phase{
 
 func (a shownAgents) Run(ctx context.Context, name string, vars map[string]string) error {
 	if name == kickoff.AgentRecognizer {
-		return a.recognize(ctx, vars)
+		return a.runQuietly(ctx, name, kickoff.PhasePrototype, true, vars)
+	}
+	if name == kickoff.AgentDescriber {
+		return a.runQuietly(ctx, name, kickoff.PhaseDescription, false, vars)
 	}
 	ph, ok := a.s.flow.agents[name]
 	if !ok {

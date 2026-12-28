@@ -10,7 +10,7 @@ function drawApprove(state) {
     return;
   }
   const name = stepNames[state.phase] && "Approve " + stepNames[state.phase];
-  const review = reviewing(state) || state.status === "waiting" && state.phase === "description" && !state.describe;
+  const review = reviewing(state) || state.status === "waiting" && state.phase === "description" && !state.describe && !state.askStart;
   const working = state.status === "running" && Boolean(state.chat);
   if (!name || !review && !working) {
     $("approve").replaceChildren();

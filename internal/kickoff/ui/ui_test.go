@@ -93,6 +93,8 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 		return err
 	}
 	switch name {
+	case kickoff.AgentDescriber:
+		write(f.t, f.root, kickoff.DescriptionDraft, descriptionDraft)
 	case kickoff.AgentContextWriter:
 		if systemContext == "" {
 			systemContext = contextFile
@@ -382,6 +384,7 @@ func stepStatuses(v view) string {
 func TestApproveEveryStepOnThePage(t *testing.T) {
 	p := newProject(t)
 	b := p.open()
+	b.newProduct()
 	if v := b.until(statusWaiting, kickoff.PhaseDescription); !v.Describe || stepStatuses(v) != "waiting todo todo" {
 		t.Fatalf("first view: %+v", v)
 	}
@@ -391,7 +394,7 @@ func TestApproveEveryStepOnThePage(t *testing.T) {
 	b.mustAnswer(answerDescribe, product)
 
 	v := b.until(statusWaiting, kickoff.PhaseDescription)
-	if len(v.Docs) != 1 || strings.TrimSpace(v.Docs[0].Text) != product || !v.Commits || strings.Join(v.Files, ",") != kickoff.ProductFile {
+	if len(v.Docs) != 1 || strings.TrimSpace(v.Docs[0].Text) != product || !v.Commits || strings.Join(v.Files, ",") != kickoff.ProductFile+","+kickoff.ProgressFile {
 		t.Fatalf("description view: %+v", v)
 	}
 	b.mustAnswer(answerApprove, product+" Not yet: payments.")
@@ -896,6 +899,7 @@ func inOrder(t *testing.T, text string, want ...string) {
 func TestEachStepHasItsOwnHistory(t *testing.T) {
 	p := newProject(t)
 	b := p.open()
+	b.newProduct()
 	b.until(statusWaiting, kickoff.PhaseDescription)
 	b.mustAnswer(answerDescribe, product)
 	b.until(statusWaiting, kickoff.PhaseDescription)

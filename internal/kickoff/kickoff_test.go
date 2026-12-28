@@ -236,7 +236,7 @@ func TestRenderAgentFillsEveryPlaceholder(t *testing.T) {
 		if strings.HasPrefix(prompt, "---") {
 			t.Errorf("%s: frontmatter leaked into the prompt", name)
 		}
-		if name != AgentStoryWriter && !strings.Contains(prompt, "make it blue") {
+		if name != AgentStoryWriter && name != AgentDescriber && !strings.Contains(prompt, "make it blue") {
 			t.Errorf("%s: feedback missing", name)
 		}
 	}

@@ -3,7 +3,7 @@
 // row for each kind of user.
 
 const productQuestions = { name: "Product name", what: "What is it, and what problem does it solve?",
-  users: "Who uses it, and what do they want to achieve?", outOfScope: "What is out of scope?" };
+  users: "Who uses it, and what do they want to achieve?", outOfScope: "What is out of scope?", why: "Why does it exist: what problem does it solve?" };
 
 // tidyFields are the answers as the file has them, without the empty rows.
 function tidyFields(fields) {
@@ -14,8 +14,9 @@ function tidyFields(fields) {
 const sameFields = (a, b) => JSON.stringify(tidyFields(a)) === JSON.stringify(tidyFields(b));
 
 // descriptionForm draws the fields, and calls typed with all answers at every
-// change. Like a text box it has a value, readOnly and focus.
-function descriptionForm(fields, typed) {
+// change. Like a text box it has a value, readOnly and focus. In a draft from the
+// code, drafted, it first asks what the code can't tell.
+function descriptionForm(fields, typed, drafted) {
   const value = { ...fields, users: (fields.users || []).map((u) => ({ ...u })) };
   let readOnly = false;
   if (!value.users.length) value.users.push({ name: "", goal: "" });
@@ -54,8 +55,9 @@ function descriptionForm(fields, typed) {
   const users = h("div", { id: "field-users" }, h("p", { id: "users-question" }, productQuestions.users, h("span", { className: "soft" }, " (at least one; an informal goal, not a use case)")), rows, add);
   users.setAttribute("role", "group");
   users.setAttribute("aria-labelledby", "users-question");
-  const node = h("div", { className: "fields" }, question("input", "name", "(required)"), question("textarea", "what", "(required)"),
-    users, question("textarea", "outOfScope", "(optional)"));
+  const scope = question("textarea", "outOfScope", "(optional)"), rest = [question("input", "name", "(required)"), question("textarea", "what", "(required)"), users];
+  const node = h("div", { className: "fields" }, drafted ? [h("h2", {}, "The code can't tell this"), ...question("textarea", "why", "(required)"), ...scope, h("h2", {}, "Drafted from the code"), ...rest.flat()]
+    : [...rest.flat(), ...scope]);
   drawUsers();
   return { node, value, focus: () => node.querySelector("input").focus(),
     get readOnly() { return readOnly; }, set readOnly(on) { if (on !== readOnly) { readOnly = on; lock(); } } };

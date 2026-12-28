@@ -31,6 +31,7 @@ import (
 type kickoffFlags struct {
 	description     string
 	descriptionFile string
+	existingSystem  bool
 	mockups         string
 	mockupsAsIs     bool
 	fromScratch     bool
@@ -57,10 +58,23 @@ func newKickoffCmdWith(f *kickoffFlags) *cobra.Command {
 One command, run repeatedly: it reads what is already done and continues at the
 next phase. Each phase ends at a checkpoint where you review and approve.
 
+Kickoff first asks whether you start a new product or have an existing system,
+and remembers the answer. The phases are the same for both:
+
   1. description       docs/product.md: the product name, what it is and what problem it solves, who uses it and what they want to achieve, and what is out of scope
   2. system-context    <use-cases-path>/system-context.md: the users of the product and the external systems it needs, and a diagram kickoff draws from the two lists
   3. use-case-diagram  <use-cases-path>/use-cases.md (default docs/use-cases): the list of use cases, drafted from the description and the system context, and a diagram of each area of the product that kickoff draws from it
   4. prototype         optional: throwaway HTML prototype of every screen in docs/prototype/ to agree on the screens, not the start of the product; try it, give feedback until you approve it
+
+For an existing system the first drafts come from the code: the description, the
+system context and the use cases here, and the narratives in 'gh optivem
+use-case'. Kickoff asks you why the system exists and what is out of scope,
+because the code can't tell. Use cases that are in use-cases.md already, or have a
+narrative, are marked as existing. They keep their number, title, priority and
+dependencies: a run that changes or drops one is refused, with its name. New ones
+continue the numbering. --existing-system answers the question from the start,
+and --existing-system=false says that it is a new product. Without a terminal and
+without the option it is taken as a new product.
 
 When you approved the diagram, kickoff asks whether to make a full prototype,
 for example to show a client the whole product early. Without one kickoff is
@@ -120,6 +134,7 @@ complete. It only shows the progress: editing or closing it changes nothing in
 kickoff, and a failed update is reported without stopping it.`,
 		Example: `  gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
   gh optivem kickoff --description-file idea.txt --mockups ./mockups   # from an idea transcript and your own mockups
+  gh optivem kickoff --existing-system            # draft from the code of the system you have
   gh optivem kickoff                              # resume at the next phase, on the review page in the browser
   gh optivem kickoff --no-ui                      # review and approve in the terminal
   gh optivem kickoff --approve                    # approve the phase waiting at its checkpoint
@@ -139,6 +154,7 @@ kickoff, and a failed update is reported without stopping it.`,
 	}
 	cmd.Flags().StringVar(&f.description, "description", "", "Product description as one free text, instead of answering the questions; written to docs/product.md")
 	cmd.Flags().StringVar(&f.descriptionFile, "description-file", "", "Read the product description from this file (free text, or a raw idea transcript such as a voice note or meeting), instead of answering the questions; written to docs/product.md")
+	cmd.Flags().BoolVar(&f.existingSystem, "existing-system", false, "The system exists already: draft from its code, and keep its use cases (=false: a new product); answers kickoff's first question")
 	cmd.Flags().StringVar(&f.mockups, "mockups", "", "Folder or .zip file of your own mockups (images or HTML), copied to docs/prototype; the full prototype is built on them")
 	cmd.Flags().BoolVar(&f.mockupsAsIs, "mockups-as-is", false, "With --mockups: use your mockups exactly as they are, no agent changes them")
 	cmd.Flags().BoolVar(&f.fromScratch, "from-scratch", false, "With --redo prototype: delete the prototype (your own mockups included, after you confirm) and start it again")
@@ -298,6 +314,9 @@ func runKickoff(cmd *cobra.Command, f *kickoffFlags) error {
 		return err
 	}
 	opts.Redo = redo
+	if cmd.Flags().Changed("existing-system") {
+		opts.ExistingSystem = &f.existingSystem
+	}
 	if f.status {
 		prog, err := kickoff.LoadProgress(opts.Layout)
 		if err != nil {
@@ -361,6 +380,7 @@ func buildKickoffOptions(cmd *cobra.Command, f *kickoffFlags) (kickoff.Options, 
 		Approve:     f.approve,
 		Description: kickoff.DescriptionInput{Text: f.description, File: f.descriptionFile},
 		ProductName: cfg.SystemName,
+		Code:        cfg.SystemImplementationPaths(),
 		Mockups:     f.mockups,
 		MockupsAsIs: f.mockupsAsIs,
 		FromScratch: f.fromScratch,

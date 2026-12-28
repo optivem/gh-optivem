@@ -16,6 +16,9 @@ type UseCaseList struct {
 	Problems []string
 	// Rest is everything in the file that is not in the list, without the title.
 	Rest string
+	// Kept are the sections with the priorities and the dependencies of the use
+	// cases, word for word; "" when the file has neither.
+	Kept string
 }
 
 // UseCaseRow is one use case of the list.
@@ -33,7 +36,8 @@ var useCaseColumns = []string{"Use case", "Area", "Who", "External systems"}
 func ParseUseCaseList(content string) UseCaseList {
 	var l UseCaseList
 	problem := func(format string, args ...any) { l.Problems = append(l.Problems, fmt.Sprintf(format, args...)) }
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	lines, kept := splitKept(strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n"))
+	l.Kept = strings.TrimSpace(strings.Join(kept, "\n"))
 	start := slices.IndexFunc(lines, tableRow.MatchString)
 	if start < 0 {
 		problem("There is no table with the use cases.")
@@ -102,7 +106,7 @@ func ParseUseCaseList(content string) UseCaseList {
 				problem("%s: %q can't be used: it has one of the characters %s.", r.ID, text, unusableInText)
 			}
 		}
-		if heading := "## " + r.Area; strings.EqualFold(heading, UseCaseDependenciesHeading) || strings.EqualFold(heading, UseCasePrioritiesHeading) {
+		if isKeptHeading("## " + r.Area) {
 			problem("%s: an area can't be called %q.", r.ID, r.Area)
 		}
 		for _, actor := range slices.Concat(r.Who, r.Systems) {
@@ -162,8 +166,8 @@ func (l UseCaseList) Areas() []string {
 	return out
 }
 
-// Render is the whole file: the list, and the diagram of each area drawn from
-// it. c gives the actors their names and says which are external systems.
+// Render is the whole file: the list, the diagram of each area drawn from it,
+// and what is Kept. c gives the actors their names and says which are external systems.
 func (l UseCaseList) Render(c SystemContext) string {
 	var b strings.Builder
 	b.WriteString("# Use cases\n\n| " + strings.Join(useCaseColumns, " | ") + " |\n" + strings.Repeat("|---", len(useCaseColumns)) + "|\n")
@@ -177,6 +181,9 @@ func (l UseCaseList) Render(c SystemContext) string {
 		fmt.Fprintf(&b, "| %s %s | %s | %s | %s |\n", r.ID, r.Title, r.Area, list(r.Who), list(r.Systems))
 	}
 	b.WriteString("\n" + l.Diagrams(c) + "\n")
+	if l.Kept != "" {
+		b.WriteString("\n" + l.Kept + "\n")
+	}
 	return b.String()
 }
 

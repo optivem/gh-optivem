@@ -119,7 +119,7 @@ func TestProgressTicket_FollowsTheWholeFlow(t *testing.T) {
 	var out bytes.Buffer
 	o, _, root := newCommitFlow(t, &out, "")
 	f := &fakeTickets{}
-	o = nextRun(o, f, "y\nmake it blue\ny\ny\n")
+	o = nextRun(o, f, "n\ny\nmake it blue\ny\ny\n")
 	o.Description.Prompt = func() (string, error) { return goodDescription, nil }
 	run(t, o)
 	wantHistory(t, f, "open | in progress | not started | not started | not started", stDescription, stDiagramRun, stDiagram, stDiagramRun, stDiagram, stPrototypeRun, stPrototype, stDone)

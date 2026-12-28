@@ -31,6 +31,13 @@ type Options struct {
 	// MockupsPath asks where the user's own mockups are instead of the
 	// terminal; nil asks there.
 	MockupsPath func() (MockupsSource, error)
+	// AskExisting asks StartQuestion instead of the terminal: whether the system
+	// exists already, or the user stops; nil asks there.
+	AskExisting func() (existing, stop bool, err error)
+	// CompleteDraft asks for what the code of an existing system can't tell about
+	// it, instead of the terminal, and returns the whole description; nil asks
+	// there.
+	CompleteDraft func(draft Description) (_ Description, stop bool, err error)
 	// StartedOver, when set, is called after AnswerStartOver replaced the
 	// prototype.
 	StartedOver func()
@@ -48,6 +55,11 @@ type Options struct {
 	Redo     Phase  // reopen this approval phase (and invalidate every later one)
 	Approve  bool   // approve the pending phase without prompting
 	Feedback string // feedback for the pending phase's agent
+
+	// ExistingSystem answers StartQuestion without asking it; nil asks.
+	ExistingSystem *bool
+	// Code are the repo-relative folders with the code of an existing system.
+	Code []string
 
 	Description DescriptionInput
 	// ProductName is what the question about the product name is filled in with.
@@ -109,6 +121,10 @@ func Run(ctx context.Context, o Options) error {
 	}
 	pendingFeedback := stepFeedback{o.Feedback, o.Redo}
 	approveBudget := o.Approve
+	if stop, err := chooseStart(o, prog); err != nil || stop {
+		return err
+	}
+	o = o.readingCode(prog)
 	forceRegenerate, stop, err := prepareRun(o, prog)
 	if err != nil || stop {
 		return err
@@ -172,7 +188,7 @@ func Run(ctx context.Context, o Options) error {
 				step = 0 // the user answered, so this is no endless loop
 				stop, err = askFinished(ctx, o, prog, &pendingFeedback, &forceRegenerate, &askMockups)
 			case PhaseDescription:
-				err = runDescription(o)
+				stop, err = runDescription(ctx, o, prog)
 			default:
 				stop, err = runApprovalPhase(ctx, o, prog, st, &pendingFeedback, &approveBudget, &forceRegenerate, &askMockups)
 			}
@@ -300,16 +316,31 @@ func finish(o Options, prog *Progress, st State) error {
 	return nil
 }
 
-func runDescription(o Options) error {
+func runDescription(ctx context.Context, o Options, prog *Progress) (stop bool, err error) {
 	in := o.Description
+	if prog.existing() && in.Text == "" && in.File == "" {
+		if _, there, err := readDescription(o.Layout); err != nil {
+			return false, err
+		} else if !there {
+			if stop, err := draftDescription(ctx, o); err != nil || stop {
+				return stop, err
+			}
+			return false, descriptionWritten(o)
+		}
+	}
 	if in.Text == "" && in.File == "" && in.Prompt == nil && o.Interactive {
 		in.Prompt = func() (string, error) { return PromptDescription(o.in, o.Stdout, o.ProductName) }
 	}
 	if err := CaptureDescription(o.Layout, in); err != nil {
-		return err
+		return false, err
 	}
+	return false, descriptionWritten(o)
+}
+
+// descriptionWritten says so, and removes a draft of it.
+func descriptionWritten(o Options) error {
 	fmt.Fprintf(o.Stdout, "Wrote %s.\n", ProductFile)
-	return nil
+	return removeFile(o.Layout, DescriptionDraft)
 }
 
 func agentFor(ph Phase) string {
@@ -335,6 +366,8 @@ func agentVars(l Layout, feedback string) map[string]string {
 		"prototype-output-dir": PrototypeDir,
 		"prototype-scope":      wholePrototype,
 		"replies-path":         AgentReplies,
+		"draft-path":           DescriptionDraft,
+		fromCodeVar:            "",
 		"feedback":             feedback,
 	}
 }
@@ -387,6 +420,7 @@ func runApprovalPhase(ctx context.Context, o Options, prog *Progress, st State, 
 		if err := sayWrittenUseCases(o, ph); err != nil {
 			return false, err
 		}
+		sayExistingUseCases(o, prog, ph)
 		if err := sayRouteProblems(o, ph); err != nil {
 			return false, err
 		}
@@ -562,6 +596,10 @@ func runPhaseAgent(ctx context.Context, o Options, prog *Progress, ph Phase, fee
 	if ph == PhasePrototype {
 		run = notingTheAgent(o.Layout, prog, run)
 	}
+	if ph == PhaseDiagram {
+		write := run
+		run = func() error { return keepingUseCases(o.Layout, prog, write) }
+	}
 	if err := run(); err != nil {
 		return err
 	}
@@ -671,11 +709,23 @@ func RunPhase(ctx context.Context, o Options, ph Phase) error {
 	if err := CaptureMockups(o.Layout, o.Mockups); err != nil {
 		return err
 	}
+	prog, err := LoadProgress(o.Layout)
+	if err != nil {
+		return err
+	}
+	o = o.readingCode(prog)
+	run := func() error { return o.Agents.Run(ctx, agentFor(ph), agentVars(o.Layout, o.Feedback)) }
 	switch ph {
 	case PhaseDescription:
-		return runDescription(o)
+		_, err := runDescription(ctx, o, prog)
+		return err
 	case PhaseContext, PhasePrototype, PhaseDiagram:
-		if err := o.Agents.Run(ctx, agentFor(ph), agentVars(o.Layout, o.Feedback)); err != nil {
+		if ph == PhaseDiagram {
+			err = keepingUseCases(o.Layout, prog, run)
+		} else {
+			err = run()
+		}
+		if err != nil {
 			return err
 		}
 		_, err := Redraw(o.Layout, ph)

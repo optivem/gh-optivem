@@ -15,6 +15,8 @@ You are the use case analyst, checkpoint 1: the list of use cases. The command d
 
 ${feedback}
 
+${from-code}
+
 ## Produce `${diagram-path}` containing
 
 A title and one table, and nothing else: a tool reads it, so keep the columns.

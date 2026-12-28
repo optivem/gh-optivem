@@ -13,6 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/optivem/gh-optivem/internal/kickoff"
+
 	"github.com/optivem/gh-optivem/internal/config"
 )
 
@@ -49,8 +51,8 @@ func TestKickoffRegisteredOnRoot(t *testing.T) {
 }
 
 // kickoffRun runs the command in a project without a description, with a
-// stand-in terminal and browser. Kickoff in the terminal then ends with an
-// error, because its standard input is empty.
+// stand-in terminal and browser. Kickoff in the terminal then stops at its first
+// question, because its standard input is empty; without one it has no description.
 func kickoffRun(t *testing.T, terminal bool, open func(url string) error, args ...string) (string, error) {
 	t.Helper()
 	f := &kickoffFlags{}
@@ -93,7 +95,19 @@ func runInProject(t *testing.T, terminal bool, open func(url string) error, cmd 
 	return out.String(), err
 }
 
-const terminalQuestion = "Describe your product"
+const terminalQuestion = kickoff.StartQuestion
+
+func TestKickoff_ExistingSystemAnswersTheFirstQuestion(t *testing.T) {
+	for arg, want := range map[string]string{"--existing-system": "existing-system: true", "--existing-system=false": "existing-system: false"} {
+		out, err := kickoffRun(t, true, nil, "--no-ui", arg, "--description", "tiny")
+		if err == nil || !strings.Contains(err.Error(), "too short") || strings.Contains(out, terminalQuestion) {
+			t.Errorf("%s: error = %v\n%s", arg, err, out)
+		}
+		if data, err := os.ReadFile(kickoff.ProgressFile); err != nil || !strings.Contains(string(data), want) {
+			t.Errorf("%s: %v\n%s", arg, err, data)
+		}
+	}
+}
 
 func TestKickoff_PicksThePageOrTheTerminal(t *testing.T) {
 	for _, tc := range []struct {
@@ -126,7 +140,7 @@ func TestKickoff_PicksThePageOrTheTerminal(t *testing.T) {
 				return
 			}
 			status := slices.Contains(tc.args, "--status")
-			if (err == nil) != status || strings.Contains(out, terminalQuestion) != (tc.terminal && !status) {
+			if (err == nil) != tc.terminal || strings.Contains(out, terminalQuestion) != (tc.terminal && !status) {
 				t.Errorf("error = %v\n%s", err, out)
 			}
 		})
@@ -138,7 +152,7 @@ func TestKickoff_PicksThePageOrTheTerminal(t *testing.T) {
 func TestKickoff_WhenTheBrowserDoesNotOpen(t *testing.T) {
 	noBrowser := func(string) error { return errors.New("no browser here") }
 	out, err := kickoffRun(t, true, noBrowser)
-	if err == nil || errors.Is(err, context.DeadlineExceeded) || strings.Contains(out, "Review page (") {
+	if err != nil || strings.Contains(out, "Review page (") {
 		t.Errorf("default: error = %v\n%s", err, out)
 	}
 	why, asked := strings.Index(out, "did not open in the browser: no browser here"), strings.Index(out, terminalQuestion)

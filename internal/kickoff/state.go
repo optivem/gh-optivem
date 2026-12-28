@@ -130,6 +130,9 @@ func generated(l Layout, prog *Progress, ph Phase) (bool, error) {
 		_, approved := prog.Approvals[string(PhasePrototype)]
 		return prog.PrototypeGenerated || approved, nil
 	}
+	if ph == PhaseDiagram && prog.UseCasesToDraft {
+		return false, nil
+	}
 	return fileExists(l.Abs(ReviewFiles(l, ph)[0]))
 }
 

@@ -33,6 +33,9 @@ const (
 	// AgentReplies is where the agent of a step writes its replies to the
 	// messages of one round. It is read and removed after the round.
 	AgentReplies = ".gh-optivem/kickoff/replies.json"
+	// DescriptionDraft is the description of an existing system as its agent
+	// drafted it, until the user added what the code can't tell.
+	DescriptionDraft = ".gh-optivem/kickoff/description-draft.md"
 	// mockupsUploads holds a zip the user picked on the review page, until it
 	// was unpacked or refused.
 	mockupsUploads = ".gh-optivem/kickoff/mockups-upload"

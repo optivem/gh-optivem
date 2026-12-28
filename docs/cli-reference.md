@@ -231,7 +231,7 @@ gh optivem cloud settings --env acceptance --path app    # cloud.yaml in another
 
 ## Your own product (`kickoff`)
 
-`init` leaves a repo that runs green on the greeter sample. `gh optivem kickoff` is the next step for a user building their own product: description, system context, use case diagram and, when you want one, a full clickable prototype, all before any code. The use cases come before the screens: a use case is a goal, and a screen is only one way to reach it. It is one command that you run repeatedly; it reads what is already done and continues at the next phase, and each phase ends at a checkpoint where you review and approve. Once you approve the diagram it asks whether to make a full prototype; without one kickoff is complete. At the end it names the first use case to go on with: use cases and stories are written [one use case at a time](#one-use-case-at-a-time-use-case).
+`init` leaves a repo that runs green on the greeter sample. `gh optivem kickoff` is the next step for a user building their own product, or for the one of an existing system: description, system context, use case diagram and, when you want one, a full clickable prototype, all before any code. The use cases come before the screens: a use case is a goal, and a screen is only one way to reach it. It is one command that you run repeatedly; it reads what is already done and continues at the next phase, and each phase ends at a checkpoint where you review and approve. Once you approve the diagram it asks whether to make a full prototype; without one kickoff is complete. At the end it names the first use case to go on with: use cases and stories are written [one use case at a time](#one-use-case-at-a-time-use-case).
 
 | Phase | What happens | Output |
 |---|---|---|
@@ -252,6 +252,16 @@ gh optivem cloud settings --env acceptance --path app    # cloud.yaml in another
 - The answers are saved as readable text in `docs/product.md`: the name as the title, a heading per question, and a line such as `- **Customer**: finds a book` per user. "Change the description" on the page shows them in the same fields.
 - A required answer that is missing is named, and the description can't be approved without it.
 - `--description` and `--description-file` take free text and skip the questions. The page shows such a text as one text, also a `docs/product.md` you wrote or edited yourself with something that belongs to no question.
+
+**New product or existing system?** Kickoff asks this once, before anything else, and keeps the answer as `existing-system` in `gh-optivem-progress.yaml`. Every step, check and approval is the same for both. For an existing system, only the first drafts come from somewhere else: the code of the system in `gh-optivem.yaml`.
+
+- `--existing-system` answers the question from the start, and `--existing-system=false` says that it is a new product. Either one also changes an earlier answer; drafts that are there already stay as they are. Without a terminal and without the option, kickoff says that it takes it as a new product, and remembers no answer. It doesn't ask when `docs/product.md` is there already: use the option then.
+- **Description**: an agent drafts the product name, what it is and its users from the code. Kickoff then asks you what the code can't tell: why it exists (required) and what is out of scope (optional). On the page you can correct the draft in the same form. `docs/product.md` is written only after your answers; until then the draft is in `.gh-optivem/kickoff/description-draft.md`, also after a stop. Without a terminal, kickoff stops there: add both answers to that file and give it with `--description-file`. A description you give with `--description` or `--description-file` is used as it is, and no agent drafts one.
+- **System context, use cases and narratives**: the same agents as for a new product read the code too, and describe what the system does today. `gh optivem use-case` drafts the short and the final narrative from the code. When a use case changes no screen, which is the usual case for a system that is there already, its mockup is skipped.
+- **Use cases that are there already**, in `use-cases.md` or as a narrative `UC-NNN-<slug>.md`, are noted with your answer, under `existing-use-cases` in the progress file. The page marks them as "Existing" in the list and on the left, and the terminal names them. `use-cases.md` can come from `characterize` or be written by hand: the agent completes it once, in the format of kickoff.
+  - They keep their number, title, priority and dependencies. A run of the agent that changes or drops one is refused: kickoff names the use case and what changed, and puts the file back as it was. A change by hand stops the approval in the same way. To change one on purpose, change it under `existing-use-cases` first.
+  - A new use case gets a number after the last one that was there; a run that gives it a lower one is refused too.
+  - The sections `## Use case priorities` and `## Use case dependencies` of `use-cases.md` stay below the diagrams.
 
 **The full prototype is your choice.** After you approve the use case diagram, kickoff asks "Make a full prototype of every screen?".
 
@@ -278,6 +288,7 @@ A diagram an earlier version left at `docs/use-cases.md` is moved to `use-cases.
 
 ```bash
 gh optivem kickoff --description "An online shop for a small bookstore: customers browse books and place orders, the owner manages prices and stock."
+gh optivem kickoff --existing-system    # draft from the code of the system you have, and keep its use cases
 gh optivem kickoff                      # resume at the next phase, on the review page in the browser; once every step is approved, look at them or change them
 gh optivem kickoff --no-ui              # review and approve in the terminal
 gh optivem kickoff --approve            # approve the phase waiting at its checkpoint (no terminal needed)
@@ -290,7 +301,7 @@ gh optivem kickoff --redo prototype --from-scratch --yes --mockups mine.zip --mo
 gh optivem kickoff --status             # show progress from the local files
 ```
 
-- **Progress is derived from the files**: the description, the system context, the diagram and the prototype exist. Only the choice about the full prototype and the approvals (system context, use case diagram, prototype, and each use case of the [`use-case`](#one-use-case-at-a-time-use-case) command) are stored, in the committed `gh-optivem-progress.yaml` at the repo root, each approval with who approved, when, and a SHA-256 fingerprint of the approved content.
+- **Progress is derived from the files**: the description, the system context, the diagram and the prototype exist. Only what you start from with the use cases that were there, the choice about the full prototype and the approvals (system context, use case diagram, prototype, and each use case of the [`use-case`](#one-use-case-at-a-time-use-case) command) are stored, in the committed `gh-optivem-progress.yaml` at the repo root, each approval with who approved, when, and a SHA-256 fingerprint of the approved content.
 - **The progress ticket**: in a project with a GitHub tracker, one ticket shows the four steps and whether each is done, in progress, waiting for approval or not started, and whether the full prototype is left out. It is in the repo the stories go to.
   - It is created when the first step starts, updated at each step, approval and start-over, closed when kickoff is complete, and reopened when you go back to a step after that. A kickoff that was already done before this feature gets none.
   - Its number is kept as `progress-ticket` in `gh-optivem-progress.yaml` and committed with the next step you approve, so another computer goes on with the same ticket. If the number was never saved, kickoff finds the ticket by a hidden marker in its text before it creates one. When the ticket was deleted, kickoff creates one replacement and says so, except when every step is approved.
