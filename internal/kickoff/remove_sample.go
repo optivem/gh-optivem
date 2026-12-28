@@ -64,6 +64,9 @@ var listRepoFiles = func(root string) ([]string, error) {
 	return files, nil
 }
 
+// statConfig looks for a sibling clone's gh-optivem.yaml; a seam.
+var statConfig = os.Stat
+
 // SampleLayoutFor reads from the project config where `init` put greeter's
 // files. frameworks lists the template's multitier frontend frameworks of a
 // frontend language (config.TemplateManifest.FrontendFrameworks); it is only
@@ -325,8 +328,14 @@ func RemoveSample(ctx context.Context, o RemoveSampleOptions) error {
 		// stage gh optivem can run.
 		compile := true
 		if i > 0 {
-			if _, err := os.Stat(filepath.Join(w.root, projectconfig.Path)); err != nil {
+			_, err := statConfig(filepath.Join(w.root, projectconfig.Path))
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
 				fmt.Fprintf(o.Stdout, "%sNo %s here, so the commit stage is not run in this repo.\n", w.prefix(), projectconfig.Path)
+				compile = false
+			case err != nil:
+				fmt.Fprintf(o.Stdout, "%sCannot read %s, so the commit stage was not run in this repo: %v\n", w.prefix(), projectconfig.Path, err)
+				problems = append(problems, fmt.Sprintf("%s in %s cannot be read (%v), so its commit stage was not run", projectconfig.Path, w.name, err))
 				compile = false
 			}
 		}

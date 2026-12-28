@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -477,5 +478,39 @@ func TestParseSampleManifest_RefusesWindowsEscapes(t *testing.T) {
 		if _, err := ParseSampleManifest([]byte(bad), "m"); err == nil {
 			t.Errorf("%q is accepted", bad)
 		}
+	}
+}
+
+// Only a clone without a gh-optivem.yaml skips its commit stage quietly; one
+// that can't be read is reported with its repo and file.
+func TestRemoveSample_CloneConfigMissingOrUnreadable(t *testing.T) {
+	for name, tc := range map[string]struct {
+		statErr error
+		wantErr string
+	}{
+		"missing":    {statErr: fs.ErrNotExist},
+		"unreadable": {statErr: fs.ErrPermission, wantErr: "gh-optivem.yaml in yoga-system cannot be read (permission denied)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			main, system := multirepoSample(t)
+			stubRemoveSampleSeams(t, main, nil)
+			if err := os.Remove(filepath.Join(system, "system/src/main/java/com/acme/yoga/Home.java")); err != nil {
+				t.Fatal(err)
+			}
+			orig := statConfig
+			t.Cleanup(func() { statConfig = orig })
+			statConfig = func(string) (os.FileInfo, error) { return nil, tc.statErr }
+			s := javaMonolith
+			s.Multirepo = true
+			var out bytes.Buffer
+			err := RemoveSample(context.Background(), RemoveSampleOptions{Layout: Layout{Root: main}, Sample: s, Clones: []SampleClone{{Repo: SampleRepoSystem, Root: system}}, Publisher: greenPublisher(), Stdout: &out})
+			if tc.wantErr == "" {
+				if err != nil || !strings.Contains(out.String(), "yoga-system: No gh-optivem.yaml here") {
+					t.Errorf("err = %v\n%s", err, out.String())
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) || strings.Contains(out.String(), "No gh-optivem.yaml here") {
+				t.Errorf("err = %v\n%s", err, out.String())
+			}
+		})
 	}
 }
