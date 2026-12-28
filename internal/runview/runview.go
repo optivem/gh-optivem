@@ -8,9 +8,11 @@ package runview
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -127,18 +129,9 @@ func LastActivity(runDir string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read run dir: %w", err)
 	}
-	var last time.Time
-	for _, e := range entries {
-		if e.IsDir() || e.Name() == FileName {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			return time.Time{}, fmt.Errorf("stat %s: %w", e.Name(), err)
-		}
-		if info.ModTime().After(last) {
-			last = info.ModTime()
-		}
+	last, err := newestFile(entries)
+	if err != nil {
+		return time.Time{}, err
 	}
 	cur, err := driver.LoadRunCurrent(runDir)
 	if err != nil {
@@ -155,6 +148,30 @@ func LastActivity(runDir string) (time.Time, error) {
 			return time.Time{}, fmt.Errorf("stat run dir: %w", err)
 		}
 		last = info.ModTime()
+	}
+	return last, nil
+}
+
+// newestFile returns the newest modification time of the files in entries, the
+// page itself left out; zero when there is none. A file that is gone since the
+// directory was read is skipped.
+func newestFile(entries []fs.DirEntry) (time.Time, error) {
+	var last time.Time
+	for _, e := range entries {
+		if e.IsDir() || e.Name() == FileName {
+			continue
+		}
+		info, err := e.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			// The driver renames and removes current.json while a node runs.
+			continue
+		}
+		if err != nil {
+			return time.Time{}, fmt.Errorf("stat %s: %w", e.Name(), err)
+		}
+		if info.ModTime().After(last) {
+			last = info.ModTime()
+		}
 	}
 	return last, nil
 }

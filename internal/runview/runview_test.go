@@ -2,6 +2,8 @@ package runview
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -398,5 +400,42 @@ func TestUnrolledSource(t *testing.T) {
 		if anchor != c.anchor || item != c.item || ok != c.ok {
 			t.Errorf("UnrolledSource(%q, %q) = %q, %q, %v; want %q, %q, %v", c.proc, c.node, anchor, item, ok, c.anchor, c.item, c.ok)
 		}
+	}
+}
+
+// unreadableEntry is a directory entry whose Info fails: on Linux and macOS a
+// file removed after os.ReadDir (Windows answers from the directory listing).
+type unreadableEntry struct {
+	fs.DirEntry
+	err error
+}
+
+func (e unreadableEntry) Info() (fs.FileInfo, error) {
+	return nil, &fs.PathError{Op: "lstat", Path: e.Name(), Err: e.err}
+}
+
+func TestNewestFile_SkipsAFileThatIsGone(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"current.json.tmp", "steps.jsonl"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(filepath.Join(dir, "steps.jsonl"), at, at); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := entries[0]
+	entries[0] = unreadableEntry{marker, fs.ErrNotExist}
+	if got, err := newestFile(entries); err != nil || !got.Equal(at) {
+		t.Errorf("a file that is gone: %v, %v; want steps.jsonl's %v", got, err, at)
+	}
+	entries[0] = unreadableEntry{marker, fs.ErrPermission}
+	if _, err := newestFile(entries); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("err = %v, want the permission error", err)
 	}
 }
