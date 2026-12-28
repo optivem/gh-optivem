@@ -309,6 +309,10 @@ func commitAndSyncRepo(repo, msg string, opts commitOptions, c *commitCounts) er
 		}
 	}
 	didCommit, err := commitOneRepo(repo, msg, opts)
+	if didCommit && err != nil {
+		reportCommittedWithError(err, opts, c)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -489,6 +493,21 @@ func pushHold(repo string) (holder, path string, held bool, err error) {
 // pushHoldLine is the shared wording for a clone whose pushes are held.
 func pushHoldLine(holder, path string) string {
 	return fmt.Sprintf("not pulled or pushed: pull held by %s (%s; that run integrates with sync.sh --release)", holder, path)
+}
+
+// reportCommittedWithError records and prints a repo whose commit landed before
+// something failed. It is not pushed, and the exit code is 1.
+func reportCommittedWithError(err error, opts commitOptions, c *commitCounts) {
+	c.committed++
+	c.tally.add(syncFailed)
+	fmt.Printf("  ⚠ Committed, but %v\n", err)
+	if opts.NoPush {
+		c.localOnly++
+		fmt.Println("     The commit exists: don't commit again.")
+		return
+	}
+	c.committedNotPushed++
+	fmt.Println("     The commit exists, not pushed: don't commit again. Once that is fixed, finish with `gh optivem sync`.")
 }
 
 // reportSyncFailure records and prints a repo whose integration failed.
@@ -822,7 +841,7 @@ func workingTreeClean(repo string) (bool, error) {
 
 // commitOneRepo handles the stage/confirm/commit logic for one repo. Returns
 // (true, nil) when a commit landed, (false, nil) when the repo was clean or
-// the user declined.
+// the user declined, and (true, err) when something failed after it landed.
 func commitOneRepo(repo, msg string, opts commitOptions) (bool, error) {
 	if opts.hasPaths() {
 		return commitPathsInRepo(repo, msg, opts)
@@ -1065,9 +1084,10 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 		return false, fmt.Errorf("copying the index of %s, where the paths stay staged: %w", repo, err)
 	}
 	defer os.Remove(private)
-	// Every exit after this point except a successful commit (a decline, an
-	// early return, an error) takes this command's own staging back, and only
-	// that (optivem/gh-optivem#604).
+	// Every exit after this point without a commit (a decline, an early return,
+	// an error) takes this command's own staging back, and only that
+	// (optivem/gh-optivem#604). Once the commit landed the staging is what it
+	// holds, so it stays, also after an error (optivem/gh-optivem#683).
 	defer func() {
 		if committed || len(addArgs) == 0 {
 			return
@@ -1112,6 +1132,7 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 		if err != nil {
 			err = fmt.Errorf("git commit in %s: %w", repo, err)
 		}
+		committed = err == nil
 	} else {
 		// Not --only: git refuses it during a merge, and it would drop a mode
 		// staged with core.filemode=false.
@@ -1122,10 +1143,10 @@ func commitPathsInRepo(repo, msg string, opts commitOptions) (committed bool, er
 			return false, fmt.Errorf("copying the index to commit in %s: %w", repo, cerr)
 		}
 		defer os.Remove(toCommit)
-		err = commitIndex(repo, toCommit, commitMessage(msg, opts.Trailers))
+		committed, err = commitIndex(repo, toCommit, commitMessage(msg, opts.Trailers))
 	}
 	if err != nil {
-		return false, err
+		return committed, err
 	}
 	fmt.Println("  ✓ Committed")
 	return true, nil
@@ -1155,30 +1176,64 @@ func copyIndex(path string) (string, error) {
 
 // commitIndex commits the content of the private index file. A file that a
 // commit hook changed on the way is then reset in the repo's own index, which
-// would otherwise still stage its content from before the hook.
-func commitIndex(repo, index, msg string) error {
+// would otherwise still stage its content from before the hook. committed is
+// true once git commit succeeded, also when that reset then fails.
+func commitIndex(repo, index, msg string) (committed bool, err error) {
 	tree, err := captureGitIndex(repo, index, "write-tree")
 	if err != nil {
-		return fmt.Errorf("git write-tree in %s: %w", repo, err)
+		return false, fmt.Errorf("git write-tree in %s: %w", repo, err)
 	}
 	cmd := exec.Command("git", "-C", repo, "commit", "-m", msg)
 	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		return err
+		return false, err
 	}
 	out, err := captureGit(repo, "diff-tree", "-r", "--no-renames", gitFlagNameOnly, "-z", strings.TrimSpace(tree), "HEAD")
 	if err != nil {
-		return fmt.Errorf("committed, but git diff-tree in %s failed: %w", repo, err)
+		return true, fmt.Errorf("git diff-tree in %s failed, so a file that a commit hook changed may still be staged as it was before the hook: %w; see git -C %q diff --cached, and unstage such a file with git -C %q reset -q -- <file>", repo, err, repo, repo)
 	}
-	if out == "" {
-		return nil
+	files := splitNul(out)
+	if len(files) == 0 {
+		return true, nil
 	}
-	if err := runGitPaths(repo, strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), "--literal-pathspecs", "reset", "-q"); err != nil {
-		return fmt.Errorf("committed, but the files a commit hook changed could not be reset in the index of %s: %w", repo, err)
+	err = waitForIndexLock(repo)
+	if err == nil {
+		err = runGitPaths(repo, files, "--literal-pathspecs", "reset", "-q")
 	}
-	return nil
+	if err != nil {
+		quoted := make([]string, len(files))
+		for i, f := range files {
+			quoted[i] = strconv.Quote(f)
+		}
+		return true, fmt.Errorf("the files a commit hook changed are still staged as they were before the hook: %w; unstage them with git -C %q reset -q -- %s", err, repo, strings.Join(quoted, " "))
+	}
+	return true, nil
+}
+
+// indexLockWait is how long waitForIndexLock waits.
+const indexLockWait = 5 * time.Second
+
+// waitForIndexLock waits until no other git process holds the index of repo,
+// which is usually a matter of milliseconds.
+func waitForIndexLock(repo string) error {
+	lock, err := gitPath(repo, "index.lock")
+	if err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(indexLockWait); ; time.Sleep(50 * time.Millisecond) {
+		_, err := os.Lstat(lock)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s still exists after %s (another git process running, or a stale lock?)", lock, indexLockWait)
+		}
+	}
 }
 
 // splitStaged splits the staged files of repo into those under paths (mine)

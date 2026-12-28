@@ -729,3 +729,86 @@ func TestCommit_PathsNotCommittedKeepsWhatAnotherProcessStaged(t *testing.T) {
 		})
 	}
 }
+
+// An error after git commit made the commit must not take the staging back:
+// the index would then hold the commit reversed (optivem/gh-optivem#683).
+func TestCommit_PathsErrorAfterTheCommitKeepsTheIndex(t *testing.T) {
+	for _, noPush := range []bool{true, false} {
+		t.Run(fmt.Sprintf("no-push=%t", noPush), func(t *testing.T) {
+			_, repo, _ := syncClones(t, "")
+			for _, f := range []string{"gone.txt", "shared.txt"} {
+				writeFile(t, filepath.Join(repo, f), "old\n")
+			}
+			mustGit(t, repo, "add", ".")
+			mustGit(t, repo, "commit", "-q", "-m", "files")
+			// The hook adds a file, so the index needs a reset, and git reset
+			// (unlike the other commands here) dies on a bad submodule.recurse.
+			writeHook(t, repo, "pre-commit", "echo made > generated.txt\ngit add generated.txt\n")
+			writeHook(t, repo, "post-commit", "git config submodule.recurse broken\n")
+			writeFile(t, filepath.Join(repo, "seed.txt"), "mine\n")
+			writeFile(t, filepath.Join(repo, "shared.txt"), "mine\n")
+			writeFile(t, filepath.Join(repo, "new.txt"), "mine\n")
+			if err := os.Remove(filepath.Join(repo, "gone.txt")); err != nil {
+				t.Fatal(err)
+			}
+			orig := confirmCommit
+			t.Cleanup(func() { confirmCommit = orig })
+			confirmCommit = func(string, commitOptions) (bool, error) {
+				writeFile(t, filepath.Join(repo, "other.txt"), "theirs\n")
+				writeFile(t, filepath.Join(repo, "shared.txt"), "theirs\n")
+				mustGit(t, repo, "add", "other.txt", "shared.txt")
+				return true, nil
+			}
+			opts := pathsCommitOpts(repo, "seed.txt shared.txt new.txt gone.txt")
+			opts.NoPush = noPush
+			c, out, err := commitQuiet(t, repo, "feat: mine", opts)
+			mustGit(t, repo, "config", "--unset", "submodule.recurse")
+
+			if got := gitLine(t, repo, "log", "-1", "--format=%s"); got != "feat: mine" {
+				t.Fatalf("no commit: HEAD is %q\n%s", got, out)
+			}
+			if got := gitLine(t, repo, "diff", "--cached", "--name-only", "--", "seed.txt", "new.txt", "gone.txt"); got != "" {
+				t.Errorf("the index differs from the commit in %q", got)
+			}
+			if got := gitLine(t, repo, "show", ":shared.txt"); got != "theirs" {
+				t.Errorf("shared.txt is staged as %q, want the other process's version", got)
+			}
+			if got := gitLine(t, repo, "show", ":other.txt"); got != "theirs" {
+				t.Errorf("other.txt is staged as %q, want the other process's version", got)
+			}
+			if err != nil || c.committed != 1 || c.notCommitted != 0 || c.pushed != 0 || exitCodeOf(c.tally.err()) != 1 {
+				t.Errorf("want one commit, not pushed, and exit 1; got %+v, %v", c, err)
+			}
+			if !strings.Contains(out, "Committed, but") || !strings.Contains(out, "reset -q -- ") || strings.Contains(out, "✓ Committed") {
+				t.Errorf("want a message that the commit exists, with the fix, got:\n%s", out)
+			}
+		})
+	}
+}
+
+// Another git process often holds index.lock for a moment only.
+func TestCommit_PathsWaitForABriefIndexLockAfterTheCommit(t *testing.T) {
+	_, repo, _ := syncClones(t, "")
+	writeHook(t, repo, "pre-commit", "echo formatted > seed.txt\ngit add seed.txt\n")
+	writeHook(t, repo, "post-commit", "lock=\"$(git rev-parse --absolute-git-dir)/index.lock\"\n: > \"$lock\"\n(sleep 1; rm \"$lock\") >/dev/null 2>&1 &\n")
+	writeFile(t, filepath.Join(repo, "seed.txt"), "mine\n")
+	opts := pathsCommitOpts(repo, "seed.txt")
+	opts.NoPush = true
+	if c, out, err := commitQuiet(t, repo, "feat: mine", opts); err != nil || c.committed != 1 || c.tally.err() != nil {
+		t.Fatalf("got %+v, %v\n%s", c, err, out)
+	}
+	if got := gitLine(t, repo, "status", "--porcelain"); got != "" {
+		t.Errorf("left over: %q", got)
+	}
+}
+
+func writeHook(t *testing.T, repo, name, body string) {
+	t.Helper()
+	hook := filepath.Join(repo, ".git", "hooks", name)
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
