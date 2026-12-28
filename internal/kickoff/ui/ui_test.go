@@ -255,12 +255,27 @@ func (p *project) open() *browser {
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &browser{t: p.t, agents: p.agents, done: make(chan error, 1), stop: cancel}
 	url := make(chan string, 1)
+	over := make(chan struct{})
 	go func() {
+		defer close(over)
 		b.done <- Run(ctx, p.opts, Browser{Open: func(u string) error { url <- u; return nil }, Required: true})
 	}()
-	p.t.Cleanup(cancel)
+	p.endWithTheTest(cancel, over)
 	b.base, b.secret, _ = strings.Cut(<-url, "/#")
 	return b
+}
+
+// endWithTheTest cancels kickoff when the test ends and waits until it is over:
+// it may still write to the project's folder, which is removed next.
+func (p *project) endWithTheTest(cancel context.CancelFunc, over <-chan struct{}) {
+	p.t.Cleanup(func() {
+		cancel()
+		select {
+		case <-over:
+		case <-time.After(30 * time.Second):
+			p.t.Error("kickoff did not end within 30 s of being cancelled")
+		}
+	})
 }
 
 func (b *browser) request(method, path, secret, body string, change func(*http.Request)) (int, string) {

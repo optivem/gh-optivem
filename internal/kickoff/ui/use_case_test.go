@@ -67,8 +67,12 @@ func (p *project) openUseCase() *browser {
 	o.UseCasePage = func(ctx context.Context, o kickoff.Options, run kickoff.UseCaseRun) (bool, error) {
 		return RunUseCase(ctx, o, Browser{Open: func(u string) error { url <- u; return nil }, Required: true}, run)
 	}
-	go func() { b.done <- kickoff.RunNarrative(ctx, o, "UC-001") }()
-	p.t.Cleanup(cancel)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		b.done <- kickoff.RunNarrative(ctx, o, "UC-001")
+	}()
+	p.endWithTheTest(cancel, over)
 	b.base, b.secret, _ = strings.Cut(<-url, "/#")
 	return b
 }
