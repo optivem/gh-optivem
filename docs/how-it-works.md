@@ -45,7 +45,7 @@ Steps are grouped into phases; `executeSteps` prints a header each time the phas
 | Apply template | Update README | Generates the scaffolded project's README |
 | Apply template | Write gh-optivem.yaml | Writes the per-project config the ATDD pipeline reads at runtime |
 | Apply template | Write branching strategy | Writes `branchingStrategy` to `.claude/optivem.json` in every scaffolded repo (`--branching-strategy`, the prompt's answer, or `trunk-based`); a value already there is kept |
-| Apply template | Write pipeline-bug workflow | Writes `.github/workflows/pipeline-bug.yml` in every repo that has a pipeline, watching that repo's own workflows by name (reusable-only ones left out): a red pipeline on the default branch files a P0 Bug from the first day |
+| Apply template | Write pipeline-bug workflow | Writes `.github/workflows/pipeline-bug.yml` in every repo that has a pipeline, watching that repo's own workflows by name (reusable-only ones left out): a red pipeline on the default branch or on a pushed tag files a P0 Bug from the first day |
 | Apply template | Write LICENSE | Writes the `LICENSE` file for the `--license` key from a bundled text (no network call), filling the copyright notice with `--copyright-holder` (default `--owner`) where the license carries one, and sets every scaffolded `package.json`'s `license` field to the matching SPDX id |
 | Apply template | Create SonarCloud projects | Registers projects in SonarCloud |
 | Apply template | Verify push path filters | Fails hard if a scaffolded commit-stage workflow's `on: push: paths:` filter matches nothing in the repo — the filter would silently never fire |

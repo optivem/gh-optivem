@@ -291,7 +291,8 @@ Projects board is created.
 
 Every scaffolded repo that has a pipeline gets the workflow
 .github/workflows/pipeline-bug.yml, which files a P0 Bug in that repo when one
-of its pipelines fails on the default branch, and closes it once green.
+of its pipelines fails on the default branch or on a pushed tag, and closes it
+once green.
 
 By default init fails if any target repository already exists. To adopt
 existing repositories, pass --overwrite: it opts in to reusing existing

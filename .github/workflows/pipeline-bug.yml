@@ -47,4 +47,5 @@ jobs:
         uses: optivem/actions/file-pipeline-bug@v1
         with:
           labels: P0
+          branches: ${{ github.event.workflow_run.head_branch }} # the scope step let it through: the default branch or a tag
           on-green: close-flaky # close on the first green run; no fix commit since the red run: comment and label it flaky

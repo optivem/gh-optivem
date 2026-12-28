@@ -195,3 +195,17 @@ func TestSeedLabels_PipelineBugLabelsInEveryRepo(t *testing.T) {
 		t.Error("subtype labels belong to the main repo only")
 	}
 }
+
+// The action reports only the default branch unless it gets the branch or tag
+// of the run, which the scope step has let through (optivem/gh-optivem#685).
+func TestPipelineBugWorkflow_ReportsAPushedTag(t *testing.T) {
+	stubOwnerType(t, "Organization\n", nil)
+	cfg := &config.Config{FullRepo: "acme/shop", RepoDir: t.TempDir(), RepoStrategy: "monorepo", Arch: "monolith"}
+	writeWorkflows(t, cfg.RepoDir, map[string]string{"commit-stage.yml": commitWf})
+	WritePipelineBugWorkflow(cfg)
+	for name, dir := range map[string]string{"scaffolded": cfg.RepoDir, "this repo's own": filepath.Join("..", "..", "..")} {
+		if got, want := pipelineBugInputs(t, dir)["branches"], "${{ github.event.workflow_run.head_branch }}"; got != want {
+			t.Errorf("%s: branches = %q, want %q", name, got, want)
+		}
+	}
+}
