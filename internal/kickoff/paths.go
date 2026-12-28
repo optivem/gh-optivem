@@ -1,6 +1,7 @@
 package kickoff
 
 import (
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 	"path"
 	"path/filepath"
 
@@ -13,7 +14,7 @@ const (
 	// UseCasesDir is the default use cases folder, used when the project
 	// config does not set use-cases-path (see Layout.UseCases).
 	UseCasesDir  = "docs/use-cases"
-	ProgressFile = "gh-optivem-progress.yaml"
+	ProgressFile = projectconfig.ProgressPath
 	// StoriesDraft is gitignored local run data: a folder per use case with the
 	// drafts of its stories, which are validated before they become tickets.
 	StoriesDraft = ".gh-optivem/kickoff/stories"

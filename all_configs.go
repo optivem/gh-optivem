@@ -22,7 +22,7 @@ import (
 
 // allConfigsGlob names the configs --all-configs discovers, in the current
 // directory.
-const allConfigsGlob = "gh-optivem-*.yaml"
+const allConfigsGlob = projectconfig.VariantGlob
 
 // allConfigsFlagUsage is the --all-configs help shared by the commands.
 const allConfigsFlagUsage = "Run over every " + allConfigsGlob + " in the current directory: one summary, non-zero exit when any config fails"

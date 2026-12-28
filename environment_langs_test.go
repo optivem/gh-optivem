@@ -30,6 +30,10 @@ func TestVerifyConfigLangs(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, []string{"dotnet", "java"}) {
 		t.Errorf("every config: %v, %v", got, err)
 	}
+	write("gh-optivem-progress.yaml", "approvals:\n    prototype:\n        by: x\n")
+	if got, err := verifyConfigLangs(dir); err != nil || !reflect.DeepEqual(got, []string{"dotnet", "java"}) {
+		t.Errorf("with a kickoff progress file: %v, %v", got, err)
+	}
 	projectConfigPath = one
 	if got, _ := verifyConfigLangs(dir); !reflect.DeepEqual(got, []string{"dotnet"}) {
 		t.Errorf("-c names one config: %v", got)

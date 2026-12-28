@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/optivem/gh-optivem/internal/kernel/projectconfig"
 )
 
 // ConfigFile is the retired spec gate config at the repository root;
@@ -69,7 +71,7 @@ func readSpecFile(file string) (specFile, string, error) {
 // MigrateDir moves the spec settings of dir into the gh-optivem configs: it
 // merges spec.yaml and every per-language spec file (spec-<lang>.yaml), drops
 // the retired results key, writes the result as a spec: section at the end of
-// every gh-optivem*.yaml in dir and deletes the spec files. A key spec.yaml
+// every config in dir (projectconfig.ConfigFiles) and deletes the spec files. A key spec.yaml
 // sets wins; a key only per-language files set is taken from them: excludes,
 // flags and waivers (by id) are combined, the strictest (highest) threshold is
 // kept, and differing specDir or criteriaAtGreen values are an error, with
@@ -116,11 +118,10 @@ func MigrateDir(dir string) (MigrateResult, error) {
 		return res, fmt.Errorf("merged spec settings are invalid: %w", err)
 	}
 
-	configs, err := filepath.Glob(filepath.Join(dir, "gh-optivem*.yaml"))
+	configs, err := projectconfig.ConfigFiles(dir)
 	if err != nil {
 		return res, err
 	}
-	sort.Strings(configs)
 	if len(configs) == 0 {
 		return res, fmt.Errorf("no gh-optivem*.yaml in %s to move the spec settings into; nothing changed", dir)
 	}

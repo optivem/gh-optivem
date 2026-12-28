@@ -140,3 +140,29 @@ func TestMigrateDir_NothingToDo(t *testing.T) {
 		t.Errorf("%+v, %v", res, err)
 	}
 }
+
+func TestMigrateDir_LeavesTheKickoffProgressFileAlone(t *testing.T) {
+	const progress = "approvals:\n  prototype:\n    by: x\n"
+	dir := t.TempDir()
+	writeSpecTestFile(t, dir, "spec.yaml", "threshold: 80\n")
+	writeSpecTestFile(t, dir, "gh-optivem-progress.yaml", progress)
+
+	if _, err := MigrateDir(dir); err == nil || !strings.Contains(err.Error(), "no gh-optivem") {
+		t.Errorf("only the progress file: err = %v, want the no config error", err)
+	}
+	if got := readSpecTestFile(t, dir, "gh-optivem-progress.yaml"); got != progress {
+		t.Errorf("progress file changed:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "spec.yaml")); err != nil {
+		t.Fatalf("spec.yaml was removed though no config took its settings: %v", err)
+	}
+
+	writeSpecTestFile(t, dir, "gh-optivem.yaml", "system-test:\n  lang: java\n")
+	res, err := MigrateDir(dir)
+	if err != nil || len(res.Updated) != 1 || filepath.Base(res.Updated[0]) != "gh-optivem.yaml" {
+		t.Errorf("next to a config: result = %+v, %v; want only gh-optivem.yaml updated", res, err)
+	}
+	if got := readSpecTestFile(t, dir, "gh-optivem-progress.yaml"); got != progress {
+		t.Errorf("progress file changed:\n%s", got)
+	}
+}

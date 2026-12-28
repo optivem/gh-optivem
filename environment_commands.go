@@ -24,7 +24,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -290,11 +289,10 @@ func verifyConfigLangs(dir string) ([]string, error) {
 	if p, explicit := projectconfig.ResolvePath(projectConfigPath); explicit {
 		paths = []string{p}
 	} else {
-		if _, err := os.Stat(filepath.Join(dir, projectconfig.Path)); err == nil {
-			paths = append(paths, filepath.Join(dir, projectconfig.Path))
+		var err error
+		if paths, err = projectconfig.ConfigFiles(dir); err != nil {
+			return nil, err
 		}
-		more, _ := filepath.Glob(filepath.Join(dir, allConfigsGlob))
-		paths = append(paths, more...)
 	}
 	if len(paths) == 0 {
 		return nil, nil
