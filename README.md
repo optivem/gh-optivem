@@ -80,7 +80,7 @@ cd book-shop
 
 `init` leaves a repo that runs green on the greeter sample. If you are building your own product rather than adapting the sample, `gh optivem kickoff` takes you from an idea to a use case diagram before any code, and `gh optivem use-case` goes on from there, one use case at a time. The path is:
 
-`init` → describe → system context → prototype → use case diagram → use case by use case: write it, create its stories, build them
+`init` → describe → system context → use case diagram → (optional) full prototype → use case by use case: write it, create its stories, build them
 
 Kickoff is one command that you re-run: it reads what is already done and continues at the next phase. Run it in your own terminal, from the root of your cloned repo.
 
@@ -114,35 +114,37 @@ Before you approve any step, kickoff lists the files that approving will commit.
 
 **2. Review the system context**
 
-Kickoff first asks whether you already have mockups of your own. If you do, give it the folder or `.zip` file, and choose whether to use them exactly as they are or let an agent build on them.
+An agent reads your description and lists who uses the product and which external systems it needs, such as a payment provider. It starts from the users in your description, and says which ones it added or left out. Kickoff draws a diagram from the two lists: your product as one box, with its users and the external systems around it. Check both in `docs/use-cases/system-context.md`: a missing one is cheapest to add now. Approve it, or say what to change.
 
-An agent then reads your description and your mockups, and lists who uses the product and which external systems it needs, such as a payment provider. It starts from the users in your description, and says which ones it added or left out. Kickoff draws a diagram from the two lists: your product as one box, with its users and the external systems around it. Check both in `docs/use-cases/system-context.md`: a missing one is cheapest to add now. Approve it, or say what to change.
+The later steps take the names from these lists. When the use case diagram or the prototype names somebody who isn't there, kickoff tells you and doesn't let you approve it: add the name with `gh optivem kickoff --redo system-context`, or have it changed.
 
-The later steps take the names from these lists. When the prototype or the use case diagram names somebody who isn't there, kickoff tells you and doesn't let you approve it: add the name with `gh optivem kickoff --redo system-context`, or have it changed.
+**3. Review the use case diagram**
 
-**3. Review the prototype**
-
-Unless you use your own mockups exactly as they are, an agent builds a dynamic HTML prototype, which takes a few minutes. It is a throwaway prototype to agree on the screens, not the start of the product. When it stops, open `docs/prototype/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/prototype/screens.html` lists every screen, including the error and empty states. It is one prototype in which each screen exists once. The agent also lists the use cases of each kind of user in `docs/prototype/use-cases.json`, each with its route: the screens and what is clicked on each. On the page you can follow a use case click by click, with the next click marked in yellow, so you notice what is missing. All screens share one style (colours, fonts, spacing and common parts such as buttons and forms), which the agent checks before you review them. Then approve the prototype on the page, or send feedback in the chat. In the terminal you answer this question:
+The agent derives the list of use cases from your description and the system context: for each one its area of the product, who starts it, and which external systems it needs. Kickoff draws a diagram of each area from that list, so the two always match. Check both in `docs/use-cases/use-cases.md`. Then approve it on the page, or send feedback in the chat. In the terminal you answer this question:
 
 ```text
-What do you think of the prototype?
-  y            approve them, commit them and go to the next step
+What do you think of the use case diagram?
+  y            approve it, commit it and go to the next step
   any text     tell the agent what to change, then review again
   Enter        stop for now and continue later
 >
 ```
 
-- `y` (or `yes`) approves the prototype, commits it and goes on to the next step.
-- Any text is feedback in plain language: type it straight after the `>`, e.g. `show the stock on the book page`. The agent changes the prototype and kickoff asks again, as often as you like. A bare `ok`, `n` or `no` is not feedback: kickoff asks again.
+- `y` (or `yes`) approves the diagram, commits it and goes on to the next step.
+- Any text is feedback in plain language: type it straight after the `>`, e.g. `add a use case for returning a book`. The agent changes the list and kickoff asks again, as often as you like. A bare `ok`, `n` or `no` is not feedback: kickoff asks again.
 - Enter stops, so you can review later. Run `gh optivem kickoff --no-ui` again to come back to the same question.
 
+To change something, tell the agent or change the list: a change made in a diagram is replaced.
+
+**4. Make a full prototype (optional)**
+
+When the diagram is approved, kickoff asks whether to make a full prototype of every screen, for example to show a client the whole product early. Answer no, and kickoff is done and names the first use case to go on with. To add one later, run `gh optivem kickoff --redo prototype`.
+
+If you want one, kickoff asks whether you already have mockups of your own. If you do, give it the folder or `.zip` file, and choose whether to use them exactly as they are or let an agent build on them.
+
+Unless you use your own mockups exactly as they are, an agent builds a dynamic HTML prototype, which takes a few minutes. It is a throwaway prototype to agree on the screens, not the start of the product. When it stops, open `docs/prototype/index.html` in a browser and try the product as each kind of user: what you enter is saved in your browser and shows up on the other screens. `docs/prototype/screens.html` lists every screen, including the error and empty states. It is one prototype in which each screen exists once. The agent also lists the approved use cases of each kind of user in `docs/prototype/use-cases.json`, each with its route: the screens and what is clicked on each. On the page you can follow a use case click by click, with the next click marked in yellow, so you notice what is missing. All screens share one style (colours, fonts, spacing and common parts such as buttons and forms), which the agent checks before you review them. Approve it like the diagram, or say what to change.
+
 If you use your own mockups exactly as they are, no agent changes them. An agent only reads them and lists the use cases it recognizes in `docs/prototype/use-cases.json`, so on the page you can follow those too. A click on a part without an `id`, or on an image, is then named in words instead of marked in yellow. If it recognizes none, kickoff says why: approve the mockups without the list, or answer `r` (**Try again** on the page) to let it look again.
-
-**4. Review the use case diagram**
-
-The agent derives the list of use cases from the approved prototype: for each one its area of the product, who starts it, which external systems it needs, and its screens. Kickoff draws a diagram of each area from that list, so the two always match. Check both in `docs/use-cases/use-cases.md`, and approve it like the prototype. To change something, change the list or tell the agent: a change made in a diagram is replaced.
-
-When you approve it, kickoff is done and names the first use case to go on with.
 
 **5. Write one use case and its stories**
 
@@ -190,15 +192,15 @@ gh optivem kickoff                 # go on at the next step; with every step app
 gh optivem kickoff --no-ui         # the same questions in the terminal
 gh optivem kickoff --status        # show progress
 gh optivem kickoff --redo system-context   # change the users or the external systems
-gh optivem kickoff --redo prototype   # improve the prototype; the diagram is made again
+gh optivem kickoff --redo prototype   # make or improve the full prototype
 gh optivem kickoff --redo prototype --from-scratch   # delete the prototype and start again, or switch to your own
 ```
 
-Starting from scratch lists every file it will delete, points out the ones git can't restore, and asks first. The use case diagram is then made again from the new prototype. Use cases you already wrote are left as they are, and kickoff names them so you can check them.
+Starting from scratch lists every file it will delete, points out the ones git can't restore, and asks first. The system context and the use case diagram stay approved. Use cases you already wrote are left as they are, and kickoff names them so you can check them.
 
 #### The review page
 
-The page looks the same at every step: on the left what there is to look at (the system context, the prototype by kind of user, or the use cases of the diagram), in the middle its content, on the right a chat with the agent, and at the bottom the project, the branch and whether the agent works. The description has no chat, because no agent writes it: you edit it in the middle. Only these panels scroll, and you can drag the edge of the chat to make it wider. Click a step at the top to open it, at any time, and click it again to see its history in this run: the agent runs, your messages, approvals, commits and errors.
+The page looks the same at every step: on the left what there is to look at (the system context, the use cases of the diagram, or the prototype by kind of user), in the middle its content, on the right a chat with the agent, and at the bottom the project, the branch and whether the agent works. The description has no chat, because no agent writes it: you edit it in the middle. Only these panels scroll, and you can drag the edge of the chat to make it wider. Click a step at the top to open it, at any time, and click it again to see its history in this run: the agent runs, your messages, approvals, commits and errors.
 
 To ask for a change, write in the chat and press Enter (Shift+Enter starts a new line). To say which part you mean, click it in the prototype or the diagram first; Ctrl+click adds more parts. Without a part, the message is about the whole page. In a prototype, switch with **Try it** and **Point at it**, or Ctrl+I, between using the prototype and pointing at it. You can write on while the agent works: it picks up your message during its work when it can, and otherwise in its next run. Until the agent has read a message you can take it back. Esc, or the stop button, stops the agent and keeps your message. If the agent fails, the chat shows why, with **Try again**.
 
@@ -206,13 +208,13 @@ When you are satisfied, press **Approve** at the top. It lists the files it comm
 
 To save unfinished work in git, open **Stop or start again** at the top and choose **Commit and stop**, at any step after the description. It lists the files, commits them without an approval, and ends the command. Your messages and the agent's replies are committed too, also text you did not send yet, so in a public repo anyone can read them; the approval removes them from the files, but not from the git history. To continue on another computer, run `git push` here, get the commits there, and run `gh optivem kickoff` again. **Stop for now** in the same menu commits nothing.
 
-To throw the prototype away and begin again, or to switch to your own, choose **Start the prototype again** in that menu. The page lists the files it will delete, marks the ones git can't restore, and asks first; you can go back at every question, and nothing is changed until you answered the last one. For your own mockups, **Browse** picks a `.zip` file. Zip a folder first, or give it with `--mockups` when you start kickoff.
+To throw the prototype away and begin again, or to switch to your own, choose **Start the prototype again** in that menu, at the prototype or when every step is approved. Without a full prototype the entry is **Add a full prototype**. The page lists the files it will delete, marks the ones git can't restore, and asks first; you can go back at every question, and nothing is changed until you answered the last one. For your own mockups, **Browse** picks a `.zip` file. Zip a folder first, or give it with `--mockups` when you start kickoff.
 
-Kickoff doesn't close after the last approval. Open a step at the top to look at it, or change it: send a message at the system context, the prototype or the diagram, or edit the description and press **Change the description**. The page first says which steps you have to approve again, and reopens them once you confirm. A changed prototype leads to a new diagram; use cases you already wrote stay as they are. When you are done, choose **Close kickoff** in the menu. Come back at any time, also months later, with `gh optivem kickoff`: with every step approved it opens this page, runs no agent and changes no file.
+Kickoff doesn't close after the last approval. Open a step at the top to look at it, or change it: send a message at the system context, the diagram or the prototype, or edit the description and press **Change the description**. The page first says which steps you have to approve again, and reopens them once you confirm. The agents don't change the later steps by themselves: ask for a change where they no longer fit. Use cases you already wrote stay as they are. When you are done, choose **Close kickoff** in the menu. Come back at any time, also months later, with `gh optivem kickoff`: with every step approved it opens this page, runs no agent and changes no file.
 
-To begin from the start, choose **Redo everything** in the menu. It lists the files it will delete (the system context, the prototype, the diagram and your messages), marks the ones git can't restore, and asks first. The description stays for you to edit, and use cases you already wrote are not touched.
+To begin from the start, choose **Redo everything** in the menu. It lists the files it will delete (the system context, the diagram, the prototype and your messages), marks the ones git can't restore, and asks first. The description stays for you to edit, and use cases you already wrote are not touched.
 
-The page ends at the diagram; use cases and stories are approved in the terminal. Leave the command running while you use it. The page is served only on your computer. You can close it or stop the command at any time: approved steps are kept, and the same command continues at the same step.
+The page ends at the diagram, or at the full prototype if you make one; use cases and stories are approved in the terminal. Leave the command running while you use it. The page is served only on your computer. You can close it or stop the command at any time: approved steps are kept, and the same command continues at the same step.
 
 The approvals are always yours: `--auto` never approves for you. The greeting sample stays: `use-case` renumbers it from UC-001 to UC-000 before your first use case is written, so your use cases start at UC-001. Once your first story is green, remove it with `gh optivem kickoff remove-sample` when you no longer need it as a reference. All phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
 
