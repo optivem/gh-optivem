@@ -94,7 +94,10 @@ type toolchain struct {
 	// winget has no package of its own for it. Empty when every major has one.
 	wingetCurrent string
 	brew          string
-	docURL        string
+	// brewCurrent is the Homebrew package that carries the newest major version,
+	// which has no package of its own there. Empty when every major has one.
+	brewCurrent string
+	docURL      string
 }
 
 var toolchains = []toolchain{
@@ -111,7 +114,7 @@ var toolchains = []toolchain{
 		// SDKs install side by side, so every installed one is listed.
 		probe: []string{"dotnet", versionFlag}, versionCmd: []string{"dotnet", "--list-sdks"},
 		versionRegex: regexp.MustCompile(`(?m)^(\d+)\.`),
-		winget:       "Microsoft.DotNet.SDK.%d", brew: "--cask dotnet-sdk", docURL: dotnetInstallURL,
+		winget:       "Microsoft.DotNet.SDK.%d", brew: "--cask dotnet-sdk@%d", brewCurrent: "--cask dotnet-sdk", docURL: dotnetInstallURL,
 	},
 	{
 		lang: projectconfig.LangJava, bin: "java", label: "Java JDK", what: "a JDK (Temurin recommended)", key: "java",
@@ -158,17 +161,28 @@ func (tc toolchain) version(m *TemplateManifest) *versionCheck {
 // versions (no manifest, or one with no toolchains: block) it names only the
 // download page: a package id would need a version nobody gave.
 func (tc toolchain) installHint(m *TemplateManifest) string {
+	return tc.installHintOn(runtime.GOOS, m)
+}
+
+func (tc toolchain) installHintOn(goos string, m *TemplateManifest) string {
 	if m == nil || m.Toolchains == nil {
 		return toolInstallHint("", tc.what, "", "", tc.docURL)
 	}
 	major := tc.major(m.Toolchains)
 	what := fmt.Sprintf("%s, version %d", tc.what, major)
-	if tc.wingetCurrent != "" && runtime.GOOS == "windows" {
+	if tc.wingetCurrent != "" && goos == "windows" {
 		// Which package holds this version changes over time; setup asks winget.
 		return "Install " + what + ": gh optivem environment setup --lang " + tc.lang + "   (then restart the terminal)\n    " +
 			"Download: " + tc.docURL
 	}
-	return toolInstallHint(runtime.GOOS, what, forMajor(tc.winget, major), forMajor(tc.brew, major), tc.docURL)
+	if tc.brewCurrent != "" && goos == "darwin" {
+		// Which package holds this version changes when a new one is released.
+		versioned := forMajor(tc.brew, major)
+		return "Install " + what + ": brew install " + versioned + "\n    " +
+			fmt.Sprintf("If Homebrew has no %s, version %d is still its newest one: brew install %s\n    ", strings.TrimPrefix(versioned, "--cask "), major, tc.brewCurrent) +
+			"Download: " + tc.docURL
+	}
+	return toolInstallHint(goos, what, forMajor(tc.winget, major), forMajor(tc.brew, major), tc.docURL)
 }
 
 // verifyInstalled checks that the toolchain's binary is on PATH.

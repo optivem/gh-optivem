@@ -255,3 +255,21 @@ func TestEnsure_OldVersionStillFirstOnPathFailsLoudly(t *testing.T) {
 		t.Error("a JDK in another version must not count as installed")
 	}
 }
+
+func TestInstallHint_DotnetOnMacNamesTheVersion(t *testing.T) {
+	m := testTemplateManifest(t)
+	hint := toolchainsFor([]string{projectconfig.LangDotnet})[0].installHintOn("darwin", m)
+	for _, w := range []string{
+		"version 11",
+		"brew install --cask dotnet-sdk@11\n",
+		"If Homebrew has no dotnet-sdk@11, version 11 is still its newest one: brew install --cask dotnet-sdk\n",
+		"Download: " + dotnetInstallURL,
+	} {
+		if !strings.Contains(hint, w) {
+			t.Errorf("hint lacks %q:\n%s", w, hint)
+		}
+	}
+	if java := toolchainsFor([]string{projectconfig.LangJava})[0].installHintOn("darwin", m); strings.Contains(java, "If Homebrew") {
+		t.Errorf("every Java version has its own cask:\n%s", java)
+	}
+}
