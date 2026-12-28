@@ -154,10 +154,12 @@ Do this just before you build the use case, with its number from the diagram:
 gh optivem use-case UC-001
 ```
 
-It writes only that use case, in `docs/use-cases/`, with `UC-NNN.M` acceptance criteria, and shows it on the review page. Check the criteria closely, because the tests are built from them, and approve it there or ask for a change. Then, in the terminal, it writes the stories of that use case, one per slice, shows them, and asks before it creates them as tickets in your repo. Each names the criteria it covers. Stop whenever you like: the same command continues where it stopped. The two steps are also separate commands:
+You approve the use case three times, on the review page. First comes a short narrative: the goal, the main steps and what can go wrong, with no screens. Then comes a mockup of only its screens, added to the prototype in `docs/prototype/`; a use case that changes no screen skips it. Last comes the final narrative in `docs/use-cases/`, written from both, with its `UC-NNN.M` acceptance criteria. Check the criteria closely, because the tests are built from them. Each time, approve it or ask for a change.
+
+Then, in the terminal, it writes the stories of that use case, one per slice, shows them, and asks before it creates them as tickets in your repo. Each names the criteria it covers. Stop whenever you like: the same command continues where it stopped. The approvals and the stories are also separate commands:
 
 ```bash
-gh optivem use-case narrative UC-001   # write and approve the use case
+gh optivem use-case narrative UC-001   # the three approvals of the use case
 gh optivem use-case stories UC-001     # write its stories and create the tickets
 ```
 
