@@ -112,6 +112,11 @@ func approvedCurrent(l Layout, prog *Progress, ph Phase) (bool, string, error) {
 		return false, "", err
 	}
 	if fp != a.Fingerprint {
+		if ph == PhasePrototype {
+			if only, err := prog.onlyMockupsChanged(l); err != nil || only {
+				return only, "", err
+			}
+		}
 		return false, fmt.Sprintf("changed since approval by %s at %s; re-approval needed", a.By, a.At), nil
 	}
 	return true, "", nil

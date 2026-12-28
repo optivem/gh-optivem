@@ -5,12 +5,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -34,9 +34,19 @@ type UseCaseDraft struct {
 	MockupFrom string `yaml:"mockup-from,omitempty"`
 	// FinalFrom is finalFrom as the final narrative was written.
 	FinalFrom string `yaml:"final-narrative-from,omitempty"`
-	// FullPrototype is the fingerprint of the approved full prototype that the
-	// mockup in work changes. The approval of the mockup renews that approval.
-	FullPrototype string `yaml:"changes-full-prototype,omitempty"`
+}
+
+// ApprovedPrototype is the full prototype as it was approved, from before the
+// mockups in work changed it.
+type ApprovedPrototype struct {
+	Fingerprint string            `yaml:"fingerprint"` // of its approval
+	Files       map[string]string `yaml:"files"`       // hashes, by repo-relative path
+}
+
+// inWork reports whether the use case has a mockup, or a part of one, that is not
+// approved.
+func (d UseCaseDraft) inWork() bool {
+	return d.Mockup == nil && (d.MockupFrom != "" || len(d.Screens) > 0)
 }
 
 // HasMockup reports whether a mockup of the use case was made, also one that no
@@ -54,7 +64,7 @@ func (p *Progress) draft(id string) UseCaseDraft {
 }
 
 func (p *Progress) setDraft(id string, d UseCaseDraft) {
-	if d.Short == nil && d.Mockup == nil && len(d.Screens) == 0 && d.MockupFrom == "" && d.FinalFrom == "" && d.FullPrototype == "" {
+	if d.Short == nil && d.Mockup == nil && len(d.Screens) == 0 && d.MockupFrom == "" && d.FinalFrom == "" {
 		delete(p.UseCaseDrafts, id)
 		return
 	}
@@ -134,53 +144,81 @@ func (p *Progress) approveShort(l Layout, id, file, by string, now time.Time) er
 	return nil
 }
 
-// approveMockup records the approval of the mockup. A full prototype that was
-// approved before it changed stays approved, with the mockup in it.
+// approveMockup records the approval of the mockup. With the last mockup in work
+// approved, an approved full prototype stays approved, with the mockups in it.
 func (p *Progress) approveMockup(l Layout, id, by string, now time.Time) error {
 	d := p.draft(id)
 	fp, err := d.screensFingerprint(l)
 	if err != nil {
 		return err
 	}
-	at := now.UTC().Format(time.RFC3339)
-	d.Mockup = &Approval{By: by, At: at, Fingerprint: fp}
-	was := d.FullPrototype
-	d.FullPrototype = ""
+	d.Mockup = &Approval{By: by, At: now.UTC().Format(time.RFC3339), Fingerprint: fp}
 	p.setDraft(id, d)
-	full, ok := p.Approvals[string(PhasePrototype)]
-	if !ok || was == "" || full.Fingerprint != was {
-		return nil
-	}
-	if full.Fingerprint, err = Fingerprint(l, PhasePrototype); err != nil {
-		return err
-	}
-	p.Approvals[string(PhasePrototype)] = full
-	for other, d := range p.UseCaseDrafts { // another mockup in work changes it too
-		if d.FullPrototype == was {
-			d.FullPrototype = full.Fingerprint
-			p.UseCaseDrafts[other] = d
+	for _, other := range p.UseCaseDrafts {
+		if other.inWork() { // never approve its screens with these
+			return nil
 		}
 	}
+	only, err := p.onlyMockupsChanged(l)
+	if err != nil {
+		return err
+	}
+	if only {
+		full := p.Approvals[string(PhasePrototype)]
+		if full.Fingerprint, err = Fingerprint(l, PhasePrototype); err != nil {
+			return err
+		}
+		p.Approvals[string(PhasePrototype)] = full
+	}
+	p.BeforeMockups = nil
 	return nil
 }
 
-// approvedPrototype is the fingerprint of the approved full prototype that a
-// mockup changes from now on, "" when there is none.
-func (p *Progress) approvedPrototype(l Layout) (string, error) {
-	full, ok := p.Approvals[string(PhasePrototype)]
-	if !ok {
-		return "", nil
-	}
+// noteApprovedPrototype keeps what is approved of the full prototype before a
+// mockup changes it.
+func (p *Progress) noteApprovedPrototype(l Layout) error {
 	holds, err := p.stillApproved(l, PhasePrototype)
-	if err != nil || holds {
-		return full.Fingerprint, err
+	if err != nil || !holds {
+		return err
 	}
+	files, err := prototypeHashes(l)
+	if err != nil {
+		return err
+	}
+	p.BeforeMockups = &ApprovedPrototype{Fingerprint: p.Approvals[string(PhasePrototype)].Fingerprint, Files: files}
+	return nil
+}
+
+// onlyMockupsChanged reports whether every screen of the full prototype that is
+// not as it was approved is one of a mockup: one in work, which gets its own
+// approval, or an approved one.
+func (p *Progress) onlyMockupsChanged(l Layout) (bool, error) {
+	full, ok := p.Approvals[string(PhasePrototype)]
+	if !ok || p.BeforeMockups == nil || p.BeforeMockups.Fingerprint != full.Fingerprint {
+		return false, nil
+	}
+	now, err := prototypeHashes(l)
+	if err != nil {
+		return false, err
+	}
+	known := map[string]bool{}
 	for _, d := range p.UseCaseDrafts {
-		if d.FullPrototype == full.Fingerprint { // only mockups in work changed it
-			return full.Fingerprint, nil
+		holds, err := d.mockupHolds(l)
+		if err != nil {
+			return false, err
+		}
+		if holds || d.inWork() {
+			for _, s := range d.Screens {
+				known[s] = true
+			}
 		}
 	}
-	return "", nil
+	for _, f := range changedStates(p.BeforeMockups.Files, now) {
+		if rel := strings.TrimPrefix(f, PrototypeDir+"/"); isScreen(rel) && !known[rel] {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // titleOf is the title of the use case in the diagram file.
@@ -245,25 +283,29 @@ func FirstScreen(l Layout, id string) (string, error) {
 	return "", nil
 }
 
-// othersScreens maps the screens the use case may not change to the use case
-// each belongs to. One that no mockup has claimed belongs to the use case whose
-// route it is on.
-func (p *Progress) othersScreens(id, title string, own []string, routes *Routes) map[string]string {
+// firstOnRoute maps the screens on the routes to the use case each belongs to
+// while no mockup has claimed it: the first one in the list that goes through it.
+func (r *Routes) firstOnRoute() map[string]string {
 	out := map[string]string{}
-	if routes != nil {
-		for _, a := range routes.Actors {
-			for _, u := range a.UseCases {
-				if sameTitle(u.Title, title) {
-					continue
-				}
-				for _, s := range routes.screensOf(u.Title) {
-					if isScreen(s) && !slices.Contains(own, s) {
-						out[s] = u.Title
-					}
+	if r == nil {
+		return out
+	}
+	for _, a := range r.Actors {
+		for _, u := range a.UseCases {
+			for _, step := range u.Route {
+				s := path.Clean(screenFile(step.Screen))
+				if _, taken := out[s]; !taken && isScreen(s) {
+					out[s] = u.Title
 				}
 			}
 		}
 	}
+	return out
+}
+
+// claimedByOthers maps the screens of the other use cases' mockups to those.
+func (p *Progress) claimedByOthers(id string) map[string]string {
+	out := map[string]string{}
 	for other, d := range p.UseCaseDrafts {
 		if other != id {
 			for _, s := range d.Screens {
@@ -274,20 +316,42 @@ func (p *Progress) othersScreens(id, title string, own []string, routes *Routes)
 	return out
 }
 
+// othersScreens maps the screens the use case may not change to the use case
+// each belongs to: the one whose mockup claimed it, or else the first one that
+// goes through it.
+func (p *Progress) othersScreens(id, title string, own []string, routes *Routes) map[string]string {
+	out := p.claimedByOthers(id)
+	for s, first := range routes.firstOnRoute() {
+		if _, claimed := out[s]; !claimed && !sameTitle(first, title) && !slices.Contains(own, s) {
+			out[s] = first
+		}
+	}
+	return out
+}
+
 // firstScreens are the use case's screens before its first mockup: those on its
-// route that no other mockup has claimed.
+// route that belong to it.
 func (p *Progress) firstScreens(id, title string, routes *Routes) []string {
+	claimed, first := p.claimedByOthers(id), routes.firstOnRoute()
 	var out []string
 	for _, s := range routes.screensOf(title) {
-		taken := !isScreen(s)
-		for other, d := range p.UseCaseDrafts {
-			taken = taken || other != id && slices.Contains(d.Screens, s)
-		}
-		if !taken {
+		if _, taken := claimed[s]; !taken && isScreen(s) && sameTitle(first[s], title) {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// claim adds the screens that a run of this use case changed to its own, also
+// when the run failed. One of another use case never becomes its own.
+func (d *UseCaseDraft) claim(changed []string, now, others map[string]string) {
+	for _, f := range changed {
+		if _, theirs := others[f]; isScreen(f) && !theirs && !slices.Contains(d.Screens, f) {
+			d.Screens = append(d.Screens, f)
+		}
+	}
+	d.Screens = slices.DeleteFunc(d.Screens, func(f string) bool { return now[f] == "" })
+	slices.Sort(d.Screens)
 }
 
 // writeMockup runs the prototype's agent for the screens of this use case. A run
@@ -306,8 +370,10 @@ func (r *useCaseReview) writeMockup(ctx context.Context, feedback string) error 
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the screens of the use cases can't be told: %w; correct the file, then run `%s` again", err, r.cmd)
 	}
-	before, err := readPrototype(l)
-	if err != nil {
+	if err := RefuseLinkedPrototype(l); err != nil {
+		return err
+	}
+	if r.prog, err = LoadProgress(l); err != nil { // a run that was cut off is noted there
 		return err
 	}
 	d := r.prog.draft(r.id)
@@ -315,10 +381,18 @@ func (r *useCaseReview) writeMockup(ctx context.Context, feedback string) error 
 		d.Screens = r.prog.firstScreens(r.id, title, routes)
 	}
 	others := r.prog.othersScreens(r.id, title, d.Screens, routes)
-	if d.FullPrototype == "" {
-		if d.FullPrototype, err = r.prog.approvedPrototype(l); err != nil {
+	claimed := r.prog.claimedByOthers(r.id)
+	for s := range others { // one that is only named on a route is nobody's yet
+		there, err := fileExists(l.Abs(PrototypeDir + "/" + s))
+		if err != nil {
 			return err
 		}
+		if _, ok := claimed[s]; !ok && !there {
+			delete(others, s)
+		}
+	}
+	if err := r.prog.noteApprovedPrototype(l); err != nil {
+		return err
 	}
 	d.Mockup = nil
 	r.prog.setDraft(r.id, d)
@@ -335,59 +409,123 @@ func (r *useCaseReview) writeMockup(ctx context.Context, feedback string) error 
 		return err
 	}
 	vars["prototype-scope"] = mockupScope(r.id, title, vars["short-path"], d.Screens, others)
+	before, err := copyMockups(l, &mockupRun{UseCase: r.id, Draft: d, Others: others})
+	if err != nil {
+		return fmt.Errorf("the agent did not run, because %s could not be copied first: %w", PrototypeDir, err)
+	}
 	sayAgentRuns(r.Options, AgentPrototyper, feedback)
-	var after map[string][]byte
-	err = notingTheAgent(l, r.prog, func() error {
+	return notingTheAgent(l, r.prog, func() error {
 		failure := r.Agents.Run(withNotices(ctx, r.Stdout), AgentPrototyper, vars)
-		var err error
-		if after, err = readPrototype(l); err != nil {
+		if err := RefuseLinkedPrototype(l); err != nil {
 			return errors.Join(failure, err)
 		}
-		refused := refuseOthersScreens(r.id, before, after, others)
+		after, err := mockupStates(l.Abs(PrototypeDir))
+		if err != nil {
+			return errors.Join(failure, err)
+		}
+		changed := changedStates(before, after)
+		refused := refuseOthersScreens(r.id, changed, others)
 		if refused == nil && failure == nil {
 			refused = refuseNoRoute(l, r.id, title)
 		}
-		if refused == nil {
-			return failure
-		}
-		if err := putBackPrototype(l, before, after); err != nil {
-			refused = fmt.Errorf("%w. The prototype could not be put back as it was before the run: %w", refused, err)
-		} else {
+		if refused != nil {
+			_, aside, err := putBackMockups(l, before, false, nil)
+			if err != nil { // the copy stays, and the next run tries again
+				return errors.Join(failure, fmt.Errorf("%w. %s could not be put back as it was before the run: %w. The files as they were are in %s/%s", refused, PrototypeDir, err, mockupsBefore, copiedFiles))
+			}
 			refused = fmt.Errorf("%w. The run is refused, and %s is again as it was before it", refused, PrototypeDir)
+			if aside != "" {
+				refused = fmt.Errorf("%w; what the run made is in %s", refused, aside)
+			}
+			return errors.Join(failure, refused, dropMockupsCopy(r.Options))
 		}
-		return errors.Join(failure, refused)
+		d := r.prog.draft(r.id)
+		d.claim(changed, after, others)
+		if failure == nil {
+			d.MockupFrom = d.Short.Fingerprint
+		}
+		r.prog.setDraft(r.id, d)
+		if err := r.prog.Save(l); err != nil {
+			return errors.Join(failure, err)
+		}
+		return errors.Join(failure, dropMockupsCopy(r.Options))
 	})()
+}
+
+// mockupRun is what is kept with the copy of the prototype during a run for one
+// use case, to check a run that was cut off.
+type mockupRun struct {
+	UseCase string            `json:"use_case"`
+	Draft   UseCaseDraft      `json:"draft"`  // as it was recorded when the run began
+	Others  map[string]string `json:"others"` // the screens it may not change
+}
+
+// finishMockupRun checks a run for the mockup of one use case that was cut off.
+// The screens of other use cases are put back; what the run made for its own use
+// case stays, and is its own. Nothing is changed when the copy can't be used.
+func finishMockupRun(o Options, prog *Progress, before map[string]string, data []byte) error {
+	l := o.Layout
+	unusable := func(why error) error {
+		return fmt.Errorf("the last run for the mockup of a use case was cut off, and it can't be checked whether it changed screens of other use cases: %w. Nothing was changed: %s/%s holds the prototype from before that run. Copy what you need from it, delete %s, then run the command again", why, mockupsBefore, copiedFiles, mockupsBefore)
+	}
+	var run mockupRun
+	if err := json.Unmarshal(data, &run); err != nil {
+		return unusable(fmt.Errorf("%s: %w", copiedRun, err))
+	}
+	d := prog.draft(run.UseCase)
+	was, err := json.Marshal(run.Draft)
 	if err != nil {
 		return err
 	}
-	d = r.prog.draft(r.id)
-	var own []string
-	for f := range after {
-		changed := !bytes.Equal(before[f], after[f]) || before[f] == nil
-		if isScreen(f) && (slices.Contains(d.Screens, f) || changed) {
-			own = append(own, f)
-		}
+	if now, err := json.Marshal(d); err != nil {
+		return err
+	} else if !bytes.Equal(was, now) { // e.g. another git branch
+		return unusable(fmt.Errorf("%s does not say any more that the mockup of %s is being made", ProgressFile, run.UseCase))
 	}
-	slices.Sort(own)
-	d.Screens, d.MockupFrom = own, d.Short.Fingerprint
-	r.prog.setDraft(r.id, d)
-	return r.prog.Save(l)
+	now, err := mockupStates(l.Abs(PrototypeDir))
+	if err != nil {
+		return err
+	}
+	brokenList := usableRoutes(l) != nil // half of it was written
+	changed, aside, err := putBackMockups(l, before, false, func(f string) bool {
+		_, theirs := run.Others[f]
+		return theirs || brokenList && f == path.Base(RoutesFile)
+	})
+	if errors.As(err, &damagedCopy{}) {
+		return unusable(err)
+	}
+	if err != nil {
+		return fmt.Errorf("the last run for the mockup of %s was cut off, and the screens of other use cases could not be put back: %w. The files as they were are in %s/%s", run.UseCase, err, mockupsBefore, copiedFiles)
+	}
+	d.claim(changedStates(before, now), now, run.Others)
+	d.MockupFrom = "" // the mockup is not finished
+	prog.setDraft(run.UseCase, d)
+	if err := prog.Save(l); err != nil {
+		return err
+	}
+	said := "No screen of another use case was changed."
+	if len(changed) > 0 {
+		said = fmt.Sprintf("These files in %s/ are again as they were before it: %s.", PrototypeDir, strings.Join(changed, ", "))
+	}
+	if aside != "" {
+		said += " What was in their place is in " + aside + "."
+	}
+	fmt.Fprintf(o.Stdout, "The last run for the mockup of %s was cut off. %s What it made for %s stays.\n", run.UseCase, said, run.UseCase)
+	return dropMockupsCopy(o)
 }
 
 // refuseOthersScreens names the screens of other use cases that a run changed.
-func refuseOthersScreens(id string, before, after map[string][]byte, others map[string]string) error {
-	var changed []string
-	for f, owner := range others {
-		was, there := before[f]
-		if now, still := after[f]; there && (!still || !bytes.Equal(was, now)) {
-			changed = append(changed, fmt.Sprintf("%s/%s (%s)", PrototypeDir, f, owner))
+func refuseOthersScreens(id string, changed []string, others map[string]string) error {
+	var theirs []string
+	for _, f := range changed {
+		if owner, ok := others[f]; ok {
+			theirs = append(theirs, fmt.Sprintf("%s/%s (%s)", PrototypeDir, f, owner))
 		}
 	}
-	if len(changed) == 0 {
+	if len(theirs) == 0 {
 		return nil
 	}
-	slices.Sort(changed)
-	return fmt.Errorf("the mockup of %s changed screens of other use cases: %s", id, strings.Join(changed, ", "))
+	return fmt.Errorf("the mockup of %s changed screens of other use cases: %s", id, strings.Join(theirs, ", "))
 }
 
 func refuseNoRoute(l Layout, id, title string) error {
@@ -399,49 +537,6 @@ func refuseNoRoute(l Layout, id, title string) error {
 		return fmt.Errorf("the mockup of %s has no screen: %s lists no route for %q", id, RoutesFile, title)
 	}
 	return nil
-}
-
-// readPrototype is the content of every file of the prototype, by its path
-// relative to PrototypeDir.
-func readPrototype(l Layout) (map[string][]byte, error) {
-	if err := RefuseLinkedPrototype(l); err != nil {
-		return nil, err
-	}
-	files, err := prototypeFiles(l)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]byte{}
-	for _, f := range files {
-		data, err := os.ReadFile(l.Abs(f))
-		if err != nil {
-			return nil, err
-		}
-		out[strings.TrimPrefix(f, PrototypeDir+"/")] = data
-	}
-	return out, nil
-}
-
-// putBackPrototype makes the prototype again as it was before a run.
-func putBackPrototype(l Layout, before, after map[string][]byte) error {
-	var errs []error
-	for f := range after {
-		if _, was := before[f]; !was {
-			errs = append(errs, os.Remove(l.Abs(PrototypeDir+"/"+f)))
-		}
-	}
-	for f, data := range before {
-		if now, there := after[f]; there && bytes.Equal(now, data) {
-			continue
-		}
-		file := l.Abs(PrototypeDir + "/" + f)
-		err := os.MkdirAll(filepath.Dir(file), 0o755)
-		if err == nil {
-			err = os.WriteFile(file, data, 0o644)
-		}
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
 }
 
 // wholePrototype is what the prototype's agent makes in kickoff.
@@ -467,7 +562,7 @@ func mockupScope(id, title, short string, own []string, others map[string]string
 
 - Read its approved short narrative first: `+"`%[3]s`"+`. The screens show its main scenario and its extensions, and nothing of another use case.
 - Its screens until now: %[4]s. Add the ones it needs, or change these.
-- Screens of other use cases: %[5]s. Never change, rename or delete one of them, also not to make the style consistent: the command compares every file and refuses the whole run. The route of this use case may go through them as they are. When the use case needs a change of one, say so in your final message.
+- Screens of other use cases, also where the route of this one goes through them: %[5]s. Never change, rename or delete one of them, also not to make the style consistent: the command compares every file and refuses the whole run. The route of this use case may go through them as they are. When the use case needs a change of one, say so in your final message.
 - The other use cases may have no screens yet. Don't make them, and don't list them.
 - Every file that all screens share (`+"`index.html`, `screens.html`, `prototype.js`, `style.css`"+`) is made with the first mockup. Later, add to them only what this use case needs, so that every other screen looks and works as before. Link to the new screens from there, e.g. from the shared menu.
 - In `+"`use-cases.json`"+` add or change only the route of this use case, titled exactly "%[2]s", under each kind of user who starts it. Keep the others as they are.`, id, title, short, list(mine), list(theirs))
@@ -550,7 +645,7 @@ func withMockupFiles(o Options, prog *Progress, step Phase, files []string) ([]s
 			return nil, err
 		}
 		holds[id] = holds[id] || step == MockupStep(id)
-		inWork = inWork || !holds[id] && d.MockupFrom != ""
+		inWork = inWork || !holds[id] && d.inWork()
 		for _, s := range d.Screens {
 			owner[s] = id
 		}

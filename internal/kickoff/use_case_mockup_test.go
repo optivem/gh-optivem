@@ -166,7 +166,7 @@ func TestMockup_RefusesAChangeOfAnotherUseCasesScreen(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newUseCaseFlow(t)
 			tc.prepare(t, f)
-			before, err := readPrototype(f.Layout)
+			before, err := mockupStates(f.Layout.Abs(PrototypeDir))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -182,12 +182,12 @@ func TestMockup_RefusesAChangeOfAnotherUseCasesScreen(t *testing.T) {
 			}
 			_, err = f.run(RunNarrative, "UC-003", "y\n")
 			wantRefusal(t, err, "the mockup of UC-003 changed screens of other use cases", tc.file, "is refused")
-			after, err := readPrototype(f.Layout)
+			after, err := mockupStates(f.Layout.Abs(PrototypeDir))
 			if err != nil || len(after) != len(before) {
 				t.Fatalf("after the refusal: %d files, want %d, %v", len(after), len(before), err)
 			}
 			for file, data := range before {
-				if string(after[file]) != string(data) {
+				if after[file] != data {
 					t.Errorf("%s is not as it was", file)
 				}
 			}
@@ -295,5 +295,228 @@ func TestPrototypeSession_IsOfOneUseCase(t *testing.T) {
 		if s, why := loadPrototypeSession(l, id); (s != nil) != want || (why == "") != want {
 			t.Errorf("%q: %+v, %q", id, s, why)
 		}
+	}
+}
+
+// bothOnClasses is a full prototype with one screen on the routes of two use
+// cases, of which UC-001 comes first.
+func bothOnClasses(t *testing.T, f *useCaseFlow) {
+	t.Helper()
+	root := f.Layout.Root
+	write(t, root, PrototypeDir+"/classes.html", "classes")
+	write(t, root, RoutesFile, `{"actors":[{"name":"Member","useCases":[{"title":"Book Class","route":[{"screen":"classes.html"}]},{"title":"Cancel Class","route":[{"screen":"classes.html"}]}]}]}`)
+	prog := mustLoadProgress(t, f.Layout)
+	prog.Approvals[string(PhasePrototype)] = approved(t, f.Layout, PhasePrototype).Approvals[string(PhasePrototype)]
+	if err := prog.Save(f.Layout); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "docs", ProgressFile)
+	gitRun(t, root, "commit", "-q", "-m", "full prototype", "--", "docs", ProgressFile)
+}
+
+// alsoIn lets the mockup's agent of the use case do more in its run.
+func (f *useCaseFlow) alsoIn(id string, more func()) {
+	made := f.onRun
+	f.onRun = func(name string, vars map[string]string) {
+		made(name, vars)
+		if name == AgentPrototyper && vars[useCaseVar] == id {
+			more()
+		}
+	}
+}
+
+func fullPrototypeDone(t *testing.T, l Layout) bool {
+	t.Helper()
+	st, err := Detect(l, mustLoadProgress(t, l))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Status(PhasePrototype).Done
+}
+
+func TestMockup_AScreenOnTwoRoutesIsOfTheFirstUseCase(t *testing.T) {
+	for id, refused := range map[string]bool{"UC-001": false, "UC-003": true} {
+		t.Run(id, func(t *testing.T) {
+			f := newUseCaseFlow(t)
+			bothOnClasses(t, f)
+			f.alsoIn(id, func() { write(t, f.Layout.Root, PrototypeDir+"/classes.html", "changed") })
+			_, err := f.run(RunNarrative, id, "y\n\n")
+			if refused {
+				wantRefusal(t, err, "docs/prototype/classes.html (Book Class)")
+				if got := readFile(t, f.Layout, PrototypeDir+"/classes.html"); got != "classes" {
+					t.Errorf("not put back: %s", got)
+				}
+			} else if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	// Both can go through it as it is.
+	f := newUseCaseFlow(t)
+	bothOnClasses(t, f)
+	f.mustRun(t, RunNarrative, "UC-003", "y\ny\n\n")
+	// A mockup that claimed it wins over the order of the list.
+	f = newUseCaseFlow(t)
+	bothOnClasses(t, f)
+	prog := mustLoadProgress(t, f.Layout)
+	prog.setDraft("UC-003", UseCaseDraft{Screens: []string{"classes.html"}})
+	if err := prog.Save(f.Layout); err != nil {
+		t.Fatal(err)
+	}
+	f.alsoIn("UC-001", func() { write(t, f.Layout.Root, PrototypeDir+"/classes.html", "changed") })
+	_, err := f.run(RunNarrative, "UC-001", "y\n")
+	wantRefusal(t, err, "docs/prototype/classes.html (UC-003)")
+}
+
+// An approval covers no screen of a mockup that waits for its own, and kickoff
+// does not ask about the full prototype only because one waits.
+func TestMockup_OneInWorkIsNeverApprovedWithAnother(t *testing.T) {
+	f := newUseCaseFlow(t)
+	bothOnClasses(t, f)
+	l := f.Layout
+	f.mustRun(t, RunNarrative, "UC-001", "y\n\n") // its mockup waits
+	if !fullPrototypeDone(t, l) {
+		t.Error("kickoff asks about the full prototype while a mockup is in work")
+	}
+	f.mustRun(t, RunNarrative, "UC-003", "y\ny\ny\n")
+	if ok, err := mustLoadProgress(t, l).stillApproved(l, PhasePrototype); err != nil || ok {
+		t.Errorf("the approval of the full prototype covers a mockup in work: %v, %v", ok, err)
+	}
+	if !fullPrototypeDone(t, l) {
+		t.Error("kickoff asks about the full prototype after the first approval")
+	}
+	if got := gitRun(t, l.Root, "ls-files", PrototypeDir); strings.Contains(got, "uc-001.html") || !strings.Contains(got, "uc-003.html") {
+		t.Errorf("committed:\n%s", got)
+	}
+	for _, ph := range []Phase{PhaseContext, PhaseDiagram} {
+		if files, err := phaseFiles(f.Options, ph); err != nil || strings.Contains(strings.Join(files, " "), "uc-001.html") {
+			t.Errorf("kickoff's commit of %s: %v, %v", ph, files, err)
+		}
+	}
+	if left, _, err := LeftToCommit(f.Options); err != nil || strings.Contains(strings.Join(left, " "), PrototypeDir) {
+		t.Errorf("left to commit: %v, %v", left, err)
+	}
+	// What no mockup made is not approved with them.
+	write(t, l.Root, PrototypeDir+"/other.html", "by hand")
+	if fullPrototypeDone(t, l) {
+		t.Error("a screen made by hand counts as approved")
+	}
+	if err := os.Remove(l.Abs(PrototypeDir + "/other.html")); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(t, RunNarrative, "UC-001", "y\n\n")
+	if ok, err := mustLoadProgress(t, l).stillApproved(l, PhasePrototype); err != nil || !ok {
+		t.Errorf("not renewed with the last approval: %v, %v", ok, err)
+	}
+}
+
+func TestMockup_AScreenOfAFailedRunIsItsOwn(t *testing.T) {
+	f := newUseCaseFlow(t)
+	agents, fail := f.Agents, true
+	f.Agents = agentFunc(func(name string, vars map[string]string) error {
+		if name == AgentPrototyper && !fail {
+			return nil // it finds all of it done
+		}
+		if err := agents.Run(context.Background(), name, vars); err != nil || name != AgentPrototyper {
+			return err
+		}
+		write(t, f.Layout.Root, PrototypeDir+"/full.html", "full") // on no route yet
+		return errors.New("no network")
+	})
+	_, err := f.run(RunNarrative, "UC-003", "y\n")
+	wantRefusal(t, err, "no network")
+	fail = false
+	f.mustRun(t, RunNarrative, "UC-003", "y\n\n")
+	if got := gitRun(t, f.Layout.Root, "ls-files", PrototypeDir); !strings.Contains(got, "full.html") {
+		t.Errorf("committed:\n%s", got)
+	}
+	write(t, f.Layout.Root, PrototypeDir+"/full.html", "by hand")
+	if held, err := mustLoadProgress(t, f.Layout).draft("UC-003").mockupHolds(f.Layout); err != nil || held {
+		t.Errorf("the approval does not cover the screen: %v, %v", held, err)
+	}
+}
+
+// killed runs the command until the mockup's agent changed its own and another
+// use case's screen, and ends there as a killed process does.
+func killed(t *testing.T, f *useCaseFlow) {
+	t.Helper()
+	made := f.onRun
+	f.alsoIn("UC-003", func() {
+		write(t, f.Layout.Root, PrototypeDir+"/classes.html", "changed")
+		panic("killed")
+	})
+	defer func() {
+		if recover() == nil {
+			t.Fatal("not killed")
+		}
+		f.onRun = made
+	}()
+	_, _ = f.run(RunNarrative, "UC-003", "y\n")
+}
+
+func TestMockup_ARunThatWasCutOffKeepsTheScreensOfOthers(t *testing.T) {
+	for name, next := range map[string]func(*useCaseFlow) (string, error){
+		"use-case": func(f *useCaseFlow) (string, error) { return f.run(RunNarrative, "UC-003", "y\n\n") },
+		"another":  func(f *useCaseFlow) (string, error) { return f.run(RunNarrative, "UC-001", "\n") },
+		"kickoff": func(f *useCaseFlow) (string, error) {
+			return f.run(func(ctx context.Context, o Options, _ string) error { return Run(ctx, o) }, "", "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUseCaseFlow(t)
+			bothOnClasses(t, f)
+			killed(t, f)
+			out, err := next(f)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if got := readFile(t, f.Layout, PrototypeDir+"/classes.html"); got != "classes" {
+				t.Errorf("not put back: %s", got)
+			}
+			if !strings.Contains(out, "cut off") || !strings.Contains(out, "classes.html") {
+				t.Errorf("not said:\n%s", out)
+			}
+			readFile(t, f.Layout, PrototypeDir+"/uc-003.html") // its own stays
+			if there, err := fileExists(f.Layout.Abs(mockupsBefore)); err != nil || there {
+				t.Errorf("the copy is still there: %v", err)
+			}
+			if name == "use-case" {
+				if got := gitRun(t, f.Layout.Root, "ls-files", PrototypeDir); !strings.Contains(got, "uc-003.html") {
+					t.Errorf("committed:\n%s", got)
+				}
+			}
+		})
+	}
+	t.Run("the first mockup, without a prototype", func(t *testing.T) {
+		f := newUseCaseFlow(t)
+		if err := os.RemoveAll(f.Layout.Abs(PrototypeDir)); err != nil {
+			t.Fatal(err)
+		}
+		killed(t, f)
+		out := f.mustRun(t, RunNarrative, "UC-003", "y\n\n")
+		if !strings.Contains(out, "No screen of another use case was changed") || !strings.Contains(gitRun(t, f.Layout.Root, "ls-files", PrototypeDir), "uc-003.html") {
+			t.Errorf("not said, or not committed:\n%s", out)
+		}
+	})
+	t.Run("damaged copy", func(t *testing.T) {
+		f := newUseCaseFlow(t)
+		bothOnClasses(t, f)
+		killed(t, f)
+		write(t, f.Layout.Root, mockupsBefore+"/files/classes.html", "damaged")
+		_, err := f.run(RunNarrative, "UC-003", "y\n")
+		wantRefusal(t, err, mockupsBefore, "Nothing was changed")
+		if got := readFile(t, f.Layout, PrototypeDir+"/classes.html"); got != "changed" {
+			t.Errorf("changed: %s", got)
+		}
+	})
+}
+
+func TestShortNarrative_WithCriteriaIsRefusedInTheNextRunToo(t *testing.T) {
+	f := newUseCaseFlow(t)
+	write(t, f.Layout.Root, shortFileOf("UC-003"), narrativeOf("UC-003"))
+	_, err := f.run(RunNarrative, "UC-003", "y\n")
+	wantRefusal(t, err, "short narrative", "acceptance criteria", "--feedback")
+	if mustLoadProgress(t, f.Layout).draft("UC-003").Short != nil {
+		t.Error("approved")
 	}
 }

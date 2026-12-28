@@ -288,6 +288,9 @@ type useCaseReview struct {
 // goes back to.
 func runUseCaseSteps(ctx context.Context, o Options, id, cmd string) (bool, error) {
 	o.at(ShortStep(id))
+	if err := putBackLeftOver(o); err != nil {
+		return false, err
+	}
 	closeDoneVersions(ctx, o)
 	r := &useCaseReview{Options: o, id: id, cmd: cmd, feedback: stepFeedback{o.Feedback, o.Redo}, approve: o.Approve}
 	for {
@@ -463,7 +466,11 @@ func (r *useCaseReview) noteOn(s UseCaseStep) (string, error) {
 		note = strings.TrimSpace(note + "\n" + from)
 	}
 	if s.File != "" {
-		if _, err := parseUseCase(r.Layout, r.id, s.File); err != nil {
+		uc, err := parseUseCase(r.Layout, r.id, s.File)
+		if err == nil {
+			err = checkCriteria(s, uc, false)
+		}
+		if err != nil {
 			return "", err
 		}
 	}
@@ -483,7 +490,7 @@ func (r *useCaseReview) unfinished(s UseCaseStep, failed bool) (string, error) {
 	}
 	const text = "Your last run on this use case did not finish. Check what is there against your instructions and complete it."
 	if s.File == "" {
-		if failed && s.Phase == MockupStep(r.id) {
+		if (failed || d.inWork()) && s.Phase == MockupStep(r.id) {
 			return text, nil
 		}
 		return "", nil

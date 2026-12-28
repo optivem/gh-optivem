@@ -32,6 +32,9 @@ const (
 	mockupsCopying = runDataDir + "/mockups-copying"
 	copiedFiles    = "files"       // in both
 	copiedHashes   = "hashes.json" // in both
+	// copiedRun is in both when the run is for the mockup of one use case, see
+	// mockupRun.
+	copiedRun = "mockup-run.json"
 )
 
 var errNoUseCase = errors.New("it lists no use case")
@@ -174,7 +177,7 @@ func search(ctx context.Context, o Options, prog *Progress) error {
 	o.showProgress(ctx, prog, PhasePrototype, false)
 	sayAgentRuns(o, AgentRecognizer, "")
 	fmt.Fprintln(o.Stdout, "It looks for the use cases in your mockups. Your files stay as they are.")
-	before, err := copyMockups(l)
+	before, err := copyMockups(l, nil)
 	if err != nil {
 		return keepNotRecognized(o, fmt.Errorf("the agent did not run, because your mockups could not be copied first: %w", err))
 	}
@@ -203,7 +206,7 @@ func search(ctx context.Context, o Options, prog *Progress) error {
 		}
 		return errors.Join(prog.Save(l), dropMockupsCopy(o))
 	}
-	_, aside, err := putBackMockups(l, before, true)
+	_, aside, err := putBackMockups(l, before, true, nil)
 	if err != nil {
 		return errors.Join(failure, notPutBack(err, aside))
 	}
@@ -273,8 +276,8 @@ func recognizeHint(l Layout) (string, error) {
 func forgetRecognition(l Layout) error { return removeFile(l, notRecognized) }
 
 // copyMockups copies the prototype folder to mockupsBefore, with the state of its
-// files, which it returns.
-func copyMockups(l Layout) (map[string]string, error) {
+// files, which it returns. run is nil for the search for use cases.
+func copyMockups(l Layout, run *mockupRun) (map[string]string, error) {
 	if err := makeRunDataDir(l); err != nil {
 		return nil, err
 	}
@@ -287,6 +290,9 @@ func copyMockups(l Layout) (map[string]string, error) {
 		return nil, err
 	}
 	files := filepath.Join(to, copiedFiles)
+	if err := os.MkdirAll(files, 0o755); err != nil { // also when there is no file yet
+		return nil, err
+	}
 	for rel := range before {
 		if err := copyMockup(l.Abs(PrototypeDir), files, rel); err != nil {
 			return nil, errors.Join(err, os.RemoveAll(to))
@@ -300,6 +306,12 @@ func copyMockups(l Layout) (map[string]string, error) {
 		var data []byte
 		if data, err = json.MarshalIndent(before, "", "  "); err == nil {
 			err = os.WriteFile(filepath.Join(to, copiedHashes), append(data, '\n'), 0o644)
+		}
+	}
+	if err == nil && run != nil {
+		var data []byte
+		if data, err = json.MarshalIndent(run, "", "  "); err == nil {
+			err = os.WriteFile(filepath.Join(to, copiedRun), append(data, '\n'), 0o644)
 		}
 	}
 	if err == nil {
@@ -352,7 +364,8 @@ func dropMockupsCopy(o Options) error {
 
 // putBackLeftOver finishes a run of the agent that was cut off, e.g. by Ctrl+C:
 // what it changed in the mockups is put back. Kickoff does this before anything
-// else, so that no agent, approval or commit takes half-changed files.
+// else, so that no agent, approval or commit takes half-changed files, and so do
+// the steps of a use case. A run for a mockup is finishMockupRun's.
 func putBackLeftOver(o Options) error {
 	l := o.Layout
 	if there, err := fileExists(l.Abs(mockupsBefore)); err != nil || !there {
@@ -362,10 +375,18 @@ func putBackLeftOver(o Options) error {
 	if err != nil {
 		return err
 	}
-	if !prog.usedAsIs() { // e.g. another git branch: they would replace another prototype
+	mockup, err := os.ReadFile(filepath.Join(l.Abs(mockupsBefore), copiedRun))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	forMockup := err == nil
+	if !forMockup && !prog.usedAsIs() { // e.g. another git branch: they would replace another prototype
 		return fmt.Errorf("a search for use cases was cut off, and %s/%s holds the mockups from before it, but %s/ does not hold mockups used exactly as they are any more. Nothing was changed: copy what you need from it, delete %s, then run kickoff again", mockupsBefore, copiedFiles, PrototypeDir, mockupsBefore)
 	}
 	if err := RefuseLinkedPrototype(l); err != nil {
+		if forMockup {
+			return err
+		}
 		return notPutBack(err, "")
 	}
 	data, err := os.ReadFile(filepath.Join(l.Abs(mockupsBefore), copiedHashes))
@@ -373,13 +394,19 @@ func putBackLeftOver(o Options) error {
 	if err == nil {
 		err = json.Unmarshal(data, &before)
 	}
+	if forMockup {
+		if err != nil {
+			before = nil // so the copy is damaged for it
+		}
+		return finishMockupRun(o, prog, before, mockup)
+	}
 	if err == nil && len(before) == 0 {
 		err = errors.New("it names no file")
 	}
 	if err != nil {
 		return notPutBack(damagedCopy{fmt.Errorf("the list of its hashes (%s) can't be used: %w", copiedHashes, err)}, "")
 	}
-	changed, aside, err := putBackMockups(l, before, false)
+	changed, aside, err := putBackMockups(l, before, false, nil)
 	if err != nil {
 		return notPutBack(err, aside)
 	}
@@ -413,8 +440,9 @@ func notPutBack(err error, aside string) error {
 // ran, and returns which files changed. It deletes nothing the user could miss:
 // what is in the way goes to the new folder aside, "" when there is none. A copy
 // that is not as before says is never used: then nothing is moved. With dropList a changed
-// RoutesFile is the agent's own and is not kept.
-func putBackMockups(l Layout, before map[string]string, dropList bool) (changed []string, aside string, err error) {
+// RoutesFile is the agent's own and is not kept. pick chooses the files, nil is
+// all of them.
+func putBackMockups(l Layout, before map[string]string, dropList bool, pick func(string) bool) (changed []string, aside string, err error) {
 	dir, copied := l.Abs(PrototypeDir), filepath.Join(l.Abs(mockupsBefore), copiedFiles)
 	kept, err := mockupStates(copied)
 	if err != nil {
@@ -427,7 +455,10 @@ func putBackMockups(l Layout, before map[string]string, dropList bool) (changed 
 	if err != nil {
 		return changed, "", err
 	}
-	changed = changedStates(before, now)
+	different := func(now map[string]string) []string {
+		return slices.DeleteFunc(changedStates(before, now), func(f string) bool { return pick != nil && !pick(f) })
+	}
+	changed = different(now)
 	for _, rel := range changed {
 		if _, there := now[rel]; !there {
 			continue
@@ -466,8 +497,10 @@ func putBackMockups(l Layout, before map[string]string, dropList bool) (changed 
 			return changed, aside, err
 		}
 	}
-	if now, err = mockupStates(dir); err == nil && !maps.Equal(now, before) {
-		err = fmt.Errorf("these are still different: %s", strings.Join(changedStates(before, now), ", "))
+	if now, err = mockupStates(dir); err == nil {
+		if still := different(now); len(still) > 0 {
+			err = fmt.Errorf("these are still different: %s", strings.Join(still, ", "))
+		}
 	}
 	return changed, aside, err
 }

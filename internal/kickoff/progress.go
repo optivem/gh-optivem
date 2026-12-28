@@ -50,6 +50,9 @@ type Progress struct {
 	UseCasesByAgent bool `yaml:"use-cases-by-agent,omitempty"`
 	// UseCaseDrafts holds, by UC-NNN id, the steps before the final narrative.
 	UseCaseDrafts map[string]UseCaseDraft `yaml:"use-case-drafts,omitempty"`
+	// BeforeMockups is the approved full prototype while mockups of use cases that
+	// are not approved change it.
+	BeforeMockups *ApprovedPrototype `yaml:"full-prototype-before-mockups,omitempty"`
 	// UseCases holds the approval of each use case on its own, by its UC-NNN
 	// id; its fingerprint covers only that use case's final narrative.
 	UseCases map[string]Approval `yaml:"use-cases,omitempty"`
@@ -110,7 +113,7 @@ func LoadProgress(l Layout) (*Progress, error) {
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && p.FullPrototype == nil && !p.PrototypeGenerated && !p.PrototypeByAgent && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.UseCaseDrafts) == 0 && len(p.OldPrototype) == 0 && p.Ticket == "" {
+	if len(p.Approvals) == 0 && p.FullPrototype == nil && !p.PrototypeGenerated && !p.PrototypeByAgent && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.UseCaseDrafts) == 0 && p.BeforeMockups == nil && len(p.OldPrototype) == 0 && p.Ticket == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}

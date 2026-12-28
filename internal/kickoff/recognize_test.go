@@ -275,7 +275,7 @@ func cutOff(t *testing.T, out *bytes.Buffer) (o Options, fa *fakeAgents, first *
 	if err := prog.Save(o.Layout); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := copyMockups(o.Layout); err != nil {
+	if _, err := copyMockups(o.Layout, nil); err != nil {
 		t.Fatal(err)
 	}
 	write(t, root, PrototypeDir+"/list.html", "half")
