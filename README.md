@@ -154,7 +154,7 @@ Do this just before you build the use case, with its number from the diagram:
 gh optivem use-case UC-001
 ```
 
-It writes only that use case, in `docs/use-cases/`, with `UC-NNN.M` acceptance criteria, and shows it. Check the criteria closely, because the tests are built from them, and answer the same question. Then it writes the stories of that use case, one per slice, shows them, and asks before it creates them as tickets in your repo. Each names the criteria it covers. Stop whenever you like: the same command continues where it stopped. The two steps are also separate commands:
+It writes only that use case, in `docs/use-cases/`, with `UC-NNN.M` acceptance criteria, and shows it on the review page. Check the criteria closely, because the tests are built from them, and approve it there or ask for a change. Then, in the terminal, it writes the stories of that use case, one per slice, shows them, and asks before it creates them as tickets in your repo. Each names the criteria it covers. Stop whenever you like: the same command continues where it stopped. The two steps are also separate commands:
 
 ```bash
 gh optivem use-case narrative UC-001   # write and approve the use case
@@ -214,7 +214,7 @@ Kickoff doesn't close after the last approval. Open a step at the top to look at
 
 To begin from the start, choose **Redo everything** in the menu. It lists the files it will delete (the system context, the diagram, the prototype and your messages), marks the ones git can't restore, and asks first. The description stays for you to edit, and use cases you already wrote are not touched.
 
-The page ends at the diagram, or at the full prototype if you make one; use cases and stories are approved in the terminal. Leave the command running while you use it. The page is served only on your computer. You can close it or stop the command at any time: approved steps are kept, and the same command continues at the same step.
+Kickoff's page ends at the diagram, or at the full prototype if you make one. `gh optivem use-case` opens the same page for one use case; its stories are approved in the terminal. Leave the command running while you use it. The page is served only on your computer. You can close it or stop the command at any time: approved steps are kept, and the same command continues at the same step.
 
 The approvals are always yours: `--auto` never approves for you. The greeting sample stays: `use-case` renumbers it from UC-001 to UC-000 before your first use case is written, so your use cases start at UC-001. Once your first story is green, remove it with `gh optivem kickoff remove-sample` when you no longer need it as a reference. All phases, flags and files are in [docs/cli-reference.md](docs/cli-reference.md#your-own-product-kickoff).
 
