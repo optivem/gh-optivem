@@ -1079,3 +1079,46 @@ func TestPage(t *testing.T) {
 		})
 	}
 }
+
+// A stop before anything is made takes the yes to the full prototype back.
+func TestAStopAtTheOwnMockupsTakesTheFullPrototypeBack(t *testing.T) {
+	for name, answers := range map[string][]string{
+		"have any":    {},
+		"as they are": {answerYes, zipOf(t, "home.html", "my own")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := projectAtDiagram(t)
+			b := p.open()
+			b.toDiagram()
+			b.mustAnswer(answerApprove, "")
+			if v := b.until(statusWaiting, kickoff.PhasePrototype); v.Question != kickoff.FullPrototypeQuestion {
+				t.Fatalf("want the question about the full prototype: %+v", v)
+			}
+			b.mustAnswer(answerYes, "")
+			v := b.until(statusWaiting, kickoff.PhasePrototype)
+			if !strings.Contains(v.Question, "mockups of your own") {
+				t.Fatalf("want the question about own mockups: %+v", v)
+			}
+			if len(answers) > 0 {
+				b.mustAnswer(answers[0], "")
+				b.until(statusWaiting, kickoff.PhasePrototype)
+				b.mustUpload(answers[1])
+				if v = b.until(statusWaiting, kickoff.PhasePrototype); !strings.Contains(v.Question, "exactly as they are") {
+					t.Fatalf("want the question how to use them: %+v", v)
+				}
+			}
+			b.mustAnswer(answerStop, "")
+			b.until(statusStopped, "")
+			if err := b.ended(); err != nil {
+				t.Fatalf("a stop is no failure: %v", err)
+			}
+			prog, err := kickoff.LoadProgress(p.opts.Layout)
+			if err != nil || prog.FullPrototype != nil {
+				t.Errorf("the yes was not taken back (%v): %v", err, prog.FullPrototype)
+			}
+			if has, err := kickoff.HasPrototype(p.opts.Layout); err != nil || has {
+				t.Errorf("something was made (%v)", err)
+			}
+		})
+	}
+}

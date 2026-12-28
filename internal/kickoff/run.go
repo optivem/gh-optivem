@@ -138,15 +138,20 @@ func Run(ctx context.Context, o Options) error {
 				o.at(st.Next)
 			}
 		}
+		// Without somebody to ask, kickoff is complete without a full prototype:
+		// decided before the ticket is shown, so it isn't reopened for a question
+		// nobody gets.
+		ask := st.Next == PhasePrototype && prog.FullPrototype == nil
+		if ask && (!o.canAsk() || o.Confirm == nil) {
+			st.Next, ask = "", false
+		}
 		if err == nil && !stop && st.Next != "" {
 			o.showProgress(ctx, prog, st.Next, st.Status(st.Next).Generated)
 		}
-		if err == nil && !stop && st.Next == PhasePrototype && prog.FullPrototype == nil {
-			var asked bool
-			if asked, err = askFullPrototype(o, prog); err == nil && asked {
+		if err == nil && !stop && ask {
+			if err = askFullPrototype(o, prog); err == nil {
 				continue
 			}
-			st.Next = "" // nobody to ask: kickoff is complete without one
 		}
 		if err == nil && !stop && askMockups && st.Next == PhasePrototype && !st.Status(PhasePrototype).Generated {
 			askMockups = false
@@ -207,21 +212,17 @@ func withRunDefaults(o Options) Options {
 // FullPrototypeQuestion comes after the approval of the use case diagram.
 const FullPrototypeQuestion = "Make a full prototype of every screen? It is optional, for example to show a client the whole product early."
 
-// askFullPrototype asks whether to make the prototype. Without somebody to ask,
-// asked is false and nothing is recorded.
-func askFullPrototype(o Options, prog *Progress) (asked bool, err error) {
-	if !o.canAsk() || o.Confirm == nil {
-		return false, nil
-	}
+// askFullPrototype asks whether to make the prototype, and records the answer.
+func askFullPrototype(o Options, prog *Progress) error {
 	yes, err := o.Confirm(FullPrototypeQuestion)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if err := prog.chooseFullPrototype(o.Layout, yes); err != nil || yes {
-		return true, err
+		return err
 	}
 	fmt.Fprintf(o.Stdout, "The full prototype is left out. %s\n", addPrototype)
-	return true, commitLeftOut(o)
+	return commitLeftOut(o)
 }
 
 const addPrototype = "To make one later: `gh optivem kickoff --redo prototype`."

@@ -721,7 +721,9 @@ func (s *session) yesNo(ctx context.Context, question string) (bool, error) {
 	}
 	if answer.Answer == answerStop {
 		s.stopped = true
-		return false, errStopped
+		// ErrBack too: a question kickoff has a way out of, as the one about the
+		// user's own mockups, takes it and records the stop.
+		return false, errors.Join(errStopped, kickoff.ErrBack)
 	}
 	s.declined = answer.Answer == answerNo
 	return !s.declined, nil

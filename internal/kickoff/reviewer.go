@@ -41,8 +41,9 @@ const (
 	AnswerRecognize
 )
 
-// ErrBack is what Options.Confirm returns when the user leaves the questions
-// that followed AnswerStartOver: the run goes back to the checkpoint.
+// ErrBack is what Options.Confirm returns when the user leaves the questions:
+// after AnswerStartOver the run goes back to the checkpoint, and at the
+// question about their own mockups it stops.
 var ErrBack = errors.New("back to the review")
 
 // Reply is a Reviewer's answer to one Review.

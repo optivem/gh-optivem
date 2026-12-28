@@ -146,3 +146,22 @@ func TestTheTicketSaysThatThePrototypeIsLeftOut(t *testing.T) {
 		t.Errorf("open %v:\n%s", got.Open, got.Body)
 	}
 }
+
+// With nobody to ask about the full prototype, a finished kickoff stays finished.
+func TestAFinishedKickoffWithNobodyToAskLeavesItsTicketAlone(t *testing.T) {
+	var out bytes.Buffer
+	o, _, _ := newContextFlow(t, &out, "")
+	f := &fakeTickets{}
+	o.Approve = true
+	run(t, nextRun(o, f, "")) // the system context
+	run(t, nextRun(o, f, "")) // the use case diagram
+	o.Approve, f.history = false, nil
+	for range 2 {
+		out.Reset()
+		run(t, nextRun(o, f, ""))
+		wantHistory(t, f)
+		if !strings.Contains(out.String(), "Kickoff is done.") {
+			t.Errorf("not complete:\n%s", out.String())
+		}
+	}
+}
