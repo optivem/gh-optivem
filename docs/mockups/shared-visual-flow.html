@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared visual flow mockup</title>
+<meta name="claude:search" content="A clickable mockup of the kickoff review page with use cases before mockups. A person steps through the product description, system context, use case diagram, then one use case's short narrative, mockup, final narrative and stories, and switches between a new product and an existing system. Three columns: pages, content and chat.">
+<!-- Mockup for optivem/gh-optivem#688. Sample data, no real logic. The first styles are the kickoff page's own (internal/kickoff/ui/page). -->
+<style>
+/* The colours, the common parts and the layout. The parts of the page have
+   their own files. */
+:root { color-scheme: light; --ink: #17191f; --soft: #565b69; --line: #dcdee5; --edge: #868c9c; --blue: #1f4fbf; --pale: #e6edff; --stage: #e4e6ec; --bad: #8c1d14; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--ink); background: #fff; }
+[hidden] { display: none !important; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 17px; }
+h2 { font-size: 17px; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; min-height: 40px; padding: 0 16px; border: 1px solid var(--edge); border-radius: 8px; background: #fff; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+button.main { border: 0; background: var(--blue); color: #fff; }
+button.link { min-height: 24px; padding: 0; border: 0; background: none; color: var(--blue); font-weight: 400; font-size: 14px; text-align: left; text-decoration: underline; overflow-wrap: anywhere; }
+input, textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; font-size: 16px; }
+textarea { resize: vertical; }
+code, pre { font-family: ui-monospace, Consolas, monospace; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.soft { color: var(--soft); font-size: 14px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.error, .warn, #notice, #notes { padding: 10px 14px; border-radius: 8px; background: #fdeceb; color: var(--bad); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+:focus-visible { outline: 3px solid #7aa5ff; outline-offset: 2px; }
+
+#notice { margin: 8px 20px 0; max-height: 6rem; overflow-y: auto; }
+#general { flex: none; max-height: 6rem; overflow: auto; margin: 0; padding: 8px 20px; border-top: 1px solid var(--line); }
+
+/* The same three columns at every step. */
+main { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr) min(var(--chat, 340px), 45vw); }
+#middle { display: flex; flex-direction: column; gap: 12px; padding: 14px 20px 20px; background: var(--stage); min-height: 0; }
+#bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; min-height: 48px; }
+#tools { flex: 1 1 300px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+#tools a { color: var(--blue); }
+#tools p { flex: 1 1 200px; }
+#notes { white-space: pre-wrap; max-height: 6rem; overflow-y: auto; }
+#context { max-height: 11rem; overflow-y: auto; }
+#context p, #context ul { margin: 0 0 8px; }
+.toggle { display: flex; padding: 3px; border-radius: 10px; background: #fff; }
+.toggle button { border: 0; background: none; }
+.toggle [aria-pressed="true"] { background: var(--ink); color: #fff; }
+#stage { position: relative; flex: 1; min-height: 0; overflow: auto; border-radius: 10px; background: #fff; box-shadow: 0 8px 28px #17191f1f; }
+#stage.prototype { overflow: hidden; }
+#stage iframe { display: block; width: 100%; height: 100%; border: 0; }
+.big { height: 100%; display: grid; place-items: center; padding: 24px; text-align: center; }
+.doc { padding: 24px 28px; }
+.doc > * + * { margin-top: 12px; }
+.write { min-height: 100%; display: flex; flex-direction: column; padding: 24px 28px; }
+.write textarea { flex: 1; min-height: 200px; margin-top: 8px; font-size: 17px; line-height: 1.6; }
+.fields label, #users-question { font-weight: 600; }
+.fields label .soft, #users-question .soft { font-weight: 400; }
+.fields > input, .fields > textarea { display: block; margin: 6px 0 20px; }
+.write .fields textarea { min-height: 110px; }
+#field-users { margin-bottom: 20px; }
+.user { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 8px 0; }
+.user label { flex: 1 1 160px; font-weight: 400; }
+.user .goal { flex-grow: 3; }
+
+#drag { position: absolute; z-index: 4; top: 0; bottom: 0; right: calc(min(var(--chat, 340px), 45vw) - 5px); width: 10px; cursor: col-resize; touch-action: none; }
+#drag:hover, #drag:focus-visible { background: #7aa5ff; outline: 0; }
+
+dialog { width: min(480px, 92vw); max-height: 90vh; padding: 24px; border: 0; border-radius: 14px; box-shadow: 0 20px 60px #17191f55; }
+dialog::backdrop { background: #17191f66; }
+dialog h2 { margin-bottom: 8px; font-size: 19px; }
+dialog ul { max-height: 40vh; overflow-y: auto; margin: 14px 0 0; padding: 12px 12px 12px 30px; border-radius: 8px; background: #f1f2f6; overflow-wrap: anywhere; }
+
+#status { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; padding: 3px 20px; background: var(--ink); color: #dfe2ea; font-size: 13px; }
+
+/* Only the panels scroll. A window that is too small for them scrolls as a
+   whole, so everything stays reachable. */
+@media (min-width: 901px) and (min-height: 421px) { body { overflow: hidden; } }
+@media (max-width: 1150px) {
+  main { grid-template-columns: 160px minmax(0, 1fr) min(var(--chat, 300px), 45vw); }
+  #drag { right: calc(min(var(--chat, 300px), 45vw) - 5px); }
+}
+@media (max-width: 900px) {
+  html, body { height: auto; }
+  main { display: flex; flex-direction: column; }
+  #stage { flex: none; height: 70vh; min-height: 420px; }
+  #drag { display: none; }
+}
+@media (max-height: 420px) { main { min-height: 420px; } html, body { height: auto; } }
+header { position: relative; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; padding: 6px 20px; border-bottom: 1px solid var(--line); }
+#steps { flex: 1 1 420px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; list-style: none; margin: 0; padding: 0; }
+#steps li { display: flex; align-items: center; gap: 8px; }
+#steps li + li::before { content: ""; width: 24px; height: 1px; background: #b9bdc9; }
+#steps button { border: 0; border-radius: 22px; font-weight: 400; color: var(--soft); background: none; }
+#steps button:hover, #steps [aria-expanded="true"] { background: #f1f2f6; }
+#steps .done button { color: var(--ink); }
+#steps [aria-current] { background: var(--pale); color: #163a8f; font-weight: 600; }
+#steps .failed button { color: var(--bad); }
+
+/* "Approve", or what can be done with an opened step. */
+#approve { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#blocked { flex: 1 1 100%; max-width: 460px; font-size: 14px; color: var(--bad); }
+#blocked ul { max-height: 6.5rem; overflow-y: auto; margin: 0; padding: 3px 0 0 20px; }
+
+/* The history opens over the page, so it moves nothing and adds no scrollbar. */
+#history { position: absolute; z-index: 9; top: 100%; left: 20px; right: 20px; max-height: 50vh; overflow: auto; padding: 12px 20px; background: #fff; border: 1px solid #cfd2db; border-radius: 12px; box-shadow: 0 12px 32px #17191f2e; }
+#history ol { list-style: none; margin: 0; padding: 0; }
+#history li { display: flex; gap: 16px; margin: 4px 0; }
+#history time { flex: 0 0 6rem; font-size: 14px; color: var(--soft); }
+#history pre { flex: 1; margin: 0; }
+
+#menu { position: relative; }
+#menu summary { display: flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid #b9bdc9; border-radius: 8px; cursor: pointer; list-style: none; }
+#menu > div { position: absolute; z-index: 9; right: 0; top: 46px; width: min(330px, 88vw); padding: 8px; background: #fff; border: 1px solid #cfd2db; border-radius: 12px; box-shadow: 0 12px 32px #17191f2e; }
+#menu > div button { width: 100%; padding: 10px 12px; border: 0; text-align: left; }
+#menu > div button:hover { background: #f1f2f6; }
+#menu > div p { padding: 8px 12px; }
+#menu span { display: block; font-weight: 400; }
+#nav { padding: 16px 12px; overflow-y: auto; }
+#nav h2 { margin: 0 12px 4px; font-size: 13px; font-weight: 500; color: var(--soft); overflow-wrap: anywhere; }
+#nav h2:not(:first-child) { margin-top: 18px; }
+#nav p { padding: 0 12px; }
+#nav button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 12px; border: 0; font-weight: 400; text-align: left; overflow-wrap: anywhere; background: none; }
+#nav button:hover { background: #f1f2f6; }
+#nav button[aria-current] { background: #e9ebf0; font-weight: 600; }
+#nav .slim { min-height: 34px; }
+#nav .add { color: var(--blue); }
+#nav .toggle { margin-bottom: 16px; padding: 3px; background: #eceef3; }
+#nav .toggle button { flex: 1; justify-content: center; font-weight: 600; }
+#nav .toggle [aria-pressed="true"] { background: var(--ink); }
+#nav .warn { margin-bottom: 16px; font-size: 14px; overflow-wrap: anywhere; }
+#nav .warn ul { margin: 6px 0; padding-left: 18px; }
+#nav .warn button { width: auto; min-height: 34px; border: 1px solid var(--edge); color: var(--ink); background: #fff; }
+.badge { flex: none; margin-left: 8px; padding: 1px 7px; border-radius: 5px; font-size: 13px; font-weight: 500; background: #eceef3; color: #3e434f; }
+.badge.none { padding: 0; background: none; color: var(--soft); font-weight: 400; }
+.badge.building { background: var(--pale); color: #163a8f; }
+.badge.done { background: var(--ink); color: #fff; }
+#nav .sum { margin: 0 12px 14px; font-size: 14px; }
+#nav .sum p { padding: 0; margin-top: 6px; overflow-wrap: anywhere; }
+.sum progress { display: block; width: 100%; height: 6px; margin: 6px 0 0; }
+.built { flex-basis: 100%; font-size: 14px; color: #3e434f; }
+#path { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#path button:not(.link) { min-height: 34px; padding: 0 10px; border: 0; background: none; font-weight: 400; }
+#path button[aria-current] { background: #fff; font-weight: 600; }
+#path .link { margin-left: auto; }
+mark { padding: 2px 8px; border-radius: 5px; background: #ffd21f; color: var(--ink); font-weight: 600; }
+@media (max-width: 900px) {
+  #nav { display: flex; flex-wrap: wrap; gap: 4px; max-height: 40vh; }
+  #nav h2 { flex-basis: 100%; margin-top: 4px !important; }
+  #nav button { width: auto; }
+}
+#chat { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px 20px; min-height: 0; }
+#list { flex: 1; min-height: 60px; overflow-y: auto; padding: 3px 4px 0 3px; }
+#messages article { padding-bottom: 20px; overflow-wrap: anywhere; }
+#messages .mine { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #f4f5f8; }
+#messages .text, #messages .reply { white-space: pre-wrap; }
+#messages .reply { padding: 8px 12px 0; }
+#messages .foot { padding: 6px 12px 0; }
+#messages .new .foot, #messages .unanswered .foot { color: var(--bad); }
+#messages article:focus { outline: 3px solid #7aa5ff; outline-offset: 2px; border-radius: 10px; }
+#work .activity { display: flex; align-items: center; gap: 10px; padding: 4px 12px 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
+#work .activity strong { flex: 1; font-weight: 600; }
+#work .named { padding: 0 12px 12px; font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
+#work .named ul { list-style: none; margin: 0; padding: 0; }
+#work .named li { position: relative; padding: 3px 0 3px 24px; }
+#work .named li::before { position: absolute; left: 2px; content: "○"; }
+#work .named .ok::before { content: "✓"; color: var(--ink); }
+#work .named .now { color: var(--ink); font-weight: 600; }
+#work .named .now::before { content: "●"; color: var(--blue); }
+#work progress { display: block; width: 100%; height: 10px; margin: 0 0 8px; appearance: none; border: 0; border-radius: 5px; overflow: hidden; background: #c4d3f7; }
+#work progress::-webkit-progress-bar { background: #c4d3f7; }
+#work progress::-webkit-progress-value { background: var(--blue); }
+#work progress::-moz-progress-bar { background: var(--blue); }
+#work .warn { margin-bottom: 12px; overflow-wrap: anywhere; }
+#work .warn button { margin-top: 8px; color: var(--ink); }
+#work pre { max-height: 30vh; overflow-y: auto; margin: 6px 0; }
+.spin { flex: none; width: 13px; height: 13px; border: 2px solid #b9c8ee; border-top-color: var(--blue); border-radius: 50%; animation: turn 1s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+#compose { flex: none; padding: 10px; border: 1px solid var(--edge); border-radius: 14px; box-shadow: 0 2px 10px #17191f14; }
+#compose:focus-within { border-color: var(--blue); }
+#compose textarea { display: block; min-height: 52px; max-height: 30vh; field-sizing: content; padding: 8px 4px; border: 0; outline: 0; resize: none; }
+#compose .bar { display: flex; align-items: center; gap: 6px; }
+#hint { flex: 1; font-size: 13px; line-height: 1.3; }
+#dictate { margin: 6px 0 0; font-size: 13px; line-height: 1.3; }
+#compose .instead { flex: none; min-height: 36px; padding: 0 12px; font-size: 14px; }
+.round { flex: none; display: grid; place-items: center; width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 50%; }
+.round.go { background: var(--blue); color: #fff; }
+.round.go:disabled { background: #c9cdd8; opacity: 1; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 20vh; overflow-y: auto; }
+.chip { display: flex; max-width: 100%; align-items: center; min-height: 28px; padding: 0 10px; border-radius: 7px; background: var(--pale); color: #163a8f; font-size: 14px; overflow-wrap: anywhere; }
+.chip > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.chip.page { background: #eceef3; color: var(--ink); }
+.chip button { flex: none; width: 26px; min-height: 28px; margin-right: -8px; padding: 0; border: 0; background: none; font-size: 18px; }
+@media (max-width: 900px) { #list { max-height: 50vh; } }
+#nav .area-name { margin-top: 8px; font-weight: 600; }
+#nav .in-area { padding-left: 24px; min-height: 32px; }
+.doc h2, .doc h3, .doc h4 { margin: 16px 0 6px; }
+.doc table { border-collapse: collapse; }
+.doc th, .doc td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.doc article pre { padding: 12px; border-radius: 8px; background: #f1f2f6; }
+.doc .area { padding-top: 18px; font-weight: 600; }
+.doc figure { margin: 12px 0; }
+.doc details summary { cursor: pointer; }
+.doc svg { display: block; max-width: 100%; height: auto; }
+.doc svg text { font: 13px system-ui, sans-serif; fill: var(--ink); }
+.doc svg .frame { fill: #fafbfd; stroke: var(--edge); }
+.doc svg .inside { fill: var(--pale); stroke: var(--blue); }
+.doc svg .outside { fill: #fff; stroke: var(--ink); }
+.doc svg .edge { fill: none; stroke: var(--edge); }
+.doc svg .label { font-size: 11px; fill: var(--soft); }
+.doc [data-part] { cursor: crosshair; border-radius: 4px; }
+.doc [data-part]:hover, .doc [data-on] { outline: 3px solid var(--blue); outline-offset: 2px; }
+.doc [data-part]:focus-visible { outline: 3px solid #7aa5ff; outline-offset: 2px; }
+.doc tr[data-part]:hover, .doc tr[data-on] { outline-offset: -2px; }
+/* Only in this mockup, or new in the flow. */
+#mock { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 8px 20px; background: #ffd21f; font-size: 14px; }
+#mock p { flex: 1 1 260px; }
+#mock .toggle button { min-height: 34px; }
+#scope { font-size: 13px; color: var(--soft); flex: none; }
+#uc { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding-top: 4px; border-top: 1px solid var(--line); }
+#uc ol, #steps { list-style: none; margin: 0; padding: 0; }
+#uc ol { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+#uc button { border: 0; border-radius: 22px; font-weight: 400; color: var(--soft); background: none; }
+#uc .done button { color: var(--ink); }
+#uc [aria-current] { background: var(--pale); color: #163a8f; font-weight: 600; }
+.doc { max-width: 860px; }
+.doc ol, .doc ul { margin: 6px 0; padding-left: 24px; }
+.doc li + li { margin-top: 6px; }
+.new { background: #e6edff; box-shadow: 0 0 0 4px #e6edff; border-radius: 2px; }
+.ask { padding: 14px 16px; border: 1px solid var(--blue); border-radius: 8px; }
+.ask textarea { margin-top: 8px; }
+.pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+.pick button { padding: 18px; text-align: left; font-weight: 400; }
+.pick strong { display: block; font-size: 17px; margin-bottom: 4px; }
+.pick [aria-pressed="true"] { border: 2px solid var(--blue); background: var(--pale); }
+.app { max-width: 620px; margin: 0 auto; padding: 28px; }
+.app h2 { font-size: 26px; color: #123f2c; }
+.app .day { margin: 4px 0 18px; color: var(--soft); }
+.slots { display: grid; grid-template-columns: 70px repeat(3, minmax(0, 1fr)); gap: 8px; align-items: center; }
+.slots b { font-size: 14px; }
+.slots button { border-color: #2f7d59; color: #123f2c; padding: 0 6px; }
+.slots button[aria-pressed="true"] { background: #1c6a47; color: #fff; }
+.slots span { display: grid; place-items: center; min-height: 40px; border-radius: 8px; background: #eceef3; color: var(--soft); font-size: 14px; }
+.pay.late { background: #f1f2f6; }
+.screens { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 28px; border-bottom: 1px solid var(--line); }
+.screens button { border: 0; background: none; font-weight: 400; }
+.screens [aria-pressed="true"] { background: #e9ebf0; font-weight: 600; }
+.screens .soft { margin-left: auto; }
+.pay { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 22px; padding: 14px 16px; border-radius: 10px; background: #e8f3ed; }
+.pay button { background: #1c6a47; color: #fff; border: 0; }
+.story { padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; }
+.story summary, .story.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.story summary { min-height: 44px; }
+.story .doc { padding: 12px 0 0; }
+.story .doc > h2 { display: none; }
+.story p { margin-top: 4px; }
+#msgs article { padding-bottom: 18px; }
+#msgs .mine { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #f4f5f8; margin-bottom: 18px; }
+#compose textarea { width: 100%; }
+@media (min-width: 901px) and (min-height: 421px) { #mock, header { flex: none; } }
+</style>
+</head>
+<body>
+<div id="mock">
+  <p><strong>Mockup, sample data.</strong> Click any step, or use Approve to walk through.</p>
+  <div class="toggle" role="group" aria-label="Kind of project"><button id="kNew">New product</button><button id="kOld">Existing system</button></div>
+</div>
+<header>
+  <h1>Kickoff</h1>
+  <span id="scope">Once per product</span>
+  <ol id="steps" aria-label="Steps for the product"></ol>
+  <div id="uc"><span class="soft">Per use case, just before it is built</span><strong id="ucName"></strong><ol id="ucSteps" aria-label="Steps for this use case"></ol></div>
+</header>
+<main>
+  <nav id="nav" aria-label="Pages of this step"></nav>
+  <section id="middle" aria-label="What to review">
+    <div id="bar"><div id="tools"><p id="about"></p></div><div id="approve"></div></div>
+    <div id="stage" tabindex="0"></div>
+  </section>
+  <aside id="chat" aria-label="Chat with the agent">
+    <div id="list"><div id="msgs"></div></div>
+    <div id="compose"><textarea id="msg" aria-label="Message" placeholder="Ask for a change, or click a part to point at it"></textarea><div class="bar"><span id="hint" class="soft">Not connected in this mockup</span><button class="round go" disabled aria-label="Send">↑</button></div></div>
+  </aside>
+</main>
+<footer id="status"><span>court-booking</span><span>Branch: main</span><span>Waiting for you</span><span>Runs only on this computer</span></footer>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const product = ["start", "description", "context", "usecases"], useCase = ["short", "mockup", "final", "build"];
+let old = false, at = "start", full = false, part = "", uc = 0, screen = "book";
+const cases = ["Book a court", "Cancel a booking", "Set opening hours", "See the day's bookings"];
+const names = () => ({ start: "Start", description: "Description", context: "System context", usecases: "Use cases", prototype: "Full prototype",
+  short: "Short narrative", mockup: "Mockup", final: "Final narrative", build: old ? "Tests" : "Stories" });
+const order = () => [...product, ...(full ? ["prototype"] : []), ...useCase];
+
+const box = (x, y, w, text, cls) => `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="46" rx="8"/><text x="${x + w / 2}" y="${y + 28}" text-anchor="middle">${text}</text>`;
+const line = (a, b, c, d) => `<path class="edge" d="M${a} ${b}L${c} ${d}"/>`;
+const contextSvg = `<svg viewBox="0 0 640 230" role="img" aria-label="Member and Club manager use Court booking, which uses the Payment provider and the Email service">
+${line(150, 63, 245, 105)}${line(150, 173, 245, 125)}${line(395, 105, 480, 63)}${line(395, 125, 480, 173)}
+${box(20, 40, 130, "Member", "outside")}${box(20, 150, 130, "Club manager", "outside")}${box(245, 92, 150, "Court booking", "inside")}${box(480, 40, 145, "Payment provider", "outside")}${box(480, 150, 145, "Email service", "outside")}</svg>`;
+const oval = (y, text, on) => `<ellipse class="${on ? "inside" : "outside"}" cx="320" cy="${y}" rx="120" ry="25"/><text x="320" y="${y + 5}" text-anchor="middle">${text}</text>`;
+const ucSvg = () => `<svg viewBox="0 0 640 325" role="img" aria-label="Primary actors: Member books and cancels, Club manager sets opening hours and sees the day's bookings. Secondary actors: the Payment provider and the Email service take part in booking and cancelling">
+<text class="label" x="70" y="16" text-anchor="middle">Users (primary actors)</text><text class="label" x="560" y="16" text-anchor="middle">External systems</text><text class="label" x="560" y="31" text-anchor="middle">(secondary actors)</text>
+<rect class="frame" x="180" y="28" width="280" height="290" rx="10"/>
+${line(130, 105, 205, 65)}${line(130, 105, 205, 133)}${line(130, 240, 205, 208)}${line(130, 240, 205, 278)}
+${line(435, 65, 495, 73)}${line(435, 130, 495, 82)}${line(435, 72, 495, 153)}${line(435, 138, 495, 162)}
+${box(10, 82, 120, "Member", "outside")}${box(10, 217, 120, "Club manager", "outside")}${box(495, 54, 140, "Payment provider", "outside")}${box(495, 134, 140, "Email service", "outside")}
+${oval(68, "Book a court", uc === 0)}${oval(136, "Cancel a booking", uc === 1)}${oval(208, "Set opening hours")}${oval(280, "See the day's bookings")}</svg>`;
+const parts = {
+  users: { title: "Users (primary actors)", about: "Who uses the product to reach a goal.", head: ["User", "What they do"],
+    rows: [["Member", "Books a court to play, and cancels when plans change", "Book a court, Cancel a booking"], ["Club manager", "Decides when the club is open and sees who plays when", "Set opening hours, See the day's bookings"]] },
+  systems: { title: "External systems (secondary actors)", about: "Other systems the product needs to reach those goals.", head: ["External system", "What it is for"],
+    rows: [["Payment provider", "Takes the payment, and pays it back when a booking is cancelled", "Book a court, Cancel a booking"], ["Email service", "Sends the confirmations", "Book a court, Cancel a booking"]] },
+};
+const goals = [["Member", "Has a court for the time they want to play"], ["Member", "Gives back a court they no longer need"], ["Club manager", "Decides when members can play"], ["Club manager", "Knows who plays when"]];
+// Every use case at a glance. A written one opens to its whole narrative.
+const allPage = () => { const order = ["short", "mockup", "final", "build"], n = order.indexOf(at);
+  return `<div class="doc"><h2>All use cases</h2>${cases.map((t, i) => {
+    const written = i < uc || (i === uc && n >= 0), final = i < uc || (i === uc && n >= 2);
+    const state = i < uc ? "Done" : i === uc && n >= 0 ? "Now: " + names()[at].toLowerCase() : i === uc ? "Next" : "To do";
+    const text = written ? (i ? second : views)[final ? "final" : "short"]().body : "";
+    const head = `<span><strong>${t}</strong><br><span class="soft">${goals[i][0]}: ${goals[i][1].toLowerCase()}</span></span><span class="badge ${i < uc ? "done" : i === uc ? "building" : "none"}">${state}</span>`;
+    return written ? `<details class="story"><summary>${head}</summary>${text}</details>` : `<div class="story row">${head}</div>`; }).join("")}
+    <p class="soft">Click a written use case to read all of it. The others get their narrative just before they are built.</p></div>`; };
+// The use cases of an actor are known only from the use case step on.
+const partPage = (p, withUseCases) => `<div class="doc"><h2>${p.title}</h2><table><tr>${[...p.head, ...(withUseCases ? ["Use cases"] : [])].map((c) => `<th>${c}</th>`).join("")}</tr>${p.rows.map((r) => `<tr>${r.slice(0, withUseCases ? 3 : 2).map((c, n) => `<td>${n ? c : `<strong>${c}</strong>`}</td>`).join("")}</tr>`).join("")}</table></div>`;
+const bookScreen = `<div class="app"><h2>Book a court</h2><p class="day">Thursday 14 May</p><div class="slots"><b></b><b>Court 1</b><b>Court 2</b><b>Court 3</b>
+<b>17:00</b><span>Taken</span><button aria-pressed="false">Free</button><button aria-pressed="false">Free</button>
+<b>18:00</b><button aria-pressed="false">Free</button><button aria-pressed="true">Chosen</button><span>Taken</span>
+<b>19:00</b><span>Taken</span><span>Taken</span><button aria-pressed="false">Free</button></div>
+<div class="pay"><span><strong>Court 2, 18:00 to 19:00</strong><br>€18.00, free to cancel until 17:00 the day before</span><button>Book and pay</button></div></div>`;
+
+const mineScreen = `<div class="app"><h2>My bookings</h2><p class="day">Two bookings</p>
+<div class="pay"><span><strong>Court 2, Thursday 14 May, 18:00</strong><br>Free to cancel until Wednesday 17:00. You get €18.00 back.</span><button>Cancel booking</button></div>
+<div class="pay late"><span><strong>Court 1, today, 19:00</strong><br>Too late to cancel for free. You get nothing back.</span><button>Cancel booking</button></div></div>`;
+const app = (withMine) => { const shown = withMine ? screen : "book";
+  return `<div class="screens" role="group" aria-label="Screens of the prototype so far"><button data-screen="book" aria-pressed="${shown === "book"}">Book a court</button>${withMine ? `<button data-screen="mine" aria-pressed="${shown === "mine"}">My bookings <span class="badge building">New</span></button>` : ""}<span class="soft">${withMine ? "2 screens so far" : "The first screen"}</span></div>${shown === "mine" ? mineScreen : bookScreen}`; };
+
+const views = {
+  start: () => ({ about: "What are you starting from?", go: "Continue",
+    body: `<div class="doc"><h2>New product or existing system?</h2><p>The steps and the review are the same. Only where the first draft comes from differs.</p>
+      <div class="pick"><button data-kind="new" aria-pressed="${!old}"><strong>New product</strong>You describe it, and the drafts come from your answers.</button>
+      <button data-kind="old" aria-pressed="${old}"><strong>Existing system</strong>The drafts come from the code and the running system. You correct them.</button></div></div>`,
+    chat: [["", "I ask this once. You can't lose anything by choosing wrong: the next step shows the draft before anything is saved."]] }),
+  description: () => ({ about: old ? "Drafted from the code. Answer what the code can't tell." : "Written by you.", go: "Approve description",
+    body: `<div class="doc"><h2>Court booking</h2><p>Members of a tennis club book and pay for a court online. The club manager sets the opening hours and sees who plays when.</p>
+      ${old ? `<div class="ask"><label for="why"><strong>Why does it exist, and what is out of scope?</strong></label><textarea id="why" rows="3">It replaced a paper list at the front desk. Coaching and tournaments are out of scope.</textarea></div>`
+        : `<h3>Out of scope</h3><p>Coaching and tournaments.</p>`}</div>`,
+    chat: old ? [["", "I read the code and wrote this description. Two things aren't in the code, so I ask you for them."]] : [["", "This is your text. I only fixed the spelling."]] }),
+  context: () => ({ about: "Who uses it, and which other systems it needs.", go: "Approve system context", body: `<div class="doc"><h2>System context</h2><figure>${contextSvg}</figure></div>`,
+    chat: [["", old ? "I found both external systems in the code: the payment calls and the email templates." : "I took the two users from your description, and added the two systems that booking and paying need."]] }),
+  usecases: () => ({ about: "Goals, not screens. No screen has been drawn yet.", go: "Approve use cases",
+    extra: `<button id="full">${full ? "Leave out the full prototype" : "Add a full prototype"}</button>`,
+    body: `<div class="doc"><h2>Use case diagram</h2><figure>${ucSvg()}</figure><p><strong>Logging in is not a use case.</strong> It is a condition of the others: the member is known to the club.</p>
+      <p class="soft">A full prototype of every screen is optional, for example to show a client the whole product early.</p></div>`,
+    chat: [["mine", "Why is there no login?"], ["", "Nobody comes here to log in. They come to book a court, so login is a condition of that goal."]] }),
+  prototype: () => ({ about: "Optional: every screen, before any use case is worked out.", go: "Approve prototype", body: app(uc === 1 || at === "prototype"),
+    chat: [["", "This prototype has a screen for each of the four use cases. Later, each use case's mockup starts from its screen here."]] }),
+  short: () => ({ about: old ? "Drafted from the code and the running system." : "One page at most, with no screens or buttons.", go: "Approve short narrative",
+    body: `<div class="doc"><h2>Book a court</h2><p><strong>Goal:</strong> a member has a court for the time they want to play.</p><p><strong>Condition:</strong> the member is known to the club.</p>
+      <h3>Main steps</h3><ol><li>The member chooses a day and a time.</li><li>The system shows which courts are free.</li><li>The member chooses a court and pays.</li><li>The system confirms the booking by email.</li></ol>
+      <h3>What can go wrong</h3><ul><li>No court is free at that time.</li><li>The payment is refused.</li></ul></div>`,
+    chat: [["", "This is short on purpose. The details come after you have seen the screen."]] }),
+  mockup: () => old
+    ? ({ about: "No screen changes, so there is nothing to draw.", go: "Continue", extra: `<button>Change a screen</button>`,
+      body: `<div class="big"><div><h2>Skipped: the screen stays as it is</h2><p class="soft">For an existing system, a mockup is made only when a screen changes.</p></div></div>`,
+      chat: [["", "This use case describes what the system does today. Choose “Change a screen” if you want it to look different."]] })
+    : ({ about: "Only this use case's screen, added to the shared prototype.", go: "Approve mockup", body: app(uc === 1 || at === "prototype"),
+      chat: [["mine", "Show the price before paying, and until when I can cancel."], ["", "Done. Both are now next to the button. Cancelling has a deadline, so I'll add that to the final narrative."]] }),
+  final: () => ({ about: old ? "The short narrative, completed with what the code does." : "The highlighted text is what the mockup added.", go: "Approve final narrative",
+    body: `<div class="doc"><h2>Book a court</h2><p><strong>Goal:</strong> a member has a court for the time they want to play.</p>
+      <h3>Main steps</h3><ol><li>The member chooses a day and a time.</li><li>The system shows which courts are free.</li><li>The member chooses a court. <span class="new">The system shows the price and until when cancelling is free.</span></li><li>The member pays.</li><li>The system confirms the booking by email.</li></ol>
+      <h3>What can go wrong</h3><ul><li>No court is free at that time.</li><li>The payment is refused: the court stays free.</li><li><span class="new">Someone else books the court first: the member is not charged.</span></li></ul>
+      <h3>Acceptance criteria</h3><table><tr><th>Number</th><th>Criterion</th></tr><tr><td>UC-001.1</td><td>A paid booking makes the court unavailable at that time.</td></tr><tr><td>UC-001.2</td><td>A refused payment leaves the court free.</td></tr><tr><td>UC-001.3</td><td><span class="new">The price is shown before the member pays.</span></td></tr></table></div>`,
+    chat: [["", old ? "The highlighted rules are in the code, but were not in the short narrative." : "I added what we learned from the mockup, and wrote the acceptance criteria."]] }),
+  build: () => old
+    ? ({ about: "Tests that pin what the system does today.", go: "Continue",
+      body: `<div class="doc"><h2>Tests for today's behaviour</h2><p>One test for each acceptance criterion. Tests are code, so they are still reviewed in a pull request.</p><div class="story"><strong>Pull request: tests for Book a court</strong><p>3 tests, all green against the running system.</p></div><p class="soft">This is the only step that differs from a new product.</p></div>`,
+      chat: [["", "The documents are approved here. The tests wait for you in the pull request."]] })
+    : ({ about: "Created on the board when you approve.", go: "Create the stories",
+      body: `<div class="doc"><h2>Stories for Book a court</h2>${[["Book a free court", "UC-001.1, UC-001.3"], ["Keep the court free when the payment is refused", "UC-001.2"]].map(([t, c]) => `<div class="story"><strong>${t}</strong><p class="soft">Covers ${c}</p></div>`).join("")}</div>`,
+      chat: [["", "Two stories, each useful on its own. When these are built, “Cancel a booking” is next, in the same way."]] }),
+};
+
+// The second use case builds on what the first one left.
+const second = {
+  short: () => ({ about: old ? "Drafted from the code and the running system." : "Written now, with what we learned from the first use case.", go: "Approve short narrative",
+    body: `<div class="doc"><h2>Cancel a booking</h2><p><strong>Goal:</strong> a member gives back a court they no longer need.</p><p><strong>Condition:</strong> the member has a booking, made with “Book a court”.</p>
+      <h3>Main steps</h3><ol><li>The member chooses one of their bookings.</li><li>The member cancels it.</li><li>The system frees the court, pays the money back and confirms by email.</li></ol>
+      <h3>What can go wrong</h3><ul><li>It is too late to cancel for free.</li></ul></div>`,
+    chat: [["", "The deadline comes from “Book a court”, so I started from it instead of asking you again."]] }),
+  mockup: () => old ? views.mockup() : ({ about: "One new screen, added to the prototype of the first use case.", go: "Approve mockup", body: app(true),
+    chat: [["", "I added “My bookings” and kept the look of the first screen. “Book a court” is unchanged: click it to compare."], ["mine", "Say how much I get back."], ["", "Done, it is next to each booking."]] }),
+  final: () => ({ about: old ? "The short narrative, completed with what the code does." : "The highlighted text is what the mockup added.", go: "Approve final narrative",
+    body: `<div class="doc"><h2>Cancel a booking</h2><p><strong>Goal:</strong> a member gives back a court they no longer need.</p>
+      <h3>Main steps</h3><ol><li>The member chooses one of their bookings. <span class="new">The system shows how much they get back.</span></li><li>The member cancels it.</li><li>The system frees the court, pays the money back and confirms by email.</li></ol>
+      <h3>What can go wrong</h3><ul><li>It is too late to cancel for free: <span class="new">the member can still cancel, but gets nothing back.</span></li></ul>
+      <h3>Acceptance criteria</h3><table><tr><th>Number</th><th>Criterion</th></tr><tr><td>UC-002.1</td><td>A cancelled booking makes the court free again.</td></tr><tr><td>UC-002.2</td><td>Cancelling in time pays the full price back.</td></tr><tr><td>UC-002.3</td><td><span class="new">Cancelling too late pays nothing back.</span></td></tr></table></div>`,
+    chat: [["", old ? "The highlighted rules are in the code, but were not in the short narrative." : "I added what the mockup showed, and wrote the acceptance criteria."]] }),
+  build: () => old ? ({ ...views.build(), body: views.build().body.replace("Book a court", "Cancel a booking") })
+    : ({ about: "Created on the board when you approve.", go: "Create the stories",
+      body: `<div class="doc"><h2>Stories for Cancel a booking</h2>${[["Cancel in time and get the money back", "UC-002.1, UC-002.2"], ["Cancel too late", "UC-002.3"]].map(([t, c]) => `<div class="story"><strong>${t}</strong><p class="soft">Covers ${c}</p></div>`).join("")}</div>`,
+      chat: [["", "When these are built, “Set opening hours” is next, in the same way."]] }),
+};
+const viewOf = (id) => (uc === 1 && second[id] ? second[id]() : views[id]());
+
+const go = (id, p = "", u = uc) => { part = p; at = id; if (u !== uc || id === "mockup") screen = u === 1 ? "mine" : "book"; uc = u; history.replaceState(null, "", "#" + (id === "context" && p ? p : useCase.includes(id) && uc === 1 ? "cancel-" + id : id)); draw(); };
+const stepList = (el, ids) => { el.innerHTML = ids.map((id) => { const done = order().indexOf(id) < order().indexOf(at);
+  return `<li class="${done ? "done" : ""}"><button data-go="${id}" ${id === at ? 'aria-current="step"' : ""}>${done ? "✓ " : ""}${names()[id]}</button></li>`; }).join(""); };
+
+function draw() {
+  const v = { ...viewOf(at), ...(part === "all" ? { about: "The whole product at a glance.", body: allPage() } : part ? { about: parts[part].about, body: partPage(parts[part], at === "usecases") } : {}) }, perUse = useCase.includes(at), last = at === "build" && uc === 0, next = last ? "short" : order()[order().indexOf(at) + 1];
+  $("kNew").setAttribute("aria-pressed", !old); $("kOld").setAttribute("aria-pressed", old);
+  stepList($("steps"), [...product, ...(full ? ["prototype"] : [])]);
+  stepList($("ucSteps"), useCase);
+  $("ucName").textContent = cases[uc];
+  const list = cases.map((t, i) => [t, i < uc ? "Done" : i === uc ? (perUse ? "Now" : "Next") : "To do"]);
+  $("nav").innerHTML = `<h2>Product</h2>${[["System context", "context"], ["Users", "context", "users"], ["External systems", "context", "systems"], ["Use case diagram", "usecases"], ["All use cases", "usecases", "all"]].map(([label, id, p = ""]) => { const step = p === "all" ? (useCase.includes(at) ? at : "usecases") : p && at !== "context" && at !== "start" && at !== "description" ? "usecases" : id;
+      return `<button class="slim" data-go="${step}" data-part="${p}" ${step === at && p === part ? 'aria-current="page"' : ""}>${label}</button>`; }).join("")}
+    <h2>Use cases, one at a time</h2><div class="sum"><p class="soft">${uc} of 4 done</p><progress max="4" value="${uc}" aria-label="Use cases done"></progress></div>${list.map(([t, s], i) => `<button class="slim" ${i > 1 ? "disabled" : `data-go="short" data-uc="${i}"`} ${i === uc && perUse && part !== "all" ? 'aria-current="page"' : ""}>${t}<span class="badge ${i < uc ? "done" : i === uc ? "building" : "none"}">${s}</span></button>`).join("")}`;
+  $("about").textContent = v.about;
+  $("approve").innerHTML = (v.extra || "") + (v.go ? `<button class="main" ${next ? `data-go="${next}" ${last ? 'data-uc="1"' : ""}` : 'data-go="start" data-uc="0"'}>${v.go}</button>` : "");
+  $("stage").innerHTML = v.body; $("stage").scrollTop = 0;
+  $("msgs").innerHTML = v.chat.map(([c, t]) => `<article class="${c}">${t}</article>`).join("");
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "kNew" || b.id === "kOld") { old = b.id === "kOld"; draw(); }
+  else if (b.dataset.kind) { old = b.dataset.kind === "old"; draw(); }
+  else if (b.id === "full") { full = !full; draw(); }
+  else if (b.dataset.go) go(b.dataset.go, b.dataset.part, b.dataset.uc ? Number(b.dataset.uc) : uc);
+  else if (b.dataset.screen) { screen = b.dataset.screen; draw(); }
+});
+const fromHash = () => { const cancel = location.hash.startsWith("#cancel-"), id = location.hash.slice(cancel ? 8 : 1); uc = cancel ? 1 : 0; screen = cancel ? "mine" : "book"; part = parts[id] ? id : ""; if (part) { at = "context"; draw(); return; } if (id === "prototype") full = true; at = views[id] ? id : "start"; draw(); };
+addEventListener("hashchange", fromHash); fromHash();
+}
+</script>
+</body>
+</html>
