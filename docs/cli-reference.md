@@ -114,6 +114,14 @@ The credentials, either way:
 
 The three GitHub PATs (`GHCR_TOKEN`, `WORKFLOW_TOKEN`, `REPO_TOKEN`) back cron-scheduled pipelines (e.g. `acceptance-stage-docker-compose-legacy.yml`, which runs hourly) that keep running indefinitely once scaffolded — when one of these tokens expires, the schedule starts failing silently, with no scaffold-time signal. Put a reminder in your calendar to rotate them, and re-run `gh optivem environment verify` after each rotation; it warns when a classic PAT's expiration is within 30 days, escalating to an urgent "rotate it soon" message inside 14 days that says to regenerate the existing token. A passing line says until when each of the three is valid, and `gh optivem environment setup` asks for, checks and stores the regenerated or new one (see [GitHub tokens](setup.md#github-tokens)).
 
+Pipelines that read these tokens from an organization's GitHub Actions secrets need that copy renewed too:
+
+```bash
+gh optivem environment setup --org my-org   # only GHCR_TOKEN and VERIFY_TOKEN, as the organization's secrets
+```
+
+It asks for each token once (hidden input; Enter skips), checks them all with GitHub, and saves them only when every one is good. `GHCR_TOKEN` is also saved on this computer; `VERIFY_TOKEN` (scopes `repo`, `workflow` and `delete_repo`) is not, because only pipelines use it. An existing secret keeps its repository visibility; a new one is visible to all repositories. Your `gh` login needs the `admin:org` scope, and `--org` can't be combined with `--lang`. See [The organization's secrets](setup.md#the-organizations-secrets).
+
 These are read from your local environment at scaffold time and then propagated as variables and secrets onto the GitHub repos that `gh optivem init` creates, so the pipelines it generates can pull base images from Docker Hub under the authenticated rate limit (rather than the much lower anonymous one), publish and pull pipeline images to/from GHCR, send analysis to SonarCloud, and dispatch cross-repo workflows — all without you having to set each secret in the GitHub UI afterwards.
 
 Tokens are read from env vars rather than passed as CLI flags so they don't end up in shell history or `ps` output, so a single set persists across `init`, `environment show`/`verify`, and re-runs, and so the local input contract matches how GitHub Actions exposes the same secrets to the generated pipelines.

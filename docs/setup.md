@@ -114,6 +114,30 @@ Where it is stored:
 
 The hidden prompt needs a real terminal. In mintty (the Git Bash window) run `winpty gh optivem environment setup`.
 
+### The organization's secrets
+
+Pipelines read their own copy of a token. Where that copy is a GitHub Actions secret of an organization, renewing the token on this computer leaves the pipelines red. Update both at once:
+
+```bash
+gh optivem environment setup --org my-org
+```
+
+It does only the token step (no installs, no `verify`), for the two tokens pipelines read from the organization:
+
+| Token | Scopes | Also saved on this computer |
+|---|---|---|
+| `GHCR_TOKEN` | `write:packages`, `read:packages`, `delete:packages` | yes |
+| `VERIFY_TOKEN` | `repo`, `workflow`, `delete_repo` | no, only pipelines use it |
+
+`VERIFY_TOKEN` is the token of the pipelines that test `gh optivem` itself: they create test repos (`repo`), push workflow files to them (`workflow`) and delete them afterwards (`delete_repo`). A [new-token link](https://github.com/settings/tokens/new?scopes=repo,workflow,delete_repo&description=VERIFY_TOKEN%20for%20gh%20optivem) with these scopes ticked is printed with the prompt. If your organization doesn't use it, press Enter to skip it.
+
+1. It checks that you may manage the organization's secrets. If not, it stops before asking for a token: run `gh auth refresh -h github.com -s admin:org`, signed in as an owner of the organization.
+2. It asks for each token once; the input is hidden, and Enter skips it.
+3. It checks every pasted token with GitHub: valid, scopes, expiry. If one is not good, nothing is saved. One that expires within 14 days is accepted with a warning.
+4. It saves them. An existing secret keeps its repository visibility, its selected repositories included; a new one is visible to all repositories of the organization.
+
+Then re-run the pipelines that failed. In a shell `setup` cannot save a token for (see above), `--org` stops before asking.
+
 ## Environment variables
 
 Before you can create your project, set these credentials as environment variables on your machine, then restart your IDE / terminal:

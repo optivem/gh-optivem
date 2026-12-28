@@ -27,8 +27,17 @@ var githubTokenSpecs = []githubTokenSpec{
 	{"GHCR_TOKEN", []string{"write:packages", "read:packages", "delete:packages"}},
 }
 
+// verifyTokenSpec is the token of the gh-acceptance pipeline and the meta
+// stages: they scaffold test repos (repo), push their workflow files (workflow)
+// and delete those repos (delete_repo). It is not in githubTokenSpecs, because
+// this computer does not need it.
+var verifyTokenSpec = githubTokenSpec{"VERIFY_TOKEN", []string{"repo", "workflow", "delete_repo"}}
+
 // githubTokenScopes returns the scopes the named token needs.
 func githubTokenScopes(name string) []string {
+	if name == verifyTokenSpec.name {
+		return verifyTokenSpec.scopes
+	}
 	for _, s := range githubTokenSpecs {
 		if s.name == name {
 			return s.scopes

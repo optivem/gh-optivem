@@ -47,3 +47,14 @@ func TestEnvironmentHelp_StatesWhichCommandWrites(t *testing.T) {
 		t.Error("setup --help must say it writes")
 	}
 }
+
+// --org does only the token step, so a --lang beside it would be ignored.
+func TestEnvironmentSetupCmd_OrgExcludesLang(t *testing.T) {
+	cmd := newEnvironmentSetupCmd()
+	if err := cmd.ParseFlags([]string{"--org", "acme", "--lang", "java"}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := cmd.ValidateFlagGroups(); err == nil {
+		t.Error("--org with --lang must be refused")
+	}
+}

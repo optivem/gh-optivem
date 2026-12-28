@@ -12,8 +12,10 @@
 //	                                 local tool (gh CLI auth, actionlint),
 //	                                 returning non-zero on any missing or
 //	                                 rejected value.
-//	gh optivem environment setup  — install the missing tools and fix PATH.
-//	                                 The only subcommand that writes.
+//	gh optivem environment setup  — install the missing tools and fix PATH;
+//	                                 with --org, save the pipelines' tokens as
+//	                                 the organization's Actions secrets. The
+//	                                 only subcommand that writes.
 //
 // `verify` is designed to be invoked from a CI preflight job so a single
 // broken input surfaces once, before a scaffolding matrix fans out and burns
@@ -47,9 +49,11 @@ func newEnvironmentCmd() *cobra.Command {
 
   show    read-only: print each credential variable (masked)
   verify  read-only: check tools and credentials, exit non-zero on any failure
-  setup   WRITES: install missing tools and fix PATH on this machine
+  setup   WRITES: install missing tools and fix PATH on this machine; with
+          --org, save tokens as the organization's GitHub Actions secrets
 
-No repos, secrets, or releases are mutated by any of them.`,
+No repos or releases are mutated by any of them, and no secrets without
+'setup --org'.`,
 	}
 	cmd.AddCommand(
 		newEnvironmentShowCmd(),
@@ -220,8 +224,12 @@ checked.`,
 // --lang is parsed and validated exactly as `verify` does (same flag text,
 // same config.ValidateVerifyFlags), so the two commands cannot disagree about
 // which toolchains a given --lang value names.
+//
+// --org replaces all of that with the token step for an organization's
+// GitHub Actions secrets (config.SetupOrganizationTokens).
 func newEnvironmentSetupCmd() *cobra.Command {
 	var langs []string
+	var org string
 	cmd := &cobra.Command{
 		Use:   "setup",
 		Short: "Install the missing local tools and renew GitHub tokens (writes to your machine)",
@@ -253,10 +261,21 @@ write for (fish, tcsh, ...), it only reports.
 
 It finishes by running 'verify' and listing only what a human must still do:
 Docker Desktop, 'gh auth login', signing in to Claude Code, and credentials.
-Open a new shell afterwards so every program sees the updated PATH.`,
+Open a new shell afterwards so every program sees the updated PATH.
+
+With --org <org> it does none of the above, only the tokens the pipelines read
+from the organization's GitHub Actions secrets: GHCR_TOKEN and VERIFY_TOKEN. It
+asks for each one once (hidden input; Enter skips), checks them all with GitHub
+(valid, scopes, expiry), and saves them only when every one is good. GHCR_TOKEN
+is also saved on this computer; VERIFY_TOKEN is not, only pipelines use it. An
+existing secret keeps its repository visibility; a new one is visible to all
+repositories of the organization. Your gh login needs the admin:org scope
+(gh auth refresh -h github.com -s admin:org) and must be an owner of the
+organization; without that it stops before asking for a token.`,
 		Example: `  gh optivem environment setup
   gh optivem environment setup --lang typescript
-  gh optivem environment setup --lang typescript,dotnet,java`,
+  gh optivem environment setup --lang typescript,dotnet,java
+  gh optivem environment setup --org my-org         # only the organization's secrets`,
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			if err := log.Init(false, false, ""); err != nil {
@@ -264,6 +283,14 @@ Open a new shell afterwards so every program sees the updated PATH.`,
 				os.Exit(1)
 			}
 			defer log.Close()
+
+			if cmd.Flags().Changed("org") {
+				if err := config.SetupOrganizationTokens(org); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+				return
+			}
 
 			if err := config.ValidateVerifyFlags(langs); err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -277,6 +304,8 @@ Open a new shell afterwards so every program sees the updated PATH.`,
 		},
 	}
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, langFlagUsage)
+	cmd.Flags().StringVar(&org, "org", "", "Only save GHCR_TOKEN and VERIFY_TOKEN as GitHub Actions secrets of this organization")
+	cmd.MarkFlagsMutuallyExclusive("org", "lang")
 	return cmd
 }
 
