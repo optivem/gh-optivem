@@ -187,8 +187,7 @@ While the run goes on (no summary.md yet) the command rebuilds the page every
 ends, or when the run has written nothing for --stale-after (a killed or
 crashed run writes no summary.md): the page then says "no activity since
 <time>: the run may have stopped" and stops reloading. Ctrl-C stops it sooner. --once writes the page one time; --no-open
-skips the browser. Diagrams are drawn by Mermaid, loaded from a CDN: offline,
-the page still shows the totals and the timelines.
+skips the browser. The page works offline, diagrams included.
 
 The page lists the use cases the run touched (every UC-NNN its steps and its
 agents' declared outputs carry), each linked to its page of the docs site that

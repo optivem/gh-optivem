@@ -202,3 +202,12 @@ func TestRunView_StopsWhenTheRunGoesQuiet(t *testing.T) {
 		t.Errorf("output: %q", out.String())
 	}
 }
+
+// The page carries its own Mermaid, so the help must not send the reader
+// online for the diagrams.
+func TestRunViewHelp_SaysThePageWorksOffline(t *testing.T) {
+	help := strings.Join(strings.Fields(newRunViewCmd().Long), " ")
+	if !strings.Contains(help, "The page works offline, diagrams included.") || strings.Contains(help, "CDN") {
+		t.Errorf("run view help:\n%s", newRunViewCmd().Long)
+	}
+}
