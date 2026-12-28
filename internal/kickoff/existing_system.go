@@ -277,10 +277,8 @@ func settleUseCases(l Layout, prog *Progress, before []byte, failed bool) (refus
 		return nil, nil
 	case len(problems) > 0:
 		refused = fmt.Errorf("what the %s agent wrote is refused, and %s is as it was before: %s", AgentDiagramWriter, l.DiagramFile(), strings.Join(problems, " "))
-	case failed && prog.UseCasesToDraft: // half of it, and the file from before is not read again
+	case failed: // it can be half of it, and lacks what kickoff itself puts back below
 		refused = fmt.Errorf("what the %s agent wrote until then is not used, and %s is as it was before", AgentDiagramWriter, l.DiagramFile())
-	case failed:
-		return nil, nil
 	default:
 		if other := spec.OtherContent(string(before)); other != "" {
 			if err := replaceFile(l.Abs(l.DiagramFile()), []byte(spec.WithOtherContent(string(now), other))); err != nil {

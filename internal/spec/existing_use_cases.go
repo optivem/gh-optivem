@@ -90,7 +90,16 @@ func ParseExistingUseCases(content string) ExistingUseCases {
 			}
 		}
 	}
+	unreadTable := 0
 	for _, l := range lines {
+		if l.unreadRow() && l.table != unreadTable { // said once per table
+			unreadTable = l.table
+			want := "Priorities go in a table with the columns Use case, Title, Priority and Why."
+			if l.section == keptDependencies {
+				want = "Write a dependency as `UC-001 -->|\"why\"| UC-002` when UC-002 depends on UC-001."
+			}
+			note("The table with this row can't be read, so no check keeps it: %q. %s", strings.TrimSpace(l.text), want)
+		}
 		switch {
 		case l.section == keptPriorities && l.header == nil && l.level == 0 && useCaseRef.MatchString(l.plain):
 			note("This line of the priorities can't be read, so no check keeps it: %q. A priority goes in a table with the columns Use case, Title, Priority and Why.", l.plain)
@@ -108,6 +117,17 @@ func ParseExistingUseCases(content string) ExistingUseCases {
 		note("The list of kickoff has no place for these columns of your table, so they are not kept: \"%s\".", strings.Join(gone, "\", \""))
 	}
 	return out
+}
+
+// unreadRow reports whether l is a row about a use case, in the section of the
+// priorities or the dependencies, that says none in a form that is read.
+func (l fileLine) unreadRow() bool {
+	column := map[keptSection]func(string) bool{keptPriorities: isPriorityColumn, keptDependencies: isNeedsColumn}[l.section]
+	if column == nil || l.header == nil || !useCaseRef.MatchString(l.plain) {
+		return false
+	}
+	id, _ := l.rowUseCase()
+	return id == "" || !slices.ContainsFunc(l.header, column)
 }
 
 // ParseListedUseCases reads what a list of kickoff holds, of any quality: the use

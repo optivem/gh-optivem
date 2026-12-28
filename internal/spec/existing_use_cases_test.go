@@ -107,6 +107,8 @@ func TestParseExistingUseCases_PrioritiesAndDependencies(t *testing.T) {
 		"unread words":        {"## Use case dependencies\n- UC-003 comes last\n", "||", `"- UC-003 comes last"`},
 		"unread arrow":        {"## Use case dependencies\n```mermaid\nflowchart LR\nUC-001 & UC-002 --> UC-003\n```\n", "||", `"UC-001 & UC-002 --> UC-003"`},
 		"unread priority":     {"## Use case priorities\n- UC-001 first\n", "||", `"UC-001 first"`},
+		"unread rank column":  {"## Use case priorities\n| Use case | Title | Rank |\n|---|---|---|\n| UC-001 | A | 1 |\n| UC-002 | B | 2 |\n", "||", `"| UC-001 | A | 1 |"`},
+		"unread from and to":  {"## Use case dependencies\n| From | To |\n|---|---|\n| UC-001 | UC-002 |\n", "||", `"| UC-001 | UC-002 |"`},
 		"columns":             {"| ID | Title | Prio | Needs |\n|---|---|---|---|\n| UC-002 | B | low | UC-001; UC-003 |\n| UC-001 | A | - | none |\n", "|low UC-001,UC-003|", ""},
 	} {
 		got := ParseExistingUseCases(list + tc.content)

@@ -530,6 +530,31 @@ func TestExistingSystem_AFailedRunLosesNoUseCase(t *testing.T) {
 	}
 }
 
+// A later round leaves the other text of the file to kickoff, which puts it back
+// only after a run that went well.
+func TestExistingSystem_AFailedLaterRunLosesNoOtherText(t *testing.T) {
+	var out bytes.Buffer
+	o, a := atDiagram(t, &out, existingDiagram+"\n## Release notes\n\nOnly in German.\n")
+	run(t, o)
+	done := fileOf(t, a.root, Layout{}.DiagramFile())
+	if !strings.Contains(done, "Only in German.") {
+		t.Fatalf("the first round lost it:\n%s", done)
+	}
+	next := o.Agents
+	o.Agents = agentFunc(func(name string, vars map[string]string) error {
+		return errors.Join(next.Run(context.Background(), name, vars), errors.New("the limit was reached"))
+	})
+	o.Feedback = "shorter"
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "the limit was reached") || !strings.Contains(err.Error(), "is as it was before") {
+		t.Fatalf("got %v", err)
+	} else if refusedFile(t, o.Layout, err.Error()) == "" {
+		t.Error("nothing was kept aside")
+	}
+	if got := fileOf(t, a.root, Layout{}.DiagramFile()); got != done {
+		t.Errorf("the file was not put back:\n%s", got)
+	}
+}
+
 // killed is what the next start finds after a run that was cut off.
 func TestExistingSystem_ACutOffRunLosesNoUseCase(t *testing.T) {
 	var out bytes.Buffer
