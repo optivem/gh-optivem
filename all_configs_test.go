@@ -32,7 +32,7 @@ func baseNames(paths []string) []string {
 func TestDiscoverAllConfigs(t *testing.T) {
 	dir := t.TempDir()
 	writeConfigs(t, dir, "gh-optivem-multitier-java.yaml", "gh-optivem-monolith-java.yaml",
-		"gh-optivem-monolith-java-legacy.yaml", "gh-optivem.yaml", "other.yaml")
+		"gh-optivem-monolith-java-legacy.yaml", "gh-optivem.yaml", "gh-optivem-progress.yaml", "other.yaml")
 	got, err := discoverAllConfigs(dir, false)
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +46,11 @@ func TestDiscoverAllConfigs(t *testing.T) {
 	}
 	if _, err := discoverAllConfigs(t.TempDir(), true); err == nil {
 		t.Error("no configs: want an error")
+	}
+	onlyProgress := t.TempDir()
+	writeConfigs(t, onlyProgress, "gh-optivem-progress.yaml")
+	if got, err := discoverAllConfigs(onlyProgress, true); err == nil {
+		t.Errorf("only the kickoff progress file: got %v, want an error", baseNames(got))
 	}
 }
 

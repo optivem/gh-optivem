@@ -141,3 +141,17 @@ func TestConfigCheckExternalSystemAll(t *testing.T) {
 		t.Errorf("missing in b: err = %v", err)
 	}
 }
+
+func TestConfigCheckExternalSystemAll_LeavesOutTheKickoffProgressFile(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "gh-optivem-a.yaml", externalSystemConfig)
+	writeTestFile(t, dir, "gh-optivem-b.yaml", externalSystemConfig)
+	writeTestFile(t, dir, "gh-optivem-progress.yaml", "approvals:\n    prototype:\n        by: x\n")
+	var out bytes.Buffer
+	if err := runConfigCheckExternalSystemAll(&out, dir, "erp"); err != nil {
+		t.Errorf("every config registers erp: %v", err)
+	}
+	if strings.Contains(out.String(), "progress") {
+		t.Errorf("the progress file is listed:\n%s", out.String())
+	}
+}

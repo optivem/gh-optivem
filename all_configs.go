@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -32,11 +31,11 @@ const allConfigsFlagUsage = "Run over every " + allConfigsGlob + " in the curren
 // tests.
 const legacyConfigSuffix = "-legacy.yaml"
 
-// discoverAllConfigs returns the configs in dir matching allConfigsGlob,
-// sorted, without the legacy variants unless includeLegacy. No config is an
+// discoverAllConfigs returns the variant configs in dir
+// (projectconfig.VariantConfigFiles), sorted, without the legacy variants unless includeLegacy. No config is an
 // error.
 func discoverAllConfigs(dir string, includeLegacy bool) ([]string, error) {
-	matches, err := filepath.Glob(filepath.Join(dir, allConfigsGlob))
+	matches, err := projectconfig.VariantConfigFiles(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +46,6 @@ func discoverAllConfigs(dir string, includeLegacy bool) ([]string, error) {
 		}
 		out = append(out, m)
 	}
-	sort.Strings(out)
 	if len(out) == 0 {
 		abs, _ := filepath.Abs(dir)
 		return nil, fmt.Errorf("--all-configs: no %s in %s", allConfigsGlob, abs)
