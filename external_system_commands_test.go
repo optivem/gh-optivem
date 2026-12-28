@@ -390,3 +390,26 @@ func TestExternalSystemAdd_LeavesTheKickoffProgressFileAlone(t *testing.T) {
 	}
 	assertTree(t, readTree(t, dir), want)
 }
+
+// A second run for the project's only external system has no other system to
+// copy from: its own lines are the reference.
+func TestExternalSystemAdd_RerunForTheOnlyRegisteredSystem(t *testing.T) {
+	dir := writeExternalSystemRepo(t)
+	writeTestFile(t, dir, "external-systems/stubs/mappings/erp-health.json", `{"request": {"url": "/erp/health"}}`)
+	for _, name := range []string{"gh-optivem-java.yaml", "gh-optivem-java-legacy.yaml"} {
+		cfg := readTree(t, dir)[name]
+		cfg = strings.Replace(cfg, "real-kind: simulator", "real-kind: test-instance", 1)
+		cfg = strings.Replace(cfg, "        simulator:\n            path: external-systems/simulators\n            repo: acme/shop\n", "", 1)
+		writeTestFile(t, dir, name, cfg)
+	}
+	before := readTree(t, dir)
+	var out bytes.Buffer
+	erp := externalSystemAdd{name: "erp", realURL: "http://external-system-simulators:9000/erp"}
+	if err := runExternalSystemAdd(&out, dir, erp); err != nil {
+		t.Fatal(err)
+	}
+	assertTree(t, readTree(t, dir), before)
+	if !strings.Contains(out.String(), "0 file(s) updated") {
+		t.Errorf("output = %q", out.String())
+	}
+}

@@ -223,7 +223,11 @@ func planExternalSystemAdd(out io.Writer, dir string, add externalSystemAdd) ([]
 		}
 		files = append(files, f)
 	}
-	delete(registered, add.name)
+	// The system's own lines are no reference for where it belongs, except on a
+	// rerun for the only registered system: then there is nothing else to copy.
+	if len(registered) > 1 {
+		delete(registered, add.name)
+	}
 	others := sortedSet(registered)
 	seen := map[string]bool{}
 	for _, path := range sortedSet(stacks) {
