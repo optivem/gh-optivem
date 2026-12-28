@@ -7,7 +7,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -140,12 +142,34 @@ func replaceFile(path string, data []byte) error {
 	_, err = tmp.Write(data)
 	err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
 	if err == nil {
-		err = os.Rename(tmp.Name(), path)
+		err = renameOver(tmp.Name(), path)
 	}
 	if err != nil {
 		return errors.Join(err, os.Remove(tmp.Name()))
 	}
 	return nil
+}
+
+// replaceWait is how long renameOver waits for a reader.
+var replaceWait = 2 * time.Second
+
+// renameOver renames a file onto path. Windows refuses that while a program has
+// path open, and the review page reads the files as kickoff saves them, so it
+// waits until the reader is done.
+func renameOver(from, path string) error {
+	for deadline := time.Now().Add(replaceWait); ; time.Sleep(10 * time.Millisecond) {
+		err := os.Rename(from, path)
+		if err == nil || !openElsewhere(err) || time.Now().After(deadline) {
+			return err
+		}
+	}
+}
+
+// openElsewhere reports whether err can come from a program that has the file
+// open: ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION.
+func openElsewhere(err error) bool {
+	var code syscall.Errno
+	return runtime.GOOS == "windows" && errors.As(err, &code) && (code == 5 || code == 32)
 }
 
 // useCaseApproval returns the recorded approval of the use case, nil when there
