@@ -272,3 +272,41 @@ func TestSession_WriteLimitsHoldInAContinuedRound(t *testing.T) {
 		t.Errorf("no write hook: %s", s)
 	}
 }
+
+func TestSession_AChangedProductDescriptionIsNamed(t *testing.T) {
+	o, c, _ := newSessionFlow(t)
+	id := c.last().SessionID
+	feedbackRound(t, o, "add a footer")
+	wantContinued(t, c, id)
+	if p := c.last().Prompt; strings.Contains(p, ProductFile) || !strings.HasSuffix(p, "None: every prototype file is as you left it.\n") {
+		t.Errorf("an unchanged description is named: %s", p)
+	}
+
+	write(t, c.root, ProductFile, productText(t, o)+"\nTeachers also take attendance.\n")
+	o.Approve = true
+	if err := Run(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	o.Approve = false
+	feedbackRound(t, o, "add a header")
+	wantContinued(t, c, id)
+	if p, want := c.last().Prompt, ProductFile+" changed since you last read it. Read it again"; !strings.Contains(p, want) {
+		t.Errorf("prompt must say %q: %s", want, p)
+	}
+
+	// The round that was told has read it.
+	feedbackRound(t, o, "and a list")
+	wantContinued(t, c, id)
+	if p := c.last().Prompt; strings.Contains(p, ProductFile) {
+		t.Errorf("the description is named again: %s", p)
+	}
+}
+
+func productText(t *testing.T, o Options) string {
+	t.Helper()
+	text, there, err := readDescription(o.Layout)
+	if err != nil || !there {
+		t.Fatalf("%s: there = %v, %v", ProductFile, there, err)
+	}
+	return text
+}

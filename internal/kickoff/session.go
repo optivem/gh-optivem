@@ -22,10 +22,11 @@ const noFeedback = "(none)"
 
 // prototypeSession is the content of PrototypeSession: the Claude session of the
 // last finished round on the prototype, and the prototype files as that round left
-// them (repo-relative path to hash).
+// them (repo-relative path to hash), with the description it worked from.
 type prototypeSession struct {
-	ID    string            `json:"session_id"`
-	Files map[string]string `json:"files"`
+	ID      string            `json:"session_id"`
+	Files   map[string]string `json:"files"`
+	Product string            `json:"product"`
 }
 
 // runPrototypeRound runs the prototype agent and returns the id of its session.
@@ -50,9 +51,13 @@ func (r AgentRunner) runPrototypeRound(ctx context.Context, opts clauderun.RunOp
 			if err != nil {
 				return "", fmt.Errorf("compare the prototype with the last round: %w", err)
 			}
+			product, err := productHash(r.Layout)
+			if err != nil {
+				return "", fmt.Errorf("compare %s with the last round: %w", ProductFile, err)
+			}
 			fmt.Fprintln(say, "It continues the Claude session of the last round.")
 			round := opts
-			round.Prompt, round.ResumeSession = continuedRound(feedback, changed)+toFix, last.ID
+			round.Prompt, round.ResumeSession = continuedRound(feedback, changed, product != last.Product)+toFix, last.ID
 			res, err := r.Claude.Run(ctx, round)
 			switch {
 			case err == nil:
@@ -86,10 +91,13 @@ func sessionOf(res clauderun.RunResult, asked string) string {
 
 // continuedRound is the whole prompt of a round that continues a session. The
 // agent has its instructions (ux-prototyper.md) from the session's first round.
-func continuedRound(feedback string, changed []string) string {
+func continuedRound(feedback string, changed []string, productChanged bool) string {
 	files := "None: every prototype file is as you left it."
 	if len(changed) > 0 {
 		files = "Read these again before you edit, and keep what was changed in them unless the feedback says otherwise:\n\n- " + strings.Join(changed, "\n- ")
+	}
+	if productChanged {
+		files += "\n\n## The product description changed\n\n" + ProductFile + " changed since you last read it. Read it again, and bring the prototype in line with it."
 	}
 	return "The reviewer looked at the prototype and has new feedback. Apply it. All your earlier instructions still apply, also where you may write.\n\n" +
 		"Read the system context and the list of use cases again first: the users, external systems and use cases can be others now.\n\n" +
@@ -130,7 +138,11 @@ func savePrototypeSession(l Layout, id string) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(prototypeSession{ID: id, Files: files}, "", "  ")
+	product, err := productHash(l)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(prototypeSession{ID: id, Files: files, Product: product}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -166,6 +178,12 @@ func prototypeHashes(l Layout) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// productHash is the hash of the description. Like an approval, it ignores line
+// endings.
+func productHash(l Layout) (string, error) {
+	return hashFiles(l, []string{l.Abs(ProductFile)})
 }
 
 // changedFiles names the prototype files that are not as the last round left
