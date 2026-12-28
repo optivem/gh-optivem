@@ -20,6 +20,28 @@ function knowSteps(state) {
 const goOn = (state) => (state.stories ? "Go on to its stories" : "Close");
 const goOnNote = (state) => (state.stories ? "Its stories are written next. The command goes on in the terminal." : "Ends the command. Open it again at any time.");
 
+// sentencesOf splits the text of a paragraph, a list item or a table cell.
+const sentencesOf = (text) => text.split(/(?<=[.!?])\s+/).filter((s) => s.trim());
+const plainSentence = (text) => text.replace(/[*`]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+// markAdded fills an element like inline, with every sentence highlighted that is
+// not in the short narrative.
+function markAdded(short) {
+  const known = new Set();
+  markdown(short, () => undefined, (el, text) => {
+    for (const s of sentencesOf(text)) known.add(plainSentence(s));
+    return el;
+  });
+  return (el, text) => {
+    sentencesOf(text).forEach((s, i) => {
+      if (i) el.append(" ");
+      if (known.has(plainSentence(s))) inline(el, s);
+      else el.append(inline(h("ins", {}), s));
+    });
+    return el;
+  };
+}
+
 const useCaseViews = {
   done: (state) => [h("h2", {}, `${state.useCase} is approved`),
     h("p", {}, goOnNote(state)),

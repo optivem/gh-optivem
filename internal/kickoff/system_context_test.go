@@ -303,9 +303,9 @@ func TestTheAgentsReadTheSystemContext(t *testing.T) {
 	if path != "specs/system-context.md" {
 		t.Errorf("path %s", path)
 	}
-	for _, name := range []string{AgentContextWriter, AgentPrototyper, AgentDiagramWriter, AgentUseCaseWriter, AgentStoryWriter} {
+	for _, name := range []string{AgentContextWriter, AgentPrototyper, AgentDiagramWriter, AgentShortWriter, AgentUseCaseWriter, AgentStoryWriter} {
 		vars := agentVars(Layout{UseCases: "specs"}, "")
-		for _, v := range []string{useCaseVar, "use-case-path", "stories-dir", "existing-use-case"} {
+		for _, v := range []string{useCaseVar, "use-case-path", "stories-dir", "existing-use-case", "short-dir", "short-path", "existing-short", "mockup"} {
 			vars[v] = "x"
 		}
 		prompt, _, err := RenderAgent(name, vars)

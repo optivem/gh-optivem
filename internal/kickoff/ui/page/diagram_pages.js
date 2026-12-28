@@ -6,12 +6,13 @@
 // found, useCaseParts }. found are the parts of the page, { part, el }; parts
 // is the view's map of all parts, which register fills.
 function diagramPages(state, parts, register) {
+  const text = state.short ? markAdded(state.short) : inline;
   const pages = (state.pages || []).map((p) => {
     const found = [];
     const article = h("article", {}, markdown(p.text, (el, ...rest) => {
       const part = register(el, ...rest);
       if (part) found.push({ part, el });
-    }));
+    }, text));
     // A use case that could not be drawn is still listed.
     const useCaseParts = (p.useCases || []).map((id) => {
       const element = "use case " + id;

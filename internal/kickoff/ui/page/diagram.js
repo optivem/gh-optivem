@@ -61,6 +61,7 @@ function diagramView() {
     notes = [];
     if (state.written?.length) notes.push(h("p", {}, "These use cases are already written, and kickoff leaves them as they are. Check that they still fit the diagram:"),
       h("ul", {}, state.written.map((f) => h("li", {}, h("code", {}, f)))));
+    if (state.short) notes.push(h("p", { className: "soft" }, "The ", h("ins", {}, "highlighted text"), " was added since the short narrative."));
     pages = diagramPages(state, parts, register);
     const before = whole;
     whole = state.phase === "system-context" ? { name: "System context" } : state.useCase ? { name: nameOfStep(state.phase), file: true } : null;
@@ -115,8 +116,8 @@ function diagramView() {
 }
 
 // markdown draws the parts of Markdown the kickoff files use, and gives
-// register every part to point at.
-function markdown(text, register) {
+// register every part to point at. fill puts the text of one part in its element.
+function markdown(text, register, fill = inline) {
   const out = h("div", {});
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let i = 0;
@@ -138,14 +139,14 @@ function markdown(text, register) {
       const picture = m[2] === "mermaid" ? drawing(code, register) : null;
       out.append(...(picture ? [picture, h("details", {}, h("summary", {}, "Source of the diagram"), source)] : [source]));
     } else if ((m = line.match(/^(#{1,6})\s+(.*)/))) {
-      out.append(inline(h("h" + Math.min(6, m[1].length + 1), {}), m[2]));
+      out.append(fill(h("h" + Math.min(6, m[1].length + 1), {}), m[2]));
       i++;
     } else if (line.trim().startsWith("|")) {
       const table = h("table", {});
       for (; i < lines.length && lines[i].trim().startsWith("|"); i++) {
         const cells = lines[i].trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
         if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
-        const row = h("tr", {}, cells.map((c) => inline(h(table.rows.length ? "td" : "th", {}), c)));
+        const row = h("tr", {}, cells.map((c) => fill(h(table.rows.length ? "td" : "th", {}), c)));
         if (table.rows.length) register(row, "row " + cells[0], [...row.children].map((c) => c.textContent).join(", "));
         table.append(row);
       }
@@ -159,7 +160,7 @@ function markdown(text, register) {
       while (i < lines.length && (m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/)) && m[1].length === indent && /\d/.test(m[2]) === ordered) {
         let item = m[3];
         for (i++; i < lines.length && lines[i].trim() && !special.test(lines[i]); i++) item += " " + lines[i].trim();
-        const entry = inline(h("li", {}), item);
+        const entry = fill(h("li", {}), item);
         register(entry, "item " + entry.textContent, entry.textContent);
         list.append(entry);
       }
@@ -167,7 +168,7 @@ function markdown(text, register) {
     } else {
       let para = line.trim();
       for (i++; i < lines.length && lines[i].trim() && !special.test(lines[i]); i++) para += " " + lines[i].trim();
-      out.append(inline(h("p", {}), para));
+      out.append(fill(h("p", {}), para));
     }
   }
   return out;

@@ -22,7 +22,7 @@ function shownState(state) {
   }
   if (openedAt !== questionOf(state)) loadStep(opened.phase); // its files may be others now
   const change = Boolean(state.reopen) && stepIn(state, opened.phase)?.status === "done";
-  return { ...state, docs: null, prototype: null, written: null, routes: null, routeProblems: null, recognize: false, notRecognized: "", rest: null, pages: null, context: null, fields: null,
+  return { ...state, docs: null, prototype: null, written: null, routes: null, routeProblems: null, recognize: false, notRecognized: "", rest: null, pages: null, context: null, fields: null, short: "",
     agentSteps: null, ended: "", took: 0, ...opened, opened: true, change,
     status: state.status === "running" ? "running" : "waiting", chat: change && chatSteps.includes(opened.phase),
     describe: false, question: "", askZip: false, startOver: false, notes: "", files: null, next: null };
@@ -90,7 +90,8 @@ function askChange(state, change, sent) {
   const names = approvedAgain(state.phase), one = names.length === 1;
   const then = { description: " The agent does not change them by itself: ask for a change where they no longer fit the description.",
     "system-context": " The agents do not change the later steps by themselves: ask for a change where they no longer fit.",
-    "use-case-diagram": stepIn(server, "prototype") ? " The agent does not change the full prototype by itself: ask for a change where it no longer fits." : " You are asked again whether to make a full prototype." }[state.phase] || "";
+    "use-case-diagram": stepIn(server, "prototype") ? " The agent does not change the full prototype by itself: ask for a change where it no longer fits." : " You are asked again whether to make a full prototype." }[state.phase]
+    || (state.useCase && !one ? " The agent then works on the later steps again, where they no longer fit." : "");
   openAsk(state, {
     title: `Change ${stepNames[state.phase]}?`,
     text: `${capital(inWords(names))} ${one ? "has" : "have"} to be approved again.${then}${state.useCase ? "" : " Use cases you already wrote stay as they are."}`,

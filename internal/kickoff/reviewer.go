@@ -110,7 +110,7 @@ type terminalReviewer struct{ o Options }
 // Review asks until the answer is clear. Where no agent takes feedback, any
 // other text is unclear too.
 func (t terminalReviewer) Review(_ context.Context, r Review) (Reply, error) {
-	question := useCaseQuestion(r.UseCase, r.Commits)
+	question := useCaseQuestion(r.Phase, r.Commits)
 	if r.UseCase == "" {
 		question = approvalQuestion(r.Phase, r.Commits)
 	}

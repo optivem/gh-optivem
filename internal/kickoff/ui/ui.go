@@ -114,6 +114,9 @@ type view struct {
 	Unfinished []string `json:"unfinished,omitempty"`
 	ChatFile   string   `json:"chatFile,omitempty"`
 	Docs       []doc    `json:"docs,omitempty"`
+	// Short is the approved short narrative, at the final one: the page
+	// highlights what was added since.
+	Short string `json:"short,omitempty"`
 	descriptionView
 	diagramPages
 	contextView
@@ -826,7 +829,7 @@ func (s *session) submitLocked(r request) error {
 	// stays while the agent works on it.
 	next := view{Ask: s.view.Ask, Status: statusRunning, Phase: s.view.Phase, Steps: withStatus(s.view.Steps, s.view.Phase, statusRunning)}
 	if r.Answer == answerFeedback || r.Answer == answerRecognize || r.Answer == answerRetry && s.view.Chat {
-		next.Prototype, next.Docs, next.Mark, next.Chat = s.view.Prototype, s.view.Docs, s.view.Mark, true
+		next.Prototype, next.Docs, next.Short, next.Mark, next.Chat = s.view.Prototype, s.view.Docs, s.view.Short, s.view.Mark, true
 		next.routesView, next.diagramPages = s.view.routesView, s.view.diagramPages
 	}
 	if r.Answer == answerReopen {

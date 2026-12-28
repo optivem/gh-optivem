@@ -38,6 +38,7 @@ type reopening struct {
 type content struct {
 	Phase     kickoff.Phase   `json:"phase"`
 	Docs      []doc           `json:"docs,omitempty"`
+	Short     string          `json:"short,omitempty"`
 	Prototype []prototypePage `json:"prototype,omitempty"`
 	Mark      string          `json:"mark"`
 	Written   []string        `json:"written,omitempty"`
@@ -68,7 +69,7 @@ func (s *session) contentOf(ph kickoff.Phase) (content, error) {
 	if v.Mark == "" {
 		return content{}, errNothingMade
 	}
-	c := content{Phase: ph, Docs: v.Docs, Prototype: v.Prototype, Mark: v.Mark, descriptionView: v.descriptionView, routesView: v.routesView, diagramPages: v.diagramPages, contextView: v.contextView}
+	c := content{Phase: ph, Docs: v.Docs, Short: v.Short, Prototype: v.Prototype, Mark: v.Mark, descriptionView: v.descriptionView, routesView: v.routesView, diagramPages: v.diagramPages, contextView: v.contextView}
 	var err error
 	if ph == kickoff.PhaseDiagram {
 		c.Written, err = kickoff.WrittenUseCases(s.layout)
@@ -127,7 +128,7 @@ func (s *session) finished(ctx context.Context, o kickoff.Options) (kickoff.Repl
 		v.Next = &next
 	}
 	if s.flow.UseCase != "" { // also with commits: one can have failed
-		if v.Files, err = kickoff.UseCaseLeftToCommit(o, s.flow.UseCase); err != nil {
+		if v.Files, err = kickoff.UseCaseLeftToCommit(o); err != nil {
 			return kickoff.Reply{}, err
 		}
 	} else if o.NoCommit {
@@ -226,8 +227,12 @@ func (s *session) checkReopen(shown *view, r request, at kickoff.Phase) error {
 		return err
 	}
 	// They were written for the step as it is now.
-	if at == kickoff.PhasePrototype && s.chat.refuseUnsent(at) != nil {
-		return errors.New("the agent did not work on all of your messages about the full prototype. Send them again or take them back there first")
+	if kickoff.ShowsPrototype(at) && s.chat.refuseUnsent(at) != nil {
+		what := "full prototype"
+		if at != kickoff.PhasePrototype {
+			what = "mockup"
+		}
+		return errors.New("the agent did not work on all of your messages about the " + what + ". Send them again or take them back there first")
 	}
 	if r.Step == kickoff.PhaseDescription {
 		if sameDescription(r.Text, now.Docs[0].Text) {
@@ -269,7 +274,7 @@ func (s *session) showReopened(next *view, ph kickoff.Phase) {
 	}
 	next.Chat = true
 	if err := s.fillMade(next); err != nil { // the run reads them too, and reports it
-		next.Prototype, next.Docs, next.Mark = nil, nil, ""
+		next.Prototype, next.Docs, next.Short, next.Mark = nil, nil, "", ""
 		next.routesView, next.diagramPages, next.contextView = routesView{}, diagramPages{}, contextView{}
 	}
 }

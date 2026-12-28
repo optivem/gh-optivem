@@ -48,8 +48,10 @@ type Progress struct {
 	// UseCasesByAgent records that RoutesFile was recognized in the user's own
 	// mockups, so the agent may write it again. Without it the file is the user's.
 	UseCasesByAgent bool `yaml:"use-cases-by-agent,omitempty"`
+	// UseCaseDrafts holds, by UC-NNN id, the steps before the final narrative.
+	UseCaseDrafts map[string]UseCaseDraft `yaml:"use-case-drafts,omitempty"`
 	// UseCases holds the approval of each use case on its own, by its UC-NNN
-	// id; its fingerprint covers only that use case's narrative.
+	// id; its fingerprint covers only that use case's final narrative.
 	UseCases map[string]Approval `yaml:"use-cases,omitempty"`
 	// OldPrototype lists the use cases that are not approved and were written
 	// from a prototype that was changed since. Approving one, or writing it
@@ -97,13 +99,18 @@ func LoadProgress(l Layout) (*Progress, error) {
 			return nil, ProgressFileError{fmt.Sprintf("%q under use-cases is not a use case id (UC-NNN)", id)}
 		}
 	}
+	for id := range p.UseCaseDrafts {
+		if !useCaseIDRe.MatchString(id) {
+			return nil, ProgressFileError{fmt.Sprintf("%q under use-case-drafts is not a use case id (UC-NNN)", id)}
+		}
+	}
 	return &p, nil
 }
 
 // Save writes the progress file, or removes it when no approval remains.
 func (p *Progress) Save(l Layout) error {
 	path := l.Abs(ProgressFile)
-	if len(p.Approvals) == 0 && p.FullPrototype == nil && !p.PrototypeGenerated && !p.PrototypeByAgent && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.OldPrototype) == 0 && p.Ticket == "" {
+	if len(p.Approvals) == 0 && p.FullPrototype == nil && !p.PrototypeGenerated && !p.PrototypeByAgent && p.Description == nil && !p.DescriptionReopened && len(p.UseCases) == 0 && len(p.UseCaseDrafts) == 0 && len(p.OldPrototype) == 0 && p.Ticket == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", ProgressFile, err)
 		}
@@ -332,7 +339,7 @@ func (p *Progress) chooseFullPrototype(l Layout, yes bool) error {
 func (p *Progress) withNewPrototype(l Layout, ready bool) (Progress, error) {
 	full := true
 	next := Progress{Approvals: map[string]Approval{}, FullPrototype: &full, Description: p.Description, DescriptionReopened: p.DescriptionReopened, PrototypeGenerated: ready,
-		UseCases: maps.Clone(p.UseCases), OldPrototype: slices.Clone(p.OldPrototype), Ticket: p.Ticket}
+		UseCases: maps.Clone(p.UseCases), UseCaseDrafts: p.draftsWithoutMockups(), OldPrototype: slices.Clone(p.OldPrototype), Ticket: p.Ticket}
 	for _, stays := range []string{legacyUseCases, string(PhaseContext), string(PhaseDiagram)} {
 		if a, ok := p.Approvals[stays]; ok {
 			next.Approvals[stays] = a

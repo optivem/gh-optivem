@@ -14,35 +14,44 @@ import (
 )
 
 func newUseCaseCmd() *cobra.Command {
-	cmd := useCaseCmd("use-case UC-NNN", "Write one use case, then its stories", `Write one use case of the approved use case diagram, just before you build it.
+	cmd := useCaseCmd("use-case UC-NNN", "Write and approve one use case, then its stories", `Write one use case of the approved use case diagram, just before you build it.
 
-It runs two steps in order, and you approve each one:
+You approve the use case three times, then its stories are made:
 
-  1. narrative  writes the use case with its UC-NNN.M acceptance criteria
-  2. stories    writes the stories of that use case and creates their tickets
+  1. short narrative  the goal, the main steps and what can go wrong
+  2. mockup           only the screens of this use case, in the prototype that
+                      all use cases share (docs/prototype/); skipped when the
+                      use case changes no screen
+  3. final narrative  written from both, with its UC-NNN.M acceptance criteria
+  4. stories          the stories of that use case, created as tickets
 
-On a terminal the narrative opens on the review page in your browser, as the
-steps of 'gh optivem kickoff' do: comment on it, approve it, or change an
+On a terminal the steps open on the review page in your browser, as the
+steps of 'gh optivem kickoff' do: comment on one, approve it, or change an
 approved one. When you go on from there, the stories follow in the terminal.
---no-ui reviews the narrative in the terminal too, and so does a run whose
+--no-ui reviews the steps in the terminal too, and so does a run whose
 browser does not open. Without a terminal, and with --approve or --feedback, no
 page opens; --ui opens it with --feedback or without a terminal too, and prints
 its address and waits when no browser opens.
 
-Run it again after a stop: it continues where it stopped. Each step is also a
-command of its own.`,
-		`  gh optivem use-case UC-003              # both steps
+Run it again after a stop: it continues where it stopped. 'use-case narrative'
+stops after the three approvals, and 'use-case stories' makes only the stories.`,
+		`  gh optivem use-case UC-003              # all steps
   gh optivem use-case UC-003 --no-ui      # review in the terminal
-  gh optivem use-case narrative UC-003    # only the use case
+  gh optivem use-case narrative UC-003    # only the three approvals
   gh optivem use-case stories UC-003      # only its stories`, true, true, kickoff.RunUseCase)
 	cmd.AddCommand(
-		useCaseCmd("narrative UC-NNN", "Write one use case and approve it", `Write one use case of the approved use case diagram, with its UC-NNN.M
-acceptance criteria, and show it on the review page in your browser. Approve it,
-or say what to change. --no-ui asks in the terminal instead.
+		useCaseCmd("narrative UC-NNN", "Write one use case in three approvals", `Write one use case of the approved use case diagram: a short narrative, a mockup
+of its screens, and the final narrative with its UC-NNN.M acceptance criteria.
+Each is shown on the review page in your browser. Approve it, or say what to
+change. --no-ui asks in the terminal instead.
 
-The approval is recorded for this use case alone, in gh-optivem-progress.yaml,
-and committed (never pushed). A use case that is there already is shown as it
-is; --feedback changes it.`,
+A mockup that changes a screen of another use case is refused. A use case that
+changes no screen has no mockup.
+
+Each approval is recorded for this use case alone, in gh-optivem-progress.yaml,
+and committed (never pushed). What is there already is shown as it is;
+--feedback changes the step that waits, or the final narrative once all are
+approved. --approve approves one step.`,
 			`  gh optivem use-case narrative UC-003
   gh optivem use-case narrative UC-003 --feedback "a member can also cancel"
   gh optivem use-case narrative UC-003 --approve    # without a terminal`, true, false, kickoff.RunNarrative),

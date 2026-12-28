@@ -222,6 +222,7 @@ func TestRemoveSample_AfterAStoryOfTheUseCaseCommand(t *testing.T) {
 	write(t, root, ProductFile, goodDescription)
 	write(t, root, PrototypeDir+"/index.html", "proto")
 	write(t, root, l.DiagramFile(), useCaseDiagram)
+	write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 	if err := approved(t, l, PhasePrototype, PhaseDiagram).Save(l); err != nil {
 		t.Fatal(err)
 	}

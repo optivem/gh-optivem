@@ -63,13 +63,16 @@ func approvalQuestion(ph Phase, commits bool) string {
 	return question(name, approve+" and go to the next step", ph != PhaseDescription)
 }
 
-// useCaseQuestion is the question at the checkpoint of one use case.
-func useCaseQuestion(id string, commits bool) string {
+// useCaseQuestion is the question at the checkpoint of one step of a use case.
+func useCaseQuestion(step Phase, commits bool) string {
 	approve := "approve it"
 	if commits {
 		approve += " and commit it"
 	}
-	return question(id, approve, true)
+	if step != FinalStep(UseCaseOf(step)) {
+		approve += ", and go to the next step"
+	}
+	return question(nameOfStep(step), approve, true)
 }
 
 // question asks about name: yes is what "y" does, and feedback whether an

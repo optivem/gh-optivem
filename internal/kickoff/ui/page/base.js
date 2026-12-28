@@ -10,6 +10,9 @@ const drafts = {}; // text per step that is only on this page
 const stepNames = { description: "the description", "system-context": "the system context", "use-case-diagram": "the use case diagram", prototype: "the full prototype" };
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
 const nameOfStep = (phase) => capital(stepNames[phase].replace("the ", ""));
+// showsPrototype tells whether a step is about the prototype: the full one, or the
+// mockup of one use case.
+const showsPrototype = (phase) => phase === "prototype" || /^UC-\d+\/mockup$/.test(phase || "");
 const chatSteps = ["system-context", "use-case-diagram", "prototype"]; // the steps an agent works on
 
 function h(tag, props, ...children) {

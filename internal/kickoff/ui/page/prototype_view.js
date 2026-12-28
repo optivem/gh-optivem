@@ -104,7 +104,7 @@ function prototypeView(state) {
   // pins are where the messages on this page point: the ones the agent is not
   // done with, and the last one.
   function pins() {
-    const all = (current.messages || []).filter((m) => m.step === "prototype");
+    const all = (current.messages || []).filter((m) => m.step === current.phase);
     return all.filter((m, i) => m.page && isPageOpen(m) && (m.state !== "answered" || i === all.length - 1))
       .flatMap((m) => (m.targets || []).map((t) => ({ element: t.element || "", x: t.x, y: t.y, state: m.state })));
   }

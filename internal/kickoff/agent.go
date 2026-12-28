@@ -32,12 +32,13 @@ const (
 	AgentPrototyper    = "ux-prototyper"
 	AgentRecognizer    = "use-case-recognizer"
 	AgentDiagramWriter = "use-case-diagram-writer"
+	AgentShortWriter   = "short-narrative-writer"
 	AgentUseCaseWriter = "use-case-writer"
 	AgentStoryWriter   = "story-writer"
 )
 
 // AgentNames lists every agent of kickoff and `gh optivem use-case`.
-var AgentNames = []string{AgentContextWriter, AgentPrototyper, AgentRecognizer, AgentDiagramWriter, AgentUseCaseWriter, AgentStoryWriter}
+var AgentNames = []string{AgentContextWriter, AgentPrototyper, AgentRecognizer, AgentDiagramWriter, AgentShortWriter, AgentUseCaseWriter, AgentStoryWriter}
 
 // agentWriteScope is where each agent of kickoff may write, as repo-relative slash-form
 // paths: a folder ends in "/", anything else is that one file. A run that
@@ -176,7 +177,7 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 	}
 	session := ""
 	if name == AgentPrototyper {
-		session, err = r.runPrototypeRound(ctx, opts, vars["feedback"])
+		session, err = r.runPrototypeRound(ctx, opts, vars["feedback"], vars[useCaseVar])
 	} else {
 		_, err = r.Claude.Run(ctx, opts)
 	}
@@ -217,7 +218,7 @@ func (r AgentRunner) Run(ctx context.Context, name string, vars map[string]strin
 		}
 	}
 	if session != "" {
-		r.keepPrototypeSession(ctx, session)
+		r.keepPrototypeSession(ctx, session, vars[useCaseVar])
 	}
 	return nil
 }

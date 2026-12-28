@@ -333,6 +333,7 @@ func agentVars(l Layout, feedback string) map[string]string {
 		"use-cases-dir":        l.UseCasesRel(),
 		"prototype-dir":        prototypeVar(l),
 		"prototype-output-dir": PrototypeDir,
+		"prototype-scope":      wholePrototype,
 		"replies-path":         AgentReplies,
 		"feedback":             feedback,
 	}

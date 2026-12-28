@@ -79,13 +79,16 @@ func (s *session) useCaseView(ph kickoff.Phase, status string) (view, error) {
 	}
 	v := view{Status: status, Phase: ph, Branch: branchOf(s.layout)}
 	for _, u := range steps {
+		if u.LeftOut && u.Phase != ph { // the page has only the steps there are
+			continue
+		}
 		next := step{Phase: u.Phase, Title: u.Title, Status: "todo", Detail: u.Detail}
 		if first && u.Approval != nil {
 			s.earlier[u.Phase] = *u.Approval
 		}
 		if u.Done {
 			next.Status = "done"
-			if s.earlier[u.Phase] == *u.Approval {
+			if u.Approval != nil && s.earlier[u.Phase] == *u.Approval {
 				next.ApprovedBy, next.ApprovedAt = u.Approval.By, u.Approval.At
 			}
 		}
@@ -96,9 +99,12 @@ func (s *session) useCaseView(ph kickoff.Phase, status string) (view, error) {
 	return v, nil
 }
 
-// fillUseCase gives v the file of its step, and nothing when it is not written
+// fillUseCase gives v what its step holds, and nothing when that is not made
 // yet. Review only asks about one that is.
 func (s *session) fillUseCase(v *view) error {
+	if kickoff.ShowsPrototype(v.Phase) {
+		return s.fillMockup(v)
+	}
 	steps, err := kickoff.UseCaseSteps(s.layout, s.flow.UseCase)
 	if err != nil {
 		return err
@@ -112,10 +118,61 @@ func (s *session) fillUseCase(v *view) error {
 			return fmt.Errorf("read %s: %w", u.File, err)
 		}
 		text := string(data)
-		v.Docs, v.Mark = []doc{{Path: u.File, Text: text}}, u.File+"\n"+text
+		if u.Phase == kickoff.FinalStep(s.flow.UseCase) {
+			if v.Short, err = kickoff.ShortNarrative(s.layout, s.flow.UseCase); err != nil {
+				return fmt.Errorf("read the short narrative: %w", err)
+			}
+		}
+		v.Docs, v.Mark = []doc{{Path: u.File, Text: text}}, u.File+"\n"+text+v.Short
 		v.diagramPages = sectionPages(text)
 	}
 	return nil
+}
+
+// fillMockup gives v the prototype that all use cases share, at the first screen
+// of this one.
+func (s *session) fillMockup(v *view) error {
+	if made, err := kickoff.HasMockup(s.layout, s.flow.UseCase); err != nil || !made {
+		return err
+	}
+	has, err := kickoff.HasPrototype(s.layout)
+	if err != nil || !has {
+		return err
+	}
+	// Before the content is read, so a change in between is noticed at the answer.
+	if v.Mark, err = kickoff.Fingerprint(s.layout, kickoff.PhasePrototype); err != nil {
+		return err
+	}
+	if v.Prototype, err = prototypePages(s.layout); err != nil {
+		return err
+	}
+	first, err := kickoff.FirstScreen(s.layout, s.flow.UseCase)
+	if err != nil {
+		return err
+	}
+	startAt(v.Prototype, first)
+	if v.routesView, err = checkedRoutes(s.layout); err != nil {
+		return err
+	}
+	if v.contextView, err = checkedContext(s.layout, kickoff.PhasePrototype); err != nil {
+		return err
+	}
+	if v.Context != nil { // one use case never uses all of them
+		v.Context.Unused, v.Context.Unnamed = nil, false
+	}
+	return nil
+}
+
+// startAt makes file the page that is shown first, when it is there.
+func startAt(pages []prototypePage, file string) {
+	for _, p := range pages {
+		if p.File == file {
+			for i := range pages {
+				pages[i].Start = pages[i].File == file
+			}
+			return
+		}
+	}
 }
 
 // sectionPages is a Markdown file as the page shows it, its sections below each

@@ -255,7 +255,7 @@ func (c *chatStore) add(m message) error {
 func (m *message) check() error {
 	m.Text = strings.TrimSpace(m.Text)
 	switch {
-	case m.Step != kickoff.PhasePrototype && !drawnStep(m.Step):
+	case !kickoff.ShowsPrototype(m.Step) && !drawnStep(m.Step):
 		return fmt.Errorf("no agent works on the step %q", m.Step)
 	case m.Text == "":
 		return errors.New("write a message first")
@@ -263,9 +263,9 @@ func (m *message) check() error {
 		return fmt.Errorf("a message can be at most %d characters long", maxMessageText)
 	case len(m.Targets) > maxTargets:
 		return fmt.Errorf("a message can be about at most %d parts", maxTargets)
-	case m.Page == "" && (m.Query != "" || m.Step == kickoff.PhasePrototype && len(m.Targets) > 0):
+	case m.Page == "" && (m.Query != "" || kickoff.ShowsPrototype(m.Step) && len(m.Targets) > 0):
 		return errors.New("the message names a place but no page")
-	case m.Page != "" && m.Step != kickoff.PhasePrototype:
+	case m.Page != "" && !kickoff.ShowsPrototype(m.Step):
 		return errors.New("only a message about the prototype has a page")
 	}
 	places := []string{m.Page, m.Query}
@@ -399,8 +399,8 @@ func (c *chatStore) feedback(ph kickoff.Phase) string {
 func (m message) forAgent(l kickoff.Layout) string {
 	where := "on the prototype as a whole"
 	switch useCase := kickoff.UseCaseOf(m.Step); {
-	case useCase != "":
-		where = "on the " + strings.TrimPrefix(string(m.Step), useCase+"/") + " of " + useCase
+	case useCase != "" && m.Page == "":
+		where = "on the " + kickoff.StepOfUseCase(m.Step) + " of " + useCase
 	case drawnStep(m.Step):
 		where = "on " + kickoff.ReviewFiles(l, m.Step)[0]
 	case m.Page != "":

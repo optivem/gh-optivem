@@ -12,19 +12,49 @@ import (
 	"github.com/optivem/gh-optivem/internal/kickoff"
 )
 
-const narrativeFile = "docs/use-cases/UC-001-book.md"
+const (
+	narrativeFile      = "docs/use-cases/UC-001-book.md"
+	shortNarrativeFile = "docs/use-cases/short-narratives/UC-001-book.md"
+	shortNarrative     = "---\nid: UC-001\ntitle: Book Class\n---\n\n# UC-001 Book Class\n\n## Main scenario\n1. Member books.\n"
+)
 
-var narrativeStep = kickoff.NarrativeStep("UC-001")
+var (
+	shortStep     = kickoff.ShortStep("UC-001")
+	mockupStep    = kickoff.MockupStep("UC-001")
+	narrativeStep = kickoff.FinalStep("UC-001")
+)
 
-// useCaseProject is one whose diagram is approved and whose use case is not
-// written.
+// useCaseProject is one whose use case is at its final narrative: the short one
+// is approved, and changes no screen.
 func useCaseProject(t *testing.T) *project {
+	t.Helper()
+	p := newUseCaseProject(t)
+	p.agents.set(func() {
+		p.agents.short = strings.Replace(shortNarrative, "\n---\n\n", "\nscreens: unchanged\n---\n\n", 1)
+	})
+	b := p.openUseCase()
+	b.until(statusWaiting, shortStep)
+	p.agents.set(func() { p.agents.idle, p.agents.fail = true, errors.New("not yet") })
+	b.mustAnswer(answerApprove, "")
+	b.until(statusFailed, narrativeStep)
+	b.mustAnswer(answerStop, "")
+	b.until(statusStopped, "")
+	if err := b.ended(); err == nil {
+		t.Fatal("the failure is lost")
+	}
+	p.agents.set(func() { p.agents.runs = nil })
+	return p
+}
+
+// newUseCaseProject is one whose diagram is approved and whose use case is not
+// written.
+func newUseCaseProject(t *testing.T) *project {
 	t.Helper()
 	p := finishedProject(t)
 	if err := os.Remove(p.opts.Layout.Abs(narrativeFile)); err != nil {
 		t.Fatal(err)
 	}
-	p.agents.set(func() { p.agents.runs = nil })
+	p.agents.set(func() { p.agents.runs, p.agents.short = nil, shortNarrative })
 	return p
 }
 
@@ -50,13 +80,13 @@ func (p *project) useCaseApproved() bool {
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	return steps[0].Done
+	return steps[2].Done
 }
 
 func (b *browser) closeUseCase() {
 	b.t.Helper()
 	b.mustAnswer(answerStop, "")
-	if v := b.until(statusStopped, ""); !v.Closed || stepStatuses(v) != "done" {
+	if v := b.until(statusStopped, ""); !v.Closed || strings.Trim(stepStatuses(v), "done ") != "" {
 		b.t.Errorf("closed: %+v", v)
 	}
 	if err := b.ended(); err != nil {
@@ -68,7 +98,7 @@ func TestCommentApproveAndReopenANarrativeOnThePage(t *testing.T) {
 	p := useCaseProject(t)
 	b := p.openUseCase()
 	v := b.until(statusWaiting, narrativeStep)
-	if v.UseCase != "UC-001" || v.Command != "gh optivem use-case narrative UC-001" || v.Stories || stepStatuses(v) != "waiting" || v.Steps[0].Title != "Narrative" {
+	if v.UseCase != "UC-001" || v.Command != "gh optivem use-case narrative UC-001" || v.Stories || stepStatuses(v) != "done waiting" || v.Steps[1].Title != "Final narrative" {
 		t.Errorf("view: %+v", v)
 	}
 	if len(v.Docs) != 1 || v.Docs[0].Path != narrativeFile || !strings.Contains(v.Pages[0].Text, "Version 1.") || strings.Contains(v.Pages[0].Text, "title:") {
@@ -85,7 +115,7 @@ func TestCommentApproveAndReopenANarrativeOnThePage(t *testing.T) {
 		v = b.until(statusWaiting, narrativeStep)
 	}
 	wantMessages(t, v, "1 answered: add the price = It has one now.")
-	if got := p.agents.lastRun(); !strings.Contains(got, "Message 1, on the narrative of UC-001:\n> add the price") {
+	if got := p.agents.lastRun(); !strings.Contains(got, "Message 1, on the final narrative of UC-001:\n> add the price") {
 		t.Errorf("the agent was told: %s", got)
 	}
 	if p.useCaseApproved() {
@@ -93,10 +123,10 @@ func TestCommentApproveAndReopenANarrativeOnThePage(t *testing.T) {
 	}
 
 	b.mustAnswer(answerApprove, "")
-	if v = b.until(statusDone, ""); stepStatuses(v) != "done" || v.Next != nil || len(v.Messages) != 0 || !p.useCaseApproved() {
+	if v = b.until(statusDone, ""); stepStatuses(v) != "done done" || v.Next != nil || len(v.Messages) != 0 || !p.useCaseApproved() {
 		t.Errorf("approved: %+v", v)
 	}
-	if got := p.subjects(); !strings.HasSuffix(got, "Kickoff: approve UC-001") {
+	if got := p.subjects(); !strings.HasSuffix(got, "Kickoff: approve UC-001 final narrative") {
 		t.Errorf("commits:\n%s", got)
 	}
 
@@ -108,7 +138,7 @@ func TestCommentApproveAndReopenANarrativeOnThePage(t *testing.T) {
 	b.mustAnswer(answerApprove, "")
 	b.until(statusDone, "")
 	b.closeUseCase()
-	if got := p.subjects(); strings.Count(got, "Kickoff: approve UC-001") != 2 || !p.useCaseApproved() {
+	if got := p.subjects(); strings.Count(got, "Kickoff: approve UC-001 final narrative") != 2 || !p.useCaseApproved() {
 		t.Errorf("commits:\n%s", got)
 	}
 	if left := git(t, p.root, "status", "--porcelain"); left != "" {
@@ -127,7 +157,7 @@ func TestAnApprovedNarrativeOpensWithoutAnAgent(t *testing.T) {
 	ran := p.agents.ran()
 
 	b = p.openUseCase()
-	if v := b.until(statusDone, ""); v.Steps[0].ApprovedBy != "tester" {
+	if v := b.until(statusDone, ""); v.Steps[1].ApprovedBy != "tester" {
 		t.Errorf("steps: %+v", v.Steps)
 	}
 	if c := b.look(narrativeStep); len(c.Docs) != 1 || c.Mark == "" {
@@ -301,6 +331,59 @@ func TestStopTheAgentOfANarrative(t *testing.T) {
 		t.Fatalf("approve: %d %s", code, body)
 	}
 	b.until(statusDone, "")
+}
+
+// The three approvals on the page, and back to the first one.
+func TestTheThreeStepsOfAUseCaseOnThePage(t *testing.T) {
+	p := newUseCaseProject(t)
+	b := p.openUseCase()
+	v := b.until(statusWaiting, shortStep)
+	if stepStatuses(v) != "waiting todo todo" || len(v.Docs) != 1 || v.Docs[0].Path != shortNarrativeFile || v.Short != "" {
+		t.Errorf("short narrative: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	v = b.until(statusWaiting, mockupStep)
+	if stepStatuses(v) != "done waiting todo" || v.Routes == nil || len(v.Docs) != 0 || v.Recognize {
+		t.Errorf("mockup: %+v", v)
+	}
+	for _, page := range v.Prototype {
+		if page.Start != (page.File == "book.html") {
+			t.Errorf("starts at %+v", page)
+		}
+	}
+	if files := strings.Join(v.Files, " "); !strings.Contains(files, "docs/prototype/book.html") {
+		t.Errorf("files to commit: %s", files)
+	}
+	// A message about a place on a screen of the mockup.
+	b.mustPost(messageRequest{Action: messageSend, Text: "bigger", Page: "book.html"})
+	for !strings.Contains(p.agents.lastRun(), "bigger") {
+		b.refresh()
+	}
+	if v = b.until(statusWaiting, mockupStep); !strings.Contains(p.agents.lastRun(), "book.html") {
+		t.Errorf("the agent was told: %s", p.agents.lastRun())
+	}
+	b.mustAnswer(answerApprove, "")
+	v = b.until(statusWaiting, narrativeStep)
+	if stepStatuses(v) != "done done waiting" || v.Docs[0].Path != narrativeFile || !strings.Contains(v.Short, "Member books.") {
+		t.Errorf("final narrative: %+v", v)
+	}
+	b.mustAnswer(answerApprove, "")
+	b.until(statusDone, "")
+	if c := b.look(mockupStep); len(c.Prototype) == 0 || c.Mark == "" {
+		t.Errorf("opened mockup: %+v", c)
+	}
+	if c := b.look(narrativeStep); c.Short == "" {
+		t.Errorf("opened final narrative: %+v", c)
+	}
+	b.mustReopen(shortStep, "shorter")
+	if v = b.until(statusWaiting, shortStep); stepStatuses(v) != "waiting todo todo" || p.useCaseApproved() {
+		t.Errorf("reopened: %+v", v)
+	}
+	b.mustAnswer(answerStop, "")
+	b.until(statusStopped, "")
+	if err := b.ended(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSectionPages(t *testing.T) {

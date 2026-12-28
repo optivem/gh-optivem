@@ -176,7 +176,7 @@ const (
 // newVersionFlow is a project with a GitHub tracker and the approved UC-003.
 func newVersionFlow(t *testing.T) (*useCaseFlow, *versionsGH) {
 	t.Helper()
-	f, gh := newUseCaseFlow(t), &versionsGH{t: t}
+	f, gh := newFinalFlow(t), &versionsGH{t: t}
 	f.Publisher = GitHubPublisher{GH: gh, Repo: "o/r"}
 	f.FileURL = func(rel string) (string, error) { return "https://github.com/o/app/blob/HEAD/" + rel, nil }
 	f.mustRun(t, RunNarrative, "UC-003", "y\n")
@@ -495,7 +495,7 @@ func TestVersions_KickoffClosesAnEpicWhoseStoriesAreDone(t *testing.T) {
 }
 
 func TestVersions_AMarkdownBoardHasNone(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	f.Publisher = MarkdownPublisher{BoardDir: t.TempDir()}
 	f.mustRun(t, RunNarrative, "UC-003", "y\n")
 	f.NextVersion = true

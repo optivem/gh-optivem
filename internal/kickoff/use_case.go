@@ -18,8 +18,8 @@ import (
 )
 
 // The flow of `gh optivem use-case`, which goes on where kickoff ends: the
-// narrative of one use case, then its stories. It shares kickoff's agents,
-// approvals and commits.
+// steps of one use case (use_case_steps.go), then its stories. It shares
+// kickoff's agents, approvals and commits.
 
 // createStoriesQuestion is the Options.Confirm question that creates the
 // stories.
@@ -60,8 +60,13 @@ func useCaseDrafts(id string) string { return StoriesDraft + "/" + id }
 
 // useCaseWriteScope is where an agent that works on one use case may write.
 func useCaseWriteScope(l Layout, agent, id string) []string {
-	if agent == AgentStoryWriter {
+	switch agent {
+	case AgentStoryWriter:
 		return []string{useCaseDrafts(id) + "/"}
+	case AgentShortWriter:
+		return []string{path.Join(l.shortDir(), id+"-*.md"), AgentReplies}
+	case AgentPrototyper: // the screens of the others are checked after the run
+		return []string{PrototypeDir + "/", AgentReplies}
 	}
 	return []string{path.Join(l.UseCasesRel(), id+"-*.md"), AgentReplies}
 }
@@ -79,6 +84,11 @@ func useCaseFile(l Layout, id string) (string, error) {
 			found = append(found, rel)
 		}
 	}
+	return onlyNarrative(id, found)
+}
+
+// onlyNarrative is the one file in found, "" for none.
+func onlyNarrative(id string, found []string) (string, error) {
 	switch len(found) {
 	case 0:
 		return "", nil
@@ -128,7 +138,7 @@ func RunUseCase(ctx context.Context, o Options, id string) error {
 	return RunUseCaseStories(ctx, o, id)
 }
 
-// RunNarrative writes the narrative of one use case and asks for its approval.
+// RunNarrative goes through the steps of one use case, without its stories.
 func RunNarrative(ctx context.Context, o Options, id string) error {
 	approved, err := reviewUseCase(ctx, withRunDefaults(o), UseCaseRun{ID: id, Command: "gh optivem use-case narrative " + id})
 	if err == nil && approved {
@@ -224,85 +234,6 @@ func checkInDiagram(o Options, prog *Progress, id string) error {
 	return nil
 }
 
-// runNarrative reports whether the use case is approved when it ends without an
-// error. cmd is the command that continues after a stop. reopened says that the
-// user goes back to the use case after its approval, with a change.
-func runNarrative(ctx context.Context, o Options, id, cmd string, reopened bool) (bool, error) {
-	prog, err := loadUseCaseProgress(o)
-	if err != nil {
-		return false, err
-	}
-	if reopened { // before anything can fail, so the change is never dropped behind the old approval
-		delete(prog.UseCases, id)
-		if err := prog.Save(o.Layout); err != nil {
-			return false, err
-		}
-		fmt.Fprintf(o.Stdout, "Reopened %s; it needs your approval again.\n", id)
-	}
-	if err := checkInDiagram(o, prog, id); err != nil {
-		return false, err
-	}
-	file, err := useCaseFile(o.Layout, id)
-	if err != nil {
-		return false, err
-	}
-	var a *Approval
-	ok := false
-	if file != "" {
-		if a, ok, err = prog.useCaseApproval(o.Layout, id, file); err != nil {
-			return false, err
-		}
-		if a == nil && !reopened { // an approved one was the user's
-			if err := refuseUnclearSample(o.Layout, file); err != nil {
-				return false, err
-			}
-		}
-	}
-	old := file != "" && !ok && slices.Contains(prog.OldPrototype, id)
-	approveNow := o.Approve
-	feedback := o.Feedback
-	if file != "" && feedback == "" && o.Redo == NarrativeStep(id) { // its agent failed on the page, and starts again
-		if feedback, err = unfinishedNarrative(o.Layout, id, file); err != nil {
-			return false, err
-		}
-	}
-	note := "" // what to know before the answer; the page shows it
-	if file != "" && feedback == "" {
-		if ok {
-			fmt.Fprintf(o.Stdout, "%s is approved (by %s at %s). To change it: `gh optivem use-case narrative %s --feedback \"...\"`\n", id, a.By, a.At, id)
-			return true, sayUseCaseUncommitted(o, prog, id)
-		}
-		if a != nil {
-			note = fmt.Sprintf("%s changed since its approval by %s at %s, so it needs your approval again.", id, a.By, a.At)
-		} else if why := prog.kickoffApprovalGone(); why != "" {
-			note = fmt.Sprintf("%s needs your approval: %s.", id, why)
-		}
-		if note != "" {
-			fmt.Fprintln(o.Stdout, note)
-		}
-		if old && approveNow {
-			return false, fmt.Errorf("%s was written from an earlier prototype, so --approve does not take it; bring it in line with `gh optivem use-case narrative %s --feedback \"...\"`, or review and approve it in a terminal without --approve", id, id)
-		}
-		if old {
-			from := fmt.Sprintf("%s was written from an earlier prototype. Check that it fits the new one; your feedback, here or with `--feedback \"...\"`, changes it.", id)
-			fmt.Fprintln(o.Stdout, from)
-			note = strings.TrimSpace(note + "\n" + from)
-		}
-		if _, err := parseUseCase(o.Layout, id, file); err != nil {
-			return false, err
-		}
-	} else {
-		if approveNow {
-			fmt.Fprintf(o.Stdout, "--approve is not used in this run: it approves only text that was there before, and %s is written now.\n", id)
-			approveNow = false
-		}
-		if file, err = writeNarrative(ctx, o, prog, id, file, feedback); err != nil {
-			return false, err
-		}
-	}
-	return reviewNarrative(ctx, o, prog, id, file, cmd, note, approveNow)
-}
-
 // useCaseVars are the variables of an agent that works on one use case. file is
 // its narrative, "" when it is not written yet.
 func useCaseVars(l Layout, id, file, feedback string) map[string]string {
@@ -310,6 +241,10 @@ func useCaseVars(l Layout, id, file, feedback string) map[string]string {
 	vars[useCaseVar] = id
 	vars["use-case-path"] = file
 	vars["stories-dir"] = useCaseDrafts(id)
+	vars["short-dir"] = l.shortDir()
+	vars["short-path"] = noShort
+	vars["existing-short"] = "It does not exist yet."
+	vars["mockup"] = noMockup
 	vars["existing-use-case"] = "It does not exist yet."
 	if file != "" {
 		vars["existing-use-case"] = fmt.Sprintf("It exists: change `%s` as the feedback asks and keep the rest. A criterion whose number is missing there is built already and was deleted on purpose: don't add it back, and give a new criterion a number above every one in the file and in the output of `gh optivem spec generate --use-case %s`.", file, id)
@@ -328,251 +263,6 @@ func refuseUnclearSample(l Layout, file string) error {
 		return err
 	}
 	return fmt.Errorf("%s may be yours or the shop sample's: it has text of the sample, but was changed. It was left as it is. To keep it, rename it, e.g. to %s-order.md; if you don't need it, delete it. Then run the command again", file, narrativeID(file))
-}
-
-// writeNarrative runs the use case writer for one use case and returns the
-// file it wrote. file is the narrative there is, "" for none.
-func writeNarrative(ctx context.Context, o Options, prog *Progress, id, file, feedback string) (string, error) {
-	l := o.Layout
-	if id == narrativeID(sampleUseCaseName) { // the samples use this id
-		if err := prepareSampleUseCases(l); err != nil {
-			return "", err
-		}
-	} else if err := renumberGreetingSample(l); err != nil {
-		return "", err
-	}
-	old := slices.Contains(prog.OldPrototype, id)
-	told := feedback
-	if old && file != "" {
-		told = "The prototype changed after this use case was written: bring it in line with the current one.\n\n" + feedback
-	}
-	vars := useCaseVars(l, id, file, told)
-	sayAgentRuns(o, AgentUseCaseWriter, feedback)
-	if err := o.Agents.Run(withNotices(ctx, o.Stdout), AgentUseCaseWriter, vars); err != nil {
-		return "", err
-	}
-	if old {
-		prog.clearOldPrototype(id)
-		if err := prog.Save(l); err != nil {
-			return "", err
-		}
-	}
-	existed := file != ""
-	file, err := useCaseFile(l, id)
-	if err != nil {
-		return "", err
-	}
-	if file == "" {
-		return "", fmt.Errorf("the %s agent wrote no %s/%s-<slug>.md; run the command again", AgentUseCaseWriter, l.UseCasesRel(), id)
-	}
-	uc, err := parseUseCase(l, id, file)
-	if err == nil && len(uc.Criteria) == 0 && !existed {
-		err = fmt.Errorf("%s has no %s.M acceptance criteria; run `gh optivem use-case narrative %s --feedback \"add the acceptance criteria\"`", file, id, id)
-	}
-	return file, err
-}
-
-// reviewNarrative is the checkpoint of one use case. note is what to know before
-// the first answer.
-func reviewNarrative(ctx context.Context, o Options, prog *Progress, id, file, cmd, note string, approveNow bool) (bool, error) {
-	for {
-		data, err := os.ReadFile(o.Layout.Abs(file))
-		if err != nil {
-			return false, err
-		}
-		if o.Reviewer == nil {
-			fmt.Fprintf(o.Stdout, "\n%s (%s):\n\n%s\n\n", id, file, strings.TrimSpace(string(data)))
-		} else { // the page shows it
-			fmt.Fprintf(o.Stdout, "\nReview %s (%s).\n", id, file)
-		}
-		if err := sayChatGoes(o, NarrativeStep(id)); err != nil {
-			return false, err
-		}
-		var shown []string
-		if o.commitsOnApproval() {
-			if shown, err = useCaseFilesToApprove(o, prog, id); err != nil {
-				return false, err
-			}
-			fmt.Fprintf(o.Stdout, "Approving commits these files (they are not pushed):\n%s\n", fileList(o.Layout, shown))
-		}
-		if approveNow {
-			return true, approveUseCase(o, prog, id, file)
-		}
-		if !o.canAsk() {
-			fmt.Fprintf(o.Stdout, "Review it, then run `%s --approve` to approve it, or `%s --feedback \"...\"` to change it.\n", cmd, cmd)
-			return false, nil
-		}
-		reply, err := askReview(ctx, o, Review{Phase: NarrativeStep(id), UseCase: id, Files: shown, Problem: note})
-		if err != nil {
-			return false, err
-		}
-		note = ""
-		switch reply.Answer {
-		case AnswerApprove:
-			if o.Reviewer != nil { // it takes an approval only of the version it shows, which can be a newer one
-				if data, err = os.ReadFile(o.Layout.Abs(file)); err != nil {
-					return false, err
-				}
-			}
-			same, err := stillUnderReview(o, prog, id, file, data, shown)
-			if err != nil {
-				return false, err
-			}
-			if same {
-				return true, approveUseCase(o, prog, id, file)
-			}
-			fmt.Fprintln(o.Stdout, "Nothing is approved yet: the files changed while you were reviewing.")
-		case AnswerFeedback:
-			if file, err = writeNarrative(ctx, o, prog, id, file, reply.Feedback); err != nil {
-				return false, err
-			}
-		default:
-			fmt.Fprintf(o.Stdout, "Stopped. Re-run `%s` to continue.\n", cmd)
-			return false, nil
-		}
-	}
-}
-
-// stillUnderReview reports whether the narrative and the files to commit are
-// the ones the user saw.
-func stillUnderReview(o Options, prog *Progress, id, file string, seen []byte, shown []string) (bool, error) {
-	now, err := os.ReadFile(o.Layout.Abs(file))
-	if err != nil || string(now) != string(seen) {
-		return false, err
-	}
-	if !o.commitsOnApproval() {
-		return true, nil
-	}
-	files, err := useCaseFilesToApprove(o, prog, id)
-	return err == nil && slices.Equal(files, shown), err
-}
-
-func approveUseCase(o Options, prog *Progress, id, file string) error {
-	if o.User == "" {
-		return errNoApprover
-	}
-	if o.commitsOnApproval() {
-		err := refuseIgnored(o, PhaseDiagram)
-		if err == nil {
-			var ignored []string
-			if ignored, err = o.Commits.Ignored([]string{file}); err == nil && len(ignored) > 0 {
-				err = errors.New(sayIgnored(ignored) + ", then answer again")
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("%s is not approved: %w", id, err)
-		}
-	}
-	if err := prog.ApproveUseCase(o.Layout, id, file, o.User, o.Now()); err != nil {
-		return err
-	}
-	undo, err := removeApprovedChat(o.Layout, NarrativeStep(id))
-	if err != nil {
-		return err
-	}
-	if err := prog.Save(o.Layout); err != nil {
-		return errors.Join(err, undo())
-	}
-	fmt.Fprintf(o.Stdout, "Approved %s (recorded in %s).\n", id, ProgressFile)
-	if o.Commits == nil {
-		return nil
-	}
-	files, err := useCaseFiles(o, prog, id)
-	if err != nil {
-		return err
-	}
-	if o.NoCommit {
-		fmt.Fprintf(o.Stdout, "Not committed (--no-commit). Files left to commit:\n%s", fileList(o.Layout, files))
-		return nil
-	}
-	return commitApproved(o, id, files)
-}
-
-// sayUseCaseUncommitted names the files of an approved use case that no commit
-// holds, e.g. after a commit that failed.
-func sayUseCaseUncommitted(o Options, prog *Progress, id string) error {
-	if !o.commitsOnApproval() {
-		return nil
-	}
-	files, err := useCaseFiles(o, prog, id)
-	if err == nil && len(files) > 0 {
-		fmt.Fprintf(o.Stdout, "Approved, but not committed yet. Commit these files yourself:\n%s", fileList(o.Layout, files))
-	}
-	return err
-}
-
-// useCaseFilesToApprove lists the files that approving the use case commits.
-// The approval changes the progress file, so that one is always in, and it can
-// remove the chat (withApprovedChat).
-func useCaseFilesToApprove(o Options, prog *Progress, id string) ([]string, error) {
-	files, err := useCaseFiles(o, prog, id)
-	if err != nil {
-		return nil, err
-	}
-	if !slices.Contains(files, ProgressFile) {
-		files = append(files, ProgressFile)
-	}
-	files, err = withApprovedChat(o, files, NarrativeStep(id))
-	slices.Sort(files)
-	return files, err
-}
-
-// useCaseFiles lists the uncommitted files an approval of the use case covers,
-// sorted: its narrative, what was approved before it, and the renumbering of
-// the greeting sample. Another use case that is not approved is never in. With
-// no id it is only what is approved already.
-func useCaseFiles(o Options, prog *Progress, id string) ([]string, error) {
-	failed := func(err error) ([]string, error) {
-		return nil, fmt.Errorf("list the approved files to commit: %w", err)
-	}
-	l := o.Layout
-	files, err := phaseFiles(o, PhaseDiagram)
-	if err != nil {
-		return failed(err)
-	}
-	changed, err := o.Commits.Dirty([]string{l.UseCasesRel()})
-	if err != nil {
-		return failed(err)
-	}
-	greeting, renumbered := path.Join(l.UseCasesRel(), greetingSampleFolder), path.Join(l.UseCasesRel(), renumberedSampleFolder)
-	renumbering, err := o.Commits.Tracked(greeting)
-	if err != nil {
-		return failed(err)
-	}
-	if there, err := fileExists(l.Abs(greeting)); err != nil {
-		return failed(err)
-	} else if there {
-		renumbering = false
-	}
-	for _, f := range changed {
-		switch {
-		case path.Dir(f) == l.UseCasesRel() && narrativeNameRe.MatchString(path.Base(f)):
-			owner := narrativeID(f)
-			if owner != id {
-				file, err := useCaseFile(l, owner)
-				if err != nil || file == "" {
-					continue // not an approved one
-				}
-				if _, ok, err := prog.useCaseApproval(l, owner, file); err != nil {
-					return failed(err)
-				} else if !ok {
-					continue
-				}
-			}
-			files = append(files, f)
-		case renumbering && (f == path.Join(l.UseCasesRel(), "README.md") || strings.HasPrefix(f, greeting+"/") || strings.HasPrefix(f, renumbered+"/")):
-			files = append(files, f)
-		}
-	}
-	if renumbering {
-		tests, err := renumberedTests(o)
-		if err != nil {
-			return failed(err)
-		}
-		files = append(files, tests...)
-	}
-	slices.Sort(files)
-	return slices.Compact(files), nil
 }
 
 // draftState is the content of draftStateFile.
@@ -685,14 +375,14 @@ func approvedForStories(ctx context.Context, o Options, prog *Progress, id strin
 		return refuse("%w", err)
 	}
 	if file == "" {
-		return refuse("%s is not written yet; %s", id, next)
+		return refuse("the final narrative of %s is not written yet; %s", id, next)
 	}
 	recorded, ok, err := prog.useCaseApproval(o.Layout, id, file)
 	switch {
 	case err != nil:
 		return refuse("%w", err)
 	case recorded == nil && prog.kickoffApprovalGone() == "":
-		return refuse("%s is not approved yet; %s", id, next)
+		return refuse("the final narrative of %s is not approved yet; %s", id, next)
 	case !ok:
 		// A story being built changes the narrative too, and then the stories
 		// come first.

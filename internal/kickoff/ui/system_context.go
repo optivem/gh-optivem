@@ -35,5 +35,5 @@ func systemContextPages(c spec.SystemContext, content string) diagramPages {
 // drawnStep reports whether the step is a file whose parts a message can be
 // about, such as a list item or a use case in a diagram.
 func drawnStep(ph kickoff.Phase) bool {
-	return ph == kickoff.PhaseContext || ph == kickoff.PhaseDiagram || kickoff.UseCaseOf(ph) != ""
+	return ph == kickoff.PhaseContext || ph == kickoff.PhaseDiagram || kickoff.UseCaseOf(ph) != "" && !kickoff.ShowsPrototype(ph)
 }

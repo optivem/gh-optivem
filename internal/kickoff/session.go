@@ -25,6 +25,7 @@ const noFeedback = "(none)"
 // them (repo-relative path to hash), with the description it worked from.
 type prototypeSession struct {
 	ID      string            `json:"session_id"`
+	UseCase string            `json:"use_case,omitempty"` // whose mockup it made; "" is the full prototype
 	Files   map[string]string `json:"files"`
 	Product string            `json:"product"`
 }
@@ -33,8 +34,9 @@ type prototypeSession struct {
 // Feedback on existing prototype continues the session of the last round; opts
 // holds the full instructions, for a new session. Only a session that claude
 // does not find is replaced by a new one: any other failure is returned, and
-// the stored session stays for the next try.
-func (r AgentRunner) runPrototypeRound(ctx context.Context, opts clauderun.RunOpts, feedback string) (string, error) {
+// the stored session stays for the next try. useCase is the one whose mockup it
+// is, "" for the full prototype.
+func (r AgentRunner) runPrototypeRound(ctx context.Context, opts clauderun.RunOpts, feedback, useCase string) (string, error) {
 	say := notices(ctx, r.Stdout)
 	toFix := ""
 	if prototypeVar(r.Layout) != prototypeNone {
@@ -45,7 +47,7 @@ func (r AgentRunner) runPrototypeRound(ctx context.Context, opts clauderun.RunOp
 	}
 	opts.Prompt += toFix
 	if feedback != noFeedback && prototypeVar(r.Layout) != prototypeNone {
-		last, why := loadPrototypeSession(r.Layout)
+		last, why := loadPrototypeSession(r.Layout, useCase)
 		if last != nil {
 			changed, err := last.changedFiles(r.Layout)
 			if err != nil {
@@ -106,8 +108,9 @@ func continuedRound(feedback string, changed []string, productChanged bool) stri
 }
 
 // loadPrototypeSession reads the session of the last round. Without a usable one
-// it returns nil and the reason, a sentence for the user.
-func loadPrototypeSession(l Layout) (*prototypeSession, string) {
+// it returns nil and the reason, a sentence for the user. The instructions of a
+// session are about one use case or about the full prototype.
+func loadPrototypeSession(l Layout, useCase string) (*prototypeSession, string) {
 	data, err := os.ReadFile(l.Abs(PrototypeSession))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, "There is no Claude session of an earlier round to continue on this computer."
@@ -122,18 +125,21 @@ func loadPrototypeSession(l Layout) (*prototypeSession, string) {
 	if err != nil {
 		return nil, fmt.Sprintf("The Claude session of the last round can't be continued: %s can't be read (%v).", PrototypeSession, err)
 	}
+	if s.UseCase != useCase {
+		return nil, "The last round on the prototype was not about this, so its Claude session is not continued."
+	}
 	return &s, ""
 }
 
 // keepPrototypeSession stores the session of a finished round. The round's work
 // is done, so a failure to store is said and does not fail it.
-func (r AgentRunner) keepPrototypeSession(ctx context.Context, id string) {
-	if err := savePrototypeSession(r.Layout, id); err != nil {
+func (r AgentRunner) keepPrototypeSession(ctx context.Context, id, useCase string) {
+	if err := savePrototypeSession(r.Layout, id, useCase); err != nil {
 		fmt.Fprintf(notices(ctx, r.Stdout), "Warning: the Claude session of this round could not be stored, so the next round may start a new one: %v\n", err)
 	}
 }
 
-func savePrototypeSession(l Layout, id string) error {
+func savePrototypeSession(l Layout, id, useCase string) error {
 	files, err := prototypeHashes(l)
 	if err != nil {
 		return err
@@ -142,7 +148,7 @@ func savePrototypeSession(l Layout, id string) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(prototypeSession{ID: id, Files: files, Product: product}, "", "  ")
+	data, err := json.MarshalIndent(prototypeSession{ID: id, UseCase: useCase, Files: files, Product: product}, "", "  ")
 	if err != nil {
 		return err
 	}

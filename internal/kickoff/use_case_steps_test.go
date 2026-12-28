@@ -8,7 +8,7 @@ import (
 )
 
 func TestUseCaseOf(t *testing.T) {
-	for ph, want := range map[Phase]string{NarrativeStep("UC-003"): "UC-003", PhaseDiagram: "", "narrative": "", "UC-003": "", "UC-003/stories": "", "../UC-003/narrative": "", "UC-003/narrative/x": ""} {
+	for ph, want := range map[Phase]string{FinalStep("UC-003"): "UC-003", PhaseDiagram: "", "mockup": "", "UC-003": "", ShortStep("UC-003"): "UC-003", MockupStep("UC-003"): "UC-003", "UC-003/stories": "", "../UC-003/mockup": "", "UC-003/mockup/x": ""} {
 		if got := UseCaseOf(ph); got != want {
 			t.Errorf("%q: %q, want %q", ph, got, want)
 		}
@@ -16,14 +16,14 @@ func TestUseCaseOf(t *testing.T) {
 }
 
 func TestUseCaseSteps_SaysHowFarItIs(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	step := func() UseCaseStep {
 		t.Helper()
 		steps, err := UseCaseSteps(f.Layout, "UC-003")
-		if err != nil || len(steps) != 1 || steps[0].Phase != NarrativeStep("UC-003") {
+		if err != nil || len(steps) != 3 || !steps[0].Done || !steps[1].LeftOut || steps[2].Phase != FinalStep("UC-003") {
 			t.Fatalf("steps = %+v, %v", steps, err)
 		}
-		return steps[0]
+		return steps[2]
 	}
 	if s := step(); s.File != "" || s.Done || s.Approval != nil {
 		t.Errorf("not written: %+v", s)
@@ -49,7 +49,7 @@ func TestUseCase_RunsItsStepsOnThePage(t *testing.T) {
 		command string
 		stories bool
 	}{{RunUseCase, "gh optivem use-case UC-003", true}, {RunNarrative, "gh optivem use-case narrative UC-003", false}} {
-		f := newUseCaseFlow(t)
+		f := newFinalFlow(t)
 		asked := false
 		f.UseCasePage = func(_ context.Context, _ Options, run UseCaseRun) (bool, error) {
 			asked = run.ID == "UC-003" && run.Command == tc.command && run.Stories == tc.stories
@@ -63,8 +63,8 @@ func TestUseCase_RunsItsStepsOnThePage(t *testing.T) {
 
 // An approval in the terminal ends the chat about that use case only.
 func TestNarrative_ApprovalRemovesItsMessages(t *testing.T) {
-	f := newUseCaseFlow(t)
-	message := func(id string) string { return `{"id":1,"step":"` + string(NarrativeStep(id)) + `","text":"x"}` }
+	f := newFinalFlow(t)
+	message := func(id string) string { return `{"id":1,"step":"` + string(FinalStep(id)) + `","text":"x"}` }
 	write(t, f.Layout.Root, ChatFile, `{"next":3,"messages":[`+message("UC-003")+`,`+message("UC-001")+`]}`)
 	if out := f.mustRun(t, RunNarrative, "UC-003", "y\n"); !strings.Contains(out, "Approving also removes the messages") {
 		t.Errorf("not said:\n%s", out)
@@ -78,7 +78,7 @@ func TestNarrative_ApprovalRemovesItsMessages(t *testing.T) {
 // Going back to an approved use case removes its approval, and only its own,
 // before its agent runs.
 func TestUseCase_ReopeningRemovesItsApproval(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	f.mustRun(t, RunNarrative, "UC-001", "y\n")
 	f.mustRun(t, RunNarrative, "UC-003", "y\n")
 	reopened := false
@@ -88,7 +88,7 @@ func TestUseCase_ReopeningRemovesItsApproval(t *testing.T) {
 			return Reply{Answer: AnswerStop}, nil
 		}
 		reopened = true
-		return Reply{Answer: AnswerReopen, Phase: NarrativeStep("UC-003"), Feedback: "shorter"}, nil
+		return Reply{Answer: AnswerReopen, Phase: FinalStep("UC-003"), Feedback: "shorter"}, nil
 	}
 	f.onRun = func(string, map[string]string) {
 		prog, err := LoadProgress(f.Layout)
@@ -111,7 +111,7 @@ func TestUseCase_ReopeningRemovesItsApproval(t *testing.T) {
 // A use case with text of the shop sample was the user's own when it was
 // approved, so it can be reopened.
 func TestUseCase_ReopensOneThatLooksLikeTheSample(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	f.onRun = func(string, map[string]string) {
 		write(t, f.Layout.Root, f.Layout.sampleUseCaseFile(), narrativeOf("UC-001")+"\n"+shopSampleSteps[0]+"\n")
 	}
@@ -119,7 +119,7 @@ func TestUseCase_ReopensOneThatLooksLikeTheSample(t *testing.T) {
 	runs := len(f.ran)
 	f.Finished = func(context.Context) (Reply, error) {
 		f.Finished = nil
-		return Reply{Answer: AnswerReopen, Phase: NarrativeStep("UC-001"), Feedback: "shorter"}, nil
+		return Reply{Answer: AnswerReopen, Phase: FinalStep("UC-001"), Feedback: "shorter"}, nil
 	}
 	if f.mustRun(t, RunNarrative, "UC-001", "\n"); len(f.ran) != runs+1 {
 		t.Errorf("agents: %v", f.ran)

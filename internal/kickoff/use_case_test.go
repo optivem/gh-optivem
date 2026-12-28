@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/optivem/gh-optivem/internal/atdd/process/clauderun"
 	"github.com/optivem/gh-optivem/internal/spec"
@@ -84,8 +85,16 @@ func newUseCaseFlow(t *testing.T) *useCaseFlow {
 	gitRun(t, root, "commit", "-q", "-m", "diagram", "--", "docs", ProgressFile)
 	f.onRun = func(name string, vars map[string]string) {
 		id := vars[useCaseVar]
-		if name == AgentUseCaseWriter {
-			write(t, root, "docs/use-cases/"+id+"-book.md", narrativeOf(id)+"\n"+strings.ReplaceAll(vars["feedback"], noFeedback, ""))
+		said := "\n" + strings.ReplaceAll(vars["feedback"], noFeedback, "")
+		switch name {
+		case AgentShortWriter:
+			write(t, root, shortFileOf(id), shortOf(id, "")+said)
+			return
+		case AgentPrototyper:
+			drawMockup(t, root, id, said)
+			return
+		case AgentUseCaseWriter:
+			write(t, root, "docs/use-cases/"+id+"-book.md", narrativeOf(id)+said)
 			return
 		}
 		write(t, root, vars["stories-dir"]+"/001-book.md", storyOf(id, goodStory))
@@ -100,6 +109,38 @@ func newUseCaseFlow(t *testing.T) *useCaseFlow {
 		return nil
 	})
 	return f
+}
+
+func shortFileOf(id string) string { return "docs/use-cases/short-narratives/" + id + "-book.md" }
+
+// shortOf is a short narrative; more goes in its front matter.
+func shortOf(id, more string) string {
+	return "---\nid: " + id + "\ntitle: Book Class\n" + more + "---\n\n# " + id + " Book Class\n\n## Main scenario\n1. Member books.\n"
+}
+
+// newFinalFlow is newUseCaseFlow whose use cases are at their final narrative:
+// their short ones are approved, and change no screen.
+func newFinalFlow(t *testing.T) *useCaseFlow {
+	t.Helper()
+	f := newUseCaseFlow(t)
+	f.approveShorts(t, "UC-001", "UC-003")
+	return f
+}
+
+func (f *useCaseFlow) approveShorts(t *testing.T, ids ...string) {
+	t.Helper()
+	prog := mustLoadProgress(t, f.Layout)
+	for _, id := range ids {
+		write(t, f.Layout.Root, shortFileOf(id), shortOf(id, screensUnchanged+"\n"))
+		if err := prog.approveShort(f.Layout, id, shortFileOf(id), "tester", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := prog.Save(f.Layout); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, f.Layout.Root, "add", "docs", ProgressFile)
+	gitRun(t, f.Layout.Root, "commit", "-q", "-m", "short narratives", "--", "docs", ProgressFile)
 }
 
 type useCaseRun func(context.Context, Options, string) error
@@ -135,7 +176,7 @@ func wantRefusal(t *testing.T, err error, parts ...string) {
 }
 
 func TestNarrative_WritesApprovesAndCommitsOneUseCase(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	root := f.Layout.Root
 	write(t, root, "docs/use-cases/UC-001-other.md", narrative) // not approved
 	out := f.mustRun(t, RunNarrative, "UC-003", "also show the price\ny\n")
@@ -143,7 +184,7 @@ func TestNarrative_WritesApprovesAndCommitsOneUseCase(t *testing.T) {
 	if strings.Join(f.ran, ",") != AgentUseCaseWriter+","+AgentUseCaseWriter || f.vars[useCaseVar] != "UC-003" {
 		t.Fatalf("ran %v with %v", f.ran, f.vars)
 	}
-	for _, want := range []string{"UC-003.2: A full class is refused.", "What do you think of UC-003?", "also show the price", "gh optivem use-case stories UC-003"} {
+	for _, want := range []string{"UC-003.2: A full class is refused.", "What do you think of the final narrative of UC-003?", "also show the price", "gh optivem use-case stories UC-003"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -152,7 +193,7 @@ func TestNarrative_WritesApprovesAndCommitsOneUseCase(t *testing.T) {
 	if len(prog.UseCases) != 1 || prog.UseCases["UC-003"].By != "tester" || len(prog.Approvals) != 3 {
 		t.Fatalf("progress = %+v", prog)
 	}
-	if got := gitRun(t, root, "log", "-1", "--format=%s"); got != "Kickoff: approve UC-003" {
+	if got := gitRun(t, root, "log", "-1", "--format=%s"); got != "Kickoff: approve UC-003 final narrative" {
 		t.Errorf("commit = %q", got)
 	}
 	files := gitRun(t, root, "show", "--format=", "--name-only", "--no-renames", "HEAD")
@@ -174,7 +215,7 @@ func TestNarrative_WritesApprovesAndCommitsOneUseCase(t *testing.T) {
 }
 
 func TestNarrative_ContinuesAfterAStop(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	if out := f.mustRun(t, RunNarrative, "UC-003", "\n"); !strings.Contains(out, "Re-run `gh optivem use-case narrative UC-003`") {
 		t.Errorf("stop does not say how to continue:\n%s", out)
 	}
@@ -188,7 +229,7 @@ func TestNarrative_ContinuesAfterAStop(t *testing.T) {
 }
 
 func TestNarrative_ApproveFlagTakesOnlyTextThatWasThere(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	f.Interactive, f.Approve = false, true
 	if out := f.mustRun(t, RunNarrative, "UC-003", ""); !strings.Contains(out, "--approve is not used") || len(mustLoadProgress(t, f.Layout).UseCases) != 0 {
 		t.Fatalf("new text was approved unseen:\n%s", out)
@@ -200,7 +241,7 @@ func TestNarrative_ApproveFlagTakesOnlyTextThatWasThere(t *testing.T) {
 }
 
 func TestNarrative_Refuses(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	_, err := f.run(RunNarrative, "UC-009", "") // not in the list
 	wantRefusal(t, err, "not in the use case diagram", "UC-001, UC-003", "gh optivem use-case")
 
@@ -213,7 +254,7 @@ func TestNarrative_Refuses(t *testing.T) {
 }
 
 func TestStories_CreatesTheTicketsOfOneUseCase(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	f.mustRun(t, RunNarrative, "UC-003", "y\n")
 	var asked string
 	f.Confirm = func(q string) (bool, error) { asked = q; return true, nil }
@@ -254,7 +295,7 @@ func TestStories_CreatesTheTicketsOfOneUseCase(t *testing.T) {
 }
 
 func TestStories_Refuses(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	next := "gh optivem use-case narrative UC-003"
 	_, err := f.run(RunUseCaseStories, "UC-003", "")
 	wantRefusal(t, err, "not written yet", next)
@@ -275,7 +316,7 @@ func TestStories_Refuses(t *testing.T) {
 }
 
 func TestStories_DraftsMustCoverThisUseCaseOnly(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	write(t, f.Layout.Root, "docs/use-cases/UC-001-other.md", narrative)
 	f.mustRun(t, RunNarrative, "UC-003", "y\n")
 	f.onRun = func(_ string, vars map[string]string) {
@@ -297,7 +338,7 @@ func TestStories_DraftsMustCoverThisUseCaseOnly(t *testing.T) {
 }
 
 func TestStories_ContinuesAfterANoAndAFailure(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	f.mustRun(t, RunNarrative, "UC-003", "y\n")
 	answer := false
 	f.Confirm = func(string) (bool, error) { return answer, nil }
@@ -319,7 +360,7 @@ func TestStories_ContinuesAfterANoAndAFailure(t *testing.T) {
 }
 
 func TestStories_MovesDraftsFromBeforeTheLatestApprovalAside(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	f.mustRun(t, RunNarrative, "UC-003", "y\n")
 	f.Confirm = func(string) (bool, error) { return false, nil }
 	if _, err := f.run(RunUseCaseStories, "UC-003", ""); err == nil {
@@ -356,7 +397,7 @@ func TestStories_TakesTheApprovalOfAnEarlierKickoff(t *testing.T) {
 }
 
 func TestUseCase_RunsBothStepsInOrder(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	if out := f.mustRun(t, RunUseCase, "UC-003", "\n"); len(f.ran) != 1 || !strings.Contains(out, "Re-run `gh optivem use-case UC-003`") {
 		t.Fatalf("a stop must end before the stories: ran %v\n%s", f.ran, out)
 	}
@@ -371,6 +412,7 @@ func TestAgentRunner_LimitsARunToOneUseCase(t *testing.T) {
 	for _, tc := range []struct {
 		agent, dir, good, bad string
 	}{
+		{AgentShortWriter, "docs/use-cases/short-narratives", shortFileOf("UC-003"), shortFileOf("UC-001")},
 		{AgentUseCaseWriter, "docs/use-cases", "docs/use-cases/UC-003-cancel.md", "docs/use-cases/UC-001-book.md"},
 		{AgentStoryWriter, StoriesDraft + "/UC-003", StoriesDraft + "/UC-003/001-a.md", StoriesDraft + "/001-a.md"},
 	} {
@@ -506,7 +548,7 @@ func TestUseCase_KeepsTheUsersOwnFileNamedLikeTheSample(t *testing.T) {
 }
 
 func TestStories_FinishesATicketWithoutAStatus(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	f.mustRun(t, RunNarrative, "UC-003", "y\n")
 	f.tracker.failStatus = "Refuse a full class"
 	for range 2 { // still offline the second time
@@ -521,7 +563,7 @@ func TestStories_FinishesATicketWithoutAStatus(t *testing.T) {
 }
 
 func TestStories_FinishesATicketItOnlyKnowsByItsTitle(t *testing.T) {
-	f := newUseCaseFlow(t)
+	f := newFinalFlow(t)
 	f.mustRun(t, RunNarrative, "UC-003", "y\n")
 	f.tracker.failAfter = "Refuse a full class"
 	if _, err := f.run(RunUseCaseStories, "UC-003", ""); err == nil {
@@ -617,9 +659,10 @@ func TestNarrative_NewUseCaseIsNotFromReplacedPrototype(t *testing.T) {
 	if err := os.Remove(f.Layout.Abs("docs/use-cases/UC-003-book.md")); err != nil {
 		t.Fatal(err)
 	}
+	f.approveShorts(t, "UC-003")
 	f.mustRun(t, RunNarrative, "UC-003", "\n") // written, and stopped at the question
 	f.Approve, f.Interactive = true, false
-	if out := f.mustRun(t, RunNarrative, "UC-003", ""); strings.Contains(out, notice) || !strings.Contains(out, "Approved UC-003") {
+	if out := f.mustRun(t, RunNarrative, "UC-003", ""); strings.Contains(out, notice) || !strings.Contains(out, "Approved the final narrative of UC-003") {
 		t.Errorf("not approved as current:\n%s", out)
 	}
 	_, err := f.run(RunNarrative, "UC-001", "")
@@ -634,7 +677,7 @@ func TestNarrative_IsNotApprovedWhenGitIgnoresIt(t *testing.T) {
 	write(t, f.Layout.Root, ".git/info/exclude", "UC-003-*.md\n")
 	f.Approve, f.Interactive = true, false
 	_, err := f.run(RunNarrative, "UC-003", "")
-	wantRefusal(t, err, "UC-003 is not approved", "git ignores "+file)
+	wantRefusal(t, err, "the final narrative of UC-003 is not approved", "git ignores "+file)
 	if prog := mustLoadProgress(t, f.Layout); len(prog.UseCases) != 0 {
 		t.Errorf("approved: %+v", prog.UseCases)
 	}

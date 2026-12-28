@@ -18,3 +18,4 @@
 .doc [data-part]:hover, .doc [data-on] { outline: 3px solid var(--blue); outline-offset: 2px; }
 .doc [data-part]:focus-visible { outline: 3px solid #7aa5ff; outline-offset: 2px; }
 .doc tr[data-part]:hover, .doc tr[data-on] { outline-offset: -2px; }
+.doc ins { padding: 1px 3px; border-radius: 2px; background: #dbe6ff; text-decoration: none; }

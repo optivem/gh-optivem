@@ -48,6 +48,7 @@ type fakeAgents struct {
 	runs    []string // "<agent>: <feedback>"
 	fail    error
 	gate    chan struct{} // when set, an agent runs until it is closed
+	short   string        // what the agent of the short narrative writes
 	replies string        // what the agent answers to the messages
 	linger  chan struct{} // when set, a stopped run ends only when it is closed
 	finish  bool          // a stopped run gets to its end after all
@@ -97,7 +98,14 @@ func (f *fakeAgents) Run(ctx context.Context, name string, vars map[string]strin
 			systemContext = contextFile
 		}
 		write(f.t, f.root, kickoff.Layout{}.ContextFile(), systemContext)
+	case kickoff.AgentShortWriter:
+		write(f.t, f.root, shortNarrativeFile, fmt.Sprintf("%s\nVersion %d.\n", f.short, n))
 	case kickoff.AgentPrototyper:
+		if vars["use-case"] != "" { // the mockup of one use case
+			write(f.t, f.root, "docs/prototype/book.html", fmt.Sprintf("<h1>version %d</h1>", n))
+			write(f.t, f.root, kickoff.RoutesFile, strings.Replace(goodRoutes, "index.html", "book.html", 1))
+			break
+		}
 		write(f.t, f.root, "docs/prototype/index.html", fmt.Sprintf("<h1>version %d</h1>", n))
 		if _, err := os.Stat(filepath.Join(f.root, kickoff.RoutesFile)); err != nil {
 			write(f.t, f.root, kickoff.RoutesFile, goodRoutes)

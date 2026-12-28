@@ -348,6 +348,8 @@ func newFlowOptions(t *testing.T, root string, out *bytes.Buffer) (Options, *fak
 			write(t, root, RoutesFile, goodRoutes)
 		case AgentDiagramWriter:
 			write(t, root, Layout{}.DiagramFile(), useCaseDiagram)
+		case AgentShortWriter:
+			write(t, root, shortFileOf("UC-001"), shortOf("UC-001", ""))
 		case AgentUseCaseWriter:
 			write(t, root, "docs/use-cases/UC-001-book.md", narrative)
 		case AgentStoryWriter:
@@ -504,7 +506,7 @@ func TestRunGreeterLayoutEndToEnd(t *testing.T) {
 	}
 	assertFiles(t, root, greeterSample) // kickoff itself leaves the sample alone
 
-	o.Approve, o.Interactive, o.Stdin = false, true, strings.NewReader("y\n")
+	o.Approve, o.Interactive, o.Stdin = false, true, strings.NewReader("y\ny\ny\n")
 	if err := RunUseCase(ctx, o, "UC-001"); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}

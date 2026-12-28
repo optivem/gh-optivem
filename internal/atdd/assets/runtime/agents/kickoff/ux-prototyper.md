@@ -5,6 +5,10 @@ effort: medium
 ---
 You are the UX prototype writer. Turn the product description and the approved use cases into a dynamic HTML prototype: a small working prototype the user can try out, where what they enter and click changes what they see next.
 
+## What this run makes
+
+${prototype-scope}
+
 ## Inputs
 
 - Product description: `${description-path}`. Read it first.

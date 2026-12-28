@@ -80,7 +80,7 @@ const routes = {
         const entry = button(use.title, () => this.choose(actor.name, use), "slim");
         this.entries.push([entry, actor.name, use.title]);
         return addState(entry, useCaseOf(use.title));
-      }), add];
+      }), current.useCase ? null : add].filter(Boolean); // a mockup is of one use case only
     });
   },
 

@@ -24,7 +24,8 @@ function drawContext(state) {
   if (missing.length) {
     nodes.push(h("div", { className: "warn" }, h("p", {}, "Not in the system context, so this step can't be approved. Add them there, or ask for a change here:"),
       h("ul", {}, missing.map((n) => h("li", {}, capital(namedAs(n)) + ((n.where || []).length ? ` (${n.where.join(", ")})` : "")))),
-      button("Change the system context", () => addToContext(missing))));
+      state.useCase ? h("p", {}, "To add them, stop here and run ", h("code", {}, 'gh optivem kickoff --redo system-context --feedback "..."'), ".")
+        : button("Change the system context", () => addToContext(missing))));
   }
   if (unused.length) nodes.push(h("p", { className: "soft" }, `In the system context, but not used here: ${unused.map(namedAs).join(", ")}. You can still approve.`));
   if (unnamed) nodes.push(h("p", { className: "soft" }, "This step names no users and no external systems, so it can't be compared with the system context."));
