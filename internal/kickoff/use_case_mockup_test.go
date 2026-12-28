@@ -520,3 +520,78 @@ func TestShortNarrative_WithCriteriaIsRefusedInTheNextRunToo(t *testing.T) {
 		t.Error("approved")
 	}
 }
+
+// cancelFirst is the list of bothOnClasses with the route of UC-003 first.
+const cancelFirst = `{"actors":[{"name":"Member","useCases":[{"title":"Cancel Class","route":[{"screen":"classes.html"}]},{"title":"Book Class","route":[{"screen":"classes.html"}]}]}]}`
+
+// The order of the list, which the agent can change, counts only before the first
+// mockup of the use case.
+func TestMockup_ARouteListedFirstTakesNoScreenOver(t *testing.T) {
+	for name, fails := range map[string]bool{"after a first mockup": false, "after a first run that failed": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newUseCaseFlow(t)
+			bothOnClasses(t, f)
+			root, agents, first := f.Layout.Root, f.Agents, true
+			f.Agents = agentFunc(func(name string, vars map[string]string) error {
+				if name != AgentPrototyper || vars[useCaseVar] != "UC-003" {
+					return agents.Run(context.Background(), name, vars)
+				}
+				if !first {
+					write(t, root, PrototypeDir+"/classes.html", "changed")
+					return nil
+				}
+				first = false
+				write(t, root, RoutesFile, cancelFirst)
+				if fails {
+					return errors.New("no network")
+				}
+				return nil
+			})
+			_, err := f.run(RunNarrative, "UC-003", "y\nagain\n")
+			if fails {
+				wantRefusal(t, err, "no network")
+				_, err = f.run(RunNarrative, "UC-003", "")
+			}
+			wantRefusal(t, err, "docs/prototype/classes.html (Book Class)", "is refused")
+			if got := readFile(t, f.Layout, PrototypeDir+"/classes.html"); got != "classes" {
+				t.Errorf("not put back: %s", got)
+			}
+			// It is still of UC-001, which has no mockup yet.
+			f.alsoIn("UC-001", func() { write(t, root, PrototypeDir+"/classes.html", "changed") })
+			f.mustRun(t, RunNarrative, "UC-001", "y\n\n")
+		})
+	}
+}
+
+// A screen that a mockup deletes or renames goes with its approval.
+func TestMockup_ADeletedOwnScreenIsApprovedAndCommittedWithIt(t *testing.T) {
+	f := newUseCaseFlow(t)
+	bothOnClasses(t, f)
+	l := f.Layout
+	var scopes []string
+	f.alsoIn("UC-001", func() {
+		scopes = append(scopes, f.vars["prototype-scope"])
+		if err := os.Remove(l.Abs(PrototypeDir + "/classes.html")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Error(err)
+		}
+		write(t, l.Root, RoutesFile, strings.ReplaceAll(cancelFirst, "classes.html", "uc-001.html"))
+	})
+	f.mustRun(t, RunNarrative, "UC-001", "y\nagain\ny\n\n")
+	if len(scopes) != 2 || !strings.Contains(scopes[0], "classes.html") || strings.Contains(scopes[1], "classes.html") {
+		t.Errorf("the agent was told of its screens: %q", scopes)
+	}
+	if strings.Contains(f.vars["mockup"], "classes.html") {
+		t.Errorf("the final narrative's agent was told: %s", f.vars["mockup"])
+	}
+	if got := gitRun(t, l.Root, "ls-files", PrototypeDir); strings.Contains(got, "classes.html") || !strings.Contains(got, "uc-001.html") {
+		t.Errorf("committed:\n%s", got)
+	}
+	prog := mustLoadProgress(t, l)
+	if ok, err := prog.stillApproved(l, PhasePrototype); err != nil || !ok {
+		t.Errorf("the full prototype's approval is not renewed: %v, %v", ok, err)
+	}
+	write(t, l.Root, PrototypeDir+"/classes.html", "classes")
+	if holds, err := prog.draft("UC-001").mockupHolds(l); err != nil || holds {
+		t.Errorf("the approval does not cover the deletion: %v, %v", holds, err)
+	}
+}
